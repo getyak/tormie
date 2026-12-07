@@ -1,13 +1,19 @@
 import { CardTools, CARD_TOOL_NAMES, cardToolDefinitions, cardToolBudget } from './card-tools.mjs';
 import { fail, sha, validateID } from './store.mjs';
 import { recordTextLayer } from './record-text.mjs';
+import { z } from 'zod';
 
 export const CARD_CONNECTION_ID = 'tormie_cards';
 const WRITE_TOOL = 'tormie_collection_save';
 const emptyScope = () => ({ kind: 'selected', refs: [] });
+const defaultCardPolicy = enabled => enabled
+  ? { enabled, tools: [...CARD_TOOL_NAMES], scope: { kind: 'library' }, allow_collection_save: true }
+  : { enabled, tools: [], scope: emptyScope(), allow_collection_save: false };
 const schemaHash = definition => sha(JSON.stringify(definition.inputSchema));
 const definitionFor = name => cardToolDefinitions.find(item => item.name === name);
 const validObject = value => value && typeof value === 'object' && !Array.isArray(value);
+const knowledgeInputs = new Map(['tormie_notes_search', 'tormie_notes_read'].map(name =>
+  [name, z.fromJSONSchema(definitionFor(name).inputSchema)]));
 function evidenceRefs(value, result = []) {
   if (Array.isArray(value)) for (const item of value) evidenceRefs(item, result);
   else if (validObject(value)) {
@@ -17,21 +23,35 @@ function evidenceRefs(value, result = []) {
   return result;
 }
 
-/** Per-Agent grants are separate from the original archive and start empty.
+/** Per-Agent grants are separate from the original archive.
  * This registry does not scan, index, send or copy historical records. */
 export class CardToolRoutes {
-  constructor({ store, agents, executor = new CardTools(store) }) {
+  constructor({ store, agents, executor = new CardTools(store), defaultTormieAccess = false }) {
     this.store = store; this.agents = agents; this.executor = executor;
+    this.defaultTormieAccess = defaultTormieAccess;
     store.db.exec(`CREATE TABLE IF NOT EXISTS agent_card_tool_policies (
       user_id TEXT NOT NULL REFERENCES users(id), agent_id TEXT NOT NULL,
       generation INTEGER NOT NULL, policy TEXT NOT NULL, updated_at TEXT NOT NULL,
       PRIMARY KEY(user_id,agent_id)
     )`);
   }
+  policyState(user, agent) {
+    const row = this.store.db.prepare('SELECT generation,policy FROM agent_card_tool_policies WHERE user_id=? AND agent_id=?').get(user, agent);
+    // Historical policies share the same shape whether saved directly or
+    // projected from capability settings. Any stored row takes precedence.
+    const usesBuiltInDefault = agent === 'tormie' && this.defaultTormieAccess && !row
+      && !this.capabilities?.isConversationOnly(user, agent);
+    const generation = row?.generation ?? 0;
+    const policy = row ? JSON.parse(row.policy) : defaultCardPolicy(usesBuiltInDefault);
+    return { usesBuiltInDefault, policy: { ...policy, generation } };
+  }
+  persistPolicy(user, agent, generation, policy) {
+    this.store.db.prepare('INSERT INTO agent_card_tool_policies VALUES(?,?,?,?,?) ON CONFLICT(user_id,agent_id) DO UPDATE SET generation=excluded.generation,policy=excluded.policy,updated_at=excluded.updated_at')
+      .run(user, agent, generation, JSON.stringify(policy), new Date().toISOString());
+  }
   snapshot(user, agent = 'tormie', { sources } = {}) {
     this.agents.resolve(user, agent);
-    const row = this.store.db.prepare('SELECT generation,policy FROM agent_card_tool_policies WHERE user_id=? AND agent_id=?').get(user, agent);
-    const policy = row ? { ...JSON.parse(row.policy), generation: row.generation } : { enabled: false, tools: [], scope: emptyScope(), allow_collection_save: false, generation: 0 };
+    const { policy } = this.policyState(user, agent);
     if (Array.isArray(sources) && policy.scope.kind === 'selected' && policy.scope.refs.length === 0) {
       policy.scope = this.scope(user, { kind: 'selected', refs: sources.map(({ record_id, version }) => ({ record_id, version })) });
       policy.current_sources = true;
@@ -65,8 +85,9 @@ export class CardToolRoutes {
       const previous = this.snapshot(user, agent);
       if (previous.generation !== input.expected_generation) fail(409, 'card_policy_conflict', 'Card access changed. Review its current grant before saving.');
       const generation = previous.generation + 1;
-      this.store.db.prepare('INSERT INTO agent_card_tool_policies VALUES(?,?,?,?,?) ON CONFLICT(user_id,agent_id) DO UPDATE SET generation=excluded.generation,policy=excluded.policy,updated_at=excluded.updated_at').run(user, agent, generation, JSON.stringify(policy), new Date().toISOString());
-      this.capabilities?.legacyOverride(user,agent,'tormie-cards');
+      const previousSetup = this.capabilities?.rawAgent(user, agent);
+      this.persistPolicy(user, agent, generation, policy);
+      this.capabilities?.legacyOverride(user, agent, 'tormie-cards', previousSetup);
       return { ...policy, generation };
     });
   }
@@ -79,8 +100,15 @@ export class CardToolRoutes {
     const current = this.currentPolicy(user, agent, frozen);
     const definition = definitionFor(name);
     if (!definition || this.capabilities&&!this.capabilities.allowsTool(user,agent,'tormie-cards',name,schemaHash(definition)) || !current.enabled || !frozen.enabled || !current.tools.includes(name) || !frozen.tools.includes(name) || (name === WRITE_TOOL && (!current.allow_collection_save || !frozen.allow_collection_save))) fail(403, 'card_tool_denied', 'This Agent has no grant for that card tool.');
-    const scope = frozen.current_sources === true && current.scope.kind === 'selected' && current.scope.refs.length === 0 ? frozen.scope : current.scope;
+    const scope = frozen.current_sources === true && current.scope.kind === 'selected' && current.scope.refs.length === 0
+      ? frozen.scope : this.narrowedScope(user, current.scope, frozen.scope, { validateSources: false });
     return { enabled: true, auto_approved: name !== WRITE_TOOL, generation: current.generation, schema_hash: schemaHash(definition), scope };
+  }
+  scopedResearchReadPolicy(user, agent, frozen) {
+    const names = ['tormie_notes_list','tormie_notes_read'];
+    const policies = names.map(name=>this.toolPolicy(user,agent,name,frozen));
+    return { scope: policies[1].scope, tools: policies.map(({generation,schema_hash},index)=>
+      ({connection_id:CARD_CONNECTION_ID,name:names[index],generation,schema_hash})) };
   }
   validateReferences(user, rawScope, refs) {
     const scope = this.scope(user, rawScope);
@@ -125,19 +153,21 @@ export class CardToolRoutes {
     let current;
     try { current = this.currentPolicy(user, agent, frozen); } catch { return []; }
     if (!current.enabled || !frozen.enabled) return [];
-    const terms = String(query).toLowerCase().split(/[\s_\-/]+/u).filter(Boolean);
-    const allCards = /\b(cards?|records?|tormie)\b|卡片|笔记/u.test(String(query).toLowerCase());
+    const intent = String(query).trim().toLowerCase();
+    const terms = intent.split(/[\s_\-/]+/u).filter(term => Array.from(term).length > 1);
+    const allCards = /\b(cards?|records?|tormie)\b|卡片|笔记/u.test(intent);
     return cardToolDefinitions.map((definition, index) => {
       const text = `${definition.name} ${definition.description}`.toLowerCase();
       let score = terms.reduce((count, term) => count + (text.includes(term) ? 1 : 0), 0);
-      const intent=String(query).toLowerCase();
+      if(definition.name==='tormie_notes_stats'&&/\b(count|total|stats|how many)\b|统计|多少|总数/u.test(intent))score+=8;
       if(definition.name==='tormie_eval'&&/eval|calculat|comput|code|统计|计算|代码/u.test(intent))score+=4;
       if(definition.name==='tormie_notes_list'&&/list|all notes|every note|全部|所有|遍历/u.test(intent))score+=3;
       if(definition.name==='tormie_notes_on_date'&&/date|calendar|day|日期|某天/u.test(intent))score+=3;
       if(definition.name==='tormie_notes_related'&&/related|similar|相似|相关/u.test(intent))score+=3;
       return { definition, score: score || (allCards ? 0.5 : 0), index };
     }).filter(({ definition, score }) => score && current.tools.includes(definition.name) && frozen.tools.includes(definition.name) && (definition.name !== WRITE_TOOL || current.allow_collection_save && frozen.allow_collection_save))
-      .sort((a, b) => b.score - a.score || a.index - b.index).slice(0, limit).map(({ definition }) => ({ ...definition, function_name: definition.name, connection_id: CARD_CONNECTION_ID, service: 'Tormie cards', generation: current.generation, schema_hash: schemaHash(definition) }));
+      .sort((a, b) => Number(b.definition.name === intent) - Number(a.definition.name === intent) || b.score - a.score || a.index - b.index)
+      .slice(0, limit).map(({ definition }) => ({ ...definition, function_name: definition.name, connection_id: CARD_CONNECTION_ID, service: 'Tormie cards', generation: current.generation, schema_hash: schemaHash(definition) }));
   }
   narrowedScope(user, granted, requested, options) {
     if (requested === undefined) return this.scope(user, granted, options);
@@ -146,14 +176,30 @@ export class CardToolRoutes {
     if (scope.kind !== 'selected' || scope.refs.some(ref => !granted.refs.some(allowed => allowed.record_id === ref.record_id && allowed.version === ref.version))) fail(403, 'card_scope_denied', 'A call can only narrow the Agent’s saved card scope.');
     return scope;
   }
-  async invokeTool({ user, agent = 'tormie', name, arguments: args = {}, frozen, expected_generation, expected_schema_hash, scope, key, runId, approved = false, signal, excludedSources = [] }) {
+  async invokeTool({ user, agent = 'tormie', name, arguments: args = {}, frozen, expected_generation, expected_schema_hash, scope, key, runId, approved = false, signal, resultBudget, excludedSources = [], noteResearchScope }) {
     const policy = this.toolPolicy(user, agent, name, frozen);
     if (expected_generation !== undefined && expected_generation !== policy.generation || expected_schema_hash !== undefined && expected_schema_hash !== policy.schema_hash) fail(409, 'tool_permission_changed', 'The card tool grant or schema changed.');
     if (name === WRITE_TOOL && approved !== true) fail(403, 'card_approval_required', 'Review this exact collection save before approving it.');
     const authorizedScope = { ...this.narrowedScope(user, policy.scope, scope,{validateSources:name!=='tormie_notes_stats'}), agent_id: agent, policy_generation: policy.generation };
-    const result = await this.executor.execute(user, name, args, { scope: authorizedScope, budget: cardToolBudget(name), key, runId, allowCollectionSave: name === WRITE_TOOL && approved === true, signal, excludedSources });
+    const result = await this.executor.execute(user, name, args, { scope: authorizedScope, budget: Math.min(resultBudget ?? Infinity, cardToolBudget(name)), key, runId, allowCollectionSave: name === WRITE_TOOL && approved === true, signal, excludedSources, noteResearchScope });
     this.toolPolicy(user, agent, name, frozen);
     return result;
+  }
+  readKnowledge(user, input) {
+    const schema = knowledgeInputs.get(input.name);
+    if (!schema) fail(403, 'scope_denied', 'This token allows only note search and exact text reads.');
+    if (Object.keys(input).some(field => field !== 'name' && field !== 'arguments')) {
+      fail(400, 'invalid_card_arguments', 'Use the documented tool name and arguments.');
+    }
+    const parsed = schema.safeParse(input.arguments);
+    if (!parsed.success) fail(400, 'invalid_card_arguments', 'Use the documented note search or exact read arguments.');
+    if (input.name === 'tormie_notes_read' && parsed.data.requests &&
+      Object.keys(parsed.data).some(field => field !== 'requests' && field !== 'metadata_only')) {
+      fail(400, 'invalid_card_arguments', 'Set exact reference and range fields inside each batch request.');
+    }
+    return this.executor.execute(user, input.name, parsed.data, {
+      scope: { kind: 'library', includeAttachments: false }, budget: cardToolBudget(input.name),
+    });
   }
   async handle(request, response, { path, method, session, json, data, key }) {
     const matched = path.match(/^\/agents\/([^/]+)\/card-tools(?:\/(call))?$/);

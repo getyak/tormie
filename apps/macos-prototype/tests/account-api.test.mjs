@@ -16,6 +16,30 @@ test('shared conversation and explicit per-Agent note policy cross the pinned Ma
  assert.equal(f.calls[0].path,'conversation-agents');assert.equal(f.calls[1].path,'conversation');assert.equal(f.calls[3].options.receipt,'synthetic-policy');
  await assert.rejects(handleAccountAPI({...f,path:'/agents/'+id+'/card-tools',method:'POST',body:{}}));
 });
+test('Markdown workspace owner controls cross only the explicit native account routes', async () => {
+ const f=fixture(),prefix='/agents/'+id+'/workspace';
+ for(const [suffix,method] of [['','GET'],['','PATCH'],['/import/preview','POST'],['/import','POST'],['/export','GET'],
+   ['/bootstrap','POST'],['/enroll','POST'],['/settings','PATCH'],['/restore','POST'],['/heartbeat/sample','POST'],
+   ['/proposals/'+id+'/review','POST'],['/grants','POST'],['/grants/'+id,'DELETE']]){
+  await handleAccountAPI({...f,path:prefix+suffix,method,...(method==='GET'||method==='DELETE'?{}:{body:{},headers:{'Idempotency-Key':'exact-request'}})});
+ }
+ assert.equal(f.calls.length,13);
+ assert.equal(f.calls[10].options.receipt,'exact-request');
+ await assert.rejects(handleAccountAPI({...f,path:prefix+'/context',method:'GET'}));
+ await assert.rejects(handleAccountAPI({...f,path:prefix+'/proposals',method:'POST',body:{}}));
+ await assert.rejects(handleAccountAPI({...f,path:prefix+'/grants',method:'POST',body:{token:'caller-supplied'}}));
+ assert.equal(f.calls.length,13);
+});
+test('the verified Mac bridge returns only the one-time external workspace grant on issuance', async () => {
+ const f=fixture(),prefix='/agents/'+id+'/workspace';
+ const token='tmk_'+'A'.repeat(43);
+ f.account.signedInRequest=async()=>({grant:{id},token});
+ const issued=await handleAccountAPI({...f,path:prefix+'/grants',method:'POST',body:{name:'Synthetic recipient'}});
+ assert.equal(issued.token,token);
+ await assert.rejects(handleAccountAPI({...f,path:prefix+'/grants',method:'GET'}),{status:502});
+ f.account.signedInRequest=async()=>({grant:{id},token:'tms_'+'B'.repeat(43)});
+ await assert.rejects(handleAccountAPI({...f,path:prefix+'/grants',method:'POST',body:{name:'Synthetic recipient'}}),{status:502});
+});
 test('adapter rejects traversal, authority overrides, auth/token administration and invalid methods before dispatch',async()=>{
  const f=fixture();for(const path of ['https://evil.test/messages','//evil.test/messages','/records/../tokens','/records/%2e%2e/tokens','/tokens','/auth/refresh','/auth/exchange','/messages?owner='+id,'/messages?access_token=secret','/messages?limit=1&limit=2','/messages#x'])await assert.rejects(handleAccountAPI({...f,path,method:'GET'}));
  await assert.rejects(handleAccountAPI({...f,path:'/messages',method:'PUT',body:{}}));
@@ -107,4 +131,80 @@ test('image detail previews cross the native account bridge as bounded owned bin
  assert.equal(f.calls[2].path,'assets/'+id+'/preview?size=1600');
  for(const path of ['/assets/'+id+'/preview?size=1','/assets/'+id+'/preview?size=480&size=960','/assets/'+id+'/preview?owner='+id,'/assets/'+id+'/preview?q=private'])await assert.rejects(handleAccountAPI({...f,path,method:'GET'}));
  assert.equal(f.calls.length,3);
+});
+
+test('pinned Mac account bridge forwards keyword and date filters only to records GET', async () => {
+ const f=fixture();
+ const params = new URLSearchParams({q:'北京旅行',match:'keywords',captured_from:'2026-11-25T00:00:00.000Z',captured_before:'2026-11-26T00:00:00.000Z'});
+ await handleAccountAPI({...f,path:'/records?'+params});
+ assert.deepEqual([...new URLSearchParams(f.calls[0].path.split('?')[1])],[...params]);
+ await assert.rejects(handleAccountAPI({...f,path:'/messages?'+params}),{status:400});
+ await assert.rejects(handleAccountAPI({...f,path:'/messages?captured_from=2026-11-25T00%3A00%3A00Z'}),{status:400});
+ await assert.rejects(handleAccountAPI({...f,path:'/records?'+params+'&captured_from=2026-11-24T00%3A00%3A00Z'}),{status:400});
+ assert.equal(f.calls.length,1);
+});
+
+test('account query fields belong to the exact route and method that consume them', async () => {
+ const f=fixture();
+ const discussion='/conversations/card-context?record_id='+id+'&version=1&coordinate=original_text&agent_id=tormie';
+ await handleAccountAPI({...f,path:discussion+'&reuse_across_agents=true'});
+ assert.equal(f.calls[0].path,discussion.slice(1)+'&reuse_across_agents=true');
+ await handleAccountAPI({...f,path:'/messages?conversation_id='+id+'&around='+id+'&limit=50'});
+ for(const [path,method] of [
+  [discussion+'&reuse_across_agents=true&reuse_across_agents=false','GET'],
+  ['/conversations?reuse_across_agents=true','GET'],
+  ['/records?include_replies=true','POST'],
+  ['/auth/session?limit=1','GET'],
+  ['/records?agent_id=tormie','GET'],
+ ])await assert.rejects(handleAccountAPI({...f,path,method}),{status:400});
+ assert.equal(f.calls.length,2);
+});
+
+test('Library entities keep their first and subsequent pages through the Mac bridge', async () => {
+ const f=fixture();
+ const path='/library/entities/'+id;
+ for(const query of ['limit=24','limit=24&cursor=next-page'])await handleAccountAPI({...f,path:path+'?'+query});
+ assert.deepEqual(f.calls.map(call=>call.path),[path.slice(1)+'?limit=24',path.slice(1)+'?limit=24&cursor=next-page']);
+});
+
+test('the account bridge limits shared citation previews to one exact owned source', async () => {
+ const f=fixture();
+ const path='/card-tools/call', method='POST';
+ const ref={record_id:id,version:2};
+ const body={name:'tormie_notes_read',arguments:{...ref,coordinate:'original_text',offset:0,length:3000},scope:{kind:'selected',refs:[ref]}};
+ await handleAccountAPI({...f,path,method,body});
+ assert.deepEqual(f.calls[0].options.body,body);
+ const laterPassage={...body,arguments:{...body.arguments,offset:3147}};
+ await handleAccountAPI({...f,path,method,body:laterPassage});
+ assert.deepEqual(f.calls[1].options.body,laterPassage);
+ await assert.rejects(handleAccountAPI({...f,path,method,body:laterPassage,epoch:8}),{status:409});
+ for(const rejected of [
+  {...body,name:'tormie_collection_save',approved:true},
+  {...body,scope:{kind:'library'}},
+  {...body,scope:{kind:'selected',refs:[ref,{...ref,version:3}]}},
+  {...body,scope:{kind:'selected',refs:[{...ref,version:3}]}},
+  {...body,scope:{...body.scope,includeAttachments:true}},
+  {...body,arguments:{...body.arguments,requests:[ref]}},
+  {...body,arguments:{...body.arguments,length:3001}},
+  {...body,arguments:{...body.arguments,offset:-1}},
+  {...body,arguments:{...body.arguments,offset:1.5}},
+  {...body,arguments:{...body.arguments,offset:1024*1024+1}},
+ ])await assert.rejects(handleAccountAPI({...f,path,method,body:rejected}),{status:400});
+ assert.equal(f.calls.length,2);
+});
+
+test('note update review and confirmation cross the pinned Mac account with a stable receipt', async () => {
+  const f = fixture();
+  const message = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+  const preview = '/messages/' + message + '/note-edit';
+  const apply = '/records/' + id + '/note-edit';
+  const body = { message_id: message, expected_version: 2 };
+  await handleAccountAPI({ ...f, path: preview });
+  await handleAccountAPI({ ...f, path: apply, method: 'POST', body, headers: { 'idempotency-key': 'note-edit:' + message } });
+  assert.deepEqual(f.calls.map(call => ({ path: call.path, epoch: call.epoch, receipt: call.options.receipt, body: call.options.body })), [
+    { path: preview.slice(1), epoch: 7, receipt: undefined, body: undefined },
+    { path: apply.slice(1), epoch: 7, receipt: 'note-edit:' + message, body },
+  ]);
+  await assert.rejects(handleAccountAPI({ ...f, path: apply, method: 'PATCH', body }), { status: 404 });
+  await assert.rejects(handleAccountAPI({ ...f, path: apply, method: 'POST', body, epoch: 8 }), { status: 409 });
 });

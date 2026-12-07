@@ -105,6 +105,30 @@ test('an idle account poll does not rewrite the record cache or republish the wo
   assert.equal(disk.cloudSync.cursor, '1');
 });
 
+test('an explicit sync waits for the existing same-account sync and its saved changes', async t => {
+  const f=fixture(t), {account}=f;
+  await account.login({email:'a@example.test',password:'synthetic'});
+  await settled(account);
+  const next=f.record(f.users['a@example.test'],'Synthetic refresh from another client');
+  f.add(f.users['a@example.test'],next);
+  const release=deferred(),entered=deferred();
+  account.request=async(origin,path,input)=>{
+    if(path.startsWith('sync?')){entered.resolve();await release.promise;}
+    return f.request(origin,path,input);
+  };
+  const before=f.calls.filter(call=>call.path.startsWith('sync?')).length;
+  const background=account.synchronize();
+  await entered.promise;
+  let completed=false;
+  const manual=account.synchronize().then(()=>{completed=true;});
+  await Promise.resolve();
+  assert.equal(completed,false);
+  release.resolve();
+  await Promise.all([background,manual]);
+  assert.equal(f.calls.filter(call=>call.path.startsWith('sync?')).length,before+1);
+  assert.equal(account.store.data.records[0].id,next.id);
+});
+
 test('late login and one-use callback cannot resurrect a signed-out/replaced account', async t => {
   const f = fixture(t); await f.account.start();
   const gate = f.gateLogin('a@example.test'); const old = f.account.login({ email: 'a@example.test', password: 'synthetic' }); await tick();
@@ -131,8 +155,10 @@ test('latest bootstrap and sync replay preserve newer versions, exact originals 
 test('outbox is owner-bound and lost acknowledgements replay one stable creation', async t => {
   const f = fixture(t); const a = f.users['a@example.test'];
   await f.account.login({ email: a.email, password: 'synthetic' }); await settled(f.account); const aStore = f.account.store;
-  f.offline(true); const record = { id: randomUUID(), text: 'Local original kept exactly.\n', version: 1, versions: [], createdAt: '2026-11-09T03:00:00Z' }; aStore.data.records.push(record); f.account.queueCapture(record); await settled(f.account);
-  assert.equal(aStore.data.outbox.length, 1); await f.account.signOut();
+  f.offline(true); const record = { id: randomUUID(), text: 'Local original kept exactly.\n#Home Projects/Tormie', tags: ['#Home Projects/Tormie'], version: 1, versions: [], createdAt: '2026-11-09T03:00:00Z' }; aStore.data.records.push(record); f.account.queueCapture(record); await settled(f.account);
+  assert.equal(aStore.data.outbox.length, 1);
+  assert.deepEqual(aStore.data.outbox[0].payload.tags, record.tags);
+  await f.account.signOut();
   f.offline(false); await f.account.login({ email: 'b@example.test', password: 'synthetic' }); await settled(f.account);
   assert.equal(f.account.store.data.records.length, 0); assert.equal(f.states.get(f.users['b@example.test'].id).inserts, 0);
   await f.account.signOut(); f.loseAck(); await f.account.login({ email: a.email, password: 'synthetic' }); await settled(f.account);

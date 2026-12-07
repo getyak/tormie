@@ -23,6 +23,8 @@ HERE = pathlib.Path(__file__).resolve().parent
 REPO = HERE.parents[3]
 GUARD = pathlib.Path.home() / '.local/bin/dev-ios-session'
 QA_BUNDLE = os.environ.get('TORMIE_QA_BUNDLE', 'com.tormie.qa.get366')
+PRODUCT04_TEST = 'testPRODUCT04CrossClientSync'
+SERVICE_STARTUP_SECONDS = 120
 if not QA_BUNDLE.startswith('com.tormie.qa.') or not QA_BUNDLE.replace('.', '').isalnum():
     raise SystemExit('Use an isolated com.tormie.qa.* bundle identifier.')
 
@@ -45,7 +47,7 @@ def validate_selected_tests(selected):
 
 def validate_test_summary(data, selected):
     methods = set(re.findall(r'^\s*func\s+(test\w+)\s*\(', (HERE / 'UITests.swift').read_text(), re.MULTILINE))
-    expected = len(set(selected)) if selected else len(methods)
+    expected = len(set(selected)) if selected else len(methods - {PRODUCT04_TEST})
     allowed_skips = 0 if selected else 4  # Existing optional real-provider checks only.
     passed = data.get('passedTests', 0)
     skipped = data.get('skippedTests', 0)
@@ -161,7 +163,7 @@ def source_names(revision):
     return sorted(name for name in names if name.endswith('.swift') and name not in ['Tormie.swift', 'TormieReleaseApp.swift'])
 
 
-def prepare(root, revision, phase):
+def prepare(root, revision, phase, *, product04=False):
     # Keep baseline/current generated sources separate, including files removed
     # from a later revision. Earlier phase evidence must remain inspectable.
     sources = root / f'qa-src-{phase}'
@@ -170,6 +172,7 @@ def prepare(root, revision, phase):
     for name in names:
         text = source_text(name, revision)
         text = text.replace('@Environment(\\.accessibilityReduceMotion) private var reduceMotion', 'private var reduceMotion: Bool { ProcessInfo.processInfo.environment["TORMIE_QA_REDUCE_MOTION"] == "1" || UIAccessibility.isReduceMotionEnabled }')
+        text = text.replace('@Environment(\\.accessibilityReduceTransparency) private var reduceTransparency', 'private var reduceTransparency: Bool { ProcessInfo.processInfo.environment["TORMIE_QA_REDUCE_TRANSPARENCY"] == "1" || UIAccessibility.isReduceTransparencyEnabled }')
         if name == 'SystemCaptureCore.swift':
             text = text.replace('  static func live() throws -> Self {', """  static func live() throws -> Self {
     if ProcessInfo.processInfo.environment["TORMIE_QA_SYSTEM_JOURNAL"] == "1" {
@@ -177,10 +180,11 @@ def prepare(root, revision, phase):
     }""", 1)
         if name == 'LiveSheets.swift':
             # Feed the generated photo to the same staging path as Files/Photos.
-            text = text.replace('if startWithPhotos {\n', """if ProcessInfo.processInfo.environment["TORMIE_QA_IMPORT_PHOTO"] == "1",
-          stagedAttachment == nil {
-          await attach(URL(fileURLWithPath: QAMetrics.root + "/synthetic-image.png"))
-          await attach(URL(fileURLWithPath: QAMetrics.root + "/synthetic-portrait.png"))
+            text = text.replace('if startWithPhotos {\n', """let fixture = ProcessInfo.processInfo.environment["TORMIE_QA_IMPORT_PHOTO"]
+          ?? (QAMetrics.product04PhotoImport ? "synthetic" : nil)
+        if let fixture, ["synthetic", "capture-retry"].contains(fixture), stagedAttachment == nil {
+          await attach(URL(fileURLWithPath: QAMetrics.root + "/" + fixture + "-image.png"))
+          await attach(URL(fileURLWithPath: QAMetrics.root + "/" + fixture + "-portrait.png"))
         } else if startWithPhotos {
 """, 1)
         if name == 'LiveRecordCard.swift':
@@ -190,6 +194,18 @@ def prepare(root, revision, phase):
             text = text.replace('TapGesture(count: 2).onEnded { onEdit() }', 'TapGesture(count: 2).onEnded { QAMetrics.mark("double-tap"); onEdit() }')
             text = text.replace('exclusively(before: TapGesture(count: 1).onEnded {', 'exclusively(before: TapGesture(count: 1).onEnded {\n          QAMetrics.mark("single-tap");')
         if name == 'LiveWorkspace.swift':
+            text = text.replace('var readingWidth = false', 'var readingWidth = false\n  var qaBubbleSample = ""', 1)
+            text = text.replace('ChatMessageSurface(fromUser: false, readingWidth: readingWidth) {', '''let qaBubbleSample = text == "SYNTHETIC quick reply." ? "short"
+      : text.hasPrefix("SYNTHETIC architecture answer.") ? "reading" : ""
+    ChatMessageSurface(fromUser: false, readingWidth: readingWidth, qaBubbleSample: qaBubbleSample) {''', 1)
+            text = text.replace('.frame(maxWidth: readingWidth ? 680 : nil, alignment: .leading)', '''.frame(maxWidth: readingWidth ? 680 : nil, alignment: .leading)
+        .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { width in
+          if !qaBubbleSample.isEmpty { QAMetrics.mark("assistant-bubble-width", ["sample": qaBubbleSample, "width": width]) }
+        }''', 1)
+            text = text.replace(
+                'private func presentShare(_ document: ShareCardDocument, owner: WorkspaceIdentity?, session: UUID) {',
+                'private func presentShare(_ document: ShareCardDocument, owner: WorkspaceIdentity?, session: UUID) {\n'
+                '    QAMetrics.mark("record-share-request", ["ownerMatches": owner != nil && owner == store.identity, "sessionMatches": session == store.writingSessionID])', 1)
             # Drive the UIKit notification in the generated QA app. The
             # simulator's framebuffer screenshot does not deliver that event.
             text = text.replace('content.overlay(alignment: .bottomTrailing) {\n      if let suggestion',
@@ -216,7 +232,7 @@ def prepare(root, revision, phase):
                 section = text[start:end].replace('scrollToBottom(proxy)', 'QAMetrics.mark("chat-settlement-execute"); scrollToBottom(proxy)')
                 text = text[:start] + section + text[end:]
             text = text.replace('Button(action: action) {', 'Button { QAMetrics.mark("return-latest"); action() } label: {')
-            text = text.replace('latest.update(distance: new.offset, viewport: new.viewportHeight - new.topInset - new.bottomInset)', 'latest.update(distance: new.offset, viewport: new.viewportHeight - new.topInset - new.bottomInset)\n      QAMetrics.mark("records-scroll", ["offset": new.offset, "height": new.viewportHeight, "top": new.topInset, "bottom": new.bottomInset, "visible": latest.visible])')
+            text = text.replace('latest.update(distance: new.offset, viewport: new.viewportHeight - new.topInset - new.bottomInset)', 'latest.update(distance: new.offset, viewport: new.viewportHeight - new.topInset - new.bottomInset)\n      QAMetrics.recordsGeometry(offset: new.offset, height: new.viewportHeight, top: new.topInset, bottom: new.bottomInset, visible: latest.visible)')
             text = text.replace('private func changePage(_ next: Int) {', 'private func changePage(_ next: Int) {\n    QAMetrics.mark("page-request", ["next": next])')
             text = text.replace('.onChange(of: tab) { _, _ in stopVoiceForNavigation();', '.onChange(of: tab) { _, next in QAMetrics.mark("page-changed", ["next": next]); stopVoiceForNavigation();')
             text = text.replace('.onChange(of: tab) { _, next in stopVoiceForNavigation();', '.onChange(of: tab) { _, next in QAMetrics.mark("page-changed", ["next": next]); stopVoiceForNavigation();')
@@ -238,13 +254,13 @@ def prepare(root, revision, phase):
             # Production attempt/owner guards, manifests, controller, UIKit tracking
             # and the durable original-message path remain in use.
             text = text.replace('let permitted = await AVAudioApplication.requestRecordPermission()',
-                'let permitted = await QAMetrics.chatVoicePermission()')
+                'let permitted = await QAMetrics.voicePermission()')
             text = text.replace('let attempt = startAttempt.begin(ownerKey: owner.storageKey)',
                 'let attempt = startAttempt.begin(ownerKey: owner.storageKey)\n    if QAMetrics.chatVoiceStandIn { QAMetrics.chatVoiceAttempt = attempt }')
             text = text.replace('try AVAudioSession.sharedInstance().setCategory(.record, mode: .measurement)',
-                'if QAMetrics.chatVoiceStandIn {\n        try Data(("SYNTHETIC recorder stand-in " + draft.id.uuidString).utf8).write(to: url, options: .atomic)\n        selectedID = draft.id; startedAt = Date(); recording = true; drafts.insert(draft, at: 0)\n        QAMetrics.mark("chat-voice-started", ["id": draft.id.uuidString]); return\n      }\n      try AVAudioSession.sharedInstance().setCategory(.record, mode: .measurement)')
+                'if QAMetrics.offlineVoiceStandIn {\n        try QAMetrics.writeOfflineVoiceFixture(to: url)\n        selectedID = draft.id; startedAt = Date(); recording = true; drafts.insert(draft, at: 0)\n        QAMetrics.mark("offline-voice-started", ["id": draft.id.uuidString.lowercased()]); return\n      }\n      if QAMetrics.chatVoiceStandIn {\n        try Data(("SYNTHETIC recorder stand-in " + draft.id.uuidString).utf8).write(to: url, options: .atomic)\n        selectedID = draft.id; startedAt = Date(); recording = true; drafts.insert(draft, at: 0)\n        QAMetrics.mark("chat-voice-started", ["id": draft.id.uuidString]); return\n      }\n      try AVAudioSession.sharedInstance().setCategory(.record, mode: .measurement)')
             text = text.replace('guard let engine else { return }',
-                'guard let engine else {\n      if QAMetrics.chatVoiceStandIn, recording, let owner = identity, let id = selectedID {\n        duration = startedAt.map { max(0, Date().timeIntervalSince($0)) } ?? 0; recording = false; startedAt = nil\n        try? storage.finish(identity: owner, id: id); reload()\n        let draft = try? storage.load(identity: owner, id: id)\n        let bytes = draft.flatMap { try? Data(contentsOf: storage.audioURL(identity: owner, draft: $0)) }\n        QAMetrics.mark("chat-voice-stopped", ["id": id.uuidString, "recording": recording, "starting": starting, "phase": draft?.phase ?? "missing", "bytesRetained": bytes == Data(("SYNTHETIC recorder stand-in " + id.uuidString).utf8), "attemptAccepted": QAMetrics.chatVoiceAttempt.map { startAttempt.accepts($0, ownerKey: owner.storageKey) } ?? false])\n      }; return\n    }')
+                'guard let engine else {\n      if QAMetrics.offlineVoiceStandIn, recording, let owner = identity, let id = selectedID {\n        duration = startedAt.map { max(0, Date().timeIntervalSince($0)) } ?? 0; recording = false; startedAt = nil\n        do { try storage.finish(identity: owner, id: id); reload() }\n        catch { self.error = "The synthetic recording could not be finalized." }\n        return\n      }\n      if QAMetrics.chatVoiceStandIn, recording, let owner = identity, let id = selectedID {\n        duration = startedAt.map { max(0, Date().timeIntervalSince($0)) } ?? 0; recording = false; startedAt = nil\n        try? storage.finish(identity: owner, id: id); reload()\n        let draft = try? storage.load(identity: owner, id: id)\n        let bytes = draft.flatMap { try? Data(contentsOf: storage.audioURL(identity: owner, draft: $0)) }\n        QAMetrics.mark("chat-voice-stopped", ["id": id.uuidString, "recording": recording, "starting": starting, "phase": draft?.phase ?? "missing", "bytesRetained": bytes == Data(("SYNTHETIC recorder stand-in " + id.uuidString).utf8), "attemptAccepted": QAMetrics.chatVoiceAttempt.map { startAttempt.accepts($0, ownerKey: owner.storageKey) } ?? false])\n      }; return\n    }')
 
         if name == 'ChatComposerMedia.swift':
             text = text.replace('func prepare(localURL: URL?, durationHint: Double?) async {',
@@ -266,6 +282,11 @@ def prepare(root, revision, phase):
                 'case .cancelled, .failed:\n      QAMetrics.mark("waveform-cancelled")\n      pendingPosition')
 
         if name == 'WorkspaceStore.swift':
+            if product04:
+                checkpoint = 'try await cache.save(state, revision: diskRevision)\n'
+                if text.count(checkpoint) != 1:
+                    raise RuntimeError('Expected a single durable workspace checkpoint for Product Eval instrumentation.')
+                text = text.replace(checkpoint, checkpoint + '      QAMetrics.saveProduct04Outbox(state.pending.items)\n', 1)
             # Count each reference invocation in the generated QA client only.
             # Log identity/version, never the record's original text or draft.
             reference_entry = ('func referenceRecord(_ record: ServiceRecord) {\n'
@@ -285,6 +306,17 @@ def prepare(root, revision, phase):
             text = text.replace('@objc private func clearReveal() {', '@objc private func clearReveal() {\n    QAMetrics.mark("row-tap-reset", ["id": recordID ?? ""])')
             text = text.replace('let velocity = pan.velocity(in: pan.view)', 'let velocity = pan.velocity(in: pan.view)\n    QAMetrics.mark("row-gate-begin", ["id": recordID ?? "", "x": velocity.x, "y": velocity.y, "nativeSwiped": cell?.configurationState.isSwiped ?? false])')
             text = text.replace('direction.revealed = cell != nil && revealOwner?.cell === cell', 'direction.revealed = cell != nil && revealOwner?.cell === cell\n      QAMetrics.mark("row-touch", ["id": recordID ?? "", "revealed": direction.revealed])')
+        if name == 'ShareCardStudio.swift':
+            text = text.replace('    switch destination {\n    case .wechat: handoffStatus = "Quote copied.', '''    if QAMetrics.observeLocalSharing {
+      QAMetrics.mark("share-pasteboard", ["text": UIPasteboard.general.string ?? ""])
+    }
+    switch destination {
+    case .wechat: handoffStatus = "Quote copied.''', 1)
+            text = text.replace('          export = payload', '''          if QAMetrics.observeLocalSharing, let file = payload.files.first, let bytes = try? Data(contentsOf: file) {
+            let evidence = URL(fileURLWithPath: QAMetrics.root + "/share-" + QAMetrics.run + ".png")
+            try? bytes.write(to: evidence, options: .atomic)
+          }
+          export = payload''', 1)
         if name == 'ServiceClient.swift':
             # QA-only conversation routing keeps real test-account sends in an
             # explicitly isolated conversation. Release clients are unchanged.
@@ -358,6 +390,11 @@ def seed_image(root, config):
     (root / 'synthetic-image.png').write_bytes(capture)
     command(['sips', '-Z', '960', '-r', '90', root / 'synthetic-image.png',
              '--out', root / 'synthetic-portrait.png'], stdout=subprocess.DEVNULL)
+    # This scenario needs fresh originals even after the standard capture cases upload the same images.
+    for name in ('image', 'portrait'):
+        original = (root / f'synthetic-{name}.png').read_bytes()
+        (root / f'capture-retry-{name}.png').write_bytes(
+            original[:-12] + chunk(b'tEXt', b'Synthetic fixture\0offline capture retry') + original[-12:])
     command(['sips', '-Z', '960', '-s', 'format', 'heic', root / 'synthetic-image.png',
              '--out', root / 'synthetic-system.HEIC'], stdout=subprocess.DEVNULL)
     auth = json.loads((root / 'synthetic-auth.json').read_text())
@@ -374,7 +411,9 @@ def seed_image(root, config):
 
 
 def run(args):
-    validate_selected_tests(getattr(args, 'only', []))
+    only = getattr(args, 'only', [])
+    validate_selected_tests(only)
+    product04 = PRODUCT04_TEST in only
     jobs = build_jobs(os.environ)
     root = pathlib.Path(args.artifact).resolve()
     if not root.is_dir() or any(c in str(root) for c in [' ', ',', '\n', '"', '\\']):
@@ -387,18 +426,38 @@ def run(args):
     if shutil.disk_usage(root).free < 10 * 1024**3:
         raise SystemExit('Below the 10 GiB resource floor; reclaim proven disposable artifacts first.')
     reserve_phase(root, args.phase)
-    prepare(root, args.source_ref, args.phase)
+    prepare(root, args.source_ref, args.phase, product04=product04)
+    ffmpeg = shutil.which(os.environ.get('TORMIE_FFMPEG_PATH') or 'ffmpeg')
+    if not ffmpeg or not pathlib.Path(ffmpeg).is_absolute():
+        raise RuntimeError('Synthetic voice checks require FFmpeg. Install it or set TORMIE_FFMPEG_PATH to its absolute path.')
     config_path = root / 'synthetic-config.json'
     if config_path.exists(): config_path.rename(root / f'synthetic-config-before-{args.phase}-{time.time_ns()}.json')
+    focused_fixture = len(only) == 1 and only[0] in {
+        PRODUCT04_TEST, 'testPRODUCT05CaptureRetriesAreIdempotent', 'testPRODUCT07OfflineLocalSharing',
+        'testProduct22CitationsReturnToSameReadingPosition',
+        'testProduct23SwipedReferenceUsesGrantedTodayAndSpaceContext',
+        'testProduct24ReviewsEditsAndSavesOneNote',
+    }
     # Every child is registered immediately, before the next operation can fail.
     # ExitStack keeps its log open until cleanup has reaped that exact process.
     with contextlib.ExitStack() as cleanup:
+        if product04:
+            cleanup.callback((root / 'product04-sign-in.json').unlink, missing_ok=True)
         server_log = cleanup.enter_context(open(root / f'service-{args.phase}.log', 'x'))
-        server = subprocess.Popen(['node', str(HERE / 'service.mjs'), str(REPO), str(root)], cwd=REPO, stdout=server_log, stderr=subprocess.STDOUT)
+        server = subprocess.Popen(
+            ['node', str(HERE / 'service.mjs'), str(REPO), str(root)], cwd=REPO,
+            env={**os.environ, 'TORMIE_FFMPEG_PATH': ffmpeg, 'TORMIE_QA_PRODUCT04': '1' if product04 else '0',
+                 'TORMIE_QA_SEED_RECORDS': '24' if focused_fixture else '5000'},
+            stdout=server_log, stderr=subprocess.STDOUT,
+        )
         cleanup.callback(finish_process, server, timeout=0, interrupt=True)
-        deadline = time.monotonic() + 15
+        deadline = time.monotonic() + SERVICE_STARTUP_SECONDS
         while not config_path.exists():
-            if server.poll() is not None or time.monotonic() > deadline: raise RuntimeError('Synthetic service did not become ready; inspect its scoped log.')
+            status = server.poll()
+            if status is not None:
+                raise RuntimeError(f'Synthetic service exited before readiness with status {status}. See its scoped log.')
+            if time.monotonic() > deadline:
+                raise RuntimeError(f'Synthetic service startup did not finish in {SERVICE_STARTUP_SECONDS}s. See its scoped log.')
             time.sleep(0.1)
         config = json.loads(config_path.read_text()); seed_image(root, config)
         metadata = {'revision': subprocess.check_output(['git', 'rev-parse', args.source_ref or 'HEAD'], cwd=REPO).decode().strip(), 'phase': args.phase, 'configuration': 'Release -O', 'device': args.device, 'records': config['records'], 'messages': 100, 'synthetic': True, 'instrumentation': 'QA-only touch/action/frame timestamps, weak pager sampling, bounded post-reply native viewport probes; reduced-motion branch injected locally; deterministic meter in synthetic recorder; optional UIKit waveform cancellation in generated QA source only'}
@@ -412,16 +471,32 @@ def run(args):
         with (root / f'metadata-{args.phase}.json').open('x') as metadata_file:
             json.dump(metadata, metadata_file, indent=2)
         base = ['-project', root / 'InteractionQA.xcodeproj', '-scheme', 'InteractionQA', '-configuration', 'Release', '-destination', 'id=' + args.device, '-derivedDataPath', root / 'DerivedData', 'CODE_SIGNING_ALLOWED=NO', 'ONLY_ACTIVE_ARCH=YES']
+        separate_native_session = not args.inside_session
+        build_gate = ([GUARD.with_name('dev-heavy-run'), 'run', '--project', 'tormie', '--kind', 'xcode',
+                       '--task', args.phase, '--'] if separate_native_session else [])
         with open(root / f'build-{args.phase}.log', 'x') as log:
-            command(['/usr/bin/xcodebuild', 'build-for-testing', *base, '-jobs', str(jobs)], stdout=log, stderr=subprocess.STDOUT)
+            command([*build_gate, '/usr/bin/xcodebuild', 'build-for-testing', *base, '-jobs', str(jobs)], stdout=log, stderr=subprocess.STDOUT)
         command(['codesign', '--force', '--sign', '-', root / 'DerivedData/Build/Products/Release-iphonesimulator/InteractionQA.app'])
-        if getattr(args, 'fresh_app', False):
+        if args.fresh_app and not separate_native_session:
             # This exact invocation's isolated QA app only; never erase a device.
             subprocess.run(['xcrun', 'simctl', 'uninstall', args.device, QA_BUNDLE], check=True)
         # Replace only this harness's runner so XCTest cannot reuse a loaded
         # test bundle from an earlier source/phase. The QA app/cache is retained.
-        subprocess.run(['xcrun', 'simctl', 'terminate', args.device, QA_BUNDLE + '.tests.xctrunner'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        subprocess.run(['xcrun', 'simctl', 'uninstall', args.device, QA_BUNDLE + '.tests.xctrunner'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        if not separate_native_session:
+            subprocess.run(['xcrun', 'simctl', 'terminate', args.device, QA_BUNDLE + '.tests.xctrunner'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            subprocess.run(['xcrun', 'simctl', 'uninstall', args.device, QA_BUNDLE + '.tests.xctrunner'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        readers = None
+        if product04:
+            readers_log = cleanup.enter_context(open(root / f'desktop-{args.phase}.log', 'x'))
+            readers = subprocess.Popen(['node', str(HERE / 'product04-desktop.mjs'), str(root), args.phase],
+                cwd=REPO, stdout=readers_log, stderr=subprocess.STDOUT)
+            cleanup.callback(finish_process, readers, timeout=10, interrupt=True)
+            ready = root / f'product04-{args.phase}-desktop-ready.json'
+            deadline = time.monotonic() + 65
+            while not ready.exists():
+                if readers.poll() is not None or time.monotonic() >= deadline:
+                    raise RuntimeError(f'Case 4 desktop readers did not become ready. See desktop-{args.phase}.log.')
+                time.sleep(0.15)
         video = None
         if getattr(args, 'record_video', False):
             video_log = cleanup.enter_context(open(root / f'video-{args.phase}.log', 'x'))
@@ -430,8 +505,24 @@ def run(args):
         diagnostics = args.trace or args.cpu_sample
         previous_pid = current_qa_pid(args.device) if diagnostics else None
         selected = ['-only-testing:InteractionQATests/InteractionQATests/' + name for name in args.only]
+        if not args.only:
+            selected.append('-skip-testing:InteractionQATests/InteractionQATests/' + PRODUCT04_TEST)
         log = cleanup.enter_context(open(root / f'ui-{args.phase}.log', 'x'))
-        test = subprocess.Popen([str(x) for x in ['/usr/bin/xcodebuild', 'test-without-building', *base, '-parallel-testing-enabled', 'NO', '-resultBundlePath', root / f'{args.phase}.xcresult', *selected]], stdout=log, stderr=subprocess.STDOUT)
+        test_arguments = ['/usr/bin/xcodebuild', 'test-without-building', *base, '-parallel-testing-enabled', 'NO',
+                          '-resultBundlePath', root / f'{args.phase}.xcresult', *selected]
+        if separate_native_session:
+            # The desktop readers must open their account before the simulator
+            # session starts. Run only native steps inside the device lease.
+            prepare_runner = '''
+device=$1; bundle=$2; fresh=$3; shift 3
+if [ "$fresh" = yes ]; then xcrun simctl uninstall "$device" "$bundle" || exit "$?"; fi
+xcrun simctl terminate "$device" "$bundle.tests.xctrunner" >/dev/null 2>&1
+xcrun simctl uninstall "$device" "$bundle.tests.xctrunner" >/dev/null 2>&1
+exec "$@"
+'''
+            test_arguments = [GUARD, 'run', '--udid', args.device, '--timeout', '2400', '--', '/bin/sh', '-c', prepare_runner,
+                              'case04-native-test', args.device, QA_BUNDLE, 'yes' if args.fresh_app else 'no', *test_arguments]
+        test = subprocess.Popen([str(argument) for argument in test_arguments], stdout=log, stderr=subprocess.STDOUT)
         cleanup.callback(finish_process, test, timeout=0, interrupt=True)
         trace = sampler = None
         if diagnostics:
@@ -454,6 +545,8 @@ def run(args):
             finish_process(trace, timeout=15, interrupt=True)
             print(json.dumps({'trace_exit_code': trace.returncode, 'trace_log': str(root / f'trace-{args.phase}.log'), 'trace_requires_inspection': True}))
         if result: raise subprocess.CalledProcessError(result, test.args)
+        if readers is not None and readers.wait(timeout=20):
+            raise RuntimeError(f'Case 4 desktop readers failed. See desktop-{args.phase}.log.')
         summary = json.loads(subprocess.check_output(['xcrun', 'xcresulttool', 'get', 'test-results', 'summary',
             '--path', str(root / f'{args.phase}.xcresult'), '--format', 'json']))
         (root / f'{args.phase}-summary.json').write_text(json.dumps(summary, indent=2) + '\n')
@@ -480,7 +573,8 @@ if __name__ == '__main__':
     validate_selected_tests(options.only)
     if not options.phase.replace('-', '').isalnum(): parser.error('phase must contain only letters, numbers and hyphens')
     if not options.device: options.device = subprocess.check_output([str(GUARD), 'select', '--profile', 'primary']).decode().strip()
-    if not options.inside_session:
+    split_desktop_case = PRODUCT04_TEST in options.only and not (options.trace or options.record_video or options.cpu_sample)
+    if not options.inside_session and not split_desktop_case:
         forwarded = sys.argv[1:]
         if '--device' not in forwarded: forwarded += ['--device', options.device]
         sys.exit(subprocess.call([str(GUARD), 'run', '--udid', options.device, '--timeout', '2400', '--', sys.executable, str(pathlib.Path(__file__).resolve()), *forwarded, '--inside-session'], cwd=REPO))

@@ -11,7 +11,7 @@
 .account-settings button {appearance:none;border:1px solid #dfe4da;border-radius:8px;background:#fff;color:#3b4939;font:inherit;font-size:calc(13 / 14 * 1rem);font-weight:500;line-height:1.4;min-height:calc(36 / 14 * 1rem);padding:7px 13px;cursor:pointer;transition:background 130ms ease,border-color 130ms ease;}
 .account-settings button:hover {background:#f4f6f1;border-color:#cbd4c5;}
 .account-settings button:active {background:#edf1e9;}
-.account-settings button:disabled {background:#f1f3ee;color:#697264;border-color:#e7eae2;cursor:default;opacity:1;}
+.account-settings button:is(:disabled,[aria-disabled="true"]) {background:#f1f3ee;color:#697264;border-color:#e7eae2;cursor:default;opacity:1;}
 .account-settings .as-primary {background:var(--as-accent);color:#fff;border-color:var(--as-accent);}
 .account-settings .as-primary:hover {background:#38593e;border-color:#38593e;}
 .account-settings .as-primary:disabled {background:#e7ece3;color:#5d6d56;border-color:#e7ece3;}
@@ -141,3 +141,9 @@
 @media(forced-colors:active) {.account-settings .as-switch {appearance:auto;-webkit-appearance:auto;}.account-settings .as-switch::before {display:none;}}
 
 .account-settings .ad-refresh,.account-settings .ad-signout,.account-settings #ad-signout-others,.account-settings .ad-confirm-action {box-shadow:none;}
+.account-settings .as-developer-form,.account-settings .as-developer-notice {display:grid;gap:12px;margin-top:20px;padding:16px;border:1px solid var(--as-line);border-radius:10px;background:var(--as-field);}
+.account-settings .as-developer-form>button,.account-settings .as-developer-notice>button {justify-self:start;}
+.account-settings .as-developer-form .as-note,.account-settings .as-developer-notice .as-note {margin:0;}
+.account-settings .as-developer-heading {display:flex;align-items:center;justify-content:space-between;gap:16px;}
+.account-settings .as-developer-heading h3 {margin:0;font-size:1rem;font-weight:550;}
+.account-settings [data-developer-token] {font-family:ui-monospace,SFMono-Regular,Menlo,monospace;}

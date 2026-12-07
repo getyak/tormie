@@ -4,6 +4,39 @@ import PhotosUI
 import SwiftUI
 import UniformTypeIdentifiers
 
+private struct RecordWritingSurface<Content: View, Footer: View>: View {
+  @ViewBuilder let content: (CGFloat) -> Content
+  @ViewBuilder let toolbar: () -> Footer
+
+  var body: some View {
+    VStack(spacing: 0) {
+      GeometryReader { geometry in
+        ScrollView { content(geometry.size.height) }
+          .scrollDismissesKeyboard(.interactively)
+          .clipped()
+      }
+      VStack(alignment: .leading, spacing: 0) {
+        Divider()
+        toolbar()
+      }.background(Color(.systemBackground))
+    }
+  }
+}
+
+private struct RecordWritingToolbar<ExtraTools: View>: View {
+  let control: WritingEditorControl
+  @Binding var sourceMode: Bool
+  @ViewBuilder let extraTools: () -> ExtraTools
+
+  var body: some View {
+    HStack(spacing: 8) {
+      WritingTools(control: control, sourceMode: $sourceMode, compact: true)
+      extraTools()
+      Spacer(minLength: 0)
+    }.buttonStyle(.plain).padding(.horizontal, 20)
+  }
+}
+
 struct LiveCaptureSheet: View {
   @Bindable var store: WorkspaceStore
   var startWithAttachment = false
@@ -32,14 +65,9 @@ struct LiveCaptureSheet: View {
   private var writingIsCurrent: Bool { pickerOwner != nil && pickerOwner == store.identity && writingSession == store.writingSessionID }
   var body: some View {
     NavigationStack {
-      VStack(spacing: 0) {
-        GeometryReader { geometry in
-          ScrollView {
-            writingContent(height: geometry.size.height)
-          }
-          .scrollDismissesKeyboard(.interactively)
-          .clipped()
-        }
+      RecordWritingSurface { height in
+        writingContent(height: height)
+      } toolbar: {
         writingToolbar
       }
       .navigationTitle("New Record").navigationBarTitleDisplayMode(.inline).toolbar {
@@ -211,38 +239,33 @@ struct LiveCaptureSheet: View {
       .accessibilityLabel(media.kind == "image" ? "Remove photo \(index + 1)" : "Remove attachment")
   }
 
-  private var writingToolbar: some View {
-    VStack(alignment: .leading, spacing: 0) {
-      Divider()
-      placeRow.padding(.horizontal, 20)
-      HStack(spacing: 8) {
-        WritingTools(control: editorControl, sourceMode: $sourceMode, compact: true)
-        Button { focused = false; choosePhoto = true } label: {
-          Image(systemName: "photo").frame(width: 44, height: 44).contentShape(Rectangle())
-        }.disabled(!canChoosePhotos).accessibilityLabel("Insert image").accessibilityIdentifier("record-insert-image")
-          .accessibilityHint(remainingPhotos == 0 ? "Photo limit reached" : "Select one or more photos")
-        Menu {
-          Button("Files", systemImage: "folder") { focused = false; chooseFile = true }
-        } label: {
-          Image(systemName: "paperclip").frame(width: 44, height: 44).contentShape(Rectangle())
-        }.disabled(stagedAttachment != nil).accessibilityLabel("Insert file").accessibilityIdentifier("record-attach")
-        Button {
-          let owner = store.identity, session = store.writingSessionID
-          location.request { place in
-            guard owner != nil, owner == pickerOwner, owner == store.identity, session == store.writingSessionID else { return }
-            store.recordContext.place = place
-          }
-        } label: {
-          Image(systemName: "location").frame(width: 44, height: 44).contentShape(Rectangle())
-        }.disabled(location.requesting).accessibilityLabel("Add current location")
-          .accessibilityIdentifier("record-insert-location")
-        Spacer(minLength: 0)
-      }.buttonStyle(.plain).disabled(saving || importing || removingAttachment).padding(.horizontal, 20)
-      if let error = location.error {
-        Text(error).font(.footnote).foregroundStyle(.secondary).accessibilityIdentifier("record-location-error")
-          .padding(.horizontal, 20).padding(.bottom, 8)
-      }
-    }.background(Color(.systemBackground))
+  @ViewBuilder private var writingToolbar: some View {
+    placeRow.padding(.horizontal, 20)
+    RecordWritingToolbar(control: editorControl, sourceMode: $sourceMode) {
+      Button { focused = false; choosePhoto = true } label: {
+        Image(systemName: "photo").frame(width: 44, height: 44).contentShape(Rectangle())
+      }.disabled(!canChoosePhotos).accessibilityLabel("Insert image").accessibilityIdentifier("record-insert-image")
+        .accessibilityHint(remainingPhotos == 0 ? "Photo limit reached" : "Select one or more photos")
+      Menu {
+        Button("Files", systemImage: "folder") { focused = false; chooseFile = true }
+      } label: {
+        Image(systemName: "paperclip").frame(width: 44, height: 44).contentShape(Rectangle())
+      }.disabled(stagedAttachment != nil).accessibilityLabel("Insert file").accessibilityIdentifier("record-attach")
+      Button {
+        let owner = store.identity, session = store.writingSessionID
+        location.request { place in
+          guard owner != nil, owner == pickerOwner, owner == store.identity, session == store.writingSessionID else { return }
+          store.recordContext.place = place
+        }
+      } label: {
+        Image(systemName: "location").frame(width: 44, height: 44).contentShape(Rectangle())
+      }.disabled(location.requesting).accessibilityLabel("Add current location")
+        .accessibilityIdentifier("record-insert-location")
+    }.disabled(saving || importing || removingAttachment)
+    if let error = location.error {
+      Text(error).font(.footnote).foregroundStyle(.secondary).accessibilityIdentifier("record-location-error")
+        .padding(.horizontal, 20).padding(.bottom, 8)
+    }
   }
 
   private func cancelImport() { importSession.cancel(); importTask?.cancel(); importing = false }
@@ -325,7 +348,8 @@ struct LiveVoiceSheet: View {
           if capture.recording || capture.starting {
             VoiceRecordingModule(capture: capture, store: store, cancelArmed: false, holding: false,
               locked: true, maximumHeight: max(140, recordingViewport - 48),
-              finish: finishRecording, cancel: { recordingTask?.cancel(); capture.cancel(); dismiss() })
+              finish: finishRecording, cancel: { recordingTask?.cancel(); capture.cancel(); dismiss() },
+              allowAuthorizedOfflineTranscription: true)
           } else {
             TormieCompanion(state: .idle, size: 44, animated: false)
               .frame(maxWidth: .infinity).padding(.top, 24)
@@ -337,7 +361,7 @@ struct LiveVoiceSheet: View {
               Label("Start recording", systemImage: "mic.fill").frame(maxWidth: .infinity, minHeight: 52)
             }.buttonStyle(.borderedProminent).disabled(saving)
             LiveCaptionPreview(capture: capture)
-            VoiceTranscriptionChoice(store: store)
+            VoiceTranscriptionChoice(store: store, allowAuthorizedOffline: true)
           }
           if !capture.recording, !capture.drafts.isEmpty {
             VStack(alignment: .leading, spacing: 8) {
@@ -436,7 +460,7 @@ struct LiveVoiceSheet: View {
       let id = capture.selectedID
       await capture.finish()
       saving = false
-      if capture.selectedID == id { await queueCompleted(transcribe: store.canTranscribeVoice && store.transcribeNewVoice) }
+      if capture.selectedID == id { await queueCompleted() }
     }
   }
   private var completedRecording: some View {
@@ -478,7 +502,7 @@ struct LiveVoiceSheet: View {
       }
     }.padding(.horizontal, 20).padding(.top, 16).padding(.bottom, 24)
   }
-  private func queueCompleted(transcribe: Bool = false) async {
+  private func queueCompleted(transcribe: Bool? = nil) async {
     guard let draft = capture.selected, let url = capture.savedURL, !saving else { return }
     saving = true
     defer { saving = false }
@@ -495,7 +519,7 @@ struct LiveVoiceSheet: View {
   }
   private func saveOriginal(_ draft: AudioDraft, url _: URL) async {
     guard capture.selected?.id == draft.id else { return }
-    await queueCompleted()
+    await queueCompleted(transcribe: false)
   }
 
 }
@@ -528,12 +552,12 @@ struct LiveRecordDetail: View {
       ScrollView {
         VStack(alignment: .leading, spacing: 20) {
           Text(current.capturedAt).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
-          if let place = current.meta?.captureContext?.place { RecordPlaceLabel(place: place) }
+          if let location = current.meta?.captureContext?.savedLocationLabel { RecordPlaceLabel(label: location) }
           if editing {
             TextEditor(text: $draft).font(.body).frame(minHeight: 230)
           } else {
             RecordTaggedText(text: current.text, catalog: current.tags ?? [])
-              .font(.body).lineSpacing(5).textSelection(.enabled)
+              .textSelection(.enabled)
           }
           if let words = current.attachedTranscriptText {
             VStack(alignment: .leading, spacing: 8) {
@@ -705,10 +729,12 @@ struct LiveRecordDetail: View {
             Button("Save version") {
               saving = true
               Task {
-                if await store.edit(record: editingBasis ?? current, text: draft) { editing = false }
+                if let detailSession, await store.edit(record: editingBasis ?? current, text: draft, sessionID: detailSession) {
+                  editing = false
+                }
                 saving = false
               }
-            }.disabled(saving || OriginalText.validate(draft) == nil)
+            }.disabled(saving || !OriginalText.canSaveEdit(draft, hasSavedAttachment: (editingBasis ?? current).assets?.isEmpty == false))
           } else {
             Button("Edit") {
               draft = current.text
@@ -738,11 +764,14 @@ struct LiveSourceSheet: View {
   @Bindable var store: WorkspaceStore
   let source: SourceReference
   var referencedAssets: [ServiceAsset] = []
+  var presentedFromChat = false
+  var noteEditEpoch: UUID? = nil
   @Environment(\.dismiss) private var dismiss
   @State private var original: ServiceRecord?
   @State private var citedVersion: RecordVersion?
   @State private var originalOwner: WorkspaceIdentity?
   @State private var error: String?
+  @State private var draftError: String?
   @State private var loading = true
   @State private var showCurrent = false
   private var currentOriginal: ServiceRecord? {
@@ -764,6 +793,17 @@ struct LiveSourceSheet: View {
           Text("Referenced record · version \(source.version)").font(.headline)
           if !exactText.isEmpty {
             Text(exactText).font(.body).lineSpacing(5).textSelection(.enabled)
+          }
+          if let epoch = noteEditEpoch, epoch == store.connectionOwnerEpoch,
+            store.noteEditDraftAvailable, let original = currentOriginal, original.version == source.version,
+            source.coordinate == nil || source.coordinate == "original_text", let target = original.noteEditSource {
+            Button("Draft note update", systemImage: "square.and.pencil") {
+              do {
+                try store.draftNoteEdit(from: target, epoch: epoch)
+                dismiss()
+              } catch { draftError = error.localizedDescription }
+            }.buttonStyle(.bordered).controlSize(.large).accessibilityIdentifier("source-draft-note-update")
+            if let draftError { Text(draftError).font(.footnote).foregroundStyle(.secondary) }
           }
           ForEach(exactAssets) { asset in
             LiveAssetView(client: store.client, asset: asset, identity: store.identity)
@@ -791,7 +831,12 @@ struct LiveSourceSheet: View {
         }.padding(24)
       }.navigationTitle("Source").navigationBarTitleDisplayMode(.inline).toolbar {
         ToolbarItem(placement: .topBarTrailing) {
-          Button("Done", systemImage: "xmark") { dismiss() }.labelStyle(.iconOnly)
+          if presentedFromChat {
+            Button("Back to chat") { dismiss() }
+              .accessibilityIdentifier("source-return-to-chat")
+          } else {
+            Button("Done", systemImage: "xmark") { dismiss() }.labelStyle(.iconOnly)
+          }
         }
       }
     }.tint(.primary)
@@ -826,6 +871,113 @@ struct LiveSourceSheet: View {
     }
   }
 }
+struct NoteEditReviewPresentation: Identifiable {
+  let message: ServiceMessage
+  let epoch: UUID
+  var id: String { message.id }
+}
+
+struct LiveNoteEditReview: View {
+  @Bindable var store: WorkspaceStore
+  let presentation: NoteEditReviewPresentation
+  @Environment(\.dismiss) private var dismiss
+  @State private var proposal: NoteEditProposal?
+  @State private var savedVersion: Int?
+  @State private var error: String?
+  @State private var loading = true
+  @State private var saving = false
+
+  var body: some View {
+    NavigationStack {
+      ScrollView {
+        VStack(alignment: .leading, spacing: 20) {
+          if store.connectionOwnerEpoch == presentation.epoch {
+            if let version = savedVersion ?? proposal?.appliedVersion {
+              Label("Saved as note version \(version).", systemImage: "checkmark.circle")
+                .accessibilityIdentifier("note-update-saved")
+            } else if let proposal {
+              comparison("Current original · version \(proposal.currentVersion)", words: proposal.currentText)
+              comparison("Suggested wording", words: proposal.text)
+              reviewActions(proposal)
+            } else if loading {
+              ProgressView().accessibilityLabel("Loading note update")
+            } else {
+              WorkspaceStateView(kind: .error, title: "Couldn’t load the note update", message: error,
+                compact: true, actionTitle: "Try again", action: { Task { await load() } })
+            }
+            if proposal != nil, let error { Text(error).font(.footnote).foregroundStyle(.red) }
+          }
+        }.frame(maxWidth: .infinity, alignment: .leading).padding(24)
+      }.navigationTitle("Review note update").navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+          ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() }.disabled(saving) }
+        }
+    }.task { await load() }
+      .onChange(of: store.connectionOwnerEpoch) { _, epoch in
+        if epoch != presentation.epoch { dismiss() }
+      }
+      .interactiveDismissDisabled(saving)
+  }
+
+  private func comparison(_ title: String, words: String) -> some View {
+    VStack(alignment: .leading, spacing: 8) {
+      Text(title).font(.subheadline.weight(.semibold)).accessibilityAddTraits(.isHeader)
+      Text(words.isEmpty ? "No written text" : words).textSelection(.enabled)
+    }.frame(maxWidth: .infinity, alignment: .leading).padding(14)
+      .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 12))
+  }
+
+  @ViewBuilder private func reviewActions(_ proposal: NoteEditProposal) -> some View {
+    if proposal.currentVersion != proposal.baseVersion {
+      Text("This suggestion was drafted for version \(proposal.baseVersion). Request an update for the current version.")
+        .font(.footnote).foregroundStyle(.secondary)
+      if store.noteEditDraftAvailable, !proposal.currentText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+        Button("Draft update for current version") {
+          let source = SourceReference(recordID: proposal.recordId, version: proposal.currentVersion,
+            quote: proposal.currentText, purpose: "reference", coordinate: "original_text")
+          do {
+            try store.draftNoteEdit(from: source, epoch: presentation.epoch)
+            dismiss()
+          } catch { self.error = error.localizedDescription }
+        }.buttonStyle(.bordered).controlSize(.large)
+      }
+    } else if proposal.canSave {
+      Button(saving ? "Saving…" : "Save note version") {
+        saving = true
+        Task { await save(proposal) }
+      }.buttonStyle(.borderedProminent).tint(liveGreen).controlSize(.large).disabled(saving)
+        .accessibilityIdentifier("save-note-update-version")
+    } else {
+      Text("The current version already has these words.").font(.footnote).foregroundStyle(.secondary)
+    }
+  }
+
+  private func load() async {
+    guard store.connectionOwnerEpoch == presentation.epoch else { return }
+    loading = true
+    proposal = nil
+    error = nil
+    defer { loading = false }
+    do { proposal = try await store.reviewNoteEdit(presentation.message, epoch: presentation.epoch) }
+    catch is CancellationError {} catch {
+      if store.connectionOwnerEpoch == presentation.epoch { self.error = error.localizedDescription }
+    }
+  }
+
+  private func save(_ proposal: NoteEditProposal) async {
+    defer { saving = false }
+    error = nil
+    do {
+      savedVersion = try await store.saveNoteEdit(proposal, for: presentation.message, epoch: presentation.epoch).version
+    } catch let request as ServiceRequestError where request.status == 409 &&
+      (request.code == "version_conflict" || request.code == "note_edit_target_changed") {
+      await load()
+    } catch is CancellationError {} catch {
+      if store.connectionOwnerEpoch == presentation.epoch { self.error = error.localizedDescription }
+    }
+  }
+}
+
 struct LiveAssetView: View {
   let client: ServiceClient?
   let asset: ServiceAsset
@@ -951,11 +1103,14 @@ struct LiveAssetView: View {
 struct LiveRecordEditor: View {
   @Bindable var store: WorkspaceStore
   let record: ServiceRecord
+  @State private var owner: WorkspaceIdentity?
+  @State private var editorSession: UUID
   @State private var base: ServiceRecord
   @State private var latest: ServiceRecord?
   @State private var comparing = false
   @State private var loadingLatest = false
   @State private var draft: String
+  @State private var removedPhotos: Set<String> = []
   @State private var saving = false
   @State private var failure: String?
   @State private var confirmDiscard = false
@@ -965,36 +1120,92 @@ struct LiveRecordEditor: View {
   @Environment(\.dismiss) private var dismiss
   init(store: WorkspaceStore, record: ServiceRecord) {
     self.store = store; self.record = record
+    _owner = State(initialValue: store.identity)
+    _editorSession = State(initialValue: store.writingSessionID)
     _draft = State(initialValue: record.text)
     _base = State(initialValue: record)
   }
-  private var changed: Bool { draft != base.text }
+  private var changed: Bool { !draft.utf8.elementsEqual(base.text.utf8) || !removedPhotos.isEmpty }
+  private var isCurrent: Bool { owner != nil && store.identity == owner && store.writingSessionID == editorSession }
+  private var attachments: [ServiceAsset] { (base.assets ?? []).filter { !removedPhotos.contains($0.id) } }
+  private var photos: [ServiceAsset] {
+    attachments.filter(\.isImage)
+  }
+  @ViewBuilder private var savedPhotos: some View {
+    if let owner, isCurrent, !photos.isEmpty {
+      ScrollView(.horizontal) {
+        LazyHStack(spacing: 8) {
+          ForEach(Array(photos.enumerated()), id: \.element.id) { index, photo in
+            LiveImagePreview(client: store.client, identity: owner, asset: photo, height: 72,
+              compact: true, cropsThumbnail: true, opensViewer: true, allowsRetry: true)
+              .frame(width: 96, height: 72)
+              .accessibilityIdentifier("record-edit-photo-" + photo.id)
+              .overlay(alignment: .topTrailing) {
+                Button { removedPhotos.insert(photo.id) } label: {
+                  Image(systemName: "xmark").font(.caption.weight(.semibold))
+                    .frame(width: 26, height: 26).background(.regularMaterial, in: Circle())
+                    .frame(width: 44, height: 44).contentShape(Rectangle())
+                }.buttonStyle(.plain).disabled(saving).accessibilityLabel("Remove photo \(index + 1)")
+              }
+          }
+        }
+      }.frame(height: 72).scrollIndicators(.hidden)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Saved photos")
+    }
+  }
+  private func writingContent(height: CGFloat) -> some View {
+    let attachmentSpace: CGFloat = photos.isEmpty ? 0 : 72 + 16
+    return VStack(alignment: .leading, spacing: 16) {
+      MarkdownEditor(text: $draft, focused: $focused, sourceMode: sourceMode, control: editorControl,
+        accessibilityName: "Edit original record", accessibilityID: "record-edit-draft")
+        .padding(.horizontal, 4)
+        .frame(height: max(120, height - attachmentSpace - 24))
+        .disabled(saving)
+      savedPhotos
+    }.padding(.horizontal, 20).padding(.vertical, 12)
+  }
+
+  private var editStatus: some View {
+    VStack(alignment: .leading, spacing: 4) {
+      if let failure {
+        Text(failure).font(.footnote).foregroundStyle(.red)
+          .fixedSize(horizontal: false, vertical: true)
+          .accessibilityIdentifier("record-edit-error")
+      }
+      if failure != nil {
+        Button(loadingLatest ? "Loading latest version…" : "Compare latest version") {
+          guard isCurrent, let client = store.client else { return }
+          loadingLatest = true
+          Task {
+            defer { loadingLatest = false }
+            do {
+              let loaded = try await client.record(record.id).record
+              guard isCurrent else { return }
+              latest = loaded; comparing = true
+            } catch {
+              if isCurrent { failure = "The latest version couldn’t load. Your draft is still here." }
+            }
+          }
+        }.font(.footnote).frame(minHeight: 44).disabled(loadingLatest || saving)
+      }
+      Text(base.version == 0 ? "Changes save on this device and sync when connected."
+        : "Saving keeps version \(base.version) in your history.")
+        .font(.footnote).foregroundStyle(.secondary)
+    }.padding(.horizontal, 20).padding(.top, 8)
+  }
+
   var body: some View {
     NavigationStack {
-      VStack(alignment: .leading, spacing: 12) {
-        WritingTools(control: editorControl, sourceMode: $sourceMode)
-        MarkdownEditor(text: $draft, focused: $focused, sourceMode: sourceMode, control: editorControl,
-          accessibilityName: "Edit original record", accessibilityID: "record-edit-draft").disabled(saving)
-        if let failure {
-          Text(failure).font(.footnote).foregroundStyle(.red)
-            .fixedSize(horizontal: false, vertical: true)
-            .accessibilityIdentifier("record-edit-error")
-        }
-        if failure != nil {
-          Button(loadingLatest ? "Loading latest version…" : "Compare latest version") {
-            loadingLatest = true
-            Task {
-              do {
-                latest = try await store.client?.record(record.id).record
-                comparing = latest != nil
-              } catch { failure = "The latest version couldn’t load. Your draft is still here." }
-              loadingLatest = false
-            }
-          }.font(.footnote).frame(minHeight: 44).disabled(loadingLatest || saving)
-        }
-        Text("Saving keeps version \(base.version) in your history.")
-          .font(.footnote).foregroundStyle(.secondary)
-      }.padding(20).navigationTitle("Edit record").navigationBarTitleDisplayMode(.inline)
+      RecordWritingSurface { height in
+        writingContent(height: height)
+      } toolbar: {
+        editStatus
+        RecordWritingToolbar(control: editorControl, sourceMode: $sourceMode) {
+          EmptyView()
+        }.disabled(saving)
+      }
+      .navigationTitle("Edit record").navigationBarTitleDisplayMode(.inline)
         .toolbar {
           ToolbarItem(placement: .cancellationAction) {
             Button("Cancel") { if changed { confirmDiscard = true } else { dismiss() } }
@@ -1004,13 +1215,14 @@ struct LiveRecordEditor: View {
             Button {
               saving = true; failure = nil
               Task {
-                if await store.edit(record: base, text: draft) { dismiss() }
+                if await store.edit(record: base, text: draft, removingImages: removedPhotos, sessionID: editorSession) { dismiss() }
                 else { failure = store.error ?? "This version wasn’t saved. Your draft is still here." }
                 saving = false
               }
             } label: {
-              if saving { ProgressView() } else { Text("Save") }
-            }.disabled(saving || !changed || OriginalText.validate(draft) == nil)
+              if saving { ProgressView() } else { Text("Save changes") }
+            }.disabled(!isCurrent || saving || !changed || !OriginalText.canSaveEdit(draft, hasSavedAttachment: !attachments.isEmpty))
+              .buttonStyle(.borderedProminent).tint(liveGreen)
               .accessibilityIdentifier("record-edit-save")
           }
         }.confirmationDialog("Discard your changes?", isPresented: $confirmDiscard, titleVisibility: .visible) {
@@ -1023,13 +1235,33 @@ struct LiveRecordEditor: View {
                 VStack(alignment: .leading, spacing: 20) {
                   Text("Latest · version \(latest.version)").font(.headline)
                   Text(latest.text).textSelection(.enabled)
+                  RecordPhotoGroup(client: store.client, identity: owner, assets: (latest.assets ?? []).filter(\.isImage),
+                    recordID: latest.id)
                   Divider()
                   Text("Your draft").font(.headline)
                   Text(draft).textSelection(.enabled)
-                  Button("Use my draft for the next version") {
-                    base = latest; failure = nil; comparing = false
-                  }.buttonStyle(.borderedProminent)
-                  Text("Review both texts before saving. The latest version will stay in your history.")
+                  if store.pendingTextEditNeedsComparison(base) {
+                    Button("Sync my edits after this version") {
+                      saving = true
+                      Task {
+                        let saved = await store.rebasePendingText(base, after: latest, text: draft,
+                          removingImages: removedPhotos, sessionID: editorSession)
+                        saving = false
+                        comparing = false
+                        if saved { dismiss() }
+                        else { failure = store.error ?? "Your changes couldn’t be saved." }
+                      }
+                    }.buttonStyle(.borderedProminent).disabled(saving || !isCurrent)
+                  } else {
+                    Button("Use my draft for the next version") {
+                      let selected = (base.assets ?? []).filter { removedPhotos.contains($0.id) }
+                      removedPhotos = Set((latest.assets ?? []).filter { photo in
+                        photo.isImage && selected.contains { $0.id == photo.id || (base.version == 0 && $0.representsSameUpload(as: photo)) }
+                      }.map(\.id))
+                      base = latest; failure = nil; comparing = false
+                    }.buttonStyle(.borderedProminent)
+                  }
+                  Text("Review the latest version before saving. It will stay in your history.")
                     .font(.footnote).foregroundStyle(.secondary)
                 }.padding(20)
               }.navigationTitle("Compare versions").navigationBarTitleDisplayMode(.inline)
@@ -1037,7 +1269,12 @@ struct LiveRecordEditor: View {
             }
           }
         }.interactiveDismissDisabled(changed || saving)
-        .task { focused = true }
+        .task {
+          if store.pendingTextEditNeedsComparison(base) {
+            failure = "This note changed on another device. Compare the latest version before syncing your edits."
+          }
+          focused = true
+        }
     }
   }
 }

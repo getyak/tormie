@@ -7,15 +7,182 @@ const { tmpdir } = require('node:os');
 const { join } = require('node:path');
 const { chromium, webkit } = require('playwright');
 const rootPath = join(__dirname, '../..');
+
+test('note update drafts recover media-only slots without reusing a sibling discussion branch', async () => {
+  const { readNoteUpdateDraft } = await import('../../apps/web/account-conversation.mjs');
+  const legacy = 'tormie:card:synthetic-card';
+  const branch = legacy + ':branch:10000000-0000-4000-8000-000000000001';
+  const branchDraft = 'account-note-update:' + branch + ':10000000-0000-4000-8000-000000000002';
+  const mediaOnly = 'account-note-update:' + legacy + ':10000000-0000-4000-8000-000000000003';
+  const entries = new Map([[branchDraft, { text: 'Synthetic independent branch.' }]]);
+  const storage = {
+    keys: async prefix => [...entries.keys()].filter(key => key.startsWith(prefix)),
+    read: async (key, { project } = {}) => {
+      const value = entries.get(key) ?? null;
+      return project ? project(value) : value;
+    },
+  };
+  assert.equal(await readNoteUpdateDraft(storage, legacy), null);
+  assert.deepEqual(await readNoteUpdateDraft(storage, branch), { key: branchDraft, draft: { text: 'Synthetic independent branch.' } });
+  entries.set(mediaOnly + ':media', { attachments: [{ id: 'synthetic-media' }] });
+  assert.deepEqual(await readNoteUpdateDraft(storage, legacy), { key: mediaOnly, draft: {} });
+});
+
+test('a sole exact reference can start and reopen an isolated note update without sending', async t => {
+  const { page, setup } = await fixture(t);
+  const open = () => page.evaluate(async () => {
+    const { createAccountConversation } = await import('/account-conversation.mjs');
+    window.chat = createAccountConversation({ root: document.querySelector('#chat'), drafts, request,
+      getIdentity: () => identity, capabilities: { ai: true, note_edit_proposals: true, focused_card_discussions: true } });
+    await chat.open();
+  });
+  await open();
+  await page.evaluate(async () => {
+    const source = { record_id: ids.record, version: 2, coordinate: 'original_text', quote: 'Exact old original' };
+    await chat.reference(source);
+    const { WorkspaceDrafts } = await import('/workspace-drafts.mjs');
+    const save = WorkspaceDrafts.prototype.save;
+    const gate = new Promise(resolve => { window.releaseNoteUpdate = resolve; });
+    WorkspaceDrafts.prototype.save = async function (key, value) {
+      if (key.startsWith('account-note-update:') && value.noteEditTarget) {
+        window.retainingNoteUpdate = true;
+        await gate;
+      }
+      return save.call(this, key, value);
+    };
+    window.stagingNoteUpdate = chat.draftNoteEdit(source).catch(error => { window.stagingError = error.message; });
+  });
+  await page.waitForFunction(() => window.retainingNoteUpdate || window.stagingError);
+  assert.equal(await page.evaluate(() => window.stagingError), undefined);
+  const input = page.getByRole('textbox', { name: 'Message', exact: true });
+  await page.getByText('Note update target', { exact: true }).waitFor();
+  assert.equal(await input.inputValue(), 'Draft updated wording for this note based on what we just found.');
+  assert.equal(await page.evaluate(() => calls.some(call => call.path === '/messages')), false);
+  await page.evaluate(async () => { window.releaseNoteUpdate(); await window.stagingNoteUpdate; });
+
+  await page.reload();
+  await setup();
+  await open();
+  assert.equal(await input.inputValue(), 'Draft updated wording for this note based on what we just found.');
+  const target = page.locator('.conversation-reference').filter({ hasText: 'Note update target' });
+  assert.equal(await target.locator('.sent-source').getAttribute('data-source-version'), '2');
+  const retained = await page.evaluate(async () => (await drafts.read('account-conversation:tormie')).references);
+  assert.deepEqual(retained.map(({ version, quote }) => [version, quote]), [[2, 'Exact old original']]);
+  assert.equal(await page.evaluate(() => calls.some(call => call.path === '/messages')), false);
+});
+
+test('note update guards inspect retained media without opening its original bytes', async t => {
+  const { page } = await fixture(t);
+  const result = await page.evaluate(async () => {
+    const { createAccountConversation, readNoteUpdateDraft } = await import('/account-conversation.mjs');
+    window.chat = createAccountConversation({ root: document.querySelector('#chat'), drafts, request,
+      getIdentity: () => identity, capabilities: { ai: true, note_edit_proposals: true } });
+    await chat.open();
+    const bytes = new Uint8Array(3 * 1024 * 1024);
+    bytes.fill(53);
+    const attachment = { ...media(), blob: new Blob([bytes], { type: 'audio/wav' }) };
+    const mediaKey = 'account-conversation-media:tormie';
+    const branch = 'account-note-update:tormie:' + crypto.randomUUID();
+    await drafts.save(mediaKey, { attachments: [attachment] });
+    await drafts.save(branch + ':media', { attachments: [attachment] });
+
+    let copiedBytes = 0;
+    const arrayBuffer = Blob.prototype.arrayBuffer;
+    Blob.prototype.arrayBuffer = function () { copiedBytes += this.size; return arrayBuffer.call(this); };
+    let guard, retained;
+    try {
+      await chat.draftNoteEdit({ record_id: ids.record, version: 2, coordinate: 'original_text', quote: 'Exact source' });
+    } catch (error) {
+      guard = error.code;
+    }
+    try { retained = await readNoteUpdateDraft(drafts, 'tormie'); }
+    finally { Blob.prototype.arrayBuffer = arrayBuffer; }
+
+    const saved = (await drafts.read(mediaKey)).attachments[0].blob;
+    const digest = async value => [...new Uint8Array(await crypto.subtle.digest('SHA-256', value))];
+    const sameMedia = JSON.stringify(await digest(await saved.arrayBuffer())) === JSON.stringify(await digest(bytes));
+    return { guard, retained: retained?.key === branch, copiedBytes, sameMedia, writes: calls.filter(call => call.path === '/messages').length };
+  });
+  assert.deepEqual(result, { guard: 'draft_occupied', retained: true, copiedBytes: 0, sameMedia: true, writes: 0 });
+});
+
+test('a delayed note draft resume leaves files newly added to the ordinary draft in place', async t => {
+  const { page } = await fixture(t);
+  await page.evaluate(async () => {
+    const [{ createAccountConversation }, { WorkspaceDrafts }] = await Promise.all([
+      import('/account-conversation.mjs'), import('/workspace-drafts.mjs'),
+    ]);
+    const note = 'account-note-update:tormie:10000000-0000-4000-8000-000000000003';
+    await drafts.save('account-conversation:tormie', { text: 'Synthetic ordinary words.' });
+    await drafts.save(note, { text: 'Synthetic note update words.' });
+    const noteMedia = { ...media(), filename: 'Earlier note original.wav', transcriptionKey: crypto.randomUUID() };
+    await drafts.save(note + ':media', { attachments: [noteMedia] });
+    const read = WorkspaceDrafts.prototype.read;
+    const gate = new Promise(resolve => { window.releaseNoteMedia = resolve; });
+    WorkspaceDrafts.prototype.read = async function (key, ...options) {
+      const value = await read.call(this, key, ...options);
+      if (key === note + ':media') { window.noteMediaReading = true; await gate; window.noteMediaResumed = true; }
+      return value;
+    };
+    window.chat = createAccountConversation({ root: document.querySelector('#chat'), drafts, request, getIdentity: () => identity,
+      capabilities: { ai: true, note_edit_proposals: true } });
+    await chat.open();
+  });
+  await page.getByRole('textbox', { name: 'Message', exact: true }).fill('');
+  const resume = page.getByRole('button', { name: 'Resume note update draft', exact: true });
+  await resume.click();
+  await page.waitForFunction(() => window.noteMediaReading === true);
+  await page.getByLabel('Choose original files', { exact: true }).setInputFiles({ name: 'New ordinary original.txt', mimeType: 'text/plain', buffer: Buffer.from('Synthetic new bytes.') });
+  await page.waitForFunction(async () => (await drafts.read('account-conversation-media:tormie'))?.attachments?.[0]?.filename === 'New ordinary original.txt');
+  await page.evaluate(() => window.releaseNoteMedia());
+  await page.waitForFunction(() => window.noteMediaResumed === true);
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  assert.equal(await resume.count(), 1);
+  assert.equal(await page.getByRole('textbox', { name: 'Message', exact: true }).inputValue(), '');
+  assert.equal(await page.getByText('New ordinary original.txt', { exact: true }).count(), 1);
+  assert.equal(await page.getByText('Earlier note original.wav', { exact: true }).count(), 0);
+});
+
+test('a picker original survives a same-blob checkpoint and a browser reload after its old slot is removed', async t => {
+  const { page, setup } = await fixture(t);
+  const bytes = Buffer.from(Array.from({ length: 65536 }, (_, index) => index % 251));
+  const sha256 = buffer => Array.from(new Uint8Array(buffer), byte => byte.toString(16).padStart(2, '0')).join('');
+  const expected = sha256(await crypto.subtle.digest('SHA-256', bytes));
+  await page.evaluate(() => {
+    const picker = document.createElement('input'); picker.type = 'file'; picker.setAttribute('aria-label', 'Synthetic checkpoint original'); document.body.append(picker);
+  });
+  await page.getByLabel('Synthetic checkpoint original', { exact: true }).setInputFiles({ name: 'synthetic-checkpoint.bin', mimeType: 'application/octet-stream', buffer: bytes });
+  await page.evaluate(async () => {
+    const original = document.querySelector('input[type="file"]').files[0];
+    await drafts.save('synthetic-original-slot', { blob: original });
+    const materialized = await drafts.read('synthetic-original-slot');
+    await drafts.save('synthetic-checkpoint-slot', { ...materialized, receipt: 'saved' });
+    await drafts.remove('synthetic-original-slot');
+  });
+  await page.reload(); await setup();
+  const result = await page.evaluate(async () => {
+    const previous = await drafts.read('synthetic-original-slot');
+    const checkpoint = await drafts.read('synthetic-checkpoint-slot');
+    const digest = await crypto.subtle.digest('SHA-256', await checkpoint.blob.arrayBuffer());
+    return { previous, receipt: checkpoint.receipt, size: checkpoint.blob.size,
+      hash: Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('') };
+  });
+  assert.deepEqual(result, { previous: null, receipt: 'saved', size: bytes.length, hash: expected });
+});
+
 async function fixture(t) {
   const server = createServer(async (req,res) => {
-    if(req.url === '/') return res.writeHead(200,{'Content-Type':'text/html'}).end('<!doctype html><html lang="en"><title>Synthetic shared Conversation</title><link rel="stylesheet" href="/account-conversation.css"><main id="chat"></main></html>');
+    if(req.url === '/') return res.writeHead(200,{'Content-Type':'text/html'}).end('<!doctype html><html lang="en"><title>Synthetic shared Conversation</title><link rel="stylesheet" href="/account-conversation.css"><link rel="stylesheet" href="/card-citations.css"><main id="chat"></main></html>');
+    if (req.url === '/design/assets/tormie/idle.png') {
+      res.writeHead(200, {'Content-Type':'image/png'}).end(await readFile(join(rootPath,req.url.slice(1))));
+      return;
+    }
     const file = req.url.startsWith('/vendor/') ? join(rootPath, 'node_modules', req.url.slice('/vendor/'.length)) : join(rootPath,'apps/web',req.url.slice(1));
     try { const bytes=await readFile(file); res.writeHead(200, {'Content-Type':req.url.endsWith('.css')?'text/css':'text/javascript'}).end(bytes); } catch { res.writeHead(404).end(); }
   });
   await new Promise(resolve => server.listen(0,'127.0.0.1',resolve));
   const profile = await mkdtemp(join(tmpdir(),'tormie-conversation-synthetic-'));
-  const context = await (process.env.TORMIE_TEST_BROWSER === 'webkit' ? webkit : chromium).launchPersistentContext(profile,{headless:true});
+  const context = await (process.env.TORMIE_TEST_BROWSER === 'webkit' ? webkit : chromium).launchPersistentContext(profile,{headless:true,hasTouch:t.name.startsWith('compact source preview')});
   const page = await context.newPage();
   t.after(async()=>{await context.close(); await new Promise(resolve=>server.close(resolve)); await rm(profile,{recursive:true,force:true});});
   await page.goto(`http://127.0.0.1:${server.address().port}`);
@@ -51,7 +218,7 @@ async function fixture(t) {
     };
     window.drafts=new WorkspaceDrafts({getIdentity:()=>identity});
     window.delivery=WorkspaceDelivery({drafts,request,getIdentity:()=>identity,onChange:e=>events.push(e)});
-    window.makeChat=()=>{window.chat=createAccountConversation({root:document.querySelector('#chat'),drafts,request,getIdentity:()=>identity,sharing:{shareMessages:(messages,selected)=>shared.push({messages,selected:[...selected]}),exportFile:window.exportOriginal},onOriginal:(...args)=>originals.push(args),capabilities:{ai:true,message_reactions:true,typed_replies:true}});return chat;};
+    window.makeChat=(options={})=>{window.chat=createAccountConversation({root:document.querySelector('#chat'),drafts,request,getIdentity:()=>identity,sharing:{shareMessages:(messages,selected)=>shared.push({messages,selected:[...selected]}),exportFile:window.exportOriginal},onOriginal:(...args)=>originals.push(args),onInspect:window.inspectResult,capabilities:()=>({ai:window.chatAI!==false,message_reactions:true,typed_replies:true}),...options});return chat;};
     window.media=()=>({id:crypto.randomUUID(),key:crypto.randomUUID(),filename:'Synthetic original.wav',mime:'audio/wav',blob:new Blob([new Uint8Array([0,255,17,30])],{type:'audio/wav'}),transcript:null});
   });
   await setup();return{page,setup};
@@ -60,7 +227,7 @@ async function fixture(t) {
 test('shared chat Enter sends while Shift Enter, IME and held Enter preserve the draft',async t=>{
  const {page}=await fixture(t);await page.evaluate(async()=>{await makeChat().open();});
  const input=page.getByRole('textbox',{name:'Message',exact:true});
- await page.getByRole('checkbox',{name:'Ask Tormie to reply',exact:true}).uncheck();
+ await page.evaluate(()=>{window.chatAI=false;});
  await input.fill('Synthetic first line');await input.press('Shift+Enter');await input.press('x');
  assert.equal(await input.inputValue(),'Synthetic first line\nx');
  await input.evaluate(n=>{
@@ -102,7 +269,7 @@ test('shared chat keyboard cannot bypass loading or disabled input gates',async 
 test('shared chat re-enables Enter retry after local draft storage rejects a send',async t=>{
  const {page}=await fixture(t);await page.evaluate(async()=>{await makeChat().open();});
  const input=page.getByRole('textbox',{name:'Message',exact:true});
- await page.getByRole('checkbox',{name:'Ask Tormie to reply',exact:true}).uncheck();
+ await page.evaluate(()=>{window.chatAI=false;});
  await input.fill('Synthetic retryable draft');
  await page.evaluate(async()=>{
   const {WorkspaceDrafts}=await import('/workspace-drafts.mjs');const save=WorkspaceDrafts.prototype.save;
@@ -119,7 +286,7 @@ test('shared chat re-enables Enter retry after local draft storage rejects a sen
 test('shared chat accepts a pasted image beside the typed draft without sending until Enter',async t=>{
  const {page}=await fixture(t);await page.evaluate(async()=>{await makeChat().open();});
  const input=page.getByRole('textbox',{name:'Message',exact:true});
- await page.getByRole('checkbox',{name:'Ask Tormie to reply',exact:true}).uncheck();
+ await page.evaluate(()=>{window.chatAI=false;});
  await input.fill('Synthetic image caption');
  await input.evaluate(n=>{
   const transfer=new DataTransfer();transfer.items.add(new File([new Uint8Array([137,80,78,71,0,255])],'Synthetic pasted.png',{type:'image/png'}));
@@ -201,8 +368,89 @@ test('storage rejection never uploads or claims a durable receipt',async t=>{
 test('rendered safe Markdown retains full text without remote images; source/version paging stays exact',async t=>{
  const{page}=await fixture(t);await page.evaluate(async()=>{nextCursor='synthetic-older';await makeChat().open();});
  assert.equal(await page.locator('.message-body strong').textContent(),'Synthetic');assert.equal(await page.evaluate(()=>!!window.unsafe),false);assert.equal(await page.locator('.message-body img').count(),0);
- await page.getByText('Sources',{exact:true}).first().click();await page.getByRole('button',{name:/version 2/}).first().click();assert.equal(await page.evaluate(()=>originals[0][0].version),2);
+ await page.getByRole('button',{name:'1 source',exact:true}).first().click();await page.getByRole('button',{name:/version 2/}).first().click();assert.equal(await page.evaluate(()=>originals[0][0].version),2);
  await page.getByRole('button',{name:'Earlier messages',exact:true}).click();assert.ok(await page.evaluate(()=>calls.some(c=>c.path.includes('cursor=synthetic-older'))));
+});
+
+test('source groups float without shifting messages and keep attachments behind explicit actions', async t => {
+ const {page}=await fixture(t);
+ await page.evaluate(async()=>{
+  const asset={id:ids.asset,filename:'Synthetic field recording.wav',mime_type:'audio/wav'};
+  syntheticMessages[0]={id:ids.message,role:'user',text:'What did I notice on the walk?',sources:[
+   {record_id:ids.record,version:2,coordinate:'derived_transcript',quote:'The streets were still quiet when the bakery turned its lights on.\n\nI took the longer path home and stopped by the river. The first thing I noticed was how quickly the light changed.\n\n'+ 'A longer transcript continues here. '.repeat(100),assets:[asset]}
+  ]};
+  await makeChat({chatPage:true}).open();
+ });
+ const row=page.locator('[data-message-id]').first(), trigger=row.getByRole('button',{name:'1 source',exact:true});
+ const height=(await row.boundingBox()).height;
+ await trigger.hover({timeout:2500});
+ const panel=page.getByRole('dialog',{name:'Sources',exact:true});
+ await panel.getByText('Derived transcript · v2',{exact:true}).waitFor({timeout:2500});
+ assert.equal((await row.boundingBox()).height,height);
+ assert.ok((await panel.locator('.source-preview-excerpt').textContent()).length<600);
+ assert.equal(await page.evaluate(()=>calls.some(c=>c.path.startsWith('/assets/')||c.path==='/card-tools/call')),false);
+ await panel.getByRole('button',{name:'Open original Synthetic field recording.wav'}).hover();
+ assert.equal(await panel.isVisible(),true);
+ if(process.env.TORMIE_UI_EVIDENCE_DIR)await page.screenshot({path:join(process.env.TORMIE_UI_EVIDENCE_DIR,'source-preview-desktop.png'),animations:'disabled'});
+ await trigger.focus(); await trigger.press('ArrowDown'); await page.keyboard.press('Escape');
+ assert.equal(await panel.count(),0);
+ assert.equal(await trigger.evaluate(el=>document.activeElement===el),true);
+ await trigger.press('Enter');
+ await page.keyboard.press('Tab');
+ await panel.waitFor({state:'detached'});
+ await trigger.press('Enter');
+ await panel.getByRole('button',{name:'Derived transcript · version 2'}).click();
+ await page.waitForFunction(()=>originals.length===1);
+ const original=await page.evaluate(()=>originals[0][0]);
+ assert.equal(original.version,2);assert.equal(original.coordinate,'derived_transcript');
+ assert.equal(await page.evaluate(()=>calls.some(c=>c.path==='/messages')),false);
+});
+
+test('compact source preview closes on outside tap and retires with its account', async t => {
+ const {page}=await fixture(t);
+ await page.setViewportSize({width:390,height:700});
+ await page.evaluate(()=>makeChat().open());
+ const trigger=page.getByRole('button',{name:'Memory evidence',exact:true});
+ const panel=page.getByRole('dialog',{name:'Memory evidence',exact:true});
+ await trigger.tap();
+ await panel.getByText('Synthetic interpretation',{exact:true}).waitFor();
+ await panel.getByText('Original · v1',{exact:true}).waitFor();
+ const {x,width,y,height}=await panel.boundingBox();
+ assert.ok(x>=0&&x+width<=390&&y>=0&&y+height<=700);
+ if(process.env.TORMIE_UI_EVIDENCE_DIR)await page.screenshot({path:join(process.env.TORMIE_UI_EVIDENCE_DIR,'source-preview-compact.png'),animations:'disabled'});
+ await page.locator('.message-body').first().tap();
+ assert.equal(await panel.count(),0);
+ await trigger.tap();
+ await panel.waitFor();
+ await page.evaluate(async()=>{identity={...identity,userId:ids.other,generation:2};syntheticMessages=[];await chat.refresh();});
+ assert.equal(await panel.count(),0);
+});
+
+test('a fixed source preview closes when its trigger scrolls behind the message pane', async t => {
+ const {page}=await fixture(t);
+ await page.evaluate(async()=>{
+  const tail=Array.from({length:12},(_,i)=>({id:crypto.randomUUID(),role:'user',text:'Synthetic later message '+i}));
+  syntheticMessages.push(...tail);
+  await makeChat().open();
+  const scroller=document.querySelector('.message-scroller');
+  scroller.style.height='220px';
+  scroller.style.flex='none';
+  scroller.scrollTop=0;
+ });
+ const trigger=page.getByRole('button',{name:'1 source',exact:true});
+ await trigger.scrollIntoViewIfNeeded();
+ await trigger.click();
+ const panel=page.getByRole('dialog',{name:'Sources',exact:true});
+ await panel.waitFor();
+ const clipped=await trigger.evaluate(button=>{
+  const scroller=button.closest('.message-scroller');
+  const top=scroller.getBoundingClientRect().top;
+  scroller.scrollTop+=button.getBoundingClientRect().bottom-top+12;
+  const bottom=button.getBoundingClientRect().bottom;
+  return bottom>0&&bottom<top;
+ });
+ assert.equal(clipped,true);
+ await panel.waitFor({state:'detached'});
 });
 
 test('inline card citations stay lazy across many links and open the exact source without sending',async t=>{
@@ -270,7 +518,7 @@ test('shared replies honor an authoritative citation catalog while retaining the
  });
  assert.equal(await page.locator('.message-body a.card-citation').count(),0);
  await page.locator('.message-body .card-citation-unavailable').getByText('Candidate only',{exact:true}).waitFor();
- await page.getByText('Sources',{exact:true}).first().click();await page.getByRole('button',{name:'Original · version 2',exact:true}).waitFor();
+ await page.getByRole('button',{name:'1 source',exact:true}).first().click();await page.getByRole('button',{name:'Original · version 2',exact:true}).waitFor();
  assert.equal(await page.evaluate(()=>calls.filter(c=>c.path==='/card-tools/call'||c.path==='/messages').length),0);
 });
 
@@ -309,10 +557,411 @@ test('partial reply is visible and late updates cannot repaint another account',
  assert.equal(await page.getByText('Must never paint another account',{exact:true}).count(),0);assert.equal(await page.getByRole('textbox',{name:'Message'}).inputValue(),'');
 });
 
+test('a saved reply replaces its partial while the run endpoint catches up', async t => {
+  const { page } = await fixture(t);
+  await page.evaluate(async () => {
+    syntheticMessages = [];
+    window.partial = 'Synthetic reply retained once';
+    window.syntheticRuns = [{ id: ids.run, conversation_id: ids.conversation, status: 'running', partial_text: partial }];
+    await makeChat().open();
+  });
+  const answer = page.getByText('Synthetic reply retained once', { exact: true });
+  await answer.waitFor();
+  await page.evaluate(async () => {
+    syntheticMessages = [{ id: ids.message, role: 'assistant', text: partial, status: 'complete', sources: [] }];
+    syntheticRuns = [{ id: ids.run, conversation_id: ids.conversation, status: 'complete', message_id: ids.message }];
+    window.previousPolls = calls.filter(call => call.path.startsWith('/runs/')).length;
+    await chat.refresh();
+  });
+  assert.equal(await answer.count(), 1);
+  await page.waitForFunction(() => calls.filter(call => call.path.startsWith('/runs/')).length > previousPolls + 1);
+  assert.equal(await answer.count(), 1);
+  assert.equal(await page.locator('.partial-reply').count(), 0);
+});
+
+test('desktop tool activity and a late reply stay with their earlier turn when sending a follow-up', async t => {
+  const { page } = await fixture(t);
+  await page.evaluate(async () => {
+    const first = { id: crypto.randomUUID(), role: 'user', text: 'Find my synthetic notes' };
+    const answer = { id: ids.message, role: 'assistant', text: 'Here are the matching notes.' };
+    const followUp = { id: crypto.randomUUID(), role: 'user', text: 'Which one should I read first?' };
+    syntheticMessages = [first, followUp, answer];
+    window.syntheticRuns = [{
+      id: ids.run, kind: 'conversation', status: 'complete', trigger_message_id: first.id, message_id: answer.id,
+      tool_requests: [{
+        id: crypto.randomUUID(), connection_id: 'tormie_cards', service: 'Tormie cards', tool: 'tormie_notes_search',
+        status: 'complete', arguments: { query: 'synthetic notes' },
+        result: { items: [{ preview: 'Synthetic raw search result' }, { preview: 'Second synthetic result' }] }
+      }]
+    }];
+    document.body.setAttribute('data-chat-page', '');
+    document.querySelector('#chat').style.height = '320px';
+    await makeChat({ chatPage: true, request: async (path, options) => {
+      const response = await request(path, options);
+      if (path !== '/messages' || options.method !== 'POST') return response;
+      if (!syntheticMessages.some(message => message.id === response.message.id)) {
+        syntheticMessages.push(response.message);
+      }
+      return { ...response, run: { id: null, status: 'not_requested' } };
+    }}).open();
+  });
+  const card = page.locator('[data-chat-tool]');
+  const order = () => page.locator('[data-account-messages]').evaluate(list =>
+    [...list.querySelectorAll(':scope > [data-message-id]')].map(row => row.querySelector('.message-body').textContent.trim()));
+  assert.deepEqual(await order(), ['Find my synthetic notes', 'Here are the matching notes.', 'Which one should I read first?'],
+    await page.locator('.conversation-status').textContent());
+  assert.equal(await page.locator('.message.assistant > .conversation-turn-tools + .message-body').count(), 1);
+  assert.equal(await page.locator('[data-account-messages] > .conversation-turn-tools').count(), 0);
+  assert.equal(await card.evaluate(tool => tool.closest('.message.assistant')?.querySelector('.message-body')?.textContent.trim()), 'Here are the matching notes.');
+  assert.match(await card.innerText(), /Searched notes/);
+  assert.match(await card.innerText(), /2 matches/);
+  assert.equal(await card.getByText('Synthetic raw search result', { exact: false }).isVisible(), false);
+  await card.locator('summary').first().click();
+  await card.getByText('Raw result', { exact: true }).click();
+  assert.equal(await card.getByText('Synthetic raw search result', { exact: false }).isVisible(), true);
+  const rawResult = card.getByText('Raw result', { exact: true });
+  await rawResult.focus();
+  await page.evaluate(() => chat.refresh());
+  assert.equal(await rawResult.evaluate(summary => summary === document.activeElement), true);
+  assert.equal(await card.getByText('Synthetic raw search result', { exact: false }).isVisible(), true);
+  await card.locator('summary').first().click();
+
+  await page.evaluate(() => {
+    syntheticRuns[0].tool_requests[0].status = 'failed';
+    syntheticRuns[0].tool_requests[0].error = 'Synthetic connection failed';
+    delete syntheticRuns[0].tool_requests[0].result;
+    return chat.refresh();
+  });
+  assert.match(await card.innerText(), /Couldn’t search notes/);
+  const input = page.getByRole('textbox', { name: 'Message' });
+  const scroller = page.locator('.message-scroller');
+  await scroller.evaluate(element => { element.scrollTop = 0; });
+  await input.fill('One more question at the bottom');
+  await input.press('Enter');
+  await page.locator('[data-account-messages] > [data-message-id]')
+    .getByText('One more question at the bottom', { exact: true }).waitFor();
+  assert.equal(await card.evaluate(tool => Boolean(tool.compareDocumentPosition(
+    [...document.querySelectorAll('.message.user')].find(row => row.textContent.includes('One more question at the bottom'))
+  ) & Node.DOCUMENT_POSITION_FOLLOWING)), true);
+  assert.equal(await scroller.evaluate(element => element.scrollTop > 0 &&
+    element.scrollHeight - element.clientHeight - element.scrollTop < 2), true);
+  await page.evaluate(() => { syntheticRuns = []; return chat.refresh(); });
+  assert.deepEqual(await order(), [
+    'Find my synthetic notes', 'Here are the matching notes.', 'Which one should I read first?', 'One more question at the bottom'
+  ]);
+});
+
+test('desktop tool approval shows the exact arguments at its turn before allowing the call', async t => {
+  const { page } = await fixture(t);
+  await page.evaluate(async () => {
+    const trigger = crypto.randomUUID();
+    syntheticMessages = [{ id: trigger, role: 'user', text: 'Create an event' }];
+    const tool = {
+      id: crypto.randomUUID(), tool: 'create_event', service: 'Synthetic calendar',
+      arguments: { title: 'Exact event title' }, status: 'awaiting_approval'
+    };
+    const run = { id: ids.run, trigger_message_id: trigger, status: 'awaiting_approval', tool_requests: [tool] };
+    window.syntheticRuns = [run];
+    window.approvalRequests = [];
+    await makeChat({ chatPage: true, request: (path, options) => {
+      if (path.endsWith('/decision')) {
+        approvalRequests.push(options.body);
+        tool.status = 'complete';
+        tool.result = { text: 'Event created' };
+        run.status = 'complete';
+        return { run };
+      }
+      return path.startsWith('/runs/') ? { run } : request(path, options);
+    }}).open();
+  });
+  const activity = page.locator('[data-account-messages] [data-chat-tool]');
+  assert.equal(await activity.getByText('Approval needed', { exact: true }).isVisible(), true);
+  assert.match(await activity.innerText(), /Exact event title/);
+  assert.deepEqual(await page.evaluate(() => approvalRequests), []);
+  await activity.getByRole('button', { name: 'Allow once' }).click();
+  await activity.getByText('Completed', { exact: true }).waitFor();
+  assert.deepEqual(await page.evaluate(() => approvalRequests), [{ approved: true }]);
+  assert.equal(await activity.getByText('Event created', { exact: false }).isVisible(), false);
+});
+
+test('desktop chat shows offline sends immediately and retries the same message on click', async t => {
+  const { page } = await fixture(t);
+  await page.evaluate(async () => {
+    window.offlineAttempts = [];
+    await makeChat({ chatPage: true, request: async (path, options) => {
+      if (path !== '/messages') return request(path,options);
+      offlineAttempts.push({ key:options.idempotencyKey,id:options.body.id,text:options.body.text });
+      if (window.offline) throw Object.assign(new Error('Synthetic connection unavailable'), { status: 503 });
+      const response = { message:{...options.body,role:'user',status:'complete'},run:{id:null,status:'not_requested'} };
+      syntheticMessages.push(response.message);
+      return response;
+    }}).open();
+    window.offline = true;
+  });
+  const input=page.getByRole('textbox',{name:'Message'});
+  await input.fill('Synthetic offline follow-up');
+  await input.press('Enter');
+  const pending=page.locator('[data-pending-message-id]').filter({hasText:'Synthetic offline follow-up'});
+  await pending.waitFor();
+  assert.equal(await pending.getByRole('button',{name:'Retry delivery'}).count(),0);
+  assert.equal(await input.inputValue(),'');
+  await pending.getByRole('button',{name:'Retry delivery'}).waitFor();
+  assert.equal(await pending.locator('.chat-send-alert').innerText(),'!');
+  assert.equal(await pending.evaluate(row=>getComputedStyle(row).borderTopColor),'rgb(198, 129, 123)');
+  assert.equal(await page.evaluate(()=>offlineAttempts.length),3);
+  await page.evaluate(async () => {
+    offline=false;
+    window.dispatchEvent(new Event('online'));
+    await delivery.flush();
+  });
+  assert.equal(await page.evaluate(()=>offlineAttempts.length),3);
+  await pending.getByRole('button',{name:'Retry delivery'}).click();
+  const delivered=page.locator('[data-message-id]').filter({hasText:'Synthetic offline follow-up'});
+  await delivered.waitFor();
+  assert.equal(await pending.count(),0);
+  assert.deepEqual(await page.evaluate(()=>offlineAttempts.slice(1)),await page.evaluate(()=>Array(3).fill(offlineAttempts[0])));
+  assert.equal(await delivered.count(),1);
+});
+
+test('desktop chat keeps retry reachable when history already contains an unconfirmed send', async t => {
+  const {page}=await fixture(t);
+  await page.evaluate(async()=>{
+    window.receiptAttempts=[];
+    window.holdReceipt=true;
+    await makeChat({chatPage:true,request:async(path,options)=>{
+      if(path!=='/messages')return request(path,options);
+      receiptAttempts.push(options.body.id);
+      let message=syntheticMessages.find(item=>item.id===options.body.id);
+      if(!message){message={...options.body,role:'user',status:'complete'};syntheticMessages.push(message);}
+      if(holdReceipt)throw Object.assign(new Error('Synthetic acknowledgement lost'),{status:503});
+      return {message,run:{id:null,status:'not_requested'}};
+    }}).open();
+  });
+  const input=page.getByRole('textbox',{name:'Message'});
+  await input.fill('Synthetic admitted before acknowledgement');
+  await input.press('Enter');
+  const admitted=page.locator('[data-message-id]').filter({hasText:'Synthetic admitted before acknowledgement'});
+  await admitted.getByRole('button',{name:'Retry delivery'}).waitFor();
+  assert.equal(await page.getByText('Synthetic admitted before acknowledgement',{exact:true}).count(),1);
+  await input.fill('Synthetic next queued send');
+  await input.press('Enter');
+  await page.getByText('Synthetic next queued send',{exact:true}).waitFor();
+  await page.evaluate(()=>{holdReceipt=false;});
+  await admitted.getByRole('button',{name:'Retry delivery'}).click();
+  await page.locator('[data-message-id]').filter({hasText:'Synthetic next queued send'}).waitFor();
+  assert.equal(await admitted.getByRole('button',{name:'Retry delivery'}).count(),0);
+  const attempts=await page.evaluate(()=>receiptAttempts);
+  assert.equal(attempts.length,5);
+  assert.equal(new Set(attempts.slice(0,4)).size,1);
+  assert.notEqual(attempts[4],attempts[0]);
+});
+
 test('separate Notes and Conversation delivery instances retain concurrent obligations without overwriting',async t=>{
  const{page}=await fixture(t);
  const result=await page.evaluate(async()=>{const{WorkspaceDelivery}=await import('/workspace-delivery.mjs');const second=WorkspaceDelivery({drafts,request,getIdentity:()=>identity});await Promise.all([delivery.enqueueRecord({text:'Synthetic first note'}),second.enqueueRecord({text:'Synthetic second note'}),delivery.enqueueMessage({text:'Synthetic ordered message',conversation_id:ids.conversation,request_ai:false})]);const items=await delivery.list();second.dispose();return{count:items.length,sequence:items.map(item=>item.sequence),text:items.map(item=>item.body.text),calls:calls.length};});
  assert.equal(result.count,3);assert.equal(new Set(result.sequence).size,3);assert.equal(result.calls,0);assert.equal(result.text.length,3);
+});
+
+test('Main can send without Notes and retries only that route after a server downgrade', async t => {
+  const {page}=await fixture(t);
+  await page.evaluate(async()=>{
+    window.messageOnlyAvailable=false;
+    window.messageOnlyAttempts=[];
+    const {WorkspaceDrafts}=await import('/workspace-drafts.mjs');
+    const save=WorkspaceDrafts.prototype.save;
+    const gate=new Promise(resolve=>{window.releaseMessageOnlyQueue=resolve;});
+    WorkspaceDrafts.prototype.save=async function(key,value){
+      if(key==='workspace-delivery-v1'&&value.items?.some(item=>item.restrictedMessage)&&!window.messageOnlyQueueHeld){
+        window.messageOnlyQueueHeld=true;
+        await gate;
+      }
+      return save.call(this,key,value);
+    };
+    const transport=request;
+    window.request=async(path,options={})=>{
+      if(path==='/conversation')return {conversation:{id:ids.conversation,is_primary:true}};
+      if(path!=='/messages/message-only')return transport(path,options);
+      messageOnlyAttempts.push({body:options.body,key:options.idempotencyKey});
+      if(!messageOnlyAvailable)throw Object.assign(new Error('Synthetic older service'),{status:404,code:'not_found'});
+      const message={...options.body,user_id:ids.owner,role:'user',status:'complete'};
+      syntheticMessages.push(message);
+      return {message,run:{id:ids.run,status:'complete',context_mode:'message_only'}};
+    };
+    await makeChat({chatPage:true,capabilities:{ai:true,shared_agent_conversation:true,message_only_chat:true,note_create_review:true,calendar_note_search:true}}).open();
+  });
+  const input=page.getByRole('textbox',{name:'Message',exact:true});
+  const message='Synthetic: suggest a name for a fictional tree.';
+  await input.fill(message);
+  await page.getByRole('button',{name:'Send without Notes',exact:true}).click();
+  await page.waitForFunction(()=>window.messageOnlyQueueHeld===true);
+  const staged=await page.evaluate(()=>drafts.read('account-conversation:'+ids.conversation));
+  assert.equal(staged.text,'');
+  assert.equal(staged.messageOnlyDraftText,message);
+  assert.equal(staged.prepared.messageOnly,true);
+  await page.evaluate(()=>releaseMessageOnlyQueue());
+  const retry=page.getByRole('button',{name:'Retry unchanged delivery',exact:true});
+  await retry.waitFor();
+  const stored=await page.evaluate(async()=> (await delivery.list())[0]);
+  assert.equal(stored.restrictedMessage.text,message);
+  assert.equal(stored.body.text,'');
+  assert.equal(stored.deliveryBody.text,'');
+  assert.equal(stored.deliveryBody.request_ai,false);
+  assert.deepEqual(stored.deliveryBody.sources,[]);
+  assert.equal(await page.getByText(message,{exact:true}).count(),1);
+  await page.evaluate(()=>{messageOnlyAvailable=true;});
+  await retry.click();
+  const saved=page.locator('[data-account-messages] .message.user:not(.conversation-pending)');
+  await saved.getByText(message,{exact:true}).waitFor();
+  const evidence=await page.evaluate(()=>({restricted:messageOnlyAttempts,normal:calls.filter(call=>call.path==='/messages')}));
+  assert.equal(evidence.restricted.length,2);
+  assert.deepEqual(evidence.restricted[0],evidence.restricted[1]);
+  assert.deepEqual(evidence.restricted[0].body,{id:stored.id,conversation_id:stored.body.conversation_id,text:message});
+  assert.equal(evidence.normal.length,0);
+
+  await input.fill('Synthetic ordinary Main question.');
+  await page.getByRole('button',{name:'Send',exact:true}).click();
+  await page.waitForFunction(()=>calls.some(call=>call.path==='/messages'&&call.body.text==='Synthetic ordinary Main question.'));
+  const ordinary = await page.evaluate(() => ({
+    body: calls.find(call=>call.path==='/messages'&&call.body.text==='Synthetic ordinary Main question.').body,
+    timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+  }));
+  assert.equal(ordinary.body.note_create_review,true);
+  assert.equal(ordinary.body.context_timezone,ordinary.timezone);
+});
+
+test('direct chat accepts the next message while an earlier acknowledgement and a note upload are held', async t => {
+ const {page} = await fixture(t);
+ await page.evaluate(async () => {
+  window.gatePath = '/assets';
+  window.gate = new Promise(resolve => { window.releaseNoteUpload = resolve; });
+  const transport = window.request;
+  window.request = async (path, options) => {
+   if (path === '/messages' && options.body.text === 'Synthetic immediate message') {
+    window.messageReachedService = true;
+    await new Promise(resolve => { window.releaseMessage = resolve; });
+   }
+   const response=await transport(path, options);
+   if(path==='/messages'){
+    syntheticMessages.push(response.message);
+    return {...response,run:{status:'not_requested'}};
+   }
+   return response;
+  };
+  await makeChat().open();
+  await delivery.enqueueRecord({ body: { text: 'Synthetic independent note' }, media: [media()] });
+  window.noteFlush = delivery.flush();
+ });
+ try {
+  await page.waitForFunction(() => calls.some(call => call.path === '/assets'));
+  assert.equal(await page.getByRole('checkbox', { name: /reply/i }).count(), 0);
+  const input = page.getByRole('textbox', { name: 'Message', exact: true });
+  await input.fill('Synthetic immediate message');
+  await page.getByRole('button', { name: 'Send', exact: true }).click();
+  const bubble = page.locator('.conversation-messages .message.user').getByText('Synthetic immediate message', { exact: true });
+  await bubble.waitFor({ timeout: 2500 });
+  await page.waitForFunction(() => window.messageReachedService === true, null, { timeout: 8000 });
+  const sendingBubble = page.locator('.conversation-messages .conversation-pending').filter({
+    has: page.getByText('Synthetic immediate message', { exact: true }),
+  });
+  const deliveryStatus = /^(Sending…|Queued…)$/;
+  await sendingBubble.getByText(deliveryStatus).waitFor({ timeout: 2500 });
+  assert.equal(await sendingBubble.getAttribute('aria-busy'), 'true');
+  await input.fill('Synthetic follow-up before acknowledgement', { timeout: 2500 });
+  await page.getByRole('button', { name: 'Send', exact: true }).click({ timeout: 2500 });
+  const second = page.locator('.conversation-messages .message.user').getByText('Synthetic follow-up before acknowledgement', { exact: true });
+  await second.waitFor({ timeout: 2500 });
+  assert.equal(await page.locator('.conversation-pending').getByText(deliveryStatus).count(), 2);
+  await page.evaluate(() => window.releaseMessage());
+  const saved = page.locator('[data-account-messages] .message.user:not(.conversation-pending)');
+  await saved.getByText('Synthetic immediate message', { exact: true }).waitFor({ timeout: 8000 });
+  await saved.getByText('Synthetic follow-up before acknowledgement', { exact: true }).waitFor({ timeout: 8000 });
+  await sendingBubble.waitFor({ state: 'detached', timeout: 2500 });
+  assert.equal(await bubble.count(), 1);
+  assert.equal(await second.count(), 1);
+  assert.deepEqual(await page.evaluate(() => calls.filter(call => call.path === '/messages').map(call => [call.body.text,call.body.request_ai])), [
+   ['Synthetic immediate message',true], ['Synthetic follow-up before acknowledgement',true],
+  ]);
+  assert.equal(await page.evaluate(() => calls.some(call => call.path === '/records' && call.body?.text === 'Synthetic independent note')), false);
+ } finally {
+  await page.evaluate(async () => {
+   window.releaseMessage?.();
+   window.releaseNoteUpload();
+   await window.noteFlush;
+  });
+ }
+});
+
+test('a restored save-only draft keeps its original intent and the next message addresses the Agent', async t=>{
+ const {page}=await fixture(t);
+ await page.evaluate(async()=>{
+  await drafts.save('account-conversation:tormie',{text:'Synthetic save-only draft',replyPreferences:{tormie:false}});
+  await makeChat().open();
+ });
+ const input=page.getByRole('textbox',{name:'Message',exact:true}),send=page.getByRole('button',{name:'Send',exact:true});
+ assert.equal(await input.inputValue(),'Synthetic save-only draft');
+ await send.click();
+ await page.waitForFunction(()=>calls.some(call=>call.path==='/messages'));
+ await input.fill('Synthetic next prompt');await send.click();
+ await page.waitForFunction(()=>calls.filter(call=>call.path==='/messages').length===2);
+ assert.deepEqual(await page.evaluate(()=>calls.filter(call=>call.path==='/messages').map(call=>call.body.request_ai)),[false,true]);
+});
+
+test('reopening a conversation during its first send reuses the confirmed new discussion', async t=>{
+ const {page}=await fixture(t);
+ await page.evaluate(async()=>{
+  const {createAccountConversation}=await import('/account-conversation.mjs');
+  const base=request, anchor={record_id:ids.record,version:2,coordinate:'original_text'};
+  const confirmed={id:crypto.randomUUID(),user_id:ids.owner,agent_id:'tormie',kind:'card',anchor,context_revision:1};
+  window.confirmedDiscussion=confirmed.id;
+  window.cardTransport=async(path,options={})=>{
+   if(path==='/messages'&&options.body.card_context){
+    const ordinary=await base(path,options);
+    window.firstCardMessage=true;
+    await new Promise(resolve=>{window.releaseCardMessage=resolve;});
+    const message={...ordinary.message,conversation_id:confirmed.id};
+    syntheticMessages.push(message);
+    return {message,conversation:confirmed,run:{status:'not_requested'}};
+   }
+   return base(path,options);
+  };
+  window.openForced=async()=>{
+   window.chat=createAccountConversation({root:document.querySelector('#chat'),drafts,request:cardTransport,getIdentity:()=>identity,
+    target:{kind:'card',draftScope:'synthetic-forced-branch',draftAgentID:'tormie',cardContext:{...anchor,force_new_conversation:true}},
+    capabilities:{ai:false,focused_card_discussions:true},onResolved:receipt=>{window.boundDiscussion=receipt.id;}});
+   await chat.open();
+  };
+  await openForced();
+ });
+ try {
+  const input=page.getByRole('textbox',{name:'Message',exact:true}),send=page.getByRole('button',{name:'Send',exact:true});
+  await input.fill('Synthetic first branch message');await send.click();
+  await page.waitForFunction(()=>window.firstCardMessage===true);
+  await page.evaluate(async()=>{await chat.prepareClose();chat.dispose();await openForced();});
+  await input.fill('Synthetic same branch follow-up');
+  assert.equal(await send.isDisabled(),true);
+  await page.evaluate(()=>{
+   const proto=Object.getPrototypeOf(drafts),read=proto.read;
+   const receiptGate=new Promise(resolve=>{window.releaseDiscussionReceipt=resolve;});
+   proto.read=async function(key,...args){
+    const value=await read.call(this,key,...args);
+    if(key.startsWith('conversation-scope-receipt:')&&value?.id){window.readingDiscussionReceipt=true;await receiptGate;}
+    return value;
+   };
+   window.releaseCardMessage();
+  });
+  await page.waitForFunction(()=>window.readingDiscussionReceipt===true);
+  assert.equal(await send.isDisabled(),true);
+  await page.evaluate(()=>window.releaseDiscussionReceipt());
+  await page.waitForFunction(()=>window.boundDiscussion===window.confirmedDiscussion);
+  await send.click();
+  await page.waitForFunction(()=>calls.filter(call=>call.path==='/messages').length===2);
+  const [first,second]=await page.evaluate(()=>calls.filter(call=>call.path==='/messages').map(call=>call.body));
+  assert.equal(first.card_context.force_new_conversation,true);
+  assert.equal(second.card_context,undefined);
+  assert.equal(second.conversation_id,await page.evaluate(()=>window.confirmedDiscussion));
+ } finally {
+  await page.evaluate(()=>{window.releaseCardMessage?.();window.releaseDiscussionReceipt?.();});
+ }
 });
 
 test('rendered media-only offline send recovers pending original after panel disposal and restart',async t=>{
@@ -409,8 +1058,8 @@ test('emoji entry edits the selected body range while preserving an unsent reply
 
 test('original audio bytes are loaded through pinned transport and kept separate from message text',async t=>{
  const{page}=await fixture(t);await page.evaluate(async()=>{syntheticMessages[0].sources=[{record_id:ids.record,version:1,quote:'',purpose:'attachment',assets:[{id:ids.asset,filename:'Synthetic original.wav',mime_type:'audio/wav'}]}];await makeChat().open();});
- await page.getByText('Sources',{exact:true}).first().click();await page.getByRole('button',{name:'Open original Synthetic original.wav',exact:true}).click();await page.getByRole('link',{name:'Download original',exact:true}).waitFor();
- const result=await page.evaluate(async()=>{const url=document.querySelector('.chat-original audio').src;const bytes=[...new Uint8Array(await(await fetch(url)).arrayBuffer())];const call=calls.find(call=>call.path.startsWith('/assets/'));return{bytes,call,posts:calls.filter(call=>call.path==='/messages').length};});
+ await page.getByRole('button',{name:'1 source',exact:true}).first().click();await page.getByRole('button',{name:'Open original Synthetic original.wav',exact:true}).click();await page.getByRole('link',{name:'Download original',exact:true}).waitFor();
+ const result=await page.evaluate(async()=>{const url=document.querySelector('.source-preview-attachment audio').src;const bytes=[...new Uint8Array(await(await fetch(url)).arrayBuffer())];const call=calls.find(call=>call.path.startsWith('/assets/'));return{bytes,call,posts:calls.filter(call=>call.path==='/messages').length};});
  assert.deepEqual(result.bytes,[0,255,17,30]);assert.equal(result.call.owner,'10000000-0000-4000-8000-000000000001');assert.equal(result.call.generation,1);assert.equal(result.posts,0);
 });
 
@@ -443,7 +1092,7 @@ test('review: unused Agent starts with an empty enabled editor and cannot inheri
 });
 
 test('review: every attachment visible before Send is preserved in that message even while its local file copy is pending',async t=>{
- const{page}=await fixture(t);await page.evaluate(()=>makeChat().open());await page.getByRole('checkbox',{name:'Ask Tormie to reply',exact:true}).uncheck();await page.getByRole('textbox',{name:'Message'}).fill('Synthetic handoff');await page.getByLabel('Choose original files',{exact:true}).setInputFiles({name:'Synthetic first.bin',mimeType:'application/octet-stream',buffer:Buffer.from([1,2,3])});await page.getByRole('link',{name:'Download original',exact:true}).waitFor();
+ const{page}=await fixture(t);await page.evaluate(()=>makeChat().open());await page.evaluate(()=>{window.chatAI=false;});await page.getByRole('textbox',{name:'Message'}).fill('Synthetic handoff');await page.getByLabel('Choose original files',{exact:true}).setInputFiles({name:'Synthetic first.bin',mimeType:'application/octet-stream',buffer:Buffer.from([1,2,3])});await page.getByRole('link',{name:'Download original',exact:true}).waitFor();
  await page.evaluate(()=>{const bytes=Blob.prototype.arrayBuffer;window.lateGate=new Promise(resolve=>window.releaseLate=resolve);Blob.prototype.arrayBuffer=async function(){if(this.name==='Synthetic late.bin'){window.lateReadPending=true;await lateGate;}return bytes.call(this);};const pin=drafts.forIdentity.bind(drafts);window.queueGate=new Promise(resolve=>window.releaseQueue=resolve);drafts.forIdentity=owner=>{const store=pin(owner);return{read:key=>store.read(key),remove:(key,options)=>store.remove(key,options),save:async(key,value)=>{if(key==='workspace-delivery-v1'){window.admitting=true;await queueGate;}return store.save(key,value);}};};});
  await page.getByLabel('Choose original files',{exact:true}).setInputFiles({name:'Synthetic late.bin',mimeType:'application/octet-stream',buffer:Buffer.from([8,9,255])});await page.waitForFunction(()=>window.lateReadPending);await page.getByText('Synthetic late.bin',{exact:true}).waitFor();assert.equal(await page.getByRole('link',{name:'Download original',exact:true}).count(),2);
  await page.getByRole('button',{name:'Send',exact:true}).click();await page.waitForFunction(()=>window.admitting);await page.evaluate(()=>releaseLate());await page.evaluate(()=>releaseQueue());await page.waitForFunction(()=>calls.some(call=>call.path==='/messages'));await page.waitForFunction(()=>!document.querySelector('textarea').disabled);
@@ -454,7 +1103,7 @@ test('review: every attachment visible before Send is preserved in that message 
 });
 
 test('review: an attachment arriving after Send admission remains in the next draft and is delivered only by its next Send',async t=>{
- const{page}=await fixture(t);await page.evaluate(()=>makeChat().open());await page.getByRole('checkbox',{name:'Ask Tormie to reply',exact:true}).uncheck();const input=page.getByRole('textbox',{name:'Message'});await input.fill('Synthetic first send');
+ const{page}=await fixture(t);await page.evaluate(()=>makeChat().open());await page.evaluate(()=>{window.chatAI=false;});const input=page.getByRole('textbox',{name:'Message'});await input.fill('Synthetic first send');
  await page.getByLabel('Choose original files',{exact:true}).setInputFiles({name:'Synthetic submitted.bin',mimeType:'application/octet-stream',buffer:Buffer.from([1,2,3])});await page.getByText('Synthetic submitted.bin',{exact:true}).waitFor();
  await page.evaluate(()=>{const pin=drafts.forIdentity.bind(drafts);window.queueGate=new Promise(resolve=>window.releaseQueue=resolve);drafts.forIdentity=owner=>{const store=pin(owner);return{read:key=>store.read(key),remove:(key,options)=>store.remove(key,options),save:async(key,value)=>{if(key==='workspace-delivery-v1'){window.admitting=true;await queueGate;}return store.save(key,value);}};};});
  await page.getByRole('button',{name:'Send',exact:true}).click();await page.waitForFunction(()=>window.admitting);
@@ -477,6 +1126,69 @@ test('review: a permanently rejected message can be withdrawn with bytes retaine
 
 test('review: a second flush requested during a send drains newly enqueued work',async t=>{
  const{page}=await fixture(t);const result=await page.evaluate(async()=>{gatePath='/messages';let release;gate=new Promise(resolve=>release=resolve);await delivery.enqueueMessage({body:{text:'Synthetic One',conversation_id:ids.conversation,request_ai:false}});const first=delivery.flush();while(!calls.some(call=>call.path==='/messages'))await new Promise(resolve=>setTimeout(resolve,5));await delivery.enqueueMessage({body:{text:'Synthetic Two',conversation_id:ids.conversation,request_ai:false}});const second=delivery.flush();release();await Promise.all([first,second]);return{sent:calls.filter(call=>call.path==='/messages').map(call=>call.body.text),remaining:(await delivery.list()).length};});assert.deepEqual(result.sent,['Synthetic One','Synthetic Two']);assert.equal(result.remaining,0);
+});
+
+test('message actions fit a narrow discussion and close without losing the selected message',async t=>{
+ const {page}=await fixture(t);
+ await page.setViewportSize({width:350,height:620});
+ await page.evaluate(async()=>{
+  document.body.classList.add('card-discussion-pane');
+  document.querySelector('#chat').style.width='190px';
+  window.inspectResult=message=>{window.inspectedMessage=message.id;};
+  syntheticMessages[0]={...syntheticMessages[0],text:'Short reply.',sources:[],memory_sources:[],reactions:[]};
+  await makeChat().open();
+  const scroller=document.querySelector('.message-scroller');
+  scroller.style.height='280px';scroller.style.flex='none';
+ });
+ const trigger=page.locator('.conversation-message-menu summary');
+ const panel=page.locator('.conversation-message-actions');
+ const scroller=page.locator('.message-scroller');
+ async function assertPanelFits(){
+  const layout=await panel.evaluate(element=>({
+   bounds:element.getBoundingClientRect().toJSON(),
+   region:element.closest('.message-scroller').getBoundingClientRect().toJSON(),
+   anchor:element.parentElement.querySelector('summary').getBoundingClientRect().toJSON(),
+  }));
+  const {bounds,region}=layout;
+  assert.ok(bounds.left>=region.left && bounds.right<=region.right,JSON.stringify(layout));
+  assert.ok(bounds.top>=region.top && bounds.bottom<=region.bottom,JSON.stringify(layout));
+  return layout;
+ }
+ await trigger.press('Enter');
+ await panel.waitFor();
+ await assertPanelFits();
+ await panel.getByRole('button',{name:'Read result',exact:true}).click();
+ assert.equal(await page.evaluate(()=>inspectedMessage),await page.evaluate(()=>ids.message));
+ assert.equal(await panel.isVisible(),false);
+ await trigger.click();
+ await panel.getByRole('button',{name:'React',exact:true}).click();
+ await assertPanelFits();
+ await panel.getByRole('button',{name:'React 👍',exact:true}).press('Escape');
+ assert.equal(await panel.isVisible(),false);
+ assert.equal(await trigger.evaluate(el=>el===document.activeElement),true);
+ await trigger.click();
+ assert.equal(await panel.getByRole('button',{name:'React 👍',exact:true}).isVisible(),false);
+ await panel.getByRole('checkbox',{name:'Select message by Tormie'}).check();
+ assert.equal(await panel.isVisible(),false);
+ await page.getByText('1 selected',{exact:true}).waitFor();
+ await trigger.click();
+ await page.getByRole('textbox',{name:'Message',exact:true}).click();
+ assert.equal(await panel.isVisible(),false);
+ // Leave room for the whole message while placing its trigger in the lower half.
+ await scroller.evaluate(element=>{
+  element.querySelector('[data-message-id]').style.paddingTop='156px';
+  element.scrollTop=0;
+ });
+ const lowerAnchor=await trigger.evaluate(element=>{
+  const anchor=element.getBoundingClientRect();
+  const region=element.closest('.message-scroller').getBoundingClientRect();
+  return anchor.top-region.top>region.bottom-anchor.bottom && anchor.bottom<=region.bottom;
+ });
+ assert.equal(lowerAnchor,true,'the trigger starts in the lower half of the scroller');
+ await trigger.click();
+ await panel.waitFor();
+ const layout=await assertPanelFits();
+ assert.ok(layout.bounds.bottom<=layout.anchor.top,JSON.stringify(layout));
 });
 
 test('review: concurrent delivery instances claim an owner drain once and report one saved event',async t=>{
@@ -508,7 +1220,7 @@ test('review: signing out removes an already visible partial and its source disc
 });
 
 test('review: rendered permanent-rejection recovery keeps originals and lets the next message send',async t=>{
- const{page}=await fixture(t);await page.evaluate(async()=>{const base=request;request=async(path,options={})=>{if(path==='/messages'&&options.body.text==='Synthetic invalid original'){calls.push({path,key:options.idempotencyKey,body:options.body});throw Object.assign(new Error('Synthetic permanent rejection'),{status:400,code:'invalid_message'});}return base(path,options);};await makeChat().open();});await page.getByLabel('Choose original files',{exact:true}).setInputFiles({name:'Synthetic retained.bin',mimeType:'application/octet-stream',buffer:Buffer.from([4,9,0,255])});await page.getByRole('link',{name:'Download original',exact:true}).waitFor();await page.getByRole('textbox',{name:'Message'}).fill('Synthetic invalid original');await page.getByRole('checkbox',{name:'Ask Tormie to reply',exact:true}).uncheck();await page.getByRole('button',{name:'Send',exact:true}).click();await page.getByRole('button',{name:'Stop retrying; keep originals',exact:true}).click();await page.getByText('Retained on this device · retries stopped',{exact:true}).waitFor();await page.getByRole('textbox',{name:'Message'}).fill('Synthetic valid after withdrawal');await page.getByRole('button',{name:'Send',exact:true}).click();await page.waitForFunction(()=>calls.some(call=>call.path==='/messages'&&call.body.text==='Synthetic valid after withdrawal'));const item=await page.evaluate(async()=>{const stored=(await delivery.list()).find(item=>item.status==='withdrawn');return{bytes:[...new Uint8Array(await stored.media[0].blob.arrayBuffer())],text:stored.body.text};});assert.deepEqual(item.bytes,[4,9,0,255]);assert.equal(item.text,'Synthetic invalid original');
+ const{page}=await fixture(t);await page.evaluate(async()=>{const base=request;request=async(path,options={})=>{if(path==='/messages'&&options.body.text==='Synthetic invalid original'){calls.push({path,key:options.idempotencyKey,body:options.body});throw Object.assign(new Error('Synthetic permanent rejection'),{status:400,code:'invalid_message'});}return base(path,options);};await makeChat().open();});await page.getByLabel('Choose original files',{exact:true}).setInputFiles({name:'Synthetic retained.bin',mimeType:'application/octet-stream',buffer:Buffer.from([4,9,0,255])});await page.getByRole('link',{name:'Download original',exact:true}).waitFor();await page.getByRole('textbox',{name:'Message'}).fill('Synthetic invalid original');await page.evaluate(()=>{window.chatAI=false;});await page.getByRole('button',{name:'Send',exact:true}).click();await page.getByRole('button',{name:'Stop retrying; keep originals',exact:true}).click();await page.getByText('Retained on this device · retries stopped',{exact:true}).waitFor();await page.getByRole('textbox',{name:'Message'}).fill('Synthetic valid after withdrawal');await page.getByRole('button',{name:'Send',exact:true}).click();await page.waitForFunction(()=>calls.some(call=>call.path==='/messages'&&call.body.text==='Synthetic valid after withdrawal'));const item=await page.evaluate(async()=>{const stored=(await delivery.list()).find(item=>item.status==='withdrawn');return{bytes:[...new Uint8Array(await stored.media[0].blob.arrayBuffer())],text:stored.body.text};});assert.deepEqual(item.bytes,[4,9,0,255]);assert.equal(item.text,'Synthetic invalid original');
 });
 
 test('review: an invalid message blocks only its own conversation while another Agent and notes continue',async t=>{
@@ -516,7 +1228,7 @@ test('review: an invalid message blocks only its own conversation while another 
 });
 
 test('native original export uses the host adapter with exact saved bytes and current-owner guard',async t=>{
- const{page}=await fixture(t);await page.evaluate(async()=>{window.exports=[];window.exportOriginal=async({blob,filename,isCurrent})=>exports.push({filename,bytes:[...new Uint8Array(await blob.arrayBuffer())],current:isCurrent()});syntheticMessages[0].sources=[{record_id:ids.record,version:1,quote:'',purpose:'attachment',assets:[{id:ids.asset,filename:'Synthetic original.wav',mime_type:'audio/wav'}]}];await makeChat().open();});await page.getByText('Sources',{exact:true}).first().click();await page.getByRole('button',{name:'Open original Synthetic original.wav',exact:true}).click();await page.getByRole('button',{name:'Download original',exact:true}).click();await page.waitForFunction(()=>exports.length);assert.deepEqual(await page.evaluate(()=>exports),[{filename:'Synthetic original.wav',bytes:[0,255,17,30],current:true}]);
+ const{page}=await fixture(t);await page.evaluate(async()=>{window.exports=[];window.exportOriginal=async({blob,filename,isCurrent})=>exports.push({filename,bytes:[...new Uint8Array(await blob.arrayBuffer())],current:isCurrent()});syntheticMessages[0].sources=[{record_id:ids.record,version:1,quote:'',purpose:'attachment',assets:[{id:ids.asset,filename:'Synthetic original.wav',mime_type:'audio/wav'}]}];await makeChat().open();});await page.getByRole('button',{name:'1 source',exact:true}).first().click();await page.getByRole('button',{name:'Open original Synthetic original.wav',exact:true}).click();await page.getByRole('button',{name:'Download original',exact:true}).click();await page.waitForFunction(()=>exports.length);assert.deepEqual(await page.evaluate(()=>exports),[{filename:'Synthetic original.wav',bytes:[0,255,17,30],current:true}]);
 });
 
 test('native retained-original export keeps exact device bytes and invalidates a delayed save after account change',async t=>{
@@ -530,12 +1242,282 @@ test('empty conversation history reaches its terminal guidance after loading fin
 
 test('peer delivery appears without Refresh and keeps opened originals, selection and draft',async t=>{
  const{page}=await fixture(t);await page.evaluate(async()=>{await makeChat().open();});
- await page.getByText('Sources',{exact:true}).first().click();
  await page.locator('.conversation-message-menu summary').first().click();await page.getByRole('checkbox',{name:'Select message by Tormie'}).check();
  await page.getByRole('textbox',{name:'Message'}).fill('Unsent synthetic draft');
- await page.evaluate(()=>{window.retainedRow=document.querySelector('[data-message-id]');window.retainedSource=retainedRow.querySelector('details');const audio=document.createElement('audio');audio.controls=true;retainedRow.append(audio);window.retainedAudio=audio;window.peerID=crypto.randomUUID();syntheticMessages.push({id:peerID,role:'user',text:'Synthetic peer delivery',sources:[]});});
+ await page.getByRole('button',{name:'1 source',exact:true}).first().click();
+ await page.evaluate(()=>{window.retainedRow=document.querySelector('[data-message-id]');window.retainedSource=retainedRow.querySelector('[data-source-preview]');const audio=document.createElement('audio');audio.controls=true;retainedRow.append(audio);window.retainedAudio=audio;window.peerID=crypto.randomUUID();syntheticMessages.push({id:peerID,role:'user',text:'Synthetic peer delivery',sources:[]});});
  await page.getByText('Synthetic peer delivery',{exact:true}).waitFor({timeout:5500});
- assert.deepEqual(await page.evaluate(()=>({sameRow:document.querySelector('[data-message-id="'+ids.message+'"]')===retainedRow,sameAudio:retainedRow.querySelector('audio')===retainedAudio,sourceOpen:retainedSource.open,selected:retainedRow.querySelector('input[type="checkbox"]').checked,draft:document.querySelector('textarea').value,posted:calls.filter(c=>c.path==='/messages').length})),{sameRow:true,sameAudio:true,sourceOpen:true,selected:true,draft:'Unsent synthetic draft',posted:0});
+ assert.deepEqual(await page.evaluate(()=>({sameRow:document.querySelector('[data-message-id="'+ids.message+'"]')===retainedRow,sameAudio:retainedRow.querySelector('audio')===retainedAudio,sourceOpen:retainedSource.getAttribute('aria-expanded')==='true',selected:retainedRow.querySelector('input[type="checkbox"]').checked,draft:document.querySelector('textarea').value,posted:calls.filter(c=>c.path==='/messages').length})),{sameRow:true,sameAudio:true,sourceOpen:true,selected:true,draft:'Unsent synthetic draft',posted:0});
+});
+
+test('background message refresh preserves keyboard focus on Earlier messages', async t => {
+  const { page } = await fixture(t);
+  await page.evaluate(async () => {
+    nextCursor = 'synthetic-previous-page';
+    await makeChat().open();
+  });
+  const earlier = page.getByRole('button', { name: 'Earlier messages', exact: true });
+  await earlier.focus();
+  await page.evaluate(() => syntheticMessages.push({ id: crypto.randomUUID(), role: 'user', text: 'Synthetic latest update' }));
+  await page.getByText('Synthetic latest update', { exact: true }).waitFor();
+  assert.equal(await earlier.evaluate(button => document.activeElement === button), true);
+  await page.keyboard.press('Enter');
+  await page.getByRole('button', { name: 'Latest messages', exact: true }).waitFor();
+});
+
+test('retry for an earlier conversation page survives latest updates and repeated failures', async t => {
+  const { page } = await fixture(t);
+  await page.evaluate(async () => {
+    nextCursor = 'synthetic-previous-page';
+    window.failOlderPages = 2;
+    const read = request;
+    window.request = async (path, options) => {
+      if (path.includes('cursor=synthetic-previous-page')) {
+        if (window.failOlderPages-- > 0) throw new Error('Synthetic history unavailable');
+        return { conversation_id: ids.conversation, messages: [{ id: crypto.randomUUID(), role: 'user', text: 'Synthetic earlier history' }] };
+      }
+      return read(path, options);
+    };
+    await makeChat().open();
+  });
+  const input = page.getByRole('textbox', { name: 'Message', exact: true });
+  await input.fill('Synthetic unsent draft');
+  await page.getByRole('button', { name: 'Earlier messages', exact: true }).click();
+  const retry = page.getByRole('button', { name: 'Try messages again', exact: true });
+  const failure = page.getByText('Conversation did not load. Your draft is kept. Synthetic history unavailable', { exact: true });
+  await retry.waitFor();
+  await retry.focus();
+  await page.evaluate(() => syntheticMessages.push({ id: crypto.randomUUID(), role: 'user', text: 'Synthetic latest while history is unavailable' }));
+  await page.getByText('Synthetic latest while history is unavailable', { exact: true }).waitFor();
+  assert.equal(await failure.isVisible(), true);
+  assert.equal(await retry.count(), 1);
+  assert.equal(await retry.evaluate(button => document.activeElement === button), true);
+  await page.keyboard.press('Enter');
+  await page.waitForFunction(() => window.failOlderPages === 0);
+  assert.equal(await retry.count(), 1);
+  assert.equal(await retry.evaluate(button => document.activeElement === button), true);
+  await page.keyboard.press('Enter');
+  await page.getByText('Synthetic earlier history', { exact: true }).waitFor();
+  assert.equal(await retry.count(), 0);
+  assert.equal(await failure.count(), 0);
+  assert.equal(await page.getByRole('button', { name: 'Latest messages', exact: true }).evaluate(button => document.activeElement === button), true);
+  assert.equal(await input.inputValue(), 'Synthetic unsent draft');
+  assert.equal(await page.evaluate(() => calls.filter(call => call.path === '/messages').length), 0);
+});
+
+for (const failEarlier of [false, true]) test(`a completed reply preserves ${failEarlier ? 'the earlier-page retry' : 'an in-flight earlier-page request'}`, async t => {
+  const { page } = await fixture(t);
+  await page.evaluate(async failEarlier => {
+    nextCursor = 'synthetic-previous-page';
+    const run = { id: ids.run, conversation_id: ids.conversation, status: 'running', kind: 'conversation' };
+    syntheticRuns = [run];
+    const completion = new Promise(resolve => { window.completeReply = resolve; });
+    const earlier = new Promise(resolve => { window.finishEarlier = resolve; });
+    const read = request;
+    let earlierReads = 0;
+    window.request = async (path, options) => {
+      if (path === '/runs/' + ids.run) {
+        await completion;
+        const saved = { id: crypto.randomUUID(), role: 'assistant', text: 'Synthetic completed reply' };
+        syntheticMessages.push(saved);
+        const completedRun = { ...run, status: 'complete', message_id: saved.id };
+        syntheticRuns = [completedRun];
+        return { run: completedRun };
+      }
+      if (path.includes('cursor=synthetic-previous-page')) {
+        if (++earlierReads === 1 && failEarlier) throw new Error('Synthetic unavailable history');
+        await earlier;
+        return { conversation_id: ids.conversation, messages: [{ id: ids.record, role: 'user', text: 'Synthetic history after reply' }] };
+      }
+      return read(path, options);
+    };
+    await makeChat().open();
+  }, failEarlier);
+  const input = page.getByRole('textbox', { name: 'Message', exact: true });
+  await input.fill('Synthetic kept draft');
+  await page.getByRole('button', { name: 'Earlier messages', exact: true }).click();
+  const retry = page.getByRole('button', { name: 'Try messages again', exact: true });
+  if (failEarlier) await retry.waitFor();
+  await page.evaluate(() => completeReply());
+  await page.locator('.partial-reply').waitFor({ state: 'detached' });
+  if (failEarlier) {
+    await page.getByText('Synthetic completed reply', { exact: true }).waitFor();
+    assert.equal(await retry.isVisible(), true);
+    await retry.click();
+  }
+  await page.evaluate(() => finishEarlier());
+  await page.getByText('Synthetic history after reply', { exact: true }).waitFor({ timeout: 5000 });
+  await page.getByRole('button', { name: 'Latest messages', exact: true }).click();
+  await page.getByText('Synthetic completed reply', { exact: true }).waitFor();
+  assert.equal(await input.inputValue(), 'Synthetic kept draft');
+});
+
+test('a saved message receipt does not invalidate an in-flight earlier-page request', async t => {
+  const { page } = await fixture(t);
+  const text = 'Synthetic send during pagination';
+  await page.evaluate(async () => {
+    chatAI = false;
+    nextCursor = 'synthetic-previous-page';
+    const earlier = new Promise(resolve => { window.finishEarlier = resolve; });
+    const read = request;
+    window.request = async (path, options) => {
+      if (path.includes('cursor=synthetic-previous-page')) {
+        await earlier;
+        return { conversation_id: ids.conversation, messages: [{ id: ids.record, role: 'user', text: 'Synthetic history after sending' }] };
+      }
+      const result = await read(path, options);
+      if (path === '/messages') syntheticMessages.push(result.message);
+      return result;
+    };
+    await makeChat().open();
+  });
+  await page.getByRole('textbox', { name: 'Message', exact: true }).fill(text);
+  await page.getByRole('button', { name: 'Earlier messages', exact: true }).click();
+  await page.getByRole('button', { name: 'Send', exact: true }).click();
+  await page.locator('[data-account-messages]').getByText(text, { exact: true }).waitFor();
+  await page.evaluate(() => finishEarlier());
+  await page.getByText('Synthetic history after sending', { exact: true }).waitFor({ timeout: 5000 });
+  await page.getByRole('button', { name: 'Latest messages', exact: true }).click();
+  const saved = page.locator('[data-account-messages]').getByText(text, { exact: true });
+  await saved.waitFor();
+  assert.equal(await saved.count(), 1);
+  assert.equal(await page.evaluate(() => calls.filter(call => call.path === '/messages').length), 1);
+});
+
+for (const invalidReceipt of [false, true]) test(`reopening older history ${invalidReceipt ? 'keeps the invalid receipt warning' : 'keeps a saved delivery confirmed'}`, async t => {
+  const { page } = await fixture(t);
+  const text = 'Synthetic message with a lost acknowledgement';
+  await page.evaluate(async invalidReceipt => {
+    chatAI = false;
+    nextCursor = 'synthetic-previous-page';
+    const read = request;
+    window.request = async (path, options) => {
+      if (path.endsWith('/inspection')) {
+        return { message: syntheticMessages.find(message => message.id === path.split('/')[2]) };
+      }
+      if (path.includes('cursor=synthetic-previous-page')) {
+        return { conversation_id: ids.conversation, messages: [{ id: crypto.randomUUID(), role: 'user', text: 'Synthetic earlier history' }] };
+      }
+      const result = await read(path, options);
+      if (path === '/messages') {
+        syntheticMessages.push(result.message);
+        if (invalidReceipt) return { ...result, message: { ...result.message, id: ids.other } };
+        throw new Error('Synthetic lost acknowledgement');
+      }
+      return result;
+    };
+    await makeChat({ target: { conversationID: ids.conversation, kind: 'topic' } }).open();
+  }, invalidReceipt);
+  await page.getByRole('textbox', { name: 'Message', exact: true }).fill(text);
+  await page.getByRole('button', { name: 'Send', exact: true }).click();
+  await page.waitForFunction(async () => (await delivery.list()).some(item => item.status === 'failed'));
+  await page.locator('[data-account-messages]').getByText(text, { exact: true }).waitFor();
+  await page.getByRole('button', { name: 'Earlier messages', exact: true }).click();
+  await page.getByText('Synthetic earlier history', { exact: true }).waitFor();
+  const failure = page.getByText('Account delivery did not finish', { exact: true });
+  assert.equal(await failure.count(), invalidReceipt ? 1 : 0);
+  assert.equal(await page.getByText(text, { exact: true }).count(), invalidReceipt ? 1 : 0);
+  await page.evaluate(async () => {
+    await chat.prepareClose();
+    chat.dispose();
+    await makeChat({ target: { conversationID: ids.conversation, kind: 'topic' } }).open();
+  });
+  await page.getByText('Synthetic earlier history', { exact: true }).waitFor();
+  if (!invalidReceipt) await page.locator('.conversation-pending').waitFor({ state: 'detached' });
+  assert.equal(await failure.count(), invalidReceipt ? 1 : 0);
+  assert.equal(await page.evaluate(async () => (await delivery.list())[0]?.status), 'failed');
+  assert.equal(await page.evaluate(() => calls.filter(call => call.path === '/messages').length), 1);
+});
+
+test('reloading Main checks a lost acknowledgement beyond the latest 50 without sending again', async t => {
+  const { page, setup } = await fixture(t);
+  const text = 'Synthetic saved message outside the latest page';
+  const unresolved = 'Synthetic earlier undelivered message';
+  const openMain = state => page.evaluate(async state => {
+    const { saved, unresolvedID } = state || {};
+    const { createAccountConversation } = await import('/account-conversation.mjs');
+    const read = request;
+    const inspection = new Promise(resolve => { window.finishInspection = resolve; });
+    if (saved) {
+      syntheticMessages = Array.from({ length: 50 }, (_, index) => ({
+        id: crypto.randomUUID(), role: 'user', text: 'Synthetic peer message ' + index,
+      }));
+    }
+    window.request = async (path, options) => {
+      if (path === '/conversation') return { conversation: { id: ids.conversation } };
+      if (saved && path.endsWith('/inspection')) {
+        calls.push({ path, owner: options.expectedUserID, generation: options.expectedGeneration });
+        if (path === '/messages/' + unresolvedID + '/inspection') {
+          throw Object.assign(new Error('Synthetic message not found'), { status: 404 });
+        }
+        await inspection;
+        return { message: saved };
+      }
+      const result = await read(path, options);
+      if (path === '/messages' && options?.method === 'POST') {
+        syntheticMessages.push(result.message);
+        if (!saved) throw new Error('Synthetic lost acknowledgement');
+      }
+      return result;
+    };
+    window.chat = createAccountConversation({ root: document.querySelector('#chat'), drafts, request,
+      getIdentity: () => identity, capabilities: { ai: false, shared_agent_conversation: true } });
+    await chat.open();
+  }, state);
+  await openMain(null);
+  await page.getByRole('textbox', { name: 'Message', exact: true }).fill(text);
+  await page.getByRole('button', { name: 'Send', exact: true }).click();
+  await page.waitForFunction(async () => (await delivery.list()).some(item => item.status === 'failed'));
+  await page.locator('[data-account-messages]').getByText(text, { exact: true }).waitFor();
+  const state = await page.evaluate(async ({ text, unresolved }) => {
+    const saved = syntheticMessages.find(message => message.text === text);
+    const { id: unresolvedID } = await delivery.enqueueMessage({ body: { text: unresolved, conversation_id: ids.conversation } });
+    const queue = await drafts.read('workspace-delivery-v1');
+    const [later, earlier] = queue.items;
+    later.manualRetry = true;
+    earlier.status = 'failed';
+    earlier.error = { code: 'delivery_unconfirmed', permanent: false, message: 'Synthetic failed delivery' };
+    [earlier.sequence, later.sequence] = [later.sequence, earlier.sequence];
+    queue.items = [earlier, later];
+    await drafts.save('workspace-delivery-v1', queue);
+    return { saved, unresolvedID };
+  }, { text, unresolved });
+
+  await page.reload();
+  await setup();
+  await openMain(state);
+  assert.equal(await page.locator('[data-account-messages] > [data-message-id]').count(), 50);
+  await page.waitForFunction(() => calls.filter(call => call.path.includes('/inspection')).length === 2, null, { timeout: 3500 });
+  await page.getByText('Checking delivery…', { exact: true }).waitFor();
+  assert.equal(await page.getByRole('textbox', { name: 'Message', exact: true }).isEnabled(), true);
+  await page.evaluate(() => finishInspection());
+  await page.getByText(text, { exact: true }).waitFor({ state: 'detached' });
+  const retained = page.locator('.conversation-pending').filter({ hasText: unresolved });
+  await retained.getByRole('button', { name: 'Retry delivery', exact: true }).waitFor();
+  assert.equal(await page.getByText('Account delivery did not finish', { exact: true }).count(), 1);
+  assert.deepEqual(await page.evaluate(() => calls.filter(call => call.path.includes('/inspection'))), [
+    { path: '/messages/' + state.unresolvedID + '/inspection', owner: state.saved.user_id, generation: 1 },
+    { path: '/messages/' + state.saved.id + '/inspection', owner: state.saved.user_id, generation: 1 },
+  ]);
+  assert.equal(await page.evaluate(() => calls.filter(call => call.path === '/messages').length), 0);
+  const savedRecovery = page.locator('.conversation-pending').filter({ hasText: 'Message saved. Finish delivery on this device.' });
+  await savedRecovery.getByRole('button', { name: 'Retry delivery', exact: true }).waitFor();
+  await retained.getByRole('button', { name: 'Stop retrying; keep originals', exact: true }).click();
+  await savedRecovery.getByRole('button', { name: 'Stop retrying; keep originals', exact: true }).click();
+  await page.waitForFunction(async ids => {
+    const items = await delivery.list();
+    return ids.every(id => items.some(item => item.id === id && item.status === 'withdrawn'));
+  }, [state.unresolvedID, state.saved.id]);
+  const nextText = 'Synthetic next message after recovery';
+  await page.getByRole('textbox', { name: 'Message', exact: true }).fill(nextText);
+  await page.getByRole('button', { name: 'Send', exact: true }).click();
+  await page.waitForFunction(text => calls.some(call => call.path === '/messages' && call.body?.text === text), nextText);
+  const nextID = await page.evaluate(text => calls.find(call => call.path === '/messages' && call.body?.text === text).body.id, nextText);
+  const confirmed = page.locator(`[data-account-messages] [data-message-id="${nextID}"]`).getByText(nextText, { exact: true });
+  await confirmed.waitFor();
+  await page.evaluate(() => chat.refresh());
+  await confirmed.waitFor();
+  assert.equal(await page.evaluate(() => calls.filter(call => call.path === '/messages').length), 1);
 });
 
 test('peer updates preserve a reading anchor and never detach an unchanged media row',async t=>{

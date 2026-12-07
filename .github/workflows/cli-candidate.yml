@@ -1,0 +1,118 @@
+name: CLI candidate
+
+on:
+  workflow_call:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'packages/cli-rs/**'
+      - 'packages/public-cli/**'
+      - 'scripts/*public-cli*'
+      - 'tests/integration/public-cli.test.mjs'
+      - 'tests/server/cli-knowledge-grant.test.mjs'
+      - '.github/workflows/cli-*.yml'
+  push:
+    tags:
+      - cli-v*
+
+permissions:
+  contents: read
+
+jobs:
+  native:
+    name: Build and test ${{ matrix.platform }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: darwin-arm64
+            runner: macos-15
+            target: aarch64-apple-darwin
+          - platform: darwin-x64
+            runner: macos-15-intel
+            target: x86_64-apple-darwin
+          - platform: linux-arm64
+            runner: ubuntu-22.04-arm
+            target: aarch64-unknown-linux-gnu
+          - platform: linux-x64
+            runner: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+          # Windows is a build and smoke gate. The npm manifest declares the shipped platforms.
+          - platform: win32-x64
+            runner: windows-2025
+            target: x86_64-pc-windows-msvc
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4
+        with:
+          persist-credentials: false
+      - name: Build and test the locked Rust CLI
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+          PLATFORM: ${{ matrix.platform }}
+          CARGO_TARGET_DIR: ${{ runner.temp }}/cli-build
+          BINARIES_DIRECTORY: ${{ runner.temp }}/cli-native
+        run: |
+          set -euo pipefail
+          toolchain="1.98.1-$TARGET"
+          manifest=packages/cli-rs/Cargo.toml
+          rustup toolchain install "$toolchain" --profile minimal
+          cargo +"$toolchain" test --locked --manifest-path "$manifest" --target "$TARGET"
+          cargo +"$toolchain" build --locked --release --manifest-path "$manifest" --target "$TARGET"
+          suffix=''
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            suffix=.exe
+            CARGO_TARGET_DIR="$(cygpath -u "$CARGO_TARGET_DIR")"
+            BINARIES_DIRECTORY="$(cygpath -u "$BINARIES_DIRECTORY")"
+          fi
+          native="$CARGO_TARGET_DIR/$TARGET/release/tormie-native$suffix"
+          version="$(tr -d '\r' < "$manifest" | sed -n 's/^version = "\([^"]*\)"$/\1/p')"
+          test -n "$version"
+          test "$("$native" --version | tr -d '\r')" = "tormie $version"
+          "$native" doctor --json
+          "$native" help --json > /dev/null
+          mkdir -p "$BINARIES_DIRECTORY/$PLATFORM"
+          cp "$native" "$BINARIES_DIRECTORY/$PLATFORM/tormie$suffix"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: matrix.platform != 'win32-x64'
+        with:
+          name: tormie-cli-native-${{ matrix.platform }}
+          path: ${{ runner.temp }}/cli-native/
+          retention-days: 3
+          if-no-files-found: error
+
+  package:
+    needs: native
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+      - run: npm ci
+      - run: npm run check
+      - name: Verify release tag
+        shell: bash
+        run: |
+          version="$(node -p 'require("./packages/public-cli/package.json").version')"
+          if [[ "${GITHUB_REF_TYPE:-}" == tag && "$GITHUB_REF_NAME" != "cli-v$version" ]]; then
+            exit 1
+          fi
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: tormie-cli-native-*
+          path: ${{ runner.temp }}/cli-native
+          merge-multiple: true
+      - name: Verify clean installation, exact reads and revocation
+        shell: bash
+        run: bash scripts/verify-public-cli-candidate.sh "$RUNNER_TEMP/cli-candidate" "$RUNNER_TEMP/cli-native"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: tormie-cli-candidate-release
+          path: ${{ runner.temp }}/cli-candidate/package
+          if-no-files-found: error

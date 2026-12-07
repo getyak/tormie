@@ -57,11 +57,15 @@ export class OAuthBroker {
       return key.asymmetricKeyType === 'ec' && key.asymmetricKeyDetails?.namedCurve === 'prime256v1';
     } catch { return false; }
   }
-  start(provider, { origin, linkUserId = null, linkSessionHash = null, client = 'web', nativeRedirect = null } = {}) {
+  start(provider, { origin, linkUserId = null, linkSessionHash = null, client = 'web', nativeRedirect = null, noteReviewId = null } = {}) {
     if (!this.isConfigured(provider)) fail(503, 'oauth_not_configured', 'This sign-in provider is not configured. Use email or ask the service owner to finish provider setup.');
     origin = originURL(origin);
     if (!['web', 'native'].includes(client)) fail(400, 'invalid_oauth_client', 'Unknown sign-in client.');
     if ((client === 'native' && nativeRedirect !== NATIVE_RETURN) || (client === 'web' && nativeRedirect)) fail(400, 'invalid_return_location', 'The sign-in return location is not allowed.');
+    if (noteReviewId !== null && (client !== 'web' || linkUserId || typeof noteReviewId !== 'string' ||
+      !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/u.test(noteReviewId))) {
+      fail(400, 'invalid_return_location', 'Sign in from the original Tormie note review.');
+    }
     if (provider === 'apple' && !origin.startsWith('https:')) fail(400, 'apple_requires_https', 'Apple sign-in requires an HTTPS service origin.');
     if (linkUserId) this.store.publicUser(validateID(linkUserId));
     if (linkSessionHash !== null && (!linkUserId || typeof linkSessionHash !== 'string' || !/^[0-9a-f]{64}$/.test(linkSessionHash))) fail(400, 'invalid_link_session', 'Sign in again before linking this provider.');
@@ -69,7 +73,7 @@ export class OAuthBroker {
     const verifier = randomBytes(48).toString('base64url');
     const nonce = randomBytes(32).toString('base64url');
     const redirectURI = origin + '/api/v1/auth/callback';
-    const flow = { provider, origin, linkUserId, linkSessionHash, client, nativeRedirect, verifier, nonce, redirectURI, clientId: this.config[provider].client_id };
+    const flow = { provider, origin, linkUserId, linkSessionHash, client, nativeRedirect, noteReviewId, verifier, nonce, redirectURI, clientId: this.config[provider].client_id };
     const expires = new Date(Date.now() + FLOW_MS).toISOString();
     this.store.db.prepare('DELETE FROM oauth_flows WHERE expires_at <= ?').run(new Date().toISOString());
     this.store.db.prepare('INSERT INTO oauth_flows(hash,data,expires_at) VALUES(?,?,?)').run(sha(state), JSON.stringify(flow), expires);
@@ -125,7 +129,7 @@ export class OAuthBroker {
       stage = 'identity_resolution';
       const user = this.store.resolveIdentity({ provider: flow.provider, subject: payload.sub, email: payload.email, email_verified: verified, realm: descriptor.realm }, flow.linkUserId);
       if(flow.provider==='apple')this.retainApple(user.id,tokens,flow.clientId);
-      return { user, provider:flow.provider, client: flow.client, nativeRedirect: flow.nativeRedirect, ...(flow.linkSessionHash ? { linkSessionHash: flow.linkSessionHash } : {}) };
+      return { user, provider:flow.provider, client: flow.client, nativeRedirect: flow.nativeRedirect, ...(flow.noteReviewId ? { noteReviewId: flow.noteReviewId } : {}), ...(flow.linkSessionHash ? { linkSessionHash: flow.linkSessionHash } : {}) };
     } catch (cause) {
       // Preserve intentionally scoped conflicts while redacting fetch/JWT details,
       // response bodies, codes, client secrets and private-key parsing errors.

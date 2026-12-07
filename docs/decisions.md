@@ -1,5 +1,9 @@
 # Decisions
 
+## 2026-11-28 — One harness for Tormie insights and chat
+
+The owner requested the DeepSeek Harness integration for Notes search Ask AI, saved-card insights and conversation, and the built-in Tormie sidebar chat. The built-in Agent defaults to all first-party note tools and access to the owner's library for new and existing accounts without a saved grant. Saved grants and conversation-only settings take precedence. DSH can call the metadata-only note count directly under the same account grant. AI processing still requires its account consent and a deliberate request or the existing capture preference. A collection write keeps exact review and receipts. Search drafts remain editable before sending, and card threads retain their original saved versions. See the [runtime and acceptance plan](superpowers/plans/2026-11-28-tormie-harness-rebuild.md).
+
 ## 2026-11-16 — Connect Apps and conversational setup
 
 The owner selected a quiet app directory combined with AI setup in the existing conversation. For You starts with curated use cases rather than claiming inferred habits. Built-in notes and Skills remain separate from provider connections. An explicit goal produces a temporary, metadata-only draft; it never grants access or sends an ordinary message. Exact tools and immutable Skill versions are reviewed through existing Agent access settings, preserving existing grants. See [the approved direction](superpowers/specs/2026-11-16-connect-for-you-design.md). Implementation checks, service deployment and native distribution remain separate evidence.
@@ -236,11 +240,9 @@ The owner selected the second icon concept, the folded-paper companion, and requ
 
 Implementation defaults for that request: seven transparent poses, the existing green icon exploration, finite action-triggered motion, and a local interactive character specimen. Web and SwiftUI surfaces use the same assets for identity, conversation and state feedback. This records the selected direction and delivered prototype work, not owner approval of each pose or a final production icon. See [the companion system](brand-companion.md) for files, boundaries and acceptance evidence.
 
-## 2026-10-30 — Shared product and owner-selected host
+## 2026-10-30 — Shared account service
 
-The owner requested real email/Google/Apple account continuity, cross-platform records and messages, metadata, AI/voice, CLI/MCP, a bounded harness, flomo ingestion and measured interaction quality. They explicitly selected their Mac mini service for the backend and database. This supersedes the earlier scaffold-only infrastructure boundary for this work; it does not authorize unrelated DayPage changes or public DNS/email operations.
-
-The existing Supabase environment belongs to an inactive DayPage project and is not reused. Tormie uses the independent shared-service implementation in ADR 0001 and a separate HTTPS port, preserving the host's existing root service. Canonical identity linking is explicit; an email match never merges a new provider identity. The owner subsequently authorized direct registration of Tormie’s Google/Apple clients. Both are configured on the private service; actual owner linking, repeat sign-in and remaining gates are recorded separately in the delivery record.
+The service supports email, Google and Apple sign-in, synchronized records and messages, AI and voice processing, CLI/MCP, and flomo ingestion. The [shared service ADR](adr/0001-shared-service-and-client-boundaries.md) records the single-node Node and SQLite design. Provider linking is explicit and requires verified identity.
 
 New interactive captures may request a brief AI expression after durable saving, with visible opt-out. Supplied flomo history is imported without model or ASR processing. Exact originals, explicit versions, derived transcripts and source-linked replies remain distinct. The current voice preference is Doubao, with trusted local conversion for unsupported recording containers and no silent provider fallback.
 

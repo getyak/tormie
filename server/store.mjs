@@ -1,3 +1,4 @@
+import { installNoteIndex, noteFeedTextFilter } from './note-index.mjs';
 import { DatabaseSync } from 'node:sqlite';
 import { createHash, randomBytes, randomUUID, scryptSync, timingSafeEqual } from 'node:crypto';
 import { mkdirSync, chmodSync } from 'node:fs';
@@ -7,6 +8,9 @@ import { normalizeTag, extractTags, mergeTags } from './tags.mjs';
 import {RecordTrash} from './record-trash.mjs';
 import {SessionDevices} from './session-devices.mjs';
 import {projectCitationSources} from './citation-sources.mjs';
+import {recordTextLayer} from './record-text.mjs';
+import {completedNoteEdit} from './note-edit-proposal.mjs';
+import {admittedRunContextRevision} from './conversation-context-schema.mjs';
 
 export const sha = value => createHash('sha256').update(value).digest('hex');
 export class Fault extends Error {
@@ -19,6 +23,20 @@ const orderedJSON = value => Array.isArray(value) ? value.map(orderedJSON)
 const parsed = value => JSON.parse(value);
 const now = () => new Date().toISOString();
 const contentSnapshot = record => { const { voice_processing, ...content } = record; return content; };
+const hasDerivedBody = record => record.meta?.text_layer === 'derived_transcript'
+  || (!record.meta?.text_layer && record.meta?.source === 'ios' && record.meta?.transcript?.derived === true);
+function matchesSourceRange(text, quote, range) {
+  if (!Array.isArray(range) || range.length !== 2 || !range.every(Number.isSafeInteger)) return false;
+  const [start, end] = range;
+  if (start < 0 || end > text.length || !quote || end - start !== [...quote].length) return false;
+  let points = 0, offset = 0;
+  for (const char of text) {
+    if (points === start) break;
+    points++;
+    offset += char.length;
+  }
+  return points === start && text.startsWith(quote, offset);
+}
 const SESSION_DAYS = 400;
 const DAY_MS = 86400000;
 const uuid = value => typeof value === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value);
@@ -47,6 +65,7 @@ export class Store {
       CREATE INDEX IF NOT EXISTS record_owner_time ON records(user_id,captured_at DESC,id DESC);
       CREATE TABLE IF NOT EXISTS record_sources(user_id TEXT,source TEXT,source_id TEXT,record_id TEXT NOT NULL REFERENCES records(id),PRIMARY KEY(user_id,source,source_id));
       CREATE TABLE IF NOT EXISTS revisions(record_id TEXT NOT NULL,user_id TEXT NOT NULL,version INTEGER NOT NULL,snapshot TEXT NOT NULL,hash TEXT NOT NULL,PRIMARY KEY(record_id,version));
+      CREATE TABLE IF NOT EXISTS record_bundle_imports(record_id TEXT PRIMARY KEY REFERENCES records(id) ON DELETE CASCADE,user_id TEXT NOT NULL,source_realm TEXT NOT NULL,source_user_id TEXT NOT NULL,source_record_id TEXT NOT NULL,source_version INTEGER NOT NULL,source_hash TEXT NOT NULL,target_version INTEGER NOT NULL,target_seq INTEGER NOT NULL,media_complete INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS assets(id TEXT PRIMARY KEY,user_id TEXT NOT NULL,sha256 TEXT NOT NULL,filename TEXT NOT NULL,mime_type TEXT NOT NULL,size_bytes INTEGER NOT NULL,path TEXT NOT NULL,created_at TEXT NOT NULL,UNIQUE(user_id,sha256,filename));
       CREATE TABLE IF NOT EXISTS conversations(id TEXT PRIMARY KEY,user_id TEXT NOT NULL,title TEXT NOT NULL,updated_at TEXT NOT NULL,is_primary INTEGER NOT NULL DEFAULT 0);
       CREATE UNIQUE INDEX IF NOT EXISTS primary_conversation ON conversations(user_id) WHERE is_primary=1;
@@ -57,6 +76,7 @@ export class Store {
       CREATE INDEX IF NOT EXISTS message_owner_time ON messages(user_id,conversation_id,created_at DESC,id DESC);
       CREATE TABLE IF NOT EXISTS changes(seq INTEGER PRIMARY KEY AUTOINCREMENT,user_id TEXT NOT NULL,entity TEXT NOT NULL,id TEXT NOT NULL,operation TEXT NOT NULL,data TEXT NOT NULL,created_at TEXT NOT NULL);
       CREATE INDEX IF NOT EXISTS changes_owner ON changes(user_id,seq);
+      CREATE INDEX IF NOT EXISTS changes_notes_revision ON changes(user_id,seq) WHERE entity='record';
       CREATE INDEX IF NOT EXISTS changes_record_sequence ON changes(user_id,entity,id,seq);
       CREATE TABLE IF NOT EXISTS receipts(user_id TEXT,route TEXT,key TEXT,payload_hash TEXT NOT NULL,result TEXT NOT NULL,PRIMARY KEY(user_id,route,key));
       CREATE TABLE IF NOT EXISTS runs(id TEXT PRIMARY KEY,user_id TEXT NOT NULL,conversation_id TEXT,kind TEXT NOT NULL,input TEXT NOT NULL,status TEXT NOT NULL,attempt INTEGER NOT NULL DEFAULT 0,lease TEXT,error TEXT,message_id TEXT,partial_text TEXT DEFAULT '',metrics TEXT NOT NULL DEFAULT '{}',created_at TEXT NOT NULL,updated_at TEXT NOT NULL);
@@ -78,11 +98,24 @@ export class Store {
         this.indexTags(record);
       }
     });
+    installNoteIndex(this);
     this.sessionDevices=new SessionDevices(this.db);
     this.recordTrash=new RecordTrash(this,options);
   }
   close() { this.db.close(); }
-  transaction(work) { this.db.exec('BEGIN IMMEDIATE'); try { const result = work(); this.db.exec('COMMIT'); return result; } catch (error) { this.db.exec('ROLLBACK'); throw error; } }
+  transaction(work) {
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const result = work();
+      this.db.exec('COMMIT');
+      return result;
+    } catch (error) {
+      // SQLite can roll back a transaction itself after a storage failure.
+      try { if (this.db.isTransaction !== false) this.db.exec('ROLLBACK'); }
+      catch { /* Keep the original database failure for the caller. */ }
+      throw error;
+    }
+  }
   event(user, entity, id, data, operation = 'upsert') { return Number(this.db.prepare('INSERT INTO changes(user_id,entity,id,operation,data,created_at) VALUES(?,?,?,?,?,?)').run(user, entity, id, operation, json(data), now()).lastInsertRowid); }
   recordChangeSequence(user,id){return this.db.prepare("SELECT max(seq) seq FROM changes WHERE user_id=? AND entity='record' AND id=?").get(user,id).seq||0;}
   lookupReceipt(user, route, key, payload) {
@@ -113,6 +146,34 @@ export class Store {
       const result = work();
       this.db.prepare('INSERT INTO receipts VALUES(?,?,?,?,?)').run(user, route, key, hash, json(result));
       return result;
+    });
+  }
+  captureFeedbackReceipt(user, recordID, agentID, version, key, payload, create) {
+    const deliveryRoute = 'feedback:' + recordID;
+    const eventRoute = 'feedback:note.created:' + recordID + ':' + agentID;
+    const eventKey = 'note.created';
+    const eventPayload = { ...payload, agent_id: agentID, expected_version: version };
+    return this.transaction(() => {
+      let delivered;
+      try {
+        delivered = this.lookupReceipt(user, deliveryRoute, key, payload);
+      } catch (error) {
+        if (!(error instanceof Fault) || error.code !== 'idempotency_mismatch' || !Object.hasOwn(payload, 'expected_version')) throw error;
+        const {expected_version, ...legacyPayload} = payload;
+        delivered = this.lookupReceipt(user, deliveryRoute, key, legacyPayload);
+      }
+      const event = this.lookupReceipt(user, eventRoute, eventKey, eventPayload);
+      if (event && delivered && event.id !== delivered.id)
+        fail(409, 'idempotency_mismatch', 'This delivery already confirmed a different feedback request.');
+      if (delivered && !event) {
+        const source = this.db.prepare("SELECT json_extract(input,'$.sources[0].version') AS version FROM runs WHERE user_id=? AND id=? AND kind='feedback'").get(user, delivered.id);
+        if (source?.version !== version) fail(409, 'version_conflict', 'This delivery already used a different original version.');
+      }
+      const run = event ?? delivered ?? create();
+      const insert = this.db.prepare('INSERT INTO receipts VALUES(?,?,?,?,?)');
+      if (!event) insert.run(user, eventRoute, eventKey, this.receiptHash(eventPayload), json(run));
+      if (!delivered) insert.run(user, deliveryRoute, key, this.receiptHash(payload), json(run));
+      return run;
     });
   }
   createUser(email, password, verified = false) {
@@ -164,13 +225,17 @@ export class Store {
       return this.publicUser(user.id);
     });
   }
-  issueSession(user, { kind = 'session', scopes = ['*'], days = kind === 'api' ? 30 : SESSION_DAYS, name = '', device = {}, previousHash } = {}) {
-    const token = (kind === 'api' ? 'tmk_' : 'tms_') + randomBytes(32).toString('base64url');
+  issueSession(user, { kind = 'session', scopes = ['*'], days = kind === 'api' ? 30 : SESSION_DAYS, name = '', device = {}, previousHash, apiTokenHash } = {}) {
+    if (apiTokenHash !== undefined && (kind !== 'api' || typeof apiTokenHash !== 'string' || apiTokenHash.length !== 64 || !/^[0-9a-f]+$/.test(apiTokenHash))) {
+      throw new TypeError('A precommitted hash belongs only to an API token.');
+    }
+    const token = apiTokenHash === undefined ? (kind === 'api' ? 'tmk_' : 'tms_') + randomBytes(32).toString('base64url') : null;
+    const hash = apiTokenHash ?? sha(token);
     const expires_at = new Date(Date.now() + days * 86400000).toISOString();
     const createdAt=now();
-    this.db.prepare('INSERT INTO sessions VALUES(?,?,?,?,?,?,?)').run(sha(token), user, kind, json(scopes), expires_at, name, createdAt);
-    if(kind==='session' && !(previousHash && this.sessionDevices.rotate(previousHash,sha(token),user)))this.sessionDevices.create(sha(token),user,createdAt,device);
-    return { token, expires_at, id: sha(token).slice(0, 24), scopes };
+    this.db.prepare('INSERT INTO sessions VALUES(?,?,?,?,?,?,?)').run(hash, user, kind, json(scopes), expires_at, name, createdAt);
+    if(kind==='session' && !(previousHash && this.sessionDevices.rotate(previousHash,hash,user)))this.sessionDevices.create(hash,user,createdAt,device);
+    return { ...(token ? {token} : {}), expires_at, id: hash.slice(0, 24), scopes };
   }
   authenticate(token) {
     if (typeof token !== 'string' || !/^tm[sk]_/.test(token)) fail(401, 'unauthorized', 'Sign in to continue.');
@@ -205,19 +270,22 @@ export class Store {
     this.db.prepare('INSERT INTO record_tag_indexed VALUES(?,?,?,1) ON CONFLICT(record_id) DO UPDATE SET user_id=excluded.user_id,version=excluded.version,index_version=1').run(record.id, record.user_id, record.version);
   }
   listTags(user) {
-    const rows = this.db.prepare('SELECT t.record_id,t.tag FROM record_tags t JOIN records r ON r.id=t.record_id AND r.user_id=t.user_id WHERE t.user_id=? AND r.deleted_at IS NULL').all(user);
+    const rows = this.db.prepare('SELECT t.record_id,t.tag,r.captured_at FROM record_tags t JOIN records r ON r.id=t.record_id AND r.user_id=t.user_id WHERE t.user_id=? AND r.deleted_at IS NULL').all(user);
     const nodes = new Map();
-    for (const { record_id, tag } of rows) {
+    for (const { record_id, tag, captured_at } of rows) {
       const parts = tag.slice(1).split('/');
       for (let i = 1; i <= parts.length; i++) {
         const path = '#' + parts.slice(0, i).join('/');
         let node = nodes.get(path);
-        if (!node) { node = { path, name: parts[i - 1], parent: i > 1 ? '#' + parts.slice(0, i - 1).join('/') : null, records: new Set(), direct: new Set() }; nodes.set(path, node); }
+        if (!node) { node = { path, name: parts[i - 1], parent: i > 1 ? '#' + parts.slice(0, i - 1).join('/') : null, records: new Set(), direct: new Set(), lastUsed: null }; nodes.set(path, node); }
         node.records.add(record_id);
-        if (i === parts.length) node.direct.add(record_id);
+        if (i === parts.length) {
+          node.direct.add(record_id);
+          if (node.lastUsed === null || captured_at > node.lastUsed) node.lastUsed = captured_at;
+        }
       }
     }
-    const tags = [...nodes.values()].sort((a, b) => a.path.localeCompare(b.path)).map(node => ({ path: node.path, name: node.name, parent: node.parent, count: node.records.size, direct_count: node.direct.size, implicit: node.direct.size === 0 }));
+    const tags = [...nodes.values()].sort((a, b) => a.path.localeCompare(b.path)).map(node => ({ path: node.path, name: node.name, parent: node.parent, count: node.records.size, direct_count: node.direct.size, implicit: node.direct.size === 0, last_used_at: node.lastUsed }));
     return { tags, total: tags.length, server_time: now() };
   }
   validateRecord(input) {
@@ -232,29 +300,59 @@ export class Store {
     if (!Array.isArray(input.assets || []) || (input.assets || []).length > 100) fail(400, 'invalid_assets', 'Assets must be a bounded list.');
     return { text, kind, captured_at: new Date(captured_at).toISOString(), tags: input.tags || [], assets: input.assets || [], meta: { ...meta, schema_version: 1, source: meta.source || 'web', source_id: meta.source_id || null, source_hash: meta.source_hash || sha(text), text_sha256: sha(text), timezone: meta.timezone || 'UTC' } };
   }
-  insertRecord(user, input) {
-    const value = this.validateRecord(input); const id = input.id ? validateID(input.id) : randomUUID();
+  prepareRecord(input) {
+    const value = this.validateRecord(input);
+    delete value.meta.text_restoration;
+    delete value.meta.note_edit;
+    if (Object.hasOwn(value.meta.transcript || {}, 'cues')) {
+      const { cues, ...transcript } = value.meta.transcript;
+      value.meta.transcript = transcript;
+    }
+    if (value.meta.transcripts && typeof value.meta.transcripts === 'object' && !Array.isArray(value.meta.transcripts)) {
+      value.meta.transcripts = Object.fromEntries(Object.entries(value.meta.transcripts).map(([id, original]) => {
+        if (!Object.hasOwn(original || {}, 'cues')) return [id, original];
+        const { cues, ...transcript } = original;
+        return [id, transcript];
+      }));
+    }
     if (value.meta.source !== 'flomo') {
       value.tags = mergeTags(value.tags, extractTags(value.text, value.tags));
       if (value.tags.length > 200) fail(400, 'invalid_tags', 'Tags must be a bounded list of strings.');
     }
-    if (this.db.prepare('SELECT id FROM records WHERE id=?').get(id)) fail(409, 'record_exists', 'This record ID already exists. Reuse the original idempotency key.');
-    value.assets = value.assets.map(value => {
+    return value;
+  }
+  resolveRecordAssets(user, assets) {
+    return assets.map(value => {
       const id = typeof value === 'string' ? value : value?.id;
       if (!uuid(id)) fail(400, 'invalid_assets', 'Each original asset needs its UUID.');
       const { path, ...asset } = this.asset(user, id);
       return asset;
     });
+  }
+  insertRecord(user, input) {
+    const value = this.prepareRecord(input); const id = input.id ? validateID(input.id) : randomUUID();
+    if (this.db.prepare('SELECT id FROM records WHERE id=?').get(id)) fail(409, 'record_exists', 'This record ID already exists. Reuse the original idempotency key.');
+    value.assets = this.resolveRecordAssets(user, value.assets);
     const date = now();
     this.db.prepare('INSERT INTO records VALUES(?,?,?,?,?,?,?,?,?,?,?,NULL)').run(id, user, value.text, value.kind, value.captured_at, date, date, 1, json(value.tags), json(value.assets), json(value.meta));
     if (value.meta.source_id) this.db.prepare('INSERT INTO record_sources VALUES(?,?,?,?)').run(user, value.meta.source, String(value.meta.source_id), id);
-    const record = this.record(this.db.prepare('SELECT * FROM records WHERE id=?').get(id));
+    return this.saveRecordRevision(user, id, 1);
+  }
+  saveRecordRevision(user, id, version, { refreshLibrary = false } = {}) {
+    const record = this.record(this.db.prepare('SELECT * FROM records WHERE id=? AND user_id=?').get(id, user));
     this.indexTags(record);
     const snapshot = contentSnapshot(record);
-    this.db.prepare('INSERT INTO revisions VALUES(?,?,?,?,?)').run(id, user, 1, json(snapshot), sha(json(snapshot)));
+    this.db.prepare('INSERT INTO revisions VALUES(?,?,?,?,?)').run(id, user, version, json(snapshot), sha(json(snapshot)));
+    if (refreshLibrary) this.library?.onRecordEdited(user, record);
     this.event(user, 'record', id, record); return record;
   }
-  createRecord(user, input, key) { return this.receipt(user, 'records:create', key, input, () => this.insertRecord(user, input)); }
+  createRecord(user, input, key, { organizePanel = false } = {}) {
+    return this.receipt(user, 'records:create', key, input, () => {
+      const record = this.insertRecord(user, input);
+      if (organizePanel) this.panels?.enqueue(user, record);
+      return record;
+    });
+  }
   importRecords(user, records, batch) {
     if (!Array.isArray(records) || records.length > 100 || !records.length) fail(400, 'invalid_batch', 'Import 1 to 100 records per batch.');
     return this.receipt(user, 'records:import', batch, records, () => {
@@ -268,11 +366,44 @@ export class Store {
       return { imported, duplicates, record_ids };
     });
   }
-  getRecord(user, id) {
+  getCurrentRecord(user, id) {
     validateID(id); const record = this.record(this.db.prepare('SELECT * FROM records WHERE id=? AND user_id=? AND deleted_at IS NULL').get(id, user));
     if (!record) fail(404, 'not_found', 'Record not found.');
+    return record;
+  }
+  getRecord(user, id) {
+    const record = this.getCurrentRecord(user, id);
     const versions = this.db.prepare('SELECT snapshot FROM revisions WHERE record_id=? AND user_id=? ORDER BY version').all(id, user).map(row => parsed(row.snapshot));
     return { record, versions };
+  }
+  getRecordVersionPage(user, id, before = null) {
+    validateID(id);
+    if (before !== null && (!Number.isSafeInteger(before) || before < 1)) fail(400, 'invalid_version', 'Choose a saved record version.');
+    const record = before === null ? this.getCurrentRecord(user, id) : null;
+    const currentVersion = record?.version ?? this.db.prepare('SELECT version FROM records WHERE id=? AND user_id=? AND deleted_at IS NULL').get(id, user)?.version;
+    if (currentVersion === undefined) fail(404, 'not_found', 'Record not found.');
+    const pageSize = 100;
+    const rows = before === null
+      ? this.db.prepare('SELECT version FROM revisions WHERE record_id=? AND user_id=? ORDER BY version DESC LIMIT ?').all(id, user, pageSize + 1)
+      : this.db.prepare('SELECT version FROM revisions WHERE record_id=? AND user_id=? AND version<? ORDER BY version DESC LIMIT ?').all(id, user, before, pageSize + 1);
+    const versions = rows.slice(0, pageSize).map(row => row.version);
+    return { ...(record ? { record } : {}), current_version: currentVersion, versions, next_before_version: rows.length > pageSize ? versions.at(-1) : null };
+  }
+  getRecordVersion(user, id, version, { currentTextMetadataOnly = false } = {}) {
+    if (!Number.isSafeInteger(version) || version < 1) fail(400, 'invalid_version', 'Choose a saved record version.');
+    const current = currentTextMetadataOnly ? this.#currentRecordTextMetadata(user, id) : this.getCurrentRecord(user, id);
+    return { record: this.#savedRecordVersion(user, id, version), current };
+  }
+  #currentRecordTextMetadata(user, id) {
+    validateID(id);
+    const row = this.db.prepare('SELECT version,kind,meta FROM records WHERE id=? AND user_id=? AND deleted_at IS NULL').get(id, user);
+    if (!row) fail(404, 'not_found', 'Record not found.');
+    return { ...row, meta: parsed(row.meta) };
+  }
+  #savedRecordVersion(user, id, version) {
+    const revision = this.db.prepare('SELECT snapshot FROM revisions WHERE record_id=? AND user_id=? AND version=?').get(id, user, version);
+    if (!revision) fail(404, 'source_version_missing', 'The cited source version is unavailable.');
+    return parsed(revision.snapshot);
   }
   agentSourcePredicate(alias) {
     return this.library ? `NOT EXISTS(SELECT 1 FROM library_exclusions lx WHERE lx.user_id=${alias}.user_id AND lx.record_id=${alias}.id)` : '1';
@@ -302,8 +433,9 @@ export class Store {
     const row = this.db.prepare('SELECT count(*) AS total, min(captured_at) AS first_captured_at FROM records WHERE user_id=? AND deleted_at IS NULL').get(user);
     return { ...row, as_of: now() };
   }
-  listRecords(user, { limit = 60, cursor = null, q = '', tag = '' } = {}, { agent = false } = {}) {
-    limit = Math.min(100, Math.max(1, Number(limit) || 60)); q = String(q).slice(0, 500);
+  recordFeedFilter(user, { q = '', tag = '', captured_from, captured_before, sort = 'newest' } = {}, { agent = false } = {}) {
+    if (!['newest', 'oldest'].includes(sort)) fail(400, 'invalid_record_order', 'Choose newest or oldest record order.');
+    q = String(q).slice(0, 500);
     const where = ['user_id=?', 'deleted_at IS NULL']; const args = [user];
     if (agent) where.push(this.agentSourcePredicate('records'));
     let tagScope = null;
@@ -311,59 +443,225 @@ export class Store {
       const path = normalizeTag(tag);
       if (!path) fail(400, 'invalid_tag', 'Use a complete tag path.');
       tagScope = path;
-      where.push("EXISTS(SELECT 1 FROM record_tags t WHERE t.record_id=records.id AND t.user_id=records.user_id AND (t.tag=? COLLATE BINARY OR substr(t.tag,1,length(?)+1)=?||'/' COLLATE BINARY))");
-      args.push(path, path, path);
+      // Under BINARY collation slash immediately precedes zero. This gives
+      // descendant paths a bounded range on the existing owner/tag index.
+      where.push(`id IN (SELECT t.record_id FROM record_tags t WHERE t.user_id=? AND t.tag=? COLLATE BINARY
+        UNION ALL SELECT t.record_id FROM record_tags t WHERE t.user_id=? AND t.tag>=? COLLATE BINARY AND t.tag<? COLLATE BINARY)`);
+      args.push(user, path, user, path + '/', path + '0');
     }
-    if (q) { where.push("(text LIKE ? ESCAPE '\\' OR tags LIKE ? ESCAPE '\\' OR json_extract(meta,'$.transcript.text') LIKE ? ESCAPE '\\')"); const match = '%' + q.replace(/[\\%_]/g, '\\$&') + '%'; args.push(match, match, match); }
-    const total = this.db.prepare(`SELECT count(*) AS n FROM records WHERE ${where.join(' AND ')}`).get(...args).n;
-    if (cursor) { let position; try { position = parsed(Buffer.from(cursor, 'base64url').toString()); } catch { fail(400, 'invalid_cursor', 'Invalid record cursor.'); } if (!Array.isArray(position) || position.length !== 2) fail(400, 'invalid_cursor', 'Invalid record cursor.'); where.push('(captured_at < ? OR (captured_at = ? AND id < ?))'); args.push(position[0], position[0], position[1]); }
-    const rows = this.db.prepare(`SELECT * FROM records WHERE ${where.join(' AND ')} ORDER BY captured_at DESC,id DESC LIMIT ?`).all(...args, limit + 1);
+    const captureBounds = { captured_from, captured_before };
+    for (const [name, bound] of Object.entries(captureBounds)) {
+      if (bound === undefined) continue;
+      const parts = typeof bound === 'string' && /^(\d{4})-(\d\d)-(\d\d)T.*(?:Z|[+-]\d\d:\d\d)$/i.exec(bound);
+      const calendar = new Date(0);
+      if (parts) calendar.setUTCFullYear(Number(parts[1]), Number(parts[2]), 0);
+      if (!parts || Number(parts[2]) < 1 || Number(parts[2]) > 12 ||
+          Number(parts[3]) < 1 || Number(parts[3]) > calendar.getUTCDate() || !Number.isFinite(Date.parse(bound)))
+        fail(400, 'invalid_record_date', 'Use valid absolute ISO timestamps for the capture range.');
+      captureBounds[name] = new Date(bound).toISOString();
+      where.push(name === 'captured_from' ? 'captured_at >= ?' : 'captured_at < ?');
+      args.push(captureBounds[name]);
+    }
+    if (captureBounds.captured_from >= captureBounds.captured_before) fail(400, 'invalid_record_date', 'Choose a positive capture range.');
+    const responseScope = { tag_scope: tagScope, sort_scope: sort,
+      ...(captured_from || captured_before ? { capture_scope: { from: captureBounds.captured_from ?? null, before: captureBounds.captured_before ?? null } } : {}) };
+    return { where, args, q, responseScope };
+  }
+  addRecordFeedQuery(user, filter, match) {
+    const { where, args, q } = filter;
+    if (q && match === 'keywords') {
+      const text = noteFeedTextFilter(this, user, q);
+      where.push(...text.where);
+      args.push(...text.parameters);
+      filter.spelling = text.spelling;
+    } else if (q) {
+      where.push("(text LIKE ? ESCAPE '\\' OR tags LIKE ? ESCAPE '\\' OR json_extract(meta,'$.transcript.text') LIKE ? ESCAPE '\\')");
+      const literal = '%' + q.replace(/[\\%_]/g, '\\$&') + '%'; args.push(literal, literal, literal);
+    }
+    return filter;
+  }
+  noteResearchRecords(user, scope) {
+    const {where,args} = this.addRecordFeedQuery(user, this.recordFeedFilter(user, scope, {agent:true}), 'keywords');
+    return {sql:`SELECT id,version FROM records WHERE ${where.join(' AND ')}`,args};
+  }
+  listRecords(user, { limit = 60, cursor = null, match = '', sort = 'newest', if_revision, ...scope } = {}, { agent = false, revisionEpoch } = {}) {
+    const filter = this.recordFeedFilter(user, { ...scope, sort }, { agent });
+    const { where, args, q, responseScope } = filter;
+    const direction = sort === 'oldest' ? 'ASC' : 'DESC';
+    const comparison = sort === 'oldest' ? '>' : '<';
+    limit = Math.min(100, Math.max(1, Number(limit) || 60));
+    let notesRevision;
+    if (revisionEpoch) {
+      if (if_revision !== undefined && !/^[a-f0-9]{64}$/u.test(if_revision)) fail(400, 'invalid_notes_revision', 'Use a confirmed Notes revision.');
+      // Chat and run activity do not change Notes. Record events also cover
+      // derived voice-job state returned on the record, without a version edit.
+      const { seq } = this.db.prepare("SELECT max(seq) AS seq FROM changes WHERE user_id=? AND entity='record'").get(user);
+      notesRevision = sha(json([revisionEpoch, user, seq, limit, q, match === 'keywords', responseScope]));
+      if (!cursor && if_revision === notesRevision) return { unchanged: true, notes_revision: notesRevision, server_time: now(), ...responseScope };
+    }
+    this.addRecordFeedQuery(user, filter, match);
+    let cursorSQL = '';
+    const cursorArgs = [];
+    if (cursor) {
+      let position; try { position = parsed(Buffer.from(cursor, 'base64url').toString()); } catch { fail(400, 'invalid_cursor', 'Invalid record cursor.'); }
+      if (!Array.isArray(position) || ![2, 3].includes(position.length) ||
+          position.some(value => typeof value !== 'string') || (position[2] ?? 'newest') !== sort)
+        fail(400, 'invalid_cursor', 'Invalid record cursor for this order.');
+      cursorSQL = `(captured_at ${comparison} ? OR (captured_at = ? AND id ${comparison} ?))`;
+      cursorArgs.push(position[0], position[0], position[1]);
+    }
+    let total, rows;
+    if (filter.spelling) {
+      // Count and page the same matched IDs without re-running spelling
+      // comparisons or carrying full note bodies through the temporary table.
+      const found = this.db.prepare(`WITH matched AS MATERIALIZED (
+        SELECT id,captured_at FROM records WHERE ${where.join(' AND ')}
+      ), page AS (
+        SELECT id,captured_at FROM matched ${cursorSQL ? 'WHERE ' + cursorSQL : ''}
+        ORDER BY captured_at ${direction},id ${direction} LIMIT ?
+      )
+      SELECT records.*,counts.n AS match_total FROM (SELECT count(*) AS n FROM matched) counts
+      LEFT JOIN page ON 1 LEFT JOIN records ON records.id=page.id
+      ORDER BY page.captured_at ${direction},page.id ${direction}`).all(...args, ...cursorArgs, limit + 1);
+      total = found[0].match_total;
+      rows = found.flatMap(({match_total,...row}) => row.id ? [row] : []);
+    } else {
+      total = this.db.prepare(`SELECT count(*) AS n FROM records WHERE ${where.join(' AND ')}`).get(...args).n;
+      if (cursorSQL) where.push(cursorSQL);
+      rows = this.db.prepare(`SELECT * FROM records WHERE ${where.join(' AND ')} ORDER BY captured_at ${direction},id ${direction} LIMIT ?`).all(...args, ...cursorArgs, limit + 1);
+    }
     const has = rows.length > limit; const records = rows.slice(0, limit).map(row => this.record(row)); const last = records.at(-1);
-    return { records, total, next_cursor: has ? Buffer.from(json([last.captured_at, last.id])).toString('base64url') : null, server_time: now(), tag_scope: tagScope };
+    const nextCursor = has ? Buffer.from(json([last.captured_at, last.id, ...(sort === 'oldest' ? [sort] : [])])).toString('base64url') : null;
+    return { records, total, next_cursor: nextCursor, server_time: now(), ...responseScope,
+      ...(notesRevision ? { notes_revision: notesRevision } : {}) };
   }
   updateRecord(user, id, input, key) {
-    return this.receipt(user, 'records:edit:' + id, key, input, () => {
-      const { record } = this.getRecord(user, id);
-      if (input.expected_version !== record.version) fail(409, 'version_conflict', 'This original has a newer version. Review it before saving.');
-      const value = this.validateRecord({ ...record, ...input, meta: record.meta }); const version = record.version + 1; const updated_at = now();
-      if (Object.hasOwn(input, 'text')) {
-        const catalog = [...record.tags, ...value.tags];
+    return this.receipt(user, 'records:edit:' + id, key, input, () => this.updateRecordInTransaction(user, id, input));
+  }
+  updateRecordInTransaction(user, id, input) {
+    if (!this.db.isTransaction) throw new Error('Record updates require an active transaction.');
+    const record = this.getCurrentRecord(user, id);
+    if (input.expected_version !== record.version) fail(409, 'version_conflict', 'This original has a newer version. Review it before saving.');
+    const replacesMetadataTags = Object.hasOwn(input, 'metadata_tags');
+    if (replacesMetadataTags && (!Object.hasOwn(input, 'text') || Object.hasOwn(input, 'tags') || !Array.isArray(input.metadata_tags))) {
+      fail(400, 'invalid_metadata_tags', 'Supply replacement metadata tags with edited text.');
+    }
+    const isRestoration = Object.hasOwn(input, 'restore_text_from_version');
+    const appliesNoteEdit = Object.hasOwn(input, 'apply_note_edit_message_id');
+    const bodyDerived = !isRestoration && !appliesNoteEdit && hasDerivedBody(record);
+    let textRestoration, noteEdit;
+    if (isRestoration) {
+      const version = input.restore_text_from_version;
+      if (!Number.isSafeInteger(version) || version < 1 || version >= record.version || Object.keys(input).length !== 2) {
+        fail(400, 'invalid_restoration', 'Choose one earlier version to restore its written text.');
+      }
+      const source = this.#savedRecordVersion(user, id, version);
+      const { text } = recordTextLayer(source, 'original_text');
+      const currentText = recordTextLayer(record, 'original_text').text;
+      if (text === currentText) fail(400, 'unchanged_restoration', 'The current version already has these words.');
+      textRestoration = { from_version: version, to_version: record.version + 1 };
+      input = { text };
+    } else if (appliesNoteEdit) {
+      if (Object.keys(input).length !== 2) fail(400, 'invalid_note_edit', 'Choose the suggested update and reviewed version.');
+      const edit = this.getNoteEditProposal(user, input.apply_note_edit_message_id);
+      if (edit.target.record_id !== id || edit.target.version !== record.version) fail(409, 'note_edit_target_changed', 'This suggestion was drafted for a different note version.');
+      if (edit.text === recordTextLayer(record, 'original_text').text) fail(400, 'unchanged_note_edit', 'The current version already has these words.');
+      noteEdit = { message_id: edit.message.id, message_sha256: sha(edit.message.text), conversation_id: edit.message.conversation_id,
+        from_version: record.version, to_version: record.version + 1 };
+      input = { text: edit.text };
+    }
+    let assets = record.assets;
+    const removesImages = Object.hasOwn(input, 'remove_image_asset_ids');
+    if (removesImages) {
+      const ids = input.remove_image_asset_ids;
+      if (!Array.isArray(ids) || !ids.length || ids.length > 100 || ids.some(id => !uuid(id)) || Object.hasOwn(input, 'assets')) {
+        fail(400, 'invalid_assets', 'Choose saved images to remove from this note.');
+      }
+      const byID = new Map(assets.map(asset => [typeof asset === 'string' ? asset : asset.id, asset]));
+      const removed = new Set(ids);
+      for (const assetID of removed) {
+        const asset = byID.get(assetID);
+        const mime = typeof asset === 'string' ? this.asset(user, asset).mime_type : asset?.mime_type;
+        if (!mime?.startsWith('image/')) fail(400, 'invalid_assets', 'Choose saved images to remove from this note.');
+      }
+      assets = assets.filter(asset => !removed.has(typeof asset === 'string' ? asset : asset.id));
+    }
+    if (Object.hasOwn(input, 'append_asset_ids')) {
+      const ids = input.append_asset_ids;
+      if (!Array.isArray(ids) || !ids.length || ids.length > 20 || ids.some(id => !uuid(id))) fail(400, 'invalid_assets', 'Choose 1 to 20 uploaded original assets.');
+      const known = new Set(assets.map(asset => typeof asset === 'string' ? asset : asset.id));
+      assets = [...assets];
+      for (const assetID of new Set(ids)) {
+        const { path, ...asset } = this.asset(user, assetID);
+        if (!known.has(assetID)) assets.push(asset);
+      }
+    }
+    const value = this.validateRecord({ ...record, ...input, ...(replacesMetadataTags ? { tags: input.metadata_tags } : {}),
+      meta: record.meta, assets: removesImages || input.append_asset_ids ? assets : (input.assets ?? assets) });
+    const version = record.version + 1; const updated_at = now();
+    if (Object.hasOwn(input, 'text')) {
+      const catalog = [...record.tags, ...value.tags];
+      let metadata = value.tags;
+      if (!replacesMetadataTags) {
         const previousInline = new Set(extractTags(record.text, record.tags));
-        const metadata = value.tags.filter(tag => !previousInline.has(normalizeTag(tag)));
-        value.tags = mergeTags(metadata, extractTags(value.text, catalog));
-        if (value.tags.length > 200) fail(400, 'invalid_tags', 'Tags must be a bounded list of strings.');
-      } else if (Object.hasOwn(input, 'tags')) {
-        value.tags = mergeTags(value.tags, extractTags(record.text, record.tags));
-        if (value.tags.length > 200) fail(400, 'invalid_tags', 'Tags must be a bounded list of strings.');
+        metadata = metadata.filter(tag => !previousInline.has(normalizeTag(tag)));
       }
-      const meta = { ...value.meta, text_sha256: sha(value.text), parent_version: record.version };
-      const bodyDerived = record.meta.text_layer === 'derived_transcript'
-        || (!record.meta.text_layer && record.meta.source === 'ios' && record.meta.transcript?.derived === true);
-      if (Object.hasOwn(input, 'transcript_text')) {
-        if (Object.hasOwn(input, 'text')) fail(400, 'invalid_edit', 'Edit either the original words or the transcript at a time.');
-        if (typeof input.transcript_text !== 'string' || Buffer.byteLength(input.transcript_text) > 1024 * 1024) fail(413, 'transcript_too_large', 'Transcript text must be at most 1 MiB.');
-        if (!record.meta.transcript?.derived || (!bodyDerived && typeof record.meta.transcript.text !== 'string')) fail(409, 'transcript_missing', 'Create a transcript before correcting it.');
-        meta.transcript = { ...record.meta.transcript, text: input.transcript_text, edited: true };
-        if (bodyDerived) value.text = input.transcript_text;
-        meta.text_sha256 = sha(value.text);
-      } else if (Object.hasOwn(input, 'text') && bodyDerived && record.meta.transcript?.derived) {
-        meta.transcript = { ...record.meta.transcript, text: value.text, edited: true };
-      }
-      if (Buffer.byteLength(json(meta)) > 1024 * 1024) fail(400, 'invalid_meta', 'Record metadata is invalid or too large.');
-      this.db.prepare('UPDATE records SET text=?,tags=?,meta=?,version=?,updated_at=? WHERE id=? AND user_id=?').run(value.text, json(value.tags), json(meta), version, updated_at, id, user);
-      const result = this.record(this.db.prepare('SELECT * FROM records WHERE id=?').get(id));
-      this.indexTags(result);
-      const snapshot = contentSnapshot(result);
-      this.db.prepare('INSERT INTO revisions VALUES(?,?,?,?,?)').run(id, user, version, json(snapshot), sha(json(snapshot)));
-      this.library?.onRecordEdited(user, result);
-      this.event(user, 'record', id, result); return result;
-    });
+      value.tags = mergeTags(metadata, extractTags(value.text, catalog));
+      if (value.tags.length > 200) fail(400, 'invalid_tags', 'Tags must be a bounded list of strings.');
+    } else if (Object.hasOwn(input, 'tags')) {
+      value.tags = mergeTags(value.tags, extractTags(record.text, record.tags));
+      if (value.tags.length > 200) fail(400, 'invalid_tags', 'Tags must be a bounded list of strings.');
+    }
+    const meta = { ...value.meta, text_sha256: sha(value.text), parent_version: record.version };
+    if (value.text !== record.text || Object.hasOwn(input, 'transcript_text') && bodyDerived) {
+      delete meta.text_restoration;
+      delete meta.note_edit;
+    }
+    if (textRestoration) meta.text_restoration = textRestoration;
+    if (noteEdit) meta.note_edit = noteEdit;
+    if (removesImages && input.remove_image_asset_ids.includes(meta.viewing_copy?.source_asset_id)
+      && !assets.some(asset => (typeof asset === 'string' ? asset : asset.id) === meta.viewing_copy.source_asset_id)) {
+      delete meta.viewing_copy;
+    }
+    if (Object.hasOwn(input, 'transcript_text')) {
+      if (Object.hasOwn(input, 'text')) fail(400, 'invalid_edit', 'Edit either the original words or the transcript at a time.');
+      if (typeof input.transcript_text !== 'string' || Buffer.byteLength(input.transcript_text) > 1024 * 1024) fail(413, 'transcript_too_large', 'Transcript text must be at most 1 MiB.');
+      if (!record.meta.transcript?.derived || (!bodyDerived && typeof record.meta.transcript.text !== 'string')) fail(409, 'transcript_missing', 'Create a transcript before correcting it.');
+      meta.transcript = { ...record.meta.transcript, text: input.transcript_text, edited: true };
+      if (bodyDerived) value.text = input.transcript_text;
+      meta.text_sha256 = sha(value.text);
+    } else if (Object.hasOwn(input, 'text') && bodyDerived && record.meta.transcript?.derived) {
+      meta.transcript = { ...record.meta.transcript, text: value.text, edited: true };
+    }
+    if (meta.transcript?.edited && meta.transcript.cues) {
+      const { cues, ...correctedTranscript } = meta.transcript;
+      meta.transcript = correctedTranscript;
+    }
+    if (Buffer.byteLength(json(meta)) > 1024 * 1024) fail(400, 'invalid_meta', 'Record metadata is invalid or too large.');
+    this.db.prepare('UPDATE records SET text=?,tags=?,meta=?,assets=?,version=?,updated_at=? WHERE id=? AND user_id=?').run(value.text, json(value.tags), json(meta), json(assets), version, updated_at, id, user);
+    return this.saveRecordRevision(user, id, version, { refreshLibrary: true });
+  }
+  getNoteEditProposal(user, messageId) {
+    validateID(messageId);
+    const message = this.db.prepare(`SELECT m.id,m.text,m.sources,m.conversation_id,r.input FROM messages m
+      JOIN runs r ON r.user_id=m.user_id AND r.conversation_id=m.conversation_id AND r.message_id=m.id
+      WHERE m.user_id=? AND m.id=? AND m.role='assistant' AND m.status='complete' AND r.status='complete' AND r.kind='conversation'
+      ORDER BY r.rowid DESC LIMIT 1`).get(user, messageId);
+    const input = message && parsed(message.input);
+    const text = input && completedNoteEdit(message.text, input, parsed(message.sources));
+    if (!text) fail(404, 'note_edit_unavailable', 'This reply has no confirmed note suggestion.');
+    const target = input.note_edit_target;
+    this.requireAgentSource(user, target.record_id);
+    const original = this.#savedRecordVersion(user, target.record_id, target.version);
+    if (sha(json(original)) !== target.source_hash) fail(409, 'note_edit_source_changed', 'The original version for this suggestion is unavailable.');
+    recordTextLayer(original, 'original_text');
+    return { message, target, text };
   }
   deleteRecord(user, id, input = {}, key) {
     const payload = Object.hasOwn(input, 'expected_version') ? { expected_version: input.expected_version } : {};
     if (Object.hasOwn(payload, 'expected_version') && (!Number.isSafeInteger(payload.expected_version) || payload.expected_version < 1)) fail(400, 'invalid_version', 'Choose a saved record version.');
     const result=this.receipt(user, 'records:delete:' + id, key, payload, () => {
-      const { record } = this.getRecord(user, id);
+      const record = this.getCurrentRecord(user, id);
       if (Object.hasOwn(payload, 'expected_version') && payload.expected_version !== record.version) fail(409, 'version_conflict', 'This original has a newer version. Review it before deleting.');
       if (this.activeRecordTranscriptions?.has(user + ':' + id)) fail(409, 'record_busy', 'Finish transcription of this original before deleting it.');
       if(this.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='record_voice_jobs'").get()&&this.db.prepare("SELECT 1 FROM record_voice_jobs WHERE user_id=? AND record_id=? AND status IN ('queued','processing')").get(user,id))fail(409,'record_busy','Finish transcription of this original before deleting it.');
@@ -398,7 +696,7 @@ export class Store {
     return { record, release: () => { if (!released) { released = true; this.activeRecordTranscriptions.delete(identity); } } };
   }
   voiceRecord(user, id, expectedVersion) {
-    const { record } = this.getRecord(user, id);
+    const record = this.getCurrentRecord(user, id);
     if (record.version !== expectedVersion) fail(409, 'version_conflict', 'This recording has a newer version. Open it before transcribing.');
     if (record.kind !== 'audio' || !record.assets?.length) fail(422, 'voice_required', 'Choose an original audio recording.');
     if (record.text && record.meta.text_layer !== 'derived_transcript') fail(409, 'original_caption', 'Keep the original written caption. Transcription cannot replace it.');
@@ -426,31 +724,39 @@ export class Store {
     return row;
   }
   conversation(user, id) { const row = id ? this.db.prepare('SELECT * FROM conversations WHERE user_id=? AND id=?').get(user, id) : this.primaryConversation(user); if (!row) fail(404, 'not_found', 'Conversation not found.'); return row; }
-  validateSources(user, sources = []) {
+  validateSources(user, sources = [], { includeInspectedRange = false } = {}) {
     if (!Array.isArray(sources) || sources.length > 20) fail(400, 'invalid_sources', 'Use at most 20 source references.');
-    return sources.map(source => {
-      this.requireAgentSource(user, source.record_id);
-      const { record } = this.getRecord(user, source.record_id);
-      const version = source.version || record.version;
-      const row = this.db.prepare('SELECT snapshot,hash FROM revisions WHERE user_id=? AND record_id=? AND version=?').get(user, record.id, version);
-      if (!row) fail(409, 'source_version_missing', 'The cited source version is unavailable.');
-      const original = parsed(row.snapshot);
-      const bodyDerived = original.meta?.text_layer === 'derived_transcript' || (original.meta?.source === 'ios' && original.kind === 'audio' && original.meta?.transcript?.derived && !original.meta?.text_layer);
-      const derived = bodyDerived || source.coordinate === 'derived_transcript';
-      const sourceText = derived && !bodyDerived ? original.meta?.transcript?.text : original.text;
-      const quote = source.quote ?? sourceText;
-      if (typeof sourceText !== 'string' || typeof quote !== 'string' || !sourceText.includes(quote)) fail(400, 'invalid_source_quote', 'A source quote must match the cited version.');
-      const purpose = source.purpose || 'reference';
-      if (!['reference', 'attachment'].includes(purpose)) fail(400, 'invalid_source_purpose', 'Unknown source purpose.');
-      if (purpose === 'attachment' && !original.assets?.length) fail(400, 'invalid_attachment', 'An attachment needs an original media file.');
-      let viewingAsset;
-      const view = original.meta?.viewing_copy;
-      if (view?.derived === true && original.assets?.some(asset => asset.id === view.source_asset_id)) {
-        const {path, ...ownedView} = this.asset(user, view.asset_id); viewingAsset = ownedView;
-      }
-      return { ...(viewingAsset ? {viewing_asset: viewingAsset} : {}), record_id: record.id, version, quote, source_hash: row.hash, coordinate: derived ? 'derived_transcript' : 'original_text',
-        kind: original.kind, purpose, ...(original.assets?.length ? { assets: original.assets.map(({path, ...asset}) => asset) } : {}) };
-    });
+    return sources.map(source => this.#validatedSource(user, source, includeInspectedRange).reference);
+  }
+  readAgentSourceRevision(user, recordID, version) {
+    return this.#validatedSource(user, { record_id: recordID, version, quote: '' }, false);
+  }
+  #validatedSource(user, source, includeInspectedRange) {
+    this.requireAgentSource(user, source.record_id);
+    const record = this.getCurrentRecord(user, source.record_id);
+    const version = source.version || record.version;
+    const row = this.db.prepare('SELECT snapshot,hash FROM revisions WHERE user_id=? AND record_id=? AND version=?').get(user, record.id, version);
+    if (!row) fail(409, 'source_version_missing', 'The cited source version is unavailable.');
+    const original = parsed(row.snapshot);
+    const bodyDerived = original.meta?.text_layer === 'derived_transcript' || (original.meta?.source === 'ios' && original.kind === 'audio' && original.meta?.transcript?.derived && !original.meta?.text_layer);
+    const derived = bodyDerived || source.coordinate === 'derived_transcript';
+    const sourceText = derived && !bodyDerived ? original.meta?.transcript?.text : original.text;
+    const quote = source.quote ?? sourceText;
+    const range = includeInspectedRange ? source.range_codepoints : undefined;
+    if (typeof sourceText !== 'string' || typeof quote !== 'string' || (range === undefined && !sourceText.includes(quote))) fail(400, 'invalid_source_quote', 'A source quote must match the cited version.');
+    if (range !== undefined && !matchesSourceRange(sourceText, quote, range)) fail(409, 'invalid_source_range', 'The inspected passage does not match this saved version.');
+    const purpose = source.purpose || 'reference';
+    if (!['reference', 'attachment'].includes(purpose)) fail(400, 'invalid_source_purpose', 'Unknown source purpose.');
+    if (purpose === 'attachment' && !original.assets?.length) fail(400, 'invalid_attachment', 'An attachment needs an original media file.');
+    let viewingAsset;
+    const view = original.meta?.viewing_copy;
+    if (view?.derived === true && original.assets?.some(asset => asset.id === view.source_asset_id)) {
+      const {path, ...ownedView} = this.asset(user, view.asset_id); viewingAsset = ownedView;
+    }
+    const reference = { ...(viewingAsset ? {viewing_asset: viewingAsset} : {}), record_id: record.id, version, quote, source_hash: row.hash, coordinate: derived ? 'derived_transcript' : 'original_text',
+      ...(range === undefined ? {} : { range_codepoints: range.slice(), captured_at: original.captured_at }),
+      kind: original.kind, purpose, ...(original.assets?.length ? { assets: original.assets.map(({path, ...asset}) => asset) } : {}) };
+    return { original, reference };
   }
   message(row) {
     if (!row) return null;
@@ -459,8 +765,8 @@ export class Store {
     const message = { ...row, sources: typeof row.sources === 'string' ? parsed(row.sources) : row.sources,
       reaction_version:Math.max(0,...actions.map(action=>action.revision)), reactions:actions.filter(action=>action.emoji !== null), reaction_actions:actions };
     if (row.role !== 'assistant') {
-      const reply=this.db.prepare("SELECT target_id,json_extract(evidence,'$.requiresSpace') requires_space FROM message_replies WHERE user_id=? AND message_id=?").get(row.user_id,row.id);
-      if(reply){message.reply_to_message_id=reply.target_id;if(reply.requires_space)message.context_requires_space=true;}
+      const reply=this.db.prepare("SELECT target_id,json_extract(evidence,'$.requiresSpace') requires_space,json_extract(evidence,'$.card_handoff') card_handoff FROM message_replies WHERE user_id=? AND message_id=?").get(row.user_id,row.id);
+      if(reply){message.reply_to_message_id=reply.target_id;if(reply.requires_space)message.context_requires_space=true;if(reply.card_handoff)message.card_handoff=true;}
       return message;
     }
     const author=this.db.prepare('SELECT agent_id,name FROM message_agent_authors WHERE message_id=? AND user_id=?').get(row.id,row.user_id);
@@ -477,7 +783,8 @@ export class Store {
       }
     }
     const citationSources=projectCitationSources({sources:message.sources,input,remotePayload,remoteCalls});
-    return {...authored,...(citationSources !== undefined ? {citation_sources:citationSources} : {}),context_revision:input.context_revision??null,memory_space_version:input.memory_space_version??null,history_sources:input.history_sources||[],...(input.context_requires_space?{context_requires_space:true}:{}),conversation_sources:input.conversation_sources||[],memory_manifest:input.memory_manifest||[],agent_id:author?.agent_id || input.agent_id || 'tormie',agent_name:author?.name || input.agent_name || (input.agent_id && input.agent_id!=='tormie'?null:'Tormie'),space_version:input.space_version ?? null,memory_sources:input.memory_sources || []};
+    if (completedNoteEdit(message.text, input, message.sources)) authored.note_edit_proposal = true;
+    return {...authored,...(input.scoped_analysis?{analysis_coverage:input.scoped_analysis.coverage}:{}),...(citationSources !== undefined ? {citation_sources:citationSources} : {}),context_revision:admittedRunContextRevision(input)??null,memory_space_version:input.memory_space_version??null,history_sources:input.history_sources||[],...(input.context_requires_space?{context_requires_space:true}:{}),conversation_sources:input.conversation_sources||[],memory_manifest:input.memory_manifest||[],agent_id:author?.agent_id || input.agent_id || 'tormie',agent_name:author?.name || input.agent_name || (input.agent_id && input.agent_id!=='tormie'?null:'Tormie'),space_version:input.space_version ?? null,memory_sources:input.memory_sources || []};
   }
   setMessageReaction(user, id, emoji, actor = 'user') {
     validateID(id); emoji = reactionEmoji(emoji);
@@ -492,9 +799,24 @@ export class Store {
     this.event(user,'message',id,message);
     return {message,action:{type:emoji === null ? 'message.reaction.remove':'message.reaction.set',message_id:id,actor,emoji,updated_at:date}};
   }
-  insertMessage(user, input, role = 'user', reply = null) {
+  insertMessage(user, input, role = 'user', reply = null, options) {
+    const id = this.#insertMessage(user, input, role, reply, options);
+    return this.#publishMessage(user, id);
+  }
+  insertAssistantResult(user, input, bindRun, options) {
+    if (!this.db.isTransaction) throw new Error('An assistant result requires a run transaction.');
+    const id = this.#insertMessage(user, input, 'assistant', null, options);
+    bindRun(id);
+    return this.#publishMessage(user, id);
+  }
+  #publishMessage(user, id) {
+    const message = this.message(this.db.prepare('SELECT * FROM messages WHERE id=? AND user_id=?').get(id, user));
+    this.event(user, 'message', id, message);
+    return message;
+  }
+  #insertMessage(user, input, role, reply, { includeInspectedRange = false } = {}) {
     const text = input.text ?? ''; if (typeof text !== 'string' || Buffer.byteLength(text) > 256000 || (!text.trim() && !input.sources?.length)) fail(400, 'invalid_message', 'A message needs bounded text or a reference.');
-    const conversation = this.conversation(user, input.conversation_id); const sources = this.validateSources(user, input.sources);
+    const conversation = this.conversation(user, input.conversation_id); const sources = this.validateSources(user, input.sources, { includeInspectedRange });
     const id = input.id ? validateID(input.id) : randomUUID(); const created_at = now();
     this.db.prepare('INSERT INTO messages VALUES(?,?,?,?,?,?,?,?)').run(id, user, conversation.id, role, text, json(sources), created_at, 'complete');
     if(role==='assistant'&&typeof input.agent_id==='string'&&typeof input.agent_name==='string'&&input.agent_name.trim()&&Buffer.byteLength(input.agent_name)<=120) {
@@ -503,7 +825,7 @@ export class Store {
     }
     if(reply)this.db.prepare('INSERT INTO message_replies(message_id,user_id,target_id,evidence) VALUES(?,?,?,?)').run(id,user,reply.target_id,json(reply.evidence));
     this.db.prepare('UPDATE conversations SET updated_at=? WHERE id=?').run(created_at, conversation.id);
-    const message = this.message(this.db.prepare('SELECT * FROM messages WHERE id=?').get(id)); this.event(user, 'message', id, message); return message;
+    return id;
   }
   createMessage(user, input, key) { return this.receipt(user, 'messages:create', key, input, () => this.insertMessage(user, input)); }
   listMessages(user, { conversation_id, limit = 60, cursor = null, around = null } = {}) {

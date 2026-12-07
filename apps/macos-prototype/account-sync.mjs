@@ -55,11 +55,12 @@ export class AccountSync {
     this.directory = directory; this.activate = activate; this.changed = changed; this.checked = checked; this.removed = removed; this.origin = serviceOrigin(origin || process.env.TORMIE_SERVICE_URL || defaultServiceOrigin);
     this.request = request || serviceRequest; this.vault = vault || new SessionVault(process.env.TORMIE_KEYCHAIN_HELPER, this.origin, {namespace:process.env.TORMIE_SESSION_NAMESPACE});
     this.settingsPath = join(directory, 'account-state.json'); this.settings = existsSync(this.settingsPath) ? JSON.parse(readFileSync(this.settingsPath, 'utf8')) : { mode: startDemo ? 'demo' : 'signed_out', requiresSignIn: false };
-    this.epoch = 0; this.session = null; this.store = null; this.controller = new AbortController(); this.vaultQueue = Promise.resolve(); this.syncing = false;
+    this.epoch = 0; this.session = null; this.store = null; this.controller = new AbortController(); this.vaultQueue = Promise.resolve();
     this.providers = {}; this.configurationLoading = true; this.status = this.settings.mode === 'demo' ? 'demo' : 'restoring'; this.syncStatus = 'idle'; this.error = null; this.oauthAttempt = null;
   }
   saveSettings() { mkdirSync(this.directory, { recursive: true, mode: 0o700 }); writeFileSync(this.settingsPath, JSON.stringify(this.settings), { mode: 0o600 }); }
   get workspaceKey() { return this.status === 'demo' ? 'demo' : this.session && this.store ? 'account:' + createHash('sha256').update(this.origin + '\n' + this.session.user.id).digest('hex').slice(0, 32) : 'signed-out'; }
+  get syncing() { return this.syncFlight?.epoch === this.epoch; }
   public() { return { origin: this.origin, user: this.session?.user || null, userId: this.session?.user.id || null, id: this.session?.user.id || null, configuration: this.configuration || null, capabilities: this.configuration?.capabilities || {}, status: this.status, workspaceKey: this.workspaceKey, generation: this.epoch, email: this.session?.user.email || null, lastEmail: this.settings.lastEmail || '', providers: this.providers, restoreBlocked:this.restoreBlocked===true, configurationLoading: this.configurationLoading,
     syncStatus: this.syncStatus, error: this.error, total: this.store?.data.cloudSync?.total || 0, loaded: this.store?.data.records.length || 0,
     pendingUploads: this.store?.data.outbox?.filter(item => item.status !== 'conflict').length || 0, needsReview: this.store?.data.outbox?.filter(item => item.status === 'conflict').length || 0, lastSyncedAt: this.store?.data.cloudSync?.lastSyncedAt || null };
@@ -209,9 +210,17 @@ export class AccountSync {
   }
   schedule() { clearInterval(this.timer); this.timer = setInterval(() => { if (this.status === 'signed_in') void this.synchronize(); }, 4000); this.timer.unref(); }
   async synchronize() {
-    if (this.syncing || !this.session || !this.store) return;
-    this.syncing = true; const epoch = this.epoch; const store = this.store;
+    const epoch = this.epoch, store = this.store;
+    if (!this.session || !store) return;
+    if (this.syncFlight?.epoch === epoch) return this.syncFlight.promise;
+    const flight = { epoch, promise: Promise.resolve().then(() => this.syncRecords(store, epoch)) };
+    this.syncFlight = flight;
+    try { await flight.promise; }
+    finally { if (this.syncFlight === flight) this.syncFlight = null; }
+  }
+  async syncRecords(store, epoch) {
     const valid = () => this.current(epoch, store) && this.session;
+    if (!valid()) return;
     try {
       const status = store.data.cloudSync.ready ? (store.data.outbox.some(item => item.status !== 'conflict') ? 'syncing' : 'synced') : 'loading';
       if (this.syncStatus !== status) { this.syncStatus = status; this.notify(); }
@@ -282,13 +291,12 @@ export class AccountSync {
         await this.checked(store, epoch);
       }
     } catch (error) { if (valid()) { this.syncStatus = 'offline'; this.error = error.status === 409 ? error.message : 'Showing saved records. Sync will resume when the connection returns.'; this.notify(); } }
-    finally { this.syncing = false; }
   }
   persist(store) { store.data.records.sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)) || b.id.localeCompare(a.id)); store.save(); }
   queueCapture(record, source = 'macos', organizeInLibrary = false, { deferSync = false } = {}) {
     if (!this.store || !this.session) return;
     record.cloud = true; record.syncState = 'pending';
-    const payload = { id: record.id, text: record.text, kind: 'text', captured_at: record.createdAt, tags: [], assets: [], meta: { source, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone } };
+    const payload = { id: record.id, text: record.text, kind: 'text', captured_at: record.createdAt, tags: record.tags || [], assets: [], meta: { source, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone } };
     this.store.data.outbox.push({ id: randomUUID(), kind: 'create', recordId: record.id, receipt: 'mac-create-' + record.id, payload, status: 'pending', ...(organizeInLibrary ? { organizeInLibrary:true } : {}) });
     this.store.save();
     if (!deferSync) { this.notify(); void this.synchronize(); }

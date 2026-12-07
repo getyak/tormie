@@ -8,6 +8,7 @@ export async function fixture(t, engine = chromium, options = {}) {
   page.setDefaultNavigationTimeout(30000);
   page.on('pageerror',error=>errors.push(error.message));page.setDefaultTimeout(options.timeout||6000);
   const account=options.signedIn?{status:'signed_in',workspaceKey:'synthetic:work',generation:1,userId:'11111111-1111-4111-8111-111111111111',origin:'https://synthetic.example.invalid',email:'qa@example.invalid',syncStatus:'synced'}:{status:'demo',workspaceKey:'synthetic:work',generation:1};
+  if(options.desktop||options.capabilities)account.capabilities={...(options.desktop?{desktop_application:true}:{}),...options.capabilities};
   const drafts=new Map(),writes=[];
   const old='Synthetic original before the edit.';
   const long='# A useful result\n\nA source-linked interpretation.\n\n## What to try\n\n'+('A small, reversible next step with a source you can reopen.\n\n'.repeat(7));
@@ -23,12 +24,44 @@ export async function fixture(t, engine = chromium, options = {}) {
   await page.route('http://localhost:57963/**',async route=>{
     const req=route.request(),path=new URL(req.url()).pathname;
     if(req.method()!=='GET'&&path!=='/api/records/view')mutations.push(path);
+    if(path==='/api/client-drafts' && new URL(req.url()).searchParams.has('keys'))return route.fulfill({json:{keys:[...drafts.keys()]}});
     if(path==='/api/client-drafts'){const key=new URL(req.url()).searchParams.get('key');if(req.method()==='PUT'){drafts.set(key,req.postDataJSON().value);return route.fulfill({json:{saved:true}});}if(req.method()==='DELETE'){const options=req.postData()?req.postDataJSON():{};if(Object.hasOwn(options,'expectedKey')&&drafts.has(key)&&(drafts.get(key)?.key??null)!==options.expectedKey)return route.fulfill({json:{removed:false,changed:true}});drafts.delete(key);return route.fulfill({json:{removed:true}});}return route.fulfill({json:{value:drafts.get(key)||null}});}
     if(req.method()==='PATCH'&&/^\/api\/records\/[^/]+$/.test(path)){const payload=req.postDataJSON();writes.push({path,payload});if(options.edit)return options.edit({route,payload,state});const record=state.records.find(item=>path.endsWith('/'+item.id));if(!record||record.version!==payload.expectedVersion)return route.fulfill({status:409,json:{error:'This record changed. Review the current version before editing.'}});record.versions||=[];record.versions.push({version:record.version,text:record.text});record.text=payload.text;record.version++;state.recordsRevision='edited-'+record.version;return route.fulfill({json:state});}
     if(path==='/api/account/status')return route.fulfill({json:{account}});
+    if(path==='/api/account/sync'&&options.sync)return options.sync({route,state});
+    if(/^\/api\/threads\/[^/]+\/draft$/.test(path)&&req.method()==='POST'){
+      const draft=req.postDataJSON();
+      if(options.saveReply)return options.saveReply(route,draft);
+      return route.fulfill({json:{revision:draft.expectedRevision+1}});
+    }
     if(path==='/api/state')return route.fulfill({json:state});
     if(path==='/api/records/note/card'){const selectedVersion=Number(new URL(req.url()).searchParams.get('version')),current=state.records.find(record=>record.id==='note'),snapshot=current.versions.find(record=>record.version===selectedVersion);return snapshot?route.fulfill({json:{record:{...current,...snapshot},latestVersion:current.version}}):route.fulfill({status:404,json:{error:'Synthetic version unavailable'}});}
-    if(path==='/api/records/page'){const query=new URL(req.url()).searchParams.get('q')||'';return route.fulfill({json:{revision:state.recordsRevision,records:state.records.filter(note=>note.text.toLowerCase().includes(query.toLowerCase())),nextOffset:null}});}
+    if(path==='/api/records/search'){
+      const params=new URL(req.url()).searchParams;
+      const id=params.get('id');
+      if(id){const record=state.records.find(note=>note.id===id);return route.fulfill(record?{json:{record}}:{status:404,json:{error:'No note'}});}
+      const {searchRecords}=await import('../../../web/mac-note-search-model.mjs');
+      const {compareRecordOrder}=await import('../../../web/record-order.mjs');
+      return route.fulfill({json:{sort_scope:params.get('sort')||'newest',revision:state.recordsRevision,records:searchRecords(state.records,{query:params.get('q'),tag:params.get('tag'),kind:params.get('kind'),cutoff:params.has('cutoff')?Number(params.get('cutoff')):null,from:params.get('captured_from')||'',before:params.get('captured_before')||''}).sort((a,b)=>compareRecordOrder(a,b,params.get('sort')||'newest')),next_offset:null}});
+    }
+    if(path==='/api/shared/conversation-agents')return route.fulfill({json:{agents:[]}});
+    if(path==='/api/shared/tags')return route.fulfill({json:{tags:[]}});
+    if(path==='/api/shared/record-work')return route.fulfill({json:{work:[]}});
+    if(path==='/api/shared/records'&&options.desktop){
+      const params=new URL(req.url()).searchParams;
+      if(options.searchPage)return options.searchPage({route,params,state});
+      return route.fulfill({json:{records:state.records,tag_scope:params.get('tag')||null,next_cursor:null}});
+    }
+    if(path.startsWith('/api/shared/records/')&&options.desktop){
+      const record=state.records.find(note=>path.endsWith('/'+note.id));
+      return route.fulfill(record?{json:{record}}:{status:404,json:{error:'No note'}});
+    }
+    if(path==='/api/records/page'){
+      const params=new URL(req.url()).searchParams,query=params.get('q')||'',from=params.get('captured_from'),before=params.get('captured_before');
+      const records=state.records.filter(note=>note.text.toLowerCase().includes(query.toLowerCase())&&
+        (!from||Date.parse(note.createdAt)>=Date.parse(from))&&(!before||Date.parse(note.createdAt)<Date.parse(before)));
+      return route.fulfill({json:{revision:state.recordsRevision,records,nextOffset:null,capture_scope:{from,before}}});
+    }
     if(path==='/api/events')return route.fulfill({contentType:'text/event-stream',body:': synthetic\n\n'});
     if(path==='/api/records/view'){const input=req.postDataJSON(),found=input.review?state.records.filter(note=>note.syncState==='conflict'||note.pendingEdit?.status==='conflict'):state.records,limit=input.review?Math.max(60,input.searchLimit||0):found.length;return route.fulfill({json:{revision:state.recordsRevision,records:found.slice(0,limit),earlier:[],nextOffset:limit<found.length?limit:null}});}
     let file;
@@ -44,7 +77,12 @@ export async function fixture(t, engine = chromium, options = {}) {
     }
     try{const bytes=await readFile(file),extension=extname(file.pathname);return route.fulfill({body:bytes,contentType:['.js','.mjs'].includes(extension)?'text/javascript':extension==='.css'?'text/css':extension==='.png'?'image/png':'text/html'});}catch{return route.fulfill({status:404});}
   });
-  await page.goto('http://localhost:57963/');await page.getByRole('textbox',{name:'New record',exact:true}).waitFor();await page.waitForFunction(()=>typeof window.emitSyntheticState==='function');
+  await page.goto('http://localhost:57963/'+(options.native?'?native=1':''));
+  if(options.desktop){
+    await page.locator('.common-desktop-root .feed-heading').waitFor();
+    if(options.openCapture!==false)await page.getByRole('button',{name:'New note',exact:true}).click();
+  }
+  else await page.getByRole('textbox',{name:'New record',exact:true}).waitFor();await page.waitForFunction(()=>typeof window.emitSyntheticState==='function');
   return {page,errors,mutations,old,state,drafts,writes};
 }
 

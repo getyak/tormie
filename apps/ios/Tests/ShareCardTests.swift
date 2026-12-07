@@ -22,6 +22,27 @@ import Foundation
     precondition(document.blocks.map(\.author) == ["You", "Tormie"])
     precondition(document.blocks.map(\.text) == [first.text, second.text])
     precondition(!document.copyText.contains(hidden))
+    precondition(ShareCardDestination.allCases == [.system, .xiaohongshu, .wechat, .threads, .jike])
+    precondition(ShareCardDestination.xiaohongshu.format(.auto) == .portrait)
+    precondition(ShareCardDestination.xiaohongshu.format(.square) == .square)
+    precondition(ShareCardDestination.system.format(.auto) == .auto)
+    precondition(ShareCardDestination.xiaohongshu.action(for: document, includesPhotos: false) == .saveImages)
+    precondition(ShareCardDestination.wechat.action(for: document, includesPhotos: false) == .shareImages)
+    precondition(document.weChatQuote == "> You\n>   Synthetic words\n> 👩🏽‍🚀 中文  \n\n> Tormie\n> **Synthetic reply**")
+    precondition(!document.weChatQuote.contains(hidden))
+    let short = ShareCardDocument(title: "Note", blocks: [.init(text: "中文 👩🏽‍🚀\n&A+B #test?")])
+    guard case .openThreads(let url) = ShareCardDestination.threads.action(for: short, includesPhotos: false)
+    else { preconditionFailure("Short text should open the Threads composer") }
+    let intent = URLComponents(url: url, resolvingAgainstBaseURL: false)
+    precondition(intent?.scheme == "https" && intent?.host == "www.threads.com" && intent?.path == "/intent/post")
+    precondition(intent?.queryItems == [URLQueryItem(name: "text", value: short.copyText)])
+    precondition(!url.absoluteString.contains("A+B"), "A literal plus must survive form decoding")
+    precondition(ShareCardDestination.threads.action(for: short, includesPhotos: true) == .shareImages)
+    precondition(ShareCardDestination.jike.action(for: short, includesPhotos: false) == .copyText)
+    precondition(ShareCardDestination.jike.action(for: short, includesPhotos: true) == .saveImages)
+    let long = ShareCardDocument(title: "Note", blocks: [.init(text: String(repeating: "文", count: 501))])
+    precondition(ShareCardDestination.threads.action(for: long, includesPhotos: false) == .shareImages)
+    precondition(ShareCardDestination.jike.action(for: long, includesPhotos: false) == .saveImages)
     precondition(ShareCardDocument.messages([omitted], selected: []).blocks.isEmpty)
     let record = ServiceRecord(id: "record", text: first.text, kind: "text", capturedAt: first.createdAt, version: 1)
     precondition(ShareCardDocument.record(record).copyText == first.text)
@@ -49,7 +70,23 @@ import Foundation
     var photoRecord = record
     photoRecord.text = ""
     photoRecord.assets = [ServiceAsset(id: "photo", mimeType: "image/png"), ServiceAsset(id: "audio", mimeType: "audio/mp4")]
+    photoRecord.meta = RecordMetadata(captureContext: RecordCaptureContext(place: CapturePlace(city: "Synthetic City", district: "North District")))
     let photoDocument = ShareCardDocument.record(photoRecord)
+    var placeOptions = ShareCardOptions()
+    placeOptions.showsDate = false
+    placeOptions.showsSignature = false
+    precondition(photoDocument.metadata(placeOptions).isEmpty)
+    placeOptions.showsLocation = true
+    precondition(photoDocument.metadata(placeOptions) == "Synthetic City · North District")
+    precondition(placeOptions.footerHeight == 180)
+    precondition(ShareCardDocument.record(record).metadata(placeOptions).isEmpty)
+    precondition(!photoDocument.copyText.contains("Synthetic City"))
+    var legacyRecord = photoRecord
+    let legacyLocation = CaptureLocationSnapshot(latitude: 12.34567, longitude: -81.23456,
+      horizontalAccuracyMeters: 40, capturedAt: first.createdAt, precision: "full")
+    legacyRecord.meta = RecordMetadata(captureContext: RecordCaptureContext(location: legacyLocation))
+    precondition(ShareCardDocument.record(legacyRecord).metadata(placeOptions) == "12.35, -81.23")
+    precondition(ShareCardDocument.record(legacyRecord).metadata(ShareCardOptions(showsDate: false)).isEmpty)
     precondition(photoDocument.hasContent && !photoDocument.hasWords)
     precondition(photoDocument.images.map(\.id) == ["photo"])
     precondition(photoDocument.copyText.isEmpty)

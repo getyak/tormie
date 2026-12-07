@@ -1,5 +1,7 @@
 import SwiftUI
 import UIKit
+import Photos
+import UniformTypeIdentifiers
 
 private struct ShareCardPreviewKey: Equatable {
   let options: ShareCardOptions
@@ -25,7 +27,9 @@ struct ShareCardStudio: View {
   @State private var photoRetry = 0
   @State private var preparedKey: ShareCardPreviewKey?
   @State private var previewRevision = 0
+  @Environment(\.colorScheme) private var colorScheme
   @Environment(\.dismiss) private var dismiss
+  @Environment(\.openURL) private var openURL
   @Environment(\.recordPhotoLoader) private var recordPhotoLoader
   @State private var options: ShareCardOptions
   @State private var layout: ShareCardLayout?
@@ -34,7 +38,8 @@ struct ShareCardStudio: View {
   @State private var rendering = false
   @State private var exporting = false
   @State private var error: String?
-  @State private var copied = false
+  @State private var destination: ShareCardDestination = .system
+  @State private var handoffStatus: String?
   @State private var customizing = false
   @State private var export: ShareCardExport?
   @State private var exportTask: Task<Void, Never>?
@@ -63,14 +68,44 @@ struct ShareCardStudio: View {
   private var renderKey: ShareCardPreviewKey {
     let ids = options.includesImages ? document.images.compactMap { photos[$0.id] == nil ? nil : $0.id } : []
     var effectiveOptions = options
+    effectiveOptions.format = destination.format(options.format)
     if ids.isEmpty { effectiveOptions.includesImages = false }
     return ShareCardPreviewKey(options: effectiveOptions, page: page, photoIDs: ids, stats: journeyStats)
   }
   private var canExport: Bool { preview != nil && preparedKey == renderKey && !rendering && !exporting }
+  private var canSaveImages: Bool { canExport && !waitingForPhotos }
   private var pageCount: Int { layout?.pages.count ?? 0 }
   private var sharesAllPagesByDefault: Bool { !document.images.isEmpty && pageCount > 1 }
-  private var exportTitle: String {
+  private var action: ShareCardAction {
+    destination.action(for: document, includesPhotos: options.includesImages && !document.images.isEmpty)
+  }
+  private var primaryTitle: String {
     if exporting { return "Preparing images…" }
+    switch action {
+    case .shareImages: return exportTitle
+    case .saveImages: return saveTitle
+    case .copyText: return "Copy text"
+    case .openThreads: return "Open text draft"
+    }
+  }
+  private var canPerformAction: Bool {
+    switch action {
+    case .shareImages: canExport
+    case .saveImages: canSaveImages
+    case .copyText, .openThreads: document.hasWords && !exporting
+    }
+  }
+  private var saveTitle: String {
+    if waitingForPhotos { return "Waiting for photos…" }
+    if missingPhotos {
+      return renderKey.photoIDs.isEmpty ? "Save text-only card" : "Save available images"
+    }
+    return pageCount > 1 ? "Save \(pageCount) to Photos" : "Save to Photos"
+  }
+  private var exportTitle: String {
+    if destination != .system && pageCount > 1 {
+      return missingPhotos ? "Share available pages" : "Share \(pageCount) images"
+    }
     if !document.images.isEmpty {
       if renderKey.photoIDs.isEmpty, document.hasWords {
         return sharesAllPagesByDefault ? "Share text-only pages" : "Share text-only card"
@@ -122,7 +157,9 @@ struct ShareCardStudio: View {
                 HStack {
                   Text("Format"); Spacer()
                   Picker("Format", selection: $options.format) {
-                    ForEach(ShareCardFormat.allCases) { Text($0.title).tag($0) }
+                    ForEach(ShareCardFormat.allCases) { format in
+                      Text(format == .auto && destination != .system ? "Recommended · 4:5" : format.title).tag(format)
+                    }
                   }.pickerStyle(.menu).labelsHidden().accessibilityIdentifier("share-card-format")
                 }.frame(minHeight: 44)
                 Toggle("Automatic text size", isOn: Binding(get: { options.textSize == 0 }, set: { options.textSize = $0 ? 0 : options.resolvedTextSize(for: document) })).frame(minHeight: 44)
@@ -136,6 +173,10 @@ struct ShareCardStudio: View {
                   if document.title != "Library entry" { Toggle("Record date", isOn: $options.showsDate).frame(minHeight: 44) }
                   Toggle("Tormie signature", isOn: $options.showsSignature).frame(minHeight: 44)
                   if document.title != "Library entry" { Toggle("Record time", isOn: $options.showsTime).frame(minHeight: 44) }
+                  if let place = document.locationLabel, !place.isEmpty {
+                    Toggle("Include location", isOn: $options.showsLocation)
+                      .frame(minHeight: 44).accessibilityIdentifier("share-card-include-location")
+                  }
                   Toggle("Selection count", isOn: $options.showsCount).frame(minHeight: 44)
                   if document.isNote {
                     Toggle("Total notes", isOn: $options.showsNotes).frame(minHeight: 44)
@@ -165,35 +206,14 @@ struct ShareCardStudio: View {
           }
         }.padding(20).frame(maxWidth: 640).frame(maxWidth: .infinity).disabled(exporting)
       }.accessibilityIdentifier("share-card-content")
-        .background(Color(red: 0.965, green: 0.969, blue: 0.957))
+        .background(colorScheme == .dark ? Color(.secondarySystemBackground) : Color(red: 0.965, green: 0.969, blue: 0.957))
         .navigationTitle("Share").navigationBarTitleDisplayMode(.inline)
         .toolbar {
           ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } }
         }
         .safeAreaInset(edge: .bottom) {
           if document.hasContent {
-            HStack(spacing: 24) {
-              Menu {
-                Button(copied ? "Copied" : "Copy text") {
-                  guard isCurrent() else { return }
-                  UIPasteboard.general.string = document.copyText
-                  copied = true
-                }
-                  .disabled(!document.hasWords)
-                if pageCount > 1 {
-                  Button(sharesAllPagesByDefault ? "Share this page" : "Share all \(pageCount) pages") {
-                    prepareExport(all: !sharesAllPagesByDefault)
-                  }
-                    .disabled(!canExport)
-                }
-              } label: { Text("More ways").font(.subheadline).foregroundStyle(.secondary).frame(minHeight: 44) }
-              .disabled(exporting)
-              Button { prepareExport(all: sharesAllPagesByDefault) } label: {
-                Text(exportTitle)
-                  .frame(maxWidth: .infinity, minHeight: 44)
-              }.buttonStyle(.borderedProminent).tint(liveGreen)
-                .disabled(!canExport).accessibilityIdentifier("share-card-export")
-            }.padding(.horizontal, 24).padding(.vertical, 10).background(.bar)
+            shareControls
           }
         }
     }
@@ -210,9 +230,124 @@ struct ShareCardStudio: View {
     .task(id: statsRetry) { await loadStatistics() }
     .task(id: photoRetry) { await loadPhotos() }
     .task(id: renderKey) { await updatePreview() }
-    .sheet(item: $export) { payload in ShareCardActivity(payload: payload) { error = $0 } }
+    .sheet(item: $export) { payload in ShareCardActivity(payload: payload) { if isCurrent() { handoffStatus = $0 } } }
     .onDisappear { exportTask?.cancel() }
   }
+  private var shareControls: some View {
+    VStack(spacing: 8) {
+      if let handoffStatus {
+        Text(handoffStatus).font(.footnote).foregroundStyle(.secondary)
+          .frame(maxWidth: .infinity, alignment: .leading)
+          .accessibilityAddTraits(.updatesFrequently)
+      }
+      if destination == .wechat && document.hasWords {
+        Button("Copy as Quote", systemImage: "quote.bubble", action: copyText)
+          .font(.subheadline).frame(minHeight: 44)
+          .frame(maxWidth: .infinity, alignment: .leading)
+          .disabled(exporting)
+      }
+      HStack(spacing: 12) {
+        Menu {
+          Picker("Share destination", selection: $destination) {
+            ForEach(ShareCardDestination.allCases) { target in
+              Text(target.title).tag(target)
+            }
+          }
+          .pickerStyle(.inline)
+          Section {
+            if document.hasWords && destination != .wechat && action != .copyText {
+              Button("Copy Text", systemImage: "doc.on.doc") { copyText() }
+            }
+            if action != .shareImages {
+              Button("Share Images", systemImage: "square.and.arrow.up") { prepareExport(all: true) }
+                .disabled(!canExport)
+            }
+            if destination == .wechat || destination == .threads {
+              Button(saveTitle, systemImage: "arrow.down.to.line") {
+                prepareExport(all: true, saveToPhotos: true)
+              }.disabled(!canSaveImages)
+            }
+            if pageCount > 1 {
+              if destination == .system && !sharesAllPagesByDefault {
+                Button("Share all \(pageCount) pages", systemImage: "square.and.arrow.up") { prepareExport(all: true) }
+                  .disabled(!canExport)
+              } else {
+                Button("Share this page", systemImage: "square.and.arrow.up") { prepareExport(all: false) }
+                  .disabled(!canExport)
+              }
+            }
+            if destination == .wechat {
+              Button("About WeChat Quotes", systemImage: "info.circle") {
+                handoffStatus = "For a WeChat reply, touch and hold the original message in the chat, then choose Quote."
+              }
+            }
+          }
+          if document.isNote {
+            Section {
+              Button("Public links unavailable", systemImage: "link") {}.disabled(true)
+            }
+          }
+        } label: {
+          Label(destination.title, systemImage: "chevron.up.chevron.down")
+            .font(.subheadline.weight(.medium)).frame(minHeight: 44)
+        }
+        .menuOrder(.fixed)
+        .accessibilityLabel("Share destination")
+        .accessibilityValue(destination.title)
+        .accessibilityIdentifier("share-card-destination")
+        .disabled(exporting)
+        Button(action: performAction) {
+          Text(primaryTitle)
+            .multilineTextAlignment(.center)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, minHeight: 44)
+        }
+        .buttonStyle(.borderedProminent).tint(liveGreen)
+        .disabled(!canPerformAction).accessibilityIdentifier("share-card-export")
+      }
+    }
+    .padding(.horizontal, 24).padding(.vertical, 10).background(.bar)
+    .onChange(of: destination) { _, _ in
+      handoffStatus = nil
+      page = 0
+    }
+  }
+
+  private func copyText() {
+    guard isCurrent(), document.hasWords else { return }
+    if destination == .system {
+      UIPasteboard.general.string = document.copyText
+    } else {
+      let text = destination == .wechat ? document.weChatQuote : document.copyText
+      UIPasteboard.general.setItems([[UTType.utf8PlainText.identifier: text]], options: [.localOnly: true])
+    }
+    switch destination {
+    case .wechat: handoffStatus = "Quote copied. Paste it into your WeChat chat."
+    case .jike: handoffStatus = "Text copied. Paste it into a new post in 即刻."
+    case .xiaohongshu: handoffStatus = "Text copied. Paste it into your 小红书 post."
+    default: handoffStatus = "Text copied."
+    }
+  }
+
+  private func performAction() {
+    guard isCurrent(), canPerformAction else { return }
+    handoffStatus = nil
+    switch action {
+    case .shareImages:
+      prepareExport(all: destination != .system || sharesAllPagesByDefault)
+    case .saveImages:
+      prepareExport(all: true, saveToPhotos: true)
+    case .copyText:
+      copyText()
+    case .openThreads(let url):
+      openURL(url) { accepted in
+        if !accepted, isCurrent(), destination == .threads {
+          handoffStatus = "Threads couldn’t open. You can still copy the text."
+        }
+      }
+    }
+  }
+
   private var previewCard: some View {
     ZStack {
       if let preview {
@@ -244,14 +379,20 @@ struct ShareCardStudio: View {
         ForEach(ShareCardStyle.allCases) { style in
           Button { options.style = style } label: {
             VStack(spacing: 10) {
+              let palette = ShareCardPalette(style)
               let excerpt = document.blocks.first(where: { !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty })?.text ?? "Tormie"
               Text(String(excerpt.prefix(48)))
                 .font(style.typography.fonts.first.map { .custom($0, fixedSize: 4.3) } ?? .system(size: 4.3))
                 .lineSpacing(1).lineLimit(5).multilineTextAlignment(.leading)
-                .foregroundStyle(Color(uiColor: ShareCardPalette(style).ink))
+                .foregroundStyle(Color(uiColor: palette.ink))
                 .frame(width: 48, height: 44, alignment: .leading).clipped()
                 .frame(width: 64, height: 64)
-                .background(Color(uiColor: ShareCardPalette(style).paper))
+                .background(Color(uiColor: palette.paper))
+                .overlay(alignment: .top) {
+                  if style.typography.topEdge > 0 {
+                    Rectangle().fill(Color(uiColor: palette.accent)).frame(height: 1)
+                  }
+                }
                 .overlay { Rectangle().strokeBorder(Color.primary.opacity(0.06), lineWidth: 1) }
                 .overlay { Rectangle().strokeBorder(options.style == style ? liveGreen : .clear, lineWidth: 1).padding(-4) }
                 .accessibilityHidden(true)
@@ -379,9 +520,9 @@ struct ShareCardStudio: View {
       else { self.error = "The preview couldn’t be prepared. Try again." }
     }
   }
-  private func prepareExport(all: Bool) {
-    guard isCurrent(), canExport, let layout else { return }
-    exporting = true; error = nil
+  private func prepareExport(all: Bool, saveToPhotos: Bool = false) {
+    guard isCurrent(), saveToPhotos ? canSaveImages : canExport, let layout else { return }
+    exporting = true; error = nil; handoffStatus = nil
     let indices = all ? Array(layout.pages.indices) : [page]
     exportTask = Task {
       defer { exporting = false }
@@ -389,9 +530,34 @@ struct ShareCardStudio: View {
         let task = Task.detached(priority: .userInitiated) { try ShareCardExport(layout: layout, pages: indices) }
         let payload = try await withTaskCancellationHandler { try await task.value } onCancel: { task.cancel() }
         guard !Task.isCancelled, isCurrent() else { return }
-        export = payload
+        if saveToPhotos {
+          let authorization = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
+          guard !Task.isCancelled, isCurrent() else { return }
+          guard authorization == .authorized || authorization == .limited else {
+            handoffStatus = action == .shareImages
+              ? "Allow Add Photos access in Settings, or share with the button below."
+              : "Allow Add Photos access in Settings, or use Share Images."
+            return
+          }
+          try await PHPhotoLibrary.shared().performChanges {
+            for url in payload.files {
+              PHAssetCreationRequest.forAsset().addResource(with: .photo, fileURL: url, options: nil)
+            }
+          }
+          guard !Task.isCancelled, isCurrent() else { return }
+          switch destination {
+          case .xiaohongshu: handoffStatus = "Saved to Photos. Select the images in your 小红书 post."
+          case .jike: handoffStatus = "Saved to Photos. Select the images in your 即刻 post."
+          default: handoffStatus = "Saved to Photos."
+          }
+        } else {
+          export = payload
+        }
       } catch {
-        if !Task.isCancelled { self.error = "The images couldn’t be prepared. Try sharing again." }
+        guard !Task.isCancelled, isCurrent() else { return }
+        handoffStatus = saveToPhotos
+          ? "The images couldn’t be saved. Try again."
+          : "The images couldn’t be prepared. Try sharing again."
       }
     }
   }
@@ -416,13 +582,28 @@ final class ShareCardExport: Identifiable, @unchecked Sendable {
       }
     } catch { try? FileManager.default.removeItem(at: directory); throw error }
   }
+  var imageProviders: [NSItemProvider] {
+    files.map { file in
+      let provider = NSItemProvider()
+      provider.suggestedName = file.deletingPathExtension().lastPathComponent
+      provider.registerFileRepresentation(forTypeIdentifier: UTType.png.identifier, fileOptions: [], visibility: .all) {
+        [self] completion in
+        // An extension may request the file after the activity view appears.
+        withExtendedLifetime(self) { completion(file, false, nil) }
+        return nil
+      }
+      return provider
+    }
+  }
+
   deinit { try? FileManager.default.removeItem(at: directory) }
 }
 private struct ShareCardActivity: UIViewControllerRepresentable {
   let payload: ShareCardExport
   let onError: (String?) -> Void
   func makeUIViewController(context: Context) -> UIActivityViewController {
-    let controller = UIActivityViewController(activityItems: payload.files, applicationActivities: nil)
+    let configuration = UIActivityItemsConfiguration(itemProviders: payload.imageProviders)
+    let controller = UIActivityViewController(activityItemsConfiguration: configuration)
     controller.completionWithItemsHandler = { [payload] _, _, _, error in
       // Keep only these generated images alive through activity completion.
       _ = payload

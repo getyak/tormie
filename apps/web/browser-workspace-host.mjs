@@ -32,7 +32,7 @@ export function createBrowserWorkspaceHost({getState,request:ownedRequest,onSave
   const clearStudio=()=>{shareRevision++;clearInterval(shareMonitor);shareMonitor=null;const previous=studio;studio=null;previous?.dispose();};
   const share=document=>{clearStudio();const owner=stamp(getIdentity()),revision=shareRevision,isCurrent=()=>revision===shareRevision&&!!owner&&stamp(getIdentity())===owner;if(!isCurrent())return;studio=openShareStudio({document,ownerID:getIdentity()?.userId,isCurrent,onClose:()=>{if(revision!==shareRevision)return;clearInterval(shareMonitor);shareMonitor=null;studio=null;}});shareMonitor=setInterval(()=>{if(!isCurrent())clearStudio();},100);return studio;};
   const sharing={
-    shareNote:record=>share(noteDocument(String(record.text??''),{assets:record.assets,tags:record.tags,derived:record.meta?.text_layer==='derived_transcript'||(record.meta?.source==='ios'&&record.kind==='audio'&&record.meta?.transcript?.derived===true),date:record.captured_at||record.created_at})),
+    shareNote:record=>share(noteDocument(String(record.text??''),{captureContext:record.meta?.capture_context,assets:record.assets,tags:record.tags,derived:record.meta?.text_layer==='derived_transcript'||(record.meta?.source==='ios'&&record.kind==='audio'&&record.meta?.transcript?.derived===true),date:record.captured_at||record.created_at})),
     shareMessages:(messages,selected)=>share(conversationDocument(messages,selected)),
     copyText:async text=>navigator.clipboard.writeText(text),
     async exportFile({blob,filename,isCurrent=()=>true}){if(!isCurrent())return;const url=URL.createObjectURL(blob),link=document.createElement('a');link.href=url;link.download=filename;link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);},

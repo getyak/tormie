@@ -3,6 +3,7 @@ import WebKit
 
 @main struct RecordWindowsTests {
     static func main() {
+        try! checkWeChatImage()
         let id = "12345678-1234-4234-9234-123456789abc"
         let valid = "tormie://record/\(id)?version=2"
         let target = RecordWindowTarget(deepLink: URL(string: valid)!)!
@@ -68,6 +69,39 @@ import WebKit
             }
         }
     }
+    static func checkWeChatImage() throws {
+        let root = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
+            .appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let image = root.appendingPathComponent("synthetic/temp/RWTemp/test image.png")
+        try FileManager.default.createDirectory(at: image.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 2, pixelsHigh: 2,
+                                      bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                                      colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+        bitmap.setColor(.red, atX: 0, y: 0)
+        let bytes = bitmap.representation(using: .png, properties: [:])!
+        try bytes.write(to: image)
+        let pasteboard = NSPasteboard.withUniqueName()
+        defer { pasteboard.releaseGlobally() }
+        pasteboard.clearContents()
+        precondition(pasteboard.setString(image.path, forType: .string))
+        let clipboard = pasteboard.string(forType: .string)
+        let resolved = WeChatClipboardImage.fileURL(reference: image.absoluteString, clipboard: clipboard, root: root)
+        precondition(resolved == image)
+        let result = WeChatClipboardImage.read(resolved!)
+        precondition(result?["filename"] == "test image.png" && result?["mime"] == "image/png")
+        precondition(result?["base64"] == bytes.base64EncodedString())
+        precondition(WeChatClipboardImage.fileURL(reference: image.path, clipboard: "/unrelated", root: root) == nil)
+        let traversal = root.path + "/synthetic/temp/RWTemp/../../other.png"
+        precondition(WeChatClipboardImage.fileURL(reference: traversal, clipboard: traversal, root: root) == nil)
+        let alias = image.deletingLastPathComponent().appendingPathComponent("alias.png")
+        try FileManager.default.createSymbolicLink(at: alias, withDestinationURL: image)
+        precondition(WeChatClipboardImage.fileURL(reference: alias.path, clipboard: alias.path, root: root) == nil)
+        try Data("Not a PNG".utf8).write(to: image)
+        precondition(WeChatClipboardImage.read(image) == nil)
+        print("Native WeChat clipboard matching, image bytes and path checks passed")
+    }
+
     static func bridgeChecks(origin: URL, target: RecordWindowTarget) {
         let delegate = AppDelegate()
         delegate.origin = origin

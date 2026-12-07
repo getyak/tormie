@@ -2,6 +2,58 @@ import Cocoa
 import WebKit
 
 extension AppDelegate {
+ @objc func installTerminalCommand() {
+  let fm = FileManager.default
+  let app = Bundle.main.bundleURL.standardizedFileURL
+  let launcher = app.appendingPathComponent("Contents/MacOS/tormie").path
+  let systemCommand = "/usr/local/bin/tormie"
+  let commandDirectory = fm.homeDirectoryForCurrentUser.appendingPathComponent(".local/bin")
+  let userCommand = commandDirectory.appendingPathComponent("tormie")
+  let alert = NSAlert()
+  if (try? fm.destinationOfSymbolicLink(atPath:systemCommand)) == launcher && fm.isExecutableFile(atPath:systemCommand) {
+   let oldApp = fm.homeDirectoryForCurrentUser.appendingPathComponent("Applications/Tormie.app")
+   let oldLauncher = oldApp.appendingPathComponent("Contents/MacOS/tormie").path
+   if (try? fm.destinationOfSymbolicLink(atPath:userCommand.path)) == oldLauncher,
+      let team = InstallationLifecycle.team(app), InstallationLifecycle.team(oldApp) == team,
+      Bundle(url: oldApp)?.bundleIdentifier == InstallationPolicy.bundleID {
+    alert.messageText = "Switch Terminal to the installed Tormie?"
+    alert.informativeText = "Your user command still points to an earlier app. Removing that link lets Terminal use the new system command. Your earlier app and its data stay."
+    alert.addButton(withTitle: "Use System Command")
+    alert.addButton(withTitle: "Cancel")
+    if alert.runModal() == .alertFirstButtonReturn,
+       (try? fm.destinationOfSymbolicLink(atPath:userCommand.path)) == oldLauncher {
+     do {
+      try fm.removeItem(at:userCommand)
+     } catch {
+      let failure = NSAlert()
+      failure.messageText = "The earlier command could not be removed"
+      failure.informativeText = "Run /usr/local/bin/tormie doctor --json to inspect the system command."
+      failure.runModal()
+     }
+    }
+    return
+   }
+   alert.messageText = "Tormie’s system command is installed"
+   alert.informativeText = "Run /usr/local/bin/tormie doctor --json in Terminal to see which installation your shell uses."
+  } else {
+   do {
+    guard InstallationPolicy.isInstalled(app), fm.isExecutableFile(atPath:launcher) else {
+     throw CocoaError(.fileNoSuchFile)
+    }
+    try fm.createDirectory(at:commandDirectory,withIntermediateDirectories:true)
+    if (try? fm.destinationOfSymbolicLink(atPath:userCommand.path)) != launcher {
+     try fm.createSymbolicLink(atPath:userCommand.path,withDestinationPath:launcher)
+    }
+    alert.messageText = "Tormie’s command is installed for this user"
+    alert.informativeText = "Open Terminal and run tormie --version. If the command is missing, add ~/.local/bin to your shell’s PATH, or run ~/.local/bin/tormie directly."
+   } catch {
+    alert.messageText = "Tormie’s command could not be installed"
+    alert.informativeText = "Check ~/.local/bin/tormie for an existing command, or run the signed Tormie installer to add the system command."
+   }
+  }
+  alert.runModal()
+ }
+
  func lifecycleRequest(_ action:String,body:[String:Any]=[:],key:String,epoch:Int,completion:@escaping([String:Any])->Void){
   guard let origin=origin else{completion(["error":"The local desk is unavailable."]);return}
   let generation=workspaceGeneration

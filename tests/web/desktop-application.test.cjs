@@ -9,30 +9,471 @@ async function current(t,options={}){
  await fixture.context.route('**/api/v1/record-work?*',route=>route.fulfill({json:{work:[]}}));
  await fixture.page.reload();return fixture;
 }
+async function captureDefault(page,value){
+ await page.locator('#accountButton').click();await page.locator('[data-settings-section="capture"]').click();
+ const select=page.getByRole('combobox',{name:'Default after saving',exact:true});
+ if(value!==undefined){await select.selectOption(value);await page.locator('[data-settings-status]').getByText('Saved on this device.',{exact:true}).waitFor();await page.locator('[data-workspace-close]').click();}
+ return select;
+}
+
+test('Web sidebar control names include visible account and Agent text', async t => {
+ const {page}=await current(t,{count:0});
+ const settings=page.locator('#accountButton');
+ await settings.waitFor();
+ assert.equal(await settings.and(page.getByRole('button',{name:/synthetic.*signed in/i})).count(),1);
+ const shortcut=page.locator('[data-desktop-agent="tormie"]');
+ await shortcut.waitFor();
+ assert.equal(await shortcut.and(page.getByRole('button',{name:/Tormie.*Your account/i})).count(),1);
+});
+
+test('pasted note URLs open without turning adjacent prose, tags or code into links', async t => {
+ const {page,context,records}=await current(t,{count:1,viewport:{width:640,height:780}});
+ const url='https://example.test/routes/vietnam?mode=track&view=full#day2';
+ const authored='http://example.test/tickets';
+ const code='https://example.test/literal';
+ records[0].text='旅程 '+url+'，回头再补。\n[车票]('+authored+')\n`'+code+'`\n#idea';
+ records[0].tags=['#idea'];
+ const requests=[];
+ await context.route('**://example.test/**',route=>{
+  requests.push(route.request());
+  return route.fulfill({body:'Synthetic link destination'});
+ });
+ await page.reload();
+ const card=page.locator('[data-record="'+records[0].id+'"]');
+ const pasted=card.getByRole('link',{name:url,exact:true});
+ const labeled=card.getByRole('link',{name:'车票',exact:true});
+ await pasted.waitFor();
+ assert.equal(await pasted.getAttribute('href'),url);
+ assert.equal(await labeled.getAttribute('href'),authored);
+ assert.equal(await card.getByRole('link').count(),2);
+ assert.equal(await card.locator('code').textContent(),code);
+ assert.equal(await card.getByRole('button',{name:'Filter by #idea',exact:true}).count(),1);
+ assert.match(await card.locator('.record-body').textContent(),/，回头再补。/);
+ assert.equal(requests.length,0);
+
+ const opened=page.waitForEvent('popup');
+ await pasted.click();
+ const destination=await opened;
+ await destination.waitForURL(url);
+ assert.equal(requests[0].headers().referer,undefined);
+ assert.equal(await card.locator('[data-inline-editor]').count(),0);
+ await destination.close();
+
+ const keyboardOpened=page.waitForEvent('popup');
+ await labeled.focus();
+ await page.keyboard.press('Enter');
+ const keyboardDestination=await keyboardOpened;
+ await keyboardDestination.waitForURL(authored);
+ assert.equal(await card.locator('[data-inline-editor]').count(),0);
+ await keyboardDestination.close();
+});
+test('desktop save distinguishes same-name Agent tasks and preserves a note after reply failure',async t=>{
+ const {page,context,records,calls}=await current(t,{count:0});
+ const {randomUUID}=require('node:crypto'),agents=[randomUUID(),randomUUID()];
+ await context.route('**/api/v1/config',route=>route.fulfill({json:{
+  auth:{providers:{email:true}},capabilities:{desktop_application:true,shared_workspace:true,ai:true},
+ }}));
+ await context.route('**/api/v1/conversation-agents',route=>route.fulfill({json:{agents:agents.map((id,index)=>({
+  id,name:'Synthetic same name',location:'cloud',status:'online',created_at:`2026-11-${index+1<10?'0':''}${index+1}T00:00:00Z`,
+ }))}}));
+ await page.reload();
+ const picker=await captureDefault(page);
+ const editor=page.getByRole('textbox',{name:'New record',exact:true});
+ await picker.getByRole('option').nth(2).waitFor({state:'attached'});
+ const options=await picker.locator('option').allTextContents();
+ assert.equal(options[0],'Save only');
+ assert.notEqual(options[1],options[2]);
+ assert.match(options[1],/Brief reply · By Synthetic same name/);
+ await page.locator('[data-workspace-close]').click();
+ await editor.fill('Synthetic save without AI');
+ await page.getByRole('button',{name:'Save',exact:true}).click();
+ await page.getByText('Saved to your account.',{exact:true}).waitFor();
+ assert.equal(calls.filter(call=>call.endpoint.endsWith('/feedback')).length,0);
+ await editor.fill('Synthetic save with reply');
+ await captureDefault(page,agents[1]);
+ await page.getByRole('button',{name:'Save',exact:true}).click();
+ await page.getByText('Reply did not finish.',{exact:true}).waitFor();
+ assert.equal(await page.getByText('Saved to your account.',{exact:true}).isVisible(),true);
+ const replies=calls.filter(call=>call.endpoint.endsWith('/feedback'));
+ assert.equal(replies.length,1);
+ assert.equal(replies[0].body.agent_id,agents[1]);
+ const saved=records.find(record=>record.text.startsWith('Synthetic save with reply'));
+ assert.ok(saved);
+ await page.getByRole('region',{name:'Saved notes'}).getByText('Synthetic save with reply',{exact:true}).waitFor();
+ const retained=await captureDefault(page);assert.equal(await retained.inputValue(),agents[1]);await page.locator('[data-workspace-close]').click();
+ await captureDefault(page,agents[1]);
+ await page.getByLabel('Choose original files',{exact:true}).setInputFiles({name:'Attachment only.bin',mimeType:'application/octet-stream',buffer:Buffer.from([0,1,255])});
+ await page.getByRole('button',{name:'Save',exact:true}).click();
+ await page.getByRole('status').filter({hasText:'No reply requested. Add note text to ask for a reply.'}).waitFor();
+ assert.equal(await page.getByText('Saved to your account.',{exact:true}).isVisible(),true);
+ assert.equal(records.some(record=>!record.text&&record.assets?.length===1),true);
+ assert.equal(calls.filter(call=>call.endpoint.endsWith('/feedback')).length,1);
+});
+
+test('a desktop note reply opens with its source and returns directly to the same note',async t=>{
+ const {page,context,records,calls}=await current(t,{count:25});
+ const {randomUUID}=require('node:crypto');
+ const [runID,conversationID,messageID,dailyID,otherRunID]=Array.from({length:5},()=>randomUUID());
+ const record=records[7],tick='Synthetic result source, eighth note';
+ record.text=tick;
+ await context.route('**/api/v1/config',route=>route.fulfill({json:{
+  auth:{providers:{email:true}},capabilities:{desktop_application:true,shared_workspace:true,conversation_context_management:true,focused_card_discussions:true,shared_agent_conversation:true,feedback_quotation:true},
+ }}));
+ const work=[{
+  record_id:record.id,run_id:runID,kind:'feedback',conversation_id:conversationID,agent_id:'tormie',agent_name:'Tormie',version:1,status:'complete',text:'Synthetic result preview',
+ }];
+ work.push({...work[0],run_id:otherRunID,text:'Synthetic different result'});
+ await context.route('**/api/v1/record-work?*',route=>route.fulfill({json:{work}}));
+ let release,requested,runStatus='running';
+ const pending=new Promise(resolve=>release=resolve),started=new Promise(resolve=>requested=resolve);
+ t.after(()=>release());
+ await context.route('**/api/v1/runs/'+runID,async route=>{
+  requested();await pending;
+  await route.fulfill({json:{run:{id:runID,kind:'feedback',status:runStatus,...(runStatus==='complete'?{message_id:messageID}:{})}}}).catch(()=>{});
+ });
+ await context.route('**/api/v1/conversation',route=>route.fulfill({json:{conversation:{id:dailyID,is_primary:true}}}));
+ await context.route('**/api/v1/conversations/'+dailyID+'/context',route=>route.fulfill({json:{context:{revision:1,sources:[]}}}));
+ await context.route('**/api/v1/conversations?*',route=>route.fulfill({json:{conversations:[],note_work:[]}}));
+ await context.route('**/api/v1/messages/'+messageID+'/inspection',route=>route.fulfill({json:{message:{
+  id:messageID,conversation_id:conversationID,agent_id:'tormie',agent_name:'Tormie',text:'Synthetic completed reply',sources:[],
+ }}}));
+ await page.reload();
+ const feed=page.getByRole('region',{name:'Saved notes'});
+ const result=feed.locator('[data-desktop-work="'+runID+'"]');
+ await feed.locator('[data-record="'+record.id+'"]').scrollIntoViewIfNeeded();
+ await result.scrollIntoViewIfNeeded();
+ await feed.evaluate(node=>{
+  node.addEventListener('click',()=>{
+   const top=node.getBoundingClientRect().top;
+   const anchor=[...node.querySelectorAll('[data-record]')].find(card=>card.getBoundingClientRect().bottom>top);
+   node.replyReadingPosition={id:anchor.dataset.record,offset:anchor.getBoundingClientRect().top-top,scrollTop:node.scrollTop};
+  },{capture:true,once:true});
+ });
+ await result.click();
+ const openingPosition=await feed.evaluate(node=>node.replyReadingPosition);
+ assert.ok(openingPosition.scrollTop>0);
+ const pane=page.getByRole('dialog',{name:'Note discussion',exact:true});
+ await pane.getByText('Loading reply…',{exact:true}).waitFor();
+ await started;
+ await pane.getByText(tick,{exact:true}).waitFor();
+ assert.equal(await pane.getByRole('button',{name:'Back to note',exact:true}).count(),1);
+ assert.equal(await pane.getByRole('button',{name:'Back to discussion',exact:true}).isVisible(),false);
+ work.reverse();
+ await page.waitForFunction(id=>document.querySelector('[data-record="'+id+'"] [data-desktop-work]')?.textContent.includes('Synthetic different result'),record.id);
+ release();
+ const refresh=pane.getByRole('button',{name:'Refresh reply',exact:true});
+ await refresh.waitFor();
+ runStatus='complete';
+ await refresh.click();
+ await pane.getByRole('heading',{name:'Reply from Tormie',exact:true}).waitFor();
+ await pane.getByText('Synthetic completed reply',{exact:true}).waitFor();
+ await feed.evaluate(node=>{node.scrollTop=0;});
+ await pane.getByRole('button',{name:'Back to note',exact:true}).click();
+ await pane.waitFor({state:'hidden'});
+ await page.waitForFunction(({id,offset})=>{
+  const node=document.querySelector('#saved-notes');
+  const anchor=node?.querySelector('[data-record="'+CSS.escape(id)+'"]');
+  return anchor&&Math.abs(anchor.getBoundingClientRect().top-node.getBoundingClientRect().top-offset)<=1;
+ },openingPosition);
+ assert.equal(await result.evaluate(button=>document.activeElement===button),true);
+ await result.click();
+ const draft=page.getByRole('textbox',{name:'New record',exact:true});
+ await draft.waitFor();
+ await page.evaluate(async()=>{
+  const {WorkspaceDrafts}=await import('/workspace-drafts.mjs'),save=WorkspaceDrafts.prototype.save;
+  WorkspaceDrafts.prototype.save=function(key,value){
+   if(window.failCaptureWrite&&key.startsWith('desktop-capture-v1:')&&!key.endsWith(':media'))return Promise.reject(Error('Synthetic capture write interrupted'));
+   return save.call(this,key,value);
+  };
+  window.failCaptureWrite=true;
+ });
+ await draft.fill('Synthetic Notes draft retained beside the result');
+ await page.getByText('This draft was not confirmed on this device. Keep the editor open.',{exact:true}).waitFor();
+ await pane.getByRole('button',{name:'Continue in conversation',exact:true}).click();
+ await page.locator('[data-desktop-status]').getByText('Synthetic capture write interrupted',{exact:true}).waitFor();
+ assert.equal(await pane.getByRole('button',{name:'Continue in conversation',exact:true}).isVisible(),true);
+ assert.equal(await draft.innerText(),'Synthetic Notes draft retained beside the result');
+ await page.evaluate(()=>{window.failCaptureWrite=false;});
+ await draft.fill('Synthetic durable Notes draft beside the result');
+ await pane.getByRole('button',{name:'Continue in conversation',exact:true}).click();
+ const quote=page.locator('.web-conversations-page .conversation-reply-context').getByText('Synthetic completed reply',{exact:true});
+ await quote.waitFor();
+ await page.locator('#sidebar-nav-records').click();
+ assert.equal(await draft.innerText(),'Synthetic durable Notes draft beside the result');
+ await page.locator('#sidebar-nav-conversation').click();
+ await quote.waitFor();
+ assert.equal(calls.filter(call=>call.method==='POST').length,0);
+});
+
 test('AI note previews show readable words without exposing citation syntax or live links',async t=>{
  const {page,context,records}=await current(t,{count:1}),id=records[0].id;
  await context.route('**/api/v1/record-work?*',route=>route.fulfill({json:{work:[{record_id:id,run_id:'synthetic-preview',kind:'conversation',conversation_id:'synthetic-discussion',agent_id:'tormie',version:1,status:'complete',text:'**Next step:** walk.\n\nSee [morning note](#tormie-source/'+id+'/1/original_text). <img src="https://example.invalid/private" onerror="window.previewExecuted=true">'}]}}));
  await page.reload();const preview=page.locator('[data-desktop-work="synthetic-preview"]');await preview.waitFor();
- const text=await preview.locator('p').innerText();assert.ok(text.startsWith('Next step: walk. See morning note.'));
+ const excerpt=preview.locator('.note-work-excerpt');
+ const text=await excerpt.innerText();assert.ok(text.startsWith('Next step: walk. See morning note.'));
  assert.ok(!text.includes('#tormie-source')&&!text.includes('**'));assert.ok(text.includes('<img'));
- assert.equal(await preview.locator('a,img,script').count(),0);
+ assert.equal(await excerpt.locator('a,img,script').count(),0);
+ assert.equal(await preview.locator('.note-work-avatar img').getAttribute('src'),'/design/assets/tormie/idle.png');
+ assert.equal(await preview.getAttribute('aria-describedby'),await excerpt.getAttribute('id'));
+ assert.equal(await preview.getAttribute('aria-label'),'Read result from Tormie · Completed');
+ assert.equal(await preview.innerText(),text);
  assert.equal(await preview.evaluate(node=>getComputedStyle(node).textAlign),'left');
  assert.equal(await page.evaluate(()=>window.previewExecuted),undefined);
  assert.equal((await page.locator('[data-record="'+id+'"] .record-body').innerText()).trim(),records[0].text);
 });
+test('desktop capture exposes writing and primary tools before secondary actions',async t=>{
+ const {page,records}=await current(t,{count:0,viewport:{width:1280,height:800}});
+ await page.locator('[data-capture-ready][data-editor-ready=true]').waitFor();
+ const composer=page.locator('#captureForm');
+ const input=composer.getByRole('textbox',{name:'New record',exact:true});
+ const more=composer.getByText('More tools',{exact:true});
+ const save=composer.getByRole('button',{name:'Save',exact:true});
+ assert.equal(await input.getAttribute('aria-placeholder'),'What’s on your mind?');
+ assert.equal(await composer.getByRole('button',{name:'Attach file',exact:true}).isVisible(),true);
+ assert.equal(await composer.getByRole('button',{name:'Record audio',exact:true}).isVisible(),true);
+ assert.equal(await composer.getByRole('button',{name:'Markdown source',exact:true}).isVisible(),false);
+ await input.click();
+ await input.pressSequentially('First characters');
+ await more.click();
+ await composer.getByRole('button',{name:'Markdown source',exact:true}).waitFor();
+ await more.press('Escape');
+ assert.equal(await composer.getByRole('button',{name:'Markdown source',exact:true}).isVisible(),false);
+ assert.equal(await input.innerText(),'First characters');
+ await input.fill('   ');
+ assert.equal(await save.isDisabled(),true);
+ await input.fill('Synthetic authored note');
+ await save.click();
+ await page.getByText('Saved to your account.',{exact:true}).waitFor();
+ assert.deepEqual(records.map(record=>record.text.trimEnd()),['Synthetic authored note']);
+});
+
+test('desktop recording starts from the microphone and puts live captions in More tools',async t=>{
+ const {page,context}=await current(t,{count:0});
+ await context.route('**/api/v1/config',route=>route.fulfill({json:{
+  auth:{providers:{email:true}},capabilities:{desktop_application:true,shared_workspace:true},voice:{live_captions:true},
+ }}));
+ await page.reload();
+ const record=page.getByRole('button',{name:'Record audio',exact:true});
+ const live=page.getByRole('button',{name:'Record with live captions',exact:true});
+ const more=page.getByText('More tools',{exact:true});
+ await record.waitFor();
+ assert.equal(await live.isVisible(),false);
+ await more.click();
+ await live.waitFor();
+ await page.getByRole('button',{name:'Record video with live captions',exact:true}).waitFor();
+ assert.match(await live.evaluate(button=>document.getElementById(button.getAttribute('aria-describedby')).textContent),/Doubao/);
+ await more.press('Escape');
+ await page.evaluate(()=>{
+  navigator.mediaDevices.getUserMedia=()=>new Promise((_resolve,reject)=>{
+   window.rejectSyntheticMicrophoneRequest=()=>reject(new DOMException('Synthetic permission rejection','NotAllowedError'));
+  });
+ });
+ await record.press('Enter');
+ await page.waitForFunction(()=>typeof window.rejectSyntheticMicrophoneRequest==='function');
+ assert.equal(await page.getByRole('button',{name:'Start recording',exact:true}).count(),0);
+ assert.equal(await page.getByRole('checkbox',{name:/Live text/}).count(),0);
+ const cancel=page.getByRole('button',{name:'Cancel recording',exact:true});
+ assert.equal(await cancel.evaluate(button=>button===document.activeElement),true);
+ await cancel.press('Enter');
+ assert.equal(await record.evaluate(button=>button===document.activeElement),true);
+ await page.evaluate(()=>window.rejectSyntheticMicrophoneRequest());
+});
+
+test('desktop search exposes its full query and suppresses empty results during a pending read',async t=>{
+ const {page}=await current(t,{count:4,viewport:{width:1280,height:800}});
+ const search=page.getByRole('searchbox',{name:'Search Notes'});
+ const feed=page.getByRole('region',{name:'Saved notes'});
+ await feed.getByText('Synthetic imported note 1.',{exact:true}).waitFor();
+ const unfocused=(await search.boundingBox()).width;
+ await search.press('Control+k');
+ assert.ok((await search.boundingBox()).width>=unfocused+100);
+ const query='Synthetic missing note query with a long context 中文 Français';
+ let release,started;
+ const pending=new Promise(resolve=>release=resolve),requested=new Promise(resolve=>started=resolve);
+ t.after(()=>release());
+ await page.route('**/api/v1/records?*',async route=>{
+  if(new URL(route.request().url()).searchParams.get('q')===query){
+   started();await pending;
+  }
+  await route.fallback().catch(()=>{});
+ });
+ const debounce=await search.evaluate((input,text)=>{
+  input.value='  '+text+'  ';
+  input.dispatchEvent(new Event('input',{bubbles:true}));
+  const results=document.querySelector('[data-desktop-feed]');
+  return {busy:results.getAttribute('aria-busy'),visibility:getComputedStyle(results.querySelector('.records-list')).visibility};
+ },query);
+ assert.deepEqual(debounce,{busy:'true',visibility:'hidden'});
+ assert.equal(await search.getAttribute('maxlength'),'500');
+ await requested;
+ assert.equal(await feed.getByText('No matching notes.',{exact:true}).isVisible(),false);
+ assert.equal(await feed.getByText('No notes match “'+query+'”.',{exact:true}).isVisible(),false);
+ await page.getByText('Searching notes…',{exact:true}).waitFor();
+ release();
+ await feed.getByRole('status').filter({hasText:'No notes match “'+query+'”.'}).waitFor();
+ assert.equal(await feed.getAttribute('aria-busy'),'false');
+ await search.press('Escape');
+ await feed.getByText('Synthetic imported note 1.',{exact:true}).waitFor();
+ assert.equal(await search.inputValue(),'');
+ assert.equal(await search.evaluate(input=>document.activeElement===input),false);
+});
+
+test('returning from search restores the previous Notes reading position before revalidation',async t=>{
+ const {page}=await current(t,{count:80});
+ const search=page.getByRole('searchbox',{name:'Search Notes'});
+ const feed=page.getByRole('region',{name:'Saved notes'});
+ await feed.locator('[data-record]').first().waitFor();
+ const position=await feed.evaluate(node=>{node.scrollTop=750;return node.scrollTop;});
+ assert.ok(position>0);
+ await search.fill('Synthetic absent result');
+ await feed.getByText('No notes match “Synthetic absent result”.',{exact:true}).waitFor();
+ let release,started;
+ const held=new Promise(resolve=>release=resolve),requested=new Promise(resolve=>started=resolve);
+ t.after(release);
+ await page.route('**/api/v1/records?*',async route=>{
+  if(!new URL(route.request().url()).searchParams.get('q')){started();await held;}
+  await route.fallback().catch(()=>{});
+ });
+ await search.press('Escape');
+ await requested;
+ const snapshot=await feed.evaluate(node=>({count:node.querySelectorAll('[data-record]').length,top:node.scrollTop}));
+ assert.equal(snapshot.count,50);
+ assert.ok(Math.abs(snapshot.top-position)<2,JSON.stringify({position,snapshot}));
+ assert.equal(await feed.getByText('Loading notes…',{exact:true}).count(),0);
+ release();
+});
+
+test('desktop note typography and keyboard targets hold up at both audit sizes',async t=>{
+ const {page,context,records}=await current(t,{count:5,viewport:{width:1920,height:1072}});
+ const {randomUUID}=require('node:crypto'),{join}=require('node:path');
+ records[0].text='长中文笔记可以自然换行。'.repeat(31)+' Mixed English and 中文, résumé and 2026.';
+ records[1].text='1. Synthetic numbered item one\n2. Includes a longer second item with 中文 text.\n3. Synthetic final item.';
+ records[2].assets=[{id:randomUUID(),filename:'Synthetic unavailable.png',mime_type:'image/png'}];
+ await context.route('**/api/v1/assets/'+records[2].assets[0].id+'*',route=>route.fulfill({status:404}));
+ await context.route('**/api/v1/record-work?*',route=>route.fulfill({json:{work:[{
+  record_id:records[3].id,run_id:randomUUID(),kind:'feedback',agent_id:'tormie',version:1,status:'complete',text:'Synthetic reply excerpt',
+ }]}}));
+ await page.reload();
+ const feed=page.getByRole('region',{name:'Saved notes'});
+ const cards=records.map(record=>feed.locator('[data-record="'+record.id+'"]'));
+ await cards[0].waitFor();
+ const samples=[];
+ for(const [width,height] of [[1920,1072],[1280,800]]){
+  await page.setViewportSize({width,height});
+  await feed.evaluate(node=>node.scrollTop=0);
+  const actions=cards[0].getByRole('button',{name:'Note actions',exact:true});
+  const metrics=await cards[0].evaluate(card=>{
+   const text=card.querySelector('.record-body p'),body=getComputedStyle(text),surface=getComputedStyle(card);
+   const luminance=color=>color.match(/\d+(?:\.\d+)?/g).slice(0,3).map(Number)
+    .map(channel=>channel/255).map(channel=>channel<=.04045?channel/12.92:((channel+.055)/1.055)**2.4)
+    .reduce((sum,channel,index)=>sum+channel*[.2126,.7152,.0722][index],0);
+   const contrast=(first,second)=>{const values=[luminance(first),luminance(second)].sort((a,b)=>b-a);return(values[0]+.05)/(values[1]+.05);};
+   return {font:parseFloat(body.fontSize),line:parseFloat(body.lineHeight)/parseFloat(body.fontSize),width:card.getBoundingClientRect().width,
+    bodyContrast:contrast(body.color,surface.backgroundColor),metaContrast:contrast(getComputedStyle(card.querySelector('time')).color,surface.backgroundColor),
+    textWidth:text.clientWidth,scrollWidth:text.scrollWidth};
+  });
+  await page.keyboard.press('Tab');
+  await actions.focus();
+  const focus=await actions.evaluate(button=>{const css=getComputedStyle(button);return {visible:button.matches(':focus-visible'),outline:css.outlineStyle,width:button.offsetWidth};});
+  const save=await page.locator('[data-capture-save]').boundingBox();
+  assert.ok(save.y>=0&&save.y+save.height<height);
+  assert.equal(await cards[1].locator('ol > li').count(),3);
+  const size=await cards[1].locator('ol > li').first().evaluate(item=>{
+   const css=getComputedStyle(item);return parseFloat(css.marginBlockEnd)/parseFloat(css.fontSize);
+  });
+  if(process.env.TORMIE_UI_EVIDENCE_DIR)await page.screenshot({
+   path:join(process.env.TORMIE_UI_EVIDENCE_DIR,(process.env.TORMIE_AUDIT_PHASE||'after')+'-'+width+'.png'),animations:'disabled',
+  });
+  samples.push({width,metrics,focus,listGap:size});
+ }
+ t.diagnostic(JSON.stringify(samples));
+ for(const {metrics,focus,listGap} of samples){
+  assert.ok(metrics.font>=15&&metrics.font<=16);
+  assert.ok(metrics.line>=1.6&&metrics.line<=1.75);
+  assert.ok(metrics.width>=680&&metrics.width<=760);
+  assert.ok(metrics.bodyContrast>=4.5&&metrics.metaContrast>=4.5);
+  assert.equal(metrics.textWidth,metrics.scrollWidth);
+  assert.ok(focus.visible&&focus.outline==='solid'&&focus.width>=32);
+  assert.ok(listGap>=.4&&listGap<=.6);
+ }
+});
+
 test('Web enters the common persistent desktop application and reads beyond one page',async t=>{
  const {page}=await current(t);await page.locator('[data-desktop-application]').waitFor({timeout:5000});
- await page.locator('[data-capture-ready]').waitFor();const live=page.getByRole('textbox',{name:'New record',exact:true});await live.waitFor();await page.getByRole('button',{name:'Markdown source',exact:true}).click();const input=page.getByRole('textbox',{name:'New record Markdown source',exact:true});await input.fill('Synthetic retained original 中文  ');
+ await page.locator('[data-capture-ready]').waitFor();const live=page.getByRole('textbox',{name:'New record',exact:true});await live.waitFor();await captureSourceToggle(page);const input=page.getByRole('textbox',{name:'New record Markdown source',exact:true});await input.fill('Synthetic retained original 中文  ');
  await page.locator('[data-desktop-feed]').evaluate(node=>node.scrollTop=node.scrollHeight);
  await page.waitForFunction(()=>document.querySelectorAll('[data-desktop-feed] [data-record]').length>50);
  assert.equal(await input.inputValue(),'Synthetic retained original 中文  ');
  assert.equal(await page.locator('#olderPage').count(),0);assert.equal(await page.locator('[data-desktop-navigation]').count(),1);
 });
+
+test('Notes reads reply status for the final scroll position after a slow request', async t => {
+ const {page,records}=await current(t,{count:45});
+ const [first,middle,last]=[records[0],records[14],records[31]];
+ const firstReply = 'synthetic-first-reply';
+ const lastReply = 'synthetic-last-reply';
+ const held = Promise.withResolvers();
+ const headRefresh = Promise.withResolvers();
+ t.after(() => { held.resolve(); headRefresh.resolve(); });
+ let holdHead = false;
+ const lastRanges = [];
+ await page.route('**/api/v1/records?*', async route => {
+  if (holdHead) await headRefresh.promise;
+  await route.fallback().catch(() => {});
+ });
+ await page.route('**/api/v1/record-work?*', async route => {
+  const ids = new URL(route.request().url()).searchParams.get('record_ids').split(',');
+  if (ids.includes(middle.id)) await held.promise;
+  if (ids.includes(last.id)) lastRanges.push(ids.join(','));
+  const work = [[first,firstReply],[last,lastReply]].filter(([record]) => ids.includes(record.id))
+   .map(([record, id]) => ({record_id:record.id,run_id:id,kind:'feedback',agent_id:'tormie',version:1,status:'complete',text:'Synthetic result'}));
+  await route.fulfill({json:{work}}).catch(() => {});
+ });
+ await page.reload();
+ const feed = page.getByRole('region',{name:'Saved notes'});
+ await feed.locator('[data-desktop-work="'+firstReply+'"]').waitFor();
+ holdHead = true;
+ const scrollTo = record => feed.evaluate(async (scroller, id) => {
+  const card = scroller.querySelector('[data-record="'+CSS.escape(id)+'"]');
+  scroller.scrollTop += card.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
+  await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+ }, record.id);
+ const middleRead = page.waitForRequest(request => {
+  const url = new URL(request.url());
+  return url.pathname.endsWith('/record-work') && url.searchParams.get('record_ids')?.split(',').includes(middle.id);
+ });
+ await scrollTo(middle);
+ await middleRead;
+ await scrollTo(last);
+ held.resolve();
+ await feed.locator('[data-desktop-work="'+lastReply+'"]').waitFor();
+ // A scroll notification without a changed visible range needs no new request.
+ await feed.evaluate(async scroller => {
+  scroller.dispatchEvent(new Event('scroll'));
+  await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+ });
+ assert.deepEqual(lastRanges, [...new Set(lastRanges)]);
+});
+
+async function captureSourceToggle(page){
+ const disclosure=page.locator('#captureForm .capture-more-tools');
+ if(!await disclosure.evaluate(details=>details.open))await disclosure.locator('summary').click();
+ await disclosure.getByRole('button',{name:'Markdown source',exact:true}).click();
+ await disclosure.locator('summary').click();
+}
 async function sourceInput(page){
  await page.locator('[data-capture-ready][data-editor-ready="true"]').waitFor();
  const raw=page.getByRole('textbox',{name:'New record Markdown source',exact:true});
- if(!await raw.isVisible()){await page.getByRole('textbox',{name:'New record',exact:true}).waitFor();await page.getByRole('button',{name:'Markdown source',exact:true}).click();}
+ if(!await raw.isVisible()){await page.getByRole('textbox',{name:'New record',exact:true}).waitFor();await captureSourceToggle(page);}
  return raw;
+}
+async function editSource(container){
+ const source=container.getByRole('button',{name:'Markdown source',exact:true});
+ await source.waitFor();
+ if(await source.getAttribute('aria-pressed')==='false')await source.click();
+ const input=container.getByRole('textbox',{name:'Edit note Markdown source',exact:true});
+ await input.waitFor();
+ return input;
 }
 test('a compact Notes workspace keeps Save, media and search reachable without changing the draft',async t=>{
  const {page}=await current(t,{count:3,viewport:{width:320,height:640},hasTouch:true});
@@ -40,20 +481,21 @@ test('a compact Notes workspace keeps Save, media and search reachable without c
  assert.equal(await save.isDisabled(),true);
  await draft.fill('Draft kept across resizing and search');
  assert.equal(await save.isEnabled(),true);
- const search=page.getByRole('searchbox',{name:'Search your records'});
+ const search=page.getByRole('searchbox',{name:'Search Notes'});
  const drafts=page.locator('.desktop-other-drafts > summary');
  for(const width of [320,390,820,1440]){
   await page.setViewportSize({width,height:640});
-  const [title,searchField,draftTrigger,composer]=await Promise.all([
+  const [title,searchField,draftTrigger,composer,headerTools]=await Promise.all([
    page.locator('.feed-heading .wordmark').boundingBox(),
    search.boundingBox(),
    drafts.boundingBox(),
    page.locator('.capture').boundingBox(),
+   page.locator('.desktop-notes-tools').boundingBox(),
   ]);
   assert.ok(title.x+title.width<searchField.x&&searchField.x+searchField.width<draftTrigger.x,width+'px header actions follow the wordmark');
   assert.ok(searchField.y+searchField.height<composer.y&&draftTrigger.y+draftTrigger.height<composer.y,width+'px header actions sit above the composer');
-  assert.ok(Math.abs(draftTrigger.x+draftTrigger.width-composer.x-composer.width)<1,width+'px header actions align with the composer');
-  const outside=await page.locator('.capture-footer :is(button,select)').evaluateAll(controls=>controls.filter(control=>{
+  assert.ok(Math.abs(headerTools.x+headerTools.width-composer.x-composer.width)<1,width+'px header actions align with the composer');
+  const outside=await page.locator('.capture-footer :is(button,select)').evaluateAll(controls=>controls.filter(control=>control.getClientRects().length).filter(control=>{
    const box=control.getBoundingClientRect(),card=control.closest('.capture').getBoundingClientRect();
    return box.left<card.left||box.right>card.right||box.bottom>card.bottom||box.width<24||box.height<24;
   }).map(control=>control.getAttribute('aria-label')||control.textContent));
@@ -71,7 +513,7 @@ test('a compact Notes workspace keeps Save, media and search reachable without c
  assert.equal(await find.isVisible(),false);
  assert.equal(await drafts.evaluate(node=>node===document.activeElement),true);
  await page.keyboard.press('Control+k');
- await page.waitForFunction(()=>document.activeElement?.getAttribute('aria-label')==='Search your records');
+ await page.waitForFunction(()=>document.activeElement?.getAttribute('aria-label')==='Search Notes');
  await search.fill('note 2');
  await page.waitForFunction(()=>document.querySelectorAll('[data-desktop-feed] .record').length===1);
  await page.getByRole('button',{name:'Clear search',exact:true}).click();
@@ -79,13 +521,370 @@ test('a compact Notes workspace keeps Save, media and search reachable without c
  assert.equal(await search.evaluate(node=>node===document.activeElement),true);
  assert.equal(await draft.inputValue(),'Draft kept across resizing and search');
 });
+test('typing an existing tag ranks exact and nested spellings and keeps the selected canonical path',async t=>{
+ const {tagCompletion}=await import('../../apps/web/record-tags.mjs');
+ assert.equal(tagCompletion('See #tor+extra',8),null);
+ assert.equal(tagCompletion('See #tor𠀀',8),null);
+ const url='https://example.com/(#tor';
+ assert.equal(tagCompletion(url,url.length),null);
+ const {page,context,records}=await current(t,{count:0});
+ await context.route('**/api/v1/tags',route=>route.fulfill({json:{tags:[
+  {path:'#Work/Tormie',count:15},{path:'#Tormie',count:2},{path:'#项目/设计',count:3},{path:'#Home Projects/Tormie',count:4}
+ ]}}));
+ const input=await sourceInput(page);
+ await input.pressSequentially('#tormei');
+ const suggestions=page.getByRole('group',{name:'Suggested tags',exact:true});
+ await suggestions.getByRole('button',{name:'#Tormie',exact:true}).waitFor();
+ const [picker,toolbar]=await Promise.all([suggestions.boundingBox(),page.locator('.capture-footer').boundingBox()]);
+ assert.ok(picker.y+picker.height<=toolbar.y,'tag suggestions leave the capture toolbar unobstructed');
+ await input.press('Enter');
+ assert.equal(await input.inputValue(),'#Work/Tormie ');
+ await input.fill('');
+ await input.pressSequentially('#tor');
+ await suggestions.getByRole('button',{name:'#Tormie',exact:true}).waitFor();
+ await input.press('Enter');
+ assert.equal(await input.inputValue(),'#Tormie ');
+ await page.locator('[data-capture-save]').click();
+ await page.waitForFunction(()=>document.querySelector('[data-capture-status]')?.textContent==='Saved to your account.');
+ assert.equal(records[0].text,'#Tormie ');
+ await input.fill('See ()  ');
+ await input.evaluate(node=>node.setSelectionRange(5,5));
+ await input.pressSequentially('#hom');
+ await suggestions.getByRole('button',{name:'#Home Projects/Tormie',exact:true}).waitFor();
+ await input.press('Enter');
+ assert.equal(await input.inputValue(),'See (#Home Projects/Tormie)  ');
+ await Promise.all([
+  page.waitForResponse(response=>new URL(response.url()).pathname==='/api/v1/records'&&response.request().method()==='POST'),
+  page.locator('[data-capture-save]').click()
+ ]);
+ assert.equal(records[0].text,'See (#Home Projects/Tormie)  ');
+ assert.deepEqual(records[0].tags,['#Home Projects/Tormie']);
+ await captureSourceToggle(page);
+ const live=page.getByRole('textbox',{name:'New record',exact:true});
+ await live.pressSequentially('Filed #tor');
+ await suggestions.getByRole('button',{name:'#Tormie',exact:true}).waitFor();
+ await live.press('Enter');
+ assert.match(await live.innerText(),/Filed #Tormie/);
+});
+
+test('tag search starts with recent tags and Return confirms a new inline tag',async t=>{
+ const {page,context,records}=await current(t,{count:0});
+ await context.route('**/api/v1/tags',route=>route.fulfill({json:{tags:[
+  {path:'#Popular',name:'Popular',count:100,last_used_at:'2026-10-01T00:00:00.000Z'},
+  {path:'#项目/计划',name:'计划',count:1,last_used_at:'2026-11-25T00:00:00.000Z'}
+ ]}}));
+ const live=page.getByRole('textbox',{name:'New record',exact:true});
+ await live.fill('Plan () tomorrow');
+ await live.locator('p').evaluate(node=>getSelection().collapse(node.firstChild,6));
+ await live.pressSequentially('#');
+ const suggestions=page.getByRole('group',{name:'Suggested tags',exact:true});
+ await suggestions.getByRole('button',{name:'#项目/计划',exact:true}).waitFor();
+ assert.equal(await suggestions.locator('[aria-current]').textContent(),'#项目/计划');
+ await live.pressSequentially('新标签');
+ assert.equal(await live.evaluate(node=>node.dispatchEvent(new KeyboardEvent('keydown',{
+  key:'Enter',keyCode:229,isComposing:true,bubbles:true,cancelable:true
+ }))),true,'IME confirmation is left to the input method');
+ await live.press('Enter');
+ assert.equal(await live.locator('p').count(),1);
+ assert.equal((await live.innerText()).trim(),'Plan (#新标签) tomorrow');
+ assert.deepEqual(await live.evaluate(node=>Array.from(CSS.highlights.get('tormie-capture-tags')||[],range=>range.toString())),['#新标签']);
+ assert.equal(await suggestions.count(),0,'confirming an inline tag closes its suggestions');
+ await live.locator('p').evaluate(node=>{const range=document.createRange();range.selectNodeContents(node);range.collapse(false);getSelection().removeAllRanges();getSelection().addRange(range);});
+ await live.press('Enter');
+ await live.pressSequentially('Next line');
+ assert.equal(await live.locator('p').count(),2);
+ await page.locator('[data-capture-save]').click();
+ await page.getByText('Saved to your account.',{exact:true}).waitFor();
+ assert.deepEqual(records[0].tags,['#新标签']);
+ await page.locator('#sidebar-nav-tags').click();
+ const recent=page.getByRole('group',{name:'Recent tags',exact:true});
+ await recent.waitFor();
+ assert.deepEqual(await recent.getByRole('button').allTextContents(),['#项目/计划','#Popular']);
+ const search=page.getByRole('searchbox',{name:'Find a tag'});
+ await search.fill('popular');
+ assert.equal(await recent.count(),0);
+ await search.press('Enter');
+ await page.waitForFunction(()=>document.querySelector('[data-note-scope]')?.textContent.includes('Popular'));
+ await search.fill('');
+ await recent.getByRole('button',{name:'#项目/计划',exact:true}).click();
+ await page.waitForFunction(()=>document.querySelector('[data-note-scope]')?.textContent.includes('项目/计划'));
+});
+
+test('saved photo groups stay compact and open the selected photo in order',async t=>{
+ const {page,context,records}=await current(t,{count:3});
+ const {randomUUID}=require('node:crypto'),sharp=require('sharp');
+ const portrait=await sharp({create:{width:240,height:320,channels:3,background:'#a65c40'}}).png().toBuffer();
+ const landscape=await sharp({create:{width:320,height:180,channels:3,background:'#608b80'}}).png().toBuffer();
+ const photos=Array.from({length:8},(_,index)=>({id:randomUUID(),filename:`Synthetic photo ${index+1}.png`,mime_type:'image/png'}));
+ const attachment={id:randomUUID(),filename:'Synthetic receipt.pdf',mime_type:'application/pdf'};
+ records[0].assets=photos.slice(0,2);
+ records[1].assets=[photos[0],photos[0],photos[2],attachment,...photos.slice(3)];
+ records[2].assets=[photos[0]];
+ await context.route('**/api/v1/config',route=>route.fulfill({json:{
+  auth:{providers:{email:true},identity_policy:'email-scoped-v1'},
+  capabilities:{desktop_application:true,shared_workspace:true,image_previews:true}
+ }}));
+ let failedPreviews=0;
+ await context.route('**/api/v1/assets/**',route=>{
+  const url=new URL(route.request().url()),index=photos.findIndex(asset=>url.pathname.split('/')[4]===asset.id);
+  // Photo 2 falls back to the original. Photo 7 is unavailable from both routes.
+  if(index===1&&url.pathname.endsWith('/preview')){failedPreviews++;return route.fulfill({status:422});}
+  if(index===6)return route.fulfill({status:422});
+  return route.fulfill({body:index%2===0?portrait:landscape,contentType:'image/png'});
+ });
+ await page.reload();
+ const card=index=>page.locator('[data-record="'+records[index].id+'"]');
+ const pair=card(0).getByRole('group',{name:'2 note photos',exact:true});
+ const pairTiles=pair.getByRole('button');
+ await pair.waitFor();
+ await page.waitForFunction(()=>Array.from(document.querySelectorAll('[aria-label="2 note photos"] img')).every(photo=>photo.naturalWidth>0));
+ const fallback=pairTiles.nth(1).locator('img');
+ assert.equal(new URL(await fallback.getAttribute('src')).pathname,'/api/v1/assets/'+photos[1].id);
+ const originalFailedCount=failedPreviews;
+ records[0].text='Synthetic refreshed photo note.';
+ await card(0).getByText(records[0].text,{exact:true}).waitFor();
+ assert.equal(new URL(await fallback.getAttribute('src')).pathname,'/api/v1/assets/'+photos[1].id);
+ assert.equal(failedPreviews,originalFailedCount,'feed refresh retains the fallback without retrying the broken preview');
+ for(const width of [1440,380]){
+  await page.setViewportSize({width,height:760});
+  const mode=width<700?'drawer':'desktop';
+  await page.locator('.shell[data-sidebar-mode="'+mode+'"]').waitFor({state:'attached'});
+  const [first,second]=await pairTiles.evaluateAll(tiles=>tiles.map(tile=>tile.getBoundingClientRect().toJSON()));
+  assert.equal(first.y,second.y,'the portrait and landscape sit side by side');
+  assert.equal(first.height,second.height);
+  assert.ok(first.height<170&&second.right<=width,JSON.stringify({width,first,second}));
+ }
+ await page.setViewportSize({width:1440,height:900});
+ const second=pairTiles.nth(1);
+ await second.click();
+ const viewer=page.getByRole('dialog',{name:'Note photos'});
+ await viewer.getByRole('img',{name:photos[1].filename,exact:true}).waitFor();
+ const segments=viewer.locator('.desktop-photo-pager > span');
+ assert.equal(await segments.count(),2);
+ assert.notEqual(await segments.nth(1).getAttribute('data-current'),null);
+ assert.equal(await viewer.locator('[data-photo-position]').textContent(),'2 of 2');
+ assert.equal(await viewer.getByRole('button',{name:'Inspect original note',exact:true}).innerText(),'');
+ assert.equal(await viewer.locator('img').evaluate(photo=>getComputedStyle(photo).objectFit),'contain');
+ await page.keyboard.press('ArrowLeft');
+ await viewer.getByRole('img',{name:photos[0].filename,exact:true}).waitFor();
+ assert.notEqual(await segments.nth(0).getAttribute('data-current'),null);
+ await page.emulateMedia({reducedMotion:'reduce'});
+ assert.equal(await viewer.locator('img').evaluate(photo=>getComputedStyle(photo).animationName),'none');
+ await page.keyboard.press('Escape');
+ await viewer.waitFor({state:'hidden'});
+ await page.waitForFunction(id=>document.activeElement?.dataset.asset===id,photos[1].id+'/0');
+
+ const album=card(1).getByRole('group',{name:'8 note photos',exact:true});
+ assert.equal(await album.getByRole('button').count(),6);
+ await album.getByRole('button',{name:'Open photo 2 of 8: '+photos[0].filename}).click();
+ assert.equal(await viewer.locator('[data-photo-position]').textContent(),'2 of 8');
+ await viewer.getByRole('button',{name:'Close photos',exact:true}).click();
+ await viewer.waitFor({state:'hidden'});
+ assert.equal(await page.getByRole('button',{name:attachment.filename,exact:true}).count(),1);
+ const more=album.getByRole('button',{name:'Open photo 6 of 8, 2 more photos'});
+ assert.equal(await more.innerText(),'+2');
+ await more.click();
+ assert.equal(await viewer.locator('[data-photo-position]').textContent(),'6 of 8');
+ await viewer.getByRole('button',{name:'Next photo',exact:true}).click();
+ await viewer.getByText('Preview unavailable',{exact:true}).waitFor();
+ assert.equal(await viewer.locator('[data-photo-position]').textContent(),'7 of 8');
+ await viewer.getByRole('button',{name:'Next photo',exact:true}).click();
+ await viewer.getByRole('img',{name:photos[7].filename,exact:true}).waitFor();
+ await viewer.getByRole('button',{name:'Close photos',exact:true}).click();
+ await viewer.waitFor({state:'hidden'});
+
+ const single=card(2).getByRole('img',{name:photos[0].filename,exact:true});
+ await card(2).locator('[data-note-photo]').scrollIntoViewIfNeeded();
+ await single.evaluate(photo=>photo.decode());
+ const box=await single.boundingBox();
+ assert.ok(Math.abs(box.width/box.height-240/320)<0.01,'single photo retains its proportions');
+});
+test('unavailable desktop photo previews keep their tile and offer safe retry and verified originals',async t=>{
+ const {page,context,records,calls}=await current(t,{count:3});
+ const {randomUUID}=require('node:crypto'),sharp=require('sharp');
+ const heic=await readFile(require('node:path').join(__dirname,'fixtures/synthetic-photo.heic'));
+ const png=await sharp({create:{width:192,height:128,channels:3,background:'#769b7f'}}).png().toBuffer();
+ const jpeg=await sharp(png).jpeg().toBuffer();
+ const assets=['HEIC','PNG','JPEG','missing PNG'].map((name,index)=>({
+  id:randomUUID(),filename:'Synthetic '+name,mime_type:['image/heic','image/png','image/jpeg','image/png'][index],
+ }));
+ records[0].assets=assets.slice(0,2);
+ records[1].assets=[assets[2]];
+ records[2].assets=[assets[3]];
+ await context.route('**/api/v1/config',route=>route.fulfill({json:{
+  auth:{providers:{email:true}},capabilities:{desktop_application:true,shared_workspace:true,image_previews:true},
+ }}));
+ let available=false,derivedHEICReads=0,offline=true;
+ await context.route('**/api/v1/assets/**',route=>{
+  const parts=new URL(route.request().url()).pathname.split('/');
+  const index=assets.findIndex(asset=>asset.id===parts[4]);
+  const preview=parts[5]==='preview';
+  const method=route.request().method();
+  if(index===0&&preview){derivedHEICReads++;return available?route.fulfill({body:png,contentType:'image/png'}):route.fulfill({status:422});}
+  // Simulate a response Chrome and Safari both fail to decode. HEAD still
+  // verifies that the known valid source is available through the original URL.
+  if(index===0)return route.fulfill(method==='HEAD'
+   ?{headers:{'content-length':String(heic.length)}}
+   :{body:heic.subarray(0,48),contentType:'application/octet-stream'});
+  if(index===1&&offline)return route.abort('internetdisconnected');
+  if(index===3)return route.fulfill({status:404});
+  return route.fulfill({body:index===2?jpeg:png,contentType:index===2?'image/jpeg':'image/png'});
+ });
+ await page.reload();
+ const tile=asset=>page.locator('[data-record] [data-note-photo][data-asset="'+asset.id+'/0"]');
+ await tile(assets[0]).getByText('Preview unavailable',{exact:true}).waitFor();
+ await tile(assets[1]).getByText('Preview unavailable',{exact:true}).waitFor();
+ await tile(assets[2]).scrollIntoViewIfNeeded();
+ await tile(assets[2]).getByRole('img',{name:assets[2].filename,exact:true}).waitFor();
+ assert.ok(derivedHEICReads>0);
+ const before=await tile(assets[0]).boundingBox();
+ await tile(assets[0]).click();
+ const viewer=page.getByRole('dialog',{name:'Note photos'});
+ await viewer.getByRole('link',{name:'Download original',exact:true}).waitFor();
+ const retry=viewer.getByRole('button',{name:'Retry preview',exact:true});
+ await retry.waitFor();
+ available=true;
+ await retry.focus();
+ await retry.press('Enter');
+ const close=viewer.getByRole('button',{name:'Close photos',exact:true});
+ assert.equal(await close.evaluate(button=>document.activeElement===button),true);
+ await viewer.getByRole('img',{name:assets[0].filename,exact:true}).waitFor();
+ await viewer.getByRole('button',{name:'Close photos',exact:true}).click();
+ await viewer.waitFor({state:'hidden'});
+ await tile(assets[0]).getByRole('img',{name:assets[0].filename,exact:true}).waitFor();
+ const after=await tile(assets[0]).boundingBox();
+ assert.equal(before.height,after.height);
+ offline=false;
+ await tile(assets[1]).click();
+ await viewer.getByRole('img',{name:assets[1].filename,exact:true}).waitFor();
+ await viewer.getByRole('button',{name:'Close photos',exact:true}).click();
+ await viewer.waitFor({state:'hidden'});
+ await tile(assets[3]).scrollIntoViewIfNeeded();
+ await tile(assets[3]).getByText('Preview unavailable',{exact:true}).waitFor();
+ await tile(assets[3]).click();
+ await viewer.getByRole('button',{name:'Retry preview',exact:true}).waitFor();
+ assert.equal(await viewer.getByRole('link',{name:'Open original',exact:true}).isVisible(),false);
+ assert.equal(calls.filter(call=>['POST','PATCH','DELETE'].includes(call.method)).length,0);
+});
+
+test('attached photos stay compact while writing and remain visible while editing a saved card',async t=>{
+ const {page,context,records}=await current(t,{count:1});
+ const original=records[0];
+ const png=await require('sharp')({create:{width:160,height:90,channels:3,background:'#819b86'}}).png().toBuffer();
+ const asset={id:'4cfc4804-c451-4efd-bcfb-4047329f343c',filename:'Saved.png',mime_type:'image/png',size_bytes:png.length};
+ original.assets=[asset];
+ original.meta={capture_context:{place:{city:'Synthetic City',district:'North District'}}};
+ await context.route('**/api/v1/assets/'+asset.id+'*',route=>route.fulfill({body:png,contentType:'image/png'}));
+ await page.reload();
+ const draft=await sourceInput(page);
+ await draft.fill('Synthetic photo draft');
+ await page.getByLabel('Choose original files',{exact:true}).setInputFiles({name:'Pending.png',mimeType:'image/png',buffer:png});
+ const preview=page.getByRole('img',{name:'Pending.png',exact:true});
+ await preview.waitFor();
+ await page.getByText('Draft kept on this device · not sent.',{exact:true}).waitFor();
+ await page.waitForFunction(()=>{
+  const height=document.querySelector('[data-capture-photo] img')?.getBoundingClientRect().height;
+  return height>0&&height<=80;
+ });
+ const card=page.locator('[data-record="'+original.id+'"]');
+ await card.getByText('Synthetic City · North District',{exact:true}).waitFor();
+ await card.getByText(original.text,{exact:true}).dblclick();
+ const edit=await editSource(card);
+ await edit.waitFor();
+ await card.getByRole('img',{name:'Saved.png',exact:true}).waitFor();
+ await edit.fill('Synthetic caption revision');
+ assert.equal(await card.getByRole('img',{name:'Saved.png',exact:true}).isVisible(),true);
+ assert.equal(await draft.inputValue(),'Synthetic photo draft');
+ const place=await page.evaluate(async()=>{
+  const {noteDocument,shareMetadata}=await import('/share-core.mjs');
+  const document=noteDocument('Synthetic caption',{captureContext:{place:{city:'Synthetic City',district:'North District'}}});
+  return [shareMetadata(document,{}),shareMetadata(document,{showsLocation:true})];
+ });
+ assert.deepEqual(place,['','Synthetic City · North District']);
+ await edit.fill('');
+ await card.getByRole('button',{name:'Save changes',exact:true}).click({timeout:2500});
+ await edit.waitFor({state:'hidden'});
+ assert.equal(original.text,'');
+ assert.equal(original.version,2);
+ assert.deepEqual(original.assets,[asset]);
+ await card.getByText('Synthetic City · North District',{exact:true}).waitFor();
+ await card.getByRole('img',{name:'Saved.png',exact:true}).waitFor();
+ await card.hover();
+ await card.getByRole('button',{name:'Share card',exact:true}).click();
+ const studio=page.locator('.share-studio');
+ await studio.waitFor();
+ await page.waitForFunction(()=>!document.querySelector('.share-studio [data-share]').disabled);
+ await studio.locator('.share-refinements > summary').click();
+ await studio.getByText('Information',{exact:true}).click();
+ const location=studio.getByRole('checkbox',{name:'Include location',exact:true});
+ assert.equal(await location.isChecked(),false);
+ const clean=await studio.locator('canvas').evaluate(canvas=>canvas.toDataURL());
+ await location.check();
+ await page.waitForFunction(before=>document.querySelector('.share-studio canvas').toDataURL()!==before,clean);
+});
 test('recording has an explicit finish and keeps Save disabled until the original is retained',async t=>{
  const {page,context}=await current(t,{count:0});await context.grantPermissions(['microphone']);const input=await sourceInput(page);await input.fill('Synthetic microphone caption');
- await page.getByRole('button',{name:'Record voice',exact:true}).click();await page.getByRole('button',{name:'Finish recording',exact:true}).waitFor({timeout:5000});
+ await page.getByRole('button',{name:'Record audio',exact:true}).click();await page.getByRole('button',{name:'Finish recording',exact:true}).waitFor({timeout:5000});
  assert.equal(await page.locator('[data-capture-save]').isDisabled(),true);
  await page.getByRole('button',{name:'Finish recording',exact:true}).click();await page.waitForFunction(()=>!document.querySelector('[data-capture-save]').disabled);
  assert.equal(await input.inputValue(),'Synthetic microphone caption');
 });
+test('a voice note plays offline and keeps playing when Notes sees the account copy first',async t=>{
+ const {page,context,records,calls,user}=await current(t,{count:0});
+ await context.grantPermissions(['microphone']);
+ let releaseUpload,releaseResponse;
+ const uploadGate=new Promise(resolve=>{releaseUpload=resolve;});
+ const responseGate=new Promise(resolve=>{releaseResponse=resolve;});
+ t.after(()=>{releaseUpload();releaseResponse();});
+ await context.route('**/api/v1/assets',async route=>{
+  if(route.request().method()==='POST')await uploadGate;
+  await route.fallback().catch(()=>{});
+ });
+ await context.route('**/api/v1/records',async route=>{
+  if(route.request().method()!=='POST')return route.fallback();
+  const body=route.request().postDataJSON();
+  const record={...body,user_id:user.id,version:1,created_at:new Date().toISOString()};
+  records.push(record);
+  await responseGate;
+  await route.fulfill({json:{record}}).catch(()=>{});
+ });
+ await page.locator('[data-capture-ready]').waitFor();
+ await context.setOffline(true);
+ await page.getByRole('button',{name:'Record audio',exact:true}).click();
+ await page.locator('[data-recording-clock]').filter({hasText:/^0:0[1-9]$/}).waitFor();
+ await page.getByRole('button',{name:'Finish recording',exact:true}).click();
+ const draft=page.locator('#captureForm .capture-media-originals');
+ await draft.locator('audio').waitFor();
+ await page.getByLabel('Choose original files',{exact:true}).setInputFiles({name:'Synthetic.bin',mimeType:'application/octet-stream',buffer:Buffer.from([1])});
+ await draft.getByText('Synthetic.bin',{exact:true}).waitFor();
+ await page.locator('[data-capture-save]').click();
+ const feed=page.getByRole('region',{name:'Saved notes'});
+ const card=feed.locator('[data-local-pending]');
+ const play=card.getByRole('button',{name:'Play original audio',exact:true});
+ await play.waitFor();
+ const id=await card.getAttribute('data-record');
+ assert.equal(records.length,0);
+ const audio=await card.locator('audio').elementHandle();
+ await audio.evaluate(el=>{el.loop=true;});
+ await play.click();
+ await page.waitForFunction(el=>!el.paused && el.currentTime>0,audio);
+ assert.match(await audio.getAttribute('src'),/^blob:/);
+ await context.setOffline(false);
+ assert.equal(records.length,0);
+ const accountPost=page.waitForRequest(request=>request.method()==='POST'&&new URL(request.url()).pathname==='/api/v1/records',{timeout:6000});
+ releaseUpload();
+ await accountPost;
+ // Notes refreshes in the background before this writer receives its response.
+ const synced=feed.locator('[data-record="'+id+'"]:not([data-local-pending])');
+ await synced.waitFor();
+ assert.equal(await synced.locator('audio').evaluate((el,before)=>el===before&&!el.paused,audio),true);
+ releaseResponse();
+ await page.getByText('Saved to your account.',{exact:true}).waitFor();
+ assert.equal(await synced.locator('audio').evaluate((el,before)=>el===before&&!el.paused,audio),true);
+ assert.equal(records.filter(record=>record.id===id).length,1);
+ assert.equal(calls.some(call=>call.endpoint.includes('transcri')),false);
+});
+
 test('file retention progress cannot turn one Save into a duplicate draft',async t=>{
  const {page,records}=await current(t,{count:0}),input=await sourceInput(page);await input.fill('Synthetic immediate attachment save');await page.evaluate(()=>{const original=File.prototype.arrayBuffer;File.prototype.arrayBuffer=async function(){await new Promise(resolve=>window.finishOriginalCopy=resolve);return original.call(this);};});await page.getByLabel('Choose original files',{exact:true}).setInputFiles({name:'Synthetic.bin',mimeType:'application/octet-stream',buffer:Buffer.from([0,1,255])});await page.locator('[data-capture-save]').click();await page.evaluate(()=>finishOriginalCopy());await page.waitForFunction(()=>document.querySelector('[data-capture-status]')?.textContent==='Saved to your account.');assert.equal(await input.inputValue(),'');assert.equal(records.filter(record=>record.text==='Synthetic immediate attachment save').length,1);
 });
@@ -118,8 +917,12 @@ test('a closed tab draft recovers exact words and original bytes in a new tab',a
  const panel=reopened.locator('.desktop-draft-panel');
  const recover=panel.getByRole('button',{name:'Recover this draft',exact:true});
  await draft.fill('Synthetic current draft');
+ await reopened.evaluate(()=>{window.draftListBytes=0;window.checkDraftListBytes=true;const read=Blob.prototype.arrayBuffer;Blob.prototype.arrayBuffer=function(...args){if(window.checkDraftListBytes)window.draftListBytes+=this.size;return read.apply(this,args);};});
  await trigger.click();
  await panel.getByRole('button',{name:'Find other drafts',exact:true}).click();
+ await recover.waitFor();
+ const listingBytes=await reopened.evaluate(()=>{window.checkDraftListBytes=false;return window.draftListBytes;});
+ assert.equal(listingBytes,0);
  await recover.click();
  await panel.getByRole('status').filter({hasText:'Keep or save this draft before recovering another one.'}).waitFor();
  assert.equal(await draft.inputValue(),'Synthetic current draft');
@@ -142,15 +945,27 @@ test('a held upload leaves desktop Notes ready to save another original locally'
   if(route.request().method()==='POST'&&route.request().postDataJSON().text==='Synthetic held note'){observeUpload();await blocked;}
   await route.fallback();
  });
+ await page.getByText('A place for your first note.',{exact:true}).waitFor();
+ let releaseList;
+ const heldList=new Promise(resolve=>releaseList=resolve);
+ t.after(releaseList);
+ await context.route('**/api/v1/records?*',async route=>{await heldList;await route.fallback();});
  const save=page.locator('[data-capture-save]');
  await input.fill('Synthetic held note');await save.click();await started;
  assert.equal(await input.inputValue(),'');
  await input.fill('Synthetic next note');await save.click();
  await page.waitForFunction(()=>document.querySelector('textarea[aria-label="New record Markdown source"]').value==='');
  assert.equal(records.length,0);
+ const localCards=page.locator('[data-desktop-feed] [data-local-pending]');
+ await page.waitForFunction(()=>document.querySelectorAll('[data-desktop-feed] [data-local-pending]').length===2);
+ const localIDs=await localCards.evaluateAll(cards=>cards.map(card=>card.dataset.record).sort());
  releaseUpload();
  await page.waitForFunction(()=>[...document.querySelectorAll('.record-body')].filter(node=>/Synthetic (held|next) note/.test(node.textContent)).length===2);
+ await localCards.first().waitFor({state:'detached'});
+ assert.deepEqual(await page.locator('[data-desktop-feed] [data-record]').evaluateAll(cards=>cards.map(card=>card.dataset.record).sort()),localIDs);
+ releaseList();
  assert.deepEqual(records.map(record=>record.text).sort(),['Synthetic held note','Synthetic next note']);
+ assert.deepEqual(records.map(record=>record.id).sort(),localIDs);
 });
 test('a visible offline capture resumes once on reconnect without another Save',async t=>{
  const {page,context,records}=await current(t,{count:1});const input=await sourceInput(page);let offline=true;await context.route('**/api/v1/records',route=>offline&&route.request().method()==='POST'?route.abort('internetdisconnected'):route.fallback());await context.setOffline(true);await input.fill('Synthetic queued while offline');await page.locator('[data-capture-save]').click();
@@ -170,28 +985,401 @@ test('a final composing input is committed before saving or recovering Chinese t
  await page.locator('[data-capture-save]').click();await page.waitForFunction(()=>document.querySelector('[data-capture-status]')?.textContent==='Saved to your account.');
  assert.equal(records.filter(record=>record.text==='  最终的中文原文  ').length,1);
 });
+test('inline editing shares live Markdown and keeps the exact document through mode changes',async t=>{
+ const {page,records,calls}=await current(t,{count:1});
+ const original='## Imported **中文**\n\n- one\n- two';
+ records[0].text=original;
+ await page.reload();
+ const card=page.locator('[data-record]');
+ await card.locator('.record-body').dblclick();
+ const live=card.getByRole('textbox',{name:'Edit note',exact:true});
+ await live.locator('h2').waitFor({timeout:5000});
+ assert.match(await live.locator('h2').innerText(),/Imported/);
+ const source=card.getByRole('button',{name:'Markdown source',exact:true});
+ const save=card.getByRole('button',{name:'Save changes',exact:true});
+ assert.equal(await save.isEnabled(),false);
+ await source.click();
+ const raw=card.getByRole('textbox',{name:'Edit note Markdown source',exact:true});
+ assert.equal(await raw.inputValue(),original);
+ await source.click();
+ await live.locator('h2').waitFor();
+ await source.click();
+ assert.equal(await raw.inputValue(),original);
+ assert.equal(await save.isEnabled(),false);
+ assert.equal(calls.filter(call=>call.method==='PATCH').length,0);
+ const draft=original+'\n\nAdded **text** here';
+ await raw.fill(draft);
+ await source.click();
+ await live.locator('strong').last().waitFor();
+ await source.click();
+ assert.equal(await raw.inputValue(),draft);
+ await source.click();
+ await live.evaluate(editor=>{
+  const text=document.createTreeWalker(editor,NodeFilter.SHOW_TEXT);
+  let tail;
+  while(text.nextNode()){
+   if(text.currentNode.data.endsWith(' here'))tail=text.currentNode;
+  }
+  if(!tail)throw new Error('Could not locate the final paragraph’s text');
+  editor.focus();
+  window.getSelection().collapse(tail,tail.length);
+ });
+ await page.keyboard.type(' updated');
+ await save.click();
+ await card.locator('.record-body').waitFor();
+ assert.equal(records[0].version,2);
+ assert.equal(records[0].text,draft+' updated');
+});
+
+test('an inexact live projection keeps historical Markdown editable in source',async t=>{
+ const {page,records,calls}=await current(t,{count:1});
+ const original='First\n\n1) one\n4) two  \n\n\nLast';
+ records[0].text=original;
+ await page.reload();
+ const card=page.locator('[data-record]');
+ await card.locator('.record-body').dblclick();
+ const raw=await editSource(card);
+ const source=card.getByRole('button',{name:'Markdown source',exact:true});
+ assert.equal(await source.isDisabled(),true);
+ assert.equal(await raw.inputValue(),original);
+ assert.equal(calls.filter(call=>call.method==='PATCH').length,0);
+ await raw.fill(original+' updated');
+ await card.getByRole('button',{name:'Save changes',exact:true}).click();
+ await raw.waitFor({state:'detached'});
+ assert.equal(records[0].text,original+' updated');
+});
+
+test('recovering an old listing asks for a new selection when the saved draft changed', async t => {
+ const { page } = await current(t, { count: 0 });
+ const editor = await sourceInput(page);
+ await page.evaluate(async () => {
+  const { WorkspaceDrafts } = await import('/workspace-drafts.mjs');
+  const { user } = await (await fetch('/api/v1/auth/session')).json();
+  const drafts = new WorkspaceDrafts({ getIdentity: () => ({ origin: location.origin, userId: user.id, generation: 1 }) });
+  const source = 'desktop-capture-v1:' + crypto.randomUUID();
+  window.replaceListedDraft = text => drafts.save(source, { text, key: crypto.randomUUID(), updatedAt: new Date().toISOString() });
+  await replaceListedDraft('Synthetic listed wording');
+ });
+ await page.locator('.desktop-other-drafts > summary').click();
+ const panel = page.locator('.desktop-draft-panel');
+ const find = panel.getByRole('button', { name: 'Find other drafts', exact: true });
+ await find.click();
+ const recover = panel.getByRole('button', { name: 'Recover this draft', exact: true });
+ await recover.waitFor();
+ await page.evaluate(() => replaceListedDraft('Synthetic newer checkpoint'));
+ await recover.click();
+ await panel.getByText('This draft changed. Find other drafts again.', { exact: true }).waitFor();
+ assert.equal(await editor.inputValue(), '');
+ await find.click();
+ await panel.getByText(/Synthetic newer checkpoint/).waitFor();
+ await recover.click();
+ await page.getByText('Recovered copy on this device · not sent. The earlier draft is kept.', { exact: true }).waitFor();
+ assert.equal(await (await sourceInput(page)).inputValue(), 'Synthetic newer checkpoint');
+});
+
+test('other drafts find an original that was checkpointed before any text existed', async t => {
+ const { page, context } = await current(t, { count: 0, persistent: true });
+ await sourceInput(page);
+ await page.getByLabel('Choose original files',{exact:true}).setInputFiles({name:'media-only.bin',mimeType:'application/octet-stream',buffer:Buffer.from([0,255,7])});
+ await page.getByText('Draft kept on this device · not sent.',{exact:true}).waitFor();
+ const url=page.url();await page.close();
+ const reopened=await context.newPage();await reopened.goto(url);await sourceInput(reopened);
+ await reopened.locator('.desktop-other-drafts > summary').click();
+ const panel = reopened.locator('.desktop-draft-panel');
+ await panel.getByRole('button', { name: 'Find other drafts', exact: true }).click();
+ await panel.getByText(/Original files · 1 file/).waitFor();
+ await panel.getByRole('button', { name: 'Recover this draft', exact: true }).click();
+ await reopened.getByText('Recovered copy on this device · not sent. The earlier draft is kept.', { exact: true }).waitFor();
+ await reopened.getByText('media-only.bin', { exact: false }).first().waitFor();
+ assert.equal(await (await sourceInput(reopened)).inputValue(), '');
+});
+
+test('recovering an unchanged pending save reuses the original identity and consumes the copied draft', async t => {
+ const { page, records } = await current(t, { count: 0 });
+ const input = await sourceInput(page);
+ const text = 'Synthetic earlier pending submission';
+ const recordID = await page.evaluate(async text => {
+  const { WorkspaceDrafts } = await import('/workspace-drafts.mjs');
+  const { user } = await (await fetch('/api/v1/auth/session')).json();
+  const store = new WorkspaceDrafts({ getIdentity: () => ({ origin: location.origin, userId: user.id, generation: 1 }) });
+  const id = crypto.randomUUID();
+  await store.save('desktop-capture-v1:' + crypto.randomUUID(), { key: crypto.randomUUID(), text, revision: 73,
+   submission: { body: { id, text, meta: { source: 'web' } }, key: crypto.randomUUID(), media: [], targetRevision: 73 },
+  });
+  return id;
+ }, text);
+ await page.locator('.desktop-other-drafts > summary').click();
+ const panel = page.locator('.desktop-draft-panel');
+ await panel.getByRole('button', { name: 'Find other drafts', exact: true }).click();
+ await panel.getByRole('button', { name: 'Recover this draft', exact: true }).click();
+ await page.getByText('Recovered copy on this device · not sent. The earlier draft is kept.', { exact: true }).waitFor();
+ assert.equal(await input.inputValue(), text);
+ await page.getByRole('button', { name: 'Save', exact: true }).click();
+ await page.waitForFunction(()=>document.querySelector('[data-capture-status]')?.textContent==='Saved to your account.');
+ assert.equal(records.find(note => note.text === text).id, recordID);
+ assert.equal(await (await sourceInput(page)).inputValue(), '');
+});
+
+test('retrying a recovered save keeps the caption and any original added after that save', async t => {
+ const { page, records } = await current(t, { count: 0 });
+ await sourceInput(page);
+ const text = 'Synthetic caption for recovered originals';
+ const recordID = await page.evaluate(async text => {
+  const { WorkspaceDrafts } = await import('/workspace-drafts.mjs');
+  const { user } = await (await fetch('/api/v1/auth/session')).json();
+  const store = new WorkspaceDrafts({ getIdentity: () => ({ origin: location.origin, userId: user.id, generation: 1 }) });
+  const key = 'desktop-capture-v1:' + crypto.randomUUID(), id = crypto.randomUUID();
+  const file = (filename, octet) => ({ id: crypto.randomUUID(), key: crypto.randomUUID(), transcriptionKey: crypto.randomUUID(),
+   filename, mime: 'application/octet-stream', blob: new Blob([Uint8Array.of(octet)], { type: 'application/octet-stream' }),
+  });
+  const earlier = file('submitted.bin', 7), later = file('added-later.bin', 42);
+  await store.save(key, { key: crypto.randomUUID(), text, revision: 73,
+   submission: { body: { id, text, meta: { source: 'web' } }, key: crypto.randomUUID(), media: [earlier], targetRevision: 73 },
+  });
+  await store.save(key + ':media', { version: 1, key: crypto.randomUUID(), attachments: [earlier, later] });
+  return id;
+ }, text);
+ await page.locator('.desktop-other-drafts > summary').click();
+ const panel = page.locator('.desktop-draft-panel');
+ await panel.getByRole('button', { name: 'Find other drafts', exact: true }).click();
+ await panel.getByRole('button', { name: 'Recover this draft', exact: true }).click();
+ await page.getByText('Recovered copy on this device · not sent. The earlier draft is kept.', { exact: true }).waitFor();
+ await page.getByRole('button', { name: 'Save', exact: true }).click();
+ await page.waitForFunction(()=>document.querySelector('[data-capture-status]')?.textContent==='Saved to your account.');
+ assert.equal(records.find(note => note.text === text).id, recordID);
+ assert.equal(records.find(note => note.id === recordID).assets.length, 1);
+ assert.equal(await (await sourceInput(page)).inputValue(), text);
+ const media = page.locator('[data-capture-media]');
+ assert.equal(await media.getByText('submitted.bin', { exact: false }).count(), 0);
+ await media.getByText('added-later.bin', { exact: false }).first().waitFor();
+ const retained = await page.evaluate(async () => {
+  const { WorkspaceDrafts } = await import('/workspace-drafts.mjs');
+  const { user } = await (await fetch('/api/v1/auth/session')).json();
+  const store = new WorkspaceDrafts({ getIdentity: () => ({ origin: location.origin, userId: user.id, generation: 1 }) });
+  const { attachments } = await store.read('desktop-capture-v1:' + sessionStorage.getItem('tormie.desktop.composer') + ':media');
+  return Promise.all(attachments.map(async item => ({ name: item.filename, bytes: [...new Uint8Array(await item.blob.arrayBuffer())] })));
+ });
+ assert.deepEqual(retained, [{ name: 'added-later.bin', bytes: [42] }]);
+});
+
+test('attachment save checkpoints the consumed caption before retiring the saved original', async t => {
+ const { page, records } = await current(t, { count: 0 });
+ const input = await sourceInput(page);
+ await page.evaluate(() => {
+  window.captureCheckpoints = [];
+  const key = 'desktop-capture-v1:' + sessionStorage.getItem('tormie.desktop.composer');
+  const put = IDBObjectStore.prototype.put;
+  IDBObjectStore.prototype.put = function (value, storageKey) {
+   const request = put.apply(this, arguments);
+   const name = typeof storageKey === 'string' ? JSON.parse(storageKey)[3] : null;
+   const checkpoint = name === key && value.submission && value.text === '' ? 'caption-consumed'
+    : name === key + ':media' && value.attachments.length === 0 ? 'original-retired' : null;
+   if (checkpoint) this.transaction.addEventListener('complete', () => captureCheckpoints.push(checkpoint), { once: true });
+   return request;
+  };
+ });
+ const text = 'Synthetic safely retired caption';
+ await input.fill(text);
+ await page.getByLabel('Choose original files', { exact: true }).setInputFiles({name:'retire.bin',mimeType:'application/octet-stream',buffer:Buffer.from([0,255,7])});
+ await page.getByText('Draft kept on this device · not sent.', { exact: true }).waitFor();
+ await page.getByRole('button', { name: 'Save', exact: true }).click();
+ await page.waitForFunction(()=>document.querySelector('[data-capture-status]')?.textContent==='Saved to your account.');
+ assert.equal(records.find(note => note.text === text).assets.length, 1);
+ assert.deepEqual(await page.evaluate(() => captureCheckpoints), ['caption-consumed', 'original-retired']);
+});
+
 test('common note actions keep pin and related available and retain exact editing',async t=>{
  const {page,records}=await current(t,{count:3});await page.locator('[data-desktop-application]').waitFor({timeout:5000});
  const card=page.locator('[data-record="'+records[0].id+'"]');await card.locator('[data-desktop-menu]').click();
  assert.equal(await page.getByRole('menuitem',{name:'Pin',exact:true}).isEnabled(),true);
  assert.equal(await page.getByRole('menuitem',{name:'Related notes',exact:true}).isEnabled(),true);
- await page.getByRole('menuitem',{name:'Edit',exact:true}).click();const edit=card.getByRole('textbox',{name:'Edit note',exact:true});await edit.waitFor();
+ await page.getByRole('menuitem',{name:'Edit',exact:true}).click();const edit=await editSource(card);await edit.waitFor();
  await edit.fill('  Synthetic exact common edit\n\n#Ideas  ');await edit.press('Meta+Enter');
  await page.waitForFunction(id=>document.querySelector('[data-record="'+id+'"] .record-body')?.textContent.includes('Synthetic exact common edit'),records[0].id);
  assert.equal(records[0].text,'  Synthetic exact common edit\n\n#Ideas  ');assert.equal(records[0].version,2);
 });
-test('an inline edit stays recoverable after its original disappears and after reload',async t=>{
- const {page,records}=await current(t,{count:1});const id=records[0].id,card=page.locator('[data-record="'+id+'"]');await card.locator('.record-body').dblclick();await card.getByRole('textbox',{name:'Edit note',exact:true}).fill('  Synthetic unsent edit 中文  ');
- await page.waitForTimeout(150);records.splice(0);await page.evaluate(()=>window.dispatchEvent(new Event('online')));
- await page.getByText('Original outside this view or unavailable · edit kept.',{exact:true}).waitFor();assert.equal(await page.getByRole('textbox',{name:'Edit note',exact:true}).inputValue(),'  Synthetic unsent edit 中文  ');
- await page.reload();await page.getByText('Original outside this view or unavailable · edit kept.',{exact:true}).waitFor();await page.getByRole('button',{name:'Resume edit',exact:true}).click();const edit=page.getByRole('textbox',{name:'Edit note',exact:true});await edit.waitFor();assert.equal(await edit.inputValue(),'  Synthetic unsent edit 中文  ');assert.equal(await page.getByRole('button',{name:'Save edit',exact:true}).isDisabled(),true);assert.equal(await page.getByRole('button',{name:'Download edit',exact:true}).isEnabled(),true);
+
+test('related notes stays beside the feed, rejects a stale seed response and opens the exact returned version', async t => {
+ const { page, context, records, calls } = await current(t, { count: 3 });
+ const [first, second, candidate] = records;
+ const snapshot = { ...candidate, version: 1, text: '保存的支付审批旧版本。' };
+ candidate.version = 2; candidate.text = '最新改为一份不同的决定。';
+ await context.route('**/api/v1/config', route => route.fulfill({ json: { auth: { providers: { email: true } },
+  capabilities: { desktop_application: true, shared_workspace: true, related_note_sources: true, exact_record_versions: true, record_version_pages: true },
+ } }));
+ const endpoint = record => '**/api/v1/records/' + record.id + '/related?*';
+ let release, started, finished;
+ const latching = new Promise(resolve => { release = resolve; });
+ const firstStarted = new Promise(resolve => { started = resolve; });
+ t.after(release);
+ const firstResponse = new Promise(resolve => { finished = resolve; });
+ await context.route(endpoint(first), async route => {
+   started(); await latching;
+   await route.fulfill({ json: { items: [{ ref: { record_id: candidate.id, version: 1, coordinate: 'original_text' }, preview: 'Retired first seed result' }] } }).catch(() => {});
+   finished();
+ });
+ let exactQuery;
+ await context.route(endpoint(second), route => {
+  exactQuery = Object.fromEntries(new URL(route.request().url()).searchParams);
+  return route.fulfill({ json: { items: [{ ref: { record_id: candidate.id, version: 1, coordinate: 'original_text' },
+   captured_at: '2026-02-01T05:00:00Z', preview: snapshot.text, matched_terms: ['审批', '支付'],
+  }] } });
+ });
+ await context.route('**/api/v1/records/' + candidate.id + '/versions', route => route.fulfill({ json: {
+  record: candidate, current_version: 2, versions: [2, 1], next_before_version: null,
+ } }));
+ await context.route('**/api/v1/records/' + candidate.id + '/versions/1', route => route.fulfill({ json: { record: snapshot, current: { version: 2 } } }));
+ await page.reload();
+ const feed = page.getByRole('region', { name: 'Saved notes' });
+ const relatedAction = async note => {
+  await feed.locator('[data-record="' + note.id + '"] [data-desktop-menu]').click();
+  await page.getByRole('menuitem', { name: 'Related notes', exact: true }).click();
+ };
+ await relatedAction(first); await firstStarted;
+ const pane = page.getByRole('dialog', { name: 'Related notes', exact: true });
+ await pane.getByRole('status').filter({ hasText: 'Looking for related notes' }).waitFor();
+ assert.equal(await feed.isVisible(), true);
+ await relatedAction(second);
+ const old = pane.getByRole('button', { name: /保存的支付审批旧版本/ });
+ await old.waitFor();
+ assert.deepEqual(exactQuery, { version: String(second.version), coordinate: 'original_text' });
+ release(); await firstResponse;
+ assert.equal(await pane.getByText('Retired first seed result').count(), 0);
+ await old.click();
+ await page.getByRole('heading', { name: 'Original and versions', exact: true }).waitFor();
+ assert.equal(await page.getByRole('combobox', { name: 'Saved version' }).inputValue(), '1');
+ assert.equal(await page.locator('[data-record-text]').textContent(), snapshot.text);
+ assert.equal(calls.some(call => call.endpoint === '/messages' && call.method === 'POST'), false);
+});
+
+test('related notes fallback resolves the current feed after a delayed service failure', async t => {
+ const { page, context, records } = await current(t, { count: 2 });
+ const [seed, candidate] = records;
+ seed.text = '支付审批需要核对。'; candidate.text = '支付出现新情况。';
+ await context.route('**/api/v1/config', route => route.fulfill({ json: { auth: { providers: { email: true } },
+  capabilities: { desktop_application: true, shared_workspace: true, related_note_sources: true },
+ } }));
+ let began, release, requests = 0;
+ const pending = new Promise(resolve => { release = resolve; });
+ const started = new Promise(resolve => { began = resolve; });
+ t.after(release);
+ await context.route('**/api/v1/records/' + seed.id + '/related?*', async route => {
+  if (++requests === 2) { began(); await pending; }
+  await route.fulfill({ status: 503, json: { error: { message: 'Synthetic offline.' } } }).catch(() => {});
+ });
+ await page.reload();
+ const feed = page.getByRole('region', { name: 'Saved notes' });
+ const open = async () => {
+  await feed.locator('[data-record="' + seed.id + '"] [data-desktop-menu]').click();
+  await page.getByRole('menuitem', { name: 'Related notes', exact: true }).click();
+ };
+ await open();
+ const pane = page.getByRole('dialog', { name: 'Related notes', exact: true });
+ await pane.getByText('From loaded notes', { exact: true }).waitFor();
+ await pane.getByRole('button', { name: /支付出现新情况/ }).waitFor();
+ await pane.getByRole('button', { name: 'Back to note', exact: true }).click();
+ await open(); await started;
+ records.splice(records.indexOf(candidate), 1);
+ await page.evaluate(() => window.dispatchEvent(new Event('online')));
+ await feed.locator('[data-record="' + candidate.id + '"]').waitFor({ state: 'detached' });
+ release();
+ await pane.getByText('No related notes in the loaded view.', { exact: true }).waitFor();
+ assert.equal(await pane.getByText(candidate.text, { exact: true }).count(), 0);
+});
+test('a late edit receipt keeps newer typing ready to save as the next version',async t=>{
+ const {page,context,records,calls}=await current(t,{count:1});
+ const note=records[0],card=page.locator('[data-record="'+note.id+'"]');
+ let release,started;
+ const hold=new Promise(resolve=>release=resolve),request=new Promise(resolve=>started=resolve);
+ t.after(release);
+ await context.route('**/api/v1/records/'+note.id,async route=>{
+  if(route.request().method()==='PATCH'&&route.request().postDataJSON().text==='Synthetic edit one'){
+   started();await hold;
+  }
+  await route.fallback();
+ });
+ await card.locator('.record-body').dblclick();
+ const input=await editSource(card);
+ const save=card.getByRole('button',{name:'Save changes',exact:true});
+ await input.fill('Synthetic edit one');
+ await save.click();
+ await request;
+ await input.fill('Synthetic edit two 中文');
+ release();
+ await page.waitForFunction(()=>document.querySelector('[data-inline-save]:not(:disabled)'));
+ assert.equal(await input.inputValue(),'Synthetic edit two 中文');
+ await save.click();
+ await card.locator('.record-body').getByText('Synthetic edit two 中文',{exact:true}).waitFor();
+ assert.deepEqual(calls.filter(call=>call.method==='PATCH').map(call=>call.body.expected_version),[1,2]);
+});
+test('the Notes feed leaves an unavailable edit in Drafts across reload',async t=>{
+ const {page,context,records,user}=await current(t,{count:1});
+ const id=records[0].id,card=page.locator('[data-record="'+id+'"]'),text='  Synthetic unsent edit 中文  ';
+ await card.locator('.record-body').dblclick();
+ await (await editSource(card)).fill(text);
+ await page.waitForFunction(async ({id,user})=>{
+  const {WorkspaceDrafts}=await import('/workspace-drafts.mjs');
+  const drafts=new WorkspaceDrafts({getIdentity:()=>({origin:location.origin,userId:user.id,generation:1})});
+  return (await drafts.read('account-record-edit:'+id))?.text==='  Synthetic unsent edit 中文  ';
+ },{id,user});
+ records.splice(0);
+ await context.route('**/api/v1/records/'+id,route=>route.fulfill({status:404,json:{error:{message:'Synthetic original unavailable.'}}}));
+ await page.evaluate(()=>window.dispatchEvent(new Event('online')));
+ await card.waitFor({state:'detached'});
+ assert.equal(await page.locator('[data-desktop-feed] [data-edit-recovery]').count(),0);
+ await page.reload();
+ await page.locator('.desktop-other-drafts > summary').click();
+ const drafts=page.locator('[data-inline-edit-drafts]');
+ await drafts.getByRole('button',{name:'Resume edit',exact:true}).click();
+ const edit=await editSource(drafts);
+ await edit.waitFor();
+ assert.equal(await edit.inputValue(),text);
+ assert.equal(await drafts.getByRole('button',{name:'Save changes',exact:true}).isDisabled(),true);
+ assert.equal(await drafts.getByRole('button',{name:'Download edit',exact:true}).isEnabled(),true);
+});
+test('a superseded draft lookup cannot take focus from a second off-page edit',async t=>{
+ const {page,records,user}=await current(t,{count:52});
+ const older=records.slice(50).map(({id,version})=>({id,version}));
+ await page.evaluate(async ({older,user})=>{
+  const {WorkspaceDrafts}=await import('/workspace-drafts.mjs');
+  const drafts=new WorkspaceDrafts({getIdentity:()=>({origin:location.origin,userId:user.id,generation:1})});
+  for(const [index,note] of older.entries())await drafts.save('account-record-edit:'+note.id,{
+   text:'Synthetic retained '+index,expectedVersion:note.version,key:crypto.randomUUID(),
+  });
+ },{older,user});
+ let release,started;
+ const held=new Promise(resolve=>release=resolve),requested=new Promise(resolve=>started=resolve);
+ t.after(release);
+ await page.route('**/api/v1/records/'+older[0].id,async route=>{
+  started();
+  await held;
+  await route.fallback().catch(()=>{});
+ });
+ await page.reload();
+ await page.locator('.desktop-other-drafts > summary').click();
+ const first=page.locator('[data-edit-draft="'+older[0].id+'"]');
+ const second=page.locator('[data-edit-draft="'+older[1].id+'"]');
+ await first.getByRole('button',{name:'Resume edit',exact:true}).click();
+ await requested;
+ await second.getByRole('button',{name:'Resume edit',exact:true}).click();
+ const edit=await editSource(second);
+ await edit.fill('Synthetic latest off-page edit 中文');
+ release();
+ await first.getByRole('button',{name:'Resume edit',exact:true}).waitFor();
+ assert.equal(await edit.evaluate(node=>document.activeElement===node),true);
+ assert.equal(await edit.inputValue(),'Synthetic latest off-page edit 中文');
+ await second.getByRole('button',{name:'Save changes',exact:true}).click();
+ await edit.waitFor({state:'detached'});
+ assert.equal(records[51].text,'Synthetic latest off-page edit 中文');
 });
 test('the common application resumes the previous Web outbox without losing its recovery entrance',async t=>{
  const {page,user,records}=await current(t,{count:0});await sourceInput(page);await page.evaluate(async user=>{const {Outbox}=await import('/outbox.mjs');const id=crypto.randomUUID();await new Outbox().enqueue(user.id,{id,key:crypto.randomUUID(),kind:'record',body:{id,text:'Synthetic legacy queued original',kind:'text'}});},user);await page.reload();await page.waitForFunction(()=>[...document.querySelectorAll('.record-body')].some(node=>node.textContent.includes('Synthetic legacy queued original')));assert.equal(records.filter(record=>record.text==='Synthetic legacy queued original').length,1);await page.locator('.desktop-more > summary').click();await page.locator('[data-desktop-route="recovery"]').click();await page.getByRole('heading',{name:'Data on this device',exact:true}).waitFor();
 });
 test('receiving intent survives roster refresh and delayed recipient recovery',async t=>{
- const {page}=await current(t,{count:0});await sourceInput(page);await page.evaluate(async()=>{const {createDesktopCapture}=await import('/desktop-capture-controller.mjs'),{WorkspaceDrafts}=await import('/workspace-drafts.mjs');const identity={origin:location.origin,userId:crypto.randomUUID(),generation:1},drafts=new WorkspaceDrafts({getIdentity:()=>identity});const root=document.createElement('section');root.id='rules-fixture';root.style='position:fixed;inset:20px;background:white;z-index:10000';document.body.append(root);window.ruleSaves=[];window.ruleAgents=[{id:'tormie',name:'Tormie',enabled:true}];window.rulesCapture=createDesktopCapture({root,host:{source:'macos',drafts,getIdentity:()=>identity,request:async()=>({}),receivingRules:true,captureSubmit:async frozen=>{ruleSaves.push(frozen);return {record:{...frozen.body,version:1}};}}});await rulesCapture.ready;rulesCapture.setAgents(ruleAgents);});
- const root=page.locator('#rules-fixture');await root.getByRole('button',{name:'Markdown source',exact:true}).click();await root.getByRole('textbox',{name:'New record Markdown source',exact:true}).fill('Synthetic rule-routed original');await root.getByRole('combobox',{name:'After saving',exact:true}).selectOption('rules');await page.evaluate(()=>rulesCapture.setAgents(ruleAgents));assert.equal(await root.getByRole('combobox',{name:'After saving',exact:true}).inputValue(),'rules');await root.locator('[data-capture-save]').click();await page.waitForFunction(()=>ruleSaves.length===1);assert.equal(await page.evaluate(()=>ruleSaves[0].intent.reception),'rules');await page.evaluate(()=>rulesCapture.dispose());
+ const {page}=await current(t,{count:0});await sourceInput(page);await page.evaluate(async()=>{const {createDesktopCapture}=await import('/desktop-capture-controller.mjs'),{createCapturePreferences}=await import('/capture-preferences.mjs'),{WorkspaceDrafts}=await import('/workspace-drafts.mjs');const identity={origin:location.origin,userId:crypto.randomUUID(),generation:1},drafts=new WorkspaceDrafts({getIdentity:()=>identity});const root=document.createElement('section');root.id='rules-fixture';root.style='position:fixed;inset:20px;background:white;z-index:10000';document.body.append(root);window.ruleSaves=[];window.ruleAgents=[{id:'tormie',name:'Tormie',enabled:true}];window.rulePreferences=createCapturePreferences({drafts,getIdentity:()=>identity,receivingRules:true});await rulePreferences.save('rules');window.rulesCapture=createDesktopCapture({root,capturePreferences:rulePreferences,host:{source:'macos',drafts,getIdentity:()=>identity,request:async()=>({}),receivingRules:true,captureSubmit:async frozen=>{ruleSaves.push(frozen);return {record:{...frozen.body,version:1}};}}});await rulesCapture.ready;rulesCapture.setAgents(ruleAgents);});
+ const root=page.locator('#rules-fixture');
+ await root.locator('.capture-more-tools > summary').click();
+ await root.getByRole('button',{name:'Markdown source',exact:true}).click();await root.getByRole('textbox',{name:'New record Markdown source',exact:true}).fill('Synthetic rule-routed original');await page.evaluate(()=>rulesCapture.setAgents(ruleAgents));assert.equal(await root.getByRole('combobox').count(),0);await root.locator('[data-capture-save]').click();await page.waitForFunction(()=>ruleSaves.length===1);assert.equal(await page.evaluate(()=>ruleSaves[0].intent.reception),'rules');await page.evaluate(()=>rulesCapture.dispose());
 });
 test('writing begun during late application loading keeps its mounted editor',async t=>{
  const {page,context}=await workspace(t,{count:0});let releaseConfig,releaseEntry,entryArrived;const configGate=new Promise(resolve=>releaseConfig=resolve),entryGate=new Promise(resolve=>releaseEntry=resolve),entryReady=new Promise(resolve=>entryArrived=resolve);t.after(()=>{releaseConfig();releaseEntry();});
@@ -202,7 +1390,45 @@ test('AI previews handle truncated citations, table cell boundaries and bounded 
  const {page,context,records}=await current(t,{count:1}),id=records[0].id;
  const rows=[{run_id:'cut',text:'Before [saved note](#tormie-source/'+id.slice(0,8),truncated:true},{run_id:'table',text:'| First | Second |\n|---|---|\n| walk | then rest |'},{run_id:'local',text:'Local result '.repeat(2000),scope:'local'}].map(row=>({record_id:id,version:1,status:'complete',...row}));
  await context.route('**/api/v1/record-work?*',route=>route.fulfill({json:{work:rows}}));await page.reload();
- const cut=page.locator('[data-desktop-work="cut"] p');await cut.waitFor();assert.equal(await cut.innerText(),'Before saved note…');
- assert.equal(await page.locator('[data-desktop-work="table"] p').innerText(),'First Second walk then rest');
- const local=await page.locator('[data-desktop-work="local"] p').innerText();assert.ok(local.length<=401&&local.endsWith('…'));
+ const cut=page.locator('[data-desktop-work="cut"] .note-work-excerpt');await cut.waitFor();assert.equal(await cut.innerText(),'Before saved note…');
+ assert.equal(await page.locator('[data-desktop-work="table"] .note-work-excerpt').innerText(),'First Second walk then rest');
+ const local=await page.locator('[data-desktop-work="local"] .note-work-excerpt').innerText();assert.ok(local.length<=401&&local.endsWith('…'));
+});
+
+test('double-clicking rendered code edits the exact note while capture and explicit save stay independent',async t=>{
+ const {page,records,calls}=await current(t,{count:1});
+ const note=records[0],original='Synthetic paragraph with `inline code`.\n\n```text\nSynthetic code block\n```';
+ note.text=original;
+ await page.reload();
+ const capture=await sourceInput(page);
+ await capture.fill('Synthetic separate capture draft');
+ const card=page.locator('[data-record="'+note.id+'"]');
+ for(const selector of ['p code','pre code']){
+  await card.locator(selector).click();
+  assert.equal(await card.getByRole('textbox',{name:'Edit note',exact:true}).count(),0);
+  await card.locator(selector).dblclick();
+  const edit=await editSource(card);
+  await edit.waitFor();
+  assert.equal(await edit.inputValue(),original);
+  await edit.fill(original+'\nSynthetic cancelled edit');
+  await edit.press('Escape');
+  await card.locator('.record-body').locator(selector).waitFor();
+  assert.equal(note.text,original);
+  assert.equal(note.version,1);
+ }
+ // The shared route owns this gesture inside the Mac host as well. Its legacy
+ // document handler must not create a second, invisible local editor.
+ await page.evaluate(()=>{window.unhandledNoteDoubleClicks=0;document.addEventListener('dblclick',()=>window.unhandledNoteDoubleClicks++);});
+ await card.locator('pre code').dblclick();
+ const edit=await editSource(card);
+ await edit.waitFor();
+ assert.equal(await page.evaluate(()=>window.unhandledNoteDoubleClicks),0);
+ const changed=original+'\nSynthetic saved edit 中文';
+ await edit.fill(changed);
+ await edit.press('Meta+Enter');
+ await card.locator('.record-body').waitFor();
+ assert.equal(note.text,changed);
+ assert.equal(note.version,2);
+ assert.equal(calls.filter(call=>call.method==='PATCH'&&call.endpoint==='/records/'+note.id).length,1);
+ assert.equal(await capture.inputValue(),'Synthetic separate capture draft');
 });

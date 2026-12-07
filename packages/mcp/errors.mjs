@@ -12,7 +12,9 @@ export function operationError(error, { readOnly = true } = {}) {
     // An error is never evidence that a write did not commit. A transport can
     // lose the response after the service has durably stored its receipt.
     write_outcome: readOnly ? 'not_applicable' : 'unknown',
-    next_action: budget ? 'reduce_limit_or_read_chunks' : retryable ? (readOnly ? 'retry_read' : 'retry_same_input_and_key') : 'check_scope_identity_and_input',
+    next_action: budget ? 'reduce_limit_or_read_chunks'
+      : retryable ? (readOnly ? 'retry_read' : 'retry_same_input_and_key')
+        : api && error.code === 'version_conflict' && !readOnly ? 'read_current_note_and_review_new_edit' : 'check_scope_identity_and_input',
     message: api || budget ? error.message : 'Tormie operation failed. Verify scope, identifiers and input; no private details are logged.',
   } };
   return { ...boundedResult(data), isError: true };

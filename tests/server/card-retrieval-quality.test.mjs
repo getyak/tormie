@@ -226,3 +226,100 @@ test('metadata-only continuations remain metadata-only when directly replayed', 
   assert.equal(second.items[0].text, undefined);
   assert.ok(second.items[0].metadata);
 });
+
+test('Chinese feed filters combine literal keyword intersections, hierarchical tags and dates', t => {
+  const f = fixture(t);
+  const old = f.add('合成笔记，旅行去了北京。', { tags: ['Trips/China'], captured_at: '2026-11-20T00:00:00Z' });
+  f.add('北京出差。', { tags: ['Trips/China'], captured_at: '2026-11-20T00:00:00Z' });
+  f.add('在北京旅行。', { tags: ['Work'], captured_at: '2026-11-20T00:00:00Z' });
+  f.add('在北京旅行。', { tags: ['Trips/China'], captured_at: '2026-11-24T00:00:00Z' });
+  f.add('在北京旅行。', { tags: ['Trips/China'], captured_at: '2026-11-20T00:00:00Z' }, f.other.id);
+  const options = { q: '请帮我找一下关于北京旅行的笔记', match: 'keywords', tag: 'Trips',
+    captured_from: '2026-11-20T08:00:00+08:00', captured_before: '2026-11-21T08:00:00+08:00' };
+  assert.deepEqual(f.store.listRecords(f.user.id, options).records.map(note => note.id), [old.id]);
+  assert.equal(f.store.listRecords(f.user.id, { ...options, match: '' }).total, 0);
+  f.store.updateRecord(f.user.id, old.id, { text: '合成记录，去上海旅行。', expected_version: 1 }, 'travel-edit');
+  assert.equal(f.store.listRecords(f.user.id, options).total, 0);
+});
+
+test('hybrid reranks exact wording before bilingual concepts and returns exact spans', t => {
+  const f = fixture(t);
+  const precise = f.add('A synthetic note about career change.');
+  const concept = f.add('合成笔记，想跳槽。', { captured_at: '2026-11-26T00:00:00Z' });
+  f.add('Synthetic record from another account about job search.', {}, f.other.id);
+  const found = f.run('tormie_notes_search', { query: 'What did I write about career change?', mode: 'hybrid' });
+  assert.deepEqual(found.items.map(item => item.ref.record_id), [precise.id, concept.id]);
+  assert.equal(found.items[1].match_kind, 'concept');
+  assert.equal(found.items[1].match_details[0].matched_text, '跳槽');
+  assert.match(f.run('tormie_notes_read', found.items[1].read_args).text, /跳槽/);
+  assert.equal(f.run('tormie_notes_search', { query: 'opaqueidentifier', mode: 'semantic' }).query_info.fallback_reason, 'no_supported_concept');
+  assert.ok(f.run('tormie_notes_search', { query: '我想换工作', mode: 'hybrid' }).items.some(item => item.ref.record_id === precise.id));
+  const beijing = f.add('我去年在北京旅游，逛了故宫。');
+  f.add('合成笔记：我的笔记里说下一次准备去上海旅游。');
+  for (const query of ['北京旅行怎么安排的？', '我的笔记里有哪些内容和「北京旅行」相关？'])
+    assert.deepEqual(f.run('tormie_notes_search', { query, mode: 'hybrid' }).items.map(item => item.ref.record_id), [beijing.id]);
+  const rollout = f.add('Synthetic Tormie deployment.');
+  f.add('Synthetic Leafhour deployment in 2025.');
+  for (const query of ['What do my notes say about “Tormie rollout”?', 'What did I write about the 2025 Tormie rollout?'])
+    assert.deepEqual(f.run('tormie_notes_search', { query, mode: 'hybrid' }).items.map(item => item.ref.record_id), [rollout.id]);
+  const long = 'Could you please search everything that I might have written at various moments over a number of years and find what I need about career change?';
+  assert.doesNotThrow(() => f.run('tormie_notes_search', { query: long, mode: 'hybrid' }));
+});
+
+test('Chinese why questions retrieve both dated approval decisions with exact sources', t => {
+  const f = fixture(t);
+  const old = f.add('Agent 审批：任何涉及金额的操作都必须审批。', { captured_at: '2026-09-02T00:00:00Z' });
+  const current = f.add('Agent 审批：MVP 只要求在实际支付或转账前审批。金额计算直接执行。', { captured_at: '2026-10-02T00:00:00Z' });
+  f.add('我之前为什么决定要继续读书？');
+  f.add('请审批办公室装修颜色。');
+  f.add('Agent 审批：所有金额仍要审批。', {}, f.other.id);
+  for (const query of ['我之前为什么决定涉及金额的操作要人工审批？', '我上次为什么决定金额相关操作要审批？']) {
+    const found = f.run('tormie_notes_search', { query, mode: 'hybrid' });
+    assert.deepEqual(new Set(found.items.map(item => item.ref.record_id)), new Set([old.id, current.id]));
+    assert.ok(found.coverage.indexed_revisions > 0);
+    for (const item of found.items) {
+      const original = item.ref.record_id === old.id ? old : current;
+      assert.equal(item.match_kind, 'partial');
+      assert.equal(item.ref.version, 1);
+      assert.equal(f.run('tormie_notes_read', item.read_args).text, original.text);
+    }
+    assert.equal(f.run('tormie_notes_search', { query, mode: 'literal' }).items.length, 0);
+  }
+});
+
+test('cached searches reapply grant exclusions and live data on replay', t => {
+  const f = fixture(t);
+  const work = f.add('Synthetic alpha work note.');
+  const query = { query: 'alpha', mode: 'hybrid' };
+  const search = options => f.run('tormie_notes_search', query, { budget: 10000, ...options });
+  assert.equal(search().items[0].ref.record_id, work.id);
+  assert.equal(search({ excludedSources: [{ ...ref(work), coordinate: 'original_text' }] }).items.length, 0);
+  assert.equal(search({ scope: { kind: 'selected', refs: [] } }).items.length, 0);
+  f.store.updateRecord(f.user.id, work.id, { text: 'Synthetic revised.', expected_version: 1 }, 'cached-edit');
+  assert.equal(search().items.length, 0);
+});
+
+test('full-text index backfills prior records and repairs changes written by an older connection', async t => {
+  const { DatabaseSync } = await import('node:sqlite');
+  const directory = mkdtempSync(join(tmpdir(), 'tormie-index-upgrade-'));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const initial = new Store(directory);
+  const user = initial.createUser('index-upgrade@example.invalid', 'synthetic-password').id;
+  const record = initial.createRecord(user, { text: '合成北京短词。' }, 'prior-record');
+  // Removing only derived search state recreates the schema an older service leaves.
+  initial.db.exec(`DROP TRIGGER note_fulltext_insert; DROP TRIGGER note_fulltext_update; DROP TRIGGER note_fulltext_delete;
+    DROP TABLE note_fulltext; DROP TABLE note_fulltext_pending;`);
+  initial.close();
+  const current = new Store(directory);
+  t.after(() => current.close());
+  const older = new DatabaseSync(join(directory, 'tormie.sqlite'));
+  t.after(() => older.close());
+  const query = q => current.listRecords(user, { q, match: 'keywords' }).total;
+  assert.equal(query('北京'), 1);
+  older.prepare('UPDATE records SET text=? WHERE id=?').run('合成上海短词。', record.id);
+  assert.equal(query('北京'), 0);
+  assert.equal(query('上海'), 1);
+  older.prepare('UPDATE records SET deleted_at=? WHERE id=?').run('2026-11-27T00:00:00Z', record.id);
+  assert.equal(query('上海'), 0);
+  assert.equal(current.db.prepare('SELECT count(*) AS n FROM note_fulltext WHERE record_id=?').get(record.id).n, 0);
+});

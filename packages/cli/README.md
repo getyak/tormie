@@ -1,7 +1,7 @@
 # Tormie CLI
 
 This client uses the same account-scoped `/api/v1` API as Web, native and MCP.
-Run `node packages/cli/index.mjs --help` from the repository root. Set
+Run `tormie help` after installation, or `npm run cli -- --help` from the source checkout. Set
 `TORMIE_API_URL` to the intended backend origin and `TORMIE_TOKEN` in the
 process environment. A remote origin requires HTTPS. `--base-url` overrides
 the origin; `--token-stdin` reads a bearer token without putting it in process
@@ -20,12 +20,37 @@ arbitrary external tools, shell commands or messages.
 
 `agent status --expected-user-id UUID --expected-email ADDRESS` verifies the
 current workspace and reads bounded service capabilities without reading notes
-or messages. Either expectation is optional and a mismatch is an error. API
-tokens report their granted scopes; interactive sessions report their session
+or messages. With explicitly supplied credentials, pin a workspace UUID or
+expected email. A mismatch is an error. API tokens report their granted scopes; interactive sessions report their session
 policy with `effective_scopes: null`, rather than claiming an empty token grant.
 For repeatable writes, pass `--idempotency-key KEY` and reuse the exact same
 input/key after a lost response. CLI writes retain their earlier optional-key
 behavior; the MCP interface requires callers to provide the key.
+
+## Install with Tormie for Mac
+
+The Mac package installs the app and adds `/usr/local/bin/tormie` to make
+its bundled CLI available from a standard terminal. The bundled command runs
+the Rust executable directly. Check the version and your shell's executable lookup before signing in.
+
+```sh
+tormie --version
+tormie doctor --json
+```
+
+`--version` prints the CLI version. Doctor reports the CLI executable, the
+first executable `tormie` on PATH and its resolved target. If an older command
+takes priority, invoke `/usr/local/bin/tormie doctor --json` to inspect the
+bundled installation directly. Both commands run offline without reading
+account credentials.
+
+Open the app and sign in before running
+`tormie auth connect --expected-email ADDRESS`. The bundled CLI uses the
+verified app it belongs to. A source CLI looks for a verified app in
+`/Applications` and `~/Applications`. Use `auth connect --app PATH` to select
+the intended copy explicitly when both are installed. For an ad-hoc developer
+build, use that build's bundled CLI and specify its path explicitly.
+The connection issues a separate, expiring read-only credential for the CLI.
 
 ## Connections and tool reviews
 
@@ -49,9 +74,8 @@ tokens do not receive these additional scopes.
 ## Agent-native discovery and knowledge
 
 Install into your own command directory with `npm run cli:install` (defaults to
-`~/.local/bin`), or `npm run cli:install -- --bin-dir DIRECTORY`. Node 22+ must
-be on PATH. Installation links this source checkout; keep it available or rerun
-the installer from a durable checkout. Existing unrelated commands are never
+`~/.local/bin`), or `npm run cli:install -- --bin-dir DIRECTORY`. The installer builds with Cargo and copies the CLI executable. Node is used by
+the installer and the distinct MCP server. Existing unrelated commands are never
 overwritten. This does not install credentials or grant account access.
 
 The host supplies `TORMIE_API_URL` and a scoped `TORMIE_TOKEN` through protected

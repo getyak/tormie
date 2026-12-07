@@ -24,6 +24,16 @@ test('email is one primary action and unavailable providers do not occupy the si
   assert.ok(['once', 'none'].includes(await page.locator('.auth-card tormie-companion').getAttribute('motion')));
 });
 
+test('the browser tab title follows sign-in and workspace state', async t => {
+  const { page } = await signIn(t);
+  assert.equal(await page.title(), 'Tormie · Sign in');
+  await page.getByLabel('Email', { exact: true }).fill('synthetic@example.test');
+  await page.getByLabel('Password', { exact: true }).fill('synthetic-password');
+  await page.locator('#authSubmit').click();
+  await page.locator('#workspace').waitFor();
+  assert.equal(await page.title(), 'Tormie · Records');
+});
+
 test('local Google and Apple entrances finish on the configured shared origin with an explicit destination', async t => {
   const origin = 'https://shared.tormie.test:18443';
   const { page } = await signIn(t, undefined, { sharedSignIn: { origin, available: true, providers: { google: true, apple: true } } });
@@ -344,6 +354,78 @@ test('registration cancel is honest and a transport that resolves late cannot re
   assert.equal(await page.getByText('old@example.test', { exact: true }).count(), 0);
 });
 
+test('the HTML opening screen survives a held stylesheet and offers a safe retry', async t => {
+  const { page, calls } = await signIn(t);
+  await page.clock.install();
+  let release, started;
+  const pending = new Promise(resolve => { release = resolve; });
+  const requested = new Promise(resolve => { started = resolve; });
+  t.after(() => release());
+  await page.route('**/design/workspace.css', async route => {
+    started();
+    await pending;
+    await route.continue().catch(() => {});
+  }, { times: 1 });
+  const reload = page.reload({ waitUntil: 'commit' });
+  await requested;
+  const opening = page.getByText('Opening Tormie…', { exact: true });
+  await opening.waitFor({ timeout: 2_000 });
+  assert.equal(await page.locator('#authForm').isVisible(), false);
+  await page.clock.fastForward(10_001);
+  await page.getByText('This is taking longer than expected.', { exact: true }).waitFor();
+  const retry = page.getByRole('link', { name: 'Retry', exact: true });
+  assert.equal(await retry.isVisible(), false);
+  await page.clock.fastForward(10_000);
+  await retry.waitFor();
+  assert.equal(await page.locator('#startup-screen').getByRole('status').innerText(), 'Tormie is still taking longer than expected. You can retry.');
+  await reload;
+  await retry.click();
+  release();
+  await page.locator('#authForm').waitFor();
+  assert.equal(calls.filter(call => call.method === 'POST').length, 0);
+});
+
+test('a failed bootstrap script leaves an actionable first screen', async t => {
+  const { page } = await signIn(t);
+  await page.route('**/boot.js', route => route.abort(), { times: 1 });
+  await page.reload();
+  const screen = page.locator('#startup-screen');
+  await screen.getByRole('status').filter({ hasText: /^Tormie could not load\. Try opening it again\.$/ }).waitFor();
+  assert.equal(await screen.getByText('Opening Tormie…', { exact: true }).count(), 0);
+  await page.getByRole('link', { name: 'Retry', exact: true }).click();
+  await page.locator('#authForm').waitFor();
+});
+
+test('desktop Notes can retry a timed-out initial page without losing the draft', async t => {
+  const { page, context, calls, records } = await workspace(t, { count: 1 });
+  await page.clock.install();
+  await context.route('**/api/v1/config', route => route.fulfill({ json: {
+    auth: { providers: { email: true } }, capabilities: { desktop_application: true, shared_workspace: true },
+  } }));
+  let release, started;
+  const pending = new Promise(resolve => { release = resolve; });
+  const requested = new Promise(resolve => { started = resolve; });
+  t.after(() => release());
+  // The fallback workspace may read Notes before desktop initialization completes.
+  await page.route(url => url.pathname === '/api/v1/records' && url.searchParams.get('sort') === 'newest', async route => {
+    started(); await pending; await route.continue().catch(() => {});
+  }, { times: 1 });
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await requested;
+  await page.clock.runFor(200);
+  const feed = page.getByRole('region', { name: 'Saved notes' });
+  await feed.getByText('Loading notes…', { exact: true }).waitFor();
+  const draft = page.getByRole('textbox', { name: 'New record', exact: true });
+  await draft.fill('Synthetic unsent startup draft');
+  await page.clock.fastForward(20_001);
+  await feed.getByText('Notes did not load in time.', { exact: false }).waitFor();
+  assert.equal(await feed.getByText('A place for your first note.', { exact: true }).isVisible(), false);
+  await feed.getByRole('button', { name: 'Try again', exact: true }).click();
+  await feed.getByText(records[0].text, { exact: true }).waitFor();
+  assert.equal(await draft.innerText(), 'Synthetic unsent startup draft');
+  assert.equal(calls.filter(call => call.method === 'POST').length, 0);
+});
+
 for (const endpoint of ['config', 'auth/session']) test(`held ${endpoint} boot is bounded and a later retry ignores the old result`, async t => {
   const { page } = await signIn(t);
   await page.clock.install();
@@ -358,7 +440,11 @@ for (const endpoint of ['config', 'auth/session']) test(`held ${endpoint} boot i
   await page.reload({ waitUntil: 'domcontentloaded' });
   await requestStarted;
   assert.equal(await page.getByRole('button', { name: 'Cancel opening Tormie', exact: true }).isEnabled(), true);
-  await page.clock.fastForward(20_001);
+  await page.clock.fastForward(10_001);
+  const liveStatus = page.getByRole('status').filter({ hasText: 'This is taking longer than expected.' });
+  await liveStatus.waitFor();
+  assert.equal(await liveStatus.evaluate(node => !!node.closest('[aria-busy=true]')), false);
+  await page.clock.fastForward(10_000);
   await page.getByRole('button', { name: 'Try again', exact: true }).waitFor();
   assert.match(await page.getByRole('alert').textContent(), /not confirmed|did not respond/i);
   await page.getByRole('button', { name: 'Try again', exact: true }).click();

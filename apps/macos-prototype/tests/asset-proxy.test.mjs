@@ -10,6 +10,45 @@ test('actual service originals stream exact owned ranges and HEAD without a whol
  const head=await fetch(url,{method:'HEAD'});assert.equal(head.status,200);assert.equal(head.headers.get('content-length'),String(bytes.length));assert.equal((await head.arrayBuffer()).byteLength,0);const invalid=await fetch(url,{headers:{Range:'bytes=9999999-'}});assert.equal(invalid.status,416);assert.equal(invalid.headers.get('content-range'),'bytes */'+bytes.length);
  account.epoch=2;assert.equal((await fetch(url)).status,404);assert.equal(calls.length,3);
 });
+test('historical timestamp audio checks the exact revision before streaming, without reading whole history', async t => {
+  const directory = mkdtempSync(join(tmpdir(), 'tormie-mac-version-media-'));
+  const app = createApplication({ config: configuration({ TORMIE_DATA_DIR: directory }), startBackgroundWork: false });
+  const service = createServer(app.handle);
+  await new Promise(resolve => service.listen(0, '127.0.0.1', resolve));
+  const origin = 'http://127.0.0.1:' + service.address().port;
+  const user = app.store.createUser('synthetic-version-media@example.invalid', 'synthetic-password');
+  const login = app.store.issueSession(user.id), audio = Buffer.from('synthetic original range');
+  const upload = await fetch(origin + '/api/v1/assets', {
+    method: 'POST', headers: { Authorization: 'Bearer ' + login.token, 'Content-Type': 'audio/wav', 'Idempotency-Key': 'exact-media' }, body: audio,
+  });
+  const { asset } = await upload.json();
+  const note = app.store.createRecord(user.id, { text: 'Synthetic original.', assets: [asset.id] }, 'with-source');
+  app.store.updateRecord(user.id, note.id, { expected_version: 1, text: 'Synthetic latest text.' }, 'edit-source');
+  const unrelated = app.store.createRecord(user.id, { text: 'Unrelated note' }, 'unrelated');
+  const store = { data: { records: [] } }, calls = [];
+  const account = { status: 'signed_in', epoch: 1, workspaceKey: 'synthetic', store, session: { user }, signedInRequest(path, options) {
+    calls.push(path);
+    return serviceRequest(origin, path, { ...options, token: login.token, owner: user.id });
+  } };
+  const proxy = createServer((req, res) => {
+    const query = new URL(req.url, 'http://localhost').searchParams;
+    proxyAccountAsset({ req, res, account, store, epoch: 1, workspaceKey: 'synthetic', assetID: asset.id,
+      recordID: query.get('record'), recordVersion: Number(query.get('version')) }).catch(error => res.writeHead(error.status || 500).end());
+  });
+  await new Promise(resolve => proxy.listen(0, '127.0.0.1', resolve));
+  t.after(async () => {
+    proxy.closeAllConnections(); service.closeAllConnections();
+    await Promise.all([new Promise(resolve => proxy.close(resolve)), new Promise(resolve => service.close(resolve))]);
+    await app.close(); rmSync(directory, { recursive: true, force: true });
+  });
+  const source = (id, version) => 'http://127.0.0.1:' + proxy.address().port + '/?record=' + id + '&version=' + version;
+  const ranged = await fetch(source(note.id, 1), { headers: { Range: 'bytes=3-12' } });
+  assert.equal(ranged.status, 206);
+  assert.deepEqual(Buffer.from(await ranged.arrayBuffer()), audio.subarray(3, 13));
+  assert.equal((await fetch(source(note.id, 99))).status, 404);
+  assert.equal((await fetch(source(unrelated.id, 1))).status, 404);
+  assert.deepEqual(calls, ['records/' + note.id + '/versions/1', 'assets/' + asset.id, 'records/' + note.id + '/versions/99', 'records/' + unrelated.id + '/versions/1']);
+});
 test('workspace replacement stops a live original stream before a later chunk reaches the old page',async t=>{
  let release,closed=false;const next=new Promise(r=>release=r),upstream=createServer(async(req,res)=>{res.on('close',()=>{closed=true;});res.writeHead(200,{'Content-Type':'audio/wav','Content-Length':2048});res.write(Buffer.alloc(1024,1));await next;if(!res.destroyed)res.end(Buffer.alloc(1024,2));});await new Promise(r=>upstream.listen(0,'127.0.0.1',r));
  const origin='http://127.0.0.1:'+upstream.address().port,store={data:{records:[{assets:[{id:'synthetic'}]}]}},session={},account={status:'signed_in',epoch:1,workspaceKey:'synthetic',store,session,signedInRequest:(path,options)=>serviceRequest(origin,path,{...options,token:'synthetic-token',owner:'synthetic-owner'})};const proxy=createServer((req,res)=>proxyAccountAsset({req,res,account,store,epoch:1,workspaceKey:'synthetic',assetID:'synthetic'}).catch(error=>{if(!res.headersSent)res.writeHead(error.status||500).end();else res.destroy();}));await new Promise(r=>proxy.listen(0,'127.0.0.1',r));t.after(async()=>{release();proxy.closeAllConnections();upstream.closeAllConnections();await Promise.all([new Promise(r=>proxy.close(r)),new Promise(r=>upstream.close(r))]);});
@@ -31,4 +70,27 @@ test('Mac preview proxy retains account checks, conditional cache reads and orig
  const cached=await fetch(url,{headers:{'If-None-Match':first.headers.get('etag')}});assert.equal(cached.status,304);
  const originalRead=await fetch(origin+'/api/v1/assets/'+asset.id,{headers:{Authorization:'Bearer '+login.token}});assert.deepEqual(Buffer.from(await originalRead.arrayBuffer()),original);
  account.epoch=2;assert.equal((await fetch(url,{headers:{'If-None-Match':first.headers.get('etag')}})).status,404);
+});
+
+test('a remote search attachment is streamed only from its verified owned note',async t=>{
+ const bytes=Buffer.from([1,2,3,4]),store={data:{records:[]}},session={user:{id:'owner'}};
+ let record={id:'cloud-note',user_id:'owner',assets:[{id:'cloud-asset'}]};
+ const calls=[];
+ const account={status:'signed_in',epoch:1,workspaceKey:'synthetic',store,session,async signedInRequest(path){
+   calls.push(path);
+   return path.startsWith('records/')?{record}:{bytes,type:'image/png'};
+ }};
+ const proxy=createServer((req,res)=>proxyAccountAsset({req,res,account,store,epoch:1,workspaceKey:'synthetic',assetID:'cloud-asset',recordID:'cloud-note'}).catch(error=>res.writeHead(error.status||500).end()));
+ await new Promise(resolve=>proxy.listen(0,'127.0.0.1',resolve));
+ t.after(()=>new Promise(resolve=>{proxy.closeAllConnections();proxy.close(resolve);}));
+ const url='http://127.0.0.1:'+proxy.address().port;
+ const response=await fetch(url);
+ assert.equal(response.status,200);
+ assert.deepEqual(Buffer.from(await response.arrayBuffer()),bytes);
+ record={...record,user_id:'another-owner'};
+ assert.equal((await fetch(url)).status,404);
+ record={...record,user_id:'owner',assets:[]};
+ assert.equal((await fetch(url)).status,404);
+ assert.deepEqual(calls,['records/cloud-note','assets/cloud-asset','records/cloud-note','records/cloud-note']);
+ assert.deepEqual(store.data.records,[]);
 });

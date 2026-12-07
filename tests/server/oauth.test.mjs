@@ -250,3 +250,16 @@ test('native linked OAuth callback retains the initiating interactive session bi
  const flow=f.broker.start('google',{origin,linkUserId:account.id,linkSessionHash:sha(token),client:'native',nativeRedirect:'tormie://auth-callback'});await f.sign(flow);
  const result=await f.callback(flow);assert.equal(result.linkSessionHash,sha(token));assert.equal(result.user.id,account.id);assert.equal(result.access_token,undefined);
 });
+
+test('a note review preserves a bounded same-origin destination through the verified OAuth flow', async t => {
+  const f = await fixture(t);
+  const noteReviewId = '67eb675c-d0f7-4fc4-b35f-e95b2973c23a';
+  assert.throws(() => f.broker.start('google', { origin, noteReviewId: 'https://untrusted.invalid' }), { code: 'invalid_return_location' });
+  assert.throws(() => f.broker.start('google', { origin, client: 'native', nativeRedirect: 'tormie://auth-callback', noteReviewId }), { code: 'invalid_return_location' });
+  const flow = f.broker.start('google', { origin, noteReviewId });
+  assert.equal(new URL(flow.url).searchParams.has('review_note'), false);
+  await f.sign(flow);
+  const authenticated = await f.callback(flow);
+  assert.equal(authenticated.noteReviewId, noteReviewId);
+  assert.equal(authenticated.client, 'web');
+});

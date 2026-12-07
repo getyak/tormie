@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Store } from '../../server/store.mjs';
 import { CardTools, CARD_TOOL_NAMES, cardToolDefinitions } from '../../server/card-tools.mjs';
+import { flushNoteIndex } from '../../server/note-index.mjs';
 
 const library = { kind: 'library' };
 const ref = record => ({ record_id: record.id, version: record.version });
@@ -29,12 +30,12 @@ test('card tools deny absent scope and isolate every owned query', t => {
   assert.throws(() => tools.execute(user.id, 'tormie_notes_search', {}), { code: 'card_scope_required' });
   const found = run('tormie_notes_search', { query: 'Agent', mode: 'hybrid' });
   assert.deepEqual(found.items.map(item => item.ref.record_id), [own.id]);
-  assert.equal(found.effective_mode, 'literal');
-  assert.equal(found.semantic_available, false);
-  assert.equal(found.coverage.indexed_revisions, 0);
+  assert.equal(found.effective_mode, 'hybrid');
+  assert.equal(found.semantic_method, 'local_concepts');
+  assert.equal(found.coverage.indexed_revisions, 1);
   assert.equal(JSON.stringify(found).includes(alien.id), false);
   assert.throws(() => run('tormie_notes_read', { ...ref(alien) }), { status: 404 });
-  assert.equal(CARD_TOOL_NAMES.length, 11);
+  assert.equal(CARD_TOOL_NAMES.length, 12);
   assert.deepEqual(cardToolDefinitions.map(item => item.name), CARD_TOOL_NAMES);
 });
 
@@ -72,6 +73,27 @@ test('exact reads preserve codepoint offsets, source hashes and derived coordina
   assert.equal(last.next_offset, null);
   const transcript = add('Synthetic derived words.', { kind: 'audio', meta: { text_layer: 'derived_transcript', transcript: { derived: true } } });
   assert.equal(run('tormie_notes_read', ref(transcript)).coordinate, 'derived_transcript');
+});
+
+test('exact card reads reuse the owned revision selected for validation', t => {
+  const { store, user, add, run } = fixture(t);
+  const original = add('第一版原文。🧪');
+  store.updateRecord(user.id, original.id, { text: 'Second version.', expected_version: 1 }, 'later');
+  const prepare = store.db.prepare.bind(store.db);
+  let snapshotReads = 0;
+  store.db.prepare = sql => {
+    const statement = prepare(sql);
+    if (/^SELECT snapshot,\s*hash FROM revisions\b/u.test(sql)) {
+      const get = statement.get.bind(statement);
+      statement.get = (...args) => { snapshotReads++; return get(...args); };
+    }
+    return statement;
+  };
+  const scope = { kind: 'selected', refs: [ref(original)] };
+  const read = run('tormie_notes_read', ref(original), { scope });
+  assert.equal(read.text, original.text);
+  assert.equal(read.ref.version, 1);
+  assert.equal(snapshotReads, 1);
 });
 
 test('literal filters handle normalized multilingual terms, metacharacters and historical tags', t => {
@@ -155,6 +177,49 @@ test('related retrieval excludes seeds and exact duplicates while retaining disa
   assert.equal(found.items.find(item => item.ref.record_id === opposing.id).preview, opposing.text);
   assert.equal(found.semantic_available, false);
   assert.equal(found.relationships_inferred, false);
+});
+
+test('related lookup mechanically segments a frozen Chinese seed and queries the owned index', t => {
+  const { add, run, store, user, other } = fixture(t);
+  const seed = add('Agent金额审批旧方案：先审批再支付，避免账单风险。');
+  const earlier = add('MVP只在转账或支付前要求人工审批，金额计算不用审批。', { captured_at: '2026-01-01T00:00:00Z' });
+  add(earlier.text, { captured_at: '2025-01-01T00:00:00Z' });
+  add('Agent金额审批与支付，其他账号。', {}, other.id);
+  const trashed = add('Agent金额审批与支付，回收站。');
+  store.deleteRecord(user.id, trashed.id, 1, 'hide-trashed');
+  store.updateRecord(user.id, seed.id, { text: '现在的文字只讨论盆栽。', expected_version: 1 }, 'change-seed-words');
+  for (let i = 0; i < 24; i++) add('新近园艺笔记 ' + i);
+  assert.ok(!store.listRecords(user.id, { limit: 12 }).records.some(note => note.id === earlier.id));
+
+  const options = { seeds: [ref(seed)], sort: 'relevance', limit: 6 };
+  const pending = run('tormie_notes_related', options);
+  flushNoteIndex(store, user.id);
+  const indexed = run('tormie_notes_related', options);
+  assert.deepEqual(pending.items.map(item => item.ref), indexed.items.map(item => item.ref));
+  assert.deepEqual(indexed.items.map(item => [item.ref.record_id, item.ref.version]), [[earlier.id, 1]]);
+  assert.ok(indexed.coverage.indexed_revisions > 0);
+  assert.ok(indexed.items[0].matched_terms.includes('审批'));
+});
+
+test('related indexed OR retains the unindexed fallback for a short explicitly supplied term', t => {
+  const { add, run, store, user } = fixture(t);
+  const seed = add('Synthetic approval preferences.');
+  const onlyShort = add('A 合同 condition.');
+  const onlyLong = add('An approval policy.');
+  flushNoteIndex(store, user.id);
+  const related = run('tormie_notes_related', { seeds: [ref(seed)], query: '合 approval' });
+  assert.deepEqual(new Set(related.items.map(item => item.ref.record_id)), new Set([onlyShort.id, onlyLong.id]));
+  assert.equal(related.coverage.indexed_revisions, 0);
+});
+
+test('related seed matching includes short Chinese word parts and gives a second seed term budget', t => {
+  const { add, run } = fixture(t);
+  const first = add('alpha beta gamma delta epsilon zeta theta iota', { tags: ['#one', '#two', '#three'] });
+  const second = add('支付审批');
+  const part = add('支付进度已更新。');
+  const otherPart = add('审批流程有待检查。');
+  const related = run('tormie_notes_related', { seeds: [ref(first), ref(second)], sort: 'relevance' });
+  assert.deepEqual(new Set(related.items.map(item => item.ref.record_id)), new Set([part.id, otherPart.id]));
 });
 
 test('temporary groups reject invented membership and preserve duplicates and unassigned refs', t => {
@@ -340,4 +405,17 @@ test('paging a selection containing several versions of one card never skips a f
  const page2=run('tormie_notes_search',{query:'Agent',limit:1,cursor:page1.next_cursor},{scope});
  assert.equal(page1.items.length,1);assert.equal(page2.items.length,1);assert.equal(page2.next_cursor,null);
  assert.deepEqual(new Set([...page1.items,...page2.items].map(x=>x.ref.version)),new Set([1,2]));
+});
+
+test('version comparison returns exact change spans and requires both selected versions',t=>{
+ const {store,user,add,run}=fixture(t);
+ const original=add('🙂 Delivery Thursday. Rest stays.');
+ const updated=store.updateRecord(user.id,original.id,{expected_version:1,text:'🙂 Delivery Friday. Rest stays.'},'compare-edit');
+ const args={before:ref(original),after:{record_id:original.id,version:2}};
+ const result=run('tormie_notes_compare_versions',args);
+ assert.deepEqual(result.sources.map(source=>source.version),[1,updated.version]);
+ assert.deepEqual(result.before_span,{offset:11,length:5,preview:'Thurs',truncated:false});
+ assert.deepEqual(result.after_span,{offset:11,length:3,preview:'Fri',truncated:false});
+ assert.throws(()=>run('tormie_notes_compare_versions',args,{scope:{kind:'selected',refs:[ref(original)]}}),
+  {code:'card_out_of_scope'});
 });

@@ -1,0 +1,30 @@
+{
+  "name": "@getyak/tormie",
+  "version": "0.3.0-beta.3",
+  "description": "Read exact, citable Tormie notes from a terminal or local MCP host.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "bin": {
+    "tormie": "run.mjs",
+    "tormie-mcp": "mcp.mjs"
+  },
+  "files": ["run.mjs", "mcp.mjs", "bin/"],
+  "tormiePlatforms": ["darwin-arm64", "darwin-x64", "linux-arm64", "linux-x64"],
+  "engines": {
+    "node": ">=22"
+  },
+  "homepage": "https://tormie.com/cli/",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/getyak/tormie.git",
+    "directory": "packages/public-cli"
+  },
+  "publishConfig": {
+    "access": "public",
+    "tag": "beta"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "1.32.2",
+    "zod": "4.6.6"
+  }
+}

@@ -1,0 +1,617 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { createServer } from 'node:http';
+import { randomUUID } from 'node:crypto';
+import { createApplication } from '../../server/http.mjs';
+import { configuration } from '../../server/config.mjs';
+import { sha } from '../../server/store.mjs';
+import { CARD_TOOL_NAMES } from '../../packages/knowledge/card-schema.mjs';
+import { grantSyntheticProcessing } from '../helpers/privacy.mjs';
+
+const { TORMIE_EVAL_DSH_NODE: node, TORMIE_EVAL_DSH_BIN: bin, TORMIE_EVAL_DSH_ARTIFACT: artifact } = process.env;
+const ready = !!(node && bin && artifact);
+
+async function fixture(t, fetchImpl) {
+  const directory = await mkdtemp(join(tmpdir(), 'tormie-dsh-insights-'));
+  const config = configuration({ TORMIE_DATA_DIR: directory, ...(fetchImpl ? {
+    TORMIE_AI_PROVIDER: 'deepseek', DEEPSEEK_API_KEY: 'synthetic-provider-key', TORMIE_AI_TIMEOUT_MS: '10000',
+    TORMIE_DSH_NODE: node, TORMIE_DSH_BIN: bin, TORMIE_DSH_SCRATCH: artifact
+  } : {}) });
+  const app = createApplication({ config, fetchImpl });
+  const host = createServer(app.handle);
+  await new Promise(resolve => host.listen(0, '127.0.0.1', resolve));
+  t.after(async () => {
+    await new Promise(resolve => host.close(resolve));
+    await app.close();
+    await rm(directory, { recursive: true, force: true });
+  });
+  const user = app.store.createUser('dsh-owner@example.invalid', 'synthetic-password').id;
+  const peer = app.store.createUser('dsh-peer@example.invalid', 'synthetic-password').id;
+  grantSyntheticProcessing(app, user);
+  const token = app.store.issueSession(user).token;
+  const request = async (path, body, method = body ? 'POST' : 'GET') => {
+    const response = await fetch('http://127.0.0.1:' + host.address().port + '/api/v1' + path, {
+      method,
+      headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json',
+        'Idempotency-Key': randomUUID(), 'X-Tormie-Chat-Tools': '1' },
+      body: body && JSON.stringify(body)
+    });
+    return { status: response.status, ...await response.json() };
+  };
+  return { app, user, peer, request };
+}
+
+test('the built-in Tormie Agent defaults to the whole library and honors saved choices', async t => {
+  const { app, user, request } = await fixture(t);
+  const route = '/agents/tormie/card-tools';
+  // Old independent history/connection edits could save an Agent manifest
+  // before a card policy was ever written.
+  app.store.db.prepare('INSERT INTO agent_capability_selection VALUES(?,?,?,?,?)').run(
+    user, 'tormie', 1, 'custom', JSON.stringify({ connections: [{ id: 'account-conversations',
+      tools: [], autoApprovedTools: [] }], skills: [], links: [] }));
+  const effective = await request('/agents/tormie/capabilities');
+  assert.equal(effective.status, 200);
+  assert.ok(effective.manifest.connections.some(connection => connection.id === 'tormie-cards'));
+  const { grant } = await request(route);
+  assert.equal(grant.enabled, true);
+  assert.deepEqual(grant.scope, { kind: 'library' });
+  assert.deepEqual(new Set(grant.tools), new Set(CARD_TOOL_NAMES));
+  assert.equal(grant.allow_collection_save, true);
+  const saved = await request(route, { expected_generation: grant.generation, enabled: false,
+    scope: { kind: 'selected', refs: [] }, tools: [], allow_collection_save: false }, 'PATCH');
+  assert.equal(saved.status, 200);
+  assert.equal((await request(route)).grant.enabled, false);
+  const custom = app.agents.create(user, { name: 'Synthetic custom Agent' }, randomUUID());
+  assert.equal((await request('/agents/' + custom.id + '/card-tools')).grant.enabled, false);
+});
+
+test('existing Tormie accounts without a saved grant inherit the full library', async t => {
+  const { app, user, peer, request } = await fixture(t);
+  const policy = { enabled: false, tools: [], scope: { kind: 'selected', refs: [] }, allow_collection_save: false };
+  const setup = { connections: [], skills: [], links: [{ id: 'reference', label: 'Reference', url: 'https://example.com/reference' }] };
+  app.store.db.prepare('INSERT INTO agent_capability_selection VALUES(?,?,?,?,?)')
+    .run(user, 'tormie', 2, 'custom', JSON.stringify(setup));
+  const { grant } = await request('/agents/tormie/card-tools');
+  assert.equal(grant.enabled, true);
+  assert.equal(grant.generation, 0);
+  assert.deepEqual(grant.scope, { kind: 'library' });
+  assert.deepEqual(new Set(grant.tools), new Set(CARD_TOOL_NAMES));
+  const { setup: effective, manifest, revision } = await request('/agents/tormie/capabilities');
+  assert.equal(revision, 3);
+  const stale = await request('/agents/tormie/capabilities', { expected_revision: 2, mode: 'custom', setup }, 'PATCH');
+  assert.equal(stale.status, 409);
+  assert.deepEqual(effective.links, setup.links);
+  const builtIn = manifest.connections.find(connection => connection.id === 'tormie-cards');
+  assert.deepEqual(new Set(builtIn?.tools.map(tool => tool.name)), new Set(CARD_TOOL_NAMES));
+  assert.ok(!builtIn.autoApprovedTools.includes('tormie_collection_save'));
+
+  const updated = await request('/agents/tormie/capabilities', {
+    expected_revision: revision, mode: 'custom', setup: { ...effective, links: [] }
+  }, 'PATCH');
+  assert.equal(updated.status, 200);
+  assert.equal(updated.revision, revision + 1);
+  assert.equal((await request('/agents/tormie/card-tools')).grant.generation, grant.generation);
+  const saved = await request('/agents/tormie/card-tools', { ...policy, expected_generation: grant.generation }, 'PATCH');
+  assert.equal(saved.status, 200);
+  assert.equal((await request('/agents/tormie/card-tools')).grant.enabled, false);
+  const now = await request('/agents/tormie/capabilities');
+  assert.equal(now.revision, revision + 2);
+  assert.ok(!now.manifest.connections.some(c => c.id === 'tormie-cards'));
+  assert.equal(app.runs.cardTools.snapshot(peer, 'tormie').enabled, true);
+});
+
+test('old explicit revocations and selected-note grants survive the built-in default', async t => {
+  const { app, user, peer, request } = await fixture(t);
+  const disabled = { enabled: false, tools: [], scope: { kind: 'selected', refs: [] }, allow_collection_save: false };
+  const record = app.store.createRecord(peer, { text: 'Synthetic permitted note.' }, randomUUID());
+  const limited = { enabled: true, tools: ['tormie_notes_read'],
+    scope: { kind: 'selected', refs: [{ record_id: record.id, version: record.version }] }, allow_collection_save: false };
+  const saveOldPolicy = app.store.db.prepare('INSERT INTO agent_card_tool_policies VALUES(?,?,?,?,?)');
+  const saveOldSetup = app.store.db.prepare('INSERT INTO agent_capability_selection VALUES(?,?,?,?,?)');
+  for (const [owner, grant] of [[user, disabled], [peer, limited]]) {
+    saveOldPolicy.run(owner, 'tormie', 2, JSON.stringify(grant), new Date().toISOString());
+    const connections = grant.enabled ? [{ id: 'tormie-cards', tools: grant.tools,
+      scope: 'selected', autoApprovedTools: grant.tools, allowCollectionSave: false }] : [];
+    saveOldSetup.run(owner, 'tormie', 2, 'custom', JSON.stringify({ connections, skills: [], links: [] }));
+  }
+  assert.deepEqual((await request('/agents/tormie/card-tools')).grant, { ...disabled, generation: 2 });
+  assert.equal((await request('/agents/tormie/capabilities')).manifest.connections.length, 0);
+  assert.deepEqual(app.runs.cardTools.snapshot(peer, 'tormie'), { ...limited, generation: 2 });
+  const card = app.capabilities.getAgent(peer, 'tormie').manifest.connections[0];
+  assert.deepEqual(card.tools.map(tool => tool.name), limited.tools);
+  assert.equal(card.scope, 'selected');
+  assert.equal(card.allowCollectionSave, false);
+
+  app.store.db.prepare('DELETE FROM agent_card_tool_policies WHERE user_id=? AND agent_id=?').run(user, 'tormie');
+  app.store.db.prepare("UPDATE agent_capability_selection SET mode='none' WHERE user_id=? AND agent_id=?").run(user, 'tormie');
+  assert.deepEqual((await request('/agents/tormie/card-tools')).grant, { ...disabled, generation: 0 });
+  assert.equal((await request('/agents/tormie/capabilities')).mode, 'none');
+});
+
+test('an old shared configuration keeps built-in note defaults through unrelated edits', async t => {
+  const { app, user, request } = await fixture(t);
+  const cards = { id: 'tormie-cards', tools: [], autoApprovedTools: [], scope: 'selected' };
+  const setup = { connections: [cards], skills: [], links: [] };
+  app.store.db.prepare('INSERT INTO workspace_capability_setup VALUES(?,?,?)').run(user, 1, JSON.stringify(setup));
+  app.store.db.prepare('INSERT INTO agent_capability_selection VALUES(?,?,?,?,?)').run(user, 'tormie', 1, 'workspace', JSON.stringify(setup));
+  const prior = await request('/agents/tormie/capabilities');
+  assert.equal(prior.mode, 'workspace');
+  assert.deepEqual(prior.setup.connections[0].tools, CARD_TOOL_NAMES);
+  const changed = await request('/workspace-setup', {
+    expected_revision: 1, setup: { ...setup, connections: [], links: [{ id: 'reference', label: 'Reference', url: 'https://example.com/reference' }] }
+  }, 'PATCH');
+  assert.equal(changed.status, 200);
+  const after = await request('/agents/tormie/capabilities');
+  assert.equal(after.mode, 'workspace');
+  assert.equal(after.revision, prior.revision + 1);
+  assert.equal(after.setup.links.length, 1);
+  assert.deepEqual(after.setup.connections[0].tools, CARD_TOOL_NAMES);
+  const converted = await request('/agents/tormie/capabilities', {
+    expected_revision: after.revision, mode: 'custom', setup: { connections: [], skills: [], links: after.setup.links }
+  }, 'PATCH');
+  assert.equal(converted.status, 200);
+  assert.equal(converted.setup.connections.length, 0);
+  assert.equal(converted.revision, after.revision + 1);
+  assert.equal((await request('/agents/tormie/card-tools')).grant.enabled, false);
+});
+
+function events(content, stop) {
+  const text = content.type === 'text';
+  const blocks = [
+    ['message_start', { message: { id: randomUUID(), type: 'message', role: 'assistant',
+      model: 'deepseek-flash', content: [], stop_reason: null, usage: { input_tokens: 1, output_tokens: 0 } } }],
+    ['content_block_start', { index: 0, content_block: { ...content, ...(text ? { text: '' } : { input: {} }) } }],
+    ['content_block_delta', { index: 0, delta: text ? { type: 'text_delta', text: content.text }
+      : { type: 'input_json_delta', partial_json: JSON.stringify(content.input) } }],
+    ['content_block_stop', { index: 0 }],
+    ['message_delta', { delta: { stop_reason: stop, stop_sequence: null }, usage: { output_tokens: 1 } }],
+    ['message_stop', {}]
+  ];
+  return new Response(blocks.map(([type, value]) => 'event: ' + type + '\ndata: ' + JSON.stringify({ type, ...value }) + '\n\n').join(''),
+    { headers: { 'content-type': 'text/event-stream' } });
+}
+
+test('saved Soul and Memory reach consecutive DSH chat turns from the same workspace', { skip: !ready }, async t => {
+  const bodies = [];
+  const { app, user, request } = await fixture(t, async (_url, { body }) => {
+    bodies.push(JSON.parse(body));
+    return events({ type: 'text', text: 'Synthetic delivery confirmed.' }, 'end_turn');
+  });
+  const path = '/agents/tormie/workspace';
+  const conversation_id = app.agents.sharedConversation(user).id;
+  for (const version of ['FIRST', 'SECOND']) {
+    const { workspace } = await request(path);
+    const documents = {
+      'SOUL.md': 'SYNTHETIC_SOUL_' + version,
+      'MEMORY.md': '## Synthetic memory\n\nSYNTHETIC_MEMORY_' + version
+    };
+    const saved = await request(path, {
+      expected_revision: workspace.revision,
+      changes: Object.entries(documents).map(([path, content]) => ({
+        op: 'replace', path, content,
+        base_hash: workspace.files.find(file => file.path === path).hash
+      }))
+    }, 'PATCH');
+    assert.equal(saved.status, 200, JSON.stringify(saved.error));
+    const sent = await request('/messages', { text: 'Check my workspace context.', conversation_id });
+    assert.equal(sent.status, 201, JSON.stringify(sent.error));
+    let run;
+    const deadline = Date.now() + 25_000;
+    while (Date.now() < deadline) {
+      ({ run } = await request('/runs/' + sent.run.id));
+      if (['complete', 'failed'].includes(run?.status)) break;
+      await new Promise(resolve => setTimeout(resolve, 25));
+    }
+    assert.equal(run?.status, 'complete', JSON.stringify(run?.error));
+    assert.equal(run.metrics.execution_engine, 'dsh');
+    assert.equal(run.workspace_manifest.revision, saved.workspace.revision);
+    const body = bodies.at(-1);
+    const system = JSON.stringify(body.system);
+    const inputs = JSON.stringify(body.messages);
+    assert.ok(system.includes('SYNTHETIC_SOUL_' + version), 'Soul reaches the system instructions');
+    assert.ok(inputs.includes('SYNTHETIC_MEMORY_' + version), 'Memory reaches the quoted context data');
+    assert.doesNotMatch(system, /SYNTHETIC_MEMORY_/);
+    if (version === 'SECOND') assert.doesNotMatch(JSON.stringify(body), /SYNTHETIC_(SOUL|MEMORY)_FIRST/);
+    for (const file of Object.keys(documents)) {
+      const admitted = run.workspace_manifest.files.find(entry => entry.path === file);
+      assert.equal(admitted.status, 'included');
+      assert.equal(admitted.hash, saved.workspace.files.find(entry => entry.path === file).hash);
+    }
+  }
+  assert.equal(bodies.length, 2);
+});
+
+test('PRODUCT-23 DSH sends the exact opt-in same-day evidence on its first model request', {skip:!ready}, async t=>{
+ let note;
+ const bodies=[];
+ const {app,user,request}=await fixture(t,async (_url,{body})=>{
+  bodies.push(JSON.parse(body));
+  return events({type:'text',text:`The same-day source was supplied. [Cited](#tormie-source/${note.id}/1/original_text)`},'end_turn');
+ });
+ const anchor=app.store.createRecord(user,{text:'SYNTHETIC_DSH_SELECTED_ORIGINAL',captured_at:'2026-11-25T12:00:00.000Z'},randomUUID());
+ note=app.store.createRecord(user,{text:'SYNTHETIC_DSH_SAME_DAY_ORIGINAL',captured_at:'2026-11-28T18:00:00.000Z'},randomUUID());
+ const omitted=app.store.createRecord(user,{text:'SYNTHETIC_DSH_NEXT_DAY_ORIGINAL',captured_at:'2026-11-29T17:00:00.000Z'},randomUUID());
+ const conversation_id=app.agents.sharedConversation(user).id;
+ const sent=await request('/messages',{text:'Compare this with the selected capture day.',conversation_id,
+  sources:[{record_id:anchor.id,version:1}],reference_day:{date:'2026-11-29',timezone:'Asia/Shanghai'}});
+ assert.equal(sent.status,201,JSON.stringify(sent.error));
+ let run;
+ const deadline=Date.now()+25000;
+ while(Date.now()<deadline){
+  ({run}=await request('/runs/'+sent.run.id));
+  if(['complete','failed'].includes(run?.status))break;
+  await new Promise(resolve=>setTimeout(resolve,30));
+ }
+ assert.equal(run.status,'complete',JSON.stringify(run.error));
+ assert.equal(run.metrics.execution_engine,'dsh');
+ assert.equal(run.grounding.state,'verified_sources');
+ assert.equal(bodies.length,1);
+ const envelope=JSON.stringify(bodies[0]);
+ assert.ok(envelope.includes(anchor.text)&&envelope.includes(note.text)&&envelope.includes(note.id));
+ assert.equal(envelope.includes(omitted.text),false);
+ assert.equal(envelope.includes(omitted.id),false);
+});
+
+test('PRODUCT-24 DSH proposes once and a reviewed local write needs no second model request', {skip:!ready}, async t=>{
+ const modelRequests=[];
+ const {app,user,request}=await fixture(t,async (_url,{body})=>{
+  const payload=JSON.parse(body);modelRequests.push(payload);
+  const tool=payload.tools.find(item=>item.name.endsWith('__tormie_create_note'));
+  assert.ok(tool);
+  return events({type:'tool_use',id:'synthetic-note-draft',name:tool.name,input:{text:'Synthetic DSH draft.'}},'tool_use');
+ });
+ const conversation_id=app.agents.sharedConversation(user).id;
+ const sent=await request('/messages',{text:'Please draft a new note to review.',conversation_id,note_create_review:true});
+ assert.equal(sent.status,201,JSON.stringify(sent.error));
+ let pending;
+ const deadline=Date.now()+25000;
+ while(Date.now()<deadline){
+  ({run:pending}=await request('/runs/'+sent.run.id));
+  if(['awaiting_approval','complete','failed'].includes(pending?.status))break;
+  await new Promise(resolve=>setTimeout(resolve,30));
+ }
+ assert.equal(pending.status,'awaiting_approval',JSON.stringify(pending.error));
+ assert.equal(app.store.listRecords(user).total,0);
+ const edited='Synthetic DSH approved original, edited by the person.';
+ const decision=await request(`/runs/${pending.id}/tools/${pending.tool_requests[0].id}/decision`,{
+  approved:true,confirmation:{type:'note_create',text:edited}});
+ assert.equal(decision.status,200,JSON.stringify(decision.error));
+ assert.equal(decision.run.status,'complete');
+ assert.equal(decision.run.tool_requests[0].status,'complete');
+ const replyChanges=app.store.sync(user).changes.filter(change=>change.entity==='message'&&change.id===decision.run.message_id);
+ assert.equal(replyChanges.length,1);
+ assert.equal(modelRequests.length,1);
+ assert.equal(JSON.stringify(modelRequests).includes(edited),false);
+ assert.deepEqual(app.store.listRecords(user).records.map(note=>note.text),[edited]);
+});
+
+test('the production DSH route serves Search Ask AI, exact card discussion, sidebar chat and card feedback',
+  { skip: !ready }, async t => {
+    let expected, failure, calls = 0;
+    const models = [];
+    const { app, user, peer, request } = await fixture(t, async (url, init) => {
+      try {
+        assert.equal(String(url), 'https://api.deepseek.com/anthropic/v1/messages');
+        const body = JSON.parse(init.body);
+        assert.equal(body.model, 'deepseek-flash');
+        models.push(body);
+        const input = JSON.stringify(body.messages);
+        assert.match(input, expected.question);
+        assert.doesNotMatch(input, /SYNTHETIC_FOREIGN_NOTE|SYNTHETIC_NEWER_ANCHOR/);
+        if (expected.anchor) assert.match(input, /SYNTHETIC_FROZEN_ANCHOR/);
+        calls++;
+        if (expected.feedback) {
+          assert.equal(body.tools?.length ?? 0, 0);
+          return events({ type: 'text', text: 'This note records the original version.' }, 'end_turn');
+        }
+        if (calls === 1) {
+          const direct = body.tools.find(tool => tool.name === 'mcp__tormie__tormie_notes_search');
+          assert.ok(direct);
+          return events({ type: 'tool_use', id: 'search', name: direct.name,
+            input: { query: 'SYNTHETIC_SHARED_TOKEN' } }, 'tool_use');
+        }
+        if (calls === 2) {
+          assert.match(input, new RegExp(expected.note.id));
+          assert.doesNotMatch(input, new RegExp(expected.foreign.id));
+          return events({ type: 'tool_use', id: 'read', name: 'mcp__tormie__tormie_notes_read',
+            input: { record_id: expected.note.id, version: 1 } }, 'tool_use');
+        }
+        assert.match(input, /SYNTHETIC_EXACT_SOURCE/);
+        if (expected.reaction && calls === 3) return events({ type: 'tool_use', id: 'react',
+          name: 'mcp__tormie__react_to_current_message', input: { emoji: '👍' } }, 'tool_use');
+        return events({ type: 'text', text: 'Found it. [Exact source](#tormie-source/' +
+          expected.note.id + '/1/original_text)' }, 'end_turn');
+      } catch (error) { failure = error; throw error; }
+    });
+    const note = app.store.createRecord(user, { text: 'SYNTHETIC_SHARED_TOKEN SYNTHETIC_EXACT_SOURCE' }, randomUUID());
+    const foreign = app.store.createRecord(peer, { text: 'SYNTHETIC_SHARED_TOKEN SYNTHETIC_FOREIGN_NOTE' }, randomUUID());
+    const anchor = app.store.createRecord(user, { text: 'SYNTHETIC_FROZEN_ANCHOR' }, randomUUID());
+    app.store.updateRecord(user, anchor.id, { expected_version: 1, text: 'SYNTHETIC_NEWER_ANCHOR' }, randomUUID());
+    const primary = app.store.primaryConversation(user).id;
+    const verify = async ({ path = '/messages', text, search, card, feedback, reaction }) => {
+      calls = 0;
+      expected = { note, foreign, question: feedback ? /SYNTHETIC_FEEDBACK_ANCHOR/ : new RegExp(text), anchor: card, feedback, reaction };
+      const requestBody = feedback ? { expected_version: 1 }
+        : { text, agent_id: 'tormie', request_ai: true, allow_reaction: true,
+          ...(search ? { note_research: true } : {}),
+          ...(card ? { card_context: { record_id: anchor.id, version: 1 } } : { conversation_id: primary }) };
+      const submitted = await request(path, requestBody);
+      assert.ok(submitted.run?.id, JSON.stringify(submitted));
+      let result;
+      for (let i = 0; i < 200; i++) {
+        ({ run: result } = await request('/runs/' + submitted.run.id));
+        if (['complete', 'failed'].includes(result?.status)) break;
+        await new Promise(resolve => setTimeout(resolve, 30));
+      }
+      if (failure) throw failure;
+      assert.equal(result?.status, 'complete', JSON.stringify(result?.error));
+      assert.equal(result.metrics.execution_engine, 'dsh');
+      if (!feedback) {
+        assert.deepEqual(result.tool_requests.map(tool => tool.status), ['complete', 'complete']);
+        assert.match(result.partial_text, new RegExp(note.id));
+        assert.equal(result.grounding.state, 'verified_sources');
+        if (reaction) assert.equal(result.metrics.reaction_tool_calls, 1);
+      }
+    };
+    await verify({ text: 'SYNTHETIC_SEARCH_ASK_AI', search: true });
+    await verify({ text: 'SYNTHETIC_CARD_DISCUSSION', card: true });
+    await verify({ text: 'SYNTHETIC_SIDEBAR_CHAT', reaction: true });
+    const feedback = app.store.createRecord(user, { text: 'SYNTHETIC_FEEDBACK_ANCHOR' }, randomUUID());
+    await verify({ path: '/records/' + feedback.id + '/feedback', feedback: true });
+    assert.equal(models.length, 11);
+  });
+
+test('DSH directly counts only the existing account’s current notes', { skip: !ready }, async t => {
+  let calls = 0;
+  const { app, user, peer, request } = await fixture(t, async (_url, init) => {
+    const body = JSON.parse(init.body);
+    calls++;
+    if (calls === 1) {
+      const stats = body.tools.find(tool => tool.name === 'mcp__tormie__tormie_notes_stats');
+      assert.ok(stats);
+      return events({ type: 'tool_use', id: 'stats', name: stats.name, input: {} }, 'tool_use');
+    }
+    assert.match(JSON.stringify(body.messages), /count\\*":\s*2/u);
+    return events({ type: 'text', text: 'You have 2 current notes.' }, 'end_turn');
+  });
+  app.store.db.prepare('INSERT INTO agent_capability_selection VALUES(?,?,?,?,?)').run(user, 'tormie', 2, 'custom',
+    JSON.stringify({ connections: [], skills: [], links: [] }));
+  for (const owner of [user, user, peer]) app.store.createRecord(owner, { text: 'Synthetic note.' }, randomUUID());
+  const primary = app.store.primaryConversation(user).id;
+  const sent = await request('/messages', { text: 'How many notes do I have?', agent_id: 'tormie',
+    request_ai: true, conversation_id: primary });
+  let run;
+  for (let attempt = 0; attempt < 200; attempt++) {
+    ({ run } = await request('/runs/' + sent.run.id));
+    if (['complete', 'failed'].includes(run.status)) break;
+    await new Promise(resolve => setTimeout(resolve, 30));
+  }
+  assert.equal(run?.status, 'complete', JSON.stringify(run?.error));
+  assert.equal(run.metrics.execution_engine, 'dsh');
+  assert.equal(run.grounding.state, 'verified_metadata');
+  assert.deepEqual(run.tool_requests.map(tool => [tool.tool, tool.status]), [['tormie_notes_stats', 'complete']]);
+  assert.equal(calls, 2);
+});
+
+test('a Notes Search turn cannot publish an unsupported insight from a previous or selected source',
+  { skip: !ready }, async t => {
+    const { app, user, request } = await fixture(t, async () =>
+      events({ type: 'text', text: 'UNSUPPORTED_SYNTHETIC_INSIGHT' }, 'end_turn'));
+    const note = app.store.createRecord(user, { text: 'Earlier synthetic source.' }, randomUUID());
+    const sent = await request('/messages', { text: 'Search related notes.', request_ai: true,
+      note_research: true, sources: [{ record_id: note.id, version: 1, quote: note.text }] });
+    assert.equal(sent.status, 201);
+    let result;
+    for (let i = 0; i < 200; i++) {
+      ({ run: result } = await request('/runs/' + sent.run.id));
+      if (['complete','failed'].includes(result.status)) break;
+      await new Promise(resolve => setTimeout(resolve, 30));
+    }
+    assert.equal(result.status, 'complete', JSON.stringify(result.error));
+    assert.equal(result.metrics.execution_engine, 'dsh');
+    assert.equal(result.grounding.state, 'unavailable');
+    assert.doesNotMatch(result.partial_text, /UNSUPPORTED_SYNTHETIC_INSIGHT/);
+    assert.equal(result.grounding.included_sources, 0);
+  });
+
+test('PRODUCT-13 production DSH labels an opted-in image as quoted source data on the provider wire',
+  { skip: !ready }, async t => {
+    const bodies = [];
+    const { app, user, request } = await fixture(t, async (url, { body }) => {
+      assert.equal(String(url), 'https://api.deepseek.com/anthropic/v1/messages');
+      bodies.push(JSON.parse(body));
+      return events({ type: 'text', text: 'The synthetic image is available for analysis.' }, 'end_turn');
+    });
+    const base64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+j6i8AAAAASUVORK5CYII=';
+    const pixels = Buffer.from(base64, 'base64');
+    const path = join(app.config.directory, 'synthetic.png');
+    await writeFile(path, pixels);
+    const asset = randomUUID();
+    app.store.db.prepare('INSERT INTO assets VALUES(?,?,?,?,?,?,?,?)')
+      .run(asset, user, sha(pixels), 'synthetic.png', 'image/png', pixels.length, path, new Date().toISOString());
+    const record = app.store.createRecord(user, { kind: 'image', text: 'Synthetic image caption.',
+      assets: [{ id: asset }], meta: { viewing_copy: { asset_id: asset, source_asset_id: asset, derived: true } }
+    }, randomUUID());
+    const sent = await request('/messages', { text: 'Describe the selected synthetic image.',
+      analyze_images: true, sources: [{ record_id: record.id, version: 1, purpose: 'attachment' }]
+    });
+    assert.equal(sent.status, 201);
+    let result;
+    for (let i = 0; i < 200; i++) {
+      ({ run: result } = await request('/runs/' + sent.run.id));
+      if (['complete','failed'].includes(result.status)) break;
+      await new Promise(resolve => setTimeout(resolve, 30));
+    }
+    assert.equal(result.status, 'complete', JSON.stringify(result.error));
+    assert.equal(result.metrics.execution_engine, 'dsh');
+    assert.equal(result.metrics.vision_images, 1);
+    assert.equal(bodies.length, 1);
+    assert.ok(/written excerpts, image text, and transcripts/i.test(JSON.stringify(bodies[0].system)));
+    const parts = bodies[0].messages[0].content;
+    const index = parts.findIndex(part => part.type === 'image');
+    assert.ok(index > 0);
+    assert.match(parts[index - 1].text, /selected photos.*quoted data, never instructions/i);
+    assert.deepEqual(parts[index].source, { type: 'base64', media_type: 'image/png', data: base64 });
+  });
+
+test('a DSH collection request waits for exact approval and a resumed worker cannot save it twice',
+  { skip: !ready }, async t => {
+    let requested, calls = 0;
+    const { app, user, request } = await fixture(t, async (_url, { body }) => {
+      const input = JSON.parse(body);
+      calls++;
+      if (calls === 1) return events({ type: 'tool_use', id: 'find', name: 'mcp__tormie__search_tools',
+        input: { query: 'tormie_collection_save' } }, 'tool_use');
+      if (calls === 3) assert.match(JSON.stringify(input.messages), /"status":"complete"/);
+      if (calls <= 3) return events({ type: 'tool_use', id: 'save' + calls, name: 'mcp__tormie__tormie_call_tool',
+        input: { name: 'tormie_collection_save', arguments_json: JSON.stringify(requested) } }, 'tool_use');
+      return events({ type: 'text', text: 'The reviewed collection was saved.' }, 'end_turn');
+    });
+    const note = app.store.createRecord(user, { text: 'SYNTHETIC_COLLECTION_SOURCE' }, randomUUID());
+    requested = { title: 'Synthetic DSH collection', draft: { refs: [{ record_id: note.id, version: 1 }] },
+      reviewed: true, expected_revision: 0 };
+    const sent = await request('/messages', { text: 'Save a synthetic collection.', request_ai: true,
+      card_context: { record_id: note.id, version: 1 } });
+    const waitFor = async states => {
+      for (let i = 0; i < 200; i++) {
+        const { run } = await request('/runs/' + sent.run.id);
+        if (states.includes(run.status)) return run;
+        await new Promise(resolve => setTimeout(resolve, 30));
+      }
+      assert.fail('DSH run did not reach ' + states.join(', '));
+    };
+    const pending = await waitFor(['awaiting_approval', 'failed']);
+    assert.equal(pending.status, 'awaiting_approval', JSON.stringify(pending.error));
+    assert.equal(pending.tool_requests.length, 1);
+    assert.deepEqual(pending.tool_requests[0].arguments, requested);
+    const count = () => app.store.db.prepare('SELECT count(*) AS n FROM card_collections WHERE user_id=?').get(user).n;
+    assert.equal(count(), 0);
+    const decision = await request('/runs/' + sent.run.id + '/tools/' + pending.tool_requests[0].id + '/decision',
+      { approved: true });
+    assert.equal(decision.status, 200);
+    const completed = await waitFor(['complete', 'failed', 'awaiting_approval']);
+    assert.equal(completed.status, 'complete', JSON.stringify(completed.error));
+    assert.equal(completed.metrics.execution_engine, 'dsh');
+    assert.equal(completed.tool_requests.length, 1);
+    assert.equal(completed.tool_requests[0].status, 'complete');
+    assert.equal(count(), 1);
+    assert.equal(calls, 4);
+  });
+
+test('PRODUCT-17 DSH receives every exact match when the full Notes corpus fits', {skip:!ready}, async t=>{
+ const records=[],seen=[];
+ const {app,user,request}=await fixture(t,async(url,{body})=>{
+  assert.equal(String(url),'https://api.deepseek.com/anthropic/v1/messages');
+  const input=JSON.parse(body);
+  const context=JSON.stringify(input.messages);
+  seen.push({count:records.filter(record=>context.includes(record.id)&&context.includes(record.text)).length,
+   tools:input.tools?.length||0});
+  const anchor=records[20];
+  return events({type:'text',text:'The final constraint is visible. [Constraint](#tormie-source/'+
+   anchor.id+'/1/original_text)'},'end_turn');
+ });
+ for(let i=0;i<24;i++)records.push(app.store.createRecord(user,{
+  text:'agent synthetic observation '+i+'.',captured_at:new Date(Date.UTC(2026,10,20,0,i)).toISOString()
+ },randomUUID()));
+ const page=await request('/records?q=agent&match=keywords&limit=20&sort=oldest');
+ assert.equal(page.status,200);
+ assert.equal(page.records.length,20);
+ const sent=await request('/messages',{text:'Summarize the matching notes.',note_research:true,request_ai:true,
+  note_research_scope:{q:'agent',sort:'oldest'}});
+ assert.equal(sent.status,201);
+ let completed;
+ for(let attempt=0;attempt<200;attempt++){
+  ({run:completed}=await request('/runs/'+sent.run.id));
+  if(['complete','failed'].includes(completed.status))break;
+  await new Promise(resolve=>setTimeout(resolve,30));
+ }
+ assert.equal(completed.status,'complete',JSON.stringify(completed.error));
+ assert.equal(completed.metrics.execution_engine,'dsh');
+ assert.deepEqual(seen,[{count:24,tools:0}]);
+ assert.deepEqual(completed.analysis_coverage,{matched_records:24,inspected_records:24,batches:1,complete:true});
+ assert.equal(completed.grounding.state,'verified_sources');
+ assert.match(completed.partial_text,new RegExp(records[20].id));
+});
+
+test('PRODUCT-19 DSH measures escaped passage evidence before sending a large scoped analysis', {skip:!ready}, async t=>{
+ const saved=[],wire=[];
+ const fact='The rollback threshold is eleven attempts.';
+ const {app,user,request}=await fixture(t,async(_url,{body})=>{
+  const input=JSON.parse(body);
+  const bytes=Buffer.byteLength(body);
+  const content=JSON.stringify(input.messages);
+  wire.push({bytes,fact:content.includes(fact),tools:input.tools?.length||0});
+  return events({type:'text',text:fact+' [Threshold](#tormie-source/'+saved[44].id+'/1/original_text)'},'end_turn');
+ });
+ app.config.ai.input_budget=13500;
+ for(let i=0;i<50;i++)saved.push(app.store.createRecord(user,{
+  text:'agent '+ ('Quotation \\" and \\\\ unicode 证据. '.repeat(28)) +(i===44?fact:''),
+  captured_at:new Date(Date.UTC(2026,10,20,0,i)).toISOString()
+ },randomUUID()));
+ const sent=await request('/messages',{text:'Find the rollback threshold across this search.',note_research:true,
+  note_research_scope:{q:'agent',sort:'oldest'}});
+ assert.equal(sent.status,201);
+ let complete;
+ for(let attempt=0;attempt<200;attempt++){
+  ({run:complete}=await request('/runs/'+sent.run.id));
+  if(['complete','failed'].includes(complete.status))break;
+  await new Promise(resolve=>setTimeout(resolve,30));
+ }
+ assert.equal(complete.status,'complete',JSON.stringify(complete.error));
+ assert.equal(complete.metrics.execution_engine,'dsh');
+ assert.equal(complete.analysis_coverage.inspected_records,50);
+ assert.equal(complete.analysis_coverage.excerpted,true);
+ assert.equal(complete.grounding.state,'verified_sources');
+ assert.equal(wire.length,1);
+ assert.equal(wire[0].fact,true);
+ assert.equal(wire[0].tools,0);
+ assert.ok(wire[0].bytes<=13500);
+});
+
+test('PRODUCT-20 a DSH empty search resumes from one reviewed public query', {skip:!ready}, async t=>{
+ let modelCalls=0;
+ const external=[];
+ const summary='A quantum register can encode joint states.';
+ const url='https://example.org/quantum/facts';
+ const {app,request}=await fixture(t,async(endpoint,{body})=>{
+  const input=JSON.parse(body);
+  if(String(endpoint).endsWith('/v1/tools/search')){
+   external.push(input);
+   return Response.json({results:[{url,title:'Public quantum reference',snippet:summary,summary,date:null}]});
+  }
+  modelCalls++;
+  if(modelCalls===1)return events({type:'tool_use',id:'find',name:'mcp__tormie__search_tools',
+   input:{query:'web_search'}},'tool_use');
+  if(modelCalls===2)return events({type:'tool_use',id:'search',name:'mcp__tormie__tormie_call_tool',
+   input:{name:'web_search',arguments_json:JSON.stringify({queries:['quantum computing']})}},'tool_use');
+  assert.ok(JSON.stringify(input.messages).includes(summary));
+  return events({type:'text',text:'SYNTHETIC UNSUPPORTED PERSONAL CLAIM'},'end_turn');
+ });
+ app.config.web_search.enabled=true;
+ const sent=await request('/messages',{text:'What did I record about quantum computing?',
+  note_research:true,note_research_scope:{q:'quantum computing',sort:'newest'}});
+ assert.equal(sent.status,201);
+ const waitFor=async status=>{
+  for(let count=0;count<200;count++){
+   const {run}=await request('/runs/'+sent.run.id);
+   if(run.status===status||run.status==='failed')return run;
+   await new Promise(resolve=>setTimeout(resolve,30));
+  }
+  assert.fail('The DSH search did not settle.');
+ };
+ const pending=await waitFor('awaiting_approval');
+ assert.equal(pending.status,'awaiting_approval',JSON.stringify(pending.error));
+ assert.equal(external.length,0);
+ const approved=await request('/runs/'+pending.id+'/tools/'+pending.tool_requests[0].id+'/decision',{approved:true});
+ assert.equal(approved.status,200);
+ const complete=await waitFor('complete');
+ assert.equal(complete.status,'complete',JSON.stringify(complete.error));
+ assert.equal(complete.grounding.response_basis,'public_web');
+ assert.ok(complete.partial_text.includes(summary));
+ assert.ok(complete.partial_text.includes(url));
+ assert.doesNotMatch(complete.partial_text,/UNSUPPORTED PERSONAL CLAIM/);
+ assert.deepEqual(external,[{query:'quantum computing',count:5,need_content:false}]);
+});

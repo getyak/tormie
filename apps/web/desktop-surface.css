@@ -31,12 +31,15 @@
 :is(.desktop-surface,#application.desktop-surface) .record { background:var(--desktop-paper); border:0; border-radius:17px; padding:14px 20px 16px; color:var(--desktop-ink); box-shadow:none; }
 :is(.desktop-surface,#application.desktop-surface) .record-top { display:flex; align-items:center; gap:10px; min-height:27px; margin-bottom:7px; }
 :is(.desktop-surface,#application.desktop-surface) .record-top time { color:#8a9580; font-size:12px; font-weight:400; line-height:1.5; font-variant-numeric:tabular-nums; }
-:is(.desktop-surface,#application.desktop-surface) .record-actions { display:flex; align-items:center; gap:5px; margin-left:auto; }
+:is(.desktop-surface,#application.desktop-surface) .record-actions { display:flex; align-items:center; gap:2px; margin-left:auto; }
 :is(.desktop-surface,#application.desktop-surface) .record-actions button { display:grid; place-items:center; width:27px; height:27px; padding:0; border:0; background:transparent; border-radius:7px; color:#7d8d70; }
 :is(.desktop-surface,#application.desktop-surface) .record-actions button:hover { color:#455c34; background:#edf2e8; }
-:is(.desktop-surface,#application.desktop-surface) .record-actions > .record-share {
-  display:inline-flex; align-items:center; justify-content:center; gap:5px;
-  width:auto; padding-inline:8px; font-size:12px; font-weight:550;
+:is(.desktop-surface,#application.desktop-surface) .record-actions > :is(.record-insight,.record-share,[data-desktop-menu],[data-action="record-menu"]) svg { width:16px; height:16px; }
+/* Keep action positions stable when quick actions appear. */
+:is(.desktop-surface,#application.desktop-surface) .record-actions > :is(.record-insight,.record-share) { opacity:0; pointer-events:none; }
+:is(.desktop-surface,#application.desktop-surface) .record:is(:focus-visible,:has(:focus-visible)) .record-actions > :is(.record-insight,.record-share) { opacity:1; pointer-events:auto; }
+@media (hover:hover) {
+  :is(.desktop-surface,#application.desktop-surface) .record:hover .record-actions > :is(.record-insight,.record-share) { opacity:1; pointer-events:auto; }
 }
 /* Keep the focus indicator inside the clipped Notes viewport. */
 :is(.desktop-surface,#application.desktop-surface) :is(.record[data-record],.record-scroll,#recordScroller):focus:not(:focus-visible) { outline:none; }
@@ -148,7 +151,7 @@
 #application.desktop-surface .record-work{padding:6px 12px;margin-top:10px;border-left:2px solid #dce4d8;color:#61715c;font-size:13px}
 #application.desktop-surface .record-work p{margin:4px 0}
 #application.desktop-surface .record-work button{padding:3px 8px 3px 0;border:0;background:transparent;color:#455e40;font-size:12px;cursor:pointer}
-@media(min-width:1120px){body:has(.card-discussion-pane[open]) #application.desktop-surface{margin-right:clamp(360px,34vw,440px);width:auto} }
+@media(min-width:1120px){body:has(> .card-discussion-pane[open]) #application.desktop-surface{margin-right:var(--card-discussion-width);width:auto} }
 #application[data-shared-navigation=true] :is(#workspaceOptions,#conversationButton,.sidebar-title,[data-desktop-search]){display:none}
 #application[data-shared-navigation=true]:not([data-notes-search-open=true]) #recordSearch{display:none}
 #application[data-shared-navigation=true] #recordSearch{margin:0 0 10px}
@@ -179,3 +182,23 @@
   :is(.desktop-surface,#application.desktop-surface).shell[data-capture-layout="fluid"] .record-scroll { margin-inline:0; padding-inline:0; }
   :is(.desktop-surface,#application.desktop-surface).shell.quick-note .capture-footer .search { display:none; }
 }
+
+@media (any-pointer: coarse) {
+  #saved-notes [data-note-reference-swipe] { position: relative; }
+  #saved-notes [data-note-reference-swipe] :is(.card-record-header,.note-markdown > :is(p,h1,h2,h3,h4,h5,h6)) {
+    touch-action: pan-y pinch-zoom;
+  }
+}
+.desktop-note-swipe-hint {
+  position: absolute;
+  inset-block-start: 10px;
+  inset-inline-end: 14px;
+  z-index: 1;
+  pointer-events: none;
+  padding: 4px 8px;
+  border-radius: 6px;
+  background: #edf4ee;
+  color: #345342;
+  font-size: 13px;
+}
+.desktop-note-swipe-hint[data-armed] { background: #345342; color: #fff; }

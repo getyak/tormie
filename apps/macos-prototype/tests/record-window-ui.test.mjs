@@ -6,11 +6,12 @@ import { createServer } from 'node:http';
 import { chromium, webkit } from 'playwright';
 
 const recordID='30000000-0000-4000-8000-000000000001',assetID='40000000-0000-4000-8000-000000000001';
+const sourceURL='https://example.test/image-source?view=full#caption';
 const image=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLbtAAAAABJRU5ErkJggg==','base64');
 const audio=Buffer.alloc(46);audio.write('RIFF');audio.writeUInt32LE(38,4);audio.write('WAVEfmt ',8);audio.writeUInt32LE(16,16);audio.writeUInt16LE(1,20);audio.writeUInt16LE(1,22);audio.writeUInt32LE(8000,24);audio.writeUInt32LE(16000,28);audio.writeUInt16LE(2,32);audio.writeUInt16LE(16,34);audio.write('data',36);audio.writeUInt32LE(2,40);
 async function fixture(t,engine,{kind='image',derived=false,returnedVersion=2}={}){
  const control={account:{status:'signed_in',workspaceKey:'synthetic-reader',generation:4,userId:'10000000-0000-4000-8000-000000000001',origin:'https://synthetic.invalid'},gate:null};
- const record={id:recordID,version:returnedVersion,text:derived?'Synthetic derived words from the retained original.':'',kind,synthetic:true,meta:derived?{text_layer:'derived_transcript'}:{},assets:[{id:assetID,filename:kind==='image'?'synthetic.png':'synthetic.wav',mime_type:kind==='image'?'image/png':'audio/wav'}]};
+ const record={id:recordID,version:returnedVersion,text:derived?'Synthetic derived words from the retained original.':kind==='image'?'Synthetic image source: '+sourceURL:'',kind,synthetic:true,meta:derived?{text_layer:'derived_transcript'}:{},assets:[{id:assetID,filename:kind==='image'?'synthetic.png':'synthetic.wav',mime_type:kind==='image'?'image/png':'audio/wav'}]};
  const requests=[],errors=[];
  const server=createServer(async(request,response)=>{
   const url=new URL(request.url,'http://synthetic.invalid'),path=url.pathname;
@@ -41,6 +42,11 @@ for(const engine of [chromium,webkit]){
   assert.equal(await page.locator('#provenance').textContent(),`${scenario.derived?'Derived transcript':'Original note'} · Version 2 · Synthetic example`);
   assert.equal(await page.locator('#original').textContent(),record.text);
   assert.equal(await page.locator('#original').getAttribute('aria-label'),scenario.derived?'Derived transcript':'Original note');
+  if(scenario.kind==='image'){
+   const link=page.locator('#original').getByRole('link',{name:sourceURL,exact:true});
+   assert.equal(await link.getAttribute('href'),sourceURL);
+   assert.equal(await link.getAttribute('target'),'_blank');
+  }
   assert.equal(await page.getByRole('button',{name:'Share',exact:true}).isEnabled(),true);
   assert.equal(await page.getByRole('button',{name:'Original and versions',exact:true}).isEnabled(),true);
   await page.getByRole('button',{name:'Keep on top',exact:true}).click();await page.waitForFunction(()=>document.querySelector('#float').getAttribute('aria-pressed')==='true');

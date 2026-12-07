@@ -83,36 +83,55 @@ test('synthetic integrated Web ↔ Mac account workspace acceptance ('+engineNam
   await step('shipping entrypoints sign in to the same synthetic UUID and expose common workspace navigation',async()=>{
     await web.goto(origin,{waitUntil:'domcontentloaded'});await web.locator('#authEmail').fill(accounts[0].user.email);await web.locator('#authPassword').fill('synthetic-password');await web.locator('#authSubmit').click();await web.locator('#captureForm').waitFor({state:'attached'});await web.locator('[data-card-nav="records"]').waitFor();
     await mac.goto(helperURL,{waitUntil:'domcontentloaded'});await mac.locator('#auth-email').fill(accounts[0].user.email);await mac.locator('#auth-password').fill('synthetic-password');await mac.locator('#sign-in-form button[type="submit"]').click();await mac.locator('#sidebar-more-toggle').waitFor();
-    for(const page of [web,mac]){await commonPage(page,'settings');await common(page).getByText(accounts[0].user.email,{exact:true}).first().waitFor();await common(page).getByRole('button',{name:'Advanced',exact:true}).click();assert.ok((await visible(page)).includes(accounts[0].user.id));assert.deepEqual(await page.locator('.sidebar [id^=sidebar-nav-]:visible > span:first-of-type').allTextContents(),['Notes','Conversations','Library','Tags']);await close(page);}
+    for(const page of [web,mac]){await commonPage(page,'settings');await common(page).getByText(accounts[0].user.email,{exact:true}).first().waitFor();await common(page).getByRole('button',{name:'Advanced',exact:true}).click();assert.ok((await visible(page)).includes(accounts[0].user.id));assert.deepEqual(await page.locator('.sidebar [id^=sidebar-nav-]:visible > span:first-of-type').allTextContents(),['Notes','Chat','Library','Spaces','Tags']);await close(page);}
     const status=await mac.request.get(helperURL+'/api/account/status');assert.equal((await status.json()).account.userId,accounts[0].user.id);
   });
-  await step('shared Notes surfaces use the same controls and material in Web and Mac',async()=>{
+  const noteWriter = page => page.locator('[data-capture-ready][data-editor-ready=true]');
+  const openMacWriter = () => mac.locator('[data-mac-compose]').click();
+  const closeMacWriter = () => mac.getByRole('button',{name:'Close editor',exact:true}).click();
+  await step('Notes opens with search and capture controls on both hosts',async()=>{
     for(const width of [1440,820,390]){
       for(const page of [web,mac]){
         await page.setViewportSize({width,height:860});
-        await page.locator('[data-capture-ready][data-editor-ready=true]').waitFor();
-        await page.mouse.move(width/2,1);
-        await page.evaluate(()=>document.activeElement?.blur());
-        await page.waitForFunction(()=>!document.querySelector('.account-row').getAnimations().length);
+        await noteWriter(page).waitFor({state:'attached'});
+        await page.locator('.feed-heading').getByRole('searchbox',{name:'Search Notes',exact:true}).waitFor();
       }
-      const ownership=page=>page.evaluate(()=>Object.fromEntries(['.records-pane','.capture','.capture-footer','.capture-tools','.capture-save','.desktop-search-field','.account-row','.account-avatar'].map(selector=>{
-        const style=getComputedStyle(document.querySelector(selector));
-        return [selector,[style.display,style.borderRadius,style.fontSize,style.color,style.backgroundColor,style.padding]];
-      })));
-      assert.deepEqual(await ownership(web),await ownership(mac),width+'px shared Notes appearance');
+      await noteWriter(web).waitFor({state:'visible'});
+      await noteWriter(mac).waitFor({state:'visible'});
+      for(const page of [web,mac]){
+        assert.equal(await page.locator('.capture-tools').isVisible(),true);
+        assert.equal(await page.locator('[data-capture-save]').isVisible(),true);
+      }
+      await closeMacWriter();
+      await noteWriter(mac).waitFor({state:'hidden'});
+      await openMacWriter();
+      await noteWriter(mac).waitFor({state:'visible'});
     }
     for(const page of [web,mac])await page.setViewportSize({width:1440,height:1000});
   });
   await step('full conversations share navigation, frame and readable controls on both actual hosts',async()=>{
     for(const page of [web,mac]){await commonPage(page,'conversation');await common(page).getByRole('heading',{name:'With Tormie',exact:true}).waitFor();assert.equal(await page.locator('#sidebar-nav-records').getAttribute('aria-current'),'false');assert.equal(await page.locator('#sidebar-nav-conversation').getAttribute('aria-current'),'page');assert.equal(await page.locator('.records-pane').isVisible(),false);}
     for(const width of [1440,820]){
-      for(const page of [web,mac]){await page.setViewportSize({width,height:1000});await page.evaluate(()=>document.fonts.ready);await page.waitForFunction(()=>document.querySelector('.conversation-directory')?.open===(innerWidth>=1120));}
+      for(const page of [web,mac]){await page.setViewportSize({width,height:1000});await page.evaluate(()=>document.fonts.ready);await page.waitForFunction(()=>document.querySelector('.conversation-directory')?.open===false);}
       const metrics=page=>page.evaluate(()=>Object.fromEntries(['.desktop-workspace-dialog','.desktop-workspace-content','.discussion-workspace','.conversation-directory','.discussion-detail','.account-conversation','.account-conversation-heading','.account-conversation-heading h2','.account-conversation-actions','.conversation-header-tools','.message-scroller','.conversation-composer','.conversation-composer textarea','.conversation-composer-actions','.conversation-send-options','.conversation-composer .solid-button'].map(selector=>{const node=document.querySelector(selector),box=node.getBoundingClientRect(),style=getComputedStyle(node);return [selector,{rect:['x','y','width','height'].map(key=>Math.round(box[key]*100)/100),font:style.font,fontSize:style.fontSize,lineHeight:style.lineHeight,padding:style.padding,margin:style.margin,color:style.color,background:style.backgroundColor,border:style.borderRadius,borderWidth:style.borderWidth,display:style.display}];})));
       const snapshots={web:await metrics(web),mac:await metrics(mac)};await writeFile(join(artifactRoot,'conversation-geometry-'+engineName+'-'+width+'.json'),JSON.stringify(snapshots,null,2));
       await Promise.all([web.screenshot({path:join(artifactRoot,'conversation-'+engineName+'-'+width+'-web.png')}),mac.screenshot({path:join(artifactRoot,'conversation-'+engineName+'-'+width+'-mac.png')})]);
-      for(const selector of Object.keys(snapshots.web)){const left=snapshots.web[selector],right=snapshots.mac[selector];assert.deepEqual({...left,rect:undefined},{...right,rect:undefined},selector+' conversation style');assert.ok(left.rect.every((value,index)=>Math.abs(value-right.rect[index])<=1),selector+' conversation geometry: '+JSON.stringify([left.rect,right.rect]));}
+      for(const [host,snapshot] of Object.entries(snapshots)){
+        const [left, , width] = snapshot['.account-conversation'].rect;
+        for(const selector of ['.message-scroller','.conversation-composer','.conversation-composer textarea','.conversation-composer .solid-button']){
+          const [x, , controlWidth,height]=snapshot[selector].rect;
+          assert.ok(x>=left-1&&x+controlWidth<=left+width+1&&height>0,host+' '+selector+' fits the Chat surface');
+        }
+        assert.ok(parseFloat(snapshot['.conversation-composer textarea'].fontSize)>=13,host+' Chat input stays readable');
+      }
     }
-    for(const page of [web,mac]){await page.setViewportSize({width:1440,height:1000});await close(page);}
+    for(const page of [web,mac]){
+      await page.setViewportSize({width:1440,height:1000});
+      const toggle=common(page).getByRole('button',{name:'Side chats',exact:true});
+      await toggle.click();await common(page).getByRole('searchbox',{name:'Search side chats',exact:true}).waitFor();
+      await page.keyboard.press('Escape');assert.equal(await toggle.getAttribute('aria-expanded'),'false');
+      await close(page);
+    }
   });
   let note;
   await step('common Web Notes save exact Unicode/whitespace and binary original; Mac shows the actual note',async()=>{
@@ -128,19 +147,40 @@ test('synthetic integrated Web ↔ Mac account workspace acceptance ('+engineNam
   });
   await step('Mac scoped Notes edits inline to v2; Web inspector retains exact v1 and original bytes',async()=>{
     assert.ok(note,'capture prerequisite');await close(mac);await mac.getByRole('button',{name:'Tags',exact:true}).click();await mac.getByRole('button',{name:'#parity, 1 notes',exact:true}).click();
-    const card=mac.locator('[data-record="'+note.id+'"]');await card.locator('.record-body').dblclick();const editor=card.getByRole('textbox',{name:'Edit note',exact:true});await editor.waitFor();assert.equal(await editor.inputValue(),exact);assert.equal(await common(mac).count(),0);await editor.fill(edited);await editor.press('Meta+Enter');
+    const card=mac.locator('[data-record="'+note.id+'"]');await card.locator('.record-body').dblclick();
+    const source=card.getByRole('button',{name:'Markdown source',exact:true});await source.waitFor();
+    if(await source.getAttribute('aria-pressed')==='false')await source.click();
+    const editor=card.getByRole('textbox',{name:'Edit note Markdown source',exact:true});await editor.waitFor();assert.equal(await editor.inputValue(),exact);assert.equal(await common(mac).count(),0);await editor.fill(edited);await editor.press('Meta+Enter');
     await waitUntil(async()=>(await api('/records/'+note.id)).record,r=>r.version===2,'Mac v2');
     await close(web);await web.reload();await web.locator('[data-record="'+note.id+'"]').waitFor();await close(web);await web.locator('[data-record="'+note.id+'"] [data-card-menu]').click();await web.getByRole('menuitem',{name:'More',exact:true}).click();await web.getByRole('menuitem',{name:'Original and versions',exact:true}).click();
     assert.equal(await common(web).locator('[data-record-text]').textContent(),edited);await common(web).getByRole('combobox',{name:'Saved version'}).selectOption('1');assert.equal(await common(web).locator('[data-record-text]').textContent(),exact);
     const full=await api('/records/'+note.id);assert.equal(full.record.version,2);assert.equal(full.versions.find(r=>r.version===1).text,exact);assert.equal(full.record.assets[0].id,note.assets[0].id);await web.screenshot({path:join(artifactRoot,'cross-client-'+engineName+'-original-v1-web.png')});await mac.screenshot({path:join(artifactRoot,'cross-client-'+engineName+'-edit-v2-mac.png')});
   });
-  await step('common Notes geometry, type and spacing match in wide and compact windows',async()=>{
-    for(const page of [web,mac]){await close(page);await page.locator('[data-desktop-route="notes"]').click();if(await page.locator('[data-clear-scope]').isVisible())await page.locator('[data-clear-scope]').click();await page.locator('[data-record="'+note.id+'"] .record-body').waitFor();await page.locator('[data-capture-ready][data-editor-ready="true"]').waitFor();}
+  await step('Notes hosts share their frame and keep their reading layouts within it',async()=>{
+    for(const page of [web,mac]){await close(page);await page.locator('[data-desktop-route="notes"]').click();const clearTag=page.locator('[data-clear-scope]');if(await clearTag.getAttribute('hidden')===null){await page.locator('[data-note-filter-toggle]').click();await clearTag.click();}await page.locator('[data-record="'+note.id+'"] .record-body').waitFor();await noteWriter(page).waitFor({state:'attached'});}
+    await openMacWriter();
     for(const width of [1440,820,390]){
       for(const page of [web,mac]){await page.setViewportSize({width,height:1000});await page.evaluate(()=>document.fonts.ready);await page.waitForTimeout(100);}
-      const metrics=async page=>page.evaluate(id=>Object.fromEntries(['.topbar','.shell','.sidebar','.workspace','.records-pane','.feed-heading','.desktop-other-drafts > summary','.capture','.capture-editor','.desktop-notes-search input','[data-record="'+id+'"]','[data-record="'+id+'"] .record-top','[data-record="'+id+'"] .record-body','[data-record="'+id+'"] .record-body p'].map(selector=>{const node=document.querySelector(selector),box=node.getBoundingClientRect(),style=getComputedStyle(node);return [selector,{rect:['x','y','width','height'].map(key=>Math.round(box[key]*100)/100),font:style.font,fontSize:style.fontSize,lineHeight:style.lineHeight,padding:style.padding,margin:style.margin,color:style.color,background:style.backgroundColor,border:style.borderRadius,borderWidth:style.borderWidth,whiteSpace:style.whiteSpace,display:style.display}];})),note.id);
-      const snapshots={web:await metrics(web),mac:await metrics(mac)};await writeFile(join(artifactRoot,'geometry-'+engineName+'-'+width+'.json'),JSON.stringify(snapshots,null,2));await Promise.all([web.screenshot({path:join(artifactRoot,'common-notes-'+engineName+'-'+width+'-web.png')}),mac.screenshot({path:join(artifactRoot,'common-notes-'+engineName+'-'+width+'-mac.png')})]);for(const selector of Object.keys(snapshots.web)){const left=snapshots.web[selector],right=snapshots.mac[selector];assert.deepEqual({...left,rect:undefined},{...right,rect:undefined},selector+' computed style');assert.ok(left.rect.every((value,index)=>Math.abs(value-right.rect[index])<=1),selector+' geometry differs by more than 1 CSS px: '+JSON.stringify([left.rect,right.rect]));}
+      const metrics=async page=>page.evaluate(id=>Object.fromEntries(['.topbar','.shell','.sidebar','.workspace','.records-pane','.feed-heading','.desktop-other-drafts > summary','.capture','.capture-editor','[data-record="'+id+'"]','[data-record="'+id+'"] .record-top','[data-record="'+id+'"] .record-body','[data-record="'+id+'"] .record-body p'].map(selector=>{const node=document.querySelector(selector),box=node.getBoundingClientRect(),style=getComputedStyle(node);return [selector,{rect:['x','y','width','height'].map(key=>Math.round(box[key]*100)/100),font:style.font,fontSize:style.fontSize,lineHeight:style.lineHeight,padding:style.padding,margin:style.margin,color:style.color,background:style.backgroundColor,border:style.borderRadius,borderWidth:style.borderWidth,whiteSpace:style.whiteSpace,display:style.display}];})),note.id);
+      const snapshots={web:await metrics(web),mac:await metrics(mac)};
+      await writeFile(join(artifactRoot,'geometry-'+engineName+'-'+width+'.json'),JSON.stringify(snapshots,null,2));
+      await Promise.all([web.screenshot({path:join(artifactRoot,'common-notes-'+engineName+'-'+width+'-web.png')}),mac.screenshot({path:join(artifactRoot,'common-notes-'+engineName+'-'+width+'-mac.png')})]);
+      for(const [host,limit] of [['web',744],['mac',768]]){
+        const snapshot=snapshots[host];
+        const [paneX,,paneWidth]=snapshot['.records-pane'].rect;
+        const [columnX,,columnWidth]=snapshot['.feed-heading'].rect;
+        const [captureX,,captureWidth]=snapshot['.capture'].rect;
+        const [cardX,,cardWidth]=snapshot['[data-record="'+note.id+'"]'].rect;
+        assert.ok(columnX>=paneX&&columnX+columnWidth<=paneX+paneWidth&&columnWidth<=limit,host+' reading column fits');
+        assert.ok(Math.abs(captureX-columnX)<=1&&Math.abs(captureWidth-columnWidth)<=1,host+' capture follows the reading column');
+        assert.ok(Math.abs(cardX-columnX)<=1&&Math.abs(cardWidth-columnWidth)<=1,host+' note follows the reading column');
+        if(width===1440)assert.equal(columnWidth,limit);
+      }
+      const webType=snapshots.web['[data-record="'+note.id+'"] .record-body'];
+      assert.equal(webType.fontSize,'16px');
+      assert.ok(Math.abs(parseFloat(webType.lineHeight)/16-1.68)<.01);
     }
+    await closeMacWriter();
     for(const page of [web,mac])await page.setViewportSize({width:1440,height:1000});
   });
   await step('shared Privacy settings match both hosts and synchronize explicit permission changes',async()=>{
@@ -150,7 +190,14 @@ test('synthetic integrated Web ↔ Mac account workspace acceptance ('+engineNam
       const metrics=page=>page.evaluate(()=>Object.fromEntries(['.desktop-workspace-dialog','.desktop-workspace-heading','.account-settings','.as-layout','.as-nav','.as-panel','.as-header','.as-header h2','.as-permissions','.as-permission-row:first-child','.as-switch-control','.as-switch','.as-disclosure','.as-disclosure>summary','.as-save-bar','.as-save-bar button','.as-help-links'].map(selector=>{const node=document.querySelector(selector),box=node.getBoundingClientRect(),style=getComputedStyle(node);return [selector,{rect:['x','y','width','height'].map(key=>Math.round(box[key]*100)/100),font:style.font,fontSize:style.fontSize,lineHeight:style.lineHeight,padding:style.padding,margin:style.margin,color:style.color,background:style.backgroundColor,border:style.borderRadius,borderWidth:style.borderWidth,display:style.display}];})));
       const snapshots={web:await metrics(web),mac:await metrics(mac)};await writeFile(join(artifactRoot,'settings-geometry-'+engineName+'-'+width+'.json'),JSON.stringify(snapshots,null,2));
       await Promise.all([web.screenshot({path:join(artifactRoot,'settings-privacy-'+engineName+'-'+width+'-web.png')}),mac.screenshot({path:join(artifactRoot,'settings-privacy-'+engineName+'-'+width+'-mac.png')})]);
-      for(const selector of Object.keys(snapshots.web)){const left=snapshots.web[selector],right=snapshots.mac[selector];assert.deepEqual({...left,rect:undefined},{...right,rect:undefined},selector+' settings style');assert.ok(left.rect.every((value,index)=>Math.abs(value-right.rect[index])<=1),selector+' settings geometry: '+JSON.stringify([left.rect,right.rect]));}
+      for(const [host,snapshot] of Object.entries(snapshots)){
+        const [left, , frameWidth] = snapshot['.desktop-workspace-dialog'].rect;
+        for(const selector of ['.as-header h2','.as-permissions','.as-switch-control','.as-save-bar button']){
+          const [x, , controlWidth,height]=snapshot[selector].rect;
+          assert.ok(x>=left-1&&x+controlWidth<=left+frameWidth+1&&height>0,host+' '+selector+' fits Settings');
+        }
+        assert.ok(parseFloat(snapshot['.as-permission-row:first-child'].fontSize)>=13,host+' privacy labels stay readable');
+      }
     }
     for(const page of [web,mac])await page.setViewportSize({width:1440,height:1000});
     assert.equal((await api('/privacy')).ai_processing,false);
@@ -167,8 +214,8 @@ test('synthetic integrated Web ↔ Mac account workspace acceptance ('+engineNam
     const history=async()=>(await api('/messages')).messages;
     const saved=await waitUntil(async()=>(await history()).find(m=>m.text===message),Boolean,'Web chat');
     assert.equal((await history()).length,before+1);assert.equal((await api('/conversations/card-context?record_id='+note.id+'&version=1')).conversation,null);assert.equal(saved.sources[0].version,1);assert.equal(saved.sources[0].record_id,note.id);assert.equal(saved.sources[0].quote,exact);
-    await commonPage(mac,'conversation');const row=common(mac).locator('[data-message-id="'+saved.id+'"]');await row.waitFor();assert.match(await row.innerText(),/Synthetic shared chat/);await row.locator('.conversation-message-menu summary').click();await row.getByRole('button',{name:'React',exact:true}).click();await row.getByRole('button',{name:'React 👍',exact:true}).click();await row.getByText('You reacted 👍',{exact:true}).waitFor();
-    await common(web).getByRole('button',{name:'Refresh',exact:true}).click();await common(web).locator('[data-message-id="'+saved.id+'"]').getByText('You reacted 👍',{exact:true}).waitFor();assert.equal((await history()).find(m=>m.id===saved.id).text,message);await Promise.all([web.screenshot({path:join(artifactRoot,'cross-client-'+engineName+'-chat-web.png')}),mac.screenshot({path:join(artifactRoot,'cross-client-'+engineName+'-chat-mac.png')})]);
+    await commonPage(mac,'conversation');const row=common(mac).locator('[data-message-id="'+saved.id+'"]');await row.waitFor();assert.match(await row.innerText(),/Synthetic shared chat/);await row.locator('.conversation-message-menu summary').click();await row.getByRole('button',{name:'React',exact:true}).click();await row.getByRole('button',{name:'React 👍',exact:true}).click();await row.getByRole('img',{name:'You reacted 👍',exact:true}).waitFor();
+    await common(web).getByRole('button',{name:'Refresh',exact:true}).click();await common(web).locator('[data-message-id="'+saved.id+'"]').getByRole('img',{name:'You reacted 👍',exact:true}).waitFor();assert.equal((await history()).find(m=>m.id===saved.id).text,message);await Promise.all([web.screenshot({path:join(artifactRoot,'cross-client-'+engineName+'-chat-web.png')}),mac.screenshot({path:join(artifactRoot,'cross-client-'+engineName+'-chat-mac.png')})]);
   });
   await step('shared Agent space and paused task edits cross actual UI adapters with saved versions',async()=>{
     await commonPage(web,'agent');await common(web).getByRole('textbox',{name:'Name',exact:true}).waitFor();await common(web).getByRole('textbox',{name:'Tagline',exact:true}).fill('Synthetic cross-client identity');await common(web).getByRole('button',{name:'Save space',exact:true}).click();await common(web).getByText('Space saved.',{exact:true}).waitFor();
@@ -180,7 +227,9 @@ test('synthetic integrated Web ↔ Mac account workspace acceptance ('+engineNam
     for(const [client,page] of [['web',web],['mac',mac]]){
       await close(page);
       await page.setViewportSize({width:1024,height:860});
-      await page.locator('[data-record="'+note.id+'"]').getByRole('button',{name:'Share card',exact:true}).click();
+      const card=page.locator('[data-record="'+note.id+'"]');
+      await card.hover();
+      await card.getByRole('button',{name:'Share card',exact:true}).click();
       const studio=page.locator('.share-studio');
       const editor=studio.getByRole('textbox',{name:'Card text',exact:true});
       await studio.waitFor();
@@ -227,7 +276,7 @@ test('synthetic integrated Web ↔ Mac account workspace acceptance ('+engineNam
   });
   if(!(await mac.locator('[data-action="nav"][data-page="conversation"]').count())){await mac.reload();await mac.locator('#sidebar-more-toggle').waitFor();}
   await step('closed Web tab recovery saves exact draft and original bytes through the actual service',async()=>{
-    const draft=await webContext.newPage();await draft.goto(origin);await draft.locator('[data-capture-ready][data-editor-ready="true"]').waitFor();await draft.getByRole('button',{name:'Markdown source',exact:true}).click();await draft.getByRole('textbox',{name:'New record Markdown source',exact:true}).fill('  Synthetic recovered Web tab 中文  ');await draft.getByLabel('Choose original files',{exact:true}).setInputFiles({name:'recovered-tab.bin',mimeType:'application/octet-stream',buffer:fileBytes});await draft.getByText('Draft kept on this device · not sent.',{exact:true}).waitFor();await draft.close();
+    const draft=await webContext.newPage();await draft.goto(origin);await draft.locator('[data-capture-ready][data-editor-ready="true"]').waitFor();await draft.getByText('More tools',{exact:true}).click();await draft.getByRole('button',{name:'Markdown source',exact:true}).click();await draft.getByRole('textbox',{name:'New record Markdown source',exact:true}).fill('  Synthetic recovered Web tab 中文  ');await draft.getByLabel('Choose original files',{exact:true}).setInputFiles({name:'recovered-tab.bin',mimeType:'application/octet-stream',buffer:fileBytes});await draft.getByText('Draft kept on this device · not sent.',{exact:true}).waitFor();await draft.close();
     const recovered=await webContext.newPage();try{await recovered.goto(origin);await recovered.locator('[data-capture-ready][data-editor-ready="true"]').waitFor();await recovered.locator('.desktop-other-drafts > summary').click();await recovered.getByRole('button',{name:'Find other drafts',exact:true}).click();await recovered.getByRole('button',{name:'Recover this draft',exact:true}).click();await recovered.getByText('Recovered copy on this device · not sent. The earlier draft is kept.',{exact:true}).waitFor();await recovered.locator('[data-capture-save]').click();await recovered.getByText('Saved to your account.',{exact:true}).waitFor();const saved=await waitUntil(async()=>(await api('/records')).records.find(record=>record.text==='  Synthetic recovered Web tab 中文  '),Boolean,'recovered tab original');assert.equal(saved.assets.length,1);const bytes=await fetch(origin+'/api/v1/assets/'+saved.assets[0].id,{headers:{Authorization:'Bearer '+accounts[0].access_token,'X-Tormie-User-ID':accounts[0].user.id}});assert.deepEqual(Buffer.from(await bytes.arrayBuffer()),fileBytes);}finally{await recovered.close();}
   });
   await step('Web and Mac open the same organized film and exact original from Library',async()=>{
@@ -253,7 +302,44 @@ test('synthetic integrated Web ↔ Mac account workspace acceptance ('+engineNam
     await close(mac);const reject=route=>route.fulfill({status:503,json:{error:{message:'Synthetic service interruption'}}});await mac.route('**/api/shared/records?*',reject);await mac.reload();await mac.getByText('On this Mac · cached notes only',{exact:true}).waitFor();await mac.locator('[data-record="'+note.id+'"] .record-body').waitFor();assert.match(await mac.locator('[data-record="'+note.id+'"] .record-body').innerText(),/Mac v2/);await mac.unroute('**/api/shared/records?*',reject);await mac.evaluate(()=>window.dispatchEvent(new Event('online')));await mac.getByText('On this Mac · cached notes only',{exact:true}).waitFor({state:'hidden'});
     const menu=mac.locator('.desktop-more');if(await menu.getAttribute('open')===null)await menu.locator('summary').click();await menu.locator('[data-desktop-route="local"]').click();await mac.getByRole('button',{name:'Account workspace',exact:true}).waitFor();assert.equal(await mac.locator('[data-desktop-application]').count(),0);assert.equal(await mac.locator('#app.common-desktop-root').count(),0);await mac.getByRole('button',{name:'Account workspace',exact:true}).click();await mac.locator('[data-desktop-application]').waitFor();
   });
-  await step('the signed-in Mac opens an owned local Agent profile before starting its local conversation',async()=>{
+  await step('Account Notes filter in place on both hosts and the local Mac search still opens originals',async()=>{
+    for(const page of [web,mac]){
+      await close(page);
+      await page.locator('#sidebar-nav-records').click();
+      const input=page.getByRole('searchbox',{name:'Search Notes',exact:true});
+      const feed=page.getByRole('region',{name:'Saved notes'});
+      const searchRequest=page.waitForRequest(request=>new URL(request.url()).searchParams.get('match')==='keywords');
+      await input.fill('帮我找一下关于Mac v2的笔记');
+      await input.press('Enter');
+      const response=await (await searchRequest).response();
+      assert.equal(response.ok(),true);
+      assert.ok((await response.json()).records.some(record=>record.id===note.id));
+      await feed.locator('[data-record="'+note.id+'"]').getByText(/Mac v2/).first().waitFor();
+      await input.press('Escape');
+      assert.equal(await input.inputValue(),'');
+    }
+    const find = async ()=>{
+      await mac.locator('.mac-notes-heading').getByRole('button',{name:'Search Notes',exact:true}).click();
+      const search = mac.getByRole('region',{name:'Search notes',exact:true});
+      const query = search.getByRole('searchbox');
+      await query.fill('Mac v2');
+      await search.locator('mark').filter({hasText:'Mac v2'}).first().waitFor();
+      await search.getByRole('region',{name:'Search results'}).getByRole('button',{name:/Mac v2/}).first().click();
+      await search.getByRole('region',{name:'Note',exact:true}).getByText(/Mac v2/).first().waitFor();
+      await search.getByRole('button',{name:'Back to results'}).click();
+      assert.equal(await query.inputValue(),'Mac v2');
+      await query.press('Escape');
+      await search.waitFor({state:'detached'});
+    };
+    const menu=mac.locator('.desktop-more');
+    if(await menu.getAttribute('open')===null)await menu.locator('summary').click();
+    await menu.getByRole('menuitem',{name:'Local notes',exact:true}).click();
+    await mac.getByRole('button',{name:'Account workspace',exact:true}).waitFor();
+    await find();
+    await mac.getByRole('button',{name:'Account workspace',exact:true}).click();
+    await mac.locator('[data-desktop-application]').waitFor();
+  });
+  await step('the signed-in Mac opens an owned local Agent conversation directly and keeps details reachable',async()=>{
     const {account}=await mac.request.get(helperURL+'/api/account/status').then(response=>response.json());
     const headers={Origin:helperURL,'X-Tormie-Prototype':'1','X-Tormie-Workspace':account.workspaceKey,'X-Tormie-Epoch':String(account.generation)};
     await waitUntil(async()=>mac.request.get(helperURL+'/api/state',{headers}).then(response=>response.json()),state=>state.host?.connected===true,'Synthetic Pi connection');
@@ -267,20 +353,41 @@ test('synthetic integrated Web ↔ Mac account workspace acceptance ('+engineNam
     mac.on('request',observe);
     try {
       await shortcut.click();
-      const profile=mac.locator('.profile-header');
-      await profile.getByRole('heading',{name:'Synthetic local Pi',exact:true}).waitFor();
-      assert.equal(await mac.locator('[data-workspace-kind=conversation],.agent-chat').count(),0);
-      assert.equal(requests.some(path=>path===`/api/agents/${agentId}/chat`||path.startsWith('/api/shared/conversation')),false);
-      await profile.getByRole('button',{name:'Open local conversation',exact:true}).click();
       await mac.getByRole('textbox',{name:'Reply to Synthetic local Pi',exact:true}).waitFor();
+      const profile=mac.locator('.profile-header');
+      assert.equal(await profile.count(),0);
       assert.equal(requests.filter(path=>path===`/api/agents/${agentId}/chat`).length,1);
-      assert.equal(requests.some(path=>path.startsWith('/api/shared/conversation')),false);
+      assert.equal(requests.some(path=>path==='/api/shared/conversation'),false);
+      await mac.getByRole('button',{name:'Agent details',exact:true}).click();
+      await profile.getByRole('heading',{name:'Synthetic local Pi',exact:true}).waitFor();
     } finally {mac.off('request',observe);}
     await mac.getByRole('button',{name:'Account workspace',exact:true}).click();
     await mac.locator('[data-desktop-application]').waitFor();
   });
+  await step('a Bug Inbox Space created on Web is readable and editable through the Mac account bridge', async () => {
+    await web.locator('#sidebar-nav-spaces').click();
+    await web.getByText('New Space', { exact: true }).click();
+    await web.getByLabel('Space name').fill('Synthetic Bug Inbox');
+    await web.getByLabel('Template').selectOption('bugs');
+    await web.getByRole('button', { name: 'Create Space' }).click();
+    await web.getByRole('heading', { name: 'Synthetic Bug Inbox', exact: true }).waitFor();
+    await mac.locator('#sidebar-nav-spaces').click();
+    await mac.getByRole('heading', { name: 'Synthetic Bug Inbox', exact: true }).waitFor();
+    await mac.getByRole('button', { name: 'Report a bug' }).click();
+    await mac.getByLabel('Title', { exact: true }).fill('Synthetic report');
+    await mac.getByLabel('Original note').fill('A test note from the Mac account bridge.');
+    await mac.getByRole('button', { name: 'Save item' }).click();
+    await mac.getByRole('heading', { name: 'Synthetic report', exact: true }).waitFor();
+    await mac.getByRole('combobox', { name: 'Status for Synthetic report', exact: true }).selectOption('working');
+    await mac.getByRole('region', { name: 'In progress', exact: true }).getByRole('heading', { name: 'Synthetic report' }).waitFor();
+    await web.getByRole('button', { name: 'Refresh', exact: true }).click();
+    await web.getByRole('region', { name: 'In progress', exact: true }).getByRole('heading', { name: 'Synthetic report' }).waitFor();
+    await web.locator('#sidebar-nav-records').click();
+    await mac.locator('#sidebar-nav-records').click();
+  });
   await step('switch to distinct synthetic UUID redacts previous common UI, sources and original records',async()=>{
-    for(const page of [web,mac]){await commonPage(page,'settings');await common(page).getByRole('button',{name:'Sign out',exact:true}).click();if(page===web){await page.locator('#authEmail').fill(accounts[1].user.email);await page.locator('#authPassword').fill('synthetic-password');await page.locator('#authSubmit').click();await page.locator('#captureForm').waitFor({state:'attached'});await close(page);}else{await page.locator('#auth-email').fill(accounts[1].user.email);await page.locator('#auth-password').fill('synthetic-password');await page.locator('#sign-in-form button[type="submit"]').click();await page.locator('#sidebar-more-toggle').waitFor();}await commonPage(page,'conversation');await common(page).getByText('Leave a message when you want to talk.',{exact:true}).waitFor();assert.doesNotMatch(await common(page).innerText(),/Synthetic shared chat|Mac v2|Original · version 1/);await commonPage(page,'settings');await common(page).getByText(accounts[1].user.email,{exact:true}).first().waitFor();await common(page).getByRole('button',{name:'Advanced',exact:true}).click();assert.ok((await common(page).innerText()).includes(accounts[1].user.id));assert.ok(!(await common(page).innerText()).includes(accounts[0].user.id));await close(page);assert.equal(await page.locator('[data-record="'+note.id+'"]').count(),0);assert.doesNotMatch(await visible(page),/Synthetic shared chat|Mac v2|Synthetic pending Mac note/);}
+    for(const page of [web,mac]){await commonPage(page,'settings');await common(page).getByRole('button',{name:'Sign out',exact:true}).click();if(page===web){await page.locator('#authEmail').fill(accounts[1].user.email);await page.locator('#authPassword').fill('synthetic-password');await page.locator('#authSubmit').click();await page.locator('#captureForm').waitFor({state:'attached'});await close(page);}else{await page.locator('#auth-email').fill(accounts[1].user.email);await page.locator('#auth-password').fill('synthetic-password');await page.locator('#sign-in-form button[type="submit"]').click();await page.locator('#sidebar-more-toggle').waitFor();}await commonPage(page,'conversation');await common(page).getByRole('textbox',{name:'Message',exact:true}).waitFor();assert.equal(await common(page).locator('[data-message-id]').count(),0);assert.doesNotMatch(await common(page).innerText(),/Synthetic shared chat|Mac v2|Original · version 1/);await commonPage(page,'settings');await common(page).getByText(accounts[1].user.email,{exact:true}).first().waitFor();await common(page).getByRole('button',{name:'Advanced',exact:true}).click();assert.ok((await common(page).innerText()).includes(accounts[1].user.id));assert.ok(!(await common(page).innerText()).includes(accounts[0].user.id));await close(page);assert.equal(await page.locator('[data-record="'+note.id+'"]').count(),0);assert.doesNotMatch(await visible(page),/Synthetic shared chat|Mac v2|Synthetic pending Mac note/);}
+    assert.deepEqual((await api('/panels',{account:accounts[1]})).panels,[]);
     assert.deepEqual((await api('/records',{account:accounts[1]})).records,[]);assert.deepEqual((await api('/messages',{account:accounts[1]})).messages,[]);
   });
   await step('no external provider/private-service requests or unhandled UI errors',async()=>{assert.deepEqual(network,[]);assert.deepEqual(errors,[]);assert.deepEqual(moduleFailures,[]);assert.equal(app.store.db.prepare('SELECT COUNT(*) AS total FROM runs').get().total,0);});

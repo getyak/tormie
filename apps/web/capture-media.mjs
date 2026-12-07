@@ -14,6 +14,19 @@ function transferredFiles(data) {
   return files.length ? files : Array.from(data?.items || []).filter(item => item.kind === 'file').map(item => item.getAsFile?.()).filter(Boolean);
 }
 
+function weChatImageReference(value) {
+  if (typeof value !== 'string' || value.length > 4096 || /[\r\n\0]/.test(value)) return '';
+  let path = value;
+  if (value.startsWith('file://')) {
+    try {
+      const url = new URL(value);
+      if (url.host || url.username || url.password || url.search || url.hash) return '';
+      path = decodeURIComponent(url.pathname);
+    } catch { return ''; }
+  }
+  return /^\/Users\/[^/]+\/Library\/Containers\/com\.tencent\.xinWeChat\/Data\/Documents\/xwechat_files\/[^/]+\/temp\/RWTemp\/.+\.(?:jpe?g|png|gif|webp|heic|heif|tiff?|bmp|avif)$/i.test(path) ? value : '';
+}
+
 function relayRichCaption(event) {
   const target = event.target, editor = target?.closest?.('[contenteditable="true"]');
   const document = editor?.ownerDocument, view = document?.defaultView;
@@ -53,24 +66,25 @@ export function recordingMimeType({video=false}={}) {
   return candidates.find(type=>globalThis.MediaRecorder?.isTypeSupported?.(type));
 }
 
-export function createCaptureMedia({ request, getIdentity, onChange = () => {}, onError = () => {}, drafts, draftKey = 'capture-media', liveCaptions = null, exportFile, deferTranscription = false, compact = false, toolbar = null } = {}) {
+export function createCaptureMedia({ request, getIdentity, onChange = () => {}, onError = () => {}, drafts, draftKey = 'capture-media', liveCaptions = null, exportFile, deferTranscription = false, compact = false, toolbar = null, readPastedImage = null } = {}) {
   if (typeof request !== 'function' || typeof getIdentity !== 'function') throw new TypeError('Capture requires an account request and identity.');
   drafts ||= new WorkspaceDrafts({ getIdentity });
   let identity = workspaceIdentity(getIdentity()), epoch = 0, disposed = false;
   let items = [], root = null, unbindRoot = null, status = '', recording = null, permission = null;
   let persistQueue = Promise.resolve(), liveEnabled = false, caption = '';
+  const liveCaptionDescription = toolbar ? 'capture-live-caption-' + id() : null;
   const jobs = new Map(), urls = new Map(), savedTranscriptKeys = new Map();
   const handledTransfers = new WeakSet(), inputBindings = new Set();
   const owner = () => workspaceIdentity(getIdentity());
   const current = (bound, generation = epoch) => !disposed && generation === epoch && identityKey(bound) === identityKey(owner());
-  function emit() { render(); onChange(attachments(), { status, recording: !!recording, pendingPermission: !!permission, caption, identity }); }
+  function emit() { render(); onChange(attachments(), { status, recording: !!recording, pendingPermission: !!permission, pendingPaste: pendingPastes.size > 0, caption, identity }); }
   function fail(error) { if (disposed) return; status = error.message || 'This action did not complete. Original files are retained.'; onError(error); emit(); }
   function revokeURLs() { for (const url of urls.values()) URL.revokeObjectURL(url); urls.clear(); }
   function abortJobs() { for (const job of jobs.values()) job.abort(); jobs.clear(); }
   function refreshIdentity() {
     const next = owner();
     if (identityKey(next) === identityKey(identity)) return !!next && !disposed;
-    epoch++; permission = null; abortJobs(); cancelActiveRecording(true); revokeURLs();
+    epoch++; pendingPastes.clear(); permission = null; abortJobs(); cancelActiveRecording(true); revokeURLs();
     items = []; savedTranscriptKeys.clear(); identity = next; caption = ''; status = ''; liveEnabled = false; emit();
     return !!next && !disposed;
   }
@@ -82,19 +96,19 @@ export function createCaptureMedia({ request, getIdentity, onChange = () => {}, 
     const task = persistQueue.catch(() => {}).then(async () => {
       if (!bound) throw problem('draft_identity', 'Sign in before retaining an original.');
       if (!current(bound, generation)) throw problem('draft_identity', 'The account changed. The previous draft stays with its account.');
-      await storage.save(draftKey, { version: 1, attachments: snapshot, updatedAt: new Date().toISOString() });
+      await storage.save(draftKey, { version: 1, key: id(), attachments: snapshot, updatedAt: new Date().toISOString() });
       if (!current(bound, generation)) throw problem('draft_identity', 'The account changed. Reopen the original account to recover its draft.');
       for (const item of items) if (snapshot.some(saved => saved.id === item.id)) item.durable = true;
     });
     persistQueue = task;
     await task;
   }
-  const selecting=new Set();
+  const selecting=new Set(), pendingPastes=new Set();
   function selectFiles(files) {
     const task=retainFiles(files);selecting.add(task);
     return task.finally(()=>selecting.delete(task));
   }
-  async function settle(){await Promise.all([...selecting]);await persistQueue;}
+  async function settle(){await Promise.all([...selecting, ...pendingPastes]);await persistQueue;}
   async function retainFiles(files) {
     if (!refreshIdentity()) return fail(problem('draft_identity', 'Sign in before selecting original files.'));
     const bound = identity, generation = epoch;
@@ -137,7 +151,32 @@ export function createCaptureMedia({ request, getIdentity, onChange = () => {}, 
     selectFiles(files);
     return true;
   }
-  function handlePaste(event) { return receiveTransfer(event, event?.clipboardData, true); }
+  function handlePaste(event) {
+    if (!event || disposed || event.defaultPrevented || event.isComposing || handledTransfers.has(event)) return false;
+    const data = event.clipboardData;
+    const reference = weChatImageReference(data?.getData?.('text/plain'));
+    if (!reference) return receiveTransfer(event, data, true);
+    const files = transferredFiles(data), hasImage = files.some(file => file.size && file.type.startsWith('image/'));
+    if (!readPastedImage || !event.isTrusted) return receiveTransfer(event, data, !hasImage);
+
+    event.preventDefault(); handledTransfers.add(event);
+    if (!refreshIdentity()) { fail(problem('draft_identity', 'Sign in before pasting an image.')); return true; }
+    const bound = identity, generation = epoch;
+    const task = (async () => {
+      try {
+        const image = await readPastedImage(reference);
+        if (current(bound, generation)) await retainFiles([image]);
+      } catch (error) {
+        if (!current(bound, generation)) return;
+        if (hasImage) await retainFiles(files.filter(file => file.size));
+        else fail(error);
+      }
+    })();
+    pendingPastes.add(task);
+    status = 'Reading pasted image…'; emit();
+    task.finally(() => { pendingPastes.delete(task); if (current(bound, generation)) emit(); });
+    return true;
+  }
   function handleDrop(event) { return receiveTransfer(event, event?.dataTransfer); }
   function handleDragOver(event) {
     const data = event?.dataTransfer;
@@ -149,11 +188,11 @@ export function createCaptureMedia({ request, getIdentity, onChange = () => {}, 
   /** Bind the existing composer or its form. Returns an idempotent cleanup.
    * Paste/drop retain local originals only; Send remains the authority boundary.
    */
-  function bindInput(element) {
+  function bindInput(element, {canReceive=()=>true}={}) {
     if (!element?.addEventListener || disposed) return () => {};
     let composing = false;
     const receive = handler => event => {
-      if (composing || !handler(event)) return;
+      if (composing || !canReceive() || !handler(event)) return;
       if (event.type === 'paste' && !event.defaultPrevented && relayRichCaption(event)) return;
       if (event.defaultPrevented) event.stopPropagation();
     };
@@ -166,18 +205,18 @@ export function createCaptureMedia({ request, getIdentity, onChange = () => {}, 
     const unbind = () => { for (const [name, handler] of Object.entries(listeners)) element.removeEventListener(name, handler, options); inputBindings.delete(unbind); };
     inputBindings.add(unbind); return unbind;
   }
-  async function restore({ merge = false } = {}) {
+  async function restore({ merge = false, strict = false, savedDraft } = {}) {
     if (!refreshIdentity()) return [];
     const bound = identity, generation = epoch;
     try {
-      const value = await drafts.read(draftKey);
+      const value = savedDraft ?? await drafts.read(draftKey);
       if (!current(bound, generation)) { refreshIdentity(); return []; }
       const recovered = value?.attachments || [];
       if (!Array.isArray(recovered) || recovered.some(item => !(item.blob instanceof Blob) || !item.blob.size || typeof item.id !== 'string' || typeof item.key !== 'string' || typeof item.filename !== 'string' || typeof item.mime !== 'string' || typeof item.transcriptionKey !== 'string')) throw problem('draft_invalid', 'This local draft could not be recovered. Keep its original files in device storage.');
       if (merge) items = [...recovered.filter(item => !items.some(current => current.id === item.id)).map(item => ({ ...item, durable: true })), ...items];
       else { revokeURLs(); items = recovered.map(item => ({ ...item, durable: true })); }
       status = items.length ? 'Recovered original draft on this device · not sent.' : ''; emit(); return attachments();
-    } catch (error) { if (current(bound, generation)) fail(error); else refreshIdentity(); return []; }
+    } catch (error) { if (current(bound, generation)) { fail(error); if (strict) throw error; } else refreshIdentity(); return []; }
   }
   async function removeMany(itemIds) {
     if (!refreshIdentity()) return;
@@ -195,14 +234,14 @@ export function createCaptureMedia({ request, getIdentity, onChange = () => {}, 
     const bound = identity, generation = epoch;
     try { await removeMany([itemId]); } catch (error) { if (current(bound, generation)) fail(error); }
   }
-  async function clear() {
+  async function clear({ strict = false } = {}) {
     if (!refreshIdentity()) return;
     epoch++; abortJobs(); cancelActiveRecording(false); revokeURLs(); items = []; caption = ''; status = ''; emit();
     // Serialize behind any older snapshot so a delayed write cannot resurrect it.
     const bound = identity, generation = epoch;
     const task = persistQueue.catch(() => {}).then(async () => { if (current(bound, generation)) await drafts.remove(draftKey); });
     persistQueue = task;
-    try { await task; } catch (error) { if (current(bound, generation)) fail(error); }
+    try { await task; } catch (error) { if (current(bound, generation)) { fail(error); if (strict) throw error; } }
   }
   async function processOriginal(itemId, action, { again = false } = {}) {
     if (!refreshIdentity()) return null;
@@ -273,7 +312,7 @@ export function createCaptureMedia({ request, getIdentity, onChange = () => {}, 
     finally { if (jobs.get(slot) === controller) jobs.delete(slot); }
   }
   let recordAction='voice';
-  async function startRecording({ video = false } = {}) {
+  async function startRecording({ video = false, live = liveEnabled } = {}) {
     if (!refreshIdentity() || recording || permission || disposed) return;
     if (items.length >= 20) return fail(problem('capture_limit', 'Remove an attachment before recording another original.'));
     const bound = identity, generation = epoch, token = {};
@@ -292,13 +331,13 @@ export function createCaptureMedia({ request, getIdentity, onChange = () => {}, 
       if (typeof MediaRecorder !== 'function') throw problem('capture_unavailable', 'Recording is unavailable here. Choose an original file instead.');
       const mimeType = recordingMimeType({video});
       const recorder = new MediaRecorder(stream, mimeType ? { mimeType } : undefined);
-      const session = { recorder, stream, bound, generation, chunks: [], cancelled: false, stopped: false, done: null, captionController: new AbortController(), bridge: null };
+      const session = { recorder, stream, bound, generation, chunks: [], cancelled: false, stopped: false, done: null, captionController: new AbortController(), bridge: null, startedAt: performance.now(), clock: null };
       recording = session; permission = null; caption = '';
       session.done = new Promise(resolve => {
         recorder.ondataavailable = event => { if (event.data?.size) session.chunks.push(event.data); };
         recorder.onerror = () => { status = 'Recording was interrupted. Finish to keep the available original.'; emit(); };
         recorder.onstop = async () => {
-          session.stopped = true; stopTracks(stream); session.bridge?.finish?.(); session.captionController.abort();
+          session.stopped = true; clearInterval(session.clock); stopTracks(stream); session.bridge?.finish?.(); session.captionController.abort();
           if (recording === session) recording = null;
           const blob = new Blob(session.chunks, { type: recorder.mimeType || (video ? 'video/webm' : 'audio/webm') });
           if (!session.cancelled && !blob.size && current(bound, generation)) fail(problem('capture_empty', 'No recording bytes were captured. Try recording again or choose an original file.'));
@@ -322,8 +361,11 @@ export function createCaptureMedia({ request, getIdentity, onChange = () => {}, 
           resolve();
         };
       });
-      recorder.start(250); status = video ? 'Recording video · Finish keeps the original draft.' : 'Recording voice · Finish keeps the original draft.'; emit();
-      if (liveEnabled && liveCaptions?.enabled && typeof liveCaptions.start === 'function') {
+      recorder.start(250);
+      if (toolbar) session.clock = setInterval(() => updateRecordingClock(session), 1000);
+      status = toolbar ? '' : video ? 'Recording video · Finish keeps the original draft.' : 'Recording voice · Finish keeps the original draft.';
+      emit();
+      if (live && liveCaptions?.enabled && typeof liveCaptions.start === 'function') {
         Promise.resolve(liveCaptions.start({ stream, identity: bound, signal: session.captionController.signal,
           onCaption: text => { if (current(bound, generation) && recording === session && !session.stopped) { caption = String(text?.text ?? text ?? ''); emit(); } },
           onError: () => { if (current(bound, generation) && recording === session) { status = 'Live text is unavailable. Original recording continues.'; emit(); } },
@@ -346,18 +388,25 @@ export function createCaptureMedia({ request, getIdentity, onChange = () => {}, 
   }
   function cancelActiveRecording(preserveOriginal) {
     const session = recording; if (!session) return;
-    session.cancelled = !preserveOriginal; session.captionController.abort(); session.bridge?.cancel?.();
+    session.cancelled = !preserveOriginal; clearInterval(session.clock); session.captionController.abort(); session.bridge?.cancel?.();
     if (session.recorder.state !== 'inactive') session.recorder.stop(); stopTracks(session.stream);
   }
   function cancelRecording() { permission = null; cancelActiveRecording(false); caption = ''; status = 'Recording cancelled.'; emit(); }
   function element(tag, text, properties = {}) { const node = document.createElement(tag); if (text) node.textContent = text; Object.assign(node, properties); return node; }
   function button(text, action, disabled = false) { const node = element('button', text, { type: 'button', disabled, className: 'quiet-button' }); node.onclick = action; return node; }
-  const toolStrip=toolbar?.root;
+  const toolStrip=toolbar?.root, moreTools=toolbar?.secondaryRoot;
+  const canUseLiveText=liveCaptions?.enabled && typeof liveCaptions.start==='function';
+  function updateRecordingClock(session) {
+    const clock = root?.querySelector('[data-recording-clock]');
+    if (session !== recording || !clock) return;
+    const seconds = Math.floor((performance.now() - session.startedAt) / 1000);
+    clock.textContent = Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0');
+  }
   function render() {
     if (!root || disposed) return;
     const activeElement=document.activeElement;
     const focused = root.contains(activeElement) ? activeElement.dataset.focusKey : null;
-    const toolbarFocus=toolStrip?.contains(activeElement)?activeElement.dataset.mediaAction:null;
+    const toolbarFocus=toolStrip?.contains(activeElement)||moreTools?.contains(activeElement)?activeElement.dataset.mediaAction:null;
     root.replaceChildren(); root.classList.add('capture-media');
     const controls = element('div', '', { className: 'capture-media-controls' });
     const picker = element('input', '', { type: 'file', multiple: true, hidden: true });
@@ -365,10 +414,13 @@ export function createCaptureMedia({ request, getIdentity, onChange = () => {}, 
     const camera = element('input', '', { type: 'file', accept: 'image/*', hidden: true }); camera.setAttribute('capture', 'environment'); camera.setAttribute('aria-label', 'Take or choose a photo'); camera.onchange = () => { const files = [...camera.files]; camera.value = ''; selectFiles(files); };
     const idle = !recording && !permission;
     const actions = [
-      ['files','Add files','paperclip',() => picker.click(),!identity],
+      ['files',moreTools&&!toolbar?.mac?'Attach file':'Add files','paperclip',() => picker.click(),!identity],
       ['photo','Photo','camera',() => camera.click(),!identity],
-      ['voice','Record voice','mic',() => startRecording(),!idle || !identity],
-      ['video','Record video','video',() => startRecording({ video: true }),!idle || !identity],
+      ['voice',moreTools&&!toolbar?.mac?'Record audio':'Record voice','mic',() => startRecording({ live: toolbar ? false : liveEnabled }),!idle || !identity],
+      ['video','Record video','video',() => {
+        void startRecording({ video: true, live: toolbar ? false : liveEnabled });
+        toolbar?.onSecondaryRecording?.();
+      },!idle || !identity],
     ];
     const buttons=actions.map(([key,label,symbol,action,disabled])=>{
       const control=button(label,action,disabled);
@@ -381,18 +433,47 @@ export function createCaptureMedia({ request, getIdentity, onChange = () => {}, 
       }
       return control;
     });
-    if(toolStrip)toolStrip.replaceChildren(...buttons);
+    if(moreTools){
+      const [files,photo,voice,video]=buttons;
+      toolStrip.replaceChildren(files,voice);
+      moreTools.replaceChildren(photo,video);
+      if (canUseLiveText) {
+        const description = element('span', 'Sends recording audio to Doubao for a live preview.', { id: liveCaptionDescription });
+        const option = element('div', '', { className: 'capture-live-caption-option' });
+        for (const [key, label] of [['voice', 'Record with live captions'], ['video', 'Record video with live captions']]) {
+          const live = button(label, () => {
+            void startRecording({ video: key === 'video', live: true });
+            toolbar.onSecondaryRecording?.();
+          }, !idle || !identity);
+          live.dataset.mediaAction = key + '-live';
+          live.setAttribute('aria-describedby', liveCaptionDescription);
+          option.append(live);
+        }
+        option.append(description);
+        moreTools.append(option);
+      }
+    }else if(toolStrip)toolStrip.replaceChildren(...buttons);
     else controls.append(...buttons);
     controls.append(picker,camera);
     if (!idle) {
       const finish=button('Finish recording',() => stopRecording()),cancel=button('Cancel recording',cancelRecording);
       finish.dataset.focusKey='finish-recording';cancel.dataset.focusKey='cancel-recording';
-      controls.append(finish,cancel);
+      if (toolbar && recording) {
+        const indicator = element('span', 'Recording ', { className: 'capture-recording-indicator' });
+        const clock = element('time', '', { className: 'capture-recording-clock' });
+        clock.dataset.recordingClock = '';
+        indicator.append(clock);
+        controls.append(indicator);
+      }
+      if (toolbar) finish.classList.add('capture-finish-recording');
+      if (recording || !toolbar) controls.append(finish);
+      controls.append(cancel);
     }
-    if (liveCaptions?.enabled && typeof liveCaptions.start === 'function') {
+    if (canUseLiveText && !toolbar) {
       const label = element('label'), checkbox = element('input', '', { type: 'checkbox', checked: liveEnabled, disabled: !idle }); checkbox.onchange = () => { liveEnabled = checkbox.checked; }; label.append(checkbox, document.createTextNode(' Live text (sends microphone audio)')); controls.append(label);
     }
     root.append(compact ? picker : controls);
+    if (recording && toolbar) updateRecordingClock(recording);
     if (status && !compact) { const feedback = element('p', status, { className: 'capture-media-status' }); feedback.setAttribute('role', 'status'); root.append(feedback); }
     if (caption) { const preview = element('p', 'Live text preview · ' + caption); preview.setAttribute('aria-live', 'polite'); root.append(preview); }
     const list = element('ul', '', { className: 'capture-media-originals' }); list.setAttribute('aria-label', 'Unsent original files');
@@ -400,7 +481,15 @@ export function createCaptureMedia({ request, getIdentity, onChange = () => {}, 
       const row = element('li'), name = element('span', item.filename, { className: 'capture-media-filename' }); row.append(name);
       let url = urls.get(item.id); if (!url) { url = URL.createObjectURL(item.blob); urls.set(item.id, url); }
       const type = mediaType(item.mime);
-      if (type === 'image') row.append(element('img', '', { src: url, alt: item.filename }));
+      if (type === 'image') {
+        const photo = element('img', '', { src: url, alt: item.filename });
+        if (toolStrip) {
+          row.dataset.capturePhoto = '';
+          row.prepend(photo);
+        } else {
+          row.append(photo);
+        }
+      }
       if (type === 'audio' || type === 'video') { const preview = element(type, '', { src: url, controls: true, preload: 'metadata' }); preview.setAttribute('aria-label', 'Original ' + type + ': ' + item.filename); row.append(preview); }
       if(exportFile){const bound=identity,generation=epoch;row.append(button('Download original',async()=>{if(!current(bound,generation))return;try{await exportFile({blob:item.blob,filename:item.filename,isCurrent:()=>current(bound,generation)});}catch{if(current(bound,generation))fail(problem('capture_export','The original could not be exported. Its draft is kept.'));}}));}
       else row.append(element('a', 'Download original', { href: url, download: item.filename }));
@@ -410,7 +499,10 @@ export function createCaptureMedia({ request, getIdentity, onChange = () => {}, 
         if (!item.transcript) row.append(element('small',deferTranscription?'Save the original before transcription starts.':'Transcription sends this original for processing.'));
       }
       const discard = button('Remove ' + item.filename, () => remove(item.id)); discard.dataset.focusKey = item.id + '-remove'; row.append(discard);
-      if (compact) { discard.textContent = 'Remove'; discard.setAttribute('aria-label', 'Remove ' + item.filename); }
+      if (compact || toolStrip && type === 'image') {
+        discard.textContent = 'Remove';
+        discard.setAttribute('aria-label', 'Remove ' + item.filename);
+      }
       if (item.transcript) row.append(element('p', item.transcript.text, { className: 'capture-media-transcript' }));
       if (item.transcript) row.append(element('small', 'Derived transcript · original file retained.'));
       list.append(row);
@@ -420,16 +512,19 @@ export function createCaptureMedia({ request, getIdentity, onChange = () => {}, 
     if (focused) {
       const matching=[...root.querySelectorAll('[data-focus-key]')].find(node=>node.dataset.focusKey===focused);
       const recordingEnded=toolStrip&&idle&&['finish-recording','cancel-recording'].includes(focused);
-      (matching||(recordingEnded?buttons.find(node=>node.dataset.mediaAction===recordAction&&!node.disabled):null))?.focus({preventScroll:true});
+      const originalButton=recordingEnded?buttons.find(node=>node.dataset.mediaAction===recordAction&&!node.disabled):null;
+      const opener=originalButton&&recordAction==='video'?(moreTools?.closest('details')?.querySelector('summary')||originalButton):originalButton;
+      (matching||opener)?.focus({preventScroll:true});
     }
     if (toolbarFocus) {
-      const replacement=buttons.find(node=>node.dataset.mediaAction===toolbarFocus);
-      const target=replacement.disabled?controls.querySelector('[data-focus-key="finish-recording"]'):replacement;
+      const replacement=buttons.find(node=>node.dataset.mediaAction===toolbarFocus.replace(/-live$/,''));
+      const target=replacement?.disabled
+        ? controls.querySelector('[data-focus-key="cancel-recording"]') : replacement;
       target?.focus({preventScroll:true});
     }
   }
   function mount(element) { if (!element?.replaceChildren) throw new TypeError('Capture needs a mount element.'); unbindRoot?.(); root = element; unbindRoot = bindInput(root); refreshIdentity(); render(); return api; }
-  function dispose() { if (disposed) return; epoch++; permission = null; abortJobs(); cancelActiveRecording(true); revokeURLs(); for (const unbind of inputBindings) unbind(); disposed = true; root?.replaceChildren(); toolStrip?.replaceChildren(); root = null; items = []; }
+  function dispose() { if (disposed) return; epoch++; pendingPastes.clear(); permission = null; abortJobs(); cancelActiveRecording(true); revokeURLs(); for (const unbind of inputBindings) unbind(); disposed = true; root?.replaceChildren(); toolStrip?.replaceChildren(); moreTools?.replaceChildren(); root = null; items = []; }
   const api = { mount, settle, attachments, selectFiles, handlePaste, handleDrop, handleDragOver, bindInput, startRecording, stopRecording, clear, restore, dispose, remove, removeMany, cancelRecording, refreshIdentity,
     chooseFiles: () => { if (refreshIdentity()) root?.querySelector('input[type="file"]')?.click(); },
     upload: itemId => processOriginal(itemId, 'upload'),

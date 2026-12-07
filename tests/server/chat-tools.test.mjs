@@ -6,11 +6,12 @@ import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { Store, sha } from '../../server/store.mjs';
 import { RunService } from '../../server/runs.mjs';
+import { readJson, readReactionJson } from '../../server/model-transport.mjs';
 const pause=ms=>new Promise(r=>setTimeout(r,ms));
 async function until(f){for(let n=0;n<300;n++){const r=f();if(r)return r;await pause(5);}throw Error('Synthetic chat did not reach expected state.');}
 const response=message=>new Response(JSON.stringify({choices:[{message,finish_reason:message.tool_calls?'tool_calls':'stop'}]}),{headers:{'Content-Type':'application/json'}});
 const call=(name,args,id=randomUUID())=>({content:null,tool_calls:[{id,type:'function',function:{name,arguments:JSON.stringify(args)}}]});
-function fixture(t,{sse=false,auto=false,transport}={}){
+function fixture(t,{sse=false,auto=false,transport,tracing}={}){
  const directory=mkdtempSync(join(tmpdir(),'tormie-chat-tools-')),store=new Store(directory),user=store.createUser('tools@example.invalid','synthetic-password');
  const session=store.issueSession(user.id),sessionHash=sha(session.token),connection=randomUUID();let enabled=true,generation=0,effects=0;
  const metadata={connection_id:connection,service:'Synthetic counter',generation:0,schema_hash:'counter-schema-v1',name:'add',function_name:'mcp_synthetic_add',description:'Add to a synthetic counter.',inputSchema:{type:'object',properties:{amount:{type:'integer'}},required:['amount'],additionalProperties:false}};
@@ -18,7 +19,7 @@ function fixture(t,{sse=false,auto=false,transport}={}){
  const bodies=[];let service;
  const fetchImpl=async(_url,options)=>{const body=JSON.parse(options.body);bodies.push(body);const results=body.messages.filter(x=>x.role==='tool');if(!results.length)return response(call('search_tools',{query:'counter add'}));if(results.length===1){if(!sse)return response(call('mcp_synthetic_add',{amount:2},'external-call-1'));return new Response('data: '+JSON.stringify({choices:[{delta:{tool_calls:[{index:0,id:'external-call-1',type:'function',function:{name:'mcp_synthetic_',arguments:'{"amount":'}}]},finish_reason:null}]})+'\n\ndata: '+JSON.stringify({choices:[{delta:{tool_calls:[{index:0,function:{name:'add',arguments:'2}'}}]},finish_reason:'tool_calls'}]})+'\n\ndata: [DONE]\n\n',{headers:{'Content-Type':'text/event-stream'}});}return response({content:results.at(-1).content.includes('denied')?'The operation was declined.':'The synthetic counter is now 2.'});};
  const config={ai:{enabled:true,base_url:'https://synthetic-provider.invalid/v1',key:'synthetic-provider-secret',model:'synthetic',input_budget:16000,output_tokens:128,concurrency:1,timeout_ms:5000}};
- const create=()=>new RunService({store,config,fetchImpl,connections});service=create();
+ const create=()=>new RunService({store,config,fetchImpl,connections,tracing});service=create();
  t.after(async()=>{await service.close();store.close();rmSync(directory,{recursive:true,force:true});});
  function enqueue(extra={}){const message=store.createMessage(user.id,{text:'Add two to the connected synthetic counter.'},randomUUID());return service.insert(user.id,{kind:'conversation',message_id:message.id,tools_authorized:true,tool_session_hash:sessionHash,tool_origin:'https://tormie.example.invalid',...extra});}
  return {store,user,session,sessionHash,bodies,connections,config,enqueue,get service(){return service;},setEnabled:v=>enabled=v,setGeneration:v=>generation=v,effects:()=>effects,restart:async()=>{await service.close();service=create();service.start();},wait:async(run,status)=>until(()=>{const r=service.get(user.id,run.id);return r.status===status&&r;})};
@@ -50,6 +51,44 @@ test('a card-only turn with long history leaves room for the actual tool request
  assert.ok(terminal.metrics.context_input_bytes <= f.config.ai.input_budget);
  assert.equal(f.effects(), 0);
 });
+test('tool schema growth trims optional history but keeps the current turn', async t => {
+ const f=fixture(t,{auto:true});
+ f.config.ai.input_budget=11500;
+ const search=f.connections.searchTools;
+ f.connections.searchTools=async()=> (await search()).map(tool=>({...tool,description:'Synthetic schema '.repeat(92)}));
+ for(let index=0;index<24;index++)
+  f.store.insertMessage(f.user.id,{text:`SYNTHETIC_HISTORY_${index} `+'optional earlier discussion '.repeat(11)},index%2?'assistant':'user');
+ const run=f.enqueue();f.service.start();
+ const done=await until(()=>{const result=f.service.get(f.user.id,run.id);return ['complete','failed'].includes(result.status)&&result;});
+ assert.equal(done.status,'complete',JSON.stringify(done.error));
+ assert.equal(f.bodies.length,3);
+ const history=body=>body.messages.filter(turn=>turn.content?.includes('SYNTHETIC_HISTORY_')).length;
+ assert.ok(history(f.bodies[1])<history(f.bodies[0]));
+ assert.match(f.bodies[1].messages.findLast(message=>message.role==='user').content,/Add two/);
+});
+test('revoked tool authority releases a suspended turn without dispatching the tool',async t=>{
+ const f=fixture(t),run=f.enqueue();
+ f.service.start();await f.wait(run,'awaiting_approval');
+ f.setEnabled(false);f.service.wake();
+ const done=await f.wait(run,'failed');
+ assert.equal(done.error.code,'tool_permission_changed');
+ assert.equal(done.tool_requests[0].status,'cancelled');
+ assert.equal(f.effects(),0);
+});
+test('revoking the originating login during a model response prevents publication',async t=>{
+ const f=fixture(t,{auto:true}),run=f.enqueue(),fetch=f.service.fetch;
+ f.service.fetch=async (...args)=>{
+  const reply=await fetch(...args);
+  if(f.bodies.length===3)f.store.revoke(f.session.token);
+  return reply;
+ };
+ f.service.start();
+ const done=await until(()=>{const result=f.service.get(f.user.id,run.id);return ['complete','failed'].includes(result.status)&&result;});
+ assert.equal(done.status,'failed');
+ assert.equal(done.error.code,'tool_session_expired');
+ assert.equal(done.message_id,null);
+ assert.equal(done.partial_text,'');
+});
 test('JSON discovery loads only matching tools and frozen approval resumes one external action',async t=>{
  const f=fixture(t),run=f.enqueue();f.service.start();const pending=await f.wait(run,'awaiting_approval');assert.equal(f.effects(),0);assert.deepEqual(f.bodies[0].tools.map(x=>x.function.name),['search_tools']);assert.equal(f.bodies[1].tools.length,2);assert.equal(f.bodies[0].parallel_tool_calls,false);
  const request=pending.tool_requests[0];assert.equal(request.service,'Synthetic counter');assert.deepEqual(request.arguments,{amount:2});assert.equal(f.service.active.size,0);assert.equal(f.store.listMessages(f.user.id,{}).messages.length,1);
@@ -71,7 +110,7 @@ test('tool timeout is uncertain without retry even when the external transport i
 test('restart during dispatch records uncertainty and releases a transport that ignores cancellation',async t=>{let release;const f=fixture(t,{auto:true,transport:()=>new Promise(done=>{release=()=>done({content:[]});})});t.after(()=>release?.());const run=f.enqueue();f.service.start();await until(()=>f.service.get(f.user.id,run.id).tool_requests.some(x=>x.status==='dispatching'));const stopped=f.restart();const winner=await Promise.race([stopped.then(()=>true),pause(80).then(()=>false)]);release();await stopped;assert.equal(winner,true);const failed=await f.wait(run,'failed');assert.equal(failed.error.code,'tool_outcome_uncertain');assert.equal(failed.tool_requests[0].status,'uncertain');assert.equal(f.effects(),2);});
 test('provider retry after a completed external call reuses persisted result',async t=>{const f=fixture(t,{auto:true});const provider=f.service.fetch;let rejected=false;f.service.fetch=async(url,options)=>{const body=JSON.parse(options.body);if(body.messages.filter(x=>x.role==='tool').length===2&&!rejected){rejected=true;throw Error('Synthetic provider response loss.');}return provider(url,options);};const run=f.enqueue();f.service.start();const done=await f.wait(run,'complete');assert.equal(done.attempt,2);assert.equal(f.effects(),2);assert.equal(done.tool_requests.length,1);});
 test('parallel or undiscovered tool calls fail before external effects',async t=>{for(const parallel of [true,false]){const f=fixture(t,{auto:true});f.service.fetch=async()=>{const message=call('mcp_synthetic_add',{amount:2});if(parallel)message.tool_calls.push(call('mcp_synthetic_add',{amount:3}).tool_calls[0]);return response(message);};const run=f.enqueue();f.service.start();const failed=await f.wait(run,'failed');assert.equal(failed.error.code,parallel?'tool_parallel_unsupported':'tool_not_loaded');assert.equal(f.effects(),0);}});
-test('repeated discovery stops at a bounded provider loop',async t=>{const f=fixture(t);f.service.fetch=async()=>response(call('search_tools',{query:'counter'}));const run=f.enqueue();f.service.start();const failed=await f.wait(run,'failed');assert.equal(failed.error.code,'tool_loop_limit');assert.equal(f.effects(),0);assert.equal(failed.metrics.tool_turns,11);});
+test('repeated discovery stops at a bounded provider loop',async t=>{const f=fixture(t);f.service.fetch=async()=>response(call('search_tools',{query:'counter'}));const run=f.enqueue();f.service.start();const failed=await f.wait(run,'failed');assert.equal(failed.error.code,'tool_loop_limit');assert.equal(f.effects(),0);assert.equal(failed.metrics.tool_turns,12);});
 test('context overflow in a provider tool request prevents automatic external dispatch',async t=>{const f=fixture(t,{auto:true});const provider=f.service.fetch;f.service.fetch=async(url,options)=>{const result=await provider(url,options);const body=await result.json();if(body.choices[0].message.tool_calls?.[0].function.name==='mcp_synthetic_add')body.choices[0].message.content='Synthetic oversized tool commentary. '+ 'x'.repeat(20000);return new Response(JSON.stringify(body),{headers:{'Content-Type':'application/json'}});};const run=f.enqueue();f.service.start();const failed=await f.wait(run,'failed');assert.equal(failed.error.code,'context_too_large');assert.equal(f.effects(),0);});
 test('source deletion and a different account session cannot approve a frozen tool call',async t=>{const f=fixture(t);const record=f.store.createRecord(f.user.id,{text:'Synthetic selected source.'},'selected');const run=f.enqueue({sources:[{record_id:record.id,version:1}]});f.service.start();const pending=await f.wait(run,'awaiting_approval');const peer=f.store.createUser('foreign-tools@example.invalid','synthetic-password');const other=f.store.issueSession(peer.id);assert.throws(()=>f.service.decideTool(f.user.id,run.id,pending.tool_requests[0].id,true,'other-session',sha(other.token)));f.store.db.prepare('UPDATE records SET deleted_at=? WHERE id=?').run(new Date().toISOString(),record.id);assert.throws(()=>f.service.decideTool(f.user.id,run.id,pending.tool_requests[0].id,true,'source-revoked',f.sessionHash));assert.equal(f.effects(),0);});
 
@@ -147,14 +186,13 @@ test('plain JSON replies accept empty tool calls in enabled and disabled tool pa
  const plain=value=>new Response(JSON.stringify({choices:[{message:{content:'Synthetic plain reply.',tool_calls:value},finish_reason:'stop'}]}),{headers:{'Content-Type':'application/json'}});
  for(const enabled of [true,false])await t.test(enabled?'enabled':'disabled',async t=>{
   const f=fixture(t);let text='';
-  await f.service.readJson(plain([]),new AbortController().signal,value=>text+=value,{},enabled);
+  await readJson(plain([]),new AbortController().signal,value=>text+=value,{},enabled);
   assert.equal(text,'Synthetic plain reply.');
   f.service.fetch=async()=>plain([]);
   const run=f.enqueue({tools_authorized:enabled});f.service.start();const done=await f.wait(run,'complete');assert.equal(done.partial_text,'Synthetic plain reply.');assert.equal(f.effects(),0);
  });
- for(const reader of ['readJson','readReactionJson'])await t.test(reader+' shape validation',async t=>{
-  const f=fixture(t);
-  for(const value of [{},'malformed',0])await assert.rejects(()=>f.service[reader](plain(value),new AbortController().signal,()=>{},{}),error=>error.code==='provider_protocol');
+ for(const read of [readJson,readReactionJson])await t.test(read.name+' shape validation',async()=>{
+  for(const value of [{},'malformed',0])await assert.rejects(()=>read(plain(value),new AbortController().signal,()=>{},{}),error=>error.code==='provider_protocol');
  });
 });
 
@@ -206,4 +244,51 @@ test('parallel correction retains completed effects and still requires approval 
  assert.deepEqual(next.tool_requests[1].arguments,{amount:3});
  f.service.decideTool(f.user.id,run.id,next.tool_requests[1].id,true,'next',f.sessionHash);
  const done=await f.wait(run,'complete');assert.equal(f.effects(),5);assert.equal(done.tool_requests.length,2);
+});
+
+test('traces each model round and persisted tool transition across approval', async t => {
+ const events = [];
+ const tracing = {
+  start: () => {},
+  run: () => {},
+  generation: (row, input) => result => events.push(['model', row.id, input.round, result.outcome]),
+  tool: (row, request) => events.push(['tool', row.id, request.status]),
+  flush: async () => {},
+ };
+ const f = fixture(t, {tracing});
+ const run = f.enqueue();
+ f.service.start();
+ const pending = await f.wait(run, 'awaiting_approval');
+ f.service.decideTool(f.user.id, run.id, pending.tool_requests[0].id, true, 'trace-approval', f.sessionHash);
+ await f.wait(run, 'complete');
+ assert.deepEqual(events.filter(e => e[0] === 'model').map(e => e.slice(2)), [[1, 'tool_calls'], [2, 'tool_calls'], [3, 'complete']]);
+ assert.deepEqual(events.filter(e => e[0] === 'tool').map(e => e[2]), ['proposed', 'awaiting_approval', 'approved', 'dispatching', 'complete']);
+ assert.ok(events.every(e => e[1] === run.id));
+});
+
+test('tracing marks an interrupted external action uncertain after restart', async t => {
+ const events = [];
+ const tracing = {
+  start: () => {},
+  run: (row, status) => events.push([row.id, 'run', status]),
+  generation: () => () => {},
+  tool: (row, request) => events.push([row.id, 'tool', request.status, request.automatic]),
+  flush: async () => {},
+ };
+ let finish;
+ const f = fixture(t, {auto:true, tracing, transport: () => new Promise(resolve => { finish = resolve; })});
+ t.after(() => finish?.({content: []}));
+ const run = f.enqueue();
+ f.service.start();
+ await until(() => events.some(event => event[2] === 'dispatching') && finish);
+ await f.restart();
+ const done = await f.wait(run, 'failed');
+ assert.equal(done.tool_requests[0].status, 'uncertain');
+ assert.deepEqual(events.filter(event => ['dispatching', 'uncertain', 'failed'].includes(event[2])), [
+  [run.id, 'tool', 'dispatching', true],
+  [run.id, 'tool', 'uncertain', true],
+  [run.id, 'run', 'failed'],
+ ]);
+ assert.equal(f.effects(), 2);
+ finish({content: []});
 });

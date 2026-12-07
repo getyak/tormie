@@ -70,6 +70,23 @@ struct WorkspaceStore {
                                     capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stderr)
 
+    def test_synthetic_service_uses_the_runner_ffmpeg(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            ffmpeg = root / 'ffmpeg'
+            ffmpeg.write_text('#!/bin/sh\nexit 0\n')
+            ffmpeg.chmod(0o700)
+            args = types.SimpleNamespace(artifact=str(root), phase='test', source_ref=None)
+            with mock.patch.dict(audit.os.environ, {'PATH': str(root)}, clear=True), \
+                 mock.patch.object(pathlib.Path, 'home', return_value=root), \
+                 mock.patch.object(audit.shutil, 'disk_usage', return_value=types.SimpleNamespace(free=40 * 1024**3)), \
+                 mock.patch.object(audit, 'prepare'), \
+                 mock.patch.object(audit.subprocess, 'Popen', side_effect=StopAtPreparation) as launch:
+                with self.assertRaises(StopAtPreparation):
+                    audit.run(args)
+            settings = launch.call_args.kwargs.get('env', {})
+            self.assertEqual(settings.get('TORMIE_FFMPEG_PATH'), str(ffmpeg))
+
     def test_local_result_must_execute_every_selected_case_without_skips(self):
         selected = ['test01TapAndDoubleTap']
         passed = {'result': 'Passed', 'totalTestCount': 1, 'passedTests': 1,
@@ -168,7 +185,7 @@ struct WorkspaceStore {
                  mock.patch.object(audit.subprocess, 'Popen') as launch:
                 with self.assertRaises(StopAtPreparation):
                     audit.run(args)
-                prepare.assert_called_once_with(root.resolve(), None, 'retry')
+                prepare.assert_called_once_with(root.resolve(), None, 'retry', product04=False)
                 launch.assert_not_called()
             marker = root / '.phase-retry.started.json'
             reserved = marker.read_bytes()

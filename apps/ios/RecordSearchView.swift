@@ -40,11 +40,13 @@ struct LiveSearch: View {
   }
 
   let destination: Destination
+  var onSearchQuestionSent: () -> Void = {}
   @Environment(\.dismiss) private var dismiss
   @Environment(\.calendar) private var calendar
   @Environment(\.timeZone) private var timeZone
   @FocusState private var searchFocused: Bool
   @State private var query = ""
+  @State private var questionSeed: String?
   @State private var filter = RecordSearchFilter()
   @State private var showingFilters = false
   @State private var selected: NoteSearchSelection?
@@ -90,6 +92,16 @@ struct LiveSearch: View {
         .toolbar(.hidden, for: .navigationBar)
         .sheet(isPresented: $showingFilters) {
           RecordSearchFilters(filter: $filter, currentTag: visibleTag)
+        }
+        .navigationDestination(item: $questionSeed) { seed in
+          if let epoch {
+            if store.separateNoteResearchAvailable {
+              NoteResearchConversation(store: store, epoch: epoch, keyword: seed,
+                restored: store.restoredNoteResearch(keyword: seed, epoch: epoch))
+            } else {
+              NoteSearchQuestion(store: store, epoch: epoch, question: seed, onSent: onSearchQuestionSent)
+            }
+          }
         }
         .navigationDestination(item: $selected) { selection in
           if case .browse(let onReference) = destination {
@@ -184,6 +196,18 @@ struct LiveSearch: View {
             .accessibilityLabel("Remove tag filter \(tag)")
         }
         Spacer(minLength: 8)
+        if !choosingSource, !request.query.isEmpty, store.noteResearchAvailable {
+          Button {
+            searchFocused = false
+            questionSeed = request.query
+          } label: {
+            Label("Ask AI", systemImage: "sparkles")
+              .font(.subheadline.weight(.semibold))
+              .frame(minHeight: 44).padding(.horizontal, 8)
+              .contentShape(Rectangle())
+          }.buttonStyle(.plain).foregroundStyle(liveGreen)
+            .accessibilityIdentifier("record-search-ask-ai")
+        }
         Button("Done") { dismiss() }.font(.subheadline.weight(.semibold))
           .frame(minHeight: 44).foregroundStyle(liveGreen)
           .accessibilityIdentifier("record-search-done")
@@ -412,6 +436,234 @@ struct LiveSearch: View {
   }
 }
 
+private struct NoteResearchConversation: View {
+  let store: WorkspaceStore
+  let epoch: UUID
+  @State private var research: NoteResearchSession
+  @State private var draft: String
+  @State private var messages: [ServiceMessage] = []
+  @State private var run: ServiceRun?
+  @State private var source: SourceReference?
+  @State private var sending = false
+  @State private var updating = false
+  @State private var sendIssue: String?
+  @State private var readIssue: String?
+  @State private var updateRevision = 0
+
+  init(store: WorkspaceStore, epoch: UUID, keyword: String, restored: NoteResearchSession?) {
+    self.store = store
+    self.epoch = epoch
+    self._research = State(initialValue: restored ?? NoteResearchSession(id: UUID(), keyword: keyword))
+    self._draft = State(initialValue: restored?.pending?.text ?? (restored == nil ? keyword : ""))
+  }
+
+  private var ownsResearch: Bool { store.connectionOwnerEpoch == epoch }
+  private var awaitingReply: Bool {
+    guard let id = research.runID else { return false }
+    return run?.id != id || ["pending", "running", "awaiting_approval", "waiting_for_agent"].contains(run?.status ?? "")
+  }
+  private var canSend: Bool {
+    ownsResearch && !sending && !awaitingReply && store.aiProcessingAllowed && store.separateNoteResearchAvailable
+      && !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+  }
+
+  var body: some View {
+    Group {
+      if ownsResearch {
+        Form {
+          ForEach(messages) { message in
+            Section(message.role == "user" ? "You" : "Tormie") {
+              if message.role == "user" {
+                Text(message.text).textSelection(.enabled)
+              } else {
+                AssistantMarkdown(text: message.text, sources: message.inlineCitationSources, onSource: { source = $0 })
+                ForEach(message.replySourceList) { reference in
+                  Button { source = reference } label: {
+                    ReferencePreviewContent(store: store, reference: reference)
+                  }.buttonStyle(.plain)
+                    .accessibilityLabel("Open source, version \(reference.version)")
+                }
+              }
+            }
+          }
+          if awaitingReply {
+            Section {
+              if updating { ProgressView("Researching notes…") }
+              else { Button("Check for reply") { updateRevision += 1 } }
+            }
+          }
+          if let run, run.status == "failed" || run.status == "cancelled" {
+            Section { Text(run.error?.message ?? "This research run ended without a reply.").foregroundStyle(.secondary) }
+          }
+          Section {
+            TextField(messages.isEmpty ? "Ask about your notes" : "Ask a follow-up", text: $draft, axis: .vertical)
+              .lineLimit(3...8)
+              .disabled(sending || research.pending != nil)
+              .accessibilityIdentifier("record-search-ai-question")
+          } footer: {
+            Text("Questions and replies stay in this research conversation.")
+          }
+          if !store.aiProcessingAllowed {
+            Section {
+              NavigationLink("Review AI processing") {
+                PrivacyAccountSettings(store: store, processingOnly: true, showsDone: false)
+              }.accessibilityIdentifier("record-search-ai-privacy")
+            }
+          }
+          if let sendIssue { Section { Text(sendIssue).foregroundStyle(.secondary) } }
+          if let readIssue {
+            Section {
+              Text(readIssue).foregroundStyle(.secondary)
+              if !awaitingReply { Button("Refresh conversation") { updateRevision += 1 } }
+            }
+          }
+          if research.conversationID != nil, research.pending == nil, !awaitingReply {
+            Section {
+              Button("Start a new research session") {
+                research = NoteResearchSession(id: UUID(), keyword: research.keyword)
+                draft = research.keyword
+                messages = []
+                run = nil
+                readIssue = nil
+                sendIssue = nil
+                updateRevision += 1
+              }
+            }
+          }
+        }
+        .sheet(item: $source) { reference in
+          LiveSourceSheet(store: store, source: reference, presentedFromChat: true)
+        }
+      }
+    }
+    .navigationTitle("Notes research")
+    .navigationBarTitleDisplayMode(.inline)
+    .toolbar(.visible, for: .navigationBar)
+    .navigationBarBackButtonHidden(sending)
+    .interactiveDismissDisabled(sending)
+    .toolbar {
+      ToolbarItem(placement: .confirmationAction) {
+        Button(research.pending == nil ? "Send" : "Retry send") { Task { await submit() } }
+          .disabled(!canSend).accessibilityIdentifier("record-search-ai-send")
+      }
+    }
+    .task(id: updateRevision) { await readConversation() }
+  }
+
+  private func submit() async {
+    guard canSend else { return }
+    sending = true
+    sendIssue = nil
+    defer { sending = false }
+    do {
+      research = try await store.submitNoteResearch(research, text: draft, epoch: epoch)
+      draft = ""
+      updateRevision += 1
+    } catch is CancellationError {
+      return
+    } catch {
+      guard ownsResearch else { return }
+      if let saved = store.restoredNoteResearch(keyword: research.keyword, epoch: epoch), saved.id == research.id {
+        research = saved
+      }
+      sendIssue = error.localizedDescription
+    }
+  }
+
+  private func readConversation() async {
+    let current = research
+    guard current.conversationID != nil, ownsResearch else { return }
+    updating = true
+    readIssue = nil
+    defer { if research.id == current.id, !Task.isCancelled { updating = false } }
+    func stillCurrent() -> Bool {
+      !Task.isCancelled && ownsResearch && research.id == current.id && research.runID == current.runID
+    }
+    do {
+      let page = try await store.noteResearchPage(current, epoch: epoch)
+      guard stillCurrent() else { return }
+      messages = page.messages
+      run = page.runs?.first { $0.id == current.runID }
+      for _ in 0..<35 where awaitingReply {
+        try await Task.sleep(for: .seconds(2))
+        let latest = try await store.noteResearchRun(current, epoch: epoch)
+        guard stillCurrent() else { return }
+        if latest.status == "complete" {
+          let final = try await store.noteResearchPage(current, epoch: epoch)
+          guard stillCurrent() else { return }
+          guard final.messages.contains(where: { $0.id == latest.messageID && $0.role == "assistant" }) else {
+            throw WorkspaceError.invalidResponse
+          }
+          messages = final.messages
+        }
+        run = latest
+      }
+    } catch is CancellationError {
+      return
+    } catch {
+      guard stillCurrent() else { return }
+      readIssue = error.localizedDescription
+    }
+  }
+}
+
+private struct NoteSearchQuestion: View {
+  let store: WorkspaceStore
+  let epoch: UUID
+  @State var question: String
+  let onSent: () -> Void
+  @State private var sending = false
+  @State private var errorMessage: String?
+
+  private var isBlank: Bool { question.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+
+  var body: some View {
+    Form {
+      Section {
+        TextField("Ask about your notes", text: $question, axis: .vertical)
+          .lineLimit(3...8)
+          .accessibilityIdentifier("record-search-ai-question")
+      } footer: {
+        Text("Tormie searches your notes for relevant sources and replies in Chat.")
+      }
+      if !store.aiProcessingAllowed {
+        Section {
+          NavigationLink("Review AI processing") {
+            PrivacyAccountSettings(store: store, processingOnly: true, showsDone: false)
+          }.accessibilityIdentifier("record-search-ai-privacy")
+        }
+      }
+      if let errorMessage {
+        Section { Text(errorMessage).foregroundStyle(.secondary) }
+      }
+    }
+    .navigationTitle("Ask Tormie")
+    .navigationBarTitleDisplayMode(.inline)
+    .toolbar(.visible, for: .navigationBar)
+    .navigationBarBackButtonHidden(sending)
+    .interactiveDismissDisabled(sending)
+    .toolbar {
+      ToolbarItem(placement: .confirmationAction) {
+        Button("Send") {
+          sending = true
+          errorMessage = nil
+          Task {
+            do {
+              try await store.queueNoteSearchQuestion(question, epoch: epoch)
+              onSent()
+            } catch {
+              errorMessage = error.localizedDescription
+              sending = false
+            }
+          }
+        }
+        .disabled(sending || isBlank || !store.aiProcessingAllowed || !store.noteResearchAvailable)
+        .accessibilityIdentifier("record-search-ai-send")
+      }
+    }
+  }
+}
+
 private struct RecordSearchRow: View {
   let hit: RecordSearchHit
   let query: String
@@ -538,7 +790,7 @@ private struct RecordSearchReader: View {
           }
           if !record.text.isEmpty {
             RecordTaggedText(text: record.text, catalog: record.tags ?? [])
-              .font(.body).lineSpacing(5).textSelection(.enabled)
+              .textSelection(.enabled)
           }
           if let words = record.attachedTranscriptText {
             VStack(alignment: .leading, spacing: 6) {
@@ -567,6 +819,7 @@ private struct RecordSearchReader: View {
         if let record = current, record.version > 0 {
           ToolbarItem(placement: .topBarTrailing) {
             Button { onReference(record) } label: { Label("Reference in conversation", systemImage: "quote.bubble") }
+              .labelStyle(.iconOnly)
               .accessibilityIdentifier("record-search-reference")
           }
         }

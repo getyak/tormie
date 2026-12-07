@@ -164,6 +164,13 @@ struct RecordCaptureContext: Codable, Equatable, Sendable {
   var locale = Locale.current.identifier
   var location: CaptureLocationSnapshot? = nil
   var place: CapturePlace? = nil
+
+  var savedLocationLabel: String? {
+    if let label = place?.label.trimmingCharacters(in: .whitespacesAndNewlines), !label.isEmpty { return label }
+    guard let location, (-90...90).contains(location.latitude), (-180...180).contains(location.longitude)
+    else { return nil }
+    return String(format: "%.2f, %.2f", locale: Locale(identifier: "en_US_POSIX"), location.latitude, location.longitude)
+  }
 }
 struct RecordWritingDraft: Codable, Sendable {
   var text: String
@@ -172,6 +179,16 @@ struct RecordWritingDraft: Codable, Sendable {
 }
 enum CaptureRoute: String, Codable, Sendable {
   case resolve, records, library
+}
+struct QueuedCaptureRevision: Codable, Equatable, Sendable {
+  let id: UUID
+  let text: String
+  var comparedVersion: Int? = nil
+  // IDs from the saved local note. Delivery uses that note's upload receipts.
+  var removedImageIDs: [String]? = nil
+  // An explicit comparison pins the subset still present on that version.
+  var comparedRemovedImageIDs: [String]? = nil
+  var comparedRemainingAssets: [ServiceAsset]? = nil
 }
 struct QueuedCapture: Codable, Equatable, Identifiable, Sendable {
   static let maximumRecordPhotos = 9
@@ -197,6 +214,11 @@ struct QueuedCapture: Codable, Equatable, Identifiable, Sendable {
   var route: CaptureRoute? = nil
   // The first original retains the legacy field used by voice and video drafts.
   var additionalMedia: [ChatMediaDraft]? = nil
+  // Original creation bytes and each edited revision have separate receipts.
+  var textRevisions: [QueuedCaptureRevision]? = nil
+  var conflictedTextRevision: UUID? = nil
+  // The create may finish while an editor still holds its local snapshot.
+  var acknowledgedOriginal: ServiceRecord? = nil
   var recordOriginals: [ChatMediaDraft] {
     get { (localMedia.map { [$0] } ?? []) + (additionalMedia ?? []) }
     set {
@@ -247,11 +269,14 @@ struct RecordReplySummary: Codable, Equatable, Sendable {
   enum CodingKeys: String, CodingKey {
     case recordID = "recordId", count, latestMessageID = "latestMessageId", latestCreatedAt
   }
+  static func isCitedReply(_ message: ServiceMessage, in conversationID: String) -> Bool {
+    message.role == "assistant" && (message.status == nil || message.status == "complete")
+      && message.conversationID == conversationID && message.sources?.isEmpty == false
+  }
   static func index(messages: [ServiceMessage], conversationID: String?, summaries: [String: Self] = [:]) -> [String: Self] {
     guard let conversationID else { return [:] }
     var grouped: [String: [String: ServiceMessage]] = [:]
-    for message in messages where message.role == "assistant" && (message.status == nil || message.status == "complete")
-      && message.conversationID == conversationID {
+    for message in messages where isCitedReply(message, in: conversationID) {
       for id in Set((message.sources ?? []).map(\.recordID)) { grouped[id, default: [:]][message.id] = message }
     }
     var result: [String: Self] = [:]
@@ -291,9 +316,12 @@ struct QueuedRecordFeedback: Codable, Equatable, Sendable {
   var recordID: String
   var version: Int
   var includeTranscript = false
+  var captureEvent: Bool? = nil
   var retryRunID: String? = nil
   var runID: String? = nil
   var issue: String? = nil
+  // Older automatic requests used the original capture UUID as their key.
+  var isCaptureFeedback: Bool { captureEvent ?? (retryRunID == nil && UUID(uuidString: recordID) == id) }
 }
 
 struct RecordFeedbackWork: Codable, Equatable, Sendable {
@@ -361,6 +389,19 @@ struct RecordSearchHistory: Codable, Equatable, Sendable {
     }
   }
 }
+struct NoteResearchSession: Codable, Equatable, Sendable {
+  struct Question: Codable, Equatable, Sendable {
+    let id: UUID
+    let text: String
+  }
+
+  let id: UUID
+  let keyword: String
+  var conversationID: String? = nil
+  var pending: Question? = nil
+  var runID: String? = nil
+}
+
 struct CachedWorkspace: Codable, Sendable {
   var identity: WorkspaceIdentity
   var records: [ServiceRecord] = []
@@ -377,16 +418,33 @@ struct CachedWorkspace: Codable, Sendable {
   var sentReplyStatuses: [String: SentReplyStatus]? = nil
   var pending = CaptureOutbox()
   var pendingTranscriptions: [QueuedVoiceTranscription]? = nil
+  // Lets already-enabled recording intent survive offline startup. Service
+  // permission remains authoritative when the durable job reaches the backend.
+  var lastVerifiedVoiceTranscriptionAvailability: Bool? = nil
+  var lastVerifiedSharedVoiceJobs: Bool? = nil
   var pendingVoiceFeedback: [QueuedVoiceFeedback]? = nil
   var pendingMessages: [QueuedMessage] = []
   var mediaDrafts: [QueuedCapture]? = nil
   var messageDrafts: [QueuedMessage]? = nil
   var writingDraft: RecordWritingDraft? = nil
   var recordSearchHistory: RecordSearchHistory? = nil
+  var noteResearchSession: NoteResearchSession? = nil
   var recordTrashSyncBarriers: [String: Int]? = nil
   var syncCursor = "0"
 }
 struct WorkspaceCache: Sendable {
+  private struct MessageOnlyOutbox: Codable {
+    struct Intent: Codable, Equatable {
+      var text: String
+      var conversationID: String?
+      var acceptWhileReplying: Bool?
+      var attempted: Bool?
+      var composerDigest: Data?
+      var preparedAt: String?
+    }
+    let owner: WorkspaceIdentity
+    let intents: [UUID: Intent]
+  }
   var root: URL
   init(
     root: URL = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)
@@ -395,26 +453,134 @@ struct WorkspaceCache: Sendable {
   func load(identity: WorkspaceIdentity) throws -> CachedWorkspace? {
     let url = root.appendingPathComponent(identity.storageKey + ".json")
     guard FileManager.default.fileExists(atPath: url.path) else { return nil }
-    let value = try JSONDecoder().decode(CachedWorkspace.self, from: Data(contentsOf: url))
+    var value = try JSONDecoder().decode(CachedWorkspace.self, from: Data(contentsOf: url))
     guard value.identity == identity else { throw WorkspaceError.storage }
+    let intents = try messageOnlyIntents(identity)
+    if !intents.isEmpty {
+      func restore(_ message: QueuedMessage) -> QueuedMessage {
+        guard let intent = intents[message.id] else { return message }
+        var restored = message
+        restored.messageOnlyText = intent.text
+        restored.messageOnlyAcceptWhileReplying = intent.acceptWhileReplying
+        restored.messageOnlyDeliveryAttempted = intent.attempted
+        restored.messageOnlyComposerDigest = intent.composerDigest
+        restored.messageOnlyPreparingAdmission = intent.preparedAt != nil ? true : nil
+        if message.text.isEmpty {
+          // An older binary may have checkpointed its rejected, empty send.
+          restored.wireBody = nil
+          restored.requestAI = true
+          restored.agentID = "tormie"
+          restored.conversationID = intent.conversationID ?? message.conversationID
+        }
+        return restored
+      }
+      value.pendingMessages = value.pendingMessages.map(restore)
+      value.messageDrafts = value.messageDrafts?.map(restore)
+      let known = Set((value.pendingMessages + (value.messageDrafts ?? [])).map(\.id))
+        .union(value.messages.compactMap { UUID(uuidString: $0.id) })
+      for (id, intent) in intents {
+        guard !known.contains(id), let preparedAt = intent.preparedAt, intent.composerDigest != nil,
+          let conversationID = intent.conversationID, conversationID == value.sharedConversationID else { continue }
+        if value.messageDrafts == nil { value.messageDrafts = [] }
+        // Interruption between companion and workspace writes must not send.
+        value.messageDrafts?.append(restore(QueuedMessage(id: id, text: "", sources: [], requestAI: true,
+          createdAt: preparedAt, agentID: "tormie", conversationID: conversationID)))
+      }
+    }
     return value
   }
   func save(_ value: CachedWorkspace) throws {
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-    let url = root.appendingPathComponent(value.identity.storageKey + ".json")
-    try JSONEncoder().encode(value).write(to: url, options: .atomic)
+    var values = URLResourceValues()
+    values.isExcludedFromBackup = true
+    var folder = root
+    try folder.setResourceValues(values)
+
+    let owner = value.identity
+    var intents: [UUID: MessageOnlyOutbox.Intent] = [:]
+    for item in value.pendingMessages + (value.messageDrafts ?? []) {
+      if let text = item.messageOnlyText {
+        intents[item.id] = .init(text: text, conversationID: item.conversationID, acceptWhileReplying: item.messageOnlyAcceptWhileReplying,
+          attempted: item.messageOnlyDeliveryAttempted, composerDigest: item.messageOnlyComposerDigest,
+          preparedAt: item.messageOnlyPreparingAdmission == true ? item.createdAt : nil)
+      }
+    }
+    let previous = try messageOnlyIntents(owner)
+    // Protect new or edited text before publishing its placeholder. Keep any
+    // retired intent until the workspace confirms its corresponding removal.
+    let staged = previous.merging(intents, uniquingKeysWith: { _, current in current })
+    if staged != previous { try saveMessageOnlyIntents(staged, owner: owner) }
+    var legacy = value
+    if !intents.isEmpty {
+      func placeholder(_ message: QueuedMessage) -> QueuedMessage {
+        guard message.messageOnlyText != nil else { return message }
+        var placeholder = message
+        placeholder.text = ""; placeholder.wireBody = nil; placeholder.messageOnlyText = nil
+        placeholder.messageOnlyAcceptWhileReplying = nil; placeholder.messageOnlyDeliveryAttempted = nil
+        placeholder.messageOnlyComposerDigest = nil; placeholder.messageOnlyPreparingAdmission = nil
+        return placeholder
+      }
+      legacy.pendingMessages = value.pendingMessages.map(placeholder)
+      legacy.messageDrafts = value.messageDrafts?.map(placeholder)
+    }
+    try writeProtected(JSONEncoder().encode(legacy), to: root.appendingPathComponent(owner.storageKey + ".json"))
+    if staged != intents { try? saveMessageOnlyIntents(intents, owner: owner) }
+  }
+  private func messageOnlyURL(_ owner: WorkspaceIdentity) -> URL {
+    root.appendingPathComponent("chat-drafts").appendingPathComponent(owner.storageKey).appendingPathComponent("message-only.json")
+  }
+  private func messageOnlyIntents(_ owner: WorkspaceIdentity) throws -> [UUID: MessageOnlyOutbox.Intent] {
+    let url = messageOnlyURL(owner)
+    guard FileManager.default.fileExists(atPath: url.path) else { return [:] }
+    let value = try JSONDecoder().decode(MessageOnlyOutbox.self, from: Data(contentsOf: url))
+    guard value.owner == owner else { throw WorkspaceError.storage }
+    return value.intents
+  }
+  private func saveMessageOnlyIntents(_ intents: [UUID: MessageOnlyOutbox.Intent], owner: WorkspaceIdentity) throws {
+    let url = messageOnlyURL(owner)
+    if intents.isEmpty {
+      if FileManager.default.fileExists(atPath: url.path) { try FileManager.default.removeItem(at: url) }
+      return
+    }
+    try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try writeProtected(JSONEncoder().encode(MessageOnlyOutbox(owner: owner, intents: intents)), to: url)
+  }
+  func eraseMessageOnly(_ owner: WorkspaceIdentity) throws { try saveMessageOnlyIntents([:], owner: owner) }
+  private func writeProtected(_ data: Data, to url: URL) throws {
+    try data.write(to: url, options: .atomic)
     #if os(iOS)
       try FileManager.default.setAttributes(
         [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication],
         ofItemAtPath: url.path)
     #endif
-    var values = URLResourceValues()
-    values.isExcludedFromBackup = true
-    var folder = root
-    try folder.setResourceValues(values)
   }
 }
 // Wire models are defined alongside the service client.
+
+struct ChatReferenceDay: Codable, Equatable, Sendable {
+  let date: String
+  let timezone: String
+  init(at instant: Date = Date(), timeZone: TimeZone = .current) {
+    let formatter = DateFormatter()
+    formatter.locale = Locale(identifier: "en_US_POSIX")
+    formatter.calendar = Calendar(identifier: .gregorian)
+    formatter.timeZone = timeZone
+    formatter.dateFormat = "yyyy-MM-dd"
+    date = formatter.string(from: instant)
+    timezone = timeZone.identifier
+  }
+}
+
+struct NoteEditTarget: Codable, Equatable, Sendable {
+  let recordID: String
+  let version: Int
+
+  func matches(_ source: SourceReference) -> Bool {
+    recordID.lowercased() == source.recordID.lowercased() && version == source.version
+      && source.coordinate == "original_text" && source.purpose == "reference"
+      && !source.quote.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+  }
+}
 
 struct QueuedMessage: Codable, Equatable, Identifiable, Sendable {
   var id = UUID()
@@ -431,7 +597,27 @@ struct QueuedMessage: Codable, Equatable, Identifiable, Sendable {
   var agentID: String? = nil
   var conversationID: String? = nil
   var feedbackReplyID: String? = nil
-  func canUndo(at now: Date) -> Bool { notBefore.map { $0 != .distantFuture && now < $0 } == true && wireBody == nil }
+  var noteResearch: Bool? = nil
+  var noteEditTarget: NoteEditTarget? = nil
+  var noteEditTargetChanged: Bool? = nil
+  var referenceDay: ChatReferenceDay? = nil
+  // Keep these words out of the legacy text and wire body. An older app
+  // reopening this outbox can only attempt an empty ordinary send.
+  var messageOnlyText: String? = nil
+  var messageOnlyAcceptWhileReplying: Bool? = nil
+  var messageOnlyDeliveryAttempted: Bool? = nil
+  var messageOnlyComposerDigest: Data? = nil
+  var messageOnlyPreparingAdmission: Bool? = nil
+  var displayText: String {
+    get { messageOnlyText ?? text }
+    set {
+      if messageOnlyText != nil { messageOnlyText = newValue }
+      else { text = newValue }
+    }
+  }
+  func canUndo(at now: Date) -> Bool {
+    notBefore.map { $0 != .distantFuture && now < $0 } == true && wireBody == nil && messageOnlyDeliveryAttempted != true
+  }
 }
 
 enum ChatMessageShare {
@@ -470,7 +656,44 @@ struct ChatTimelineRow: Identifiable {
   }
   var message: ServiceMessage? { if case .message(let message) = content { message } else { nil } }
 }
+struct ChatRunActivity: Identifiable {
+  let id: String
+  let requests: [ChatToolRequest]
+}
+
+struct ChatTimelineActivity {
+  var byRow: [String: [ChatRunActivity]] = [:]
+  var unplaced: [ChatRunActivity] = []
+}
+
 enum ChatTimeline {
+  static func toolActivity(rows: [ChatTimelineRow], runs: [String: ServiceRun]) -> ChatTimelineActivity {
+    let rowIDs = Set(rows.map(\.id))
+    var assistantRows: [String: String] = [:]
+    var userRows: [String: String] = [:]
+    for row in rows {
+      guard let message = row.message else { continue }
+      if row.fromUser { userRows[message.id.lowercased()] = row.id }
+      else { assistantRows[message.id.lowercased()] = row.id }
+    }
+
+    var result = ChatTimelineActivity()
+    for (id, run) in runs.sorted(by: { $0.key < $1.key }) {
+      let requests = (run.toolRequests ?? []).filter { $0.referenceDayRead != true }
+      guard !requests.isEmpty else { continue }
+      let activity = ChatRunActivity(id: id, requests: requests)
+      let runRow = "run:" + id
+      let replyRow = run.messageID.flatMap { assistantRows[$0.lowercased()] }
+      let triggerRow = run.triggerMessageID.flatMap { userRows[$0.lowercased()] }
+      if let row = rowIDs.contains(runRow) ? runRow : (replyRow ?? triggerRow) {
+        result.byRow[row, default: []].append(activity)
+      } else {
+        result.unplaced.append(activity)
+      }
+    }
+    return result
+  }
+
   static func timeGroups(_ rows: [ChatTimelineRow], calendar: Calendar) -> [String: Date] {
     var result: [String: Date] = [:]
     var previous: Date?
@@ -542,6 +765,7 @@ actor WorkspaceDisk {
     erased.insert(identity.storageKey)
     let file=cache.root.appendingPathComponent(identity.storageKey + ".json")
     if FileManager.default.fileExists(atPath:file.path) { try FileManager.default.removeItem(at:file) }
+    try cache.eraseMessageOnly(identity)
   }
   func load(identity: WorkspaceIdentity) throws -> CachedWorkspace? {
     try cache.load(identity: identity)
@@ -613,13 +837,24 @@ struct ProductionEndpointSelection: Equatable {
 // UUIDs and queues remain in their existing origin-bound stores.
 enum ProductionEndpoint {
   static let production = "https://api.tormie.com"
-  static let legacyDefault = "https://smile-m4-minimac-mini.tail25e61f.ts.net:18443"
+  // Match the retired default without shipping its private address.
+  private static let legacyDefaultDigest: [UInt8] = [
+    0xdd, 0x63, 0x5e, 0x58, 0x43, 0x41, 0x6c, 0x89,
+    0x7d, 0xb9, 0x8b, 0x24, 0x67, 0x51, 0xe0, 0x5d,
+    0x2f, 0xb7, 0x23, 0xa1, 0x99, 0x10, 0x2e, 0xed,
+    0xcd, 0xf0, 0xfe, 0x6d, 0x22, 0xe9, 0xb3, 0x46
+  ]
   static let serverKey = "tormie.live.server"
   static let appliedKey = "tormie.production.endpoint-selection.v1"
   static let previousKey = "tormie.production.previous-server.v1"
   static let noticeKey = "tormie.production.workspace-notice.v1"
 
-  static func select(bundleID: String?, environmentOverride: String?, defaults: UserDefaults) -> ProductionEndpointSelection {
+  static func select(
+    bundleID: String?,
+    environmentOverride: String?,
+    defaults: UserDefaults,
+    legacyDigest: [UInt8] = legacyDefaultDigest
+  ) -> ProductionEndpointSelection {
     // An explicit process setting is not a persisted user choice. QA/development
     // overrides must not consume the production app's one-time selection.
     if let environmentOverride {
@@ -628,7 +863,7 @@ enum ProductionEndpoint {
     var address = defaults.string(forKey: serverKey) ?? production
     var switched = false
     if bundleID == "com.tormie.app", !defaults.bool(forKey: appliedKey) {
-      if address == legacyDefault {
+      if SHA256.hash(data: Data(address.utf8)).elementsEqual(legacyDigest) {
         defaults.set(address, forKey: previousKey)
         defaults.set(production, forKey: serverKey)
         defaults.set(true, forKey: noticeKey)

@@ -38,3 +38,22 @@
 :is(.sidebar,.desktop-tag-holder) .tag-directory button:focus-visible { outline:1.5px solid #718569; outline-offset:-2px; }
 @media(hover:none) { :is(.sidebar,.desktop-tag-holder) .tag-branch-hash { opacity:0; } :is(.sidebar,.desktop-tag-holder) .tag-branch-arrow { opacity:1; } }
 @media(prefers-reduced-motion:reduce) { :is(.sidebar,.desktop-tag-holder) .tag-count, :is(.sidebar,.desktop-tag-holder) .tag-branch-hash, :is(.sidebar,.desktop-tag-holder) .tag-branch-arrow { transition:none; } }
+
+:is(.sidebar,.desktop-tag-holder) .tag-recent { display:flex; flex-wrap:wrap; gap:4px; padding:4px 6px 8px; }
+:is(.sidebar,.desktop-tag-holder) .tag-recent p { width:100%; margin:0; padding:2px; color:#606b58; font-size:11px; }
+:is(.sidebar,.desktop-tag-holder) .tag-recent button {
+  width:auto;
+  max-width:100%;
+  min-height:28px;
+  padding:4px 8px;
+  overflow:hidden;
+  border:1px solid transparent;
+  border-radius:7px;
+  background:#e2ece0;
+  color:#365b46;
+  font:inherit;
+  font-size:12px;
+  text-overflow:ellipsis;
+  white-space:nowrap;
+}
+:is(.sidebar,.desktop-tag-holder) .tag-recent button:is(:hover,:focus-visible,[aria-current]) { border-color:#365b46; }

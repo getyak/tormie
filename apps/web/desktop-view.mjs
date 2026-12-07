@@ -1,4 +1,4 @@
-import {markdown} from './workspace-markdown.mjs';
+import {noteMarkdown} from './workspace-markdown.mjs';
 import {tagSpans} from './record-tags.mjs';
 import {icon} from './desktop-icons.mjs';
 // Shared desktop presentation only. Hosts retain account authority and mounted writers.
@@ -12,8 +12,11 @@ export function desktopSidebar({navigation='',utilities='',contacts='',footer=''
 export function desktopCard({id,label,classes='',attributes='',timestamp,stampLabel,stampTitle,badges='',actions='',content=''}){
  return `<article class="record ${esc(classes)}" tabindex="0" data-record="${esc(id)}" aria-label="${esc(label)}" ${attributes}><div class="record-top card-record-header"><time class="card-record-time" datetime="${esc(timestamp)}" title="${esc(stampTitle)}">${esc(stampLabel)}</time>${badges}<div class="record-actions">${actions}</div></div>${content}</article>`;
 }
+export function desktopInsightButton(id,{local=false}={}){
+ return `<button type="button" class="record-insight" ${local?'data-action="card-insight" data-id':'data-desktop-discuss'}="${esc(id)}" aria-label="Discuss with AI" title="Discuss with AI">${icon('insight',16)}</button>`;
+}
 export function desktopShareButton(id,{local=false}={}){
- return `<button type="button" class="record-share" ${local?'data-action="share-note" data-id':'data-desktop-share'}="${esc(id)}" aria-label="Share card" aria-haspopup="dialog">${icon('share',14)}<span>Share</span></button>`;
+ return `<button type="button" class="record-share" ${local?'data-action="share-note" data-id':'data-desktop-share'}="${esc(id)}" aria-label="Share card" title="Share card" aria-haspopup="dialog">${icon('share',16)}</button>`;
 }
 export function desktopCaptureFooter({format='',tools='',search='',routing='',recipient='',save=''}){
  return `<div class="capture-footer">${format}<div class="capture-tools" role="toolbar" aria-label="Note tools">${tools}</div>${search}${routing}${recipient}${save}</div>`;
@@ -28,7 +31,7 @@ export function desktopMoreMenu(items){
 }
 
 export function desktopMarkdown(source,{id,tags=[]}={}){
- const html=markdown(source,{preserveLineBreaks:true});
+ const html=noteMarkdown(source);
  if(typeof document==='undefined')return html;
  const template=document.createElement('template');template.innerHTML=html;
  const walker=document.createTreeWalker(template.content,NodeFilter.SHOW_TEXT),nodes=[];while(walker.nextNode())nodes.push(walker.currentNode);

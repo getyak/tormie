@@ -24,6 +24,7 @@ private struct AgentSpaceWorkspace:View {
  @State private var agentID="tormie"
  @State private var section=AgentSpaceSection.overview
  @State private var editor:AgentSpaceEditor?
+ @State private var overviewDocument: AgentOverviewDocument?
  @Environment(\.dismiss) private var dismiss
  @Environment(\.dynamicTypeSize) private var typeSize
  @ScaledMetric(relativeTo:.body) private var readingSize=16.0
@@ -57,6 +58,20 @@ private struct AgentSpaceWorkspace:View {
     .sheet(item:$editor){target in
      AgentSpaceEditorSheet(target:target,model:model,store:store,onCreated:{agentID=$0}).environment(\.dynamicTypeSize,typeSize)
     }
+    .sheet(item: $overviewDocument) { document in
+     if let client = store.client, let owner = store.connectionOwnerEpoch {
+      let selected = agentID
+      let memoryFallback = document == .memory && !isRemoteSpace && !safeMemoryFileEdits
+        ? AgentMemoryList(store: store, model: model) : nil
+      AgentOverviewDocumentEditor(client: client, agentID: selected, document: document,
+       allowsEditing: document != .memory || safeMemoryFileEdits, memoryFallback: memoryFallback,
+       isCurrent: { store.connectionOwnerEpoch == owner && agentID == selected },
+       didSave: {
+        if store.connectionOwnerEpoch == owner && model.agentID == selected { await model.reload() }
+       })
+        .environment(\.dynamicTypeSize, typeSize)
+     }
+    }
     .safeAreaInset(edge:.bottom){continueAction}
     .refreshable{await model.reload();await store.refreshConversationAgents()}
     .interactiveDismissDisabled(model.busy)
@@ -72,6 +87,10 @@ private struct AgentSpaceWorkspace:View {
    .onDisappear{model.deactivate()}
  }
  private var isRemoteSpace:Bool {inspectedAgent?.isMac == true || model.isRemote}
+ private var canOpenMarkdownDocuments: Bool {
+  store.config?.capabilities.agentMarkdownWorkspace == true && store.client != nil && store.connectionOwnerEpoch != nil
+ }
+ private var safeMemoryFileEdits: Bool { store.config?.capabilities.agentMarkdownMemorySafeEdits == true }
  private var contentUnavailable:Bool {model.loading || model.busy || (!model.hasLocalCopy && !model.serviceAvailable)}
  private var inspectedAgent:AgentIdentity? {store.conversationAgents.first{$0.id==agentID}}
  private var inspectedName:String {model.hasLocalCopy || model.serviceAvailable ? model.document.profile.name : inspectedAgent?.name ?? "Agent"}
@@ -93,7 +112,7 @@ private struct AgentSpaceWorkspace:View {
    Button {
     Task{if await store.selectConversationAgent(agentID){dismiss()}}
    }label:{HStack{Spacer();Text("Continue with "+inspectedName).font(.body.weight(.semibold));Image(systemName:"arrow.right");Spacer()}.frame(minHeight:48)}
-    .foregroundStyle(.white).background(liveGreen,in:RoundedRectangle(cornerRadius:14)).buttonStyle(TormiePressStyle())
+    .foregroundStyle(Color(.systemBackground)).background(liveGreen,in:RoundedRectangle(cornerRadius:14)).buttonStyle(TormiePressStyle())
     .disabled(!inspectedAvailability.canSend || !store.canSwitchConversationAgent || model.busy || model.loading)
     .accessibilityIdentifier("agent-space-continue")
    Text(inspectedAvailability.canSend ? (store.config?.capabilities.sharedAgentConversation == true ? "Your conversation, draft and notes stay here.":"Opens this Agent’s existing conversation."):inspectedAvailability.reason ?? "This Agent is unavailable.")
@@ -138,27 +157,71 @@ private struct AgentSpaceWorkspace:View {
      Text(model.document.prompt.isEmpty ? "No shared instructions.":model.document.prompt).font(.system(size:readingSize)).lineSpacing(5).frame(maxWidth:.infinity,alignment:.leading).textSelection(.enabled)
      Text("Changes wait for acknowledgement from this Mac. New replies use its acknowledged settings.").font(.footnote).foregroundStyle(.secondary)
     }
-   }else{
-   LazyVGrid(columns:typeSize.isAccessibilitySize ? [GridItem(.flexible())]:[GridItem(.adaptive(minimum:148),spacing:12)],spacing:12) {
-    Button{editor = .soul}label:{SpaceMindCard(title:"Soul",symbol:"sparkle",detail:model.document.soul.isEmpty ? "The character behind the conversation.":String(model.document.soul.prefix(86)),footer:model.document.soul.isEmpty ? "Write what matters":"Space v\(model.document.version)",color:Color(red:0.95,green:0.93,blue:0.90))}
-     .buttonStyle(.plain).accessibilityIdentifier("agent-soul")
-    NavigationLink{AgentMemoryList(store:store,model:model)}label:{SpaceMindCard(title:"Memory",symbol:"square.stack",detail:"\(model.document.memory.count) curated \(model.document.memory.count==1 ? "note":"notes")",footer:"Sources & corrections",color:Color(red:0.91,green:0.94,blue:0.95))}
-     .buttonStyle(.plain).accessibilityIdentifier("agent-memory")
    }
+   if canOpenMarkdownDocuments || !isRemoteSpace { mindCards }
+   if !isRemoteSpace {
    VStack(spacing:0) {
     Button{editor = .profile}label:{SpaceRowLabel(symbol:"person.crop.circle",title:"Agent",detail:"Name, role & companion")}
     Divider().padding(.leading,56)
-    Button{editor = .prompt}label:{SpaceRowLabel(symbol:"text.alignleft",title:"Prompt",detail:"How this agent responds")}
+    Button {
+     if canOpenMarkdownDocuments { overviewDocument = .instructions } else { editor = .prompt }
+    } label: { SpaceRowLabel(symbol:"text.alignleft",title:"Prompt",detail:"How this agent responds") }
+    if canOpenMarkdownDocuments {
+     Divider().padding(.leading,56)
+     NavigationLink { AgentMemoryList(store: store, model: model) } label: {
+      SpaceRowLabel(symbol: "doc.badge.checkmark", title: "Curated memories", detail: "Review sources and decide what to include")
+     }
+    }
     Divider().padding(.leading,56)
     if store.config?.capabilities.unifiedCapabilities == true {NavigationLink{CapabilitySettingsView(store:store,agentID:agentID)}label:{SpaceRowLabel(symbol:"square.grid.2x2",title:"Skills",detail:"Review selected versions and resources")}}else{NavigationLink{AgentSkillList(model:model)}label:{SpaceRowLabel(symbol:"square.grid.2x2",title:"Skills",detail:"\(model.document.skills.filter(\.enabled).count) enabled · instruction-only")}}
    }.buttonStyle(.plain).background(Color(.secondarySystemBackground),in:RoundedRectangle(cornerRadius:20))
    NavigationLink{AgentSpaceVersions(model:model)}label:{HStack{Text("Space version \(model.baseline.version)");Spacer();Text("History");Image(systemName:"chevron.right").font(.caption)}}
     .font(.caption).foregroundStyle(.secondary).frame(minHeight:44)
    }
+   if store.config?.capabilities.agentMarkdownWorkspace == true, let client=store.client, let owner=store.connectionOwnerEpoch {
+    let selected = agentID
+    NavigationLink {
+     AgentMarkdownWorkspaceView(client:client,agentID:agentID,remote:isRemoteSpace,safeMemoryFileEdits:safeMemoryFileEdits,
+      prompt:model.document.prompt,soul:model.document.soul,
+      runners:Dictionary(store.conversationAgents.filter{!$0.isMac}.map{($0.id,$0.name)},uniquingKeysWith:{first,_ in first}),
+      isCurrent:{store.connectionOwnerEpoch==owner && agentID==selected})
+      .id(owner.uuidString+":"+agentID)
+      .onDisappear {
+       Task {
+        if store.connectionOwnerEpoch == owner && model.agentID == selected { await model.reload() }
+       }
+      }
+    } label: {SpaceRowLabel(symbol:"folder",title:"Markdown workspace",detail:"Files, proposals and external access")}
+     .buttonStyle(.plain).accessibilityIdentifier("agent-markdown-workspace")
+   }
    if store.config?.capabilities.sharedAgentConversation == true {
     NavigationLink{AgentPreviousConversationView(store:store,agentID:agentID)}label:{SpaceRowLabel(symbol:"clock.arrow.circlepath",title:"Previous conversation",detail:"Read this Agent’s earlier messages")}.buttonStyle(.plain).accessibilityIdentifier("agent-previous-conversation")
    }
   }
+ }
+ private var mindCards: some View {
+  LazyVGrid(columns: typeSize.isAccessibilitySize ? [GridItem(.flexible())] : [GridItem(.adaptive(minimum: 148), spacing: 12)], spacing: 12) {
+   Button {
+    if canOpenMarkdownDocuments { overviewDocument = .soul } else { editor = .soul }
+   } label: {
+    SpaceMindCard(title: "Soul", symbol: "sparkle",
+     detail: model.document.soul.isEmpty ? "Character and boundaries" : String(model.document.soul.prefix(86)),
+     footer: canOpenMarkdownDocuments ? "SOUL.md" : "Edit Soul",
+     color: Color(red: 0.95, green: 0.93, blue: 0.90))
+   }.buttonStyle(.plain).accessibilityIdentifier("agent-soul")
+   if canOpenMarkdownDocuments {
+    Button { overviewDocument = .memory } label: { memoryCard(footer: "MEMORY.md") }
+     .buttonStyle(.plain).accessibilityIdentifier("agent-memory")
+   } else {
+    NavigationLink { AgentMemoryList(store: store, model: model) } label: { memoryCard(footer: "Sources & corrections") }
+     .buttonStyle(.plain).accessibilityIdentifier("agent-memory")
+   }
+  }
+ }
+ private func memoryCard(footer: String) -> some View {
+  SpaceMindCard(title: "Memory", symbol: "square.stack",
+   detail: isRemoteSpace ? "Curated conversation context" : "\(model.document.memory.count) curated \(model.document.memory.count == 1 ? "note" : "notes")",
+   footer: footer, color: Color(red: 0.91, green: 0.94, blue: 0.95))
  }
  private var connections:some View {
   VStack(alignment:.leading,spacing:18) {
@@ -335,9 +398,10 @@ private struct AgentSpaceRosterItem:View {
 struct SpaceMindCard:View {
  let title:String,symbol:String,detail:String,footer:String
  let color:Color
+ @Environment(\.colorScheme) private var colorScheme
  var body:some View {
   VStack(alignment:.leading,spacing:12){HStack{Text(title).font(.title3.weight(.semibold));Spacer();Image(systemName:symbol).font(.body)};Text(detail).font(.footnote).foregroundStyle(.secondary).lineLimit(3).frame(maxWidth:.infinity,alignment:.leading);Spacer(minLength:18);Text(footer).font(.caption).foregroundStyle(.secondary)}
-   .padding(18).frame(maxWidth:.infinity,minHeight:168,alignment:.leading).background(color,in:RoundedRectangle(cornerRadius:22)).contentShape(RoundedRectangle(cornerRadius:22))
+   .padding(18).frame(maxWidth:.infinity,minHeight:168,alignment:.leading).background(colorScheme == .dark ? liveSurface : color,in:RoundedRectangle(cornerRadius:22)).contentShape(RoundedRectangle(cornerRadius:22))
  }
 }
 struct SpaceRowLabel:View {

@@ -32,6 +32,58 @@ async function openLibrary(page) {
   await page.getByRole('heading', { name: 'Library', exact: true }).waitFor();
 }
 
+test('Notes filters survive Library and each surface clears only its own search',async t=>{
+ const {page}=await libraryWorkspace(t,{width:1280,height:800},async({context,records})=>{
+  const original=records[0];
+  Object.assign(original,{text:'Synthetic first field observation #Field',tags:['#Field']});
+  records.push({...original,id:randomUUID(),text:'Synthetic second field observation #Field'});
+  records.push({...original,id:randomUUID(),text:'Synthetic first untagged observation',tags:[]});
+  await context.route('**/api/v1/tags',route=>route.fulfill({json:{tags:[
+   {path:'#Field',name:'Field',count:2},{path:'#Other',name:'Other',count:15},
+  ]}}));
+  await context.route('**/api/v1/library/search',route=>route.fulfill({json:{entities:[],entries:[],next_cursor:null}}));
+ });
+ const notes=page.getByRole('region',{name:'Saved notes'});
+ const noteSearch=page.getByRole('searchbox',{name:'Search Notes'});
+ await page.locator('#sidebar-nav-tags').click();
+ const directory=page.getByRole('region',{name:'Tag directory'});
+ await directory.getByRole('searchbox',{name:'Find a tag'}).fill('field');
+ const fieldTag=directory.getByRole('button',{name:'#Field, 2 notes',exact:true});
+ const filters=page.getByRole('button',{name:'Tormie, filter notes',exact:true});
+ const filterPanel=page.getByRole('dialog',{name:'Filter notes'});
+ async function checkTagCount(text){
+  await filters.click();
+  await filterPanel.getByText(text,{exact:true}).waitFor();
+  await filterPanel.getByRole('button',{name:'All notes'}).press('Escape');
+ }
+ await fieldTag.press('Enter');
+ assert.equal(await fieldTag.evaluate(button=>button===document.activeElement),true);
+ await checkTagCount('Notes tagged #Field · 2 notes');
+ await noteSearch.fill('Synthetic first');
+ await checkTagCount('Notes tagged #Field · 1 matching note');
+ await openLibrary(page);
+ const books=page.getByRole('button',{name:'Books',exact:true});
+ await books.click();
+ const librarySearch=page.getByRole('searchbox',{name:'Search films, people, and books',exact:true});
+ await librarySearch.fill('No synthetic match');
+ await librarySearch.press('Enter');
+ await page.getByRole('heading',{name:'No matching books',exact:true}).waitFor();
+ await page.getByRole('button',{name:'Clear Library search',exact:true}).click();
+ assert.equal(await books.getAttribute('aria-pressed'),'true');
+ assert.equal(await librarySearch.inputValue(),'');
+ await page.locator('#sidebar-nav-records').click();
+ await filters.click();
+ await filterPanel.getByText('Notes tagged #Field · 1 matching note',{exact:true}).waitFor();
+ await filterPanel.getByRole('button',{name:'Clear tag filter',exact:true}).press('Enter');
+ assert.equal(await filters.evaluate(button=>button===document.activeElement),true);
+ assert.equal(await noteSearch.inputValue(),'Synthetic first');
+ await notes.getByText('Synthetic first untagged observation',{exact:true}).waitFor();
+ await directory.getByRole('button',{name:'#Field, 2 notes',exact:true}).click();
+ await page.getByRole('button',{name:'Clear search',exact:true}).click();
+ await checkTagCount('Notes tagged #Field · 2 notes');
+ assert.equal(await directory.getByRole('button',{name:'#Field, 2 notes',exact:true}).getAttribute('aria-current'),'page');
+});
+
 test('text capture retains its exact original and reports service organization after delivery', async t => {
   const original = '  Synthetic film capture with exact words 中文  ';
   const receipts = [];
@@ -56,6 +108,7 @@ test('text capture retains its exact original and reports service organization a
     } }));
   });
   await page.locator('[data-capture-ready][data-editor-ready="true"]').waitFor();
+  await page.locator('#captureForm .capture-more-tools summary').click();
   await page.getByRole('button', { name: 'Markdown source', exact: true }).click();
   await page.getByRole('textbox', { name: 'New record Markdown source', exact: true }).fill(original);
   await page.getByRole('button', { name: 'Save', exact: true }).click();

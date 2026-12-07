@@ -24,6 +24,10 @@ export function renderCard(canvas, document, options, pages, index) {
   const ctx = canvas.getContext('2d');
   if (!ctx) throw new Error('Image rendering is unavailable in this browser.');
   ctx.fillStyle = style.paper; ctx.fillRect(0, 0, g.width, g.height);
+  if (style.topEdge) {
+    ctx.fillStyle = style.accent;
+    ctx.fillRect(0, 0, g.width, style.topEdge);
+  }
   for (const image of page.images || []) {
     if (image.bitmap) {
       ctx.drawImage(image.bitmap, image.x, image.y, image.width, image.height);
@@ -38,7 +42,6 @@ export function renderCard(canvas, document, options, pages, index) {
       ctx.fillText(`Photo ${image.number}`, image.x + image.width / 2, image.y + image.height / 2);
     }
   }
-  if (style.margin) { ctx.fillStyle = '#cad4c5'; ctx.fillRect(104, page.lines[0]?.y ?? g.top, 3, 72); }
   ctx.textBaseline = 'top'; ctx.font = '500 28px -apple-system, BlinkMacSystemFont, sans-serif';
   ctx.fillStyle = style.accent;
   const textX = g.alignment === 'center' ? g.left + g.contentWidth / 2 : g.alignment === 'right' ? g.left + g.contentWidth : g.left;
@@ -46,14 +49,15 @@ export function renderCard(canvas, document, options, pages, index) {
   for (const label of page.labels) ctx.fillText(label.text, textX, label.y);
   ctx.font = g.font; ctx.fillStyle = style.ink;
   for (const line of page.lines) {
+    const lineX = textX + (line.indent || 0);
     if (style.marker && line.text.trim()) {
       ctx.fillStyle = style.marker;
       const lineWidth = ctx.measureText(line.text).width;
-      const markerX = g.alignment === 'center' ? textX - lineWidth / 2 : g.alignment === 'right' ? textX - lineWidth : textX;
+      const markerX = g.alignment === 'center' ? lineX - lineWidth / 2 : g.alignment === 'right' ? lineX - lineWidth : lineX;
       ctx.fillRect(markerX - 4, line.y + g.fontSize * .22, ctx.measureText(line.text).width + 8, g.fontSize * 1.13);
       ctx.fillStyle = style.ink;
     }
-    ctx.fillText(line.text, textX, line.y + Math.ceil(g.fontSize * .12));
+    ctx.fillText(line.text, lineX, line.y + Math.ceil(g.fontSize * .12));
   }
   ctx.font = shareTagFont(g);
   ctx.textAlign = 'left';
@@ -216,7 +220,9 @@ export async function readShareImage(asset, { signal, url, headers = {} } = {}) 
 }
 
 const png = canvas => new Promise((resolve, reject) => canvas.toBlob(blob => blob ? resolve(blob) : reject(new Error('The image could not be saved. Try again.')), 'image/png'));
-export function openShareStudio({ document: sourceDocument, isCurrent = () => true, onClose = () => {}, exportFile, ownerID, preferenceScope, loadStats, loadImage = (asset, options) => readShareImage(asset, { ...options, ...(ownerID ? { headers: { "X-Tormie-User-ID": ownerID } } : {}) }) }) {
+const pngFile = (blob, page) => new File([blob], `Tormie-${String(page + 1).padStart(3, '0')}.png`, { type: 'image/png' });
+const canShareFile = file => typeof navigator.share === 'function' && navigator.canShare?.({ files: [file] }) === true;
+export function openShareStudio({ document: sourceDocument, isCurrent = () => true, onClose = () => {}, exportFile, canCopyImage = false, ownerID, preferenceScope, loadStats, loadImage = (asset, options) => readShareImage(asset, { ...options, ...(ownerID ? { headers: { "X-Tormie-User-ID": ownerID } } : {}) }) }) {
   let document = sourceDocument;
   const hasContent = sourceDocument.blocks.some(block => block.text.trim() || block.images?.length);
   const note = hasContent && sourceDocument.kind === 'note' ? sourceDocument.blocks[0] : null;
@@ -239,12 +245,17 @@ export function openShareStudio({ document: sourceDocument, isCurrent = () => tr
     <details class="share-refinements"><summary>Customize</summary><div class="share-customize-grid"><label>Font<select data-font aria-label="Font"><option value="theme">Theme default</option><option value="serif">Serif</option><option value="sans">Sans serif</option><option value="mono">Mono</option><option value="cursive">Cursive</option></select></label><label>Alignment<select data-alignment aria-label="Alignment"><option value="left">Left</option><option value="center">Center</option><option value="right">Right</option></select></label>
     <label>Format<select data-format aria-label="Format"></select></label><div><label class="share-toggle"><input type="checkbox" data-auto-size checked>Automatic text size</label><label class="share-size-label">Text size<input type="range" min="32" max="72" step="2" value="48" data-size aria-label="Text size"></label></div>
     <label class="share-toggle" data-images-label hidden><input type="checkbox" data-images checked>Include photos</label>
-    <details class="share-details"><summary>Information</summary><label class="share-toggle"><input type="checkbox" data-date checked>Record date</label><label class="share-toggle"><input type="checkbox" data-time>Record time</label><label class="share-toggle"><input type="checkbox" data-count>Selection count</label><label class="share-toggle"><input type="checkbox" data-signature checked>Tormie signature</label><div data-journey-controls hidden><label class="share-toggle"><input type="checkbox" data-notes>Total notes</label><label class="share-toggle"><input type="checkbox" data-days>Days of notes</label><p class="share-scope">Calendar days since your earliest note, including the first day.</p><p data-stats-status role="status" class="share-scope"></p><button type="button" class="quiet-button" data-retry-stats hidden>Retry statistics</button></div><label class="share-toggle"><input type="checkbox" data-name>Show name</label><label>Display name<input type="text" data-display-name aria-label="Display name" maxlength="160" autocomplete="off"></label><p class="share-scope">Only the information enabled above is included.</p></details>
+    <details class="share-details"><summary>Information</summary><label class="share-toggle"><input type="checkbox" data-date checked>Record date</label><label class="share-toggle"><input type="checkbox" data-time>Record time</label><label class="share-toggle" data-location-control hidden><input type="checkbox" data-location>Include location</label><label class="share-toggle"><input type="checkbox" data-count>Selection count</label><label class="share-toggle"><input type="checkbox" data-signature checked>Tormie signature</label><div data-journey-controls hidden><label class="share-toggle"><input type="checkbox" data-notes>Total notes</label><label class="share-toggle"><input type="checkbox" data-days>Days of notes</label><p class="share-scope">Calendar days since your earliest note, including the first day.</p><p data-stats-status role="status" class="share-scope"></p><button type="button" class="quiet-button" data-retry-stats hidden>Retry statistics</button></div><label class="share-toggle"><input type="checkbox" data-name>Show name</label><label>Display name<input type="text" data-display-name aria-label="Display name" maxlength="160" autocomplete="off"></label><p class="share-scope">Only the information enabled above is included.</p></details>
     <details class="share-readable"><summary>${note ? 'Read original text' : 'Read selected text'}</summary><pre></pre></details></div></details>
     <p data-status role="status" class="share-status"></p><button type="button" class="quiet-button" data-retry-preview hidden>Retry preview</button></section></div>
-    <footer class="share-actions"><details class="share-export-options"><summary>More ways</summary><div class="share-export-menu"><button class="quiet-button" data-save>Save image</button><button class="quiet-button" data-all hidden>Save all pages</button><button class="quiet-button" data-copy>Copy text</button></div></details><button class="solid-button" data-share>Share image</button></footer>`;
+    <footer class="share-actions"><details class="share-export-options"><summary>More ways</summary><div class="share-export-menu">
+    <button class="quiet-button" data-save>Save image</button><button class="quiet-button" data-all hidden>Save all pages</button><button class="quiet-button" data-copy>Copy text</button>
+    ${note ? '<p class="share-scope">Public links unavailable</p>' : ''}</div></details>${canCopyImage ? '<button type="button" class="quiet-button" data-copy-image aria-label="Copy image">Copy image</button>' : ''}<button class="solid-button" data-share>${exportFile ? 'Share image' : 'Download image'}</button></footer>`;
   doc.body.append(dialog);
   const $ = selector => dialog.querySelector(selector), canvas = $('canvas');
+  const shareAction = $('[data-share]');
+  let shareCurrent = Boolean(exportFile);
+  const copyImage = $('[data-copy-image]');
   const editor = $('#shareCardText'), reset = $('[data-reset-text]'), preview = $('.share-canvas-scroll');
   const proof = $('.share-proof'), paperEditor = $('.share-paper-editor'), editText = $('[data-edit-text]');
   let composing = false, editing = false;
@@ -348,6 +359,31 @@ export function openShareStudio({ document: sourceDocument, isCurrent = () => tr
   $('[data-close]').onclick = dispose;
   dialog.addEventListener('cancel', event => { event.preventDefault(); dispose(); });
   dialog.addEventListener('close', dispose);
+  // A modal's backdrop targets the dialog too; padding inside its bounds does not dismiss.
+  // Wait for click so the complete gesture remains in the modal before restoring focus.
+  const onBackdrop = event => {
+    const bounds = dialog.getBoundingClientRect();
+    return event.target === dialog && (event.clientX < bounds.left || event.clientX >= bounds.right || event.clientY < bounds.top || event.clientY >= bounds.bottom);
+  };
+  let backdropPointer = null, backdropClick = false;
+  dialog.addEventListener('pointerdown', event => {
+    backdropClick = false;
+    backdropPointer = event.button === 0 && onBackdrop(event) ? event.pointerId : null;
+    if (onBackdrop(event)) event.stopPropagation();
+  }, { signal: abort.signal });
+  dialog.addEventListener('pointerup', event => {
+    backdropClick = backdropPointer === event.pointerId && onBackdrop(event);
+    backdropPointer = null;
+    if (onBackdrop(event)) event.stopPropagation();
+  }, { signal: abort.signal });
+  dialog.addEventListener('pointercancel', () => { backdropPointer = null; backdropClick = false; }, { signal: abort.signal });
+  dialog.addEventListener('click', event => {
+    const dismiss = backdropClick && event.button === 0 && onBackdrop(event);
+    backdropClick = false;
+    if (!onBackdrop(event)) return;
+    event.preventDefault(); event.stopPropagation();
+    if (dismiss) dispose();
+  }, { signal: abort.signal });
   $('.share-readable pre').textContent = documentText(sourceDocument);
   const segmenter = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
   function updateSamples() {
@@ -447,6 +483,8 @@ export function openShareStudio({ document: sourceDocument, isCurrent = () => tr
     $('[data-' + key + ']').checked = options[option];
     $('[data-' + key + ']').onchange = event => { options[option] = event.target.checked; rememberInformation(); update(true); };
   }
+  $('[data-location-control]').hidden = !document.location;
+  $('[data-location]').onchange = event => { options.showsLocation = event.target.checked; update(true); };
   $('[data-display-name]').value = options.displayName;
   $('[data-display-name]').oninput = event => { options.displayName = shareDisplayName(event.target.value); rememberInformation(); update(true); };
   let statsLoading = false, pendingStats = null;
@@ -492,7 +530,9 @@ export function openShareStudio({ document: sourceDocument, isCurrent = () => tr
     if (composing) return;
     try {
       revision++; clearTimeout(timer);
-      currentBlob = null; controls();
+      currentBlob = null;
+      if (copyImage) copyImage.textContent = 'Copy image';
+      controls();
       $('[data-retry-preview]').hidden = true;
       for (const button of dialog.querySelectorAll('[data-style]')) button.setAttribute('aria-pressed', String(button.dataset.style === options.style));
       const selectedStyle = shareTemplate(options.style, options.font);
@@ -541,7 +581,10 @@ export function openShareStudio({ document: sourceDocument, isCurrent = () => tr
       const encodingRevision = revision;
       if (!photosBlocked()) png(canvas).then(blob => {
         if (!alive() || revision !== encodingRevision) return;
-        currentBlob = blob; controls();
+        currentBlob = blob;
+        shareCurrent = Boolean(exportFile) || canShareFile(pngFile(blob, index));
+        shareAction.textContent = shareCurrent ? 'Share image' : 'Download image';
+        controls();
       }).catch(error => { if (alive() && revision === encodingRevision) { $('[data-retry-preview]').hidden = false; status(error.message); controls(); } });
       previewMode();
       $('.share-pages output').textContent = `${index + 1} / ${pages.length}`;
@@ -555,9 +598,10 @@ export function openShareStudio({ document: sourceDocument, isCurrent = () => tr
     doc.body.append(link); link.click(); link.remove();
     const timer = setTimeout(() => { URL.revokeObjectURL(url); urls.delete(url); revokeTimers.delete(timer); }, 60000); revokeTimers.add(timer);
   }
-  async function exportImage({ share = false, all = false } = {}) {
+  async function exportImage({ share = false, all = false, copy = false } = {}) {
     if (!alive()) { dispose(); return; }
     if (editing || busy || loadingFont || photosBlocked() || !pages.length || !currentBlob) return;
+    if (copyImage) copyImage.textContent = 'Copy image';
     busy = true; controls(); const expected = revision;
     const output = all ? doc.createElement('canvas') : canvas;
     try {
@@ -569,13 +613,14 @@ export function openShareStudio({ document: sourceDocument, isCurrent = () => tr
         let blob = currentBlob;
         if (all) blob = await png(output);
         if (!alive() || expected !== revision) return;
-        const file = new File([blob], `Tormie-${String(page + 1).padStart(3, '0')}.png`, { type: 'image/png' });
+        const file = pngFile(blob, page);
         if (exportFile) {
-          const result = await exportFile({ blob, filename: file.name, share, isCurrent: () => alive() && expected === revision });
+          const result = await exportFile({ blob, filename: file.name, share, copy, isCurrent: () => alive() && expected === revision });
           if (!alive() || expected !== revision) { dispose(); return; }
           if (result?.cancelled) { status(''); return; }
-          status(share ? '' : 'Image saved.');
-        } else if (share && navigator.canShare?.({ files: [file] }) && navigator.share) {
+          if (copy) copyImage.textContent = 'Copied';
+          status(copy ? 'Image copied.' : share ? '' : 'Image saved.');
+        } else if (share && canShareFile(file)) {
           // Some browsers lose transient activation while encoding. Their error
           // remains visible and Save image is always a usable separate action.
           await navigator.share({ files: [file] });
@@ -585,10 +630,14 @@ export function openShareStudio({ document: sourceDocument, isCurrent = () => tr
       if (all) status(exportFile ? 'Images saved.' : 'Images prepared for download. Allow multiple downloads if your browser asks.');
     } catch (error) {
       if (error.name === 'AbortError') status('');
-      else status('Sharing didn’t finish. Try again or choose Save image.');
+      else status(copy ? 'Copy didn’t finish. Try again or choose Save image.' : 'Sharing didn’t finish. Try again or choose Save image.');
     } finally { if (all) output.width = output.height = 1; if (alive()) { busy = false; if (pendingStats) { const stats = pendingStats; pendingStats = null; applyStatistics(stats); } else controls(); } }
   }
-  $('[data-share]').onclick = () => exportImage({ share: true });
+  if (copyImage) copyImage.onclick = () => {
+    $('.share-export-options').open = false;
+    return exportImage({ copy: true });
+  };
+  shareAction.onclick = () => exportImage({ share: shareCurrent });
   $('[data-save]').onclick = () => exportImage();
   $('[data-all]').onclick = () => exportImage({ all: true });
   $('[data-copy]').onclick = async () => {

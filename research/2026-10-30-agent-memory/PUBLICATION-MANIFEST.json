@@ -4,11 +4,11 @@
   "scope": "Curated publication of the 209 pre-existing untracked files; manifest itself and newly written review/gesture records are not baseline entries. All paths are repository-relative.",
   "original_files": 209,
   "original_bytes": 3433199,
-  "published_original_files": 91,
-  "retained_local_files": 118,
+  "published_original_files": 90,
+  "retained_local_files": 119,
   "original_integrity": "All 181 original import snapshot hashes and byte lengths were checked before publication edits.",
   "historical_validation_boundary": "Retained snapshot CHECKSUMS/VALIDATION/results describe their original complete source bundles. Only published_sha256/published_bytes below inventory the curated files.",
-  "privacy": "Original bytes retained in private ignored local storage; workstation paths replaced with relative pointers or opaque historical-source identifiers.",
+  "privacy": "Original bytes retained in private ignored local storage; workstation paths replaced with relative pointers or opaque historical-source identifiers. Private knowledge-library pointers are excluded from the current public source tree.",
   "execution_boundary": "Archived Python and SQL are inspected research evidence, not maintained setup, migrations or tests; none was executed.",
   "files": [
     {
@@ -44,10 +44,11 @@
       "reason": "Distinct requirements, implementation provenance or historical verification; add historical banner except maintained docs/research/README.md.",
       "bytes": 1094,
       "original_sha256": "2b79168c13895d4e55a0aa3d1380c4c304b2d50e6457389d0f84bfe8c2d2b786",
-      "published_bytes": 1449,
-      "published_sha256": "54a2853824dc18988beb69d4eb61153b7fd1624856e5b6ae2f87b1cba33c6bc1",
+      "published_bytes": 1303,
+      "published_sha256": "00afc94de9d3e118ee6a827fa703f86b48bd4589ae1b5391c52c5c0c250b44b5",
       "transformations": [
-        "current_authority_or_publication_scope_correction"
+        "current_authority_or_publication_scope_correction",
+        "Removed internal knowledge-library pointers or operational metadata for public distribution."
       ]
     },
     {
@@ -352,10 +353,11 @@
       "reason": "Research synthesis, draft contract, source register, design probe result or original source-time checksum/status; retain dated research authority.",
       "bytes": 6801,
       "original_sha256": "94971586c0db76d724b26dda605197bed569d12cadb17705b67060825f229978",
-      "published_bytes": 7692,
-      "published_sha256": "423cb83739499d7a92a1b5dbd8c2d1f30d4d44fb059679b56e222975a671d092",
+      "published_bytes": 7120,
+      "published_sha256": "4ee3a61cae665ca0065e7322ed8054e9e85b126b8118f32fc3a8ca12158a8aef",
       "transformations": [
-        "current_authority_or_publication_scope_correction"
+        "current_authority_or_publication_scope_correction",
+        "Removed internal knowledge-library pointers or operational metadata for public distribution."
       ]
     },
     {
@@ -1217,9 +1219,11 @@
       "reason": "Research synthesis, draft contract, source register, design probe result or original source-time checksum/status; retain dated research authority.",
       "bytes": 14948,
       "original_sha256": "80dc661437b5437a301fd0f806906d3438d581cceefdc1584bafeec428424d7e",
-      "published_bytes": 14948,
-      "published_sha256": "80dc661437b5437a301fd0f806906d3438d581cceefdc1584bafeec428424d7e",
-      "transformations": []
+      "published_bytes": 11384,
+      "published_sha256": "21a729688b4f731b21cd192cb6840faa6964a585400267ccac7b4549817fcff1",
+      "transformations": [
+        "Removed internal knowledge-library pointers or operational metadata for public distribution."
+      ]
     },
     {
       "path": "research/2026-10-30-agent-memory/snapshots/mori-research-v2/model-checks.json",
@@ -1234,14 +1238,11 @@
     },
     {
       "path": "research/2026-10-30-agent-memory/snapshots/mori-research-v2/notion-reference-index.json",
-      "category": "substantive_research_or_provenance",
-      "publish": true,
-      "reason": "Research synthesis, draft contract, source register, design probe result or original source-time checksum/status; retain dated research authority.",
+      "category": "private_source_reference_index",
+      "publish": false,
+      "reason": "The source index contains private knowledge-library pointers. Published research retains the coverage synthesis.",
       "bytes": 92941,
-      "original_sha256": "34f3a3d3a4611ea70d65c9db1e4db2ee6cf705eb5483d33b797f3f3ef3e6dc71",
-      "published_bytes": 92941,
-      "published_sha256": "34f3a3d3a4611ea70d65c9db1e4db2ee6cf705eb5483d33b797f3f3ef3e6dc71",
-      "transformations": []
+      "original_sha256": "34f3a3d3a4611ea70d65c9db1e4db2ee6cf705eb5483d33b797f3f3ef3e6dc71"
     },
     {
       "path": "research/2026-10-30-agent-memory/snapshots/mori-research-v2/research/ADJACENT.md",

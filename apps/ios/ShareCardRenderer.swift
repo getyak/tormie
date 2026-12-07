@@ -14,7 +14,7 @@ struct ShareCardPalette {
     case .midnight: values = (0x28303B, 0xF1EFE9, 0xABB6C5)
     case .terracotta: values = (0xFFF5ED, 0x583F35, 0x8C6753)
     case .postcard: values = (0xEDF2EF, 0x2B3E37, 0x657B6B)
-    case .journal: values = (0xFFFFFF, 0x313832, 0x75806F)
+    case .journal: values = (0xF8F8F2, 0x28352D, 0x657762)
     case .typewriter: values = (0xF1F2ED, 0x303735, 0x68745F)
     }
     func color(_ value: UInt32) -> UIColor {
@@ -201,7 +201,7 @@ final class ShareCardLayout: @unchecked Sendable {
       }
       guard range.length > 0 || !placedPhotos.isEmpty else { throw ShareCardError.layout }
       let intrinsicHeight = ceil((usedBottom + footerHeight) / 2) * 2
-      let height = options.format == .auto ? min(maxHeight, max(rows.isEmpty ? 1080 : 0, intrinsicHeight)) : maxHeight
+      let height = options.format == .auto ? min(maxHeight, max(rows.isEmpty ? metrics.minimumHeight : 0, intrinsicHeight)) : maxHeight
       if rows.isEmpty && document.blocks.count == 1 && document.blocks.first?.author == nil && range.location == 0 && offset == text.length {
         content.origin.y += max(0, (height - footerHeight - usedBottom) / 2)
       }
@@ -233,15 +233,19 @@ final class ShareCardLayout: @unchecked Sendable {
   func image(page: Int) throws -> UIImage {
     guard pages.indices.contains(page) else { throw ShareCardError.layout }
     let item = pages[page], size = item.size, palette = ShareCardPalette(options.style)
+    let metrics = options.typography
     let format = UIGraphicsImageRendererFormat(); format.scale = 1; format.opaque = true
     return UIGraphicsImageRenderer(size: size, format: format).image { renderer in
       let cg = renderer.cgContext
       palette.paper.setFill(); cg.fill(CGRect(origin: .zero, size: size))
+      if metrics.topEdge > 0 {
+        palette.accent.setFill()
+        cg.fill(CGRect(x: 0, y: 0, width: size.width, height: metrics.topEdge))
+      }
       cg.interpolationQuality = .high
       for photo in item.photos { photo.image.draw(in: photo.rect) }
       let range = item.range
       if range.length > 0 {
-        if options.style == .journal { palette.accent.withAlphaComponent(0.35).setFill();cg.fill(CGRect(x:104,y:item.content.minY,width:3,height:72)) }
         if range.location > 0, let author = authorRanges.first(where: { NSLocationInRange(range.location, $0.0) })?.1 {
           draw(author + ", continued", x: item.content.minX, y: item.content.minY - 52, font: .systemFont(ofSize: 28, weight: .medium), color: palette.accent)
         }
@@ -264,7 +268,7 @@ final class ShareCardLayout: @unchecked Sendable {
       }
       let metadata = document.metadata(options), composition = options.style.footerComposition
       let centered = composition == "center"
-      let metrics = options.typography, footerY = size.height - options.footerHeight + 48
+      let footerY = size.height - options.footerHeight + 48
       let measure = item.content.width
       let journey = document.isNote ? document.journeyStats?.journey(options) ?? "" : ""
       let rows = [metadata, options.visibleName, journey].filter { !$0.isEmpty }

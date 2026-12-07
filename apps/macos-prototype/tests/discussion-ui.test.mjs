@@ -5,6 +5,69 @@ import {fixture} from './helpers/mac-surface.mjs';
 
 const open=page=>page.locator('#record-work-completed').click();
 const mode=page=>page.locator('.workspace').getAttribute('data-discussion-mode');
+const commandW=page=>page.evaluate(()=>!window.dispatchEvent(
+  new Event('tormie-command-w',{cancelable:true})
+));
+
+test('Mac Command-W closes only a selected AI pane and preserves its draft',async t=>{
+  const {page}=await fixture(t,webkit,{native:true});
+  const notes=page.getByRole('textbox',{name:'New record',exact:true});
+  const reply=page.locator('#reply');
+  const pane=page.locator('.inspector');
+  await open(page);
+  await reply.fill('Synthetic Command-W draft.');
+  await notes.focus();
+  assert.equal(await commandW(page),false);
+  assert.equal(await pane.isVisible(),true);
+  await reply.focus();
+  assert.equal(await commandW(page),true);
+  await pane.waitFor({state:'detached'});
+  assert.equal(await commandW(page),false);
+  await open(page);
+  assert.equal(await reply.inputValue(),'Synthetic Command-W draft.');
+  await pane.locator('.markdown p').first().click();
+  assert.equal(await commandW(page),true);
+  assert.equal(await pane.count(),0);
+});
+
+test('Mac Command-W keeps the AI pane visible when saving its draft fails',async t=>{
+  let release,started;
+  const waiting=new Promise(resolve=>{release=resolve;});
+  const began=new Promise(resolve=>{started=resolve;});
+  t.after(release);
+  const {page}=await fixture(t,webkit,{native:true,async saveReply(route){
+    started();
+    await waiting;
+    return route.fulfill({status:409,json:{error:'Synthetic draft save failed.'}});
+  }});
+  const reply=page.locator('#reply');
+  await open(page);
+  await reply.fill('Keep this synthetic draft open.');
+  await began;
+  assert.equal(await commandW(page),true);
+  await page.getByRole('textbox',{name:'New record',exact:true}).focus();
+  assert.equal(await commandW(page),true);
+  release();
+  await page.getByText('Synthetic draft save failed.',{exact:true}).waitFor();
+  assert.equal(await reply.inputValue(),'Keep this synthetic draft open.');
+  assert.equal(await page.locator('.inspector').isVisible(),true);
+});
+
+test('Mac Command-W closes a discussion opened from the Conversations directory',async t=>{
+  const {page,state}=await fixture(t,webkit,{native:true});
+  state.threads[0].messages.unshift({role:'user',text:'Synthetic note discussion.',at:'2026-11-10T00:00:00Z'});
+  await page.evaluate(value=>window.emitSyntheticState(value),state);
+  await page.getByRole('button',{name:'More',exact:true}).click();
+  await page.getByRole('menuitem',{name:'Conversations',exact:true}).click();
+  const row=page.locator('.directory-row[data-id="earlier"]');
+  await row.click();
+  await page.locator('#reply').focus();
+  assert.equal(await commandW(page),true);
+  assert.equal(await page.locator('.inspector').count(),0);
+  assert.equal(await row.evaluate(node=>node===document.activeElement),true);
+  assert.equal(await commandW(page),false);
+});
+
 for(const engine of [chromium,webkit]){
   test(`${engine.name()}: notes and AI resize together, retain native draft through refresh, persist geometry`,async t=>{
     const {page,state,errors,mutations}=await fixture(t,engine);await open(page);
@@ -24,14 +87,21 @@ for(const engine of [chromium,webkit]){
     await page.keyboard.press('Enter');assert.ok(Math.abs((await page.locator('.inspector').boundingBox()).width-before.width)<2);
     assert.deepEqual(errors,[]);assert.deepEqual(mutations,[]);
   });
-  test(`${engine.name()}: cancelled resize restores geometry and selection; narrow AI overlays without losing drafts`,async t=>{
+  test(`${engine.name()}: cancelled resize restores geometry and selection; narrow AI leaves note editing available`,async t=>{
     const {page,errors}=await fixture(t,engine);await open(page);const divider=page.getByRole('separator',{name:'Resize notes and AI'});await divider.waitFor();
     const initial=await page.locator('.inspector').boundingBox(),b=await divider.boundingBox();
     await page.mouse.move(b.x+4,b.y+80);await page.mouse.down();await page.mouse.move(b.x-80,b.y+80);await page.keyboard.press('Escape');await page.mouse.up();
     assert.ok(Math.abs((await page.locator('.inspector').boundingBox()).width-initial.width)<2);assert.equal(await page.evaluate(()=>document.body.style.userSelect),'');
-    await page.locator('#reply').fill('A synthetic draft across widths.');await page.setViewportSize({width:650,height:500});await page.waitForFunction(()=>document.querySelector('.workspace').dataset.discussionMode==='overlay');
-    assert.equal(await page.locator('.records-pane').evaluate(n=>n.inert),true);assert.equal(await page.locator('#reply').inputValue(),'A synthetic draft across widths.');
+    await page.locator('#reply').fill('A synthetic draft across widths.');await page.setViewportSize({width:650,height:500});await page.waitForFunction(()=>document.querySelector('.workspace').dataset.discussionMode==='stacked');
+    assert.equal(await page.locator('.records-pane').evaluate(n=>n.inert),false);assert.equal(await page.locator('#reply').inputValue(),'A synthetic draft across widths.');
+    const records=await page.locator('.records-pane').boundingBox(),inspector=await page.locator('.inspector').boundingBox();
+    assert.ok(records.y+records.height<=inspector.y+1);
+    const card=page.locator('[data-record="note"]');
+    await card.locator('.record-body').dblclick();
+    const editor=card.getByRole('textbox',{name:'Edit note',exact:true});
+    await editor.fill('Synthetic original draft while AI is visible.');
     const close=page.getByRole('button',{name:'Close record discussion'});assert.ok((await close.boundingBox()).y<500);await close.click();assert.equal(await page.locator('.inspector').count(),0);
+    assert.equal(await editor.inputValue(),'Synthetic original draft while AI is visible.');
     await page.setViewportSize({width:1200,height:820});assert.equal(await page.locator('.inspector').count(),0);await open(page);assert.equal(await page.locator('#reply').inputValue(),'A synthetic draft across widths.');assert.deepEqual(errors,[]);
   });
   test(`${engine.name()}: owner replacement aborts a held divider without leaving body selection disabled`,async t=>{

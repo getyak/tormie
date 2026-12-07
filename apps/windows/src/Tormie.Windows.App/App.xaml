@@ -1,0 +1,170 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Application
+    x:Class="Tormie.Windows.App.App"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:infra="using:Tormie.Windows.App.Infrastructure">
+  <Application.Resources>
+    <ResourceDictionary>
+      <ResourceDictionary.MergedDictionaries>
+        <XamlControlsResources xmlns="using:Microsoft.UI.Xaml.Controls" />
+      </ResourceDictionary.MergedDictionaries>
+
+      <ResourceDictionary.ThemeDictionaries>
+        <ResourceDictionary x:Key="Light">
+          <SolidColorBrush x:Key="TormieCanvasBrush" Color="#FFF5F6F2" />
+          <SolidColorBrush x:Key="TormieSurfaceBrush" Color="#FFECEFE9" />
+          <SolidColorBrush x:Key="TormieSurfaceRaisedBrush" Color="#FFFFFFFF" />
+          <SolidColorBrush x:Key="TormieTextBrush" Color="#FF252A28" />
+          <SolidColorBrush x:Key="TormieMutedBrush" Color="#FF57645B" />
+          <SolidColorBrush x:Key="TormieLineBrush" Color="#FFDDE4DC" />
+          <SolidColorBrush x:Key="TormieActionBrush" Color="#FF375A4B" />
+          <SolidColorBrush x:Key="TormieActionHoverBrush" Color="#FF2D4A3E" />
+          <SolidColorBrush x:Key="TormieActionSurfaceBrush" Color="#FFE5EEE5" />
+          <SolidColorBrush x:Key="TormieBrandBrush" Color="#FF4E6D5B" />
+          <SolidColorBrush x:Key="TormieFocusBrush" Color="#FF4E6D5B" />
+          <SolidColorBrush x:Key="TormieSourceHighlightBrush" Color="#FFE1ECDD" />
+          <SolidColorBrush x:Key="TormieSuccessBrush" Color="#FF375A4B" />
+          <SolidColorBrush x:Key="TormieErrorBrush" Color="#FF8C413B" />
+          <SolidColorBrush x:Key="TormieErrorSurfaceBrush" Color="#FFFBF1EF" />
+          <SolidColorBrush x:Key="TormieWarningBrush" Color="#FF7B592D" />
+          <SolidColorBrush x:Key="TormieWarningSurfaceBrush" Color="#FFFAF5EB" />
+          <SolidColorBrush x:Key="TormieOnActionBrush" Color="#FFFFFFFF" />
+        </ResourceDictionary>
+        <ResourceDictionary x:Key="Default">
+          <SolidColorBrush x:Key="TormieCanvasBrush" Color="#FF1B201E" />
+          <SolidColorBrush x:Key="TormieSurfaceBrush" Color="#FF222925" />
+          <SolidColorBrush x:Key="TormieSurfaceRaisedBrush" Color="#FF262D28" />
+          <SolidColorBrush x:Key="TormieTextBrush" Color="#FFEDF2ED" />
+          <SolidColorBrush x:Key="TormieMutedBrush" Color="#FFB2BEB5" />
+          <SolidColorBrush x:Key="TormieLineBrush" Color="#FF3D4941" />
+          <SolidColorBrush x:Key="TormieActionBrush" Color="#FFB5D4BA" />
+          <SolidColorBrush x:Key="TormieActionHoverBrush" Color="#FFC8E3CC" />
+          <SolidColorBrush x:Key="TormieActionSurfaceBrush" Color="#FF304438" />
+          <SolidColorBrush x:Key="TormieBrandBrush" Color="#FFA6C3AC" />
+          <SolidColorBrush x:Key="TormieFocusBrush" Color="#FFB5D4BA" />
+          <SolidColorBrush x:Key="TormieSourceHighlightBrush" Color="#FF304B3A" />
+          <SolidColorBrush x:Key="TormieSuccessBrush" Color="#FFB5D4BA" />
+          <SolidColorBrush x:Key="TormieErrorBrush" Color="#FFFFB4AB" />
+          <SolidColorBrush x:Key="TormieErrorSurfaceBrush" Color="#FF422825" />
+          <SolidColorBrush x:Key="TormieWarningBrush" Color="#FFF2CC94" />
+          <SolidColorBrush x:Key="TormieWarningSurfaceBrush" Color="#FF3A2F20" />
+          <SolidColorBrush x:Key="TormieOnActionBrush" Color="#FF17271C" />
+        </ResourceDictionary>
+        <ResourceDictionary x:Key="HighContrast">
+          <SolidColorBrush x:Key="TormieCanvasBrush" Color="{ThemeResource SystemColorWindowColor}" />
+          <SolidColorBrush x:Key="TormieSurfaceBrush" Color="{ThemeResource SystemColorWindowColor}" />
+          <SolidColorBrush x:Key="TormieSurfaceRaisedBrush" Color="{ThemeResource SystemColorWindowColor}" />
+          <SolidColorBrush x:Key="TormieTextBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
+          <SolidColorBrush x:Key="TormieMutedBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
+          <SolidColorBrush x:Key="TormieLineBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
+          <SolidColorBrush x:Key="TormieActionBrush" Color="{ThemeResource SystemColorHighlightColor}" />
+          <SolidColorBrush x:Key="TormieActionHoverBrush" Color="{ThemeResource SystemColorHighlightColor}" />
+          <SolidColorBrush x:Key="TormieActionSurfaceBrush" Color="{ThemeResource SystemColorWindowColor}" />
+          <SolidColorBrush x:Key="TormieBrandBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
+          <SolidColorBrush x:Key="TormieFocusBrush" Color="{ThemeResource SystemColorHighlightColor}" />
+          <SolidColorBrush x:Key="TormieSourceHighlightBrush" Color="{ThemeResource SystemColorWindowColor}" />
+          <SolidColorBrush x:Key="TormieSuccessBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
+          <SolidColorBrush x:Key="TormieErrorBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
+          <SolidColorBrush x:Key="TormieErrorSurfaceBrush" Color="{ThemeResource SystemColorWindowColor}" />
+          <SolidColorBrush x:Key="TormieWarningBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
+          <SolidColorBrush x:Key="TormieWarningSurfaceBrush" Color="{ThemeResource SystemColorWindowColor}" />
+          <SolidColorBrush x:Key="TormieOnActionBrush" Color="{ThemeResource SystemColorHighlightTextColor}" />
+        </ResourceDictionary>
+      </ResourceDictionary.ThemeDictionaries>
+
+      <infra:BoolToVisibilityConverter x:Key="BooleanVisibility" />
+
+      <Style x:Key="TormieTitleText" TargetType="TextBlock">
+        <Setter Property="FontSize" Value="24" />
+        <Setter Property="FontWeight" Value="SemiBold" />
+        <Setter Property="Foreground" Value="{ThemeResource TormieTextBrush}" />
+        <Setter Property="TextWrapping" Value="NoWrap" />
+      </Style>
+
+      <Style x:Key="TormieSectionText" TargetType="TextBlock">
+        <Setter Property="FontSize" Value="16" />
+        <Setter Property="FontWeight" Value="SemiBold" />
+        <Setter Property="Foreground" Value="{ThemeResource TormieTextBrush}" />
+      </Style>
+
+      <Style x:Key="TormieBodyText" TargetType="TextBlock">
+        <Setter Property="FontSize" Value="15" />
+        <Setter Property="Foreground" Value="{ThemeResource TormieTextBrush}" />
+        <Setter Property="TextWrapping" Value="Wrap" />
+        <Setter Property="LineHeight" Value="24" />
+      </Style>
+
+      <Style x:Key="TormieMetaText" TargetType="TextBlock">
+        <Setter Property="FontSize" Value="12" />
+        <Setter Property="Foreground" Value="{ThemeResource TormieMutedBrush}" />
+        <Setter Property="TextWrapping" Value="Wrap" />
+      </Style>
+
+      <Style x:Key="TormiePrimaryButton" TargetType="Button">
+        <Setter Property="Background" Value="{ThemeResource TormieActionBrush}" />
+        <Setter Property="Foreground" Value="{ThemeResource TormieOnActionBrush}" />
+        <Setter Property="BorderBrush" Value="Transparent" />
+        <Setter Property="BorderThickness" Value="0" />
+        <Setter Property="Padding" Value="16,7" />
+        <Setter Property="CornerRadius" Value="6" />
+        <Setter Property="MinHeight" Value="34" />
+        <Setter Property="HorizontalContentAlignment" Value="Center" />
+        <Setter Property="VerticalContentAlignment" Value="Center" />
+      </Style>
+
+      <Style x:Key="TormieQuietButton" TargetType="Button">
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="Foreground" Value="{ThemeResource TormieActionBrush}" />
+        <Setter Property="BorderBrush" Value="{ThemeResource TormieLineBrush}" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="Padding" Value="12,5" />
+        <Setter Property="CornerRadius" Value="6" />
+        <Setter Property="MinHeight" Value="32" />
+        <Setter Property="HorizontalContentAlignment" Value="Center" />
+        <Setter Property="VerticalContentAlignment" Value="Center" />
+      </Style>
+
+      <Style x:Key="TormieDangerButton" TargetType="Button">
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="Foreground" Value="{ThemeResource TormieErrorBrush}" />
+        <Setter Property="BorderBrush" Value="{ThemeResource TormieErrorBrush}" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="Padding" Value="12,5" />
+        <Setter Property="CornerRadius" Value="6" />
+        <Setter Property="MinHeight" Value="32" />
+        <Setter Property="HorizontalContentAlignment" Value="Center" />
+        <Setter Property="VerticalContentAlignment" Value="Center" />
+      </Style>
+
+      <Style x:Key="TormiePaperCard" TargetType="Border">
+        <Setter Property="Background" Value="{ThemeResource TormieSurfaceRaisedBrush}" />
+        <Setter Property="BorderBrush" Value="{ThemeResource TormieLineBrush}" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="CornerRadius" Value="8" />
+        <Setter Property="Padding" Value="16" />
+      </Style>
+
+      <Style x:Key="TormieField" TargetType="TextBox">
+        <Setter Property="MinHeight" Value="34" />
+        <Setter Property="Padding" Value="10,6" />
+        <Setter Property="CornerRadius" Value="6" />
+        <Setter Property="BorderBrush" Value="{ThemeResource TormieLineBrush}" />
+      </Style>
+
+      <Style x:Key="TormiePasswordField" TargetType="PasswordBox">
+        <Setter Property="MinHeight" Value="34" />
+        <Setter Property="Padding" Value="10,6" />
+        <Setter Property="CornerRadius" Value="6" />
+        <Setter Property="BorderBrush" Value="{ThemeResource TormieLineBrush}" />
+      </Style>
+
+      <Style x:Key="TormieListItem" TargetType="ListViewItem">
+        <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+        <Setter Property="Padding" Value="12,8" />
+        <Setter Property="CornerRadius" Value="6" />
+        <Setter Property="MinHeight" Value="40" />
+      </Style>
+    </ResourceDictionary>
+  </Application.Resources>
+</Application>

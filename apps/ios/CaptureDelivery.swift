@@ -24,7 +24,7 @@ struct CaptureDraftLibrary: View {
             case .message(let draft):
               VStack(alignment: .leading, spacing: 3) {
                 Text(verbatim: "To " + store.recoveryRecipient(for: draft)).font(.caption).foregroundStyle(.secondary)
-                Label(draft.text.isEmpty ? "Message draft" : draft.text, systemImage: "bubble.left").lineLimit(2)
+                Label(draft.displayText.isEmpty ? "Message draft" : draft.displayText, systemImage: "bubble.left").lineLimit(2)
               }.frame(minHeight: 44)
             }
           }
@@ -49,13 +49,21 @@ struct CaptureDraftEditor: View {
   @State private var player: AVPlayer?
   @State private var sending = false
   @State private var error: String?
+  @State private var noteEditSource: SourceReference?
+  @State private var checkingNoteVersion = false
+  private let noteEditEpoch: UUID?
   @Environment(\.dismiss) private var dismiss
   private var sendDisabledReason: String? {
     guard case .message(let message) = selection else { return nil }
     return store.messageRecoveryDisabledReason(message, text: text)
   }
+  private var sendTitle: String {
+    if case .message(let message) = selection, message.messageOnlyText != nil { return "Send without Notes" }
+    return "Send"
+  }
   init(store: WorkspaceStore, selection: CaptureEditSelection) {
     self.store = store; self.selection = selection; _text = State(initialValue: selection.text)
+    noteEditEpoch = store.connectionOwnerEpoch
   }
   var body: some View {
     NavigationStack {
@@ -79,7 +87,15 @@ struct CaptureDraftEditor: View {
               else if media.kind == "audio" { UnsentVoiceTranscript(store: store, messageID: message.id, media: media) }
               else { Label(media.filename, systemImage: "doc") }
             }
-            if !message.sources.isEmpty { Text("Your selected references are kept with this draft.").font(.footnote).foregroundStyle(.secondary) }
+            if let draft = store.conversationUnsentMessageDrafts.first(where: { $0.id == message.id }),
+              let target = draft.noteEditTarget {
+              Text("Note update · version \(target.version)").font(.footnote).foregroundStyle(.secondary)
+              if draft.noteEditTargetChanged == true, let epoch = noteEditEpoch, epoch == store.connectionOwnerEpoch {
+                noteEditRecovery(draft, epoch: epoch)
+              }
+            } else if !message.sources.isEmpty {
+              Text("Your selected references are kept with this draft.").font(.footnote).foregroundStyle(.secondary)
+            }
           }
           TextEditor(text: $text).font(.body).frame(minHeight: 160).scrollContentBackground(.hidden)
             .accessibilityLabel("Capture draft").accessibilityIdentifier("capture-edit-text")
@@ -90,7 +106,7 @@ struct CaptureDraftEditor: View {
         .toolbar {
           ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() }.disabled(sending) }
           ToolbarItem(placement: .confirmationAction) {
-            Button(sending ? "Saving…" : "Send") {
+            Button(sending ? "Saving…" : sendTitle) {
               sending = true
               Task {
                 let saved: Bool
@@ -112,6 +128,36 @@ struct CaptureDraftEditor: View {
       }
     }.onChange(of: text) { _, value in store.updateUnsentCapture(selection.id, text: value) }
       .onDisappear { player?.pause(); store.updateUnsentCapture(selection.id, text: text, immediate: true) }.interactiveDismissDisabled(sending)
+  }
+
+  @ViewBuilder private func noteEditRecovery(_ draft: QueuedMessage, epoch: UUID) -> some View {
+    if let source = noteEditSource {
+      Text("Current original · version \(source.version)").font(.subheadline.weight(.semibold))
+      Text(source.quote).textSelection(.enabled)
+      Button("Use current version in draft") {
+        checkingNoteVersion = true
+        Task {
+          defer { checkingNoteVersion = false }
+          do {
+            try await store.useNoteEditRecoverySource(source, for: draft, epoch: epoch)
+            noteEditSource = nil
+            error = nil
+          } catch { self.error = error.localizedDescription }
+        }
+      }.buttonStyle(.bordered).controlSize(.large).disabled(checkingNoteVersion)
+    } else {
+      Button(checkingNoteVersion ? "Loading…" : "Review updated note") {
+        checkingNoteVersion = true
+        Task {
+          defer { checkingNoteVersion = false }
+          do {
+            noteEditSource = try await store.reviewNoteEditRecovery(draft, epoch: epoch)
+            error = nil
+          } catch { self.error = error.localizedDescription }
+        }
+      }.buttonStyle(.bordered).controlSize(.large)
+        .disabled(checkingNoteVersion || !store.noteEditDraftAvailable)
+    }
   }
 }
 

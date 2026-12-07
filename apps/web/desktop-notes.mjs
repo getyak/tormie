@@ -1,11 +1,14 @@
+import {compareRecordOrder} from './record-order.mjs';
+import {noteLocation} from './note-location.mjs';
 import {imagePreviewURL,supportsImagePreview} from './api.mjs';
 import {derivedRecordBody} from './record-text-layer.mjs';
-import {DesktopFeed} from './desktop-feed.mjs';
-import {desktopCard,desktopMarkdown,desktopShareButton,desktopTimestamp} from './desktop-view.mjs';
+import {DesktopFeed,desktopScopeKey,isUnfilteredDesktopScope} from './desktop-feed.mjs';
+import {desktopCard,desktopMarkdown,desktopInsightButton,desktopShareButton,desktopTimestamp} from './desktop-view.mjs';
 import {createCardMenu} from './desktop-card-menu.mjs';
 import {createInlineCardEditor} from './desktop-inline-editor.mjs';
 import {createVoiceRecords,voiceRecordMarkup,reconcileVoiceDOM} from './voice-player.mjs';
 import {icon} from './desktop-icons.mjs';
+import {agentPortrait} from './agent-identity.mjs';
 import {organizationLabel} from './library-status.mjs';
 import {identityKey,workspaceIdentity} from './workspace-drafts.mjs';
 export const escapeDesktop=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -21,33 +24,392 @@ function workPreview(item){
  return words.slice(0,400)+(truncated||words.length>400?'…':'');
 }
 
-export function createDesktopNotes({root,searchRoot,host,onDiscuss=()=>{},onReference=onDiscuss,onOriginal=()=>{},onShare=()=>{},onLibrary=()=>{},onAnnotate=()=>{},onReminder=()=>{},onWork=()=>{},onError=()=>{}}){
- const owner=identityKey(workspaceIdentity(host.getIdentity())),identity=()=>identityKey(workspaceIdentity(host.getIdentity()));let disposed=false,composing=false,pendingRender=false,pins={},searchTimer,scopeReturn=null,workSerial=0,workFlight=false,localRecords=new Map(),work=[];
+const photoLimit=6;
+const heicPhoto=mime=>/^image\/hei[cf]$/i.test(mime||'');
+const photoStateLabel={loading:'Loading photo…',ready:'',failed:'Preview unavailable',unsupported:'Preview unavailable for this format'};
+const noteWorkStates=new Map([
+ ['pending',{label:'Queued',icon:'clock'}],
+ ['running',{label:'Working'}],
+ ['waiting_for_agent',{label:'Waiting for Agent',icon:'clock'}],
+ ['awaiting_approval',{label:'Approval needed',icon:'warning',attention:true}],
+ ['failed',{label:'Reply failed',icon:'warning',attention:true}],
+ ['uncertain',{label:'Reply needs review',icon:'warning',attention:true}],
+ ['cancelled',{label:'Cancelled',icon:'stop'}],
+ ['complete',{label:'Completed'}],
+]);
+function photoPreview(host,asset,original,size){
+ const supported=supportsImagePreview(asset.mime_type)||host.source==='web'&&heicPhoto(asset.mime_type);
+ return host.capabilities?.()?.image_previews&&supported?imagePreviewURL(original,size):null;
+}
+function notePhotos(note){
+ const occurrences=new Map();
+ return (note.assets||[]).filter(asset=>String(asset.mime_type||'').startsWith('image/')).map(asset=>{
+  const occurrence=occurrences.get(asset.id)||0;
+  occurrences.set(asset.id,occurrence+1);
+  return {asset,key:asset.id+'/'+occurrence};
+ });
+}
+
+function createPhotoViewer({root,host,current,onInspect,onPreviewReady}){
+ const dialog=document.createElement('dialog');
+ dialog.className='desktop-photo-viewer';
+ dialog.setAttribute('aria-label','Note photos');
+ dialog.innerHTML=`
+  <header>
+   <div class="sr-only" role="status"><span data-photo-name></span> <span data-photo-position></span></div>
+   <div class="desktop-photo-pager" aria-hidden="true"></div>
+   <div class="desktop-photo-tools">
+    <button type="button" data-photo-inspect aria-label="Inspect original note" title="Inspect original note">${icon('records',18)}</button>
+    <button type="button" data-photo-close aria-label="Close photos" title="Close photos" autofocus>${icon('close',18)}</button>
+   </div>
+  </header>
+  <div class="desktop-photo-stage">
+   <button type="button" data-photo-prev aria-label="Previous photo" title="Previous photo">${icon('left',20)}</button>
+   <div data-photo-frame></div>
+   <button type="button" data-photo-next aria-label="Next photo" title="Next photo">${icon('right',20)}</button>
+  </div>`;
+ const frame=dialog.querySelector('[data-photo-frame]'),name=dialog.querySelector('[data-photo-name]'),position=dialog.querySelector('[data-photo-position]');
+ const pager=dialog.querySelector('.desktop-photo-pager');
+ const previous=dialog.querySelector('[data-photo-prev]'),next=dialog.querySelector('[data-photo-next]'),close=dialog.querySelector('[data-photo-close]');
+ let selection,attempt;
+ function render(){
+  attempt?.abort();
+  const request=attempt=new AbortController();
+  const {photos,index}=selection,asset=photos[index].asset,filename=asset.filename||'Original image';
+  name.textContent=filename;
+  position.textContent=photos.length>1?`${index+1} of ${photos.length}`:'';
+  previous.hidden=next.hidden=photos.length===1;
+  pager.replaceChildren();
+  if(photos.length>1){
+   for(let offset=0;offset<photos.length;offset++){
+    const segment=document.createElement('span');
+    segment.toggleAttribute('data-current',offset===index);
+    pager.append(segment);
+   }
+  }
+  const original=host.assetURL(asset,selection.note);
+  const preview=photoPreview(host,asset,original,1600);
+  const photo=document.createElement('img');
+  photo.alt=filename;
+  photo.hidden=true;
+  const recovery=document.createElement('div');
+  recovery.className='desktop-photo-recovery';
+  const status=document.createElement('span');
+  status.setAttribute('role','status');
+  const retry=document.createElement('button');
+  retry.type='button';
+  retry.textContent='Retry preview';
+  retry.hidden=true;
+  retry.onclick=()=>{
+   if(!current()||!selection)return;
+   const hadFocus=document.activeElement===retry;
+   render();
+   if(hadFocus)close.focus({preventScroll:true});
+  };
+  const open=document.createElement('a');
+  open.textContent=heicPhoto(asset.mime_type)?'Download original':'Open original';
+  open.hidden=true;
+  open.target='_blank';
+  open.rel='noopener noreferrer';
+  open.onclick=event=>{if(!current()||request.signal.aborted)event.preventDefault();};
+  recovery.append(status,retry,open);
+  const active=()=>current()&&!request.signal.aborted&&frame.contains(photo);
+  function setState(state){
+   frame.dataset.photoState=state;
+   status.textContent=photoStateLabel[state];
+   recovery.hidden=state==='ready';
+   photo.hidden=state!=='ready';
+  }
+  async function unavailable(){
+   if(!active())return;
+   setState('failed');
+   retry.hidden=false;
+   if(host.source!=='web')return;
+   try{
+    const response=await fetch(new URL(original,location.href),{
+     method:'HEAD',credentials:'same-origin',cache:'no-store',mode:'same-origin',redirect:'error',
+     signal:AbortSignal.any([request.signal,AbortSignal.timeout(5000)]),
+    });
+    if(!active()||!response.ok)return;
+    open.href=original;
+    open.hidden=false;
+    if(heicPhoto(asset.mime_type)&&globalThis.ImageDecoder?.isTypeSupported&&
+      !await ImageDecoder.isTypeSupported(asset.mime_type)&&active())setState('unsupported');
+   }catch{/* Keep recovery available if this original cannot currently be verified. */}
+  }
+  let usingPreview=!!preview;
+  photo.onload=()=>{
+   if(!active())return;
+   setState('ready');
+   if(selection.trigger?.dataset.asset===photos[index].key)onPreviewReady?.(selection.trigger);
+  };
+  photo.onerror=()=>{
+   if(!active())return;
+   if(usingPreview){usingPreview=false;photo.src=original;return;}
+   void unavailable();
+  };
+  frame.replaceChildren(recovery,photo);
+  setState('loading');
+  photo.src=preview||original;
+ }
+ function step(delta){
+  if(!current()||!selection||selection.photos.length<2)return;
+  selection.index=(selection.index+delta+selection.photos.length)%selection.photos.length;
+  render();
+ }
+ previous.onclick=()=>step(-1);
+ next.onclick=()=>step(1);
+ close.onclick=()=>dialog.close();
+ dialog.querySelector('[data-photo-inspect]').onclick=()=>{
+  if(!current()||!selection)return;
+  const {note}=selection;
+  selection.trigger=null;
+  dialog.close();
+  onInspect(note);
+ };
+ dialog.addEventListener('keydown',event=>{
+  event.stopPropagation();
+  if(event.key==='Escape'){
+   event.preventDefault();
+   dialog.close();
+   return;
+  }
+  if(event.key!=='ArrowLeft'&&event.key!=='ArrowRight')return;
+  event.preventDefault();
+  step(event.key==='ArrowLeft'?-1:1);
+ });
+ dialog.addEventListener('close',()=>{
+  if(dialog.open)return;
+  const trigger=selection?.trigger;
+  selection=null;
+  attempt?.abort();
+  frame.replaceChildren();
+  dialog.remove();
+  if(current()&&trigger?.isConnected)trigger.focus({preventScroll:true});
+ });
+ return {open(note,trigger){
+  const photos=notePhotos(note),index=photos.findIndex(photo=>photo.key===trigger.dataset.asset);
+  if(index<0||dialog.open||!current())return;
+  selection={note,photos,index,trigger};
+  render();
+  root.append(dialog);
+  dialog.showModal();
+ }};
+}
+
+export function createDesktopNotes({root,titleRoot,searchRoot,getDraftRoot=()=>null,host,onDiscuss=()=>{},onAskAI=()=>{},onReference=onDiscuss,onOriginal=()=>{},onDismissSearch=()=>false,onRelated=()=>{},onShare=()=>{},onLibrary=()=>{},onAnnotate=()=>{},onReminder=()=>{},onWork=()=>{},onTagScope=()=>{},onError=()=>{}}){
+ const owner=identityKey(workspaceIdentity(host.getIdentity())),identity=()=>identityKey(workspaceIdentity(host.getIdentity()));let disposed=false,composing=false,pendingRender=false,pins={},searchTimer,localRecords=new Map(),work=[];
+ let workSerial=0,workFlight=false,workRefreshQueued=false,workRange='';
  const current=()=>!disposed&&identity()===owner;
+ const mac=host.source==='macos';
  searchRoot.innerHTML=`
   <div class="desktop-search-field">
-   ${icon('search',16)}<input type="search" aria-label="Search your records" aria-keyshortcuts="Meta+K Control+K" placeholder="Search notes">
+   ${icon('search',16)}<input type="search" aria-label="Search Notes" aria-keyshortcuts="Meta+K Control+K" maxlength="500" placeholder="${mac?'Search':'⌘K'}" title="Search Notes (⌘K)">
    <button type="button" data-clear-search aria-label="Clear search" title="Clear search" hidden>${icon('close',14)}</button>
   </div>`;
  root.innerHTML=`<section class="desktop-notes-content">
-  <div class="desktop-note-scope"><span data-note-scope role="status"></span><button data-clear-scope type="button" hidden>Clear tag filter</button></div>
+  <div class="desktop-filter-bar">
+   <div class="desktop-search-context" hidden><strong role="status">Search results</strong><span></span></div>
+   <button type="button" data-ask-note-search hidden>${icon('conversation',15)}Ask AI</button>
+  </div>
+  <p class="desktop-note-cache" data-note-cache role="status" hidden>On this Mac · cached notes only</p>
+  <div class="desktop-note-scope desktop-save-context"><span data-note-saved-status role="status" hidden></span><button data-view-new-note class="text-button" type="button" hidden>View note</button></div>
+  ${host.source==='macos'&&host.syncNotes?'<div class="mac-notes-scroll-frame">':''}
   <div data-desktop-feed id="saved-notes" class="record-scroll" role="region" aria-label="Saved notes" tabindex="0">
    <div class="records-list"></div><div data-continuation role="status"></div>
   </div>
+  ${host.source==='macos'&&host.syncNotes?'</div>':''}
  </section>`;
- const scroller=root.querySelector('[data-desktop-feed]'),list=root.querySelector('.records-list'),continuation=root.querySelector('[data-continuation]'),clear=root.querySelector('[data-clear-scope]'),scopeLabel=root.querySelector('[data-note-scope]');
+ const heading=titleRoot||document.createElement('div'),panelID='note-filters-'+crypto.randomUUID();
+ heading.classList.add('desktop-note-heading');
+ heading.innerHTML=`<h1><button type="button" class="desktop-feed-title" data-note-filter-toggle aria-label="${mac?'Notes, filter notes':'Tormie, filter notes'}" aria-haspopup="dialog" aria-controls="${panelID}" aria-describedby="${panelID}-scope" aria-expanded="false"><span class="wordmark">${mac?'Notes':'Tormie'}</span>${icon('down',14)}</button></h1><span id="${panelID}-scope" class="desktop-filter-status" data-note-filter-status hidden></span>
+  <section id="${panelID}" class="desktop-note-filters" popover="manual" role="dialog" aria-label="Filter notes" hidden>
+   <button type="button" class="desktop-all-notes" data-all-notes>All notes<span data-all-check aria-hidden="true">${icon('check',14)}</span></button>
+   <div class="desktop-note-scope"><span data-note-scope role="status"></span><button data-clear-scope type="button" hidden>Clear tag filter</button></div>
+   <label class="desktop-note-order">Sort<select aria-label="Note order"><option value="newest">Newest first</option><option value="oldest">Oldest first</option></select></label><p class="desktop-note-order-hint">Pinned notes first</p>
+   <form class="desktop-date-panel">
+    <fieldset><legend>Capture date</legend><label>From<input type="date" name="start"></label><label>Through<input type="date" name="end"></label></fieldset>
+    <div><button type="button" data-clear-date>Clear dates</button><button type="submit">Apply</button></div>
+    <p data-date-error role="alert" hidden></p>
+   </form>
+  </section>`;
+ if(!titleRoot)root.prepend(heading);
+ const scroller=root.querySelector('[data-desktop-feed]'),list=root.querySelector('.records-list'),continuation=root.querySelector('[data-continuation]'),clear=heading.querySelector('[data-clear-scope]'),scopeLabel=heading.querySelector('[data-note-scope]');
  const search=searchRoot.querySelector('input'),searchClear=searchRoot.querySelector('[data-clear-search]');
+ let searchOpener;
+ searchRoot.querySelector('.desktop-search-field').onclick=event=>{if(!event.target.closest('button'))search.focus({preventScroll:true});};
+ if(mac){
+  searchRoot.addEventListener('pointerdown',()=>rememberSearchOpener(document.activeElement));
+  search.addEventListener('focus',event=>rememberSearchOpener(event.relatedTarget));
+ }
+ const searchContext=root.querySelector('.desktop-search-context');
+ const filters=heading.querySelector('.desktop-note-filters'),filterToggle=heading.querySelector('[data-note-filter-toggle]'),filterStatus=heading.querySelector('[data-note-filter-status]');
+ const dateForm=filters.querySelector('form'),dateError=dateForm.querySelector('[data-date-error]'),allNotes=filters.querySelector('[data-all-notes]');
+ const filterEvents=new AbortController();
+ function closeFilters(restoreFocus=false){
+  if(filters.hidden)return;
+  if(filters.matches(':popover-open'))filters.hidePopover();
+  filters.hidden=true;filterToggle.setAttribute('aria-expanded','false');
+  if(restoreFocus&&current())filterToggle.focus({preventScroll:true});
+ }
+ function positionFilters(){
+  if(filters.hidden)return;
+  const anchor=filterToggle.getBoundingClientRect(),box=filters.getBoundingClientRect();
+  filters.style.left=Math.max(12,Math.min(anchor.left,window.innerWidth-box.width-12))+'px';
+  filters.style.top=Math.max(12,Math.min(anchor.bottom+8,window.innerHeight-box.height-12))+'px';
+ }
+ function openFilterMenu(focusFirst=false){
+  if(!current())return;
+  dateForm.elements.start.value=dates.start;dateForm.elements.end.value=dates.end;dateError.hidden=true;
+  filters.hidden=false;filters.showPopover();filterToggle.setAttribute('aria-expanded','true');positionFilters();
+  if(focusFirst)allNotes.focus({preventScroll:true});
+ }
+ filterToggle.onclick=()=>filters.hidden?openFilterMenu(true):closeFilters(true);
+ heading.addEventListener('keydown',event=>{
+  if(event.isComposing||event.keyCode===229)return;
+  if(event.key==='Escape'&&!filters.hidden){event.preventDefault();event.stopPropagation();closeFilters(true);}
+  else if(event.target===filterToggle&&event.key==='ArrowDown'){event.preventDefault();openFilterMenu(true);}
+ });
+ document.addEventListener('click',event=>{if(!heading.contains(event.target))closeFilters();},{capture:true,signal:filterEvents.signal});
+ const sidebar=root.closest('.common-desktop-root')?.querySelector('.sidebar');
+ document.addEventListener('pointerover',event=>{if(sidebar?.contains(event.target))closeFilters();},{signal:filterEvents.signal});
+ document.addEventListener('focusin',event=>{if(!heading.contains(event.target))closeFilters();},{signal:filterEvents.signal});
+ window.addEventListener('resize',positionFilters,{signal:filterEvents.signal});
+ const ask=root.querySelector('[data-ask-note-search]');
+ const searchQuery=()=>search.value.trim();
+ const localDate=(date,days=0)=>{
+  if(!date)return '';
+  const [year,month,day]=date.split('-').map(Number),local=new Date(0);
+  local.setFullYear(year,month-1,day+days);local.setHours(0,0,0,0);
+  return local.toISOString();
+ };
+ let dates={start:'',end:''},noteSort='newest';
+ function captureRange(){return {from:localDate(dates.start),before:localDate(dates.end,1),sort:noteSort};}
+ function updateDates(){
+  const tag=feed.summary().tag;
+  let label=[...new Set([dates.start,dates.end].filter(Boolean))].join(' – ');
+  if(dates.start&&!dates.end)label='From '+dates.start;
+  if(!dates.start&&dates.end)label='Through '+dates.end;
+  const filtered=!!(tag||label);
+  const active=[tag,label,noteSort==='oldest'?'Oldest first':''].filter(Boolean).join(' · ');
+  filterStatus.textContent=active;filterStatus.title=active;filterStatus.hidden=!active;
+  filterToggle.title=active?'Filter notes: '+active:'Filter notes';
+  heading.toggleAttribute('data-filtered',!!active);
+  allNotes.setAttribute('aria-pressed',String(!filtered));
+  heading.querySelector('[data-all-check]').hidden=filtered;
+ }
+ function updateSearchContext({query,loading,error,pages}){
+  if(!searchContext||!search)return;
+  const value=searchQuery(),pending=value!==query;
+  const searching=pending||!!value&&loading&&!pages;
+  const heading=searchContext.querySelector('strong');
+  const label=searching?'Searching notes…':error&&!pages?'Search unavailable':'Search results';
+  searchContext.hidden=!value;
+  ask.hidden=!value;
+  root.querySelector('.desktop-filter-bar').hidden=!value;
+  if(heading.textContent!==label)heading.textContent=label;
+  const terms=searchContext.querySelector('span');
+  if(terms.textContent!==value)terms.textContent=value;
+  scroller.toggleAttribute('data-search-pending',pending);
+  scroller.setAttribute('aria-busy',String(searching));
+ }
  const storage=host.drafts.forIdentity?.(workspaceIdentity(host.getIdentity()))||host.drafts;
- const feed=new DesktopFeed({getIdentity:host.getIdentity,onChange:state=>{render();if(!state.loading)void refreshWork();},read:({query,tag,cursor,signal,identity})=>{const params=new URLSearchParams({limit:'50'});if(query)params.set('q',query);if(tag)params.set('tag',tag);if(cursor)params.set('cursor',cursor);return host.readNotes?host.readNotes({query,tag,cursor,signal,identity}):host.request('/records?'+params,{signal,identity});}});
+ let pendingPageScope=null,manualRevealGeneration=null;
+ const feed=new DesktopFeed({getIdentity:host.getIdentity,onChange:state=>{render(state);resumeScrollPage(state);if(!state.loading)void refreshWork();},onRefreshUnchanged:()=>{resumeScrollPage(feed.summary());void refreshWork();},async read({query,tag,from,before,sort,cursor,signal,identity,knownRevision}){
+  if(host.readNotes)return host.readNotes({query,tag,from,before,sort,cursor,signal,identity,knownRevision});
+  const params=new URLSearchParams({limit:'50',sort});
+  if(query){params.set('q',query);params.set('match','keywords');}
+  if(from)params.set('captured_from',from);
+  if(before)params.set('captured_before',before);
+  if(tag)params.set('tag',tag);
+  if(cursor)params.set('cursor',cursor);
+  if(knownRevision)params.set('if_revision',knownRevision);
+  const deadline=new AbortController();
+  const timer=setTimeout(()=>deadline.abort(),20_000);
+  try{return await host.request('/records?'+params,{signal:AbortSignal.any([signal,deadline.signal]),identity});}
+  catch(error){if(!signal.aborted&&deadline.signal.aborted)throw Error('Notes did not load in time.');throw error;}
+  finally{clearTimeout(timer);}
+ }});
  const retainedEdits=new Map(),recoveredRecords=new Map(),libraryReceipts=new Map();
- const record=id=>feed.snapshot().records.find(r=>r.id===id)||localRecords.get(id)||recoveredRecords.get(id);
- async function refreshWork(){if(!current()||workFlight)return;const ids=[...list.querySelectorAll('[data-record]')].filter(node=>node.getBoundingClientRect().bottom>=scroller.getBoundingClientRect().top-200&&node.getBoundingClientRect().top<=scroller.getBoundingClientRect().bottom+200).map(node=>node.dataset.record).slice(0,50);if(!ids.length)return;const serial=++workSerial;workFlight=true;try{const result=await (host.workForNotes?host.workForNotes(ids):host.request('/record-work?record_ids='+ids.join(',')));if(!current()||serial!==workSerial)return;work=[...work.filter(item=>!ids.includes(item.record_id)),...(result.work||[])];render();}catch{/* Work reads never block original reading. */}finally{workFlight=false;}}
+ const draftStatus=new Map();
+ let draftLookup=null,recoveryOpen=null,draftMarkup='';
+ const positions=new Map();
+ let outboxRecords=new Map(),newNoteID=null,viewNewNoteID=null,newCapture=null;
+ const checkingSync=new Set();
+ const saveStatus=root.querySelector('[data-note-saved-status]');
+ const viewNewNote=root.querySelector('[data-view-new-note]');
+ let renderedScope=null,searchOrigin=null,loadingTimer,showInitialLoading=false;
+ const edits=()=>new Map([...retainedEdits,...inline.retained().map(edit=>[edit.id,edit])]);
+ function forgetEdit(id){
+  retainedEdits.delete(id);
+  recoveredRecords.delete(id);
+  draftStatus.delete(id);
+  if(recoveryOpen===id)recoveryOpen=null;
+ }
+ const record=id=>feed.record(id)||localRecords.get(id)||outboxRecords.get(id)||recoveredRecords.get(id);
+ // Cards occupy a vertical stack. Find the viewport without measuring the entire feed.
+ function firstCardAfter(top){
+  let start=0,end=list.children.length;
+  while(start<end){
+   const middle=Math.floor((start+end)/2);
+   if(list.children[middle].getBoundingClientRect().bottom<=top)start=middle+1;
+   else end=middle;
+  }
+  return start;
+ }
+ async function refreshWork({reuseRange=false}={}){
+  if(!current()||!scroller.clientHeight)return;
+  if(workFlight){
+   workRefreshQueued=true;
+   return;
+  }
+  const bounds=scroller.getBoundingClientRect();
+  const ids=[];
+  for(let index=firstCardAfter(bounds.top-200);index<list.children.length&&ids.length<50;index++){
+   const card=list.children[index];
+   if(card.getBoundingClientRect().top>bounds.bottom+200)break;
+   if(card.dataset.record&&!card.hasAttribute('data-local-pending'))ids.push(card.dataset.record);
+  }
+  if(!ids.length)return;
+  const range=ids.join(',');
+  if(reuseRange&&range===workRange)return;
+  const serial=++workSerial, visible=new Set(ids);workFlight=true;
+  try{
+   const result=await (host.workForNotes?host.workForNotes(ids):host.request('/record-work?record_ids='+range));
+   if(!current()||serial!==workSerial)return;
+   workRange=range;
+   const incoming=result.work||[];
+   if(JSON.stringify(work.filter(item=>visible.has(item.record_id)))===JSON.stringify(incoming))return;
+   work=[...work.filter(item=>!visible.has(item.record_id)),...incoming];render();
+  }catch{/* Work reads never block original reading. */}
+  finally{
+   workFlight=false;
+   if(workRefreshQueued){
+    workRefreshQueued=false;
+    void refreshWork({reuseRange:true});
+   }
+  }
+ }
  const editIntents=new Map();
- const inline=createInlineCardEditor({getIdentity:identity,getRecord:record,storage:()=>storage,icon,escape:esc,onChange:()=>render(),onDiscard:id=>{retainedEdits.delete(id);},onSaved:saved=>{retainedEdits.delete(saved.id);recoveredRecords.delete(saved.id);feed.replace(saved);void feed.refresh();},saveRecord:async(id,{text,expectedVersion})=>{
+ const inline=createInlineCardEditor({getIdentity:identity,getRecord:record,storage:()=>storage,editMedia:()=>host.editMedia,liveFormatting:true,icon,escape:esc,onChange:()=>render(),onDiscard:forgetEdit,onSaved:applyEdit,saveRecord:async(id,{text,expectedVersion})=>{
   const signature=JSON.stringify([id,text,expectedVersion]);if(!editIntents.has(signature))editIntents.set(signature,crypto.randomUUID());
   const value=await host.request('/records/'+id,{method:'PATCH',body:{text,expected_version:expectedVersion},idempotencyKey:editIntents.get(signature)});
   if(value.record?.id!==id||value.record.text!==text||value.record.version!==expectedVersion+1)throw Error('The saved version was not confirmed. Your edit is kept.');editIntents.delete(signature);return value.record;
  }});
+ function applyEdit(saved){
+  const card=list.querySelector('[data-record="'+CSS.escape(saved.id)+'"]');
+  const {tag}=feed.summary();
+  const leaving=card&&tag&&Array.isArray(saved.tags)&&!saved.tags.some(path=>path===tag||path.startsWith(tag+'/'));
+  if(inline.isEditing(saved.id)){
+   retainedEdits.delete(saved.id);
+   if(recoveryOpen===saved.id)recoveredRecords.set(saved.id,saved);
+  }else forgetEdit(saved.id);
+  if(newCapture?.id===saved.id)newCapture=saved;
+  feed.replace(saved);
+  saveStatus.hidden=!leaving;
+  saveStatus.textContent=leaving?'Edit saved. This note moved outside the current tag.':'';
+  void feed.refresh({background:true,afterCurrent:true});
+ }
  const voices=createVoiceRecords({request:host.request,getIdentity:host.getIdentity,capabilities:host.capabilities,drafts:host.drafts,loadAudio:host.assetURL,onRecord:saved=>feed.replace(saved)});
  const source=note=>({record_id:note.id,version:note.version,quote:note.text,coordinate:derivedRecordBody(note)?'derived_transcript':'original_text'});
  const menu=createCardMenu({getIdentity:identity,icon,unavailable:(action,note)=>note.pendingSync&&!['pin','share','copy-text','copy-link','export-markdown'].includes(action)?'Finish syncing this original before using this account action.':action==='floating'&&!host.platformActions?.openRecordWindow?'Floating windows require a native window host.':null,onAction:async(action,note,context)=>{
@@ -59,6 +421,7 @@ export function createDesktopNotes({root,searchRoot,host,onDiscuss=()=>{},onRefe
    if(action==='share')return onShare(note);
    if(action==='library')return onLibrary(note);
    if(action==='original')return onOriginal(source(note));
+   if(action==='related')return onRelated({source:source(note),nearby:()=>feed.snapshot().records});
    if(action==='annotate')return onAnnotate(source(note));
    if(action==='reminder')return onReminder(source(note));
    if(action==='delete'){if(inline.isEditing(note.id))throw Error('Save or discard this edit before deleting it.');return host.trash.remove(note);}
@@ -67,17 +430,138 @@ export function createDesktopNotes({root,searchRoot,host,onDiscuss=()=>{},onRefe
    if(action==='copy-link')return host.copyText(host.recordURL(note));
    if(action==='export-markdown')return host.exportFile({blob:new Blob([note.text],{type:'text/markdown;charset=utf-8'}),filename:'tormie-note-v'+note.version+'.md',isCurrent:current});
    if(action==='open-window'||action==='floating')return host.platformActions?.openRecordWindow?host.platformActions.openRecordWindow(note,action==='floating'):window.open(host.recordURL(note),'_blank','noopener,noreferrer');
-   if(action==='related'){
-    const terms=new Set((note.text.toLowerCase().match(/[\p{L}\p{N}]{3,}/gu)||[]).slice(0,30)),tags=new Set(note.tags||[]);
-    const matches=feed.snapshot().records.filter(r=>r.id!==note.id).map(r=>({record:r,score:(r.tags||[]).filter(t=>tags.has(t)).length*5+(r.text.toLowerCase().match(/[\p{L}\p{N}]{3,}/gu)||[]).filter(w=>terms.has(w)).length})).filter(r=>r.score).sort((a,b)=>b.score-a.score).slice(0,8);
-    const dialog=document.createElement('dialog');dialog.className='desktop-related';const heading=document.createElement('h2');heading.textContent='Related notes';const explanation=document.createElement('p');explanation.textContent='Matching tags and words in the notes loaded on this device.';dialog.append(heading,explanation);
-    for(const match of matches){const button=document.createElement('button');button.textContent=match.record.text.slice(0,180);button.onclick=()=>{if(current())onOriginal(source(match.record));dialog.close();};dialog.append(button);}
-    if(!matches.length)dialog.append(document.createTextNode('No matching notes in this view.'));const close=document.createElement('button');close.textContent='Close';close.onclick=()=>dialog.close();dialog.append(close);dialog.addEventListener('close',()=>dialog.remove());root.append(dialog);dialog.showModal();
-   }
   }catch(error){if(current())onError(error);}
  }});
- function mediaMarkup(note){return (note.assets||[]).filter(a=>!String(a.mime_type||'').startsWith('audio/')).map(a=>{const original=host.assetURL(a),preview=host.capabilities?.()?.image_previews&&supportsImagePreview(a.mime_type)?imagePreviewURL(original):null,url=esc(preview||original);return String(a.mime_type||'').startsWith('image/')?`<button type="button" data-desktop-original="${esc(note.id)}" class="desktop-original-image"><img loading="lazy" decoding="async" ${preview?`srcset="${esc(imagePreviewURL(original,480))} 480w, ${url} 960w" sizes="(max-width: 760px) 90vw, 600px"`:""} src="${url}" alt="${esc(a.filename||'Original image')}"></button>`:`<button type="button" data-desktop-original="${esc(note.id)}" class="original-file">${icon('file',16)}${esc(a.filename||'Original attachment')}</button>`;}).join('');}
- function workMarkup(note){return work.filter(item=>item.record_id===note.id).map(item=>`<section class="record-work" aria-label="Agent work on this note"><button type="button" data-desktop-work="${esc(item.run_id)}"><small>${esc(item.agent_name||item.agent_id||'Tormie')} · ${esc(item.status==='complete'?'Completed':item.status)} · v${Number(item.version)}${item.scope==='local'?' · On this Mac':''}</small>${item.text?'<p>'+esc(workPreview(item))+'</p>':''}<span>${item.status==='complete'?'Read result':'Inspect work'}</span></button></section>`).join('');}
+ function mediaMarkup(note,editing=false){
+  const assets=editing?inline.visibleAssets(note):note.assets||[];
+  const canRemove=editing&&!note.pendingSync&&host.editMedia?.canRemoveImages?.();
+  return assets.filter(asset=>!String(asset.mime_type||'').startsWith('audio/')).map(asset=>{
+   const original=host.assetURL(asset,note),preview=host.capabilities?.()?.image_previews&&supportsImagePreview(asset.mime_type)?imagePreviewURL(original):null,url=esc(preview||original);
+   if(!String(asset.mime_type||'').startsWith('image/'))return `<button type="button" data-desktop-original="${esc(note.id)}" class="original-file">${icon('file',16)}${esc(asset.filename||'Original attachment')}</button>`;
+   const name=esc(asset.filename||'Original image');
+   const image=`<button type="button" data-desktop-original="${esc(note.id)}" class="desktop-original-image"><img loading="lazy" decoding="async" ${preview?`srcset="${esc(imagePreviewURL(original,480))} 480w, ${url} 960w" sizes="(max-width: 760px) 90vw, 600px"`:""} src="${url}" alt="${name}"></button>`;
+   if(!canRemove||!asset.id)return image;
+   return `<div class="desktop-edit-image" data-asset="${esc(asset.id)}">${image}<button type="button" class="desktop-remove-image" data-remove-saved-image="${esc(asset.id)}" aria-label="Remove ${name}" title="Remove ${name}">×</button></div>`;
+  }).join('');
+ }
+ const thumbnailRecovery=new Map();
+ const retryThumbnails=()=>thumbnailRecovery.clear();
+ window.addEventListener('online',retryThumbnails);
+ const photoViewer=createPhotoViewer({root,host,current,onInspect:note=>onOriginal(source(note)),onPreviewReady:tile=>{
+  if(!tile?.isConnected||tile.dataset.photoState!=='failed')return;
+  const photo=tile.querySelector('img'),source=photo.dataset.photoSrc;
+  thumbnailRecovery.delete(source);
+  tile.dataset.photoState='loading';
+  tile.removeAttribute('aria-describedby');
+  photo.hidden=false;
+  photo.removeAttribute('src');
+  photo.src=source;
+ }});
+ function readingMediaMarkup(note){
+  const photos=notePhotos(note);
+  if(!photos.length)return mediaMarkup(note);
+  const visibleCount=Math.min(photoLimit,photos.length);
+  const columns=visibleCount===1?1:visibleCount===2||visibleCount===4?2:3;
+  let portrait=false;
+  const tiles=photos.slice(0,photoLimit).map(({asset,key},index)=>{
+   const original=host.assetURL(asset,note),filename=asset.filename||'Original image';
+   const preview=photoPreview(host,asset,original,columns===1?960:480);
+   const source=preview||original,recovery=thumbnailRecovery.get(source);
+   if(mac&&photos.length===1)portrait=recovery?.portrait===true;
+   const responsive=preview&&columns===1&&!recovery?.src
+    ?`srcset="${esc(imagePreviewURL(original,480))} 480w, ${esc(preview)} 960w" sizes="${mac?'(max-width: 760px) 92vw, 650px':'(max-width: 540px) 80vw, 460px'}"`:'';
+   const remaining=index===visibleCount-1?photos.length-visibleCount:0;
+   const label=remaining?`Open photo ${index+1} of ${photos.length}, ${remaining} more photos`
+    :photos.length===1?`Open photo: ${filename}`:`Open photo ${index+1} of ${photos.length}: ${filename}`;
+   const state=recovery?.unavailable?'failed':recovery?.ready?'ready':'loading',failureID='photo-unavailable-'+note.id+'-'+index;
+   return `<button type="button" class="desktop-photo-tile" data-asset="${esc(key)}" data-note-photo data-photo-state="${state}" aria-haspopup="dialog" aria-label="${esc(label)}" ${recovery?.unavailable?`aria-describedby="${failureID}"`:''}>
+    <span class="desktop-photo-placeholder">${icon('image',20)}<span class="desktop-photo-error" id="${failureID}">
+      <strong>Preview unavailable</strong><span class="desktop-photo-filename" title="${esc(filename)}">${esc(filename)}</span>
+    </span></span>
+    <img loading="lazy" decoding="async" src="${esc(recovery?.src||source)}" ${responsive} data-photo-src="${esc(source)}" ${recovery?.unavailable?"hidden":""} ${preview?`data-original-src="${esc(original)}"`:''} alt="${esc(filename)}">
+    <span class="desktop-photo-expand" aria-hidden="true">${icon('expand',14)}</span>
+    ${remaining?`<span class="desktop-photo-more" aria-hidden="true">+${remaining}</span>`:''}
+   </button>`;
+  }).join('');
+  return `<div class="desktop-note-photos" data-photo-columns="${columns}" ${portrait?'data-photo-portrait':''} role="group" aria-label="${photos.length===1?'Note photo':photos.length+' note photos'}">${tiles}</div>`+
+   mediaMarkup({...note,assets:note.assets.filter(asset=>!String(asset.mime_type||'').startsWith('image/'))});
+ }
+ list.addEventListener('error',event=>{
+  const photo=event.target;
+  if(!current()||!photo.matches?.('.desktop-photo-tile img'))return;
+  // Keep a failed source stable when the feed reconciles after polling.
+  const source=photo.dataset.photoSrc,original=photo.dataset.originalSrc;
+  const canFallback=original&&photo.getAttribute('src')!==original;
+  if(thumbnailRecovery.size>=256&&!thumbnailRecovery.has(source)){
+   thumbnailRecovery.delete(thumbnailRecovery.keys().next().value);
+  }
+  thumbnailRecovery.set(source,{src:original||source,unavailable:!canFallback});
+  if(canFallback){
+   photo.removeAttribute('srcset');
+   photo.removeAttribute('sizes');
+   photo.src=original;
+  }else{
+   photo.hidden=true;
+   const tile=photo.closest('[data-note-photo]');
+   tile.dataset.photoState='failed';
+   tile.setAttribute('aria-describedby',tile.querySelector('.desktop-photo-error').id);
+  }
+ },true);
+ list.addEventListener('load',event=>{
+  const photo=event.target,tile=photo.closest?.('[data-note-photo]');
+  if(!tile||!current())return;
+  const source=photo.dataset.photoSrc,previous=thumbnailRecovery.get(source);
+  if(thumbnailRecovery.size>=256&&!previous)thumbnailRecovery.delete(thumbnailRecovery.keys().next().value);
+  const portrait=photo.naturalHeight>photo.naturalWidth;
+  thumbnailRecovery.set(source,{...previous,ready:true,unavailable:false,portrait});
+  if(mac)tile.closest('[data-photo-columns="1"]')?.toggleAttribute('data-photo-portrait',portrait);
+  tile.dataset.photoState='ready';
+  tile.removeAttribute('aria-describedby');
+ },true);
+ list.addEventListener('click',event=>{
+  const trigger=event.target.closest('[data-note-photo]');
+  if(!trigger||!current())return;
+  const note=record(trigger.closest('[data-record]')?.dataset.record);
+  if(note){
+   event.stopPropagation();
+   photoViewer.open(note,trigger);
+  }
+ });
+ function placeMarkup(note){
+  const place=noteLocation(note.meta?.capture_context);
+  if(!place)return '';
+  const label=icon('pin',14)+esc(place.label);
+  return place.url
+   ? `<a class="desktop-record-place" href="${esc(place.url)}" target="_blank" rel="noopener noreferrer">${label}</a>`
+   : `<span class="desktop-record-place">${label}</span>`;
+ }
+ function workMarkup(note){
+  return work.filter(item=>item.record_id===note.id).map(item=>{
+   const name=item.agent_name||(item.agent_id==='tormie'?'Tormie':'Agent');
+   const state=noteWorkStates.get(item.status)||{label:'Status unavailable'};
+   const action=item.status==='complete'?'Read result':'Inspect work';
+   const version=Number(item.version);
+   const earlier=Number.isSafeInteger(version)&&version>0&&version<Number(note.version);
+   const label=[action+' from '+name,state.label,earlier?'Based on version '+version:'',item.scope==='local'?'On this Mac':''].filter(Boolean).join(' · ');
+   const preview=item.text?workPreview(item):'';
+   const previewID='note-work-preview-'+esc(item.run_id);
+   return `<div class="record-work note-work">
+    <button type="button" data-desktop-work="${esc(item.run_id)}" data-work-status="${esc(item.status)}"
+      aria-label="${esc(label)}" title="${esc(label)}" ${preview?`aria-describedby="${previewID}"`:''}>
+     <span class="note-work-avatar" aria-hidden="true">${agentPortrait({id:item.agent_id,kind:item.agent_kind,name},28)}</span>
+     <span class="note-work-content">
+      ${state.attention?`<span class="note-work-attention">${state.label}</span>`:''}
+      ${preview?`<span class="note-work-excerpt" id="${previewID}">${esc(preview)}</span>`:''}
+     </span>
+     <span class="note-work-indicators" aria-hidden="true">
+      ${state.icon?icon(state.icon,14):''}
+      ${earlier?`<span title="Based on version ${version}">${icon('history',14)}</span>`:''}
+      <span class="note-work-arrow">${icon('right',14)}</span>
+     </span>
+    </button>
+   </div>`;
+  }).join('');
+ }
  function libraryMarkup(note){
   if(host.capabilities?.()?.shared_library!==true||note.pendingSync)return '';
   const receipt=libraryReceipts.get(note.id);
@@ -87,39 +571,537 @@ export function createDesktopNotes({root,searchRoot,host,onDiscuss=()=>{},onRefe
   const label=organizationLabel(organization);
   return label?`<button type="button" class="record-library-status" data-desktop-library-note="${esc(note.id)}">${icon('library',14)}${esc(label)}</button>`:'';
  }
- function render(){
-  if(!current())return;if(composing){pendingRender=true;return;}
-  const state=feed.snapshot(),anchor=[...list.querySelectorAll('[data-record]')].find(n=>n.getBoundingClientRect().bottom>scroller.getBoundingClientRect().top),offset=anchor?anchor.getBoundingClientRect().top-scroller.getBoundingClientRect().top:0,id=anchor?.dataset.record,top=scroller.scrollTop;
-  for(const note of host.pendingRecords?.()||[])localRecords.set(note.id,note);for(const note of state.records)localRecords.delete(note.id);
-  inline.beforeRender();const records=[...(!state.query&&!state.tag?[...localRecords.values()]:[]),...state.records].sort((a,b)=>Number(!!pins[b.id])-Number(!!pins[a.id]));
-  const recoveries=new Map([...retainedEdits,...inline.recoveries().map(note=>[note.id,note])]);
-  const recoveryMarkup=[...recoveries.values()].filter(note=>!records.some(r=>r.id===note.id)).map(note=>`<article class="record-card desktop-edit-recovery" data-edit-recovery="${esc(note.id)}"><p>Original outside this view or unavailable · edit kept.</p>${inline.isEditing(note.id)?inline.markup(note.id):'<pre>'+esc(note.text)+'</pre><button type="button" data-resume-edit="'+esc(note.id)+'">Resume edit</button>'}<button type="button" data-download-edit="${esc(note.id)}">Download edit</button></article>`).join('');
-  reconcileVoiceDOM(list,records.map(note=>desktopCard({id:note.id,label:'Note from '+desktopTimestamp(note.captured_at||note.created_at),classes:inline.isEditing(note.id)?'is-editing':'',timestamp:note.captured_at||note.created_at,stampLabel:desktopTimestamp(note.captured_at||note.created_at),stampTitle:'Version '+note.version,badges:(pins[note.id]?'<span class="record-pinned">Pinned</span>':'')+(note.pendingSync?'<span class="record-sync">Saved on this Mac · syncing</span>':''),actions:`<button type="button" class="read-result" data-desktop-discuss="${esc(note.id)}">${icon('agents',14)}Insight</button>${desktopShareButton(note.id)}<button type="button" class="icon-button" data-desktop-menu="${esc(note.id)}" data-card-menu="${esc(note.id)}" aria-label="Note actions">${icon('more',18)}</button>`,content:inline.isEditing(note.id)?inline.markup(note.id):`<div class="record-body note-markdown">${derivedRecordBody(note)?'<small>Derived transcript</small>':''}${desktopMarkdown(note.text,{id:note.id,tags:note.tags||[]})}${voiceRecordMarkup(note)}<div class="record-media">${mediaMarkup(note)}</div></div>${libraryMarkup(note)}${workMarkup(note)}`})).join('')||(!state.loading?'<p class="no-records">'+(state.query||state.tag?'No matching notes.':'A place for your first note.')+'</p>':''));
-  if(recoveryMarkup)list.insertAdjacentHTML('beforeend',recoveryMarkup);
-  voices.sync(list,state.records);inline.attach();
-  const next=id?list.querySelector('[data-record="'+CSS.escape(id)+'"]'):null;if(next)scroller.scrollTop+=next.getBoundingClientRect().top-scroller.getBoundingClientRect().top-offset;else scroller.scrollTop=top;
-  scopeLabel.textContent=[state.tag,state.cached?'On this Mac · cached notes only':''].filter(Boolean).join(' · ');clear.hidden=!state.tag;
-  continuation.replaceChildren();if(state.loading)continuation.textContent='Loading notes…';else if(state.error){continuation.append(document.createTextNode(state.error+' '));const retry=document.createElement('button');retry.textContent='Try again';retry.onclick=()=>state.failedAppend?feed.next({retry:true}):feed.refresh();continuation.append(retry);}
+ function renderDrafts(drafts){
+  const panel=getDraftRoot();
+  if(!panel)return;
+  const markup=drafts.size?'<h2>Unfinished note edits</h2>'+[...drafts.values()].map(edit=>{
+   const id=esc(edit.id),open=recoveryOpen===edit.id&&inline.isEditing(edit.id);
+   const preview=edit.text.trim().replace(/\s+/g,' ').slice(0,100);
+   const status=draftLookup?.id===edit.id?'Checking the saved note…':draftStatus.get(edit.id)||'';
+   const original=recoveredRecords.get(edit.id);
+   return `<article data-edit-draft="${id}"><p>${esc(preview||'Attachment edit')}</p>
+    <button type="button" data-resume-edit="${id}" ${draftLookup?.id===edit.id?'disabled':''}>Resume edit</button>
+    <button type="button" data-download-edit="${id}">Download edit</button>
+    ${status?'<p role="status">'+esc(status)+'</p>':''}${open?inline.markup(edit.id)+(original?mediaMarkup(original,true):''):''}</article>`;
+  }).join(''):'';
+  panel.hidden=!drafts.size;
+  if(markup===draftMarkup)return;
+  const focus=document.activeElement;
+  const resume=panel.contains(focus)&&focus.dataset.resumeEdit;
+  reconcileVoiceDOM(panel,markup);draftMarkup=markup;
+  if(resume)panel.querySelector('[data-resume-edit="'+CSS.escape(resume)+'"]')?.focus({preventScroll:true});
  }
- function autoPage(){if(!current()||root.hidden)return;if(scroller.scrollHeight-scroller.scrollTop-scroller.clientHeight<Math.max(600,scroller.clientHeight))void feed.next();}
- scroller.addEventListener('scroll',()=>{autoPage();void refreshWork();},{passive:true});
+ function retireDraftLookup(){
+  if(!draftLookup)return;
+  const {controller}=draftLookup;
+  draftLookup=null;
+  controller.abort();
+ }
+ async function resumeEdit(id,fromCard=false){
+  const edit=edits().get(id);
+  if(!edit||draftLookup?.id===id||!current())return;
+  const listed=feed.record(id);
+  if(listed){
+   retireDraftLookup();
+   recoveryOpen=null;
+   const details=getDraftRoot()?.closest('details');
+   if(details)details.open=false;
+   await inline.start(listed);
+   return;
+  }
+  if(fromCard)return;
+  retireDraftLookup();
+  const details=getDraftRoot()?.closest('details'),controller=new AbortController();
+  const lookup=draftLookup={id,controller};
+  const valid=()=>current()&&draftLookup===lookup&&details?.open&&!root.closest('.records-pane')?.hidden;
+  draftStatus.delete(id);
+  render();
+  try{
+   const {record:original}=await host.request('/records/'+encodeURIComponent(id),{signal:controller.signal});
+   if(!valid())return;
+   if(original?.id!==id||!Number.isInteger(original.version))throw Error('The note could not be verified.');
+   recoveredRecords.set(id,original);
+   draftStatus.delete(id);
+   recoveryOpen=id;
+   await inline.start(original);
+  }catch(error){
+   if(!valid())return;
+   recoveredRecords.delete(id);
+   if([403,404,410].includes(error.status)){
+    draftStatus.set(id,'The original is unavailable. Your edit is kept.');
+    recoveryOpen=id;
+    await inline.start({id,text:'',version:edit.expectedVersion||1});
+   }else draftStatus.set(id,'Could not check this note. Try again.');
+  }finally{
+   if(draftLookup===lookup){
+    draftLookup=null;
+    if(current())render();
+   }
+  }
+ }
+ function handleDraftAction(event){
+  const button=event.target.closest('[data-resume-edit],[data-download-edit],[data-resume-inline-edit]');
+  if(!button||!current())return;
+  const id=button.dataset.resumeEdit||button.dataset.downloadEdit||button.dataset.resumeInlineEdit;
+  if(!button.hasAttribute('data-download-edit'))return void resumeEdit(id,button.hasAttribute('data-resume-inline-edit'));
+  const edit=edits().get(id);
+  if(edit)void host.exportFile({blob:new Blob([edit.text],{type:'text/plain;charset=utf-8'}),filename:'tormie-unsent-edit.txt',isCurrent:current});
+ }
+ const draftClick=event=>{
+  if(!getDraftRoot()?.contains(event.target)||!current())return;
+  handleDraftAction(event);
+  if(event.target.closest('[data-desktop-original]'))click(event);
+  const removal=event.target.closest('[data-remove-saved-image]');
+  if(removal)inline.removeSavedImage(removal.closest('[data-edit-draft]').dataset.editDraft,removal.dataset.removeSavedImage);
+ };
+ const draftToggle=event=>{
+  if(event.target!==getDraftRoot()?.closest('details'))return;
+  if(!event.target.open)retireDraftLookup();
+  render();
+ };
+ document.addEventListener('click',draftClick);
+ document.addEventListener('toggle',draftToggle,true);
+
+ function noteMarkup(note,editing,hasDraft){
+  const stamp=note.captured_at||note.created_at,id=esc(note.id),outbox=note.version===0;
+  const syncLabel=note.pendingFailure?'Sync needs attention':'On this device';
+  const badges=(pins[note.id]?'<span class="record-pinned" role="img" aria-label="Pinned" title="Pinned">'+icon('pin',13)+'</span>':'')+
+   (note.pendingSync?'<span class="record-sync">'+esc(syncLabel)+'</span>':'')+placeMarkup(note);
+  const actions=outbox?'':desktopInsightButton(note.id)+desktopShareButton(note.id)+
+   `<button type="button" class="icon-button" data-desktop-menu="${id}" data-card-menu="${id}" aria-label="Note actions" title="Note actions">${icon('more',16)}</button>`;
+  const pendingMedia=note.pendingAttachments?`<p>${note.pendingAttachments} ${note.pendingAttachments===1?'attachment':'attachments'} saved on this device</p>`:'';
+  const media=editing?'':`<div class="record-media">${readingMediaMarkup(note)}</div>`;
+  const photoFirst=mac&&!editing&&note.assets?.some(asset=>String(asset.mime_type||'').startsWith('image/'));
+  const writing=editing?'':`${derivedRecordBody(note)?'<small>Derived transcript</small>':''}${desktopMarkdown(note.text,{id:note.id,tags:note.tags||[]})}${voiceRecordMarkup(note,{matchLocalOriginals:true})}${pendingMedia}`;
+  const content=editing?inline.markup(note.id)+`<div class="record-media desktop-edit-originals" aria-label="Saved attachments">${mediaMarkup(note,true)}</div>`:
+   `<div class="record-body note-markdown">${photoFirst?media+'<div class="mac-note-copy">'+writing+'</div>':writing+media}</div>
+    ${hasDraft?'<button type="button" class="text-button" data-resume-inline-edit="'+id+'">Resume edit</button>':''}${libraryMarkup(note)}${workMarkup(note)}`;
+  const canSwipe = !editing && !note.pendingSync && Number.isSafeInteger(note.version) && note.version > 0
+   && host.capabilities?.()?.focused_card_discussions === true;
+  const attributes = outbox ? 'data-local-pending' : canSwipe ? 'data-note-reference-swipe="' + note.version + '"' : '';
+  return desktopCard({id:note.id,label:'Note from '+desktopTimestamp(stamp),classes:editing?'is-editing':'',attributes,
+   timestamp:stamp,stampLabel:desktopTimestamp(stamp),stampTitle:outbox?'Waiting for account sync':'Version '+note.version,badges,actions,content});
+ }
+ function readingPosition(){
+  const top=scroller.getBoundingClientRect().top;
+  const card=list.children[firstCardAfter(top)];
+  const anchor=card?.dataset.record?card:null;
+  return {id:anchor?.dataset.record,offset:anchor?anchor.getBoundingClientRect().top-top:0,top:scroller.scrollTop};
+ }
+ function restoreReadingPosition({id,offset,top}){
+  const anchor=id?list.querySelector('[data-record="'+CSS.escape(id)+'"]'):null;
+  if(anchor)scroller.scrollTop+=anchor.getBoundingClientRect().top-scroller.getBoundingClientRect().top-offset;
+  else scroller.scrollTop=top;
+ }
+ function rememberReadingPosition(){
+  const scope=desktopScopeKey(feed.summary()),position=readingPosition();
+  return ()=>{
+   if(current()&&scroller.clientHeight&&desktopScopeKey(feed.summary())===scope)restoreReadingPosition(position);
+  };
+ }
+ function render(snapshot){
+  if(!current())return;if(composing){pendingRender=true;return;}
+  const state=snapshot ?? feed.snapshot();
+  const scope=desktopScopeKey(state),position=readingPosition();
+  const changed=renderedScope!==scope;
+  if(changed&&renderedScope!==null){
+   saveStatus.hidden=true;saveStatus.textContent='';
+   positions.delete(renderedScope);
+   positions.set(renderedScope,position);
+   if(positions.size>7)positions.delete([...positions.keys()].find(key=>key!==searchOrigin));
+  }
+  const restore=changed?(positions.get(scope)||{top:0}):position;
+  const showAtTop=state.sort==='newest'&&!changed&&position.top<10&&isUnfilteredDesktopScope(state)&&newNoteID&&list.firstElementChild?.dataset.record!==newNoteID;
+  renderedScope=scope;
+  for(const note of host.pendingRecords?.()||[])localRecords.set(note.id,note);for(const note of state.records)localRecords.delete(note.id);
+  inline.beforeRender();
+  const local=new Map([...localRecords,...outboxRecords]);
+  for(const saved of state.records){
+   local.delete(saved.id);
+   outboxRecords.delete(saved.id);
+  }
+  const showPending=isUnfilteredDesktopScope(state)&&(state.sort==='newest'||state.pages&&!state.hasMore);
+  const pending=showPending?[...local.values()]:[];
+  const records=[...pending,...state.records].sort((a,b)=>
+   (state.sort==='newest'?Number(b.id===newNoteID)-Number(a.id===newNoteID):0)||Number(!!pins[b.id])-Number(!!pins[a.id])||compareRecordOrder(a,b,state.sort));
+
+  const emptyTag=state.tag&&!state.query&&!state.from&&!state.before?'No notes are tagged '+state.tag+'.':null;
+  const drafts=edits(),editing=id=>recoveryOpen!==id&&inline.isEditing(id);
+  const emptyMarkup=state.loading||state.error?'':state.query.trim()
+   ?`<div class="no-records"><p role="status">No notes match “${esc(state.query.trim())}”.</p><p>Try another word or clear your search.</p><button type="button" data-empty-clear aria-label="Clear this search">Clear search</button></div>`
+   :'<p class="no-records">'+esc(emptyTag||(!isUnfilteredDesktopScope(state)?'No matching notes.':'A place for your first note.'))+'</p>';
+  reconcileVoiceDOM(list,records.map(note=>noteMarkup(note,editing(note.id),drafts.has(note.id))).join('')||emptyMarkup);
+  renderDrafts(drafts);
+  voices.sync(list,records);inline.attach();
+  if(showAtTop||!changed&&manualRevealGeneration===feed.scopeGeneration&&position.top<=1)scroller.scrollTop=0;
+  else restoreReadingPosition(restore);
+  updateSearchContext(state);
+  const clearEmpty=list.querySelector('[data-empty-clear]');if(clearEmpty)clearEmpty.onclick=clearSearch;
+  let tagLabel=state.tag;
+  if(state.tag){
+   tagLabel='Notes tagged '+state.tag;
+   if(Number.isSafeInteger(state.total)){
+    tagLabel+=' · '+state.total.toLocaleString()+(state.query?' matching':'')+(state.total===1?' note':' notes');
+   }
+  }
+  scopeLabel.textContent=tagLabel||'';
+  root.querySelector('[data-note-cache]').hidden=!state.cached;
+  updateDates();
+  positionFilters();
+  clear.hidden=!state.tag;
+  viewNewNote.hidden=!viewNewNoteID;
+  if(changed||state.requestKind!=='initial'){
+   clearTimeout(loadingTimer);loadingTimer=null;showInitialLoading=false;
+  }
+  if(state.requestKind==='initial'&&!loadingTimer&&!showInitialLoading){
+   loadingTimer=setTimeout(()=>{loadingTimer=null;showInitialLoading=true;render();},180);
+  }
+  if(state.error){
+   const text=document.createTextNode(state.error+' ');
+   const retry=document.createElement('button');
+   retry.textContent='Try again';
+   retry.onclick=()=>state.failedAppend?feed.next({retry:true}):feed.refresh();
+   if(continuation.firstChild?.textContent!==text.textContent||!continuation.querySelector('button'))continuation.replaceChildren(text,retry);
+  }else{
+   const label=state.requestKind==='initial'&&showInitialLoading?'Loading notes…':state.requestKind==='append'?'Loading more notes…':'';
+   if(continuation.textContent!==label)continuation.textContent=label;
+  }
+ }
+ function autoPage(){
+  const height=scroller.clientHeight;
+  if(!current()||root.hidden||!height||scroller.scrollHeight-scroller.scrollTop-height>=Math.max(600,height)){
+   pendingPageScope=null;
+   return;
+  }
+  const state=feed.summary();
+  pendingPageScope=state.requestKind==='refresh'?desktopScopeKey(state):null;
+  if(!state.loading)void feed.next();
+ }
+ function resumeScrollPage(state){
+  if(!pendingPageScope)return;
+  const scope=desktopScopeKey(state);
+  if(pendingPageScope!==scope){pendingPageScope=null;return;}
+  if(state.loading)return;
+  pendingPageScope=null;
+  if(!state.error)queueMicrotask(()=>{if(desktopScopeKey(feed.summary())===scope)autoPage();});
+ }
+ scroller.addEventListener('scroll',()=>{autoPage();void refreshWork({reuseRange:true});},{passive:true});
+ scroller.addEventListener('keydown',event=>{
+  if(mac&&current()&&!event.defaultPrevented&&!event.isComposing&&event.keyCode!==229&&!event.altKey&&!event.ctrlKey&&!event.metaKey&&!event.shiftKey){
+   const target=event.target;
+   if(event.key==='Escape'&&(search.value||searchOpener)&&!target.closest('input,textarea,select,[contenteditable]')){
+    event.preventDefault();event.stopPropagation();dismissSearch();return;
+   }
+   if(event.key==='Enter'&&target.matches('[data-record]:not(.is-editing)')){
+    const note=record(target.dataset.record);
+    if(note?.version>0&&!note.pendingSync){event.preventDefault();event.stopPropagation();onOriginal(source(note),target);return;}
+   }
+  }
+  if(event.target!==scroller||event.defaultPrevented||event.isComposing||event.altKey||event.ctrlKey||event.metaKey||event.shiftKey||!current())return;
+  if(event.key!=='PageDown'&&event.key!=='PageUp')return;
+  event.preventDefault();
+  const page=Math.max(1,scroller.clientHeight-32);
+  scroller.scrollTop+=event.key==='PageDown'?page:-page;
+ });
+ function openFilters(tag=feed.summary().tag){
+  const query=searchQuery(),previous=feed.summary();
+  if(query&&!previous.query)searchOrigin=desktopScopeKey(previous);
+  const opening=feed.open({query,tag,...captureRange()},{retainScope:searchOrigin});
+  if(!query)searchOrigin=null;
+  return opening;
+ }
  search.oninput=event=>{
   clearTimeout(searchTimer);searchClear.hidden=!search.value;
-  if(!event.isComposing)searchTimer=setTimeout(()=>void feed.open({query:search.value,tag:feed.snapshot().tag}),180);
+  updateSearchContext(feed.summary());
+  if(!event.isComposing)searchTimer=setTimeout(()=>{
+   if(searchQuery()!==feed.summary().query)void openFilters();
+  },180);
  };
  search.oncompositionend=()=>search.oninput({isComposing:false});
- searchClear.onclick=()=>{
+ function clearSearch({focus=true}={}){
   clearTimeout(searchTimer);
-  search.value='';searchClear.hidden=true;search.focus({preventScroll:true});
-  void feed.open({tag:feed.snapshot().tag});
+  search.value='';searchClear.hidden=true;if(focus)search.focus({preventScroll:true});
+  return openFilters();
+ }
+ function rememberSearchOpener(node){
+  if(!(node instanceof HTMLElement)||node===document.body||searchRoot.contains(node))return;
+  searchOpener={node,recordID:node.closest('[data-record]')?.dataset.record};
+ }
+ function dismissSearch(){
+  const opener=searchOpener;
+  searchOpener=undefined;
+  const opening=search.value?clearSearch({focus:false}):null;
+  if(onDismissSearch())return;
+  const restore=()=>{
+   const original=opener?.node,card=opener?.recordID&&list.querySelector('[data-record="'+CSS.escape(opener.recordID)+'"]');
+   const target=original?.isConnected&&original.getClientRects().length&&!original.closest('[inert]')?original:card;
+   (target||scroller).focus({preventScroll:true});
+   return !!target;
+  };
+  if(!restore()&&opening)void opening.then(()=>{if(current()&&document.activeElement===scroller)restore();});
+ }
+ searchClear.onclick=clearSearch;
+ search.addEventListener('keydown',event=>{
+  if(event.isComposing||event.keyCode===229)return;
+  if(event.key==='Enter'){
+   event.preventDefault();clearTimeout(searchTimer);
+   if(searchQuery()!==feed.summary().query)void openFilters();
+  }
+  if(event.key==='Escape'){
+   event.preventDefault();event.stopPropagation();
+   if(mac){dismissSearch();return;}
+   if(search.value)clearSearch();
+   search.blur();
+  }
+  if(mac&&event.key==='ArrowDown'&&!event.altKey&&!event.ctrlKey&&!event.metaKey&&!event.shiftKey&&feed.summary().query===searchQuery()){
+   const first=list.querySelector('[data-record]');
+   if(first){event.preventDefault();first.focus();}
+  }
+ });
+ const focusSearch=opener=>{
+  search.focus({preventScroll:true});
+  if(mac&&document.activeElement!==search)search.focus();
+  if(mac)rememberSearchOpener(opener);
  };
- const selectTag=async tag=>{if(!current())return;clearTimeout(searchTimer);if(!feed.snapshot().tag)scopeReturn={query:search.value,top:scroller.scrollTop};await feed.open({tag,query:search.value});scroller.scrollTop=0;};
- clear.onclick=async()=>{const prior=scopeReturn;scopeReturn=null;clearTimeout(searchTimer);search.value=prior?.query||'';searchClear.hidden=!search.value;await feed.open({query:search.value});scroller.scrollTop=prior?.top||0;};
- const click=event=>{const button=event.target.closest('[data-desktop-work],[data-desktop-library-note],[data-desktop-share],[data-desktop-menu],[data-desktop-discuss],[data-desktop-original],[data-record-tag]');if(!button||!current())return;event.preventDefault();event.stopPropagation();if(button.dataset.desktopWork){const selected=work.find(item=>item.run_id===button.dataset.desktopWork);if(selected)onWork(structuredClone(selected));return;}if(button.dataset.recordTag){void selectTag(button.dataset.recordTag);return;}const note=record(button.dataset.desktopShare||button.dataset.desktopMenu||button.dataset.desktopDiscuss||button.dataset.desktopOriginal||button.dataset.desktopLibraryNote);if(!note)return;if(button.hasAttribute('data-desktop-share'))return onShare(note);if(button.hasAttribute('data-desktop-library-note'))return onLibrary(note);if(button.hasAttribute('data-desktop-menu'))menu.open({anchor:button,record:{...note,pinned:!!pins[note.id],discussionEntry:true,legacyReference:host.capabilities?.()?.focused_card_discussions===true,canOpenLibrary:!note.pendingSync&&host.capabilities?.()?.shared_library===true,canDeleteFromAccount:host.capabilities()?.record_trash===true}});else if(button.hasAttribute('data-desktop-discuss'))onDiscuss(source(note));else onOriginal(source(note));};
+ filters.querySelector('[aria-label="Note order"]').onchange=event=>{
+  noteSort=event.target.value;updateDates();closeFilters(true);void openFilters();
+ };
+ function applyDates(start,end){
+  if(start&&end&&start>end){dateError.textContent='Choose an end date on or after the start date.';dateError.hidden=false;dateForm.elements.end.focus();positionFilters();return;}
+  closeFilters(true);
+  if(dates.start===start&&dates.end===end)return;
+  clearTimeout(searchTimer);dates={start,end};updateDates();void openFilters();
+ }
+ dateForm.onsubmit=event=>{
+  event.preventDefault();applyDates(dateForm.elements.start.value,dateForm.elements.end.value);
+ };
+ dateForm.querySelector('[data-clear-date]').onclick=()=>applyDates('','');
+ allNotes.onclick=()=>{
+  closeFilters(true);
+  if(!dates.start&&!dates.end&&!feed.summary().tag)return;
+  clearTimeout(searchTimer);dates={start:'',end:''};updateDates();onTagScope(null);void openFilters('');
+ };
+ ask.onclick=()=>{
+  const q=searchQuery();
+  if(!q)return;
+  const {tag}=feed.summary(),{from,before,sort}=captureRange();
+  onAskAI({q,sort,...(tag?{tag}:{}),...(from?{captured_from:from}:{}),...(before?{captured_before:before}:{})});
+ };
+ const selectTag=async tag=>{
+  if(!current())return;
+  clearTimeout(searchTimer);
+  onTagScope(tag);
+  await openFilters(tag);
+ };
+ clear.onclick=()=>{
+  closeFilters(true);
+  clearTimeout(searchTimer);
+  onTagScope(null);
+  void openFilters('');
+ };
+ const click=event=>{const button=event.target.closest('[data-desktop-work],[data-desktop-library-note],[data-desktop-share],[data-desktop-menu],[data-desktop-discuss],[data-desktop-original],[data-record-tag]');if(!button||!current())return;event.preventDefault();event.stopPropagation();if(button.dataset.desktopWork){const selected=work.find(item=>item.run_id===button.dataset.desktopWork);if(selected){const note=record(selected.record_id),ref=note?.version===selected.version?source(note):null;onWork(structuredClone(selected),ref&&(!selected.coordinate||selected.coordinate===ref.coordinate)?ref:null);}return;}if(button.dataset.recordTag){void selectTag(button.dataset.recordTag);return;}const note=record(button.dataset.desktopShare||button.dataset.desktopMenu||button.dataset.desktopDiscuss||button.dataset.desktopOriginal||button.dataset.desktopLibraryNote);if(!note)return;if(button.hasAttribute('data-desktop-share'))return onShare(note);if(button.hasAttribute('data-desktop-library-note'))return onLibrary(note);if(button.hasAttribute('data-desktop-menu'))menu.open({anchor:button,record:{...note,pinned:!!pins[note.id],discussionEntry:true,legacyReference:host.capabilities?.()?.focused_card_discussions===true,canOpenLibrary:!note.pendingSync&&host.capabilities?.()?.shared_library===true,canDeleteFromAccount:host.capabilities()?.record_trash===true}});else if(button.hasAttribute('data-desktop-discuss'))onDiscuss(source(note));else onOriginal(source(note),button);};
+
+ const referenceSwipeStart = '.card-record-header,.note-markdown > :is(p,h1,h2,h3,h4,h5,h6)';
+ const swipeEvents = new AbortController();
+ let swipe;
+ function clearReferenceSwipe() {
+  swipe?.hint?.remove();
+  swipe = null;
+ }
+ function referenceSwipeDistance(event, gesture) {
+  return { horizontal: (event.clientX - gesture.x) * gesture.direction, vertical: Math.abs(event.clientY - gesture.y) };
+ }
+ document.addEventListener('pointerdown', event => {
+  if (swipe && event.pointerType === 'touch' && event.pointerId !== swipe.id) clearReferenceSwipe();
+ }, { capture: true, signal: swipeEvents.signal });
+ list.addEventListener('pointerdown', event => {
+  if (event.pointerType !== 'touch') return;
+  if (swipe) clearReferenceSwipe();
+  if (!event.isPrimary || !current() || getSelection()?.isCollapsed === false) return;
+  const target = event.target;
+  if (!target.closest(referenceSwipeStart) || target.closest('a,button,input,textarea,[contenteditable],summary')) return;
+  const card = target.closest('[data-note-reference-swipe]');
+  const note = card && record(card.dataset.record);
+  const version = Number(card?.dataset.noteReferenceSwipe);
+  if (!note || note.version !== version) return;
+  swipe = {
+   id: event.pointerId, card, recordID: note.id, version, x: event.clientX, y: event.clientY,
+   direction: getComputedStyle(card).direction === 'rtl' ? -1 : 1, startedAt: performance.now(), hint: null,
+  };
+ });
+ list.addEventListener('pointermove', event => {
+  if (event.pointerId !== swipe?.id) return;
+  const { horizontal, vertical } = referenceSwipeDistance(event, swipe);
+  if (!current() || !swipe.card.isConnected || getSelection()?.isCollapsed === false || horizontal < -12 || (vertical > 12 && horizontal <= vertical)
+    || (!swipe.hint?.isConnected && performance.now() - swipe.startedAt > 500)) return clearReferenceSwipe();
+  if (horizontal < 18 || horizontal < vertical * 1.5) {
+   swipe.hint?.remove();
+   swipe.hint = null;
+   return;
+  }
+  if (!swipe.hint?.isConnected) {
+   const hint = document.createElement('span');
+   hint.className = 'desktop-note-swipe-hint';
+   hint.setAttribute('aria-hidden', 'true');
+   hint.textContent = 'Reference';
+   swipe.card.append(hint);
+   swipe.hint = hint;
+  }
+  swipe.hint.toggleAttribute('data-armed', horizontal >= 80 && horizontal >= vertical * 2);
+ });
+ list.addEventListener('pointerup', event => {
+  if (event.pointerId !== swipe?.id) return;
+  const gesture = swipe;
+  const { horizontal, vertical } = referenceSwipeDistance(event, gesture);
+  const armed = gesture.hint?.isConnected && gesture.hint.hasAttribute('data-armed');
+  clearReferenceSwipe();
+  if (!current() || !armed || horizontal < 80 || horizontal < vertical * 2 || getSelection()?.isCollapsed === false) return;
+  if (!gesture.card.isConnected || Number(gesture.card.dataset.noteReferenceSwipe) !== gesture.version) return;
+  const note = record(gesture.recordID);
+  if (note?.version !== gesture.version || note.pendingSync) return;
+  Promise.resolve().then(() => current() && onReference(source(note))).catch(error => { if (current()) onError(error); });
+ });
+ const cancelReferencePointer = event => { if (event.pointerId === swipe?.id) clearReferenceSwipe(); };
+ list.addEventListener('pointercancel', cancelReferencePointer);
+ list.addEventListener('lostpointercapture', cancelReferencePointer);
+ list.addEventListener('contextmenu', clearReferenceSwipe);
  root.addEventListener('click',click);
- root.addEventListener('click',async event=>{const button=event.target.closest('[data-resume-edit],[data-download-edit]');if(!button||!current())return;const id=button.dataset.resumeEdit||button.dataset.downloadEdit,note=inline.recoveries().find(note=>note.id===id)||retainedEdits.get(id);if(!note)return;if(button.hasAttribute('data-download-edit'))return host.exportFile({blob:new Blob([note.text],{type:'text/plain;charset=utf-8'}),filename:'tormie-unsent-edit.txt',isCurrent:current});if(inline.isEditing(id))return inline.resume(id);try{const result=await host.request('/records/'+id);if(!current())return;if(result.record?.id===id)recoveredRecords.set(id,result.record);}catch{/* A missing original never discards or rebases the edit. */}if(current())void inline.start(recoveredRecords.get(id)||{id,text:'',version:note.expectedVersion||note.version||1});});
- root.addEventListener('dblclick',event=>{if(event.target.closest('button,a,input,textarea,code,pre,.voice-player'))return;const id=event.target.closest('[data-record]')?.dataset.record;if(id)inline.start(record(id));});
+ root.addEventListener('click',event=>{
+  const button=event.target.closest('[data-remove-saved-image]');
+  if(button&&current())inline.removeSavedImage(button.closest('[data-record]').dataset.record,button.dataset.removeSavedImage);
+ });
+ root.addEventListener('click',handleDraftAction);
+ root.addEventListener('dblclick',event=>{
+  if(!current()||event.target.closest('button,a,input,textarea,[contenteditable],audio,video,.voice-player'))return;
+  const id=event.target.closest('[data-record]')?.dataset.record,note=id&&record(id);
+  if(!note||!(note.version>0))return;
+  // Rendered code is note text. Keep this accepted gesture in the shared
+  // editor rather than bubbling into the Mac host's legacy local editor.
+  event.preventDefault();event.stopPropagation();
+  recoveryOpen=null;void inline.start(note);
+ });
  root.addEventListener('compositionstart',()=>composing=true);root.addEventListener('compositionend',()=>{composing=false;if(pendingRender){pendingRender=false;render();}});
- const ready=(async()=>{pins=await storage.read('desktop-pins-v1')||host.initialPins||{};for(const key of await storage.keys('account-record-edit:')){const value=await storage.read(key);if(value&&typeof value.text==='string')retainedEdits.set(key.slice('account-record-edit:'.length),{...value,id:key.slice('account-record-edit:'.length)});}if(current())await feed.open();})().catch(onError);
- return {ready,selectTag,refresh:()=>feed.refresh(),focusSearch:()=>search.focus(),saved:(note,receipt)=>{if(note&&receipt?.organization){libraryReceipts.set(note.id,{version:note.version,organization:receipt.organization});if(libraryReceipts.size>50)libraryReceipts.delete(libraryReceipts.keys().next().value);}if(note&&receipt?.scope==='device'){localRecords.set(note.id,note);render();}return feed.refresh();},refreshWork,remove:id=>feed.remove(id),restored:()=>feed.refresh(),snapshot:()=>feed.snapshot(),dispose(){disposed=true;workSerial++;clearTimeout(searchTimer);feed.dispose();voices.dispose?.();voices.reset?.();inline.reset();menu.dispose();searchRoot.replaceChildren();root.replaceChildren();}};
+ viewNewNote.onclick=async()=>{
+  const id=viewNewNoteID,note=id&&(record(id)||(newCapture?.id===id?newCapture:null));
+  if(!note||!current())return;
+  const card=list.querySelector('[data-record="'+CSS.escape(id)+'"]');
+  if(note.pendingSync&&noteSort==='oldest'&&!card){
+   const dialog=document.createElement('dialog');dialog.className='desktop-related desktop-pending-receipt';dialog.setAttribute('aria-label','Saved on this device');
+   const title=document.createElement('h2');title.textContent='Saved on this device';
+   const detail=document.createElement('p');detail.textContent=(note.pendingFailure?'This original is saved here. Sync needs another attempt.':'This original is waiting to sync.')+' Your Notes filters and order are kept.';
+   const text=document.createElement('pre');text.textContent=note.text;
+   const close=document.createElement('button');close.type='button';close.textContent='Close';close.onclick=()=>dialog.close();
+   dialog.append(title,detail,text);
+   const attachmentCount=note.pendingAttachments||note.assets?.length||0;
+   if(attachmentCount){const attachments=document.createElement('p');attachments.textContent=attachmentCount+' original attachment'+(attachmentCount===1?'':'s')+' saved with this note.';dialog.append(attachments);}
+   dialog.append(close);dialog.addEventListener('close',()=>{dialog.remove();if(current())viewNewNote.focus({preventScroll:true});});root.append(dialog);dialog.showModal();return;
+  }
+  viewNewNoteID=null;
+  if(card){card.scrollIntoView({block:'nearest'});card.focus({preventScroll:true});render();return;}
+  if(!note.pendingSync){onOriginal(source(note));render();return;}
+  clearTimeout(searchTimer);
+  search.value='';searchClear.hidden=true;
+  dates={start:'',end:''};updateDates();
+  onTagScope(null);
+  const opening=openFilters('');
+  list.querySelector('[data-record="'+CSS.escape(id)+'"]')?.scrollIntoView({block:'nearest'});
+  await opening;
+ };
+ async function saved(note,receipt){
+  if(!current()||!note)return;
+  if(receipt?.organization){
+   libraryReceipts.set(note.id,{version:note.version,organization:receipt.organization});
+   if(libraryReceipts.size>50)libraryReceipts.delete(libraryReceipts.keys().next().value);
+  }
+  if(receipt?.capture&&newNoteID!==note.id){
+   const state=feed.snapshot();
+   newNoteID=note.id;
+   viewNewNoteID=state.sort==='oldest'||!isUnfilteredDesktopScope(state)||scroller.scrollTop>10?note.id:null;
+  }
+  if(note.id===newNoteID)newCapture=note;
+  if(receipt?.scope==='device'){
+   localRecords.set(note.id,note);
+   render();
+   if(note.pendingSync)return;
+  }else{
+   const matchesPending=localRecords.has(note.id)||outboxRecords.has(note.id);
+   localRecords.delete(note.id);
+   outboxRecords.delete(note.id);
+   feed.replace(note,{insert:matchesPending||receipt?.confirmedCapture||note.id===newNoteID});
+  }
+  await feed.refresh({background:true,afterCurrent:true});
+ }
+ async function confirmDeviceAudio(note){
+  if(checkingSync.has(note.id))return;
+  checkingSync.add(note.id);
+  const stillPending=()=>current()&&outboxRecords.get(note.id)===note;
+  try{
+   const {record}=await host.request('/records/'+encodeURIComponent(note.id));
+   if(stillPending()&&record?.id===note.id&&Number.isInteger(record.version)&&record.version>0)await saved(record);
+  }catch(error){
+   if(stillPending()&&[404,410].includes(error.status)){
+    outboxRecords.delete(note.id);
+    localRecords.delete(note.id);
+    if(newCapture?.id===note.id){newCapture=null;newNoteID=null;viewNewNoteID=null;}
+    render();
+   }
+  }finally{checkingSync.delete(note.id);}
+ }
+ const ready=Promise.all([
+  feed.open(),
+  (async()=>{
+   pins=await storage.read('desktop-pins-v1')||host.initialPins||{};
+   for(const key of await storage.keys('account-record-edit:')){
+    if(key.endsWith(':media'))continue;
+    const value=await storage.read(key),id=key.slice('account-record-edit:'.length);
+    if(value&&typeof value.text==='string')retainedEdits.set(id,{...value,id});
+   }
+   if(current())render();
+  })(),
+ ]).catch(onError);
+ return {
+  ready,selectTag,closeFilters,prepareClose:inline.prepareClose,refresh:options=>feed.refresh(options),focusSearch,dismissSearch,saved,rememberReadingPosition,
+  scopeGeneration:()=>feed.scopeGeneration,
+  refreshManually:()=>feed.refresh({manual:true}),
+  keepRefreshAtTop(){
+   manualRevealGeneration=feed.scopeGeneration;
+   return ()=>{manualRevealGeneration=null;};
+  },
+  closeDrafts(){
+   retireDraftLookup();
+   const details=getDraftRoot()?.closest('details');
+   if(details)details.open=false;
+  },
+  pending(records){
+   if(!current())return;
+   const next=new Map(records.map(note=>[note.id,note]));
+   // Keep playback attached while resolving a save drained by another window.
+   const confirming=[];
+   for(const [id,note] of new Map([...localRecords,...outboxRecords])){
+    if(!next.has(id)&&!feed.record(id)&&note.assets?.some(asset=>asset.localAudio)){
+     next.set(id,note);
+     confirming.push(note);
+    }
+   }
+   for(const [id,note] of localRecords)if(note.version===0&&(!next.has(id)||next.get(id).pendingFailure))localRecords.delete(id);
+   outboxRecords=next;
+   render();
+   for(const note of confirming)void confirmDeviceAudio(note);
+  },
+  refreshWork,remove(id){
+   localRecords.delete(id);outboxRecords.delete(id);
+   if(newCapture?.id===id){newCapture=null;newNoteID=null;viewNewNoteID=null;}
+   recoveredRecords.delete(id);feed.remove(id);
+  },restored:()=>feed.refresh(),snapshot:()=>feed.snapshot(),
+  dispose(){
+   clearReferenceSwipe();swipeEvents.abort();
+   closeFilters();filterEvents.abort();heading.replaceChildren();root.querySelector('.desktop-pending-receipt')?.remove();
+   disposed=true;workSerial++;clearTimeout(searchTimer);clearTimeout(loadingTimer);
+   document.removeEventListener('click',draftClick);document.removeEventListener('toggle',draftToggle,true);
+   retireDraftLookup();
+   window.removeEventListener('online',retryThumbnails);
+   feed.dispose();voices.dispose?.();voices.reset?.();inline.reset();menu.dispose();searchRoot.replaceChildren();root.replaceChildren();
+  },
+ };
+
 }

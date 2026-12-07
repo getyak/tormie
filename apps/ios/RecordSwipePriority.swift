@@ -19,6 +19,7 @@ struct RecordSwipePriority: UIViewRepresentable {
   static func dismantleUIView(_ view: SwipePriorityView, coordinator: ()) { view.detach() }
 }
 final class SwipePriorityView: UIView, UIGestureRecognizerDelegate {
+  private static let entranceAnimation = "tormie.recordEntrance"
   private weak var cell: UICollectionViewCell?
   private weak var listScroll: UIScrollView?
   private weak var pagingPan: UIGestureRecognizer?
@@ -29,6 +30,8 @@ final class SwipePriorityView: UIView, UIGestureRecognizerDelegate {
   private var rightToLeft = false
   private var recordID: String?
   private var active = false
+  private var entered = false
+  private var resolveQueued = false
   init() {
     super.init(frame: .zero)
     isUserInteractionEnabled = false
@@ -36,7 +39,11 @@ final class SwipePriorityView: UIView, UIGestureRecognizerDelegate {
   }
   required init?(coder: NSCoder) { nil }
   func configure(recordID: String, isActive: Bool, rightToLeft: Bool = false, onHold: (() -> Void)?) {
-    if self.recordID != recordID { detach(); self.recordID = recordID }
+    if self.recordID != recordID {
+      detach()
+      self.recordID = recordID
+      entered = false
+    }
     active = isActive
     self.rightToLeft = rightToLeft
     self.onHold = onHold
@@ -49,9 +56,15 @@ final class SwipePriorityView: UIView, UIGestureRecognizerDelegate {
   }
   func resolve() {
     // Hosting views acquire their cell after SwiftUI's update callback.
-    DispatchQueue.main.async { [weak self] in self?.attachIfNeeded() }
+    guard !resolveQueued else { return }
+    resolveQueued = true
+    DispatchQueue.main.async { [weak self] in
+      guard let self else { return }
+      self.resolveQueued = false
+      self.attachIfNeeded()
+    }
   }
-  func isVisibleForScreenshot(recordID: String) -> Bool {
+  func isVisibleForScreenshot(recordID: String, topInset: CGFloat, bottomInset: CGFloat) -> Bool {
     guard self.recordID == recordID, active, let window, !window.isHidden, bounds.height > 0 else { return false }
     // Sample the actual List clipping at the time of the event. SwiftUI's
     // scroll coordinate space is not shared across these hosted List cells.
@@ -59,13 +72,34 @@ final class SwipePriorityView: UIView, UIGestureRecognizerDelegate {
     while let view = ancestor {
       if let scroll = view as? UIScrollView {
         let viewport = scroll.convert(scroll.bounds, to: window).intersection(window.bounds)
-        guard viewport.height > 112 else { return false }
-        let readable = viewport.inset(by: UIEdgeInsets(top: 48, left: 0, bottom: 64, right: 0))
+        guard viewport.height > topInset + bottomInset else { return false }
+        let readable = viewport.inset(by: UIEdgeInsets(top: topInset, left: 0, bottom: bottomInset, right: 0))
         return convert(bounds, to: window).intersection(readable).height >= min(44, bounds.height)
       }
       ancestor = view.superview
     }
     return false
+  }
+  func revealReadingEntrance() {
+    guard !entered, active, let cell, let scroll = listScroll, window != nil,
+      cell.window === window, bounds.height > 0 else { return }
+    let arrival = scroll.bounds.maxY - convert(bounds, to: scroll).minY
+    guard arrival > 0, arrival <= 30, isDescendant(of: cell), !cell.configurationState.isSwiped else { return }
+    entered = true
+    let layer = cell.contentView.layer
+    let fade = CABasicAnimation(keyPath: "opacity")
+    fade.fromValue = layer.opacity * 0.72
+    fade.toValue = layer.opacity
+    let lift = CABasicAnimation(keyPath: "transform.translation.y")
+    lift.fromValue = 6
+    lift.toValue = 0
+    let group = CAAnimationGroup()
+    group.duration = 0.22
+    fade.duration = group.duration
+    lift.duration = group.duration
+    group.animations = [fade, lift]
+    group.timingFunction = CAMediaTimingFunction(name: .easeOut)
+    layer.add(group, forKey: Self.entranceAnimation)
   }
   private func attachIfNeeded() {
     guard window != nil, active else { return }
@@ -109,6 +143,7 @@ final class SwipePriorityView: UIView, UIGestureRecognizerDelegate {
     onHold?()
   }
   func detach() {
+    cell?.contentView.layer.removeAnimation(forKey: Self.entranceAnimation)
     if let gate { gate.isEnabled = false; gate.view?.removeGestureRecognizer(gate) }
     if let hold { hold.isEnabled = false; hold.view?.removeGestureRecognizer(hold) }
     hold = nil

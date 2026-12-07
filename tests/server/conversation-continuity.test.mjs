@@ -92,6 +92,25 @@ test('shared greetings publish only after the complete reply passes grounding',t
  }
 });
 
+test('retry preserves the exact user turn after equal-sequence scheduled replies fill the recent page',t=>{
+ const f=fixture(t),conversation=f.agents.sharedConversation(f.user);
+ const original=f.store.createMessage(f.user,{conversation_id:conversation.id,text:'SYNTHETIC_EXACT_RETRY_PROMPT'},'retry-with-schedules');
+ const first=f.runs.insert(f.user,{kind:'conversation',message_id:original.id,conversation_id:conversation.id});
+ f.runs.cancel(f.user,first.id);
+ for(let index=0;index<21;index++){
+  const scheduled=f.runs.insert(f.user,{kind:'scheduled',conversation_id:conversation.id,task_id:randomUUID(),
+   task_title:'Synthetic scheduled activity',task_prompt:'Provide a brief synthetic reminder.'});
+  f.store.db.prepare("UPDATE runs SET status='running',lease=? WHERE id=?").run(randomUUID(),scheduled.id);
+  const row=f.runs.owned(f.user,scheduled.id);
+  f.runs.complete(row,JSON.parse(row.input),`Scheduled response ${index}.`,{});
+ }
+ const retry=f.runs.retry(f.user,first.id);
+ const row=f.runs.owned(f.user,retry.id);
+ const context=f.runs.context(row,JSON.parse(row.input));
+ assert.deepEqual(context.messages.at(-1),{role:'user',content:'SYNTHETIC_EXACT_RETRY_PROMPT'});
+ assert.ok(!context.optional_messages.includes(context.messages.at(-1)));
+});
+
 test('shared admission keeps later remote or cloud sends from overtaking an existing turn',t=>{
  const f=fixture(t),session=sha(f.store.issueSession(f.user).token),host=randomUUID(),local=randomUUID();
  f.hosts.registerHost(f.user,session,{host_id:host,name:'Synthetic Mac',agents:[{id:local,name:'Pi',kind:'pi',revision:1,enabled:true,ready:true,busy:false}]});
@@ -108,16 +127,37 @@ test('shared admission keeps later remote or cloud sends from overtaking an exis
  assert.equal(f.chat.claim(f.user,session,host).task.id,JSON.parse(f.runs.owned(f.user,sent.run.id).input).remote_task_id);
 });
 
-test('an already admitted remote backlog waits for its earlier cloud turn and refreshes only causal history',async t=>{
+test('opt-in admission saves a quick follow-up before the earlier reply completes', t => {
+ const f = fixture(t), conversation = f.agents.sharedConversation(f.user);
+ const send = (text, key, accept_while_replying = false) => f.store.receipt(f.user, 'direct-chat-test', key, {text}, () => {
+  const message = f.store.insertMessage(f.user, {conversation_id: conversation.id, text});
+  const run = f.runs.insert(f.user, {kind:'conversation', conversation_id: conversation.id, message_id: message.id, accept_while_replying});
+  return {message, run};
+ });
+ const first = send('Synthetic first turn.', 'first');
+ assert.throws(() => send('Synthetic old client turn.', 'old'), {code:'conversation_busy'});
+ const second = send('Synthetic immediate follow-up.', 'follow-up', true);
+ assert.equal(first.run.status, 'pending');
+ assert.equal(second.run.status, 'pending');
+ assert.notEqual(first.message.id, second.message.id);
+ assert.deepEqual(send('Synthetic immediate follow-up.', 'follow-up', true), second);
+ assert.equal(f.store.listMessages(f.user, {conversation_id: conversation.id}).messages.length, 2);
+});
+
+test('rapid cloud and Mac turns run in admission order and refresh only causal history',async t=>{
  const f=fixture(t),session=sha(f.store.issueSession(f.user).token),host=randomUUID(),local=randomUUID();
  f.hosts.registerHost(f.user,session,{host_id:host,name:'Synthetic Mac',agents:[{id:local,name:'Pi',kind:'pi',revision:1,enabled:true,ready:true,busy:false}]});
  const pi=f.chat.list(f.user)[0],conversation=f.agents.sharedConversation(f.user),note=f.store.createRecord(f.user,{text:'Synthetic selected source.'},'source');
  const first=f.store.createMessage(f.user,{conversation_id:conversation.id,text:'Earlier cloud question.'},'first');
  const cloud=f.runs.insert(f.user,{kind:'conversation',message_id:first.id,conversation_id:conversation.id,sources:[{record_id:note.id,version:1}]});
- // Reconstruct a durable backlog admitted before the new admission fence.
- const admission=f.agents.assertConversationIdle;f.agents.assertConversationIdle=()=>{};
- try{f.chat.send(f.user,session,{agent_id:pi.id,conversation_id:conversation.id,text:'The later queued Pi question.',sources:[]});}finally{f.agents.assertConversationIdle=admission;}
- f.store.createMessage(f.user,{conversation_id:conversation.id,text:'A still later message must not leak backward.'},'future');
+ const sendMac=text=>f.chat.send(f.user,session,{agent_id:pi.id,conversation_id:conversation.id,text,sources:[]},undefined,{acceptWhileReplying:true});
+ const macFirst=sendMac('The first queued Pi question.');
+ const macSecond=sendMac('The second Pi question must not leak backward.');
+ const macID=id=>JSON.parse(f.runs.owned(f.user,id).input).remote_task_id;
+ // A clock correction must not reorder already admitted messages.
+ f.store.db.prepare("UPDATE remote_chat_tasks SET created_at='2000-01-01' WHERE id=?").run(macID(macSecond.run.id));
+ const future=f.store.createMessage(f.user,{conversation_id:conversation.id,text:'A still later message must not leak backward.'},'future');
+ const cloudLater=f.runs.insert(f.user,{kind:'conversation',message_id:future.id,conversation_id:conversation.id,accept_while_replying:true});
  assert.equal(f.chat.claim(f.user,session,host).task,null);
  let started,release;const gate=new Promise(resolve=>{release=resolve;});
  f.runs.execute=async row=>{started=row.id;await gate;};
@@ -125,10 +165,19 @@ test('an already admitted remote backlog waits for its earlier cloud turn and re
  assert.equal(started,cloud.id,'a later waiting Mac turn cannot deadlock the earlier cloud worker');
  const row=f.runs.owned(f.user,cloud.id);f.runs.complete(row,JSON.parse(row.input),'The earlier confirmed cloud result.',{});release();
  await new Promise(resolve=>setImmediate(resolve));
- const task=f.chat.claim(f.user,session,host).task;assert.ok(task);
+ const task=f.chat.claim(f.user,session,host).task;
+ assert.equal(task?.id,macID(macFirst.run.id));
  assert.ok(task.history.some(x=>x.role==='assistant'&&x.text==='The earlier confirmed cloud result.'));
  assert.equal(JSON.stringify(task.history).includes('must not leak backward'),false);
  assert.ok(task.history.some(x=>x.sources?.some(ref=>ref.record_id===note.id&&ref.version===1)));
+ f.chat.complete(f.user,session,host,task.id,{lease_id:task.lease_id,status:'complete',text:'First Mac result.'});
+ const next=f.chat.claim(f.user,session,host).task;
+ assert.equal(next?.id,macID(macSecond.run.id));
+ assert.ok(next.history.some(x=>x.role==='assistant'&&x.text==='First Mac result.'));
+ f.chat.complete(f.user,session,host,next.id,{lease_id:next.lease_id,status:'complete',text:'Second Mac result.'});
+ await new Promise(resolve=>setImmediate(resolve));
+ assert.equal(started,cloudLater.id,'the cloud worker wakes when the last earlier Mac turn completes');
+ f.runs.cancel(f.user,cloudLater.id);
 });
 
 test('remote responders use one admitted conversation and receive previous reply attribution',t=>{

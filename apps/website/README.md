@@ -17,7 +17,7 @@ For a local workspace handoff, start the account service with `TORMIE_LOCAL_SERV
 
 ## Platform access
 
-`/download/` is the public platform overview. It groups Mac/Web and iPhone/Apple Watch, links to the existing browser demos and iPhone invitation request, and distinguishes private preview, sample workspace and paired-device access. Windows, Linux and Android have no native installer advertised. This static page works without JavaScript and does not create an account, collect additional fields or change release availability. See [the design](../../docs/superpowers/specs/2026-11-12-platform-download-design.md).
+`/download/` is the public platform overview. It groups Mac/Web and iPhone/Apple Watch, links to the existing browser demos and iPhone invitation request, and distinguishes private preview, sample workspace and paired-device access. The Windows 11 x64 preview links directly to its installer and SHA-256 file. The Worker reads the Windows release manifest and redirects to a versioned GitHub release. The page works without JavaScript. See [the design](../../docs/superpowers/specs/2026-11-12-platform-download-design.md).
 
 ## App privacy and support
 

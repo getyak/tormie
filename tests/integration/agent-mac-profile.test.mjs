@@ -7,7 +7,8 @@ import {join} from 'node:path';
 import {createApplication} from '../../server/http.mjs';
 import {configuration} from '../../server/config.mjs';
 import {TormieClient} from '../../packages/cli/client.mjs';
-import {runCli} from '../../packages/cli/index.mjs';
+import {runCli} from '../fixtures/cli-before-rust/index.mjs';
+import {CliError} from '../fixtures/cli-before-rust/catalog.mjs';
 async function fixture(t){
  const root=await mkdtemp(join(tmpdir(),'tormie-cli-mac-profile-'));
  const app=createApplication({config:configuration({TORMIE_DATA_DIR:root})});const server=createServer(app.handle);await new Promise(r=>server.listen(0,'127.0.0.1',r));
@@ -16,7 +17,7 @@ async function fixture(t){
  let value=null,failSave=false;
  const vault={read:async()=>value,save:async v=>{if(failSave&&v.state==='connected')throw Error('Synthetic Keychain failure');value=structuredClone(v);},clear:async()=>{value=null;}};
  const appAccount={origin,user,token:session.token,expiresAt:session.expires_at,verifiedEmail:user.email};
- const {MacProfile}=await import('../../packages/cli/mac-profile.mjs');
+ const {MacProfile}=await import('../fixtures/cli-before-rust/mac-profile.mjs');
  const profile=new MacProfile({vault,lockPath:join(root,'profile.lock'),readApp:async()=>appAccount});
  return {app,user,origin,session,vault,profile,appAccount,failSave:()=>{failSave=true;},stored:()=>value};
 }
@@ -97,4 +98,26 @@ test('Mac auth accepts equals syntax and rejects duplicate authority flags befor
  await assert.rejects(runCli(['auth','connect','--expected-email='+f.user.email,'--expected-email=wrong@example.invalid'],{profile:f.profile}),e=>e.code==='invalid_arguments');
  assert.equal(f.app.store.db.prepare("SELECT count(*) n FROM sessions WHERE kind='api'").get().n,0);
  assert.equal((await runCli(['auth','connect','--app=/synthetic/Tormie.app','--expected-email='+f.user.email,'--json'],{profile:f.profile})).connected,true);
+});
+
+test('disconnect after relocation revokes only with the original verified account', async t => {
+ const f=await fixture(t),previous='/synthetic/Previous/Tormie.app';
+ const other=f.app.store.createUser('another-synthetic-mac-cli@example.invalid','synthetic-password');
+ const otherSession=f.app.store.issueSession(other.id);
+ await f.profile.connect(previous,{});
+ const attempted=[];
+ let movedAccount={...f.appAccount,user:other,verifiedEmail:other.email,token:otherSession.token,expiresAt:otherSession.expires_at};
+ f.profile.readApp=async (path, options) => {
+  attempted.push([path, options.baseUrl, options.expectedUserId, options.expectedEmail]);
+  if(path===previous)throw new CliError('mac_app_missing','App moved.');
+  return {...movedAccount, appPath:'/synthetic/Applications/Tormie.app'};
+ };
+ assert.equal((await f.profile.disconnect()).revoked,false);
+ assert.deepEqual(attempted,[[previous,f.origin,f.user.id,f.user.email],[undefined,f.origin,f.user.id,f.user.email]]);
+ assert.equal(f.stored().state,'revocation_pending');
+ assert.equal(f.app.store.db.prepare("SELECT count(*) n FROM sessions WHERE kind='api'").get().n,1);
+ movedAccount=f.appAccount;
+ assert.equal((await f.profile.disconnect()).revoked,true);
+ assert.equal(f.stored(),null);
+ assert.equal(f.app.store.db.prepare("SELECT count(*) n FROM sessions WHERE kind='api'").get().n,0);
 });

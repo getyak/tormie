@@ -6,8 +6,12 @@ const {join}=require('node:path');
 const {tmpdir}=require('node:os');
 const {randomUUID}=require('node:crypto');
 const {chromium,webkit}=require('playwright');
+const {withoutDesktopSessionContract}=require('./helpers/legacy-capabilities.cjs');
 // Retain older-service shell compatibility; client-parity exercises both current shipping entries.
-async function legacyShell(page){await page.route('**/api/v1/config',async route=>{const response=await route.fetch(),config=await response.json();config.capabilities.desktop_application=false;await route.fulfill({response,json:config});});}
+async function legacyShell(page){
+ await withoutDesktopSessionContract(page);
+ await page.route('**/api/v1/config',async route=>{const response=await route.fetch(),config=await response.json();config.capabilities.desktop_application=false;delete config.capabilities.exact_record_versions;await route.fulfill({response,json:config});});
+}
 
 for(const [name,engine,width] of [['Chromium',chromium,1360],['WebKit',webkit,390]]) {
  test('legacy entry: '+name+' opens exact card drafts without dispatch, keeps capture and sends to a separate conversation',async t=>{
@@ -74,14 +78,15 @@ for(const [name,engine,width] of [['Chromium',chromium,1360],['WebKit',webkit,39
   await page.locator('.conversation-media').getByText('synthetic.txt',{exact:true}).waitFor();await back();
   await discuss(record.id);assert.equal(await message.inputValue(),'First draft');
   assert.equal(writes.filter(url=>/\/(messages|conversations|agent\/run)$/.test(url)).length,0);assert.equal(providerCalls,1);
-  await page.getByLabel('Ask Tormie to reply',{exact:true}).uncheck();
+  assert.equal(await page.locator('.account-conversation').getByRole('checkbox',{name:/reply/i}).count(),0);
   await page.getByRole('button',{name:'Send',exact:true}).click();
-  await page.getByText('Message saved to your account.',{exact:true}).waitFor();
+  await page.locator('[data-account-messages]').getByText('First draft',{exact:true}).waitFor();
   const row=app.store.db.prepare('SELECT conversation_id FROM messages WHERE text=?').get('First draft');
   assert.ok(row);assert.notEqual(row.conversation_id,app.store.primaryConversation(owner).id);
   await back();assert.equal(await capture.inputValue(),'Retained capture');await discuss(record.id);
   await page.locator('[data-account-messages]').getByText('First draft',{exact:true}).waitFor();
   await message.fill('After first Send');await back();await discuss(record.id);assert.equal(await message.inputValue(),'After first Send');
+  await page.locator('.card-discussion-pane').getByLabel('More',{exact:true}).click();
   await page.getByRole('button',{name:'Context',exact:true}).click();await page.getByRole('button',{name:'Add notes'}).click();
   await page.getByLabel('Synthetic second note',{exact:true}).check();await page.getByRole('button',{name:'Add selected'}).click();
   await page.getByRole('button',{name:'Remove source'}).click();
@@ -99,7 +104,7 @@ for(const [name,engine,width] of [['Chromium',chromium,1360],['WebKit',webkit,39
   await page.getByLabel('Synthetic field observation',{exact:true}).check();await page.getByLabel('Synthetic second note',{exact:true}).check();
   await page.getByRole('button',{name:'Start topic'}).click();await page.getByRole('heading',{name:'Pair of field notes'}).waitFor();await composerReady();
   assert.equal(app.store.db.prepare("SELECT count(*) n FROM conversation_contexts WHERE kind='topic'").get().n,0);
-  await message.fill('Compare both observations');await page.getByLabel('Ask Tormie to reply',{exact:true}).uncheck();await page.getByRole('button',{name:'Send',exact:true}).click();
+  await message.fill('Compare both observations');await page.getByRole('button',{name:'Send',exact:true}).click();
   await page.locator('[data-account-messages]').getByText('Compare both observations',{exact:true}).waitFor();
   const topic=(await listing()).conversations.find(item=>item.title==='Pair of field notes');
   assert.equal(topic.sources.length,2);
@@ -110,7 +115,7 @@ for(const [name,engine,width] of [['Chromium',chromium,1360],['WebKit',webkit,39
   app.store.updateRecord(owner,record.id,{text:'Revised field observation',expected_version:1},randomUUID());
   await globalChat();await showList();await page.getByLabel('Conversation filter').selectOption('All');await page.locator('.conversation-directory').getByRole('button',{name:'First draft',exact:true}).click();
   await page.getByText('Based on an earlier version',{exact:true}).waitFor();await page.getByRole('button',{name:'View source',exact:true}).click();
-  await page.locator('.discussion-inspection').getByText('Synthetic field observation',{exact:true}).waitFor();assert.equal(providerCalls,1);
+  await page.locator('.discussion-inspection').getByText('Synthetic field observation',{exact:true}).waitFor();assert.equal(providerCalls,3);
   if(process.env.TORMIE_CARD_SCREENSHOTS)await page.screenshot({path:join(process.env.TORMIE_CARD_SCREENSHOTS,'discussion-'+name+'.png')});
   await page.getByRole('button',{name:'Discuss latest'}).click();await page.getByRole('button',{name:'Start new discussion'}).click();await page.getByRole('heading',{name:'Discuss note'}).waitFor();await composerReady();assert.equal(await message.inputValue(),'');
   await notes();
@@ -141,7 +146,7 @@ for(const [name,engine,width] of [['Chromium',chromium,1360],['WebKit',webkit,39
     assert.equal(await page.locator('#captureStatus').innerText(),'');assert.equal(await capture.inputValue(),'New words during feedback');
   }
   await globalChat();await showList();await page.getByLabel('Conversation filter').selectOption('Needs attention');await page.getByRole('heading',{name:'Note work'}).waitFor();
-  await page.locator('.conversation-directory').getByRole('button',{name:/Needs attention ·/}).click();await page.getByRole('heading',{name:'Note feedback'}).waitFor();assert.equal(providerCalls,2);
+  await page.locator('.conversation-directory').getByRole('button',{name:/Needs attention ·/}).click();await page.getByRole('heading',{name:'Note feedback'}).waitFor();assert.equal(providerCalls,4);
   await notes();failNext=false;
   await discuss(second.id);
   const peer=await page.request.post(origin+'/api/v1/messages',{headers:{Authorization:'Bearer '+app.store.issueSession(owner).token,'Idempotency-Key':randomUUID()},data:{text:'Peer added a source',request_ai:false,card_context:{record_id:second.id,version:1},sources:[{record_id:record.id,version:1}]}});
@@ -150,8 +155,9 @@ for(const [name,engine,width] of [['Chromium',chromium,1360],['WebKit',webkit,39
   await page.getByRole('button',{name:'Review changed context'}).click();
   await page.getByRole('button',{name:'Restore words and attachments'}).click();
   await page.waitForFunction(()=>document.querySelector('.conversation-composer textarea')?.value==='Second draft');
+  await page.locator('.card-discussion-pane .discussion-inspection').waitFor({state:'hidden'});
   assert.ok((await page.locator('.conversation-reference').count())>=1);
-  assert.equal(providerCalls,2);
+  assert.equal(providerCalls,4);
   assert.equal(app.store.db.prepare('SELECT count(*) n FROM messages WHERE text=?').get('Second draft').n,0);
   await back();
   const updateSpace=changes=>{const previous=app.agents.spaces.get(owner);return app.agents.spaces.save(owner,{...previous,...changes,expected_version:previous.version},randomUUID());};
@@ -174,10 +180,14 @@ for(const [name,engine,width] of [['Chromium',chromium,1360],['WebKit',webkit,39
 
 // Each case gets the actual served workspace, a fresh synthetic owner and an
 // isolated persistent profile, so a prior owner's provisional keys cannot help it.
-async function reviewWorkspace(t,{legacy=false,desktop=false}={}) {
+async function reviewWorkspace(t,{legacy=false,desktop=false,provider=null}={}) {
  const [{createPreviewServer},{createApplication},{configuration}]=await Promise.all([import('../../scripts/serve.mjs'),import('../../server/http.mjs'),import('../../server/config.mjs')]);
  const dir=await mkdtemp(join(tmpdir(),'tormie-card-review-'));
- const app=createApplication({config:configuration({TORMIE_DATA_DIR:dir,TORMIE_AI_PROVIDER:'none'}),fetchImpl:()=>{throw Error('Unexpected provider call');}});
+ const config=configuration({TORMIE_DATA_DIR:dir,TORMIE_AI_PROVIDER:'none'});
+ const app=createApplication({
+  config:provider?{...config,ai:{enabled:true,key:'synthetic',model:'synthetic',base_url:'https://provider.invalid',timeout_ms:200,input_budget:24000}}:config,
+  fetchImpl:provider||(()=>{throw Error('Unexpected provider call');}),
+ });
  const server=createPreviewServer({application:app});let browser;
  t.after(async()=>{try{await browser?.close();}finally{server.closeAllConnections();await new Promise(r=>server.close(r));await app.close();await rm(dir,{recursive:true,force:true});}});
  await new Promise(r=>server.listen(0,'127.0.0.1',r));
@@ -310,7 +320,7 @@ test('provisional card requires explicit Send after IME confirmation and a delet
  await f.back();assert.equal(f.writes.length,0);assert.equal(f.app.store.db.prepare("SELECT count(*) n FROM runs").get().n,0);
  // A visible editor is still read-only while contact discovery restores its draft.
  await f.page.route('**/api/v1/*agents',async route=>{await new Promise(resolve=>setTimeout(resolve,200));await route.continue();});
- await f.discuss();assert.equal(await f.msg.inputValue(),'未完成');await f.page.getByLabel('Ask Tormie to reply').uncheck();
+ await f.discuss();assert.equal(await f.msg.inputValue(),'未完成');
  await send.click();await f.page.locator('[data-account-messages]').getByText('未完成',{exact:true}).waitFor();assert.equal(f.writes.length,1);assert.equal(await send.isDisabled(),true);
  await f.back();await f.request('/records/'+f.a.id,'DELETE',{expected_version:1});
  await f.page.locator('[data-card-nav=conversation]').click();
@@ -339,10 +349,14 @@ test('historical work opens its own settings-bound discussion and layer after th
  await messages.getByText('Earlier transcript discussion',{exact:true}).waitFor();
  assert.doesNotMatch(await messages.innerText(),/Current transcript discussion|Caption discussion/);
  assert.equal(await f.page.locator('.discussion-toolbar').getByRole('button',{name:/Discussion reply/}).count(),1);
- await messages.locator('.message-sources summary').click();
- await messages.getByRole('button',{name:/Derived transcript/}).click();
+ const disclosure=messages.getByRole('button',{name:'1 source',exact:true}).first();
+ await disclosure.click();
+ const transcript=f.page.getByRole('dialog',{name:'Sources',exact:true}).getByRole('button',{name:'Derived transcript · version 1'});
+ await transcript.click();
  const panel=f.page.locator('.discussion-inspection');
  await panel.getByText('Attached spoken words',{exact:true}).waitFor();assert.doesNotMatch(await panel.innerText(),/Written caption/);
+ await panel.getByRole('button',{name:'Back to discussion',exact:true}).click();
+ assert.equal(await disclosure.evaluate(control=>control===document.activeElement),true);
  await f.msg.fill('Continue original settings');await f.page.getByRole('button',{name:'Send',exact:true}).click();
  await messages.getByText('Continue original settings',{exact:true}).waitFor();
  assert.equal(f.writes.at(-1).body.conversation_id,first.conversation.id);
@@ -389,7 +403,7 @@ test('previous service keeps an unsupported Reply draft and exact audio Retry ma
  const target=page.locator('[data-account-messages] [data-message-id="'+daily.id+'"]');await target.locator('summary').first().click();await target.getByRole('button',{name:'Reply',exact:true}).click();
  await f.msg.fill('Keep the exact selection');await page.getByRole('button',{name:'Send',exact:true}).click();
  await page.getByText('This service cannot save a reply to this message. Your words and quote are kept in this draft.',{exact:true}).waitFor();
- await page.getByLabel('Ask Tormie to reply').uncheck();await page.getByRole('button',{name:'Send',exact:true}).click();
+ await page.getByRole('button',{name:'Send',exact:true}).click();
  assert.equal(await f.msg.inputValue(),'Keep the exact selection');await page.locator('.conversation-reply-context').getByText(daily.text,{exact:true}).waitFor();
  const queue=await page.evaluate(async owner=>{
    const {WorkspaceDrafts}=await import('/workspace-drafts.mjs');const drafts=new WorkspaceDrafts({getIdentity:()=>({origin:location.origin,userId:owner,generation:1})});
@@ -409,6 +423,59 @@ test('previous service keeps an unsupported Reply draft and exact audio Retry ma
  await sent.locator('blockquote').waitFor();assert.equal(await sent.locator('blockquote').textContent(),daily.text);
  assert.deepEqual(writes,['/api/v1/messages']);
  assert.equal(f.writes[0].body.reply_to_message_id,daily.id);assert.equal(f.writes[0].body.text,'Keep the exact selection');
+});
+
+test('desktop reply recovery keeps one saved message after a provider timeout and an offline retry',async t=>{
+ let attempts=0,allowReply=false;
+ const provider=async(_url,{signal})=>{
+  attempts++;
+  if(!allowReply)return new Promise((_,reject)=>{if(signal.aborted)reject(signal.reason);else signal.addEventListener('abort',()=>reject(signal.reason),{once:true});});
+  return new Response(JSON.stringify({choices:[{message:{content:'Synthetic recovered reply'},finish_reason:'stop'}]}),{
+   headers:{'content-type':'application/json'},
+  });
+ };
+ const f=await reviewWorkspace(t,{desktop:true,provider});
+ const {page,app,owner}=f;
+ const viewport=page.locator('.web-conversations-page');
+ await page.locator('[data-desktop-menu="'+f.a.id+'"]').click();
+ await page.getByRole('menuitem',{name:'Reference in conversation',exact:true}).click();
+ await f.msg.fill('Synthetic message awaiting retry');
+ assert.equal(await viewport.getByRole('checkbox',{name:/reply/i}).count(),0);
+ await viewport.getByRole('button',{name:'Send',exact:true}).click();
+ const original=viewport.locator('[data-account-messages]').getByText('Synthetic message awaiting retry',{exact:true});
+ await original.waitFor();
+ const interrupted=viewport.getByText('Reply interrupted. Your message is saved.',{exact:true});
+ await interrupted.waitFor();
+ const failedAttempts=attempts;
+ assert.ok(failedAttempts>=1);
+ await page.reload();
+ await page.locator('#sidebar-nav-conversation').click();
+ await original.waitFor();
+ const retry=viewport.getByRole('button',{name:'Retry reply',exact:true});
+ await retry.waitFor();
+ await page.context().setOffline(true);
+ await retry.focus();await retry.press('Space');
+ await viewport.getByText('Retry could not connect. Your message is saved.',{exact:true}).waitFor();
+ assert.equal(await retry.evaluate(node=>document.activeElement===node),true,'failed retry keeps keyboard focus');
+ await page.context().setOffline(false);
+ let release,requested,retryRequests=0;
+ const pending=new Promise(resolve=>release=resolve),started=new Promise(resolve=>requested=resolve);
+ t.after(()=>release());
+ await page.route('**/api/v1/runs/*/retry',async route=>{retryRequests++;requested();await pending;await route.continue().catch(()=>{});});
+ await retry.press('Space');
+ await started;
+ await viewport.getByText('Retrying reply…',{exact:true}).waitFor();
+ assert.equal(await viewport.getByText('Retry could not connect. Your message is saved.',{exact:true}).count(),0);
+ assert.equal(await retry.evaluate(node=>document.activeElement===node),true,'pending retry keeps keyboard focus');
+ assert.equal(await retry.getAttribute('aria-disabled'),'true');
+ await retry.press('Space');
+ allowReply=true;release();
+ await viewport.locator('[data-account-messages]').getByText('Synthetic recovered reply',{exact:true}).waitFor();
+ assert.equal(f.writes.length,1);
+ assert.equal(retryRequests,1);
+ assert.ok(attempts>failedAttempts);
+ assert.equal(app.store.db.prepare("SELECT count(*) n FROM messages WHERE user_id=? AND role='user'").get(owner).n,1);
+ assert.equal(await original.count(),1);
 });
 
 test('the desktop note menu attaches a draft to the primary conversation without opening a discussion',async t=>{

@@ -50,6 +50,7 @@ struct ChatDraftSnapshot: Codable, Sendable {
   var agentID: String? = nil
   var additionalReferences: [SourceReference]? = nil
   var feedbackReplyID: String? = nil
+  var noteEditTarget: NoteEditTarget? = nil
   var isEmpty: Bool { text.isEmpty && reference == nil && media.isEmpty }
 }
 
@@ -267,6 +268,23 @@ actor ChatMediaStore {
       draftFilename(agentID: draft.agentID) == filename
     else { throw ChatMediaError.wrongOwner }
     return draft
+  }
+  func retireDraftText(owner: WorkspaceIdentity, agentID: String, digest: Data, revision: Int) throws {
+    guard !erased.contains(owner.storageKey) else { return }
+    // An installation may have adopted Main without yet saving a new
+    // conversation-scoped draft. Scrub the legacy Tormie fallback too.
+    for id in [agentID, "tormie"] {
+      let key = owner.storageKey + ":" + draftFilename(agentID: id)
+      let fence = max(revision, revisions[key] ?? -1)
+      if var saved = try load(owner: owner, agentID: id),
+        Data(SHA256.hash(data: Data(saved.text.utf8))) == digest {
+        saved.text = ""
+        try save(saved, revision: fence)
+      } else {
+        // Fence already queued older snapshots even when the file is absent.
+        revisions[key] = fence
+      }
+    }
   }
   func remove(_ draft: ChatMediaDraft, owner: WorkspaceIdentity) throws {
     let file = try url(draft, owner: owner)

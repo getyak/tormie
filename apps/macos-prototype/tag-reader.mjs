@@ -3,13 +3,21 @@ import {orderedRecords} from './card-state.mjs';
 import {existsSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 // The native bundle packages the shared parser beside its browser resources.
-const {extractTags}=await import(existsSync(new URL('./web/record-tags.mjs',import.meta.url))?'./web/record-tags.mjs':'../web/record-tags.mjs');
+const {extractTags,normalizeTag,mergeTags}=await import(existsSync(new URL('./web/record-tags.mjs',import.meta.url))?'./web/record-tags.mjs':'../web/record-tags.mjs');
 const fail=(message,status=502)=>Object.assign(new Error(message),{status});
 const cacheStamp=store=>JSON.stringify([store.data.cloudSync?.cursor,store.recordsRevision,store.data.records.map(record=>[record.id,record.version,record.cloudSeq,record.remoteDeleted,record.pendingEdit?.status])]);
 const pathOK=value=>typeof value==='string'&&value.startsWith('#')&&value.length<=200&&value.length>1&&!/[#\u0000-\u001f\u007f]/u.test(value.slice(1))&&value.slice(1).split('/').every(part=>part.trim());
+export function cachedRecordHasTag(record, tag) {
+  const saved = record.tags || [];
+  const tags = record.meta?.source === "flomo" ? saved : mergeTags(saved, extractTags(record.text, saved));
+  return tags.some(value => {
+    const path = normalizeTag(value);
+    return path !== null && (path === tag || path.startsWith(tag + '/'));
+  });
+}
 function exampleRows({account,store,epoch}) {
   if(account.status!=='demo'||account.session||account.store||store.data.owner||!account.current(epoch))throw fail('The workspace changed before these tags opened.',409);
-  return orderedRecords(store).map(record=>({record,tags:extractTags(record.text)}));
+  return orderedRecords(store).map(record=>({record,tags:extractTags(record.text,record.tags || [])}));
 }
 function validatePage(tag,query,cursor) {
   if(!pathOK(tag)||typeof query!=='string'||query.length>500||cursor!==null&&(typeof cursor!=='string'||cursor.length>2000))throw fail('Choose a valid tag and search.',400);
@@ -46,7 +54,7 @@ export async function readTagCatalog(context) {
   }
   const ensure=guard(context),result=await context.account.signedInRequest('tags',{},context.epoch);ensure();
   if(!Array.isArray(result?.tags)||result.tags.some(tag=>!pathOK(tag.path)||!Number.isSafeInteger(tag.count)||tag.count<0))throw fail('The tag directory could not be read. Try again.');
-  return {tags:result.tags.map(tag=>({path:tag.path,name:tag.path.slice(tag.path.lastIndexOf('/')+1).replace(/^#/,''),parent:tag.path.includes('/')?tag.path.slice(0,tag.path.lastIndexOf('/')):null,count:tag.count}))};
+  return {tags:result.tags.map(tag=>({path:tag.path,name:tag.path.slice(tag.path.lastIndexOf('/')+1).replace(/^#/,''),parent:tag.path.includes('/')?tag.path.slice(0,tag.path.lastIndexOf('/')):null,count:tag.count,last_used_at:tag.last_used_at}))};
 }
 export async function readTagPage(context) {
   if(context.account.status==='demo')return examplePage(context);

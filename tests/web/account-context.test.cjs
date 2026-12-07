@@ -135,6 +135,7 @@ test('a real cookie replacement cannot send a stale tab’s queued original into
   await second.getByText('Synthetic account A original.', { exact: true }).waitFor();
   await f.cookieLogin(f.b); await second.reload();
   await second.getByText('Synthetic account B original.', { exact: true }).waitFor();
+  await f.page.locator('#captureForm .capture-more-tools summary').click();
   await f.page.getByRole('button',{name:'Markdown source',exact:true}).click();await f.page.getByRole('textbox',{name:'New record Markdown source',exact:true}).fill('Synthetic A-only queued original.');await f.page.locator('[data-capture-save]').click();
   await f.page.locator('#authForm').waitFor();
   assert.equal(f.app.store.listRecords(f.b.id, {}).total, 1);
@@ -158,7 +159,7 @@ test('a delayed 401 from an earlier account cannot clear a newer signed-in works
     started(); await gate;
     await route.fulfill({ status: 401, contentType: 'application/json', body: JSON.stringify({ error: { code: 'session_expired', message: 'Synthetic expired session.' } }) }).catch(() => {});
   });
-  await f.page.getByRole('searchbox',{name:'Search your records',exact:true}).fill('Synthetic'); await waiting;
+  await f.page.getByRole('searchbox',{name:'Search Notes',exact:true}).fill('Synthetic'); await waiting;
   await f.page.locator('.account-row[data-desktop-route="settings"]').click();
   await f.page.getByRole('button', { name: 'Sign out', exact: true }).click();
   await f.page.locator('#authForm').waitFor(); await signIn(f.page, f.b);
@@ -170,7 +171,7 @@ test('a delayed 401 from an earlier account cannot clear a newer signed-in works
 for (const code of ['user_context_required', 'user_context_mismatch']) test(code + ' clears the current private workspace', { timeout: 20000 }, async t => {
   const f = await fixture(t);
   await f.context.route('**/api/v1/records?*', route => route.fulfill({ status: 409, contentType: 'application/json', body: JSON.stringify({ error: { code, message: 'Synthetic account context changed.' } }) }));
-  await f.page.getByRole('searchbox',{name:'Search your records',exact:true}).fill('Synthetic');
+  await f.page.getByRole('searchbox',{name:'Search Notes',exact:true}).fill('Synthetic');
   await f.page.locator('#authForm').waitFor();
   assert.equal(await f.page.locator('[data-record]').count(), 0);
   assert.equal(await f.page.getByText('Synthetic account A original.', { exact: true }).count(), 0);

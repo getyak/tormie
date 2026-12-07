@@ -1,0 +1,734 @@
+use std::env;
+use std::fs::File;
+use std::io::{Read, Write};
+use std::time::{Duration, SystemTime};
+
+use chrono::{DateTime, Utc};
+use reqwest::blocking::{Body, Client, RequestBuilder, Response};
+use reqwest::{Method, Url};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use uuid::Uuid;
+
+use crate::{
+    auth::{self, canonical_email},
+    error::Failure,
+};
+
+pub(crate) const DEFAULT_LOCAL_ORIGIN: &str = "http://127.0.0.1:4173";
+pub(crate) const TEST_WORKSPACE_HOST: &str = "tormie-test.localhost";
+
+pub(crate) struct Api {
+    client: Client,
+    origin: Url,
+    token: String,
+    account: Option<Uuid>,
+    scopes: Option<Vec<String>>,
+    saved_profile: bool,
+    notice: Option<Value>,
+    session: Value,
+}
+
+#[derive(Deserialize)]
+struct Account {
+    id: Uuid,
+    email: String,
+}
+
+#[derive(Deserialize)]
+struct Grant {
+    kind: String,
+    scopes: Vec<String>,
+}
+
+#[derive(Deserialize)]
+struct Session {
+    user: Option<Account>,
+    token: Option<Grant>,
+}
+
+pub(crate) struct Connection {
+    pub origin: Option<String>,
+    pub expected_user: Option<String>,
+    pub expected_email: Option<String>,
+    pub token_stdin: bool,
+}
+
+#[derive(Clone, Copy)]
+enum CredentialPolicy {
+    Read,
+    Scoped,
+    Write,
+    Chat,
+}
+
+impl Connection {
+    pub fn connect(self, require_scoped_token: bool) -> Result<Api, Failure> {
+        self.connect_with_policy(if require_scoped_token {
+            CredentialPolicy::Scoped
+        } else {
+            CredentialPolicy::Read
+        })
+    }
+
+    pub fn connect_for_write(self) -> Result<Api, Failure> {
+        self.connect_with_policy(CredentialPolicy::Write)
+    }
+
+    pub fn connect_for_chat(self) -> Result<Api, Failure> {
+        self.connect_with_policy(CredentialPolicy::Chat)
+    }
+
+    fn connect_with_policy(self, policy: CredentialPolicy) -> Result<Api, Failure> {
+        let explicit_token = if self.token_stdin {
+            let mut value = String::new();
+            std::io::stdin()
+                .take(1025)
+                .read_to_string(&mut value)
+                .map_err(|_| Failure::input("Could not read a UTF-8 token from stdin."))?;
+            Some(value.trim().to_owned())
+        } else {
+            match env::var("TORMIE_TOKEN") {
+                Ok(token) => Some(token),
+                Err(env::VarError::NotPresent) => None,
+                Err(env::VarError::NotUnicode(_)) => {
+                    return Err(Failure::input(
+                        "TORMIE_TOKEN must be a valid UTF-8 credential.",
+                    ));
+                }
+            }
+        };
+        self.connect_using(policy, explicit_token)
+    }
+
+    pub fn connect_token(
+        self,
+        require_scoped_token: bool,
+        explicit_token: Option<String>,
+    ) -> Result<Api, Failure> {
+        self.connect_using(
+            if require_scoped_token {
+                CredentialPolicy::Scoped
+            } else {
+                CredentialPolicy::Read
+            },
+            explicit_token,
+        )
+    }
+
+    fn connect_using(
+        self,
+        policy: CredentialPolicy,
+        explicit_token: Option<String>,
+    ) -> Result<Api, Failure> {
+        let require_scoped_token = matches!(policy, CredentialPolicy::Scoped);
+        let write = matches!(policy, CredentialPolicy::Write);
+        let login_hint = if matches!(policy, CredentialPolicy::Chat) && cfg!(target_os = "macos") {
+            "Run tormie auth connect --access chat with the same signed-in Mac app account, or supply an approved chat token."
+        } else {
+            login_action(write)
+        };
+        let saved = if explicit_token.is_none() {
+            let general = match auth::saved_credentials()? {
+                Some(credential) => Some(credential),
+                None => crate::mac_account::credentials()?,
+            };
+            if matches!(policy, CredentialPolicy::Chat)
+                && !general.as_ref().is_some_and(has_chat_scopes)
+            {
+                crate::mac_account::chat_credentials()?
+                    .filter(|chat| same_credential_workspace(general.as_ref(), chat))
+                    .or(general)
+            } else {
+                general
+            }
+        } else {
+            None
+        };
+        let token = explicit_token
+            .or_else(|| saved.as_ref().map(|profile| profile.token.clone()))
+            .ok_or_else(|| Failure::operational("login_required", 401, login_hint))?;
+        let origin = explicit_setting(self.origin, "TORMIE_API_URL")?
+            .or_else(|| saved.as_ref().map(|profile| profile.origin.clone()))
+            .unwrap_or_else(|| DEFAULT_LOCAL_ORIGIN.into());
+        let origin = api_origin(&origin)?;
+        let account = explicit_setting(self.expected_user, "TORMIE_EXPECTED_USER_ID")?
+            .or_else(|| saved.as_ref().map(|profile| profile.user_id.to_string()))
+            .map(|expected| {
+                Uuid::parse_str(&expected)
+                    .map_err(|_| Failure::input("The expected workspace must be a UUID."))
+            })
+            .transpose()?;
+        let email = explicit_setting(self.expected_email, "TORMIE_EXPECTED_EMAIL")?
+            .map(|email| canonical_email(&email));
+        if account.is_none()
+            && (!matches!(policy, CredentialPolicy::Read | CredentialPolicy::Chat)
+                || email.as_deref().is_none_or(str::is_empty))
+        {
+            return Err(Failure::input(
+                "Set TORMIE_EXPECTED_USER_ID to the approved workspace UUID.",
+            ));
+        }
+        let expiry = if let Some(profile) = &saved {
+            if api_origin(&profile.origin)? != origin
+                || Some(profile.user_id) != account
+                || email
+                    .as_ref()
+                    .is_some_and(|expected| canonical_email(&profile.email) != *expected)
+            {
+                return Err(Failure::operational(
+                    "profile_context_mismatch",
+                    409,
+                    "Run tormie auth status and use the saved origin and workspace, or supply an explicit scoped credential.",
+                ));
+            }
+            let expiry = DateTime::parse_from_rfc3339(&profile.expires_at).map_err(|_| {
+                Failure::operational(
+                    "profile_invalid",
+                    409,
+                    "Run tormie auth logout, then sign in again.",
+                )
+            })?;
+            if expiry <= DateTime::<Utc>::from(SystemTime::now()) {
+                return Err(Failure::operational("credential_expired", 401, login_hint));
+            }
+            Some(expiry)
+        } else {
+            None
+        };
+        let scoped = valid_token(&token, "tmk_");
+        if !scoped && (require_scoped_token || !valid_token(&token, "tms_")) {
+            return Err(Failure::operational(
+                "scoped_token_required",
+                401,
+                "Supply a scoped API token through protected TORMIE_TOKEN or --token-stdin.",
+            ));
+        }
+        let client = transport()?;
+        let mut api = Api {
+            client,
+            origin,
+            token,
+            account,
+            scopes: None,
+            saved_profile: saved.is_some(),
+            notice: None,
+            session: Value::Null,
+        };
+        let response = api.get("/auth/session", &[]).map_err(|error| {
+            if api.saved_profile && error.http_status == 401 {
+                Failure::operational("credential_revoked", 401, login_hint)
+            } else {
+                error
+            }
+        })?;
+        let session = Session::deserialize(&response).map_err(|_| invalid_response())?;
+        api.session = response;
+        let user = session.user.ok_or_else(|| {
+            if api.saved_profile {
+                Failure::operational("credential_revoked", 401, login_hint)
+            } else {
+                Failure::operational(
+                    "unauthenticated",
+                    401,
+                    "Check the scoped token, expiry, and service.",
+                )
+            }
+        })?;
+        if account.is_some_and(|account| user.id != account)
+            || email.is_some_and(|expected| canonical_email(&user.email) != expected)
+            || saved.as_ref().is_some_and(|profile| {
+                canonical_email(&profile.email) != canonical_email(&user.email)
+            })
+        {
+            return Err(Failure::operational(
+                "workspace_mismatch",
+                409,
+                "Verify the intended workspace and credentials.",
+            ));
+        }
+        if scoped {
+            let grant = session
+                .token
+                .filter(|grant| grant.kind == "api")
+                .ok_or_else(|| {
+                    Failure::operational(
+                        "scoped_token_required",
+                        401,
+                        "Supply an authorized scoped API token.",
+                    )
+                })?;
+            if saved.as_ref().is_some_and(|profile| {
+                profile.scopes.len() != grant.scopes.len()
+                    || profile
+                        .scopes
+                        .iter()
+                        .any(|scope| !grant.scopes.contains(scope))
+            }) {
+                return Err(Failure::operational(
+                    "profile_scopes_changed",
+                    403,
+                    "Run tormie auth status and review the terminal grant.",
+                ));
+            }
+            if account.is_none() && grant.scopes.iter().any(|scope| scope == "knowledge:read") {
+                return Err(Failure::input(
+                    "Set TORMIE_EXPECTED_USER_ID for a public knowledge grant.",
+                ));
+            }
+            api.scopes = Some(grant.scopes);
+        } else if session.token.is_some() {
+            return Err(Failure::operational(
+                "invalid_session",
+                401,
+                "Verify the configured session token.",
+            ));
+        }
+        api.account = Some(user.id);
+        if let Some(expiry) = expiry {
+            let remaining = expiry.signed_duration_since(DateTime::<Utc>::from(SystemTime::now()));
+            if remaining <= chrono::TimeDelta::days(auth::WARN_EXPIRY_DAYS) {
+                let write = api
+                    .scopes
+                    .as_ref()
+                    .is_some_and(|scopes| scopes.iter().any(|scope| scope == "records:write"));
+                api.notice = Some(json!({"notice": {
+                    "code": "credential_expiring",
+                    "expires_at": expiry.to_rfc3339(),
+                    "next_action": if write {
+                        "Renew by running tormie auth logout, then tormie auth login --access write."
+                    } else {
+                        "Renew by running tormie auth logout, then tormie auth login."
+                    }
+                }}));
+            }
+        }
+        Ok(api)
+    }
+}
+
+fn has_chat_scopes(profile: &auth::SavedCredentials) -> bool {
+    crate::mac_account::CHAT_SCOPES
+        .iter()
+        .all(|scope| profile.scopes.iter().any(|granted| granted == scope))
+}
+
+fn same_credential_workspace(
+    selected: Option<&auth::SavedCredentials>,
+    chat: &auth::SavedCredentials,
+) -> bool {
+    selected.is_none_or(|selected| {
+        selected.origin == chat.origin
+            && selected.user_id == chat.user_id
+            && canonical_email(&selected.email) == canonical_email(&chat.email)
+    })
+}
+
+pub(crate) fn explicit_setting(
+    value: Option<String>,
+    name: &str,
+) -> Result<Option<String>, Failure> {
+    if value.is_some() {
+        return Ok(value);
+    }
+    match env::var(name) {
+        Ok(value) => Ok(Some(value)),
+        Err(env::VarError::NotPresent) => Ok(None),
+        Err(env::VarError::NotUnicode(_)) => {
+            Err(Failure::input(format!("{name} must be valid UTF-8.")))
+        }
+    }
+}
+
+fn login_action(write: bool) -> &'static str {
+    if write {
+        "Run tormie auth login --access write. Automated hosts can supply a scoped credential."
+    } else {
+        "Run tormie auth login. Automated hosts can supply a scoped credential."
+    }
+}
+
+pub(crate) fn valid_token(token: &str, prefix: &str) -> bool {
+    token.strip_prefix(prefix).is_some_and(|body| {
+        body.len() == 43
+            && body
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-')
+    })
+}
+
+pub(crate) fn api_origin(input: &str) -> Result<Url, Failure> {
+    let invalid = || {
+        Failure::input(
+            "Use an HTTPS service origin, or HTTP on loopback. An optional /api/v1 suffix is accepted.",
+        )
+    };
+    let mut url = Url::parse(input).map_err(|_| invalid())?;
+    if url.host().is_none()
+        || !(url.scheme() == "https"
+            || url.scheme() == "http"
+                && matches!(
+                    url.host_str(),
+                    Some("localhost" | "127.0.0.1" | "[::1]" | TEST_WORKSPACE_HOST)
+                ))
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.query().is_some()
+        || url.fragment().is_some()
+        || !matches!(url.path(), "/" | "/api/v1" | "/api/v1/")
+    {
+        return Err(invalid());
+    }
+    url.set_path("/");
+    Ok(url)
+}
+
+fn invalid_response() -> Failure {
+    Failure::operational(
+        "invalid_response",
+        0,
+        "Check service compatibility. For an unconfirmed write, retry with the same input and idempotency key.",
+    )
+}
+
+impl Api {
+    pub fn session(&self) -> &Value {
+        &self.session
+    }
+
+    pub fn origin(&self) -> &str {
+        self.origin.as_str().trim_end_matches('/')
+    }
+
+    pub fn has_scope(&self, scope: &str) -> bool {
+        self.scopes
+            .as_ref()
+            .is_some_and(|granted| granted.iter().any(|value| value == scope))
+    }
+
+    pub fn uses_interactive_session(&self) -> bool {
+        self.scopes.is_none()
+    }
+
+    pub fn emit_notice(&self) {
+        if let Some(notice) = &self.notice {
+            let _ = writeln!(std::io::stderr().lock(), "{notice}");
+        }
+    }
+
+    pub fn check_scope(&self, scope: &str) -> Result<(), Failure> {
+        if self.scopes.is_none() || self.has_scope(scope) {
+            Ok(())
+        } else {
+            Err(Failure::operational(
+                "scope_denied",
+                403,
+                if self.saved_profile && scope == "records:write" {
+                    "The saved profile is read-only. Run tormie auth logout, then tormie auth login --access write to review and approve a write grant."
+                } else {
+                    "Use an explicitly authorized token with the required scope."
+                },
+            ))
+        }
+    }
+
+    pub fn get(&self, path: &str, query: &[(&str, &str)]) -> Result<Value, Failure> {
+        self.get_with_timeout(path, query, None)
+    }
+
+    pub fn get_with_timeout(
+        &self,
+        path: &str,
+        query: &[(&str, &str)],
+        timeout: Option<Duration>,
+    ) -> Result<Value, Failure> {
+        let mut request = self.request(Method::GET, path)?.query(query);
+        if let Some(timeout) = timeout {
+            request = request.timeout(timeout);
+        }
+        decode(send(request)?)
+    }
+
+    pub fn create(&self, note: &Value, key: &str) -> Result<Value, Failure> {
+        self.post("/records", note, Some(key))
+    }
+
+    pub fn post(&self, path: &str, body: &Value, key: Option<&str>) -> Result<Value, Failure> {
+        self.write(Method::POST, path, Some(body), key, None)
+    }
+
+    pub fn post_agent_message(
+        &self,
+        body: &Value,
+        key: &str,
+        tools: Option<&str>,
+    ) -> Result<Value, Failure> {
+        self.write(Method::POST, "/agent/run", Some(body), Some(key), tools)
+    }
+
+    pub fn patch(&self, path: &str, body: &Value, key: &str) -> Result<Value, Failure> {
+        self.write(Method::PATCH, path, Some(body), Some(key), None)
+    }
+
+    pub fn delete(
+        &self,
+        path: &str,
+        body: Option<&Value>,
+        key: Option<&str>,
+    ) -> Result<Value, Failure> {
+        self.write(Method::DELETE, path, body, key, None)
+    }
+
+    pub fn download(&self, path: &str) -> Result<Response, Failure> {
+        successful(send(self.request(Method::GET, path)?)?)
+    }
+
+    pub fn head(&self, path: &str) -> Result<Response, Failure> {
+        successful(send(self.request(Method::HEAD, path)?)?)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn upload(
+        &self,
+        path: &str,
+        file: File,
+        size: u64,
+        mime: &str,
+        encoded_filename: &str,
+        sha256: &str,
+        key: &str,
+    ) -> Result<Value, Failure> {
+        crate::batch::key(key)?;
+        decode(send(
+            self.request(Method::POST, path)?
+                .header("Content-Type", mime)
+                .header("X-Filename", encoded_filename)
+                .header("X-Content-SHA256", sha256)
+                .header("Idempotency-Key", key)
+                .body(Body::sized(file, size)),
+        )?)
+    }
+
+    fn write(
+        &self,
+        method: Method,
+        path: &str,
+        body: Option<&Value>,
+        key: Option<&str>,
+        chat_tools: Option<&str>,
+    ) -> Result<Value, Failure> {
+        let key = key
+            .map(str::to_owned)
+            .unwrap_or_else(|| Uuid::new_v4().to_string());
+        crate::batch::key(&key)?;
+        let mut request = self.request(method, path)?.header("Idempotency-Key", key);
+        if let Some(mode) = chat_tools {
+            request = request.header("X-Tormie-Chat-Tools", mode);
+        }
+        if let Some(body) = body {
+            request = request.json(body);
+        }
+        decode(send(request)?)
+    }
+
+    fn request(&self, method: Method, path: &str) -> Result<RequestBuilder, Failure> {
+        let mut request = self
+            .client
+            .request(method, endpoint(&self.origin, path)?)
+            .bearer_auth(&self.token)
+            .header("Accept", "application/json");
+        if let Some(account) = self.account {
+            request = request.header("X-Tormie-User-ID", account.to_string());
+        } else if path != "/auth/session" {
+            return Err(Failure::input(
+                "Verify the expected workspace before sending data requests.",
+            ));
+        }
+        Ok(request)
+    }
+}
+
+pub(crate) fn transport() -> Result<Client, Failure> {
+    Client::builder()
+        .no_proxy()
+        .resolve(
+            TEST_WORKSPACE_HOST,
+            std::net::SocketAddr::from(([127, 0, 0, 1], 0)),
+        )
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(Duration::from_secs(60))
+        .build()
+        .map_err(|_| Failure::operational("transport_unavailable", 0, "Retry the command."))
+}
+
+fn endpoint(origin: &Url, path: &str) -> Result<Url, Failure> {
+    if !path.starts_with('/')
+        || path.starts_with("//")
+        || path.contains(['?', '#', '\\', '\0'])
+        || path.split('/').any(|part| {
+            let decoded = percent_encoding::percent_decode_str(part).decode_utf8();
+            decoded.is_err() || decoded.is_ok_and(|part| matches!(part.as_ref(), "." | ".."))
+        })
+    {
+        return Err(Failure::input("The service path is invalid."));
+    }
+    let mut url = origin.clone();
+    url.set_path(&format!("/api/v1{path}"));
+    Ok(url)
+}
+
+fn send(request: RequestBuilder) -> Result<Response, Failure> {
+    request.send().map_err(|_| {
+        Failure::operational(
+            "connection_failed",
+            0,
+            "Check connectivity. For an unconfirmed write, retry with the same input and idempotency key.",
+        )
+    })
+}
+
+pub(crate) fn public_get(origin: &str, path: &str) -> Result<Value, Failure> {
+    decode(send(
+        transport()?.get(endpoint(&api_origin(origin)?, path)?),
+    )?)
+}
+
+pub(crate) fn public_post(origin: &str, path: &str, body: &Value) -> Result<Value, Failure> {
+    decode(send(
+        transport()?
+            .post(endpoint(&api_origin(origin)?, path)?)
+            .json(body),
+    )?)
+}
+
+pub(crate) fn revoke_session(origin: &str, account: Uuid, token: &str) -> Result<Value, Failure> {
+    let url = endpoint(&api_origin(origin)?, "/auth/logout")?;
+    decode(send(
+        transport()?
+            .post(url)
+            .bearer_auth(token)
+            .header("X-Tormie-User-ID", account.to_string())
+            .json(&json!({})),
+    )?)
+}
+
+fn decode(response: Response) -> Result<Value, Failure> {
+    successful(response)?.json().map_err(|_| invalid_response())
+}
+
+fn successful(response: Response) -> Result<Response, Failure> {
+    let status = response.status();
+    if status.is_redirection() {
+        return Err(Failure::operational(
+            "redirect_rejected",
+            status.as_u16(),
+            "Check the configured service origin before retrying.",
+        ));
+    }
+    if !status.is_success() {
+        let limited = response.take(64 * 1024);
+        let body = serde_json::from_reader::<_, Value>(limited).ok();
+        let code = body
+            .as_ref()
+            .and_then(|body| body["error"]["code"].as_str())
+            .filter(|code| {
+                !code.is_empty()
+                    && code.len() <= 80
+                    && code
+                        .bytes()
+                        .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+            })
+            .unwrap_or("request_failed");
+        let action = match status.as_u16() {
+            401 | 403 => "Check the token, expiry, and required scope.",
+            409 => "Check the expected workspace and whether the idempotency key was already used.",
+            408 | 429 | 500..=599 => {
+                "Retry an unconfirmed write with the same input and idempotency key."
+            }
+            _ => "Check the command schema and service requirements before retrying.",
+        };
+        return Err(Failure::operational(code, status.as_u16(), action));
+    }
+    Ok(response)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn chat_grant_cannot_change_the_selected_account_or_service() {
+        let user_id = Uuid::new_v4();
+        let profile =
+            |origin: &str, user_id, email: &str, scopes: &[&str]| auth::SavedCredentials {
+                origin: origin.into(),
+                user_id,
+                email: email.into(),
+                token: String::new(),
+                expires_at: String::new(),
+                scopes: scopes.iter().map(|scope| (*scope).into()).collect(),
+            };
+        let read = profile(
+            "https://api.tormie.com",
+            user_id,
+            "user@example.invalid",
+            &["messages:read"],
+        );
+        let chat = profile(
+            "https://api.tormie.com",
+            user_id,
+            "USER@example.invalid",
+            crate::mac_account::CHAT_SCOPES,
+        );
+        assert!(!has_chat_scopes(&read));
+        assert!(has_chat_scopes(&chat));
+        assert!(same_credential_workspace(Some(&read), &chat));
+        let wrong_account = profile(
+            "https://api.tormie.com",
+            Uuid::new_v4(),
+            &chat.email,
+            crate::mac_account::CHAT_SCOPES,
+        );
+        let wrong_service = profile(
+            "https://example.invalid",
+            user_id,
+            &chat.email,
+            crate::mac_account::CHAT_SCOPES,
+        );
+        assert!(!same_credential_workspace(Some(&read), &wrong_account));
+        assert!(!same_credential_workspace(Some(&read), &wrong_service));
+    }
+
+    #[test]
+    fn approved_email_matches_server_unicode_canonicalization() {
+        assert_eq!(
+            canonical_email("  MÜLLER@Example.Invalid\u{feff} "),
+            "müller@example.invalid"
+        );
+    }
+
+    #[test]
+    fn origin_accepts_https_or_loopback_and_excludes_userinfo_and_paths() {
+        assert_eq!(
+            api_origin("https://api.tormie.com/api/v1")
+                .unwrap()
+                .as_str(),
+            "https://api.tormie.com/"
+        );
+        for candidate in [
+            "http://127.0.0.1:4173",
+            "http://[::1]:4173",
+            "http://localhost",
+        ] {
+            assert!(api_origin(candidate).is_ok());
+        }
+        for candidate in [
+            "http://api.tormie.com",
+            "https://name:secret@api.tormie.com",
+            "https://api.tormie.com/path",
+            "https://api.tormie.com?debug=1",
+        ] {
+            assert!(api_origin(candidate).is_err());
+        }
+    }
+}

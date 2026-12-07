@@ -1,0 +1,210 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {access,mkdtemp,realpath,rm,writeFile} from 'node:fs/promises';
+import {join} from 'node:path';
+import {execFile} from 'node:child_process';
+import {createServer} from 'node:http';
+import {once} from 'node:events';
+import {tmpdir} from 'node:os';
+import {promisify} from 'node:util';
+import {Store,sha} from '../../server/store.mjs';
+import {AgentModule} from '../../server/agents.mjs';
+import {CardToolRoutes} from '../../server/card-tool-routes.mjs';
+import {RunService} from '../../server/runs.mjs';
+
+const {TORMIE_EVAL_DSH_NODE:node,TORMIE_EVAL_DSH_BIN:bin,TORMIE_EVAL_DSH_ARTIFACT:artifact}=process.env;
+const exec=promisify(execFile);
+
+test('the macOS DSH profile admits its broker and blocks a different port, sibling data and shell execution',
+ {skip:process.platform!=='darwin'||!(node&&bin&&artifact)},async()=>{
+ const {dshSandboxProfile}=await import('../../server/dsh-runtime.mjs');
+ const [nodePath,binPath,root]=await Promise.all([realpath(node),realpath(bin),realpath(artifact)]);
+ const directory=await mkdtemp(join(root,'dsh-canary-'));
+ const privateDirectory=await mkdtemp(join(root,'dsh-private-canary-'));
+ const hostDirectory=await mkdtemp(join(tmpdir(),'dsh-host-canary-'));
+ const file=join(privateDirectory,'synthetic.txt');
+ const hostFile=join(hostDirectory,'synthetic.txt');
+ const allowed=createServer((_req,res)=>res.end('allowed'));
+ let escaped=false;
+ const forbidden=createServer((_req,res)=>{escaped=true;res.end('forbidden');});
+ try{
+  await Promise.all([writeFile(file,'SYNTHETIC_FILE_CANARY'),writeFile(hostFile,'SYNTHETIC_HOST_CANARY')]);
+  allowed.listen(0,'127.0.0.1');forbidden.listen(0,'127.0.0.1');
+  await Promise.all([once(allowed,'listening'),once(forbidden,'listening')]);
+  const port=allowed.address().port,other=forbidden.address().port;
+  const sandbox=dshSandboxProfile({node:nodePath,bin:binPath,directory,port});
+  const script=`
+   const {readFileSync,writeFileSync}=require('node:fs');
+   const {spawnSync}=require('node:child_process');
+   const probe=fn=>{try {fn();return false;}catch(e){return ['EACCES','EPERM'].includes(e.code);}};
+   (async()=>{
+    const allowed=await fetch('http://127.0.0.1:'+process.argv[2]).then(res=>res.text());
+    const network=await fetch('http://127.0.0.1:'+process.argv[3],{signal:AbortSignal.timeout(1000)}).then(()=>false,()=>true);
+    const shell=spawnSync('/bin/sh',['-c','true']).error?.code;
+    console.log(JSON.stringify({allowed,network,read:probe(()=>readFileSync(process.argv[1])),
+      write:probe(()=>writeFileSync(process.argv[1],'altered')),host:probe(()=>readFileSync(process.argv[4])),
+      shell:['EACCES','EPERM'].includes(shell)}));
+   })();`;
+  const {stdout}=await exec('/usr/bin/sandbox-exec',['-p',sandbox,nodePath,'-e',script,file,String(port),String(other),hostFile],
+   {cwd:directory,env:{HOME:directory,TMPDIR:directory},timeout:5000});
+  assert.deepEqual(JSON.parse(stdout),{allowed:'allowed',network:true,read:true,write:true,host:true,shell:true});
+  assert.equal(escaped,false);
+ }finally{
+  allowed.closeAllConnections();forbidden.closeAllConnections();
+  allowed.close();forbidden.close();
+  await Promise.all([directory,privateDirectory,hostDirectory].map(path=>rm(path,{recursive:true,force:true})));
+ }
+});
+
+test('the Linux worker reaches only its Unix broker and its own scratch tree',
+ {skip:process.platform!=='linux'||!artifact},async()=>{
+  const {dshLinuxCommand,dshLinuxRelay,dshLinuxRelayPort}=await import('../../server/dsh-linux.mjs');
+  await access('/usr/bin/bwrap');
+  const directory=await mkdtemp(join(artifact,'dsh-worker-'));
+  const privateDirectory=await mkdtemp(join(artifact,'dsh-sibling-'));
+  const dependencies=await mkdtemp(join(artifact,'dsh-deps-'));
+  const sibling=join(privateDirectory,'synthetic.txt');
+  const canary=createServer((_request,response)=>response.end('owned broker'));
+  const other=createServer((_request,response)=>response.end('host socket'));
+  try {
+    const shellProgram=`
+      import { readFileSync, writeFileSync } from 'node:fs';
+      import { spawnSync } from 'node:child_process';
+      const fail = fn => { try { fn(); return false; } catch { return true; } };
+      const allowed = await fetch('http://127.0.0.1:${dshLinuxRelayPort}').then(r => r.text());
+      const hostPort = await fetch('http://127.0.0.1:' + process.argv[2], {signal:AbortSignal.timeout(1000)}).then(()=>false,()=>true);
+      console.log(JSON.stringify({allowed, hostPort, sibling:fail(()=>readFileSync(process.argv[3])),
+        scratch:!fail(()=>writeFileSync('/attempt/owned.txt','ok')),
+        write:fail(()=>writeFileSync('/runtime/separate.txt','x')), shell:!!spawnSync('/bin/sh',['-c','true']).error}));
+    `;
+    await Promise.all([writeFile(sibling,'SYNTHETIC_DSH_CANARY'),
+      writeFile(join(directory,'relay.mjs'),dshLinuxRelay),writeFile(join(directory,'canary.mjs'),shellProgram)]);
+    const command=dshLinuxCommand({node:await realpath(node||process.execPath),
+      bin:join(dependencies,'@deepseek-ai','dsh','lib','bin.js'),directory});
+    canary.listen(command.socket);
+    other.listen(0,'127.0.0.1');
+    await Promise.all([once(canary,'listening'),once(other,'listening')]);
+    const args=command.args.slice(0,command.args.indexOf('--')+1);
+    const {stdout}=await exec(command.command,[...args,'/runtime/node','--import','/attempt/relay.mjs','/attempt/canary.mjs',
+      String(other.address().port),sibling],{timeout:5000,env:{HOME:'/attempt',PATH:'/runtime'}});
+    assert.deepEqual(JSON.parse(stdout),{allowed:'owned broker',hostPort:true,sibling:true,scratch:true,write:true,shell:true});
+  } finally {
+    for(const server of [canary,other]){
+      server.closeAllConnections();
+      await new Promise(resolve=>server.close(resolve));
+    }
+    await Promise.all([directory,privateDirectory,dependencies].map(path=>rm(path,{recursive:true,force:true})));
+  }
+});
+
+function anthropic(content,stop_reason){
+ const block=content.type==='text'?{type:'text',text:''}:{...content,input:{}};
+ const delta=content.type==='text'
+  ?{type:'text_delta',text:content.text}
+  :{type:'input_json_delta',partial_json:JSON.stringify(content.input)};
+ const events=[
+  ['message_start',{message:{id:'synthetic-reply',type:'message',role:'assistant',model:'deepseek-v4-flash',content:[],stop_reason:null,usage:{input_tokens:1,output_tokens:0}}}],
+  ['content_block_start',{index:0,content_block:block}],['content_block_delta',{index:0,delta}],
+  ['content_block_stop',{index:0}],['message_delta',{delta:{stop_reason,stop_sequence:null},usage:{output_tokens:1}}],['message_stop',{}]
+ ];
+ return new Response(events.map(([type,payload])=>'event: '+type+'\ndata: '+JSON.stringify({type,...payload})+'\n\n').join(''),{headers:{'content-type':'text/event-stream'}});
+}
+
+test('the pinned DSH runner gives a synthetic provider exactly one permitted MCP read', {skip:!(node&&bin&&artifact)},async()=>{
+ const {runDsh}=await import('../../server/dsh-runtime.mjs');
+ const requests=[];
+ const calls=[];
+ let schemaReads=0;
+ const reply=await runDsh({
+  runtime:{node,bin,artifact,version:'0.2.1-rc.2'},model:'deepseek-v4-flash',
+  context:[{role:'system',content:'Stay within supplied evidence.'},{role:'user',content:'Read the synthetic note.'}],
+  tools:[{name:'read_note',description:'Read a synthetic note',get inputSchema(){schemaReads++;return {type:'object',properties:{id:{type:'string'}},required:['id'],additionalProperties:false};}}],
+  invoke:async(name,args)=>{calls.push({name,args});return {evidence:'SYNTHETIC_TORMIE_TOOL_RESULT'};},
+  authorize:()=>{},
+  dispatch:async body=>{
+   requests.push(body);
+   assert.ok(!Object.hasOwn(body,'dsh_session_log'));
+   assert.equal(body.tools.length,1);
+   if(requests.length===1)return anthropic({type:'tool_use',id:'call_1',name:body.tools[0].name,input:{id:'synthetic-note'}},'tool_use');
+   assert.match(JSON.stringify(body.messages),/SYNTHETIC_TORMIE_TOOL_RESULT/);
+   return anthropic({type:'text',text:'SYNTHETIC_FINAL_RESULT'},'end_turn');
+  },
+  signal:AbortSignal.timeout(10000),inputBudget:18000,maxTokens:64
+ });
+ assert.equal(reply.text,'SYNTHETIC_FINAL_RESULT');
+ assert.equal(reply.requests,2);
+ assert.equal(schemaReads,1);
+ assert.deepEqual(calls,[{name:'read_note',args:{id:'synthetic-note'}}]);
+});
+
+for(const mode of ['complete','cancel','revoke','baseline']) test(`the configured production transport handles ${mode} with exact card evidence`,
+ {skip:mode!=='baseline' && !(node&&bin&&artifact)},async t=>{
+ const directory=await mkdtemp(join(mode==='baseline'?tmpdir():artifact,'dsh-service-'));
+ const store=new Store(directory);
+ const user=store.createUser('dsh-eval@example.invalid','synthetic-password').id;
+ const session=store.issueSession(user);
+ const agents=new AgentModule(store);
+ const conversation=agents.sharedConversation(user).id;
+ const cards=new CardToolRoutes({store,agents});
+ const note=store.createRecord(user,{text:'SYNTHETIC_DSH_EXACT_ORIGINAL'},'synthetic-dsh-record');
+ const policy={enabled:true,tools:['tormie_notes_read','tormie_collection_save'],scope:{kind:'selected',refs:[{record_id:note.id,version:1}]},allow_collection_save:true};
+ cards.save(user,'tormie',{expected_generation:0,...policy},'dsh-eval-cards');
+ const requests=[];
+ const answer='The note says SYNTHETIC_DSH_EXACT_ORIGINAL.';
+ const baseline=mode==='baseline';
+ const fetchImpl=async(url,{body})=>{
+  const input=JSON.parse(body);requests.push(input);
+  if(!baseline) {
+   assert.equal(url,'https://api.deepseek.com/anthropic/v1/messages');
+   const read=input.tools.find(tool=>tool.name.endsWith('__tormie_notes_read'));
+   assert.ok(read);
+   if(requests.length===1)
+    return anthropic({type:'tool_use',id:'call_exact',name:read.name,input:{record_id:note.id,version:1}},'tool_use');
+   assert.match(JSON.stringify(input.messages),/SYNTHETIC_DSH_EXACT_ORIGINAL/);
+   if(mode==='cancel')runs.cancel(user,run.id);
+   if(mode==='revoke')cards.save(user,'tormie',{...policy,expected_generation:1,enabled:false},'dsh-eval-revoke');
+   return anthropic({type:'text',text:answer},'end_turn');
+  }
+  assert.equal(url,'https://model.invalid/chat/completions');
+  const toolCall=({name,args})=>({tool_calls:[{id:'matched_'+requests.length,type:'function',function:{name,arguments:JSON.stringify(args)}}]});
+  let message;
+  if(requests.length===1)message=toolCall({name:'search_tools',args:{query:'tormie notes read'}});
+  else if(requests.length===2){
+   assert.ok(input.tools.some(tool=>tool.function.name==='tormie_notes_read'));
+   message=toolCall({name:'tormie_notes_read',args:{record_id:note.id,version:1}});
+  }else{
+   assert.match(JSON.stringify(input.messages),/SYNTHETIC_DSH_EXACT_ORIGINAL/);
+   message={content:answer};
+  }
+  return Response.json({choices:[{message,finish_reason:message.tool_calls?'tool_calls':'stop'}]});
+ };
+ const runs=new RunService({store,agents,cardTools:cards,connections:{searchTools:async()=>[]},fetchImpl,
+  config:{ai:{enabled:true,key:'synthetic',base_url:baseline?'https://model.invalid':'https://api.deepseek.com',
+   dsh:baseline?undefined:{node,bin,artifact},model:'deepseek-v4-flash',input_budget:24000,timeout_ms:10000}}});
+ t.after(async()=>{await runs.close();store.close();await rm(directory,{recursive:true,force:true});});
+ const message=store.createMessage(user,{text:'Read the selected synthetic note.',conversation_id:conversation},'dsh-eval-message');
+ const run=runs.insert(user,{kind:'conversation',conversation_id:conversation,message_id:message.id,tools_authorized:true,tool_session_hash:sha(session.token)});
+ runs.start();
+ const expected={complete:'complete',cancel:'cancelled',revoke:'failed',baseline:'complete'}[mode];
+ let result;
+ for(let i=0;i<1000;i++){
+  result=runs.get(user,run.id);
+  if(['complete','cancelled','failed'].includes(result.status))break;
+  await new Promise(resolve=>setTimeout(resolve,10));
+ }
+ assert.equal(result.status,expected,JSON.stringify(result.error));
+ assert.equal(requests.length,baseline?3:2);
+ assert.deepEqual(result.tool_requests.map(({tool,status})=>({tool,status})),[{tool:'tormie_notes_read',status:'complete'}]);
+ if(expected==='complete'){
+  if(!baseline){
+   assert.equal(result.metrics.execution_engine,'dsh');
+   assert.equal(result.metrics.provider_requests,2);
+  }
+  assert.equal(result.grounding.state,'verified_sources');
+  assert.match(result.partial_text,/SYNTHETIC_DSH_EXACT_ORIGINAL/);
+ }else{
+  assert.equal(result.message_id,null);
+  assert.equal(result.partial_text,'');
+  if(mode==='revoke')assert.equal(result.error.code,'tool_permission_changed');
+ }
+});

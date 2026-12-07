@@ -4,9 +4,9 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="theme-color" content="#f4f2eb" />
-    <meta name="description" content="See how to try Tormie on iPhone, Apple Watch, Mac and the web. Request an iPhone TestFlight invite or open a browser demo." />
-    <meta property="og:title" content="Get Tormie for iPhone, Apple Watch, Mac &amp; Web" />
-    <meta property="og:description" content="Request an iPhone TestFlight invite, learn about the Apple Watch companion, or explore the Mac and web demos." />
+    <meta name="description" content="Download Tormie for Windows 11, open the Web app or learn how to try Tormie on iPhone, Apple Watch and Mac." />
+    <meta property="og:title" content="Download Tormie for Windows and explore other platforms" />
+    <meta property="og:description" content="Get the Windows preview, open Tormie on the web or request an iPhone TestFlight invitation." />
     <meta property="og:type" content="website" />
     <meta property="og:site_name" content="Tormie" />
     <meta property="og:url" content="https://tormie.com/download/" />
@@ -17,7 +17,7 @@
     <meta name="twitter:card" content="summary" />
     <link rel="canonical" href="https://tormie.com/download/" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-    <title>Get Tormie for iPhone, Apple Watch, Mac &amp; Web</title>
+    <title>Download Tormie for Windows and explore other platforms</title>
     <link rel="stylesheet" href="/src/download.css" />
     <script type="module" src="/src/web-entry.js"></script>
   </head>
@@ -39,11 +39,12 @@
         <p class="preview-label"><span aria-hidden="true"></span>Growing with a small group of early users</p>
         <h1 id="download-title">Get Tormie<br />for your devices</h1>
         <p class="download-intro">Catch something on your wrist. Come back to it on a bigger screen.<br class="desktop-break" /> Find the Tormie that fits the moment.</p>
-        <div class="download-hero-actions"><a class="get-button" href="/#testflight">Join the iPhone beta <span aria-hidden="true">↗</span></a><a class="text-button" href="/playground/?platform=web">Try the browser demo <span aria-hidden="true">↗</span></a></div>
+        <div class="download-hero-actions"><a class="get-button" href="/#testflight">Join the iPhone beta <span aria-hidden="true">↗</span></a><a class="text-button" href="#windows">Get the Windows preview <span aria-hidden="true">↓</span></a></div>
         <p class="preview-note">iPhone access is by invitation.</p>
       </section>
 
       <nav class="device-jump" aria-label="Choose a platform">
+        <a href="#windows">Windows</a>
         <a href="#mac"><svg aria-hidden="true"><use href="#icon-mac"/></svg>Mac</a>
         <a href="#web"><svg aria-hidden="true"><use href="#icon-web"/></svg>Web</a>
         <a href="#iphone"><svg aria-hidden="true"><use href="#icon-phone"/></svg>iPhone</a>
@@ -53,6 +54,17 @@
       <section class="platform-group" aria-labelledby="desktop-title">
         <div class="platform-group-heading"><h2 id="desktop-title">Room to return to it.</h2><p>For your desk, or any browser.</p></div>
         <div class="platform-cards">
+          <article id="windows" class="platform-card windows-card" aria-labelledby="windows-title">
+            <div class="platform-card-copy">
+              <div class="platform-title-row"><h3 id="windows-title">Tormie for Windows</h3><span class="availability beta-label">Public preview</span></div>
+              <p>Write, revisit your notes and open Agent conversations in your Tormie workspace.</p>
+            </div>
+            <div class="windows-download">
+              <a class="get-button" href="/download/windows">Download for Windows <span aria-hidden="true">↓</span></a>
+              <p class="platform-detail">Windows 11 x64. This preview installer is unsigned.</p>
+              <a class="text-button" href="/download/windows/checksum">Get the SHA-256 checksum</a>
+            </div>
+          </article>
           <article id="mac" class="platform-card mac-card" aria-labelledby="mac-title">
             <div class="platform-card-copy">
               <div class="platform-title-row"><h3 id="mac-title"><svg aria-hidden="true"><use href="#icon-mac"/></svg>Tormie for Mac</h3><span class="availability">Private preview</span></div>
@@ -99,15 +111,20 @@
       </section>
       <p class="screenshots-note">Interface previews use fictional sample notes.</p>
 
+      <section id="terminal" class="other-platforms terminal-access" aria-labelledby="terminal-title">
+        <div><h2 id="terminal-title">Terminal &amp; Agents</h2><p>Install the Rust Tormie CLI from npm to search and cite notes or connect a local MCP client.</p></div>
+        <a class="text-button" href="/cli/">Read the CLI guide <span aria-hidden="true">↗</span></a>
+      </section>
+
       <section class="other-platforms" aria-labelledby="other-platforms-title">
-        <div><h2 id="other-platforms-title">On another device?</h2><p>There are no native Tormie apps for Windows, Linux or Android yet.<br class="desktop-break" /> You can explore the sample workspace in your browser.</p></div>
+        <div><h2 id="other-platforms-title">On another device?</h2><p>On Linux and Android, open Tormie in your browser.<br class="desktop-break" /> You can explore the sample workspace in your browser.</p></div>
         <a class="text-button" href="/playground/?platform=web">Try the browser demo <span aria-hidden="true">↗</span></a>
       </section>
 
       <section class="download-faq" aria-labelledby="faq-title">
         <h2 id="faq-title">A few things to know.</h2>
         <div class="download-faq-list">
-          <details><summary>Can I download Tormie today?<span aria-hidden="true">+</span></summary><p>The iPhone app is in a private TestFlight beta. <a href="/#testflight">Request an invitation</a> to join; access depends on availability. The Mac app is a private preview without a public installer. You can try the Web and Mac browser demos right away.</p></details>
+          <details><summary>Can I download Tormie today?<span aria-hidden="true">+</span></summary><p>The <a href="#windows">Windows 11 x64 preview</a> is available now. The iPhone app is in a private TestFlight beta. <a href="/#testflight">Request an invitation</a> to join; access depends on availability. The Mac app is a private preview without a public installer. You can try the Web and Mac browser demos right away.</p></details>
           <details><summary>Are the demos connected to my account?<span aria-hidden="true">+</span></summary><p>No. The browser demos use fictional notes and scripted replies. They do not sign you in or connect to your Tormie account. Changes stay in the example session and reset when you reload.</p></details>
           <details><summary>Does Apple Watch work on its own?<span aria-hidden="true">+</span></summary><p>The Watch app is a companion to the iPhone app. Start with the iPhone beta and a paired Apple Watch; there is no separate public Watch download.</p></details>
           <details><summary>Will I find my notes on another device?<span aria-hidden="true">+</span></summary><p>The connected Tormie apps share a workspace when signed in to the same account. The public browser demos are separate examples and do not sync with your notes.</p></details>

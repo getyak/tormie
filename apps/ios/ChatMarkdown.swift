@@ -15,6 +15,23 @@ struct ChatMarkdownBlock: Identifiable, Sendable {
   var tableHeader = false
   var tableID: Int? = nil
 }
+struct ReadingHeading: Hashable, Sendable {
+  let level: Int
+  let usesLatinSerif: Bool
+  private static let latinHeading = try! NSRegularExpression(
+    pattern: #"^[\p{Latin}\p{Common}\p{Inherited}]+$"#)
+  private static let latinLetter = try! NSRegularExpression(pattern: #"\p{Latin}"#)
+
+  init(level: Int, text: AttributedString) {
+    self.level = level
+    let title = String(text.characters)
+    let range = NSRange(title.startIndex..., in: title)
+    usesLatinSerif = level <= 2
+      && Self.latinHeading.firstMatch(in: title, range: range) != nil
+      && Self.latinLetter.firstMatch(in: title, range: range) != nil
+  }
+}
+
 enum ChatMarkdown {
   private final class Document: NSObject {
     let blocks: [ChatMarkdownBlock]
@@ -189,6 +206,11 @@ enum RecordMarkdown {
     static let name = "tormie.record.paragraph-gap"
   }
 
+  enum Heading: AttributedStringKey {
+    typealias Value = ReadingHeading
+    static let name = "tormie.record.heading"
+  }
+
   private static let paragraphGap: AttributedString = {
     var gap = AttributedString("\n")
     gap[ParagraphGap.self] = true
@@ -227,7 +249,9 @@ enum RecordMarkdown {
       var text = block.cells.isEmpty ? block.text : block.cells.enumerated().reduce(into: AttributedString()) { value, cell in
         if cell.offset > 0 { value.append(AttributedString(" · ")) }; value.append(cell.element)
       }
-      if block.heading != nil { text.inlinePresentationIntent = .stronglyEmphasized }
+      if let level = block.heading {
+        text[Heading.self] = ReadingHeading(level: level, text: text)
+      }
       if block.isCode { text.inlinePresentationIntent = .code }
       if block.isCode || block.tableID != nil || block.marker != nil { result.append(text) }
       else { appendProse(text, to: &result) }

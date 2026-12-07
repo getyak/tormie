@@ -1,8 +1,11 @@
 import Cocoa
 import Darwin
 
-// Disposable child: waits for this app and its owned runtime to exit, then trashes only the app bundle.
+// Disposable child: waits for this app and its owned runtime to exit before removal.
 @main struct UninstallHelper {
+ static let systemApp = "/Applications/Tormie.app"
+ static let packageID = "com.cubxxw.tormie.mac-app"
+
  static func main() {
   guard CommandLine.arguments.count==4,let parent=Int32(CommandLine.arguments[2]),let runtime=Int32(CommandLine.arguments[3]),parent>1 else{exit(2)}
   let app=URL(fileURLWithPath:CommandLine.arguments[1]).standardizedFileURL
@@ -11,15 +14,60 @@ import Darwin
   for _ in 0..<150 {
    let appAlive=kill(parent,0)==0,runtimeAlive=runtime>1 && kill(runtime,0)==0
    if !appAlive && !runtimeAlive {
-    do{var trashed:NSURL?;try FileManager.default.trashItem(at:app,resultingItemURL:&trashed);exit(0)}
+    let fm = FileManager.default
+    let userCommand = fm.homeDirectoryForCurrentUser.appendingPathComponent(".local/bin/tormie")
+    let launcher = app.appendingPathComponent("Contents/MacOS/tormie").path
+    do {
+     if app.path == systemApp && hasPackageReceipt() {
+      guard removeSystemPackage() else { showFailure(systemPackage: true); exit(1) }
+     } else {
+      var trashed:NSURL?
+      try fm.trashItem(at:app,resultingItemURL:&trashed)
+     }
+     if (try? fm.destinationOfSymbolicLink(atPath:userCommand.path)) == launcher {
+      try fm.removeItem(at:userCommand)
+     }
+     exit(0)
+    }
     catch{showFailure();exit(1)}
    }
    usleep(200000)
   }
   showFailure();exit(1)
  }
- static func showFailure(){
+ static func hasPackageReceipt() -> Bool {
+  let process = Process()
+  process.executableURL = URL(fileURLWithPath:"/usr/sbin/pkgutil")
+  process.arguments = ["--pkg-info",packageID]
+  process.standardOutput = FileHandle.nullDevice
+  process.standardError = FileHandle.nullDevice
+  do { try process.run(); process.waitUntilExit() } catch { return false }
+  return process.terminationStatus == 0
+ }
+
+ static func removeSystemPackage() -> Bool {
+  // The command is embedded in the signed helper. It takes no paths or shell
+  // text from the app, the account, or the caller when asking for authorization.
+  let command = "set -eu\n" + systemPackageLifecycle + "\npkg_uninstall /"
+  let process = Process()
+  process.executableURL = URL(fileURLWithPath:"/usr/bin/osascript")
+  process.arguments = ["-e", """
+   on run argv
+    do shell script (item 1 of argv) with administrator privileges
+   end run
+   """,command]
+  process.standardOutput = FileHandle.nullDevice
+  process.standardError = FileHandle.nullDevice
+  do { try process.run(); process.waitUntilExit() } catch { return false }
+  return process.terminationStatus == 0
+ }
+
+ static func showFailure(systemPackage: Bool = false){
   NSApplication.shared.setActivationPolicy(.accessory)
-  let alert=NSAlert();alert.messageText="Tormie’s data was kept";alert.informativeText="The app could not be moved to Trash automatically. Quit any remaining Tormie work, then move the app to Trash in Finder.";alert.addButton(withTitle:"OK");alert.runModal()
+  let alert=NSAlert();alert.messageText="Tormie’s data was kept"
+  alert.informativeText = systemPackage
+   ? "The system installation could not be removed. Quit any remaining Tormie work, then open Tormie and try Prepare for Reinstall again with administrator authorization."
+   : "The app could not be moved to Trash automatically. Quit any remaining Tormie work, then move the app to Trash in Finder."
+  alert.addButton(withTitle:"OK");alert.runModal()
  }
 }

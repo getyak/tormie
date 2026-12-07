@@ -1,3 +1,4 @@
+import {noteLocation} from './note-location.mjs';
 import { normalizeTag } from './record-tags.mjs';
 
 const cursiveFonts = [
@@ -12,7 +13,7 @@ export const SHARE_STYLES = [
   { id: 'midnight', title: 'Night', paper: '#28303b', ink: '#f1efe9', accent: '#abb6c5', serif: true, leading: 1.7, left: 140, right: 140, top: 152, fonts: [{ name: 'Tormie Book', asset: '/design/fonts/TormieBook-Regular.woff2' }], family: '"Tormie Book", "Songti SC", Georgia, serif' },
   { id: 'terracotta', title: 'Letter', paper: '#fff5ed', ink: '#583f35', accent: '#8c6753', cursive: true, leading: 1.7, left: 132, right: 132, top: 140, sizes: [72, 64, 54], fonts: cursiveFonts, family: cursiveFamily },
   { id: 'postcard', title: 'Field notes', paper: '#edf2ef', ink: '#2b3e37', accent: '#657b6b', cursive: true, leading: 1.5, left: 72, right: 72, top: 72, sizes: [52, 48, 42], photoHeight: 840, photoGap: 32, fonts: cursiveFonts, family: cursiveFamily },
-  { id: 'journal', title: 'Margin', paper: '#ffffff', ink: '#313832', accent: '#75806f', leading: 1.85, left: 160, right: 90, top: 104, family: '"Avenir Next", "PingFang SC", sans-serif', margin: true },
+  { id: 'journal', title: 'Margin', paper: '#f8f8f2', ink: '#28352d', accent: '#657762', leading: 1.55, left: 112, right: 112, top: 120, minimumHeight: 720, topEdge: 8, family: '"Avenir Next", "PingFang SC", sans-serif' },
   { id: 'typewriter', title: 'Typewriter', paper: '#f1f2ed', ink: '#303735', accent: '#68745f', leading: 1.7, left: 104, right: 104, sizes: [62, 54, 48], family: 'Menlo, "SFMono-Regular", "PingFang SC", monospace' },
 ];
 export const SHARE_FORMATS = [
@@ -31,9 +32,10 @@ export function conversationDocument(messages, selected) {
   return { kind: 'conversation', title: 'Conversation', date: chosen[0]?.created_at || chosen[0]?.createdAt,
     blocks: chosen.map(message => ({ author: message.role === 'assistant' ? message.agent_name || (message.agent_id && message.agent_id !== 'tormie' ? 'Agent' : 'Tormie') : 'You', text: String(message.text ?? message.content ?? '') })) };
 }
-export function noteDocument(body, { derived = false, date, assets = [], tags = [] } = {}) {
+export function noteDocument(body, { derived = false, date, assets = [], tags = [], captureContext } = {}) {
   const noteTags = Array.isArray(tags) ? [...new Set(tags.map(normalizeTag).filter(Boolean))] : [];
-  return { kind: 'note', title: derived ? 'Derived transcript' : 'Note', derived, date, tags: noteTags, blocks: [{ text: body, images: shareImages(assets) }] };
+  const location = noteLocation(captureContext)?.label;
+  return { kind: 'note', title: derived ? 'Derived transcript' : 'Note', derived, date, tags: noteTags, ...(location ? { location } : {}), blocks: [{ text: body, images: shareImages(assets) }] };
 }
 export function defaultShareStyle(document) {
   if (document.blocks.some(block => block.images?.length)) return 'postcard';
@@ -48,6 +50,7 @@ export function shareMetadata(document, options = {}) {
     if (options.showsDate) parts.push(date.toLocaleDateString('en', { month: 'short', day: 'numeric', year: 'numeric' }));
     if (options.showsTime) parts.push(date.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', hour12: false }));
   }
+  if (options.showsLocation && document.location) parts.push(document.location);
   if (options.showsCount) {
     const count = document.kind === 'conversation' ? document.blocks.length : 1;
     const noun = document.kind === 'conversation' ? 'message' : 'record';
@@ -66,7 +69,7 @@ export function shareTemplate(styleID, font = 'theme') {
   return { ...style, ...fonts[font] };
 }
 export function shareFooterHeight(options = {}) {
-  return options.showsName || options.showsNotes || options.showsDays ? 300 : options.showsSignature !== false || options.showsDate || options.showsTime || options.showsCount ? 180 : 96;
+  return options.showsName || options.showsNotes || options.showsDays ? 300 : options.showsSignature !== false || options.showsDate || options.showsTime || options.showsCount || options.showsLocation ? 180 : 96;
 }
 export function cardSettings(options = {}, document) {
   const style = shareTemplate(options.style, options.font);
@@ -82,40 +85,95 @@ export function cardSettings(options = {}, document) {
 const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
 const closing = /^[，。！？；：、）】》」』〉〕］｝,.!?;:%…]/u;
 const opening = /[（【《「『〈〔［｛]$/u;
+const eastAsian = /^[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}，。！？；：、）】》」』〉〕］｝]/u;
+const breakableSpace = /^[ \t\u3000]$/u;
+
+function canBreakBetween(before, after) {
+  return !opening.test(before) && !closing.test(after) && !/\s/u.test(after)
+    && (breakableSpace.test(before) || eastAsian.test(before) || eastAsian.test(after));
+}
+
 export function wrapText(text, width, measure) {
   const units = Array.from(graphemes.segment(text), item => item.segment), lines = [];
   let offset = 0;
   while (offset < units.length) {
-    let end = offset, candidate = '', wordBreak = -1;
+    let end = offset, candidate = '', lastBreak = -1;
     while (end < units.length) {
       const next = units[end];
       if (/^[\r\n]+$/.test(next)) { end++; break; }
-      if (candidate && measure(candidate + next) > width) {
-        if (wordBreak > offset) end = wordBreak;
+      // A trailing space can stay in the source without taking up space on the card.
+      if (candidate && !breakableSpace.test(next) && measure(candidate + next) > width) {
+        if (lastBreak > offset) end = lastBreak;
         // Move the preceding character with closing punctuation to the next line.
         while (end > offset + 1 && (closing.test(units[end] || '') || opening.test(units[end - 1] || ''))) end--;
         break;
       }
       candidate += next; end++;
-      if (/\s/u.test(next)) wordBreak = end;
+      if (canBreakBetween(next, units[end] || '')) lastBreak = end;
     }
     if (end === offset) end++;
     const raw = units.slice(offset, end).join('');
-    lines.push({ raw, text: raw.replace(/[\r\n]+$/, '') }); offset = end;
+    lines.push({ raw, text: raw.replace(/[ \t\u3000\r\n]+$/u, '') }); offset = end;
   }
   if (!lines.length || /[\r\n]$/.test(text)) lines.push({ raw: '', text: '' });
-  // Avoid a one- or two-character tail in Chinese paragraphs without rewriting text.
+  // Rebalance short Chinese paragraph endings at a valid break that still fits.
   for (let i = 1; i < lines.length; i++) {
     const line = lines[i], previous = lines[i - 1];
+    if (i < lines.length - 1 && !/[\r\n]$/u.test(line.raw)) continue;
     const tail = Array.from(graphemes.segment(line.text), item => item.segment);
     if (!/[\p{Script=Han}]/u.test(line.text) || tail.length > 3 || !line.text.trim() || /[\r\n]$/.test(previous.raw)) continue;
     const prior = Array.from(graphemes.segment(previous.raw), item => item.segment);
-    let count = Math.min(5 - tail.length, Math.floor(prior.length / 2));
-    while (count < prior.length - 1 && closing.test(prior[prior.length - count] || '')) count++;
-    if (count <= 0) continue;
-    const moved = prior.splice(-count).join('');
-    previous.raw = previous.text = prior.join('');
-    line.raw = moved + line.raw; line.text = moved + line.text;
+    const limit = Math.floor(prior.length / 2);
+    for (let count = Math.min(5 - tail.length, limit); count > 0 && count <= limit; count++) {
+      const end = prior.length - count;
+      if (!canBreakBetween(prior[end - 1], prior[end])) continue;
+      const moved = prior.slice(end).join('');
+      if (measure(moved + line.text) > width) break;
+      previous.raw = prior.slice(0, end).join('');
+      previous.text = previous.raw.replace(/[ \t\u3000]+$/u, '');
+      line.raw = moved + line.raw;
+      line.text = moved + line.text;
+      break;
+    }
+  }
+  return lines;
+}
+// A note can store a list marker and its body on separate source lines.
+// Keep the authored bytes for copy text and only compose them for the image.
+function wrapCardText(text, geometry, measure) {
+  const marker = /^([ \t]{0,3}[0-9]{1,4}[.)．、])([ \t]+|(?=\p{Script=Han})|(?=[\r\n]|$))/u;
+  const sourceLines = text.split(/(?<=\n)|(?<=\r)(?!\n)/u);
+  const lines = [];
+  for (let index = 0; index < sourceLines.length; index++) {
+    const source = sourceLines[index];
+    const match = marker.exec(source);
+    let prefix = '', originalPrefix = '', body = source;
+    if (match) {
+      const rest = source.slice(match[0].length);
+      const next = sourceLines[index + 1];
+      if (rest.trim()) {
+        prefix = match[1] + ' ';
+        originalPrefix = match[0];
+        body = rest;
+      } else if (next?.trim() && !marker.test(next)) {
+        prefix = match[1] + ' ';
+        const textStart = next.search(/[^ \t]/u);
+        originalPrefix = source + next.slice(0, textStart);
+        body = next.slice(textStart);
+        index++;
+      }
+    }
+    const indent = measure(prefix);
+    const wrapped = wrapText(body, geometry.contentWidth - indent, measure);
+    if (index < sourceLines.length - 1 && /[\r\n]$/u.test(body)) wrapped.pop();
+    if (prefix) {
+      wrapped[0].raw = originalPrefix + wrapped[0].raw;
+      wrapped[0].text = prefix + wrapped[0].text;
+      if (geometry.alignment === 'left') {
+        for (const line of wrapped.slice(1)) if (line.raw) line.indent = indent;
+      }
+    }
+    for (const line of wrapped) lines.push(line);
   }
   return lines;
 }
@@ -123,7 +181,8 @@ export const shareTagFont = geometry => geometry.font.replace(/^\d+px/, '26px');
 
 export function layoutCards(document, options = {}, measure, measureTag) {
   let geometry = cardSettings(options, document);
-  const measuredBlocks = document.blocks.map(block => wrapText(block.text, geometry.contentWidth, measure));
+  const measuredBlocks = document.blocks.map(block => document.kind === 'note'
+    ? wrapCardText(block.text, geometry, measure) : wrapText(block.text, geometry.contentWidth, measure));
   const pages = [];
   let current, y;
   const fresh = () => { current = { lines: [], labels: [], images: [], tags: [], geometry }; y = geometry.top; };
@@ -187,7 +246,10 @@ export function layoutCards(document, options = {}, measure, measureTag) {
   if (occupied()) pages.push(current);
   for (const page of pages) {
     const bottom = Math.max(geometry.top, ...page.lines.map(l => l.y + l.height), ...page.images.map(i => i.y + i.height), ...page.tags.map(tag => tag.y + tag.height));
-    const height = geometry.format.id === 'auto' ? Math.min(geometry.height, Math.max(1080, Math.ceil((bottom + geometry.footerHeight) / 2) * 2)) : geometry.height;
+    const fittedHeight = Math.ceil((bottom + geometry.footerHeight) / 2) * 2;
+    const height = geometry.format.id === 'auto'
+      ? Math.min(geometry.height, Math.max(geometry.style.minimumHeight ?? 1080, fittedHeight))
+      : geometry.height;
     page.geometry = { ...geometry, height, bottom: height - geometry.footerHeight };
     if (pages.length === 1 && !page.images.length && document.blocks.length === 1 && !page.labels.length) {
       const offset = Math.max(0, (page.geometry.bottom - bottom) / 2);

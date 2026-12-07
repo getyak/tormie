@@ -12,6 +12,7 @@ const DOUBAO_URL = 'https://openspeech.bytedance.com/api/v3/auc/bigmodel/recogni
 const DOUBAO_RESOURCE = 'volc.bigasr.auc_turbo';
 const MAX_CONVERTED = 64 * 1024 * 1024;
 const MAX_RESPONSE = 4 * 1024 * 1024;
+const MAX_SENTENCE_CUES = 2000;
 const safeCredential = value => typeof value === 'string' && !!value.trim() && value.length <= 4096 && !/[\r\n\0]/.test(value);
 const voiceFault = (status, code, message, retryable = false) => new Fault(status, code, message, retryable);
 const unsupported = () => voiceFault(415, 'voice_unsupported_format', 'This audio format is not supported by the selected transcription service. The original is retained.');
@@ -29,7 +30,7 @@ function formatOf(bytes) {
 
 // No shell, paths in media, network protocols, temporary files, duration
 // truncation or stderr content are used. The HTTP layer retains the original.
-export function convertToWav(bytes, ffmpegPath, { timeoutMs = 20000, maxBytes = MAX_CONVERTED, spawnImpl = spawn } = {}) {
+export function convertToWav(bytes, ffmpegPath, { timeoutMs = 20000, maxBytes = MAX_CONVERTED, spawnImpl = spawn, keepTimeline = false } = {}) {
   if (typeof ffmpegPath !== 'string' || !isAbsolute(ffmpegPath) || /[\r\n\0]/.test(ffmpegPath)) return Promise.reject(unsupported());
   timeoutMs = Math.min(20000, Math.max(1, Number(timeoutMs) || 20000));
   maxBytes = Math.min(MAX_CONVERTED, Math.max(44, Number(maxBytes) || MAX_CONVERTED));
@@ -42,7 +43,14 @@ export function convertToWav(bytes, ffmpegPath, { timeoutMs = 20000, maxBytes = 
       if (error) { child?.kill('SIGKILL'); reject(error); } else resolve(result);
     };
     try {
-      child = spawnImpl(ffmpegPath, ['-hide_banner', '-loglevel', 'error', '-nostdin', '-threads', '1', '-filter_threads', '1', '-protocol_whitelist', 'pipe', '-i', 'pipe:0', '-map', '0:a:0', '-ac', '1', '-ar', '16000', '-threads', '1', '-c:a', 'pcm_s16le', '-f', 'wav', 'pipe:1'], { shell: false, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
+      const timeline = keepTimeline ? ['-copyts', '-start_at_zero'] : [];
+      // Speech offsets use the original container clock even when its first
+      // audio sample starts after the video or has encoder priming samples.
+      const align = keepTimeline ? ['-af', 'aresample=async=1:first_pts=0'] : [];
+      // WAV can represent one stream. Mapping all audio streams for timing
+      // rejects files where playback could choose a different track.
+      const audioMap = keepTimeline ? '0:a' : '0:a:0';
+      child = spawnImpl(ffmpegPath, ['-hide_banner', '-loglevel', 'error', '-nostdin', '-threads', '1', '-filter_threads', '1', '-protocol_whitelist', 'pipe', ...timeline, '-i', 'pipe:0', '-map', audioMap, ...align, '-ac', '1', '-ar', '16000', '-threads', '1', '-c:a', 'pcm_s16le', '-f', 'wav', 'pipe:1'], { shell: false, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
       timer = setTimeout(() => settle(voiceFault(504, 'voice_conversion_timeout', 'Audio conversion timed out. The original is retained.', true)), timeoutMs);
       child.once('error', () => settle(voiceFault(503, 'voice_conversion_unavailable', 'Local audio conversion is unavailable. The original is retained.')));
       child.stderr.resume();
@@ -100,9 +108,38 @@ function transcript(text, provider) {
   return { text, provider, derived: true };
 }
 
-export async function transcribeAudio({ bytes, filename, mime, userId } = {}, config = {}, fetchImpl = fetch) {
+export function supportsSentenceTiming(voice) {
+  const credentials = voice?.doubao;
+  return voice?.provider === 'doubao' && safeCredential(credentials?.app_id) && safeCredential(credentials?.access_token)
+    && (credentials.resource_id || DOUBAO_RESOURCE) === DOUBAO_RESOURCE;
+}
+
+function sentenceCues(text, utterances, duration) {
+  if (!Array.isArray(utterances)) return [];
+  const cues = [];
+  const limit = Number.isSafeInteger(duration) && duration > 0 ? duration : Number.MAX_SAFE_INTEGER;
+  let offset = 0, previousEnd = 0;
+  for (const utterance of utterances.slice(0, MAX_SENTENCE_CUES)) {
+    const words = typeof utterance?.text === 'string' ? utterance.text.trim() : '';
+    if (!words) continue;
+    while (offset < text.length && /\s/u.test(text[offset])) offset++;
+    // When the provider splits or punctuates the two text representations
+    // differently, stop at the last exact span instead of seeking to a guess.
+    if (!text.startsWith(words, offset)) break;
+    const start = offset;
+    offset += words.length;
+    const { start_time: from, end_time: to } = utterance;
+    if (!Number.isSafeInteger(from) || !Number.isSafeInteger(to) || from < previousEnd || to <= from || to > limit) continue;
+    cues.push([start, offset, from, to]);
+    previousEnd = to;
+  }
+  return cues;
+}
+
+export async function transcribeAudio({ bytes, filename, mime, userId, includeTimestamps = false } = {}, config = {}, fetchImpl = fetch) {
   const voice = config.voice || config;
   if (!['doubao', 'whisper'].includes(voice.provider)) fail(503, 'voice_unconfigured', 'Choose and configure a transcription provider.');
+  if (includeTimestamps && !supportsSentenceTiming(voice)) fail(503, 'voice_sentence_timing_unavailable', 'Sentence timing is unavailable for the configured transcription service.');
   if (!Buffer.isBuffer(bytes) && !(bytes instanceof Uint8Array)) fail(400, 'voice_invalid_audio', 'Provide the original audio bytes.');
   bytes = Buffer.isBuffer(bytes) ? bytes : Buffer.from(bytes);
   if (!bytes.length) fail(422, 'voice_empty_audio', 'The recording is empty.');
@@ -116,11 +153,14 @@ export async function transcribeAudio({ bytes, filename, mime, userId } = {}, co
     if (!safeCredential(credentials.app_id) || !safeCredential(credentials.access_token)) fail(503, 'voice_unconfigured', 'Doubao transcription requires its configured app and access credentials.');
     const resource = credentials.resource_id || DOUBAO_RESOURCE;
     if (resource !== DOUBAO_RESOURCE) fail(503, 'voice_resource_unavailable', 'The selected resource is not supported by the configured Doubao flash endpoint.');
-    if (['webm', 'mp4', 'flac', 'ogg'].includes(format) && voice.ffmpeg_path) { bytes = await convertToWav(bytes, voice.ffmpeg_path); format = 'wav'; }
+    if (['webm', 'mp4', 'flac', 'ogg'].includes(format) && voice.ffmpeg_path) {
+      bytes = await convertToWav(bytes, voice.ffmpeg_path, { keepTimeline: includeTimestamps });
+      format = 'wav';
+    }
     if (!['wav', 'mp3', 'ogg-opus'].includes(format)) throw unsupported();
     const uid = 'tormie-' + createHash('sha256').update(typeof userId === 'string' ? userId : 'tormie').digest('hex').slice(0, 32);
     return withTimeout(async signal => {
-      const response = await fetchImpl(DOUBAO_URL, { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'X-Api-App-Key': credentials.app_id, 'X-Api-Access-Key': credentials.access_token, 'X-Api-Resource-Id': resource, 'X-Api-Request-Id': randomUUID(), 'X-Api-Sequence': '-1' }, body: JSON.stringify({ user: { uid }, audio: { data: bytes.toString('base64') }, request: { model_name: 'bigmodel' } }), signal, redirect: 'error' });
+      const response = await fetchImpl(DOUBAO_URL, { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'X-Api-App-Key': credentials.app_id, 'X-Api-Access-Key': credentials.access_token, 'X-Api-Resource-Id': resource, 'X-Api-Request-Id': randomUUID(), 'X-Api-Sequence': '-1' }, body: JSON.stringify({ user: { uid }, audio: { data: bytes.toString('base64') }, request: { model_name: 'bigmodel', ...(includeTimestamps ? { show_utterances: true } : {}) } }), signal, redirect: 'error' });
       checkHTTP(response);
       const status = response.headers.get('X-Api-Status-Code');
       if (status === '20000003') throw voiceFault(422, 'voice_no_speech', 'No speech was detected in this recording.');
@@ -129,7 +169,9 @@ export async function transcribeAudio({ bytes, filename, mime, userId } = {}, co
       if (status === '55000031') throw voiceFault(503, 'voice_provider_busy', 'The selected transcription service is busy. Try again later.', true);
       if (status !== '20000000') throw voiceFault(502, 'voice_provider_protocol', 'The Doubao transcription response did not confirm completion.');
       const result = await responseJSON(response);
-      return transcript(result?.result?.text, 'doubao');
+      const recognized = transcript(result?.result?.text, 'doubao');
+      const cues = includeTimestamps ? sentenceCues(recognized.text, result.result.utterances, result.audio_info?.duration) : [];
+      return cues.length ? { ...recognized, cues } : recognized;
     }, timeoutMs);
   }
   if (!safeCredential(voice.key)) fail(503, 'voice_unconfigured', 'Whisper transcription requires its configured API credential.');

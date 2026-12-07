@@ -1,18 +1,65 @@
 import Cocoa
 import WebKit
 import AuthenticationServices
+import ImageIO
+import UniformTypeIdentifiers
 #if canImport(Sparkle)
 import Sparkle
 #endif
+
+enum WeChatClipboardImage {
+    static let maximumBytes = 30 * 1024 * 1024
+
+    static func localPath(_ reference: String) -> String? {
+        guard reference.utf8.count <= 4096, reference.rangeOfCharacter(from: .newlines) == nil,
+              !reference.contains("\0") else { return nil }
+        if reference.hasPrefix("/") { return reference }
+        guard let url = URL(string: reference), url.isFileURL, url.host == nil || url.host == "" || url.host == "localhost",
+              url.user == nil, url.password == nil, url.query == nil, url.fragment == nil else { return nil }
+        return url.path
+    }
+
+    static func fileURL(reference: String, clipboard: String?, root: URL) -> URL? {
+        guard let path = localPath(reference), let clipboard, localPath(clipboard) == path,
+              path.hasPrefix(root.path + "/") else { return nil }
+        let relative = String(path.dropFirst(root.path.count + 1))
+        let parts = relative.split(separator: "/", omittingEmptySubsequences: false)
+        guard parts.count >= 4, parts[1] == "temp", parts[2] == "RWTemp",
+              parts.allSatisfy({ !$0.isEmpty && $0 != "." && $0 != ".." }) else { return nil }
+        let url = root.resolvingSymlinksInPath().appendingPathComponent(relative)
+        guard url.resolvingSymlinksInPath().path == url.path else { return nil }
+        return url
+    }
+
+    static func read(_ url: URL) -> [String: String]? {
+        let descriptor = open(url.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
+        guard descriptor >= 0 else { return nil }
+        let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
+        defer { try? handle.close() }
+        var info = stat()
+        guard fstat(descriptor, &info) == 0, info.st_mode & S_IFMT == S_IFREG,
+              info.st_size > 0, info.st_size <= maximumBytes,
+              let data = try? handle.read(upToCount: maximumBytes + 1), !data.isEmpty, data.count <= maximumBytes,
+              let source = CGImageSourceCreateWithData(data as CFData, nil), CGImageSourceGetCount(source) > 0,
+              let type = CGImageSourceGetType(source), let mime = UTType(type as String)?.preferredMIMEType,
+              ["image/jpeg", "image/png", "image/gif", "image/webp", "image/heic", "image/heif",
+               "image/tiff", "image/bmp", "image/avif"].contains(mime) else { return nil }
+        return ["filename": url.lastPathComponent, "mime": mime, "base64": data.base64EncodedString()]
+    }
+}
 
 final class WindowDragRegion: NSView {
     override var isOpaque: Bool { false }
     override func mouseDown(with event: NSEvent) { window?.performDrag(with: event) }
 }
 
-final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKNavigationDelegate, WKUIDelegate, NSWindowDelegate, ASWebAuthenticationPresentationContextProviding {
+final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKNavigationDelegate, WKUIDelegate, NSWindowDelegate, NSToolbarDelegate, ASWebAuthenticationPresentationContextProviding {
     #if canImport(Sparkle)
     var macUpdater: SPUStandardUpdaterController?
+    var availableMacVersion: String?
+    var lastQuietMacCheck: TimeInterval?
+    var quietMacCheckInFlight = false
+    var reviewAfterQuietMacCheck = false
     var pendingMacUpdate: (() -> Void)?
     var preparingMacUpdate = false
     var macUpdateMayInstallOnQuit = false
@@ -20,6 +67,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
     var macUpdateHeldDesk: String?
     #endif
     var window: NSWindow!
+    private weak var workspaceDragRegion: WindowDragRegion?
+    private weak var workspaceSidebarMenuItem: NSMenuItem?
+    private weak var refreshNotesMenuItem: NSMenuItem?
+    private var notesScrollMonitor: Any?
+    private static let sidebarToolbarItem = NSToolbarItem.Identifier("workspace.sidebar")
+    private static let searchToolbarItem = NSToolbarItem.Identifier("workspace.search")
+    private static let composeToolbarItem = NSToolbarItem.Identifier("workspace.compose")
+    private lazy var workspaceToolbar: NSToolbar = {
+        let toolbar = NSToolbar(identifier: "TormieWorkspace")
+        toolbar.delegate = self
+        return toolbar
+    }()
     var webView: WKWebView!
     let nativeLifecycleSecret=UUID().uuidString+UUID().uuidString
     var helper: Process?
@@ -44,6 +103,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
     })
     var regularFrame: NSRect?
     var lastWindowState = ""
+    private var quickNoteActive = false
+    private var resolvingCommandW = false
     var isCompact: Bool { window != nil && window.frame.width <= 600 && window.frame.height <= 480 }
 
 
@@ -58,13 +119,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         webView.navigationDelegate = self
         webView.uiDelegate = self
         webView.allowsBackForwardNavigationGestures = false
+        notesScrollMonitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
+            self?.sendNotesScroll(event)
+            return event
+        }
         let available = NSScreen.main?.visibleFrame.size ?? NSSize(width: 1440, height: 900)
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: min(1200, available.width - 80), height: min(820, available.height - 70)), styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
         window.title = "Tormie"
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
         window.isMovableByWindowBackground = true
-        window.backgroundColor = NSColor(calibratedWhite: 0.98, alpha: 1)
+        window.backgroundColor = .windowBackgroundColor
         window.minSize = NSSize(width: 380, height: 280)
         let root = NSView(frame: window.contentView?.bounds ?? NSRect(x: 0, y: 0, width: 1200, height: 820))
         webView.frame = root.bounds; webView.autoresizingMask = [.width, .height]
@@ -72,6 +137,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         let drag = WindowDragRegion(frame: NSRect(x: 200, y: root.bounds.height - 44, width: max(0, root.bounds.width - 306), height: 44))
         drag.autoresizingMask = [.width, .minYMargin]
         root.addSubview(drag)
+        workspaceDragRegion = drag
         window.contentView = root
         window.delegate = self
         window.setFrameAutosaveName("TormieCaptureWindow")
@@ -79,6 +145,91 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
         startHelper()
+    }
+
+    private func setWorkspaceToolbar(enabled: Bool) {
+        guard let window, (window.toolbar != nil) != enabled else { return }
+        if enabled {
+            window.titlebarAppearsTransparent = false
+            window.styleMask.remove(.fullSizeContentView)
+            window.toolbarStyle = .unifiedCompact
+            window.titlebarSeparatorStyle = .automatic
+            window.toolbar = workspaceToolbar
+        } else {
+            window.toolbar = nil
+            window.styleMask.insert(.fullSizeContentView)
+            window.titlebarAppearsTransparent = true
+            window.titlebarSeparatorStyle = .automatic
+        }
+        window.isMovableByWindowBackground = !enabled
+        workspaceDragRegion?.isHidden = enabled
+        refreshWorkspaceToolbar()
+    }
+
+    func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
+        [Self.sidebarToolbarItem, .flexibleSpace, Self.searchToolbarItem, Self.composeToolbarItem]
+    }
+
+    func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
+        toolbarAllowedItemIdentifiers(toolbar)
+    }
+
+    func toolbar(_ toolbar: NSToolbar, itemForItemIdentifier identifier: NSToolbarItem.Identifier, willBeInsertedIntoToolbar flag: Bool) -> NSToolbarItem? {
+        let label: String, symbol: String, action: Selector
+        switch identifier {
+        case Self.sidebarToolbarItem:
+            (label, symbol, action) = ("Toggle Sidebar", "sidebar.leading", #selector(toggleWorkspaceSidebar))
+        case Self.searchToolbarItem:
+            (label, symbol, action) = ("Search Notes", "magnifyingglass", #selector(searchWorkspaceNotes))
+        case Self.composeToolbarItem:
+            (label, symbol, action) = ("New Note", "square.and.pencil", #selector(composeWorkspaceNote))
+        default:
+            return nil
+        }
+        let item = NSToolbarItem(itemIdentifier: identifier)
+        item.label = label
+        item.paletteLabel = label
+        item.toolTip = label
+        item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: label)
+        item.target = self
+        item.action = action
+        if identifier == Self.sidebarToolbarItem { configureWorkspaceToolbarItem(item) }
+        return item
+    }
+
+    private func configureWorkspaceToolbarItem(_ item: NSToolbarItem) {
+        let title = quickNoteActive ? "Expand workspace" : "Toggle Sidebar"
+        item.label = title
+        item.paletteLabel = title
+        item.toolTip = title
+        item.image = NSImage(systemSymbolName: quickNoteActive ? "arrow.up.left.and.arrow.down.right" : "sidebar.leading", accessibilityDescription: title)
+    }
+
+    private func refreshWorkspaceToolbar() {
+        workspaceSidebarMenuItem?.isEnabled = window.toolbar != nil && window.isKeyWindow && !quickNoteActive
+        refreshNotesMenuItem?.isEnabled = workspaceSidebarMenuItem?.isEnabled == true
+        if let item = window.toolbar?.items.first(where: { $0.itemIdentifier == Self.sidebarToolbarItem }) {
+            configureWorkspaceToolbarItem(item)
+        }
+    }
+
+    @objc private func toggleWorkspaceSidebar() {
+        guard NSApp.keyWindow === window, window.toolbar != nil else { return }
+        if quickNoteActive { expandWorkspace(); return }
+        dispatchWorkspaceCommand("tormie-toggle-workspace-sidebar")
+    }
+    @objc private func searchWorkspaceNotes() { openNotesSearch() }
+    @objc private func composeWorkspaceNote() { dispatchWorkspaceCommand("tormie-compose-workspace-note") }
+
+    private func dispatchWorkspaceCommand(_ event: String) {
+        guard NSApp.keyWindow === window, window.toolbar != nil else { return }
+        webView.evaluateJavaScript("window.dispatchEvent(new Event('\(event)'))", completionHandler: nil)
+    }
+
+    func applicationDidBecomeActive(_ notification: Notification) {
+        #if canImport(Sparkle)
+        checkMacUpdateAvailability()
+        #endif
     }
 
     func buildMenu() {
@@ -96,7 +247,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         let editRoot = NSMenuItem(); editRoot.title = "Edit"
         let edit = NSMenu(title: "Edit")
         for (title, selector, key) in [("Undo", "undo:", "z"), ("Redo", "redo:", "Z"), ("Cut", "cut:", "x"), ("Copy", "copy:", "c"), ("Paste", "paste:", "v"), ("Select All", "selectAll:", "a")] { edit.addItem(withTitle: title, action: Selector(selector), keyEquivalent: key) }
+        edit.addItem(.separator())
+        let searchNotes = edit.addItem(withTitle: "Search Notes", action: #selector(openNotesSearch), keyEquivalent: "k")
+        searchNotes.target = self
         editRoot.submenu = edit; main.addItem(editRoot)
+        let viewRoot = NSMenuItem(); viewRoot.title = "View"
+        let viewMenu = NSMenu(title: "View")
+        viewMenu.autoenablesItems = false
+        let sidebar = viewMenu.addItem(withTitle: "Toggle Sidebar", action: #selector(toggleWorkspaceSidebar), keyEquivalent: "s")
+        sidebar.target = self; sidebar.keyEquivalentModifierMask = [.command, .option]; sidebar.isEnabled = false
+        workspaceSidebarMenuItem = sidebar
+        let refreshNotes = viewMenu.addItem(withTitle: "Sync Notes", action: #selector(syncNotes), keyEquivalent: "r")
+        refreshNotes.target = self; refreshNotes.isEnabled = false
+        refreshNotesMenuItem = refreshNotes
+        viewRoot.submenu = viewMenu; main.addItem(viewRoot)
         let windowRoot = NSMenuItem(); windowRoot.title = "Window"
         let windowMenu = NSMenu(title: "Window")
         windowMenu.addItem(withTitle: "Quick note", action: #selector(quickNote), keyEquivalent: "N")
@@ -104,14 +268,46 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         windowMenu.addItem(withTitle: "Medium window", action: #selector(mediumWindow), keyEquivalent: "2")
         windowMenu.addItem(withTitle: "Keep on top", action: #selector(toggleOnTop), keyEquivalent: "P")
         windowMenu.addItem(.separator())
+        let closeOrMinimize = windowMenu.addItem(withTitle: "Close or Minimize", action: #selector(handleCommandW(_:)), keyEquivalent: "w")
+        closeOrMinimize.target = self
         windowMenu.addItem(withTitle: "Minimize", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
         windowMenu.addItem(withTitle: "Zoom", action: #selector(NSWindow.performZoom(_:)), keyEquivalent: "")
         windowRoot.submenu = windowMenu; main.addItem(windowRoot)
         let helpRoot=NSMenuItem();helpRoot.title="Help"
         help.addItem(withTitle:"Welcome to Tormie",action:#selector(replayWelcome),keyEquivalent:"")
+        help.addItem(withTitle:"Install Command Line Tool…",action:#selector(installTerminalCommand),keyEquivalent:"")
         help.addItem(withTitle:"Prepare for Reinstall…",action:#selector(prepareReinstall),keyEquivalent:"")
         helpRoot.submenu=help;main.addItem(helpRoot)
         NSApp.mainMenu = main; NSApp.windowsMenu = windowMenu
+    }
+
+    @objc private func handleCommandW(_ sender: Any?) {
+        if let event = NSApp.currentEvent, event.type == .keyDown, event.isARepeat { return }
+        guard let target = NSApp.keyWindow else { return }
+        guard target === window else {
+            target.performClose(sender)
+            return
+        }
+        guard !resolvingCommandW else { return }
+        guard webView.url != nil else {
+            target.performMiniaturize(sender)
+            return
+        }
+        resolvingCommandW = true
+        webView.evaluateJavaScript("window.dispatchEvent(new Event('tormie-command-w', { cancelable: true }))") { [weak self, weak target] result, _ in
+            guard let self else { return }
+            self.resolvingCommandW = false
+            guard result as? Bool == true, let target, NSApp.isActive, target.isKeyWindow else { return }
+            target.performMiniaturize(nil)
+        }
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
+        guard let window, window.isMiniaturized,
+              !sender.windows.contains(where: { $0.isVisible && !$0.isMiniaturized }) else { return true }
+        window.deminiaturize(nil)
+        window.makeKeyAndOrderFront(nil)
+        return false
     }
 
     @objc func replayWelcome() { window.makeKeyAndOrderFront(nil); webView.evaluateJavaScript("window.dispatchEvent(new CustomEvent('tormie-replay-welcome'))") }
@@ -120,6 +316,42 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
     @objc func openSettings() {
         window.makeKeyAndOrderFront(nil)
         webView.evaluateJavaScript("window.dispatchEvent(new CustomEvent('tormie-open-settings'))", completionHandler: nil)
+    }
+    var canOpenNotesSearch: Bool { NSApp.keyWindow === window && webView?.url != nil }
+    @objc func openNotesSearch() {
+        guard canOpenNotesSearch else { return }
+        focusWorkspaceKeyboard()
+        webView.evaluateJavaScript("window.dispatchEvent(new Event('tormie-open-notes-search'))", completionHandler: nil)
+    }
+    @objc private func syncNotes() {
+        guard NSApp.keyWindow === window, !quickNoteActive else { return }
+        webView.evaluateJavaScript("window.dispatchEvent(new Event('tormie-refresh-notes'))", completionHandler: nil)
+    }
+
+    private func sendNotesScroll(_ event: NSEvent) {
+        guard event.window === window, window.isKeyWindow, !quickNoteActive, webView.url != nil,
+              event.hasPreciseScrollingDeltas, event.momentumPhase.isEmpty else { return }
+        let phase: String
+        switch event.phase {
+        case .began: phase = "begin"
+        case .changed: phase = "change"
+        case .ended: phase = "end"
+        case .cancelled: phase = "cancel"
+        default: return
+        }
+        let point = webView.convert(event.locationInWindow, from: nil)
+        if phase == "begin" && !webView.bounds.contains(point) { return }
+        let zoom = webView.pageZoom
+        let x = point.x / zoom
+        let y = (webView.isFlipped ? point.y : webView.bounds.height - point.y) / zoom
+        let dx = event.scrollingDeltaX, dy = event.scrollingDeltaY
+        webView.evaluateJavaScript("window.dispatchEvent(new CustomEvent('tormie-notes-scroll',{detail:{phase:'\(phase)',x:\(x),y:\(y),dx:\(dx),dy:\(dy)}}))", completionHandler: nil)
+    }
+    private func focusWorkspaceKeyboard() {
+        let responder = window.firstResponder as? NSView
+        if responder !== webView && responder?.isDescendant(of: webView) != true {
+            window.makeFirstResponder(webView)
+        }
     }
     @objc func expandWorkspace() { setWindowMode("expand", focus: true) }
     @objc func mediumWindow() { setWindowMode("medium", focus: true) }
@@ -131,10 +363,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
             let screen = window.screen?.visibleFrame ?? NSScreen.main!.visibleFrame
             var target: NSRect
             if action == "quick" {
-                if !isCompact { regularFrame = window.frame }
+                if !quickNoteActive { regularFrame = window.frame }
                 target = NSRect(x: window.frame.maxX - 420, y: window.frame.maxY - 340, width: 420, height: 340)
             } else if action == "medium" {
-                if !isCompact { regularFrame = window.frame }
+                if !quickNoteActive { regularFrame = window.frame }
                 target = NSRect(x: window.frame.midX - 410, y: window.frame.maxY - min(760, screen.height), width: 820, height: min(760, screen.height))
             } else {
                 target = regularFrame ?? NSRect(x: screen.midX - min(1200, screen.width - 50) / 2, y: screen.midY - min(820, screen.height - 50) / 2, width: min(1200, screen.width - 50), height: min(820, screen.height - 50))
@@ -142,22 +374,43 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
             target.size.width = min(target.width, screen.width); target.size.height = min(target.height, screen.height)
             target.origin.x = min(max(target.minX, screen.minX), screen.maxX - target.width)
             target.origin.y = min(max(target.minY, screen.minY), screen.maxY - target.height)
+            // Let Notes remember the full-width reading position before Quick Note reflows it.
+            if action == "quick" && !quickNoteActive {
+                quickNoteActive = true
+                refreshWorkspaceToolbar()
+                reportWindow(force: true)
+            }
             window.setFrame(target, display: true, animate: !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+            quickNoteActive = action == "quick"
+            refreshWorkspaceToolbar()
+            if quickNoteActive && focus {
+                window.makeKeyAndOrderFront(nil)
+                focusWorkspaceKeyboard()
+            }
         }
         reportWindow(focus: focus, force: true)
     }
     func reportWindow(focus: Bool = false, force: Bool = false) {
-        let state = "\(isCompact)-\(window.level == .floating)"
+        let state = "\(isCompact)-\(quickNoteActive)-\(window.level == .floating)"
         guard force || state != lastWindowState else { return }; lastWindowState = state
-        let object: [String: Any] = ["compact": isCompact, "pinned": window.level == .floating, "focusCapture": focus]
+        let object: [String: Any] = ["compact": isCompact, "quickNote": quickNoteActive, "pinned": window.level == .floating, "focusCapture": focus]
         if let data = try? JSONSerialization.data(withJSONObject: object), let text = String(data: data, encoding: .utf8) {
             webView.evaluateJavaScript("window.dispatchEvent(new CustomEvent('tormie-window-state',{detail:" + text + "}));", completionHandler: nil)
         }
     }
     func windowDidResize(_ notification: Notification) { reportWindow() }
+    func windowDidBecomeKey(_ notification: Notification) { refreshWorkspaceToolbar() }
+    func windowDidResignKey(_ notification: Notification) { workspaceSidebarMenuItem?.isEnabled = false; refreshNotesMenuItem?.isEnabled = false }
+    func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        if webView === self.webView { setWorkspaceToolbar(enabled: false) }
+    }
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-        if webView === self.webView { reportWindow(force: true) }
-        else { recordWindows.reportState(for: webView, owner: recordWindowOwner) }
+        if webView === self.webView {
+            reportWindow(force: true)
+            #if canImport(Sparkle)
+            reportMacUpdate()
+            #endif
+        } else { recordWindows.reportState(for: webView, owner: recordWindowOwner) }
     }
 
     @objc func about() {
@@ -269,10 +522,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         guard message.frameInfo.isMainFrame, let sender = message.webView, let source = message.frameInfo.request.url,
               source.scheme == "http", source.host == origin?.host, source.port == origin?.port,
               let body = message.body as? [String: Any], let id = body["id"] as? String, let kind = body["kind"] as? String else { return }
+        #if canImport(Sparkle)
+        if kind == "reviewMacUpdate" {
+            guard sender === webView, NSApp.isActive,
+                  availableMacVersion != nil || pendingMacUpdate != nil else {
+                reply(id, values: ["ok": false], to: sender); return
+            }
+            checkForMacUpdates(nil)
+            reply(id, values: ["ok": true], to: sender)
+            return
+        }
+        #endif
         if kind == "workspaceChanged" {
             guard sender === webView, let key = body["workspaceKey"] as? String, !key.isEmpty,
                   let generation = body["generation"] as? Int, generation >= 0 else { return }
             if workspaceKey != key || workspaceGeneration != generation {
+                setWorkspaceToolbar(enabled: false)
                 if recordWindowOwner.isReady { pendingRecordLinks.invalidate() }
                 workspaceServices.invalidate(workspace: workspaceKey); nativeEpoch += 1
                 activeShareSave?.cancel(nil); activeShare?.cancel(); activeShare = nil; activePicker?.cancel(nil)
@@ -287,12 +552,40 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
               body["generation"] as? Int == workspaceGeneration, isCurrentWebView(sender, owner: recordWindowOwner) else {
             reply(id, values: ["cancelled": true], to: sender); return
         }
+        if kind == "installationWorkspaceReady" {
+            if sender === webView { InstallationLifecycle.markWorkspaceReady() }
+            return
+        }
         let epoch = nativeEpoch, owner = recordWindowOwner
         let document = sender.url
         let isCurrent = { self.nativeEpoch == epoch && self.isCurrentWebView(sender, owner: owner) && sender.url == document }
         let respond: ([String: Any]) -> Void = { values in
             guard isCurrent() else { return }
             self.reply(id, values: values, to: sender)
+        }
+        if kind == "workspaceToolbar" {
+            guard sender === webView, let enabled = body["enabled"] as? Bool, !enabled || owner.isReady else {
+                respond(["ok": false]); return
+            }
+            setWorkspaceToolbar(enabled: enabled)
+            respond(["ok": true, "noteActions": enabled])
+            return
+        }
+        if kind == "readPastedWeChatImage" {
+            let error = ["error": "This WeChat image could not be opened. Copy it again in WeChat, or save it and attach the file."]
+            guard sender === webView, owner.isReady, NSApp.isActive, sender.window?.isKeyWindow == true,
+                  let reference = body["reference"] as? String else { respond(error); return }
+            let root = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(
+                "Library/Containers/com.tencent.xinWeChat/Data/Documents/xwechat_files", isDirectory: true)
+            let pasteboard = NSPasteboard.general
+            let url = [pasteboard.string(forType: .string), pasteboard.string(forType: .fileURL)]
+                .lazy.compactMap { WeChatClipboardImage.fileURL(reference: reference, clipboard: $0, root: root) }.first
+            guard let url else { respond(error); return }
+            DispatchQueue.global(qos: .userInitiated).async {
+                let image = WeChatClipboardImage.read(url)
+                DispatchQueue.main.async { respond(image ?? error) }
+            }
+            return
         }
         if sender === self.webView, handleLifecycle(kind,body:body,key:key,epoch:epoch,isCurrent:isCurrent,respond:respond) { return }
         scopedRequest("api/account/context", key: key, epoch: epoch) { context in
@@ -338,12 +631,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
                         catch { respond(["error":"The original could not be saved. Try another location."]) }
                     }
                 }
-            } else if kind == "shareCard" || kind == "saveShareCard" {
+            } else if kind == "shareCard" || kind == "saveShareCard" || kind == "copyShareCard" {
                 guard let base64 = body["pngBase64"] as? String, let filename = body["filename"] as? String,
                       let payload = ShareCardPayload(base64: base64, filename: filename) else {
                     respond(["error": "The card image is unavailable. Prepare it again."]); return
                 }
-                if kind == "saveShareCard" {
+                if kind == "copyShareCard" {
+                    guard isCurrent() else { respond(["cancelled": true]); return }
+                    respond(payload.copy(to: .general) ? ["ok": true] : ["error": "The image could not be copied."])
+                } else if kind == "saveShareCard" {
                     let panel = NSSavePanel(); self.activeShareSave?.cancel(nil); self.activeShareSave = panel
                     panel.nameFieldStringValue = payload.filename; panel.allowedContentTypes = [.png]
                     panel.canCreateDirectories = true
@@ -467,6 +763,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         else { if navigationAction.navigationType == .linkActivated && ["https", "http"].contains(url.scheme ?? "") { NSWorkspace.shared.open(url) }; decisionHandler(.cancel) }
     }
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        if InstallationLifecycle.isInstalling { return .terminateCancel }
         #if canImport(Sparkle)
         return macUpdateTerminationReply(sender)
         #else
@@ -474,7 +771,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         #endif
     }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
-    func applicationWillTerminate(_ notification: Notification) { authentication?.cancel(); activeShareSave?.cancel(nil); activeShare?.cancel(); activePicker?.cancel(nil); recordWindows.closeAll(); helper?.terminate() }
+    func applicationWillTerminate(_ notification: Notification) { if let notesScrollMonitor { NSEvent.removeMonitor(notesScrollMonitor) }; authentication?.cancel(); activeShareSave?.cancel(nil); activeShare?.cancel(); activePicker?.cancel(nil); recordWindows.closeAll(); helper?.terminate() }
 }
 
 @main struct TormieMacApp {

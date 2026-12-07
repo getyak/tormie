@@ -12,7 +12,7 @@ enum ShareCardStyle: String, CaseIterable, Identifiable, Sendable {
     case .midnight: ShareCardTypography(left: 140, right: 140, top: 152, leading: 1.7, fonts: ["TormieBook-Regular"])
     case .terracotta: ShareCardTypography(left: 132, right: 132, top: 140, leading: 1.7, sizes: [72, 64, 54], fonts: ["TormieCursive-Regular", "TormieLetter-Regular"])
     case .postcard: ShareCardTypography(left: 72, right: 72, top: 72, leading: 1.72, fonts: ["TormieCursive-Regular", "TormieLetter-Regular"], photoHeight: 1160)
-    case .journal: ShareCardTypography(left: 160, leading: 1.85, fonts: ["AvenirNext-Regular"])
+    case .journal: ShareCardTypography(left: 112, right: 112, top: 120, leading: 1.55, fonts: ["AvenirNext-Regular"], minimumHeight: 720, topEdge: 8)
     case .typewriter: ShareCardTypography(left: 104, right: 104, leading: 1.7, sizes: [62, 54, 48], fonts: ["Menlo-Regular"])
     }
   }
@@ -33,6 +33,8 @@ struct ShareCardTypography: Sendable {
   var sizes: [Double] = [64, 56, 48]
   var fonts: [String] = []
   var photoHeight: Double = 1040
+  var minimumHeight: Double = 1080
+  var topEdge: Double = 0
   var width: Double { 1080 - left - right }
 }
 enum ShareCardFormat: String, CaseIterable, Identifiable, Sendable {
@@ -41,6 +43,49 @@ enum ShareCardFormat: String, CaseIterable, Identifiable, Sendable {
   var height: Int { switch self { case .auto: 12000; case .portrait: 1350; case .square: 1080; case .story: 1920 } }
   var title: String { switch self { case .auto: "Fit content"; case .portrait: "Portrait · 4:5"; case .square: "Square · 1:1"; case .story: "Story · 9:16" } }
 }
+enum ShareCardAction: Equatable {
+  case shareImages, saveImages, copyText, openThreads(URL)
+}
+
+enum ShareCardDestination: String, CaseIterable, Identifiable {
+  case system, xiaohongshu, wechat, threads, jike
+  var id: Self { self }
+  var title: String {
+    switch self {
+    case .system: "Any App"
+    case .xiaohongshu: "小红书"
+    case .wechat: "WeChat"
+    case .threads: "Threads"
+    case .jike: "即刻"
+    }
+  }
+
+  func format(_ selected: ShareCardFormat) -> ShareCardFormat {
+    selected == .auto && self != .system ? .portrait : selected
+  }
+
+  func action(for document: ShareCardDocument, includesPhotos: Bool) -> ShareCardAction {
+    switch self {
+    case .system, .wechat: return .shareImages
+    case .xiaohongshu: return .saveImages
+    case .threads, .jike:
+      let text = document.copyText
+      guard !includesPhotos, document.hasWords, text.utf16.count <= 500 else {
+        return self == .threads ? .shareImages : .saveImages
+      }
+      if self == .jike { return .copyText }
+      var composer = URLComponents()
+      composer.scheme = "https"
+      composer.host = "www.threads.com"
+      composer.path = "/intent/post"
+      composer.queryItems = [URLQueryItem(name: "text", value: text)]
+      // A raw plus in a query value can be decoded as a space.
+      composer.percentEncodedQuery = composer.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
+      return composer.url.map(ShareCardAction.openThreads) ?? .shareImages
+    }
+  }
+}
+
 struct ShareCardOptions: Equatable, Sendable {
   var style: ShareCardStyle = .paper
   var font: ShareCardFont = .theme
@@ -49,6 +94,7 @@ struct ShareCardOptions: Equatable, Sendable {
   var textSize: Double = 0
   var showsDate = true
   var showsTime = false
+  var showsLocation = false
   var showsCount = false
   var showsSignature = true
   var includesImages = true
@@ -70,7 +116,7 @@ struct ShareCardOptions: Equatable, Sendable {
     textSize > 0 ? textSize : style.typography.sizes[document.copyText.count <= 56 ? 0 : document.copyText.count <= 180 ? 1 : 2]
   }
   var footerHeight: Double {
-    showsName || showsNotes || showsDays ? 300 : showsSignature || showsDate || showsTime || showsCount ? 180 : 96
+    showsName || showsNotes || showsDays ? 300 : showsSignature || showsDate || showsTime || showsCount || showsLocation ? 180 : 96
   }
   var typography: ShareCardTypography {
     var metrics = style.typography
@@ -104,11 +150,19 @@ struct ShareCardDocument: Identifiable, Sendable {
   var blocks: [ShareCardBlock]
   var date: String?
   var images: [ServiceAsset] = []
+  var locationLabel: String? = nil
   var isLocalRecord = false
   var journeyStats: ServiceShareStats? = nil
   var isNote: Bool { title == "Note" || title == "Derived transcript" }
   var copyText: String {
     blocks.map { block in block.author.map { $0 + "\n" + block.text } ?? block.text }.joined(separator: "\n\n")
+  }
+  var weChatQuote: String {
+    blocks.filter { !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }.map { block in
+      let text = block.author.map { $0 + "\n" + block.text } ?? block.text
+      return text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
+        .map { "> " + $0 }.joined(separator: "\n")
+    }.joined(separator: "\n\n")
   }
   var hasContent: Bool { hasWords || !images.isEmpty }
   func metadata(_ options: ShareCardOptions) -> String {
@@ -123,6 +177,7 @@ struct ShareCardDocument: Identifiable, Sendable {
         parts.append(formatter.string(from: date))
       }
     }
+    if options.showsLocation, let locationLabel { parts.append(locationLabel) }
     if options.showsCount {
       let count = title == "Conversation" ? blocks.count : 1
       let noun = switch title {
@@ -140,7 +195,7 @@ struct ShareCardDocument: Identifiable, Sendable {
     Self(title: record.bodyIsDerivedTranscript ? "Derived transcript" : "Note",
       blocks: [ShareCardBlock(text: record.text)], date: record.capturedAt,
       images: (record.assets ?? []).filter { $0.mimeType?.lowercased().hasPrefix("image/") == true },
-      isLocalRecord: record.version == 0)
+      locationLabel: record.meta?.captureContext?.savedLocationLabel, isLocalRecord: record.version == 0)
   }
   static func libraryEntry(_ entry: LibraryEntry) -> Self {
     Self(title: "Library entry", blocks: [ShareCardBlock(text: entry.summary)])

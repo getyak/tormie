@@ -1,0 +1,39 @@
+.mac-notes-heading{display:flex;align-items:center;justify-content:space-between;gap:10px;min-width:0}
+.mac-search-button{display:inline-flex;align-items:center;gap:7px;max-width:100%;margin-inline-start:auto;min-height:34px;padding:4px 10px;border:1px solid #dbe3d6;border-radius:8px;background:#f6f8f2;color:#40513d;font:inherit;font-size:13px;white-space:nowrap;cursor:pointer}
+.mac-search-button kbd{color:#677564;font:inherit;font-size:13px}
+.mac-search-button:hover,.mac-search-button[aria-expanded=true]{background:#eaf0e4}
+.mac-search-button:focus-visible,.mac-note-search :focus-visible{outline:2px solid #50734f;outline-offset:2px}
+.mac-note-search{box-sizing:border-box;width:min(100%,480px);margin:4px 0 10px auto;max-height:clamp(80px,24dvh,260px);overflow:auto;overscroll-behavior:contain;border:1px solid #dbe4d7;border-radius:11px;background:#fff;color:#253428;font:13px/1.45 system-ui,sans-serif}
+.mac-note-search [hidden]{display:none!important}
+.mac-search-bar,.mac-search-filters,.mac-search-status{display:flex;align-items:center;gap:7px;padding:6px 9px}
+.mac-search-bar{position:sticky;top:0;z-index:1;background:#fff;color:#50634e}
+.mac-search-bar input{flex:1;width:0;min-width:0;min-height:34px;border:0;background:transparent;color:#253428;font:inherit;font-size:14px}
+.mac-search-bar input::-webkit-search-cancel-button{display:none}
+.mac-note-search button,.mac-search-filters select,.mac-search-filters input{border:1px solid #dce4d9;border-radius:7px;background:#f6f8f3;color:#354833;padding:4px 8px;min-height:30px;font:inherit}
+.mac-note-search button{cursor:pointer}
+.mac-note-search button:hover{background:#eaf0e4}
+.mac-search-filters{border-top:1px solid #edf0eb;padding-block:6px;flex-wrap:wrap;border-bottom:1px solid #e2e8df;font-size:12px}
+.mac-search-filters label{display:flex;max-width:100%;align-items:center;gap:6px;color:#50614e}
+.mac-search-filters input{width:min(112px,40vw)}
+.mac-search-results{border-top:1px solid #edf0eb;padding:4px 8px}
+.mac-search-bar [data-search-filters][data-active=true]{background:#eaf0e4}
+.mac-search-status:empty{display:none}
+.mac-search-results h3{margin:8px 5px;color:#536350;font-size:12px;font-weight:600}
+.mac-search-results>button:not(.mac-search-hit){margin:4px}
+.mac-search-results .mac-search-hit{display:grid;gap:2px;width:100%;border-color:transparent;border-radius:8px;background:transparent;text-align:start;padding:8px;color:#253428;overflow-wrap:anywhere}
+.mac-search-hit strong{font-weight:600}
+.mac-search-hit small,.mac-search-status,.mac-search-reader small{color:#546651}
+.mac-search-hit mark{background:#ecf0c8;color:inherit;border-radius:2px}
+.mac-search-status{border-top:1px solid #e2e8df;flex-wrap:wrap;font-size:12px}
+.mac-search-reader{box-sizing:border-box;padding:12px;overflow-wrap:anywhere}
+.mac-search-reader h2{font-size:19px;margin:14px 0}
+.mac-search-reader img,.mac-search-reader video{display:block;max-width:100%;max-height:320px;margin:12px 0}
+.mac-search-reader audio{display:block;max-width:100%;margin:12px 0}
+.mac-search-reader section{margin:16px 0;padding-top:9px;border-top:1px solid #e2e8df}
+.mac-search-reader section p{white-space:pre-wrap}
+
+[data-capture-position=pinned] .capture-dock:has(.mac-note-search){max-height:min(88%,calc(100% - 44px))}
+.workspace:is([data-discussion-mode=stacked],:has(> [data-card-discussion-slot] > [open])) .mac-note-search{max-height:clamp(72px,20dvh,180px)}
+.quick-note .mac-notes-heading,.quick-note #mac-note-search-slot{display:none}
+
+.workspace:has(.mac-note-search){--discussion-notes-min-height:365px}

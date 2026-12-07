@@ -1,8 +1,10 @@
 import { WorkspaceDrafts, workspaceIdentity, identityKey } from './workspace-drafts.mjs';
 
 const QUEUE = 'workspace-delivery-v1';
+export const discussionReceiptKey = scope => 'conversation-scope-receipt:' + scope;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const localLocks = new Map();
+const messageRetryDelays = [1000, 3000];
 const uuid = () => crypto.randomUUID();
 const fail = (code, message) => Object.assign(new Error(message), { code });
 const copy = value => structuredClone(value);
@@ -26,10 +28,12 @@ function checkConversationReceipt(item, result, owner) {
       (run?.conversation_id && run.conversation_id !== cid) ||
       (body.agent_id && [message?.agent_id,run?.agent_id].some(agent=>agent && agent!==body.agent_id)) ||
       (conversation && (conversation.id !== cid || conversation.user_id && conversation.user_id !== owner.userId ||
-        body.card_context && conversation.agent_id && body.agent_id && conversation.agent_id !== body.agent_id)))
+        body.card_context && !body.card_context.reuse_across_agents && conversation.agent_id && body.agent_id && conversation.agent_id !== body.agent_id)))
     throw fail('delivery_ack','The service did not confirm the selected conversation.');
   if(body.reply_to_message_id && message.reply_to_message_id!==body.reply_to_message_id)
     throw fail('delivery_ack','The service did not confirm the selected reply. Your original delivery is kept.');
+  if(body.card_handoff && message.card_handoff!==true)
+    throw fail('delivery_ack','The service did not confirm the card reply in Main. Your original delivery is kept.');
   const card=body.card_context;
   if (!card) return;
   const sources=conversation ? [conversation.anchor] : message.sources || [];
@@ -64,28 +68,39 @@ const reviewError = { code: 'transcription_followup_review', permanent: true, me
 export function WorkspaceDelivery({ drafts, request, getIdentity, supportsTypedReplies = () => false, onChange = () => {} } = {}) {
   if (typeof request !== 'function' || typeof getIdentity !== 'function') throw new TypeError('Delivery requires an account request and identity.');
   drafts ||= new WorkspaceDrafts({ getIdentity });
-  let disposed = false, pollTimer = null;const flights = new Set();
+  let disposed = false, pollTimer = null, messageRetryTimer = null;const flights = new Set();
   const identity = () => workspaceIdentity(getIdentity());
   const current = bound => !disposed && identityKey(bound) === identityKey(identity());
   const ensure = bound => { if (!bound || !current(bound)) throw fail('delivery_identity', 'The account changed. Pending originals remain with their original account.'); };
   const storage = bound => drafts.forIdentity?.(bound) || drafts;
   const notify = (bound, event) => { if (current(bound)) { try { onChange(event); } catch {} } };
-  async function locked(bound, task, phase = 'edit') {
+  async function locked(bound, task, phase = 'edit', mode = 'exclusive') {
     const key = 'tormie-delivery:' + phase + ':' + ownerKey(bound);
-    if (globalThis.navigator?.locks?.request) return navigator.locks.request(key, task);
+    if (globalThis.navigator?.locks?.request) return navigator.locks.request(key, { mode }, task);
+    if (mode === 'shared') return task();
     const prior = localLocks.get(key) || Promise.resolve();
     const next = prior.catch(() => {}).then(task); localLocks.set(key, next);
     try { return await next; } finally { if (localLocks.get(key) === next) localLocks.delete(key); }
   }
-  async function read(bound) {
-    const value = (await storage(bound).read(QUEUE)) || { version: 1, sequence: 0, items: [] };
+  function checkedQueue(bound, stored) {
+    const value = stored ?? { version: 1, sequence: 0, items: [] };
     if (value.version !== 1 || !Array.isArray(value.items) || value.items.some(item => !item.owner || ownerKey(item.owner) !== ownerKey(bound))) throw fail('delivery_owner', 'This device queue could not verify its account. Originals are retained without delivery.');
     return value;
+  }
+  async function read(bound) { return checkedQueue(bound, await storage(bound).read(QUEUE)); }
+  async function inspectQueue(bound, select) {
+    let projected = false;
+    const value = await storage(bound).read(QUEUE, { project: stored => {
+      projected = true;
+      return select(checkedQueue(bound, stored));
+    } });
+    return projected ? value : select(checkedQueue(bound, value));
   }
   async function change(bound, edit) {
     return locked(bound, async () => {
       const state = await read(bound); const result = edit(state);
-      await storage(bound).save(QUEUE, state); return result;
+      if (result !== undefined) await storage(bound).save(QUEUE, state);
+      return result;
     });
   }
   async function list() {
@@ -113,7 +128,11 @@ export function WorkspaceDelivery({ drafts, request, getIdentity, supportsTypedR
   async function enqueue(kind, input = {}) {
     const bound = identity(); ensure(bound);
     const given = input.body || input;
-    const allowed = kind === 'record' ? ['text','kind','assets','meta','captured_at','tags'] : ['text','sources','reply_to_message_id','conversation_id','card_context','context_revision','agent_id','request_ai','allow_reaction','analyze_images'];
+    const messageOnly = kind === 'message' && input.messageOnly === true;
+    if (messageOnly && (typeof given.text !== 'string' || !given.text.trim() || input.media?.length ||
+        Object.keys(given).some(name => !['id','text','conversation_id','accept_while_replying'].includes(name))))
+      throw fail('delivery_input', 'Send a text-only message without a reply quote or attachments.');
+    const allowed = kind === 'record' ? ['text','kind','assets','meta','captured_at','tags'] : ['text','sources','reply_to_message_id','card_handoff','conversation_id','card_context','context_revision','agent_id','request_ai','accept_while_replying','allow_reaction','analyze_images','analyze_card_images','include_card_text_layers','note_research','note_research_scope','note_edit_target','note_create_review','context_timezone'];
     const body = Object.fromEntries(allowed.filter(name => given[name] !== undefined).map(name => [name, copy(given[name])]));
     body.id = given.id || input.id || uuid(); body.text ??= '';
     if (!UUID.test(body.id) || typeof body.text !== 'string') throw fail('delivery_input', 'This save needs original text and a valid identity.');
@@ -123,6 +142,8 @@ export function WorkspaceDelivery({ drafts, request, getIdentity, supportsTypedR
       if(!UUID.test(body.reply_to_message_id))throw fail('delivery_reply','Choose an existing message to reply to.');
       if(!supportsTypedReplies())throw fail('typed_reply_unsupported','This service cannot save the selected reply. Your draft is kept.');
     }
+    if(body.card_handoff!==undefined && (body.card_handoff!==true || !body.reply_to_message_id || body.card_context))
+      throw fail('delivery_reply','Choose a saved card reply and the account Main conversation.');
     if(kind === 'message' && (body.sources || []).length + (input.media || []).length > 20) throw fail('delivery_source_limit','Use at most 20 references and original attachments in one message. Your draft is retained.');
     const originals = await mediaValues(input.media || []); ensure(bound);
     if (!body.text.trim() && !originals.length && !(body.assets || []).length && !(body.sources || []).length) throw fail('delivery_empty', 'Add words or an original file.');
@@ -136,22 +157,30 @@ export function WorkspaceDelivery({ drafts, request, getIdentity, supportsTypedR
       // user sentence, model request or image understanding permission.
       if (!body.text.trim()) {
         if(!body.sources.some(source=>source.purpose!=='attachment'))body.request_ai=false;
-        body.analyze_images=false;body.allow_reaction=false;
+        body.analyze_images=false;delete body.analyze_card_images;delete body.include_card_text_layers;body.allow_reaction=false;
       }
       body.request_ai ??= false;
+      if (!body.request_ai) {delete body.accept_while_replying;delete body.analyze_card_images;delete body.include_card_text_layers;delete body.note_create_review;delete body.context_timezone;}
     }
+    // Older tabs can drain the same queue. Its legacy body must not contain
+    // any text that an older build could submit to the ordinary Notes route.
+    const restrictedMessage = messageOnly ? {
+      text: body.text, ...(given.accept_while_replying === true ? { accept_while_replying: true } : {}),
+    } : null;
+    if (restrictedMessage) body.text = '';
     const feedbackAgents=kind==='record'&&Array.isArray(input.feedbackAgents)?[...new Set(input.feedbackAgents)]:[];
     if(feedbackAgents.length>8||feedbackAgents.some(id=>id!=='tormie'&&!UUID.test(id)))throw fail('delivery_agent','Choose at most eight valid Agents.');
     const organizeInLibrary = kind === 'record' && input.organizeInLibrary === true && body.kind === 'text' && !!body.text.trim() && !body.assets.length && !originals.length;
-    const fingerprint = hex(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify({ body, media: originals.map(m => [m.id,m.key,m.filename,m.mime,m.sha256,m.transcript,m.transcriptionRequested]), askFeedback: !!input.askFeedback,...(feedbackAgents.length?{feedbackAgents}:{}),...(organizeInLibrary?{organizeInLibrary}:{}) }))));
+    const fingerprint = hex(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify({ body, media: originals.map(m => [m.id,m.key,m.filename,m.mime,m.sha256,m.transcript,m.transcriptionRequested]), askFeedback: !!input.askFeedback,...(feedbackAgents.length?{feedbackAgents}:{}),...(organizeInLibrary?{organizeInLibrary}:{}),...(restrictedMessage?{restrictedMessage}:{}) }))));
     const legacyFingerprint=hex(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify({body,media:originals.map(m=>[m.id,m.key,m.filename,m.mime,m.sha256,m.transcript]),askFeedback:!!input.askFeedback}))));
     const key = input.key || input.idempotencyKey || uuid();
-    const item = { id: body.id, key, kind, owner: bound, body, ...(organizeInLibrary?{organizeInLibrary}:{}), ...(body.card_context && input.draftScope?{draftScope:input.draftScope}:{}), media: originals, fingerprint, askFeedback: kind === 'record' && input.askFeedback === true,...(feedbackAgents.length?{feedbackAgents}:{}), feedbackKey: uuid(), transcriptionKey:uuid(),stage: 'pending', status: 'queued', createdAt: new Date().toISOString(), sequence: 0, error: null };
+    const item = { id: body.id, key, kind, owner: bound, body, ...(restrictedMessage?{restrictedMessage}:{}), ...(organizeInLibrary?{organizeInLibrary}:{}), ...(body.card_context && input.draftScope?{draftScope:input.draftScope}:{}), ...(kind === 'message' && input.automaticRetry ? {automaticRetry:true,retryAt:Date.now()} : {}), media: originals, fingerprint, askFeedback: kind === 'record' && input.askFeedback === true,...(feedbackAgents.length?{feedbackAgents}:{}), feedbackKey: uuid(), transcriptionKey:uuid(),stage: 'pending', status: 'queued', createdAt: new Date().toISOString(), sequence: 0, error: null };
     const receipt = await change(bound, state => {
       ensure(bound);
       const prior = state.items.find(value => value.id === item.id);
       if (prior) {
-        if (prior.key !== key || prior.fingerprint !== fingerprint&&!(!organizeInLibrary&&!prior.organizeInLibrary&&feedbackAgents.length===0&&prior.media.every(m=>m.transcriptionRequested===undefined)&&originals.every(m=>!m.transcriptionRequested)&&prior.fingerprint===legacyFingerprint)) throw fail('delivery_conflict', 'A different original already uses this save identity. Keep the current draft.');
+        const legacyMatch=!restrictedMessage&&!prior.restrictedMessage&&!organizeInLibrary&&!prior.organizeInLibrary&&feedbackAgents.length===0&&prior.media.every(m=>m.transcriptionRequested===undefined)&&originals.every(m=>!m.transcriptionRequested)&&prior.fingerprint===legacyFingerprint;
+        if (prior.key !== key || (prior.fingerprint !== fingerprint && !legacyMatch)) throw fail('delivery_conflict', 'A different original already uses this save identity. Keep the current draft.');
         return { id: prior.id, key: prior.key, kind: prior.kind, status: prior.status, owner: prior.owner };
       }
       if (state.items.length >= 100 || originals.reduce((n,m)=>n+m.blob.size,0) + state.items.reduce((n,value)=>n+value.media.reduce((s,m)=>s+(m.blob?.size||0),0),0) > 128*1024*1024) throw fail('delivery_quota', 'Device delivery storage is full. Keep this draft and sync pending originals first.');
@@ -163,8 +192,9 @@ export function WorkspaceDelivery({ drafts, request, getIdentity, supportsTypedR
   async function update(bound, id, edit) {
     return change(bound, state => {
       const index = state.items.findIndex(item => item.id === id);
-      if (index < 0) return null;
+      if (index < 0) return;
       const next = edit(state.items[index]);
+      if (next === undefined) return;
       if (next === null) state.items.splice(index,1); else state.items[index] = next;
       return next;
     });
@@ -180,11 +210,21 @@ export function WorkspaceDelivery({ drafts, request, getIdentity, supportsTypedR
   }
   async function deliver(bound, controller, initial) {
     let item = initial;
-    if(item.body.reply_to_message_id){
+    if (item.body.reply_to_message_id || item.body.note_edit_target || item.body.note_research_scope || item.body.analyze_card_images || item.body.include_card_text_layers) {
       // A frozen offline item can outlive the service version that admitted
       // its draft. Check before uploading any originals or sending the words.
       const config=await call(bound,controller,'/config',{});
-      if(config?.capabilities?.typed_replies!==true)throw fail('typed_reply_unsupported','This service cannot confirm the selected reply. Your original delivery is kept.');
+      if(item.body.reply_to_message_id && config?.capabilities?.typed_replies!==true)throw fail('typed_reply_unsupported','This service cannot confirm the selected reply. Your original delivery is kept.');
+      if(item.body.card_handoff && config.capabilities.card_handoff!==true)
+        throw fail('typed_reply_unsupported','This service cannot continue from a card reply in Main. Your original delivery is kept.');
+      if (item.body.note_edit_target && config?.capabilities?.note_edit_proposals !== true)
+        throw fail('note_edit_unsupported', 'This service cannot request a note update. Your draft is kept.');
+      if (item.body.note_research_scope && config?.capabilities?.note_research_scope !== true)
+        throw fail('note_research_scope_unsupported', 'Update the service to analyze this Notes search. Your draft is kept.');
+      if (item.body.analyze_card_images && config?.capabilities?.card_vision !== true)
+        throw fail('card_vision_unsupported', 'Use a vision-capable service to inspect these saved card images. Your draft is kept.');
+      if (item.body.include_card_text_layers && config?.capabilities?.card_text_layers !== true)
+        throw fail('card_text_layers_unsupported', 'Update the service to include both saved text layers. Your draft is kept.');
     }
     for (const original of item.media) {
       if (!original.asset) {
@@ -227,15 +267,26 @@ export function WorkspaceDelivery({ drafts, request, getIdentity, supportsTypedR
     let result = item.receipt;
     if (!['feedback','transcription','transcription_wait','transcription_review'].includes(item.stage)) {
       const libraryCapture = item.kind === 'record' && item.organizeInLibrary === true;
-      const path = libraryCapture ? '/library/captures' : item.kind === 'record' ? '/records' : '/messages';
-      const body = { ...item.deliveryBody };
+      const path = item.restrictedMessage ? '/messages/message-only'
+        : libraryCapture ? '/library/captures' : item.kind === 'record' ? '/records' : '/messages';
+      const body = item.restrictedMessage
+        ? { id: item.id, conversation_id: item.body.conversation_id, text: item.restrictedMessage.text,
+          ...(item.restrictedMessage.accept_while_replying === true ? { accept_while_replying: true } : {}) }
+        : { ...item.deliveryBody };
       if (libraryCapture) delete body.assets;
       result = await call(bound, controller, path, { method: 'POST', body, idempotencyKey: item.key });
       if (item.kind === 'record') checkRecord(result.record, item.id, bound);
       else if (result.message?.id !== item.id || (result.message.user_id && result.message.user_id !== bound.userId)) throw fail('delivery_ack', 'The service did not confirm this message. Its device copy is retained.');
       if (item.kind === 'message') {
         checkConversationReceipt(item,result,bound);
-        if(item.body.card_context && item.draftScope)await storage(bound).save('conversation-draft-scope:'+result.message.conversation_id,{scope:item.draftScope});
+        if (item.restrictedMessage && (!UUID.test(result.run?.id || '') || result.run?.context_mode !== 'message_only'))
+          throw fail('delivery_ack','The service did not confirm this message was sent without Notes.');
+        if(item.body.card_context && item.draftScope){
+          const id=result.message.conversation_id;
+          await storage(bound).save('conversation-draft-scope:'+id,{scope:item.draftScope});
+          const {title,context_revision}=result.conversation||{};
+          await storage(bound).save(discussionReceiptKey(item.draftScope),{id,title,context_revision});
+        }
       }
       if (item.kind === 'record' && (item.askFeedback||item.media.some(m=>m.transcriptionRequested))) {
         item = await update(bound, item.id, value => ({ ...value, stage: value.media.some(m=>m.transcriptionRequested)?'transcription':'feedback', status: 'queued', media:[],transcriptionBody:value.media.some(m=>m.transcriptionRequested)?{expected_version:result.record.version,asset_ids:[...new Set(value.media.filter(m=>m.transcriptionRequested).map(m=>m.asset.id))]}:null, receipt: result, error: null }));
@@ -265,9 +316,10 @@ export function WorkspaceDelivery({ drafts, request, getIdentity, supportsTypedR
       if(item.stage!=='feedback')return;
     }
     if(item.stage==='transcription_review')return;
+    const eventVersion = item.feedbackBody?.expected_version ?? item.receipt?.record?.version ?? 1;
     for(const agent of item.feedbackAgents?.length?item.feedbackAgents:['tormie']){
       if(item.feedbackDone?.includes(agent))continue;
-      const feedback = await call(bound, controller, '/records/' + item.id + '/feedback', { method: 'POST', body: {...(item.feedbackBody||{}),...(item.feedbackAgents?.length?{agent_id:agent,expected_version:item.feedbackBody?.expected_version??item.receipt.record.version}:{})}, idempotencyKey: item.feedbackAgents?.length?item.feedbackKey+':'+agent:item.feedbackKey });
+      const feedback = await call(bound, controller, '/records/' + item.id + '/feedback', { method: 'POST', body: {...(item.feedbackBody||{}),...(item.feedbackAgents?.length?{agent_id:agent}:{}),expected_version:eventVersion,trigger:'note.created'}, idempotencyKey: item.feedbackAgents?.length?item.feedbackKey+':'+agent:item.feedbackKey });
       if(!feedback.run?.id)throw fail('delivery_feedback_ack','Original saved. The brief response acknowledgement was not confirmed.');
       if(item.feedbackAgents?.length)item=await update(bound,item.id,value=>({...value,feedbackDone:[...(value.feedbackDone||[]),agent]}));
       notify(bound, { type: 'feedback', item, receipt: feedback });
@@ -275,60 +327,157 @@ export function WorkspaceDelivery({ drafts, request, getIdentity, supportsTypedR
     await update(bound, item.id, () => null);
   }
   const confirmedBusy = error => Number(error?.status)===409 && error?.code==='conversation_busy';
-  const permanent = error => confirmedBusy(error) || [400,404,413,422].includes(Number(error?.status)) || ['card_context_changed','card_version_choice_required','context_revision_conflict','space_version_conflict','reply_unavailable','typed_reply_unsupported','invalid_sources','invalid_source_quote','source_version_missing','invalid_message','record_too_large','invalid_kind','invalid_assets','invalid_meta','invalid_time','idempotency_conflict','record_exists'].includes(error?.code);
+  const permanent = error => confirmedBusy(error) || [400,404,413,422].includes(Number(error?.status)) || ['card_context_changed','card_version_choice_required','context_revision_conflict','space_version_conflict','ai_consent_required','reply_unavailable','typed_reply_unsupported','invalid_sources','invalid_source_quote','source_version_missing','note_edit_target_changed','note_edit_unsupported','invalid_message','record_too_large','invalid_kind','invalid_assets','invalid_meta','invalid_time','idempotency_conflict','record_exists'].includes(error?.code);
+  const transient = error => {
+    const status = Number(error?.status || 0);
+    return !permanent(error) && error?.retryable !== false && error?.name !== 'AbortError' &&
+      !['delivery_identity','user_context_stale','local_context_changed'].includes(error?.code) &&
+      (status === 0 || status === 408 || status === 429 || status >= 500);
+  };
   async function withdraw(id) {
     const bound=identity();ensure(bound);
     const item=await update(bound,id,value=>{
       ensure(bound);if(value.status!=='failed')throw fail('delivery_active','Wait for the current delivery attempt before stopping retries.');
       return {...value,status:'withdrawn',withdrawnAt:new Date().toISOString()};
     });
-    ensure(bound);notify(bound,{type:'withdrawn',item});return item;
+    ensure(bound);notify(bound,{type:'withdrawn',item});
+    if(item?.kind==='message')void scheduleMessageRetry(bound).catch(()=>{});
+    return item;
   }
   async function retry(id) {
     const bound=identity();ensure(bound);
     const item=await update(bound,id,value=>{
       ensure(bound);if(value.status==='sending')throw fail('delivery_active','This delivery is already running.');
-      return {...value,status:'queued',error:null};
+      return {...value,status:'queued',error:null,manualRetry:false,retryAt:value.automaticRetry?Date.now():null,retryCount:0};
     });
     ensure(bound);notify(bound,{type:'queued',item});return item;
   }
-  async function flush() {
+  function deliveryLane(item) {
+    if (item.kind === 'record') return 'record';
+    const context = item.body.card_context;
+    const route = item.body.conversation_id || (context
+      ? JSON.stringify([context.record_id, context.version, context.coordinate,
+        context.force_new_conversation ? item.draftScope || item.id : null])
+      : JSON.stringify([item.body.agent_id]));
+    return 'conversation:' + route;
+  }
+  async function scheduleMessageRetry(bound = identity()) {
+    if(!bound || !current(bound) || globalThis.document?.hidden)return;
+    const next = await inspectQueue(bound, state => {
+      const lanes = new Set();
+      let retry;
+      for(const item of state.items){
+        if (item.kind !== 'message' || item.status === 'withdrawn') continue;
+        const lane = deliveryLane(item);
+        if (lanes.has(lane)) continue;
+        lanes.add(lane);
+        if (item.automaticRetry && ['queued','sending'].includes(item.status) && item.retryAt &&
+            (!retry || item.retryAt < retry.retryAt)) retry = {id:item.id,retryAt:item.retryAt};
+      }
+      return retry;
+    });
+    if(!current(bound) || globalThis.document?.hidden)return;
+    clearTimeout(messageRetryTimer);
+    messageRetryTimer = next ? setTimeout(() => {
+      messageRetryTimer = null;
+      if (current(bound) && !globalThis.document?.hidden) void flush('message', next.id).catch(() => {});
+    }, Math.max(0, next.retryAt - Date.now())) : null;
+  }
+  async function flush(kind, itemID) {
     const bound = identity(); ensure(bound);
     clearTimeout(pollTimer);pollTimer=null;
     for(const prior of flights)if(identityKey(prior.owner)!==identityKey(bound))prior.controller.abort();
     const controller = new AbortController(),active={owner:bound,controller};flights.add(active);
     try {
-      // A separate owner-level drain lock spans network + checkpoint + ack.
-      // Explicit later flush calls wait, then reread the queue. Edit locks stay
-      // independent, so durable enqueue remains available during slow uploads.
-      await locked(bound,async()=>{
+      // Order sends within a conversation. Uploads and acknowledgements for
+      // other conversations and Notes can complete independently.
+      const drain = (lane, ids) => locked(bound,async()=>{
         if(!current(bound)||controller.signal.aborted)return;
-        const blocked = new Set();
-        const items = (await read(bound)).items.sort((a,b)=>a.sequence-b.sequence);
-        for (const snapshot of items) {
+        for (const id of ids) {
           if (!current(bound) || controller.signal.aborted) break;
-          const item=(await read(bound)).items.find(value=>value.id===snapshot.id);
-          if(!item||item.status==='withdrawn'||item.stage==='transcription_review')continue;
-          const conversation=item.body.conversation_id || JSON.stringify([item.body.agent_id,item.body.card_context]);
-          if(item.kind==='message'&&blocked.has(conversation))continue;
-          if(item.status==='failed'&&item.error?.permanent){if(item.kind==='message')blocked.add(conversation);continue;}
+          let item, blocked = false;
           try {
-            const claimed=await update(bound,item.id,value=>({...value,status:'sending'}));
+            const claimed = await update(bound, id, value => {
+              if (!current(bound) || controller.signal.aborted || value.status === 'withdrawn' || value.stage === 'transcription_review') return;
+              if (value.retryAt > Date.now() || value.status === 'failed' && (value.error?.permanent || value.manualRetry)) {
+                blocked = value.kind === 'message';
+                return;
+              }
+              item = value;
+              return { ...value, status: 'sending' };
+            });
+            if (blocked) break;
             if(claimed)await deliver(bound,controller,claimed);
           } catch(error) {
             if (!current(bound) || controller.signal.aborted) break;
-            if (item.kind === 'message') blocked.add(conversation);
-            const failed = await update(bound, item.id, value => value.followupIntent && Number(error.status)===409 ? {...value,stage:'transcription_review',status:'failed',error:reviewError} : ({ ...value, status: 'failed', error: { code: String(error.code || 'delivery_unconfirmed').slice(0,100), permanent:permanent(error), ...(confirmedBusy(error)?{confirmed_non_admission:true}:{}), message: confirmedBusy(error) ? 'Another reply prevented this message from being admitted. Review the retained draft before sending again.' : error.code==='space_version_conflict'?'The assistant settings changed. Your original message is kept here for review.':['card_context_changed','card_version_choice_required','context_revision_conflict'].includes(error.code)?'Discussion context changed. Your words and originals are kept here. Reopen the discussion to review its selected notes before sending again.':value.stage === 'transcription' ? 'Original saved to your account. Transcription was not confirmed. Retry uses the same request.' : ['feedback','transcription_wait'].includes(value.stage) ? 'Original saved to your account. The brief response did not finish.' : permanent(error) ? 'The service rejected this unchanged item. Its words and originals remain on this device. Stop retrying to retain a local copy and continue with later messages.' : 'Saved on this device. Account delivery did not finish. Retry uses the same original.' } }));
+            if (!item) throw error;
+            if (item.automaticRetry && transient(error)) {
+              const retryCount = item.retryCount || 0;
+              const delay = messageRetryDelays[retryCount];
+              const deferred = await update(bound, item.id, value => ({
+                ...value, retryCount:retryCount+1,
+                ...(delay ? {status:'queued',retryAt:Date.now()+delay} : {
+                  status:'failed',manualRetry:true,retryAt:null,
+                  error:{code:'message_delivery_unconfirmed',permanent:false,message:'Saved on this device. Retry sends the same message.'}
+                })
+              }));
+              notify(bound, {type:delay?'queued':'failed',item:deferred});
+              break;
+            }
+            const failed = await update(bound, item.id, value => value.followupIntent && Number(error.status)===409 ? {...value,stage:'transcription_review',status:'failed',error:reviewError} : ({ ...value, status: 'failed', error: { code: String(error.code || 'delivery_unconfirmed').slice(0,100), permanent:permanent(error), ...(confirmedBusy(error)?{confirmed_non_admission:true}:{}), message: confirmedBusy(error) ? 'Another reply prevented this message from being admitted. Review the retained draft before sending again.' : error.code==='ai_consent_required'?'Review AI processing in Settings → Privacy, then retry this message.':error.code==='space_version_conflict'?'The assistant settings changed. Your original message is kept here for review.':['card_context_changed','card_version_choice_required','context_revision_conflict'].includes(error.code)?'Discussion context changed. Your words and originals are kept here. Reopen the discussion to review its selected notes before sending again.':value.stage === 'transcription' ? 'Original saved to your account. Transcription was not confirmed. Retry uses the same request.' : ['feedback','transcription_wait'].includes(value.stage) ? 'Original saved to your account. The brief response did not finish.' : error.code === 'storage_unavailable' ? 'Saved on this device. Tormie storage is full. Retry after space becomes available.' : permanent(error) ? 'The service rejected this unchanged item. Its words and originals remain on this device. Stop retrying to retain a local copy and continue with later messages.' : 'Saved on this device. Account delivery did not finish. Retry uses the same original.' } }));
             notify(bound, { type: 'failed', item: failed });
+            if (item.kind === 'message') break;
           }
         }
-        if (current(bound)) notify(bound, { type: 'change', items: await list() });
-      },'drain');
-    }finally{flights.delete(active);if(current(bound)&&!globalThis.document?.hidden&&(await read(bound)).items.some(item=>item.stage==='transcription_wait'&&item.status!=='withdrawn')){clearTimeout(pollTimer);pollTimer=setTimeout(()=>{pollTimer=null;if(current(bound)&&!globalThis.document?.hidden)void flush().catch(()=>{});},1500);}}
+      },'drain:'+lane);
+      // Already-open clients still use the original exclusive drain lock.
+      const results = await locked(bound, async () => {
+        if (!current(bound) || controller.signal.aborted) return [];
+        const queues = await inspectQueue(bound, state => {
+          const lanes = new Map();
+          const item = itemID && state.items.find(value => value.id === itemID && value.kind === kind);
+          if (itemID && !item) return lanes;
+          const selectedLane = item && deliveryLane(item);
+          for (const item of [...state.items].sort((a, b) => a.sequence - b.sequence)) {
+            if (kind && item.kind !== kind) continue;
+            const lane = deliveryLane(item);
+            if (selectedLane && selectedLane !== lane) continue;
+            if (!lanes.has(lane)) lanes.set(lane, []);
+            lanes.get(lane).push(item.id);
+          }
+          return lanes;
+        });
+        const notes = queues.get('record');
+        queues.delete('record');
+        return Promise.allSettled([
+          ...(notes ? [drain('record', notes)] : []),
+          // Existing tabs may still use the account-wide message lock exclusively.
+          ...(queues.size ? [locked(bound, async () => {
+            const results = await Promise.allSettled([...queues].map(([lane, ids]) => drain(lane, ids)));
+            const failure = results.find(result => result.status === 'rejected');
+            if (failure) throw failure.reason;
+          }, 'drain:message', 'shared')] : []),
+        ]);
+      }, 'drain', 'shared');
+      if (current(bound)) notify(bound, { type: 'change', items: (await read(bound)).items });
+      const failure = results.find(result => result.status === 'rejected');
+      if (failure) throw failure.reason;
+    } finally {
+      flights.delete(active);
+      await scheduleMessageRetry(bound);
+      const activePage = () => current(bound) && !globalThis.document?.hidden;
+      const waiting = activePage() && await inspectQueue(bound, state => state.items.some(item => item.stage === 'transcription_wait'
+        && item.status !== 'withdrawn' && !(item.status === 'failed' && item.error?.permanent)));
+      if (waiting && activePage()) {
+        clearTimeout(pollTimer);
+        pollTimer = setTimeout(() => { pollTimer = null; if (activePage()) void flush().catch(() => {}); }, 1500);
+      }
+    }
   }
-  const resume=()=>{if(globalThis.document?.hidden){clearTimeout(pollTimer);pollTimer=null;}else if(!disposed&&identity())void flush().catch(()=>{});};
+  const resume=()=>{if(globalThis.document?.hidden){clearTimeout(pollTimer);clearTimeout(messageRetryTimer);pollTimer=messageRetryTimer=null;}else if(!disposed&&identity())void flush().catch(()=>{});};
   globalThis.document?.addEventListener('visibilitychange',resume);
-  function dispose() { disposed = true;clearTimeout(pollTimer);globalThis.document?.removeEventListener('visibilitychange',resume);for(const flight of flights)flight.controller.abort(); }
-  return { enqueueRecord: input => enqueue('record', input), enqueueMessage: input => enqueue('message', input), list, flush, withdraw, retry, dispose };
+  globalThis.addEventListener?.('online',resume);
+  function dispose() { disposed = true;clearTimeout(pollTimer);clearTimeout(messageRetryTimer);globalThis.document?.removeEventListener('visibilitychange',resume);globalThis.removeEventListener?.('online',resume);for(const flight of flights)flight.controller.abort(); }
+  return { enqueueRecord: input => enqueue('record', input), enqueueMessage: input => enqueue('message', input), list, flush: () => flush(), flushMessages: id => flush('message', id), scheduleMessageRetry, withdraw, retry, dispose };
 
 }

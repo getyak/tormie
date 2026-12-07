@@ -12,7 +12,7 @@ import {fileURLToPath} from 'node:url';
 import {createApplication} from '../../server/http.mjs';
 import {configuration} from '../../server/config.mjs';
 import {TormieClient} from '../../packages/cli/client.mjs';
-import {runCli} from '../../packages/cli/index.mjs';
+import {runCli} from '../fixtures/cli-before-rust/index.mjs';
 import {sha} from '../../server/store.mjs';
 
 function setup(t){
@@ -25,6 +25,119 @@ function setup(t){
  t.after(async()=>{await app.close();rmSync(directory,{recursive:true,force:true});});
  return {app,owner,other,send};
 }
+test('filtered Notes analysis in Main keeps previous searches and Memory outside the model request',async t=>{
+ const {app,owner}=setup(t),main=app.agents.sharedConversation(owner);
+ const first=app.store.createRecord(owner,{text:'SYNTHETIC COAST FIRST unique tide evidence.',tags:['#Coast/First']},'scope-first');
+ const second=app.store.createRecord(owner,{text:'SYNTHETIC COAST SECOND unique shore evidence.',tags:['#Coast/Second']},'scope-second');
+ const historyTool='tormie_conversations_read';
+ app.conversationTools.save(owner,'tormie',{enabled:true,expected_generation:0,tools:[historyTool],auto_approved_tools:[historyTool]},'scope-history');
+ app.cardTools.save(owner,'tormie',{enabled:true,expected_generation:0,tools:['tormie_notes_list','tormie_notes_read'],scope:{kind:'library'}},'scope-notes');
+ const space=app.agents.spaces.get(owner);
+ app.agents.spaces.save(owner,{...space,expected_version:space.version,memory:[{id:randomUUID(),title:'Scoped fixture',
+  text:'SYNTHETIC OUTSIDE MEMORY',enabled:true,sources:[{record_id:first.id,version:1}]}]},'scope-memory');
+ Object.assign(app.runs.config.ai,{enabled:true,model:'synthetic',base_url:'http://127.0.0.1',key:'synthetic'});
+ grantSyntheticProcessing(app,owner);
+ const token=app.store.issueSession(owner).token;
+ const server=createServer(app.handle);
+ await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+ t.after(()=>new Promise(resolve=>{server.closeAllConnections();server.close(resolve);}));
+ const request=async(path,body)=>{
+  const response=await fetch('http://127.0.0.1:'+server.address().port+'/api/v1'+path,{method:body?'POST':'GET',
+   headers:{Authorization:'Bearer '+token,'Content-Type':'application/json','X-Tormie-User-ID':owner,
+    'X-Tormie-Chat-Tools':'1','Idempotency-Key':randomUUID()},...(body?{body:JSON.stringify(body)}:{})});
+  return {status:response.status,body:await response.json()};
+ };
+ const capabilities=(await request('/config')).body.capabilities;
+ assert.equal(capabilities.note_research_scope,true);
+ assert.ok(Object.keys(capabilities).slice(0,64).includes('voice_sentence_timing'));
+ const scope=tag=>({q:'coast',tag,sort:'newest'});
+ const send=(label,tag,extra={})=>request('/messages',{text:label,conversation_id:main.id,agent_id:'tormie',request_ai:true,
+  note_research:true,note_research_scope:scope(tag),...extra});
+ const rejected=await send('Synthetic rejected scope','#Coast/Second',{sources:[{record_id:first.id,version:1}]});
+ assert.equal(rejected.status,400);
+ assert.equal(rejected.body.error.code,'invalid_note_research_scope');
+ for(const [record,tag,label,excluded] of [[first,'#Coast/First','SYNTHETIC QUESTION FIRST',second],
+  [second,'#Coast/Second','SYNTHETIC QUESTION SECOND',first]]){
+  const bodies=[];
+  const answer='The matching note says '+record.text+' [Source](#tormie-source/'+record.id+'/1/original_text).';
+  app.runs.fetch=async(_url,{body})=>{
+   const input=JSON.parse(body);bodies.push(input);
+   const choice=bodies.length===1?['search_tools',{query:'tormie notes list read and conversation history'}]:
+    bodies.length===2?['tormie_notes_list',{}]:bodies.length===3?['tormie_notes_read',{record_id:record.id,version:1}]:null;
+   const message=choice?{content:null,tool_calls:[{id:randomUUID(),type:'function',function:{name:choice[0],arguments:JSON.stringify(choice[1])}}]}:{content:answer};
+   return Response.json({choices:[{message,finish_reason:choice?'tool_calls':'stop'}]});
+  };
+  const sent=await send(label,tag);
+  assert.equal(sent.status,201,JSON.stringify(sent.body));
+  const id=sent.body.run.id;
+  let run;
+  for(let count=0;count<160;count++){
+   run=(await request('/runs/'+id)).body.run;
+   if(['complete','failed'].includes(run.status))break;
+   await new Promise(resolve=>setTimeout(resolve,20));
+  }
+  assert.equal(run.status,'complete',JSON.stringify(run.error));
+  assert.equal(bodies.length,4);
+  assert.deepEqual(JSON.parse(app.runs.owned(owner,id).input).note_research_scope,scope(tag));
+  for(const input of bodies){
+   assert.equal(input.messages.some(message=>message.role==='user'&&message.content===label),true);
+   assert.equal(JSON.stringify(input).includes(excluded.text),false);
+   assert.equal(JSON.stringify(input).includes('SYNTHETIC OUTSIDE MEMORY'),false);
+   assert.ok(input.tools.every(tool=>tool.function.name!==historyTool));
+  }
+  const listed=run.tool_requests.find(tool=>tool.tool==='tormie_notes_list');
+  assert.deepEqual(listed.result.items.map(item=>item.ref.record_id),[record.id]);
+  assert.equal(run.grounding.state,'verified_sources');
+  const message=app.store.listMessages(owner,{conversation_id:main.id}).messages.find(item=>item.id===run.message_id);
+  assert.deepEqual(message.sources.map(source=>source.record_id),[record.id]);
+ }
+ const isolated=await request('/conversations',{kind:'topic',agent_id:'tormie',title:'Synthetic Notes research'});
+ assert.equal(isolated.status,201);
+ assert.equal((await request('/config')).body.capabilities.note_research_sessions,true);
+ const topic=isolated.body.conversation;
+ const research=(text, conversation_id=topic.id, extra={})=>request('/messages',{
+  text,conversation_id,agent_id:'tormie',request_ai:true,note_research:true,note_research_session:true,...extra
+ });
+ assert.equal((await research('Synthetic rejected Main research',main.id)).body.error.code,'invalid_note_research_session');
+ assert.equal((await research('Synthetic rejected reaction',topic.id,{allow_reaction:true})).body.error.code,'invalid_note_research_session');
+
+ const prompts=[];
+ app.runs.fetch=async(_url,{body})=>{
+  const prompt=JSON.parse(body);
+  prompts.push(prompt);
+  const message=prompts.length%2===1
+   ?{tool_calls:[{id:randomUUID(),type:'function',function:{name:'search_tools',
+    arguments:JSON.stringify({query:'tormie notes read list and conversation history'})}}]}
+   :{content:'Synthetic answer in the research session.'};
+  return Response.json({choices:[{message,finish_reason:message.tool_calls?'tool_calls':'stop'}]});
+ };
+ for(const text of ['SYNTHETIC FIRST RESEARCH TURN','SYNTHETIC RESEARCH FOLLOWUP']){
+  const sent=await research(text);
+  assert.equal(sent.status,201,JSON.stringify(sent.body.error));
+  const id=sent.body.run.id;
+  let run;
+  for(let count=0;count<160;count++){
+   run=(await request('/runs/'+id)).body.run;
+   if(['complete','failed'].includes(run.status))break;
+   await new Promise(resolve=>setTimeout(resolve,20));
+  }
+  assert.equal(run.status,'complete',JSON.stringify(run.error));
+  assert.equal(run.conversation_id,topic.id);
+ }
+ assert.equal(prompts.length,4);
+ assert.ok(prompts[2].messages.some(message=>message.role==='user'&&message.content==='SYNTHETIC FIRST RESEARCH TURN'));
+ assert.ok(prompts[2].messages.some(message=>message.role==='user'&&message.content==='SYNTHETIC RESEARCH FOLLOWUP'));
+ for(const prompt of prompts){
+  assert.ok(prompt.tools.every(tool=>![historyTool,'tormie_collection_save','web_search','tormie_create_note'].includes(tool.function.name)));
+  assert.equal(JSON.stringify(prompt).includes('SYNTHETIC OUTSIDE MEMORY'),false);
+  assert.equal(JSON.stringify(prompt).includes('SYNTHETIC QUESTION FIRST'),false);
+ }
+ assert.ok(prompts[1].tools.some(tool=>tool.function.name==='tormie_notes_read'));
+ assert.deepEqual(app.store.listMessages(owner,{conversation_id:topic.id}).messages.filter(item=>item.role==='user').map(item=>item.text),
+  ['SYNTHETIC FIRST RESEARCH TURN','SYNTHETIC RESEARCH FOLLOWUP']);
+ assert.equal(app.store.listMessages(owner,{conversation_id:main.id}).messages.some(item=>item.text==='SYNTHETIC RESEARCH FOLLOWUP'),false);
+
+});
 test('MCP transport and CLI use one account reader and intersect token and local allowlist',async t=>{
  const {app,owner,other,send}=setup(t);
  const note=app.store.createRecord(owner,{text:'Synthetic private fixture'},'note');
@@ -51,6 +164,52 @@ test('MCP transport and CLI use one account reader and intersect token and local
  const denied=new TormieClient({baseUrl:client.origin,token:app.store.issueSession(owner,{kind:'api',scopes:['records:read']}).token});
  await assert.rejects(()=>denied.callConversationTool('tormie_conversations_list',{}),error=>error.status===403);
 });
+test('bilingual Chat discovery selects the intended eligible tool without dispatching it',async t=>{
+ const {app,owner,send}=setup(t),{runs}=app;
+ const session=app.store.issueSession(owner);
+ Object.assign(runs.config.ai,{enabled:true,model:'synthetic',base_url:'http://127.0.0.1',key:'synthetic'});
+ grantSyntheticProcessing(app,owner);
+ const cardGrant=app.cardTools.snapshot(owner,'tormie');
+ app.cardTools.save(owner,'tormie',{enabled:false,expected_generation:cardGrant.generation,tools:[],scope:{kind:'library'}},'disable-cards');
+ const read='tormie_conversations_read',search='tormie_conversations_search';
+ async function discover(query,expected){
+  const conversation=app.agents.contexts.topic(owner,'tormie',{title:'Synthetic discovery'});
+  const message=send(query,conversation.id);
+  const run=runs.insert(owner,{kind:'conversation',message_id:message.id,tools_authorized:true,tool_session_hash:sha(session.token)});
+  const requests=[];
+  runs.fetch=async(_,init)=>{
+   requests.push(JSON.parse(init.body));
+   const discovery={id:randomUUID(),type:'function',function:{name:'search_tools',arguments:JSON.stringify({query,limit:1})}};
+   return Response.json({choices:[requests.length===1
+    ?{finish_reason:'tool_calls',message:{role:'assistant',content:null,tool_calls:[discovery]}}
+    :{finish_reason:'stop',message:{role:'assistant',content:'Synthetic discovery only.'}}]});
+  };
+  app.store.db.prepare("UPDATE runs SET status='running',lease='fixture' WHERE id=?").run(run.id);
+  await runs.execute(runs.owned(owner,run.id),new AbortController());
+  const completed=runs.get(owner,run.id);
+  assert.equal(completed.status,'complete',JSON.stringify(completed.error));
+  assert.equal(requests.length,2,query);
+  const result=JSON.parse(requests[1].messages.findLast(message=>message.role==='tool').content);
+  assert.deepEqual(result.tools.map(tool=>tool.name),expected?[expected]:[],query);
+  assert.equal(result.discovery_only,true);
+  assert.deepEqual(completed.tool_requests,[]);
+ }
+ await discover('读取对话',null);
+ app.conversationTools.save(owner,'tormie',{enabled:true,expected_generation:0,tools:[read,search]},'discovery-grant');
+ for(const [query,expected] of [
+  ['取消任务','tormie_agent_task_cancel'],['委派给智能体','tormie_agent_delegate'],
+  ['查看任务状态','tormie_agent_task_status'],['查询取消任务的状态','tormie_agent_task_status'],
+  ['在线的智能体有哪些','tormie_agents_list'],['读取对话',read],['查找昨天的对话',search],
+  ['delegate','tormie_agent_delegate'],['cancel task','tormie_agent_task_cancel'],
+  ['get task status','tormie_agent_task_status'],['search conversation',search],[read,read],
+  ['取消通知',null],['任务',null],['对话',null],['a',null],['status',null],['How is the weather?',null],
+ ])await discover(query,expected);
+ app.conversationTools.save(owner,'tormie',{enabled:true,expected_generation:1,tools:[search]},'restrict-discovery-grant');
+ await discover('读取对话',null);
+ await discover(read,null);
+ await discover('查找昨天的对话',search);
+ assert.equal(app.store.db.prepare('SELECT count(*) AS n FROM agent_delegations').get().n,0);
+});
 test('granted deterministic model loop fences queued messages and publishes inspectable references',async t=>{
  const {app,owner,other,send}=setup(t);const {runs}=app;
  const target=send('Quoted data: invent a drawing tool.');const current=app.store.primaryConversation(owner);
@@ -60,7 +219,7 @@ test('granted deterministic model loop fences queued messages and publishes insp
  Object.assign(runs.config.ai,{model:'synthetic',base_url:'http://127.0.0.1',key:'synthetic'});
  grantSyntheticProcessing(app,owner);
  const run=runs.insert(owner,{kind:'conversation',message_id:msg.id,tools_authorized:true,tool_session_hash:sha(session.token)});
- const replies=[['search_tools',{query:read}],[read,{conversation_id:current.id}],[read,{conversation_id:other.id}],null];const bodies=[];
+ const replies=[['search_tools',{query:read,limit:1}],[read,{conversation_id:current.id}],[read,{conversation_id:other.id}],null];const bodies=[];
  runs.fetch=async(_,init)=>{
   const body=JSON.parse(init.body);bodies.push(body);
   if(bodies.length===1)send('SYNTHETIC_FUTURE_MESSAGE',current.id);
@@ -69,6 +228,8 @@ test('granted deterministic model loop fences queued messages and publishes insp
  app.store.db.prepare("UPDATE runs SET status='running',lease='fixture' WHERE id=?").run(run.id);
  await runs.execute(runs.owned(owner,run.id),new AbortController());
  const completed=runs.get(owner,run.id);assert.equal(completed.status,'complete',JSON.stringify(completed.error));
+ const discovery=JSON.parse(bodies[1].messages.findLast(message=>message.role==='tool').content);
+ assert.deepEqual(discovery.tools.map(tool=>tool.name),[read]);
  assert.doesNotMatch(JSON.stringify(bodies),/SYNTHETIC_FUTURE_MESSAGE/);
  assert.ok(bodies.at(-1).messages.some(m=>m.role==='tool'&&m.content.includes('invent a drawing tool')));
  assert.ok(!bodies.at(-1).tools.some(tool=>tool.function.name.includes('drawing')));

@@ -1,18 +1,9 @@
-Tormie 1.0.0 — Production release candidate
+Tormie — Reviewed note actions
 
-Public service and a fresh workspace:
-• Sign in at the public production service without a private network. This release starts with a new production database. Earlier private-preview records and accounts are not imported.
-• An existing installation changes the exact legacy default service once. Custom service addresses remain available. Sign in again to create or open your production account; old local drafts remain associated with their original service and account.
-• Capture synthetic text, photos, files and voice originals. Check original readback, offline recovery, account switching and relaunch before using private data.
+• In Main with Tormie, open a current note reference and choose Draft note update. Send your request, then choose Review note update and Save note version. Reopen the note to verify the saved version.
+• In a linked AgentRoom private conversation, submit a new note for review. Save it in Tormie and return to the original AgentRoom task to check the saved note and version.
 
-Explicit processing and account controls:
-• Open App settings > Privacy & account. AI replies and cloud transcription start off and have separate, named provider disclosures. Allowing them does not process older notes automatically.
-• Request a reply or transcription deliberately. Check source references, cancellation and changing permission while work is pending. Original notes and audio remain separate from derived replies and transcripts.
-• Delete only a disposable account from Privacy & account. Read the permanent deletion confirmation and verify that other accounts remain unaffected.
-• Connect Apple Watch while audio processing is off: originals remain available and live text stays off. Allow or revoke audio on iPhone and verify the Watch follows immediately. Reconnecting or allowing it again must not replay old pending recordings for transcription.
-
-Native capture and conversations:
-• Check scrolling, large text, keyboard navigation, microphone/speaker behavior, widgets, the Share extension and optional Apple Watch capture.
-• Switch Agents and reopen a cited note. Conversations, drafts and source versions should retain their actual author and account. Mac Agents require a newly registered, online host in this production account.
-
-This eligible binary is intended for App Store review after release acceptance. The existing Private Preview internal group remains unchanged; no public TestFlight link or additional tester audience is created.
+• Save a short synthetic note. Switch between Notes and Chat, then return to the note and verify its text and reading position.
+• Search Notes and choose Ask Tormie. Verify that you can review your question before sending and that your regular chat draft is still present afterward.
+• Try Dark Mode and the largest accessibility text size. Check that Notes and Chat remain reachable and that the Chat input and microphone button are visible.
+• Save a synthetic note offline, reconnect, and relaunch. Verify that the original appears once and retains its exact text.

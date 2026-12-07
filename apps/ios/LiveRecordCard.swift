@@ -4,10 +4,13 @@ import UIKit
 private let recordMetadataInk = Color.secondary
 
 struct RecordPlaceLabel: View {
-  let place: CapturePlace
+  let label: String
+
+  init(label: String) { self.label = label }
+  init(place: CapturePlace) { self.init(label: place.label) }
 
   var body: some View {
-    Label(place.label, systemImage: "mappin")
+    Label(label, systemImage: "mappin")
       .font(.caption).foregroundStyle(.secondary)
       .fixedSize(horizontal: false, vertical: true)
   }
@@ -17,6 +20,7 @@ struct LocalRecordActions {
   let status: String
   let share: (() -> Void)?
   var retry: (() -> Void)? = nil
+  var edit: (() -> Void)? = nil
 }
 
 struct LiveRecordRow: View {
@@ -37,7 +41,7 @@ struct LiveRecordRow: View {
   var showsFullText = false
   var localActions: LocalRecordActions? = nil
   var onRecordAnchor: ((SwipePriorityView) -> Void)? = nil
-  @ScaledMetric(relativeTo: .body) private var readingSize: CGFloat = 16
+  @ScaledMetric(relativeTo: .body) private var lineSpacing = ReadingTypography.bodyLineSpacing
   @State private var expanded = false
   @State private var overflows = false
   @State private var tagActivatedAt = -Double.infinity
@@ -45,6 +49,8 @@ struct LiveRecordRow: View {
   @Environment(\.selectRecordTag) private var selectTag
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(\.timeZone) private var timeZone
+  @Environment(\.locale) private var locale
+  @Environment(\.calendar) private var calendar
   @Environment(\.colorScheme) private var colorScheme
   @Environment(\.sharedVoiceJobsEnabled) private var sharedJobs
   private var record: ServiceRecord { item.record }
@@ -80,7 +86,8 @@ struct LiveRecordRow: View {
           if let date = item.capturedDate {
             Text(RecordTimestamp.cardLabel(date, timeZone: timeZone))
               .monospacedDigit().fixedSize(horizontal: false, vertical: true)
-              .accessibilityLabel(Text(date, format: .dateTime.year().month(.wide).day().hour().minute()))
+              .accessibilityLabel(Text(date, format: Date.FormatStyle(date: .long, time: .shortened, locale: locale,
+                calendar: calendar, timeZone: timeZone)))
           } else { Text("Time unavailable") }
         }.accessibilityIdentifier("record-timestamp-" + record.id)
         Spacer(minLength: 0)
@@ -89,8 +96,9 @@ struct LiveRecordRow: View {
         }
         if !showsFullText {
           if let localActions {
-            if localActions.share != nil || localActions.retry != nil {
+            if localActions.share != nil || localActions.retry != nil || localActions.edit != nil {
               Menu {
+                if let edit = localActions.edit { Button("Edit record", action: edit) }
                 if let share = localActions.share { Button("Share", action: share) }
                 if let retry = localActions.retry { Button("Retry syncing this original", action: retry) }
               } label: { moreLabel }
@@ -103,10 +111,10 @@ struct LiveRecordRow: View {
               .accessibilityLabel("More record actions").accessibilityIdentifier("record-more-" + record.id)
           }
         }
-      }.font(.caption2).foregroundStyle(recordMetadataInk)
+      }.font(.caption).foregroundStyle(recordMetadataInk)
       recordContent
-      if let place = record.meta?.captureContext?.place {
-        RecordPlaceLabel(place: place).padding(.top, 2)
+      if let location = record.meta?.captureContext?.savedLocationLabel {
+        RecordPlaceLabel(label: location).padding(.top, 2)
       }
       if let localActions, replyState == nil {
         Text(localActions.status).font(.caption).foregroundStyle(.secondary)
@@ -130,6 +138,7 @@ struct LiveRecordRow: View {
       .accessibilityAction(named: Text("Expand record")) { setExpansion(true) }
       .accessibilityActions {
         if let localActions {
+          if let edit = localActions.edit { Button("Edit record", action: edit) }
           if let share = localActions.share { Button("Share", action: share) }
           if let retry = localActions.retry { Button("Retry syncing this original", action: retry) }
         } else {
@@ -162,7 +171,8 @@ struct LiveRecordRow: View {
       }
       RecordPhotoGroup(client: client, identity: identity, assets: imageAssets, recordID: record.id,
         maximumHeight: showsFullText ? 360 : 260)
-      if audioAsset == nil && imageAssets.isEmpty && (record.kind != "text" || !(record.assets ?? []).isEmpty) {
+      let missingPhotoWithCaption = record.kind == "image" && !record.text.isEmpty && (record.assets ?? []).isEmpty
+      if !missingPhotoWithCaption && audioAsset == nil && imageAssets.isEmpty && (record.kind != "text" || !(record.assets ?? []).isEmpty) {
         Label(attachmentName, systemImage: attachmentSymbol)
           .font(record.text.isEmpty ? .body : .caption).foregroundStyle(.secondary)
           .lineLimit(2).frame(maxWidth: .infinity, alignment: .leading)
@@ -174,14 +184,14 @@ struct LiveRecordRow: View {
       VStack(alignment: .leading, spacing: 4) {
         Text(record.meta?.transcript?.edited == true ? "Corrected from audio" : "From audio").font(.caption).foregroundStyle(.secondary)
         Text(showsFullText || expanded ? recognized : item.attachedTranscriptPreview?.text ?? recognized)
-          .font(.body).lineSpacing(4).textSelection(.enabled)
+          .font(showsFullText ? .body : .subheadline).lineSpacing(lineSpacing).textSelection(.enabled)
           .fixedSize(horizontal: false, vertical: true)
       }.padding(.bottom, 4)
     }
   }
   @ViewBuilder private var originalText: some View {
     if showsFullText {
-      RecordTaggedText(text: item.displayText, sourceText: record.text, catalog: record.tags ?? []).font(.system(size: readingSize)).lineSpacing(4)
+      RecordTaggedText(text: item.displayText, sourceText: record.text, catalog: record.tags ?? [])
         .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityIdentifier("record-full-text")
@@ -190,8 +200,8 @@ struct LiveRecordRow: View {
       catalog: record.tags ?? [], onTag: { tag in
         tagActivatedAt = ProcessInfo.processInfo.systemUptime
         selectTag(tag)
-      }, collapsedPreview: !expanded, onOverflow: item.preview.hasOmittedText ? nil : { overflows = $0 })
-      .font(.system(size: readingSize)).lineSpacing(4)
+      }, collapsedPreview: !expanded, onOverflow: item.preview.hasOmittedText ? nil : { overflows = $0 },
+        proseFont: .subheadline)
       .frame(maxWidth: .infinity, alignment: .leading)
       // Only reading text waits for double-tap recognition. Sibling buttons,
       // menus and image previews retain their own native press/tap handling.
@@ -207,7 +217,8 @@ struct LiveRecordRow: View {
       try? await Task.sleep(for: .milliseconds(30))
       guard !Task.isCancelled, isActive, attemptedAt - tagActivatedAt > 0.6,
         attemptedAt - longPressedAt > 0.6 else { return }
-      if editing && localActions == nil { onEdit() }
+      if editing, let edit = localActions?.edit { edit() }
+      else if editing, localActions == nil { onEdit() }
       else if canExpand || expanded { toggleExpansion() }
     }
   }

@@ -1,12 +1,10 @@
-# Fresh Singapore production and App Store candidate
+# Production service and App Store candidate
 
 Status: production service enabled; 1.0.0 (1030) formally submitted on November 13, 2026 at 23:17 Singapore time. Apple's interface and independent API readback both report `WAITING_FOR_REVIEW`, with build 1030 and `AFTER_APPROVAL`. It supersedes the unsubmitted 1029 candidate and remains available in the existing internal TestFlight group. Apple approval and effective public availability have not been established.
 
 ## Data and release boundaries
 
-The fresh initialization below is historical. The owner subsequently requested a verified transfer of only their private Mac workspace on November 14; see [the completed scoped migration](production-owner-migration-2026-11-14.md). Existing production assistant/reviewer accounts and the submitted binary were retained.
-
-The owner authorized the existing Singapore server for production and then explicitly selected a new database. The public service is `https://api.tormie.com`. No legacy account, record, session, media or per-user encryption key initialized production. The original Mac database and its recovery archives remain separate. Fresh assistant and reviewer workspaces have distinct canonical identities and contain only synthetic examples.
+The initial public service at `https://api.tormie.com` started with an independent database. See [account-scoped recovery](production-owner-migration-2026-11-14.md) for restoring selected data while preserving other workspaces and operational settings.
 
 The iPhone release uses the public origin by default. Its one-time upgrade changes only the exact legacy default address, explains the new workspace and requires fresh sign-in; it preserves custom origins and origin-bound credentials, caches and queues. Development can select its own service explicitly. A new production database must never be replaced with a legacy preview database after it accepts writes.
 
@@ -14,7 +12,7 @@ An App Store eligible candidate can be tested through the existing internal Test
 
 ## Service and processing
 
-The dedicated service has one SQLite WAL writer, private original-file storage, a dedicated service user, a loopback listener and a Cloudflare connector for the API hostname. Existing website routing and unrelated services retain their own configuration. The website's application privacy and support pages are public and separate from its signup privacy policy.
+The shared service uses SQLite WAL with one writer. Original files are privately stored and require authenticated access. The website publishes app privacy and support information separately from its signup privacy policy.
 
 Both account-level cloud-processing permissions default off. Named disclosures, independent audio/AI grants, current-disclosure admission checks, cancellation, encrypted Apple revocation credentials and permanent account deletion are implemented. The current production providers were exercised only with generated examples. See [the public API acceptance](production-public-acceptance-2026-11-13.md) and [permission/deletion behavior](privacy-production-2026-11-13.md).
 
@@ -34,7 +32,7 @@ Hosted Actions were not used as evidence for these local results. Credentials, r
 
 ## Store preparation and remaining publication gates
 
-The Google and Apple production callbacks were saved while retaining the old Mac registrations. Google's Audience is `In production`; both anonymous provider entries now identify Tormie without their earlier entry/configuration problems. Real native account completion remains separate from this entry verification.
+Production Google and Apple callbacks were registered. Both sign-in pages identify Tormie and return to the configured service.
 
 App Privacy was published after the owner's explicit declaration confirmation. Price is free, with 174 countries/regions outside mainland China and future countries enabled, matching the actual DayPage reference. The app-specific ICP filing is empty; another app's filing was not reused. The age override is 18+, content rights are declared, and the existing active DSA non-trader status was preserved. Private review contact, credentials and notes were saved. Two iPhone screenshots and one final Watch screenshot were independently read back as complete. Only Apple's actual review state can establish formal submission, approval or public availability.
 

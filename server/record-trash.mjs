@@ -114,6 +114,7 @@ export class RecordTrash {
         const tombstone={id,deleted_at:entry.deleted_at,purged_at:stamp};
         db.prepare("UPDATE records SET text='',tags='[]',assets='[]',meta='{}' WHERE id=? AND user_id=?").run(id,user);
         db.prepare('DELETE FROM revisions WHERE record_id=? AND user_id=?').run(id,user);
+        db.prepare('DELETE FROM record_bundle_imports WHERE record_id=? AND user_id=?').run(id,user);
         db.prepare('DELETE FROM record_tags WHERE record_id=? AND user_id=?').run(id,user);
         db.prepare('DELETE FROM record_tag_indexed WHERE record_id=? AND user_id=?').run(id,user);
         if(hasVoice)db.prepare('DELETE FROM record_voice_jobs WHERE record_id=? AND user_id=?').run(id,user);
@@ -164,7 +165,8 @@ export class TrashCleanupService {
   tick(){
     if(this.closed)return;
     let more=false;try{more=this.store.recordTrash.purgeExpired().more;}catch{ /* Retain pending work for the next pass. */ }
-    this.timer=setTimeout(()=>this.tick(),more?0:this.intervalMs);this.timer.unref?.();
+    let moreOriginals=false;try{moreOriginals=this.store.privacy?.cleanupDeletedOriginals();}catch{ /* Keep account cleanup independent of Trash. */ }
+    this.timer=setTimeout(()=>this.tick(),more||moreOriginals?0:this.intervalMs);this.timer.unref?.();
   }
   close(){this.closed=true;clearTimeout(this.timer);}
 }

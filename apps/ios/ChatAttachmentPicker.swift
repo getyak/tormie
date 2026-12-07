@@ -151,22 +151,33 @@ struct NativeAttachmentPanel: View {
   let onPreparing: (Bool) -> Void
   var requestsPhotoAccessOnOpen = false
   var voice: (() -> Void)? = nil
+  var showsAttachments = true
+  var sendMessageOnly: (() -> Void)? = nil
   @Environment(\.dismiss) private var dismiss
   @Environment(\.dynamicTypeSize) private var typeSize
   var body: some View {
     NavigationStack {
       ScrollView {
         VStack(alignment: .leading, spacing: 12) {
-          Text(voice == nil ? "Photos, files, or words" : "Photos, files, words, or voice").font(.headline)
+          if let sendMessageOnly {
+            Button(action: sendMessageOnly) { Label("Send without Notes", systemImage: "bubble.left")
+              .font(.subheadline).frame(maxWidth: .infinity, minHeight: 44).contentShape(Rectangle()) }
+              .buttonStyle(TormiePressStyle()).disabled(disabled)
+              .accessibilityHint("Uses only this message for this reply.")
+              .accessibilityIdentifier("chat-send-message-only")
+          }
+          if showsAttachments { Text(voice == nil ? "Photos, files, or words" : "Photos, files, words, or voice").font(.headline) }
           if let voice {
             Button(action: voice) { Label("Voice", systemImage: "mic").font(.subheadline)
               .frame(maxWidth: .infinity, minHeight: 44).contentShape(Rectangle()) }
               .buttonStyle(TormiePressStyle()).disabled(disabled)
               .accessibilityLabel("Record a voice message").accessibilityIdentifier("chat-voice-fallback")
           }
-          ChatAttachmentPicker(disabled: disabled, photos: photos, files: files,
-            text: text, selectRecent: selectRecent, onPreparing: onPreparing, textTitle: textTitle,
-            requestsPhotoAccessOnOpen: requestsPhotoAccessOnOpen)
+          if showsAttachments {
+            ChatAttachmentPicker(disabled: disabled, photos: photos, files: files,
+              text: text, selectRecent: selectRecent, onPreparing: onPreparing, textTitle: textTitle,
+              requestsPhotoAccessOnOpen: requestsPhotoAccessOnOpen)
+          }
         }.padding(20)
       }.navigationTitle(title).navigationBarTitleDisplayMode(.inline)
         .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } } }

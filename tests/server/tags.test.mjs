@@ -15,6 +15,32 @@ function fixture(t) {
   return { store, user, directory };
 }
 
+test('tag membership looks up exact and descendant paths through the owned tag index', t => {
+  const { store, user } = fixture(t);
+  const direct = store.createRecord(user.id, { text: 'Saved directly', tags: ['#scope', '#scope/children'] }, 'direct');
+  const child = store.createRecord(user.id, { text: 'Saved below the scope', tags: ['#scope/项目/一'] }, 'child');
+  store.createRecord(user.id, { text: 'Nearby paths', tags: ['#scope0', '#scope-other/child', '#Scope/child'] }, 'nearby');
+  const peer = store.createUser('other-tags@example.invalid', 'synthetic-password');
+  store.createRecord(peer.id, { text: 'Unrelated workspace', tags: ['#scope/children'] }, 'peer');
+  const prepare = store.db.prepare.bind(store.db), plans = [];
+  store.db.prepare = sql => {
+    const statement = prepare(sql);
+    if (/FROM records WHERE/.test(sql) && /record_tags/.test(sql)) {
+      const inspect = args => plans.push(...prepare('EXPLAIN QUERY PLAN ' + sql).all(...args).map(row => row.detail));
+      return {
+        get(...args) { inspect(args); return statement.get(...args); },
+        all(...args) { inspect(args); return statement.all(...args); },
+      };
+    }
+    return statement;
+  };
+  const result = store.listRecords(user.id, { tag: '#scope' });
+  assert.equal(result.total, 2);
+  assert.deepEqual(new Set(result.records.map(record => record.id)), new Set([direct.id, child.id]));
+  assert.ok(plans.some(plan => /tag_owner_path.*user_id=\? AND tag=\?/.test(plan)), plans.join(' · '));
+  assert.ok(plans.some(plan => /tag_owner_path.*user_id=\? AND tag>\? AND tag<\?/.test(plan)), plans.join(' · '));
+});
+
 test('tag lexer retains Unicode/source spans and ignores URL fragments, word joins and headings', () => {
   assert.equal(typeof tags.tagSpans, 'function');
   const text = '🙂 #工作/项目，#C++ #a_b #50% #🌿/日常 word#joined https://example.invalid/#fragment\n# Heading';
@@ -106,15 +132,35 @@ test('tag catalog counts each record once per parent and never crosses owners or
   assert.equal(typeof store.listTags, 'function');
   const other = store.createUser('other-tags@example.invalid', 'synthetic-password');
   store.createRecord(user.id, { text: '#work/one #work/two' }, 'one');
-  store.createRecord(user.id, { text: '#work' }, 'two');
+  store.createRecord(user.id, { text: '#work', captured_at: '2026-11-26T01:00:00Z' }, 'two');
   const removed = store.createRecord(user.id, { text: '#gone' }, 'removed');
   store.db.prepare('UPDATE records SET deleted_at=? WHERE id=?').run(new Date().toISOString(), removed.id);
   store.createRecord(other.id, { text: '#secret' }, 'other');
   const catalog = store.listTags(user.id).tags;
-  assert.deepEqual(catalog.find(x => x.path === '#work'), { path: '#work', name: 'work', parent: null, count: 2, direct_count: 1, implicit: false });
+  assert.deepEqual(catalog.find(x => x.path === '#work'), { path: '#work', name: 'work', parent: null, count: 2, direct_count: 1, implicit: false, last_used_at: '2026-11-26T01:00:00.000Z' });
   assert.equal(catalog.find(x => x.path === '#work/one').parent, '#work');
   assert.ok(!catalog.some(x => x.path === '#gone' || x.path === '#secret'));
   assert.equal(store.listRecords(other.id, { tag: '#work' }).total, 0);
+});
+
+test('tag pages deduplicate overlapping descendants and reread membership after edits and deletion', t => {
+  const { store, user } = fixture(t);
+  const peer = store.createUser('tag-pages-peer@example.invalid', 'synthetic-password');
+  const one = store.createRecord(user.id, { text: 'target #scope #scope/a #scope/b' }, 'one');
+  const two = store.createRecord(user.id, { text: 'target #scope/a' }, 'two');
+  store.createRecord(user.id, { text: 'unmatched #scope' }, 'unmatched');
+  store.createRecord(peer.id, { text: 'target #scope' }, 'peer');
+  const first = store.listRecords(user.id, { tag: '#scope', q: 'target', limit: 1 });
+  const next = store.listRecords(user.id, { tag: '#scope', q: 'target', limit: 1, cursor: first.next_cursor });
+  assert.equal(first.total, 2);
+  assert.equal(next.total, 2);
+  assert.deepEqual(new Set([...first.records, ...next.records].map(record => record.id)), new Set([one.id, two.id]));
+  assert.equal(next.next_cursor, null);
+  store.updateRecord(user.id, one.id, { text: 'target #elsewhere', expected_version: 1 }, 'move');
+  assert.deepEqual(store.listRecords(user.id, { tag: '#scope', q: 'target' }).records.map(record => record.id), [two.id]);
+  assert.equal(store.listRecords(user.id, { tag: '#elsewhere' }).total, 1);
+  store.db.prepare('UPDATE records SET deleted_at=? WHERE id=?').run(new Date().toISOString(), two.id);
+  assert.equal(store.listRecords(user.id, { tag: '#scope', q: 'target' }).total, 0);
 });
 
 test('imported spaces in hierarchy levels survive catalog to filter round trips', t => {
