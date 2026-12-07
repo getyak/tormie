@@ -131,6 +131,9 @@ struct LiveRecordRow: View {
       .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
       .background(Color(colorScheme == .dark ? .secondarySystemBackground : .systemBackground), in: RoundedRectangle(cornerRadius: 16))
       .contentShape(RoundedRectangle(cornerRadius: 16))
+      // Card chrome that carries no control of its own opens the note too;
+      // child buttons, links and the text gesture keep their own handling.
+      .onTapGesture { if localActions == nil { focus() } }
       .background(RecordSwipePriority(recordID: record.id, isActive: isActive,
         onHold: showsFullText || localActions != nil ? nil : focus, onAnchor: onRecordAnchor))
       .accessibilityElement(children: .contain)
@@ -223,6 +226,9 @@ struct LiveRecordRow: View {
       if editing, let edit = localActions?.edit { edit() }
       else if editing, localActions == nil { onEdit() }
       else if canExpand || expanded { toggleExpansion() }
+      // A note short enough to show in full has nothing to expand, so the same
+      // tap opens it instead of doing nothing.
+      else if localActions == nil { focus() }
     }
   }
   private func focus() {

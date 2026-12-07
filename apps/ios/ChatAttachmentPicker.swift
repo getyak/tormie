@@ -202,7 +202,7 @@ struct NativeAttachmentPanel: View {
         }.padding(20)
       }.navigationTitle(title).navigationBarTitleDisplayMode(.inline)
         .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
-    }.presentationDetents(typeSize.isAccessibilitySize ? [.large] : [.height(310), .large])
+    }.presentationDetents(typeSize.isAccessibilitySize ? [.large] : [.height(voice == nil ? 310 : 340), .large])
       .presentationDragIndicator(.visible)
       .presentationBackground(canvas)
   }
