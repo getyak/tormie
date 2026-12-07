@@ -28,7 +28,7 @@ test('uncertain retranscription keeps its pending identity across reload and rot
 async function fixture(t) {
   const server = createServer(async (req, res) => {
     if (req.url === '/') return res.writeHead(200, { 'Content-Type': 'text/html' }).end('<!doctype html><html lang="en"><title>Synthetic capture fixture</title><main id="media"></main></html>');
-    if (!['/capture-media.mjs', '/workspace-drafts.mjs'].includes(req.url)) return res.writeHead(404).end();
+    if (!['/capture-media.mjs', '/workspace-drafts.mjs', '/voice-player.mjs'].includes(req.url)) return res.writeHead(404).end();
     try { const body = await readFile(join(__dirname, '../../apps/web', req.url.slice(1))); res.writeHead(200, { 'Content-Type': 'text/javascript' }).end(body); }
     catch { res.writeHead(404).end(); }
   });

@@ -137,7 +137,7 @@ function mountDesktopApplication({root,host}){
   composeButton.addEventListener('click',()=>void focusCapture().catch(report),{signal:events.signal});
   composePanel.querySelector('.mac-composer-close').addEventListener('click',async()=>{
    try{
-    await capture.prepareClose();
+    await capture.prepareClose({discardRecording:true});
     if(!current()||!notesPane.hasAttribute('data-composer-open'))return;
     const restoreFocus=composePanel.contains(document.activeElement);
     setComposerOpen(false);
@@ -299,7 +299,7 @@ function mountDesktopApplication({root,host}){
    return;
   }
   const route=event.target.closest('[data-desktop-route]'),agent=event.target.closest('[data-desktop-agent]'),tag=event.target.closest('[data-action]');
-  if(route){event.preventDefault();event.stopPropagation();closeMore(!!route.closest('.desktop-more'));const next=route.dataset.desktopRoute;if(next==='sidebar')layout.toggle();else void navigate(next).catch(report);}
+  if(route){event.preventDefault();event.stopPropagation();closeMore(!!route.closest('.desktop-more'));const next=route.dataset.desktopRoute;if(next==='sidebar')layout.toggle();else if(next==='notes'&&page==='notes'&&!workspacePage&&!chatNotesSearch&&!quickNote&&notes.clearScope())layout.dismiss();else void navigate(next).catch(report);}
   else if(agent){
    event.preventDefault();event.stopPropagation();
    const contact=shortcuts().find(a=>a.id===agent.dataset.desktopAgent);

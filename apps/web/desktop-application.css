@@ -742,28 +742,6 @@
   color:var(--secondary);
   font-size:11px;
 }
-:is(#app,#application).common-desktop-root .capture-recording-indicator {
-  display:inline-flex;
-  align-items:center;
-  gap:8px;
-  font-size:13px;
-}
-:is(#app,#application).common-desktop-root .capture-recording-indicator::before {
-  content:"";
-  width:7px;
-  height:7px;
-  border-radius:50%;
-  background:#ba4a43;
-}
-:is(#app,#application).common-desktop-root .capture-recording-clock {
-  color:var(--secondary);
-  font-variant-numeric:tabular-nums;
-}
-:is(#app,#application).common-desktop-root .capture-finish-recording {
-  background:var(--accent-light);
-  color:var(--accent);
-  font-weight:600;
-}
 :is(#app,#application).common-desktop-root .capture-tools [aria-pressed=true] { background:var(--accent-light); color:var(--accent); }
 :is(#app,#application).common-desktop-root .capture .desktop-capture-recipient {
   position:relative;
@@ -947,6 +925,7 @@
   visibility:hidden;
 }
 :is(#app,#application).common-desktop-root .no-records { color:var(--secondary); }
+:is(#app,#application).common-desktop-root .records-list[data-pending-scope] { opacity:.5; }
 :is(#app,#application).common-desktop-root .no-records [data-empty-clear] {
   min-height:32px;
   padding:4px 10px;
@@ -1284,6 +1263,10 @@
 ::highlight(tormie-capture-tags) {
   background-color:#e2ece0;
   color:#365b46;
+}
+::highlight(tormie-notes-search) {
+  background-color:#ecf0c8;
+  color:inherit;
 }
 :is(#app,#application).common-desktop-root .record-tag {
   background:#e2ece0;
