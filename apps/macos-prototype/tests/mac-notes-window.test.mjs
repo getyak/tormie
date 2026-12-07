@@ -97,7 +97,7 @@ for(const engine of [chromium,webkit])test(`${engine.name()}: an open edit stays
   assert.equal(state.kept,true,'the card being edited never leaves the document');
   assert.equal(state.lastId,records[TOTAL-1].id,'reading still reaches the oldest note');
   assert.ok(state.count<=TOTAL,'a pinned window never exceeds the loaded notes');
-  assert.equal(await editor.inputValue(),'Synthetic windowed edit that must survive','the open edit keeps its exact text');
+  assert.equal(await editor.evaluate(node=>node.value??node.textContent),'Synthetic windowed edit that must survive','the open edit keeps its exact text');
   assert.deepEqual(errors,[]);
 });
 
