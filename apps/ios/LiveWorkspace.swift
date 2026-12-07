@@ -2044,6 +2044,9 @@ struct LiveMessageBubble: View {
               .accessibilityLabel("Open source, version \(ref.version). " + ref.quote)
             }
           }
+        } else if !fromUser {
+          SourcePreviewButton(sources: message.replySourceList,
+            assets: { store.referenceAssets(for: $0) }, onOpen: onSource)
         }
         ChatReactionStrip(message: message, onReact: onReact, assistantName: store.messageAuthor(message))
     }.modifier(ChatMessageActions(message: message, reactionsAvailable: store.config?.capabilities.messageReactions == true,
@@ -2093,6 +2096,8 @@ private struct LiveAssistantBubble: View {
             noteEditReview = NoteEditReviewPresentation(message: message, epoch: epoch)
           }.font(.footnote).frame(minHeight: 44).accessibilityIdentifier("chat-review-note-update")
         }
+        SourcePreviewButton(sources: message.replySourceList,
+          assets: { store.referenceAssets(for: $0) }, onOpen: onSource)
         ChatReactionStrip(message: message, onReact: onReact, assistantName: store.messageAuthor(message))
       } else {
         if let error = failure {

@@ -58,7 +58,7 @@ const dateInput = value => { const date = new Date(value); return new Date(date 
 
 /** Unchanged shared Web/WKWebView surface. Requests and callbacks carry the
  * captured account; importing or inspecting a source never authorizes a run. */
-export function createAccountRecords({ root, request, assetURL, getIdentity, drafts, sharing, onReference = () => {}, onChanged = () => {}, scheduleReminder, cancelReminder, openExternal, reminders: reminderManager, onClose, onTag,capabilities={} }) {
+export function createAccountRecords({ root, request, assetURL, readLocalOriginal, saveLocalEdit, getIdentity, drafts, sharing, onReference = () => {}, onChanged = () => {}, scheduleReminder, cancelReminder, openExternal, reminders: reminderManager, onClose, onTag,capabilities={} }) {
   let disposed = false, revision = 0, identity = null, storage = drafts, args = {}, mode = '', result = null, selected = null, selectedVersion = null;
   let edit = null, latest = null, busy = false, message = '', records = [], catalog = [], cursor = null, total = 0, reminders = [], reminderDate = '', editingReminder = null;
   let writeQueue = Promise.resolve(), reminderTimer = null, transcription = null, reviewedTranscriptVersion = null, loadRevision = 0;
@@ -144,7 +144,7 @@ export function createAccountRecords({ root, request, assetURL, getIdentity, dra
     return page;
   }
   function mergeVersionHistory(fresh, previous) {
-    if (!previous?.history) return fresh;
+    if (!previous?.history) return previous?.cached ? { ...fresh, versions: snapshots(previous) } : fresh;
     const versions = new Set(previous.history.versions);
     const overlaps = fresh.history.versions.some(version => versions.has(version));
     for (const version of fresh.history.versions) versions.add(version);
@@ -193,18 +193,26 @@ export function createAccountRecords({ root, request, assetURL, getIdentity, dra
     if (control && selection) control.setSelectionRange(...selection);
   }
   async function reconcileVersionPages(token) {
-    if (!result?.history || !valid(token)) return;
+    if ((!result?.history && !result?.cached) || !valid(token)) return;
     const id = result.record.id;
     let fresh;
     try { fresh = await readRecordState(id, token); }
-    catch { return; } // The confirmed receipt stays visible while offline.
+    catch (error) {
+      if (result?.cached && valid(token) && [401,403,404].includes(error.status)) {
+        result = selected = null;
+        message = 'This original is no longer available in your account.';
+        render();
+      }
+      return; // The verified local original stays visible during connection failures.
+    }
     if (!valid(token) || result?.record.id !== id || fresh.record.version < result.record.version) return;
     const previous = result;
-    const known = new Set(previous.history.versions);
+    const known = new Set(previous.history?.versions || []);
     const newer = fresh.record.version > previous.record.version;
-    if (!newer && fresh.history.versions.every(version => known.has(version))) return;
-    const record = newer ? fresh.record : previous.record;
-    result = mergeVersionHistory({ ...fresh, record }, previous);
+    if (!previous.cached && !newer && fresh.history?.versions.every(version => known.has(version))) return;
+    const record = newer || previous.cached ? fresh.record : previous.record;
+    result = fresh.history ? mergeVersionHistory({ ...fresh, record }, previous)
+      : { ...fresh, record, versions: [...snapshots(previous), ...snapshots(fresh)] };
     if (selectedVersion === record.version) selected = record;
     if (newer && edit) resumeEdit(edit);
     renderHistoryUpdate();
@@ -460,7 +468,14 @@ export function createAccountRecords({ root, request, assetURL, getIdentity, dra
       : { text: edit.text, expected_version: edit.expectedVersion };
     try {
       const path = recordPath(id) + (restoreFromVersion ? '/text-restoration' : '');
-      const saved = await call(path, { method: restoreFromVersion ? 'POST' : 'PATCH', body, idempotencyKey: edit.key }, token);
+      const saved = saveLocalEdit && !restoreFromVersion
+        ? await saveLocalEdit(id,{text:edit.text,expectedVersion:edit.expectedVersion,receipt:edit.key,identity})
+        : await call(path, { method: restoreFromVersion ? 'POST' : 'PATCH', body, idempotencyKey: edit.key }, token);
+      if(!valid(token))return;
+      if(saved.queued && saved.record?.id===id && saved.record.pendingEdit?.text===edit.text){
+        await storage.remove(draftKey,{expectedKey:edit.key});if(!valid(token))return;
+        edit=null;latest=null;render();status('Edit saved on this Mac. Waiting to sync.');onChanged(saved.record);return;
+      }
       const restoration = saved.record?.meta?.text_restoration;
       if (saved.record?.id !== id || saved.record.version !== edit.expectedVersion + 1 || saved.record.text !== edit.text
         || restoreFromVersion && (restoration?.from_version !== restoreFromVersion || restoration.to_version !== saved.record.version)) {
@@ -670,7 +685,9 @@ export function createAccountRecords({ root, request, assetURL, getIdentity, dra
       else {
         const id = args.source?.record_id || args.record?.record_id || args.record?.id || args.record;
         if (typeof id !== 'string' || !id) throw new Error('Choose a saved original to inspect.');
-        const response = await readRecordState(id, token);
+        const cached = await readLocalOriginal?.({id,version:args.source?.version ?? args.record?.version,identity}).catch(()=>null);
+        if(!valid(token))return;
+        const response = cached || await readRecordState(id, token);
         const desiredVersion = args.source?.version ?? args.record?.version ?? response.record.version;
         const [draft, retry, restoration, snapshot] = await Promise.all([
           storage.read(editKey(id)), storage.read('account-record-transcript:' + id), readRestoration(id, desiredVersion, storage), readVersion(response, desiredVersion, token),
@@ -687,6 +704,7 @@ export function createAccountRecords({ root, request, assetURL, getIdentity, dra
       if (!valid(token)) return;
       render(); armReminders();watchVoice(token);
       if(args.highlightQuote)root.querySelector('.ar-library-source')?.scrollIntoView?.({block:'nearest'});
+      if(result?.cached)void reconcileVersionPages(token);
       if(args.edit && mode==='record')await beginEdit(token);
       if(!valid(token))return;
       if(args.reminder && mode==='record'){const input=root.querySelector('[aria-label="Reminder time"]');input?.scrollIntoView?.({block:'center'});input?.focus();}

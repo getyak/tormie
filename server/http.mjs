@@ -361,7 +361,7 @@ function assembleApplication({
         card_vision: !!config.ai.vision, card_text_layers: true, reference_day_context: true,
         note_places: true, note_create_review: true, external_note_actions: true, agent_markdown_workspace: !!workspace, agent_markdown_memory_safe_edits: !!workspace,
         message_only_chat: true,
-        calendar_note_search: true, spaces_panel: true,
+        calendar_note_search: true, spaces_panel: true, conversation_directory_scopes: true,
       },
     };
   }
@@ -1243,14 +1243,22 @@ function assembleApplication({
       if (useAI) { scope(session, 'agent:run'); scope(session, 'messages:read'); }
       const terminalReadTools=useAI && !messageOnly && session.kind==='api' && request.headers['x-tormie-chat-tools']==='read';
       if(terminalReadTools)for(const required of terminalToolScopes)scope(session,required);
+      const ensureResearchMode=()=>{
+        if(requested?.is_note_research&&!researchSession)
+          fail(409,'note_research_session_required','Continue this research from Notes using its research mode.');
+      };
       if(useAI && !input.card_context)runs.reconcileWaiting(user,requested?.id||store.primaryConversation(user).id);
       if(remoteChat.binding(user,input.agent_id)){
         sessionOnly(session);if(!useAI)fail(400,'remote_reply_required','Send this message when the Mac Agent is online.');
-        remoteChat.reconcile();const result=store.receipt(user,'messages:withrun',key(request),input,()=>remoteChat.send(user,session.hash,input,origin,{defaultToPrimary:true,acceptWhileReplying}));
+        remoteChat.reconcile();const result=store.receipt(user,'messages:withrun',key(request),input,()=>{
+          ensureResearchMode();
+          return remoteChat.send(user,session.hash,input,origin,{defaultToPrimary:true,acceptWhileReplying});
+        });
         return json(response,201,{...result,message:provenanceView(session,result.message)});
       }
       const receiptInput=messageOnly?{input,context_mode:'message_only'}:terminalReadTools?{input,terminal_read_tools:true}:input;
       const result = store.receipt(user, 'messages:withrun', key(request), receiptInput, () => {
+        ensureResearchMode();
         if(!(typeof input.text==='string' && input.text.trim()) && !input.sources?.length) fail(400,'invalid_message','Add a message or choose a source to send.');
         const agent=agents.resolve(user,input.agent_id||requested?.agent_id||'tormie');
         let conversation,discussion_resolution;

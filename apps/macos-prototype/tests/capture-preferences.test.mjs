@@ -20,6 +20,7 @@ test('Mac WebKit actual desktop entry moves receiving defaults into Settings and
  const control=await open();assert.equal(await control.inputValue(),'');await control.selectOption('rules');await page.locator('[data-settings-status]').getByText('Saved on this device.',{exact:true}).waitFor();
  if(process.env.DEV_ARTIFACT_DIR)await page.locator('.account-settings').screenshot({path:join(process.env.DEV_ARTIFACT_DIR,'synthetic-mac-capture-settings.png')});
  await page.locator('[data-workspace-close]').click();
+ await page.getByRole('button',{name:'New note',exact:true}).click();
  const input=page.getByRole('textbox',{name:'New record',exact:true});await input.fill('Synthetic Mac capture with the stored receiving default');
  await input.press('Meta+Enter');await page.waitForFunction(()=>document.querySelector('[data-capture-status]')?.textContent.includes('Saved to your account.'));
  assert.equal(saved.length,1);assert.equal(saved[0].reception,'rules');

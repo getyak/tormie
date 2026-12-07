@@ -1831,6 +1831,39 @@ import XCTest
     XCTAssertTrue(app.buttons["record-focus-edit"].waitForExistence(timeout: 5))
   }
 
+  func test62MessageSourcePreviewKeepsExactVersion() async throws {
+    let sentinel = "SYNTHETIC message source preview " + UUID().uuidString
+    control("message", ["text": sentinel, "withHistoricalSource": true])
+    let initial = try await syntheticSavedMessages()
+    let targetID = try XCTUnwrap(initial.first { ($0["text"] as? String)?.contains(sentinel) == true }?["id"] as? String)
+    // The source is in Chat. Earlier cases may leave the first Notes fixture
+    // far below the viewport, where looking for it scrolls the menu offscreen.
+    launch(reduced: true, dark: true, requireFirstFixture: false, waitForInitialRecordsLayout: true)
+    conversation()
+    let before = try await referenceStatus()
+    let target = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", sentinel)).firstMatch
+    XCTAssertTrue(target.waitForExistence(timeout: 10))
+    let previewTrigger = app.descendants(matching: .any)["chat-message-" + targetID].buttons["source-preview-trigger"]
+    XCTAssertTrue(previewTrigger.waitForExistence(timeout: 6))
+    let sourcePreview = app.navigationBars["Sources"]
+    tapAndWait(previewTrigger, for: sourcePreview)
+    XCTAssertTrue(app.staticTexts["Original · v1"].exists)
+    XCTAssertTrue(app.staticTexts["SYNTHETIC quoted version one."].exists)
+    XCTAssertFalse(app.staticTexts["SYNTHETIC later version two."].exists)
+    snapshot("chat-source-preview")
+    app.buttons["source-preview-open"].tap()
+    let previewOriginal = app.navigationBars["Source"]
+    XCTAssertTrue(previewOriginal.waitForExistence(timeout: 6))
+    XCTAssertTrue(app.staticTexts["Referenced record · version 1"].exists)
+    XCTAssertTrue(app.staticTexts["Current original · version 2"].waitForExistence(timeout: 12))
+    XCTAssertTrue(app.staticTexts["SYNTHETIC quoted version one."].exists)
+    XCTAssertFalse(app.staticTexts["SYNTHETIC later version two."].exists)
+    closeChatSource(previewOriginal)
+    XCTAssertTrue(previewOriginal.waitForNonExistence(timeout: 6))
+    XCTAssertTrue(target.isHittable)
+    try await assertNoReferenceDispatch(since: before)
+  }
+
   func test22QuietMessageActionsAndReaction() async throws {
     let sentinel = "SYNTHETIC GET-389 quiet action " + UUID().uuidString
     control("message", ["text": sentinel, "withHistoricalSource": true])
@@ -2615,15 +2648,12 @@ import XCTest
     try await assertNoReferenceDispatch(since: before)
     app.buttons["chat-remove-quote"].tap()
     try assertComposerBytes(input, draft)
-    // XCTest can deliver only part of a long batch of synthesized delete keys.
-    let cleanupDeadline = ProcessInfo.processInfo.systemUptime + 15
-    func hasTerminalCaret(_ value: String) -> Bool {
-      let timeout = min(5, cleanupDeadline - ProcessInfo.processInfo.systemUptime)
-      return timeout > 0 && waitForTerminalCaret(value, timeout: timeout)
-    }
+    // XCTest can deliver only part of a batch. Bound each caret check and require
+    // every batch to shorten the verified draft so slow simulator IPC cannot
+    // exhaust the allowance for the final empty caret check.
     var remaining = draft
     while !remaining.isEmpty {
-      guard hasTerminalCaret(remaining) else { XCTFail("Cleanup requires the exact draft and terminal caret"); return }
+      guard waitForTerminalCaret(remaining, timeout: 5) else { XCTFail("Cleanup requires the exact draft and terminal caret"); return }
       let keyCount = min(8, remaining.count)
       input.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: keyCount))
       let next = try XCTUnwrap(composerDraftValue(input))
@@ -2634,7 +2664,7 @@ import XCTest
       }
       remaining = next
     }
-    guard hasTerminalCaret(remaining) else { XCTFail("Cleanup must clear the draft at the terminal caret"); return }
+    guard waitForTerminalCaret(remaining, timeout: 5) else { XCTFail("Cleanup must clear the draft at the terminal caret"); return }
     if !old.isEmpty { input.typeText(old) }
     let restored = try XCTUnwrap(composerDraftValue(input))
     XCTAssertEqual(Data(restored.utf8), Data(old.utf8), "Cleanup must restore the original draft bytes")

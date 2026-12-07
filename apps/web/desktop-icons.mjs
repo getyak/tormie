@@ -28,6 +28,8 @@ const paths = {
   type: '<path d="m3 18 5-13 5 13M5 14h6M17 10h4v8h-4a2 2 0 1 1 0-4h4"/>',
   expand: '<path d="M9 3H3v6M15 21h6v-6M3 3l7 7M21 21l-7-7"/>',
   shrink: '<path d="M3 9h6V3M21 15h-6v6M9 9 3 3M15 15l6 6"/>',
+  location: '<path d="M19 10c0 5-7 11-7 11s-7-6-7-11a7 7 0 1 1 14 0Z"/><circle cx="12" cy="10" r="2.5"/>',
+  currentLocation: '<circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="2" fill="currentColor" stroke="none"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3"/>',
   pin: '<path d="m16 3 5 5-4 1-4 6-4 1-1-4 6-4 2-5ZM8 16l-5 5"/>',
   records: '<rect x="5" y="3" width="14" height="18" rx="2"/><path d="M8 7h8M8 11h8M8 15h5"/>',
   insight: '<path d="M12 3.5c0 5.1-3.4 8.5-8.5 8.5 5.1 0 8.5 3.4 8.5 8.5 0-5.1 3.4-8.5 8.5-8.5-5.1 0-8.5-3.4-8.5-8.5Z"/>',

@@ -11,6 +11,9 @@ final class NativeWorkspaceServices: NSObject, CLLocationManagerDelegate, UNUser
     private var locationCurrent: (() -> Bool)?
     private var locationTimeout: DispatchWorkItem?
     private var locationStartedAt=Date.distantPast
+    private var requestedFix=false
+    private var shouldResolvePlace=false
+    private var locationGeocoder: CLGeocoder?
     init(currentWorkspace: @escaping () -> String, openRecord: @escaping ([String: Any]) -> Void) {
         self.currentWorkspace=currentWorkspace;self.openRecord=openRecord
         super.init();manager.delegate=self;center.delegate=self
@@ -18,11 +21,14 @@ final class NativeWorkspaceServices: NSObject, CLLocationManagerDelegate, UNUser
     private func finishLocation(_ value: [String: Any]) {
         manager.stopUpdatingLocation();locationTimeout?.cancel();locationTimeout=nil
         let completion=locationCompletion,valid=locationCurrent?() == true
-        locationCompletion=nil;locationCurrent=nil;completion?(valid ? value : ["cancelled":true])
+        let geocoder=locationGeocoder
+        locationCompletion=nil;locationCurrent=nil;locationGeocoder=nil;requestedFix=false
+        geocoder?.cancelGeocode()
+        completion?(valid ? value : ["cancelled":true])
     }
-    func location(isCurrent: @escaping () -> Bool, completion: @escaping ([String: Any]) -> Void) {
+    func location(resolvePlace: Bool = false, isCurrent: @escaping () -> Bool, completion: @escaping ([String: Any]) -> Void) {
         if locationCompletion != nil { finishLocation(["cancelled":true]) }
-        locationCompletion=completion;locationCurrent=isCurrent;locationStartedAt=Date()
+        locationCompletion=completion;locationCurrent=isCurrent;locationStartedAt=Date();shouldResolvePlace=resolvePlace
         guard CLLocationManager.locationServicesEnabled() else { finishLocation(["error":"Location services are unavailable. Your draft is kept."]);return }
         let timeout=DispatchWorkItem { [weak self] in self?.finishLocation(["error":"Location did not arrive. Your draft is kept."]) }
         locationTimeout=timeout;DispatchQueue.main.asyncAfter(deadline:.now()+20,execute:timeout)
@@ -31,17 +37,57 @@ final class NativeWorkspaceServices: NSObject, CLLocationManagerDelegate, UNUser
     private func requestAuthorizedLocation() {
         guard locationCompletion != nil else { return }
         switch manager.authorizationStatus {
-        case .authorizedAlways,.authorizedWhenInUse:manager.desiredAccuracy=kCLLocationAccuracyHundredMeters;manager.requestLocation()
+        case .authorizedAlways,.authorizedWhenInUse:
+            guard !requestedFix else { return }
+            requestedFix=true
+            manager.desiredAccuracy=kCLLocationAccuracyHundredMeters
+            manager.requestLocation()
         case .denied,.restricted:finishLocation(["error":"Location access was not allowed. Your draft is kept."])
         default:break
         }
     }
     func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) { requestAuthorizedLocation() }
     func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
-        guard let last=locations.last,last.horizontalAccuracy>=0,CLLocationCoordinate2DIsValid(last.coordinate),abs(last.timestamp.timeIntervalSinceNow)<120,last.timestamp>=locationStartedAt.addingTimeInterval(-5) else { return }
-        finishLocation(["latitude":last.coordinate.latitude,"longitude":last.coordinate.longitude,"accuracy":last.horizontalAccuracy,"timestamp":last.timestamp.timeIntervalSince1970*1000,"precision":manager.accuracyAuthorization == .fullAccuracy ? "full":"reduced"])
+        guard locationCompletion != nil,locationGeocoder == nil else { return }
+        guard let last=locations.last(where:{
+            $0.horizontalAccuracy.isFinite && $0.horizontalAccuracy>=0 &&
+                CLLocationCoordinate2DIsValid($0.coordinate) && abs($0.timestamp.timeIntervalSinceNow)<120 &&
+                (shouldResolvePlace || $0.timestamp>=locationStartedAt.addingTimeInterval(-5))
+        }) else {
+            finishLocation(["error":"A recent location could not be read."])
+            return
+        }
+        let precise=manager.accuracyAuthorization == .fullAccuracy
+        let fix: [String: Any] = [
+            "latitude":last.coordinate.latitude,"longitude":last.coordinate.longitude,
+            "accuracy":last.horizontalAccuracy,"timestamp":last.timestamp.timeIntervalSince1970*1000,
+            "precision":precise ? "full":"reduced"
+        ]
+        guard shouldResolvePlace else { finishLocation(fix);return }
+        let geocoder=CLGeocoder()
+        locationGeocoder=geocoder
+        locationTimeout?.cancel()
+        let timeout=DispatchWorkItem { [weak self] in self?.finishLocation(fix) }
+        locationTimeout=timeout
+        DispatchQueue.main.asyncAfter(deadline:.now()+4,execute:timeout)
+        geocoder.reverseGeocodeLocation(last) { [weak self] places,_ in
+            guard let self=self,self.locationGeocoder === geocoder else { return }
+            guard let mark=places?.first,let city=mark.locality ?? mark.administrativeArea else {
+                self.finishLocation(fix);return
+            }
+            var place=["city":city]
+            if precise,last.horizontalAccuracy<=1_000,let district=mark.subLocality,district != city {
+                place["district"]=district
+            }
+            var result=fix
+            result["place"]=place
+            self.finishLocation(result)
+        }
     }
-    func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) { finishLocation(["error":"Location could not be read. Your draft is kept."]) }
+    func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
+        guard locationCompletion != nil,locationGeocoder == nil else { return }
+        finishLocation(["error":"Location could not be read. Your draft is kept."])
+    }
     private func reminderID(_ id:String,workspace:String)->String { "tormie."+workspace+"."+id }
     func schedule(_ body:[String:Any],workspace:String,isCurrent:@escaping()->Bool,completion:@escaping([String:Any])->Void) {
         guard let id=body["reminderId"] as? String,UUID(uuidString:id) != nil,

@@ -97,6 +97,10 @@ test('synthetic integrated Web ↔ Mac account workspace acceptance ('+engineNam
         await page.locator('.feed-heading').getByRole('searchbox',{name:'Search Notes',exact:true}).waitFor();
       }
       await noteWriter(web).waitFor({state:'visible'});
+      const quietEntry=mac.getByRole('button',{name:'Write a note',exact:true});
+      await quietEntry.waitFor();
+      await noteWriter(mac).waitFor({state:'hidden'});
+      await quietEntry.click();
       await noteWriter(mac).waitFor({state:'visible'});
       for(const page of [web,mac]){
         assert.equal(await page.locator('.capture-tools').isVisible(),true);
@@ -104,8 +108,6 @@ test('synthetic integrated Web ↔ Mac account workspace acceptance ('+engineNam
       }
       await closeMacWriter();
       await noteWriter(mac).waitFor({state:'hidden'});
-      await openMacWriter();
-      await noteWriter(mac).waitFor({state:'visible'});
     }
     for(const page of [web,mac])await page.setViewportSize({width:1440,height:1000});
   });
@@ -146,7 +148,7 @@ test('synthetic integrated Web ↔ Mac account workspace acceptance ('+engineNam
     const full=await api('/records/'+note.id);assert.equal(full.record.text,exact);assert.equal(full.record.meta.source,'web');assert.equal(app.store.db.prepare('SELECT COUNT(*) AS total FROM runs').get().total,0);
   });
   await step('Mac scoped Notes edits inline to v2; Web inspector retains exact v1 and original bytes',async()=>{
-    assert.ok(note,'capture prerequisite');await close(mac);await mac.getByRole('button',{name:'Tags',exact:true}).click();await mac.getByRole('button',{name:'#parity, 1 notes',exact:true}).click();
+    assert.ok(note,'capture prerequisite');await close(mac);await mac.getByRole('button',{name:'Tags',exact:true}).click();await mac.getByRole('button',{name:'#parity, 1 note',exact:true}).click();
     const card=mac.locator('[data-record="'+note.id+'"]');await card.locator('.record-body').dblclick();
     const source=card.getByRole('button',{name:'Markdown source',exact:true});await source.waitFor();
     if(await source.getAttribute('aria-pressed')==='false')await source.click();
@@ -208,7 +210,7 @@ test('synthetic integrated Web ↔ Mac account workspace acceptance ('+engineNam
     for(const page of [web,mac])await close(page);
   });
   await step('common Chat attaches exact unsent v1, saves no-AI message, restores history and reaction on Mac',async()=>{
-    assert.ok(note,'capture prerequisite');await close(web);await web.getByRole('button',{name:'Tags',exact:true}).click();await web.getByRole('button',{name:'#parity, 1 notes',exact:true}).click();await web.locator('[data-record="'+note.id+'"] [data-card-menu]').click();await web.getByRole('menuitem',{name:'More',exact:true}).click();await web.getByRole('menuitem',{name:'Original and versions',exact:true}).click();await common(web).getByRole('combobox',{name:'Saved version'}).selectOption('1');
+    assert.ok(note,'capture prerequisite');await close(web);await web.getByRole('button',{name:'Tags',exact:true}).click();await web.getByRole('button',{name:'#parity, 1 note',exact:true}).click();await web.locator('[data-record="'+note.id+'"] [data-card-menu]').click();await web.getByRole('menuitem',{name:'More',exact:true}).click();await web.getByRole('menuitem',{name:'Original and versions',exact:true}).click();await common(web).getByRole('combobox',{name:'Saved version'}).selectOption('1');
     const before=(await api('/messages')).messages.length;await common(web).getByRole('button',{name:'Reference in conversation',exact:true}).click();await common(web).locator('.conversation-reference .sent-source').click();await common(web).getByRole('heading',{name:'Source · version 1'}).waitFor();assert.equal(await common(web).locator('.discussion-inspection p').textContent(),exact);await common(web).getByRole('button',{name:'Close details'}).click();assert.equal((await api('/messages')).messages.length,before);
     const message='  Synthetic shared chat 🪷\n\nOriginal version one.  ';await common(web).getByRole('textbox',{name:'Message',exact:true}).fill(message);await common(web).getByRole('button',{name:'Send',exact:true}).click();
     const history=async()=>(await api('/messages')).messages;
@@ -300,7 +302,7 @@ test('synthetic integrated Web ↔ Mac account workspace acceptance ('+engineNam
   });
   await step('Mac keeps cached originals readable offline and retains the explicit local workspace entrance',async()=>{
     await close(mac);const reject=route=>route.fulfill({status:503,json:{error:{message:'Synthetic service interruption'}}});await mac.route('**/api/shared/records?*',reject);await mac.reload();await mac.getByText('On this Mac · cached notes only',{exact:true}).waitFor();await mac.locator('[data-record="'+note.id+'"] .record-body').waitFor();assert.match(await mac.locator('[data-record="'+note.id+'"] .record-body').innerText(),/Mac v2/);await mac.unroute('**/api/shared/records?*',reject);await mac.evaluate(()=>window.dispatchEvent(new Event('online')));await mac.getByText('On this Mac · cached notes only',{exact:true}).waitFor({state:'hidden'});
-    const menu=mac.locator('.desktop-more');if(await menu.getAttribute('open')===null)await menu.locator('summary').click();await menu.locator('[data-desktop-route="local"]').click();await mac.getByRole('button',{name:'Account workspace',exact:true}).waitFor();assert.equal(await mac.locator('[data-desktop-application]').count(),0);assert.equal(await mac.locator('#app.common-desktop-root').count(),0);await mac.getByRole('button',{name:'Account workspace',exact:true}).click();await mac.locator('[data-desktop-application]').waitFor();
+    const menu=mac.locator('.desktop-more');if(await menu.getAttribute('open')===null)await menu.locator('summary').click();await menu.locator('[data-desktop-route="local"]').click();await mac.getByRole('heading',{name:'Agents',exact:true}).waitFor();assert.equal(await mac.locator('#app.common-desktop-root').count(),1);await mac.locator('#sidebar-nav-records').click();
   });
   await step('Account Notes filter in place on both hosts and the local Mac search still opens originals',async()=>{
     for(const page of [web,mac]){
@@ -334,9 +336,9 @@ test('synthetic integrated Web ↔ Mac account workspace acceptance ('+engineNam
     const menu=mac.locator('.desktop-more');
     if(await menu.getAttribute('open')===null)await menu.locator('summary').click();
     await menu.getByRole('menuitem',{name:'Local notes',exact:true}).click();
-    await mac.getByRole('button',{name:'Account workspace',exact:true}).waitFor();
+    await mac.getByRole('heading',{name:'Local notes',exact:true}).waitFor();
     await find();
-    await mac.getByRole('button',{name:'Account workspace',exact:true}).click();
+    await mac.locator('#sidebar-nav-records').click();
     await mac.locator('[data-desktop-application]').waitFor();
   });
   await step('the signed-in Mac opens an owned local Agent conversation directly and keeps details reachable',async()=>{
@@ -354,15 +356,17 @@ test('synthetic integrated Web ↔ Mac account workspace acceptance ('+engineNam
     try {
       await shortcut.click();
       await mac.getByRole('textbox',{name:'Reply to Synthetic local Pi',exact:true}).waitFor();
+      assert.equal(await mac.locator('[data-desktop-application] [data-desktop-local-pane]:visible').count(),1);
       const profile=mac.locator('.profile-header');
       assert.equal(await profile.count(),0);
       assert.equal(requests.filter(path=>path===`/api/agents/${agentId}/chat`).length,1);
       assert.equal(requests.some(path=>path==='/api/shared/conversation'),false);
       await mac.getByRole('button',{name:'Agent details',exact:true}).click();
       await profile.getByRole('heading',{name:'Synthetic local Pi',exact:true}).waitFor();
+      assert.equal(await mac.getByRole('button',{name:'Account workspace',exact:true}).count(),0);
     } finally {mac.off('request',observe);}
-    await mac.getByRole('button',{name:'Account workspace',exact:true}).click();
-    await mac.locator('[data-desktop-application]').waitFor();
+    await mac.locator('#sidebar-nav-records').click();
+    await mac.getByRole('region',{name:'Saved notes',exact:true}).waitFor();
   });
   await step('a Bug Inbox Space created on Web is readable and editable through the Mac account bridge', async () => {
     await web.locator('#sidebar-nav-spaces').click();

@@ -3,6 +3,11 @@ set -euo pipefail
 export MACOSX_DEPLOYMENT_TARGET=14.0
 source_root="$(cd "$(dirname "$0")" && pwd)"
 bundle_path="${1:-$source_root/../../outputs/Tormie Pi Prototype.app}"
+source_commit="$(git -C "$source_root" rev-parse --verify HEAD 2>/dev/null || true)"
+source_dirty=false
+if [[ -n "$source_commit" && -n "$(git -C "$source_root" status --porcelain --untracked-files=normal)" ]]; then
+  source_dirty=true
+fi
 node_path="$(command -v node)"
 uninstall_sources="$(mktemp -dt tormie-uninstaller)"
 trap 'rm -rf "$uninstall_sources"' EXIT
@@ -32,7 +37,7 @@ elif [[ -e "$bundle_path/Contents/Frameworks/Sparkle.framework" ]]; then
   echo 'Use a clean build bundle when switching updater configurations.' >&2
   exit 1
 fi
-swiftc -swift-version 5 -O ${sparkle_flags[@]+"${sparkle_flags[@]}"} -framework Cocoa -framework WebKit -framework AuthenticationServices -framework CoreLocation -framework UserNotifications "$source_root/MacLifecycleActions.swift" "$source_root/MacUpdates.swift" "$source_root/InstallationLifecycle.swift" "$source_root/TormieMac.swift" "$source_root/ShareCardExport.swift" "$source_root/NativeWorkspaceServices.swift" "$source_root/RecordWindows.swift" -o "$bundle_path/Contents/MacOS/TormiePiPrototype"
+swiftc -swift-version 5 -O ${sparkle_flags[@]+"${sparkle_flags[@]}"} -framework Cocoa -framework WebKit -framework Carbon -framework AuthenticationServices -framework CoreLocation -framework UserNotifications "$source_root/MacLifecycleActions.swift" "$source_root/MacUpdates.swift" "$source_root/InstallationLifecycle.swift" "$source_root/TormieMac.swift" "$source_root/MacShortcuts.swift" "$source_root/ShareCardExport.swift" "$source_root/NativeWorkspaceServices.swift" "$source_root/RecordWindows.swift" -o "$bundle_path/Contents/MacOS/TormiePiPrototype"
 swiftc -swift-version 5 -O -framework Security "$source_root/SessionVault.swift" -o "$bundle_path/Contents/Resources/TormieSessionVault"
 swiftc -swift-version 5 -O -parse-as-library -framework Cocoa "$source_root/UninstallHelper.swift" "$uninstall_sources/SystemPackageLifecycle.swift" -o "$bundle_path/Contents/Resources/TormieUninstall"
 cp "$source_root/"*.mjs "$source_root/pi-guard.ts" "$bundle_path/Contents/Resources/prototype/"
@@ -71,7 +76,7 @@ with TemporaryDirectory(prefix='tormie-icon-') as temp:
     subprocess.run(['iconutil','-c','icns',str(iconset),'-o',str(resources/'Tormie.icns')],check=True)
 PYICON
 cp "$source_root/../../design/assets/tormie/wave.png" "$bundle_path/Contents/Resources/prototype/web/wave.png"
-python3 - "$bundle_path" "$node_path" "$pi_path" "${TORMIE_PROTO_DATA:-}" "${TORMIE_SERVICE_URL:-https://api.tormie.com}" <<'PY'
+python3 - "$bundle_path" "$node_path" "$pi_path" "${TORMIE_PROTO_DATA:-}" "${TORMIE_SERVICE_URL:-https://api.tormie.com}" "$source_commit" "$source_dirty" <<'PY'
 import json, plistlib, sys
 from pathlib import Path
 bundle=Path(sys.argv[1])
@@ -82,7 +87,11 @@ if sys.argv[4]: runtime['data']=sys.argv[4]
 if os.environ.get('TORMIE_SESSION_NAMESPACE'): runtime['sessionNamespace']=os.environ['TORMIE_SESSION_NAMESPACE']
 (bundle/'Contents/Resources/runtime.json').write_text(json.dumps(runtime))
 with (bundle/'Contents/Info.plist').open('wb') as f:
-    plistlib.dump({'CFBundleName':'Tormie','CFBundleDisplayName':'Tormie','CFBundleIconFile':'Tormie.icns','CFBundleExecutable':'TormiePiPrototype','CFBundleIdentifier':'com.cubxxw.tormie.pi-prototype','CFBundleURLTypes':[{'CFBundleURLName':'com.cubxxw.tormie.records','CFBundleURLSchemes':['tormie']}],'CFBundleVersion':os.environ.get('TORMIE_MAC_BUILD','3'),'CFBundleShortVersionString':os.environ.get('TORMIE_MAC_VERSION','0.2.0'),'CFBundlePackageType':'APPL','LSMinimumSystemVersion':'14.0','NSHighResolutionCapable':True,'NSMicrophoneUsageDescription':'Record original audio when you choose voice capture.','NSCameraUsageDescription':'Record original video when you choose video capture.','NSLocationUsageDescription':'Add your current location to a note when you choose to.','NSAppTransportSecurity':{'NSAllowsLocalNetworking':True}},f)
+    info={'CFBundleName':'Tormie','CFBundleDisplayName':'Tormie','CFBundleIconFile':'Tormie.icns','CFBundleExecutable':'TormiePiPrototype','CFBundleIdentifier':'com.cubxxw.tormie.pi-prototype','CFBundleURLTypes':[{'CFBundleURLName':'com.cubxxw.tormie.records','CFBundleURLSchemes':['tormie']}],'CFBundleVersion':os.environ.get('TORMIE_MAC_BUILD','3'),'CFBundleShortVersionString':os.environ.get('TORMIE_MAC_VERSION','0.2.0'),'CFBundlePackageType':'APPL','LSMinimumSystemVersion':'14.0','NSHighResolutionCapable':True,'NSMicrophoneUsageDescription':'Record original audio when you choose voice capture.','NSCameraUsageDescription':'Record original video when you choose video capture.','NSLocationUsageDescription':'Add your current location to a note when you choose to.','NSAppTransportSecurity':{'NSAllowsLocalNetworking':True}}
+    if sys.argv[6]:
+        info['TormieSourceCommit'] = sys.argv[6]
+        info['TormieSourceDirty'] = sys.argv[7] == 'true'
+    plistlib.dump(info,f)
 PY
 if [[ ${#sparkle_flags[@]} -gt 0 ]]; then
   python3 "$source_root/../../scripts/release/macos/configure_update.py" "$bundle_path"

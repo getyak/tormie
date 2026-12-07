@@ -220,6 +220,9 @@ export function createDesktopWorkspace(options) {
     const nonmodal=Boolean(macDetail || side || workspacePage && (options.hostNavigation===true||innerWidth>=700));
     const mount = (side && options.getCardMount?.()) || document.body;
     if(mount!==document.body)alignFrame(mount.parentElement);
+    // Hide the page navigation before the dialog takes focus. Otherwise the first stop is a
+    // navigation button that is hidden immediately, and keyboard focus is lost with it.
+    dialog.querySelector('nav').hidden=options.hostNavigation===true||next==='settings'||side||workspacePage&&innerWidth>=700;
     if(!dialog.open || dialog.parentElement!==mount || nonmodal===dialog.matches(':modal')){
       dialog.close();
       if(dialog.parentElement!==mount)mount.append(dialog);
@@ -229,7 +232,7 @@ export function createDesktopWorkspace(options) {
     if(side){back.innerHTML=icon('left',16);back.append(asking?'Back to Notes':'Back to note');}else back.textContent='Close';
     back.setAttribute('aria-label',side?(asking?'Back to Notes':'Back to note'):'Close workspace');
     if(owner!==expected){close();throw new Error('The account changed. Reopen your workspace.');}
-    dialog.setAttribute('aria-busy','true');dialog.dataset.workspaceKind=next;dialog.setAttribute('aria-label',next==='settings'?'Settings':related?'Related notes':side?(asking?'Ask AI':'Note discussion'):'Tormie workspace');dialog.querySelector('[data-workspace-title]').textContent=next==='settings'?'Settings':workspacePage?'Conversations':'Tormie';dialog.querySelector('nav').hidden=options.hostNavigation===true||next==='settings'||side||workspacePage&&innerWidth>=700;
+    dialog.setAttribute('aria-busy','true');dialog.dataset.workspaceKind=next;dialog.setAttribute('aria-label',next==='settings'?'Settings':related?'Related notes':side?(asking?'Ask AI':'Note discussion'):'Tormie workspace');dialog.querySelector('[data-workspace-title]').textContent=next==='settings'?'Settings':workspacePage?'Conversations':'Tormie';
     if(controllerKey!==nextKey){disposeController();controllerKey=nextKey;content.innerHTML='<p role="status">Opening…</p>';}
     dialog.querySelectorAll('[data-workspace-page]').forEach(button=>button.setAttribute('aria-current',button.dataset.workspacePage===next?'page':'false'));
     dialog.querySelector('[data-workspace-signout]').hidden=true;
@@ -265,7 +268,7 @@ export function createDesktopWorkspace(options) {
       if(token!==generation||owner!==fingerprint(getIdentity()))return;
       const mount=document.createElement('section');content.replaceChildren(mount);
       if(next==='conversation')mount.className='workspace-conversation-panel';
-      controller=create({...common,...(annotationSource?{draftKey:nextKey,annotationSource,heading:'Annotation'}:{}),root:mount,assetURL:options.assetURL,capabilities:typeof options.capabilities==='function'?options.capabilities():options.capabilities,linkProvider,scheduleReminder,cancelReminder});
+      controller=create({...common,...(annotationSource?{draftKey:nextKey,annotationSource,heading:'Annotation'}:{}),root:mount,assetURL:options.assetURL,readLocalOriginal:options.readLocalOriginal,saveLocalEdit:options.saveLocalEdit,readLocalChat:options.readLocalChat,capabilities:typeof options.capabilities==='function'?options.capabilities():options.capabilities,linkProvider,scheduleReminder,cancelReminder});
     }
     await controller.open(next==='annotation'?{}:detail);
     if(token!==generation||owner!==fingerprint(getIdentity()))return;

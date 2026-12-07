@@ -1,5 +1,6 @@
 import https from 'node:https';
 import http from 'node:http';
+import zlib from 'node:zlib';
 
 export const defaultServiceOrigin = 'https://api.tormie.com';
 export class ServiceError extends Error {
@@ -36,7 +37,7 @@ export function serviceOrigin(value) {
   return url.origin;
 }
 
-export function serviceRequest(origin, path, { method = 'GET', body, token, owner, receipt, signal, binary = false, streaming = false, range, ifNoneMatch, chatTools = false, filename, contentType, sha256 } = {}) {
+export function serviceRequest(origin, path, { method = 'GET', body, token, owner, receipt, signal, binary = false, streaming = false, range, ifNoneMatch, chatTools = false, filename, contentType, sha256, timeout } = {}) {
   if (!/^[a-z][a-z0-9_/-]*(?:\?[^#]*)?$/i.test(path)) return Promise.reject(new Error('Invalid service path.'));
   const url = new URL('/api/v1/' + path, serviceOrigin(origin));
   const raw = Buffer.isBuffer(body) || body instanceof Uint8Array;
@@ -44,6 +45,9 @@ export function serviceRequest(origin, path, { method = 'GET', body, token, owne
   if (bytes?.length > 32 * 1024 * 1024) return Promise.reject(new ServiceError(413, 'too_large', 'Choose an original file up to 32 MB.'));
   return new Promise((resolve, reject) => {
     const headers = { Accept: binary ? '*/*' : 'application/json', 'X-Tormie-Client': 'macos' };
+    // Compressed transfers cut large note pages by about four times on slow links.
+    // Streamed originals keep their exact bytes and ranges, so they are never negotiated.
+    if (!streaming) headers['Accept-Encoding'] = 'gzip, deflate, br';
     if (bytes) { headers['Content-Type'] = raw ? (contentType || 'application/octet-stream') : 'application/json'; headers['Content-Length'] = bytes.length; }
     if (raw && filename !== undefined) headers['X-Filename'] = filename;
     if (raw && sha256 !== undefined) headers['X-Content-SHA256'] = sha256;
@@ -61,8 +65,19 @@ export function serviceRequest(origin, path, { method = 'GET', body, token, owne
         resolve({stream:response,status:response.statusCode,type:response.headers['content-type']||'application/octet-stream',headers:safe});return;
       }
       const chunks = []; let length = 0; const limit = binary ? 32 * 1024 * 1024 : 16 * 1024 * 1024;
-      response.on('data', chunk => { length += chunk.length; if (length > limit) { request.destroy(new ServiceError(413, 'too_large', 'This response is too large to open here.')); return; } chunks.push(chunk); });
-      response.on('end', () => {
+      const encoding = String(response.headers['content-encoding'] || '').trim().toLowerCase();
+      let source = response;
+      if (encoding && encoding !== 'identity' && response.statusCode !== 304) {
+        source = encoding === 'gzip' || encoding === 'x-gzip' ? zlib.createGunzip()
+          : encoding === 'deflate' ? zlib.createInflate()
+          : encoding === 'br' ? zlib.createBrotliDecompress()
+          : null;
+        if (!source) { request.destroy(new ServiceError(502, 'invalid_response', 'The service returned an unreadable response.')); return; }
+        response.on('error', error => { source.destroy(error); });
+        response.pipe(source);
+      }
+      source.on('data', chunk => { length += chunk.length; if (length > limit) { request.destroy(new ServiceError(413, 'too_large', 'This response is too large to open here.')); return; } chunks.push(chunk); });
+      source.on('end', () => {
         const data = Buffer.concat(chunks);
         if (response.statusCode >= 300 && response.statusCode < 400) { reject(new ServiceError(502, 'redirect_rejected', 'The service unexpectedly redirected this request.')); return; }
         if (response.statusCode < 200 || response.statusCode >= 300) {
@@ -75,9 +90,10 @@ export function serviceRequest(origin, path, { method = 'GET', body, token, owne
         if (binary) { resolve({ bytes: data, type: response.headers['content-type'] || 'application/octet-stream' }); return; }
         try { resolve(JSON.parse(data.toString('utf8'))); } catch { reject(new ServiceError(502, 'invalid_response', 'The service returned an unreadable response.')); }
       });
-      response.on('error', reject);
+      source.on('error', error => reject(error instanceof ServiceError ? error : new ServiceError(502, 'invalid_response', 'The service returned an unreadable response.')));
+      if (source === response) response.on('error', reject);
     });
-    request.setTimeout(binary ? 30000 : 15000, () => request.destroy(new ServiceError(503, 'connection_timeout', 'The connection is taking longer than expected. Your saved records remain here.')));
+    request.setTimeout(Number.isSafeInteger(timeout) && timeout > 0 ? timeout : binary ? 30000 : 15000, () => request.destroy(new ServiceError(503, 'connection_timeout', 'The connection is taking longer than expected. Your saved records remain here.')));
     request.on('error', reject); if (bytes) request.write(bytes); request.end();
   });
 }

@@ -2,7 +2,8 @@
 .capture-media { min-width: 0; }
 .capture-media-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .capture-media-controls button { min-height: 36px; }
-.capture-media-controls label { display: inline-flex; align-items: center; gap: 4px; font-size: 13px; }
+.capture-media-live-text { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.capture-media-live-text span { font-size: 12px; color: var(--muted, #66736b); }
 .capture-media-status { font-size: 13px; color: var(--muted, #66736b); overflow-wrap: anywhere; }
 .capture-media-originals { display: grid; gap: 12px; padding: 0; list-style: none; }
 .capture-media-originals:empty { display: none; }
@@ -14,3 +15,278 @@
 .capture-media-originals small { flex-basis: 100%; color: var(--muted, #66736b); font-size: 12px; }
 .capture-media-transcript { flex-basis: 100%; white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; }
 .capture-media button:focus-visible, .capture-media a:focus-visible, .capture-media input:focus-visible { outline: 2px solid var(--action, #375a4b); outline-offset: 3px; }
+
+/* The recorder opens within the original microphone slot. The editor and feed
+   stay put while the state, sound level and cancellation live by the pointer. */
+.capture-voice-slot {
+  --voice-control: 32px;
+  --voice-ease: cubic-bezier(.2, .74, .24, 1);
+  --voice-record-red: light-dark(#ad3c34, #ffaaa0);
+  position: relative;
+  flex: 0 0 var(--voice-control);
+  block-size: var(--voice-control);
+  min-inline-size: 0;
+}
+:is(#app,#application).common-desktop-root .capture-tools .capture-voice-slot .capture-mic {
+  width: var(--voice-control);
+  height: var(--voice-control);
+  touch-action: none;
+  -webkit-touch-callout: none;
+  user-select: none;
+  border-radius: 50%;
+  transition: transform 125ms var(--voice-ease), background-color 125ms, opacity 110ms;
+}
+:is(#app,#application).common-desktop-root .capture-media-tools[data-voice-pressed] .capture-voice-slot .capture-mic {
+  background: var(--desktop-hover, #ebeeeb);
+  transform: scale(.9);
+}
+.capture-voice-slot[data-active] .capture-mic { opacity: 0; }
+:is(#app,#application).common-desktop-root .capture-footer:has(.capture-voice-slot[data-active]) { flex-wrap: nowrap; }
+.capture-tools:has(.capture-voice-slot[data-active]) {
+  flex: 1 1 0;
+  min-inline-size: 0;
+}
+.capture-tools:has(.capture-voice-slot[data-active]) .capture-media-tools {
+  flex: 1 1 auto;
+  min-inline-size: 0;
+}
+.capture-tools:has(.capture-voice-slot[data-active]) .capture-more-tools { display: none; }
+.capture-voice-slot[data-active] { flex: 1 1 172px; max-inline-size: 172px; }
+
+.capture-recording-panel {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  display: grid;
+  grid-template-columns: var(--voice-control) auto minmax(0, 1fr) var(--voice-control);
+  align-items: center;
+  box-sizing: border-box;
+  min-width: 0;
+  border-radius: 19px;
+  background: color-mix(in srgb, var(--ink, #28312a) 5.5%, var(--paper, #fff));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ink, #28312a) 9%, transparent);
+  color: var(--ink, #28312a);
+  clip-path: inset(0 calc(100% - var(--voice-control)) 0 0 round 19px);
+  visibility: hidden;
+  opacity: 0;
+  pointer-events: none;
+  transition: clip-path 210ms var(--voice-ease), opacity 125ms ease, visibility 0s linear 125ms;
+}
+.capture-voice-slot[data-active] .capture-recording-panel {
+  visibility: visible;
+  opacity: 1;
+  clip-path: inset(0 round 19px);
+  pointer-events: auto;
+  transition-delay: 0s;
+}
+.capture-voice-slot[data-state="pending"] .capture-recording-panel {
+  grid-template-columns: minmax(0, 1fr) var(--voice-control);
+}
+.capture-mic-access {
+  overflow: hidden;
+  padding-inline-start: 10px;
+  color: var(--secondary, #526057);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.capture-recording-clock {
+  padding-inline: 3px 6px;
+  font-size: 12px;
+  font-weight: 550;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.capture-input-meter {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: clamp(1px, 4%, 3px);
+  min-width: 0;
+  height: 18px;
+  overflow: hidden;
+  color: var(--voice-record-red, #ad3c34);
+}
+.capture-input-meter i {
+  flex: 0 1 2px;
+  min-width: 1px;
+  height: 16px;
+  border-radius: 2px;
+  background: currentColor;
+  opacity: calc(.3 + .7 * var(--input-level, 0));
+  transform: scaleY(calc(.16 + .84 * var(--input-level, 0)));
+  transition: transform 120ms linear, opacity 120ms linear;
+}
+:is(#app,#application).common-desktop-root .capture-recording-panel :is(.capture-finish-recording,.capture-cancel-recording) {
+  display: grid;
+  place-items: center;
+  width: var(--voice-control);
+  height: var(--voice-control);
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  flex: none;
+}
+:is(#app,#application).common-desktop-root .capture-recording-panel .capture-finish-recording { color: var(--voice-record-red, #ad3c34); }
+.capture-finish-recording svg rect { fill: currentColor; stroke: none; }
+:is(#app,#application).common-desktop-root .capture-recording-panel .capture-cancel-recording { color: var(--secondary, #526057); }
+:is(#app,#application).common-desktop-root .capture-recording-panel .capture-finish-recording:hover,
+:is(#app,#application).common-desktop-root .capture-recording-panel .capture-cancel-recording:is(:hover,[data-armed]) {
+  background: color-mix(in srgb, var(--voice-record-red, #ad3c34) 12%, transparent);
+  color: var(--voice-record-red, #ad3c34);
+}
+.capture-recording-panel button:focus-visible { outline-offset: -3px; }
+.capture-status-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.capture-media-originals .capture-audio-draft {
+  flex: 0 0 min(280px, 100%);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: start;
+  gap: 0;
+  max-width: 292px;
+  padding: 1px 3px;
+  border: 1px solid color-mix(in srgb, var(--ink, #28312a) 9%, transparent);
+  border-radius: 17px;
+  background: color-mix(in srgb, var(--ink, #28312a) 3.5%, var(--paper, #fff));
+}
+.capture-audio-draft[data-entering] { animation: capture-audio-arrive 170ms cubic-bezier(.2, .74, .24, 1) both; }
+@keyframes capture-audio-arrive {
+  from { opacity: .45; transform: translateY(3px); }
+}
+.capture-audio-draft .voice-player { margin: 0; color: var(--secondary, #526057); }
+.capture-audio-draft .voice-controls { gap: 6px; }
+.capture-audio-draft .voice-play {
+  display: grid;
+  place-items: center;
+  color: var(--ink, #28312a);
+  background: transparent;
+  min-width: 34px;
+  min-height: 40px;
+  border-radius: 12px;
+  font-size: 0;
+}
+.capture-audio-draft .voice-play::before {
+  width: 9px;
+  height: 10px;
+  margin-inline-start: 2px;
+  content: "";
+  background: currentColor;
+  clip-path: polygon(0 0, 100% 50%, 0 100%);
+}
+.capture-audio-draft .voice-play[data-playing]::before {
+  width: 8px;
+  margin-inline-start: 0;
+  background: linear-gradient(90deg, currentColor 0 35%, transparent 35% 65%, currentColor 65%);
+  clip-path: none;
+}
+.capture-audio-draft .voice-play:hover { background: var(--desktop-hover, #ebeeeb); }
+.capture-audio-draft .voice-timeline { min-width: 18px; height: 40px; }
+.capture-audio-draft .voice-timeline::before,
+.capture-audio-draft .voice-timeline::after {
+  position: absolute;
+  content: "";
+  inset: 50% 0 auto;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--ink, #28312a);
+}
+.capture-audio-draft .voice-timeline::before { opacity: .21; }
+.capture-audio-draft .voice-timeline::after { right: auto; width: var(--voice-progress, 0%); opacity: .75; }
+.capture-audio-draft .voice-timeline :is(canvas, .voice-playhead, .voice-hoverhead) { display: none; }
+.capture-audio-draft .voice-time { font-variant-numeric: tabular-nums; }
+.capture-media-originals .capture-audio-draft > button {
+  display: grid;
+  place-items: center;
+  width: 33px;
+  height: 40px;
+  padding: 0;
+  border: 0;
+  border-radius: 12px;
+  background: transparent;
+  color: var(--secondary, #526057);
+}
+.capture-media-originals .capture-audio-draft > button:is(:hover,[aria-expanded="true"]) {
+  background: var(--desktop-hover, #ebeeeb);
+}
+.capture-audio-draft .capture-audio-options { position: relative; }
+.capture-audio-draft[data-transcription-requested] .capture-audio-options::after {
+  position: absolute;
+  inset: 9px 8px auto auto;
+  content: "";
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--accent, #375a4b);
+}
+.capture-audio-actions[hidden] { display: none; }
+.capture-audio-actions {
+  grid-column: 1 / -1;
+  grid-row: 2;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 5px;
+  padding: 3px 5px;
+  border-top: 1px solid var(--hairline, #e3e8e3);
+}
+.capture-audio-actions :is(button, a) {
+  display: inline-flex;
+  align-items: center;
+  min-height: 36px;
+  padding: 0 6px;
+  border: 0;
+  background: transparent;
+  color: var(--accent, #375a4b);
+  font-size: 12px;
+}
+.capture-audio-actions button[aria-disabled="true"] { color: var(--secondary, #526057); }
+.capture-audio-draft .capture-media-transcript { grid-column: 1 / -1; padding: 4px 8px; }
+.capture-media-originals:not(:has(> :not(.capture-audio-draft))) { margin-block: 4px; }
+@media (pointer: coarse) {
+  .capture-voice-slot { --voice-control: 44px; }
+  .capture-audio-draft .voice-play { min-width: 44px; min-height: 44px; }
+  .capture-media-originals .capture-audio-draft > button { width: 44px; height: 44px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .capture-audio-draft[data-entering] { animation: none; }
+  .capture-recording-panel,
+  :is(#app,#application).common-desktop-root .capture-tools .capture-voice-slot .capture-mic,
+  .capture-input-meter i { transition: none; }
+  .capture-input-meter i { opacity: .3; transform: scaleY(.16); }
+}
+
+.capture-live-words {
+  margin: 7px 0 2px;
+  max-width: 40rem;
+  max-block-size: 3.2em;
+  overflow-y: auto;
+  padding-inline: 5px;
+  overscroll-behavior: contain;
+  color: var(--secondary, #526057);
+  font-size: .875rem;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.capture-audio-draft .capture-media-transcript {
+  grid-row: 1;
+  padding: 7px 10px 3px;
+  font-size: 13px;
+  line-height: 1.55;
+  max-block-size: 6.3rem;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.capture-audio-draft:has(.capture-media-transcript:not([hidden])) > :is(.voice-player, button) { grid-row: 2; }
+.capture-audio-draft:has(.capture-media-transcript:not([hidden])) > .capture-audio-actions { grid-row: 3; }

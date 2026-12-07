@@ -90,6 +90,25 @@ async function openAgent(page){
  await page.getByRole('heading',{name:'With Tormie',exact:true}).waitFor();
  await page.waitForFunction(()=>document.querySelector('.conversation-composer textarea')?.matches(':enabled'));
 }
+test('Mac account Chat passes both directory scopes through its signed-in bridge',async t=>{
+ const {page,app,user}=await fixture(t,chromium,{mac:true});
+ const note=app.store.createRecord(user.id,{text:'Synthetic original for directory'},randomUUID());
+ const topic=app.agents.contexts.topic(user.id,'tormie',{title:'Synthetic Mac side chat'});
+ const card=app.agents.contexts.card(user.id,'tormie',{record_id:note.id,version:1},'card','Synthetic Mac note discussion');
+ app.store.insertMessage(user.id,{conversation_id:topic.id,text:'Synthetic chat'},'user');
+ app.store.insertMessage(user.id,{conversation_id:card.id,text:'Synthetic discussion'},'user');
+ await openAgent(page);
+ const drawer=page.locator('.conversation-directory');
+ const ordinary=drawer.getByRole('button',{name:topic.title,exact:true});
+ const discussion=drawer.getByRole('button',{name:card.title,exact:true});
+ await page.getByRole('button',{name:'Side chats',exact:true}).click();
+ await ordinary.waitFor();
+ assert.equal(await discussion.count(),0);
+ await drawer.getByRole('button',{name:'Note discussions',exact:true}).click();
+ await discussion.waitFor();
+ assert.equal(await ordinary.count(),0);
+});
+
 for(const engine of [chromium,webkit]){
  test(`${engine.name()}: PRODUCT-24 review card cancels or saves exact edited words once after a failed request`,{timeout:50000},async t=>{
   const proposed='Synthetic draft with the proposed comparison.';
@@ -184,6 +203,11 @@ for(const [engine,mac] of [[chromium,false],[webkit,true]]){
    text:`Synthetic architecture field note ${index}. ${'A longer note for stable pagination. '.repeat(4)}${tag}`,
    tags:[tag],captured_at:new Date(Date.UTC(2026,10,11,0,index)).toISOString()},randomUUID()));
   const recordsRoute=mac?'/api/shared/records':'/api/v1/records';
+  const pages=[];
+  page.on('response',response=>{
+   const url=new URL(response.url());
+   if(url.pathname===recordsRoute&&url.searchParams.has('cursor')&&url.searchParams.get('q')===scope)pages.push(response.status());
+  });
   await context.route('**'+recordsRoute+'?*',route=>{
    const url=new URL(route.request().url());
    if(url.searchParams.get('q')===scope)url.searchParams.set('limit','20');
@@ -202,6 +226,7 @@ for(const [engine,mac] of [[chromium,false],[webkit,true]]){
    return {number:node.textContent,record_id,version,coordinate,source_hash};
   }));
   await searchNotes();await cards.nth(19).waitFor();
+  if(mac)await page.locator('[data-note-cache]').waitFor({state:'hidden'});
   assert.equal(await cards.count(),20);
   await open();
   await pane.getByRole('textbox',{name:'Message',exact:true}).fill('Explain these architecture decisions.');
@@ -221,14 +246,11 @@ for(const [engine,mac] of [[chromium,false],[webkit,true]]){
   await page.locator(`[data-record="${filler[0].id}"] [data-record-tag]`).click();
   await page.waitForFunction(tag=>document.querySelector('[data-note-filter-status]').textContent.includes(tag),tag);
   await page.waitForFunction(id=>document.querySelector('#saved-notes [data-record]')?.dataset.record===id,filler[0].id);
+  if(mac)await page.locator('[data-note-cache]').waitFor({state:'hidden'});
   assert.equal(await cards.count(),20);
-  const continuation=page.waitForResponse(response=>{
-   const url=new URL(response.url());
-   return url.pathname===recordsRoute&&url.searchParams.has('cursor')&&url.searchParams.get('q')===scope;
-  });
   await feed.evaluate(node=>{node.scrollTop=node.scrollHeight;});
-  assert.equal((await continuation).status(),200);
   await cards.nth(25).waitFor({state:'attached'});
+  assert.ok(pages.includes(200),'the continuation was read successfully');
   assert.equal(await cards.count(),26);
   assert.deepEqual(await cards.evaluateAll(nodes=>nodes.map(node=>node.dataset.record)),filler.map(record=>record.id));
   await open();await links.nth(1).waitFor({state:'attached'});assert.deepEqual(await citations(),expected);
@@ -243,15 +265,19 @@ for(const [engine,mac] of [[chromium,false],[webkit,true]]){
    const link=links.nth(index);
    await link.hover();
    await preview.getByText(text,{exact:true}).waitFor();
-   await page.keyboard.press('Escape');
-   await preview.waitFor({state:'hidden'});
-   assert.equal(await viewport.evaluate(node=>node.scrollTop),position);
-   await link.click();
+   if(index===0)await preview.getByRole('button',{name:'Open cited version',exact:true}).click();
+   else{
+    await page.keyboard.press('Escape');
+    await preview.waitFor({state:'hidden'});
+    assert.equal(await viewport.evaluate(node=>node.scrollTop),position);
+    await link.click();
+   }
    await pane.getByRole('heading',{name:'Source · version 1',exact:true}).waitFor();
    await pane.locator('.discussion-source-text').getByText(text,{exact:true}).waitFor();
    await pane.getByRole('button',{name:/Close details|Back to discussion/}).click();
    await pane.getByRole('heading',{name:'Source · version 1',exact:true}).waitFor({state:'hidden'});
    assert.equal(await viewport.evaluate(node=>node.scrollTop),position);
+   await preview.waitFor({state:'hidden'});
   }
   assert.equal(providerCalls,1);
  });
@@ -708,6 +734,58 @@ for(const engine of [chromium,webkit]){
   await page.locator('#sidebar-more-toggle').click();await menu.getByRole('menuitem',{name:'Chat',exact:true}).click();await page.getByRole('heading',{name:'With Tormie',exact:true}).waitFor();await page.locator('#sidebar-more-toggle').click();await menu.waitFor();const settings=page.getByRole('menuitem',{name:'Settings',exact:true});assert.equal(await settings.evaluate(n=>document.elementFromPoint(n.getBoundingClientRect().x+10,n.getBoundingClientRect().y+10)?.closest('[role=menuitem]')===n),true,'menu remains above the conversation page');await settings.click();await page.getByRole('dialog',{name:'Settings',exact:true}).waitFor();
   await page.getByRole('button',{name:'Close workspace',exact:true}).click();
   assert.equal(await capture.innerText(),'Synthetic writing remains while browsing menus');
+ });
+ test(`${engine.name()}: the side chat drawer keeps note discussions out of ordinary chat`,async t=>{
+  const {page,app,user,origin}=await fixture(t,engine);
+  const record=app.store.createRecord(user.id,{text:'Synthetic draft source'},randomUUID());
+  const session=app.store.issueSession(user.id);
+  const post=(path,data)=>page.request.post(origin+'/api/v1'+path,{
+   headers:{Authorization:'Bearer '+session.token,'Idempotency-Key':randomUUID()},data
+  });
+  const topicResponse=await post('/conversations',{kind:'topic',title:'Synthetic team chat'});
+  assert.equal(topicResponse.status(),201);
+  const {conversation:topic}=await topicResponse.json();
+  assert.equal((await post('/messages',{conversation_id:topic.id,text:'Synthetic chat text',request_ai:false})).status(),201);
+  const researchResponse=await post('/conversations',{kind:'topic',title:'Synthetic research history'});
+  assert.equal(researchResponse.status(),201);
+  const {conversation:research}=await researchResponse.json();
+  const researchMessage=await post('/messages',{conversation_id:research.id,text:'Synthetic research question',request_ai:false});
+  assert.equal(researchMessage.status(),201);
+  const {message:question}=await researchMessage.json();
+  (await import('../helpers/privacy.mjs')).grantSyntheticProcessing(app,user.id);
+  app.runs.insert(user.id,{kind:'conversation',conversation_id:research.id,message_id:question.id,note_research:true,note_research_session:true});
+  const response=await post('/messages',{text:'Synthetic note discussion question',
+   card_context:{record_id:record.id,version:1},request_ai:false});
+  assert.equal(response.status(),201);
+  const {conversation:note}=await response.json();
+  await openAgent(page);
+  const editor=page.getByRole('textbox',{name:'Message',exact:true});
+  await editor.fill('Synthetic main draft stays');
+  await page.getByRole('button',{name:'Side chats',exact:true}).click();
+  const drawer=page.locator('.conversation-directory');
+  await drawer.getByRole('button',{name:topic.title,exact:true}).waitFor();
+  assert.equal(await drawer.getByRole('button',{name:note.title,exact:true}).count(),0);
+  assert.equal(await drawer.getByRole('button',{name:research.title,exact:true}).count(),0);
+  const scope=drawer.getByRole('group',{name:'Conversation type'});
+  assert.equal(await scope.getByRole('button',{name:'Chats',exact:true}).getAttribute('aria-pressed'),'true');
+  const notes=scope.getByRole('button',{name:'Note discussions',exact:true});
+  await notes.click();
+  const discussion=drawer.getByRole('button',{name:note.title,exact:true});
+  await discussion.waitFor();
+  assert.equal(await notes.getAttribute('aria-pressed'),'true');
+  assert.equal(await drawer.getByRole('button',{name:topic.title,exact:true}).count(),0);
+  assert.equal(await editor.inputValue(),'Synthetic main draft stays');
+  await discussion.click();
+  await page.locator('.message-scroller').getByText('Synthetic note discussion question',{exact:true}).waitFor();
+  await page.waitForFunction(title=>document.activeElement?.matches('.chat-identity h2')&&document.activeElement.textContent===title,note.title);
+  await page.getByRole('button',{name:'Side chats',exact:true}).click();
+  await notes.click();
+  await drawer.getByRole('button',{name:research.title,exact:true}).click();
+  await page.getByText('Synthetic research question',{exact:true}).waitFor();
+  await page.getByText('Notes research history',{exact:true}).waitFor();
+  assert.equal(await editor.count(),0);
+  await page.getByRole('button',{name:'Back to main chat',exact:true}).click();
+  await page.waitForFunction(()=>document.querySelector('.conversation-composer textarea')?.value==='Synthetic main draft stays');
  });
  test(`${engine.name()}: the main chat keeps side chats out of the way and retains a side-chat draft`,async t=>{
   const {page,app}=await fixture(t,engine);await openAgent(page);

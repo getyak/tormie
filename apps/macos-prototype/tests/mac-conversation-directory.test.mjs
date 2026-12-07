@@ -12,6 +12,16 @@ test('Mac directory separates transient work, local archive and durable owner/lo
  thread.archived=true;assert.deepEqual(localRows(state,'Archived','').map(r=>r.id),['same']);
 });
 
+test('Mac chat directory groups local note discussions without hiding direct chats with note references',()=>{
+ const message={role:'user',text:'Synthetic question'};
+ const direct={id:'direct',agentId:'pi',direct:true,recordId:'reference',messages:[message]};
+ const note={id:'note',agentId:'pi',recordId:'original',messages:[message]};
+ const state={account:{origin:'https://example.invalid',userId:'owner'},threads:[direct,note],runs:[]};
+ assert.deepEqual(localRows(state,'All','','chat').map(row=>row.id),['direct']);
+ assert.deepEqual(localRows(state,'All','','notes').map(row=>row.id),['note']);
+ assert.deepEqual(localRows(state,'All','').map(row=>row.id),['note','direct']);
+});
+
 test('Mac account work keeps the Agent, CID and attached transcript through result and message source buttons',async t=>{
  const {fixture}=await import('./helpers/mac-surface.mjs');
  const {page,state,errors}=await fixture(t,undefined,{signedIn:true});

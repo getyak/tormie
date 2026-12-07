@@ -21,36 +21,90 @@ export function createMacDeviceRequest({getIdentity}) {
   };
 }
 
-// The native cache remains a host-owned, explicitly labelled read fallback.
-export function createMacNoteReader({getIdentity,request}) {
- return async ({query='',tag='',from='',before='',sort='newest',cursor=null,signal,identity=getIdentity(),knownRevision})=>{
-  const params=new URLSearchParams({limit:'50',sort});if(query){params.set('q',query);params.set('match','keywords');}if(tag)params.set('tag',tag);if(cursor)params.set('cursor',cursor);
-  if(from)params.set('captured_from',from);
-  if(before)params.set('captured_before',before);
-  if(knownRevision&&!cursor)params.set('if_revision',knownRevision);
-  if(!cursor?.startsWith('device:')){
-   try{
-    const result=await request('/records?'+params,{identity,signal});
-    if(hasSortScope(result,sort)&&((!from&&!before)||(result.capture_scope?.from===(from||null)&&result.capture_scope?.before===(before||null))))return result;
-    if(cursor)throw changed();
-   }catch(error){
-    if(error.name==='AbortError'||error.status&&error.status<500||cursor)throw error;
-   }
-  }
+export function createMacLibraryReader({ getIdentity }) {
+  return async ({ query = '', type = '', entityID = '', identity, signal }) => {
+    const params = new URLSearchParams({ q: query, type, entity: entityID });
+    const { data } = await hostRequest('/api/library/local-browse?' + params, { identity, getIdentity, signal });
+    return data;
+  };
+}
+
+function noteListParams({query='',tag='',from='',before='',sort='newest'}={}) {
+ const params=new URLSearchParams({sort});
+ if(query){params.set('q',query);params.set('match','keywords');}
+ if(tag)params.set('tag',tag);
+ if(from)params.set('captured_from',from);
+ if(before)params.set('captured_before',before);
+ return params;
+}
+
+export function createMacLocalNoteReader({getIdentity}) {
+ return async ({query='',tag='',from='',before='',sort='newest',cursor=null,signal,identity=getIdentity()})=>{
   let offset=0,revision;
-  if(cursor){let scope;try{scope=JSON.parse(decodeURIComponent(cursor.slice(7)));}catch{throw changed();}if(scope.query!==query||scope.tag!==tag||scope.from!==from||scope.before!==before||(scope.sort||'newest')!==sort||!Number.isSafeInteger(scope.offset))throw changed();({offset,revision}=scope);}
-  const local=new URLSearchParams({offset:String(offset),q:query,match:'keywords',sort});if(tag)local.set('tag',tag);
-  if(from)local.set('captured_from',from);
-  if(before)local.set('captured_before',before);
-  const result=await hostRequest('/api/records/page?'+local,{identity,getIdentity,signal});if(revision!==undefined&&revision!==result.revision)throw Object.assign(new Error('Cached notes changed. Refresh before continuing.'),{status:409});
+  if(cursor){
+   let scope;
+   try{scope=JSON.parse(decodeURIComponent(cursor.slice(7)));}catch{throw changed();}
+   if(scope.query!==query||scope.tag!==tag||scope.from!==from||scope.before!==before||(scope.sort||'newest')!==sort||!Number.isSafeInteger(scope.offset))throw changed();
+   ({offset,revision}=scope);
+  }
+  const local=noteListParams({query,tag,from,before,sort});
+  local.set('offset',String(offset));
+  const result=await hostRequest('/api/records/page?'+local,{identity,getIdentity,signal});
+  if(revision!==undefined&&revision!==result.revision)throw Object.assign(new Error('Cached notes changed. Refresh before continuing.'),{status:409});
   return {records:result.records.map(record=>({...record,captured_at:record.captured_at||record.capturedAt||record.createdAt})),cached:true,sort_scope:result.sort_scope,tag_scope:tag||null,capture_scope:result.capture_scope,total:result.total,next_cursor:result.nextOffset===null?null:'device:'+encodeURIComponent(JSON.stringify({offset:result.nextOffset,revision:result.revision,query,tag,from,before,sort}))};
  };
 }
 
-async function hostRequest(path,{method='GET',body,headers={},identity,snapshot=bound(identity),getIdentity,signal}={}) {
+export function createMacNoteReader({getIdentity,request,readLocal=createMacLocalNoteReader({getIdentity})}) {
+ return async ({query='',tag='',from='',before='',sort='newest',cursor=null,signal,identity=getIdentity(),knownRevision})=>{
+  const scope={query,tag,from,before,sort,cursor,signal,identity};
+  if(cursor?.startsWith('device:'))return readLocal(scope);
+  const params=noteListParams(scope);
+  params.set('limit','50');
+  if(cursor)params.set('cursor',cursor);
+  if(knownRevision&&!cursor)params.set('if_revision',knownRevision);
+  try{
+   const result=await request('/records?'+params,{identity,signal});
+   if(hasSortScope(result,sort)&&((!from&&!before)||(result.capture_scope?.from===(from||null)&&result.capture_scope?.before===(before||null))))return result;
+   if(cursor)throw changed();
+  }catch(error){
+   if(error.name==='AbortError'||error.status&&error.status<500||cursor)throw error;
+  }
+  return readLocal(scope);
+ };
+}
+
+export function createMacOriginalReader({getIdentity}) {
+ return async ({id,version,identity})=>{
+  const query=version===undefined?'':'?version='+encodeURIComponent(version);
+  const {data}=await hostRequest('/api/records/local-original/'+encodeURIComponent(id)+query,{identity,getIdentity});
+  return data;
+ };
+}
+
+export function createMacChatReader({getIdentity}) {
+ return async (path,identity=getIdentity())=>{
+  const {data}=await hostRequest('/api/chat/local-head?'+new URLSearchParams({path}),{identity,getIdentity});
+  return data;
+ };
+}
+
+export function createMacNoteEditor({getIdentity}) {
+ return (id, {text,expectedVersion,receipt,files=[],removed=[],identity=getIdentity()})=>
+  hostRequest('/api/records/'+encodeURIComponent(id)+'/queue-edit',{method:'POST',body:{text,expectedVersion,receipt,files,removed},identity,getIdentity});
+}
+
+async function hostRequest(path,options={}) {
+  const {method='GET',body,headers={},identity,snapshot=bound(identity),getIdentity,signal,retried=false}=options;
   if(!identity||snapshot!==bound(getIdentity()))throw changed();
   const binary=body instanceof Blob;
   const response=await fetch(path,{method,credentials:'same-origin',cache:'no-store',signal,headers:{Accept:'application/json','X-Tormie-Prototype':'1','X-Tormie-Workspace':identity.workspaceKey,'X-Tormie-Epoch':String(identity.generation),...(body!==undefined?{'Content-Type':binary?(body.type||'application/octet-stream'):'application/json'}:{}),...headers},body:body===undefined?undefined:binary?body:JSON.stringify(body)});
+  // A restarted helper issues a new prototype cookie. Take it once and retry, so an
+  // open page recovers instead of retrying the same rejected request forever.
+  if(response.status===401&&response.headers.get('X-Tormie-Prototype-Session')==='required'&&!retried){
+    try{await fetch('/',{credentials:'same-origin',cache:'no-store',signal});}catch(error){if(error.name==='AbortError')throw error;}
+    return hostRequest(path,{...options,retried:true});
+  }
   const json=String(response.headers.get('content-type')||'').includes('json');
   const result=json?await response.json():await response.blob();
   if(snapshot!==bound(getIdentity()))throw changed();

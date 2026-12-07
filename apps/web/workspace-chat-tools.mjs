@@ -67,7 +67,7 @@ function toolTrace(item, { pending, mail, argumentsMarkup, actions, sources, err
 
 // External events are separate from messages and record sources. No secrets or
 // draft data are added to a decision; the service retains the frozen arguments.
-export function createChatTools({ root, request, isCurrent, onRun = () => {}, getDecisionKey, getRetainedNote, onOriginal, onChange, compactNoteReads = false, inlineActivity = false }) {
+export function createChatTools({ root, request, isCurrent, onRun = () => {}, getDecisionKey, getRetainedNote, onOriginal, onChange, compactNoteReads = false, inlineActivity = false, readOnly = false }) {
   const noteActivity = root.ownerDocument.createElement('details');
   noteActivity.className = 'chat-note-activity';
   const noteSummary = root.ownerDocument.createElement('summary');
@@ -78,7 +78,7 @@ export function createChatTools({ root, request, isCurrent, onRun = () => {}, ge
   let disposed = false;
   const labels = { waiting_for_agent:'Waiting for delegated Agent…', pending: 'Permission needed', awaiting_approval: 'Permission needed', dispatching: 'Running on connected service…', approved: 'Allowed · waiting for service', running: 'Running on connected service…', complete: 'External result', cancelled: 'Cancelled · no further tool will run', denied: 'Declined · no tool was run', failed: 'Tool failed', uncertain: 'Outcome unconfirmed · check the external service before trying again' };
   async function decide(id, approved) {
-    if (disposed || busy.has(id) || !isCurrent()) return;
+    if (readOnly || disposed || busy.has(id) || !isCurrent()) return;
     const run = [...runs.values()].find(run => run.tool_requests?.some(item => run.id + ':' + item.id === id));
     const item = run?.tool_requests?.find(item => run.id + ':' + item.id === id);
     if (!item || !['pending','awaiting_approval'].includes(item.status)) return;
@@ -140,7 +140,7 @@ export function createChatTools({ root, request, isCurrent, onRun = () => {}, ge
         const value=retained??noteDrafts.get(id)??item.arguments?.text??'';
         const status=item.status==='complete'?'Saved to Notes':item.status==='denied'?'Note cancelled':labels[item.status];
         const markup=`<h3>${pending?'Review new note':'New note'}</h3><p class="chat-tool-state" role="status">${esc(status||'Status unavailable')}</p>`+
-          (pending?`<label>Note text<textarea class="chat-note-review-text" rows="5" data-note-review ${locked?'readonly':''}></textarea></label><div class="chat-tool-actions"><button type="button" class="solid-button" data-note-save ${busy.has(id)||!validNote(value)?'disabled':''}>Save note</button><button type="button" class="quiet-button" data-note-cancel ${busy.has(id)||locked?'disabled':''}>Cancel</button></div>`:'')+
+          (pending&&!readOnly?`<label>Note text<textarea class="chat-note-review-text" rows="5" data-note-review ${locked?'readonly':''}></textarea></label><div class="chat-tool-actions"><button type="button" class="solid-button" data-note-save ${busy.has(id)||!validNote(value)?'disabled':''}>Save note</button><button type="button" class="quiet-button" data-note-cancel ${busy.has(id)||locked?'disabled':''}>Cancel</button></div>`:'')+
           (item.status==='complete'&&onOriginal&&sources.length?'<button type="button" class="quiet-button" data-open-saved-note>Open saved note</button>':'')+
           (errors.has(id)?`<p class="inline-error" role="alert">${esc(errors.get(id))}</p>`:'');
         if(card._markup===markup)continue;
@@ -158,7 +158,7 @@ export function createChatTools({ root, request, isCurrent, onRun = () => {}, ge
       }
       const argumentsMarkup=mail?(preview||'<p class="inline-error">The email preview is unavailable. Refresh this request before sending.</p>'):`<details class="chat-tool-arguments" ${pending ? 'open' : ''}><summary>${inlineActivity?'Exact arguments':'Arguments'}</summary><pre${inlineActivity?' tabindex="0"':''}>${esc(JSON.stringify(item.arguments, null, 2))}</pre></details>`;
       const resultMarkup = inlineActivity || item.result === undefined ? '' : `<details${quietRead ? '' : ' open'} class="chat-tool-result"><summary>Result from ${esc(item.service)}</summary><pre>${esc(JSON.stringify(item.result, null, 2))}</pre></details>`;
-      const actions = pending ? `<p>${mail?'Send this exact email once. Changing its content requires a new review.':`Send these exact arguments to ${esc(item.service)} and run this tool once.`}</p><div class="chat-tool-actions">${!mail||preview?`<button type="button" class="solid-button" data-decision="allow" ${busy.has(id) ? 'disabled' : ''}>${mail?'Send email':'Allow once'}</button>`:''}<button type="button" class="quiet-button" data-decision="decline" ${busy.has(id) ? 'disabled' : ''}>${mail?'Cancel send':'Decline'}</button></div>` : '';
+      const actions = pending && !readOnly ? `<p>${mail?'Send this exact email once. Changing its content requires a new review.':`Send these exact arguments to ${esc(item.service)} and run this tool once.`}</p><div class="chat-tool-actions">${!mail||preview?`<button type="button" class="solid-button" data-decision="allow" ${busy.has(id) ? 'disabled' : ''}>${mail?'Send email':'Allow once'}</button>`:''}<button type="button" class="quiet-button" data-decision="decline" ${busy.has(id) ? 'disabled' : ''}>${mail?'Cancel send':'Decline'}</button></div>` : '';
       const sourceMarkup = onOriginal&&sources.length?`<div class="chat-tool-sources" aria-label="Tool result sources">${sources.map((source,index)=>`<button type="button" class="quiet-button" data-tool-source="${index}">Inspect source · version ${source.version}</button>`).join('')}</div>`:'';
       const error = (item.error ? `<p class="inline-error">${esc(typeof item.error === 'string' ? item.error : item.error.message || 'The service could not confirm this tool result.')}</p>` : '') +
         (errors.has(id) ? `<p class="inline-error" role="alert">${esc(errors.get(id))}</p>` : '');

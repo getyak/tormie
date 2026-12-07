@@ -5,6 +5,7 @@ import {MacLifecycleAPI} from './mac-lifecycle-api.mjs';
 import {timingSafeEqual} from 'node:crypto';
 import {MovingDayState} from './onboarding-state.mjs';
 import {proxyAccountAsset} from './asset-proxy.mjs';
+import {ownedAsset} from './owned-media-cache.mjs';
 import { orderedRecords, readCard, setPinned, relatedRecords, savedVersion, recordVisible, assertNotDeleting, assertDeletable, deletionReceipt, finishDeletion, setRecordMutationBarrier, localTrash, restoreLocalTrash, cleanupLocalTrash, cardState, commonEditDraftRecordID } from './card-state.mjs';
 import { normalizeRecord, mergeRemoteRecord } from './account-sync.mjs';
 import { installCaptionProxy } from './caption-proxy.mjs';
@@ -41,6 +42,8 @@ import { readPreferences, validateReplyLanguage } from './web/preferences.mjs';
 import { ClientDraftStore } from './client-drafts.mjs';
 import { DraftRetention } from './draft-retention.mjs';
 import { handleAccountAPI } from './account-api.mjs';
+import { readCachedChat } from './chat-read-cache.mjs';
+import { readLibraryBrowseCache } from './library-browse-cache.mjs';
 import {AccountCapabilities} from './account-capabilities.mjs';
 import {connectionManagementConnection,invokeConnectionManagement} from './connection-management.mjs';
 import {refreshInvocationProfile,reusableInvocationProfile,admissibleInvocationMessages,admittedEvidenceRuns} from './invocation-profile.mjs';
@@ -54,6 +57,7 @@ import { cachedRecordHasTag, readTagCatalog, readTagPage } from './tag-reader.mj
 const cardDefinitions = await loadCardCatalog();
 const here = dirname(fileURLToPath(import.meta.url));
 const {compareRecordOrder}=await import(existsSync(join(here,'web/record-order.mjs'))?'./web/record-order.mjs':'../web/record-order.mjs');
+const {captureLocationSnapshot,capturePlaceContext}=await import(existsSync(join(here,'web/note-location.mjs'))?'./web/note-location.mjs':'../web/note-location.mjs');
 const searchModelPath = existsSync(join(here,'web/mac-note-search-model.mjs'))
   ? './web/mac-note-search-model.mjs' : '../web/mac-note-search-model.mjs';
 const {recordDate,searchQuery,searchRecords,foldCardText,noteFilterTerms} = await import(searchModelPath);
@@ -109,40 +113,28 @@ const capabilityRuntime = new CapabilityRuntime({ current: (ownerStore, epoch) =
 const sharedTormie = new SharedTormie({account,publish});
 const agentHost = new AgentHost({flushOutcomes:(store,epoch,run)=>flushHostLocalOutcomes({account,store,epoch,run}),account,getStore:()=>store,getHost:()=>host,getHarnesses:()=>harnesses,remoteReady:agent=>agent.kind!=='pi'||remotePiSupport({provider:agent.provider,model:agent.model}).supported,admit:admitDelegation,admitChat:admitRemoteChat,cancel});
 
-let lifecycleBusy=false,lifecycleFinalized=false,updateHold=null;
-function releaseUpdateHold(token){
- if(!updateHold||updateHold.token!==token)return false;
- clearTimeout(updateHold.expires);
- updateHold=null;agentHost.restartPaused=false;
- return true;
-}
-function holdForUpdate(){
- // Do not interrupt a claim that is already in flight. A later attempt can retry.
- if(lifecycleBusy||lifecycleFinalized||updateHold||agentHost.busy)return null;
- const token=randomUUID();
- const expires=setTimeout(()=>releaseUpdateHold(token),12000);expires.unref();
- updateHold={token,expires};agentHost.restartPaused=true;
- return token;
-}
+let lifecycleBusy=false,lifecycleFinalized=false;
 const validNative=req=>Boolean(nativeSecret)&&timingSafeEqual(createHash('sha256').update(String(req.headers['x-tormie-native']||'')).digest(),createHash('sha256').update(nativeSecret).digest());
-const macLifecycle=new MacLifecycleAPI({root:dataRoot,account,getStore:()=>store,holdUpdate:holdForUpdate,releaseUpdate:releaseUpdateHold,clearConnectionSecrets:ownerStore=>clearWorkspaceConnectionSecrets(ownerStore,id=>connectionSecret(ownerStore,id,'clear')),freeze:busy=>{
+const macLifecycle=new MacLifecycleAPI({root:dataRoot,account,getStore:()=>store,agentHost,isLifecycleBusy:()=>lifecycleBusy||lifecycleFinalized,clearConnectionSecrets:ownerStore=>clearWorkspaceConnectionSecrets(ownerStore,id=>connectionSecret(ownerStore,id,'clear')),freeze:busy=>{
  lifecycleBusy=busy;
  if(busy){agentHost.close();clearInterval(account.timer);}
- else if(!lifecycleFinalized&&account.session){agentHost.closed=false;agentHost.timer=null;agentHost.start();account.timer=setInterval(()=>void account.synchronize(),20000);account.timer.unref();}
+ else if(!lifecycleFinalized&&account.session){agentHost.closed=false;agentHost.timer=null;agentHost.start();account.schedule();}
 },returning:kind=>movingDay.markReturn(kind),finalize:()=>{movingDay.markReturn('fresh');lifecycleFinalized=true;capabilityRuntime.close();account.close();}});
 
 function snapshot() {
   initializeCapabilities(store); installCardConnection(store,cardDefinitions); installConversationConnections(store,{accountAvailable:account.status==='signed_in'&&account.configuration?.capabilities?.conversation_tools===true});
   const visible = account.status === 'demo' || (account.status === 'signed_in' && account.store === store);
   const base = visible ? store.snapshot(withPreferredPiModel(host,process.env.TORMIE_PI_MODEL_KEY,store.data.runs)) : { localPrototype: false, host, agents: [], records: [], recordsTotal: 0, threads: [], runs: [] };
-  return { ...base, reinstallDraft:visible?structuredClone(store.data.reinstallDraft||null):null, movingDay: movingDay.public(), harnesses: harnesses.map(({ id, kind, displayName, installed, version, status, checkedAt, connected, connectionError }) => ({ id, kind, displayName, installed, version, status, checkedAt, connected, connectionError })), account: account.public(), workspaceKey: account.workspaceKey };
+  return { ...base, pendingNoteEdits:visible?Object.fromEntries(store.data.records.filter(record=>record.pendingEdit).map(record=>[record.id,record.pendingEdit])):{}, reinstallDraft:visible?structuredClone(store.data.reinstallDraft||null):null, movingDay: movingDay.public(), harnesses: harnesses.map(({ id, kind, displayName, installed, version, status, checkedAt, connected, connectionError }) => ({ id, kind, displayName, installed, version, status, checkedAt, connected, connectionError })), account: account.public(), workspaceKey: account.workspaceKey };
 }
 function publish(targetStore = store, { persist = true } = {}) {
   if(lifecycleFinalized)return;
   if (persist) targetStore.save();
   if (targetStore !== store) return;
   const data = snapshot();
-  if (account.status === 'signed_in' && account.store === store) { void sharedTormie.refresh(store, account.epoch); void accountConnections.refresh(store,account.epoch).then(()=>capabilityRuntime.reconcile(store)); }
+  // Bulk loading already saturates a slow link. Shared Agent and connection
+  // refreshes wait for the completed sync instead of competing with its pages.
+  if (account.status === 'signed_in' && account.store === store && account.syncStatus !== 'loading') { void sharedTormie.refresh(store, account.epoch); void accountConnections.refresh(store,account.epoch).then(()=>capabilityRuntime.reconcile(store)); }
   for (const peer of peers) {
     if (peer.key !== account.workspaceKey || peer.epoch !== account.epoch) {
       peer.response.write('event: workspace_changed\ndata: ' + JSON.stringify({ account: account.public() }) + '\n\n'); peer.response.end(); peers.delete(peer); continue;
@@ -285,6 +277,18 @@ function findThread(record, agent) {
   return thread;
 }
 
+function researchRefs(value) {
+  if (value === undefined) return undefined;
+  if (!Array.isArray(value) || !value.length || value.length > 24) throw error('Select up to 24 saved note versions for analysis.');
+  const refs = new Map();
+  for (const ref of value) {
+    if (typeof ref?.record_id !== 'string' || !/^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(ref.record_id) || !Number.isSafeInteger(ref.version) || ref.version < 1)
+      throw error('Analysis requires exact saved note versions.');
+    refs.set(ref.record_id + ':' + ref.version, {record_id:ref.record_id,version:ref.version});
+  }
+  return [...refs.values()];
+}
+
 function admit(record, agent, input = {}, mode = 'invite', targetThread = null, {deferDispatch=false}={}) {
   if(!targetThread?.direct)assertNotDeleting(store,record.id);
   if (record.remoteDeleted) throw error('The original is unavailable.',409);
@@ -303,7 +307,7 @@ function admit(record, agent, input = {}, mode = 'invite', targetThread = null, 
     const previous=store.require('runs',store.data.receipts[receipt]);
     const firstText=previous.intent==='human'?previous.requestText:thread.messages.find(message=>message.runId===previous.id&&message.role==='user')?.text??null;
     const changedText=mode==='followup'?previous.followup!==input.text:previous.followup!=null||firstText!==(input.text||null);
-    if(previous.threadId!==thread.id||previous.recordId!==record.id||previous.recordVersion!==record.version||previous.agentId!==agent.id||changedText)throw error('This send identity belongs to another request.',409);
+    if(JSON.stringify(previous.researchRefs)!==JSON.stringify(input.researchRefs)||previous.threadId!==thread.id||previous.recordId!==record.id||previous.recordVersion!==record.version||previous.agentId!==agent.id||changedText)throw error('This send identity belongs to another request.',409);
     return previous;
   }
   const preceding = store.data.runs.filter(run => run.threadId === thread.id && activeStates.has(run.status));
@@ -317,7 +321,7 @@ function admit(record, agent, input = {}, mode = 'invite', targetThread = null, 
   const followup = mode === 'followup' ? validText(input.text, 'Follow-up', 12000) : null;
   const run = { id: randomUUID(), recordId: record.id, recordVersion: record.version, threadId: thread.id, agentId: agent.id, agentRevision: thread.agentRevision,
     direct:thread.direct===true,runtimeGeneration: thread.runtimeGeneration||0, kind: mode, status: 'queued', createdAt: new Date().toISOString(), text: '', error: null, activity: [], artifacts: [], replyLanguage,
-    profile: structuredClone(thread.profile || agent), followup, ...(input.authoredEnvelope ? {authoredEnvelope:structuredClone(input.authoredEnvelope)} : {}), ...(agent.kind === 'tormie' ? {intent: input.text ? 'human' : 'feedback', requestText: input.text ? validText(input.text, 'Request', 12000) : defaultCardRequest} : {}) };
+    profile: structuredClone(thread.profile || agent), followup, ...(input.researchRefs ? {researchRefs:input.researchRefs} : {}), ...(input.authoredEnvelope ? {authoredEnvelope:structuredClone(input.authoredEnvelope)} : {}), ...(agent.kind === 'tormie' ? {intent: input.text ? 'human' : 'feedback', requestText: input.text ? validText(input.text, 'Request', 12000) : defaultCardRequest} : {}) };
   run.contextRunIds=[...new Set(admissibleInvocationMessages(thread,run.profile,{runs:store.data.runs}).filter(message=>message.role==='assistant'&&message.text?.trim()).map(message=>message.runId).filter(Boolean)),run.id];
   if (!followup && input.text) thread.messages.push({ id: randomUUID(), role: 'user', text: run.requestText||input.text, runId: run.id, at: run.createdAt });
   if (followup) thread.messages.push({ id: randomUUID(), role: 'user', text: followup, runId: run.id, at: run.createdAt });
@@ -428,6 +432,8 @@ async function execute(run, ownerStore) {
     const epoch=account.epoch;
     await account.signedInRequest('card-tools/validate',{method:'POST',body:{scope:{kind:'selected',refs:run.delegation.sources.map(({record_id,version})=>({record_id,version}))},refs:run.delegation.sources.map(({record_id,version,source_hash})=>({record_id,version,source_hash}))}},epoch);
     if(store!==ownerStore||!account.current(epoch,ownerStore))throw error('The delegated account changed.',409);
+  }else if(run.researchRefs){
+    await cards.validateTurn(ownerStore,{run,epoch:account.epoch,isCurrent:()=>run.status==='starting'});
   }else if(!thread.direct){
     const epoch=account.epoch;
     await cards.waitForSource(ownerStore,{run,epoch});
@@ -561,6 +567,7 @@ async function execute(run, ownerStore) {
     if(workspace&&workspaceContextKey(await loadInvocationWorkspace(account,ownerStore,liveAgent,run,{revision:workspace.manifest.revision,signal}))!==run.workspaceContextKey)
       throw error('The workspace authority changed before this reply was confirmed. Send again.',409);
     await workspaceTools?.validate();
+    if(run.researchRefs)await cards.validateTurn(ownerStore,{run,epoch:historyEpoch,isCurrent:()=>store===ownerStore&&run.status!=='interrupted'&&run.status!=='cancel_requested'});
     await historyConnection.validateTurn(ownerStore,{run,epoch:historyEpoch,isCurrent:()=>store===ownerStore&&run.status!=='interrupted'&&run.status!=='cancel_requested'},finishReply);
   }
 }
@@ -679,6 +686,19 @@ async function route(method, path, input, query, context) {
     if(!current())throw error('The workspace changed.',409);store.data.collections||=[];const collection=result.result?.collection;if(collection){store.data.collections=store.data.collections.filter(x=>x.id!==collection.id);store.data.collections.unshift(collection);publish();}return result;
   }
   if (method === 'GET' && path === '/api/library') {await accountConnections.refresh(store,context.epoch,{force:true});return snapshot();}
+  if(method==='GET'&&path==='/api/chat/local-head'){
+    if(account.store!==store||!(Date.parse(account.session?.expiresAt)>Date.now()))throw error('Sign in to open your conversation.',401);
+    return {data:readCachedChat(store,query.get('path'))};
+  }
+  if (method === 'GET' && path === '/api/library/local-browse') {
+    if (account.store !== store || !(Date.parse(account.session?.expiresAt) > Date.now())) throw error('Sign in to open your Library.', 401);
+    if (account.configuration && account.configuration.capabilities?.shared_library !== true) return { data: null };
+    const type = query.get('type') || '';
+    const entityID = query.get('entity') || '';
+    if (type && !['film', 'person', 'book'].includes(type)) throw error('Choose a Library collection.');
+    if (entityID && !/^[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/i.test(entityID)) throw error('Choose a Library item.');
+    return { data: readLibraryBrowseCache(store, { query: (query.get('q') || '').slice(0, 200), type, entityID }) };
+  }
   if(method==='POST'&&path==='/api/library/refresh'){await accountConnections.refresh(store,context.epoch,{force:true});if(!current())throw error('The workspace changed.',409);capabilityRuntime.reconcile(store);return snapshot();}
   if (method === 'POST' && path === '/api/library/skills') { createSkill(store, input); publish(); return snapshot(); }
   if (method === 'POST' && path === '/api/library/skills/import') { importSkill(store, input.path); publish(); return snapshot(); }
@@ -788,7 +808,19 @@ async function route(method, path, input, query, context) {
     const matches = searchRecords(visible,{query:q,tag,kind,cutoff,...range}).sort((a,b)=>compareRecordOrder(a,b,sort));
     return {sort_scope:sort,records:matches.slice(offset,offset+60).map(project),next_offset:offset+60<matches.length?offset+60:null,revision:store.recordsRevision,...(range.from||range.before?{capture_scope:range}:{})};
   }
+  const localOriginal=path.match(/^\/api\/records\/local-original\/([a-f\d-]{36})$/i);
+  if(method==='GET'&&localOriginal){
+    if(account.store!==store||!(Date.parse(account.session?.expiresAt)>Date.now()))throw error('Sign in to open your original.',401);
+    const id=localOriginal[1],candidate=store.data.records.find(item=>item.id===id);
+    if(!candidate||candidate.remoteDeleted||candidate.deleted_at||!recordVisible(store,id))return {data:null};
+    const known=[candidate.version,...(candidate.versions||[]).map(item=>item.version)];
+    if(query.has('version')&&!known.includes(savedVersion(query.get('version'))))return {data:null};
+    const record=readCard(store,id,candidate.version).record;
+    const versions=known.slice(1).filter(version=>Number.isSafeInteger(version)&&version>0).map(version=>readCard(store,id,version).record);
+    return {data:{record,versions,cached:true}};
+  }
   if (method === 'GET' && path === '/api/records/page') {
+    if(account.status==='signed_in'&&!(Date.parse(account.session?.expiresAt)>Date.now()))throw error('Sign in to open your saved notes.',401);
     const offset = Math.max(0, Number(query.get('offset')) || 0); const text = (query.get('q') || '').toLowerCase();
     const tag=query.get('tag'),{from,before}=recordCaptureRange(query),sort=recordSort(query);
     const terms=query.get('match')==='keywords'?noteFilterTerms((query.get('q')||'').slice(0,500)):null;
@@ -797,7 +829,7 @@ async function route(method, path, input, query, context) {
       if(from&&!(captured>=Date.parse(from))||before&&!(captured<Date.parse(before)))return false;
       if(tag&&!cachedRecordHasTag(record,tag))return false;
       if(!terms)return record.text.toLowerCase().includes(text);
-      const fields=[record.text,record.meta?.transcript?.text,...(record.tags||[])].map(value=>foldCardText(value??''));
+      const fields=[record.pendingEdit?.status==='pending'?record.pendingEdit.text:record.text,record.meta?.transcript?.text,...(record.tags||[])].map(value=>foldCardText(value??''));
       return terms.every(term=>fields.some(field=>field.includes(term)));
     });
     if(sort==='oldest')list.sort((a,b)=>Number(Boolean(b.pinned))-Number(Boolean(a.pinned))||compareRecordOrder(a,b,sort));
@@ -881,19 +913,25 @@ async function route(method, path, input, query, context) {
     if (!Array.isArray(tags) || tags.length > 200 || tags.some(tag=>typeof tag!=='string'||tag.length>200)) {
       throw error('Choose a bounded list of tags.');
     }
-    const requestHash=createHash('sha256').update(JSON.stringify({text:input.text,...(tags.length?{tags}:{}),...(input.capture_intent==='feedback'?{capture_intent:'feedback'}:{}),...(organizeInLibrary?{organizeInLibrary:true}:{}),authored:authored?.envelope??null,reception:input.reception??null,agentIds:input.agentIds??[]})).digest('hex');
+    // Preserve the hash of the previous coordinate-only request shape.
+    const captureLocation=captureLocationSnapshot(input.captureLocation ?? input.captureContext?.location);
+    const captureContext=capturePlaceContext({ ...input.captureContext, location:captureLocation });
+    if((Object.hasOwn(input,'captureLocation')&&!captureLocation)||
+      (Object.hasOwn(input,'captureContext')&&!captureContext))throw error('Use a valid place.');
+    const capturePlace=capturePlaceContext({place: captureContext?.place,place_text: captureContext?.place_text});
+    const requestHash=createHash('sha256').update(JSON.stringify({text:input.text,...(tags.length?{tags}:{}),...(captureLocation?{captureLocation}:{}),...(capturePlace?{capturePlace}:{}),...(input.capture_intent==='feedback'?{capture_intent:'feedback'}:{}),...(organizeInLibrary?{organizeInLibrary:true}:{}),authored:authored?.envelope??null,reception:input.reception??null,agentIds:input.agentIds??[]})).digest('hex');
     const confirmed = record => compact
-      ? { recordId:record.id, record:{id:record.id,text:input.text,version:1,createdAt:record.createdAt,...(record.syncState ? {syncState:record.syncState} : {})} }
+      ? { recordId:record.id, record:{id:record.id,text:input.text,version:1,createdAt:record.createdAt,...(record.meta ? {meta:record.meta} : {}),...(record.syncState ? {syncState:record.syncState} : {})} }
       : { recordId:record.id, state:snapshot() };
     const prior=Object.hasOwn(store.data.captureReceipts||{},receipt)?store.data.captureReceipts[receipt]:null;
     if(prior){
-      if(prior.requestHash?prior.requestHash!==requestHash:prior.textHash!==createHash('sha256').update(String(input.text||'')).digest('hex'))throw error('This send identity was used for another draft.',409);
+      if(prior.requestHash?prior.requestHash!==requestHash:captureContext||prior.textHash!==createHash('sha256').update(String(input.text||'')).digest('hex'))throw error('This send identity was used for another draft.',409);
       const record=store.data.records.find(record=>record.id===prior.id&&!record.remoteDeleted);
       if(!record||!recordVisible(store,prior.id))throw Object.assign(error('This saved capture was deleted. Restore it from Trash instead of resending this capture.',409),{code:'capture_deleted'});
       return confirmed(record);
     }
-    const existing = store.data.records.find(record => record.receipt === receipt); if (existing) { if(existing.captureRequestHash?existing.captureRequestHash!==requestHash:existing.text!==input.text)throw error('This send identity was used for another draft.',409); return confirmed(existing); }
-    const record = { id: randomUUID(), text: validText(input.text, 'Record'), version: 1, versions: [], createdAt: new Date().toISOString(), receipt, captureRequestHash:requestHash, synthetic: false, ...(tags.length?{tags}:{}) };
+    const existing = store.data.records.find(record => record.receipt === receipt); if (existing) { if(existing.captureRequestHash?existing.captureRequestHash!==requestHash:captureContext||existing.text!==input.text)throw error('This send identity was used for another draft.',409); return confirmed(existing); }
+    const record = { id: randomUUID(), text: validText(input.text, 'Record'), version: 1, versions: [], createdAt: new Date().toISOString(), receipt, captureRequestHash:requestHash, synthetic: false, ...(tags.length?{tags}:{}), ...(captureContext?{meta:{capture_context:captureContext}}:{}) };
     if(authored)record.authoredEnvelope=structuredClone(authored.envelope);
     store.data.records.unshift(record);
     const reinstallDraft=store.data.reinstallDraft;
@@ -1031,6 +1069,29 @@ async function route(method, path, input, query, context) {
   }
   const recover = path.match(/^\/api\/records\/([^/]+)\/recover$/);
   if (method === 'POST' && recover) { const replacement = account.recoverAsNew(store.require('records', recover[1]), validText(input.text, 'Original')); return { recordId: replacement.id, state: snapshot() }; }
+  const queuedEdit=path.match(/^\/api\/records\/([a-f\d-]{36})\/queue-edit$/i);
+  if(method==='POST'&&queuedEdit){
+    if(account.status!=='signed_in'||account.store!==store||!(Date.parse(account.session?.expiresAt)>Date.now()))throw error('Sign in to save an account edit.',401);
+    const id=queuedEdit[1],record=store.require('records',id);
+    assertNotDeleting(store,id);
+    if(!recordVisible(store,id)||record.remoteDeleted)throw error('This original is unavailable. Your draft is kept.',404);
+    const {text,expectedVersion,receipt,files=[],removed=[]}=input;
+    const isUUID=value=>typeof value==='string'&&/^[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/i.test(value);
+    if(typeof text!=='string'||Buffer.byteLength(text)>1024*1024||!Number.isSafeInteger(expectedVersion)||expectedVersion<1
+      ||!isUUID(receipt)||!Array.isArray(files)||files.length>20||!Array.isArray(removed)||removed.length>20||!removed.every(isUUID))throw error('Choose a saved note version and valid original files.');
+    const capabilities=account.public().capabilities;
+    if(files.length&&capabilities.note_attachment_edits!==true||removed.length&&capabilities.note_image_removal!==true)throw error('This account does not support the requested attachment edit.',409);
+    const originals=Object.entries(store.data.clientOriginals||{});
+    const uploads=files.map(file=>{
+      if(!isUUID(file?.key)||typeof file.filename!=='string'||!file.filename||file.filename.length>512||/[\r\n\0]/.test(file.filename))throw error('Choose a valid original attachment.');
+      const retained=originals.find(([key,value])=>isUUID(key)&&value.sha256===file.sha256&&value.size===file.size&&value.type===file.type);
+      if(!retained)throw error('This original could not be confirmed on this Mac. Your draft is kept.',409);
+      return {localID:retained[0],key:file.key,filename:file.filename,type:file.type,size:file.size,sha256:file.sha256};
+    });
+    if(!text.trim()&&!uploads.length&&!record.assets?.some(asset=>!removed.includes(asset.id)))throw error('Keep original text or an attachment.');
+    const saved=account.queueEdit(record,text,{receipt,expectedVersion,uploads,removed,preserveTags:true});
+    return {record:{...saved,versions:undefined},queued:!!saved.pendingEdit};
+  }
   const resolveEdit = path.match(/^\/api\/records\/([^/]+)\/resolve-edit$/);
   if (method === 'POST' && resolveEdit) {
     const record = store.require('records', resolveEdit[1]);
@@ -1090,7 +1151,10 @@ async function route(method, path, input, query, context) {
     if(thread.direct){
       if(input.recipient_agent_ids?.some(id=>id!==thread.agentId))throw error('Choose the other Agent to open its own conversation.',409);
       const text=validText(input.text,'Message',12000);const agent=store.require('agents',thread.agentId);await prepareAccountCapabilities(store,context.epoch,agent);
-      const run=admit({id:null,version:null},agent,{...input,text},'followup',thread);
+      const refs=researchRefs(input.research_refs);
+      if(refs&&(account.status!=='signed_in'||agent.kind==='tormie'||!agent.capabilities?.connections?.some(binding=>binding.id==='tormie-cards'&&binding.tools.includes('tormie_notes_read'))))
+        throw error('Allow this Agent to read Tormie notes before sending an analysis.',403);
+      const run=admit({id:null,version:null},agent,{...input,text,researchRefs:refs},'followup',thread);
       return {runId:run.id,threadId:thread.id,state:snapshot()};
     }
     const record = store.require('records', thread.recordId);
@@ -1141,9 +1205,9 @@ const server = http.createServer(async (req, res) => {
   }
   const authorized = String(req.headers.cookie || '').split(';').some(value => value.trim() === 'tormie_proto=' + cookie);
   if (path === '/' && req.method === 'GET') res.setHeader('Set-Cookie', 'tormie_proto=' + cookie + '; HttpOnly; SameSite=Strict; Path=/');
-  else if (!authorized) { res.writeHead(401); res.end('Open the local app first.'); return; }
+  else if (!authorized) { res.writeHead(401, { 'X-Tormie-Prototype-Session': 'required' }); res.end('Open the local app first.'); return; }
   if (path.startsWith('/api/') && !['GET', 'HEAD'].includes(req.method) && (req.headers.origin !== origin || req.headers['x-tormie-prototype'] !== '1')) { res.writeHead(403, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: 'Open this action in Tormie.' })); return; }
-  if(lifecycleFinalized||lifecycleBusy&&!path.startsWith('/api/lifecycle/')||updateHold&&path.startsWith('/api/')&&req.method!=='GET'&&path!=='/api/lifecycle/update-release'){res.writeHead(409,{'Content-Type':'application/json'});res.end(JSON.stringify({error:'This Mac is preparing to quit. Your archive and account are kept.'}));return;}
+  if(lifecycleFinalized||lifecycleBusy&&!path.startsWith('/api/lifecycle/')||macLifecycle.updateHeld&&path.startsWith('/api/')&&req.method!=='GET'&&path!=='/api/lifecycle/update-release'){res.writeHead(409,{'Content-Type':'application/json'});res.end(JSON.stringify({error:'This Mac is preparing to quit. Your archive and account are kept.'}));return;}
   const bootstrap = path === '/api/account/status';
   const retainedDraft = req.method === 'PUT' && /^\/api\/client-drafts\/retained(?:\/assets\/[a-f\d-]{36})?$/i.test(path);
   const requestEpoch = account.epoch; const requestStore = store;
@@ -1189,6 +1253,14 @@ const server = http.createServer(async (req, res) => {
       res.writeHead(200,{'Content-Type':'application/json','Cache-Control':'no-store'});res.end(JSON.stringify(result));return;
     }
     if (path.startsWith('/api/shared/')) {
+      const localMedia=path.match(/^\/api\/shared\/assets\/([a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12})(\/preview)?$/i);
+      if(localMedia&&['GET','HEAD'].includes(req.method)&&ownedAsset(requestStore,localMedia[1])){
+        const params=requestURL.searchParams;
+        if((localMedia[2]&&params.size===1&&params.has('size')&&['480','960','1600'].includes(params.get('size')))||(!localMedia[2]&&!params.size)){
+          await proxyAccountAsset({req,res,account,store:requestStore,epoch:requestEpoch,workspaceKey:expected,assetID:localMedia[1],previewSize:localMedia[2]?Number(params.get('size')):null});
+          return;
+        }
+      }
       const chunks=[];let size=0;const binary=!String(req.headers['content-type']||'').startsWith('application/json');
       const maximum=binary?32*1024*1024:2*1024*1024;
       for await(const chunk of req){size+=chunk.length;if(size>maximum)throw error('This account request is too large.',413);chunks.push(chunk);}
@@ -1235,6 +1307,7 @@ const server = http.createServer(async (req, res) => {
       const result = await route(req.method, path, input, requestURL.searchParams, { store: requestStore, epoch: requestEpoch, native:validNative(req) });
       const transition = /^\/api\/account\/(?:login|logout|demo|sign-in|restore|oauth\/)/.test(path) || path==='/api/lifecycle/reset'&&result?.cleared===true;
       if (!bootstrap && !transition && (expected !== account.workspaceKey || requestEpoch !== account.epoch || requestStore !== store)) throw error('The workspace changed before this request finished.', 409);
+      if (path === '/api/library/local-browse' || path === '/api/chat/local-head' || path.startsWith('/api/records/local-original/')) res.setHeader('Cache-Control', 'no-store');
       res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(result));
     } else {
       const desktopManifest=JSON.parse(readFileSync(existsSync(join(here,'web/desktop-assets.json'))?join(here,'web/desktop-assets.json'):join(here,'../web/desktop-assets.json'),'utf8'));
@@ -1286,7 +1359,7 @@ const server = http.createServer(async (req, res) => {
         const bytes = readFileSync(join(editorAssetRoot(here), name));
         res.writeHead(200, { 'Content-Type': name.endsWith('.css') ? 'text/css' : name.endsWith('.js') ? 'text/javascript' : 'text/plain' }); res.end(bytes); return;
       }
-      const files = { '/mac-note-search.mjs':'mac-note-search.mjs', '/mac-note-search.css':'mac-note-search.css', '/mac-desktop-entry.mjs':'mac-desktop-entry.mjs', '/moving-day-settings.mjs':'moving-day-settings.mjs','/moving-day.mjs':'moving-day.mjs','/moving-day.css':'moving-day.css','/moving-day-policy.mjs':'moving-day-policy.mjs','/paper-theatre.mjs':'paper-theatre.mjs', '/': 'index.html', '/device-capabilities.mjs':'device-capabilities.mjs', '/app.mjs': 'app.mjs', '/card-insight.mjs':'card-insight.mjs','/conversation-directory.mjs':'conversation-directory.mjs', '/tag-navigation.mjs':'tag-navigation.mjs', '/tag-navigation.css':'tag-navigation.css', '/icons.mjs': 'icons.mjs', '/markdown.mjs': 'markdown.mjs', '/preferences.mjs': 'preferences.mjs', '/settings.css': 'settings.css', '/account-ui.mjs': 'account-ui.mjs', '/capture-editor.mjs': 'capture-editor.mjs', '/agent-readiness.mjs': 'agent-readiness.mjs', '/capabilities-ui.mjs': 'capabilities-ui.mjs', '/tormie-agent-ui.mjs': 'tormie-agent-ui.mjs', '/mentions.mjs':'mentions.mjs', '/mentions.css':'mentions.css', '/capabilities.css': 'capabilities.css', '/styles.css': 'styles.css', '/work-card.mjs':'work-card.mjs', '/work-ui.css': 'work-ui.css', '/writing.css': 'writing.css', '/sharing.mjs':'sharing.mjs', '/host-adapters.mjs':'host-adapters.mjs', '/device-settings.mjs':'device-settings.mjs', '/shared-workspace-host.mjs':'shared-workspace-host.mjs', '/record-window.html':'record-window.html', '/record-window.mjs':'record-window.mjs', '/record-window.css':'record-window.css', '/card-menu.mjs':'card-menu.mjs', '/card-menu.css':'card-menu.css', '/inline-card-editor.mjs':'inline-card-editor.mjs', '/inline-card.css':'inline-card.css', '/discussion-layout.mjs':'discussion-layout.mjs', '/discussion-layout.css':'discussion-layout.css', '/discussion-ui.css':'discussion-ui.css', '/capture-layout.mjs':'capture-layout.mjs', '/sidebar-layout.mjs':'sidebar-layout.mjs', '/sidebar-layout.css':'sidebar-layout.css', '/fluid-writing.css':'fluid-writing.css', '/interaction-ui.css':'interaction-ui.css' };
+      const files = { '/keyboard-shortcuts.mjs':'keyboard-shortcuts.mjs', '/keyboard-shortcuts.css':'keyboard-shortcuts.css', '/mac-note-search.mjs':'mac-note-search.mjs', '/mac-note-search.css':'mac-note-search.css', '/mac-desktop-entry.mjs':'mac-desktop-entry.mjs', '/moving-day-settings.mjs':'moving-day-settings.mjs','/moving-day.mjs':'moving-day.mjs','/moving-day.css':'moving-day.css','/moving-day-policy.mjs':'moving-day-policy.mjs','/paper-theatre.mjs':'paper-theatre.mjs', '/': 'index.html', '/device-capabilities.mjs':'device-capabilities.mjs', '/app.mjs': 'app.mjs', '/card-insight.mjs':'card-insight.mjs','/conversation-directory.mjs':'conversation-directory.mjs', '/tag-navigation.mjs':'tag-navigation.mjs', '/tag-navigation.css':'tag-navigation.css', '/icons.mjs': 'icons.mjs', '/markdown.mjs': 'markdown.mjs', '/preferences.mjs': 'preferences.mjs', '/settings.css': 'settings.css', '/account-ui.mjs': 'account-ui.mjs', '/capture-editor.mjs': 'capture-editor.mjs', '/agent-readiness.mjs': 'agent-readiness.mjs', '/capabilities-ui.mjs': 'capabilities-ui.mjs', '/tormie-agent-ui.mjs': 'tormie-agent-ui.mjs', '/mentions.mjs':'mentions.mjs', '/mentions.css':'mentions.css', '/capabilities.css': 'capabilities.css', '/styles.css': 'styles.css', '/work-card.mjs':'work-card.mjs', '/work-ui.css': 'work-ui.css', '/writing.css': 'writing.css', '/sharing.mjs':'sharing.mjs', '/host-adapters.mjs':'host-adapters.mjs', '/device-settings.mjs':'device-settings.mjs', '/shared-workspace-host.mjs':'shared-workspace-host.mjs', '/record-window.html':'record-window.html', '/record-window.mjs':'record-window.mjs', '/record-window.css':'record-window.css', '/card-menu.mjs':'card-menu.mjs', '/card-menu.css':'card-menu.css', '/inline-card-editor.mjs':'inline-card-editor.mjs', '/inline-card.css':'inline-card.css', '/discussion-layout.mjs':'discussion-layout.mjs', '/discussion-layout.css':'discussion-layout.css', '/discussion-ui.css':'discussion-ui.css', '/capture-layout.mjs':'capture-layout.mjs', '/sidebar-layout.mjs':'sidebar-layout.mjs', '/sidebar-layout.css':'sidebar-layout.css', '/fluid-writing.css':'fluid-writing.css', '/interaction-ui.css':'interaction-ui.css' };
       if (path === '/favicon.ico') { res.writeHead(204); res.end(); return; }
       if (path === '/wave.png') { const asset = existsSync(join(here, 'web/wave.png')) ? join(here, 'web/wave.png') : join(here, '../../design/assets/tormie/wave.png'); res.writeHead(200, { 'Content-Type': 'image/png' }); res.end(readFileSync(asset)); return; }
       if (!files[path]) throw error('Not found.', 404);

@@ -1,3 +1,6 @@
+import { rememberChatRead } from './chat-read-cache.mjs';
+import { clearLibraryBrowseCache, hasLibraryBrowseCache, rememberLibraryBrowse } from './library-browse-cache.mjs';
+
 // Only explicit shared-workspace routes can cross the native credential boundary.
 const uuid = '[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}';
 const id = `(?:${uuid}|tormie)`;
@@ -48,7 +51,9 @@ const routes = [
   ['GET', /^(config|auth\/session|tags|conversation|conversation-agents|agents|onboarding)$/],
   ['GET', /^sync$/, page],
   ['GET', /^assets$/, [...page, 'unattached']],
-  ['GET', /^conversations$/, [...page, 'q', 'view', 'archived', 'activity']],
+  ['GET', /^conversations$/, [...page, 'q', 'view', 'archived', 'activity', 'directory_scope'], {
+    values: {directory_scope: value => ['chat', 'notes'].includes(value)}, error: 'Choose chats or note discussions.',
+  }],
   ['GET', /^messages$/, [...page, 'conversation_id', 'around']],
   ['POST', /^(records|assets|messages|agent\/run|conversations|agents|auth\/email\/password|auth\/link\/native(?:\/complete)?|voice\/transcribe)$/],
   ['POST', /^messages\/message-only$/, [], { chatTools: false, checkBody: validateMessageOnly }],
@@ -199,7 +204,16 @@ export async function handleAccountAPI({ account, store, epoch, path, method = '
   }
   policy.checkBody?.(body);
   if (policy.binary) options.binary = true;
-  const result = await account.signedInRequest(path, options, epoch);
+  const caps = account.configuration?.capabilities;
+  const rememberBrowse = pathname === 'library/search' && method === 'POST'
+    && (account.configuration ? caps?.desktop_application === true && caps.shared_library === true : hasLibraryBrowseCache(store))
+    ? rememberLibraryBrowse(store, body) : null;
+  let result;
+  try { result = await account.signedInRequest(path, options, epoch); }
+  catch (error) {
+    if (pathname === 'library/search' && pinned() && [401, 403, 404].includes(error.status)) clearLibraryBrowseCache(store);
+    throw error;
+  }
   if (!pinned()) throw fail('The account changed before this request finished.', 409);
   if (pathname === 'auth/link/native/complete') {
     if (!result?.user || result.user.id !== session.user.id) throw fail('The linked account could not be verified.', 401);
@@ -215,6 +229,20 @@ export async function handleAccountAPI({ account, store, epoch, path, method = '
   }
   if (result?.authorization_url) validateHandoff(result.authorization_url, account.origin, '/api/v1/connections/oauth/start', 'state');
   if (pathname === 'auth/link/native' && result?.url) validateHandoff(result.url, account.origin, '/api/v1/auth/link/native/start', 'ticket');
+  rememberBrowse?.(result);
+  if(method==='GET'){
+    rememberChatRead(store,'/'+path,result);
+    const notePath=pathname.match(new RegExp(`^records/(${uuid})(?:/versions(?:/([0-9]+))?)?$`,'i'));
+    try {
+      if(pathname==='records'&&Array.isArray(result?.records))account.rememberNoteRead?.(store,epoch,{records:result.records});
+      else if(notePath&&result?.record){
+        const [,recordID,version]=notePath;
+        const versions=version?(result.record.version===Number(version)?[result.record]:[]):Array.isArray(result.versions)?result.versions:[];
+        account.rememberNoteRead?.(store,epoch,{records:version?[]:[result.record],versions,recordID});
+      }
+    } catch { /* A failed device cache write must not block a verified service read. */ }
+  }
+  if (method === 'POST' && /^library\/changes\/[^/]+\/confirm$/.test(pathname) && result?.status === 'applied') clearLibraryBrowseCache(store);
   return result;
 }
 function validateHandoff(value, origin, pathname, key) {

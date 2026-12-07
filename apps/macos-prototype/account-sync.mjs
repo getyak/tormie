@@ -4,10 +4,17 @@ import { createHash, randomUUID } from 'node:crypto';
 import { serviceOrigin, serviceRequest, defaultServiceOrigin } from './service-transport.mjs';
 import { SessionVault } from './session-vault.mjs';
 import { LocalStore } from './local-store.mjs';
+import { ClientDraftStore } from './client-drafts.mjs';
+import { clearLibraryBrowseCache, hasLibraryBrowseCache } from './library-browse-cache.mjs';
 
 const normalizedEmail = value => typeof value === 'string' ? value.trim().toLowerCase() : '';
 const equalIdentity = (a, b) => a?.id === b?.id && normalizedEmail(a?.email) && normalizedEmail(a?.email) === normalizedEmail(b?.email);
 const failure = (message, status = 400) => Object.assign(new Error(message), { status });
+const offlineCapabilityNames = ['desktop_application','shared_library','image_previews','exact_record_versions','record_version_pages','note_attachment_edits','note_image_removal','conversation_context_management','focused_card_discussions','shared_agent_conversation','typed_replies'];
+function durableCapabilities(configuration) {
+  return Object.fromEntries(offlineCapabilityNames.filter(key => configuration?.capabilities?.[key] === true).map(key => [key,true]));
+}
+const hash = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const validUUID = value => typeof value === 'string' && /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(value);
 
 export function normalizeRecord(remote) {
@@ -61,7 +68,11 @@ export class AccountSync {
   saveSettings() { mkdirSync(this.directory, { recursive: true, mode: 0o700 }); writeFileSync(this.settingsPath, JSON.stringify(this.settings), { mode: 0o600 }); }
   get workspaceKey() { return this.status === 'demo' ? 'demo' : this.session && this.store ? 'account:' + createHash('sha256').update(this.origin + '\n' + this.session.user.id).digest('hex').slice(0, 32) : 'signed-out'; }
   get syncing() { return this.syncFlight?.epoch === this.epoch; }
-  public() { return { origin: this.origin, user: this.session?.user || null, userId: this.session?.user.id || null, id: this.session?.user.id || null, configuration: this.configuration || null, capabilities: this.configuration?.capabilities || {}, status: this.status, workspaceKey: this.workspaceKey, generation: this.epoch, email: this.session?.user.email || null, lastEmail: this.settings.lastEmail || '', providers: this.providers, restoreBlocked:this.restoreBlocked===true, configurationLoading: this.configurationLoading,
+  public() {
+    const capabilities = this.configuration ? this.configuration.capabilities || {}
+      : { ...(hasLibraryBrowseCache(this.store) ? { desktop_application: true, shared_library: true } : {}),
+        ...this.store?.data.offlineCapabilities };
+    return { origin: this.origin, user: this.session?.user || null, userId: this.session?.user.id || null, id: this.session?.user.id || null, configuration: this.configuration || null, capabilities, status: this.status, workspaceKey: this.workspaceKey, generation: this.epoch, email: this.session?.user.email || null, lastEmail: this.settings.lastEmail || '', providers: this.providers, restoreBlocked:this.restoreBlocked===true, configurationLoading: this.configurationLoading,
     syncStatus: this.syncStatus, error: this.error, total: this.store?.data.cloudSync?.total || 0, loaded: this.store?.data.records.length || 0,
     pendingUploads: this.store?.data.outbox?.filter(item => item.status !== 'conflict').length || 0, needsReview: this.store?.data.outbox?.filter(item => item.status === 'conflict').length || 0, lastSyncedAt: this.store?.data.cloudSync?.lastSyncedAt || null };
   }
@@ -69,7 +80,17 @@ export class AccountSync {
   current(epoch, store = this.store) { return this.epoch === epoch && (!store || store === this.store); }
   async discover() {
     this.configurationLoading = true; this.notify();
-    try { const result = await this.request(this.origin, 'config'); this.configuration = result; this.providers = result.auth?.providers || {}; }
+    try {
+      const result = await this.request(this.origin, 'config');
+      this.configuration = result;
+      this.providers = result.auth?.providers || {};
+      if(this.store){
+        const cached=durableCapabilities(result);
+        if(JSON.stringify(cached)!==JSON.stringify(this.store.data.offlineCapabilities)){
+          this.store.data.offlineCapabilities=cached;this.store.save();
+        }
+      }
+    }
     catch { this.error = 'Couldn’t connect to Tormie. Check your connection and try again.'; }
     finally { this.configurationLoading = false; this.notify(); }
   }
@@ -79,6 +100,7 @@ export class AccountSync {
   }
   async begin(status) {
     this.restoreBlocked=false;this.epoch++; this.controller.abort(); this.controller = new AbortController(); this.oauthAttempt = null;
+    clearLibraryBrowseCache(this.store);
     this.status = status; this.session = null; this.store = null; this.error = null; this.syncStatus = 'idle';
     this.settings.mode = status === 'demo' ? 'demo' : 'signed_out'; this.settings.requiresSignIn = true; this.saveSettings();
     const epoch = this.epoch; await this.activate(null, epoch); if (epoch === this.epoch) this.notify(); return epoch;
@@ -117,7 +139,9 @@ export class AccountSync {
     const directory = join(this.directory, 'accounts', cacheKey); mkdirSync(directory, { recursive: true, mode: 0o700 });
     const store = new LocalStore(directory, { seed: false, owner: { origin: this.origin, id: session.user.id, email: session.user.email } });
     store.data.owner = { origin: this.origin, id: session.user.id, email: session.user.email };
-    store.data.cloudSync ||= { cursor: '0', total: 0, ready: false }; store.data.outbox ||= []; store.save();
+    store.data.cloudSync ||= { cursor: '0', total: 0, ready: false }; store.data.outbox ||= [];
+    if(this.configuration)store.data.offlineCapabilities=durableCapabilities(this.configuration);
+    store.save();
     await this.activate(store, epoch); if (!this.current(epoch)) return;
     this.session = session; this.store = store; this.status = 'signed_in'; this.syncStatus = offline ? 'offline' : 'loading';
     this.settings = { mode: 'account', requiresSignIn: false, lastEmail: session.user.email }; this.saveSettings(); this.notify();
@@ -224,16 +248,18 @@ export class AccountSync {
     try {
       const status = store.data.cloudSync.ready ? (store.data.outbox.some(item => item.status !== 'conflict') ? 'syncing' : 'synced') : 'loading';
       if (this.syncStatus !== status) { this.syncStatus = status; this.notify(); }
-      if (!store.data.cloudSync.ready) {
-        const page = await this.signedInRequest('records?limit=60', {}, epoch); if (!valid()) return;
+      // A fresh desk needs the newest notes immediately. A warm cache already
+      // holds them, so re-reading the first page would only repeat a slow transfer.
+      if (!store.data.cloudSync.ready && !store.data.records.length) {
+        const page = await this.signedInRequest('records?limit=60', { timeout: 30000 }, epoch); if (!valid()) return;
         for (const record of page.records || []) mergeRemoteRecord(store, record);
         store.data.cloudSync.total = page.total; this.persist(store); this.notify();
       }
       await this.flushOutbox(store, epoch); if (!valid()) return;
-      let more = true; let pages = 0;
+      let more = true; let notifiedAt = Date.now();
       while (more && valid()) {
         const mutationGeneration={...store.data.cardState?.mutationGeneration};
-        const page = await this.signedInRequest('sync?cursor=' + encodeURIComponent(store.data.cloudSync.cursor) + '&limit=100', {}, epoch); if (!valid()) return;
+        const page = await this.syncPage(store, epoch, valid); if (!page || !valid()) return;
         if (!/^\d+$/.test(String(page.cursor)) || !Number.isSafeInteger(Number(page.cursor)) || Number(page.cursor) < Number(store.data.cloudSync.cursor) || (page.has_more && Number(page.cursor) === Number(store.data.cloudSync.cursor))) throw failure('The synchronization cursor could not be verified.', 502);
         // A warm empty poll has no durable or visual changes. In particular,
         // do not sort, serialize, hash and republish thousands of originals.
@@ -278,9 +304,11 @@ export class AccountSync {
             mergeRemoteRecord(store, record, change.seq,{authoritative});
           }
         }
-        store.data.cloudSync.cursor = String(page.cursor); more = !!page.has_more; pages++;
+        store.data.cloudSync.cursor = String(page.cursor); more = !!page.has_more;
         if (!more) { store.data.cloudSync.ready = true; store.data.cloudSync.total = store.data.records.length; store.data.cloudSync.lastSyncedAt = new Date().toISOString(); }
-        this.persist(store); if (pages % 3 === 0 || !more) this.notify();
+        // Commit each cursor before asking the service for more changes.
+        this.persist(store);
+        if (!more || Date.now() - notifiedAt >= 3000) { this.notify(); notifiedAt = Date.now(); }
       }
       if (valid()) {
         const changed = this.syncStatus !== 'synced' || this.error !== null;
@@ -292,34 +320,115 @@ export class AccountSync {
       }
     } catch (error) { if (valid()) { this.syncStatus = 'offline'; this.error = error.status === 409 ? error.message : 'Showing saved records. Sync will resume when the connection returns.'; this.notify(); } }
   }
+  // One change-stream page with bounded transport retries. A slow or interrupted
+  // transfer must not discard the pages already merged into this desk.
+  async syncPage(store, epoch, valid) {
+    const path = 'sync?cursor=' + encodeURIComponent(store.data.cloudSync.cursor) + '&limit=100';
+    let lastError = null;
+    for (const delay of [0, 1000, 3000, 6000]) {
+      if (delay) await new Promise(resolve => setTimeout(resolve, delay));
+      if (!valid()) return null;
+      try { return await this.signedInRequest(path, { timeout: 60000 }, epoch); }
+      catch (error) {
+        if (!valid()) return null;
+        // Definitive answers belong to the caller; only unconfirmed transfers are retried.
+        if (error.authenticationLost || [400, 401, 403, 404, 409, 422].includes(error.status)) throw error;
+        lastError = error;
+      }
+    }
+    throw lastError;
+  }
   persist(store) { store.data.records.sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)) || b.id.localeCompare(a.id)); store.save(); }
+  rememberNoteRead(store, epoch, { records = [], versions = [], recordID = null }) {
+    if (!this.current(epoch, store) || !this.session) return;
+    const owned = note => note?.user_id === store.data.owner.id && validUUID(note.id) && !note.deleted_at
+      && typeof note.text === 'string' && Number.isSafeInteger(note.version) && note.version > 0
+      && (!recordID || note.id === recordID);
+    const existing = new Map(store.data.records.map(note => [note.id, note]));
+    const incoming = records.filter(note => owned(note) && !store.data.cardState?.deleted?.[note.id]
+      && (!existing.has(note.id) || existing.get(note.id).version < note.version));
+    for (const note of incoming) mergeRemoteRecord(store, note);
+    const current = versions.length && store.data.records.find(note => note.id === recordID && !note.remoteDeleted);
+    const known = new Set(current?.versions?.map(note => note.version));
+    const historical = current ? versions.filter(note => owned(note) && note.version < current.version && !known.has(note.version)) : [];
+    if (historical.length) current.versions.push(...historical.map(note => normalizeRecord(note)));
+    if (incoming.length || historical.length) this.persist(store);
+  }
   queueCapture(record, source = 'macos', organizeInLibrary = false, { deferSync = false } = {}) {
     if (!this.store || !this.session) return;
     record.cloud = true; record.syncState = 'pending';
-    const payload = { id: record.id, text: record.text, kind: 'text', captured_at: record.createdAt, tags: record.tags || [], assets: [], meta: { source, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone } };
+    const captureContext=record.meta?.capture_context;
+    const payload = { id: record.id, text: record.text, kind: 'text', captured_at: record.createdAt, tags: record.tags || [], assets: [], meta: { source, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone, ...(captureContext?{capture_context:captureContext}:{}) } };
     this.store.data.outbox.push({ id: randomUUID(), kind: 'create', recordId: record.id, receipt: 'mac-create-' + record.id, payload, status: 'pending', ...(organizeInLibrary ? { organizeInLibrary:true } : {}) });
     this.store.save();
     if (!deferSync) { this.notify(); void this.synchronize(); }
   }
-  queueEdit(record, text) {
+  queueEdit(record, text, { receipt = 'mac-edit-' + randomUUID(), expectedVersion = record.version, uploads = [], removed = [], preserveTags = false } = {}) {
     if (!this.store || !this.session) throw failure('Sign in to save this edit.');
-    if (this.store.data.outbox.some(item => item.recordId === record.id)) throw failure('Finish syncing this record before editing it again.', 409);
-    const id = randomUUID(); record.pendingEdit = { text, status: 'pending' };
-    this.store.data.outbox.push({ id, kind: 'edit', recordId: record.id, receipt: 'mac-edit-' + id, payload: { text, expected_version: record.version, tags: record.tags || [] }, status: 'pending' }); this.store.save(); this.notify(); void this.synchronize();
+    const store=this.store;
+    const signature=hash([record.id,text,expectedVersion,uploads,removed]);
+    const edits=store.data.noteEditReceipts ||= {};
+    if(Object.hasOwn(edits,receipt)){
+      if(edits[receipt].signature!==signature)throw failure('This edit identity already belongs to another draft.',409);
+      return record;
+    }
+    if (record.version!==expectedVersion) throw failure('This record changed. Review the current version before editing.',409);
+    if (store.data.outbox.some(item => item.recordId === record.id)) throw failure('Finish syncing this record before editing it again.', 409);
+    const previousEdit=record.pendingEdit;
+    const payload={text,expected_version:expectedVersion,...(!preserveTags?{tags:record.tags||[]}:{}),...(removed.length?{remove_image_asset_ids:removed}:{})};
+    const entry={id:randomUUID(),kind:'edit',recordId:record.id,receipt,payload,status:'pending',...(uploads.length?{uploads}:{})};
+    record.pendingEdit={text,expectedVersion,status:'pending',...(uploads.length?{uploads}:{}),...(removed.length?{removed}:{})};
+    store.data.outbox.push(entry);
+    edits[receipt]={signature,recordId:record.id};
+    try{store.save();}catch(error){
+      store.data.outbox.pop();delete edits[receipt];
+      if(previousEdit)record.pendingEdit=previousEdit;else delete record.pendingEdit;
+      throw error;
+    }
+    this.notify();void this.synchronize();
+    return record;
+  }
+  async stagedEditPayload(store,epoch,item){
+    if(!item.uploads?.length)return item.payload;
+    const current=()=>this.current(epoch,store);
+    const files=new ClientDraftStore(store,{isCurrent:current});
+    const ids=new Set();
+    for(const file of item.uploads){
+      const {bytes}=files.readAsset(file.localID);
+      const result=await this.signedInRequest('assets',{method:'POST',body:bytes,
+        filename:encodeURIComponent(file.filename),contentType:file.type,sha256:file.sha256,receipt:file.key},epoch);
+      if(!current())throw failure('The account changed.',409);
+      const uploaded=result.asset;
+      if(!validUUID(uploaded?.id)||uploaded.sha256!==file.sha256||(uploaded.user_id&&uploaded.user_id!==store.data.owner.id))
+        throw failure('The uploaded original could not be verified.',502);
+      ids.add(uploaded.id);
+    }
+    return {...item.payload,append_asset_ids:[...ids],
+      ...(item.payload.remove_image_asset_ids?{remove_image_asset_ids:item.payload.remove_image_asset_ids.filter(id=>!ids.has(id))}:{})};
   }
   resolveEdit(record, text, expectedVersion) {
     if (!this.store || !this.session || record.version !== expectedVersion) throw failure('The current version changed. Review it again before saving.', 409);
-    const conflict = this.store.data.outbox.find(item => item.recordId === record.id && item.status === 'conflict' && item.kind === 'edit');
+    const data = this.store.data, outbox = data.outbox;
+    const conflict = outbox.find(item => item.recordId === record.id && item.status === 'conflict' && item.kind === 'edit');
     if (!conflict) throw failure('This edit no longer needs review.', 409);
-    this.store.data.editHistory ||= []; this.store.data.editHistory.push({ recordId: record.id, text: conflict.payload.text, expectedVersion: conflict.payload.expected_version, resolvedAt: new Date().toISOString() });
-    this.store.data.outbox = this.store.data.outbox.filter(item => item !== conflict); delete record.pendingEdit;
-    this.queueEdit(record, text);
+    data.editHistory ||= [];
+    data.editHistory.push({ recordId: record.id, text: conflict.payload.text, expectedVersion: conflict.payload.expected_version, resolvedAt: new Date().toISOString() });
+    data.outbox = outbox.filter(item => item !== conflict);
+    try {
+      this.queueEdit(record, text, { uploads: conflict.uploads || [], preserveTags: !Object.hasOwn(conflict.payload, 'tags'),
+        removed: (conflict.payload.remove_image_asset_ids || []).filter(id => record.assets?.some(asset => asset.id === id)) });
+    } catch (error) {
+      data.outbox = outbox;
+      data.editHistory.pop();
+      throw error;
+    }
   }
   recoverAsNew(record, text) {
     if (!this.store || !this.session) throw failure('Sign in to save this original.');
     const rejected = this.store.data.outbox.filter(item => item.recordId === record.id && item.status === 'conflict');
     if (!rejected.length || !(rejected.some(item => item.kind === 'create') || record.remoteDeleted)) throw failure('Review the current version before saving.', 409);
-    const replacement = { id: randomUUID(), text, version: 1, versions: [], createdAt: new Date().toISOString(), recoveryOf: record.id, synthetic: record.synthetic === true };
+    const captureContext=record.meta?.capture_context;
+    const replacement = { id: randomUUID(), text, version: 1, versions: [], createdAt: new Date().toISOString(), recoveryOf: record.id, synthetic: record.synthetic === true, ...(captureContext?{meta:{capture_context:captureContext}}:{}) };
     this.store.data.outboxHistory ||= [];
     this.store.data.outboxHistory.push(...rejected.map(item => ({ ...structuredClone(item), recoveredAt: new Date().toISOString(), replacementId: replacement.id })));
     this.store.data.outbox = this.store.data.outbox.filter(item => !rejected.includes(item));
@@ -331,11 +440,20 @@ export class AccountSync {
       if (!this.current(epoch, store) || item.status === 'conflict') continue;
       try {
         const path = item.kind === 'edit' ? 'records/' + item.recordId : item.organizeInLibrary ? 'library/captures' : 'records';
-        const result = await this.signedInRequest(path, { method: item.kind === 'create' ? 'POST' : 'PATCH', body: item.payload, receipt: item.receipt }, epoch);
+        const payload=await this.stagedEditPayload(store,epoch,item);
+        if(!this.current(epoch,store))return;
+        const result = await this.signedInRequest(path, { method: item.kind === 'create' ? 'POST' : 'PATCH', body: payload, receipt: item.receipt }, epoch);
         if (!this.current(epoch, store)) return;
+        if(result.record?.id!==item.recordId)throw failure('The saved record identity could not be verified.',502);
         mergeRemoteRecord(store, result.organization ? { ...result.record, library_organization:result.organization } : result.record);
         const record = store.data.records.find(record => record.id === item.recordId); if (record) { delete record.pendingEdit; record.syncState = 'synced'; }
-        store.data.outbox = store.data.outbox.filter(row => row.id !== item.id); this.persist(store); this.notify();
+        store.data.outbox = store.data.outbox.filter(row => row.id !== item.id);
+        if(store.data.noteEditReceipts?.[item.receipt]){
+          store.data.noteEditReceipts[item.receipt].confirmed=true;
+          const completed=Object.keys(store.data.noteEditReceipts).filter(key=>store.data.noteEditReceipts[key].confirmed);
+          for(const key of completed.slice(0,-256))delete store.data.noteEditReceipts[key];
+        }
+        this.persist(store); this.notify();
       } catch (error) {
         if (!this.current(epoch, store)) return;
         if ([400, 403, 404, 409, 413, 422].includes(error.status)) { item.status = 'conflict'; item.error = error.status === 404 ? 'This original is no longer available. Your local draft is kept.' : 'This record needs review. Your local original is kept.'; const record = store.data.records.find(row => row.id === item.recordId); if (record) { if (record.pendingEdit) record.pendingEdit.status = 'conflict'; else record.syncState = 'conflict'; if (error.status === 404) record.remoteDeleted = true; } this.persist(store); this.notify(); continue; }
