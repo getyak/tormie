@@ -39,4 +39,18 @@ export function desktopMarkdown(source,{id,tags=[]}={}){
  return template.innerHTML;
 }
 
+export function standaloneNoteURL(text){
+ const value=text.trim();
+ if(!/^https?:\/\/[^\s<>]+$/i.test(value))return null;
+ try {
+  const url=new URL(value);
+  return url.hostname&&!url.username&&!url.password?{value,host:url.host}:null;
+ }catch{return null;}
+}
+
+/** Keep the exact original available without requesting the destination. */
+export function desktopNoteLink({value,host}){
+ return `<details class="note-link-disclosure"><summary>${icon('link',15)}<span>${esc(host)}</span>${icon('down',12)}</summary><a href="${esc(value)}" target="_blank" rel="noopener noreferrer">${esc(value)}</a></details>`;
+}
+
 export function desktopTimestamp(value){const date=new Date(value);if(!Number.isFinite(date.getTime()))return 'Saved note';return date.toLocaleDateString('en-US',{month:'short',day:'numeric'})+' · '+date.toLocaleTimeString('en-US',{hour:'2-digit',minute:'2-digit',hour12:false});}

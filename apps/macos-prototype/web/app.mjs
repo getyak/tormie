@@ -1125,6 +1125,26 @@ function enableNativeWorkspaceToolbar(desktop) {
     }
   }).catch(()=>{});
 }
+const readingCaptureLinks=new WeakSet();
+async function deliverCaptureLink(desktop=commonDesktop) {
+  if(!native||!desktop||desktop!==commonDesktop||readingCaptureLinks.has(desktop))return;
+  readingCaptureLinks.add(desktop);
+  try {
+    await desktop.ready;
+    if(desktop!==commonDesktop||!desktop.canOpenImportedDraft())return;
+    const result=await nativeRequest('pendingCaptureLink');
+    if(result?.draft&&desktop===commonDesktop&&await desktop.openImportedDraft({...result.draft,returnToWorkspace:result.returnToWorkspace===true})){
+      if(desktop===commonDesktop)await nativeRequest('acknowledgeCaptureLink',{draftID:result.draft.id});
+    }
+  }finally{readingCaptureLinks.delete(desktop);}
+}
+function checkCaptureLinks(desktop){
+  void deliverCaptureLink(desktop).catch(error=>toast(error.message));
+}
+window.addEventListener('tormie-capture-link-ready',()=>{
+  if(commonDesktop)checkCaptureLinks(commonDesktop);
+  else if(native&&!workspaceGate&&hasAccountDesktop())render();
+});
 window.addEventListener('tormie-toggle-workspace-sidebar',()=>{
   if(native&&commonDesktop)$('html[data-native-workspace-toolbar] #app #sidebar-toggle')?.click();
 });
@@ -1186,6 +1206,7 @@ function render() {
     const owner=cardOwner();
     if(commonDesktopOwner!==owner){disposeCommonDesktop();commonDesktopOwner=owner;}
     if(!commonDesktop){commonDesktop=mountMacDesktop({root:$('#app'),workspaceHost:accountWorkspace(),onError:error=>toast(error.message),
+      onImportedDraftClosed:()=>checkCaptureLinks(commonDesktop),
       onExpandQuickNote:native?async()=>{
         const result=await nativeRequest('window',{action:'expand'});
         if(!result?.ok)throw Error('The workspace window did not expand.');
@@ -1221,6 +1242,7 @@ function render() {
       onSignOut:async()=>{await commonDesktop?.prepareClose();const result=await api('account/logout',{});await adoptWorkspace(result.account);}});
       if(accountQuickNote)commonDesktop.setQuickNote(true,true);
       enableNativeWorkspaceToolbar(commonDesktop);
+      checkCaptureLinks(commonDesktop);
       void commonDesktop.ready.then(syncMacUpdateButton).catch(()=>{});
     }
     commonDesktop.hostChanged();

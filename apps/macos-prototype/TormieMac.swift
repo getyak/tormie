@@ -48,6 +48,42 @@ enum WeChatClipboardImage {
     }
 }
 
+/// An external capture link opens an editable draft in the signed-in workspace.
+struct MacCaptureLink {
+    let id = UUID()
+    let text: String
+    let address: String?
+
+    init?(url: URL) {
+        guard let parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
+              parts.scheme == "tormie", parts.host == "capture", parts.path.isEmpty,
+              parts.user == nil, parts.password == nil, parts.port == nil, parts.fragment == nil,
+              let items = parts.queryItems else { return nil }
+        var values = [String: String]()
+        for item in items {
+            guard ["mode", "text", "url"].contains(item.name), values[item.name] == nil,
+                  let value = item.value else { return nil }
+            values[item.name] = value
+        }
+        let text = values["text"] ?? ""
+        guard values["mode"] == "write", text.utf8.count <= 16_384, !text.contains("\0") else { return nil }
+        if let address = values["url"] {
+            guard address.utf8.count <= 8_192, address.rangeOfCharacter(from: .whitespacesAndNewlines) == nil,
+                  let target = URLComponents(string: address), ["http", "https"].contains(target.scheme?.lowercased() ?? ""),
+                  let host = target.host, !host.isEmpty, target.user == nil, target.password == nil else { return nil }
+        }
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || values["url"] != nil else { return nil }
+        self.text = text
+        address = values["url"]
+    }
+
+    var payload: [String: String] {
+        var result = ["id": id.uuidString.lowercased(), "text": text]
+        result["url"] = address
+        return result
+    }
+}
+
 final class WindowDragRegion: NSView {
     override var isOpaque: Bool { false }
     override func mouseDown(with event: NSEvent) { window?.performDrag(with: event) }
@@ -93,6 +129,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
     var authenticationID: UUID?
     let recordWindows = RecordWindows()
     var pendingRecordLinks = PendingRecordLinks()
+    private var pendingCaptureLinks: [MacCaptureLink] = []
     var recordWindowOwner: RecordWindowOwner { RecordWindowOwner(key: workspaceKey, generation: workspaceGeneration) }
     var activeShareSave: NSSavePanel?
     var activeShare: ShareCardActivity?
@@ -494,9 +531,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
 
     func application(_ application: NSApplication, open urls: [URL]) {
         // ASWebAuthenticationSession continues to own auth-callback URLs.
+        var receivedCapture = false
         for url in urls {
-            guard let target = RecordWindowTarget(deepLink: url) else { continue }
-            pendingRecordLinks.enqueue(target, owner: recordWindowOwner.isReady ? recordWindowOwner : nil)
+            if let capture = MacCaptureLink(url: url), pendingCaptureLinks.count < 16 {
+                pendingCaptureLinks.append(capture)
+                receivedCapture = true
+            } else if let target = RecordWindowTarget(deepLink: url) {
+                pendingRecordLinks.enqueue(target, owner: recordWindowOwner.isReady ? recordWindowOwner : nil)
+            }
+        }
+        if receivedCapture {
+            if window?.isMiniaturized == true { window.deminiaturize(nil) }
+            window?.makeKeyAndOrderFront(nil)
+            NSApp.activate(ignoringOtherApps: true)
+            webView?.evaluateJavaScript("window.dispatchEvent(new Event('tormie-capture-link-ready'))", completionHandler: nil)
         }
         openPendingRecordLinks()
     }
@@ -544,7 +592,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
                   let generation = body["generation"] as? Int, generation >= 0 else { return }
             if workspaceKey != key || workspaceGeneration != generation {
                 setWorkspaceToolbar(enabled: false)
-                if recordWindowOwner.isReady { pendingRecordLinks.invalidate() }
+                if recordWindowOwner.isReady {
+                    pendingRecordLinks.invalidate()
+                    pendingCaptureLinks.removeAll()
+                }
                 workspaceServices.invalidate(workspace: workspaceKey); nativeEpoch += 1
                 activeShareSave?.cancel(nil); activeShare?.cancel(); activeShare = nil; activePicker?.cancel(nil)
                 authentication?.cancel(); authentication = nil; authenticationWindow = nil; authenticationID = nil
@@ -568,6 +619,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         let respond: ([String: Any]) -> Void = { values in
             guard isCurrent() else { return }
             self.reply(id, values: values, to: sender)
+        }
+        if kind == "pendingCaptureLink" {
+            guard sender === webView, owner.isReady, let draft = pendingCaptureLinks.first else {
+                respond(["ok": true]); return
+            }
+            let returnToWorkspace = !quickNoteActive
+            if returnToWorkspace { setWindowMode("quick", focus: false) }
+            respond(["ok": true, "draft": draft.payload, "returnToWorkspace": returnToWorkspace])
+            return
+        }
+        if kind == "acknowledgeCaptureLink" {
+            guard sender === webView, owner.isReady, let draft = pendingCaptureLinks.first,
+                  body["draftID"] as? String == draft.id.uuidString.lowercased() else {
+                respond(["ok": false]); return
+            }
+            pendingCaptureLinks.removeFirst()
+            respond(["ok": true])
+            return
         }
         if kind == "workspaceToolbar" {
             guard sender === webView, let enabled = body["enabled"] as? Bool, !enabled || owner.isReady else {
