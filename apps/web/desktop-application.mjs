@@ -11,12 +11,13 @@ import {icon} from './desktop-icons.mjs';
 import {identityKey,workspaceIdentity} from './workspace-drafts.mjs';
 import {createDesktopLibrary,libraryRoute} from './desktop-library.mjs';
 import {createDesktopPanels} from './desktop-panels.mjs';
+import {createDesktopPlaces} from './desktop-places.mjs';
 import {workTarget} from './workspace-conversations.mjs';
 import {agentPortrait,agentShortcuts} from './agent-identity.mjs';
 import {openingScreen} from './opening-screen.mjs';
 import {mountMacNotesRefresh} from './mac-notes-refresh.mjs';
 
-const desktopStyles=['desktop-application.css','desktop-card-menu.css','desktop-inline.css','voice-player.css','record-trash.css','desktop-library.css','desktop-panels.css'];
+const desktopStyles=['desktop-application.css','desktop-card-menu.css','desktop-inline.css','voice-player.css','record-trash.css','desktop-library.css','desktop-panels.css','desktop-places.css'];
 export function loadDesktopStyles(){return Promise.all([loadWorkspaceStyles(),loadWorkspaceStyles(desktopStyles,'desktopAsset')]);}
 
 /** Keep the host's opening surface until the shared appearance is ready. */
@@ -81,7 +82,7 @@ function mountDesktopApplication({root,host}){
    <button type="button" class="mac-composer-close icon-button" aria-label="Close editor" title="Close editor">${icon('close',14)}</button>
    <div data-desktop-capture></div>
   </section><div data-mac-outbox></div>`:'<div data-desktop-capture></div>'}
- </div><div data-desktop-notes></div></div></section><section class="desktop-account-page" data-desktop-page hidden></section><section class="desktop-library" aria-label="Library" data-desktop-library hidden></section><section class="desktop-panels" aria-label="Spaces" data-desktop-panels hidden></section>${mac?'<section class="desktop-local-pane" data-desktop-local-pane hidden></section>':''}<div data-card-discussion-slot></div></div></main><p class="desktop-app-status" data-desktop-status role="status"></p>`;
+ </div><div data-desktop-notes></div></div></section><section class="desktop-account-page" data-desktop-page hidden></section><section class="desktop-library" aria-label="Library" data-desktop-library hidden></section><section class="desktop-places" aria-label="Places" data-desktop-places hidden></section><section class="desktop-panels" aria-label="Spaces" data-desktop-panels hidden></section>${mac?'<section class="desktop-local-pane" data-desktop-local-pane hidden></section>':''}<div data-card-discussion-slot></div></div></main><p class="desktop-app-status" data-desktop-status role="status"></p>`;
  const shell=root.querySelector('.shell'),notesPane=root.querySelector('.records-pane'),pageRoot=root.querySelector('[data-desktop-page]'),libraryRoot=root.querySelector('[data-desktop-library]'),nav=root.querySelector('[data-desktop-navigation]'),contacts=root.querySelector('[data-desktop-contacts]');
  const localPane=root.querySelector('[data-desktop-local-pane]');
  const layout=createSidebarLayout({getIdentity:()=>owner,defaultWidth:mac?220:252});layout.attach(shell);
@@ -102,7 +103,7 @@ function mountDesktopApplication({root,host}){
   void chatNotesSearch.reader.open('records',detail).catch(report);
  },onRelated:detail=>open('related',{
   ...detail,restoreOnClose:notes.rememberReadingPosition(),resolveOpener:()=>notesPane.querySelector('[data-record="'+CSS.escape(detail.source.record_id)+'"] [data-card-menu]')||nav.querySelector('#sidebar-nav-records'),
- }),onShare:record=>host.shareNote(record),onLibrary:record=>void navigate('library',{record}).catch(report),onAnnotate:source=>void open('annotation',{source}),onReminder:source=>void open('records',{source,reminder:true}),onWork:async(work,note)=>{if(work.scope==='local'){await capture.prepareClose();if(current())await host.inspectLocalWork?.(work);}else {
+ }),onShare:record=>host.shareNote(record),onLibrary:record=>void navigate('library',{record}).catch(report),onEditPlaces:(record,opener)=>places.editNote(record,opener),onAnnotate:source=>void open('annotation',{source}),onReminder:source=>void open('records',{source,reminder:true}),onWork:async(work,note)=>{if(work.scope==='local'){await capture.prepareClose();if(current())await host.inspectLocalWork?.(work);}else {
   const destination=workTarget(work);
   if(host.source==='web'){
    destination.noteResult={preview:note?.quote?.trim().slice(0,320)||null};
@@ -265,12 +266,20 @@ function mountDesktopApplication({root,host}){
  const panelsAvailable=()=>host.capabilities?.()?.spaces_panel===true;
  const panels=createDesktopPanels({root:panelsRoot,request:host.request,getIdentity:host.getIdentity,onOriginal:source=>void open('records',{source,highlightQuote:true}),onSaved:()=>void notes.refresh(),onPrivacy:()=>void open('settings',{section:'privacy'})});
  const libraryAvailable=()=>host.capabilities?.()?.shared_library===true;
+ const placesAvailable=()=>host.capabilities?.()?.note_places===true;
+ const placesRoot=root.querySelector('[data-desktop-places]');
+ const places=createDesktopPlaces({root:placesRoot,dialogRoot:root,request:host.request,getIdentity:host.getIdentity,openExternal:host.openExternal,
+  onOriginal:(note,opener)=>void open('records',{record:note.id,resolveOpener:()=>opener.isConnected?opener:placesRoot.querySelector('.places-back')||placesRoot.querySelector('h1')}),
+  onSaved:message=>{root.querySelector('[data-desktop-status]').textContent=message;},
+  onNotes:()=>void navigate('notes').catch(report),
+ });
  const library=createDesktopLibrary({root:libraryRoot,request:host.request,readLocal:host.readLocalLibrary,getIdentity:host.getIdentity,share:host.shareNote,onOriginal:source=>void open('records',{source,highlightQuote:true}),onSettings:()=>void open('settings',{section:'library'}),onNotes:()=>void navigate('notes').catch(report),onChanged:()=>void notes.refresh()});
  function renderPage(){
   const notesWereHidden=notesPane.hidden;
   const showNotes=quickNote||!!chatNotesSearch;
   panelsRoot.hidden=showNotes||page!=='spaces'||!!workspacePage;
   libraryRoot.hidden=showNotes||page!=='library'||!!workspacePage;
+  placesRoot.hidden=showNotes||page!=='places'||!!workspacePage;
   notesPane.hidden=!showNotes&&(page!=='notes'||!!workspacePage);
   pageRoot.hidden=showNotes||page!=='trash'||!!workspacePage;
   if(localPane)localPane.hidden=showNotes||page!=='local-pane'||!!workspacePage;
@@ -291,6 +300,7 @@ function mountDesktopApplication({root,host}){
     ...(host.onLocalWorkspace?[['local','On this Mac','laptop'],['local-notes','Local notes','records']]:[]),
    ];
    nav.innerHTML=desktopNavItem({id:'sidebar-nav-records',label:'Notes',symbol:icon('records',18),attributes:'data-desktop-route="notes" data-card-nav="records"'})+
+    desktopNavItem({id:'sidebar-nav-places',label:'Places',symbol:icon('place',18),attributes:'data-desktop-route="places"'})+
     desktopNavItem({id:'sidebar-nav-conversation',label:'Chat',symbol:icon('conversation',18),attributes:'data-desktop-route="conversation" data-card-nav="conversation"'})+
     desktopNavItem({id:'sidebar-nav-library',label:'Library',symbol:icon('library',18),attributes:'data-desktop-route="library"'})+
     desktopNavItem({id:'sidebar-nav-spaces',label:'Spaces',symbol:icon('spaces',18),attributes:'data-desktop-route="spaces"'})+
@@ -302,6 +312,10 @@ function mountDesktopApplication({root,host}){
   libraryButton.hidden=!libraryAvailable();
   libraryButton.classList.toggle('selected',librarySelected);
   libraryButton.setAttribute('aria-current',librarySelected?'page':'false');
+  const placesButton=nav.querySelector('#sidebar-nav-places'),placesSelected=page==='places'&&!workspacePage;
+  placesButton.hidden=!placesAvailable();
+  placesButton.classList.toggle('selected',placesSelected);
+  placesButton.setAttribute('aria-current',placesSelected?'page':'false');
   const panelsButton=nav.querySelector('#sidebar-nav-spaces'),panelsSelected=page==='spaces'&&!workspacePage;
   panelsButton.hidden=!panelsAvailable();
   panelsButton.classList.toggle('selected',panelsSelected);
@@ -329,9 +343,9 @@ function mountDesktopApplication({root,host}){
   }).join('');
   if(next!==contactMarkup){const focused=document.activeElement?.dataset.desktopAgent;contacts.innerHTML=next;contactMarkup=next;if(focused)contacts.querySelector('[data-desktop-agent="'+CSS.escape(focused)+'"]')?.focus({preventScroll:true});}
  }
- async function open(kind,detail={}){if(kind==='library'||kind==='spaces')return navigate(kind,detail);closeMore();const serial=++navigationSerial;if(!current())return;try{if(chatNotesSearch&&!await prepareChatNotesSearch())return;if(!current()||serial!==navigationSerial)return;if(kind==='agent'||kind==='conversation'&&!detail.card&&!detail.askNotes)await capture.prepareClose();if(page==='local-pane')await host.prepareLocalPane?.();if(!current()||serial!==navigationSerial)return;const opened=await workspace.open(kind,detail);if(current()&&serial===navigationSerial){if(kind==='conversation'&&page==='local-pane'){page='notes';renderPage();renderNavigation();}layout.dismiss();return opened;}}catch(error){if(current()&&serial===navigationSerial)report(error);}}
+ async function open(kind,detail={}){if(kind==='library'||kind==='spaces'||kind==='places')return navigate(kind,detail);closeMore();const serial=++navigationSerial;if(!current())return;try{if(chatNotesSearch&&!await prepareChatNotesSearch())return;if(!current()||serial!==navigationSerial)return;if(kind==='agent'||kind==='conversation'&&!detail.card&&!detail.askNotes)await capture.prepareClose();if(page==='local-pane')await host.prepareLocalPane?.();if(!current()||serial!==navigationSerial)return;const opened=await workspace.open(kind,detail);if(current()&&serial===navigationSerial){if(kind==='conversation'&&page==='local-pane'){page='notes';renderPage();renderNavigation();}layout.dismiss();return opened;}}catch(error){if(current()&&serial===navigationSerial)report(error);}}
  async function navigate(next,detail={}){
-  if(next==='library'&&!libraryAvailable()||next==='spaces'&&!panelsAvailable())return;
+  if(next==='library'&&!libraryAvailable()||next==='spaces'&&!panelsAvailable()||next==='places'&&!placesAvailable())return;
   closeMore();
   const local=next==='local'||next==='local-notes';
   const serial=++navigationSerial;if(!current())return;try{
@@ -340,9 +354,9 @@ function mountDesktopApplication({root,host}){
   if(local)await notes.prepareClose();
   if(page==='local-pane')await host.prepareLocalPane?.();
   if(!current()||serial!==navigationSerial)return;
-  const closed=await workspace.close();if(!closed||!current()||serial!==navigationSerial)return;trash.close();if(page==='local-pane'&&!local)page='notes';if(page==='library'&&next!=='library'){library.close();page='notes';}if(page==='spaces'&&next!=='spaces'){panels.close();page='notes';}if(['notes','trash','library','spaces'].includes(next))page=next;
+  const closed=await workspace.close();if(!closed||!current()||serial!==navigationSerial)return;trash.close();if(page==='local-pane'&&!local)page='notes';if(page==='library'&&next!=='library'){library.close();page='notes';}if(page==='spaces'&&next!=='spaces'){panels.close();page='notes';}if(page==='places'&&next!=='places'){places.close();page='notes';}if(['notes','trash','library','spaces','places'].includes(next))page=next;
   renderPage();
-  if(next==='notes'){}else if(next==='library')library.open(detail);else if(next==='spaces')panels.open();else if(next==='trash')await trash.open({root:pageRoot});else if(local){await host.onLocalWorkspace?.({...detail,archive:next==='local-notes',isCurrent:()=>current()&&serial===navigationSerial,
+  if(next==='notes'){}else if(next==='library')library.open(detail);else if(next==='spaces')panels.open();else if(next==='places')places.open();else if(next==='trash')await trash.open({root:pageRoot});else if(local){await host.onLocalWorkspace?.({...detail,archive:next==='local-notes',isCurrent:()=>current()&&serial===navigationSerial,
    mount:()=>{page='local-pane';renderPage();layout.dismiss();return localPane;}});if(current()&&serial===navigationSerial)renderNavigation();return;}else if(next==='recovery')await host.onRecovery?.();else if(next==='tags'){page='notes';tags.toggle();}else {await workspace.open(next,next==='conversation'&&host.source==='web'?{resumeRecent:recentConversation}:undefined);if(!current()||serial!==navigationSerial)return;}
   if(current()&&serial===navigationSerial){renderPage();renderNavigation();layout.dismiss();}
   }catch(error){if(current()&&serial===navigationSerial)throw error;}
@@ -438,7 +452,7 @@ function mountDesktopApplication({root,host}){
    const revision=++quickNoteRevision;
    if(enabled){
     const active=document.activeElement;
-    const opener=active?.closest('[data-desktop-feed],[data-desktop-library],[data-desktop-page],.web-conversations-page[open],.card-discussion-pane[open]')?active:null;
+    const opener=active?.closest('[data-desktop-feed],[data-desktop-library],[data-desktop-places],[data-desktop-page],.web-conversations-page[open],.card-discussion-pane[open]')?active:null;
     quickReturn={position:notesPane.hidden?null:notes.rememberReadingPosition(),opener,composerOpen:notesPane.hasAttribute("data-composer-open")};
     closeMore();notes.closeFilters();notes.closeDrafts();layout.dismiss();
    }
@@ -626,7 +640,7 @@ function mountDesktopApplication({root,host}){
  // The account Chat page is mounted beside the workspace root.
  document.addEventListener('keydown',notesKeydown,eventOptions);
  async function refreshAgents(){const serial=++readSerial;try{let result;try{result=await host.request('/conversation-agents');}catch(error){if(![404,405].includes(error.status))throw error;result=await host.request('/agents');}if(!current()||serial!==readSerial)return;agents=result.agents||[];capture.setAgents(host.captureAgents?.(agents)||agents.filter(agent=>agent.location!=='mac').map(agent=>({...agent,enabled:host.capabilities()?.ai!==false,kind:agent.id==='tormie'?'tormie':'account'})));renderNavigation();}catch(error){if(!current()||serial!==readSerial)return;agents=agents.filter(agent=>agent.location!=='mac');renderNavigation();report(error);}}
- function dispose(){if(disposed)return;disposed=true;events.abort();clearTimeout(hostTimer);clearInterval(poll);clearInterval(agentPoll);clearInterval(monitor);window.removeEventListener('online',resume);window.removeEventListener('focus',refreshVisibleNotes);document.removeEventListener('visibilitychange',refreshVisibleNotes);readSerial++;tags.reset();imported?.writer.dispose();capture.dispose();capturePreferences.dispose();notes.dispose();library.dispose();panels.dispose();trash.dispose?.();layout.dispose();chatNotesSearch?.reader?.retire();workspace.retire();if(root.querySelector('.shell')===shell){root.replaceChildren();root.className=previousClass;root.removeAttribute('data-desktop-application');}}
+ function dispose(){if(disposed)return;disposed=true;events.abort();clearTimeout(hostTimer);clearInterval(poll);clearInterval(agentPoll);clearInterval(monitor);window.removeEventListener('online',resume);window.removeEventListener('focus',refreshVisibleNotes);document.removeEventListener('visibilitychange',refreshVisibleNotes);readSerial++;tags.reset();imported?.writer.dispose();capture.dispose();capturePreferences.dispose();notes.dispose();library.dispose();places.dispose();panels.dispose();trash.dispose?.();layout.dispose();chatNotesSearch?.reader?.retire();workspace.retire();if(root.querySelector('.shell')===shell){root.replaceChildren();root.className=previousClass;root.removeAttribute('data-desktop-application');}}
  const resume=()=>{if(current()){void notes.refresh();library.refresh();void refreshAgents();void capture.flush();void host.onResume?.().catch(report);}};
  function refreshVisibleNotes(){
   if(current()&&!notesPane.hidden&&!document.hidden)void notes.refresh({background:true,maxAge:1_500});

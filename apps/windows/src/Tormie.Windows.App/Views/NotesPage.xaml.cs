@@ -2,9 +2,12 @@ using System.ComponentModel;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media.Imaging;
 using Tormie.Windows.App.Infrastructure;
 using Tormie.Windows.App.ViewModels;
 using Tormie.Windows.Core.Contracts;
+using Windows.Media.Core;
+using Windows.Media.Playback;
 using Windows.Storage.Pickers;
 using WinRT.Interop;
 
@@ -72,6 +75,8 @@ public sealed partial class NotesPage : Page, IWorkspacePage
     {
         _viewModel.NewNoteCommand.Execute(null);
     }
+
+    public Task OpenFromPlacesAsync(string recordId) => _viewModel.OpenFromPlacesAsync(recordId);
 
     public void Save()
     {
@@ -168,6 +173,19 @@ public sealed partial class NotesPage : Page, IWorkspacePage
     private void OnSaveClick(object sender, RoutedEventArgs e) => Save();
 
     private void OnHistoryClick(object sender, RoutedEventArgs e) => _viewModel.ToggleHistoryCommand.Execute(null);
+
+    private async void OnManagePlacesClick(object sender, RoutedEventArgs e)
+    {
+        if (_viewModel.SelectedNote is not { } note || !_viewModel.CanChangeNote) return;
+        if (_viewModel.SaveStage == SaveStage.PendingSync)
+        {
+            _viewModel.StatusText = "Wait for this note to sync before managing its places.";
+            return;
+        }
+
+        var editor = new NotePlacesDialog(_controller, note.Id, XamlRoot);
+        if (await editor.ShowEditorAsync()) _viewModel.StatusText = "Places updated.";
+    }
 
     private void OnDeleteClick(object sender, RoutedEventArgs e) => _viewModel.DeleteCommand.Execute(null);
 
@@ -273,12 +291,6 @@ public sealed partial class NotesPage : Page, IWorkspacePage
             return;
         }
 
-        if (!attachment.CanExport)
-        {
-            _viewModel.StatusText = "This attachment was saved on the service. Downloading its bytes needs the service download endpoint, which the workspace controller does not expose yet.";
-            return;
-        }
-
         var picker = new FileSavePicker();
         picker.FileTypeChoices.Add(attachment.FileName, new[] { Path.GetExtension(attachment.FileName).TrimStart('.') is { Length: > 0 } ext ? "*." + ext : "*" });
         picker.SuggestedFileName = attachment.FileName;
@@ -292,14 +304,76 @@ public sealed partial class NotesPage : Page, IWorkspacePage
 
         try
         {
-            using var source = File.OpenRead(attachment.LocalPath!);
+            using var source = await OpenAttachmentAsync(attachment);
             using var target = await file.OpenStreamForWriteAsync();
+            target.SetLength(0);
             await source.CopyToAsync(target);
             _viewModel.StatusText = "Exported " + attachment.FileName + " to " + file.Path;
         }
         catch (Exception ex)
         {
             _viewModel.StatusText = ex.Message;
+        }
+    }
+
+    private Task<Stream> OpenAttachmentAsync(AttachmentItem attachment) => attachment.LocalPath is { Length: > 0 } path
+        ? Task.FromResult<Stream>(File.OpenRead(path))
+        : _controller.DownloadOriginalAsync(attachment.Id);
+
+    private async void OnAttachmentPreviewClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { Tag: AttachmentItem { CanPreview: true } attachment } button) return;
+        var generation = _viewModel.EditorGeneration;
+        button.IsEnabled = false;
+        try
+        {
+            using var source = await OpenAttachmentAsync(attachment);
+            using var buffer = new MemoryStream();
+            var chunk = new byte[81920];
+            int received;
+            while ((received = await source.ReadAsync(chunk)) > 0)
+            {
+                if (buffer.Length + received > 32 * 1024 * 1024)
+                {
+                    _viewModel.StatusText = "This original is too large to preview. Use Export to save it.";
+                    return;
+                }
+                await buffer.WriteAsync(chunk.AsMemory(0, received));
+            }
+            if (!IsLoaded || generation != _viewModel.EditorGeneration) return;
+
+            buffer.Position = 0;
+            using var stream = buffer.AsRandomAccessStream();
+            var dialog = new ContentDialog { XamlRoot = XamlRoot, Title = attachment.FileName, CloseButtonText = "Close" };
+            if (attachment.MimeType.StartsWith("image/", StringComparison.OrdinalIgnoreCase))
+            {
+                var image = new BitmapImage();
+                await image.SetSourceAsync(stream);
+                dialog.Content = new Image { Source = image, MaxHeight = 430 };
+                if (IsLoaded && generation == _viewModel.EditorGeneration) await dialog.ShowAsync();
+                return;
+            }
+
+            using var player = new MediaPlayer();
+            using var media = MediaSource.CreateFromStream(stream, attachment.MimeType);
+            var element = new MediaPlayerElement { AreTransportControlsEnabled = true, Height = 280 };
+            player.MediaFailed += (_, _) => DispatcherQueue.TryEnqueue(() =>
+            {
+                dialog.Content = new TextBlock { Text = "This original cannot be played here. Use Export to save it.", TextWrapping = TextWrapping.Wrap };
+            });
+            element.SetMediaPlayer(player);
+            element.AutoPlay = false;
+            element.Source = media;
+            dialog.Content = element;
+            if (IsLoaded && generation == _viewModel.EditorGeneration) await dialog.ShowAsync();
+        }
+        catch (Exception)
+        {
+            _viewModel.StatusText = "This attachment preview could not be opened. Use Export to save the original.";
+        }
+        finally
+        {
+            button.IsEnabled = true;
         }
     }
 

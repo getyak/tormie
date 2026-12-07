@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ContentDialog
+    x:Class="Tormie.Windows.App.Views.NotePlacesDialog"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Title="Note places"
+    PrimaryButtonText="Save place"
+    SecondaryButtonText="Remove place"
+    CloseButtonText="Cancel"
+    IsPrimaryButtonEnabled="False"
+    IsSecondaryButtonEnabled="False"
+    PrimaryButtonClick="OnSaveClick"
+    SecondaryButtonClick="OnRemoveClick"
+    AutomationProperties.AutomationId="Tormie.Places.Editor">
+
+  <ScrollViewer VerticalScrollBarVisibility="Auto">
+    <StackPanel Spacing="10">
+      <ComboBox x:Name="RolePicker" Header="Place on this note" HorizontalAlignment="Stretch"
+          SelectionChanged="OnRoleChanged" AutomationProperties.AutomationId="Tormie.Places.Role">
+        <ComboBoxItem Content="Captured here" Tag="captured" />
+        <ComboBoxItem Content="Mentioned in note" Tag="mentioned" />
+      </ComboBox>
+      <TextBlock x:Name="CurrentPlaceText" Text="Loading current place…" TextWrapping="Wrap"
+          Style="{StaticResource TormieMetaText}" AutomationProperties.AutomationId="Tormie.Places.Current" />
+      <TextBox x:Name="PlaceQuery" Header="Place name" PlaceholderText="Search places"
+          TextChanged="OnQueryChanged" MaxLength="160" Style="{StaticResource TormieField}"
+          AutomationProperties.AutomationId="Tormie.Places.Query" />
+      <Button x:Name="DiscoverButton" Content="Search public map sources" Click="OnDiscoverClick"
+          IsEnabled="False" Visibility="Collapsed" Style="{StaticResource TormieQuietButton}"
+          AutomationProperties.AutomationId="Tormie.Places.Discover"
+          ToolTipService.ToolTip="Sends this place name to public map sources" />
+      <TextBlock x:Name="SearchStatus" TextWrapping="Wrap" Style="{StaticResource TormieMetaText}"
+          AutomationProperties.LiveSetting="Polite" AutomationProperties.AutomationId="Tormie.Places.SearchStatus" />
+      <ListView x:Name="Candidates" SelectionMode="Single" SelectionChanged="OnCandidateChanged"
+          MaxHeight="224" ItemContainerStyle="{StaticResource TormieListItem}"
+          AutomationProperties.Name="Place matches" AutomationProperties.AutomationId="Tormie.Places.Candidates">
+        <ListView.ItemTemplate>
+          <DataTemplate>
+            <StackPanel Spacing="3">
+              <TextBlock Text="{Binding Label}" TextWrapping="Wrap" Style="{StaticResource TormieBodyText}" />
+              <TextBlock Text="{Binding Description}" TextWrapping="Wrap" Style="{StaticResource TormieMetaText}" />
+            </StackPanel>
+          </DataTemplate>
+        </ListView.ItemTemplate>
+      </ListView>
+    </StackPanel>
+  </ScrollViewer>
+</ContentDialog>

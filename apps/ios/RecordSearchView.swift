@@ -762,11 +762,12 @@ private struct RecordSearchFilters: View {
   }
 }
 
-private struct RecordSearchReader: View {
+struct RecordSearchReader: View {
   let store: WorkspaceStore
   let epoch: UUID?
   let snapshot: ServiceRecord
   let onReference: (ServiceRecord) -> Void
+  var onManagePlaces: (() -> Void)? = nil
 
   private var pending: QueuedCapture? {
     store.searchPendingCaptures.first { $0.id.uuidString.lowercased() == snapshot.id }
@@ -816,6 +817,12 @@ private struct RecordSearchReader: View {
     }.navigationTitle("Note").navigationBarTitleDisplayMode(.inline)
       .toolbar(.visible, for: .navigationBar)
       .toolbar {
+        if let onManagePlaces, (current?.version ?? 0) > 0 {
+          ToolbarItem(placement: .topBarTrailing) {
+            Button("Manage Places", systemImage: "mappin.and.ellipse", action: onManagePlaces)
+              .labelStyle(.iconOnly).accessibilityIdentifier("place-note-manage-places")
+          }
+        }
         if let record = current, record.version > 0 {
           ToolbarItem(placement: .topBarTrailing) {
             Button { onReference(record) } label: { Label("Reference in conversation", systemImage: "quote.bubble") }

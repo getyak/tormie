@@ -44,6 +44,16 @@ export function configuration(values = environment()) {
       managedMCP = { url: url.href, token };
     } catch { throw new Error('TORMIE_MANAGED_MCP_URL and TORMIE_MANAGED_MCP_TOKEN require an exact loopback endpoint and a token of at least 16 characters.'); }
   }
+  let photonURL = values.TORMIE_PHOTON_URL === 'off' ? null : 'https://photon.komoot.io/api/';
+  if (values.TORMIE_PHOTON_URL && values.TORMIE_PHOTON_URL !== 'off') {
+    try {
+      const url = new URL(values.TORMIE_PHOTON_URL);
+      const local = url.hostname === '127.0.0.1' || url.hostname === '[::1]' || url.hostname === 'localhost';
+      if (url.protocol !== 'https:' && !(local && url.protocol === 'http:') || url.username || url.password || url.search || url.hash)
+        throw new Error();
+      photonURL = url.href;
+    } catch { throw new Error('TORMIE_PHOTON_URL requires an HTTPS Photon search endpoint or a loopback HTTP endpoint.'); }
+  }
   const dshMode = values.TORMIE_DSH_MODE || (values.TORMIE_DSH_BIN ? 'dsh' : 'legacy');
   const provider = values.TORMIE_AI_PROVIDER || (values.DEEPSEEK_API_KEY ? 'deepseek' : values.OPENROUTER_API_KEY ? 'openrouter' : 'none');
   const ai = provider === 'deepseek' ? { base_url: values.DEEPSEEK_BASE_URL || 'https://api.deepseek.com', key: values.DEEPSEEK_API_KEY, model: values.DEEPSEEK_MODEL || (dshMode === 'dsh' ? 'deepseek-flash' : 'deepseek-chat') }
@@ -78,6 +88,7 @@ export function configuration(values = environment()) {
     managed_mcp: managedMCP,
     nango: nangoConfiguration(values),
     web_search: { enabled: values.TORMIE_WEB_SEARCH_ENABLED === 'true' || values.TORMIE_WEB_SEARCH_ENABLED === '1', key: values.DEEPSEEK_API_KEY || '', timeout_ms: number('TORMIE_WEB_SEARCH_TIMEOUT_MS', 15000, 100, 60000) },
+    photon_url: photonURL,
     directory: resolve(values.TORMIE_DATA_DIR || '.private/data'),
     public_url: values.TORMIE_PUBLIC_URL || null,
     web_url: webURL,

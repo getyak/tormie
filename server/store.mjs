@@ -1,4 +1,5 @@
 import { installNoteIndex, noteFeedTextFilter } from './note-index.mjs';
+import { installPlaces, recordPlaceFilter } from './record-places.mjs';
 import { DatabaseSync } from 'node:sqlite';
 import { createHash, randomBytes, randomUUID, scryptSync, timingSafeEqual } from 'node:crypto';
 import { mkdirSync, chmodSync } from 'node:fs';
@@ -99,6 +100,7 @@ export class Store {
       }
     });
     installNoteIndex(this);
+    installPlaces(this);
     this.sessionDevices=new SessionDevices(this.db);
     this.recordTrash=new RecordTrash(this,options);
   }
@@ -465,18 +467,23 @@ export class Store {
     if (captureBounds.captured_from >= captureBounds.captured_before) fail(400, 'invalid_record_date', 'Choose a positive capture range.');
     const responseScope = { tag_scope: tagScope, sort_scope: sort,
       ...(captured_from || captured_before ? { capture_scope: { from: captureBounds.captured_from ?? null, before: captureBounds.captured_before ?? null } } : {}) };
-    return { where, args, q, responseScope };
+    return { where, args, q, responseScope, includePlaces: !agent };
   }
   addRecordFeedQuery(user, filter, match) {
     const { where, args, q } = filter;
-    if (q && match === 'keywords') {
+    if (!q) return filter;
+    const place = filter.includePlaces ? recordPlaceFilter(user, q) : null;
+    if (match === 'keywords') {
       const text = noteFeedTextFilter(this, user, q);
-      where.push(...text.where);
-      args.push(...text.parameters);
+      if (place && text.where.length) where.push(`((${text.where.join(' AND ')}) OR (${place.sql}))`);
+      else where.push(...text.where);
+      args.push(...text.parameters, ...(place && text.where.length ? place.parameters : []));
       filter.spelling = text.spelling;
-    } else if (q) {
-      where.push("(text LIKE ? ESCAPE '\\' OR tags LIKE ? ESCAPE '\\' OR json_extract(meta,'$.transcript.text') LIKE ? ESCAPE '\\')");
-      const literal = '%' + q.replace(/[\\%_]/g, '\\$&') + '%'; args.push(literal, literal, literal);
+    } else {
+      const literal = '%' + q.replace(/[\\%_]/g, '\\$&') + '%';
+      const text = "text LIKE ? ESCAPE '\\' OR tags LIKE ? ESCAPE '\\' OR json_extract(meta,'$.transcript.text') LIKE ? ESCAPE '\\'";
+      where.push(`(${text}${place ? ' OR (' + place.sql + ')' : ''})`);
+      args.push(literal, literal, literal, ...(place?.parameters ?? []));
     }
     return filter;
   }
@@ -495,7 +502,7 @@ export class Store {
       if (if_revision !== undefined && !/^[a-f0-9]{64}$/u.test(if_revision)) fail(400, 'invalid_notes_revision', 'Use a confirmed Notes revision.');
       // Chat and run activity do not change Notes. Record events also cover
       // derived voice-job state returned on the record, without a version edit.
-      const { seq } = this.db.prepare("SELECT max(seq) AS seq FROM changes WHERE user_id=? AND entity='record'").get(user);
+      const { seq } = this.db.prepare("SELECT max(seq) AS seq FROM (SELECT max(seq) AS seq FROM changes WHERE user_id=? AND entity='record' UNION ALL SELECT max(seq) AS seq FROM changes WHERE user_id=? AND entity='record_place')").get(user, user);
       notesRevision = sha(json([revisionEpoch, user, seq, limit, q, match === 'keywords', responseScope]));
       if (!cursor && if_revision === notesRevision) return { unchanged: true, notes_revision: notesRevision, server_time: now(), ...responseScope };
     }

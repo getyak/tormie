@@ -47,6 +47,15 @@
           </NavigationViewItem.Icon>
         </NavigationViewItem>
         <NavigationViewItem
+            Content="Places"
+            Tag="places"
+            Visibility="{Binding PlacesVisibility}"
+            AutomationProperties.AutomationId="Tormie.Nav.Places">
+          <NavigationViewItem.Icon>
+            <FontIcon Glyph="&#xE81D;" FontFamily="Segoe MDL2 Assets" />
+          </NavigationViewItem.Icon>
+        </NavigationViewItem>
+        <NavigationViewItem
             x:Name="ChatItem"
             Content="Chat"
             Tag="chat"

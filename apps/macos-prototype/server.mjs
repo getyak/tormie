@@ -14,6 +14,7 @@ import { accountHistory,localHistory,ConversationConnection,installConversationC
 import { CardConnection, installCardConnection, loadCardCatalog } from './card-connection.mjs';
 import { authoredRecipients } from './authored-recipients.mjs';
 import { editorAssetFiles, editorAssetRoot, markdownAssetFiles, markdownAssetRoot } from './editor-assets.mjs';
+import { mapAssetFiles, mapAssetSource } from './map-assets.mjs';
 import http from 'node:http';
 import { mkdirSync, readFileSync, writeFileSync, existsSync, realpathSync, statSync, lstatSync } from 'node:fs';
 import { dirname, join, basename, resolve, extname } from 'node:path';
@@ -1189,7 +1190,7 @@ const server = http.createServer(async (req, res) => {
   if (!origin || hostHeader !== new URL(origin).host) { res.writeHead(403); res.end('Local access only.'); return; }
   const requestURL = new URL(req.url, origin); const path = requestURL.pathname;
   res.setHeader('Cache-Control', 'no-store'); res.setHeader('X-Content-Type-Options', 'nosniff'); res.setHeader('Referrer-Policy', 'no-referrer');
-  res.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'");
+  res.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://tiles.openfreemap.org; media-src 'self' blob:; connect-src 'self' https://tiles.openfreemap.org; worker-src 'self'; frame-ancestors 'none'; base-uri 'none'");
   if (path === '/internal/tools' && req.method === 'POST') {
     try {
       const token = String(req.headers.authorization || '').replace(/^Bearer /, '');
@@ -1337,6 +1338,14 @@ const server = http.createServer(async (req, res) => {
       if(path==='/design/workspace-sharing.css'){
         const packaged=join(here,'web/design/workspace-sharing.css'),source=existsSync(packaged)?packaged:join(here,'../../design/workspace-sharing.css');
         res.writeHead(200,{'Content-Type':'text/css'});res.end(readFileSync(source));return;
+      }
+      if (path.startsWith('/vendor/maplibre/')) {
+        const name = path.slice('/vendor/maplibre/'.length);
+        if (!mapAssetFiles.has(name)) throw error('Not found.', 404);
+        const packaged = join(here, 'web/vendor/maplibre', name);
+        const file = existsSync(packaged) ? packaged : mapAssetSource(join(here, '../..'), name);
+        const type = name.endsWith('.css') ? 'text/css' : name.endsWith('.mjs') ? 'text/javascript' : 'text/plain';
+        res.writeHead(200, { 'Content-Type': type }); res.end(readFileSync(file)); return;
       }
       if (path.startsWith('/vendor/markdown-it/')) {
         const name = path.slice('/vendor/markdown-it/'.length);

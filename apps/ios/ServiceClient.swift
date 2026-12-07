@@ -71,6 +71,7 @@ struct ServiceConfig: Decodable, Sendable {
     var messageOnlyChat: Bool? = nil
     var recordTrash: Bool? = nil
     var recordTags: Bool? = nil
+    var notePlaces: Bool? = nil
     var voiceJobs: Bool? = nil
     var voiceWaveforms: Bool? = nil
     var sharedLibrary: Bool? = nil
@@ -289,6 +290,55 @@ struct RecordPage: Decodable, Sendable {
   var total: Int
   var tagScope: String? = nil
   var replySummaries: [RecordReplySummary]? = nil
+}
+
+enum NotePlaceRole: String, CaseIterable, Decodable, Identifiable, Sendable {
+  case captured, mentioned
+  var id: Self { self }
+}
+
+struct NotePlace: Decodable, Equatable, Identifiable, Sendable {
+  enum Precision: String, Decodable, Sendable { case place, area }
+
+  let id: String
+  let label: String
+  let detail: String
+  let latitude: Double?
+  let longitude: Double?
+  let precision: Precision
+  let selectionToken: String?
+}
+
+struct NotePlaceReference: Decodable, Hashable, Sendable {
+  let id: String
+  let title: String
+  let capturedAt: String
+  let kind: String
+  let role: NotePlaceRole?
+}
+
+struct NotePlaceGroup: Decodable, Identifiable, Sendable {
+  let place: NotePlace
+  let notes: [NotePlaceReference]
+  var id: String { place.id }
+
+  init(from decoder: any Decoder) throws {
+    place = try NotePlace(from: decoder)
+    notes = try decoder.container(keyedBy: CodingKeys.self).decode([NotePlaceReference].self, forKey: .notes)
+  }
+
+  private enum CodingKeys: String, CodingKey { case notes }
+}
+
+struct NotePlacesPage: Decodable, Sendable {
+  let places: [NotePlaceGroup]
+  let unlocated: [NotePlaceReference]
+}
+
+struct NotePlaceSearchResponse: Decodable, Sendable {
+  let places: [NotePlace]
+  let discoveryAvailable: Bool
+  let discoveryUnavailable: Bool?
 }
 struct RecordDeletionReceipt: Decodable, Equatable, Sendable {
   var deleted: Bool
@@ -861,6 +911,27 @@ struct ServiceClient: Sendable {
   }
   func record(_ id: String, version: Int? = nil) async throws -> RecordResponse {
     try await request("records/" + id + (version.map { "/versions/\($0)" } ?? ""))
+  }
+  func notePlaces(recordID: String? = nil) async throws -> NotePlacesPage {
+    let query = recordID.map { [URLQueryItem(name: "record_id", value: $0)] } ?? []
+    return try await request("places", query: query, timeout: 15)
+  }
+  func searchNotePlaces(query: String = "", recordID: String? = nil,
+    discover: Bool = false) async throws -> NotePlaceSearchResponse {
+    var items = [URLQueryItem]()
+    if !query.isEmpty { items.append(URLQueryItem(name: "q", value: query)) }
+    if !discover, let recordID { items.append(URLQueryItem(name: "record_id", value: recordID)) }
+    if discover, !query.isEmpty { items.append(URLQueryItem(name: "discover", value: "1")) }
+    return try await request("places/search", query: items, timeout: 15)
+  }
+  func searchSavedNotePlaces(query: String) async throws -> NotePlaceSearchResponse {
+    try await request("places/search", query: [URLQueryItem(name: "q", value: query),
+      URLQueryItem(name: "saved", value: "1")], timeout: 15)
+  }
+  func setNotePlace(recordID: String, role: NotePlaceRole, selectionToken: String?) async throws -> NotePlacesPage {
+    let token: Any = selectionToken.map { $0 as Any } ?? NSNull()
+    return try await request("records/" + recordID + "/places", method: "PUT",
+      body: json(["role": role.rawValue, "selection_token": token]), timeout: 15)
   }
   func noteEditProposal(messageID: String) async throws -> NoteEditProposal {
     guard UUID(uuidString: messageID) != nil else { throw WorkspaceError.invalidResponse }

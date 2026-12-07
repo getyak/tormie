@@ -406,6 +406,20 @@ The `cli_device_login` capability exposes a scoped terminal grant through an int
 
 Native writing optionally supplies `meta.capture_context` with `format: "markdown"`, `writing_started_at`, `timezone`, and `locale`. Explicitly added iPhone places use `place: { city, district? }`. The district is optional. The iPhone displays the place alongside the record, and `text` contains the user's original writing. The coordinate fix used to look up a place is discarded after the request.
 
+### Places
+
+Services advertising `capabilities.note_places` support these interactive session routes. A note can have one **Recorded at** place (`captured`) and one **Mentioned in the note** place (`mentioned`). Saving or clearing an association leaves the capture metadata, body, media and record versions intact. Trashed notes do not appear in Places.
+
+- `GET /places` returns `places` and up to 60 `unlocated` notes. Each place includes its linked note summaries. Use `record_id` to read only the links for a single owned note. A place can have null coordinates when the original capture contains only an unresolved area name. Existing notes carry through the precision of their original capture.
+- `GET /places/search?q=...` matches confirmed names, public landmark aliases included in the service, and optional geographical context. Use `saved=1` for private saved places only. Use an owned `record_id` with an empty query to get first-party suggestions from that note. The service sends no upstream requests for these modes.
+- `GET /places/search?q=...&discover=1` may send the typed place name to Photon and, when a match is missing, Wikidata. It does not send the note content, owner ID or coordinates. The service reports when discoveries are unavailable and keeps local matches in the response. `lang` can supply an input language.
+- `PUT /records/:id/places` accepts `role` and `selection_token`. Use a token from the current search session to set the role, or `null` to remove it. Repeating the same selection has the same effect. The response is the updated Places collection. Clearing a capture association also hides the historic automatic map marker for that note.
+
+Search results include the candidate's label, detail, aliases, stable ID, optional WGS84 coordinates, precision (`place` or `area`), category and an expiring session-bound selection token. An item can appear more than once in a place's note summaries when it has both roles. Ordinary interactive Notes search also finds saved places by alias.
+
+The search adapter defaults to the low-volume public Photon endpoint and limits concurrent calls, pace and retries. Use `TORMIE_PHOTON_URL` to configure a dedicated Photon instance for a larger service, or set it to `off` to disable external discovery. Map tile requests from the clients use the map viewport. [Photon](https://github.com/komoot/photon) · [Wikidata API](https://www.wikidata.org/wiki/Wikidata:REST_API/Comparison/en)
+
+
 Older iPhone clients and Web capture can supply a `location` snapshot containing `latitude`, `longitude`, `horizontal_accuracy_meters`, `captured_at`, `precision` (`full` or `reduced`) and `source: "device_one_shot"`. Existing location text remains in its original version. The original capture behavior is documented in [native writing](native-writing-2026-11-08.md).
 
 The Mac Notes composer saves a user-entered place name or address as `meta.capture_context.place_text`. It keeps the original writing in `text`. A place added with the current-location control can include a `location` snapshot and a resolved `place` with a city and optional district.

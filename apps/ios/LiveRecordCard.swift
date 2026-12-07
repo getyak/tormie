@@ -284,6 +284,7 @@ struct FocusedRecordView: View {
   let onRetryTranscription: ((UUID) async -> Bool)?
   var transcriptionState: SavedVoiceTextState = .idle
   var onShare: (ShareCardDocument) -> Void
+  var onManagePlaces: (() -> Void)? = nil
   var onDelete: (() -> Void)? = nil
   var deletionBusy = false
   var screenshotSession: UUID? = nil
@@ -368,6 +369,10 @@ struct FocusedRecordView: View {
         .accessibilityIdentifier("record-focus-reference")
       Button(action: onOpen) { actionLabel("View original and versions", symbol: "doc.text") }
         .accessibilityIdentifier("record-focus-original")
+      if let onManagePlaces {
+        Button(action: onManagePlaces) { actionLabel("Manage Places", symbol: "mappin.and.ellipse") }
+          .accessibilityIdentifier("record-focus-places")
+      }
       if let onDelete {
         Button(role: .destructive, action: onDelete) { actionLabel("Delete", symbol: "trash") }
           .disabled(deletionBusy).accessibilityIdentifier("record-focus-delete")
@@ -376,7 +381,8 @@ struct FocusedRecordView: View {
   }
   private func actionHeight(_ height: CGFloat) -> CGFloat {
     let hasTranscription = item.record.canTranscribeOriginalAudio && onRetryTranscription != nil
-    return min(typeSize.isAccessibilitySize ? 420 : ((hasTranscription ? 280 : 220) + (onDelete == nil ? 0 : 48)), height * 0.55)
+    let additionalActions: CGFloat = (onDelete == nil ? 0 : 48) + (onManagePlaces == nil ? 0 : 48)
+    return min(typeSize.isAccessibilitySize ? 420 : (hasTranscription ? 280 : 220) + additionalActions, height * 0.55)
   }
   private func prepareShare() { onShare(.record(item.record)) }
   private func actionLabel(_ title: String, symbol: String, stacked: Bool = false) -> some View {

@@ -50,6 +50,7 @@ targets:
       - path: AssistantMarkdown.swift
       - path: MarkdownEditor.swift
       - path: CaptureLocation.swift
+      - path: NotePlacesViews.swift
       - path: RecordSwipePriority.swift
       - path: AgentConnectionsCore.swift
       - path: AgentConnectionsModel.swift

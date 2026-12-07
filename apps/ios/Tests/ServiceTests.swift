@@ -47,11 +47,34 @@ import Foundation
     check(
       config.auth.mode == "server" && config.capabilities.sync && !config.capabilities.ai,
       "Service readiness comes from its actual capabilities")
+    check(config.capabilities.notePlaces == true, "The service advertises Places explicitly")
     let auth = try await signedOut.signIn(email: "synthetic@example.test", password: " pass ")
     check(
       auth.user?.id.uuidString.lowercased() == "12345678-1234-4234-8234-123456789012"
         && auth.accessToken != nil, "Email login preserves password and requests native session")
     let client = try ServiceClient(baseURL: url, token: auth.accessToken)
+    let placesClient = try ServiceClient(baseURL: url, token: auth.accessToken, expectedUserID: auth.user?.id)
+    let notesMap = try await placesClient.notePlaces()
+    guard let place = notesMap.places.first, let linkedNote = place.notes.first else {
+      fatalError("Missing synthetic Places fixture")
+    }
+    check(place.place.precision == .area && place.place.selectionToken == nil && linkedNote.role == .captured
+      && notesMap.unlocated.first?.role == nil, "Places preserves area precision and leaves unlocated notes without a role")
+    let savedMatches = try await placesClient.searchSavedNotePlaces(query: "Test alias")
+    check(savedMatches.places.first?.id == place.id, "Map search uses the account’s saved places and their aliases")
+    let suggestions = try await placesClient.searchNotePlaces(recordID: linkedNote.id)
+    check(suggestions.discoveryAvailable && suggestions.places.first?.selectionToken == "synthetic-selection",
+      "Existing record suggestions use first-party search and return a selection token")
+    let candidate = try await placesClient.searchNotePlaces(query: "Test + 市 & Park", discover: true)
+    check(candidate.places.first?.precision == .place && candidate.discoveryUnavailable == true,
+      "Explicit discovery sends only its editable query and preserves provider fallback")
+    let updatedPlaces = try await placesClient.setNotePlace(recordID: linkedNote.id, role: .mentioned,
+      selectionToken: suggestions.places.first?.selectionToken)
+    check(updatedPlaces.places.first?.notes.first?.role == .mentioned,
+      "Saving a selected place submits its opaque token and chosen role")
+    let removedPlace = try await placesClient.setNotePlace(recordID: linkedNote.id, role: .mentioned, selectionToken: nil)
+    check(removedPlace.places.isEmpty && removedPlace.unlocated.first?.id == linkedNote.id,
+      "Removing one role submits an explicit null selection")
     let readingPage = try await client.records(query: "synthetic-page-size")
     check(readingPage.records.first?.text == "30", "Record requests use thirty-record batches over real HTTP")
     let page = try await client.records()

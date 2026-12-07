@@ -2,6 +2,7 @@
 // local durability, the operation journal and sync; views only dispatch intents.
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
 using Tormie.Windows.Core.Contracts;
@@ -100,6 +101,10 @@ public interface IWorkspaceController : IAsyncDisposable
     Task<IReadOnlyList<RelatedNote>> LoadRelatedAsync(string recordId, int version, string coordinate, CancellationToken ct = default);
     Task<StagedAsset> StageAssetAsync(string sourcePath, string fileName, string mimeType, CancellationToken ct = default);
     Task<string> ExportNoteAsync(string recordId, string destinationPath, CancellationToken ct = default);
+    Task<Stream> DownloadOriginalAsync(string assetId, CancellationToken ct = default);
+    Task<PlacesSnapshot> LoadPlacesAsync(string? recordId = null, CancellationToken ct = default);
+    Task<PlaceSearchResult> SearchPlacesAsync(string query, string? recordId = null, bool discover = false, bool savedOnly = false, CancellationToken ct = default);
+    Task<PlacesSnapshot> SetNotePlaceAsync(string recordId, string role, string? selectionToken, CancellationToken ct = default);
 
     // References and Chat
     IReadOnlyList<MessageSource> StagedReferences { get; }

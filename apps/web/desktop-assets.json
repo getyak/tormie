@@ -25,5 +25,10 @@
   "desktop-library.css",
   "desktop-panels.mjs",
   "desktop-panels.css",
-  "library-status.mjs"
+  "library-status.mjs",
+  "desktop-places.mjs",
+  "desktop-places.css",
+  "place-editor.mjs",
+  "place-search.mjs",
+  "places-map.mjs"
 ]

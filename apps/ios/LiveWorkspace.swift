@@ -678,6 +678,9 @@ struct AccountWorkspace: View {
         .environment(\.closeSettings, { sheet = nil })
     case .privacy: NavigationStack { PrivacyAccountSettings(store: store, processingOnly: true) }
     case .trash: RecordTrashSheet(store: store)
+    case .places(let epoch): NotePlacesSheet(access: NotePlacesAccess(store: store, epoch: epoch))
+    case .placeEditor(let recordID, let epoch):
+      NotePlaceEditor(access: NotePlacesAccess(store: store, epoch: epoch), recordID: recordID)
     case .library(let epoch):
       SharedLibrarySheet(access: LibraryAccess(store: store, epoch: epoch))
     case .agentSpace(let agentID): TormieAgentSpace(store: store, agentID: agentID).environment(\.dynamicTypeSize, typeSize)
@@ -710,6 +713,11 @@ struct AccountWorkspace: View {
             return await store.transcribeSavedVoice(item.record, requestID: request)
           }, transcriptionState: store.voiceTextState(for: item.record),
           onShare: { presentShare($0, owner: owner, session: session) },
+          onManagePlaces: item.record.version > 0 && store.config?.capabilities.notePlaces == true ? {
+            guard let epoch = store.connectionOwnerEpoch, epoch == session else { return }
+            closeFocusedRecord()
+            sheet = .placeEditor(recordID: item.id, epoch: epoch)
+          } : nil,
           onDelete: store.supportsRecordTrash ? {
             closeFocusedRecord()
             Task { await store.deleteRecord(item.record, owner: owner) }
@@ -759,6 +767,10 @@ struct AccountWorkspace: View {
           Button("Unsent captures", systemImage: "tray") { sheet = .captureDrafts }
         }
         Divider()
+        if tab == 0, store.config?.capabilities.notePlaces == true, let epoch = store.connectionOwnerEpoch {
+          Button("Places", systemImage: "map") { sheet = .places(epoch) }
+            .accessibilityIdentifier("workspace-places")
+        }
         if store.config?.capabilities.sharedLibrary == true, let epoch = store.connectionOwnerEpoch {
           Button("Library", systemImage: "books.vertical") { sheet = .library(epoch) }
             .accessibilityIdentifier("workspace-library")

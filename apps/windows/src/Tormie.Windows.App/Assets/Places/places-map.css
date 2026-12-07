@@ -1,0 +1,41 @@
+html, body, #map {
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  background: #ecefe9;
+}
+
+body[data-theme="dark"], body[data-theme="dark"] #map { background: #222925; }
+
+.place-marker {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+}
+
+.place-marker::before {
+  content: '';
+  width: 13px;
+  height: 13px;
+  border: 2px solid #fff;
+  border-radius: 50%;
+  background: #375a4b;
+  box-shadow: 0 0 0 1px #375a4b, 0 2px 4px #252a2850;
+}
+
+.place-marker.area::before {
+  background: #dce7df;
+  border-color: #375a4b;
+  border-style: dashed;
+}
+
+.place-marker[aria-pressed="true"]::before {
+  box-shadow: 0 0 0 3px #375a4b, 0 0 0 5px #fff;
+}
+
+.place-marker:focus-visible { outline: 2px solid #375a4b; }

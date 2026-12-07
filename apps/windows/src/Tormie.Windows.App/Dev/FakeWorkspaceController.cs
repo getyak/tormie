@@ -51,6 +51,18 @@ public sealed class FakeWorkspaceController : IWorkspaceController
 
     public event EventHandler<WorkspaceState>? StateChanged;
 
+    public Task<Stream> DownloadOriginalAsync(string assetId, CancellationToken ct = default) =>
+        Task.FromException<Stream>(new InvalidOperationException("This synthetic attachment has no original file."));
+
+    public Task<PlacesSnapshot> LoadPlacesAsync(string? recordId = null, CancellationToken ct = default) =>
+        Task.FromResult(new PlacesSnapshot(Array.Empty<PlaceGroup>(), Array.Empty<PlaceNoteReference>()));
+
+    public Task<PlaceSearchResult> SearchPlacesAsync(string query, string? recordId = null, bool discover = false, bool savedOnly = false, CancellationToken ct = default) =>
+        Task.FromResult(new PlaceSearchResult(Array.Empty<NotePlace>(), false));
+
+    public Task<PlacesSnapshot> SetNotePlaceAsync(string recordId, string role, string? selectionToken, CancellationToken ct = default) =>
+        LoadPlacesAsync(recordId, ct);
+
     public IReadOnlyList<MessageSource> StagedReferences
     {
         get
