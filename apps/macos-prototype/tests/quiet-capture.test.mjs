@@ -86,3 +86,79 @@ test('External capture is separately retained and stays a draft until Save',asyn
  assert.equal(await main.textContent(),'My unsent note.');
  assert.deepEqual(errors,[]);
 });
+
+test('Mac location picker keeps the note usable through failed fixes and saves the chosen place',async t=>{
+ const {page,drafts,errors}=await fixture(t,webkit,{signedIn:true,native:true,desktop:true,openCapture:false,timeout:15000,initScript:()=>{
+  window.fixRequests=0;
+  window.mapsRequests=[];
+  Object.defineProperty(window,'webkit',{configurable:true,value:{messageHandlers:{tormie:{postMessage(message){
+   if(message.kind==='workspaceChanged')return;
+   const result={id:message.id,ok:true,noteActions:false};
+   if(message.kind==='location'){
+    if(++window.fixRequests===1)result.error='Location did not arrive. Your draft is kept.';
+    else Object.assign(result,{latitude:37.12345,longitude:-122.12345,accuracy:100,timestamp:Date.UTC(2026,11,7,8),precision:'reduced',place:{city:'Synthetic City'}});
+   }
+   if(message.kind==='openExternal')window.mapsRequests.push(message.url);
+   queueMicrotask(()=>dispatchEvent(new CustomEvent('tormie-native-result',{detail:result})));
+  }}}}});
+ }});
+ await page.setViewportSize({width:380,height:350});
+ const toolbar=page.getByRole('group',{name:'Note tools'});
+ const idle=page.getByRole('button',{name:'Write a note',exact:true});
+ await idle.waitFor();
+ assert.equal(await toolbar.isVisible(),false);
+ await idle.click();
+ const editor=page.getByRole('textbox',{name:'New record',exact:true});
+ const original='Synthetic original.\n';
+ await editor.fill(original.trimEnd());
+ for(const name of ['Add a tag','Bold','Add a list','Markdown source','Add files','Record voice','Photo','Record video','Add location']){
+  assert.equal(await toolbar.getByRole('button',{name,exact:true}).isVisible(),true,name);
+ }
+ const open=toolbar.getByRole('button',{name:'Add location',exact:true});
+ const picker=page.getByRole('dialog',{name:'Choose a place'});
+ const address=picker.getByRole('textbox',{name:'Place name or address'});
+ const useCurrent=picker.getByRole('button',{name:'Use current location'});
+ const remove=page.getByRole('button',{name:'Remove location',exact:true});
+ await open.click();
+ assert.equal(await address.evaluate(node=>node===document.activeElement),true);
+ assert.equal(await page.evaluate(()=>fixRequests),0);
+ await useCurrent.click();
+ await picker.getByText('Current location unavailable. Enter a place above.',{exact:true}).waitFor();
+ assert.equal(await remove.count(),0);
+ assert.equal(await page.getByRole('button',{name:'Save',exact:true}).isEnabled(),true);
+ await address.fill('测试路 87 号，二楼');
+ await picker.getByRole('button',{name:'Look up in Maps'}).click();
+ const maps=await page.evaluate(()=>mapsRequests);
+ assert.equal(new URL(maps[0]).searchParams.get('q'),'测试路 87 号，二楼');
+ await address.press('Enter');
+ await picker.waitFor({state:'hidden'});
+ await remove.waitFor();
+ assert.equal(await editor.innerText(),original.trimEnd());
+ await page.getByRole('button',{name:'Close editor',exact:true}).click();
+ await page.getByRole('button',{name:'Resume note draft',exact:true}).click();
+ const edit=page.getByRole('button',{name:'Change location, 测试路 87 号，二楼',exact:true});
+ await edit.click();
+ assert.equal(await address.inputValue(),'测试路 87 号，二楼');
+ await address.press('Escape');
+ await picker.waitFor({state:'hidden'});
+ assert.equal(await editor.isVisible(),true);
+ await remove.click();
+ await remove.waitFor({state:'hidden'});
+ await open.click();
+ await useCurrent.click();
+ await page.getByRole('button',{name:'Change location, Synthetic City',exact:true}).waitFor();
+ let submission;
+ await page.route(url=>url.pathname==='/api/records'&&url.searchParams.get('receipt')==='local',route=>{
+  submission=route.request().postDataJSON();
+  const record={id:'22222222-2222-4222-8222-222222222222',version:1,text:submission.text,createdAt:'2026-12-07T08:00:00Z',syncState:'pending'};
+  return route.fulfill({json:{recordId:record.id,record}});
+ });
+ await page.getByRole('button',{name:'Save',exact:true}).click();
+ await idle.waitFor();
+ assert.equal(submission.text,original);
+ assert.equal(submission.captureContext.location.latitude,37.12345);
+ assert.equal(submission.captureContext.place.city,'Synthetic City');
+ assert.equal(await page.evaluate(()=>fixRequests),2);
+ assert.ok([...drafts.values()].some(draft=>draft.text===''&&!draft.capturePlace));
+ assert.deepEqual(errors,[]);
+});

@@ -318,7 +318,8 @@ export class AccountSync {
   queueCapture(record, source = 'macos', organizeInLibrary = false, { deferSync = false } = {}) {
     if (!this.store || !this.session) return;
     record.cloud = true; record.syncState = 'pending';
-    const payload = { id: record.id, text: record.text, kind: 'text', captured_at: record.createdAt, tags: record.tags || [], assets: [], meta: { source, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone } };
+    const captureContext=record.meta?.capture_context;
+    const payload = { id: record.id, text: record.text, kind: 'text', captured_at: record.createdAt, tags: record.tags || [], assets: [], meta: { source, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone, ...(captureContext?{capture_context:captureContext}:{}) } };
     this.store.data.outbox.push({ id: randomUUID(), kind: 'create', recordId: record.id, receipt: 'mac-create-' + record.id, payload, status: 'pending', ...(organizeInLibrary ? { organizeInLibrary:true } : {}) });
     this.store.save();
     if (!deferSync) { this.notify(); void this.synchronize(); }
@@ -341,7 +342,8 @@ export class AccountSync {
     if (!this.store || !this.session) throw failure('Sign in to save this original.');
     const rejected = this.store.data.outbox.filter(item => item.recordId === record.id && item.status === 'conflict');
     if (!rejected.length || !(rejected.some(item => item.kind === 'create') || record.remoteDeleted)) throw failure('Review the current version before saving.', 409);
-    const replacement = { id: randomUUID(), text, version: 1, versions: [], createdAt: new Date().toISOString(), recoveryOf: record.id, synthetic: record.synthetic === true };
+    const captureContext=record.meta?.capture_context;
+    const replacement = { id: randomUUID(), text, version: 1, versions: [], createdAt: new Date().toISOString(), recoveryOf: record.id, synthetic: record.synthetic === true, ...(captureContext?{meta:{capture_context:captureContext}}:{}) };
     this.store.data.outboxHistory ||= [];
     this.store.data.outboxHistory.push(...rejected.map(item => ({ ...structuredClone(item), recoveredAt: new Date().toISOString(), replacementId: replacement.id })));
     this.store.data.outbox = this.store.data.outbox.filter(item => !rejected.includes(item));

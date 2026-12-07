@@ -101,7 +101,7 @@ export function createMacWorkspaceHost({getState,nativeRequest,hasConversationDi
         openRecordWindow:(record,floating)=>checkedNative('openRecordWindow',{recordID:record.id,version:record.version,floating}),
         scheduleReminder:payload=>checkedNative('scheduleReminder',{identity:payload.identity,isCurrent:payload.isCurrent,reminderId:payload.id,recordID:payload.source.record_id,version:payload.source.version,at:payload.at,sound:payload.sound===true,requestPermission:payload.requestPermission===true}),
         cancelReminder:payload=>checkedNative('cancelReminder',{identity:payload.identity,isCurrent:payload.isCurrent,reminderId:payload.id}),
-        getLocation:async()=>{const result=await checkedNative('location',{});if(!Number.isFinite(result?.latitude)||!Number.isFinite(result?.longitude))throw Error('Location could not be read.');return result;},
+        getLocation:async payload=>{const result=await checkedNative('location',payload);if(!Number.isFinite(result?.latitude)||!Number.isFinite(result?.longitude))throw Error('Location could not be read.');return result;},
       }:undefined};},
     cardEdits,voiceDrafts:drafts,voiceRequest:request,inlineMedia,editMedia,
     open:(kind,detail)=>desktop.open(kind,detail),

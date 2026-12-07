@@ -53,6 +53,7 @@ import { cachedRecordHasTag, readTagCatalog, readTagPage } from './tag-reader.mj
 const cardDefinitions = await loadCardCatalog();
 const here = dirname(fileURLToPath(import.meta.url));
 const {compareRecordOrder}=await import(existsSync(join(here,'web/record-order.mjs'))?'./web/record-order.mjs':'../web/record-order.mjs');
+const {captureLocationSnapshot,capturePlaceContext}=await import(existsSync(join(here,'web/note-location.mjs'))?'./web/note-location.mjs':'../web/note-location.mjs');
 const searchModelPath = existsSync(join(here,'web/mac-note-search-model.mjs'))
   ? './web/mac-note-search-model.mjs' : '../web/mac-note-search-model.mjs';
 const {recordDate,searchQuery,searchRecords,foldCardText,noteFilterTerms} = await import(searchModelPath);
@@ -883,19 +884,25 @@ async function route(method, path, input, query, context) {
     if (!Array.isArray(tags) || tags.length > 200 || tags.some(tag=>typeof tag!=='string'||tag.length>200)) {
       throw error('Choose a bounded list of tags.');
     }
-    const requestHash=createHash('sha256').update(JSON.stringify({text:input.text,...(tags.length?{tags}:{}),...(input.capture_intent==='feedback'?{capture_intent:'feedback'}:{}),...(organizeInLibrary?{organizeInLibrary:true}:{}),authored:authored?.envelope??null,reception:input.reception??null,agentIds:input.agentIds??[]})).digest('hex');
+    // Preserve the hash of the previous coordinate-only request shape.
+    const captureLocation=captureLocationSnapshot(input.captureLocation ?? input.captureContext?.location);
+    const captureContext=capturePlaceContext({ ...input.captureContext, location:captureLocation });
+    if((Object.hasOwn(input,'captureLocation')&&!captureLocation)||
+      (Object.hasOwn(input,'captureContext')&&!captureContext))throw error('Use a valid place.');
+    const capturePlace=capturePlaceContext({place: captureContext?.place,place_text: captureContext?.place_text});
+    const requestHash=createHash('sha256').update(JSON.stringify({text:input.text,...(tags.length?{tags}:{}),...(captureLocation?{captureLocation}:{}),...(capturePlace?{capturePlace}:{}),...(input.capture_intent==='feedback'?{capture_intent:'feedback'}:{}),...(organizeInLibrary?{organizeInLibrary:true}:{}),authored:authored?.envelope??null,reception:input.reception??null,agentIds:input.agentIds??[]})).digest('hex');
     const confirmed = record => compact
-      ? { recordId:record.id, record:{id:record.id,text:input.text,version:1,createdAt:record.createdAt,...(record.syncState ? {syncState:record.syncState} : {})} }
+      ? { recordId:record.id, record:{id:record.id,text:input.text,version:1,createdAt:record.createdAt,...(record.meta ? {meta:record.meta} : {}),...(record.syncState ? {syncState:record.syncState} : {})} }
       : { recordId:record.id, state:snapshot() };
     const prior=Object.hasOwn(store.data.captureReceipts||{},receipt)?store.data.captureReceipts[receipt]:null;
     if(prior){
-      if(prior.requestHash?prior.requestHash!==requestHash:prior.textHash!==createHash('sha256').update(String(input.text||'')).digest('hex'))throw error('This send identity was used for another draft.',409);
+      if(prior.requestHash?prior.requestHash!==requestHash:captureContext||prior.textHash!==createHash('sha256').update(String(input.text||'')).digest('hex'))throw error('This send identity was used for another draft.',409);
       const record=store.data.records.find(record=>record.id===prior.id&&!record.remoteDeleted);
       if(!record||!recordVisible(store,prior.id))throw Object.assign(error('This saved capture was deleted. Restore it from Trash instead of resending this capture.',409),{code:'capture_deleted'});
       return confirmed(record);
     }
-    const existing = store.data.records.find(record => record.receipt === receipt); if (existing) { if(existing.captureRequestHash?existing.captureRequestHash!==requestHash:existing.text!==input.text)throw error('This send identity was used for another draft.',409); return confirmed(existing); }
-    const record = { id: randomUUID(), text: validText(input.text, 'Record'), version: 1, versions: [], createdAt: new Date().toISOString(), receipt, captureRequestHash:requestHash, synthetic: false, ...(tags.length?{tags}:{}) };
+    const existing = store.data.records.find(record => record.receipt === receipt); if (existing) { if(existing.captureRequestHash?existing.captureRequestHash!==requestHash:captureContext||existing.text!==input.text)throw error('This send identity was used for another draft.',409); return confirmed(existing); }
+    const record = { id: randomUUID(), text: validText(input.text, 'Record'), version: 1, versions: [], createdAt: new Date().toISOString(), receipt, captureRequestHash:requestHash, synthetic: false, ...(tags.length?{tags}:{}), ...(captureContext?{meta:{capture_context:captureContext}}:{}) };
     if(authored)record.authoredEnvelope=structuredClone(authored.envelope);
     store.data.records.unshift(record);
     const reinstallDraft=store.data.reinstallDraft;

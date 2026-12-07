@@ -68,22 +68,32 @@ test('real helper card endpoints preserve exact sources, pin all paging, safe sh
  for(let i=0;i<100;i++){const state=await request('/api/state');if(state.value.account.syncStatus==='synced')break;await pause(20);}
  assert.equal((await request('/api/records/'+last.id+'/pin','PUT',{pinned:false,expectedVersion:1},oldOwner)).status,409);
  const shared=await request('/api/records/'+record.id+'/card?version=1');assert.equal(shared.status,200);assert.equal(shared.value.record.text,record.text);assert.equal(shared.value.record.version,1);assert.equal(shared.value.latestVersion,2);assert.equal(shared.value.canDeleteFromAccount,true);assert.deepEqual(shared.value.record.meta,record.meta);assert.equal(shared.value.pinned,false);
- const sharedCapture={text:'Synthetic account capture receipt',receipt:'account-durable-capture',reception:'none'};
+ const captureLocation={latitude:37.12345,longitude:-122.12345,horizontal_accuracy_meters:100,
+  captured_at:'2026-12-07T08:00:00.000Z',precision:'reduced',source:'device_one_shot'};
+ const sharedCapture={text:'Synthetic account capture receipt',receipt:'account-durable-capture',reception:'none',captureLocation};
+ const invalidCapture=await request('/api/records?receipt=local','POST',{...sharedCapture,captureLocation:{...captureLocation,latitude:91}});
+ assert.equal(invalidCapture.status,400);
  holdCapture=true;
  const sharedCreated=await request('/api/records?receipt=local','POST',sharedCapture);
  assert.equal(sharedCreated.status,200);
  assert.equal(sharedCreated.value.state,undefined);
  const sharedCaptureID=sharedCreated.value.recordId;
  assert.deepEqual([sharedCreated.value.record.id,sharedCreated.value.record.text,sharedCreated.value.record.syncState],[sharedCaptureID,sharedCapture.text,'pending']);
+ assert.deepEqual(sharedCreated.value.record.meta.capture_context.location,captureLocation);
  await uploadStarted.promise;
- const secondCapture={text:'Synthetic note during a held upload',receipt:'second-durable-capture',reception:'none'};
+ const typedPlace={place_text:'测试路 87 号，二楼'};
+ const secondCapture={text:'Synthetic note during a held upload',receipt:'second-durable-capture',reception:'none',captureContext:typedPlace};
  const secondCreated=await request('/api/records?receipt=local','POST',secondCapture);
  assert.equal(secondCreated.status,200);
  assert.equal(secondCreated.value.record.syncState,'pending');
+ assert.deepEqual(secondCreated.value.record.meta.capture_context,typedPlace);
  assert.equal((await request('/api/records?receipt=local','POST',sharedCapture)).value.recordId,sharedCaptureID);
+ assert.equal((await request('/api/records?receipt=local','POST',{...sharedCapture,captureLocation:{...captureLocation,latitude:38}})).status,409);
  const cacheKey=createHash('sha256').update(account.origin+'\n'+user.id).digest('hex');
  const disk=JSON.parse(readFileSync(join(directory,'data','accounts',cacheKey,'workspace.json'),'utf8'));
  assert.deepEqual(disk.outbox.map(item=>item.payload.text),[sharedCapture.text,secondCapture.text]);
+ assert.deepEqual(disk.outbox[0].payload.meta.capture_context.location,captureLocation);
+ assert.deepEqual(disk.outbox[1].payload.meta.capture_context,typedPlace);
  holdCapture=false;uploadReleased.resolve();
  const expectedSynced=new Set([sharedCaptureID,secondCreated.value.recordId]);
  for(let i=0;i<240&&expectedSynced.size;i++){
@@ -92,6 +102,8 @@ test('real helper card endpoints preserve exact sources, pin all paging, safe sh
   if(expectedSynced.size)await pause(25);
  }
  assert.equal(expectedSynced.size,0,'both local receipts sync in the background');
+ assert.deepEqual(app.store.getRecord(user.id,sharedCaptureID).record.meta.capture_context.location,captureLocation);
+ assert.deepEqual(app.store.getRecord(user.id,secondCreated.value.recordId).record.meta.capture_context,typedPlace);
  assert.equal((await request('/api/records','POST',sharedCapture)).value.recordId,sharedCaptureID,'a synced replay retains its original UUID');app.store.deleteRecord(user.id,sharedCaptureID,{expected_version:1},'external-delete-capture');await request('/api/account/sync','POST',{});
  for(let i=0;i<100;i++){if(!(await request('/api/state')).value.records.some(item=>item.id===sharedCaptureID))break;await pause(25);}
  const replayedCapture=await request('/api/records','POST',sharedCapture);assert.equal(replayedCapture.status,409);assert.equal(replayedCapture.value.code,'capture_deleted');assert.equal((await request('/api/state')).value.records.some(item=>item.text===sharedCapture.text),false);

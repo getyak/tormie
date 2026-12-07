@@ -408,6 +408,8 @@ Native writing optionally supplies `meta.capture_context` with `format: "markdow
 
 Older iPhone clients and Web capture can supply a `location` snapshot containing `latitude`, `longitude`, `horizontal_accuracy_meters`, `captured_at`, `precision` (`full` or `reduced`) and `source: "device_one_shot"`. Existing location text remains in its original version. The original capture behavior is documented in [native writing](native-writing-2026-11-08.md).
 
+The Mac Notes composer saves a user-entered place name or address as `meta.capture_context.place_text`. It keeps the original writing in `text`. A place added with the current-location control can include a `location` snapshot and a resolved `place` with a city and optional district.
+
 ## Onboarding and connections (local October 31 continuation)
 
 The later [chat-tool continuation](chat-mcp-tools-2026-10-31.md) adds `chat_tools`, `GET /agents/:agent/connection-presets`, `PUT /agents/:agent/connections/:id/policy` with `{enabled,auto_approved_tools}`, lazy `search_tools` discovery and durable Chat approvals. Interactive `POST /messages` requests opt into tool-capable chat with `X-Tormie-Chat-Tools: 1`; tokens cannot acquire this authority. `GET /runs/:id` exposes `tool_requests`; `GET /messages` includes all active tool-enabled runs plus up to 20 recent terminal runs for interactive clients. `POST /runs/:run/tools/:request/decision` accepts `{approved:boolean}` with Idempotency-Key. `awaiting_approval` is a suspended run state. Approval/denial never creates a fake human message. API-token sync pages redact raw tool events while preserving cursors. Operator-managed URLs use a separate exact-endpoint boundary; all user-supplied remote endpoints retain the public-HTTPS restrictions.

@@ -548,7 +548,7 @@ export function createDesktopNotes({root,titleRoot,searchRoot,getDraftRoot=()=>n
  function placeMarkup(note){
   const place=noteLocation(note.meta?.capture_context);
   if(!place)return '';
-  const label=icon('pin',14)+esc(place.label);
+  const label=icon('location',14)+esc(place.label);
   return place.url
    ? `<a class="desktop-record-place" href="${esc(place.url)}" target="_blank" rel="noopener noreferrer">${label}</a>`
    : `<span class="desktop-record-place">${label}</span>`;

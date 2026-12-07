@@ -930,7 +930,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
                 if self.recordWindows.contains(sender, owner: owner) { respond(["ok": true]); self.recordWindows.close(sender, owner: owner) }
                 else { respond(["error": "Only a record window can close itself."]) }
             } else if kind == "location" {
-                self.workspaceServices.location(isCurrent:{isCurrent()}) { respond($0) }
+                self.workspaceServices.location(resolvePlace:body["resolvePlace"] as? Bool == true,isCurrent:{isCurrent()}) { respond($0) }
             } else if kind == "scheduleReminder" {
                 self.workspaceServices.schedule(body,workspace:key,isCurrent:{isCurrent()}) { respond($0) }
             } else if kind == "cancelReminder", let reminder=body["reminderId"] as? String, UUID(uuidString:reminder) != nil {
