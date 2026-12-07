@@ -1246,8 +1246,8 @@ test('related notes stays beside the feed, rejects a stale seed response and ope
  release(); await firstResponse;
  assert.equal(await pane.getByText('Retired first seed result').count(), 0);
  await old.click();
- await page.getByRole('heading', { name: 'Cited note', exact: true }).waitFor();
- assert.equal(await page.getByRole('combobox', { name: 'Saved version' }).count(), 0);
+ await page.getByRole('heading', { name: 'Original and versions', exact: true }).waitFor();
+ assert.equal(await page.getByRole('combobox', { name: 'Saved version' }).inputValue(), '1');
  assert.equal(await page.locator('[data-record-text]').textContent(), snapshot.text);
  assert.equal(calls.some(call => call.endpoint === '/messages' && call.method === 'POST'), false);
 });
@@ -1466,9 +1466,12 @@ test('a slow search keeps the notes already on screen until its results arrive',
  await page.locator('.records-list[data-pending-scope]').waitFor();
  assert.equal(await list.locator('[data-record]').count(),12);
  assert.equal(await list.evaluate(node=>getComputedStyle(node).opacity),'0.5');
+ assert.equal(await list.evaluate(node=>node.inert),true);
+ assert.equal(await search.evaluate(node=>document.activeElement===node),true);
  release();
  await page.waitForFunction(()=>!document.querySelector('.records-list').hasAttribute('data-pending-scope'));
  assert.ok(await list.locator('[data-record]').count()<12);
+ assert.equal(await list.evaluate(node=>node.inert),false);
 });
 
 test('a Notes search marks its matches without rewriting the cards it reads',async t=>{
@@ -1494,7 +1497,7 @@ test('a Notes search marks its matches without rewriting the cards it reads',asy
  await card.locator('.record-body').dblclick();
  const editor=page.getByRole('textbox',{name:'Edit note',exact:true});
  await editor.waitFor();
- assert.match(await editor.inputValue(),/设计/);
+ assert.match(await editor.evaluate(node=>node.value??node.textContent),/设计/);
  await card.getByRole('button',{name:'Cancel editing',exact:true}).click();
  await search.fill('');
  await page.waitForFunction(()=>document.querySelectorAll('.records-list [data-record]').length===6);

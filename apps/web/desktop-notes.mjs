@@ -363,7 +363,7 @@ export function createDesktopNotes({root,titleRoot,searchRoot,getDraftRoot=()=>n
  }
  let workCheckedAt=0,workForceQueued=false;
  async function refreshWork({reuseRange=false,force=false}={}){
-  if(!current()||!scroller.clientHeight)return;
+  if(!current()||!scroller.clientHeight||list.inert)return;
   if(workFlight){
    workRefreshQueued=true;
    workForceQueued||=force;
@@ -827,6 +827,26 @@ export function createDesktopNotes({root,titleRoot,searchRoot,getDraftRoot=()=>n
    positions.set(renderedScope,position);
    if(positions.size>7)positions.delete([...positions.keys()].find(key=>key!==searchOrigin));
   }
+  // A new scope keeps the notes already on screen until its own first page arrives.
+  const wasAwaiting=list.hasAttribute('data-pending-scope');
+  const awaiting=changed&&renderedScope!==null&&state.loading&&state.requestKind==='initial'&&!state.records.length&&!state.error&&!!list.querySelector(':scope > [data-record]');
+  if(awaiting){
+   if(!wasAwaiting)menu.close();
+   list.inert=true;
+   list.setAttribute('data-pending-scope','');
+   updateSearchContext(state);
+   scopeLabel.textContent=state.tag?'Notes tagged '+state.tag:'';
+   root.querySelector('[data-note-cache]').hidden=!state.cached;
+   updateDates();
+   clear.hidden=!state.tag;
+   if(!wasAwaiting){clearTimeout(loadingTimer);loadingTimer=null;showInitialLoading=false;}
+   if(!showInitialLoading&&!loadingTimer)loadingTimer=setTimeout(()=>{loadingTimer=null;showInitialLoading=true;render();},180);
+   const label=showInitialLoading?'Loading notes…':'';
+   if(continuation.textContent!==label)continuation.textContent=label;
+   return;
+  }
+  list.inert=false;
+  list.removeAttribute('data-pending-scope');
   const restore=changed?(positions.get(scope)||{top:0}):position;
   const showAtTop=state.sort==='newest'&&!changed&&position.top<10&&isUnfilteredDesktopScope(state)&&newNoteID&&list.firstElementChild?.dataset.record!==newNoteID;
   renderedScope=scope;
@@ -975,6 +995,7 @@ export function createDesktopNotes({root,titleRoot,searchRoot,getDraftRoot=()=>n
   return true;
  }
  scroller.addEventListener('scroll',()=>{
+  if(list.inert)return;
   const jump=scrollJump();
   autoPage();
   const range=scroller.scrollHeight-scroller.clientHeight;
