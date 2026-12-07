@@ -39,7 +39,7 @@ const noteWorkStates=new Map([
  ['complete',{label:'Completed'}],
 ]);
 function photoPreview(host,asset,original,size){
- const supported=supportsImagePreview(asset.mime_type);
+ const supported=supportsImagePreview(asset.mime_type)||host.source==='web'&&heicPhoto(asset.mime_type);
  return host.capabilities?.()?.image_previews&&supported?imagePreviewURL(original,size):null;
 }
 function notePhotos(note){
