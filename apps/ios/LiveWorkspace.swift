@@ -931,8 +931,8 @@ struct AccountWorkspace: View {
     List {
       Button("Write a record", systemImage: "keyboard") { closeMenu { sheet = .capture } }
       Button("Voice recording", systemImage: "mic") { closeMenu { openShortcut(.voice) } }
-      Button("Photos or videos", systemImage: "photo.on.rectangle") { closeMenu { sheet = .photos } }
-      Button("Video diary", systemImage: "video") { closeMenu { sheet = .video } }
+      Button("Choose a photo or video", systemImage: "photo.on.rectangle") { closeMenu { sheet = .photos } }
+      Button("Record a video diary", systemImage: "video") { closeMenu { sheet = .video } }
       Button("Files", systemImage: "folder") { closeMenu { sheet = .attachment } }
     }
     .navigationTitle("New record").navigationBarTitleDisplayMode(.inline)
@@ -1707,11 +1707,7 @@ struct LiveConversation: View {
           return requests.isEmpty ? nil : ChatRunActivity(id: entry.id, requests: requests)
         }
         if !history.isEmpty {
-          DisclosureGroup("Earlier tool activity") {
-            ForEach(history) { entry in
-              ChatRunToolCards(activity: entry, store: store)
-            }
-          }
+          EarlierToolActivity(history: history, store: store)
         }
         SetupAssistantConversation(store:store,model:setupAssistant)
         if isActive, store.selectedConversationAgentID == "tormie", !setupAssistant.active,
@@ -2157,17 +2153,35 @@ struct LiveMessageBubble: View {
     HStack {
       Spacer(minLength: 0)
       if state == .attention {
-        Button { showReplyIssue = true } label: { ReplyStateGlyph(state: state).frame(width: 44, height: 30) }
-          .buttonStyle(.plain)
+        replyStatusButton(state) { showReplyIssue = true }
       } else if state == .ready, let id = store.sentReplyResult(message), let onShowReply {
-        Button { onShowReply(id) } label: { ReplyStateGlyph(state: state).frame(width: 44, height: 30) }.buttonStyle(.plain)
+        replyStatusButton(state) { onShowReply(id) }
       } else if store.canStopSentReply(message) {
-        Button { showReplyIssue = true } label: { ReplyStateGlyph(state: state).frame(width: 44, height: 30) }
-          .buttonStyle(.plain).accessibilityLabel("Reply in progress")
+        replyStatusButton(state, label: "Reply in progress") { showReplyIssue = true }
       } else {
         ReplyStateGlyph(state: state).frame(minHeight: 19)
       }
     }.accessibilityIdentifier("sent-reply-status-" + message.id)
+  }
+  /// The status line stays as tight as the glyph, so the bubble above keeps hugging its words.
+  /// An invisible 44×44 square carries the tap instead, which is the smallest target the HIG allows.
+  private func replyStatusButton(_ state: ReplyIndicatorState, label: String? = nil,
+                                 action: @escaping () -> Void) -> some View {
+    Button(action: action) {
+      ReplyStateGlyph(state: state)
+        .frame(minHeight: 19)
+        .overlay { Color.clear.frame(width: 44, height: 44).contentShape(Rectangle()) }
+    }
+    .buttonStyle(.plain)
+    .modifier(OptionalAccessibilityLabel(label: label))
+  }
+}
+
+/// Applies an accessibility label only when one is given, so the glyph keeps its own label otherwise.
+private struct OptionalAccessibilityLabel: ViewModifier {
+  let label: String?
+  @ViewBuilder func body(content: Content) -> some View {
+    if let label { content.accessibilityLabel(label) } else { content }
   }
 }
 

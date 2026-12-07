@@ -1,5 +1,36 @@
 import SwiftUI
 
+/// A disclosure row in a List makes the whole row its toggle, so touching a card inside the
+/// group closed the group again and the research cards could never be read. This keeps the
+/// toggle on the label alone and leaves the cards below it as ordinary content.
+struct ToolActivityGroup<Label: View, Content: View>: View {
+ let label: Label
+ let content: Content
+ @State private var expanded = false
+ init(@ViewBuilder label: () -> Label, @ViewBuilder content: () -> Content) {
+  self.label = label(); self.content = content()
+ }
+ var body: some View {
+  Button {
+   withAnimation(.snappy) { expanded.toggle() }
+  } label: {
+   HStack(spacing: 8) {
+    label
+    Spacer(minLength: 0)
+    Image(systemName: "chevron.right")
+     .font(.subheadline.weight(.semibold))
+     .foregroundStyle(.tertiary)
+     .rotationEffect(.degrees(expanded ? 90 : 0))
+   }
+   .frame(minHeight: 44)
+   .contentShape(Rectangle())
+  }
+  .buttonStyle(.plain)
+  .accessibilityValue(expanded ? "Expanded" : "Collapsed")
+  if expanded { content }
+ }
+}
+
 struct ChatRunToolCards: View {
  let activity: ChatRunActivity
  let store: WorkspaceStore
@@ -10,16 +41,29 @@ struct ChatRunToolCards: View {
    ChatToolCard(runID: activity.id, request: request, store: store)
   }
   if !reading.isEmpty {
-   DisclosureGroup {
+   ToolActivityGroup {
+    Label("Notes research (\(reading.count))", systemImage: "magnifyingglass").font(.subheadline)
+   } content: {
     ForEach(reading) { request in
      ChatToolCard(runID: activity.id, request: request, store: store)
     }
-   } label: {
-    Label("Notes research (\(reading.count))", systemImage: "magnifyingglass")
-     .font(.subheadline)
-     .frame(minHeight: 44)
    }
    .accessibilityIdentifier("chat-note-research-activity")
+  }
+ }
+}
+
+/// Earlier runs use the same group, so their cards stay readable too.
+struct EarlierToolActivity: View {
+ let history: [ChatRunActivity]
+ let store: WorkspaceStore
+ var body: some View {
+  ToolActivityGroup {
+   Text("Earlier tool activity")
+  } content: {
+   ForEach(history) { entry in
+    ChatRunToolCards(activity: entry, store: store)
+   }
   }
  }
 }
@@ -59,7 +103,7 @@ struct ChatToolCard:View {
     Label("\(request.service) · \(status)", systemImage: request.noteReadingTitle == nil ? "link" : "magnifyingglass")
      .font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
      .accessibilityIdentifier("chat-tool-status")
-    DisclosureGroup("Details", isExpanded: Binding(
+    DisclosureGroup(isExpanded: Binding(
       get: { detailsExpanded ?? request.needsApproval },
       set: { detailsExpanded = $0 }
     )) {
@@ -71,12 +115,19 @@ struct ChatToolCard:View {
       }.frame(maxHeight:220)
       if let result=request.result {
        Text("Result from \(request.service)").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-       Text(result.pretty).font(.footnote.monospaced()).textSelection(.enabled)
+       // Unbounded, one research result grew the row to thousands of points and buried the conversation.
+       ScrollView {
+        Text(result.pretty).font(.footnote.monospaced())
+         .frame(maxWidth:.infinity,alignment:.leading).textSelection(.enabled)
+       }.frame(maxHeight:220)
       }
       if let error=request.error {
        Text(error.pretty).font(.footnote).foregroundStyle(.secondary).textSelection(.enabled)
       }
      }.padding(.top,8)
+    } label: {
+     // A one-line label is a 19pt target; the row is the control, so it gets the full 44pt.
+     Text("Details").frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
     }.font(.subheadline).accessibilityIdentifier("chat-tool-details")
     if request.needsApproval {
      Text("Send these exact arguments to \(request.service) and run this tool once.")

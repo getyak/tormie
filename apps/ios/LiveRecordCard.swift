@@ -387,7 +387,9 @@ struct FocusedRecordView: View {
           .accessibilityIdentifier("record-focus-places")
       }
       if let onDelete {
-        Button(role: .destructive, action: onDelete) { actionLabel("Delete", symbol: "trash") }
+        // The custom press style drops the red a destructive role would otherwise give it,
+        // so the one irreversible action in this sheet is tinted by hand.
+        Button(role: .destructive, action: onDelete) { actionLabel("Delete", symbol: "trash").foregroundStyle(.red) }
           .disabled(deletionBusy).accessibilityIdentifier("record-focus-delete")
       }
     }.buttonStyle(TormiePressStyle())

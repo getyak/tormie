@@ -43,9 +43,13 @@ struct VideoDiarySheet: View {
             Label("Record a video diary", systemImage: "video")
               .frame(maxWidth: .infinity, minHeight: 50)
           }.buttonStyle(.borderedProminent).disabled(busy).accessibilityIdentifier("video-diary-record")
-          Button("Choose an existing video", systemImage: "photo.on.rectangle") {
+          // Two ways in, so both read as buttons: a bare text row beside a filled one reads as a footnote.
+          Button {
             importOwner = owner; importVideo = true
-          }.frame(minHeight: 44).disabled(busy)
+          } label: {
+            Label("Choose an existing video", systemImage: "photo.on.rectangle")
+              .frame(maxWidth: .infinity, minHeight: 50)
+          }.buttonStyle(.bordered).disabled(busy)
           if !UIImagePickerController.isSourceTypeAvailable(.camera) {
             Text("The camera isn’t available on this device. You can choose an existing video.")
               .font(.footnote).foregroundStyle(.secondary)
@@ -89,7 +93,6 @@ struct VideoDiarySheet: View {
     .task(id: owner?.storageKey) {
       camera = false; player?.pause(); player = nil; selected = nil; file = nil; error = nil
       await reload()
-      if UIImagePickerController.isSourceTypeAvailable(.camera) { await openCamera() }
     }
     .fullScreenCover(isPresented: $camera) {
       VideoDiaryCamera(microphoneLease: cameraLease, onCapture: { url in
