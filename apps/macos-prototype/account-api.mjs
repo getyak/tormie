@@ -38,7 +38,9 @@ const routes = [
   ['GET', /^(config|auth\/session|tags|conversation|conversation-agents|agents|onboarding)$/],
   ['GET', /^sync$/, page],
   ['GET', /^assets$/, [...page, 'unattached']],
-  ['GET', /^conversations$/, [...page, 'q', 'view', 'archived', 'activity']],
+  ['GET', /^conversations$/, [...page, 'q', 'view', 'archived', 'activity', 'directory_scope'], {
+    values: {directory_scope: value => ['chat', 'notes'].includes(value)}, error: 'Choose chats or note discussions.',
+  }],
   ['GET', /^messages$/, [...page, 'conversation_id', 'around']],
   ['POST', /^(records|assets|messages|agent\/run|conversations|agents|auth\/email\/password|auth\/link\/native(?:\/complete)?|voice\/transcribe)$/],
   ['POST', /^messages\/message-only$/, [], { chatTools: false, checkBody: validateMessageOnly }],
