@@ -22,6 +22,9 @@ test('Notes returns from a local Agent to the account feed and keeps local searc
  const pi=page.locator('[data-desktop-agent="one"]');
  await pi.click();
  const reply=page.getByRole('textbox',{name:'Reply to Pi',exact:true});
+ await reply.waitFor();
+ assert.equal(await page.locator('.common-desktop-root').count(),1);
+ assert.equal(await page.getByRole('button',{name:'Account workspace',exact:true}).count(),0);
  await reply.fill('Synthetic unsent Pi reply');
  holdNotes=true;
  const requestedNotes=page.waitForRequest(request=>new URL(request.url()).pathname==='/api/shared/records');
@@ -44,7 +47,9 @@ test('Notes returns from a local Agent to the account feed and keeps local searc
  assert.equal(await page.locator('#mac-note-search-panel').count(),0);
  assert.equal(await capture.evaluate(node=>node.value??node.textContent),'Synthetic account capture draft');
  await search.press('Escape');
- assert.equal(await search.evaluate(node=>node!==document.activeElement),true);
+ await reply.waitFor();
+ assert.equal(await reply.evaluate(node=>node===document.activeElement),true);
+ await page.locator('#sidebar-nav-records').click();
  await feed.getByText('Synthetic current version.',{exact:true}).waitFor();
 
  await pi.click();
@@ -96,6 +101,71 @@ test('opening Local notes waits for the latest unsent account card edit',async t
  assert.deepEqual(errors,[]);
 });
 
+test('Mac local research freezes searched versions, retains the draft and links inspected evidence',async t=>{
+ const {page,state,drafts,errors}=await fixture(t,webkit,{signedIn:true,native:true,desktop:true,
+  searchPage:({route,state,params})=>route.fulfill({json:{records:params.get('q')?state.records.slice(0,1):state.records,sort_scope:'newest',next_cursor:null}})});
+ const id='44a7bb35-ce67-4ed8-aac7-006ff1ae019e';
+ state.records[0].id=id;
+ state.agents[0].capabilities={connections:[{id:'tormie-cards',tools:['tormie_notes_read']}]};
+ const thread={id:'existing-local-chat',direct:true,agentId:'one',agentRevision:1,messages:[
+  {id:'earlier-message',role:'assistant',text:'Previous local reply',at:'2026-11-10T01:00:00Z'}]};
+ state.threads.push(thread);
+ await page.route('**/api/agents/one/chat',route=>route.fulfill({json:{threadId:thread.id,state}}));
+ await page.evaluate(value=>window.emitSyntheticState(value),state);
+ await page.locator('[data-desktop-agent="one"]').click();
+ const reply=page.getByRole('textbox',{name:'Reply to Pi',exact:true});
+ await page.getByText('Previous local reply').waitFor();
+ await reply.fill('Compare the selected note with my question.');
+ await page.getByRole('button',{name:'Search Notes',exact:true}).click();
+ await page.getByRole('searchbox',{name:'Search Notes',exact:true}).fill('synthetic');
+ await page.getByRole('button',{name:'Use notes in chat',exact:true}).click();
+ await page.getByText('1 exact note versions selected').waitFor();
+ assert.equal(await reply.inputValue(),'Compare the selected note with my question.');
+ assert.equal(await page.locator('.common-desktop-root').count(),1);
+ const ref={record_id:id,version:2,coordinate:'original_text'};
+ const run={id:'research-turn',threadId:thread.id,agentId:'one',status:'completed',researchRefs:[{record_id:id,version:2}],
+  toolRequests:[{status:'completed',connectionId:'tormie-cards',name:'tormie_notes_read',result:{ref,text:'Synthetic inspected source.'}}]};
+ const citation='[Saved note](#tormie-source/'+id+'/2/original_text)';
+ await page.route('**/api/threads/'+thread.id+'/messages',async route=>{
+  assert.deepEqual(route.request().postDataJSON().research_refs,run.researchRefs);
+  thread.messages.push({id:'reply-with-source',role:'assistant',runId:run.id,text:citation,at:'2026-11-10T01:05:00Z'});
+  state.runs.push(run);
+  await route.fulfill({json:{threadId:thread.id,runId:run.id,state}});
+ });
+ await page.getByRole('button',{name:'Send follow-up',exact:true}).click();
+ await page.getByText('1 of 1 selected notes inspected').waitFor();
+ assert.equal(await page.locator('[data-citation-run="research-turn"] a[data-card-citation]').count(),2);
+ assert.equal(await reply.inputValue(),'');
+ assert.deepEqual(errors,[]);
+});
+
+test('Mac duplicate review scans first and moves only the confirmed version to Trash',async t=>{
+ const {page,state,errors}=await fixture(t,webkit,{signedIn:true,native:true,desktop:true});
+ const older={id:'first',version:1,kind:'text',assets:[],tags:['#qa'],text:'Synthetic repeated note.',createdAt:'2026-11-10T00:00:00Z'};
+ const newer={...older,id:'second',version:2,createdAt:'2026-11-11T00:00:00Z'};
+ state.records=[older,newer,{...newer,id:'has-attachment',assets:[{id:'synthetic'}]}];
+ const thread={id:'local-chat',direct:true,agentId:'one',agentRevision:1,messages:[]};
+ state.threads.push(thread);
+ await page.route('**/api/agents/one/chat',route=>route.fulfill({json:{threadId:thread.id,state}}));
+ const writes=[];
+ await page.route('**/api/shared/records/second',async route=>{
+  if(route.request().method()!=='DELETE')return route.fallback();
+  writes.push(route.request().postDataJSON());state.records=state.records.filter(note=>note.id!=='second');
+  await route.fulfill({json:{deleted:true,record_id:'second',version:2,deleted_at:'2026-11-12T00:00:00Z',expires_at:'2026-11-19T00:00:00Z'}});
+ });
+ await page.locator('[data-desktop-agent="one"]').click();
+ await page.getByRole('button',{name:'Review duplicates',exact:true}).click();
+ const review=page.getByRole('dialog',{name:'Review duplicate notes'});
+ const confirm=review.getByRole('button',{name:'Confirm move to Trash'});
+ await confirm.waitFor();
+ assert.equal(await confirm.count(),1);
+ assert.deepEqual(writes,[]);
+ await confirm.click();
+ await review.getByText('Duplicate moved to Trash.').waitFor();
+ assert.deepEqual(writes,[{expected_version:2}]);
+ assert.deepEqual(errors,[]);
+});
+
 test('shipping Mac account entry supports the compact Notes shortcut without stealing modal input',async t=>{
  const {page,errors,writes}=await fixture(t,webkit,{signedIn:true,native:true,desktop:true});
  const capture=page.getByRole('textbox',{name:'New record',exact:true});
@@ -129,7 +199,7 @@ test('shipping Mac account entry supports the compact Notes shortcut without ste
 });
 
 test('On this Mac keeps its existing search panel behind the named shortcut',async t=>{
- const {page,errors,writes}=await fixture(t,webkit,{signedIn:true,native:true});
+ const {page,errors,writes}=await fixture(t,webkit,{signedIn:true,native:true,localNotes:true});
  const capture=page.getByRole('textbox',{name:'New record',exact:true});
  await capture.fill('Synthetic Mac Notes draft.');
  const trigger=page.getByRole('button',{name:'Search Notes',exact:true});

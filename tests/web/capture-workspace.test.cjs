@@ -172,6 +172,59 @@ test('pinned real Vditor preserves restored source and offers live formatting wi
   assert.equal(await page.evaluate(() => calls.length),0);
 });
 
+test('live history handles rapid undo, the platform redo shortcut, focused Edit commands and a new edit branch', async t => {
+  const {page} = await fixture(t, {live:true});
+  const live = page.getByRole('textbox', {name:'Note',exact:true});
+  const original = 'Synthetic 中文 🌱';
+  await live.focus();
+  await page.keyboard.insertText(original);
+  await page.keyboard.press('ControlOrMeta+z');
+  assert.equal((await live.textContent()).trim(), '');
+  await page.keyboard.press('ControlOrMeta+Shift+z');
+  assert.equal(await live.textContent(), original);
+
+  const menu = (target, action) => target.evaluate((element, command) => !element.dispatchEvent(new CustomEvent('tormie-edit-history', {
+    detail:command, bubbles:true, cancelable:true
+  })), action);
+  const save = page.getByRole('button', {name:'Save note',exact:true});
+  await save.focus();
+  assert.equal(await menu(save, 'undo'), false);
+  assert.equal(await live.textContent(), original);
+  await live.focus();
+  assert.equal(await menu(live, 'undo'), true);
+  assert.equal((await live.textContent()).trim(), '');
+  assert.equal(await live.evaluate(element => element.contains(getSelection().anchorNode)), true);
+
+  const replacement = 'Synthetic fresh branch 🪷';
+  await page.keyboard.insertText(replacement);
+  await page.keyboard.press('ControlOrMeta+Shift+z');
+  assert.equal(await live.textContent(), replacement);
+  assert.equal(await menu(live, 'undo'), true);
+  assert.equal(await menu(live, 'redo'), true);
+  assert.equal(await page.evaluate(() => calls.length), 0);
+  await page.keyboard.press('ControlOrMeta+Enter');
+  await page.waitForFunction(() => calls.some(call => call.path === '/records'));
+  assert.equal(await page.evaluate(() => calls.find(call => call.path === '/records').body.text), replacement + '\n');
+  await live.waitFor();
+  await live.press('ControlOrMeta+Shift+z');
+  assert.equal((await live.textContent()).trim(), '');
+});
+
+test('source toolbar formatting can be undone and redone in a restored draft', async t => {
+  const {page} = await fixture(t);
+  const raw = input(page), original = '  Synthetic 原文 🪷 & <text>\n\tSecond line  ';
+  await page.evaluate(text => capture.open({text}), original);
+  assert.equal(await raw.inputValue(), original);
+  await raw.selectText();
+  await page.getByRole('button', {name:'Bold',exact:true}).click();
+  assert.equal(await raw.inputValue(), '**' + original + '**');
+  await raw.press('ControlOrMeta+z');
+  assert.equal(await raw.inputValue(), original);
+  await raw.press('ControlOrMeta+Shift+z');
+  assert.equal(await raw.inputValue(), '**' + original + '**');
+  await page.waitForFunction(async value => (await drafts.read('note-capture-text'))?.text === value, '**' + original + '**');
+});
+
 
 test('new typed draft remains when a local queue commit completes late', async t => {
   const {page}=await fixture(t);
@@ -193,6 +246,29 @@ test('new typed draft remains when a local queue commit completes late', async t
   assert.equal(await page.evaluate(async () => (await drafts.read('workspace-delivery-v1')).items[0].body.text),'Synthetic submitted original');
 });
 
+test('redo with no history does not retain a submitted draft during a local save', async t => {
+  const {page} = await fixture(t, {live:true});
+  const live = page.getByRole('textbox', {name:'Note',exact:true});
+  await live.fill('Synthetic wait for the save receipt');
+  await page.evaluate(() => {
+    const real = drafts.forIdentity.bind(drafts);
+    drafts.forIdentity = owner => {
+      const store = real(owner), save = store.save.bind(store);
+      store.save = async (key, value) => {
+        if (key === 'workspace-delivery-v1' && !window.releaseLocal) await new Promise(resolve => window.releaseLocal = resolve);
+        return save(key, value);
+      };
+      return store;
+    };
+  });
+  await live.press('ControlOrMeta+Enter');
+  await page.waitForFunction(() => window.releaseLocal);
+  await live.press('ControlOrMeta+Shift+z');
+  await page.evaluate(() => releaseLocal());
+  await page.waitForFunction(() => events.some(event => event.type === 'queued'));
+  assert.equal((await live.textContent()).trim(), '');
+});
+
 test('explicit location is visible Markdown and capture metadata while restore never processes it', async t => {
   const {page}=await fixture(t);
   await input(page).fill('Synthetic place');
@@ -203,6 +279,31 @@ test('explicit location is visible Markdown and capture metadata while restore n
   await page.getByRole('button',{name:'Save note',exact:true}).click();
   await page.waitForFunction(() => calls.length);
   assert.deepEqual(await page.evaluate(() => calls[0].body.meta.capture_context.location),{latitude:1.25,longitude:-2.5,horizontal_accuracy_meters:12,captured_at:'1970-01-01T00:00:01.000Z',precision:'full',source:'device_one_shot'});
+});
+
+test('undoing a location omits it from Save while redo restores its structured metadata', async t => {
+  const {page} = await fixture(t);
+  const raw = input(page), original = 'Synthetic note without a location';
+  const location = page.getByRole('button', {name:'Add current location',exact:true});
+  const save = page.getByRole('button', {name:'Save note',exact:true});
+  await page.evaluate(() => {
+    window.offline = false;
+    window.locationGate = Promise.resolve({coords:{latitude:1.25,longitude:-2.5,accuracy:12}});
+  });
+  for (const redo of [false, true]) {
+    await page.evaluate(text => capture.open({text}), original);
+    await raw.evaluate(node => node.setSelectionRange(node.value.length, node.value.length));
+    await location.click();
+    await page.getByRole('status').filter({hasText:'Location added'}).waitFor();
+    await raw.press('ControlOrMeta+z');
+    assert.equal(await raw.inputValue(), original);
+    if (redo) await raw.press('ControlOrMeta+Shift+z');
+    await save.click();
+    await page.waitForFunction(count => events.filter(event => event.type === 'saved').length === count, redo ? 2 : 1);
+    const body = await page.evaluate(() => calls.at(-1).body);
+    assert.equal(body.text.includes('maps.apple.com'), redo);
+    assert.equal(body.meta.capture_context.location?.latitude, redo ? 1.25 : undefined);
+  }
 });
 
 test('failed local queue commit keeps the current draft and never starts network', async t => {

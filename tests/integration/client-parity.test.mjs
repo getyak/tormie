@@ -354,15 +354,17 @@ test('synthetic integrated Web ↔ Mac account workspace acceptance ('+engineNam
     try {
       await shortcut.click();
       await mac.getByRole('textbox',{name:'Reply to Synthetic local Pi',exact:true}).waitFor();
+      assert.equal(await mac.locator('[data-desktop-application] [data-desktop-local-chat]:visible').count(),1);
       const profile=mac.locator('.profile-header');
       assert.equal(await profile.count(),0);
       assert.equal(requests.filter(path=>path===`/api/agents/${agentId}/chat`).length,1);
       assert.equal(requests.some(path=>path==='/api/shared/conversation'),false);
       await mac.getByRole('button',{name:'Agent details',exact:true}).click();
       await profile.getByRole('heading',{name:'Synthetic local Pi',exact:true}).waitFor();
+      assert.equal(await mac.getByRole('button',{name:'Account workspace',exact:true}).count(),0);
     } finally {mac.off('request',observe);}
-    await mac.getByRole('button',{name:'Account workspace',exact:true}).click();
-    await mac.locator('[data-desktop-application]').waitFor();
+    await mac.locator('#sidebar-nav-records').click();
+    await mac.getByRole('region',{name:'Saved notes',exact:true}).waitFor();
   });
   await step('a Bug Inbox Space created on Web is readable and editable through the Mac account bridge', async () => {
     await web.locator('#sidebar-nav-spaces').click();

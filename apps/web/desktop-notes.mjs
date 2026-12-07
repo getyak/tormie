@@ -1326,6 +1326,7 @@ export function createDesktopNotes({root,titleRoot,searchRoot,getDraftRoot=()=>n
    if(newCapture?.id===id){newCapture=null;newNoteID=null;viewNewNoteID=null;}
    recoveredRecords.delete(id);feed.remove(id);
   },restored:()=>feed.refresh(),snapshot:()=>feed.snapshot(),
+  searchScope:()=>({query:searchQuery(),tag:feed.summary().tag,...captureRange()}),
   dispose(){
    globalThis.CSS?.highlights?.delete(SEARCH_HIGHLIGHT);
    clearReferenceSwipe();swipeEvents.abort();

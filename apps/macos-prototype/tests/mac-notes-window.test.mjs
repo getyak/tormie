@@ -58,7 +58,8 @@ for(const engine of [chromium,webkit])test(`${engine.name()}: a long account kee
   // screen must never be the one that disappears.
   let previous=await cards(page);
   let reveals=0;
-  for(let round=0;round<80&&previous.firstId!==records[0].id;round++){
+  // A restored anchor can require more scroll steps as card heights vary by browser.
+  for(let round=0;round<160&&previous.firstId!==records[0].id;round++){
     const visible=previous.visibleId;
     await page.evaluate(()=>{const scroller=document.querySelector('[data-desktop-feed]');scroller.scrollTop=Math.max(0,scroller.scrollTop-900);});
     await page.waitForTimeout(80);

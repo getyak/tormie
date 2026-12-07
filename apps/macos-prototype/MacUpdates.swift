@@ -73,6 +73,8 @@ extension AppDelegate {
 extension AppDelegate: NSMenuItemValidation {
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
         if item.action == #selector(openNotesSearch) { return canOpenNotesSearch }
+        if item.action == #selector(undoEditing) { return canApplyEditingHistory(redo: false) }
+        if item.action == #selector(redoEditing) { return canApplyEditingHistory(redo: true) }
         if item.action == #selector(toggleOpenAtLogin) {
             let status = SMAppService.mainApp.status
             item.state = status == .enabled ? .on : .off
