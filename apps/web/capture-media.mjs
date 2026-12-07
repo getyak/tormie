@@ -481,7 +481,7 @@ export function createCaptureMedia({ request, getIdentity, onChange = () => {}, 
   }
   function element(tag, text, properties = {}) { const node = document.createElement(tag); if (text) node.textContent = text; Object.assign(node, properties); return node; }
   function button(text, action, disabled = false) { const node = element('button', text, { type: 'button', disabled, className: 'quiet-button' }); node.onclick = action; return node; }
-  const toolStrip=toolbar?.root, moreTools=toolbar?.secondaryRoot;
+  const toolStrip=toolbar?.root, moreTools=toolbar?.secondaryRoot, captionTools=toolbar?.captionRoot;
   const canUseLiveText=liveCaptions?.enabled && typeof liveCaptions.start==='function';
   const voiceDock = toolStrip ? createRecordingDock() : null;
   const reducedMotion = voiceDock ? matchMedia('(prefers-reduced-motion: reduce)') : null;
@@ -702,7 +702,7 @@ export function createCaptureMedia({ request, getIdentity, onChange = () => {}, 
     if (!root || disposed) return;
     const activeElement=document.activeElement;
     const focused = root.contains(activeElement) || voiceDock?.panel.contains(activeElement) ? activeElement.dataset.focusKey : null;
-    const toolbarFocus=toolStrip?.contains(activeElement)||moreTools?.contains(activeElement)?activeElement.dataset.mediaAction:null;
+    const toolbarFocus=toolStrip?.contains(activeElement)||moreTools?.contains(activeElement)||captionTools?.contains(activeElement)?activeElement.dataset.mediaAction:null;
     const list = originalList;
     for (const child of [...root.children]) if (child !== list) child.remove();
     const append = node => root.insertBefore(node, list);
@@ -742,10 +742,15 @@ export function createCaptureMedia({ request, getIdentity, onChange = () => {}, 
       }
       return control;
     });
+    const [files,photo,voice,video]=buttons;
     if(moreTools){
-      const [files,photo,voice,video]=buttons;
       updatePrimaryTools([files,voice]);
       moreTools.replaceChildren(photo,video);
+    }else if(toolStrip)updatePrimaryTools(toolbar.mac?[files,voice,photo,video]:buttons);
+    else controls.append(...buttons);
+    captionTools?.replaceChildren();
+    const captionTarget=captionTools||moreTools;
+    if(captionTarget){
       const automatic = captureVoice?.available();
       if (automatic || canUseLiveText) {
         const option = element('div', '', { className: 'capture-live-caption-option' });
@@ -771,10 +776,9 @@ export function createCaptureMedia({ request, getIdentity, onChange = () => {}, 
           }
           option.append(description);
         }
-        moreTools.append(option);
+        captionTarget.append(option);
       }
-    }else if(toolStrip)updatePrimaryTools(buttons);
-    else controls.append(...buttons);
+    }
     controls.append(picker,camera);
     if (!idle && !toolbar) {
       const finish=button('Finish recording',() => stopRecording()),cancel=button('Cancel recording',cancelRecording);
@@ -866,7 +870,7 @@ export function createCaptureMedia({ request, getIdentity, onChange = () => {}, 
     root.replaceChildren(originalList);
     refreshIdentity(); render(); return api;
   }
-  function dispose() { if (disposed) return; epoch++; endVoiceHold(); pendingPastes.clear(); permission = null; abortJobs(); cancelActiveRecording(true); revokeURLs(); for (const unbind of inputBindings) unbind(); disposed = true; root?.replaceChildren(); if(captureVoice?.root)captureVoice.root.replaceChildren(); toolStrip?.replaceChildren(); moreTools?.replaceChildren(); root = null; items = []; }
+  function dispose() { if (disposed) return; epoch++; endVoiceHold(); pendingPastes.clear(); permission = null; abortJobs(); cancelActiveRecording(true); revokeURLs(); for (const unbind of inputBindings) unbind(); disposed = true; root?.replaceChildren(); if(captureVoice?.root)captureVoice.root.replaceChildren(); toolStrip?.replaceChildren(); moreTools?.replaceChildren(); captionTools?.replaceChildren(); root = null; items = []; }
   const api = { mount, settle, attachments, selectFiles, handlePaste, handleDrop, handleDragOver, bindInput, startRecording, stopRecording, clear, restore, dispose, remove, removeMany, cancelRecording, refreshIdentity,
     chooseFiles: () => { if (refreshIdentity()) root?.querySelector('input[type="file"]')?.click(); },
     upload: itemId => processOriginal(itemId, 'upload'),

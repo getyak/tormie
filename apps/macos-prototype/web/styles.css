@@ -392,6 +392,7 @@ html.native #app.common-desktop-root .shell.quick-note .mac-composer-close { dis
   }
 }
 :root #app.common-desktop-root .capture {
+  container-type: inline-size;
   --editor-min-height: 4.5rem;
   padding: 15px 16px 10px;
   border: 1px solid var(--mac-surface-ring);
@@ -403,9 +404,31 @@ html.native #app.common-desktop-root .shell.quick-note .mac-composer-close { dis
 :root #app.common-desktop-root .capture :is(.capture-editor > textarea, .capture-live .vditor-reset) { color: var(--mac-ink); }
 :root #app.common-desktop-root .capture textarea::placeholder,
 :root #app.common-desktop-root .capture-live .vditor-reset[data-writing-empty]::before { color: var(--mac-secondary); }
-:root #app.common-desktop-root .capture-tools { gap: 2px; }
-:root #app.common-desktop-root .capture-media-tools { margin: 0; }
-:root #app.common-desktop-root .capture-more-tools > summary,
+:root #app.common-desktop-root .capture-tools {
+  display: flex;
+  min-width: 0;
+  gap: 4px 7px;
+}
+:root #app.common-desktop-root .capture-tools :is(.capture-format-tools, .capture-media-tools) {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  margin: 0;
+}
+:root #app.common-desktop-root .capture-tools .capture-media-tools {
+  position: relative;
+  padding-inline-start: 7px;
+}
+:root #app.common-desktop-root .capture-tools:has(.capture-voice-slot[data-active]) .capture-media-tools {
+  flex-wrap: wrap;
+}
+:root #app.common-desktop-root .capture-tools .capture-media-tools::before {
+  content: '';
+  position: absolute;
+  inset-inline-start: 0;
+  inset-block: 7px;
+  border-inline-start: 1px solid var(--mac-line);
+}
 :root #app.common-desktop-root .capture-tools button.icon-button {
   display: grid;
   place-items: center;
@@ -414,36 +437,141 @@ html.native #app.common-desktop-root .shell.quick-note .mac-composer-close { dis
   padding: 0;
   border-radius: 8px;
   color: var(--mac-secondary);
-  cursor: pointer;
-  list-style: none;
 }
-:root #app.common-desktop-root .capture-more-tools > summary::-webkit-details-marker { display: none; }
-:root #app.common-desktop-root .capture-more-tools > summary:focus-visible {
-  outline: 2px solid var(--mac-focus);
-  outline-offset: -2px;
+:root #app.common-desktop-root .capture-tools button[aria-pressed="true"] {
+  background: var(--mac-accent-wash);
+  color: var(--mac-accent-ink);
 }
-:root #app.common-desktop-root .capture-more-tools > summary:hover,
-:root #app.common-desktop-root .capture-more-tools[open] > summary { background: var(--mac-hover); }
-:root #app.common-desktop-root .capture-more-panel {
+:root #app.common-desktop-root .capture-tools .capture-location-tool {
+  margin-inline-start: 2px;
+}
+:root #app.common-desktop-root .capture-tools [data-place-selected] {
+  background: var(--mac-accent-wash);
+  color: var(--mac-accent-ink);
+}
+:root #app.common-desktop-root [data-capture-place]:not([hidden]) {
+  display: flex;
+  width: fit-content;
+  max-width: 100%;
+  align-items: center;
+  margin: 3px 0 8px;
+  padding: 1px 2px;
+  border-radius: 999px;
+  background: var(--mac-accent-wash);
+  color: var(--mac-accent-ink);
+  font-size: 12px;
+}
+:root #app.common-desktop-root [data-place-edit] {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  min-height: 26px;
+  padding: 2px 6px;
+  border-radius: 999px;
+  color: inherit;
+}
+:root #app.common-desktop-root [data-place-edit] > svg { flex: none; }
+:root #app.common-desktop-root [data-place-edit] > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+:root #app.common-desktop-root [data-place-remove] {
+  flex: none;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  color: inherit;
+}
+:root #app.common-desktop-root [data-capture-place] button:hover { background: var(--mac-hover); }
+:root #app.common-desktop-root .capture-place-picker {
   position: fixed;
   inset: auto;
+  box-sizing: border-box;
+  width: 330px;
   margin: 0;
-  display: flex;
-  flex-wrap: wrap;
-  width: max-content;
+  padding: 8px;
   overflow: auto;
-  padding: 5px;
   border: 1px solid var(--mac-line);
-  border-radius: 12px;
+  border-radius: 13px;
   background: var(--mac-paper);
+  color: var(--mac-ink);
   box-shadow: var(--mac-float);
 }
-:root #app.common-desktop-root .capture-more-panel:not(:popover-open) { display: none; }
-:root #app.common-desktop-root .capture-more-panel > div { display: flex; }
-:root #app.common-desktop-root .capture-more-panel .capture-secondary-media {
-  margin-inline-start: 4px;
-  padding-inline-start: 4px;
-  border-inline-start: 1px solid var(--mac-line);
+:root #app.common-desktop-root .capture-place-input {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  padding: 4px 4px 4px 9px;
+  border: 1px solid var(--mac-line);
+  border-radius: 8px;
+  background: var(--mac-canvas);
+  color: var(--mac-secondary);
+}
+:root #app.common-desktop-root .capture-place-input:focus-within {
+  border-color: var(--mac-focus);
+}
+:root #app.common-desktop-root .capture-place-input input {
+  flex: 1;
+  min-width: 0;
+  height: 28px;
+  padding: 0;
+  background: transparent;
+  color: var(--mac-ink);
+  border: 0;
+  outline: none;
+  font: inherit;
+  font-size: 13px;
+}
+:root #app.common-desktop-root .capture-place-input button {
+  min-width: 42px;
+  min-height: 27px;
+  padding-inline: 8px;
+  border-radius: 6px;
+  color: var(--mac-paper);
+  background: var(--mac-accent);
+  font-size: 12px;
+}
+:root #app.common-desktop-root .capture-place-input button:disabled {
+  color: var(--mac-secondary);
+  background: var(--mac-control);
+  opacity: 1;
+}
+:root #app.common-desktop-root .capture-place-options {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0 4px;
+  margin-top: 4px;
+}
+:root #app.common-desktop-root .capture-place-options button:not([hidden]) {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 31px;
+  padding: 2px 6px;
+  border-radius: 6px;
+  font-size: 12px;
+  color: var(--mac-secondary);
+}
+:root #app.common-desktop-root .capture-place-options button:hover { background: var(--mac-hover); }
+:root #app.common-desktop-root [data-place-feedback] {
+  margin: 2px 6px 3px;
+  font-size: 12px;
+  line-height: 1.35;
+  color: var(--mac-secondary);
+}
+:root #app.common-desktop-root .capture-caption-tools:empty { display: none; }
+:root #app.common-desktop-root .capture-caption-tools .capture-live-caption-option {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 3px 12px;
+  margin: 5px 0 1px;
+  padding: 5px 0 0;
 }
 :root #app.common-desktop-root .capture .capture-save {
   height: 32px;
@@ -452,6 +580,16 @@ html.native #app.common-desktop-root .shell.quick-note .mac-composer-close { dis
   border-radius: 100px;
   background: var(--mac-accent);
   color: var(--mac-paper);
+}
+@container (max-width: 390px) {
+  :root #app.common-desktop-root .capture-footer { column-gap: 4px; }
+  :root #app.common-desktop-root .capture-tools,
+  :root #app.common-desktop-root .capture-tools :is(.capture-format-tools, .capture-media-tools) { column-gap: 1px; }
+  :root #app.common-desktop-root .capture-tools .capture-media-tools { padding-inline-start: 5px; }
+  :root #app.common-desktop-root .capture-tools button.icon-button { width: 28px; }
+  :root #app.common-desktop-root .capture-tools .capture-voice-slot:not([data-active]) { --voice-control: 28px; }
+  :root #app.common-desktop-root .capture-tools .capture-location-tool { margin-inline-start: 0; }
+  :root #app.common-desktop-root .capture .capture-save { min-width: 50px; padding-inline: 8px; }
 }
 :root #app.common-desktop-root .capture .capture-save:hover:not(:disabled) { background: var(--mac-accent-ink); }
 :root #app.common-desktop-root .capture .capture-save:disabled {
@@ -707,7 +845,7 @@ html.native #app.common-desktop-root .shell.quick-note .mac-composer-close { dis
 }
 
 @media (prefers-reduced-transparency: no-preference) and (prefers-contrast: no-preference) {
-  :root #app.common-desktop-root :is(.desktop-more > [role=menu], .capture-more-panel),
+  :root #app.common-desktop-root .desktop-more > [role=menu],
   :root [data-workspace-navigation="host"] [data-chat-page] .conversation-directory[open] {
     background: color-mix(in srgb, var(--mac-paper) 94%, transparent);
     backdrop-filter: blur(18px) saturate(1.14);

@@ -129,11 +129,11 @@ function mountDesktopApplication({root,host}){
  const restButton=notesPane.querySelector('[data-capture-rest]');
  const restLabel=notesPane.querySelector('[data-capture-rest-label]');
  function showRestDraft(){
-  const {text,attachmentCount,pending}=capture.draftSummary();
-  const hasDraft=!!(text||attachmentCount||pending);
+  const {text,attachmentCount,hasLocation,pending}=capture.draftSummary();
+  const hasDraft=!!(text||attachmentCount||hasLocation||pending);
   restButton.setAttribute('aria-label',hasDraft?'Resume note draft':'Write a note');
   restButton.toggleAttribute('data-has-draft',hasDraft);
-  restLabel.textContent=text.split('\n')[0]||(attachmentCount?(attachmentCount===1?'1 attachment':attachmentCount+' attachments'):pending?'Pending save':'Write a note…');
+  restLabel.textContent=text.split('\n')[0]||(attachmentCount?(attachmentCount===1?'1 attachment':attachmentCount+' attachments'):pending?'Pending save':hasLocation?'Location draft':'Write a note…');
  }
  function setComposerOpen(open){
   if(!composePanel)return;
@@ -171,8 +171,8 @@ function mountDesktopApplication({root,host}){
   void capture.ready.then(()=>{
    if(!current())return;
    voice.disabled=!capture.canRestart();
-   const {text,attachmentCount,pending,collapsedByUser}=capture.draftSummary();
-   if(!collapsedByUser&&(text||attachmentCount||pending))setComposerOpen(true);
+   const {text,attachmentCount,hasLocation,pending,collapsedByUser}=capture.draftSummary();
+   if(!collapsedByUser&&(text||attachmentCount||hasLocation||pending))setComposerOpen(true);
    else showRestDraft();
   });
   voice.addEventListener('click',()=>{
@@ -608,7 +608,7 @@ function mountDesktopApplication({root,host}){
    if(event.repeat||event.altKey||event.shiftKey||event.metaKey&&event.ctrlKey||!canFocusNotesSearch(target))return;
    event.preventDefault();event.stopPropagation();void focusSearch().catch(report);return;
   }
-  if(mac&&!quickNote&&event.key==='Escape'&&composePanel.contains(target)&&!composePanel.querySelector('.capture-more-tools[open]')){
+  if(mac&&!quickNote&&event.key==='Escape'&&composePanel.contains(target)){
    event.preventDefault();event.stopPropagation();void closeComposer().catch(report);return;
   }
   if(chatNotesSearch&&event.key==='Escape'&&!event.altKey&&!event.ctrlKey&&!event.metaKey&&!event.shiftKey&&(root.contains(target)||target===document.body)&&canFocusNotesSearch(target)){
