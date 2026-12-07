@@ -36,7 +36,7 @@ elif [[ -e "$bundle_path/Contents/Frameworks/Sparkle.framework" ]]; then
   echo 'Use a clean build bundle when switching updater configurations.' >&2
   exit 1
 fi
-swiftc -swift-version 5 -O ${sparkle_flags[@]+"${sparkle_flags[@]}"} -framework Cocoa -framework WebKit -framework AuthenticationServices -framework CoreLocation -framework UserNotifications "$source_root/MacLifecycleActions.swift" "$source_root/MacUpdates.swift" "$source_root/InstallationLifecycle.swift" "$source_root/TormieMac.swift" "$source_root/ShareCardExport.swift" "$source_root/NativeWorkspaceServices.swift" "$source_root/RecordWindows.swift" -o "$bundle_path/Contents/MacOS/TormiePiPrototype"
+swiftc -swift-version 5 -O ${sparkle_flags[@]+"${sparkle_flags[@]}"} -framework Cocoa -framework WebKit -framework Carbon -framework AuthenticationServices -framework CoreLocation -framework UserNotifications "$source_root/MacLifecycleActions.swift" "$source_root/MacUpdates.swift" "$source_root/InstallationLifecycle.swift" "$source_root/TormieMac.swift" "$source_root/MacShortcuts.swift" "$source_root/ShareCardExport.swift" "$source_root/NativeWorkspaceServices.swift" "$source_root/RecordWindows.swift" -o "$bundle_path/Contents/MacOS/TormiePiPrototype"
 swiftc -swift-version 5 -O -framework Security "$source_root/SessionVault.swift" -o "$bundle_path/Contents/Resources/TormieSessionVault"
 swiftc -swift-version 5 -O -parse-as-library -framework Cocoa "$source_root/UninstallHelper.swift" "$uninstall_sources/SystemPackageLifecycle.swift" -o "$bundle_path/Contents/Resources/TormieUninstall"
 cp "$source_root/"*.mjs "$source_root/pi-guard.ts" "$bundle_path/Contents/Resources/prototype/"

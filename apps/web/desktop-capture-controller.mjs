@@ -26,7 +26,7 @@ const attachmentIntent = item => [item.id,item.transcriptionRequested===true,ite
 const mediaIntent = items => JSON.stringify(items.map(attachmentIntent));
 
 /** Persistent authoring surface: neither routing nor a feed update remounts it. */
-export function createDesktopCapture({root,draftRoot=root,outboxRoot=root,host,capturePreferences,importedDraft,onSaved=()=>{},onCommitted=()=>{},onPending=()=>{},onRecovered,onDiscuss=()=>{},onError=()=>{}}){
+export function createDesktopCapture({root,draftRoot=root,outboxRoot=root,host,capturePreferences,importedDraft,onSaved=()=>{},onCommitted=()=>{},onPending=()=>{},onRecovered,onDiscuss=()=>{},onError=()=>{},onDurableSave}){
  const identity=workspaceIdentity(host.getIdentity()),owner=identityKey(identity),key='desktop-capture-v1:'+(host.composerID||'main');
  const current=()=>!disposed&&owner===identityKey(workspaceIdentity(host.getIdentity()));
  let disposed=false,text='',revision=0,writes=Promise.resolve(),writeToken=0,submission=null,saving=false,recovering=false,ready=false,recipients=[],mediaState={},sourceMode=true,mentionQuery=null,mentionIndex=0,composing=false,recipient='',mediaSignature=mediaIntent([]),attachmentCount=0;
@@ -37,11 +37,12 @@ export function createDesktopCapture({root,draftRoot=root,outboxRoot=root,host,c
  let latestSubmission;
  let availableTags=[], selectedTags=[], pendingTags, tagsLoadedAt=0, tagQuery=null, tagIndex=0;
  let envelope={recipient_agent_ids:[],mentions:[],dispatch_mode:'none'};
- const inputID=importedDraft?'capture-'+importedDraft.id:'desktop-capture';
+ const inputID=importedDraft?'capture-'+importedDraft.id:host.shortcutCapture?'quick-'+host.composerID:'desktop-capture';
  const formID=importedDraft?inputID+'-form':'captureForm';
  root.inert=true;
  root.innerHTML='<section id="'+formID+'" class="capture" aria-label="Capture a note"><div data-capture-editor></div><div data-capture-link></div><div data-capture-media></div><div class="capture-footer"><div class="capture-tools" role="group" aria-label="Note tools"></div><div class="desktop-capture-submit"><button type="button" class="capture-save" data-capture-save disabled>Save</button></div></div><div class="capture-live-words" aria-label="Live transcript" role="region" tabindex="0" data-capture-live-words hidden></div><p data-capture-status role="status"></p><p data-capture-reply-status role="status"></p></section>';
  const slot=root.querySelector('[data-capture-editor]'),mediaRoot=root.querySelector('[data-capture-media]'),tools=root.querySelector('.capture-tools'),save=root.querySelector('[data-capture-save]'),status=root.querySelector('[data-capture-status]');
+ if(host.shortcutCapture)root.querySelector('#captureForm').id=host.composerID+'-form';
  const replyStatus=root.querySelector('[data-capture-reply-status]');
  const linkSlot=root.querySelector('[data-capture-link]');
  let shownLink;
@@ -361,7 +362,7 @@ export function createDesktopCapture({root,draftRoot=root,outboxRoot=root,host,c
   }
   save.textContent=recipient==='rules'?'Save with rules':envelope.recipient_agent_ids.length>1?'Save & ask separately':envelope.recipient_agent_ids.length&&!web?'Save & ask':'Save';}
  function applyDefault(){
-  recipient=preferences.read();
+  recipient=host.shortcutCapture?'':preferences.read();
   envelope={recipient_agent_ids:recipient&&recipient!=='rules'?[recipient]:[],mentions:[],dispatch_mode:recipient&&recipient!=='rules'?'single':'none'};
  }
  const unsubscribePreference=preferences.subscribe(()=>{
@@ -482,6 +483,7 @@ export function createDesktopCapture({root,draftRoot=root,outboxRoot=root,host,c
     onCommitted();
     if(!localReceipt)void delivery.flush().catch(error=>announce(error.message));
    },()=>{});
+   if(onDurableSave){await checkpoint;if(current()&&consumed)queueMicrotask(onDurableSave);}
   }catch(error){if(current()){announce(queued?'Note saved on this device. Draft cleanup was not confirmed.':error.message||'Save was not confirmed. Your original is kept.');onError(error);}}
   finally{if(current()){saving=false;updateSaveState();}}
  }
@@ -520,6 +522,8 @@ export function createDesktopCapture({root,draftRoot=root,outboxRoot=root,host,c
   },
   canCollapse:()=>updateReady()&&!mediaState.pendingPaste&&!attachmentCount&&!submission&&!text.trim()
    &&(!status.textContent||/^Saved (?:on this device|to your account)\.$/.test(status.textContent)),
+  hasOriginal:()=>attachmentCount>0,canDismiss:()=>ready&&!saving&&!recovering&&!composing&&!mediaState.recording&&!mediaState.pendingPermission,
+  hasDraft:()=>!!(text||submission||attachmentCount||status.textContent),
   startVoice:()=>media.startRecording({live:false}),
   canRestart:updateReady,prepareForRestart,
   async prepareClose({ discardRecording = false } = {}){

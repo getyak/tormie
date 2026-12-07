@@ -215,6 +215,7 @@ export function createDesktopNotes({root,titleRoot,searchRoot,getDraftRoot=()=>n
  searchRoot.innerHTML=`
   <div class="desktop-search-field">
    ${icon('search',16)}<input type="search" aria-label="Search Notes" aria-keyshortcuts="Meta+K Control+K" maxlength="500" placeholder="${mac?'Search':'⌘K'}" title="Search Notes (⌘K)">
+   ${host.nativeShortcuts?'<span class="keyboard-search-hint" aria-hidden="true"></span>':''}
    <button type="button" data-clear-search aria-label="Clear search" title="Clear search" hidden>${icon('close',14)}</button>
   </div>`;
  root.innerHTML=`<section class="desktop-notes-content">
@@ -1307,6 +1308,11 @@ export function createDesktopNotes({root,titleRoot,searchRoot,getDraftRoot=()=>n
  ]).catch(onError);
  return {
   ready,selectTag,clearScope,closeFilters,prepareClose:inline.prepareClose,refresh:options=>feed.refresh(options),focusSearch,dismissSearch,saved,rememberReadingPosition,
+  editFocusedNote(){
+   const card=document.activeElement?.closest('[data-record]');
+   const note=card&&root.contains(card)?record(card.dataset.record):null;
+   if(current()&&note?.version>0){recoveryOpen=null;void inline.start(note);}
+  },
   scopeGeneration:()=>feed.scopeGeneration,
   refreshManually:()=>feed.refresh({manual:true}),
   keepRefreshAtTop(){

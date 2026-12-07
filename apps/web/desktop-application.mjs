@@ -41,7 +41,7 @@ export function createDesktopApplication(options){
   });
  }
  start();
- return {ready,focusSearch:async options=>{await mounted;if(current())return app?.focusSearch(options);},reviewDuplicates:async()=>{await mounted;if(current())return app?.reviewDuplicates();},focusCapture:async()=>{await ready;if(current())return app?.focusCapture();},canOpenImportedDraft:()=>current()&&app?.canOpenImportedDraft(),openImportedDraft:draft=>app?.openImportedDraft(draft),setQuickNote(enabled,focus){if(current()){quickNoteState=[enabled,focus];app?.setQuickNote(enabled,focus);}},open:async(...args)=>{await mounted;if(current())return app?.open(...args);},reference:async(...args)=>{await mounted;if(current())return app?.reference(...args);},navigate:async(...args)=>{await ready;if(current())return app?.navigate(...args);},setRecoveryCount(count){recoveryCount=count;app?.setRecoveryCount(count);},refresh:async()=>{await ready;if(current())return app?.refresh();},hostChanged(){app?.hostChanged();},canRestart:()=>app?.canRestart()===true,prepareForRestart:()=>app?.prepareForRestart()||Promise.resolve(false),prepareClose:()=>app?.prepareClose()||Promise.resolve(),dispose(){if(disposed)return;disposed=true;resolveMounted();resolveReady();if(app)app.dispose();else if(displayed&&root.contains(displayed))root.replaceChildren();}};
+ return {ready,focusSearch:async options=>{await mounted;if(current())return app?.focusSearch(options);},reviewDuplicates:async()=>{await mounted;if(current())return app?.reviewDuplicates();},focusCapture:async()=>{await ready;if(current())return app?.focusCapture();},canOpenImportedDraft:()=>current()&&app?.canOpenImportedDraft(),openImportedDraft:draft=>app?.openImportedDraft(draft),setQuickNote(enabled,focus){if(current()){quickNoteState=[enabled,focus];app?.setQuickNote(enabled,focus);}},open:async(...args)=>{await mounted;if(current())return app?.open(...args);},reference:async(...args)=>{await mounted;if(current())return app?.reference(...args);},navigate:async(...args)=>{await ready;if(current())return app?.navigate(...args);},setRecoveryCount(count){recoveryCount=count;app?.setRecoveryCount(count);},refresh:async()=>{await ready;if(current())return app?.refresh();},hostChanged(){app?.hostChanged();},editFocusedNote(){app?.editFocusedNote();},canRestart:()=>app?.canRestart()===true,prepareForRestart:()=>app?.prepareForRestart()||Promise.resolve(false),prepareClose:()=>app?.prepareClose()||Promise.resolve(),dispose(){if(disposed)return;disposed=true;resolveMounted();resolveReady();if(app)app.dispose();else if(displayed&&root.contains(displayed))root.replaceChildren();}};
 }
 
 /** One signed-in shell owns navigation, including the Mac local conversation pane. */
@@ -65,7 +65,7 @@ function mountDesktopApplication({root,host}){
    <div data-desktop-note-heading></div>
    <div class="desktop-notes-tools">
     <div class="desktop-notes-search" role="search" aria-label="Notes"></div>
-    ${hasNotesSync?`<button type="button" class="icon-button" data-note-refresh aria-label="Sync Notes" aria-keyshortcuts="Meta+R" title="Sync Notes (⌘R)">${icon('refresh',17)}</button>`:''}
+    ${hasNotesSync?`<button type="button" class="icon-button" data-note-refresh aria-label="Sync Notes" title="Sync Notes">${icon('refresh',17)}</button>`:''}
     <div data-desktop-drafts></div>
     ${host.onLocalNoteScope?'<div data-local-notes-actions hidden><button type="button" class="text-button" data-use-local-notes>Use notes in chat</button><button type="button" class="text-button" data-review-duplicates>Review duplicates</button></div>':''}
     ${mac?`<button type="button" class="mac-compose" data-mac-compose aria-label="New note" title="New Note (⌘N)" aria-expanded="false" aria-controls="mac-note-composer">${icon('compose',17)}<span>New note</span></button>`:''}
@@ -602,10 +602,10 @@ function mountDesktopApplication({root,host}){
  const notesKeydown=event=>{
   const target=event.target;
   if(event.defaultPrevented||event.isComposing||shortcutCompositionTarget===target||event.keyCode===229||!(target instanceof Element))return;
-  if(mac&&event.metaKey&&!event.ctrlKey&&!event.altKey&&!event.shiftKey&&!event.repeat&&event.key.toLowerCase()==='n'&&!target.closest('dialog,[role=dialog],[role=menu]')&&!root.querySelector('dialog:modal')){
+  if(mac&&!host.nativeShortcuts&&event.metaKey&&!event.ctrlKey&&!event.altKey&&!event.shiftKey&&!event.repeat&&event.key.toLowerCase()==='n'&&!target.closest('dialog,[role=dialog],[role=menu]')&&!root.querySelector('dialog:modal')){
    event.preventDefault();event.stopPropagation();void focusCapture().catch(report);return;
   }
-  if((event.metaKey||event.ctrlKey)&&event.key.toLowerCase()==='k'){
+  if(!host.nativeShortcuts&&(event.metaKey||event.ctrlKey)&&event.key.toLowerCase()==='k'){
    if(event.repeat||event.altKey||event.shiftKey||event.metaKey&&event.ctrlKey||!canFocusNotesSearch(target))return;
    event.preventDefault();event.stopPropagation();void focusSearch().catch(report);return;
   }
@@ -652,7 +652,7 @@ function mountDesktopApplication({root,host}){
  if(host.source==='web'&&params.get('settings')==='developer')void open('settings',{section:'developer'}).catch(report);
  else if(params.get('view')==='spaces'&&panelsAvailable())void ready.then(()=>navigate('spaces')).catch(report);
  else if(libraryLink&&libraryAvailable())void ready.then(()=>navigate('library',libraryLink)).catch(report);else if(recordID&&Number.isSafeInteger(version)&&version>0)void ready.then(()=>open('records',{source:{record_id:recordID,version}}));else if(['chat','conversation','agent'].includes(params.get('view')))void ready.then(()=>open(params.get('view')==='agent'?'agent':'conversation'));
- return {ready,open,navigate,focusSearch,reviewDuplicates,focusCapture,canOpenImportedDraft,openImportedDraft,setQuickNote,setRecoveryCount(count){if(current()){const button=nav.querySelector('[data-desktop-route="recovery"]');if(button)button.lastChild.textContent='Data on this device'+(count?' · '+count+' waiting':'');}},refresh:()=>notes.refresh(),hostChanged(){if(hostTimer||!current())return;hostTimer=setTimeout(()=>{hostTimer=null;if(current()){renderNavigation();void notes.refreshWork({force:true});capture.setAgents(host.captureAgents?.(agents)||agents.filter(agent=>agent.location!=='mac'));}},250);},canRestart:()=>capture.canRestart()&&(!imported||imported.writer.canRestart()),async prepareForRestart(){
+ return {ready,open,navigate,focusSearch,reviewDuplicates,focusCapture,canOpenImportedDraft,openImportedDraft,setQuickNote,editFocusedNote:notes.editFocusedNote,setRecoveryCount(count){if(current()){const button=nav.querySelector('[data-desktop-route="recovery"]');if(button)button.lastChild.textContent='Data on this device'+(count?' · '+count+' waiting':'');}},refresh:()=>notes.refresh(),hostChanged(){if(hostTimer||!current())return;hostTimer=setTimeout(()=>{hostTimer=null;if(current()){renderNavigation();void notes.refreshWork({force:true});capture.setAgents(host.captureAgents?.(agents)||agents.filter(agent=>agent.location!=='mac'));}},250);},canRestart:()=>capture.canRestart()&&(!imported||imported.writer.canRestart()),async prepareForRestart(){
   if(!await capture.prepareForRestart()||(imported&&!await imported.writer.prepareForRestart()))return false;
   await notes.prepareClose();
   if(chatNotesSearch&&!await prepareChatNotesSearch())return false;

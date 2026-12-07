@@ -1,3 +1,4 @@
+import {mountMacKeyboard} from './keyboard-shortcuts.mjs';
 import {imagePreviewURL,supportsImagePreview} from '/api.mjs';
 import {agentPortrait} from './agent-identity.mjs';
 import {createMacNoteSearch,macSearchButton} from './mac-note-search.mjs';
@@ -204,7 +205,7 @@ if(native){
  window.tormiePrepareForUpdate=async()=>{
   const owner=cardOwner(),status=app.state?.account?.status,root=$('#app');
   const busy=()=>composingInput||composing||auth.busy||app.busy||app.captureSaving||app.mediaSaving||app.replySending
-   ||document.querySelector('.share-studio[open], .inline-editor, [data-focus-key="finish-recording"]');
+   ||document.querySelector('.share-studio[open], #mac-shortcut-capture[open], .inline-editor, [data-focus-key="finish-recording"]');
   if(!root||heldDesk||busy()||!['signed_in','signed_out','demo'].includes(status)
     ||commonDesktop&&!commonDesktop.canRestart())return false;
   heldDesk={root,wasInert:root.inert};root.inert=true;
@@ -1230,7 +1231,7 @@ function render() {
   if(!workspaceGate&&hasAccountDesktop()){
     const owner=cardOwner();
     if(commonDesktopOwner!==owner){disposeCommonDesktop();commonDesktopOwner=owner;}
-    if(!commonDesktop){commonDesktop=mountMacDesktop({root:$('#app'),workspaceHost:accountWorkspace(),onError:error=>toast(error.message),
+    if(!commonDesktop){commonDesktop=mountMacDesktop({root:$('#app'),workspaceHost:accountWorkspace(),nativeShortcuts:!!macKeyboard,onError:error=>toast(error.message),
       onImportedDraftClosed:()=>checkCaptureLinks(commonDesktop),
       onExpandQuickNote:native?async()=>{
         const result=await nativeRequest('window',{action:'expand'});
@@ -1268,7 +1269,7 @@ function render() {
       if(accountQuickNote)commonDesktop.setQuickNote(true,true);
       enableNativeWorkspaceToolbar(commonDesktop);
       checkCaptureLinks(commonDesktop);
-      void commonDesktop.ready.then(syncMacUpdateButton).catch(()=>{});
+      void commonDesktop.ready.then(()=>{syncMacUpdateButton();return macKeyboard?.workspaceReady();}).catch(()=>{});
     }
     commonDesktop.hostChanged();
     if(localPane?.isConnected&&!localPane.hidden)renderLocalPane();
@@ -1598,6 +1599,11 @@ async function saveReplyLanguage(replyLanguage) {
 }
 function openSettings() {if(app.state?.account?.status==='signed_in'){void openAccountWorkspace('settings',{section:'general'});return;}if(app.state?.account?.status==='demo'){app.modal={type:'account'};renderModal();}}
 const nativeRequests = new Map();
+const macKeyboard=native&&window.webkit?.messageHandlers?.tormie?mountMacKeyboard({
+ request:nativeRequest,getDesktop:()=>commonDesktop,
+ getHost:()=>hasAccountDesktop()?accountWorkspace().desktopHost():null,
+ searchFallback:()=>openLocalNotesSearch(document.activeElement||document.body),onError:toast
+}):null;
 function nativeRequest(kind, extra = {}) {
   if (!window.webkit?.messageHandlers?.tormie) return Promise.resolve(null);
   const id = crypto.randomUUID(); return new Promise(resolve => { nativeRequests.set(id, { resolve, workspaceKey: app.state?.workspaceKey, generation: app.state?.account?.generation }); window.webkit.messageHandlers.tormie.postMessage({ id, kind, workspaceKey: app.state?.workspaceKey, generation: app.state?.account?.generation, ...extra }); });
