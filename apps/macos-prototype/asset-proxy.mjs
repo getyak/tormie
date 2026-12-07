@@ -1,4 +1,5 @@
 import {once} from 'node:events';
+import { collectOwnedMedia, ownedAsset, readOwnedMedia, sendOwnedMedia } from './owned-media-cache.mjs';
 const fail=(message,status=502)=>Object.assign(new Error(message),{status});
 const length=value=>typeof value==='string'&&/^\d+$/.test(value)&&Number.isSafeInteger(Number(value))?Number(value):null;
 /** Stream only an owned original through the current native credential boundary. */
@@ -10,13 +11,21 @@ export async function proxyAccountAsset({req,res,account,store,epoch,workspaceKe
  const containsAsset=record=>record?.assets?.some(asset=>asset.id===assetID);
  if(!recordID&&!store.data.records.some(containsAsset))throw fail('This original was not found in this workspace.',404);
  if(req.headers.range!==undefined&&!/^bytes=(?:\d+-\d*|-\d+)$/.test(req.headers.range))throw fail('Choose one valid audio byte range.',416);
- const controller=new AbortController(),abort=()=>controller.abort();req.once('aborted',abort);res.once('close',abort);let upstream;
+ const controller=new AbortController(),abort=()=>controller.abort();req.once('aborted',abort);res.once('close',abort);let upstream, collector, complete=false;
+ const canReadLocal=()=>current()&&!controller.signal.aborted&&Date.parse(session?.expiresAt)>Date.now();
+ let asset=ownedAsset(store,assetID,recordID,recordVersion);
  try{
+  if(canReadLocal()&&asset){
+   const local=await readOwnedMedia(store,asset,previewSize,canReadLocal);
+   if(local&&canReadLocal()&&ownedAsset(store,assetID,recordID,recordVersion)){sendOwnedMedia(req,res,local);return;}
+  }
+  if(asset?.deviceDraft)throw fail('The staged original is not available on this Mac.',404);
   if(recordID){
    const path='records/'+recordID+(recordVersion===null?'':'/versions/'+recordVersion);
    const {record}=await account.signedInRequest(path,{signal:controller.signal},epoch);
    if(!current()||controller.signal.aborted)throw fail('The workspace changed before this original opened.',409);
    if(record?.id!==recordID||record.user_id!==session.user.id||recordVersion!==null&&record.version!==recordVersion||!containsAsset(record))throw fail('This original was not found in this note.',404);
+   asset=record.assets.find(asset=>asset.id===assetID);
   }
   let result;
   try{result=await account.signedInRequest('assets/'+assetID+(previewSize?'/preview?size='+previewSize:''),{method:req.method,binary:true,streaming:true,ifNoneMatch:previewSize?req.headers['if-none-match']:undefined,range:req.method==='GET'?req.headers.range:undefined,signal:controller.signal},epoch);}catch(error){if(error.status===416&&/^bytes \*\/\d+$/.test(error.contentRange||'')){res.writeHead(416,{'Content-Range':error.contentRange,'Accept-Ranges':'bytes'}).end();return;}throw error;}
@@ -35,7 +44,9 @@ export async function proxyAccountAsset({req,res,account,store,epoch,workspaceKe
   if(status===206)forward['Content-Range']=range;if(/^"[a-f\d]{64}"$/i.test(headers.etag||''))forward.ETag=headers.etag;
   res.setHeader('Content-Security-Policy',"sandbox; default-src 'none'");res.writeHead(status,forward);
   if(req.method==='HEAD'){upstream.destroy();res.end();return;}
-  let sent=0;for await(const chunk of upstream){if(!current()||controller.signal.aborted)throw fail('The workspace changed while this original was playing.',409);sent+=chunk.length;if(sent>size)throw fail('The original response exceeded its confirmed byte length.');if(!res.write(chunk))await once(res,'drain',{signal:controller.signal});}
-  if(sent!==size)throw fail('The original response ended before its confirmed byte length.');res.end();
- }catch(error){if(res.headersSent){res.destroy();return;}throw error;}finally{upstream?.destroy();controller.abort();req.off('aborted',abort);res.off('close',abort);}
+  collector=collectOwnedMedia(store,{asset,size:previewSize,status,length:size,type:result.type,etag:headers.etag},current);
+  let sent=0;for await(const chunk of upstream){if(!current()||controller.signal.aborted)throw fail('The workspace changed while this original was playing.',409);sent+=chunk.length;if(sent>size)throw fail('The original response exceeded its confirmed byte length.');collector?.push(chunk);if(!res.write(chunk))await once(res,'drain',{signal:controller.signal});}
+  if(sent!==size)throw fail('The original response ended before its confirmed byte length.');
+  complete=true;res.end();
+ }catch(error){if(res.headersSent){res.destroy();return;}throw error;}finally{upstream?.destroy();controller.abort();req.off('aborted',abort);res.off('close',abort);void collector?.finish(complete).catch(()=>{});}
 }

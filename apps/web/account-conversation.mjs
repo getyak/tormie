@@ -74,7 +74,7 @@ function normalizedSource(value) {
  * transport, Blob-capable WorkspaceDrafts and sharing. onOriginal receives
  * an exact source object {record_id,version,quote,...}. Opening/referencing never sends a message.
  */
-export function createAccountConversation({ root, request, getIdentity, drafts, sharing = {}, onOriginal = () => {}, onSaved = () => {}, onAgentSpace = () => {}, media: suppliedMedia, readPastedImage, target=null, onResolved=()=>{}, onInspect=null, onReviewContext=null, onReviewNoteEdit=null, onReviewNoteTarget=null, headerActions=null, contextBar=null, chatPage=false, source, onBack=null, onBackToMain=null, prepareContext=null, capabilities = {} } = {}) {
+export function createAccountConversation({ root, request, readLocalChat, getIdentity, drafts, sharing = {}, onOriginal = () => {}, onSaved = () => {}, onAgentSpace = () => {}, media: suppliedMedia, readPastedImage, target=null, onResolved=()=>{}, onInspect=null, onReviewContext=null, onReviewNoteEdit=null, onReviewNoteTarget=null, headerActions=null, contextBar=null, chatPage=false, source, onBack=null, onBackToMain=null, prepareContext=null, capabilities = {} } = {}) {
   if (!root || typeof request !== 'function' || typeof getIdentity !== 'function') throw new TypeError('Conversation requires a root, account request and identity.');
   drafts ||= new WorkspaceDrafts({ getIdentity });
   let disposed = false, epoch = 0, bound = null, agentID = 'tormie', conversationID = null;
@@ -90,6 +90,7 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
   let noteDraftKey = null, retainedNoteDraft = null;
   let status = '', opened = false, restoration = null, tools = null, lastPeerCheck = 0;
   let initialChatReady = !prepareContext, readingRestored = !prepareContext;
+  let retryLocalContext=false,checkingLocalContext=false;
   let contacts = [], previousDrafts = [], recoveryNotice = '', previousEditor = null;
   const messageRows = new Map();
   const dayFormatter = new Intl.DateTimeFormat(undefined,{year:'numeric',month:'long',day:'numeric'});
@@ -315,7 +316,7 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
   function resetForIdentity() {
     const next = workspaceIdentity(getIdentity());
     if (identityKey(next) === identityKey(bound)) return false;
-    epoch++; clearWork(); initialChatReady=readingRestored=!prepareContext; bound = next; agentID='tormie';agentName='Tormie';contacts=[];previousDrafts=[];recoveryNotice=''; messages = []; selected.clear(); composer = emptyComposer(); retainedNoteDraft = null; conversationID = null; nextCursor = cursor = null; sending = false; chatKeyboard.reset(); loading = 0; restoration = null;
+    epoch++; clearWork(); retryLocalContext=checkingLocalContext=false; initialChatReady=readingRestored=!prepareContext; bound = next; agentID='tormie';agentName='Tormie';contacts=[];previousDrafts=[];recoveryNotice=''; messages = []; selected.clear(); composer = emptyComposer(); retainedNoteDraft = null; conversationID = null; nextCursor = cursor = null; sending = false; chatKeyboard.reset(); loading = 0; restoration = null;
     if (noteDraftKey) switchNoteDraft(null);
     else capture.refreshIdentity?.();
     if (ui.input) { updateAgentIdentity();renderDraftRecovery();if(ui.vision)ui.vision.checked=false;if(ui.cardVision)ui.cardVision.checked=false;if(ui.cardTextLayers)ui.cardTextLayers.checked=false;ui.emoji.hidden=true;ui.fields.disabled=false;ui.input.value = '';ui.attachments.open=false;resizeInput(); ui.input.disabled = false; renderMessages(); renderContexts(); announce(next ? 'Open this account’s conversation.' : 'Sign in to open your conversation.'); }
@@ -1047,7 +1048,23 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
       foregroundPageSerial = serial;
       announce('Loading conversation…');
     }
-    try{const params=new URLSearchParams({conversation_id:conversationID,limit:'50'});if(pageCursor)params.set('cursor',pageCursor);const result=await call('/messages?'+params,{},owner,token);if(!current(owner,token)||serial!==requestSerial)return;
+    let localShown=false;
+    try{
+      const params=new URLSearchParams({conversation_id:conversationID,limit:'50'});
+      if(pageCursor)params.set('cursor',pageCursor);
+      const path='/messages?'+params;
+      if(readLocalChat&&!quiet&&!pageCursor&&!messages.length){
+        const cached=await readLocalChat(path,owner).catch(()=>null);
+        if(!current(owner,token)||serial!==requestSerial)return;
+        if(cached?.conversation_id===conversationID&&Array.isArray(cached.messages)&&cached.messages.length){
+          messages=cached.messages;
+          localShown=true;
+          nextCursor=null;
+          renderMessages();
+          announce('Showing conversation saved on this Mac.');
+        }
+      }
+      const result=await call(path,{},owner,token);if(!current(owner,token)||serial!==requestSerial)return;
       if(result.conversation_id&&result.conversation_id!==conversationID)throw problem('conversation_scope','The service returned a different conversation. Try again.');
       const viewport=captureViewport();
       if (!quiet || failedPage?.cursor === pageCursor) failedPage = null;
@@ -1063,8 +1080,12 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
       return true;
     } catch (error) {
       if (!quiet && current(owner,token) && serial === requestSerial) {
-        failedPage = { cursor: pageCursor, message: 'Conversation did not load. Your draft is kept.' + (error.message ? ' ' + error.message : '') };
+        if(localShown&&error.status&&error.status<500&&!([408,429].includes(error.status))){
+          messages=[];renderMessages();localShown=false;
+        }
+        failedPage = { cursor: pageCursor, message: localShown ? 'Couldn’t refresh. Showing conversation saved on this Mac.' : 'Conversation did not load. Your draft is kept.' + (error.message ? ' ' + error.message : '') };
         renderPageControls();
+        if(localShown)return true;
       }
     } finally {
       if (current(owner,token)) {
@@ -1449,7 +1470,9 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
     const owner=bound,token=epoch;
     if(shared()&&!conversationID){
       try{
-        const id=target?.conversationID||(await call('/conversation')).conversation?.id;
+        const cached=!target?.conversationID?await readLocalChat?.('/conversation',owner).catch(()=>null):null;
+        if(!current(owner,token))return;
+        const id=target?.conversationID||(cached||await call('/conversation')).conversation?.id;
         if(!current(owner,token))return;
         if(!UUID.test(id||''))throw problem('conversation_missing','The shared conversation is unavailable.');
         conversationID=id;
@@ -1512,7 +1535,11 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
       if(contextReady){
         const [{error}]=await Promise.all([contextReady,contactsReady]);
         if(!current(owner,token))return;
-        if(error)throw error;
+        if(error){
+          retryLocalContext=!!readLocalChat&&(!error.status||error.status>=500||[408,429].includes(error.status));
+          if(retryLocalContext)lastPeerCheck=Date.now();
+          throw error;
+        }
       }
       await refreshDelivery({ checkUnconfirmed: true });
       if(!current(owner,token))return;
@@ -1565,7 +1592,25 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
     if(opened&&pendingNewDiscussion&&!sending&&!document.hidden&&root.isConnected&&Date.now()-lastPeerCheck>=1500){
       lastPeerCheck=Date.now();void refreshDelivery();return;
     }
-    if(!initialChatReady)return;
+    if(!initialChatReady){
+      if(retryLocalContext&&!checkingLocalContext&&current()&&!document.hidden&&Date.now()-lastPeerCheck>=4000){
+        const owner=bound,token=epoch;
+        checkingLocalContext=true;lastPeerCheck=Date.now();
+        void (async()=>{
+          try{
+            await prepareContext();if(!current(owner,token))return;
+            await refreshContacts(owner,token);if(!current(owner,token))return;
+            await refreshDelivery({checkUnconfirmed:true});if(!current(owner,token))return;
+            await reconcileAcceptedDraft(owner,token);if(!current(owner,token))return;
+            retryLocalContext=false;initialChatReady=true;updateSend();
+            void loadMessages(cursor,{quiet:true});
+          }catch(error){
+            if(current(owner,token)&&error.status&&error.status<500&&![408,429].includes(error.status))retryLocalContext=false;
+          }finally{if(current(owner,token))checkingLocalContext=false;}
+        })();
+      }
+      return;
+    }
     // Inspect only the visible latest page; never retry sends or disturb history.
     if(opened&&conversationID&&current()&&!cursor&&!loading&&!sending&&!document.hidden&&root.isConnected&&root.getClientRects().length&&Date.now()-lastPeerCheck>=1500){lastPeerCheck=Date.now();void loadMessages(null,{quiet:true});}
   },400);
