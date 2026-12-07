@@ -298,6 +298,7 @@ struct FocusedRecordView: View {
   var deletionBusy = false
   var screenshotSession: UUID? = nil
   @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+  @Environment(\.colorScheme) private var colorScheme
   @Environment(\.dynamicTypeSize) private var typeSize
   @Environment(\.sharedVoiceJobsEnabled) private var sharedJobs
   @State private var copied = false
@@ -307,7 +308,8 @@ struct FocusedRecordView: View {
     GeometryReader { geometry in
       ZStack {
         Rectangle().fill(reduceTransparency ? AnyShapeStyle(Color(.systemBackground)) : AnyShapeStyle(.ultraThinMaterial))
-          .overlay(Color.black.opacity(reduceTransparency ? 0 : 0.14))
+          // The dark appearance needs a deeper scrim: at 14% a bright photo behind the sheet still glowed through.
+          .overlay(Color.black.opacity(reduceTransparency ? 0 : (colorScheme == .dark ? 0.5 : 0.14)))
           .ignoresSafeArea().onTapGesture(perform: onClose).accessibilityHidden(true)
         VStack(spacing: 12) {
           HStack {

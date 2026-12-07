@@ -102,7 +102,8 @@ struct LiveCaptureSheet: View {
               }
             }
           } label: {
-            if saving { ProgressView() } else { Text("Save") }
+            // The dark appearance lightens the accent, so its label inverts with the background.
+            if saving { ProgressView().tint(Color(.systemBackground)) } else { Text("Save").foregroundStyle(Color(.systemBackground)) }
           }.disabled(saving || importing || removingAttachment || location.requesting || (stagedAttachment == nil && OriginalText.validate(store.recordDraft) == nil))
             .buttonStyle(.borderedProminent).tint(liveGreen)
             .accessibilityIdentifier("record-save")
@@ -479,8 +480,9 @@ struct LiveVoiceSheet: View {
           Task { await saveOriginal(draft, url: url) }
         } label: {
           HStack(spacing: 8) {
-            if saving { ProgressView().tint(.white) }
+            if saving { ProgressView().tint(Color(.systemBackground)) }
             Text(saving ? "Saving…" : (draft.pendingCapture == nil ? "Save original audio" : "Retry save"))
+              .foregroundStyle(Color(.systemBackground))
           }.font(.body.weight(.semibold)).frame(maxWidth: .infinity, minHeight: 50)
         }.buttonStyle(.borderedProminent).tint(liveGreen).disabled(saving)
           .accessibilityIdentifier("voice-review-save")
@@ -1081,9 +1083,11 @@ struct LiveNoteEditReview: View {
         }.buttonStyle(.bordered).controlSize(.large)
       }
     } else if proposal.canSave {
-      Button(saving ? "Saving…" : "Save note version") {
+      Button {
         saving = true
         Task { await save(proposal) }
+      } label: {
+        Text(saving ? "Saving…" : "Save note version").foregroundStyle(Color(.systemBackground))
       }.buttonStyle(.borderedProminent).tint(liveGreen).controlSize(.large).disabled(saving)
         .accessibilityIdentifier("save-note-update-version")
     } else {
@@ -1358,7 +1362,7 @@ struct LiveRecordEditor: View {
                 saving = false
               }
             } label: {
-              if saving { ProgressView() } else { Text("Save") }
+              if saving { ProgressView().tint(Color(.systemBackground)) } else { Text("Save").foregroundStyle(Color(.systemBackground)) }
             }.disabled(!isCurrent || saving || !changed || !OriginalText.canSaveEdit(draft, hasSavedAttachment: !attachments.isEmpty))
               .buttonStyle(.borderedProminent).tint(liveGreen)
               .accessibilityIdentifier("record-edit-save")

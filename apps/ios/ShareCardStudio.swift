@@ -306,6 +306,7 @@ struct ShareCardStudio: View {
         .disabled(exporting)
         Button(action: performAction) {
           Text(primaryTitle)
+            .foregroundStyle(Color(.systemBackground))
             .multilineTextAlignment(.center)
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, minHeight: 44)

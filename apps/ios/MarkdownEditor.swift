@@ -360,7 +360,7 @@ struct WritingTools: View {
   private func glyph(_ symbol: String, on: Bool) -> some View {
     Image(systemName: symbol)
       .font(.system(size: 17, weight: .medium))
-      .foregroundStyle(on ? Color.white : Color.primary)
+      .foregroundStyle(on ? Color(.systemBackground) : Color.primary)
       .frame(width: 30, height: 30)
       .background(on ? liveGreen : Color.clear, in: Circle())
       .frame(width: 40, height: 44)
