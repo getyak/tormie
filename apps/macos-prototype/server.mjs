@@ -270,6 +270,18 @@ function findThread(record, agent) {
   return thread;
 }
 
+function researchRefs(value) {
+  if (value === undefined) return undefined;
+  if (!Array.isArray(value) || !value.length || value.length > 24) throw error('Select up to 24 saved note versions for analysis.');
+  const refs = new Map();
+  for (const ref of value) {
+    if (typeof ref?.record_id !== 'string' || !/^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(ref.record_id) || !Number.isSafeInteger(ref.version) || ref.version < 1)
+      throw error('Analysis requires exact saved note versions.');
+    refs.set(ref.record_id + ':' + ref.version, {record_id:ref.record_id,version:ref.version});
+  }
+  return [...refs.values()];
+}
+
 function admit(record, agent, input = {}, mode = 'invite', targetThread = null, {deferDispatch=false}={}) {
   if(!targetThread?.direct)assertNotDeleting(store,record.id);
   if (record.remoteDeleted) throw error('The original is unavailable.',409);
@@ -288,7 +300,7 @@ function admit(record, agent, input = {}, mode = 'invite', targetThread = null, 
     const previous=store.require('runs',store.data.receipts[receipt]);
     const firstText=previous.intent==='human'?previous.requestText:thread.messages.find(message=>message.runId===previous.id&&message.role==='user')?.text??null;
     const changedText=mode==='followup'?previous.followup!==input.text:previous.followup!=null||firstText!==(input.text||null);
-    if(previous.threadId!==thread.id||previous.recordId!==record.id||previous.recordVersion!==record.version||previous.agentId!==agent.id||changedText)throw error('This send identity belongs to another request.',409);
+    if(JSON.stringify(previous.researchRefs)!==JSON.stringify(input.researchRefs)||previous.threadId!==thread.id||previous.recordId!==record.id||previous.recordVersion!==record.version||previous.agentId!==agent.id||changedText)throw error('This send identity belongs to another request.',409);
     return previous;
   }
   const preceding = store.data.runs.filter(run => run.threadId === thread.id && activeStates.has(run.status));
@@ -302,7 +314,7 @@ function admit(record, agent, input = {}, mode = 'invite', targetThread = null, 
   const followup = mode === 'followup' ? validText(input.text, 'Follow-up', 12000) : null;
   const run = { id: randomUUID(), recordId: record.id, recordVersion: record.version, threadId: thread.id, agentId: agent.id, agentRevision: thread.agentRevision,
     direct:thread.direct===true,runtimeGeneration: thread.runtimeGeneration||0, kind: mode, status: 'queued', createdAt: new Date().toISOString(), text: '', error: null, activity: [], artifacts: [], replyLanguage,
-    profile: structuredClone(thread.profile || agent), followup, ...(input.authoredEnvelope ? {authoredEnvelope:structuredClone(input.authoredEnvelope)} : {}), ...(agent.kind === 'tormie' ? {intent: input.text ? 'human' : 'feedback', requestText: input.text ? validText(input.text, 'Request', 12000) : defaultCardRequest} : {}) };
+    profile: structuredClone(thread.profile || agent), followup, ...(input.researchRefs ? {researchRefs:input.researchRefs} : {}), ...(input.authoredEnvelope ? {authoredEnvelope:structuredClone(input.authoredEnvelope)} : {}), ...(agent.kind === 'tormie' ? {intent: input.text ? 'human' : 'feedback', requestText: input.text ? validText(input.text, 'Request', 12000) : defaultCardRequest} : {}) };
   run.contextRunIds=[...new Set(admissibleInvocationMessages(thread,run.profile,{runs:store.data.runs}).filter(message=>message.role==='assistant'&&message.text?.trim()).map(message=>message.runId).filter(Boolean)),run.id];
   if (!followup && input.text) thread.messages.push({ id: randomUUID(), role: 'user', text: run.requestText||input.text, runId: run.id, at: run.createdAt });
   if (followup) thread.messages.push({ id: randomUUID(), role: 'user', text: followup, runId: run.id, at: run.createdAt });
@@ -413,6 +425,8 @@ async function execute(run, ownerStore) {
     const epoch=account.epoch;
     await account.signedInRequest('card-tools/validate',{method:'POST',body:{scope:{kind:'selected',refs:run.delegation.sources.map(({record_id,version})=>({record_id,version}))},refs:run.delegation.sources.map(({record_id,version,source_hash})=>({record_id,version,source_hash}))}},epoch);
     if(store!==ownerStore||!account.current(epoch,ownerStore))throw error('The delegated account changed.',409);
+  }else if(run.researchRefs){
+    await cards.validateTurn(ownerStore,{run,epoch:account.epoch,isCurrent:()=>run.status==='starting'});
   }else if(!thread.direct){
     const epoch=account.epoch;
     await cards.waitForSource(ownerStore,{run,epoch});
@@ -546,6 +560,7 @@ async function execute(run, ownerStore) {
     if(workspace&&workspaceContextKey(await loadInvocationWorkspace(account,ownerStore,liveAgent,run,{revision:workspace.manifest.revision,signal}))!==run.workspaceContextKey)
       throw error('The workspace authority changed before this reply was confirmed. Send again.',409);
     await workspaceTools?.validate();
+    if(run.researchRefs)await cards.validateTurn(ownerStore,{run,epoch:historyEpoch,isCurrent:()=>store===ownerStore&&run.status!=='interrupted'&&run.status!=='cancel_requested'});
     await historyConnection.validateTurn(ownerStore,{run,epoch:historyEpoch,isCurrent:()=>store===ownerStore&&run.status!=='interrupted'&&run.status!=='cancel_requested'},finishReply);
   }
 }
@@ -1075,7 +1090,10 @@ async function route(method, path, input, query, context) {
     if(thread.direct){
       if(input.recipient_agent_ids?.some(id=>id!==thread.agentId))throw error('Choose the other Agent to open its own conversation.',409);
       const text=validText(input.text,'Message',12000);const agent=store.require('agents',thread.agentId);await prepareAccountCapabilities(store,context.epoch,agent);
-      const run=admit({id:null,version:null},agent,{...input,text},'followup',thread);
+      const refs=researchRefs(input.research_refs);
+      if(refs&&(account.status!=='signed_in'||agent.kind==='tormie'||!agent.capabilities?.connections?.some(binding=>binding.id==='tormie-cards'&&binding.tools.includes('tormie_notes_read'))))
+        throw error('Allow this Agent to read Tormie notes before sending an analysis.',403);
+      const run=admit({id:null,version:null},agent,{...input,text,researchRefs:refs},'followup',thread);
       return {runId:run.id,threadId:thread.id,state:snapshot()};
     }
     const record = store.require('records', thread.recordId);
