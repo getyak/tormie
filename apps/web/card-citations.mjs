@@ -5,6 +5,11 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-
 const LAYERS = new Set(['original_text', 'derived_transcript']);
 const PREFIX = '#tormie-source/';
 
+// A preview names the cited layer and its version, not only the anchor kind.
+export function citationLayerName(source) {
+  return source?.coordinate === 'derived_transcript' ? 'Derived transcript'
+    : source?.purpose === 'attachment' ? 'Attachment record' : 'Original';
+}
 export function normalizeCitation(value) {
   if (!value || !UUID.test(value.record_id || '') || !Number.isSafeInteger(value.version) || value.version < 1) return null;
   const coordinate = value.coordinate ?? 'original_text';
@@ -62,7 +67,7 @@ export function citationAttributes(href, sources) {
 export function createCardCitations({ root = document, getOwner, resolveSource = () => null, loadSource, onOpenSource }) {
   const doc = root.ownerDocument || root;
   const win = doc.defaultView;
-  let current = null, showTimer, closeTimer, disposed = false, sequence = 0, restoringFocus = false;
+  let current = null, showTimer, closeTimer, disposed = false, sequence = 0, restoringFocus = false, heldFocus = null;
   const listeners = [];
   const groups = new WeakMap();
   const listen = (target, type, handler, options) => { target.addEventListener(type, handler, options); listeners.push(() => target.removeEventListener(type, handler, options)); };
@@ -100,6 +105,16 @@ export function createCardCitations({ root = document, getOwner, resolveSource =
     if (!target?.isConnected) return;
     restoringFocus = true;
     try { target.focus({ preventScroll: true }); } finally { restoringFocus = false; }
+  }
+  // A closing dialog restores focus on its own, outside this restore path. That
+  // programmatic focus must not reopen a preview over the discussion the reader
+  // just returned to, so the surface arms the anchor before it closes the dialog.
+  function holdFocus(target) {
+    if (!target) return;
+    heldFocus = target;
+    const release = () => { if (heldFocus === target) heldFocus = null; };
+    win.requestAnimationFrame(release);
+    win.setTimeout(release, 120);
   }
   function close({ focus = false } = {}) {
     clearTimeout(showTimer); clearTimeout(closeTimer); sequence++;
@@ -187,11 +202,10 @@ export function createCardCitations({ root = document, getOwner, resolveSource =
           continue;
         }
         const entry = part('section', 'source-preview-entry');
-        const name = source.coordinate === 'derived_transcript' ? 'Derived transcript'
-          : source.purpose === 'attachment' ? 'Attachment record' : 'Original';
         const summary = part('div', 'source-preview-meta');
         summary.innerHTML = icon(source.coordinate === 'derived_transcript' ? 'annotation' : 'file', 15);
-        summary.append(part('span', 'source-preview-kind', name));
+        summary.append(part('span', 'source-preview-kind', citationLayerName(source)));
+        summary.append(part('span', 'source-preview-version', 'v' + source.version));
         const date = source.captured_at && new Date(source.captured_at);
         if (date && Number.isFinite(+date)) {
           const time = part('time', 'source-preview-date', date.toLocaleDateString([], { month: 'short', day: 'numeric', year: 'numeric' }));
@@ -254,11 +268,13 @@ export function createCardCitations({ root = document, getOwner, resolveSource =
     if (group) { showGroup(value); return; }
     const header = part('header', 'card-citation-preview-heading');
     const ref = normalizeCitation(source);
-    header.append(part('span', 'card-citation-layer', ref.coordinate === 'derived_transcript' ? 'Cited transcript' : 'Cited note'));
+    const meta = part('p', 'card-citation-meta');
+    meta.append(part('span', 'card-citation-version', citationLayerName(source) + ' · v' + ref.version));
     if (ref.captured_at) {
       const time = part('time', 'card-citation-date', new Date(ref.captured_at).toLocaleString([], { year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }));
-      time.dateTime = ref.captured_at; header.append(time);
+      time.dateTime = ref.captured_at; meta.append(time);
     }
+    header.append(part('span', 'card-citation-layer', ref.coordinate === 'derived_transcript' ? 'Cited transcript' : 'Cited note'), meta);
     const body = part('div', 'card-citation-preview-body');
     const status = part('p', 'card-citation-preview-status', 'Loading this card…'); status.setAttribute('role', 'status');
     body.append(status); panel.append(header, body);
@@ -298,7 +314,7 @@ export function createCardCitations({ root = document, getOwner, resolveSource =
     if (anchor && !anchor.contains(event.relatedTarget) && !current?.panel.contains(event.relatedTarget) && doc.activeElement !== anchor) scheduleClose();
   });
   listen(root, 'focusin', event => {
-    if (restoringFocus) return;
+    if (restoringFocus || event.target === heldFocus) return;
     const anchor = find(event.target);
     if (anchor && !groups.has(anchor) && !current?.pinned) {
       clearTimeout(showTimer); clearTimeout(closeTimer);
@@ -331,7 +347,8 @@ export function createCardCitations({ root = document, getOwner, resolveSource =
       return;
     }
     const source = trusted(anchor);
-    if (source && getOwner()) { close(); void onOpenSource(source,anchor); }
+    // A citation promises the exact words it cited, so this path opens that version.
+    if (source && getOwner()) { close(); void onOpenSource(source,anchor,{exact:true}); }
   });
   listen(doc, 'pointerdown', event => {
     if (!current) { if (!find(event.target)) clearTimeout(showTimer); return; }
@@ -367,6 +384,7 @@ export function createCardCitations({ root = document, getOwner, resolveSource =
     sourceTrigger,
     reset: () => close(),
     restoreFocus,
+    holdFocus,
     reconcile: () => { if (current && !valid()) close(); },
     dispose: () => { disposed = true; close(); observer.disconnect(); for (const remove of listeners) remove(); }
   };

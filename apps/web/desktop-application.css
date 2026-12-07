@@ -739,6 +739,7 @@
 :is(#app,#application).common-desktop-root .desktop-notes-content:has([data-search-pending]) [data-note-scope] {
   visibility:hidden;
 }
+:is(#app,#application).common-desktop-root .records-list[data-pending-scope] { opacity:.5; }
 :is(#app,#application).common-desktop-root .no-records [data-empty-clear] {
   min-height:32px;
   padding:4px 10px;
@@ -1075,6 +1076,10 @@
 ::highlight(tormie-capture-tags) {
   background-color:#e2ece0;
   color:#365b46;
+}
+::highlight(tormie-notes-search) {
+  background-color:#ecf0c8;
+  color:inherit;
 }
 :is(#app,#application).common-desktop-root .record-tag {
   background:#e2ece0;

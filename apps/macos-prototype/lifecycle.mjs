@@ -1,6 +1,7 @@
 import {lstatSync,realpathSync,readdirSync,openSync,closeSync,readSync,writeSync,fsyncSync,fstatSync,mkdirSync,readFileSync,writeFileSync,renameSync,rmSync,existsSync,constants} from 'node:fs';
 import {join,resolve,relative,dirname,basename,isAbsolute} from 'node:path';
 import {createHash,randomUUID} from 'node:crypto';
+import {PREVIEW_CACHE_DIRECTORY} from './asset-preview-cache.mjs';
 const fail=message=>Object.assign(new Error(message),{status:409});
 const digest=bytes=>createHash('sha256').update(bytes).digest('hex');
 const inside=(root,path)=>{const rel=relative(root,path);return rel===''||(!rel.startsWith('..')&&!isAbsolute(rel));};
@@ -25,7 +26,9 @@ export function inventoryWorkspace(directory){
   for(const name of readdirSync(dir).sort()){
    const path=join(dir,name),stat=lstatSync(path);
    if(stat.isSymbolicLink())throw fail('A symbolic link needs review before export.');
-   if(stat.isDirectory())walk(path);
+   // Derived previews are re-creatable from the service and change while a list is
+   // read, so they stay out of the archive and cannot invalidate a verified one.
+   if(stat.isDirectory()){if(dir!==root||name!==PREVIEW_CACHE_DIRECTORY)walk(path);}
    else if(stat.isFile()){
     if(stat.nlink!==1)throw fail('A hard link needs review before export.');
     const file={path:relative(root,path),...hashFile(path)};files.push(file);total+=file.size;

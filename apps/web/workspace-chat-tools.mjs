@@ -90,7 +90,7 @@ export function createChatTools({ root, request, isCurrent, onRun = () => {}, ge
         const cancel=card.querySelector('[data-note-cancel]');if(cancel)cancel.onclick=()=>decide(id,false);
         const open=card.querySelector('[data-open-saved-note]');if(open)open.onclick=async()=>{
           if(disposed||!isCurrent())return;
-          try{await onOriginal(structuredClone(sources[0]));}catch(error){if(!disposed&&isCurrent()){errors.set(id,error.message||'The saved note did not open.');render();}}
+          try{await onOriginal(structuredClone(sources[0]),undefined,{exact:true});}catch(error){if(!disposed&&isCurrent()){errors.set(id,error.message||'The saved note did not open.');render();}}
         };
         continue;
       }
@@ -104,7 +104,7 @@ export function createChatTools({ root, request, isCurrent, onRun = () => {}, ge
       if (opened !== undefined && card.querySelector('.chat-tool-arguments')) card.querySelector('.chat-tool-arguments').open = opened;
       if (resultOpen !== undefined && card.querySelector('.chat-tool-result')) card.querySelector('.chat-tool-result').open = resultOpen;
       card.querySelectorAll('[data-decision]').forEach(button => button.onclick = () => decide(id, button.dataset.decision === 'allow'));
-      card.querySelectorAll('[data-tool-source]').forEach(button=>button.onclick=async()=>{if(disposed||!isCurrent())return;try{await onOriginal(structuredClone(sources[Number(button.dataset.toolSource)]));}catch(error){if(!disposed&&isCurrent()){errors.set(id,error.message||'The source did not open.');render();}}});
+      card.querySelectorAll('[data-tool-source]').forEach(button=>button.onclick=async()=>{if(disposed||!isCurrent())return;try{await onOriginal(structuredClone(sources[Number(button.dataset.toolSource)]),undefined,{exact:true});}catch(error){if(!disposed&&isCurrent()){errors.set(id,error.message||'The source did not open.');render();}}});
     }
     for (const [id, card] of cards) if (!ids.has(id)) {card.remove();noteDrafts.delete(id);submittedNotes.delete(id);}
     if (hasNoteActivity && noteActivity.parentElement !== root) root.append(noteActivity);

@@ -6,10 +6,11 @@ import {DesktopFeed,desktopScopeKey,isUnfilteredDesktopScope} from './desktop-fe
 import {desktopCard,desktopMarkdown,desktopInsightButton,desktopShareButton,desktopTimestamp} from './desktop-view.mjs';
 import {createCardMenu} from './desktop-card-menu.mjs';
 import {createInlineCardEditor} from './desktop-inline-editor.mjs';
-import {createVoiceRecords,voiceRecordMarkup,reconcileVoiceDOM} from './voice-player.mjs';
+import {createVoiceRecords,voiceRecordMarkup,reconcileVoiceDOM,reconcileVoiceNode} from './voice-player.mjs';
 import {icon} from './desktop-icons.mjs';
 import {organizationLabel} from './library-status.mjs';
 import {identityKey,workspaceIdentity} from './workspace-drafts.mjs';
+import {noteFilterTerms} from './note-filter-terms.mjs';
 export const escapeDesktop=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const esc=escapeDesktop;
 function workPreview(item){
@@ -26,8 +27,11 @@ function workPreview(item){
 const photoLimit=6;
 const heicPhoto=mime=>/^image\/hei[cf]$/i.test(mime||'');
 const photoStateLabel={loading:'Loading photo…',ready:'',failed:'Preview unavailable',unsupported:'Preview unavailable for this format'};
+// The service derives a WebP preview for HEIC too, so every host that offers
+// image previews can show one. Reading a multi-megabyte original for a list
+// thumbnail both stalls the feed and fails to decode outside WebKit.
 function photoPreview(host,asset,original,size){
- const supported=supportsImagePreview(asset.mime_type)||host.source==='web'&&heicPhoto(asset.mime_type);
+ const supported=supportsImagePreview(asset.mime_type)||heicPhoto(asset.mime_type);
  return host.capabilities?.()?.image_previews&&supported?imagePreviewURL(original,size):null;
 }
 function notePhotos(note){
@@ -287,7 +291,7 @@ export function createDesktopNotes({root,titleRoot,searchRoot,getDraftRoot=()=>n
  }
  const storage=host.drafts.forIdentity?.(workspaceIdentity(host.getIdentity()))||host.drafts;
  let pendingPageScope=null;
- const feed=new DesktopFeed({getIdentity:host.getIdentity,onChange:state=>{render(state);resumeScrollPage(state);if(!state.loading)void refreshWork();},onRefreshUnchanged:()=>{resumeScrollPage(feed.summary());void refreshWork();},async read({query,tag,from,before,sort,cursor,signal,identity,knownRevision}){
+ const feed=new DesktopFeed({getIdentity:host.getIdentity,prefetch:host.prefetchNotes===true,onChange:state=>{render(state);resumeScrollPage(state);if(!state.loading)void refreshWork();},onRefreshUnchanged:()=>{resumeScrollPage(feed.summary());void refreshWork();},async read({query,tag,from,before,sort,cursor,signal,identity,knownRevision}){
   if(host.readNotes)return host.readNotes({query,tag,from,before,sort,cursor,signal,identity,knownRevision});
   const params=new URLSearchParams({limit:'50',sort});
   if(query){params.set('q',query);params.set('match','keywords');}
@@ -318,22 +322,35 @@ export function createDesktopNotes({root,titleRoot,searchRoot,getDraftRoot=()=>n
   if(recoveryOpen===id)recoveryOpen=null;
  }
  const record=id=>feed.record(id)||localRecords.get(id)||outboxRecords.get(id)||recoveredRecords.get(id);
- async function refreshWork(){
+ const activeWork=new Set(['pending','running','awaiting_approval','waiting_for_agent']);
+ const workChecked=new Set();
+ let workCheckedAt=0;
+ const WORK_IDLE_INTERVAL=5_000;
+ async function refreshWork({force=false}={}){
   if(!current()||workFlight)return;
   const bounds=scroller.getBoundingClientRect();
-  const ids=[...list.querySelectorAll('[data-record]:not([data-local-pending])')].filter(node=>{
-   const card=node.getBoundingClientRect();return card.bottom>=bounds.top-200&&card.top<=bounds.bottom+200;
-  }).map(node=>node.dataset.record).slice(0,50);
+  const {cards,index}=firstCardBelow(bounds.top-200);
+  const ids=[];
+  for(let position=Math.max(index,0);position<cards.length&&ids.length<50;position++){
+   const card=cards[position];
+   if(card.getBoundingClientRect().top>bounds.bottom+200)break;
+   if(!card.hasAttribute('data-local-pending'))ids.push(card.dataset.record);
+  }
   if(!ids.length)return;
-  const serial=++workSerial, visible=new Set(ids);workFlight=true;
+  const visible=new Set(ids);
+  // A note read for the first time, or one whose work is still running, is always checked.
+  // Otherwise nothing in view can change on its own, so a later answer is picked up by a slower read.
+  if(!force&&Date.now()-workCheckedAt<WORK_IDLE_INTERVAL&&!work.some(item=>visible.has(item.record_id)&&activeWork.has(item.status))&&![...visible].some(id=>!workChecked.has(id)))return;
+  const serial=++workSerial;workFlight=true;
   try{
    const result=await (host.workForNotes?host.workForNotes(ids):host.request('/record-work?record_ids='+ids.join(',')));
    if(!current()||serial!==workSerial)return;
+   for(const id of visible)workChecked.add(id);
    const incoming=result.work||[];
    if(JSON.stringify(work.filter(item=>visible.has(item.record_id)))===JSON.stringify(incoming))return;
    work=[...work.filter(item=>!visible.has(item.record_id)),...incoming];render();
   }catch{/* Work reads never block original reading. */}
-  finally{workFlight=false;}
+  finally{workFlight=false;workCheckedAt=Date.now();}
  }
  const editIntents=new Map();
  const inline=createInlineCardEditor({getIdentity:identity,getRecord:record,storage:()=>storage,editMedia:()=>host.editMedia,icon,escape:esc,onChange:()=>render(),onDiscard:forgetEdit,onSaved:applyEdit,saveRecord:async(id,{text,expectedVersion})=>{
@@ -381,7 +398,7 @@ export function createDesktopNotes({root,titleRoot,searchRoot,getDraftRoot=()=>n
   const assets=editing?inline.visibleAssets(note):note.assets||[];
   const canRemove=editing&&!note.pendingSync&&host.editMedia?.canRemoveImages?.();
   return assets.filter(asset=>!String(asset.mime_type||'').startsWith('audio/')).map(asset=>{
-   const original=host.assetURL(asset,note),preview=host.capabilities?.()?.image_previews&&supportsImagePreview(asset.mime_type)?imagePreviewURL(original):null,url=esc(preview||original);
+   const original=host.assetURL(asset,note),preview=photoPreview(host,asset,original,960),url=esc(preview||original);
    if(!String(asset.mime_type||'').startsWith('image/'))return `<button type="button" data-desktop-original="${esc(note.id)}" class="original-file">${icon('file',16)}${esc(asset.filename||'Original attachment')}</button>`;
    const name=esc(asset.filename||'Original image');
    const image=`<button type="button" data-desktop-original="${esc(note.id)}" class="desktop-original-image"><img loading="lazy" decoding="async" ${preview?`srcset="${esc(imagePreviewURL(original,480))} 480w, ${url} 960w" sizes="(max-width: 760px) 90vw, 600px"`:""} src="${url}" alt="${name}"></button>`;
@@ -593,15 +610,118 @@ export function createDesktopNotes({root,titleRoot,searchRoot,getDraftRoot=()=>n
   return desktopCard({id:note.id,label:'Note from '+desktopTimestamp(stamp),classes:editing?'is-editing':'',attributes,
    timestamp:stamp,stampLabel:desktopTimestamp(stamp),stampTitle:outbox?'Waiting for account sync':'Version '+note.version,badges,actions,content});
  }
+ // Cards keep their mounted DOM until their own inputs change, so appending a page
+ // never re-renders, re-parses or re-compares the notes already on screen.
+ const cardNodes=new Map();
+ // A long account keeps every loaded note in memory, but materialising thousands of
+ // cards makes each appended page re-lay out the whole document: a forced layout
+ // after one page measured 6.7ms at 50 cards and 65ms at 3000. The list therefore
+ // keeps a window of cards around the reading position and rebuilds the rest from
+ // the loaded records on demand. The anchor card always stays inside the window, so
+ // restoring the reading position already compensates for a window that moved.
+ const WINDOW_CARDS=600,WINDOW_ABOVE=150,WINDOW_EDGE=600;
+ let windowStart=0,windowRecords=[],revealId=null,revealEdge=null,revealFraction=0,lastScrollTop=0;
+ const rememberScroll=()=>{lastScrollTop=scroller.scrollTop;};
+ const textStamp=value=>{const text=String(value??'');let hash=text.length;for(let index=0;index<text.length;index+=32)hash=(hash*31+text.charCodeAt(index))|0;return text.length+':'+hash;};
+ function cardSignature(note,flags){
+  const assets=note.assets||[];
+  return [
+   note.version,note.updated_at||'',note.captured_at||'',note.created_at||'',
+   textStamp(note.text),assets.length,assets.map(asset=>[asset.id,asset.mime_type,asset.filename].join(':')).join(','),
+   (note.tags||[]).join(','),note.pendingSync?1:0,note.pendingFailure?1:0,note.pendingAttachments||0,
+   derivedRecordBody(note)?1:0,note.derivedTranscript?1:0,note.meta?.text_layer||'',
+   textStamp(note.meta?.transcript?.text),
+   note.meta?.capture_context?JSON.stringify(note.meta.capture_context):'',
+   note.library_organization?JSON.stringify(note.library_organization):'',
+   flags
+  ].join('|');
+ }
+ // Cards that must stay in the document whatever the window is: an open editor,
+ // a playing original and the card that currently holds focus.
+ function pinnedRecordIds(records,editing){
+  const pinned=new Set();
+  const focused=document.activeElement?.closest?.('[data-record]');
+  if(focused&&list.contains(focused))pinned.add(focused.dataset.record);
+  for(const audio of list.querySelectorAll('audio')){if(audio.paused)continue;const card=audio.closest('[data-record]');if(card)pinned.add(card.dataset.record);}
+  for(const note of records)if(editing(note.id))pinned.add(note.id);
+  return pinned;
+ }
+ function reconcileCards(records,emptyMarkup,drafts,editing,anchorId){
+  if(!records.length){cardNodes.clear();windowRecords=[];windowStart=0;reconcileVoiceDOM(list,emptyMarkup);return;}
+  const capabilityStamp=host.source+'|'+JSON.stringify(host.capabilities?.()||null);
+  const workStamps=new Map();
+  for(const item of work){
+   workStamps.set(item.record_id,(workStamps.get(item.record_id)||'')+JSON.stringify([item.run_id,item.version,item.status,item.scope,item.agent_name,item.agent_id,textStamp(item.text),item.truncated?1:0]));
+  }
+  windowRecords=records;
+  const total=records.length;
+  let start=0,end=total;
+  if(total>WINDOW_CARDS){
+   let anchor=anchorId?records.findIndex(note=>note.id===anchorId):-1;
+   if(anchor<0)anchor=Math.min(total-1,windowStart+WINDOW_ABOVE);
+   start=Math.min(Math.max(anchor-WINDOW_ABOVE,0),total-WINDOW_CARDS);
+   end=start+WINDOW_CARDS;
+   const pinned=pinnedRecordIds(records,editing);
+   if(pinned.size){
+    let first=start,last=end-1;
+    for(let index=0;index<total;index++){
+     if(index>=first&&index<=last)continue;
+     if(!pinned.has(records[index].id))continue;
+     if(index<first)first=index;else last=index;
+    }
+    start=first;end=last+1;
+   }
+  }
+  windowStart=start;
+  const kept=new Set();
+  let cursor=list.firstChild;
+  for(let index=start;index<end;index++){
+   const note=records[index];
+   const id=note.id,isEditing=editing(id),hasDraft=drafts.has(id),receipt=libraryReceipts.get(id);
+   const signature=cardSignature(note,[isEditing?1:0,hasDraft?1:0,pins[id]?1:0,workStamps.get(id)||'',receipt?receipt.version+':'+JSON.stringify(receipt.organization||null):'',capabilityStamp].join('|'));
+   let entry=cardNodes.get(id);
+   if(!entry||entry.signature!==signature){
+    const markup=noteMarkup(note,isEditing,hasDraft);
+    let node=entry?.node;
+    if(node?.isConnected){
+     const patched=reconcileVoiceNode(node,markup);
+     if(patched.node!==node){node.remove();node=patched.node;}
+    }else{
+     const template=list.ownerDocument.createElement('template');template.innerHTML=markup;
+     node=template.content.firstElementChild;
+    }
+    if(!node){cardNodes.delete(id);continue;}
+    entry={node,signature};cardNodes.set(id,entry);
+   }
+   kept.add(id);
+   if(entry.node!==cursor)list.insertBefore(entry.node,cursor);
+   cursor=entry.node.nextSibling;
+  }
+  while(cursor){const next=cursor.nextSibling;cursor.remove();cursor=next;}
+  for(const id of [...cardNodes.keys()])if(!kept.has(id))cardNodes.delete(id);
+ }
+ // Cards stack vertically in list order, so crossing a line costs a binary search
+  // instead of one forced layout read per card.
+ function firstCardBelow(line){
+  const cards=[...list.children].filter(node=>node.dataset.record);
+  let low=0,high=cards.length-1,index=-1;
+  while(low<=high){
+   const middle=(low+high)>>1;
+   if(cards[middle].getBoundingClientRect().bottom>line){index=middle;high=middle-1;}else low=middle+1;
+  }
+  return {cards,index};
+ }
  function readingPosition(){
   const top=scroller.getBoundingClientRect().top;
-  const anchor=[...list.querySelectorAll('[data-record]')].find(node=>node.getBoundingClientRect().bottom>top);
+  const {cards,index}=firstCardBelow(top);
+  const anchor=index<0?null:cards[index];
   return {id:anchor?.dataset.record,offset:anchor?anchor.getBoundingClientRect().top-top:0,top:scroller.scrollTop};
  }
  function restoreReadingPosition({id,offset,top}){
   const anchor=id?list.querySelector('[data-record="'+CSS.escape(id)+'"]'):null;
   if(anchor)scroller.scrollTop+=anchor.getBoundingClientRect().top-scroller.getBoundingClientRect().top-offset;
   else scroller.scrollTop=top;
+  rememberScroll();
  }
  function rememberReadingPosition(){
   const scope=desktopScopeKey(feed.summary()),position=readingPosition();
@@ -609,9 +729,33 @@ export function createDesktopNotes({root,titleRoot,searchRoot,getDraftRoot=()=>n
    if(current()&&scroller.clientHeight&&desktopScopeKey(feed.summary())===scope)restoreReadingPosition(position);
   };
  }
+ // Search matches are painted as CSS highlights, so the reading stream keeps its
+ // exact text nodes: selection, inline editing and card reconciliation are untouched.
+ const SEARCH_HIGHLIGHT='tormie-notes-search';
+ const searchHighlightPattern=terms=>{const source=[...new Set(terms)].filter(Boolean).map(term=>term.replace(/[.*+?^${}()|[\]\\$]/g,'\\$&')).join('|');return source?new RegExp(source,'giu'):null;};
+ function paintSearchMatches(query){
+  if(!globalThis.CSS?.highlights||!globalThis.Highlight)return;
+  const pattern=query?searchHighlightPattern(noteFilterTerms(query)):null;
+  if(!pattern){CSS.highlights.delete(SEARCH_HIGHLIGHT);return;}
+  const ranges=new Highlight();
+  for(const body of list.querySelectorAll('.record-body')){
+   const walker=document.createTreeWalker(body,NodeFilter.SHOW_TEXT);
+   for(let node=walker.nextNode();node;node=walker.nextNode()){
+    if(node.parentElement?.closest('textarea,input,svg,script,style'))continue;
+    pattern.lastIndex=0;
+    for(let match=pattern.exec(node.data);match;match=pattern.exec(node.data)){
+     if(!match[0].length){pattern.lastIndex++;continue;}
+     const range=document.createRange();
+     range.setStart(node,match.index);range.setEnd(node,match.index+match[0].length);
+     ranges.add(range);
+    }
+   }
+  }
+  CSS.highlights.set(SEARCH_HIGHLIGHT,ranges);
+ }
  function render(snapshot){
   if(!current())return;if(composing){pendingRender=true;return;}
-  const state=snapshot ?? feed.snapshot();
+  const state=snapshot ?? feed.view();
   const scope=desktopScopeKey(state),position=readingPosition();
   const changed=renderedScope!==scope;
   if(changed&&renderedScope!==null){
@@ -620,6 +764,23 @@ export function createDesktopNotes({root,titleRoot,searchRoot,getDraftRoot=()=>n
    positions.set(renderedScope,position);
    if(positions.size>7)positions.delete([...positions.keys()].find(key=>key!==searchOrigin));
   }
+  // A new scope keeps the notes already on screen until its own first page arrives.
+  const wasAwaiting=list.hasAttribute('data-pending-scope');
+  const awaiting=changed&&renderedScope!==null&&state.loading&&state.requestKind==='initial'&&!state.records.length&&!state.error&&!!list.querySelector(':scope > [data-record]');
+  if(awaiting){
+   list.setAttribute('data-pending-scope','');
+   updateSearchContext(state);
+   scopeLabel.textContent=state.tag?'Notes tagged '+state.tag:'';
+   root.querySelector('[data-note-cache]').hidden=!state.cached;
+   updateDates();
+   clear.hidden=!state.tag;
+   if(!wasAwaiting){clearTimeout(loadingTimer);loadingTimer=null;showInitialLoading=false;}
+   if(!showInitialLoading&&!loadingTimer)loadingTimer=setTimeout(()=>{loadingTimer=null;showInitialLoading=true;render();},180);
+   const label=showInitialLoading?'Loading notes…':'';
+   if(continuation.textContent!==label)continuation.textContent=label;
+   return;
+  }
+  list.removeAttribute('data-pending-scope');
   const restore=changed?(positions.get(scope)||{top:0}):position;
   const showAtTop=state.sort==='newest'&&!changed&&position.top<10&&isUnfilteredDesktopScope(state)&&newNoteID&&list.firstElementChild?.dataset.record!==newNoteID;
   renderedScope=scope;
@@ -637,11 +798,21 @@ export function createDesktopNotes({root,titleRoot,searchRoot,getDraftRoot=()=>n
   const emptyMarkup=state.loading||state.error?'':state.query.trim()
    ?`<div class="no-records"><p role="status">No notes match “${esc(state.query.trim())}”.</p><p>Try another word or clear your search.</p><button type="button" data-empty-clear aria-label="Clear this search">Clear search</button></div>`
    :'<p class="no-records">'+esc(emptyTag||(!isUnfilteredDesktopScope(state)?'No matching notes.':'A place for your first note.'))+'</p>';
-  reconcileVoiceDOM(list,records.map(note=>noteMarkup(note,editing(note.id),drafts.has(note.id))).join('')||emptyMarkup);
+  // A reveal request wins, then a new note that belongs at the very top, then the
+  // position this scope had before its cards were rebuilt.
+  const anchorId=revealId||(showAtTop?records[0]?.id:restore.id);
+  revealId=null;
+  // A different scope starts its own window at the top of its own records.
+  if(changed)windowStart=0;
+  reconcileCards(records,emptyMarkup,drafts,editing,anchorId);
+  paintSearchMatches(state.query);
   renderDrafts(drafts);
   voices.sync(list,state.records);inline.attach();
   if(showAtTop)scroller.scrollTop=0;
   else restoreReadingPosition(restore);
+  if(revealEdge==='fraction')scroller.scrollTop=revealFraction*Math.max(0,scroller.scrollHeight-scroller.clientHeight);
+  revealEdge=null;revealFraction=0;
+  rememberScroll();
   updateSearchContext(state);
   const clearEmpty=list.querySelector('[data-empty-clear]');if(clearEmpty)clearEmpty.onclick=clearSearch;
   let tagLabel=state.tag;
@@ -681,7 +852,10 @@ export function createDesktopNotes({root,titleRoot,searchRoot,getDraftRoot=()=>n
    return;
   }
   const state=feed.summary();
-  pendingPageScope=state.requestKind==='refresh'?desktopScopeKey(state):null;
+  // A reader who reaches the end while a read is still in flight must get the next
+  // page once it finishes, whatever kind of read it was. Waiting only for a refresh
+  // left an appended or first page that did not fill the viewport looking finished.
+  pendingPageScope=state.loading?desktopScopeKey(state):null;
   if(!state.loading)void feed.next();
  }
  function resumeScrollPage(state){
@@ -692,7 +866,66 @@ export function createDesktopNotes({root,titleRoot,searchRoot,getDraftRoot=()=>n
   pendingPageScope=null;
   if(!state.error)queueMicrotask(()=>{if(desktopScopeKey(feed.summary())===scope)autoPage();});
  }
- scroller.addEventListener('scroll',()=>{autoPage();void refreshWork();},{passive:true});
+ // Where the window would start if it were rebuilt around the card that is still
+ // on screen. A window that would not move is never rebuilt for nothing.
+ function movedWindowStart(){
+  const total=windowRecords.length;
+  if(total<=WINDOW_CARDS)return windowStart;
+  const id=readingPosition().id;
+  const anchor=id?windowRecords.findIndex(note=>note.id===id):-1;
+  if(anchor<0)return windowStart;
+  return Math.min(Math.max(anchor-WINDOW_ABOVE,0),total-WINDOW_CARDS);
+ }
+ // Scrolling back into the top of the window materialises the notes above it, and
+ // reading to its end materialises the notes below it, so every loaded note stays
+ // reachable by scrolling alone. The reading position is restored from the card
+ // that is still on screen, so nothing moves under the reader.
+ function revealAbove(){
+  if(!windowStart||scroller.scrollTop>WINDOW_EDGE||!current())return;
+  if(movedWindowStart()>=windowStart)return;
+  render();
+ }
+ function revealBelow(){
+  if(!current()||!windowRecords.length)return;
+  if(windowStart+WINDOW_CARDS>=windowRecords.length)return;
+  if(scroller.scrollHeight-scroller.clientHeight-scroller.scrollTop>WINDOW_EDGE)return;
+  if(movedWindowStart()<=windowStart)return;
+  render();
+ }
+ // Bring one record into the document when the window no longer holds it.
+ function reveal(id){
+  if(!id||!current()||list.querySelector('[data-record="'+CSS.escape(id)+'"]'))return;
+  if(!windowRecords.some(note=>note.id===id))return;
+  revealId=id;render();
+ }
+ // A scrollbar drag covers more ground in one event than any wheel or trackpad
+ // gesture. The thumb therefore scrubs the whole loaded list by position: half way
+ // down the thumb is half way through the notes, and the ends are the newest and
+ // oldest notes. Without this the thumb only ever addressed the current window.
+ const JUMP_VIEWPORTS=6,JUMP_MINIMUM=3600;
+ function scrollJump(){
+  const delta=Math.abs(scroller.scrollTop-lastScrollTop);
+  lastScrollTop=scroller.scrollTop;
+  if(delta<=JUMP_MINIMUM)return false;
+  return delta>JUMP_VIEWPORTS*scroller.clientHeight;
+ }
+ function scrubTo(fraction){
+  const total=windowRecords.length;
+  if(!current()||total<=WINDOW_CARDS)return false;
+  const start=Math.min(Math.max(Math.round(fraction*(total-WINDOW_CARDS)),0),total-WINDOW_CARDS);
+  const anchor=windowRecords[Math.min(total-1,start+WINDOW_ABOVE)];
+  if(!anchor)return false;
+  revealId=anchor.id;revealEdge='fraction';revealFraction=fraction;render();
+  return true;
+ }
+ scroller.addEventListener('scroll',()=>{
+  const jump=scrollJump();
+  autoPage();
+  const range=scroller.scrollHeight-scroller.clientHeight;
+  const scrubbed=jump&&scrubTo(range>0?Math.min(Math.max(scroller.scrollTop/range,0),1):0);
+  if(!scrubbed){revealAbove();revealBelow();}
+  void refreshWork();
+ },{passive:true});
  scroller.addEventListener('keydown',event=>{
   if(mac&&current()&&!event.defaultPrevented&&!event.isComposing&&event.keyCode!==229&&!event.altKey&&!event.ctrlKey&&!event.metaKey&&!event.shiftKey){
    const target=event.target;
@@ -708,7 +941,7 @@ export function createDesktopNotes({root,titleRoot,searchRoot,getDraftRoot=()=>n
   if(event.key!=='PageDown'&&event.key!=='PageUp')return;
   event.preventDefault();
   const page=Math.max(1,scroller.clientHeight-32);
-  scroller.scrollTop+=event.key==='PageDown'?page:-page;
+  scroller.scrollTop+=event.key==='PageDown'?page:-page;rememberScroll();
  });
  function openFilters(tag=feed.summary().tag){
   const query=searchQuery(),previous=feed.summary();
@@ -740,6 +973,7 @@ export function createDesktopNotes({root,titleRoot,searchRoot,getDraftRoot=()=>n
   const opening=search.value?clearSearch({focus:false}):null;
   if(onDismissSearch())return;
   const restore=()=>{
+   if(opener?.recordID)reveal(opener.recordID);
    const original=opener?.node,card=opener?.recordID&&list.querySelector('[data-record="'+CSS.escape(opener.recordID)+'"]');
    const target=original?.isConnected&&original.getClientRects().length&&!original.closest('[inert]')?original:card;
    (target||scroller).focus({preventScroll:true});
@@ -761,6 +995,7 @@ export function createDesktopNotes({root,titleRoot,searchRoot,getDraftRoot=()=>n
    search.blur();
   }
   if(mac&&event.key==='ArrowDown'&&!event.altKey&&!event.ctrlKey&&!event.metaKey&&!event.shiftKey&&feed.summary().query===searchQuery()){
+   if(windowStart)reveal(windowRecords[0]?.id);
    const first=list.querySelector('[data-record]');
    if(first){event.preventDefault();first.focus();}
   }
@@ -805,6 +1040,19 @@ export function createDesktopNotes({root,titleRoot,searchRoot,getDraftRoot=()=>n
   clearTimeout(searchTimer);
   onTagScope(null);
   void openFilters('');
+ };
+ /** The Notes item means every note, so it returns from any tag, date or keyword scope. */
+ const clearScope=()=>{
+  if(!current())return false;
+  closeFilters();
+  const {tag,query}=feed.summary();
+  if(!tag&&!query&&!dates.start&&!dates.end)return false;
+  clearTimeout(searchTimer);
+  search.value='';searchClear.hidden=true;searchOrigin=null;
+  dates={start:'',end:''};updateDates();
+  onTagScope(null);
+  void openFilters('');
+  return true;
  };
  const click=event=>{const button=event.target.closest('[data-desktop-work],[data-desktop-library-note],[data-desktop-share],[data-desktop-menu],[data-desktop-discuss],[data-desktop-original],[data-record-tag]');if(!button||!current())return;event.preventDefault();event.stopPropagation();if(button.dataset.desktopWork){const selected=work.find(item=>item.run_id===button.dataset.desktopWork);if(selected){const note=record(selected.record_id),ref=note?.version===selected.version?source(note):null;onWork(structuredClone(selected),ref&&(!selected.coordinate||selected.coordinate===ref.coordinate)?ref:null);}return;}if(button.dataset.recordTag){void selectTag(button.dataset.recordTag);return;}const note=record(button.dataset.desktopShare||button.dataset.desktopMenu||button.dataset.desktopDiscuss||button.dataset.desktopOriginal||button.dataset.desktopLibraryNote);if(!note)return;if(button.hasAttribute('data-desktop-share'))return onShare(note);if(button.hasAttribute('data-desktop-library-note'))return onLibrary(note);if(button.hasAttribute('data-desktop-menu'))menu.open({anchor:button,record:{...note,pinned:!!pins[note.id],discussionEntry:true,legacyReference:host.capabilities?.()?.focused_card_discussions===true,canOpenLibrary:!note.pendingSync&&host.capabilities?.()?.shared_library===true,canDeleteFromAccount:host.capabilities()?.record_trash===true}});else if(button.hasAttribute('data-desktop-discuss'))onDiscuss(source(note));else onOriginal(source(note),button);};
 
@@ -913,6 +1161,7 @@ export function createDesktopNotes({root,titleRoot,searchRoot,getDraftRoot=()=>n
   const opening=openFilters('');
   list.querySelector('[data-record="'+CSS.escape(id)+'"]')?.scrollIntoView({block:'nearest'});
   await opening;
+  if(current()){reveal(id);list.querySelector('[data-record="'+CSS.escape(id)+'"]')?.scrollIntoView({block:'nearest'});}
  };
  async function saved(note,receipt){
   if(!current()||!note)return;
@@ -921,7 +1170,7 @@ export function createDesktopNotes({root,titleRoot,searchRoot,getDraftRoot=()=>n
    if(libraryReceipts.size>50)libraryReceipts.delete(libraryReceipts.keys().next().value);
   }
   if(receipt?.capture&&newNoteID!==note.id){
-   const state=feed.snapshot();
+   const state=feed.view();
    newNoteID=note.id;
    viewNewNoteID=state.sort==='oldest'||!isUnfilteredDesktopScope(state)||scroller.scrollTop>10?note.id:null;
   }
@@ -951,7 +1200,7 @@ export function createDesktopNotes({root,titleRoot,searchRoot,getDraftRoot=()=>n
   })(),
  ]).catch(onError);
  return {
-  ready,selectTag,closeFilters,prepareClose:inline.prepareClose,refresh:options=>feed.refresh(options),focusSearch,dismissSearch,saved,rememberReadingPosition,
+  ready,selectTag,clearScope,closeFilters,prepareClose:inline.prepareClose,refresh:options=>feed.refresh(options),focusSearch,dismissSearch,saved,rememberReadingPosition,
   closeDrafts(){
    retireDraftLookup();
    const details=getDraftRoot()?.closest('details');
@@ -965,18 +1214,19 @@ export function createDesktopNotes({root,titleRoot,searchRoot,getDraftRoot=()=>n
    render();
   },
   refreshWork,remove(id){
-   localRecords.delete(id);outboxRecords.delete(id);
+   localRecords.delete(id);outboxRecords.delete(id);workChecked.delete(id);
    if(newCapture?.id===id){newCapture=null;newNoteID=null;viewNewNoteID=null;}
    recoveredRecords.delete(id);feed.remove(id);
   },restored:()=>feed.refresh(),snapshot:()=>feed.snapshot(),
   dispose(){
+   globalThis.CSS?.highlights?.delete(SEARCH_HIGHLIGHT);
    clearReferenceSwipe();swipeEvents.abort();
    closeFilters();filterEvents.abort();heading.replaceChildren();root.querySelector('.desktop-pending-receipt')?.remove();
    disposed=true;workSerial++;clearTimeout(searchTimer);clearTimeout(loadingTimer);
    document.removeEventListener('click',draftClick);document.removeEventListener('toggle',draftToggle,true);
    retireDraftLookup();
    window.removeEventListener('online',retryThumbnails);
-   feed.dispose();voices.dispose?.();voices.reset?.();inline.reset();menu.dispose();searchRoot.replaceChildren();root.replaceChildren();
+   cardNodes.clear();windowRecords=[];windowStart=0;revealId=null;revealEdge=null;revealFraction=0;lastScrollTop=0;feed.dispose();voices.dispose?.();voices.reset?.();inline.reset();menu.dispose();searchRoot.replaceChildren();root.replaceChildren();
   },
  };
 

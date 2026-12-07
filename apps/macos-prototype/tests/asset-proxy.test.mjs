@@ -1,4 +1,5 @@
 import {handleAccountAPI} from '../account-api.mjs';
+import {readFileSync,writeFileSync} from 'node:fs';
 import test from 'node:test';import assert from 'node:assert/strict';import{createServer}from'node:http';import{mkdtempSync,rmSync}from'node:fs';import{tmpdir}from'node:os';import{join}from'node:path';
 import{proxyAccountAsset}from'../asset-proxy.mjs';import{serviceRequest}from'../service-transport.mjs';import{createApplication}from'../../../server/http.mjs';import{configuration}from'../../../server/config.mjs';
 test('actual service originals stream exact owned ranges and HEAD without a whole-file Blob',async t=>{
@@ -93,4 +94,57 @@ test('a remote search attachment is streamed only from its verified owned note',
  assert.equal((await fetch(url)).status,404);
  assert.deepEqual(calls,['records/cloud-note','assets/cloud-asset','records/cloud-note','records/cloud-note']);
  assert.deepEqual(store.data.records,[]);
+});
+
+test('a recent preview on this Mac answers without a service read, keeps conditional reads and survives a service outage',async t=>{
+ const sharp=(await import('sharp')).default,original=await sharp({create:{width:1200,height:800,channels:3,background:'#778899'}}).png().toBuffer();
+ const directory=mkdtempSync(join(tmpdir(),'tormie-mac-preview-cache-')),app=createApplication({config:configuration({TORMIE_DATA_DIR:directory}),startBackgroundWork:false}),service=createServer(app.handle);
+ await new Promise(r=>service.listen(0,'127.0.0.1',r));const origin='http://127.0.0.1:'+service.address().port;
+ const user=app.store.createUser('synthetic-preview-cache@example.invalid','synthetic-password'),login=app.store.issueSession(user.id);
+ const uploaded=await fetch(origin+'/api/v1/assets',{method:'POST',headers:{Authorization:'Bearer '+login.token,'Content-Type':'image/png','Idempotency-Key':'synthetic-cached-image'},body:original});const asset=(await uploaded.json()).asset;
+ const store={directory:mkdtempSync(join(tmpdir(),'tormie-mac-preview-store-')),data:{records:[{assets:[asset]}]}},session={user},calls=[];
+ let outage=false;
+ const account={status:'signed_in',epoch:1,workspaceKey:'synthetic',store,session,async signedInRequest(path,options){calls.push(path);if(outage)throw Object.assign(new Error('The service is unavailable.'),{status:503});return serviceRequest(origin,path,{...options,token:login.token,owner:user.id});}};
+ const proxy=createServer((req,res)=>proxyAccountAsset({req,res,account,store,epoch:1,workspaceKey:'synthetic',assetID:asset.id,previewSize:480}).catch(error=>{if(!res.headersSent)res.writeHead(error.status||500).end();else res.destroy();}));
+ await new Promise(r=>proxy.listen(0,'127.0.0.1',r));
+ t.after(async()=>{proxy.closeAllConnections();service.closeAllConnections();await Promise.all([new Promise(r=>proxy.close(r)),new Promise(r=>service.close(r))]);await app.close();rmSync(directory,{recursive:true,force:true});rmSync(store.directory,{recursive:true,force:true});});
+ const url='http://127.0.0.1:'+proxy.address().port,meta=join(store.directory,'asset-previews',asset.id+'-480.meta');
+ const first=await fetch(url);assert.equal(first.status,200);const bytes=Buffer.from(await first.arrayBuffer());assert.equal((await sharp(bytes).metadata()).width,480);assert.deepEqual(calls,['assets/'+asset.id+'/preview?size=480']);
+ // Inside its hour the stored copy answers, so no service read competes with the notes list.
+ const second=await fetch(url);assert.equal(second.status,200);assert.deepEqual(Buffer.from(await second.arrayBuffer()),bytes);assert.equal(calls.length,1);
+ // A page that still holds these exact bytes keeps its conditional read.
+ const conditional=await fetch(url,{headers:{'If-None-Match':first.headers.get('etag')}});assert.equal(conditional.status,304);assert.equal(calls.length,1);
+ // A service outage keeps an already confirmed preview readable, and a fresh copy never asks the service at all.
+ outage=true;const offline=await fetch(url);assert.equal(offline.status,200);assert.deepEqual(Buffer.from(await offline.arrayBuffer()),bytes);assert.equal(calls.length,1);
+ // After its hour the service confirms the stored bytes and no body crosses the network.
+ outage=false;writeFileSync(meta,JSON.stringify({...JSON.parse(readFileSync(meta,'utf8')),checkedAt:Date.now()-2*60*60*1000}));
+ const stale=await fetch(url);assert.equal(stale.status,200);assert.deepEqual(Buffer.from(await stale.arrayBuffer()),bytes);assert.equal(calls.length,2);
+ assert.ok(Date.now()-JSON.parse(readFileSync(meta,'utf8')).checkedAt<60*60*1000,'the confirmation refreshes the stored hour');
+ // An expired copy still reads while the service cannot be reached.
+ outage=true;writeFileSync(meta,JSON.stringify({...JSON.parse(readFileSync(meta,'utf8')),checkedAt:Date.now()-2*60*60*1000}));
+ const unreachable=await fetch(url);assert.equal(unreachable.status,200);assert.deepEqual(Buffer.from(await unreachable.arrayBuffer()),bytes);assert.equal(calls.length,3);
+});
+
+test('one exact note version is confirmed once for every preview it shows, and never for an asset it does not hold',async t=>{
+ const bytes=Buffer.from([1,2,3,4]),store={directory:mkdtempSync(join(tmpdir(),'tormie-mac-verify-')),data:{records:[]}},session={user:{id:'owner'}};
+ const record={id:'cloud-note',user_id:'owner',version:2,assets:[{id:'asset-a'},{id:'asset-b'}]},calls=[];
+ const account={status:'signed_in',epoch:1,workspaceKey:'synthetic',store,session,async signedInRequest(path){calls.push(path);return path.startsWith('records/')?{record}:{bytes,type:'image/png'};}};
+ const proxy=createServer((req,res)=>{const query=new URL(req.url,'http://localhost').searchParams;proxyAccountAsset({req,res,account,store:account.store,epoch:1,workspaceKey:'synthetic',assetID:query.get('asset'),recordID:'cloud-note',recordVersion:Number(query.get('version')),previewSize:480}).catch(error=>{if(!res.headersSent)res.writeHead(error.status||500).end();else res.destroy();});});
+ await new Promise(resolve=>proxy.listen(0,'127.0.0.1',resolve));
+ t.after(()=>{rmSync(store.directory,{recursive:true,force:true});return new Promise(resolve=>{proxy.closeAllConnections();proxy.close(resolve);});});
+ const url='http://127.0.0.1:'+proxy.address().port;
+ const read=async(asset,version)=>{const response=await fetch(url+'?asset='+asset+'&version='+version);await response.arrayBuffer();return response.status;};
+ assert.equal(await read('asset-a',2),200);
+ assert.equal(await read('asset-b',2),200);
+ assert.equal(await read('asset-a',2),200);
+ // An asset this version does not hold, and a version this note never reached, still ask the service.
+ assert.equal(await read('asset-c',2),404);
+ assert.equal(await read('asset-a',3),404);
+ assert.deepEqual(calls.filter(path=>path.startsWith('records/')),['records/cloud-note/versions/2','records/cloud-note/versions/2','records/cloud-note/versions/3']);
+ // Another account's desk never reuses this confirmation.
+ const other={directory:mkdtempSync(join(tmpdir(),'tormie-mac-verify-other-')),data:{records:[]}};
+ t.after(()=>rmSync(other.directory,{recursive:true,force:true}));
+ account.store=other;
+ assert.equal(await read('asset-a',2),200);
+ assert.deepEqual(calls.filter(path=>path.startsWith('records/')),['records/cloud-note/versions/2','records/cloud-note/versions/2','records/cloud-note/versions/3','records/cloud-note/versions/2']);
 });

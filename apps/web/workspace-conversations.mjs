@@ -2,6 +2,7 @@ import {createAccountConversation, readNoteUpdateDraft} from './account-conversa
 import {workspaceIdentity,identityKey} from './workspace-drafts.mjs';
 import {icon} from './desktop-icons.mjs';
 import {citationPassageOffset} from './card-citations.mjs';
+import {readCitationSource} from './card-citation-read.mjs';
 
 function element(tag,text) {
   const node=document.createElement(tag);
@@ -377,6 +378,7 @@ export function createConversationWorkspace(options) {
     ++panelRequest;
     const opener=sourceOpener;
     sourceOpener=null;
+    if(restore&&opener?.isConnected)chat?.holdFocus?.(opener);
     sourceCard.close();
     sourceCard.replaceChildren();
     if(restore && opener?.isConnected){
@@ -490,6 +492,44 @@ export function createConversationWorkspace(options) {
       if(ticket!==panelRequest||!live(token))return;
       loading.textContent=error.status===404?'This note is unavailable.':'This note couldn’t be opened.';
       if(error.status!==404)footer.prepend(button('Try again',()=>sourceView(ref,back,opener)));
+    }
+  }
+  // A citation promises the exact words it cited, so this view never shows the current note.
+  async function citedSourceView(ref,back,opener=document.activeElement){
+    const ticket=++panelRequest,token=serial;
+    const card=element('article'),heading=element('header'),body=element('div'),footer=element('footer');
+    const title=element('h2','Source · version '+ref.version);
+    const dismiss=button('Close details',()=>closeSourceCard());
+    dismiss.innerHTML=icon('close',16);
+    dismiss.setAttribute('aria-label','Close details');
+    const loading=element('p','Opening cited version…');
+    loading.setAttribute('role','status');
+    heading.append(title,dismiss);
+    body.append(loading);
+    if(back)footer.append(button('Back',()=>{closeSourceCard({restore:false});return back();}));
+    card.append(heading,body,footer);
+    sourceOpener=opener;
+    sourceCard.replaceChildren(card);
+    if(!sourceCard.open)sourceCard.showModal();
+    try{
+      const result=await readCitationSource((path,opts)=>call(path,opts,token),ref,{});
+      if(ticket!==panelRequest||!live(token))return;
+      const text=typeof result.text==='string'?result.text:'';
+      if(Number.isFinite(Date.parse(result.captured_at))){
+        const time=element('time',new Date(result.captured_at).toLocaleDateString([],{year:'numeric',month:'short',day:'numeric'}));
+        time.dateTime=result.captured_at;
+        body.prepend(time);
+      }
+      const words=element('p',text||'This version has no saved text.');
+      words.className='discussion-source-text';
+      loading.replaceWith(words);
+      const quote=typeof ref.quote==='string'&&ref.quote?ref.quote:null;
+      const offset=quote?text.indexOf(quote):-1;
+      if(offset>=0)words.replaceChildren(text.slice(0,offset),element('mark',quote),text.slice(offset+quote.length));
+    }catch(error){
+      if(ticket!==panelRequest||!live(token))return;
+      loading.textContent=error.status===404?'This version is unavailable.':'This version couldn’t be opened.';
+      if(error.status!==404)footer.prepend(button('Try again',()=>citedSourceView(ref,back,opener)));
     }
   }
   async function reviewNoteEdit(message, opener) {
@@ -1008,7 +1048,7 @@ export function createConversationWorkspace(options) {
     },headerActions:cardPane||composedHeader?headerTools:null,contextBar:cardPane?tools:null,onBack:cardPane?options.onClose:composedHeader?options.onBack:null,
       onBackToMain:chatPage&&target.kind&&!['daily','primary'].includes(target.kind)?()=>choose(null):null,
       getIdentity:()=>identityKey(workspaceIdentity(getIdentity()))===ownerKey?owner:null,
-      onOriginal:(source,opener)=>sourceView(source,null,opener),onInspect:inspectResult,onReviewContext:reviewChanged,onReviewNoteEdit:reviewNoteEdit,onReviewNoteTarget:reviewNoteTarget,onResolved:resolved});
+      onOriginal:(source,opener,options)=>options?.exact===true?citedSourceView(source,null,opener):sourceView(source,null,opener),onInspect:inspectResult,onReviewContext:reviewChanged,onReviewNoteEdit:reviewNoteEdit,onReviewNoteTarget:reviewNoteTarget,onResolved:resolved});
     // A daily conversation's nominal owner is not a request to replace this
     // device's retained next responder. Only an explicit Agent choice does that.
     const sharedDaily=sharedMain && !target.draftScope && !target.cardContext && !target.prepareTopic;

@@ -66,7 +66,9 @@ export function createCardMenu({getIdentity,onAction,icon=()=>'',unavailable=()=
   if(event.key==='ArrowUp')target=list[(index-1+list.length)%list.length];
   if(event.key==='Home')target=list[0];if(event.key==='End')target=list.at(-1);
   if(target){event.preventDefault();target.focus({preventScroll:true});target.scrollIntoView({block:'nearest'});}
-  if(event.key==='Tab')close();
+  // Tab continues from the trigger. Focusing it before the menu is removed keeps WebKit's
+  // navigation starting point on this note instead of the removed item at the document end.
+  if(event.key==='Tab'){const entrance=anchor;if(entrance?.isConnected)entrance.focus({preventScroll:true});close();return;}
  }
  function item([action,label,symbol]){
   const button=document.createElement('button');button.type='button';button.role='menuitem';button.tabIndex=-1;button.dataset.cardAction=action;button.setAttribute('aria-label',label);

@@ -15,7 +15,7 @@ test('ellipsis exposes grouped real card abilities and a separate More submenu w
  for(const name of ['Share','Edit','Reference in conversation','Ask an Agent','Open in new window','Pin','Floating window','Related notes','Add annotation','Copy link','More','Delete'])assert.equal(await page.getByRole('menuitem',{name,exact:true}).count(),1);
  assert.match(await page.locator('.card-menu-meta').innerText(),/3 words.*Version 1/s);
  await page.getByRole('menuitem',{name:'More',exact:true}).click();
- for(const name of ['Original and versions','Remind me','Copy text','Export Markdown'])assert.equal(await page.getByRole('menuitem',{name,exact:true}).isVisible(),true);
+ for(const name of ['Open note','Remind me','Copy text','Export Markdown'])assert.equal(await page.getByRole('menuitem',{name,exact:true}).isVisible(),true);
  assert.equal(await page.locator('#draft').inputValue(),'Synthetic untouched draft');
  await page.getByRole('menuitem',{name:'Copy text',exact:true}).click();assert.equal(await page.locator('[role=menu]').count(),0);assert.equal(await page.evaluate(()=>actions[0].action),'copy-text');
 });
@@ -26,6 +26,19 @@ test('keyboard navigation, source snapshot and identity invalidation keep action
  assert.deepEqual(await page.evaluate(()=>actions.map(x=>[x.action,x.record.version,x.record.text,x.current])),[['share',1,'Hello 中文 world',true]]);
  await page.locator('#dots').click();await page.getByRole('menu',{name:'Note actions',exact:true}).waitFor();await page.keyboard.press('End');assert.equal(await page.getByRole('menuitem',{name:'Delete',exact:true}).evaluate(n=>n===document.activeElement),true);await page.keyboard.press('Escape');assert.equal(await page.locator('#dots').evaluate(n=>n===document.activeElement),true);
  await page.locator('#dots').click();await page.getByRole('menu',{name:'Note actions',exact:true}).waitFor();await page.evaluate(()=>owner='synthetic-B:2');await page.waitForFunction(()=>!document.querySelector('.card-menu'));assert.equal(await page.evaluate(()=>actions.length),1);
+});
+
+test('tabbing out of the menu closes it and never strands focus inside the menu',async t=>{
+ const page=await fixture(t);await page.locator('#dots').click();await page.getByRole('menu',{name:'Note actions',exact:true}).waitFor();
+ await page.keyboard.press('Tab');await page.waitForFunction(()=>!document.querySelector('.card-menu'));
+ assert.equal(await page.locator('#dots').getAttribute('aria-expanded'),'false');
+ assert.equal(await page.evaluate(()=>!!document.querySelector('.card-menu')||document.querySelector('.card-menu-sub')!==null),false);
+ // This build of WebKit only moves Tab between text fields, so it cannot show the next stop.
+ if(process.env.TORMIE_TEST_BROWSER==='webkit')return;
+ assert.equal(await page.evaluate(()=>document.activeElement?.id||document.activeElement?.tagName),'outside');
+ await page.locator('#dots').click();await page.getByRole('menu',{name:'Note actions',exact:true}).waitFor();
+ await page.keyboard.press('Shift+Tab');await page.waitForFunction(()=>!document.querySelector('.card-menu'));
+ assert.equal(await page.evaluate(()=>document.activeElement?.id||document.activeElement?.tagName),'draft');
 });
 
 test('menu stays within a short narrow viewport and outside interaction closes without stealing focus',async t=>{

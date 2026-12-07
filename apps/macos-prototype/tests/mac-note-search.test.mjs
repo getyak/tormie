@@ -287,7 +287,10 @@ test('Mac account keyboard opens an exact search source and the existing Quick N
  await card.press('Enter');
  const original=page.locator('dialog[data-workspace-kind="records"]');
  await original.getByText(source.text,{exact:true}).waitFor();
- assert.equal(await original.getByLabel('Saved version',{exact:true}).inputValue(),'2');
+ // The reader shows the exact opened version directly; there is no saved-version picker.
+ assert.equal(await original.getByLabel('Saved version',{exact:true}).count(),0);
+ assert.equal(await original.getByRole('heading',{name:'Note',exact:true}).count(),1);
+ assert.equal(await original.getByRole('button',{name:'Open current note',exact:true}).count(),0);
  await page.keyboard.press('Escape');
  await original.waitFor({state:'hidden'});
  assert.equal(await search.inputValue(),'sparrow');

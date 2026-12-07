@@ -810,6 +810,17 @@ test('original audio bytes are loaded through pinned transport and kept separate
  assert.deepEqual(result.bytes,[0,255,17,30]);assert.equal(result.call.owner,'10000000-0000-4000-8000-000000000001');assert.equal(result.call.generation,1);assert.equal(result.posts,0);
 });
 
+test('a HEIC attachment opens its derived preview instead of a download-only original',async t=>{
+ const{page}=await fixture(t);
+ await page.evaluate(async()=>{syntheticMessages[0].sources=[{record_id:ids.record,version:1,quote:'',purpose:'attachment',assets:[{id:ids.asset,filename:'Synthetic photo.heic',mime_type:'image/heic'}]}];await makeChat({capabilities:()=>({ai:true,image_previews:true})}).open();});
+ await page.getByRole('button',{name:'1 source',exact:true}).first().click();
+ await page.getByRole('button',{name:'Open original Synthetic photo.heic',exact:true}).click();
+ await page.waitForFunction(()=>!!document.querySelector('.source-preview-attachment img'));
+ const result=await page.evaluate(()=>({reads:calls.filter(call=>call.path.startsWith('/assets/')).map(call=>call.path),download:[...document.querySelectorAll('.source-preview-attachment button')].some(button=>button.textContent==='Download original')}));
+ assert.deepEqual(result.reads,[`/assets/${'50000000-0000-4000-8000-000000000001'}/preview?size=1600`]);
+ assert.equal(result.download,true);
+});
+
 test('Notes delivery retains explicit derived transcript metadata beside unchanged typed originals and bytes',async t=>{
  const{page}=await fixture(t);
  const result=await page.evaluate(async()=>{const original=media();original.transcript={text:'Synthetic derived speech',provider:'synthetic',derived:true};await delivery.enqueueRecord({body:{text:'Exact typed original caption'},media:[original]});await delivery.flush();return{record:calls.find(call=>call.path==='/records').body,upload:calls.find(call=>call.path==='/assets').bytes,asr:calls.filter(call=>call.path.includes('transcrib')).length};});

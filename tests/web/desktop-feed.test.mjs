@@ -1,10 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {DesktopFeed,desktopScopeKey} from '../../apps/web/desktop-feed.mjs';
+import {DesktopFeed,desktopScopeKey,idlePollAge} from '../../apps/web/desktop-feed.mjs';
 
 const owner={origin:'https://example.test',userId:'10000000-0000-4000-8000-000000000001',generation:1};
 const note=(id,version=1)=>({id,text:'Synthetic '+id,version,kind:'text'});
 const deferred=()=>{let resolve;const promise=new Promise(r=>resolve=r);return {promise,resolve};};
+const tick=()=>new Promise(resolve=>setTimeout(resolve,0));
 
 test('targeted Notes access keeps exact rows detached and resets on account change', async () => {
  let identity = owner;
@@ -340,4 +341,141 @@ test('oldest refresh replays a concurrent save when its incoming page is termina
  await feed.open({sort:'oldest'});held=true;const reading=feed.refresh();feed.replace(late,{insert:true});
  gate.resolve({sort_scope:'oldest',records:[early],next_cursor:null});await reading;
  assert.deepEqual(feed.snapshot().records.map(n=>n.id),['early','late']);assert.equal(feed.snapshot().hasMore,false);
+});
+
+test('the read ahead stays off unless the host asks for it',async()=>{
+ const calls=[];const feed=new DesktopFeed({getIdentity:()=>owner,read:async({cursor})=>{calls.push(cursor);return {records:[note(cursor?'two':'one')],next_cursor:cursor?null:'two'};}});
+ await feed.open();await tick();await feed.next();
+ assert.deepEqual(calls,[null,'two']);
+});
+
+test('a page read ahead is appended without reading it twice',async()=>{
+ const pages={null:{records:[note('one')],next_cursor:'two'},two:{records:[note('two')],next_cursor:'three'},three:{records:[note('three')],next_cursor:null}};
+ const calls=[];const feed=new DesktopFeed({getIdentity:()=>owner,prefetch:true,read:async({cursor})=>{calls.push(cursor);return pages[String(cursor)];}});
+ await feed.open();await tick();
+ assert.deepEqual(calls,[null,'two']);
+ await feed.next();await tick();
+ assert.deepEqual(calls,[null,'two','three']);
+ assert.deepEqual(feed.snapshot().records.map(n=>n.id),['one','two']);
+ await feed.next();
+ assert.deepEqual(calls,[null,'two','three']);
+ assert.deepEqual(feed.snapshot().records.map(n=>n.id),['one','two','three']);
+ assert.equal(feed.snapshot().hasMore,false);
+});
+
+test('an append waits for the read already in flight instead of repeating it',async()=>{
+ const gate=deferred();const calls=[];
+ const feed=new DesktopFeed({getIdentity:()=>owner,prefetch:true,read:async({cursor})=>{calls.push(cursor);return cursor?gate.promise:{records:[note('one')],next_cursor:'two'};}});
+ await feed.open();
+ const appending=feed.next();
+ gate.resolve({records:[note('two')],next_cursor:null});
+ await appending;
+ assert.deepEqual(calls,[null,'two']);
+ assert.deepEqual(feed.snapshot().records.map(n=>n.id),['one','two']);
+});
+
+test('a page read ahead before a local write cannot restore a removed note',async()=>{
+ let removed=false;const calls=[];
+ const feed=new DesktopFeed({getIdentity:()=>owner,prefetch:true,read:async({cursor})=>{
+  calls.push(cursor);
+  return cursor?{records:removed?[]:[note('two')],next_cursor:null}:{records:[note('one'),note('two')],next_cursor:'two'};
+ }});
+ await feed.open();await tick();
+ feed.remove('two');removed=true;
+ await feed.next();
+ assert.deepEqual(calls,[null,'two','two']);
+ assert.deepEqual(feed.snapshot().records.map(n=>n.id),['one']);
+});
+
+test('a failed read ahead stays silent and leaves the append to report it',async()=>{
+ let attempts=0;const calls=[];
+ const feed=new DesktopFeed({getIdentity:()=>owner,prefetch:true,read:async({cursor})=>{
+  calls.push(cursor);
+  if(cursor&&++attempts<=2)throw Error('Synthetic offline');
+  return cursor?{records:[note('two')],next_cursor:null}:{records:[note('one')],next_cursor:'two'};
+ }});
+ await feed.open();await tick();
+ assert.equal(attempts,1);
+ assert.equal(feed.snapshot().error,'');
+ await feed.next();
+ assert.equal(attempts,2);
+ assert.match(feed.snapshot().error,/offline/);
+ assert.deepEqual(feed.snapshot().records.map(n=>n.id),['one']);
+ await feed.next({retry:true});
+ assert.equal(attempts,3);
+ assert.deepEqual(feed.snapshot().records.map(n=>n.id),['one','two']);
+});
+
+test('a failed read ahead waits before trying again',async()=>{
+ let attempts=0;
+ const feed=new DesktopFeed({getIdentity:()=>owner,prefetch:true,read:async({cursor})=>{
+  if(cursor){attempts++;throw Error('Synthetic offline');}
+  return {records:[note('one')],next_cursor:'two'};
+ }});
+ await feed.open();await tick();
+ assert.equal(attempts,1);
+ await feed.refresh({background:true});await tick();
+ await feed.refresh({background:true});await tick();
+ assert.equal(attempts,1);
+});
+
+test('switching scope discards the page read ahead',async()=>{
+ const calls=[];
+ const feed=new DesktopFeed({getIdentity:()=>owner,prefetch:true,read:async({tag,cursor})=>{
+  calls.push([tag||'',cursor]);
+  return {records:[note((tag||'all')+(cursor?'-tail':''))],next_cursor:cursor?null:'next',tag_scope:tag};
+ }});
+ await feed.open();await tick();
+ await feed.open({tag:'#Trip'});await tick();
+ await feed.next();
+ assert.deepEqual(calls,[['',null],['','next'],['#Trip',null],['#Trip','next']]);
+ assert.deepEqual(feed.snapshot().records.map(n=>n.id),['#Trip','#Trip-tail']);
+});
+
+test('a read ahead that does not confirm the scope is read again on append',async()=>{
+ const calls=[];let honest=false;
+ const feed=new DesktopFeed({getIdentity:()=>owner,prefetch:true,read:async({tag,cursor})=>{
+  calls.push(cursor);
+  return {records:[note(cursor?'two':'one')],next_cursor:cursor?null:'next',tag_scope:cursor&&!honest?'#other':tag};
+ }});
+ await feed.open({tag:'#Trip'});await tick();
+ honest=true;
+ await feed.next();
+ assert.deepEqual(calls,[null,'next','next']);
+ assert.deepEqual(feed.snapshot().records.map(n=>n.id),['one','two']);
+ assert.equal(feed.snapshot().error,'');
+});
+
+test('an append from a page read ahead paints no waiting state',async()=>{
+ const paints=[];const feed=new DesktopFeed({getIdentity:()=>owner,prefetch:true,onChange:state=>paints.push(state.loading),
+  read:async({cursor})=>cursor?{records:[note('two')],next_cursor:null}:{records:[note('one')],next_cursor:'two'}});
+ await feed.open();await tick();
+ paints.length=0;
+ await feed.next();
+ assert.deepEqual(paints,[false]);
+});
+
+test('an unattended window backs its account reads off instead of polling every second and a half',async()=>{
+ // A present reader keeps the prompt interval, and it stays under the poll tick so drift cannot skip a read.
+ assert.equal(idlePollAge(0),1_200);
+ assert.equal(idlePollAge(59_999),1_200);
+ // A minute without input is the first step back, and five minutes the second.
+ assert.equal(idlePollAge(60_000),10_000);
+ assert.equal(idlePollAge(299_999),10_000);
+ assert.equal(idlePollAge(300_000),30_000);
+ assert.equal(idlePollAge(3_600_000),30_000);
+ // A clock that cannot be trusted must not silence the reader.
+ assert.equal(idlePollAge(Number.NaN),1_200);
+ assert.equal(idlePollAge(-1),1_200);
+ // The feed honours the age it is given, so the ladder actually changes the request rate.
+ const calls=[];const feed=new DesktopFeed({getIdentity:()=>owner,read:async({cursor})=>{calls.push(cursor);return {records:[note(cursor?'two':'one')],next_cursor:cursor?null:'two'};}});
+ await feed.open();
+ assert.equal(calls.length,1);
+ await feed.refresh({background:true,maxAge:1_200});
+ assert.equal(calls.length,1,'a read inside the age is skipped');
+ await new Promise(resolve=>setTimeout(resolve,1_300));
+ await feed.refresh({background:true,maxAge:1_200});
+ assert.equal(calls.length,2,'a present reader is read again once the age passes');
+ await feed.refresh({background:true,maxAge:30_000});
+ assert.equal(calls.length,2,'an unattended window is not read again inside its longer age');
 });

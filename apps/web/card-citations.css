@@ -5,6 +5,8 @@
 .card-citation-preview{position:fixed;inset:auto;z-index:10050;box-sizing:border-box;width:360px;overflow:auto;margin:0;padding:0;border:1px solid #dce3dd;border-radius:12px;background:#fff;color:#252a28;box-shadow:0 8px 28px #1d302524,0 2px 5px #1d30250b;font:14px/1.65 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;text-align:left;overflow-wrap:anywhere;animation:card-citation-arrive 130ms ease-out}
 .card-citation-preview-heading{display:grid;gap:3px;padding:16px 18px 12px;border-bottom:1px solid #edf0ec}
 .card-citation-layer{font-size:12px;font-weight:600;color:#375a4b}
+.card-citation-meta{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 8px;margin:0;font-size:12px;color:#66736b}
+.card-citation-version{font-variant-numeric:tabular-nums}
 .card-citation-date{font-size:12px;color:#66736b;font-variant-numeric:tabular-nums}
 .card-citation-preview-body{max-height:240px;overflow:auto;overscroll-behavior:contain;padding:14px 18px}
 .card-citation-preview-text{margin:0;white-space:pre-wrap}
@@ -125,7 +127,7 @@ button.source-preview-trigger {
 .source-preview-attachment-status:empty { display: none; }
 .source-preview-attachment :is(img,video,audio) { max-width: 100%; }
 .source-preview-attachment :is(img,video) { max-height: 200px; object-fit: contain; border-radius: 8px; }
-.source-preview-attachment :is(a,.quiet-button) { justify-self: start; color: #375a4b; font-size: 12px; }
+.source-preview-attachment :is(a,.quiet-button) { justify-self: start; display: inline-flex; align-items: center; min-height: 24px; color: #375a4b; font-size: 12px; }
 @media (any-pointer: coarse) {
   .source-preview-trigger,.source-preview-panel :is(button,a) { min-height: 44px; }
   .source-preview-dismiss { width: 44px; }

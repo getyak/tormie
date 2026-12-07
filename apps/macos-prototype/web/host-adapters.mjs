@@ -46,10 +46,17 @@ export function createMacNoteReader({getIdentity,request}) {
  };
 }
 
-async function hostRequest(path,{method='GET',body,headers={},identity,snapshot=bound(identity),getIdentity,signal}={}) {
+async function hostRequest(path,options={}) {
+  const {method='GET',body,headers={},identity,snapshot=bound(identity),getIdentity,signal,retried=false}=options;
   if(!identity||snapshot!==bound(getIdentity()))throw changed();
   const binary=body instanceof Blob;
   const response=await fetch(path,{method,credentials:'same-origin',cache:'no-store',signal,headers:{Accept:'application/json','X-Tormie-Prototype':'1','X-Tormie-Workspace':identity.workspaceKey,'X-Tormie-Epoch':String(identity.generation),...(body!==undefined?{'Content-Type':binary?(body.type||'application/octet-stream'):'application/json'}:{}),...headers},body:body===undefined?undefined:binary?body:JSON.stringify(body)});
+  // A restarted helper issues a new prototype cookie. Take it once and retry, so an
+  // open page recovers instead of retrying the same rejected request forever.
+  if(response.status===401&&!retried){
+    try{await fetch('/',{credentials:'same-origin',cache:'no-store',signal});}catch(error){if(error.name==='AbortError')throw error;}
+    return hostRequest(path,{...options,retried:true});
+  }
   const json=String(response.headers.get('content-type')||'').includes('json');
   const result=json?await response.json():await response.blob();
   if(snapshot!==bound(getIdentity()))throw changed();

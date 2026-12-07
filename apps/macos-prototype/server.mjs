@@ -141,7 +141,9 @@ function publish(targetStore = store, { persist = true } = {}) {
   if (persist) targetStore.save();
   if (targetStore !== store) return;
   const data = snapshot();
-  if (account.status === 'signed_in' && account.store === store) { void sharedTormie.refresh(store, account.epoch); void accountConnections.refresh(store,account.epoch).then(()=>capabilityRuntime.reconcile(store)); }
+  // Bulk loading already saturates a slow link. Shared Agent and connection
+  // refreshes wait for the completed sync instead of competing with its pages.
+  if (account.status === 'signed_in' && account.store === store && account.syncStatus !== 'loading') { void sharedTormie.refresh(store, account.epoch); void accountConnections.refresh(store,account.epoch).then(()=>capabilityRuntime.reconcile(store)); }
   for (const peer of peers) {
     if (peer.key !== account.workspaceKey || peer.epoch !== account.epoch) {
       peer.response.write('event: workspace_changed\ndata: ' + JSON.stringify({ account: account.public() }) + '\n\n'); peer.response.end(); peers.delete(peer); continue;

@@ -1,9 +1,11 @@
 import { orderedRecords, cleanupLocalTrash } from './card-state.mjs';
 import { initializeCapabilities, publicLibrary, agentAbilities } from './capability-library.mjs';
 import { readPreferences } from './web/preferences.mjs';
-import { mkdirSync, readFileSync, writeFileSync, renameSync, existsSync,openSync,closeSync,fsyncSync,unlinkSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync, renameSync, existsSync,openSync,closeSync,fsyncSync,unlinkSync,statSync } from 'node:fs';
 import { join } from 'node:path';
 import { randomUUID, createHash } from 'node:crypto';
+
+function deskStamp(path){ try{ const info=statSync(path); return info.ino+':'+info.size+':'+info.mtimeMs+':'+info.ctimeMs; }catch{ return null; } }
 
 export const readingRecord = 'I want two quiet hours to read this weekend, but I usually keep checking my phone. Help me make a plan that feels easy to start.';
 
@@ -14,6 +16,7 @@ export class LocalStore {
     this.path = join(directory, 'workspace.json');
     const saved=existsSync(this.path)?readFileSync(this.path):null;
     this.diskHash=saved?createHash('sha256').update(saved).digest('hex'):null;
+    this.diskStamp=deskStamp(this.path);
     this.data = saved ? JSON.parse(saved.toString('utf8')) : {
       format: 1, agents: [], threads: [], runs: [], receipts: {},
       records: (seed ? [readingRecord, 'A quieter place to write. A better way to come back.', 'Come back to the reading demo this weekend.'] : []).map((text, index) => ({
@@ -47,17 +50,33 @@ export class LocalStore {
     for(const record of originals)if(record?.receipt&&!Object.hasOwn(this.data.captureReceipts,record.receipt))Object.defineProperty(this.data.captureReceipts,record.receipt,{enumerable:true,writable:true,configurable:true,value:{id:record.id,requestHash:record.captureRequestHash||null,textHash:createHash('sha256').update(record.text||'').digest('hex')}});
   }
   save() {
-    const disk=existsSync(this.path)?createHash('sha256').update(readFileSync(this.path)).digest('hex'):null;
-    if(disk!==this.diskHash)throw Object.assign(new Error('The local desk changed outside this window. Reopen it before writing; its originals are kept.'),{status:409});
+    // Another window can rewrite identical bytes, so a changed stamp is only a
+    // reason to re-read: the desk really changed when its content differs.
+    if(deskStamp(this.path)!==this.diskStamp){
+      const disk=existsSync(this.path)?createHash('sha256').update(readFileSync(this.path)).digest('hex'):null;
+      if(disk!==this.diskHash)throw Object.assign(new Error('The local desk changed outside this window. Reopen it before writing; its originals are kept.'),{status:409});
+    }
     this.indexCaptureReceipts();
-    const bytes=JSON.stringify(this.data,null,2),temporary=this.path+'.new-'+randomUUID();
+    // Encoding once serves both the write and the digest; hashing the string
+    // again would pay the same UTF-8 conversion a second time.
+    const bytes=Buffer.from(JSON.stringify(this.data)),temporary=this.path+'.new-'+randomUUID();
     const fd=openSync(temporary,'wx',0o600);
     try{writeFileSync(fd,bytes);fsyncSync(fd);}finally{closeSync(fd);}
     // Never reuse an interrupted save: its opaque bytes belong in the archive.
     try{renameSync(temporary,this.path);}catch(error){try{unlinkSync(temporary);}catch{}throw error;}
+    this.diskStamp=deskStamp(this.path);
     this.diskHash=createHash('sha256').update(bytes).digest('hex');
     const directoryFD=openSync(this.directory,'r');try{fsyncSync(directoryFD);}finally{closeSync(directoryFD);}
-    this.recordsRevision = createHash('sha256').update(JSON.stringify({records:this.data.records,cardState:this.data.cardState})).digest('hex');
+    this.recordsRevisionDirty=true;
+  }
+  // Readers compare revisions far more often than the desk is written, so the
+  // digest is computed on demand instead of on every save.
+  get recordsRevision(){
+    if(this.recordsRevisionDirty||!this.recordsRevisionValue){
+      this.recordsRevisionValue=createHash('sha256').update(JSON.stringify({records:this.data.records,cardState:this.data.cardState})).digest('hex');
+      this.recordsRevisionDirty=false;
+    }
+    return this.recordsRevisionValue;
   }
   require(collection, id) {
     const value = this.data[collection].find(item => item.id === id);

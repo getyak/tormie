@@ -9,10 +9,12 @@ export function createCardCitations(options: {
   getOwner: () => string | null;
   resolveSource?: (anchor: HTMLAnchorElement) => Citation | null;
   loadSource?: (source: Citation, options: { signal: AbortSignal }) => Promise<{ ref: Citation; text: string; text_truncated?: boolean; captured_at?: string }>;
-  onOpenSource: (source: Citation, anchor: HTMLElement) => void;
+  onOpenSource: (source: Citation, anchor: HTMLElement, options?: { exact?: boolean }) => void;
 }): {
   sourceTrigger: (sources: unknown[], options?: { heading?: string; label?: string }) => HTMLButtonElement | null;
   reset: () => void;
+  restoreFocus: (target: HTMLElement | null) => void;
+  holdFocus: (target: HTMLElement | null) => void;
   reconcile: () => void;
   dispose: () => void;
 };

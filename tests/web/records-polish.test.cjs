@@ -111,6 +111,10 @@ test('sent sources expose distinguishable snapshots and reopen the cited version
   const sources = preview.locator('.source-preview-entry');
   assert.match(await sources.nth(0).innerText(), /Synthetic cedar walk/);
   assert.match(await sources.nth(1).innerText(), /Synthetic harbor morning/);
+  // Each grouped entry names the layer and the exact version it previews.
+  assert.equal(await sources.nth(0).locator('.source-preview-kind').textContent(), 'Original');
+  assert.equal(await sources.nth(0).locator('.source-preview-version').textContent(), 'v1');
+  assert.equal(await sources.nth(1).locator('.source-preview-version').textContent(), 'v1');
   await sources.nth(0).getByRole('button', { name: 'Open original' }).click();
   await f.page.getByRole('heading', { name: 'Original · version 1', exact: true }).waitFor();
   assert.equal(await f.page.locator('#dialogBody .original-content').first().textContent(), firstSnapshot);

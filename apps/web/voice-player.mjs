@@ -11,29 +11,40 @@ export function voiceRecordMarkup(record){
 }
 export function voiceStateLabel(job){return ({queued:'Transcription queued',processing:'Transcribing…',complete:'',failed:'Transcription did not finish.',needs_review:'Transcript needs review. Saved words retained.'})[job?.status]||'';}
 
+const nodeKey=node=>node.nodeType===1?(node.hasAttribute('data-inline-editor')?'inline:'+node.dataset.inlineEditor:node.hasAttribute('data-inline-slot')?'inline:'+node.dataset.inlineSlot:node.classList.contains('capture-editor')?'id:capture-slot':node.id?'id:'+node.id:node.hasAttribute('data-record')?'record:'+node.dataset.record:node.hasAttribute('data-voice-slot')?'voice:'+node.dataset.voiceSlot:node.hasAttribute('data-asset')?'asset:'+node.dataset.asset:''):'';
+function patchChildren(current,next){
+ const old=[...current.childNodes],keyed=new Map(old.map(node=>[nodeKey(node),node]).filter(([id])=>id));let cursor=current.firstChild;
+ for(const fresh of [...next.childNodes]){
+  const id=nodeKey(fresh);let node=id?keyed.get(id):cursor&&!nodeKey(cursor)&&cursor.nodeType===fresh.nodeType&&cursor.nodeName===fresh.nodeName?cursor:null;
+  if(!node||node.nodeName!==fresh.nodeName){node=fresh;current.insertBefore(node,cursor);}else{
+   if(node!==cursor)current.insertBefore(node,cursor);
+   if(node.nodeType===3){if(node.nodeValue!==fresh.nodeValue)node.nodeValue=fresh.nodeValue;}
+   else if(node.nodeType===1)patchElement(node,fresh);
+  }
+  cursor=node.nextSibling;
+ }
+ while(cursor){const next=cursor.nextSibling;cursor.remove();cursor=next;}
+}
+function patchElement(node,fresh){
+ if(node.classList.contains('capture-editor')||node.hasAttribute('data-inline-editor'))return;
+ if((node.matches('textarea')||node.matches('input')&&fresh.hasAttribute('value'))&&node.value!==fresh.value)node.value=fresh.value;
+ if(node.matches('select')&&node.value!==fresh.value)node.value=fresh.value;
+ for(const attr of [...node.attributes])if(!fresh.hasAttribute(attr.name))node.removeAttribute(attr.name);
+ for(const attr of [...fresh.attributes])if(node.getAttribute(attr.name)!==attr.value)node.setAttribute(attr.name,attr.value);
+ if(!node.matches('[data-voice-slot],[data-desktop-mount]')&&!node.matches('textarea,input,[contenteditable=true]')&&!node.isEqualNode(fresh))patchChildren(node,fresh);
+}
 /** Patch in place so playing media never leave their connected ancestors. */
 export function reconcileVoiceDOM(root,markup){
  const template=root.ownerDocument.createElement('template');template.innerHTML=markup;
- const key=node=>node.nodeType===1?(node.hasAttribute('data-inline-editor')?'inline:'+node.dataset.inlineEditor:node.hasAttribute('data-inline-slot')?'inline:'+node.dataset.inlineSlot:node.classList.contains('capture-editor')?'id:capture-slot':node.id?'id:'+node.id:node.hasAttribute('data-record')?'record:'+node.dataset.record:node.hasAttribute('data-voice-slot')?'voice:'+node.dataset.voiceSlot:node.hasAttribute('data-asset')?'asset:'+node.dataset.asset:''):'';
- function children(current,next){
-  const old=[...current.childNodes],keyed=new Map(old.map(node=>[key(node),node]).filter(([id])=>id));let cursor=current.firstChild;
-  for(const fresh of [...next.childNodes]){
-   const id=key(fresh);let node=id?keyed.get(id):cursor&&!key(cursor)&&cursor.nodeType===fresh.nodeType&&cursor.nodeName===fresh.nodeName?cursor:null;
-   if(!node||node.nodeName!==fresh.nodeName){node=fresh;current.insertBefore(node,cursor);}else{
-    if(node!==cursor)current.insertBefore(node,cursor);
-    if(node.nodeType===3){if(node.nodeValue!==fresh.nodeValue)node.nodeValue=fresh.nodeValue;}
-    else if(node.nodeType===1&&!node.classList.contains('capture-editor')&&!node.hasAttribute('data-inline-editor')){
-     if((node.matches('textarea')||node.matches('input')&&fresh.hasAttribute('value'))&&node.value!==fresh.value)node.value=fresh.value;
-     if(node.matches('select')&&node.value!==fresh.value)node.value=fresh.value;
-     for(const attr of [...node.attributes])if(!fresh.hasAttribute(attr.name))node.removeAttribute(attr.name);
-     for(const attr of [...fresh.attributes])if(node.getAttribute(attr.name)!==attr.value)node.setAttribute(attr.name,attr.value);
-     if(!node.matches('[data-voice-slot],[data-desktop-mount]')&&!node.matches('textarea,input,[contenteditable=true]')&&!node.isEqualNode(fresh))children(node,fresh);
-    }
-   }cursor=node.nextSibling;
-  }
-  while(cursor){const next=cursor.nextSibling;cursor.remove();cursor=next;}
- }
- children(root,template.content);
+ patchChildren(root,template.content);
+}
+/** Patch one mounted element against its own markup. Returns the element the caller should keep. */
+export function reconcileVoiceNode(node,markup){
+ const template=node.ownerDocument.createElement('template');template.innerHTML=markup;
+ const fresh=template.content.firstElementChild;
+ if(!fresh||fresh.nodeName!==node.nodeName)return {node:fresh||null};
+ patchElement(node,fresh);
+ return {node};
 }
 
 export function createVoicePlayer({asset,request,loadAudio,audio=document.createElement('audio'),isCurrent=()=>true,observe=true,waveformEnabled=true,durationHint=0}={}){
@@ -140,8 +151,9 @@ export function createVoiceRecords({request,getIdentity,capabilities=()=>({}),lo
   const bound=owner(getIdentity());if(bound!==identity){for(const entry of entries.values())entry.player.dispose();entries.clear();waveCache.clear();identity=bound;}
   const values=typeof capabilities==='function'?capabilities():capabilities;
   const active=new Set();
+  const byId=new Map(records.map(item=>[item.id,item]));
   for(const slot of root.querySelectorAll('[data-voice-slot]')){
-   let record=records.find(item=>item.id===slot.dataset.voiceRecord);const asset=record&&audioAssets(record).find(item=>item.id===slot.dataset.voiceAsset);if(!asset)continue;
+   let record=byId.get(slot.dataset.voiceRecord);const asset=record&&audioAssets(record).find(item=>item.id===slot.dataset.voiceAsset);if(!asset)continue;
    const key=slot.dataset.voiceSlot;active.add(key);let entry=entries.get(key);
    if(!entry){const player=createVoicePlayer({asset,request:cachedRequest,waveformEnabled:values.voice_waveforms===true,durationHint:record.meta?.audio_duration_seconds||asset.duration_seconds,loadAudio:()=>loadAudio(asset,record),isCurrent:()=>current(bound)});entry={player,record,busy:false,key:null};entries.set(key,entry);}
    if(entry.record?.version>record.version)record=entry.record;
