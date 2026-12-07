@@ -321,6 +321,7 @@ private struct SavedVoiceTextKey: Hashable {
   func sentReplyRun(_ message: ServiceMessage) -> String? { sentReplyStatuses[message.id.lowercased()]?.runID }
   func sentReplyResult(_ message: ServiceMessage) -> String? { sentReplyStatuses[message.id.lowercased()]?.resultID }
   func sentReplyIssue(_ message: ServiceMessage) -> String? { sentReplyStatuses[message.id.lowercased()]?.issue }
+  func sentReplyRunStatus(_ message: ServiceMessage) -> String? { sentReplyStatuses[message.id.lowercased()]?.status }
   func canRetrySentReply(_ message: ServiceMessage) -> Bool {
     config?.capabilities.conversationRunRetry == true && sentReplyStatuses[message.id.lowercased()]?.canRetry == true
   }

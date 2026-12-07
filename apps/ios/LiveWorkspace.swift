@@ -2103,7 +2103,7 @@ struct LiveMessageBubble: View {
       onQuote: onQuote, onSelect: onSelect, onReact: onReact, onSource: onSource, assistantName: store.messageAuthor(message),
       shareOwner: store.identity, shareEpoch: store.connectionOwnerEpoch,
       shareIsCurrent: { owner, epoch in store.identity == owner && store.connectionOwnerEpoch == epoch }))
-      .alert("Reply", isPresented: $showReplyIssue) {
+      .alert(replyIssueTitle, isPresented: $showReplyIssue) {
         if store.canStopSentReply(message) {
           Button("Stop reply", role: .destructive) { Task { await store.changeSentReply(message, retry: false) } }
         }
@@ -2115,6 +2115,14 @@ struct LiveMessageBubble: View {
         }
         Button("Done", role: .cancel) {}
       } message: { Text(store.sentReplyIssue(message) ?? "Check this reply in the conversation.") }
+  }
+  /// The alert only opens from the attention glyph, so it always reports a run that stopped.
+  private var replyIssueTitle: String {
+    switch store.sentReplyRunStatus(message) {
+    case "cancelled": "Reply canceled"
+    case "awaiting_approval": "Reply needs approval"
+    default: "Reply failed"
+    }
   }
   @ViewBuilder private var bubbleContent: some View {
     if fromUser {
