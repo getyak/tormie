@@ -48,3 +48,26 @@ test('example tag continuation rejects changed filters, retired workspaces and a
  f.epoch=f.account.epoch;f.store.data.owner={id:user};await assert.rejects(readTagCatalog(f));
  assert.deepEqual(f.calls,[]);
 });
+
+test('cached tag continuation reads local originals even after the service reconnects', async () => {
+ const f = fixture();
+ f.account.session.expiresAt = new Date(Date.now() + 60_000).toISOString();
+ f.store.data.cloudSync = { ready:true, cursor:'12' };
+ f.store.data.records = Array.from({length:65}, (_, index) => ({
+  id:'cached-' + index, version:1, text:'Synthetic original', tags:['#Work /Research'],
+  meta:{transcript:{text:'Synthetic transcript match'}}, createdAt:'2026-11-11T00:00:00Z',
+ }));
+ const online = f.account.signedInRequest;
+ f.account.signedInRequest = async () => { throw Object.assign(new Error('Offline'), {status:503}); };
+ const first = await readTagPage({...f,tag:'#Work ',query:'transcript match'});
+ assert.equal(first.source, 'local');
+ assert.equal(first.records.length, 60);
+ assert.ok(first.next_cursor);
+ f.account.signedInRequest = online;
+ const second = await readTagPage({...f,tag:'#Work ',query:'transcript match',cursor:first.next_cursor});
+ assert.equal(second.records.length, 5);
+ assert.equal(new Set([...first.records,...second.records].map(record=>record.id)).size, 65);
+ assert.deepEqual(f.calls, []);
+ f.account.session.expiresAt = new Date(0).toISOString();
+ await assert.rejects(readTagPage({...f,tag:'#Work ',query:'transcript match',cursor:first.next_cursor}), {status:401});
+});

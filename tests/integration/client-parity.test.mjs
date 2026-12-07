@@ -146,7 +146,7 @@ test('synthetic integrated Web ↔ Mac account workspace acceptance ('+engineNam
     const full=await api('/records/'+note.id);assert.equal(full.record.text,exact);assert.equal(full.record.meta.source,'web');assert.equal(app.store.db.prepare('SELECT COUNT(*) AS total FROM runs').get().total,0);
   });
   await step('Mac scoped Notes edits inline to v2; Web inspector retains exact v1 and original bytes',async()=>{
-    assert.ok(note,'capture prerequisite');await close(mac);await mac.getByRole('button',{name:'Tags',exact:true}).click();await mac.getByRole('button',{name:'#parity, 1 notes',exact:true}).click();
+    assert.ok(note,'capture prerequisite');await close(mac);await mac.getByRole('button',{name:'Tags',exact:true}).click();await mac.getByRole('button',{name:'#parity, 1 note',exact:true}).click();
     const card=mac.locator('[data-record="'+note.id+'"]');await card.locator('.record-body').dblclick();
     const source=card.getByRole('button',{name:'Markdown source',exact:true});await source.waitFor();
     if(await source.getAttribute('aria-pressed')==='false')await source.click();
@@ -208,7 +208,7 @@ test('synthetic integrated Web ↔ Mac account workspace acceptance ('+engineNam
     for(const page of [web,mac])await close(page);
   });
   await step('common Chat attaches exact unsent v1, saves no-AI message, restores history and reaction on Mac',async()=>{
-    assert.ok(note,'capture prerequisite');await close(web);await web.getByRole('button',{name:'Tags',exact:true}).click();await web.getByRole('button',{name:'#parity, 1 notes',exact:true}).click();await web.locator('[data-record="'+note.id+'"] [data-card-menu]').click();await web.getByRole('menuitem',{name:'More',exact:true}).click();await web.getByRole('menuitem',{name:'Original and versions',exact:true}).click();await common(web).getByRole('combobox',{name:'Saved version'}).selectOption('1');
+    assert.ok(note,'capture prerequisite');await close(web);await web.getByRole('button',{name:'Tags',exact:true}).click();await web.getByRole('button',{name:'#parity, 1 note',exact:true}).click();await web.locator('[data-record="'+note.id+'"] [data-card-menu]').click();await web.getByRole('menuitem',{name:'More',exact:true}).click();await web.getByRole('menuitem',{name:'Original and versions',exact:true}).click();await common(web).getByRole('combobox',{name:'Saved version'}).selectOption('1');
     const before=(await api('/messages')).messages.length;await common(web).getByRole('button',{name:'Reference in conversation',exact:true}).click();await common(web).locator('.conversation-reference .sent-source').click();await common(web).getByRole('heading',{name:'Source · version 1'}).waitFor();assert.equal(await common(web).locator('.discussion-inspection p').textContent(),exact);await common(web).getByRole('button',{name:'Close details'}).click();assert.equal((await api('/messages')).messages.length,before);
     const message='  Synthetic shared chat 🪷\n\nOriginal version one.  ';await common(web).getByRole('textbox',{name:'Message',exact:true}).fill(message);await common(web).getByRole('button',{name:'Send',exact:true}).click();
     const history=async()=>(await api('/messages')).messages;

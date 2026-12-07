@@ -173,7 +173,7 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
       return citationFromHref(anchor.getAttribute('href'), sourcesFor(message, run));
     },
     loadSource: (source, { signal }) => readCitationSource((path, options) => call(path, options), source, { signal }),
-    onOpenSource: (source,anchor,options) => { if (current()) { const owner=copy(bound),token=epoch;Promise.resolve().then(()=>{if(current(owner,token))return onOriginal({ ...copy(source), identity: owner },anchor,options);}).catch(error => { if (current(owner,token)) announce(error.message, true); }); } }
+    onOpenSource: (source,anchor) => { if (current()) { const owner=copy(bound),token=epoch;Promise.resolve().then(()=>{if(current(owner,token))return onOriginal({ ...copy(source), identity: owner },anchor);}).catch(error => { if (current(owner,token)) announce(error.message, true); }); } }
   });
   const capability = name => typeof capabilities === 'function' ? capabilities()?.[name] : capabilities[name];
   const pinnedDrafts = owner => drafts.forIdentity?.(owner) || drafts;
@@ -1206,7 +1206,7 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
         composer.toolDecisions[intentID] ||= legacy?.approved===approved?legacy:{key:crypto.randomUUID(),approved,argumentsKey,...(confirmation?{noteText:confirmation.text}:{})};const key=composer.toolDecisions[intentID].key;
         await saveDraft();if(!valid())throw problem('conversation_identity','The account changed before this decision was retained.');return key;
       },
-      onOriginal:async (source,opener,options)=>{if(valid())await onOriginal({...source,identity:copy(owner)},opener,options);},
+      onOriginal:async (source,opener)=>{if(valid())await onOriginal({...source,identity:copy(owner)},opener);},
       onRun:async run=>{
         if(!valid())return;
         if(chatPage){citationRuns.set(run.id,run);renderMessages();}

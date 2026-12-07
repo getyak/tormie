@@ -1843,7 +1843,8 @@ import XCTest
     let previewTrigger = app.descendants(matching: .any)["chat-message-" + targetID].buttons["source-preview-trigger"]
     XCTAssertTrue(previewTrigger.waitForExistence(timeout: 6))
     let sourcePreview = app.navigationBars["Sources"]
-    tapOpener(previewTrigger, showing: sourcePreview)
+    previewTrigger.tap()
+    XCTAssertTrue(sourcePreview.waitForExistence(timeout: 6))
     XCTAssertTrue(app.staticTexts["Original · v1"].exists)
     XCTAssertTrue(app.staticTexts["SYNTHETIC quoted version one."].exists)
     XCTAssertFalse(app.staticTexts["SYNTHETIC later version two."].exists)
