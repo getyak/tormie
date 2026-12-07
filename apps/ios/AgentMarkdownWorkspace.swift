@@ -251,6 +251,13 @@ private struct MarkdownFileEditor: View {
                 .textInputAutocapitalization(.never).autocorrectionDisabled().accessibilityLabel("Markdown")
                 .accessibilityIdentifier(document == nil ? "workspace-file-editor" : "agent-workspace-document-editor")
                 .disabled(model.busy)
+                // An empty file left a blank box with no hint that anything belongs there.
+                .overlay(alignment: .topLeading) {
+                  if (model.draft?.text ?? "").isEmpty {
+                    Text("Write Markdown…").font(.system(.body, design: .monospaced)).foregroundStyle(.tertiary)
+                      .padding(.horizontal, 5).padding(.vertical, 8).allowsHitTesting(false)
+                  }
+                }
             } else {
               Text(draft.text.isEmpty ? "No eligible memories." : draft.text).textSelection(.enabled)
                 .accessibilityIdentifier("agent-workspace-document-preview")

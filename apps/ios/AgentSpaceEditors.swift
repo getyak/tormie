@@ -56,7 +56,8 @@ struct AgentSpaceEditorSheet:View {
   case .profile:
    Section("Identity"){TextField("Name",text:$profile.name);if !model.isRemote{TextField("A short introduction",text:$profile.tagline,axis:.vertical).lineLimit(2...4)}}
    if !model.isRemote {
-   Section("Role"){TextEditor(text:$profile.role).frame(minHeight:130).accessibilityLabel("Agent role")}
+   Section("Role"){TextEditor(text:$profile.role).frame(minHeight:130).accessibilityLabel("Agent role")
+    .overlay(alignment:.topLeading){if profile.role.isEmpty{Text("What this agent is here to do.").foregroundStyle(.tertiary).padding(.horizontal,5).padding(.vertical,8).allowsHitTesting(false)}}}
    Section("Companion"){Picker("Appearance",selection:$profile.pose){Text("Here").tag("idle");Text("Hello").tag("wave");Text("Resting").tag("rest");Text("Thinking").tag("thinking")}}
    }
   case .soul,.prompt:
