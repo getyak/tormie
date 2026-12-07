@@ -255,3 +255,38 @@ test('selected feedback keeps post-ASR version and independent receipts through 
  })));
  assert.deepEqual(calls[1],calls[2]);assert.notEqual(calls[0].key,calls[1].key);
 });
+
+test('automatic voice transcription keeps live previews local and sends a typed reply against the original revision', async t => {
+ const identity={origin:'https://synthetic.example.invalid',userId:crypto.randomUUID(),generation:1};
+ let queue, saved;
+ const drafts=new WorkspaceDrafts({getIdentity:()=>identity,adapter:{
+  read:async()=>structuredClone(queue),
+  save:async(_,value)=>{queue=structuredClone(value);},
+ }});
+ const calls=[],events=[];
+ const delivery=WorkspaceDelivery({drafts,getIdentity:()=>identity,onChange:event=>events.push(event),request:async(path,{body,headers})=>{
+  calls.push({path,body});
+  if(path==='/assets')return {asset:{id:crypto.randomUUID(),filename:'original.wav',mime_type:body.type,size_bytes:body.size,sha256:headers['X-Content-SHA256']}};
+  if(path==='/records'){
+   saved={...body,version:1,user_id:identity.userId};
+   return {record:saved};
+  }
+  if(path.endsWith('/feedback'))return {run:{id:crypto.randomUUID()}};
+  if(path==='/privacy')return {user_id:identity.userId,voice_transcription:true};
+  if(path.endsWith('/transcription'))return {record:saved,job:{id:crypto.randomUUID()}};
+  throw new Error('Unexpected fixture request '+path);
+ }});
+ t.after(()=>delivery.dispose());
+ const {id}=await delivery.enqueueRecord({body:{text:'Typed original.'},askFeedback:true,
+  media:[{filename:'original.wav',blob:new Blob(['Synthetic audio.'],{type:'audio/wav'}),
+   transcriptionRequested:true,automaticTranscription:true,transcriptionConsentPending:true,liveCaption:'Live words.'}],
+ });
+ await delivery.flush();
+ assert.deepEqual(calls.map(call=>call.path),['/assets','/records','/records/'+id+'/feedback','/privacy','/records/'+id+'/transcription']);
+ assert.equal(saved.text,'Typed original.');
+ assert.equal(JSON.stringify(calls).includes('Live words.'),false);
+ assert.equal(calls[2].body.include_transcript,undefined);
+ assert.equal(calls[2].body.expected_version,1);
+ assert.equal(events.find(event=>event.type==='saved').item.voicePreview,'Live words.');
+ assert.deepEqual(await delivery.list(),[]);
+});

@@ -121,7 +121,7 @@ export function WorkspaceDelivery({ drafts, request, getIdentity, supportsTypedR
       const asset = uploaded?.sha256 === sha256 && uploaded?.size_bytes === bytes.byteLength ? uploaded : null;
       originals.push({ id: UUID.test(item.id || '') ? item.id : uuid(), key: item.key || uuid(), filename: item.filename.slice(0,512), mime, sha256, blob: new Blob([bytes], { type: mime }), asset,
         transcript: item.transcript?.derived === true && typeof item.transcript.text === 'string' ? { text: item.transcript.text, provider: String(item.transcript.provider || ''), derived: true } : null,
-        transcriptionRequested:item.transcriptionRequested===true,transcriptionKey:item.transcriptionKey||uuid(),transcriptionAdmitted:false,recordID: uuid(), recordKey: uuid(), recordBody: null, record: null });
+        transcriptionRequested:item.transcriptionRequested===true,...(item.automaticTranscription===true?{automaticTranscription:true,transcriptionConsentPending:item.transcriptionConsentPending===true}:{}),transcriptionKey:item.transcriptionKey||uuid(),transcriptionAdmitted:false,recordID: uuid(), recordKey: uuid(), recordBody: null, record: null });
     }
     return originals;
   }
@@ -146,6 +146,9 @@ export function WorkspaceDelivery({ drafts, request, getIdentity, supportsTypedR
       throw fail('delivery_reply','Choose a saved card reply and the account Main conversation.');
     if(kind === 'message' && (body.sources || []).length + (input.media || []).length > 20) throw fail('delivery_source_limit','Use at most 20 references and original attachments in one message. Your draft is retained.');
     const originals = await mediaValues(input.media || []); ensure(bound);
+    // Live words only bridge local rendering. They are never written into the delivery body or Agent context.
+    const voicePreview = kind === 'record' ? (input.media || []).filter(m => m.automaticTranscription === true && typeof m.liveCaption === 'string')
+      .map(m => m.liveCaption.trim()).filter(Boolean).join('\n\n').slice(0, 12000) : '';
     if (!body.text.trim() && !originals.length && !(body.assets || []).length && !(body.sources || []).length) throw fail('delivery_empty', 'Add words or an original file.');
     if (kind === 'record') {
       body.captured_at ||= new Date().toISOString();
@@ -171,10 +174,10 @@ export function WorkspaceDelivery({ drafts, request, getIdentity, supportsTypedR
     const feedbackAgents=kind==='record'&&Array.isArray(input.feedbackAgents)?[...new Set(input.feedbackAgents)]:[];
     if(feedbackAgents.length>8||feedbackAgents.some(id=>id!=='tormie'&&!UUID.test(id)))throw fail('delivery_agent','Choose at most eight valid Agents.');
     const organizeInLibrary = kind === 'record' && input.organizeInLibrary === true && body.kind === 'text' && !!body.text.trim() && !body.assets.length && !originals.length;
-    const fingerprint = hex(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify({ body, media: originals.map(m => [m.id,m.key,m.filename,m.mime,m.sha256,m.transcript,m.transcriptionRequested]), askFeedback: !!input.askFeedback,...(feedbackAgents.length?{feedbackAgents}:{}),...(organizeInLibrary?{organizeInLibrary}:{}),...(restrictedMessage?{restrictedMessage}:{}) }))));
+    const fingerprint = hex(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify({ body, media: originals.map(m => [m.id,m.key,m.filename,m.mime,m.sha256,m.transcript,m.transcriptionRequested,...(m.automaticTranscription?['automatic',m.transcriptionConsentPending]:[])]), askFeedback: !!input.askFeedback,...(feedbackAgents.length?{feedbackAgents}:{}),...(organizeInLibrary?{organizeInLibrary}:{}),...(restrictedMessage?{restrictedMessage}:{}) }))));
     const legacyFingerprint=hex(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify({body,media:originals.map(m=>[m.id,m.key,m.filename,m.mime,m.sha256,m.transcript]),askFeedback:!!input.askFeedback}))));
     const key = input.key || input.idempotencyKey || uuid();
-    const item = { id: body.id, key, kind, owner: bound, body, ...(restrictedMessage?{restrictedMessage}:{}), ...(organizeInLibrary?{organizeInLibrary}:{}), ...(body.card_context && input.draftScope?{draftScope:input.draftScope}:{}), ...(kind === 'message' && input.automaticRetry ? {automaticRetry:true,retryAt:Date.now()} : {}), media: originals, fingerprint, askFeedback: kind === 'record' && input.askFeedback === true,...(feedbackAgents.length?{feedbackAgents}:{}), feedbackKey: uuid(), transcriptionKey:uuid(),stage: 'pending', status: 'queued', createdAt: new Date().toISOString(), sequence: 0, error: null };
+    const item = { id: body.id, key, kind, owner: bound, body, ...(restrictedMessage?{restrictedMessage}:{}), ...(organizeInLibrary?{organizeInLibrary}:{}), ...(body.card_context && input.draftScope?{draftScope:input.draftScope}:{}), ...(kind === 'message' && input.automaticRetry ? {automaticRetry:true,retryAt:Date.now()} : {}), media: originals, ...(voicePreview?{voicePreview}:{}), fingerprint, askFeedback: kind === 'record' && input.askFeedback === true,...(feedbackAgents.length?{feedbackAgents}:{}), feedbackKey: uuid(), transcriptionKey:uuid(),stage: 'pending', status: 'queued', createdAt: new Date().toISOString(), sequence: 0, error: null };
     const receipt = await change(bound, state => {
       ensure(bound);
       const prior = state.items.find(value => value.id === item.id);
@@ -289,7 +292,18 @@ export function WorkspaceDelivery({ drafts, request, getIdentity, supportsTypedR
         }
       }
       if (item.kind === 'record' && (item.askFeedback||item.media.some(m=>m.transcriptionRequested))) {
-        item = await update(bound, item.id, value => ({ ...value, stage: value.media.some(m=>m.transcriptionRequested)?'transcription':'feedback', status: 'queued', media:[],transcriptionBody:value.media.some(m=>m.transcriptionRequested)?{expected_version:result.record.version,asset_ids:[...new Set(value.media.filter(m=>m.transcriptionRequested).map(m=>m.asset.id))]}:null, receipt: result, error: null }));
+        const selected = item.media.filter(original => original.transcriptionRequested);
+        // Default voice capture grants transcription only. An explicit typed reply
+        // still uses the saved original version and cannot inherit automatic voice text.
+        const transcriptionAfterFeedback = item.askFeedback && selected.some(original => original.automaticTranscription);
+        const transcriptionBody = selected.length ? { expected_version: result.record.version, asset_ids: [...new Set(selected.map(original => original.asset.id))] } : null;
+        item = await update(bound, item.id, value => ({ ...value,
+          stage: transcriptionBody && !transcriptionAfterFeedback ? 'transcription' : 'feedback', status: 'queued', media:[],
+          transcriptionBody, ...(transcriptionAfterFeedback ? { transcriptionAfterFeedback } : {}),
+          ...(selected.length && selected.every(original => original.automaticTranscription) ? { automaticVoiceRequest: true } : {}),
+          ...(selected.some(original => original.transcriptionConsentPending) ? { transcriptionConsentPending: true } : {}),
+          receipt: result, error: null,
+        }));
         notify(bound, { type: 'saved', item, receipt: result });
       } else {
         await update(bound, item.id, () => null);
@@ -298,7 +312,21 @@ export function WorkspaceDelivery({ drafts, request, getIdentity, supportsTypedR
     }
     if(item.stage==='transcription'){
       if(!item.transcriptionBody||!item.transcriptionKey)throw fail('delivery_transcription_selection','Originals saved. Review the selected originals before requesting transcription.');
-      const admitted=await call(bound,controller,'/records/'+item.id+'/transcription',{method:'POST',body:item.transcriptionBody,idempotencyKey:item.transcriptionKey});
+      let admitted;
+      try {
+        if (item.transcriptionConsentPending) {
+          const privacy = await call(bound,controller,'/privacy',{});
+          if (privacy?.user_id !== bound.userId || privacy.voice_transcription !== true)
+            throw fail('voice_consent_required','Enable transcription in Settings → Privacy.');
+        }
+        admitted=await call(bound,controller,'/records/'+item.id+'/transcription',{method:'POST',body:item.transcriptionBody,idempotencyKey:item.transcriptionKey});
+      } catch (error) {
+        // The service still owns the consent decision if authorization was slow
+        // or changed between recording and Save. The original is already saved.
+        if (!item.automaticVoiceRequest || error.code !== 'voice_consent_required') throw error;
+        await update(bound,item.id,()=>null);
+        return;
+      }
       if(admitted.record?.id!==item.id||!admitted.job?.id)throw fail('delivery_transcription_ack','Original saved. Transcription admission was not confirmed.');
       notify(bound,{type:'transcription',item,receipt:admitted});
       if(!item.askFeedback){await update(bound,item.id,()=>null);return;}
@@ -324,7 +352,10 @@ export function WorkspaceDelivery({ drafts, request, getIdentity, supportsTypedR
       if(item.feedbackAgents?.length)item=await update(bound,item.id,value=>({...value,feedbackDone:[...(value.feedbackDone||[]),agent]}));
       notify(bound, { type: 'feedback', item, receipt: feedback });
     }
-    await update(bound, item.id, () => null);
+    if (item.transcriptionAfterFeedback) {
+      const next = await update(bound, item.id, value => ({ ...value, stage: 'transcription', askFeedback: false, transcriptionAfterFeedback: false }));
+      if (next) await deliver(bound, controller, next);
+    } else await update(bound, item.id, () => null);
   }
   const confirmedBusy = error => Number(error?.status)===409 && error?.code==='conversation_busy';
   const permanent = error => confirmedBusy(error) || [400,404,413,422].includes(Number(error?.status)) || ['card_context_changed','card_version_choice_required','context_revision_conflict','space_version_conflict','ai_consent_required','reply_unavailable','typed_reply_unsupported','invalid_sources','invalid_source_quote','source_version_missing','note_edit_target_changed','note_edit_unsupported','invalid_message','record_too_large','invalid_kind','invalid_assets','invalid_meta','invalid_time','idempotency_conflict','record_exists'].includes(error?.code);
