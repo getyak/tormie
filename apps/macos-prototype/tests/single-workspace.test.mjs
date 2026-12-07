@@ -4,8 +4,9 @@ import {chromium} from 'playwright';
 import {fixture} from './helpers/mac-surface.mjs';
 
 test('a signed-in Mac mounts the account workspace before remote capabilities arrive', async t => {
- const {page,state}=await fixture(t,chromium,{signedIn:true,native:true});
+ const {page,state}=await fixture(t,chromium,{signedIn:true,native:true,openCapture:false});
  assert.equal(await page.locator('#app.common-desktop-root').count(),1);
+ await page.getByRole('button',{name:'Write a note',exact:true}).waitFor();
  await page.locator('#sidebar-nav-records').evaluate(node=>{window.initialNotesButton=node;});
  await page.evaluate(next=>window.emitSyntheticState({...next,account:{...next.account,capabilities:{desktop_application:true}}}),state);
  assert.equal(await page.locator('#sidebar-nav-records').evaluate(node=>node===window.initialNotesButton),true);

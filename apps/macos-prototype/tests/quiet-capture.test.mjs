@@ -41,7 +41,7 @@ test('Mac Notes reveals its tools on demand and restores the same draft',async t
 });
 
 test('External capture is separately retained and stays a draft until Save',async t=>{
- const {page,state,drafts,errors}=await fixture(t,webkit,{signedIn:true,native:true,desktop:true,init:()=>{
+ const {page,state,drafts,errors}=await fixture(t,webkit,{signedIn:true,native:true,desktop:true,initScript:()=>{
   window.captureBridge={pending:null,acknowledgments:[]};
   Object.defineProperty(window,'webkit',{configurable:true,value:{messageHandlers:{tormie:{postMessage(message){
    const bridge=window.captureBridge;

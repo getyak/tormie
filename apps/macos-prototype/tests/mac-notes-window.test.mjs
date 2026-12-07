@@ -30,7 +30,8 @@ const cards=page=>page.evaluate(()=>{
     lastId:nodes[nodes.length-1]?.dataset.record||null,
     visibleId:first?.dataset.record||null,
     visibleOffset:first?Math.round(first.getBoundingClientRect().top-top):null,
-    scrollTop:Math.round(scroller.scrollTop)
+    scrollTop:Math.round(scroller.scrollTop),
+    scrollHeight:scroller.scrollHeight
   };
 });
 const has=page=>id=>page.evaluate(value=>!!document.querySelector('.records-list [data-record="'+value+'"]'),id);
@@ -58,10 +59,17 @@ for(const engine of [chromium,webkit])test(`${engine.name()}: a long account kee
   // screen must never be the one that disappears.
   let previous=await cards(page);
   let reveals=0;
-  for(let round=0;round<80&&previous.firstId!==records[0].id;round++){
+  const scrollStep=900;
+  // Card heights vary by browser and fonts. Budget the distance through all
+  // loaded notes, including the cards prepended when each window rebuilds.
+  const maxScrolls=Math.ceil(bottom.scrollHeight*TOTAL/(WINDOW_TOTAL*scrollStep))+4;
+  for(let round=0;round<maxScrolls&&previous.firstId!==records[0].id;round++){
     const visible=previous.visibleId;
-    await page.evaluate(()=>{const scroller=document.querySelector('[data-desktop-feed]');scroller.scrollTop=Math.max(0,scroller.scrollTop-900);});
-    await page.waitForTimeout(80);
+    await page.evaluate(async step=>{
+      const scroller=document.querySelector('[data-desktop-feed]');
+      scroller.scrollTop=Math.max(0,scroller.scrollTop-step);
+      await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+    },scrollStep);
     const now=await cards(page);
     if(now.firstId!==previous.firstId){
       reveals++;
