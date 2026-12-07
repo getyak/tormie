@@ -121,12 +121,12 @@
  .shell .inspector .reply-actions { margin-top:2px; }
  .shell .inspector .insight-start { margin:10px auto; }
 }
-.desktop-local-chat { min-width:0; min-height:0; width:100%; height:100%; overflow:auto; background:var(--field); }
-.desktop-local-chat > .inspector.agent-chat { position:relative; inset:auto; width:100%; max-width:none; height:100%; box-shadow:none; border:0; background:var(--field); }
-.desktop-local-chat .reply-wrap { background:var(--field); }
-.desktop-local-chat .inspector-heading { padding:12px clamp(12px,3vw,24px); }
-.desktop-local-chat .discussion-header { flex-wrap:wrap; gap:8px; }
-.desktop-local-chat .discussion-identity { margin-inline-end:auto; }
+.desktop-local-pane { min-width:0; min-height:0; width:100%; height:100%; overflow:auto; background:var(--field); }
+.desktop-local-pane > .inspector.agent-chat { position:relative; inset:auto; width:100%; max-width:none; height:100%; box-shadow:none; border:0; background:var(--field); }
+.desktop-local-pane .reply-wrap { background:var(--field); }
+.desktop-local-pane .inspector-heading { padding:12px clamp(12px,3vw,24px); }
+.desktop-local-pane .discussion-header { flex-wrap:wrap; gap:8px; }
+.desktop-local-pane .discussion-identity { margin-inline-end:auto; }
 .local-chat-research { font-size:13px; margin:0 0 5px; }
 [data-local-notes-actions] { display:flex; flex-wrap:wrap; gap:8px; }
 .desktop-cleanup { width:min(640px,calc(100% - 32px)); max-height:80vh; padding:18px; color:var(--ink); background:var(--paper,#fff); border:1px solid var(--hairline); border-radius:14px; }
@@ -137,3 +137,8 @@
 .desktop-cleanup article p { white-space:pre-wrap; overflow-wrap:anywhere; max-height:12em; overflow:auto; }
 .desktop-cleanup dl { display:grid; grid-template-columns:max-content 1fr; gap:4px 12px; font-size:13px; }
 .desktop-cleanup dd { margin:0; }
+
+.desktop-local-pane[data-local-view="records"] { display:flex; }
+.desktop-local-pane[data-local-view="records"] > .records-pane { flex:1; min-width:0; }
+.desktop-local-pane[data-local-view="records"] > .inspector { position:relative; inset:auto; flex:0 1 400px; min-width:280px; }
+.desktop-local-pane[hidden] { display:none; }

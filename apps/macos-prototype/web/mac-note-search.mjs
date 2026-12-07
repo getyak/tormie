@@ -72,7 +72,7 @@ export function createMacNoteSearch({getOwner,getCached,getCacheRevision,localPa
     }
   }
 
-  function open({account,tag,captureRange={},getTrigger,onReference,toggle = false,returnFocus = document.activeElement}) {
+  function open({account,tag,captureRange={},getTrigger,onReference,mount,toggle = false,returnFocus = document.activeElement}) {
     if (session?.owner===getOwner() && session.account===account) {
       session.setCaptureRange(captureRange);
       if (toggle) close(!returnFocus || session.panel.contains(returnFocus));
@@ -81,7 +81,7 @@ export function createMacNoteSearch({getOwner,getCached,getCacheRevision,localPa
     }
     close(false);
     let range={from:captureRange.from||'',before:captureRange.before||'',sort:captureRange.sort||'newest'};
-    const slot = document.getElementById('mac-note-search-slot');
+    const slot = mount ?? document.getElementById('mac-note-search-slot');
     if (!slot) return;
     const panel = document.createElement('section');
     panel.id = 'mac-note-search-panel';
