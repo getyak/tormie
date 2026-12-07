@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {webkit} from 'playwright';
+import {chromium} from 'playwright';
 import {fixture} from './helpers/mac-surface.mjs';
 
 test('a signed-in Mac mounts the account workspace before remote capabilities arrive', async t => {
- const {page,state}=await fixture(t,webkit,{signedIn:true,native:true});
+ const {page,state}=await fixture(t,chromium,{signedIn:true,native:true});
  assert.equal(await page.locator('#app.common-desktop-root').count(),1);
  await page.locator('#sidebar-nav-records').evaluate(node=>{window.initialNotesButton=node;});
  await page.evaluate(next=>window.emitSyntheticState({...next,account:{...next.account,capabilities:{desktop_application:true}}}),state);
@@ -12,7 +12,7 @@ test('a signed-in Mac mounts the account workspace before remote capabilities ar
 });
 
 test('Mac-local pages and chats keep the same account workspace mounted', async t => {
- const {page,state}=await fixture(t,webkit,{signedIn:true,native:true,desktop:true});
+ const {page,state}=await fixture(t,chromium,{signedIn:true,native:true,desktop:true});
  await page.locator('#sidebar-nav-records').evaluate(node=>{window.initialNotesButton=node;});
  async function checkShell() {
   assert.equal(await page.locator('#app.common-desktop-root').count(),1);
