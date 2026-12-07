@@ -162,7 +162,10 @@ struct ChatToolCard:View {
    }.controlSize(.large)
   } else if let saved=request.savedNote {
    Text("Saved to Notes").font(.headline)
+   // The conversation list applies .buttonStyle(.plain), which left this action as plain
+   // body text. It now carries the same bordered language as the card's other decisions.
    Button("Open saved note") {showSavedNote=true}
+    .buttonStyle(.bordered).tint(liveGreen).controlSize(.large)
     .sheet(isPresented:$showSavedNote) {LiveSourceSheet(store:store,source:saved,referencedAssets:[],presentedFromChat:true)}
   } else {
    Text(request.status=="denied" ? "Note cancelled" : request.statusLabel).font(.headline)

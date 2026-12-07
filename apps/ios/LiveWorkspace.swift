@@ -589,6 +589,10 @@ struct AccountWorkspace: View {
             if !store.selectingMessages {
               LiveMessageComposer(store: store, chatVoice: chatVoice, setupAssistant: setupAssistant, isActive: tab == 1,
                 maximumVoiceHeight: chatVoiceHeight).padding(.vertical, 8)
+                // Opaque, like the records dock: the list viewport reaches the bottom of the
+                // screen, so messages stayed readable through the input bar and in the
+                // home-indicator area below it.
+                .background { conversationCanvas.ignoresSafeArea(.container, edges: .bottom) }
             }
           }
           .padding(.top, workspaceHeaderHeight)
@@ -635,7 +639,9 @@ struct AccountWorkspace: View {
     return try await store.recordPhotoBytes(asset, owner: owner)
   }
   private var workspacePresentation: some View {
-    workspaceNavigation.tint(liveInk)
+    // Every sheet already tints its actions liveGreen; the workspace was the one surface on
+    // near-black, which left unstyled buttons, links and alert actions reading as body text.
+    workspaceNavigation.tint(liveGreen)
     .overlay(alignment: .bottom) {
       RecordTrashFeedback(store: store, onOpenTrash: { sheet = .trash }).padding(.horizontal, 16).padding(.bottom, 82)
     }
@@ -2262,7 +2268,9 @@ private struct LiveAssistantBubble: View {
           Text(error).font(.footnote).foregroundStyle(.red)
             .fixedSize(horizontal: false, vertical: true)
           if store.failedReplyMessage(runID) != nil {
-            Button("Edit message text") { store.editFailedReply(runID) }.font(.footnote).frame(minHeight: 44)
+            // The list's .buttonStyle(.plain) leaves this as a caption, so the tint carries it.
+            Button("Edit message text") { store.editFailedReply(runID) }
+              .font(.footnote.weight(.semibold)).foregroundStyle(liveGreen).frame(minHeight: 44)
           }
         } else {
         HStack(spacing: 8) {

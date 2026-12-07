@@ -22,8 +22,11 @@ struct RecordTrashFeedback: View {
       if let notice = store.recordTrashNotice, notice.owner == store.state?.identity {
         ViewThatFits(in: .horizontal) {
           HStack(spacing: 12) { notificationText; undo(notice) }
-          VStack(alignment: .leading, spacing: 6) { notificationText; undo(notice) }
+          // The one-line form needs 382pt and the banner is 361pt wide, so the words wrap
+          // and Undo keeps the trailing edge instead of hanging under them on its own line.
+          HStack(spacing: 12) { notificationText; Spacer(minLength: 0); undo(notice) }
         }.padding(.horizontal, 16).padding(.vertical, 10)
+          .frame(maxWidth: .infinity, alignment: .leading)
           .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
           .accessibilityElement(children: .contain)
           .accessibilityIdentifier("record-deleted-notification")
