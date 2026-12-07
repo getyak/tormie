@@ -202,6 +202,12 @@ function createPhotoViewer({root,host,current,onInspect,onPreviewReady}){
 }
 
 export function createDesktopNotes({root,titleRoot,searchRoot,getDraftRoot=()=>null,host,onDiscuss=()=>{},onAskAI=()=>{},onReference=onDiscuss,onOriginal=()=>{},onDismissSearch=()=>false,onRelated=()=>{},onShare=()=>{},onLibrary=()=>{},onAnnotate=()=>{},onReminder=()=>{},onWork=()=>{},onTagScope=()=>{},onError=()=>{}}){
+ const voicePreviews = new Map();
+ function rememberVoicePreview(id,text){
+  if(!text)return;
+  voicePreviews.set(id,text);
+  if(voicePreviews.size>50)voicePreviews.delete(voicePreviews.keys().next().value);
+ }
  const owner=identityKey(workspaceIdentity(host.getIdentity())),identity=()=>identityKey(workspaceIdentity(host.getIdentity()));let disposed=false,composing=false,pendingRender=false,pins={},searchTimer,localRecords=new Map(),work=[];
  let workSerial=0,workFlight=false,workRefreshQueued=false,workRange='';
  const current=()=>!disposed&&identity()===owner;
@@ -369,6 +375,7 @@ export function createDesktopNotes({root,titleRoot,searchRoot,getDraftRoot=()=>n
    workForceQueued||=force;
    return;
   }
+
   const bounds=scroller.getBoundingClientRect();
   const ids=[];
   for(let index=firstCardAfter(bounds.top-200);index<list.children.length&&ids.length<50;index++){
@@ -683,7 +690,11 @@ export function createDesktopNotes({root,titleRoot,searchRoot,getDraftRoot=()=>n
   const pendingMedia=note.pendingAttachments?`<p>${note.pendingAttachments} ${note.pendingAttachments===1?'attachment':'attachments'} saved on this device</p>`:'';
   const media=editing?'':`<div class="record-media">${readingMediaMarkup(note)}</div>`;
   const photoFirst=mac&&!editing&&note.assets?.some(asset=>String(asset.mime_type||'').startsWith('image/'));
-  const writing=editing?'':`${derivedRecordBody(note)?'<small>Derived transcript</small>':''}${desktopMarkdown(note.text,{id:note.id,tags:note.tags||[]})}${voiceRecordMarkup(note,{matchLocalOriginals:true})}${pendingMedia}`;
+  const finalTranscript=derivedRecordBody(note)||note.meta?.transcript?.text;
+  if(finalTranscript)voicePreviews.delete(note.id);
+  const provisional=!finalTranscript&&(note.captureVoicePreview||voicePreviews.get(note.id));
+  const caption=provisional?`<section class="voice-transcript capture-voice-preview" aria-label="Live transcript preview"><small>Live preview</small><div>${esc(provisional)}</div></section>`:'';
+  const writing=editing?'':`${derivedRecordBody(note)?'<small>Derived transcript</small>':''}${desktopMarkdown(note.text,{id:note.id,tags:note.tags||[]})}${caption}${voiceRecordMarkup(note,{matchLocalOriginals:true})}${pendingMedia}`;
   const content=editing?inline.markup(note.id)+`<div class="record-media desktop-edit-originals" aria-label="Saved attachments">${mediaMarkup(note,true)}</div>`:
    `<div class="record-body note-markdown">${photoFirst?media+'<div class="mac-note-copy">'+writing+'</div>':writing+media}</div>
     ${hasDraft?'<button type="button" class="text-button" data-resume-inline-edit="'+id+'">Resume edit</button>':''}${libraryMarkup(note)}${workMarkup(note)}`;
@@ -712,7 +723,7 @@ export function createDesktopNotes({root,titleRoot,searchRoot,getDraftRoot=()=>n
    note.text,assets,
    note.tags,note.pendingSync?1:0,note.pendingFailure?1:0,note.pendingAttachments||0,
    derivedRecordBody(note)?1:0,note.derivedTranscript?1:0,note.meta?.text_layer||'',
-   note.meta?.transcript,
+   note.meta?.transcript,note.captureVoicePreview||voicePreviews.get(note.id),
    note.meta?.capture_context?JSON.stringify(note.meta.capture_context):'',
    note.library_organization?JSON.stringify(note.library_organization):'',
    flags
@@ -1242,6 +1253,7 @@ export function createDesktopNotes({root,titleRoot,searchRoot,getDraftRoot=()=>n
  };
  async function saved(note,receipt){
   if(!current()||!note)return;
+  rememberVoicePreview(note.id,note.captureVoicePreview||receipt?.captureVoicePreview);
   if(receipt?.organization){
    libraryReceipts.set(note.id,{version:note.version,organization:receipt.organization});
    if(libraryReceipts.size>50)libraryReceipts.delete(libraryReceipts.keys().next().value);
@@ -1308,6 +1320,7 @@ export function createDesktopNotes({root,titleRoot,searchRoot,getDraftRoot=()=>n
   pending(records){
    if(!current())return;
    const next=new Map(records.map(note=>[note.id,note]));
+   for(const note of records)rememberVoicePreview(note.id,note.captureVoicePreview);
    // Keep playback attached while resolving a save drained by another window.
    const confirming=[];
    for(const [id,note] of new Map([...localRecords,...outboxRecords])){
@@ -1322,9 +1335,9 @@ export function createDesktopNotes({root,titleRoot,searchRoot,getDraftRoot=()=>n
    for(const note of confirming)void confirmDeviceAudio(note);
   },
   refreshWork,remove(id){
-   localRecords.delete(id);outboxRecords.delete(id);
+   localRecords.delete(id);outboxRecords.delete(id);workChecked.delete(id);
    if(newCapture?.id===id){newCapture=null;newNoteID=null;viewNewNoteID=null;}
-   recoveredRecords.delete(id);feed.remove(id);
+   recoveredRecords.delete(id);voicePreviews.delete(id);feed.remove(id);
   },restored:()=>feed.refresh(),snapshot:()=>feed.snapshot(),
   searchScope:()=>({query:searchQuery(),tag:feed.summary().tag,...captureRange()}),
   dispose(){

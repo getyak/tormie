@@ -138,6 +138,40 @@ test('native account capture keeps infrequent tools reachable in a compact windo
   assert.deepEqual(errors,[]);
 });
 
+test('the Mac editor cross discards the active recording and preserves the typed draft', async t => {
+  const {page,errors}=await fixture(t,webkit,{signedIn:true,desktop:true,native:true,openCapture:true});
+  const capture=page.getByRole('region',{name:'Capture a note'});
+  const editor=capture.getByRole('textbox',{name:'New record',exact:true});
+  await editor.fill('Synthetic draft beside the microphone.');
+  await page.evaluate(()=>{
+    window.syntheticMicrophoneStops=0;
+    Object.defineProperty(navigator,'mediaDevices',{value:{
+      getUserMedia:async()=>({getTracks:()=>[{stop(){window.syntheticMicrophoneStops++;}}]}),
+    }});
+    window.MediaRecorder=class {
+      state='inactive';
+      mimeType='audio/webm';
+      start(){this.state='recording';}
+      stop(){
+        this.state='inactive';
+        queueMicrotask(()=>{
+          this.ondataavailable({data:new Blob(['Synthetic original bytes'])});
+          this.onstop();
+        });
+      }
+    };
+  });
+  await capture.getByRole('button',{name:'Record voice',exact:true}).click();
+  await capture.getByRole('button',{name:'Finish recording',exact:true}).waitFor();
+  await page.getByRole('button',{name:'Close editor',exact:true}).click();
+  await editor.waitFor({state:'hidden'});
+  await page.getByRole('button',{name:'New note',exact:true}).click();
+  assert.equal(await editor.innerText(),'Synthetic draft beside the microphone.');
+  assert.equal(await capture.locator('.capture-audio-draft').count(),0);
+  assert.ok(await page.evaluate(()=>window.syntheticMicrophoneStops)>0);
+  assert.deepEqual(errors,[]);
+});
+
 test('Mac draft recovery stays usable above the pinned writer',async t=>{
   const {page,state,drafts,errors}=await fixture(t,webkit,{signedIn:true,desktop:true,native:true,openCapture:false});
   const {origin,userId,workspaceKey}=state.account;

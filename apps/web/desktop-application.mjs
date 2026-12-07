@@ -138,7 +138,7 @@ function mountDesktopApplication({root,host}){
   composeButton.addEventListener('click',()=>void focusCapture().catch(report),{signal:events.signal});
   composePanel.querySelector('.mac-composer-close').addEventListener('click',async()=>{
    try{
-    await capture.prepareClose();
+    await capture.prepareClose({discardRecording:true});
     if(!current()||!notesPane.hasAttribute('data-composer-open'))return;
     const restoreFocus=composePanel.contains(document.activeElement);
     setComposerOpen(false);

@@ -829,6 +829,175 @@ test('recording has an explicit finish and keeps Save disabled until the origina
  await page.getByRole('button',{name:'Finish recording',exact:true}).click();await page.waitForFunction(()=>!document.querySelector('[data-capture-save]').disabled);
  assert.equal(await input.inputValue(),'Synthetic microphone caption');
 });
+test('holding the microphone keeps a compact playable draft on release and the crosses discard only audio', async t => {
+ const {page,context,calls}=await current(t,{count:2});
+ await context.grantPermissions(['microphone']);
+ const input=await sourceInput(page);
+ await input.fill('Synthetic voice caption');
+ const mic=page.getByRole('button',{name:'Record audio',exact:true});
+ const panel=page.locator('.capture-recording-panel');
+ const media=page.locator('[data-capture-media]');
+ const row=media.locator('.capture-audio-draft');
+ const startHold=async()=>{
+  await mic.scrollIntoViewIfNeeded();
+  const box=await mic.boundingBox();
+  const footer=page.locator('.capture-footer');
+  const before=await footer.boundingBox();
+  await page.mouse.move(box.x+box.width/2,box.y+box.height/2);
+  await page.mouse.down();
+  await page.locator('.capture-voice-slot[data-state="held"]').waitFor();
+  await panel.locator('[data-recording-clock]').filter({hasText:/^0:0[1-9]$/}).waitFor();
+  const after=await footer.boundingBox();
+  const finish=await panel.getByRole('button',{name:'Finish recording',exact:true}).boundingBox();
+  assert.ok(Math.abs(after.y-before.y)<1&&Math.abs(after.height-before.height)<1,'recording keeps the writing surface fixed');
+  assert.ok(Math.abs(finish.x+finish.width/2-box.x-box.width/2)<1,'the stop control stays under the original pointer');
+ };
+ await startHold();
+ await page.mouse.up();
+ const play=row.getByRole('button',{name:'Play original audio',exact:true});
+ await play.waitFor();
+ await panel.waitFor({state:'hidden'});
+ const audio=await row.locator('audio').elementHandle();
+ await play.click();
+ await page.waitForFunction(audio=>audio.currentTime>0,audio);
+ assert.doesNotMatch(await row.innerText(),/voice-[0-9a-f-]+\.|Download original|Create transcript/);
+ assert.equal(await media.locator('.capture-status-sr').evaluate(el=>el.getBoundingClientRect().height),1);
+ const options=row.getByRole('button',{name:'Audio options',exact:true});
+ await options.press('Enter');
+ await row.getByRole('button',{name:'Download original',exact:true}).or(row.getByRole('link',{name:'Download original',exact:true})).waitFor();
+ await row.getByRole('button',{name:'Transcribe after saving',exact:true}).click();
+ await row.locator('.capture-audio-actions').waitFor({state:'hidden'});
+ assert.equal(await options.getAttribute('aria-expanded'),'false');
+ assert.equal(await row.getAttribute('data-transcription-requested'),'');
+ assert.equal(await audio.evaluate(el=>el===document.querySelector('.capture-audio-draft audio')),true);
+ await page.setViewportSize({width:390,height:760});
+ const bounds=await row.boundingBox();
+ assert.ok(bounds.x>=0&&bounds.x+bounds.width<=390);
+ const remove=await row.getByRole('button',{name:'Remove audio',exact:true}).boundingBox();
+ assert.ok(bounds.height<60&&Math.abs(remove.y-(await options.boundingBox()).y)<2,'the playback and actions fit one row');
+ await startHold();
+ const cancel=panel.getByRole('button',{name:'Cancel recording',exact:true});
+ const box=await cancel.boundingBox();
+ await page.mouse.move(box.x+box.width/2,box.y+box.height/2);
+ assert.equal(await cancel.getAttribute('data-armed'),'');
+ await page.mouse.up();
+ await panel.waitFor({state:'hidden'});
+ assert.equal(await row.count(),1,'release over the cross does not keep another clip');
+ await mic.click();
+ await panel.getByRole('button',{name:'Finish recording',exact:true}).waitFor();
+ await cancel.click();
+ await panel.waitFor({state:'hidden'});
+ assert.equal(await row.count(),1,'cancel during recording leaves the earlier attachment');
+ await row.getByRole('button',{name:'Remove audio',exact:true}).click();
+ await row.waitFor({state:'detached'});
+ assert.equal(await input.inputValue(),'Synthetic voice caption');
+ assert.equal(calls.filter(call=>call.method==='POST'&&/assets|records|transcri/.test(call.endpoint)).length,0);
+});
+test('Notes streams time-local captions and replaces the retained preview with the saved transcript', async t => {
+ const {page,context,calls,records,user}=await current(t,{count:0});
+ const {randomUUID}=require('node:crypto');
+ const first='Synthetic words live.',revised='Synthetic words live, updated as I speak.',final='Synthetic confirmed words.';
+ let allowed=true, socket, streams=0, binaryFrames=0, admissions=0;
+ let finish;const gate=new Promise(resolve=>{finish=resolve;});t.after(finish);
+ await context.grantPermissions(['microphone']);
+ await context.route('**/api/v1/config',route=>route.fulfill({json:{
+  auth:{providers:{email:true},identity_policy:'email-scoped-v1'},
+  capabilities:{desktop_application:true,shared_workspace:true,voice:true,voice_jobs:true,voice_waveforms:true},
+  voice:{live_captions:true},
+ }}));
+ await context.route('**/api/v1/privacy',route=>route.fulfill({json:{user_id:user.id,voice_transcription:allowed}}));
+ await context.route('**/api/v1/assets/*/waveform',route=>route.fulfill({json:{
+  waveform:{schema_version:1,status:'complete',duration_seconds:1,start_seconds:0,end_seconds:1,peaks:[.08,.19,.42,.64,.46,.32,.55,.4,.18,.1],rms:[]},
+ }}));
+ await page.routeWebSocket(/\/voice\/live/,ws=>{
+  socket=ws;streams++;
+  let started=false;
+  ws.send(JSON.stringify({type:'ready'}));
+  ws.onMessage(frame=>{
+   if(typeof frame==='string')return;
+   binaryFrames++;
+   if(!started){started=true;ws.send(JSON.stringify({type:'caption',text:first}));}
+  });
+ });
+ await context.route('**/api/v1/records/*/transcription',async route=>{
+  const id=new URL(route.request().url()).pathname.split('/').at(-2);
+  const saved=records.find(record=>record.id===id);
+  admissions++;
+  assert.equal(route.request().method(),'POST');
+  assert.deepEqual(route.request().postDataJSON(),{expected_version:1,asset_ids:[saved.assets[0].id]});
+  assert.equal(saved.meta.transcript,undefined,'partial text stays local until the final result');
+  await gate;
+  const job={id:randomUUID(),record_id:saved.id,status:'complete',asset_ids:[saved.assets[0].id]};
+  saved.version=2;
+  saved.meta.transcript={text:final,derived:true,original_asset_id:saved.assets[0].id};
+  saved.voice_processing=job;
+  await route.fulfill({status:202,json:{job,record:saved}});
+ });
+ await page.reload();
+ await page.locator('[data-capture-ready][data-editor-ready=true]').waitFor();
+ const input=page.getByRole('textbox',{name:'New record',exact:true});
+ await input.fill('Synthetic typed original.');
+ const original=await input.innerText();
+ const mic=page.getByRole('button',{name:'Record audio',exact:true});
+ const bar=page.locator('.capture-recording-panel');
+ await mic.scrollIntoViewIfNeeded();
+ const start=await mic.boundingBox();
+ await page.mouse.move(start.x+start.width/2,start.y+start.height/2);
+ await page.mouse.down();
+ const live=page.getByRole('region',{name:'Live transcript',exact:true});
+ await live.getByText(first,{exact:true}).waitFor();
+ const before=await bar.boundingBox();
+ socket.send(JSON.stringify({type:'caption',text:revised}));
+ await live.getByText(revised,{exact:true}).waitFor();
+ if(process.env.TORMIE_LIVE_EVIDENCE)await page.locator('#captureForm').screenshot({path:process.env.TORMIE_LIVE_EVIDENCE+'/transcript-live.png'});
+ assert.equal((await bar.boundingBox()).y,before.y,'the words do not shift the microphone dock');
+ await page.mouse.up();
+ const draft=page.locator('.capture-audio-draft');
+ const words=draft.getByText(revised,{exact:true});
+ await words.waitFor();
+ assert.ok((await words.boundingBox()).y<(await draft.locator('.voice-player').boundingBox()).y);
+ assert.equal(await input.innerText(),original);
+ await page.getByRole('button',{name:'Save',exact:true}).click();
+ const notes=page.getByRole('region',{name:'Saved notes'});
+ const card=notes.locator('[data-record]').filter({hasText:'Synthetic typed original.'});
+ await card.getByText(revised,{exact:true}).waitFor();
+ finish();
+ await card.getByText(final,{exact:true}).waitFor();
+ if(process.env.TORMIE_LIVE_EVIDENCE){
+  await card.locator('[data-waveform=complete]').waitFor();
+  await card.screenshot({path:process.env.TORMIE_LIVE_EVIDENCE+'/transcript-saved.png'});
+ }
+ assert.equal(await card.getByText(revised,{exact:true}).count(),0);
+ assert.ok((await card.getByText(final,{exact:true}).boundingBox()).y<(await card.locator('.voice-player').boundingBox()).y);
+ assert.equal(records[0].text.trim(),'Synthetic typed original.');
+ assert.equal(admissions,1);
+ assert.equal(streams,1);
+ assert.ok(binaryFrames>0);
+ assert.equal(calls.filter(call=>/feedback$/.test(call.endpoint)).length,0);
+
+ await mic.click();
+ await live.getByText(first,{exact:true}).waitFor();
+ await bar.getByRole('button',{name:'Cancel recording',exact:true}).click();
+ await bar.waitFor({state:'hidden'});
+ assert.equal(await draft.count(),0);
+ assert.equal(await live.isVisible(),false);
+ assert.equal(streams,2);
+ assert.equal(admissions,1);
+
+ allowed=false;
+ await mic.click();
+ await live.getByText('Enable transcription in Settings → Privacy.',{exact:true}).waitFor();
+ await bar.locator('[data-recording-clock]').filter({hasText:/^0:0[1-9]$/}).waitFor();
+ await bar.getByRole('button',{name:'Finish recording',exact:true}).click();
+ await draft.getByRole('button',{name:'Play original audio',exact:true}).waitFor();
+ await page.getByRole('button',{name:'Save',exact:true}).click();
+ await page.waitForFunction(()=>document.querySelectorAll('[data-desktop-feed] [data-record]:not([data-local-pending]) .voice-player').length===2);
+ assert.equal(records.length,2);
+ assert.equal(records[0].meta.transcript,undefined);
+ assert.equal(streams,2);
+ assert.equal(admissions,1);
+});
+
 test('a voice note plays offline and keeps playing when Notes sees the account copy first',async t=>{
  const {page,context,records,calls,user}=await current(t,{count:0});
  await context.grantPermissions(['microphone']);
@@ -854,7 +1023,7 @@ test('a voice note plays offline and keeps playing when Notes sees the account c
  await page.locator('[data-recording-clock]').filter({hasText:/^0:0[1-9]$/}).waitFor();
  await page.getByRole('button',{name:'Finish recording',exact:true}).click();
  const draft=page.locator('#captureForm .capture-media-originals');
- await draft.locator('audio').waitFor();
+ await draft.getByRole('button',{name:'Play original audio',exact:true}).waitFor();
  await page.getByLabel('Choose original files',{exact:true}).setInputFiles({name:'Synthetic.bin',mimeType:'application/octet-stream',buffer:Buffer.from([1])});
  await draft.getByText('Synthetic.bin',{exact:true}).waitFor();
  await page.locator('[data-capture-save]').click();

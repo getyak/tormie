@@ -460,7 +460,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
     }
 
     @objc func about() {
-        NSApp.orderFrontStandardAboutPanel(nil)
+        guard let commit = Bundle.main.object(forInfoDictionaryKey: "TormieSourceCommit") as? String else {
+            NSApp.orderFrontStandardAboutPanel(nil)
+            return
+        }
+        let dirty = Bundle.main.object(forInfoDictionaryKey: "TormieSourceDirty") as? Bool == true
+        let source = "Source " + String(commit.prefix(12)) + (dirty ? " (local changes)" : "")
+        NSApp.orderFrontStandardAboutPanel(options: [.credits: NSAttributedString(string: source)])
     }
 
     func startHelper() {
