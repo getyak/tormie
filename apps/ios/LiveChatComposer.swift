@@ -261,7 +261,9 @@ struct LiveMessageComposer: View {
         .foregroundColor(liveReadingAnnotation), axis: .vertical)
       .textFieldStyle(.plain)
       .scrollContentBackground(.hidden)
-      .font(.callout).lineSpacing(3).lineLimit(1...(typeSize.isAccessibilitySize ? 2 : 6))
+      // No lineSpacing here: the field measures its height without it, so a
+      // six-line draft had its first line cut off.
+      .font(.callout).lineLimit(1...(typeSize.isAccessibilitySize ? 2 : 6))
       .foregroundStyle(liveInk)
       .padding(.vertical, 10).padding(.horizontal, 4)
       .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).focused($focused)
