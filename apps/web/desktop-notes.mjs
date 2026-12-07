@@ -326,7 +326,7 @@ export function createDesktopNotes({root,titleRoot,searchRoot,getDraftRoot=()=>n
  }
  const storage=host.drafts.forIdentity?.(workspaceIdentity(host.getIdentity()))||host.drafts;
  let pendingPageScope=null,manualRevealGeneration=null;
- const feed=new DesktopFeed({getIdentity:host.getIdentity,prefetch:host.prefetchNotes===true,onChange:state=>{render(state);resumeScrollPage(state);if(!state.loading)void refreshWork();},onRefreshUnchanged:()=>{resumeScrollPage(feed.summary());void refreshWork();},async read({query,tag,from,before,sort,cursor,signal,identity,knownRevision}){
+ const feed=new DesktopFeed({getIdentity:host.getIdentity,readLocal:host.readLocalNotes,prefetch:host.prefetchNotes===true,onChange:state=>{render(state);resumeScrollPage(state);if(!state.loading)void refreshWork();},onRefreshUnchanged:()=>{resumeScrollPage(feed.summary());void refreshWork();},async read({query,tag,from,before,sort,cursor,signal,identity,knownRevision}){
   if(host.readNotes)return host.readNotes({query,tag,from,before,sort,cursor,signal,identity,knownRevision});
   const params=new URLSearchParams({limit:'50',sort});
   if(query){params.set('q',query);params.set('match','keywords');}
@@ -357,7 +357,11 @@ export function createDesktopNotes({root,titleRoot,searchRoot,getDraftRoot=()=>n
   draftStatus.delete(id);
   if(recoveryOpen===id)recoveryOpen=null;
  }
- const record=id=>feed.record(id)||localRecords.get(id)||outboxRecords.get(id)||recoveredRecords.get(id);
+ const record=id=>{
+  const note=feed.record(id)||localRecords.get(id)||outboxRecords.get(id)||recoveredRecords.get(id);
+  const pending=host.pendingEdit?.(id);
+  return note&&pending?{...note,pendingEdit:pending}:note;
+ };
  // Cards occupy a vertical stack. Find the viewport without measuring the entire feed.
  function firstCardAfter(top){
   let start=0,end=list.children.length;
@@ -411,6 +415,11 @@ export function createDesktopNotes({root,titleRoot,searchRoot,getDraftRoot=()=>n
  const editIntents=new Map();
  const inline=createInlineCardEditor({getIdentity:identity,getRecord:record,storage:()=>storage,editMedia:()=>host.editMedia,liveFormatting:true,icon,escape:esc,onChange:()=>render(),onDiscard:forgetEdit,onSaved:applyEdit,saveRecord:async(id,{text,expectedVersion})=>{
   const signature=JSON.stringify([id,text,expectedVersion]);if(!editIntents.has(signature))editIntents.set(signature,crypto.randomUUID());
+  if(host.saveLocalEdit){
+   const value=await host.saveLocalEdit(id,{text,expectedVersion,receipt:editIntents.get(signature)});
+   if(value.record?.id!==id||value.queued&&value.record.pendingEdit?.text!==text)throw Error('The local edit could not be confirmed. Your draft is kept.');
+   editIntents.delete(signature);return value.record;
+  }
   const value=await host.request('/records/'+id,{method:'PATCH',body:{text,expected_version:expectedVersion},idempotencyKey:editIntents.get(signature)});
   if(value.record?.id!==id||value.record.text!==text||value.record.version!==expectedVersion+1)throw Error('The saved version was not confirmed. Your edit is kept.');editIntents.delete(signature);return value.record;
  }});
@@ -683,20 +692,26 @@ export function createDesktopNotes({root,titleRoot,searchRoot,getDraftRoot=()=>n
 
  function noteMarkup(note,editing,hasDraft){
   const stamp=note.captured_at||note.created_at,id=esc(note.id),outbox=note.version===0;
-  const syncLabel=note.pendingFailure?'Sync needs attention':'On this device';
+  const pending=host.pendingEdit?.(note.id)||note.pendingEdit;
+  const localEdit=pending?.status==='pending'&&pending.expectedVersion===note.version?pending:null;
+  const preview=localEdit?{...note,text:localEdit.text,assets:[
+   ...(note.assets||[]).filter(asset=>!localEdit.removed?.includes(asset.id)),
+   ...(localEdit.uploads||[]).map(file=>({id:file.localID,sha256:file.sha256,filename:file.filename,mime_type:file.type,size_bytes:file.size})),
+  ]}:note;
+  const syncLabel=note.pendingFailure||pending?.status==='conflict'?'Sync needs attention':'On this device';
   const badges=(pins[note.id]?'<span class="record-pinned" role="img" aria-label="Pinned" title="Pinned">'+icon('pin',13)+'</span>':'')+
-   (note.pendingSync?'<span class="record-sync">'+esc(syncLabel)+'</span>':'')+placeMarkup(note);
+   (note.pendingSync||pending?'<span class="record-sync">'+esc(syncLabel)+'</span>':'')+placeMarkup(note);
   const actions=outbox?'':desktopInsightButton(note.id)+desktopShareButton(note.id)+
    `<button type="button" class="icon-button" data-desktop-menu="${id}" data-card-menu="${id}" aria-label="Note actions" title="Note actions">${icon('more',16)}</button>`;
   const pendingMedia=note.pendingAttachments?`<p>${note.pendingAttachments} ${note.pendingAttachments===1?'attachment':'attachments'} saved on this device</p>`:'';
-  const media=editing?'':`<div class="record-media">${readingMediaMarkup(note)}</div>`;
-  const photoFirst=mac&&!editing&&note.assets?.some(asset=>String(asset.mime_type||'').startsWith('image/'));
+  const media=editing?'':`<div class="record-media">${readingMediaMarkup(preview)}</div>`;
+  const photoFirst=mac&&!editing&&preview.assets?.some(asset=>String(asset.mime_type||'').startsWith('image/'));
   const finalTranscript=derivedRecordBody(note)||note.meta?.transcript?.text;
   if(finalTranscript)voicePreviews.delete(note.id);
   const provisional=!finalTranscript&&(note.captureVoicePreview||voicePreviews.get(note.id));
   const caption=provisional?`<section class="voice-transcript capture-voice-preview" aria-label="Live transcript preview"><small>Live preview</small><div>${esc(provisional)}</div></section>`:'';
-  const link=mac&&!editing&&!derivedRecordBody(note)&&standaloneNoteURL(note.text||'');
-  const writing=editing?'':`${derivedRecordBody(note)?'<small>Derived transcript</small>':''}${link?desktopNoteLink(link):desktopMarkdown(note.text,{id:note.id,tags:note.tags||[]})}${caption}${voiceRecordMarkup(note,{matchLocalOriginals:true})}${pendingMedia}`;
+  const link=mac&&!editing&&!derivedRecordBody(note)&&standaloneNoteURL(preview.text||'');
+  const writing=editing?'':`${derivedRecordBody(note)?'<small>Derived transcript</small>':''}${link?desktopNoteLink(link):desktopMarkdown(preview.text,{id:note.id,tags:note.tags||[]})}${caption}${voiceRecordMarkup(note,{matchLocalOriginals:true})}${pendingMedia}`;
   const content=editing?inline.markup(note.id)+`<div class="record-media desktop-edit-originals" aria-label="Saved attachments">${mediaMarkup(note,true)}</div>`:
    `<div class="record-body note-markdown">${photoFirst?media+'<div class="mac-note-copy">'+writing+'</div>':writing+media}</div>
     ${hasDraft?'<button type="button" class="text-button" data-resume-inline-edit="'+id+'">Resume edit</button>':''}${libraryMarkup(note)}${workMarkup(note)}`;
@@ -722,7 +737,7 @@ export function createDesktopNotes({root,titleRoot,searchRoot,getDraftRoot=()=>n
   const assets=note.assets||[];
   return JSON.stringify([
    note.version,note.updated_at||'',note.captured_at||'',note.created_at||'',
-   note.text,assets,
+   note.text,assets,host.pendingEdit?.(note.id)||note.pendingEdit,
    note.tags,note.pendingSync?1:0,note.pendingFailure?1:0,note.pendingAttachments||0,
    derivedRecordBody(note)?1:0,note.derivedTranscript?1:0,note.meta?.text_layer||'',
    note.meta?.transcript,note.captureVoicePreview||voicePreviews.get(note.id),
@@ -1313,7 +1328,7 @@ export function createDesktopNotes({root,titleRoot,searchRoot,getDraftRoot=()=>n
    const note=card&&root.contains(card)?record(card.dataset.record):null;
    if(current()&&note?.version>0){recoveryOpen=null;void inline.start(note);}
   },
-  scopeGeneration:()=>feed.scopeGeneration,
+  scopeGeneration:()=>feed.scopeGeneration,repaint:()=>render(),
   refreshManually:()=>feed.refresh({manual:true}),
   keepRefreshAtTop(){
    manualRevealGeneration=feed.scopeGeneration;

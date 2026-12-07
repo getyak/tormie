@@ -43,7 +43,7 @@ function appendPage(previous, response) {
   return { ...response, entities: unique(previous.entities, response.entities), entries: unique(previous.entries, response.entries) };
 }
 
-export function createDesktopLibrary({ root, getIdentity, request, share, onOriginal, onSettings, onNotes, onChanged }) {
+export function createDesktopLibrary({ root, getIdentity, request, readLocal, share, onOriginal, onSettings, onNotes, onChanged }) {
   const identity = workspaceIdentity(getIdentity()), owner = identityKey(identity);
   const current = () => !disposed && owner === identityKey(workspaceIdentity(getIdentity()));
   const events = new AbortController();
@@ -60,6 +60,10 @@ export function createDesktopLibrary({ root, getIdentity, request, share, onOrig
     flight?.abort();
     clearTimeout(pollTimer);
     view = next;
+    if (view.cached) {
+      view.cached = false;
+      view.data = null;
+    }
     busy = false;
     loading = false;
     loadError = '';
@@ -93,23 +97,43 @@ export function createDesktopLibrary({ root, getIdentity, request, share, onOrig
     clearTimeout(pollTimer);
   }
 
-  async function load({ page = false, quiet = false } = {}) {
+  async function load({ page = false, quiet = false, remoteOnly = false } = {}) {
     if (!current() || !active || !view || view.kind === 'entry' || page && (!view.data?.next_cursor || loading)) return;
     flight?.abort();
     clearTimeout(pollTimer);
     const controller = flight = new AbortController();
     const selected = view;
     const valid = () => active && current() && view === selected && !controller.signal.aborted;
+    let preserveScroll = Boolean(selected.cached || remoteOnly);
     if (!quiet) {
-      loading = true;
+      loading = !selected.cached;
       loadError = '';
       retryPage = false;
       render();
     }
     try {
+      const { query, type } = selected;
+      if (readLocal && !page && !remoteOnly && ['browse', 'entity'].includes(selected.kind)) {
+        // This read stays in the Mac helper. Account results arrive after the
+        // downloaded entries have been applied to the view.
+        const entityID = selected.kind === 'entity' ? selected.id : undefined;
+        const cached = await readLocal({ query, type, entityID, identity, signal: controller.signal }).catch(() => null);
+        if (!valid()) return;
+        if (cached) {
+          selected.data = cached;
+          selected.cached = true;
+          loading = false;
+          render(true);
+          preserveScroll = true;
+        } else if (selected.cached) {
+          selected.cached = false;
+          selected.data = null;
+          loading = true;
+          render();
+        }
+      }
       let data;
       if (selected.kind === 'browse') {
-        const { query, type } = selected;
         data = await call('/library/search', { method: 'POST', body: { limit: PAGE_SIZE, ...(query ? { query } : {}), ...(type ? { entity_type: type } : {}), ...(page ? { cursor: selected.data.next_cursor } : {}) }, signal: controller.signal });
       } else {
         const params = new URLSearchParams({ limit: PAGE_SIZE });
@@ -123,6 +147,8 @@ export function createDesktopLibrary({ root, getIdentity, request, share, onOrig
       if (selected.kind === 'record' && (data.record_id !== selected.record.id || !Number.isSafeInteger(data.version))) throw new Error('This note version could not be verified.');
       if ((selected.kind === 'entity' && data.entity?.id !== selected.id) || (selected.kind === 'change' && data.id !== selected.id)) throw new Error('The selected Library item could not be verified.');
       selected.data = page ? appendPage(selected.data, data) : data;
+      selected.paged = page;
+      selected.cached = false;
       loadError = '';
     } catch (error) {
       if (!valid()) return;
@@ -131,12 +157,17 @@ export function createDesktopLibrary({ root, getIdentity, request, share, onOrig
         message = 'The Library changed. The latest results are shown.';
         return load();
       }
+      if (selected.cached && [401, 403, 404].includes(error.status)) {
+        selected.data = null;
+        selected.cached = false;
+      }
       retryPage = page;
-      loadError = 'This part of the Library could not load. Try again.';
+      loadError = selected.cached ? 'Couldn’t refresh the Library. Try again.' : 'This part of the Library could not load. Try again.';
     } finally {
+      if (flight === controller) flight = null;
       if (valid()) {
         loading = false;
-        render();
+        render(preserveScroll);
         if (!loadError && !message && !busy && !document.hidden && ['queued', 'processing'].includes(selected.data?.organization?.status)) {
           pollTimer = setTimeout(() => void load({ quiet: true }), 1800);
         }
@@ -163,23 +194,35 @@ export function createDesktopLibrary({ root, getIdentity, request, share, onOrig
     }).join('')}</ul></section>`;
   }
 
-  function browseMarkup() {
-    const { entities = [], entries = [] } = view.data || {};
+  const localStatus = () => view.cached ? '<p class="library-note" role="status">Showing entries saved on this Mac.</p>' : '';
+
+  function browseControls() {
     const scope = [['', 'All'], ...Object.entries(kinds).map(([key, value]) => [key, value.plural])];
-    const collection=view.type?kinds[view.type]?.plural.toLowerCase():'results';
     return `${title('Library', button('Settings', 'settings', 'class="library-settings" aria-label="Library settings"', 'settings'))}
       <form class="library-search" data-library-search>${icon('search', 18)}<input aria-label="Search films, people, and books" type="search" name="query" maxlength="200" placeholder="Search films, people, and books" value="${esc(view.query)}"><button type="submit">Search</button>${view.query?button('Clear', 'clear-search', 'aria-label="Clear Library search"'):''}</form>
-      <div class="library-filters" role="group" aria-label="Library collections">${scope.map(([value, label]) => button(label, 'filter', `data-id="${value}" aria-pressed="${view.type === value}"`)).join('')}</div>
+      <div class="library-filters" role="group" aria-label="Library collections">${scope.map(([value, label]) => button(label, 'filter', `data-id="${value}" aria-pressed="${view.type === value}"`)).join('')}</div>`;
+  }
+
+  function browseResults() {
+    const { entities = [], entries = [] } = view.data || {};
+    const collection=view.type?kinds[view.type]?.plural.toLowerCase():'results';
+    const emptyTitle = view.cached
+      ? (view.query ? 'No matching entries on this Mac' : 'No entries saved on this Mac')
+      : (view.query ? 'No matching '+collection : (kinds[view.type]?.empty || 'Your Library is empty.'));
+    const emptyDetail = view.cached
+      ? (view.query ? 'Only entries downloaded to this Mac were searched.' : 'Your account may have more entries.')
+      : (view.query ? 'Nothing matched “'+esc(view.query)+'”. Try another name or clear your search.' : 'New notes about films, people, and books can appear here after they’re saved.');
+    return `${localStatus()}
       ${entities.length ? '<div class="library-entities" aria-label="Collections">' + entities.map(entityButton).join('') + '</div>' : ''}
       ${entryRows(entries, { heading: view.query ? 'Matching entries' : 'Recent entries' })}
-      ${view.data && !entities.length && !entries.length ? `<div class="library-empty"><span>${icon(kindFor(view.type).icon, 25)}</span><h2>${view.query ? 'No matching '+collection : (kinds[view.type]?.empty || 'Your Library is empty.')}</h2><p>${view.query ? 'Nothing matched “'+esc(view.query)+'”. Try another name or clear your search.' : 'New notes about films, people, and books can appear here after they’re saved.'}</p>${!view.query ? button('Back to Notes', 'notes') : ''}</div>` : ''}`;
+      ${view.data && !entities.length && !entries.length ? `<div class="library-empty"><span>${icon(kindFor(view.type).icon, 25)}</span><h2>${emptyTitle}</h2><p>${emptyDetail}</p>${!view.query && !view.cached ? button('Back to Notes', 'notes') : ''}</div>` : ''}`;
   }
 
   function entityMarkup() {
     const entity = view.data?.entity || view.entity;
     const kind = kindFor(entity?.type);
     return `${backButton('Library')}${title(nameFor(entity) || 'Collection', '', `<span class="library-category">${icon(kind.icon, 18)}${kind.singular}</span>`)}
-      ${entryRows(view.data?.entries, { heading: 'Timeline' })}${view.data && !view.data.entries?.length ? '<p class="library-note">There are no entries here yet.</p>' : ''}`;
+      ${localStatus()}${entryRows(view.data?.entries, { heading: 'Timeline' })}${view.data && !view.data.entries?.length ? '<p class="library-note">There are no entries here yet.</p>' : ''}`;
   }
 
   function recordMarkup() {
@@ -256,23 +299,40 @@ export function createDesktopLibrary({ root, getIdentity, request, share, onOrig
       ${button('Cancel', 'cancel')}</section>`;
   }
 
-  function render() {
+  function render(preserveScroll = false) {
     if (!current() || !active || !view) return;
+    const priorScroll = root.scrollTop;
+    const anchor = preserveScroll && priorScroll > 0
+      ? [...root.querySelectorAll('[data-library-action="entry"]')].find(node => node.getBoundingClientRect().bottom > root.getBoundingClientRect().top)
+      : null;
+    const anchorTop = anchor?.getBoundingClientRect().top;
     const focus = document.activeElement;
     const headingFocused = root.querySelector('h1') === focus;
     const currentInput = root.contains(focus) && focus.matches('input, textarea') ? [focus.name, focus.value] : null;
     const currentButton = root.contains(focus) && focus.dataset.libraryAction ? [focus.dataset.libraryAction, focus.dataset.id] : null;
-    const content = view.kind === 'browse' ? browseMarkup() : view.kind === 'entity' ? entityMarkup() : view.kind === 'record' ? recordMarkup() : view.kind === 'entry' ? entryMarkup() : changeMarkup();
     root.setAttribute('aria-busy', String(busy || loading));
-    root.innerHTML = `<div class="library-content">${content}${editMarkup()}
-      ${loadError ? `<p class="library-note" role="status">${esc(loadError)}</p>${button('Try again', 'retry')}` : ''}
+    const status = `${loadError ? `<p class="library-note" role="status">${esc(loadError)}</p>${button('Try again', 'retry')}` : ''}
       ${loading ? '<p role="status" class="library-note">Loading…</p>' : ''}
       ${message ? '<p class="library-note" role="status">' + esc(message) + '</p>' : ''}
-      ${view.data?.next_cursor && !loading ? button('Load more', 'more', 'class="library-more"') : ''}</div>`;
+      ${view.data?.next_cursor && !loading ? button('Load more', 'more', 'class="library-more"') : ''}`;
+    if (view.kind === 'browse') {
+      const results = browseResults() + status;
+      const mounted = preserveScroll && root.querySelector('[data-library-browse-results]');
+      if (mounted) mounted.innerHTML = results;
+      else root.innerHTML = `<div class="library-content">${browseControls()}<div data-library-browse-results>${results}</div></div>`;
+    } else {
+      const content = view.kind === 'entity' ? entityMarkup() : view.kind === 'record' ? recordMarkup() : view.kind === 'entry' ? entryMarkup() : changeMarkup();
+      root.innerHTML = `<div class="library-content">${content}${editMarkup()}${status}</div>`;
+    }
+    if (preserveScroll) root.scrollTop = priorScroll;
+    if (anchor) {
+      const replacement = [...root.querySelectorAll('[data-library-action="entry"]')].find(node => node.dataset.id === anchor.dataset.id);
+      if (replacement) root.scrollTop += replacement.getBoundingClientRect().top - anchorTop;
+    }
     if (busy) root.querySelectorAll('button, textarea, input').forEach(node => { node.disabled = true; });
     if (currentInput) {
       const input = root.querySelector(`[name="${currentInput[0]}"]`);
-      if (input) { input.value = currentInput[1]; input.focus({ preventScroll: true }); }
+      if (input && input !== focus) { input.value = currentInput[1]; input.focus({ preventScroll: true }); }
     } else if (currentButton) {
       const target = [...root.querySelectorAll('[data-library-action]')].find(node => node.dataset.libraryAction === currentButton[0] && node.dataset.id === currentButton[1]);
       target?.focus({ preventScroll: true });
@@ -344,6 +404,7 @@ export function createDesktopLibrary({ root, getIdentity, request, share, onOrig
     if (event.target.matches('[data-library-search]')) {
       view.query = event.target.elements.query.value.trim();
       view.data = null;
+      view.cached = false;
       void load();
     } else if (event.target.matches('[data-library-edit]')) {
       const summary = event.target.elements.summary.value.trim();
@@ -383,12 +444,14 @@ export function createDesktopLibrary({ root, getIdentity, request, share, onOrig
         input.focus({ preventScroll:true });
         view.query='';
         view.data=null;
+        view.cached=false;
         return void load();
       }
       case 'filter':
         if (id === view.type) return;
         view.type = id;
         view.data = null;
+        view.cached = false;
         return void load();
       case 'entity': {
         const entity = entityValues().find(value => value.id === id);
@@ -455,5 +518,8 @@ export function createDesktopLibrary({ root, getIdentity, request, share, onOrig
     }
   }, { signal: events.signal });
 
-  return { open, close, dispose() { close(); disposed = true; events.abort(); root.replaceChildren(); } };
+  function refresh() {
+    if (active && !flight && !busy && !view?.paged && ['browse', 'entity'].includes(view?.kind)) void load({quiet:!!view.data,remoteOnly:!!view.data});
+  }
+  return { open, close, refresh, dispose() { close(); disposed = true; events.abort(); root.replaceChildren(); } };
 }

@@ -56,8 +56,8 @@ export function mergeDesktopRecords(previous,incoming){
 
 /** The current account owns each scope's records, cursor and last successful read. */
 export class DesktopFeed{
- constructor({getIdentity,read,onChange=()=>{},onRefreshUnchanged=()=>{},prefetch=false}={}){
-  Object.assign(this,{getIdentity,read,onChange,onRefreshUnchanged});
+ constructor({getIdentity,read,readLocal,onChange=()=>{},onRefreshUnchanged=()=>{},prefetch=false}={}){
+  Object.assign(this,{getIdentity,read,readLocal,onChange,onRefreshUnchanged});
   this.prefetchEnabled=prefetch===true;
   this.serial=0;
   this.scopeGeneration=0;
@@ -175,6 +175,20 @@ export class DesktopFeed{
    return result;
   };
   try{
+   if(kind==='initial'&&this.readLocal){
+    const local=await this.readLocal(scope).catch(()=>null);
+    if(!this.current(serial,owner))return 'retired';
+    if(local?.records?.length){
+     this.state.records=mergeDesktopRecords(this.state.records,local.records);
+     this.state.total=local.total??null;
+     this.state.cursor=local.next_cursor??null;
+     this.state.hasMore=!!this.state.cursor;
+     this.state.pages=1;
+     this.state.cached=true;
+     for(const [id,write] of writes)if(write)applyRecord(this.state,write.record,write.insert);else this.state.records=this.state.records.filter(note=>note.id!==id);
+     this.emit();
+    }
+   }
    let ahead=readyAhead;
    if(append&&!ahead){
     const pending=this.prefetchRequest;
@@ -242,6 +256,9 @@ export class DesktopFeed{
    return cached?'cached':'fresh';
   }catch(error){
    if(this.current(serial,owner)&&error.name!=='AbortError'){
+    if([401,403].includes(error.status)&&this.state.cached){
+     this.state.records=[];this.state.pages=0;this.state.cursor=null;this.state.hasMore=false;this.state.cached=false;this.state.total=null;
+    }
     this.state.error=quiet?previousError:(error.message||'Notes could not be read.');
     this.state.failedAppend=quiet?previousFailedAppend:append;
     return 'failed';
