@@ -39,6 +39,24 @@ import UIKit
     let end = (view.text as NSString).length
     check(view.selectedRange.location == end - 2, "Formatting an empty selection leaves the caret inside the delimiters")
     check(view.text.hasSuffix("****"), "Formatting uses portable Markdown without HTML serialization")
+    control.refresh()
+    check(control.formats.contains(.bold), "A caret inside an empty delimiter pair reports the bold format")
+    control.toggle(.bold)
+    check(!view.text.hasSuffix("****"), "Tapping the lit control again takes the empty pair back out")
+    check(view.selectedRange.location == (view.text as NSString).length, "Removing the pair returns the caret to where it was")
+    let plainLength = (view.text as NSString).length
+    control.toggle(.heading)
+    check(view.text.hasSuffix("## ") && control.formats.contains(.heading), "Heading marks the caret paragraph and reads as applied")
+    control.toggle(.heading)
+    check((view.text as NSString).length == plainLength && !control.formats.contains(.heading), "Tapping heading again removes the marker")
+    let strong = (view.text as NSString).range(of: "Strong")
+    view.selectedRange = strong
+    control.refresh()
+    check(control.formats.contains(.bold), "A selection inside bold words reports the bold format")
+    control.toggle(.bold)
+    check(!(view.text as NSString).contains("**Strong**") && (view.text as NSString).contains("Strong"),
+      "Tapping bold on bold words removes only the delimiters")
+    check(view.selectedRange == (view.text as NSString).range(of: "Strong"), "The words stay selected after the delimiters are removed")
     print("\(checks) UIKit writing checks, \(failures) failures")
     exit(failures == 0 ? 0 : 1)
   }

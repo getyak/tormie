@@ -29,11 +29,11 @@ private struct RecordWritingToolbar<ExtraTools: View>: View {
   @ViewBuilder let extraTools: () -> ExtraTools
 
   var body: some View {
-    HStack(spacing: 8) {
-      WritingTools(control: control, sourceMode: $sourceMode, compact: true)
+    HStack(spacing: 0) {
+      WritingTools(control: control, sourceMode: $sourceMode)
       extraTools()
       Spacer(minLength: 0)
-    }.buttonStyle(.plain).padding(.horizontal, 20)
+    }.buttonStyle(.plain).padding(.horizontal, 12)
   }
 }
 
@@ -244,13 +244,15 @@ struct LiveCaptureSheet: View {
     placeRow.padding(.horizontal, 20)
     RecordWritingToolbar(control: editorControl, sourceMode: $sourceMode) {
       Button { focused = false; choosePhoto = true } label: {
-        Image(systemName: "photo").frame(width: 44, height: 44).contentShape(Rectangle())
+        Image(systemName: "photo").font(.system(size: 17, weight: .medium))
+          .frame(width: 40, height: 44).contentShape(Rectangle())
       }.disabled(!canChoosePhotos).accessibilityLabel("Insert image").accessibilityIdentifier("record-insert-image")
         .accessibilityHint(remainingPhotos == 0 ? "Photo limit reached" : "Select one or more photos")
       Menu {
         Button("Files", systemImage: "folder") { focused = false; chooseFile = true }
       } label: {
-        Image(systemName: "paperclip").frame(width: 44, height: 44).contentShape(Rectangle())
+        Image(systemName: "paperclip").font(.system(size: 17, weight: .medium))
+          .frame(width: 40, height: 44).contentShape(Rectangle())
       }.disabled(stagedAttachment != nil).accessibilityLabel("Insert file").accessibilityIdentifier("record-attach")
       Button {
         let owner = store.identity, session = store.writingSessionID
@@ -259,7 +261,8 @@ struct LiveCaptureSheet: View {
           store.recordContext.place = place
         }
       } label: {
-        Image(systemName: "location").frame(width: 44, height: 44).contentShape(Rectangle())
+        Image(systemName: "location").font(.system(size: 17, weight: .medium))
+          .frame(width: 40, height: 44).contentShape(Rectangle())
       }.disabled(location.requesting).accessibilityLabel("Add current location")
         .accessibilityIdentifier("record-insert-location")
     }.disabled(saving || importing || removingAttachment)
@@ -1322,7 +1325,7 @@ struct LiveRecordEditor: View {
         RecordWritingToolbar(control: editorControl, sourceMode: $sourceMode) {
           Text(base.version == 0 ? "Saves on this device" : "Keeps version \(base.version)")
             .font(.caption).foregroundStyle(.secondary)
-            .lineLimit(1).minimumScaleFactor(0.8)
+            .lineLimit(1).minimumScaleFactor(0.8).padding(.leading, 8)
         }.disabled(saving)
       }
       .navigationTitle("Edit record").navigationBarTitleDisplayMode(.inline)
