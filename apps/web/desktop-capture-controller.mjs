@@ -483,7 +483,7 @@ export function createDesktopCapture({root,draftRoot=root,outboxRoot=root,host,c
     onCommitted();
     if(!localReceipt)void delivery.flush().catch(error=>announce(error.message));
    },()=>{});
-   if(onDurableSave){await checkpoint;if(current()&&consumed)queueMicrotask(onDurableSave);}
+   if(onDurableSave){await checkpoint;if(current()&&consumed)queueMicrotask(()=>onDurableSave({queued}));}
   }catch(error){if(current()){announce(queued?'Note saved on this device. Draft cleanup was not confirmed.':error.message||'Save was not confirmed. Your original is kept.');onError(error);}}
   finally{if(current()){saving=false;updateSaveState();}}
  }

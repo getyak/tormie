@@ -29,7 +29,7 @@ function panel(id,title) {
  return dialog;
 }
 
-export function mountMacKeyboard({request,getHost,getDesktop,searchFallback,onError}) {
+export function mountMacKeyboard({request,getHost,getDesktop,flushCaptures,searchFallback,onError}) {
  let bindings=[], guide=null, settings=null, recorder=null, currentCapture=null;
  let lastHeading, guideDismissed=false, presentationPending=false, readSequence=0, composing=false;
  const native=(operation,extra)=>request('keyboardShortcuts',{operation,...extra});
@@ -287,7 +287,14 @@ export function mountMacKeyboard({request,getHost,getDesktop,searchFallback,onEr
    captureDraftKeys:[],receivingRules:false,liveCaptions:null,captureAgents:()=>[]};
   const capture=createDesktopCapture({host,root,draftRoot:drafts,outboxRoot:outbox,
    onSaved:(record,receipt)=>{if(receipt?.scope!=='device')original.onSaved?.({record});void getDesktop()?.refresh();},
-   onDurableSave:()=>void closeCapture({saved:true}),
+   onDurableSave:({queued})=>{
+    void closeCapture({saved:true}).then(async()=>{
+     if(!queued||identity!==identityKey(workspaceIdentity(getHost()?.getIdentity())))return;
+     // The app owns delivery after the capture window releases its controller.
+     await flushCaptures();
+     await getDesktop()?.refresh();
+    }).catch(report);
+   },
    onError:error=>{
     status.textContent=error.code==='capture_permission'?'Tormie needs microphone access to record.':error.message||String(error);
     if(error.code==='capture_permission')status.append(' ',button('Open System Settings',()=>void native('microphoneSettings')));
