@@ -2643,15 +2643,12 @@ import XCTest
     try await assertNoReferenceDispatch(since: before)
     app.buttons["chat-remove-quote"].tap()
     try assertComposerBytes(input, draft)
-    // XCTest can deliver only part of a long batch of synthesized delete keys.
-    let cleanupDeadline = ProcessInfo.processInfo.systemUptime + 15
-    func hasTerminalCaret(_ value: String) -> Bool {
-      let timeout = min(5, cleanupDeadline - ProcessInfo.processInfo.systemUptime)
-      return timeout > 0 && waitForTerminalCaret(value, timeout: timeout)
-    }
+    // XCTest can deliver only part of a batch. Bound each caret check and require
+    // every batch to shorten the verified draft so slow simulator IPC cannot
+    // exhaust the allowance for the final empty caret check.
     var remaining = draft
     while !remaining.isEmpty {
-      guard hasTerminalCaret(remaining) else { XCTFail("Cleanup requires the exact draft and terminal caret"); return }
+      guard waitForTerminalCaret(remaining, timeout: 5) else { XCTFail("Cleanup requires the exact draft and terminal caret"); return }
       let keyCount = min(8, remaining.count)
       input.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: keyCount))
       let next = try XCTUnwrap(composerDraftValue(input))
@@ -2662,7 +2659,7 @@ import XCTest
       }
       remaining = next
     }
-    guard hasTerminalCaret(remaining) else { XCTFail("Cleanup must clear the draft at the terminal caret"); return }
+    guard waitForTerminalCaret(remaining, timeout: 5) else { XCTFail("Cleanup must clear the draft at the terminal caret"); return }
     if !old.isEmpty { input.typeText(old) }
     let restored = try XCTUnwrap(composerDraftValue(input))
     XCTAssertEqual(Data(restored.utf8), Data(old.utf8), "Cleanup must restore the original draft bytes")
