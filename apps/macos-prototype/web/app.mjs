@@ -266,8 +266,15 @@ function mountInlineMedia(){
 
 
 async function api(path, data, method = data ? 'POST' : 'GET', options = {}) {
-  const expectedWorkspace = app.state?.workspaceKey; const expectedEpoch = app.state?.account?.generation;
-  const response = await fetch('/api/' + path, { method, credentials: 'same-origin', signal: options.signal, headers: { 'Content-Type': 'application/json', 'X-Tormie-Prototype': '1', 'X-Tormie-Workspace': app.state?.workspaceKey || 'signed-out', 'X-Tormie-Epoch': String(app.state?.account?.generation ?? '') }, body: data ? JSON.stringify(data) : undefined });
+  const { expectedWorkspace = app.state?.workspaceKey, expectedEpoch = app.state?.account?.generation } = options;
+  const stillCurrent = () => expectedWorkspace === app.state?.workspaceKey && expectedEpoch === app.state?.account?.generation;
+  const response = await fetch('/api/' + path, { method, credentials: 'same-origin', signal: options.signal, headers: { 'Content-Type': 'application/json', 'X-Tormie-Prototype': '1', 'X-Tormie-Workspace': expectedWorkspace || 'signed-out', 'X-Tormie-Epoch': String(expectedEpoch ?? '') }, body: data ? JSON.stringify(data) : undefined });
+  // A restarted helper issues a new prototype cookie. Take it once and retry.
+  if (response.status === 401 && response.headers.get('X-Tormie-Prototype-Session') === 'required' && !options.retried) {
+    try { await fetch('/', { credentials: 'same-origin', cache: 'no-store', signal: options.signal }); } catch (error) { if (error.name === 'AbortError') throw error; }
+    if (!stillCurrent()) throw new Error('The workspace changed before this request finished.');
+    return api(path, data, method, { ...options, expectedWorkspace, expectedEpoch, retried: true });
+  }
   const result = await response.json(); if (!path.startsWith('account/') && expectedWorkspace && (expectedWorkspace !== app.state?.workspaceKey || expectedEpoch !== app.state?.account?.generation)) throw new Error('The workspace changed before this request finished.'); if (!response.ok) throw Object.assign(new Error(result.error || 'This action could not finish.'),{status:response.status,...(/^[a-z][a-z0-9_]{0,63}$/.test(result.code||'')?{code:result.code}:{})}); return result;
 }
 async function saveLocalCapture(payload) {
@@ -882,13 +889,25 @@ async function loadEarlierRecords(){
     if(recordPageAttempt===attempt){recordPageAttempt=null;render();}
   }
 }
+// Cards stack in reading order, so the first one crossing the viewport is a
+// binary search rather than a layout read per card.
+function firstVisibleRecord(notes,bounds) {
+  const cards=[...notes.querySelectorAll('[data-record]')];
+  let low=0,high=cards.length-1,index=-1;
+  while(low<=high){
+    const middle=(low+high)>>1;
+    if(cards[middle].getBoundingClientRect().bottom>bounds.top+1){index=middle;high=middle-1;}else low=middle+1;
+  }
+  const anchor=index<0?null:cards[index];
+  return anchor&&anchor.getBoundingClientRect().top<bounds.bottom?anchor:null;
+}
 function rememberRecordScroll(viewport=recordViewport()) {
   const notes=document.querySelector('.record-scroll');
   if(!viewport||!notes)return;
   if(app.quickNote||!viewport.clientHeight||!notes.getClientRects().length){app.recordReadSuspended=true;return;}
   if(app.recordReadSuspended||app.returningQuickRead)return;
   const bounds=viewport.getBoundingClientRect();
-  const anchor=[...notes.querySelectorAll('[data-record]')].find(node=>{const rect=node.getBoundingClientRect();return rect.bottom>bounds.top+1&&rect.top<bounds.bottom;});
+  const anchor=firstVisibleRecord(notes,bounds);
   app.recordReadPosition={key:viewport.dataset.readKey,top:viewport.scrollTop,anchor:anchor?.dataset.record,offset:anchor?anchor.getBoundingClientRect().top-bounds.top:0};
 }
 function restoreRecordScroll() {
@@ -896,7 +915,7 @@ function restoreRecordScroll() {
   if(!viewport||!notes)return;
   if(app.quickNote||!viewport.clientHeight||!notes.getClientRects().length){app.recordReadSuspended=true;return;}
   if(position?.key===viewport.dataset.readKey){
-    const anchor=[...notes.querySelectorAll('[data-record]')].find(node=>node.dataset.record===position.anchor);
+    const anchor=position.anchor?notes.querySelector('[data-record="'+CSS.escape(position.anchor)+'"]'):null;
     viewport.scrollTop=anchor?viewport.scrollTop+anchor.getBoundingClientRect().top-viewport.getBoundingClientRect().top-position.offset:position.top;
   }
   if(position&&position.key!==viewport.dataset.readKey)viewport.scrollTop=0;
@@ -1182,6 +1201,7 @@ function renderLocalChat() {
 }
 function render() {
   noteSearch?.reconcile();
+  applyAccountStatus();
   if(hasAccountDesktop()&&!localDesktop){
     const owner=cardOwner();
     if(commonDesktopOwner!==owner){disposeCommonDesktop();commonDesktopOwner=owner;}
@@ -2037,10 +2057,25 @@ function resetWorkspace(account) {
   app.state = emptyState(account); for (const pending of nativeRequests.values()) pending.resolve({cancelled:true}); nativeRequests.clear();
   window.webkit?.messageHandlers?.tormie?.postMessage({kind:'workspaceChanged',workspaceKey:account.workspaceKey,generation:account.generation,id:crypto.randomUUID()});
 }
+// Bulk loading is visible where the account already is, so a large library never
+// looks finished while thousands of notes are still arriving.
+function accountStatusLabel(account) {
+  if (!account || account.status !== 'signed_in') return null;
+  const loaded = Number(account.loaded || 0), total = Number(account.total || 0);
+  if (account.syncStatus === 'loading' && total > 0) return 'Loading ' + loaded.toLocaleString() + ' of ' + total.toLocaleString() + ' notes';
+  if (account.syncStatus === 'offline') return 'Offline · saved notes';
+  return '';
+}
+function applyAccountStatus() {
+  const node = document.querySelector('#accountButton .account-row-status');
+  const label = accountStatusLabel(app.state?.account);
+  if (node && label !== null && node.textContent !== label) { node.textContent = label; node.title = label; }
+}
 function updateState(next) {
   if (app.state?.workspaceKey && (app.state.workspaceKey !== next.workspaceKey || app.state.account?.generation !== next.account?.generation)) resetWorkspace(next.account);
   const changed = recordsRevision !== next.recordsRevision;
   recordsRevision = next.recordsRevision; app.state = next;
+  applyAccountStatus();
   const visual = JSON.stringify({...next, account:{...next.account,lastSyncedAt:undefined}});
   if(changed)tagNavigation.dirty();
   if (changed && !tagNavigation.state.scope && (app.search || app.reviewMode || app.olderRecords?.length || app.selectedRecord)) void refreshView();

@@ -52,24 +52,10 @@ struct ChatMessageActions: ViewModifier {
       if let pendingSource { self.pendingSource = nil; onSource(pendingSource) }
     }) {
       if let message {
-        NavigationStack {
-          List(message.replySourceList, id: \.citationKey) { source in
-            Button {
-              pendingSource = source
-              showingSources = false
-            } label: {
-              VStack(alignment: .leading, spacing: 5) {
-                if !source.quote.isEmpty { Text(source.quote).lineLimit(3) }
-                Label("Version \(source.version)", systemImage: "doc.text").font(.caption).foregroundStyle(.secondary)
-              }.frame(minHeight: 44, alignment: .leading)
-            }.buttonStyle(.plain)
-          }.navigationTitle("Sources").navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-              ToolbarItem(placement: .topBarTrailing) {
-                Button("Close sources", systemImage: "xmark") { showingSources = false }.labelStyle(.iconOnly)
-              }
-            }
-        }.presentationDetents([.medium, .large]).presentationDragIndicator(.visible)
+        SourcePreviewSheet(sources: message.replySourceList, onClose: { showingSources = false }) {
+          pendingSource = $0
+          showingSources = false
+        }
       }
     }
     .alert("Message time", isPresented: $showTime) { Button("Done", role: .cancel) {} } message: {

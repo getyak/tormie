@@ -32,6 +32,13 @@ function applyRecord(state,record,insert){
  }else return;
  state.notesRevision=null;
 }
+/** An unattended window does not need a production read every second and a half.
+ * Reading stays prompt while the person is here and backs off once they are not.
+ * The prompt age stays under the poll tick so a present reader is never skipped by drift. */
+export function idlePollAge(idleMs){
+ if(!Number.isFinite(idleMs)||idleMs<0)return 1_200;
+ return idleMs<60_000?1_200:idleMs<300_000?10_000:30_000;
+}
 const empty = ({query='',tag='',from='',before='',sort='newest'}={}) => ({
  records:[], query, tag, from, before, sort, cursor:null, hasMore:false, total:null, loading:false,
  requestKind:null, error:'', failedAppend:false, pages:0, cached:false, attemptedAt:null, notesRevision:null,
@@ -49,20 +56,31 @@ export function mergeDesktopRecords(previous,incoming){
 
 /** The current account owns each scope's records, cursor and last successful read. */
 export class DesktopFeed{
- constructor({getIdentity,read,onChange=()=>{},onRefreshUnchanged=()=>{}}){
+ constructor({getIdentity,read,onChange=()=>{},onRefreshUnchanged=()=>{},prefetch=false}={}){
   Object.assign(this,{getIdentity,read,onChange,onRefreshUnchanged});
+  this.prefetchEnabled=prefetch===true;
   this.serial=0;
   this.scopeGeneration=0;
   this.owner='';
   this.state=empty();
   this.scopes=new Map();
   this.confirmedCaptures=new Map();
+  this.writeSerial=0;
+  this.prefetched=null;
+  this.prefetchRequest=null;
+  this.prefetchAbort=null;
+  this.prefetchFailedAt=0;
  }
  #ownedState(){
   return identityKey(this.getIdentity()) === this.owner ? this.state : empty();
  }
  snapshot(){
   return structuredClone(this.#ownedState());
+ }
+ /** The render path only reads records, so it shares them instead of cloning every page. */
+ view(){
+  const state=this.#ownedState();
+  return {...state,records:[...state.records]};
  }
  record(id){
   const note = this.#ownedState().records.find(record => record.id === id);
@@ -72,12 +90,13 @@ export class DesktopFeed{
   const {query, tag, from, before, sort, loading, requestKind, error, pages} = this.#ownedState();
   return {query, tag, from, before, sort, loading, requestKind, error, pages};
  }
- emit(){this.onChange(this.snapshot());}
+ emit(){this.onChange(this.view());}
  current(serial,owner){
   return !this.disposed&&serial===this.serial&&owner===this.owner&&owner===identityKey(this.getIdentity());
  }
  async open(filters={}, {retainScope}={}){
   this.abort?.abort();
+  this.discardPrefetch();
   this.serial++;
   this.scopeGeneration++;
   const owner=identityKey(this.getIdentity());
@@ -135,9 +154,15 @@ export class DesktopFeed{
   this.state.loading=true;
   this.state.requestKind=kind;
   if(!quiet){this.state.error='';this.state.failedAppend=false;}
-  if(opening||!knownRevision)this.emit();
   const {query,tag,from,before,sort}=this.state;
   const scope={query,tag,sort,...(from?{from}:{}),...(before?{before}:{}),cursor:append?this.state.cursor:null,signal:abort.signal,identity};
+  const aheadKey=append?desktopScopeKey(this.state):'';
+  const revisionAtStart=this.state.notesRevision;
+  const matchesAhead=entry=>!!revisionAtStart&&!!entry&&entry.revision===revisionAtStart&&entry.key===aheadKey&&entry.cursor===scope.cursor&&entry.owner===owner&&entry.writeSerial===this.writeSerial;
+  const readyAhead=append&&matchesAhead(this.prefetched)?this.prefetched.result:null;
+  if(readyAhead)this.prefetched=null;
+  // A page already read ahead needs no waiting state, so the reader keeps the list it has.
+  if(opening||!knownRevision&&!readyAhead)this.emit();
   const read=async (cursor,revision)=>{
    const result=await this.read({...scope,cursor,...(revision?{knownRevision:revision}:{})});
    if(result.unchanged===true&&(!revision||verifiedRevision(result)!==revision||Object.hasOwn(result,'records'))){
@@ -150,7 +175,17 @@ export class DesktopFeed{
    return result;
   };
   try{
-   let result=await read(scope.cursor,knownRevision);
+   let ahead=readyAhead;
+   if(append&&!ahead){
+    const pending=this.prefetchRequest;
+    if(matchesAhead(pending)){
+     // Reuse the read already in flight instead of asking the service for the same page twice.
+     ahead=await pending.promise;
+     if(!this.current(serial,owner))return 'retired';
+     if(matchesAhead(this.prefetched))this.prefetched=null;
+    }
+   }
+   let result=ahead||await read(scope.cursor,knownRevision);
    if(!this.current(serial,owner))return 'retired';
    if(result.unchanged===true){
     unchanged=true;
@@ -223,8 +258,52 @@ export class DesktopFeed{
      this.refreshQueued=false;
      void this.refresh({background:true});
     }
+    if(!this.state.error&&this.state.hasMore)this.prefetch();
    }
   }
+ }
+ /** Read the next page ahead of the reader so appending does not wait on the network. */
+ discardPrefetch(){
+  this.prefetchAbort?.abort();
+  this.prefetchAbort=null;
+  this.prefetchRequest=null;
+  this.prefetched=null;
+ }
+ /** A local write can change what the next page holds, so nothing read before it may be reused. */
+ invalidatePrefetch(){
+  this.writeSerial++;
+  this.discardPrefetch();
+ }
+ prefetch(){
+  if(!this.prefetchEnabled)return;
+  const cursor=this.state.cursor;
+  if(this.disposed||!this.owner||this.state.loading||!this.state.hasMore||!cursor)return;
+  const key=desktopScopeKey(this.state),owner=this.owner,revision=this.state.notesRevision;
+  if(!revision){this.discardPrefetch();return;}
+  const current=entry=>!!entry&&entry.key===key&&entry.cursor===cursor&&entry.owner===owner&&entry.revision===revision&&entry.writeSerial===this.writeSerial;
+  if(this.prefetchRequest){
+   if(current(this.prefetchRequest))return;
+   this.prefetchAbort?.abort();
+   this.prefetchAbort=null;
+   this.prefetchRequest=null;
+  }
+  if(current(this.prefetched)||Date.now()-this.prefetchFailedAt<30_000)return;
+  const {query,tag,from,before,sort}=this.state;
+  const controller=this.prefetchAbort=new AbortController();
+  const request=this.prefetchRequest={key,cursor,owner,revision,writeSerial:this.writeSerial,promise:null};
+  const scope={query,tag,sort,...(from?{from}:{}),...(before?{before}:{}),cursor,signal:controller.signal,identity:structuredClone(this.getIdentity())};
+  request.promise=this.read(scope).then(result=>{
+   if(this.disposed||controller.signal.aborted||this.prefetchRequest!==request||this.owner!==owner
+    ||identityKey(this.getIdentity())!==owner||this.writeSerial!==request.writeSerial||this.state.notesRevision!==revision)return;
+   if(desktopScopeKey(this.state)!==key||this.state.cursor!==cursor)return;
+   if(verifiedRevision(result)!==revision||result.unchanged===true||(scope.tag&&result.tag_scope!==scope.tag)||!hasSortScope(result,scope.sort)||!hasCaptureScope(result,scope))return;
+   this.prefetched={key,cursor,owner,revision,writeSerial:request.writeSerial,result};
+   return result;
+  }).catch(error=>{
+   if(!controller.signal.aborted&&this.prefetchRequest===request&&error?.name!=='AbortError')this.prefetchFailedAt=Date.now();
+  }).finally(()=>{
+   if(this.prefetchRequest===request){this.prefetchRequest=null;if(this.prefetchAbort===controller)this.prefetchAbort=null;}
+  });
  }
  replace(record,{insert=false}={}){
   if(this.owner!==identityKey(this.getIdentity()))return;
@@ -235,12 +314,14 @@ export class DesktopFeed{
    if(this.confirmedCaptures.size>100)this.confirmedCaptures.delete(this.confirmedCaptures.keys().next().value);
   }
   this.writesDuringRead?.set(record.id,{record,insert});
+  this.invalidatePrefetch();
   for(const state of [this.state,...this.scopes.values()])applyRecord(state,record,insert);
   this.emit();
  }
  remove(id){
   if(this.owner!==identityKey(this.getIdentity()))return;
   this.confirmedCaptures.delete(id);
+  this.invalidatePrefetch();
   this.writesDuringRead?.set(id,null);
   for(const state of [this.state,...this.scopes.values()]){
    const records=state.records.filter(record=>record.id!==id);
@@ -253,6 +334,7 @@ export class DesktopFeed{
   this.disposed=true;
   this.serial++;
   this.abort?.abort();
+  this.discardPrefetch();
   this.state=empty();
   this.scopes.clear();
   this.confirmedCaptures.clear();

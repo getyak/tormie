@@ -5,6 +5,7 @@ import {createTagNavigation} from './desktop-tags.mjs';
 import {createDesktopWorkspace,loadWorkspaceStyles} from './desktop-workspace.mjs';
 import {createDesktopCapture} from './desktop-capture-controller.mjs';
 import {createDesktopNotes,escapeDesktop as esc} from './desktop-notes.mjs';
+import {idlePollAge} from './desktop-feed.mjs';
 import {createRecordTrash} from './record-trash.mjs';
 import {icon} from './desktop-icons.mjs';
 import {identityKey,workspaceIdentity} from './workspace-drafts.mjs';
@@ -164,7 +165,7 @@ function mountDesktopApplication({root,host}){
   if(localChat)localChat.hidden=showNotes||page!=='local-chat'||!!workspacePage;
   notesRefresh?.updateVisibility(!notesPane.hidden&&!quickNote&&!chatNotesSearch);
   if(notesPane.hidden){notes.closeFilters();if(!notesWereHidden)notes.closeDrafts();}
-  else if(notesWereHidden&&!quickNote)refreshVisibleNotes();
+  else if(notesWereHidden&&!quickNote){refreshVisibleNotes();void notes.refreshWork({force:true});}
  }
  function renderNavigation(){
   if(!current())return;
@@ -298,7 +299,7 @@ function mountDesktopApplication({root,host}){
    return;
   }
   const route=event.target.closest('[data-desktop-route]'),agent=event.target.closest('[data-desktop-agent]'),tag=event.target.closest('[data-action]');
-  if(route){event.preventDefault();event.stopPropagation();closeMore(!!route.closest('.desktop-more'));const next=route.dataset.desktopRoute;if(next==='sidebar')layout.toggle();else void navigate(next).catch(report);}
+  if(route){event.preventDefault();event.stopPropagation();closeMore(!!route.closest('.desktop-more'));const next=route.dataset.desktopRoute;if(next==='sidebar')layout.toggle();else if(next==='notes'&&page==='notes'&&!workspacePage&&!chatNotesSearch&&!quickNote&&notes.clearScope())layout.dismiss();else void navigate(next).catch(report);}
   else if(agent){
    event.preventDefault();event.stopPropagation();
    const contact=shortcuts().find(a=>a.id===agent.dataset.desktopAgent);
@@ -515,11 +516,20 @@ function mountDesktopApplication({root,host}){
  function refreshVisibleNotes(){
   if(current()&&!notesPane.hidden&&!document.hidden)void notes.refresh({background:true,maxAge:1_500});
  }
+ // A window nobody is using does not need a production read every second and a
+ // half. Reading stays prompt while the person is here and backs off once they
+ // are not, so an unattended desk costs a fraction of the requests it used to.
+ let lastActivity=Date.now(),lastActivityMark=0,lastAgentsAt=0;
+ const markActivity=()=>{const now=Date.now();if(now-lastActivityMark>=1000){lastActivityMark=now;lastActivity=now;}};
+ const pollAge=()=>idlePollAge(Date.now()-lastActivity);
+ for(const type of ['pointerdown','pointermove','keydown','wheel','scroll','touchstart'])window.addEventListener(type,markActivity,{passive:true,capture:true,signal:events.signal});
  window.addEventListener('online',resume);
  window.addEventListener('focus',refreshVisibleNotes);
  document.addEventListener('visibilitychange',refreshVisibleNotes);
+ window.addEventListener('focus',markActivity,eventOptions);
+ document.addEventListener('visibilitychange',markActivity,eventOptions);
  const monitor=setInterval(()=>{if(!current())dispose();},100);
- const poll=setInterval(()=>{if(current()&&!document.hidden){refreshVisibleNotes();void host.onResume?.().catch(report);}},1500);const agentPoll=setInterval(()=>{if(current()&&!document.hidden)void refreshAgents();},15000);
+ const poll=setInterval(()=>{if(current()&&!document.hidden){if(!notesPane.hidden)void notes.refresh({background:true,maxAge:pollAge()});void host.onResume?.().catch(report);}},1500);const agentPoll=setInterval(()=>{if(current()&&!document.hidden&&Date.now()-lastAgentsAt>=pollAge()){lastAgentsAt=Date.now();void refreshAgents();}},15000);
  renderNavigation();
  const ready=Promise.all([notes.ready,capture.ready,refreshAgents()]);
  const params=new URLSearchParams(location.search),recordID=params.get('record'),version=Number(params.get('version'));
@@ -527,7 +537,7 @@ function mountDesktopApplication({root,host}){
  if(host.source==='web'&&params.get('settings')==='developer')void open('settings',{section:'developer'}).catch(report);
  else if(params.get('view')==='spaces'&&panelsAvailable())void ready.then(()=>navigate('spaces')).catch(report);
  else if(libraryLink&&libraryAvailable())void ready.then(()=>navigate('library',libraryLink)).catch(report);else if(recordID&&Number.isSafeInteger(version)&&version>0)void ready.then(()=>open('records',{source:{record_id:recordID,version}}));else if(['chat','conversation','agent'].includes(params.get('view')))void ready.then(()=>open(params.get('view')==='agent'?'agent':'conversation'));
- return {ready,open,navigate,focusSearch,reviewDuplicates,focusCapture,setQuickNote,setRecoveryCount(count){if(current()){const button=nav.querySelector('[data-desktop-route="recovery"]');if(button)button.lastChild.textContent='Data on this device'+(count?' · '+count+' waiting':'');}},refresh:()=>notes.refresh(),hostChanged(){if(hostTimer||!current())return;hostTimer=setTimeout(()=>{hostTimer=null;if(current()){renderNavigation();void notes.refreshWork();capture.setAgents(host.captureAgents?.(agents)||agents.filter(agent=>agent.location!=='mac'));}},250);},canRestart:()=>capture.canRestart(),async prepareForRestart(){
+ return {ready,open,navigate,focusSearch,reviewDuplicates,focusCapture,setQuickNote,setRecoveryCount(count){if(current()){const button=nav.querySelector('[data-desktop-route="recovery"]');if(button)button.lastChild.textContent='Data on this device'+(count?' · '+count+' waiting':'');}},refresh:()=>notes.refresh(),hostChanged(){if(hostTimer||!current())return;hostTimer=setTimeout(()=>{hostTimer=null;if(current()){renderNavigation();void notes.refreshWork({force:true});capture.setAgents(host.captureAgents?.(agents)||agents.filter(agent=>agent.location!=='mac'));}},250);},canRestart:()=>capture.canRestart(),async prepareForRestart(){
   if(!await capture.prepareForRestart())return false;
   await notes.prepareClose();
   if(chatNotesSearch&&!await prepareChatNotesSearch())return false;

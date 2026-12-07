@@ -28,6 +28,19 @@ test('keyboard navigation, source snapshot and identity invalidation keep action
  await page.locator('#dots').click();await page.getByRole('menu',{name:'Note actions',exact:true}).waitFor();await page.evaluate(()=>owner='synthetic-B:2');await page.waitForFunction(()=>!document.querySelector('.card-menu'));assert.equal(await page.evaluate(()=>actions.length),1);
 });
 
+test('tabbing out of the menu closes it and never strands focus inside the menu',async t=>{
+ const page=await fixture(t);await page.locator('#dots').click();await page.getByRole('menu',{name:'Note actions',exact:true}).waitFor();
+ await page.keyboard.press('Tab');await page.waitForFunction(()=>!document.querySelector('.card-menu'));
+ assert.equal(await page.locator('#dots').getAttribute('aria-expanded'),'false');
+ assert.equal(await page.evaluate(()=>!!document.querySelector('.card-menu')||document.querySelector('.card-menu-sub')!==null),false);
+ // This build of WebKit only moves Tab between text fields, so it cannot show the next stop.
+ if(process.env.TORMIE_TEST_BROWSER==='webkit')return;
+ assert.equal(await page.evaluate(()=>document.activeElement?.id||document.activeElement?.tagName),'outside');
+ await page.locator('#dots').click();await page.getByRole('menu',{name:'Note actions',exact:true}).waitFor();
+ await page.keyboard.press('Shift+Tab');await page.waitForFunction(()=>!document.querySelector('.card-menu'));
+ assert.equal(await page.evaluate(()=>document.activeElement?.id||document.activeElement?.tagName),'draft');
+});
+
 test('menu stays within a short narrow viewport and outside interaction closes without stealing focus',async t=>{
  const page=await fixture(t,{width:320,height:280});await page.locator('#dots').click();await page.getByRole('menu',{name:'Note actions',exact:true}).waitFor();const rect=await page.locator('.card-menu').boundingBox();assert.ok(rect.x>=8&&rect.y>=8&&rect.x+rect.width<=312.5&&rect.y+rect.height<=272.5);
  await page.getByRole('menuitem',{name:'More',exact:true}).scrollIntoViewIfNeeded();await page.getByRole('menuitem',{name:'More',exact:true}).click();const sub=await page.locator('.card-menu-sub').boundingBox();assert.ok(sub.x>=8&&sub.x+sub.width<=312.5);

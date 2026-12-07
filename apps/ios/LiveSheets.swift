@@ -760,6 +760,114 @@ struct LiveRecordDetail: View {
     shareRequest = RecordShareRequest(document: document, owner: owner, session: session)
   }
 }
+struct SourcePreviewButton: View {
+  let sources: [SourceReference]
+  var heading = "Sources"
+  var label: String? = nil
+  var assets: (SourceReference) -> [ServiceAsset] = { $0.assets ?? [] }
+  let onOpen: (SourceReference) -> Void
+  @Environment(\.beforeOriginalPresentation) private var beforeOriginalPresentation
+  @State private var showing = false
+  @State private var selected: SourceReference?
+
+  var body: some View {
+    if !sources.isEmpty {
+      Button {
+        beforeOriginalPresentation()
+        showing = true
+      } label: {
+        Label(label ?? (sources.count == 1 ? "1 source" : "\(sources.count) sources"),
+          systemImage: heading == "Sources" ? "link" : "book")
+          .font(.caption.weight(.medium)).foregroundStyle(.secondary)
+          .padding(.horizontal, 4).frame(minHeight: 44, alignment: .leading)
+          .contentShape(Rectangle())
+      }.buttonStyle(.plain)
+        .accessibilityIdentifier("source-preview-trigger")
+        .sheet(isPresented: $showing, onDismiss: {
+          if let selected {
+            self.selected = nil
+            onOpen(selected)
+          }
+        }) {
+          SourcePreviewSheet(sources: sources, heading: heading, assets: assets, onClose: { showing = false }) {
+            selected = $0
+            showing = false
+          }
+        }
+    }
+  }
+}
+
+struct SourcePreviewSheet: View {
+  let sources: [SourceReference]
+  var heading = "Sources"
+  var assets: (SourceReference) -> [ServiceAsset] = { $0.assets ?? [] }
+  let onClose: () -> Void
+  let onOpen: (SourceReference) -> Void
+  @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+  private let ink = Color(uiColor: .label)
+  private let annotation = Color(uiColor: .secondaryLabel)
+  private var detents: Set<PresentationDetent> {
+    sources.count == 1 && !dynamicTypeSize.isAccessibilitySize ? [.fraction(0.34), .large] : [.medium, .large]
+  }
+
+  var body: some View {
+    NavigationStack {
+      ScrollView {
+        LazyVStack(alignment: .leading, spacing: 0) {
+          ForEach(Array(sources.enumerated()), id: \.offset) { index, source in
+            if index > 0 { Divider() }
+            entry(source).padding(.vertical, 14)
+          }
+        }.frame(maxWidth: 480).padding(.horizontal, 24).frame(maxWidth: .infinity)
+      }
+      .navigationTitle(heading).navigationBarTitleDisplayMode(.inline)
+      .toolbar {
+        ToolbarItem(placement: .topBarTrailing) {
+          Button("Close sources", systemImage: "xmark", action: onClose).labelStyle(.iconOnly)
+        }
+      }
+    }
+    .foregroundStyle(ink)
+    .tint(ink)
+    .presentationBackground(Color(uiColor: .systemBackground))
+    .presentationDetents(detents)
+    .presentationDragIndicator(.visible)
+  }
+
+  private func entry(_ source: SourceReference) -> some View {
+    let transcript = source.coordinate == "derived_transcript"
+    let layer = transcript ? "Derived transcript" : source.purpose == "attachment" ? "Attachment record" : "Original"
+    let excerpt = source.quote.trimmingCharacters(in: .whitespacesAndNewlines)
+    let prefix = String(excerpt.prefix(420))
+    return VStack(alignment: .leading, spacing: 8) {
+      Label("\(layer) · v\(source.version)", systemImage: transcript ? "text.alignleft" : "doc.text")
+        .font(.caption.weight(.semibold)).foregroundStyle(annotation)
+      if !prefix.isEmpty {
+        Text(prefix + (prefix.count < excerpt.count ? "…" : ""))
+          .font(.subheadline).lineSpacing(3).lineLimit(5)
+          .fixedSize(horizontal: false, vertical: true).padding(.leading, 10)
+          .overlay(alignment: .leading) {
+            Capsule().fill(annotation.opacity(0.35)).frame(width: 2).accessibilityHidden(true)
+          }
+      }
+      ForEach(assets(source)) { asset in
+        Label(asset.filename ?? "Original attachment", systemImage: "paperclip")
+          .font(.caption).foregroundStyle(annotation).lineLimit(2)
+      }
+      Button {
+        onOpen(source)
+      } label: {
+        Label(transcript ? "Open transcript" : "Open original", systemImage: "arrow.up.right")
+          .font(.footnote.weight(.semibold)).frame(minHeight: 44)
+          .contentShape(Rectangle())
+      }.buttonStyle(.plain)
+        .accessibilityLabel("\(transcript ? "Open transcript" : "Open original"), version \(source.version)")
+        .accessibilityIdentifier("source-preview-open")
+    }.frame(maxWidth: .infinity, alignment: .leading)
+  }
+}
+
 struct LiveSourceSheet: View {
   @Bindable var store: WorkspaceStore
   let source: SourceReference

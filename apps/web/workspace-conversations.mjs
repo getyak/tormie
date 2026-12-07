@@ -412,6 +412,7 @@ export function createConversationWorkspace(options) {
       const opener=panelOpener;
       panelOpener=null;
       if(restore){
+        chat?.holdFocus(opener);
         const destination=toComposer?detail.querySelector('textarea[name=message]'):
           opener?.isConnected?opener:detail.querySelector('.conversation-agent-avatar');
         if(chat)chat.restoreFocus(destination);

@@ -13,6 +13,8 @@ export function createCardCitations(options: {
 }): {
   sourceTrigger: (sources: unknown[], options?: { heading?: string; label?: string }) => HTMLButtonElement | null;
   reset: () => void;
+  restoreFocus: (target: HTMLElement | null) => void;
+  holdFocus: (target: HTMLElement | null) => void;
   reconcile: () => void;
   dispose: () => void;
 };

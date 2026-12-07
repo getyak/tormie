@@ -224,16 +224,18 @@ export class AccountSync {
     try {
       const status = store.data.cloudSync.ready ? (store.data.outbox.some(item => item.status !== 'conflict') ? 'syncing' : 'synced') : 'loading';
       if (this.syncStatus !== status) { this.syncStatus = status; this.notify(); }
-      if (!store.data.cloudSync.ready) {
-        const page = await this.signedInRequest('records?limit=60', {}, epoch); if (!valid()) return;
+      // A fresh desk needs the newest notes immediately. A warm cache already
+      // holds them, so re-reading the first page would only repeat a slow transfer.
+      if (!store.data.cloudSync.ready && !store.data.records.length) {
+        const page = await this.signedInRequest('records?limit=60', { timeout: 30000 }, epoch); if (!valid()) return;
         for (const record of page.records || []) mergeRemoteRecord(store, record);
         store.data.cloudSync.total = page.total; this.persist(store); this.notify();
       }
       await this.flushOutbox(store, epoch); if (!valid()) return;
-      let more = true; let pages = 0;
+      let more = true; let notifiedAt = Date.now();
       while (more && valid()) {
         const mutationGeneration={...store.data.cardState?.mutationGeneration};
-        const page = await this.signedInRequest('sync?cursor=' + encodeURIComponent(store.data.cloudSync.cursor) + '&limit=100', {}, epoch); if (!valid()) return;
+        const page = await this.syncPage(store, epoch, valid); if (!page || !valid()) return;
         if (!/^\d+$/.test(String(page.cursor)) || !Number.isSafeInteger(Number(page.cursor)) || Number(page.cursor) < Number(store.data.cloudSync.cursor) || (page.has_more && Number(page.cursor) === Number(store.data.cloudSync.cursor))) throw failure('The synchronization cursor could not be verified.', 502);
         // A warm empty poll has no durable or visual changes. In particular,
         // do not sort, serialize, hash and republish thousands of originals.
@@ -278,9 +280,11 @@ export class AccountSync {
             mergeRemoteRecord(store, record, change.seq,{authoritative});
           }
         }
-        store.data.cloudSync.cursor = String(page.cursor); more = !!page.has_more; pages++;
+        store.data.cloudSync.cursor = String(page.cursor); more = !!page.has_more;
         if (!more) { store.data.cloudSync.ready = true; store.data.cloudSync.total = store.data.records.length; store.data.cloudSync.lastSyncedAt = new Date().toISOString(); }
-        this.persist(store); if (pages % 3 === 0 || !more) this.notify();
+        // Commit each cursor before asking the service for more changes.
+        this.persist(store);
+        if (!more || Date.now() - notifiedAt >= 3000) { this.notify(); notifiedAt = Date.now(); }
       }
       if (valid()) {
         const changed = this.syncStatus !== 'synced' || this.error !== null;
@@ -291,6 +295,24 @@ export class AccountSync {
         await this.checked(store, epoch);
       }
     } catch (error) { if (valid()) { this.syncStatus = 'offline'; this.error = error.status === 409 ? error.message : 'Showing saved records. Sync will resume when the connection returns.'; this.notify(); } }
+  }
+  // One change-stream page with bounded transport retries. A slow or interrupted
+  // transfer must not discard the pages already merged into this desk.
+  async syncPage(store, epoch, valid) {
+    const path = 'sync?cursor=' + encodeURIComponent(store.data.cloudSync.cursor) + '&limit=100';
+    let lastError = null;
+    for (const delay of [0, 1000, 3000, 6000]) {
+      if (delay) await new Promise(resolve => setTimeout(resolve, delay));
+      if (!valid()) return null;
+      try { return await this.signedInRequest(path, { timeout: 60000 }, epoch); }
+      catch (error) {
+        if (!valid()) return null;
+        // Definitive answers belong to the caller; only unconfirmed transfers are retried.
+        if (error.authenticationLost || [400, 401, 403, 404, 409, 422].includes(error.status)) throw error;
+        lastError = error;
+      }
+    }
+    throw lastError;
   }
   persist(store) { store.data.records.sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)) || b.id.localeCompare(a.id)); store.save(); }
   queueCapture(record, source = 'macos', organizeInLibrary = false, { deferSync = false } = {}) {

@@ -30,8 +30,18 @@ try{
   $('provenance').textContent=(derived?'Derived transcript':'Original note')+' · Version '+version+(record.synthetic?' · Synthetic example':'');$('original').setAttribute('aria-label',derived?'Derived transcript':'Original note');$('original').innerHTML=noteMarkdown(record.text);$('notice').textContent=result.latestVersion>version?'A newer version exists. This window keeps version '+version+'.':'';
   for(const asset of record.assets||[]){
    if(!/^[a-f\d-]{36}$/i.test(asset.id||''))continue;
-   const url='/api/account/assets/'+encodeURIComponent(asset.id)+'?'+new URLSearchParams({workspace:workspaceKey,epoch:generation}),type=asset.mime_type||asset.mimeType||'',container=document.createElement('div'),label=document.createElement('p');label.textContent=asset.filename||'Original file';container.append(label);
-   if(/^image\/(?:png|jpeg|gif|webp|avif|bmp)$/.test(type)){const image=document.createElement('img');image.alt=asset.filename||'Original image';image.src=url;container.append(image);}
+   // This window keeps one exact saved version, so each original is confirmed against that version.
+   const query=new URLSearchParams({workspace:workspaceKey,epoch:generation,record:recordID,version:String(version)}),url='/api/account/assets/'+encodeURIComponent(asset.id)+'?'+query,type=asset.mime_type||asset.mimeType||'',container=document.createElement('div'),label=document.createElement('p');label.textContent=asset.filename||'Original file';container.append(label);
+   // The service derives a WebP preview for HEIC too, which no browser renders from the original bytes.
+   const heic=/^image\/hei[cf]$/i.test(type)&&account.capabilities?.image_previews===true;
+   if(heic||/^image\/(?:png|jpeg|gif|webp|avif|bmp)$/.test(type)){
+    const image=document.createElement('img');image.alt=asset.filename||'Original image';image.decoding='async';
+    if(heic){const previewQuery=new URLSearchParams(query);previewQuery.set('size','1600');
+     image.onerror=()=>{image.remove();const note=document.createElement('p');note.setAttribute('role','status');note.textContent='Preview unavailable. Download the original to view this photo.';container.insertBefore(note,download);};
+     image.src='/api/account/assets/'+encodeURIComponent(asset.id)+'/preview?'+previewQuery;}
+    else image.src=url;
+    container.append(image);
+   }
    else if(/^(?:audio|video)\//.test(type)){const media=document.createElement(type.startsWith('audio/')?'audio':'video');media.controls=true;media.preload='none';media.setAttribute('aria-label',asset.filename||'Original recording');media.src=url;container.append(media);}
    const download=document.createElement('button');download.type='button';download.textContent='Download original';download.onclick=()=>run(async()=>{const response=await fetch(url,{credentials:'same-origin'});if(!response.ok)throw new Error('This original file is unavailable.');const blob=await response.blob();if(current())await host.exportFile({blob,filename:asset.filename||'original',isCurrent:current});});container.append(download);$('original-files').append(container);
   }

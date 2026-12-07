@@ -31,7 +31,7 @@ Search, capture and writing tools stay above the independently scrolling notes. 
 
 ## Card actions
 
-Each card’s ellipsis opens a source-bound menu: Share, Edit, Reference in conversation, Ask an Agent, Open in new window, Pin, Floating window, Related notes, Add annotation and Copy link. More contains Original and versions, Remind me, Copy text and Export Markdown. The footer shows the saved version, word count and update time. Keyboard navigation, right-click, viewport bounds and delayed account/source changes use the same menu.
+Each card’s ellipsis opens a source-bound menu: Share, Edit, Reference in conversation, Ask an Agent, Open in new window, Pin, Floating window, Related notes, Add annotation, Copy link and Delete. More contains Open note, Remind me, Copy text and Export Markdown. The footer shows the saved version, word count and update time. Keyboard navigation, right-click, viewport bounds and delayed account/source changes use the same menu.
 
 Pin orders cards on this Mac and survives restart without changing original versions. Separate native windows retain their selected source version, share the verified account context, support actual floating levels and close when that context retires. Copied `tormie://record/<UUID>?version=N` links contain no account credentials or helper addresses. Annotations have separate source-scoped drafts and save a new synchronized note with an inspectable source reference; they do not edit the source or request AI feedback. Related notes uses only matching cached tags and words.
 

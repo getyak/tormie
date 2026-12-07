@@ -62,7 +62,7 @@ export function citationAttributes(href, sources) {
 export function createCardCitations({ root = document, getOwner, resolveSource = () => null, loadSource, onOpenSource }) {
   const doc = root.ownerDocument || root;
   const win = doc.defaultView;
-  let current = null, showTimer, closeTimer, disposed = false, sequence = 0, restoringFocus = false;
+  let current = null, showTimer, closeTimer, disposed = false, sequence = 0, restoringFocus = false, heldFocus = null;
   const listeners = [];
   const groups = new WeakMap();
   const listen = (target, type, handler, options) => { target.addEventListener(type, handler, options); listeners.push(() => target.removeEventListener(type, handler, options)); };
@@ -100,6 +100,11 @@ export function createCardCitations({ root = document, getOwner, resolveSource =
     if (!target?.isConnected) return;
     restoringFocus = true;
     try { target.focus({ preventScroll: true }); } finally { restoringFocus = false; }
+  }
+  function holdFocus(target) {
+    if (!target) return;
+    heldFocus = target;
+    win.requestAnimationFrame(() => { if (heldFocus === target) heldFocus = null; });
   }
   function close({ focus = false } = {}) {
     clearTimeout(showTimer); clearTimeout(closeTimer); sequence++;
@@ -299,7 +304,7 @@ export function createCardCitations({ root = document, getOwner, resolveSource =
     if (anchor && !anchor.contains(event.relatedTarget) && !current?.panel.contains(event.relatedTarget) && doc.activeElement !== anchor) scheduleClose();
   });
   listen(root, 'focusin', event => {
-    if (restoringFocus) return;
+    if (restoringFocus || heldFocus === event.target) return;
     const anchor = find(event.target);
     if (anchor && !groups.has(anchor) && !current?.pinned) {
       clearTimeout(showTimer); clearTimeout(closeTimer);
@@ -362,6 +367,7 @@ export function createCardCitations({ root = document, getOwner, resolveSource =
     sourceTrigger,
     reset: () => close(),
     restoreFocus,
+    holdFocus,
     reconcile: () => { if (current && !valid()) close(); },
     dispose: () => { disposed = true; close(); observer.disconnect(); for (const remove of listeners) remove(); }
   };

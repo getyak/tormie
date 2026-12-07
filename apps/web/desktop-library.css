@@ -82,7 +82,7 @@
 .library-candidates li { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 7px; padding-block: 8px; border-bottom: 1px solid var(--library-rule); }
 .library-candidates small { color: var(--library-muted); }
 .library-more { margin-top: 17px; }
-.record-library-status { display: flex; gap: 6px; align-items: center; color: #4f654c; font-size: 12px; }
+.record-library-status { display: flex; gap: 6px; align-items: center; min-height: 24px; color: #4f654c; font-size: 12px; }
 .record-library-status:hover { text-decoration: underline; text-underline-offset: 3px; }
 .ar-original .ar-library-source { color: inherit; background: #e2ead8; }
 .desktop-more [data-desktop-route="library"][aria-current=page] { background: #eaf0e6; color: #405740; }

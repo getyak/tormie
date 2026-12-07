@@ -203,6 +203,11 @@ for(const [engine,mac] of [[chromium,false],[webkit,true]]){
    text:`Synthetic architecture field note ${index}. ${'A longer note for stable pagination. '.repeat(4)}${tag}`,
    tags:[tag],captured_at:new Date(Date.UTC(2026,10,11,0,index)).toISOString()},randomUUID()));
   const recordsRoute=mac?'/api/shared/records':'/api/v1/records';
+  const pages=[];
+  page.on('response',response=>{
+   const url=new URL(response.url());
+   if(url.pathname===recordsRoute&&url.searchParams.has('cursor')&&url.searchParams.get('q')===scope)pages.push(response.status());
+  });
   await context.route('**'+recordsRoute+'?*',route=>{
    const url=new URL(route.request().url());
    if(url.searchParams.get('q')===scope)url.searchParams.set('limit','20');
@@ -241,13 +246,9 @@ for(const [engine,mac] of [[chromium,false],[webkit,true]]){
   await page.waitForFunction(tag=>document.querySelector('[data-note-filter-status]').textContent.includes(tag),tag);
   await page.waitForFunction(id=>document.querySelector('#saved-notes [data-record]')?.dataset.record===id,filler[0].id);
   assert.equal(await cards.count(),20);
-  const continuation=page.waitForResponse(response=>{
-   const url=new URL(response.url());
-   return url.pathname===recordsRoute&&url.searchParams.has('cursor')&&url.searchParams.get('q')===scope;
-  });
   await feed.evaluate(node=>{node.scrollTop=node.scrollHeight;});
-  assert.equal((await continuation).status(),200);
   await cards.nth(25).waitFor({state:'attached'});
+  assert.ok(pages.includes(200),'the continuation was read successfully');
   assert.equal(await cards.count(),26);
   assert.deepEqual(await cards.evaluateAll(nodes=>nodes.map(node=>node.dataset.record)),filler.map(record=>record.id));
   await open();await links.nth(1).waitFor({state:'attached'});assert.deepEqual(await citations(),expected);
@@ -262,15 +263,19 @@ for(const [engine,mac] of [[chromium,false],[webkit,true]]){
    const link=links.nth(index);
    await link.hover();
    await preview.getByText(text,{exact:true}).waitFor();
-   await page.keyboard.press('Escape');
-   await preview.waitFor({state:'hidden'});
-   assert.equal(await viewport.evaluate(node=>node.scrollTop),position);
-   await link.click();
+   if(index===0)await preview.getByRole('button',{name:'Open cited version',exact:true}).click();
+   else{
+    await page.keyboard.press('Escape');
+    await preview.waitFor({state:'hidden'});
+    assert.equal(await viewport.evaluate(node=>node.scrollTop),position);
+    await link.click();
+   }
    await pane.getByRole('heading',{name:'Source · version 1',exact:true}).waitFor();
    await pane.locator('.discussion-source-text').getByText(text,{exact:true}).waitFor();
    await pane.getByRole('button',{name:/Close details|Back to discussion/}).click();
    await pane.getByRole('heading',{name:'Source · version 1',exact:true}).waitFor({state:'hidden'});
    assert.equal(await viewport.evaluate(node=>node.scrollTop),position);
+   await preview.waitFor({state:'hidden'});
   }
   assert.equal(providerCalls,1);
  });

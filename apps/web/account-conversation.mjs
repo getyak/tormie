@@ -11,9 +11,30 @@ import { collectMessageCitationSources } from './insight-sources.mjs';
 import { readCitationSource } from './card-citation-read.mjs';
 import { createChatKeyboard } from './chat-keyboard.mjs';
 import { icon } from './desktop-icons.mjs';
+import { idlePollAge } from './desktop-feed.mjs';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const composerWrites = new Map();
+// One shared activity clock serves every conversation surface on the page, so an
+// unattended window stops reading the account every second and a half.
+let lastActivity = 0;
+function activityAge() {
+  if (!lastActivity) {
+    lastActivity = Date.now();
+    if (typeof window === 'undefined') return 0;
+    let marked = 0;
+    const mark = () => { const now = Date.now(); if (now - marked >= 1000) { marked = now; lastActivity = now; } };
+    for (const type of ['pointerdown', 'pointermove', 'keydown', 'wheel', 'scroll', 'touchstart']) window.addEventListener(type, mark, { passive: true, capture: true });
+    window.addEventListener('focus', mark);
+    document.addEventListener('visibilitychange', mark);
+  }
+  return Date.now() - lastActivity;
+}
+/** A reply this window is waiting for must stay prompt; otherwise an unattended
+ * window backs its conversation reads off like any other account poll. */
+export function conversationPollAge(idleMs, waitingOnReply) {
+  return waitingOnReply ? 1_200 : idlePollAge(idleMs);
+}
 const EMOJI = ['👍','❤️','🙏','🙂','😊','🎉','🤔','👀','✨','💡','✅','🧠'];
 function iconControl(control,name,label){
   if(label){control.title=label;control.setAttribute('aria-label',label);}
@@ -774,17 +795,25 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
     if(!UUID.test(asset.id||''))throw problem('conversation_asset','This original file is unavailable.');
     const owner=bound,token=epoch;
     const isOpen=()=>!signal.aborted&&container.isConnected;
-    const preview=capability('image_previews')&&supportsImagePreview(asset.mime_type);
-    const response=await call('/assets/'+asset.id+(preview?'/preview?size=1600':''),{responseType:'blob',signal},owner,token);
+    // The service derives a WebP preview for HEIC too. Without it a photo attachment
+    // can only be offered as a download, because no browser renders the original.
+    const wantsPreview=capability('image_previews')&&(supportsImagePreview(asset.mime_type)||/^image\/hei[cf]$/i.test(String(asset.mime_type||'')));
+    let preview=false,response;
+    if(wantsPreview){
+      try{response=await call('/assets/'+asset.id+'/preview?size=1600',{responseType:'blob',signal},owner,token);preview=true;}
+      catch(error){if(signal.aborted||!current(owner,token))throw error;}
+    }
+    if(!response)response=await call('/assets/'+asset.id,{responseType:'blob',signal},owner,token);
     const blob=response instanceof Blob?response:response?.blob;
     if(!(blob instanceof Blob))throw problem('conversation_asset','The original bytes did not load. Try opening the original record.');
     if(!current(owner,token)||!isOpen())return;
     const attachmentURLs=new Set();
     signal.addEventListener('abort',()=>{for(const url of attachmentURLs)URL.revokeObjectURL(url);},{once:true});
     const mime=String(asset.mime_type||blob.type);
-    if(/^image\/(png|jpeg|gif|webp)$/.test(mime)||mime.startsWith('audio/')||mime.startsWith('video/')){
+    const showImage=preview||/^image\/(png|jpeg|gif|webp)$/.test(mime);
+    if(showImage||mime.startsWith('audio/')||mime.startsWith('video/')){
       const url=URL.createObjectURL(blob);attachmentURLs.add(url);
-      if(mime.startsWith('image/')){const image=node('img');image.src=url;image.alt='Original image';container.append(image);}
+      if(showImage){const image=node('img');image.src=url;image.alt='Original image';container.append(image);}
       else{const player=node(mime.startsWith('audio/')?'audio':'video');player.controls=true;player.preload='none';player.src=url;player.setAttribute('aria-label','Original '+(mime.startsWith('audio/')?'audio':'video'));container.append(player);}
     }
     if(preview)container.append(button('Download original',runAction(async()=>{
@@ -1188,7 +1217,7 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
         composer.toolDecisions[intentID] ||= legacy?.approved===approved?legacy:{key:crypto.randomUUID(),approved,argumentsKey,...(confirmation?{noteText:confirmation.text}:{})};const key=composer.toolDecisions[intentID].key;
         await saveDraft();if(!valid())throw problem('conversation_identity','The account changed before this decision was retained.');return key;
       },
-      onOriginal:async source=>{if(valid())await onOriginal({...source,identity:copy(owner)});},
+      onOriginal:async (source,opener)=>{if(valid())await onOriginal({...source,identity:copy(owner)},opener);},
       onRun:async run=>{
         if(!valid())return;
         if(chatPage){citationRuns.set(run.id,run);renderMessages();}
@@ -1570,6 +1599,9 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
     if(disposed)return;if(resetForIdentity() && target)return; if(!conversationID || !initialChatReady)return open({agentID});
     await loadMessages(cursor);if(current()){await refreshDelivery();for(const pending of composer.pendingRuns||[])if(pending.conversationID===conversationID)watchRun({id:pending.id,conversation_id:conversationID,status:'pending'});}
   }
+  // A run this window is waiting on keeps its own prompt poll; only an idle
+  // conversation without one may slow its peer check down.
+  const waitingOnReply=()=>[...runs.values()].some(run=>(!run.conversation_id||run.conversation_id===conversationID)&&!['complete','failed','cancelled','not_requested'].includes(run.status));
   const monitor=setInterval(()=>{
     if(disposed)return;
     if(resetForIdentity()){announce('Account changed. Open this account’s conversation.');return;}
@@ -1578,7 +1610,7 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
     }
     if(!initialChatReady)return;
     // Inspect only the visible latest page; never retry sends or disturb history.
-    if(opened&&conversationID&&current()&&!cursor&&!loading&&!sending&&!document.hidden&&root.isConnected&&root.getClientRects().length&&Date.now()-lastPeerCheck>=1500){lastPeerCheck=Date.now();void loadMessages(null,{quiet:true});}
+    if(opened&&conversationID&&current()&&!cursor&&!loading&&!sending&&!document.hidden&&root.isConnected&&root.getClientRects().length&&Date.now()-lastPeerCheck>=conversationPollAge(activityAge(),waitingOnReply())){lastPeerCheck=Date.now();void loadMessages(null,{quiet:true});}
   },400);
   function dispose(){if(disposed)return;disposed=true;epoch++;messageMenuEvents.abort();chatKeyboard.reset();clearInterval(monitor);clearWork();citations.dispose();unbindCaptureInput?.();capture.dispose();if(messageFlights.size)void Promise.allSettled(messageFlights).then(()=>delivery.dispose());else delivery.dispose();root.replaceChildren();}
   mount();bound=workspaceIdentity(getIdentity());
@@ -1683,5 +1715,5 @@ export function createAccountConversation({ root, request, getIdentity, drafts, 
     renderContexts();
     return true;
   }
-  return {open,quote,reference,refresh,dispose,putSearchInDraft,draftNoteEdit,prepareClose,recover,selectAgent,restoreFocus:citations.restoreFocus,reconcileSources:citations.reconcile,isShowingMain:()=>!previousEditor,selectedAgent:()=>({id:agentID,name:agentName}),focusAgent:()=>ui.avatar.focus(),visibleReply:()=>current()?copy(messages.findLast(message=>message.role==='assistant')||null):null};
+  return {open,quote,reference,refresh,dispose,putSearchInDraft,draftNoteEdit,prepareClose,recover,selectAgent,restoreFocus:citations.restoreFocus,holdFocus:citations.holdFocus,reconcileSources:citations.reconcile,isShowingMain:()=>!previousEditor,selectedAgent:()=>({id:agentID,name:agentName}),focusAgent:()=>ui.avatar.focus(),visibleReply:()=>current()?copy(messages.findLast(message=>message.role==='assistant')||null):null};
 }

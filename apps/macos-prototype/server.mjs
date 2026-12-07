@@ -127,7 +127,9 @@ function publish(targetStore = store, { persist = true } = {}) {
   if (persist) targetStore.save();
   if (targetStore !== store) return;
   const data = snapshot();
-  if (account.status === 'signed_in' && account.store === store) { void sharedTormie.refresh(store, account.epoch); void accountConnections.refresh(store,account.epoch).then(()=>capabilityRuntime.reconcile(store)); }
+  // Bulk loading already saturates a slow link. Shared Agent and connection
+  // refreshes wait for the completed sync instead of competing with its pages.
+  if (account.status === 'signed_in' && account.store === store && account.syncStatus !== 'loading') { void sharedTormie.refresh(store, account.epoch); void accountConnections.refresh(store,account.epoch).then(()=>capabilityRuntime.reconcile(store)); }
   for (const peer of peers) {
     if (peer.key !== account.workspaceKey || peer.epoch !== account.epoch) {
       peer.response.write('event: workspace_changed\ndata: ' + JSON.stringify({ account: account.public() }) + '\n\n'); peer.response.end(); peers.delete(peer); continue;
@@ -1144,7 +1146,7 @@ const server = http.createServer(async (req, res) => {
   }
   const authorized = String(req.headers.cookie || '').split(';').some(value => value.trim() === 'tormie_proto=' + cookie);
   if (path === '/' && req.method === 'GET') res.setHeader('Set-Cookie', 'tormie_proto=' + cookie + '; HttpOnly; SameSite=Strict; Path=/');
-  else if (!authorized) { res.writeHead(401); res.end('Open the local app first.'); return; }
+  else if (!authorized) { res.writeHead(401, { 'X-Tormie-Prototype-Session': 'required' }); res.end('Open the local app first.'); return; }
   if (path.startsWith('/api/') && !['GET', 'HEAD'].includes(req.method) && (req.headers.origin !== origin || req.headers['x-tormie-prototype'] !== '1')) { res.writeHead(403, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: 'Open this action in Tormie.' })); return; }
   if(lifecycleFinalized||lifecycleBusy&&!path.startsWith('/api/lifecycle/')||macLifecycle.updateHeld&&path.startsWith('/api/')&&req.method!=='GET'&&path!=='/api/lifecycle/update-release'){res.writeHead(409,{'Content-Type':'application/json'});res.end(JSON.stringify({error:'This Mac is preparing to quit. Your archive and account are kept.'}));return;}
   const bootstrap = path === '/api/account/status';

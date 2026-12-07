@@ -1432,3 +1432,74 @@ test('double-clicking rendered code edits the exact note while capture and expli
  assert.equal(calls.filter(call=>call.method==='PATCH'&&call.endpoint==='/records/'+note.id).length,1);
  assert.equal(await capture.inputValue(),'Synthetic separate capture draft');
 });
+
+test('the sidebar Notes item returns from a tag filter to every note',async t=>{
+ const {page,records}=await current(t,{count:12});
+ records[0].text+=' #Synthetic';records[0].tags=['#Synthetic'];
+ records[1].text+=' #Synthetic';records[1].tags=['#Synthetic'];
+ await page.reload();
+ const chip=page.locator('[data-record-tag]').first();
+ await chip.waitFor();
+ await chip.click();
+ await page.locator('[data-note-scope]').filter({hasText:'Notes tagged #Synthetic'}).waitFor({state:'attached'});
+ await page.waitForFunction(count=>document.querySelectorAll('.records-list [data-record]').length===count,2);
+ assert.equal(await page.locator('[data-note-filter-status]').isVisible(),true);
+ await page.locator('#sidebar-nav-records').click();
+ await page.locator('[data-note-filter-status]').waitFor({state:'hidden'});
+ await page.waitForFunction(count=>document.querySelectorAll('.records-list [data-record]').length===count,12);
+ assert.equal(await page.locator('[data-note-scope]').textContent(),'');
+});
+
+test('a slow search keeps the notes already on screen until its results arrive',async t=>{
+ const {page}=await current(t,{count:12});
+ let release,started;
+ const pending=new Promise(resolve=>release=resolve),requested=new Promise(resolve=>started=resolve);
+ t.after(()=>release());
+ await page.route('**/api/v1/records?*',async route=>{
+  if(new URL(route.request().url()).searchParams.get('q')){started();await pending;}
+  await route.fallback().catch(()=>{});
+ });
+ const search=page.getByRole('searchbox',{name:'Search Notes'});
+ await search.fill('Synthetic imported note 3');
+ await requested;
+ const list=page.locator('.records-list');
+ await page.locator('.records-list[data-pending-scope]').waitFor();
+ assert.equal(await list.locator('[data-record]').count(),12);
+ assert.equal(await list.evaluate(node=>getComputedStyle(node).opacity),'0.5');
+ assert.equal(await list.evaluate(node=>node.inert),true);
+ assert.equal(await search.evaluate(node=>document.activeElement===node),true);
+ release();
+ await page.waitForFunction(()=>!document.querySelector('.records-list').hasAttribute('data-pending-scope'));
+ assert.ok(await list.locator('[data-record]').count()<12);
+ assert.equal(await list.evaluate(node=>node.inert),false);
+});
+
+test('a Notes search marks its matches without rewriting the cards it reads',async t=>{
+ const {page,records}=await current(t,{count:6});
+ records[0].text='Synthetic layout note about 设计 and spacing.';
+ records[1].text='Another 设计 mention in a second note.';
+ await page.reload();
+ await page.waitForFunction(()=>document.querySelectorAll('.records-list [data-record]').length===6);
+ if(!await page.evaluate(()=>!!(globalThis.CSS?.highlights&&globalThis.Highlight)))return t.skip('This engine has no CSS Custom Highlight API.');
+ const search=page.getByRole('searchbox',{name:'Search Notes'});
+ await search.fill('设计');
+ await page.waitForFunction(()=>document.querySelectorAll('.records-list [data-record]').length===2);
+ const marked=await page.evaluate(()=>{
+  const highlight=CSS.highlights.get('tormie-notes-search');
+  return {size:highlight?.size??0,texts:[...(highlight??[])].map(range=>range.toString()),marks:document.querySelectorAll('.records-list mark').length,bodies:[...document.querySelectorAll('.records-list .record-body')].map(body=>body.textContent)};
+ });
+ assert.equal(marked.size,2);
+ assert.deepEqual(marked.texts,['设计','设计']);
+ // The reading text keeps its exact nodes, so selection and inline editing are untouched.
+ assert.equal(marked.marks,0);
+ assert.ok(marked.bodies.every(body=>body.includes('设计')));
+ const card=page.locator('.records-list [data-record]').first();
+ await card.locator('.record-body').dblclick();
+ const editor=page.getByRole('textbox',{name:'Edit note',exact:true});
+ await editor.waitFor();
+ assert.match(await editor.evaluate(node=>node.value??node.textContent),/设计/);
+ await card.getByRole('button',{name:'Cancel editing',exact:true}).click();
+ await search.fill('');
+ await page.waitForFunction(()=>document.querySelectorAll('.records-list [data-record]').length===6);
+ assert.equal(await page.evaluate(()=>CSS.highlights.get('tormie-notes-search')?.size??0),0,'clearing the search removes its marks');
+});

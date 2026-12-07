@@ -213,16 +213,16 @@ for (const engine of [chromium, webkit]) {
     const card = f.page.locator('[data-record="note"]');
     await card.locator('.record-body').dblclick();
     const edit = card.getByRole('textbox', { name: 'Edit note' });
-    const original = await edit.inputValue();
+    const original = await edit.evaluate(node=>node.value??node.textContent);
     const pasted = await imageTransfer(f.page, 'paste', 'Synthetic WeChat.png', {
       text: '/Users/synthetic/Library/Containers/com.tencent.xinWeChat/Data/Documents/xwechat_files/synthetic/temp/RWTemp/2026-11/transfer/image.png'
     }, 'Edit note');
     assert.equal(pasted.prevented, true, 'the temporary path must not fall through to text paste');
     await card.locator('[data-inline-media] img').evaluate(image => image.decode());
-    assert.equal(await edit.inputValue(), original);
+    assert.equal(await edit.evaluate(node=>node.value??node.textContent), original);
     assert.equal(routes.shared.size, 0);
     routes.markSave();
-    await card.getByRole('button', { name: 'Save edit', exact: true }).click();
+    await card.getByRole('button', { name: /^Save (?:edit|changes)$/ }).click();
     await card.locator('[data-inline-editor]').waitFor({ state: 'detached' });
     assert.equal(routes.delivered.length, 1);
     assert.deepEqual(routes.delivered[0].body, { expected_version: 2, append_asset_ids: [...routes.shared.keys()] });
@@ -313,7 +313,7 @@ test('webkit: remove one saved photo, cancel, then restore and save a removal-on
   assert.equal(await savedDraft.finished(), null);
   await f.page.reload();
   await card.getByText(record.text, { exact: true }).dblclick();
-  await card.getByRole('button', { name: 'Save edit', exact: true }).click();
+  await card.getByRole('button', { name: /^Save (?:edit|changes)$/ }).click();
   await card.locator('[data-inline-editor]').waitFor({ state: 'detached' });
   assert.deepEqual(routes.delivered.map(({ body }) => body), [
     { expected_version: 2, remove_image_asset_ids: [first.id] }
