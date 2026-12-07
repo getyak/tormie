@@ -54,6 +54,8 @@ struct RecordTaggedText: View {
           let url = RecordTags.url(for: span.tag) else { continue }
         value[start..<end].link = url
         value[start..<end].foregroundColor = liveVoiceTint
+        // A tag is a control, not tinted prose: light the run so it reads as tappable.
+        value[start..<end].backgroundColor = liveVoiceTint.opacity(colorScheme == .dark ? 0.26 : 0.14)
       }
     }
     let gaps = value.runs.filter { $0[RecordMarkdown.ParagraphGap.self] == true }.map(\.range)
@@ -112,7 +114,7 @@ struct RecordTagScopeHeader: View {
       VStack(alignment: .leading, spacing: 8) {
         HStack(alignment: .top, spacing: 12) {
           Button { scope.clear() } label: {
-            Image(systemName: "chevron.left").frame(width: 32, height: 44)
+            Image(systemName: "chevron.left").frame(width: 44, height: 44).contentShape(Rectangle())
           }.accessibilityLabel("Back to all records")
             .accessibilityIdentifier("record-tag-back")
           VStack(alignment: .leading, spacing: 3) {
@@ -123,8 +125,6 @@ struct RecordTagScopeHeader: View {
               Text("\(count) \(count == 1 ? "record" : "records")").font(.caption).foregroundStyle(.secondary)
             }
           }.frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 10)
-          Button("Clear") { scope.clear() }.font(.subheadline).frame(minHeight: 44)
-            .accessibilityIdentifier("record-tag-clear")
         }
         HStack(spacing: 8) {
           Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
@@ -137,7 +137,7 @@ struct RecordTagScopeHeader: View {
             }.accessibilityLabel("Clear search")
           }
         }.padding(.horizontal, 12).frame(minHeight: 44)
-          .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 10))
+          .background(liveSurface, in: RoundedRectangle(cornerRadius: 10))
         if scope.loading {
           ProgressView().accessibilityLabel("Loading this tag")
         } else if scope.cachedOnly {

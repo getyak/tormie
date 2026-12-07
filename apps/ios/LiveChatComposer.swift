@@ -123,6 +123,7 @@ struct LiveMessageComposer: View {
       .onChange(of: store.chatMedia) { _, _ in store.scheduleChatDraftSave() }
       .onChange(of: store.analyzeChatImages) { _, _ in store.scheduleChatDraftSave() }
       .onChange(of: store.replySelectionRevision) { _, _ in attachments = false; if !chatVoice.active { focused = true } }
+      .onChange(of: store.composerResignToken) { _, _ in focused = false }
       .onChange(of: isActive) { _, active in
         if !active {
           focused = false
@@ -370,7 +371,7 @@ struct LiveMessageComposer: View {
         interrupted: { chatVoice.interrupt() }, symbolTint: colorScheme == .dark ? .black : .white,
         label: chatVoice.active ? "Send recording" : "Record a voice message",
         hint: "Hold and release to send. Slide up to lock or left to cancel. Tap to record hands-free.", identifier: "chat-voice")
-        .frame(width: 44, height: 44).background(liveInk, in: Circle())
+        .frame(width: 44, height: 44).background(liveGreen, in: Circle())
         .disabled(busy || !isActive || (!chatVoice.active && !store.canRecordChatVoice))
     } else { sendButton }
   }
@@ -379,7 +380,7 @@ struct LiveMessageComposer: View {
       Group {
         if store.savingMessage { ProgressView().tint(Color(.systemBackground)) }
         else { Image(systemName: "arrow.up").font(.body.weight(.semibold)).dynamicTypeSize(...DynamicTypeSize.xxxLarge) }
-      }.frame(width: 44, height: 44).background(liveInk, in: Circle()).foregroundStyle(Color(.systemBackground))
+      }.frame(width: 44, height: 44).background(liveGreen, in: Circle()).foregroundStyle(Color(.systemBackground))
     }.buttonStyle(TormiePressStyle()).disabled(busy || !store.canSendChat)
       .accessibilityLabel(store.savingMessage ? "Saving message" : "Send message")
       .accessibilityHint(store.conversationWaitingForReply ? "Available after the current reply." : "")

@@ -154,7 +154,7 @@ struct LiveRecordRow: View {
       }
   }
   private var moreLabel: some View {
-    Image(systemName: "ellipsis").font(.system(size: 13, weight: .semibold))
+    Image(systemName: "ellipsis.circle").font(.system(size: 18, weight: .regular))
       .foregroundStyle(recordMetadataInk).frame(width: 44, height: 44)
       .contentShape(Rectangle())
   }
@@ -191,8 +191,11 @@ struct LiveRecordRow: View {
   }
   @ViewBuilder private var originalText: some View {
     if showsFullText {
-      RecordTaggedText(text: item.displayText, sourceText: record.text, catalog: record.tags ?? [])
-        .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+      RecordTaggedText(text: item.displayText, sourceText: record.text, catalog: record.tags ?? [], onTag: { tag in
+        tagActivatedAt = ProcessInfo.processInfo.systemUptime
+        selectTag(tag)
+      })
+        .fixedSize(horizontal: false, vertical: true)
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityIdentifier("record-full-text")
     } else {
@@ -304,8 +307,12 @@ struct FocusedRecordView: View {
           HStack {
             Text("Record").font(.subheadline.weight(.medium)).foregroundStyle(.secondary)
             Spacer()
-            Button(action: onClose) { Image(systemName: "xmark").font(.body.weight(.medium)).frame(width: 44, height: 44) }
-              .buttonStyle(.plain).accessibilityLabel("Close record actions")
+            Button(action: onClose) {
+              Image(systemName: "xmark").font(.body.weight(.medium))
+                .frame(width: 44, height: 44).contentShape(Rectangle())
+            }
+              .buttonStyle(.plain).frame(width: 44, height: 44)
+              .accessibilityLabel("Close record actions")
               .accessibilityIdentifier("record-focus-close").accessibilityFocused($closeFocused)
           }
           ScrollView {

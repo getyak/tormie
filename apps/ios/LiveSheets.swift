@@ -1274,15 +1274,15 @@ struct LiveRecordEditor: View {
     }
   }
   private func writingContent(height: CGFloat) -> some View {
-    let attachmentSpace: CGFloat = photos.isEmpty ? 0 : 72 + 16
-    return VStack(alignment: .leading, spacing: 16) {
+    let attachmentSpace: CGFloat = photos.isEmpty ? 0 : 72 + 12
+    return VStack(alignment: .leading, spacing: 12) {
       MarkdownEditor(text: $draft, focused: $focused, sourceMode: sourceMode, control: editorControl,
         accessibilityName: "Edit original record", accessibilityID: "record-edit-draft")
         .padding(.horizontal, 4)
-        .frame(height: max(120, height - attachmentSpace - 24))
+        .frame(height: max(120, height - attachmentSpace - 16))
         .disabled(saving)
       savedPhotos
-    }.padding(.horizontal, 20).padding(.vertical, 12)
+    }.padding(.horizontal, 20).padding(.vertical, 8)
   }
 
   private var editStatus: some View {
@@ -1308,10 +1308,7 @@ struct LiveRecordEditor: View {
           }
         }.font(.footnote).frame(minHeight: 44).disabled(loadingLatest || saving)
       }
-      Text(base.version == 0 ? "Changes save on this device and sync when connected."
-        : "Saving keeps version \(base.version) in your history.")
-        .font(.footnote).foregroundStyle(.secondary)
-    }.padding(.horizontal, 20).padding(.top, 8)
+    }.padding(.horizontal, 20).padding(.top, failure == nil ? 0 : 8)
   }
 
   var body: some View {
@@ -1321,7 +1318,9 @@ struct LiveRecordEditor: View {
       } toolbar: {
         editStatus
         RecordWritingToolbar(control: editorControl, sourceMode: $sourceMode) {
-          EmptyView()
+          Text(base.version == 0 ? "Saves on this device" : "Keeps version \(base.version)")
+            .font(.caption).foregroundStyle(.secondary)
+            .lineLimit(1).minimumScaleFactor(0.8)
         }.disabled(saving)
       }
       .navigationTitle("Edit record").navigationBarTitleDisplayMode(.inline)
@@ -1339,14 +1338,16 @@ struct LiveRecordEditor: View {
                 saving = false
               }
             } label: {
-              if saving { ProgressView() } else { Text("Save changes") }
+              if saving { ProgressView() } else { Text("Save") }
             }.disabled(!isCurrent || saving || !changed || !OriginalText.canSaveEdit(draft, hasSavedAttachment: !attachments.isEmpty))
               .buttonStyle(.borderedProminent).tint(liveGreen)
               .accessibilityIdentifier("record-edit-save")
           }
-        }.confirmationDialog("Discard your changes?", isPresented: $confirmDiscard, titleVisibility: .visible) {
+        }.alert("Discard your changes?", isPresented: $confirmDiscard) {
           Button("Discard changes", role: .destructive) { dismiss() }
           Button("Keep editing", role: .cancel) {}
+        } message: {
+          Text("Your edits to this record will not be saved.")
         }.sheet(isPresented: $comparing) {
           if let latest {
             NavigationStack {

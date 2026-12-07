@@ -23,7 +23,7 @@ let liveReadingAnnotation = workspaceColor(
   light: UIColor(red: 0.37, green: 0.42, blue: 0.39, alpha: 1),
   dark: UIColor(red: 0.67, green: 0.72, blue: 0.68, alpha: 1))
 private let conversationCanvas = workspaceColor(light: UIColor(white: 0.975, alpha: 1), dark: .black)
-private let notesCanvas = workspaceColor(
+let notesCanvas = workspaceColor(
   light: UIColor(red: 0.961, green: 0.957, blue: 0.941, alpha: 1), dark: .black)
 private let notesCaptureSurface = workspaceColor(
   light: UIColor(red: 0.980, green: 0.976, blue: 0.961, alpha: 1),
@@ -189,9 +189,9 @@ struct AccountSignIn: View {
   @State private var appeared = false
   @State private var authenticating = false
   @State private var oauth = NativeOAuth()
-  @FocusState private var focus: Field?
+  @FocusState private var emailFocused: Bool
+  @FocusState private var passwordFocused: Bool
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
-  private enum Field { case email, password }
   private var busy: Bool { store.busy || store.discoveringConfiguration || authenticating }
   private var providers: [String: Bool] { store.config?.auth.providers ?? [:] }
   var body: some View {
@@ -266,12 +266,20 @@ struct AccountSignIn: View {
   private var emailForm: some View {
     VStack(alignment: .leading, spacing: 12) {
       TextField("Email", text: $email).textContentType(.emailAddress).keyboardType(.emailAddress)
-        .textInputAutocapitalization(.never).autocorrectionDisabled().focused($focus, equals: .email)
-        .submitLabel(.next).onSubmit { focus = .password }
+        .textInputAutocapitalization(.never).autocorrectionDisabled().focused($emailFocused)
+        .submitLabel(.next).onSubmit {
+          emailFocused = false
+          passwordFocused = true
+          // Some keyboards drop the first focus hand-off; assert it again.
+          Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(120))
+            passwordFocused = true
+          }
+        }
         .padding(16).background(liveSurface, in: RoundedRectangle(cornerRadius: 12))
         .accessibilityLabel("Email").accessibilityIdentifier("auth-email")
       SecureField("Password", text: $password).textContentType(register ? .newPassword : .password)
-        .focused($focus, equals: .password).submitLabel(.go).onSubmit { submitEmail() }
+        .focused($passwordFocused).submitLabel(.go).onSubmit { submitEmail() }
         .padding(16).background(liveSurface, in: RoundedRectangle(cornerRadius: 12))
         .accessibilityLabel("Password").accessibilityIdentifier("auth-password")
       Button(action: submitEmail) {
@@ -291,7 +299,7 @@ struct AccountSignIn: View {
   }
   private func submitEmail() {
     guard !busy, !email.isEmpty, !password.isEmpty else { return }
-    focus = nil
+    emailFocused = false; passwordFocused = false
     Task {
       await store.login(email: email, password: password, register: register)
       password = ""
@@ -436,6 +444,7 @@ struct AccountWorkspace: View {
   @State private var preparingCapturePhoto = false
   @State private var voicePanelHeight: CGFloat = 620
   @State private var voiceNotice: String?
+  @State private var showingMenu = false
   @Environment(\.scenePhase) private var scenePhase
   @State private var controls = ReadingControlsTracker()
   @State private var readingChrome = ReadingChromeState()
@@ -582,6 +591,7 @@ struct AccountWorkspace: View {
       if requested { stopVoiceForNavigation();sheet = .privacy;store.requestedProcessingPrivacy=false }
     }
     .sheet(item: $sheet, onDismiss: { consumePendingEntry() }) { workspaceSheet($0) }
+    .sheet(isPresented: $showingMenu) { workspaceMenuSheet }
     .sheet(item: $editingRecord, onDismiss: { consumePendingEntry() }) { record in
       LiveRecordEditor(store: store, record: record).presentationDragIndicator(.visible)
     }
@@ -742,49 +752,10 @@ struct AccountWorkspace: View {
   }
   private var workspaceHeader: some View {
     HStack(spacing: 8) {
-      Menu {
-        Button(tab == 0 ? "Open conversation" : "Back to records",
-          systemImage: tab == 0 ? "bubble.left.and.bubble.right" : "rectangle.stack") { changePage(tab == 0 ? 1 : 0) }
-        if tab == 1 {
-          Button("Search notes", systemImage: "magnifyingglass") { sheet = .search }
-            .keyboardShortcut("f", modifiers: .command)
-          Button("Set up with Tormie", systemImage: "slider.horizontal.3") {
-            guard let context = store.setupAssistantContext else { return }
-            setupAssistant.start(context: context)
-          }.disabled(store.setupAssistantContext == nil || store.savingMessage || store.preparingChatMedia || chatVoice.active || chatVoice.finishing)
-            .accessibilityIdentifier("conversation-setup")
-        }
-        Divider()
-        Menu {
-          Button("Write a record", systemImage: "keyboard") { sheet = .capture }
-          Button("Voice recording", systemImage: "mic") { openShortcut(.voice) }
-          attachmentActions
-        } label: { Label("New record", systemImage: "square.and.pencil") }
-        Button("Record with screen locked", systemImage: "mic.circle") {
-          systemRecordingID = nil; startSystemRecording = true; showSystemRecording = true
-        }.accessibilityIdentifier("capture-lock-screen-recording")
-        if !store.recoverableCaptures.isEmpty {
-          Button("Unsent captures", systemImage: "tray") { sheet = .captureDrafts }
-        }
-        Divider()
-        if tab == 0, store.config?.capabilities.notePlaces == true, let epoch = store.connectionOwnerEpoch {
-          Button("Places", systemImage: "map") { sheet = .places(epoch) }
-            .accessibilityIdentifier("workspace-places")
-        }
-        if store.config?.capabilities.sharedLibrary == true, let epoch = store.connectionOwnerEpoch {
-          Button("Library", systemImage: "books.vertical") { sheet = .library(epoch) }
-            .accessibilityIdentifier("workspace-library")
-        }
-        if store.supportsRecordTrash {
-          Button("Trash", systemImage: "trash") { sheet = .trash }
-            .accessibilityIdentifier("workspace-trash")
-        }
-        Button("Agent Space", systemImage: "person.crop.circle") {
-          sheet = .identityButton(onChat: tab == 1, agentID: store.selectedConversationAgentID)
-        }
-        Button("App settings", systemImage: "gearshape") { sheet = .settings }
-        Button("Sync status", systemImage: "arrow.triangle.2.circlepath") { sheet = .syncSettings }
-        Button("Refresh", systemImage: "arrow.clockwise") { Task { await store.refresh() } }
+      Button {
+        store.composerResignToken += 1
+        dismissKeyboard()
+        showingMenu = true
       } label: {
         headerSymbol("line.3.horizontal").overlay(alignment: .topTrailing) {
           if store.syncIssue != nil || store.savedPendingCount > 0 {
@@ -817,6 +788,82 @@ struct AccountWorkspace: View {
           .accessibilityLabel("Search notes").accessibilityIdentifier("workspace-search")
       }
     }.padding(.horizontal, 16)
+  }
+  /// A menu presented over the keyboard is clipped, so the keyboard leaves first.
+  private func dismissKeyboard() {
+    UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+  }
+  /// A sheet, not a popover menu: a long menu is clipped by the keyboard and
+  /// cannot scroll, so its lower destinations become unreachable.
+  private var workspaceMenuSheet: some View {
+    NavigationStack {
+      List {
+        Section {
+          Button(tab == 0 ? "Open conversation" : "Back to records",
+            systemImage: tab == 0 ? "bubble.left.and.bubble.right" : "rectangle.stack") {
+            closeMenu { changePage(tab == 0 ? 1 : 0) }
+          }
+          if tab == 1 {
+            Button("Search notes", systemImage: "magnifyingglass") { closeMenu { sheet = .search } }
+              .keyboardShortcut("f", modifiers: .command)
+            Button("Set up with Tormie", systemImage: "slider.horizontal.3") {
+              guard let context = store.setupAssistantContext else { return }
+              closeMenu { setupAssistant.start(context: context) }
+            }.disabled(store.setupAssistantContext == nil || store.savingMessage || store.preparingChatMedia || chatVoice.active || chatVoice.finishing)
+              .accessibilityIdentifier("conversation-setup")
+          }
+        }
+        Section {
+          Menu {
+            Button("Write a record", systemImage: "keyboard") { closeMenu { sheet = .capture } }
+            Button("Voice recording", systemImage: "mic") { closeMenu { openShortcut(.voice) } }
+            attachmentActions
+          } label: { Label("New record", systemImage: "square.and.pencil") }
+          Button("Record with screen locked", systemImage: "mic.circle") {
+            closeMenu { systemRecordingID = nil; startSystemRecording = true; showSystemRecording = true }
+          }.accessibilityIdentifier("capture-lock-screen-recording")
+          if !store.recoverableCaptures.isEmpty {
+            Button("Unsent captures", systemImage: "tray") { closeMenu { sheet = .captureDrafts } }
+          }
+        }
+        Section {
+          if tab == 0, store.config?.capabilities.notePlaces == true, let epoch = store.connectionOwnerEpoch {
+            Button("Places", systemImage: "map") { closeMenu { sheet = .places(epoch) } }
+              .accessibilityIdentifier("workspace-places")
+          }
+          if store.config?.capabilities.sharedLibrary == true, let epoch = store.connectionOwnerEpoch {
+            Button("Library", systemImage: "books.vertical") { closeMenu { sheet = .library(epoch) } }
+              .accessibilityIdentifier("workspace-library")
+          }
+          if store.supportsRecordTrash {
+            Button("Trash", systemImage: "trash") { closeMenu { sheet = .trash } }
+              .accessibilityIdentifier("workspace-trash")
+          }
+          Button("Agent Space", systemImage: "person.crop.circle") {
+            closeMenu { sheet = .identityButton(onChat: tab == 1, agentID: store.selectedConversationAgentID) }
+          }
+          Button("App settings", systemImage: "gearshape") { closeMenu { sheet = .settings } }
+          Button("Sync status", systemImage: "arrow.triangle.2.circlepath") { closeMenu { sheet = .syncSettings } }
+          Button("Refresh", systemImage: "arrow.clockwise") {
+            closeMenu {
+              Task { await store.refresh() }
+            }
+          }
+        }
+      }
+      .navigationTitle("Menu").navigationBarTitleDisplayMode(.inline)
+      .toolbar {
+        ToolbarItem(placement: .confirmationAction) { Button("Done") { showingMenu = false } }
+      }
+    }
+    .presentationDetents([.medium, .large]).presentationDragIndicator(.visible)
+  }
+  private func closeMenu(_ action: @escaping () -> Void) {
+    showingMenu = false
+    Task { @MainActor in
+      try? await Task.sleep(for: .milliseconds(280))
+      action()
+    }
   }
   private func consumeSystemRoute() {
     guard let route = systemCapture.route, sheet == nil, editingRecord == nil,
@@ -898,7 +945,7 @@ struct AccountWorkspace: View {
     let available = voice || !voiceActive
     let tint = voice ? liveVoiceTint : Color.primary
     return Image(systemName: finishing ? "stop.fill" : action.symbol)
-      .font(.system(size: 19, weight: .medium))
+      .font(.system(size: 21, weight: .medium))
       .foregroundStyle(tint)
       .opacity(available ? 1 : 0.45)
       .frame(width: captureDockHeight, height: captureDockHeight)
@@ -963,7 +1010,11 @@ struct AccountWorkspace: View {
     voiceHolding = false; voiceLocked = false; voiceNotice = nil
   }
   private func changePage(_ next: Int) {
-    guard tab != next else { return }
+    guard tab != next else {
+      // Tapping the page you are already on returns it to its unfiltered state.
+      if next == 0, store.recordTagScope.selectedTag != nil { store.recordTagScope.clear() }
+      return
+    }
     // Both UIKit settlement and menu routes revoke voice synchronously before
     // publishing a page. Mounted hidden composers retain no microphone authority.
     stopVoiceForNavigation()

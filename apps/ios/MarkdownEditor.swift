@@ -18,6 +18,9 @@ struct MarkdownEditor: UIViewRepresentable {
     view.adjustsFontForContentSizeCategory = true
     view.keyboardDismissMode = .interactive
     view.alwaysBounceVertical = true
+    view.alwaysBounceHorizontal = false
+    view.showsHorizontalScrollIndicator = false
+    view.textContainer.widthTracksTextView = true
     view.textContainerInset = UIEdgeInsets(top: 8, left: 4, bottom: 40, right: 4)
     view.textContainer.lineFragmentPadding = 0
     view.delegate = context.coordinator
@@ -61,11 +64,12 @@ struct MarkdownEditor: UIViewRepresentable {
       guard let range = Range(range, in: view.text) else { return false }
       return view.text.utf8.count - view.text[range].utf8.count + text.utf8.count <= 256_000
     }
-    func textViewDidBeginEditing(_ view: UITextView) { parent.focused = true; decorate(view) }
+    func textViewDidBeginEditing(_ view: UITextView) { parent.focused = true; decorate(view); parent.control?.refreshHistory() }
     func textViewDidEndEditing(_ view: UITextView) { parent.focused = false; decorate(view) }
     func textViewDidChange(_ view: UITextView) {
       guard !styling else { return }
       parent.text = view.text
+      parent.control?.refreshHistory()
       pendingDecoration?.cancel()
       guard view.markedTextRange == nil else { return }
       let source = view.text ?? "", sourceMode = parent.sourceMode
@@ -75,16 +79,18 @@ struct MarkdownEditor: UIViewRepresentable {
         let spans = await withTaskCancellationHandler { await parse.value } onCancel: { parse.cancel() }
         guard let self, let view, !Task.isCancelled, view.text == source,
           view.markedTextRange == nil, self.parent.sourceMode == sourceMode else { return }
-        let needsStyle = !self.styledSpans.isEmpty || !spans.isEmpty
+        let needsStyle = !self.styledSpans.isEmpty || !spans.isEmpty || source.utf8.contains(UInt8(ascii: "#"))
         self.styledSource = source
         self.styledSpans = spans
         if needsStyle { self.apply(spans, to: view) }
       }
     }
     func textViewDidChangeSelection(_ view: UITextView) {
-      guard !styling, view.markedTextRange == nil, styledSource == view.text, !styledSpans.isEmpty else { return }
+      guard !styling, view.markedTextRange == nil, styledSource == view.text,
+        !styledSpans.isEmpty || view.text.utf8.contains(UInt8(ascii: "#")) else { return }
       let next = MarkdownWriting.activeParagraph(in: view.text, selection: view.selectedRange)
       if lastActive != next { apply(styledSpans, to: view) }
+      parent.control?.refreshHistory()
     }
     func decorate(_ view: UITextView) {
       guard !styling, view.markedTextRange == nil else { return }
@@ -127,6 +133,14 @@ struct MarkdownEditor: UIViewRepresentable {
           }
         }
       }
+      // Tags are the one inline control in a note, so they stay lit while typing.
+      let codeRanges = spans.filter { if case .code = $0.kind { true } else { false } }.map(\.range)
+      let tagInk = UIColor(liveVoiceTint)
+      for tag in RecordTags.spans(view.text)
+      where !codeRanges.contains(where: { NSIntersectionRange($0, tag.range).length > 0 }) {
+        view.textStorage.addAttributes([.foregroundColor: tagInk,
+          .backgroundColor: tagInk.withAlphaComponent(0.14)], range: tag.range)
+      }
       view.textStorage.endEditing()
       if undoEnabled { undo?.enableUndoRegistration() }
       view.typingAttributes = base
@@ -138,6 +152,14 @@ struct MarkdownEditor: UIViewRepresentable {
 
 @MainActor @Observable final class WritingEditorControl {
   weak var view: UITextView?
+  private(set) var canUndo = false
+  private(set) var canRedo = false
+  func refreshHistory() {
+    canUndo = view?.undoManager?.canUndo ?? false
+    canRedo = view?.undoManager?.canRedo ?? false
+  }
+  func undo() { view?.undoManager?.undo(); refreshHistory() }
+  func redo() { view?.undoManager?.redo(); refreshHistory() }
   @discardableResult func insert(_ value: String) -> Bool {
     guard let view, view.markedTextRange == nil, let range = Range(view.selectedRange, in: view.text),
       view.text.utf8.count - view.text[range].utf8.count + value.utf8.count <= 256_000 else { return false }
@@ -158,6 +180,11 @@ struct WritingTools: View {
   var body: some View {
     HStack(spacing: 0) {
       Menu {
+        Button("Undo", systemImage: "arrow.uturn.backward") { control.undo() }
+          .disabled(!control.canUndo)
+        Button("Redo", systemImage: "arrow.uturn.forward") { control.redo() }
+          .disabled(!control.canRedo)
+        Divider()
         Button("Heading", systemImage: "textformat.size.larger") { control.wrap("## ") }
         Button("Bold", systemImage: "bold") { control.wrap("**", "**") }
         Button("Italic", systemImage: "italic") { control.wrap("*", "*") }
@@ -165,6 +192,7 @@ struct WritingTools: View {
         Button("Quote", systemImage: "text.quote") { control.wrap("> ") }
         Button("Code", systemImage: "chevron.left.forwardslash.chevron.right") { control.wrap("`", "`") }
       } label: { Image(systemName: "textformat").frame(width: 44, height: 44).contentShape(Rectangle()) }
+        .menuOrder(.fixed)
         .accessibilityLabel("Text formatting").accessibilityIdentifier("writing-format")
       if !compact { Spacer() }
       Button { sourceMode.toggle() } label: {

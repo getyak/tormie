@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 private struct NoteSearchRequest: Hashable, Sendable {
   let query: String
@@ -60,6 +61,7 @@ struct LiveSearch: View {
   @State private var remoteIssue = false
   @State private var reloadRevision = 0
   @State private var moreRequest: PageRequest?
+  @State private var submitCount = 0
 
   private var ownsSearch: Bool { epoch != nil && store.connectionOwnerEpoch == epoch }
   private var choosingSource: Bool { if case .choose = destination { true } else { false } }
@@ -88,7 +90,7 @@ struct LiveSearch: View {
           Divider().padding(.horizontal, 20)
           content
         }
-        .background(Color(.systemBackground))
+        .background(notesCanvas)
         .toolbar(.hidden, for: .navigationBar)
         .sheet(isPresented: $showingFilters) {
           RecordSearchFilters(filter: $filter, currentTag: visibleTag)
@@ -105,7 +107,8 @@ struct LiveSearch: View {
         }
         .navigationDestination(item: $selected) { selection in
           if case .browse(let onReference) = destination {
-            RecordSearchReader(store: store, epoch: epoch, snapshot: selection.record, onReference: onReference)
+            RecordSearchReader(store: store, epoch: epoch, snapshot: selection.record, onReference: onReference,
+              onTag: { tag in filter.tag = tag; selected = nil })
           }
         }
       }
@@ -159,6 +162,7 @@ struct LiveSearch: View {
           .onSubmit {
             let term = request.query
             searchFocused = false
+            submitCount += 1
             Task { await store.rememberSearch(query: term, epoch: epoch) }
           }
         if !query.isEmpty {
@@ -173,7 +177,7 @@ struct LiveSearch: View {
         }
       }.padding(.leading, 13).padding(.trailing, query.isEmpty ? 12 : 0)
         .frame(minHeight: 48)
-        .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 15))
+        .background(liveSurface, in: RoundedRectangle(cornerRadius: 15))
         .frame(maxWidth: .infinity)
       HStack(spacing: 6) {
         Button {
@@ -216,26 +220,68 @@ struct LiveSearch: View {
   }
 
   private var content: some View {
-    ScrollView {
-      LazyVStack(alignment: .leading, spacing: 0) {
-        if request.isIdle {
-          recents
-        } else if activeRequest == request {
-          searchResults
-        } else {
-          progress
-        }
-      }.padding(.horizontal, 20).padding(.vertical, 12)
+    ScrollViewReader { proxy in
+      ScrollView {
+        LazyVStack(alignment: .leading, spacing: 0) {
+          Color.clear.frame(height: 0).id("search-top").accessibilityHidden(true)
+          if request.isIdle {
+            recents
+          } else if activeRequest == request {
+            searchResults
+          } else {
+            progress
+          }
+        }.padding(.horizontal, 20).padding(.vertical, 12)
+      }
+      .scrollDismissesKeyboard(.interactively)
+      .defaultScrollAnchor(.top)
+      .id(request)
+      .accessibilityIdentifier("record-search-results")
+      .onChange(of: submitCount) { _, _ in
+        withAnimation(.smooth(duration: 0.25)) { proxy.scrollTo("search-top", anchor: .top) }
+      }
     }
-    .scrollDismissesKeyboard(.interactively)
-    .defaultScrollAnchor(.top)
-    .id(request)
-    .accessibilityIdentifier("record-search-results")
+  }
+
+  /// Tags from the newest notes first, so a search can start from what the
+  /// person just wrote instead of typing a tag out by hand.
+  private var recentTags: [String] {
+    var seen: Set<String> = []
+    var values: [String] = []
+    let records = (store.records + queuedRecords).sorted {
+      (RecordTimestamp.date($0.capturedAt) ?? .distantPast) > (RecordTimestamp.date($1.capturedAt) ?? .distantPast)
+    }
+    for record in records {
+      for tag in (record.tags ?? []) + RecordTags.spans(record.text).map(\.tag) {
+        guard let value = RecordTags.normalize(tag), seen.insert(value).inserted else { continue }
+        values.append(value)
+        if values.count == 8 { return values }
+      }
+    }
+    return values
   }
 
   @ViewBuilder private var recents: some View {
     let records = recentlyOpened
     let queries = store.searchHistory.queries
+    let tags = recentTags
+    if !tags.isEmpty {
+      sectionTitle("Recent tags")
+      ScrollView(.horizontal, showsIndicators: false) {
+        HStack(spacing: 8) {
+          ForEach(tags, id: \.self) { tag in
+            Button { searchFocused = false; filter.tag = tag } label: {
+              Text(tag).font(.subheadline).foregroundStyle(liveGreen)
+                .padding(.horizontal, 12).frame(minHeight: 36)
+                .background(liveSurface, in: Capsule())
+                .overlay { Capsule().strokeBorder(liveGreen.opacity(0.24)) }
+            }.buttonStyle(.plain)
+              .accessibilityLabel("Filter by " + tag)
+              .accessibilityIdentifier("record-search-recent-tag-" + tag)
+          }
+        }.padding(.vertical, 2)
+      }.scrollClipDisabled().padding(.bottom, 6)
+    }
     if !records.isEmpty || !queries.isEmpty {
       HStack {
         Text(records.isEmpty ? "Recent searches" : "Recently opened").font(.subheadline.weight(.semibold))
@@ -265,7 +311,7 @@ struct LiveSearch: View {
         }.buttonStyle(.plain)
         Divider().padding(.leading, 26).accessibilityHidden(true)
       }
-    } else {
+    } else if tags.isEmpty {
       searchState("Search words, tags, or transcripts", symbol: "text.magnifyingglass")
     }
   }
@@ -281,9 +327,12 @@ struct LiveSearch: View {
 
   @ViewBuilder private var searchResults: some View {
     let matches = currentMatches
+    let provisional = (remoteIssue || waitingForRemote) && pages.records.isEmpty
+    let title = provisional ? "On this iPhone"
+      : (waitingForRemote ? "Matches" : "\(matches.count) \(matches.count == 1 ? "match" : "matches")")
     if !matches.isEmpty {
       HStack {
-        sectionTitle((remoteIssue || waitingForRemote) && pages.records.isEmpty ? "On this iPhone" : "Matches")
+        sectionTitle(title)
         Spacer()
         if waitingForRemote { ProgressView().controlSize(.small).accessibilityLabel("Searching more notes") }
       }
@@ -738,6 +787,7 @@ private struct RecordSearchFilters: View {
         Section {
           TextField("Any tag", text: $tagInput, prompt: Text("Any tag"))
             .textInputAutocapitalization(.never).autocorrectionDisabled()
+            .accessibilityLabel("Tag")
             .accessibilityIdentifier("record-search-filter-tag")
           if let currentTag, !RecordTags.same(currentTag, cleanedTag) {
             Button(currentTag, systemImage: "number") { tagInput = currentTag }
@@ -746,7 +796,8 @@ private struct RecordSearchFilters: View {
         if draft.kind != .all || draft.age != .all || !cleanedTag.isEmpty {
           Button("Reset filters") { draft = .init(); tagInput = "" }
         }
-      }.navigationTitle("Filter notes").navigationBarTitleDisplayMode(.inline)
+      }.scrollContentBackground(.hidden).background(notesCanvas)
+        .navigationTitle("Filter notes").navigationBarTitleDisplayMode(.inline)
         .toolbar {
           ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
           ToolbarItem(placement: .confirmationAction) {
@@ -768,6 +819,7 @@ struct RecordSearchReader: View {
   let snapshot: ServiceRecord
   let onReference: (ServiceRecord) -> Void
   var onManagePlaces: (() -> Void)? = nil
+  var onTag: ((String) -> Void)? = nil
 
   private var pending: QueuedCapture? {
     store.searchPendingCaptures.first { $0.id.uuidString.lowercased() == snapshot.id }
@@ -790,8 +842,9 @@ struct RecordSearchReader: View {
             Label("Transcript", systemImage: "waveform").font(.caption).foregroundStyle(.secondary)
           }
           if !record.text.isEmpty {
-            RecordTaggedText(text: record.text, catalog: record.tags ?? [])
-              .textSelection(.enabled)
+            // Selecting text here would swallow tag taps, so tags stay tappable
+            // and the toolbar carries Copy instead.
+            RecordTaggedText(text: record.text, catalog: record.tags ?? [], onTag: onTag)
           }
           if let words = record.attachedTranscriptText {
             VStack(alignment: .leading, spacing: 6) {
@@ -821,6 +874,13 @@ struct RecordSearchReader: View {
           ToolbarItem(placement: .topBarTrailing) {
             Button("Manage Places", systemImage: "mappin.and.ellipse", action: onManagePlaces)
               .labelStyle(.iconOnly).accessibilityIdentifier("place-note-manage-places")
+          }
+        }
+        if let record = current, !record.text.isEmpty {
+          ToolbarItem(placement: .topBarTrailing) {
+            Button { UIPasteboard.general.string = record.text } label: { Label("Copy note", systemImage: "doc.on.doc") }
+              .labelStyle(.iconOnly)
+              .accessibilityIdentifier("record-search-copy")
           }
         }
         if let record = current, record.version > 0 {
