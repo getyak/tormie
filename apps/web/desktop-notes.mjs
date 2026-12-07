@@ -1336,7 +1336,7 @@ export function createDesktopNotes({root,titleRoot,searchRoot,getDraftRoot=()=>n
    for(const note of confirming)void confirmDeviceAudio(note);
   },
   refreshWork,remove(id){
-   localRecords.delete(id);outboxRecords.delete(id);workChecked.delete(id);
+   localRecords.delete(id);outboxRecords.delete(id);
    if(newCapture?.id===id){newCapture=null;newNoteID=null;viewNewNoteID=null;}
    recoveredRecords.delete(id);voicePreviews.delete(id);feed.remove(id);
   },restored:()=>feed.refresh(),snapshot:()=>feed.snapshot(),

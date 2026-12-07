@@ -161,7 +161,9 @@ test('Mac duplicate review scans first and moves only the confirmed version to T
  assert.equal(await confirm.count(),1);
  assert.deepEqual(writes,[]);
  await confirm.click();
- await review.getByText('Duplicate moved to Trash.').waitFor();
+ await review.getByText('Duplicate moved to Trash.').waitFor().catch(async error=>{
+  throw new Error('Duplicate review status: '+await review.getByRole('status').innerText()+'; delete requests: '+writes.length,{cause:error});
+ });
  assert.deepEqual(writes,[{expected_version:2}]);
  assert.deepEqual(errors,[]);
 });
