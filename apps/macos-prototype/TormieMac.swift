@@ -246,7 +246,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         appRoot.submenu = appMenu; main.addItem(appRoot)
         let editRoot = NSMenuItem(); editRoot.title = "Edit"
         let edit = NSMenu(title: "Edit")
-        for (title, selector, key) in [("Undo", "undo:", "z"), ("Redo", "redo:", "Z"), ("Cut", "cut:", "x"), ("Copy", "copy:", "c"), ("Paste", "paste:", "v"), ("Select All", "selectAll:", "a")] { edit.addItem(withTitle: title, action: Selector(selector), keyEquivalent: key) }
+        let undo = edit.addItem(withTitle: "Undo", action: #selector(undoEditing), keyEquivalent: "z")
+        undo.target = self
+        let redo = edit.addItem(withTitle: "Redo", action: #selector(redoEditing), keyEquivalent: "z")
+        redo.keyEquivalentModifierMask = [.command, .shift]
+        redo.target = self
+        edit.addItem(.separator())
+        for (title, selector, key) in [("Cut", "cut:", "x"), ("Copy", "copy:", "c"), ("Paste", "paste:", "v"), ("Select All", "selectAll:", "a")] { edit.addItem(withTitle: title, action: Selector(selector), keyEquivalent: key) }
         edit.addItem(.separator())
         let searchNotes = edit.addItem(withTitle: "Search Notes", action: #selector(openNotesSearch), keyEquivalent: "k")
         searchNotes.target = self
@@ -279,6 +285,46 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         help.addItem(withTitle:"Prepare for Reinstall…",action:#selector(prepareReinstall),keyEquivalent:"")
         helpRoot.submenu=help;main.addItem(helpRoot)
         NSApp.mainMenu = main; NSApp.windowsMenu = windowMenu
+    }
+
+    private var focusedEditorWebView: WKWebView? {
+        var view = NSApp.keyWindow?.firstResponder as? NSView
+        while let current = view {
+            if let candidate = current as? WKWebView,
+               candidate === webView || recordWindows.contains(candidate, owner: recordWindowOwner) {
+                return candidate
+            }
+            view = current.superview
+        }
+        return nil
+    }
+
+    func canApplyEditingHistory(redo: Bool) -> Bool {
+        if focusedEditorWebView != nil { return true }
+        guard let manager = NSApp.keyWindow?.firstResponder?.undoManager else { return false }
+        return redo ? manager.canRedo : manager.canUndo
+    }
+
+    @objc func undoEditing() { applyEditingHistory(redo: false) }
+    @objc func redoEditing() { applyEditingHistory(redo: true) }
+
+    private func applyEditingHistory(redo: Bool) {
+        guard let view = focusedEditorWebView else {
+            let manager = NSApp.keyWindow?.firstResponder?.undoManager
+            if redo { manager?.redo() } else { manager?.undo() }
+            return
+        }
+        let command = redo ? "redo" : "undo"
+        // The rich writer owns its history. Plain fields keep WebKit's undo manager.
+        view.evaluateJavaScript("""
+            (() => {
+                const input = document.activeElement;
+                if (!input?.isContentEditable && !input?.matches('textarea:not(:read-only), input:not(:read-only)')) return;
+                if (input.dispatchEvent(new CustomEvent('tormie-edit-history', {detail: '\(command)', bubbles: true, cancelable: true}))) {
+                    document.execCommand('\(command)');
+                }
+            })()
+            """, completionHandler: nil)
     }
 
     @objc private func handleCommandW(_ sender: Any?) {

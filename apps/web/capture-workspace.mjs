@@ -5,6 +5,7 @@ import { WorkspaceDelivery } from './workspace-delivery.mjs';
 
 let editorRuntime;
 const node = (tag, text, properties = {}) => Object.assign(document.createElement(tag), { textContent: text, ...properties });
+const locationURL = (latitude, longitude) => `https://maps.apple.com/?ll=${latitude},${longitude}`;
 function stylesheet(href) {
   if ([...document.querySelectorAll('link[rel=stylesheet]')].some(link => link.getAttribute('href') === href)) return;
   document.head.append(Object.assign(document.createElement('link'), { rel: 'stylesheet', href }));
@@ -165,7 +166,7 @@ export function createCaptureWorkspace({ root, request, getIdentity, drafts, sha
       if(!Number.isFinite(latitude)||!Number.isFinite(longitude)||Math.abs(latitude)>90||Math.abs(longitude)>180)throw new Error();
       const timestamp=new Date(result?.timestamp||Date.now()).toISOString(),label=latitude.toFixed(6)+', '+longitude.toFixed(6);
       // Insert into the current draft only after permission and identity succeed.
-      const insertion='\n[Location: '+label+'](https://maps.apple.com/?ll='+latitude+','+longitude+')\n';
+      const insertion='\n[Location: '+label+']('+locationURL(latitude,longitude)+')\n';
       if(Number.isFinite(coords.accuracy)&&coords.accuracy>=0)captureContext={...captureContext,location:{latitude,longitude,horizontal_accuracy_meters:coords.accuracy,captured_at:timestamp,precision:result?.precision==='reduced'?'reduced':'full',source:'device_one_shot'}};
       editor.insertText(insertion);authored();announce('Location added to this draft.');
     }catch{if(owns(bound,generation))announce('Location was not added. Your previous text is unchanged.');}
@@ -180,7 +181,13 @@ export function createCaptureWorkspace({ root, request, getIdentity, drafts, sha
       const kind=text.trim()?'text':currentMedia.length===1 ? currentMedia[0].mime.startsWith('audio/')?'audio':currentMedia[0].mime.startsWith('image/')?'image':currentMedia[0].mime.startsWith('video/')?'video':'file':'file';
       const meta={source};
       if(annotationSource)meta.annotation_source=annotationSource;
-      if(capabilities.capture_context)meta.capture_context={format:'markdown',writing_started_at:startedAt,timezone:Intl.DateTimeFormat().resolvedOptions().timeZone,locale:navigator.language,...captureContext};
+      if (capabilities.capture_context) {
+        const {location, ...context} = captureContext;
+        // Keep the located sample available to a draft's Redo. Include it in
+        // the saved record only while its link is present in the authored text.
+        if (location && text.includes(`](${locationURL(location.latitude, location.longitude)})`)) context.location = location;
+        meta.capture_context = {format:'markdown',writing_started_at:startedAt,timezone:Intl.DateTimeFormat().resolvedOptions().timeZone,locale:navigator.language,...context};
+      }
       submission={body:{id:crypto.randomUUID(),text,kind,meta,captured_at:new Date().toISOString()},key:crypto.randomUUID(),media:currentMedia,askFeedback:!annotationSource&&!!text.trim()&&feedback.checked,targetRevision:revision};
     }
     const frozen=submission,submittedText=frozen.body.text,submittedRevision=frozen.targetRevision,originals=frozen.media;
