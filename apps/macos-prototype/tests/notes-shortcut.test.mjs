@@ -278,10 +278,12 @@ test('Mac Quick Note has a single compact toolbar, working overflow, and keeps i
  await place.fill('Synthetic station');
  await quick.getByRole('button',{name:'Add',exact:true}).click();
  await quick.getByRole('button',{name:'Change location, Synthetic station',exact:true}).waitFor();
- await audioOnly.press('Escape');
+ await page.evaluate(()=>dispatchEvent(new CustomEvent('tormie-close-shortcut-capture',{detail:{reason:'escape'}})));
  await audioOnly.waitFor({state:'hidden'});
- assert.equal(await quick.isVisible(),true,'Escape dismisses More tools before Quick Note');
+ assert.equal(await quick.isVisible(),true,'Native Escape dismisses More tools before Quick Note');
  await editor.fill('Synthetic Quick Note retained prior to sending.');
+ await more.click();
+ await audioOnly.waitFor();
  await page.evaluate(()=>dispatchEvent(new Event('tormie-close-shortcut-capture')));
  await quick.waitFor({state:'detached'});
  await page.waitForFunction(()=>window.calls.some(({operation})=>operation==='dismissCapture'));

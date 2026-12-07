@@ -401,7 +401,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         shortcuts.onChange = { [weak self] in self?.refreshShortcutItems() }
         shortcuts.onEscape = { [weak self] in
             guard let self, let panel = self.capturePanel, NSApp.keyWindow === panel else { return false }
-            self.sendKeyboardEvent("tormie-close-shortcut-capture")
+            self.sendKeyboardEvent("tormie-close-shortcut-capture", detail: ["reason": "escape"])
             return true
         }
         shortcuts.onChord = { [weak self] chord in

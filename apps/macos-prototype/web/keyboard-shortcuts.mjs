@@ -340,7 +340,16 @@ export function mountMacKeyboard({request,getHost,getDesktop,flushCaptures,searc
   event.preventDefault();
   void openCapture(action).catch(error=>{cleanupCapture();void native('dismissCapture');report(error);});
  });
- window.addEventListener('tormie-close-shortcut-capture',()=>{if(!composing)void closeCapture();});
+ window.addEventListener('tormie-close-shortcut-capture',event=>{
+  if(composing||!currentCapture)return;
+  if(event.detail?.reason==='escape'){
+   // AppKit owns Escape in the floating panel. Let its topmost disclosure
+   // consume the key before closing the window.
+   const popover=[...currentCapture.dialog.querySelectorAll(':popover-open')].at(-1);
+   if(popover&&!popover.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true})))return;
+  }
+  void closeCapture();
+ });
  window.addEventListener('tormie-run-shortcut',event=>{
   if(composing||settings?.open||recorder?.open)return;
   const action=event.detail?.action,desktop=getDesktop();
