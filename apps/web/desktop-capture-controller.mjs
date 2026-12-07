@@ -58,10 +58,12 @@ export function createDesktopCapture({root,draftRoot=root,outboxRoot=root,host,c
  mediaTools.className='capture-media-tools';
  mediaTools.setAttribute('role','group');
  mediaTools.setAttribute('aria-label','Media');
- const more=mac?null:document.createElement('details');
+ const compactMac=mac&&host.shortcutCapture;
+ const more=mac&&!compactMac?null:document.createElement('details');
  const secondaryMedia=more?document.createElement('div'):null;
  const formatting=document.createElement('div');
  const captionTools=mac?document.createElement('div'):null;
+ const locationTools=compactMac?document.createElement('div'):tools;
  const locationRow=root.querySelector('[data-capture-place]');
  const moreEvents=new AbortController();
  let moreObserver,placePicker;
@@ -69,16 +71,10 @@ export function createDesktopCapture({root,draftRoot=root,outboxRoot=root,host,c
   formatting.className='capture-format-tools';
   formatting.setAttribute('role','group');
   formatting.setAttribute('aria-label','Formatting');
-  tools.append(formatting,mediaTools);
-  placePicker=createCapturePlace({tools,row:locationRow,id:inputID+'-place',platform:host.platformActions,
-   openExternal:host.openExternal,canChange:updateReady,onChange:place=>{
-    draftLocation=place;
-    revision++;
-    void persist();
-   }});
+  if(!compactMac)tools.append(formatting,mediaTools);
   tools.addEventListener('keydown',event=>{
    if(event.key!=='ArrowLeft'&&event.key!=='ArrowRight')return;
-   const buttons=[...tools.querySelectorAll('button:enabled')];
+   const buttons=[...tools.querySelectorAll('button:enabled')].filter(button=>button.getClientRects().length);
    const index=buttons.indexOf(event.target);
    if(index<0)return;
    const step=event.key==='ArrowLeft'?-1:1;
@@ -86,15 +82,19 @@ export function createDesktopCapture({root,draftRoot=root,outboxRoot=root,host,c
    buttons[(index+step+buttons.length)%buttons.length].focus();
   });
   captionTools.className='capture-caption-tools';
-  root.querySelector('.capture-footer').after(captionTools);
- }else{
+  if(!compactMac)root.querySelector('.capture-footer').after(captionTools);
+ }
+ if(more){
   more.className='capture-more-tools';
-  more.innerHTML='<summary>More tools</summary>';
+  more.innerHTML=compactMac
+   ? '<summary aria-label="More tools" title="More tools">'+icon('more',18)+'</summary>'
+   : '<summary>More tools</summary>';
   const panel=document.createElement('div');
   panel.className='capture-more-panel';
   panel.popover='manual';
   secondaryMedia.className='capture-secondary-media';
   panel.append(formatting,secondaryMedia);
+  if(compactMac)panel.append(locationTools,captionTools);
   more.append(panel);
   tools.append(mediaTools,more);
   const summary=more.querySelector('summary');
@@ -127,7 +127,7 @@ export function createDesktopCapture({root,draftRoot=root,outboxRoot=root,host,c
    if(more.open&&!more.contains(event.target)){more.open=false;syncTools();}
   },{signal:moreEvents.signal});
   document.addEventListener('keydown',event=>{
-   if(event.defaultPrevented||!more.open||event.key!=='Escape'||event.isComposing||document.querySelector('dialog[open]'))return;
+   if(event.defaultPrevented||!more.open||event.key!=='Escape'||event.isComposing||(!compactMac&&document.querySelector('dialog[open]')))return;
    event.preventDefault();event.stopPropagation();
    more.open=false;syncTools();summary.focus({preventScroll:true});
   },{signal:moreEvents.signal});
@@ -140,6 +140,14 @@ export function createDesktopCapture({root,draftRoot=root,outboxRoot=root,host,c
   window.visualViewport?.addEventListener('scroll',positionTools,{signal:moreEvents.signal});
   moreObserver=new ResizeObserver(positionTools);
   moreObserver.observe(panel);moreObserver.observe(summary);
+ }
+ if(mac){
+  placePicker=createCapturePlace({tools:locationTools,row:locationRow,id:inputID+'-place',platform:host.platformActions,
+   openExternal:host.openExternal,canChange:updateReady,onChange:place=>{
+    draftLocation=place;
+    revision++;
+    void persist();
+   }});
  }
 
  const picker=document.createElement('div');picker.className='mention-anchor';slot.after(picker);

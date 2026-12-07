@@ -467,10 +467,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         let front = NSWorkspace.shared.frontmostApplication
         returnApp = front?.processIdentifier == ProcessInfo.processInfo.processIdentifier ? nil : front
         workspaceWasVisible = window.isVisible && !window.isMiniaturized
-        let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 490, height: action == .voice ? 440 : 360),
+        let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 420, height: action == .voice ? 270 : 214),
                             styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
         panel.title = action == .voice ? "Voice Note" : "Quick Note"
-        panel.minSize = NSSize(width: 400, height: 315)
+        panel.contentMinSize = NSSize(width: 336, height: 178)
         panel.isReleasedWhenClosed = false
         panel.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
         panel.delegate = self

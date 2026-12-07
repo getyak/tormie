@@ -442,14 +442,14 @@ html.native #app.common-desktop-root .shell.quick-note .mac-composer-close { dis
   background: var(--mac-accent-wash);
   color: var(--mac-accent-ink);
 }
-:root #app.common-desktop-root .capture-tools .capture-location-tool {
+:root :is(#app.common-desktop-root,#mac-shortcut-capture) .capture-tools .capture-location-tool {
   margin-inline-start: 2px;
 }
-:root #app.common-desktop-root .capture-tools [data-place-selected] {
+:root :is(#app.common-desktop-root,#mac-shortcut-capture) .capture-tools [data-place-selected] {
   background: var(--mac-accent-wash);
   color: var(--mac-accent-ink);
 }
-:root #app.common-desktop-root [data-capture-place]:not([hidden]) {
+:root :is(#app.common-desktop-root,#mac-shortcut-capture) [data-capture-place]:not([hidden]) {
   display: flex;
   width: fit-content;
   max-width: 100%;
@@ -461,7 +461,7 @@ html.native #app.common-desktop-root .shell.quick-note .mac-composer-close { dis
   color: var(--mac-accent-ink);
   font-size: 12px;
 }
-:root #app.common-desktop-root [data-place-edit] {
+:root :is(#app.common-desktop-root,#mac-shortcut-capture) [data-place-edit] {
   display: flex;
   align-items: center;
   gap: 5px;
@@ -471,21 +471,21 @@ html.native #app.common-desktop-root .shell.quick-note .mac-composer-close { dis
   border-radius: 999px;
   color: inherit;
 }
-:root #app.common-desktop-root [data-place-edit] > svg { flex: none; }
-:root #app.common-desktop-root [data-place-edit] > span {
+:root :is(#app.common-desktop-root,#mac-shortcut-capture) [data-place-edit] > svg { flex: none; }
+:root :is(#app.common-desktop-root,#mac-shortcut-capture) [data-place-edit] > span {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-:root #app.common-desktop-root [data-place-remove] {
+:root :is(#app.common-desktop-root,#mac-shortcut-capture) [data-place-remove] {
   flex: none;
   width: 26px;
   height: 26px;
   border-radius: 50%;
   color: inherit;
 }
-:root #app.common-desktop-root [data-capture-place] button:hover { background: var(--mac-hover); }
-:root #app.common-desktop-root .capture-place-picker {
+:root :is(#app.common-desktop-root,#mac-shortcut-capture) [data-capture-place] button:hover { background: var(--mac-hover); }
+:root :is(#app.common-desktop-root,#mac-shortcut-capture) .capture-place-picker {
   position: fixed;
   inset: auto;
   box-sizing: border-box;
@@ -499,7 +499,7 @@ html.native #app.common-desktop-root .shell.quick-note .mac-composer-close { dis
   color: var(--mac-ink);
   box-shadow: var(--mac-float);
 }
-:root #app.common-desktop-root .capture-place-input {
+:root :is(#app.common-desktop-root,#mac-shortcut-capture) .capture-place-input {
   display: flex;
   align-items: center;
   gap: 7px;
@@ -510,10 +510,10 @@ html.native #app.common-desktop-root .shell.quick-note .mac-composer-close { dis
   background: var(--mac-canvas);
   color: var(--mac-secondary);
 }
-:root #app.common-desktop-root .capture-place-input:focus-within {
+:root :is(#app.common-desktop-root,#mac-shortcut-capture) .capture-place-input:focus-within {
   border-color: var(--mac-focus);
 }
-:root #app.common-desktop-root .capture-place-input input {
+:root :is(#app.common-desktop-root,#mac-shortcut-capture) .capture-place-input input {
   flex: 1;
   min-width: 0;
   height: 28px;
@@ -525,7 +525,7 @@ html.native #app.common-desktop-root .shell.quick-note .mac-composer-close { dis
   font: inherit;
   font-size: 13px;
 }
-:root #app.common-desktop-root .capture-place-input button {
+:root :is(#app.common-desktop-root,#mac-shortcut-capture) .capture-place-input button {
   min-width: 42px;
   min-height: 27px;
   padding-inline: 8px;
@@ -534,12 +534,12 @@ html.native #app.common-desktop-root .shell.quick-note .mac-composer-close { dis
   background: var(--mac-accent);
   font-size: 12px;
 }
-:root #app.common-desktop-root .capture-place-input button:disabled {
+:root :is(#app.common-desktop-root,#mac-shortcut-capture) .capture-place-input button:disabled {
   color: var(--mac-secondary);
   background: var(--mac-control);
   opacity: 1;
 }
-:root #app.common-desktop-root .capture-place-options {
+:root :is(#app.common-desktop-root,#mac-shortcut-capture) .capture-place-options {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -547,7 +547,7 @@ html.native #app.common-desktop-root .shell.quick-note .mac-composer-close { dis
   gap: 0 4px;
   margin-top: 4px;
 }
-:root #app.common-desktop-root .capture-place-options button:not([hidden]) {
+:root :is(#app.common-desktop-root,#mac-shortcut-capture) .capture-place-options button:not([hidden]) {
   display: flex;
   align-items: center;
   gap: 5px;
@@ -557,8 +557,8 @@ html.native #app.common-desktop-root .shell.quick-note .mac-composer-close { dis
   font-size: 12px;
   color: var(--mac-secondary);
 }
-:root #app.common-desktop-root .capture-place-options button:hover { background: var(--mac-hover); }
-:root #app.common-desktop-root [data-place-feedback] {
+:root :is(#app.common-desktop-root,#mac-shortcut-capture) .capture-place-options button:hover { background: var(--mac-hover); }
+:root :is(#app.common-desktop-root,#mac-shortcut-capture) [data-place-feedback] {
   margin: 2px 6px 3px;
   font-size: 12px;
   line-height: 1.35;
