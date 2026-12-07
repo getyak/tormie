@@ -203,9 +203,9 @@ test('draft adapter rejects old-account asynchronous read after ownership change
 
 test('live caption bridge requires explicit opt-in and late captions cannot cross identity', async t => {
   const { page } = await fixture(t);
-  const result = await page.evaluate(async () => {
+  await page.evaluate(async () => {
     const { createCaptureMedia } = await import('/capture-media.mjs');
-    const events = []; let bridgeCaption;
+    window.captionEvents = [];
     Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: { getUserMedia: async () => ({ getTracks: () => [{ stop() {} }] }) } });
     window.MediaRecorder = class {
       static isTypeSupported() { return true; }
@@ -214,16 +214,34 @@ test('live caption bridge requires explicit opt-in and late captions cannot cros
       stop() { this.state = 'inactive'; this.ondataavailable({ data: new Blob(['Synthetic captured audio']) }); this.onstop(); }
     };
     capture.dispose();
-    capture = createCaptureMedia({ drafts, getIdentity: () => identity, request: async () => { throw new Error('No automatic upload'); }, liveCaptions: { enabled: true, start: async options => { events.push(options.identity.userId); bridgeCaption = options.onCaption; return { finish() {}, cancel() {} }; } } });
+    capture = createCaptureMedia({ drafts, getIdentity: () => identity, request: async () => { throw new Error('No automatic upload'); }, liveCaptions: { enabled: true, start: async options => { captionEvents.push(options); return { finish() {}, cancel() {} }; } } });
     capture.mount(document.querySelector('#media'));
-    await capture.startRecording(); await capture.stopRecording(); const implicit = events.length;
-    const checkbox = document.querySelector('input[type=checkbox]'); checkbox.checked = true; checkbox.dispatchEvent(new Event('change'));
-    await capture.startRecording(); bridgeCaption('Synthetic live preview');
-    const visible = document.body.textContent.includes('Synthetic live preview');
-    identity = { ...identity, generation: 2 }; capture.refreshIdentity(); bridgeCaption('Synthetic late caption');
-    return { implicit, optedIn: events.length, visible, leaked: document.body.textContent.includes('Synthetic late caption') };
   });
-  assert.deepEqual(result, { implicit: 0, optedIn: 1, visible: true, leaked: false });
+  const enable = page.getByRole('button', { name: 'Enable live text', exact: true });
+  const record = page.getByRole('button', { name: 'Record voice', exact: true });
+  const finish = page.getByRole('button', { name: 'Finish recording', exact: true });
+  assert.equal(await enable.count(), 0);
+  await record.click();
+  await enable.waitFor();
+  assert.equal(await enable.getAttribute('aria-describedby') !== null, true);
+  assert.equal(await page.evaluate(() => captionEvents.length), 0);
+  await enable.focus();
+  await enable.press('Enter');
+  assert.equal(await finish.evaluate(node => node === document.activeElement), true);
+  await page.evaluate(() => captionEvents[0].onCaption('Synthetic live preview'));
+  await page.getByText('Live text preview · Synthetic live preview', { exact: true }).waitFor();
+  await page.evaluate(() => capture.stopRecording());
+  assert.equal(await enable.count(), 0);
+  await record.click();
+  await enable.waitFor();
+  assert.equal(await page.evaluate(() => captionEvents.length), 1, 'a new recording requires its own choice');
+  await enable.click();
+  const result = await page.evaluate(() => {
+    identity = { ...identity, generation: 2 }; capture.refreshIdentity();
+    captionEvents[1].onCaption('Synthetic late caption');
+    return { optedIn: captionEvents.length, aborted: captionEvents.every(event => event.signal.aborted), leaked: document.body.textContent.includes('Synthetic late caption') };
+  });
+  assert.deepEqual(result, { optedIn: 2, aborted: true, leaked: false });
 });
 
 test('real MediaRecorder retains synthetic microphone original locally before any request', async t => {

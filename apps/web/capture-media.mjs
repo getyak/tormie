@@ -77,7 +77,7 @@ export function createCaptureMedia({ request, getIdentity, onChange = () => {}, 
   drafts ||= new WorkspaceDrafts({ getIdentity });
   let identity = workspaceIdentity(getIdentity()), epoch = 0, disposed = false;
   let items = [], root = null, unbindRoot = null, status = '', recording = null, permission = null;
-  let persistQueue = Promise.resolve(), liveEnabled = false, caption = '';
+  let persistQueue = Promise.resolve(), caption = '';
   const liveCaptionDescription = toolbar ? 'capture-live-caption-' + id() : null;
   const jobs = new Map(), urls = new Map(), savedTranscriptKeys = new Map(), audioRows = new Map();
   let originalList = null;
@@ -98,7 +98,7 @@ export function createCaptureMedia({ request, getIdentity, onChange = () => {}, 
     const next = owner();
     if (identityKey(next) === identityKey(identity)) return !!next && !disposed;
     epoch++; endVoiceHold(); pendingPastes.clear(); permission = null; abortJobs(); cancelActiveRecording(true); revokeURLs();
-    items = []; savedTranscriptKeys.clear(); identity = next; caption = ''; status = ''; liveEnabled = false; emit();
+    items = []; savedTranscriptKeys.clear(); identity = next; caption = ''; status = ''; emit();
     return !!next && !disposed;
   }
   function attachments() { refreshIdentity(); return items.map(item => ({ ...item })); }
@@ -325,7 +325,7 @@ export function createCaptureMedia({ request, getIdentity, onChange = () => {}, 
     finally { if (jobs.get(slot) === controller) jobs.delete(slot); }
   }
   let recordAction='voice';
-  async function startRecording({ video = false, live = liveEnabled, held = false, audioOnly = false } = {}) {
+  async function startRecording({ video = false, live = false, held = false, audioOnly = false } = {}) {
     if (!refreshIdentity() || recording || permission || disposed) return;
     if (items.length >= 20) return fail(problem('capture_limit', 'Remove an attachment before recording another original.'));
     const bound = identity, generation = epoch, token = { held };
@@ -420,6 +420,9 @@ export function createCaptureMedia({ request, getIdentity, onChange = () => {}, 
       !session.stopped && !session.captionController.signal.aborted;
   }
   async function beginLiveText(session) {
+    if (!canUseLiveText || !isRecording(session) || session.liveTextRequested || session.recorder.state !== 'recording') return;
+    session.liveTextRequested = true;
+    if (!toolbar) render();
     const { stream, bound, captionController } = session;
     const failed = () => {
       if (!isRecording(session)) return;
@@ -717,19 +720,19 @@ export function createCaptureMedia({ request, getIdentity, onChange = () => {}, 
       ['photo','Photo','camera',() => camera.click(),!identity],
       ['voice',moreTools&&!toolbar?.mac?'Record audio':'Record voice','mic',event => {
         if (toolbar && event.detail && ignoreVoiceClick) return;
-        void startRecording({ live: toolbar ? false : liveEnabled });
+        void startRecording();
       },!idle || !identity],
       ['video','Record video','video',() => {
-        void startRecording({ video: true, live: toolbar ? false : liveEnabled });
+        void startRecording({ video: true });
         toolbar?.onSecondaryRecording?.();
       },!idle || !identity],
     ];
     const buttons=actions.map(([key,label,symbol,action,disabled])=>{
       const mic = key === 'voice' && voiceDock?.mic;
       const control = mic || button(label, action, disabled);
+      control.dataset.mediaAction = key;
       if (toolStrip) {
         control.classList.add('icon-button');
-        control.dataset.mediaAction = key;
         control.title = mic ? (captureVoice?.available() ? 'Record voice with transcription when allowed in Privacy. Hold to talk and release to keep.' : 'Click to record. Hold to talk and release to keep.') : label;
         control.setAttribute('aria-label', label);
         if (!control.querySelector('svg')) control.innerHTML = toolbar.icon(symbol, 18);
@@ -785,8 +788,15 @@ export function createCaptureMedia({ request, getIdentity, onChange = () => {}, 
       finish.dataset.focusKey='finish-recording';cancel.dataset.focusKey='cancel-recording';
       controls.append(finish, cancel);
     }
-    if (canUseLiveText && !toolbar) {
-      const label = element('label'), checkbox = element('input', '', { type: 'checkbox', checked: liveEnabled, disabled: !idle }); checkbox.onchange = () => { liveEnabled = checkbox.checked; }; label.append(checkbox, document.createTextNode(' Live text (sends microphone audio)')); controls.append(label);
+    if (canUseLiveText && !toolbar && recording && !recording.liveTextRequested && recording.recorder.state === 'recording') {
+      const session = recording;
+      const group = element('div', '', { className: 'capture-media-live-text' });
+      const enable = button('Enable live text', () => beginLiveText(session));
+      const disclosure = element('span', 'Sends microphone audio for transcription.', { id: liveCaptionDescription });
+      enable.dataset.focusKey = 'enable-live-text';
+      enable.setAttribute('aria-describedby', disclosure.id);
+      group.append(enable, disclosure);
+      controls.append(group);
     }
     append(compact ? picker : controls);
     if (recording && toolbar) updateRecordingFeedback(recording);
@@ -849,11 +859,12 @@ export function createCaptureMedia({ request, getIdentity, onChange = () => {}, 
       const focusable = [...root.querySelectorAll('[data-focus-key]')];
       if (voiceDock && !idle) focusable.push(voiceDock.finish, voiceDock.cancel);
       const matching = focusable.find(node => node.dataset.focusKey === focused && !node.hidden);
-      const recordingEnded=toolStrip&&idle&&['finish-recording','cancel-recording'].includes(focused);
+      const recordingEnded=idle&&['finish-recording','cancel-recording','enable-live-text'].includes(focused);
       const originalButton=recordingEnded?buttons.find(node=>node.dataset.mediaAction===recordAction&&!node.disabled):null;
       const opener=originalButton&&recordAction==='video'?(moreTools?.closest('details')?.querySelector('summary')||originalButton):originalButton;
       const afterRemoval = focused.endsWith('-remove') ? toolStrip?.querySelector('[data-media-action="voice"]:enabled') : null;
-      (matching || opener || afterRemoval)?.focus({preventScroll:true});
+      const afterLiveText = focused === 'enable-live-text' ? controls.querySelector('[data-focus-key=finish-recording]') : null;
+      (matching || opener || afterLiveText || afterRemoval)?.focus({preventScroll:true});
     }
     if (toolbarFocus && !focused) {
       const replacement=buttons.find(node=>node.dataset.mediaAction===toolbarFocus.replace(/-live$/,''));
