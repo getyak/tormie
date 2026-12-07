@@ -1836,15 +1836,17 @@ import XCTest
     control("message", ["text": sentinel, "withHistoricalSource": true])
     let initial = try await syntheticSavedMessages()
     let targetID = try XCTUnwrap(initial.first { ($0["text"] as? String)?.contains(sentinel) == true }?["id"] as? String)
-    launch(reduced: true, dark: true); conversation()
+    // The source is in Chat. Earlier cases may leave the first Notes fixture
+    // far below the viewport, where looking for it scrolls the menu offscreen.
+    launch(reduced: true, dark: true, requireFirstFixture: false, waitForInitialRecordsLayout: true)
+    conversation()
     let before = try await referenceStatus()
     let target = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", sentinel)).firstMatch
     XCTAssertTrue(target.waitForExistence(timeout: 10))
     let previewTrigger = app.descendants(matching: .any)["chat-message-" + targetID].buttons["source-preview-trigger"]
     XCTAssertTrue(previewTrigger.waitForExistence(timeout: 6))
     let sourcePreview = app.navigationBars["Sources"]
-    previewTrigger.tap()
-    XCTAssertTrue(sourcePreview.waitForExistence(timeout: 6))
+    tapAndWait(previewTrigger, for: sourcePreview)
     XCTAssertTrue(app.staticTexts["Original · v1"].exists)
     XCTAssertTrue(app.staticTexts["SYNTHETIC quoted version one."].exists)
     XCTAssertFalse(app.staticTexts["SYNTHETIC later version two."].exists)
@@ -1853,6 +1855,9 @@ import XCTest
     let previewOriginal = app.navigationBars["Source"]
     XCTAssertTrue(previewOriginal.waitForExistence(timeout: 6))
     XCTAssertTrue(app.staticTexts["Referenced record · version 1"].exists)
+    XCTAssertTrue(app.staticTexts["Current original · version 2"].waitForExistence(timeout: 12))
+    XCTAssertTrue(app.staticTexts["SYNTHETIC quoted version one."].exists)
+    XCTAssertFalse(app.staticTexts["SYNTHETIC later version two."].exists)
     closeChatSource(previewOriginal)
     XCTAssertTrue(previewOriginal.waitForNonExistence(timeout: 6))
     XCTAssertTrue(target.isHittable)
