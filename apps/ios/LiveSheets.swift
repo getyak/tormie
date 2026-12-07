@@ -81,7 +81,8 @@ struct LiveCaptureSheet: View {
               guard writingIsCurrent else { return }
               if saved { dismiss() } else { localError = store.error }
             }
-          }.labelStyle(.iconOnly).disabled(saving || removingAttachment)
+          }.labelStyle(.iconOnly).frame(width: 44, height: 44).contentShape(Rectangle())
+            .disabled(saving || removingAttachment)
         }
         ToolbarItem(placement: .topBarTrailing) {
           Button {
@@ -452,6 +453,7 @@ struct LiveVoiceSheet: View {
       .interactiveDismissDisabled(saving)
       .presentationDetents(typeSize.isAccessibilitySize ? [.large] : (showingReview ? [.height(340), .large] : [.medium, .large]))
       .presentationDragIndicator(.visible)
+      .presentationBackground(notesCanvas)
   }
   private func finishRecording() {
     recordingTask?.cancel()
@@ -1393,6 +1395,9 @@ struct LiveRecordEditor: View {
           if store.pendingTextEditNeedsComparison(base) {
             failure = "This note changed on another device. Compare the latest version before syncing your edits."
           }
+          // Focus requested while the sheet is still being presented is dropped,
+          // because the editor is not in a window yet.
+          try? await Task.sleep(for: .milliseconds(350))
           focused = true
         }
     }

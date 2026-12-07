@@ -183,6 +183,7 @@ struct RecordRepliesSheet: View {
         }
     }.tint(.primary)
       .presentationDetents([.medium, .large]).presentationDragIndicator(.visible)
+      .presentationBackground(notesCanvas)
       .task { replies = store.cachedRecordReplies(context); await load() }
       .onChange(of: activity) { _, next in
         if next == .ready {

@@ -22,7 +22,7 @@ let liveSurface = workspaceColor(
 let liveReadingAnnotation = workspaceColor(
   light: UIColor(red: 0.37, green: 0.42, blue: 0.39, alpha: 1),
   dark: UIColor(red: 0.67, green: 0.72, blue: 0.68, alpha: 1))
-private let conversationCanvas = workspaceColor(light: UIColor(white: 0.975, alpha: 1), dark: .black)
+let conversationCanvas = workspaceColor(light: UIColor(white: 0.975, alpha: 1), dark: .black)
 let notesCanvas = workspaceColor(
   light: UIColor(red: 0.961, green: 0.957, blue: 0.941, alpha: 1), dark: .black)
 private let notesCaptureSurface = workspaceColor(
@@ -189,8 +189,6 @@ struct AccountSignIn: View {
   @State private var appeared = false
   @State private var authenticating = false
   @State private var oauth = NativeOAuth()
-  @FocusState private var emailFocused: Bool
-  @FocusState private var passwordFocused: Bool
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   private var busy: Bool { store.busy || store.discoveringConfiguration || authenticating }
   private var providers: [String: Bool] { store.config?.auth.providers ?? [:] }
@@ -226,12 +224,18 @@ struct AccountSignIn: View {
               if providers["email"] == true {
                 if providers["apple"] != true && providers["google"] != true {
                   emailForm
+                } else if showEmail {
+                  emailForm
                 } else {
-                  DisclosureGroup(isExpanded: $showEmail) {
-                    emailForm.padding(.top, 16)
+                  // Same weight and surface as the other two sign-in choices, so the
+                  // three read as one family instead of two buttons plus a text row.
+                  Button {
+                    withAnimation(reduceMotion ? nil : .smooth(duration: 0.22)) { showEmail = true }
                   } label: {
-                    Text("Continue with email").font(.body.weight(.medium)).frame(minHeight: 44)
-                  }.tint(liveGreen).disabled(busy)
+                    Text("Continue with email").font(.body.weight(.medium))
+                      .frame(maxWidth: .infinity, minHeight: 52)
+                  }.background(liveSurface, in: RoundedRectangle(cornerRadius: 12))
+                    .buttonStyle(TormiePressStyle()).disabled(busy)
                 }
               }
               if authenticating {
@@ -266,20 +270,12 @@ struct AccountSignIn: View {
   private var emailForm: some View {
     VStack(alignment: .leading, spacing: 12) {
       TextField("Email", text: $email).textContentType(.emailAddress).keyboardType(.emailAddress)
-        .textInputAutocapitalization(.never).autocorrectionDisabled().focused($emailFocused)
-        .submitLabel(.next).onSubmit {
-          emailFocused = false
-          passwordFocused = true
-          // Some keyboards drop the first focus hand-off; assert it again.
-          Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(120))
-            passwordFocused = true
-          }
-        }
+        .textInputAutocapitalization(.never).autocorrectionDisabled()
+        .submitLabel(.next).onSubmit { focusSignInField(secure: true) }
         .padding(16).background(liveSurface, in: RoundedRectangle(cornerRadius: 12))
         .accessibilityLabel("Email").accessibilityIdentifier("auth-email")
       SecureField("Password", text: $password).textContentType(register ? .newPassword : .password)
-        .focused($passwordFocused).submitLabel(.go).onSubmit { submitEmail() }
+        .submitLabel(.go).onSubmit { submitEmail() }
         .padding(16).background(liveSurface, in: RoundedRectangle(cornerRadius: 12))
         .accessibilityLabel("Password").accessibilityIdentifier("auth-password")
       Button(action: submitEmail) {
@@ -297,9 +293,31 @@ struct AccountSignIn: View {
         .buttonStyle(TormiePressStyle())
     }
   }
+  /// SwiftUI's FocusState hand-off between these two fields is dropped on device:
+  /// the keyboard dismisses instead of moving. Focus therefore moves through UIKit:
+  /// resign everything, then make the wanted field first responder.
+  /// Focus moves through UIKit rather than FocusState: the binding hand-off between
+  /// these two fields is not dependable on device. The second attempt covers the case
+  /// where the email field's own submit handling resigns first responder right after
+  /// the hand-off.
+  private func focusSignInField(secure: Bool) {
+    func focus() {
+      let windows = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap(\.windows)
+      guard let window = windows.first(where: \.isKeyWindow) ?? windows.first else { return }
+      var fields: [UITextField] = []
+      func collect(_ view: UIView) {
+        if let text = view as? UITextField { fields.append(text) }
+        view.subviews.forEach(collect)
+      }
+      collect(window)
+      fields.first { $0.isSecureTextEntry == secure && $0.isEnabled && !$0.bounds.isEmpty }?.becomeFirstResponder()
+    }
+    focus()
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.15, execute: focus)
+  }
   private func submitEmail() {
     guard !busy, !email.isEmpty, !password.isEmpty else { return }
-    emailFocused = false; passwordFocused = false
+    UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
     Task {
       await store.login(email: email, password: password, register: register)
       password = ""
@@ -503,6 +521,12 @@ struct AccountWorkspace: View {
     .overlay(alignment: .bottom) {
       captureAccessory.padding(.bottom, captureDockClearance + 8)
     }
+    .overlay(alignment: .bottom) {
+      // Records scroll under the floating dock; fading them out makes that read as
+      // intended depth instead of text colliding with the controls.
+      LinearGradient(colors: [notesCanvas.opacity(0), notesCanvas], startPoint: .top, endPoint: .bottom)
+        .frame(height: captureDockClearance + 28).allowsHitTesting(false).accessibilityHidden(true)
+    }
     .overlay(alignment: .bottom) { captureDock.padding(.bottom, captureDockBottomPadding) }
     .accessibilityElement(children: .contain).accessibilityIdentifier("workspace-records").environment(\.dynamicTypeSize, typeSize)
     .environment(\.beforeOriginalPresentation, stopVoiceForNavigation)
@@ -628,7 +652,7 @@ struct AccountWorkspace: View {
           if let draft = await store.stageRecordAttachment(url, mime: mime, owner: owner), store.identity == owner {
             recentCaptureDraft = draft; showCaptureAttachments = false
           }
-        }, onPreparing: { preparingCapturePhoto = $0 })
+        }, onPreparing: { preparingCapturePhoto = $0 }, canvas: notesCanvas)
     }
     .sheet(isPresented: $reviewVoice, onDismiss: { consumePendingEntry() }) { LiveVoiceSheet(store: store, capture: voiceCapture, compactReview: true) }
     .environment(\.recordPhotoLoader, loadRecordPhoto)
@@ -655,9 +679,13 @@ struct AccountWorkspace: View {
   }
   var body: some View {
     workspaceCaptureLifecycle.onChange(of: scenePhase) { _, next in
-      store.setChatVoiceActive(next == .active && tab == 1)
-      if next != .active { stopVoiceForNavigation(); Task { await store.saveWritingDraft() } }
-      if next == .background { focusedRecord = nil }
+      // A system alert (microphone permission, Control Center, a banner) makes
+      // the scene inactive while Tormie is still on screen. Only a real
+      // background transition revokes the microphone, so granting permission
+      // no longer cancels the recording that asked for it.
+      store.setChatVoiceActive(next != .background && tab == 1)
+      if next != .active { Task { await store.saveWritingDraft() } }
+      if next == .background { stopVoiceForNavigation(); focusedRecord = nil }
     }
     .onChange(of: store.referenceSelectionRevision) { _, _ in changePage(1) }
     .onChange(of: store.identity) { _, _ in
@@ -697,6 +725,7 @@ struct AccountWorkspace: View {
     case .conversationAgents:
       ConversationAgentPicker(store: store, onSelected: { changePage(1) }, onOpenSpace: { sheet = store.selectedAgentSettings })
         .presentationDetents(typeSize.isAccessibilitySize ? [.large] : [.medium, .large]).presentationDragIndicator(.visible)
+        .presentationBackground(conversationCanvas)
     case .connections: AgentConnectionsSheet(store: store)
     case .captureDrafts: CaptureDraftLibrary(store: store)
     case .search:
@@ -814,11 +843,11 @@ struct AccountWorkspace: View {
           }
         }
         Section {
-          Menu {
-            Button("Write a record", systemImage: "keyboard") { closeMenu { sheet = .capture } }
-            Button("Voice recording", systemImage: "mic") { closeMenu { openShortcut(.voice) } }
-            attachmentActions
-          } label: { Label("New record", systemImage: "square.and.pencil") }
+          NavigationLink {
+            captureMenuPage
+          } label: {
+            Label("New record", systemImage: "square.and.pencil")
+          }
           Button("Record with screen locked", systemImage: "mic.circle") {
             closeMenu { systemRecordingID = nil; startSystemRecording = true; showSystemRecording = true }
           }.accessibilityIdentifier("capture-lock-screen-recording")
@@ -857,6 +886,8 @@ struct AccountWorkspace: View {
       }
     }
     .presentationDetents([.medium, .large]).presentationDragIndicator(.visible)
+      // Opaque: on the default material the blurred notes behind bled through the rows.
+      .presentationBackground(notesCanvas)
   }
   private func closeMenu(_ action: @escaping () -> Void) {
     showingMenu = false
@@ -894,10 +925,17 @@ struct AccountWorkspace: View {
     Image(systemName: symbol).font(.system(size: 16, weight: .medium)).foregroundStyle(liveInk)
       .frame(width: 44, height: 44).contentShape(Rectangle())
   }
-  @ViewBuilder private var attachmentActions: some View {
-    Button("Photos or videos", systemImage: "photo.on.rectangle") { sheet = .photos }
-    Button("Video diary", systemImage: "video") { sheet = .video }
-    Button("Files", systemImage: "folder") { sheet = .attachment }
+  /// A drill-down, not a nested Menu: inside the sheet the submenu never opened,
+  /// and a NavigationLink also shows the chevron that marks a deeper level.
+  private var captureMenuPage: some View {
+    List {
+      Button("Write a record", systemImage: "keyboard") { closeMenu { sheet = .capture } }
+      Button("Voice recording", systemImage: "mic") { closeMenu { openShortcut(.voice) } }
+      Button("Photos or videos", systemImage: "photo.on.rectangle") { closeMenu { sheet = .photos } }
+      Button("Video diary", systemImage: "video") { closeMenu { sheet = .video } }
+      Button("Files", systemImage: "folder") { closeMenu { sheet = .attachment } }
+    }
+    .navigationTitle("New record").navigationBarTitleDisplayMode(.inline)
   }
   private var captureDock: some View {
     let shortcuts = CaptureShortcuts.decode(storedShortcuts)
@@ -905,8 +943,11 @@ struct AccountWorkspace: View {
       ForEach(shortcuts) { action in shortcut(action) }
     }
       .padding(.horizontal, 4)
-      .background(notesCaptureSurface.opacity(reduceTransparency ? 1 : 0.86), in: Capsule())
+      // Opaque with a shadow: at 86% the record text underneath stayed readable
+      // through the dock and the controls lost their figure.
+      .background(notesCaptureSurface, in: Capsule())
       .overlay { Capsule().strokeBorder(liveInk.opacity(0.12)).allowsHitTesting(false) }
+      .shadow(color: liveInk.opacity(0.14), radius: 14, x: 0, y: 5)
       .sensoryFeedback(.impact(weight: .light), trigger: voiceCapture.recording) { _, recording in recording }
       .task(id: voiceNotice) {
         guard let notice = voiceNotice else { return }
@@ -1831,7 +1872,7 @@ struct LiveConversation: View {
           }.padding(20)
         }.navigationTitle("Quoted reply").navigationBarTitleDisplayMode(.inline)
           .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { quotedExcerpt = nil } } }
-      }.presentationDetents([.medium, .large])
+      }.presentationDetents([.medium, .large]).presentationBackground(conversationCanvas)
     }
   }
   private func beginSelection(_ message: ServiceMessage?) {

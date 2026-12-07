@@ -154,5 +154,6 @@ struct ChatEmojiPalette: View {
           }.accessibilityIdentifier("chat-emoji-done")
         } }
     }.tint(Color.primary).presentationDetents([.medium, .large]).presentationDragIndicator(.visible)
+      .presentationBackground(conversationCanvas)
   }
 }

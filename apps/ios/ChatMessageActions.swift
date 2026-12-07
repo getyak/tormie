@@ -236,6 +236,7 @@ struct ChatReactionSheet: View {
         }
         .tint(.primary)
     }.presentationDetents([.medium, .large]).presentationDragIndicator(.visible)
+      .presentationBackground(conversationCanvas)
       .interactiveDismissDisabled(saving)
   }
   private func save(_ emoji: String?) {

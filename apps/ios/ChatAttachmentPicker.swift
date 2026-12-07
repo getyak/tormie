@@ -153,6 +153,7 @@ struct NativeAttachmentPanel: View {
   var voice: (() -> Void)? = nil
   var showsAttachments = true
   var sendMessageOnly: (() -> Void)? = nil
+  var canvas: Color = livePaper
   @Environment(\.dismiss) private var dismiss
   @Environment(\.dynamicTypeSize) private var typeSize
   var body: some View {
@@ -180,8 +181,9 @@ struct NativeAttachmentPanel: View {
           }
         }.padding(20)
       }.navigationTitle(title).navigationBarTitleDisplayMode(.inline)
-        .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } } }
+        .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
     }.presentationDetents(typeSize.isAccessibilitySize ? [.large] : [.height(310), .large])
       .presentationDragIndicator(.visible)
+      .presentationBackground(canvas)
   }
 }

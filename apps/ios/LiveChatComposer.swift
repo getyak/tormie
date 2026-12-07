@@ -194,7 +194,7 @@ struct LiveMessageComposer: View {
       showsAttachments: canAttach, sendMessageOnly: canSendMessageOnly ? {
         attachmentDestination = .messageOnly(store.messageDraft)
         attachments = false
-      } : nil)
+      } : nil, canvas: conversationCanvas)
   }
   private func stageRecentImage(_ url: URL, _ mime: String) async {
     let owner = pickerOwner, context = pickerConversationKey
