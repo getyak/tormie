@@ -1,5 +1,6 @@
 import Photos
 import SwiftUI
+import UIKit
 import UniformTypeIdentifiers
 
 /// The system picker needs no library permission. Chat requests recent-photo
@@ -13,6 +14,7 @@ struct ChatAttachmentPicker: View {
   let onPreparing: (Bool) -> Void
   var textTitle = "Text"
   var requestsPhotoAccessOnOpen = false
+  var voice: (() -> Void)? = nil
   @State private var recent: [PHAsset] = []
   @State private var authorization = PHPhotoLibrary.authorizationStatus(for: .readWrite)
   @State private var loading = false
@@ -23,10 +25,24 @@ struct ChatAttachmentPicker: View {
   private var allowed: Bool { authorization == .authorized || authorization == .limited }
   var body: some View {
     VStack(alignment: .leading, spacing: 12) {
-      HStack(spacing: 8) {
-        action("Photos", symbol: "photo", perform: photos)
-        action("Files", symbol: "folder", perform: files)
-        action(textTitle, symbol: "text.cursor", perform: text)
+      // Four sources read as one 2×2 set; three stay on a single row.
+      if let voice {
+        Grid(horizontalSpacing: 8, verticalSpacing: 8) {
+          GridRow {
+            action("Photos", symbol: "photo", perform: photos)
+            action("Files", symbol: "folder", perform: files)
+          }
+          GridRow {
+            action(textTitle, symbol: "text.cursor", perform: text)
+            action("Voice", symbol: "mic", label: "Record a voice message", identifier: "chat-voice-fallback", perform: voice)
+          }
+        }
+      } else {
+        HStack(spacing: 8) {
+          action("Photos", symbol: "photo", perform: photos)
+          action("Files", symbol: "folder", perform: files)
+          action(textTitle, symbol: "text.cursor", perform: text)
+        }
       }
       if allowed, !recent.isEmpty {
         Text("Recent photos").font(.caption.weight(.medium)).foregroundStyle(.secondary)
@@ -45,6 +61,14 @@ struct ChatAttachmentPicker: View {
             Task { authorization = await PHPhotoLibrary.requestAuthorization(for: .readWrite); refresh() }
           } label: { Label("Show recent photos", systemImage: "photo.on.rectangle").font(.footnote).frame(minHeight: 44) }
             .disabled(disabled || loading).accessibilityIdentifier("chat-enable-recent-photos")
+        } else if authorization == .denied || authorization == .restricted {
+          // A refused user needs the way out, not a hint that repeats what they just declined.
+          Text("Recent photos are off. Turn on Photos access in Settings to see them here.")
+            .font(.caption).foregroundStyle(.secondary)
+          Button {
+            if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
+          } label: { Label("Open Settings", systemImage: "gearshape").font(.footnote).frame(minHeight: 44) }
+            .disabled(disabled || loading).accessibilityIdentifier("chat-open-photo-settings")
         } else if authorization != .notDetermined {
           Text("Use Photos to choose from your library.").font(.caption).foregroundStyle(.secondary)
         }
@@ -72,11 +96,12 @@ struct ChatAttachmentPicker: View {
       .onDisappear { activeRequest = nil; work?.cancel(); onPreparing(false) }
       .accessibilityElement(children: .contain).accessibilityIdentifier("chat-attachment-tray")
   }
-  private func action(_ title: String, symbol: String, perform: @escaping () -> Void) -> some View {
-    Button(action: perform) {
+  @ViewBuilder private func action(_ title: String, symbol: String, label: String? = nil, identifier: String? = nil, perform: @escaping () -> Void) -> some View {
+    let button = Button(action: perform) {
       Label(title, systemImage: symbol).font(.subheadline).frame(maxWidth: .infinity, minHeight: 44).contentShape(Rectangle())
         .background(.background.opacity(0.85), in: RoundedRectangle(cornerRadius: 14))
     }.buttonStyle(TormiePressStyle()).disabled(disabled || loading)
+    if let identifier { button.accessibilityLabel(label ?? title).accessibilityIdentifier(identifier) } else { button }
   }
   private func refresh() {
     authorization = PHPhotoLibrary.authorizationStatus(for: .readWrite)
@@ -162,22 +187,17 @@ struct NativeAttachmentPanel: View {
         VStack(alignment: .leading, spacing: 12) {
           if let sendMessageOnly {
             Button(action: sendMessageOnly) { Label("Send without Notes", systemImage: "bubble.left")
-              .font(.subheadline).frame(maxWidth: .infinity, minHeight: 44).contentShape(Rectangle()) }
+              .font(.subheadline).frame(maxWidth: .infinity, minHeight: 44).contentShape(Rectangle())
+              .background(.background.opacity(0.85), in: RoundedRectangle(cornerRadius: 14)) }
               .buttonStyle(TormiePressStyle()).disabled(disabled)
               .accessibilityHint("Uses only this message for this reply.")
               .accessibilityIdentifier("chat-send-message-only")
           }
-          if showsAttachments { Text(voice == nil ? "Photos, files, or words" : "Photos, files, words, or voice").font(.headline) }
-          if let voice {
-            Button(action: voice) { Label("Voice", systemImage: "mic").font(.subheadline)
-              .frame(maxWidth: .infinity, minHeight: 44).contentShape(Rectangle()) }
-              .buttonStyle(TormiePressStyle()).disabled(disabled)
-              .accessibilityLabel("Record a voice message").accessibilityIdentifier("chat-voice-fallback")
-          }
+          // No headline: it only repeated the buttons directly beneath it.
           if showsAttachments {
             ChatAttachmentPicker(disabled: disabled, photos: photos, files: files,
               text: text, selectRecent: selectRecent, onPreparing: onPreparing, textTitle: textTitle,
-              requestsPhotoAccessOnOpen: requestsPhotoAccessOnOpen)
+              requestsPhotoAccessOnOpen: requestsPhotoAccessOnOpen, voice: voice)
           }
         }.padding(20)
       }.navigationTitle(title).navigationBarTitleDisplayMode(.inline)

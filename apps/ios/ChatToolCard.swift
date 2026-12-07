@@ -32,6 +32,14 @@ struct ChatToolCard:View {
  @State private var editedNote:String?
  @State private var showSavedNote=false
  private var identity:String{runID+":"+request.id}
+ /// Several research cards in one run can share a title, so the searched words tell them apart.
+ private var searchedWords:String?{
+  guard request.noteReadingTitle != nil, case .object(let fields)=request.arguments else{return nil}
+  for key in ["query","date"]{
+   if case .string(let value)=fields[key], !value.isEmpty{return value}
+  }
+  return nil
+ }
  @ViewBuilder private var decisionButtons: some View {
   Button("Allow once"){Task{await store.decideTool(runID:runID,requestID:request.id,approved:true)}}
    .buttonStyle(.borderedProminent).tint(liveGreen).accessibilityIdentifier("chat-tool-allow")
@@ -43,6 +51,10 @@ struct ChatToolCard:View {
    if let proposal=request.noteProposal { noteReview(proposal) }
    else {
     Text(request.noteReadingTitle ?? request.tool).font(.subheadline.weight(.semibold)).textSelection(.enabled)
+    if let searchedWords{
+     Text(searchedWords).font(.footnote).foregroundStyle(.secondary).lineLimit(2)
+      .accessibilityIdentifier("chat-tool-keywords")
+    }
     let status = request.noteReadingTitle != nil && request.status == "complete" ? "Completed" : request.statusLabel
     Label("\(request.service) · \(status)", systemImage: request.noteReadingTitle == nil ? "link" : "magnifyingglass")
      .font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)

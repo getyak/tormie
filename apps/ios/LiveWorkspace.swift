@@ -2094,53 +2094,11 @@ struct LiveMessageBubble: View {
   @State private var showReplyIssue = false
   private var fromUser: Bool { message.role == "user" }
   var body: some View {
-    ChatMessageSurface(fromUser: fromUser) {
-        if fromUser {
-          ChatSentText(text: message.replyTo.map {
-            ChatReplyText.quoting(id: $0.messageId, text: $0.quote, draft: message.text, author: $0.author ?? ($0.role == "user" ? "You" : "Agent"))
-          } ?? message.text, onOpenQuote: onOpenQuote)
-        } else {
-          Text(store.messageAuthor(message)).font(.caption.weight(.medium)).foregroundStyle(liveReadingAnnotation)
-          AssistantMarkdown(text: message.text, sources: message.inlineCitationSources,
-            allowsTextSelection: false, onSource: onSource)
-        }
-        if fromUser, let state = store.sentReplyState(message) {
-          HStack {
-            Spacer(minLength: 0)
-            if state == .attention {
-              Button {
-                showReplyIssue = true
-              } label: {
-                ReplyStateGlyph(state: state).frame(width: 44, height: 44)
-              }.buttonStyle(.plain)
-            } else if state == .ready, let id = store.sentReplyResult(message), let onShowReply {
-              Button { onShowReply(id) } label: { ReplyStateGlyph(state: state).frame(width: 44, height: 44) }.buttonStyle(.plain)
-            } else if store.canStopSentReply(message) {
-              Button { showReplyIssue = true } label: { ReplyStateGlyph(state: state).frame(width: 44, height: 44) }
-                .buttonStyle(.plain).accessibilityLabel("Reply in progress")
-            } else {
-              ReplyStateGlyph(state: state).frame(minHeight: 19)
-            }
-          }.accessibilityIdentifier("sent-reply-status-" + message.id)
-        }
-        if fromUser, let sources = message.sources {
-          ForEach(sources) { ref in
-            if ref.purpose == "attachment" {
-              ChatAttachmentReference(store: store, source: ref, onOpen: { onSource(ref) })
-            } else {
-            Button { onSource(ref) } label: {
-              ReferencePreviewContent(store: store, reference: ref)
-                .padding(12).background(livePaper, in: RoundedRectangle(cornerRadius: 13))
-            }.buttonStyle(TormiePressStyle())
-              .matchedTransitionSource(id: "message:" + message.id + ":" + ref.contextKey, in: sourceZoom)
-              .accessibilityLabel("Open source, version \(ref.version). " + ref.quote)
-            }
-          }
-        } else if !fromUser {
-          SourcePreviewButton(sources: message.replySourceList,
-            assets: { store.referenceAssets(for: $0) }, onOpen: onSource)
-        }
-        ChatReactionStrip(message: message, onReact: onReact, assistantName: store.messageAuthor(message))
+    VStack(alignment: .trailing, spacing: 0) {
+      ChatMessageSurface(fromUser: fromUser) { bubbleContent }
+      // Apple Messages keeps delivery state under the bubble rather than inside it,
+      // so the bubble hugs its words and the state reads as its own line.
+      if fromUser, let state = store.sentReplyState(message) { replyStatus(state) }
     }.modifier(ChatMessageActions(message: message, reactionsAvailable: store.config?.capabilities.messageReactions == true,
       onQuote: onQuote, onSelect: onSelect, onReact: onReact, onSource: onSource, assistantName: store.messageAuthor(message),
       shareOwner: store.identity, shareEpoch: store.connectionOwnerEpoch,
@@ -2157,6 +2115,51 @@ struct LiveMessageBubble: View {
         }
         Button("Done", role: .cancel) {}
       } message: { Text(store.sentReplyIssue(message) ?? "Check this reply in the conversation.") }
+  }
+  @ViewBuilder private var bubbleContent: some View {
+    if fromUser {
+      ChatSentText(text: message.replyTo.map {
+        ChatReplyText.quoting(id: $0.messageId, text: $0.quote, draft: message.text, author: $0.author ?? ($0.role == "user" ? "You" : "Agent"))
+      } ?? message.text, onOpenQuote: onOpenQuote)
+    } else {
+      Text(store.messageAuthor(message)).font(.caption.weight(.medium)).foregroundStyle(liveReadingAnnotation)
+      AssistantMarkdown(text: message.text, sources: message.inlineCitationSources,
+        allowsTextSelection: false, onSource: onSource)
+    }
+    if fromUser, let sources = message.sources {
+      ForEach(sources) { ref in
+        if ref.purpose == "attachment" {
+          ChatAttachmentReference(store: store, source: ref, onOpen: { onSource(ref) })
+        } else {
+        Button { onSource(ref) } label: {
+          ReferencePreviewContent(store: store, reference: ref)
+            .padding(12).background(livePaper, in: RoundedRectangle(cornerRadius: 13))
+        }.buttonStyle(TormiePressStyle())
+          .matchedTransitionSource(id: "message:" + message.id + ":" + ref.contextKey, in: sourceZoom)
+          .accessibilityLabel("Open source, version \(ref.version). " + ref.quote)
+        }
+      }
+    } else if !fromUser {
+      SourcePreviewButton(sources: message.replySourceList,
+        assets: { store.referenceAssets(for: $0) }, onOpen: onSource)
+    }
+    ChatReactionStrip(message: message, onReact: onReact, assistantName: store.messageAuthor(message))
+  }
+  @ViewBuilder private func replyStatus(_ state: ReplyIndicatorState) -> some View {
+    HStack {
+      Spacer(minLength: 0)
+      if state == .attention {
+        Button { showReplyIssue = true } label: { ReplyStateGlyph(state: state).frame(width: 44, height: 30) }
+          .buttonStyle(.plain)
+      } else if state == .ready, let id = store.sentReplyResult(message), let onShowReply {
+        Button { onShowReply(id) } label: { ReplyStateGlyph(state: state).frame(width: 44, height: 30) }.buttonStyle(.plain)
+      } else if store.canStopSentReply(message) {
+        Button { showReplyIssue = true } label: { ReplyStateGlyph(state: state).frame(width: 44, height: 30) }
+          .buttonStyle(.plain).accessibilityLabel("Reply in progress")
+      } else {
+        ReplyStateGlyph(state: state).frame(minHeight: 19)
+      }
+    }.accessibilityIdentifier("sent-reply-status-" + message.id)
   }
 }
 
