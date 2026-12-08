@@ -4648,7 +4648,8 @@ private struct SavedVoiceTextKey: Hashable {
       composerError = "Your draft couldn’t be reopened. Local originals remain on this device."
     }
   }
-  func stageChatMedia(_ url: URL, mime: String, createdAt: String? = nil, timezone: String? = nil, recordingID: UUID? = nil, transcript: ChatTranscript? = nil, transcribe: Bool = false, duration: Double? = nil) async -> Bool {
+  func stageChatMedia(_ url: URL, mime: String, createdAt: String? = nil, timezone: String? = nil, recordingID: UUID? = nil,
+    transcript: ChatTranscript? = nil, transcribe: Bool = false, duration: Double? = nil, keepDraft: Bool = false) async -> Bool {
     guard hasCurrentComposer, canAttachChatMedia, let owner = state?.identity, !preparingChatMedia else { return false }
     guard chatMedia.count < ChatMediaStore.maximumItems else { composerError = "Attach up to four originals in one message."; return false }
     let stamp = generation, presentation = conversationPresentationKey
@@ -4674,8 +4675,26 @@ private struct SavedVoiceTextKey: Hashable {
       if chatMedia.contains(where: { $0.sha256 == media.sha256 }) {
         try? await chatFiles.remove(media, owner: owner); composerError = "That original is already attached."; return false
       }
+      if keepDraft {
+        guard protectedComposerDigest(for: messageDraft) == nil else {
+          try? await chatFiles.remove(media, owner: owner); return false
+        }
+        let draftID = chatDraftStorageID
+        let snapshot = ChatDraftSnapshot(owner: owner, text: messageDraft, reference: reference,
+          referenceRecord: referenceRecordSnapshot, media: chatMedia + [media], analyzeImages: analyzeChatImages,
+          agentID: draftID, additionalReferences: additionalReferences,
+          feedbackReplyID: selectedFeedbackReplyID, noteEditTarget: noteEditTarget)
+        let revision = fenceChatDraftWrites(owner: owner, agentID: draftID)
+        try await chatFiles.save(snapshot, revision: revision)
+        // The saved snapshot belongs to the initiating conversation even if it
+        // was closed while the file was being committed.
+        guard stamp == generation, state?.identity == owner else { return false }
+        agentDraftMedia[draftID, default: []].append(media)
+        guard presentation == conversationPresentationKey, draftID == chatDraftStorageID else { return true }
+      }
       chatMedia.append(media)
-      scheduleChatDraftSave(immediate: true); return true
+      scheduleChatDraftSave(immediate: true)
+      return true
     } catch {
       if let staged { try? await chatFiles.remove(staged, owner: owner) }
       if stamp == generation { composerError = error.localizedDescription }; return false

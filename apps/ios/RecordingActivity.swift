@@ -6,6 +6,8 @@ struct RecordingActivityAttributes: ActivityAttributes {
     var phase: String
     var startedAt: Date
     var endedAt: Date?
+    var elapsed: TimeInterval?
+    var destination: SystemRecordingDestination?
   }
   let sessionID: String
 }

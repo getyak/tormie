@@ -2,6 +2,7 @@ import ActivityKit
 import AVFoundation
 import Foundation
 import Observation
+import UIKit
 
 enum SystemRecordingError: LocalizedError {
   case microphone, activity, busy, inactive, failed
@@ -16,16 +17,35 @@ enum SystemRecordingError: LocalizedError {
   }
 }
 
+struct SystemRecordingDelivery {
+  let save: @MainActor (SystemRecordingDraft, URL, TimeInterval) async -> Bool
+}
+
+struct SystemRecordingResult: Identifiable {
+  let draft: SystemRecordingDraft
+  let duration: TimeInterval
+  let destination: SystemRecordingDestination
+  var id: UUID { draft.id }
+}
+
 @MainActor @Observable final class SystemRecordingCoordinator: NSObject, AVAudioRecorderDelegate {
   static let shared = SystemRecordingCoordinator()
   private(set) var state = SystemRecordingState()
   private(set) var startedAt: Date?
+  private(set) var pausedElapsed: TimeInterval = 0
+  private(set) var destination: SystemRecordingDestination = .notes
+  private(set) var result: SystemRecordingResult?
+  private(set) var hasLiveActivity = false
   private(set) var drafts: [SystemRecordingDraft] = []
   var error: String?
   var notice: String?
   private(set) var savingDraft = false
   var isActive: Bool { state.phase != .idle }
   var isRecording: Bool { state.phase == .recording && recorder?.isRecording == true }
+  var isPaused: Bool { state.phase == .paused }
+  var elapsedSeconds: TimeInterval { state.phase == .paused ? pausedElapsed : clock.elapsed(at: ProcessInfo.processInfo.systemUptime) }
+  @ObservationIgnored private var clock = SystemRecordingClock()
+  @ObservationIgnored private var delivery: SystemRecordingDelivery?
   @ObservationIgnored private let storage = SystemRecordingDraftStore()
   @ObservationIgnored private var recorder: AVAudioRecorder?
   @ObservationIgnored private var audioSessionActive = false
@@ -49,18 +69,29 @@ enum SystemRecordingError: LocalizedError {
     observers.append(NotificationCenter.default.addObserver(forName: AVAudioSession.mediaServicesWereResetNotification, object: nil, queue: .main) { [weak self] _ in
       Task { @MainActor in self?.interrupt("Audio was reset. Your original is kept on this device.") }
     })
+    observers.append(NotificationCenter.default.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
+      Task { @MainActor in
+        guard let self, !self.hasLiveActivity, let id = self.state.id, self.isRecording || self.isPaused else { return }
+        try? await self.finish(id: id)
+      }
+    })
   }
   deinit { for observer in observers { NotificationCenter.default.removeObserver(observer) } }
 
-  @discardableResult func start(allowPermissionRequest: Bool = false, requestID: UUID? = nil) async throws -> UUID {
+  @discardableResult func start(allowPermissionRequest: Bool = false, requestID: UUID? = nil,
+    destination: SystemRecordingDestination = .notes,
+    delivery: SystemRecordingDelivery? = nil) async throws -> UUID {
     try Task.checkCancellation()
     let journal = try SystemCaptureJournal.live(), expected = try journal.currentContext()
-    if let id = state.id, state.account == expected.account, state.phase == .recording { return id }
+    if let id = state.id, state.account == expected.account, isRecording || isPaused { return id }
     guard !isActive, !savingDraft else { throw SystemRecordingError.busy }
-    guard ActivityAuthorizationInfo().areActivitiesEnabled else { throw SystemRecordingError.activity }
+    let activitiesEnabled = ActivityAuthorizationInfo().areActivitiesEnabled
+    guard activitiesEnabled || allowPermissionRequest else { throw SystemRecordingError.activity }
     let draft = try storage.begin(account: expected.account)
     guard state.begin(id: draft.id, account: draft.account), CaptureMicrophoneGate.acquire(draft.id) else { state.end(); throw SystemRecordingError.busy }
     context = expected; activeDraft = draft; startRequestID = requestID; error = nil; notice = nil
+    self.delivery = delivery; self.destination = destination; result = nil
+    pausedElapsed = 0; clock = SystemRecordingClock()
     do {
       if AVAudioApplication.shared.recordPermission != .granted {
         guard allowPermissionRequest, await AVAudioApplication.requestRecordPermission() else { throw SystemRecordingError.microphone }
@@ -68,9 +99,14 @@ enum SystemRecordingError: LocalizedError {
       try Task.checkCancellation()
       guard state.id == draft.id, try journal.currentContext() == expected else { throw SystemCaptureError.signIn }
       let now = Date()
-      let nextActivity = try Activity.request(attributes: RecordingActivityAttributes(sessionID: draft.id.uuidString),
-        content: ActivityContent(state: .init(phase: "preparing", startedAt: now), staleDate: now.addingTimeInterval(90)), pushType: nil)
-      activity = nextActivity
+      if activitiesEnabled {
+        do {
+          activity = try Activity.request(attributes: RecordingActivityAttributes(sessionID: draft.id.uuidString),
+            content: ActivityContent(state: .init(phase: "preparing", startedAt: now, destination: destination),
+              staleDate: now.addingTimeInterval(90)), pushType: nil)
+        } catch where allowPermissionRequest { activity = nil }
+      }
+      hasLiveActivity = activity != nil
       NotificationCenter.default.post(name: .tormiePauseChatAudio, object: nil)
       try AVAudioSession.sharedInstance().setCategory(.record, mode: .default)
       try AVAudioSession.sharedInstance().setActive(true)
@@ -80,17 +116,19 @@ enum SystemRecordingError: LocalizedError {
         AVEncoderBitRateKey: 48000, AVEncoderAudioQualityKey: AVAudioQuality.high.rawValue,
       ])
       next.delegate = self
+      next.isMeteringEnabled = true
       guard next.prepareToRecord() else { throw SystemRecordingError.failed }
       try FileManager.default.setAttributes([.protectionKey: FileProtectionType.completeUnlessOpen], ofItemAtPath: next.url.path)
       guard next.record(forDuration: SystemRecordingState.maximumDuration) else { throw SystemRecordingError.failed }
       recorder = next
       guard state.started(id: draft.id) else { next.stop(); throw SystemRecordingError.inactive }
       startedAt = .now
-      await nextActivity.update(ActivityContent(state: .init(phase: "recording", startedAt: startedAt!), staleDate: Date().addingTimeInterval(90)))
+      clock.resume(at: ProcessInfo.processInfo.systemUptime)
+      if let activity { observe(activity, id: draft.id) }
+      await publishActivity()
       // Once audio starts, closing the presenting task must not stop it.
       // Explicit finish, account changes and audio interruptions still do.
-      guard state.id == draft.id, isRecording, try journal.currentContext() == expected else { throw SystemRecordingError.inactive }
-      observe(nextActivity, id: draft.id)
+      guard state.id == draft.id, try journal.currentContext() == expected else { throw SystemRecordingError.inactive }
       return draft.id
     } catch {
       if state.id == draft.id { interrupt(error.localizedDescription) }
@@ -98,21 +136,48 @@ enum SystemRecordingError: LocalizedError {
       throw error
     }
   }
+  func microphoneLevel() -> Double {
+    guard isRecording, let recorder else { return 0 }
+    recorder.updateMeters()
+    return max(0, min(1, (Double(recorder.averagePower(forChannel: 0)) + 55) / 55))
+  }
+  func togglePause() throws {
+    guard let id = state.id, let recorder, let context,
+      try SystemCaptureJournal.live().currentContext() == context else { throw SystemRecordingError.inactive }
+    let now = ProcessInfo.processInfo.systemUptime
+    if state.pause(id: id) {
+      recorder.pause(); clock.pause(at: now); pausedElapsed = clock.accumulated
+    } else if isPaused {
+      let remaining = SystemRecordingState.maximumDuration - clock.accumulated
+      guard remaining > 0, recorder.record(forDuration: remaining), state.resume(id: id) else { throw SystemRecordingError.failed }
+      startedAt = Date().addingTimeInterval(-clock.accumulated)
+      clock.resume(at: now)
+    }
+    Task { await publishActivity() }
+  }
+  private func publishActivity() async {
+    guard let activity, let startedAt, isRecording || isPaused else { return }
+    await activity.update(ActivityContent(state: .init(phase: isPaused ? "paused" : "recording", startedAt: startedAt,
+      elapsed: isPaused ? pausedElapsed : nil, destination: destination), staleDate: Date().addingTimeInterval(90)))
+  }
   private func observe(_ observed: Activity<RecordingActivityAttributes>, id: UUID) {
     activityTask?.cancel()
     activityTask = Task {
       for await status in observed.activityStateUpdates {
         guard !Task.isCancelled, state.id == id, activity?.id == observed.id else { return }
-        if status == .dismissed || status == .ended { interrupt("Recording stopped because its Live Activity ended. The original is kept on this device."); return }
+        if status == .dismissed || status == .ended {
+          if state.phase != .finishing { interrupt("Recording stopped because its Live Activity ended. The original is kept on this device.") }
+          return
+        }
       }
     }
     heartbeatTask?.cancel()
     heartbeatTask = Task {
       while !Task.isCancelled {
         do { try await Task.sleep(for: .seconds(60)) } catch { return }
-        guard state.id == id, isRecording, let startedAt else { return }
+        guard state.id == id, isRecording || isPaused else { return }
         guard let context, (try? SystemCaptureJournal.live().generationIsActive(context)) == true else { interrupt("Open Tormie to continue under your current account. The original is kept on this device."); return }
-        await observed.update(ActivityContent(state: .init(phase: "recording", startedAt: startedAt), staleDate: Date().addingTimeInterval(90)))
+        await publishActivity()
       }
     }
   }
@@ -121,25 +186,42 @@ enum SystemRecordingError: LocalizedError {
     guard let expected = context, let draft = activeDraft,
       try SystemCaptureJournal.live().currentContext() == expected,
       state.claimFinish(id: id, account: expected.account) else { throw SystemRecordingError.inactive }
+    clock.pause(at: ProcessInfo.processInfo.systemUptime)
     stopAudio()
     CaptureMicrophoneGate.release(id)
     do {
+      if let activity, let startedAt {
+        await activity.update(ActivityContent(state: .init(phase: "saving", startedAt: startedAt,
+          elapsed: clock.accumulated, destination: destination), staleDate: nil))
+      }
+      guard state.id == id, try SystemCaptureJournal.live().currentContext() == expected else { throw SystemRecordingError.inactive }
       try storage.ready(draft)
-      try await stage(draft, context: expected)
+      if let delivery {
+        guard await delivery.save(draft, storage.audioURL(draft), clock.accumulated),
+          try SystemCaptureJournal.live().currentContext() == expected else { throw SystemRecordingError.failed }
+        try storage.markStaged(draft)
+      } else {
+        try await stage(draft, context: expected)
+      }
       if state.completeFinish(id: id, account: expected.account) {
-        activeDraft = nil; context = nil
-        notice = "Saved on this device. Waiting to sync."
+        result = SystemRecordingResult(draft: draft, duration: clock.accumulated, destination: destination)
+        activeDraft = nil; context = nil; delivery = nil; error = nil
+        notice = destination == .notes ? "Saved on this device." : "Attached to your draft."
         endActivity(phase: "saved"); reloadDrafts()
       }
       NotificationCenter.default.post(name: .tormieSystemCapture, object: nil)
     } catch {
       if state.completeFinish(id: id, account: expected.account) {
-        activeDraft = nil; context = nil
+        activeDraft = nil; context = nil; delivery = nil
         self.error = "The original is kept on this device. Open saved recordings to retry."
         endActivity(phase: "draft"); reloadDrafts()
       }
       throw error
     }
+  }
+  func originalURL(_ draft: SystemRecordingDraft) -> URL? {
+    guard (try? SystemCaptureJournal.live().currentContext().account) == draft.account else { return nil }
+    return storage.audioURL(draft)
   }
   private func stage(_ draft: SystemRecordingDraft, context: SystemCaptureContext) async throws {
     guard draft.account == context.account else { throw SystemCaptureError.signIn }
@@ -157,7 +239,8 @@ enum SystemRecordingError: LocalizedError {
     do {
       let current = try SystemCaptureJournal.live().currentContext()
       try await stage(draft, context: current)
-      notice = "Saved on this device. Waiting to sync."; error = nil; reloadDrafts()
+      result = SystemRecordingResult(draft: draft, duration: 0, destination: .notes)
+      notice = "Saved on this device."; error = nil; reloadDrafts()
       NotificationCenter.default.post(name: .tormieSystemCapture, object: nil)
     } catch { self.error = error.localizedDescription }
   }
@@ -168,7 +251,7 @@ enum SystemRecordingError: LocalizedError {
   }
   func accountWillChange() {
     interrupt(nil)
-    drafts = []; error = nil; notice = nil
+    drafts = []; result = nil; error = nil; notice = nil
   }
   func cancelPendingStart(requestID: UUID) {
     if state.phase == .preparing, startRequestID == requestID { interrupt(nil) }
@@ -186,15 +269,19 @@ enum SystemRecordingError: LocalizedError {
     stopAudio()
     if let id { CaptureMicrophoneGate.release(id) }
     if let draft { try? storage.ready(draft) }
-    state.end(); activeDraft = nil; context = nil; startRequestID = nil
+    clock.pause(at: ProcessInfo.processInfo.systemUptime)
+    state.end(); activeDraft = nil; context = nil; startRequestID = nil; delivery = nil
     if let message { error = message }
     endActivity(phase: "draft"); reloadDrafts()
   }
   private func endActivity(phase: String) {
     activityTask?.cancel(); heartbeatTask?.cancel(); activityTask = nil; heartbeatTask = nil
     let ending = activity; activity = nil
+    hasLiveActivity = false
     let start = startedAt ?? .now; startedAt = nil
-    Task { await ending?.end(ActivityContent(state: .init(phase: phase, startedAt: start, endedAt: .now), staleDate: nil), dismissalPolicy: .after(Date().addingTimeInterval(15))) }
+    let final = RecordingActivityAttributes.ContentState(phase: phase, startedAt: start, endedAt: .now,
+      elapsed: clock.accumulated, destination: destination)
+    Task { await ending?.end(ActivityContent(state: final, staleDate: nil), dismissalPolicy: .after(Date().addingTimeInterval(15))) }
   }
   nonisolated func audioRecorderDidFinishRecording(_ recorder: AVAudioRecorder, successfully flag: Bool) {
     Task { @MainActor in

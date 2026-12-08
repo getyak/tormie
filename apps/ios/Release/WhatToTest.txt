@@ -1,9 +1,5 @@
-Tormie — Reviewed note actions
+Tormie — Voice recording
 
-• In Main with Tormie, open a current note reference and choose Draft note update. Send your request, then choose Review note update and Save note version. Reopen the note to verify the saved version.
-• In a linked AgentRoom private conversation, submit a new note for review. Save it in Tormie and return to the original AgentRoom task to check the saved note and version.
-
-• Save a short synthetic note. Switch between Notes and Chat, then return to the note and verify its text and reading position.
-• Search Notes and choose Ask Tormie. Verify that you can review your question before sending and that your regular chat draft is still present afterward.
-• Try Dark Mode and the largest accessibility text size. Check that Notes and Chat remain reachable and that the Chat input and microphone button are visible.
-• Save a synthetic note offline, reconnect, and relaunch. Verify that the original appears once and retains its exact text.
+• In Notes, hold the microphone and slide up to keep recording. Check the compact recorder, live captions when enabled, and Save. Try sliding left to cancel a separate recording.
+• Tap the microphone in Notes or Chat, or use Record Voice from the Home Screen. Pause, resume and finish. Chat audio should stay in the draft until you send.
+• While recording, return to the Home Screen and expand the Dynamic Island. Check the elapsed time and Finish & Save. Replay the saved original and check that playback returns to the beginning.

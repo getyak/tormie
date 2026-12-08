@@ -1606,9 +1606,8 @@ import XCTest
     XCTAssertTrue(transcript.label.contains("明天"))
     XCTAssertEqual(app.staticTexts["voice-recording-state"].label, "Recording")
     XCTAssertTrue(app.staticTexts["voice-recording-elapsed"].exists)
-    XCTAssertEqual(app.staticTexts["voice-live-provider"].label, "Live text · Doubao")
-    XCTAssertEqual(app.staticTexts["voice-save-destination"].label, "Saves the original to Notes on this device.")
     XCTAssertEqual(finish.label, "Save recording")
+    XCTAssertFalse(app.buttons["voice-live-captions"].exists)
     XCTAssertEqual(app.buttons["voice-transcription-options"].value as? String, "Collapsed")
     let initialTranscript = viewport.frame
     let initialFinish = finish.frame
@@ -3155,7 +3154,7 @@ import XCTest
     let idleBefore = try await referenceStatus()
     let idleStart = idleInput.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
     idleStart.press(forDuration: 0.4, thenDragTo: idleStart.withOffset(CGVector(dx: 0, dy: -100)), withVelocity: .slow, thenHoldForDuration: 0.2)
-    let inputLocked = app.staticTexts["Hands-free"].waitForExistence(timeout: 4)
+    let inputLocked = app.images["voice-hands-free"].waitForExistence(timeout: 4)
     if !inputLocked { snapshot("composer-input-hold-failed") }
     XCTAssertTrue(inputLocked)
     guard inputLocked else { return }
@@ -3186,8 +3185,8 @@ import XCTest
     let start = mic.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
     start.press(forDuration: 0.4, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -100)), withVelocity: .slow, thenHoldForDuration: 0.2)
     XCTAssertTrue(app.otherElements["capture-voice-module"].waitForExistence(timeout: 4))
-    XCTAssertEqual(app.staticTexts["voice-save-destination"].label, "Saves on this device first, then sends to this chat.")
-    XCTAssertTrue(app.staticTexts["Hands-free"].exists)
+    XCTAssertEqual(app.buttons["capture-voice-finish"].label, "Send recording")
+    XCTAssertTrue(app.images["voice-hands-free"].exists)
     XCTAssertTrue(app.buttons["capture-voice-finish"].isHittable)
     XCTAssertTrue(app.buttons["capture-voice-cancel"].isHittable)
     snapshot("composer-large-reduced-handsfree")
@@ -3509,18 +3508,15 @@ import XCTest
     launch(dark: true, accessibility: true, composerVoice: true, requireFirstFixture: false, resetCaptureShortcuts: true)
     assertCaptureDock()
     let voice = actions[1]
-    let idleFrame = voice.frame
-    let writeFrame = actions[0].frame
-    voice.tap()
+    let press = voice.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+    press.press(forDuration: 0.5, thenDragTo: press.withOffset(CGVector(dx: 0, dy: -116)),
+      withVelocity: .slow, thenHoldForDuration: 0.15)
     let cancel = app.buttons["capture-voice-cancel"]
     XCTAssertTrue(cancel.waitForExistence(timeout: 10))
     XCTAssertTrue(cancel.isHittable)
-    XCTAssertLessThanOrEqual(cancel.frame.maxY, voice.frame.minY)
-    XCTAssertEqual(voice.frame, idleFrame, "Recording keeps the initiating touch target in place")
+    XCTAssertTrue(app.images["voice-hands-free"].exists)
+    XCTAssertFalse(voice.isHittable, "The recorder replaces the dock visually while the pressed control stays mounted")
     snapshot("memo-dark-recording")
-    app.coordinate(withNormalizedOffset: .zero)
-      .withOffset(CGVector(dx: writeFrame.midX - app.frame.minX, dy: writeFrame.midY - app.frame.minY)).tap()
-    XCTAssertTrue(cancel.isHittable, "The Write slot cannot accidentally send an active recording")
     cancel.tap()
     XCTAssertTrue(cancel.waitForNonExistence(timeout: 5))
     assertCaptureDock()
@@ -3528,7 +3524,7 @@ import XCTest
     let hold = actions[0].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
     hold.press(forDuration: 0.5, thenDragTo: hold.withOffset(CGVector(dx: 0, dy: -116)),
       withVelocity: .slow, thenHoldForDuration: 0.15)
-    XCTAssertTrue(app.staticTexts["Hands-free"].waitForExistence(timeout: 10),
+    XCTAssertTrue(app.images["voice-hands-free"].waitForExistence(timeout: 10),
       "A side shortcut keeps tracking its original hold after the recording panel appears")
     XCTAssertTrue(cancel.isHittable)
     cancel.tap()
