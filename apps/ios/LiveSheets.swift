@@ -29,12 +29,20 @@ private struct RecordWritingToolbar<ExtraTools: View>: View {
   @ViewBuilder let extraTools: () -> ExtraTools
 
   var body: some View {
-    HStack(spacing: 0) {
-      WritingTools(control: control, sourceMode: $sourceMode)
-      extraTools()
-      Spacer(minLength: 0)
-    }.buttonStyle(.plain).padding(.horizontal, 12)
+    ViewThatFits(in: .horizontal) {
+      HStack(spacing: 0) {
+        formatting
+        extraTools()
+      }
+      VStack(alignment: .leading, spacing: 0) {
+        formatting
+        HStack(spacing: 0) { extraTools() }
+      }
+    }.frame(maxWidth: .infinity, alignment: .leading)
+      .buttonStyle(.plain).padding(.horizontal, 12)
   }
+
+  private var formatting: some View { WritingTools(control: control, sourceMode: $sourceMode, tint: liveGreen) }
 }
 
 struct LiveCaptureSheet: View {
@@ -177,7 +185,7 @@ struct LiveCaptureSheet: View {
     let photoHeight: CGFloat = originals.count > 1 ? 84 : (focused ? 110 : 180)
     let attachmentSpace: CGFloat = originals.isEmpty ? 0 : photoHeight + 48
     return VStack(alignment: .leading, spacing: 16) {
-      MarkdownEditor(text: $store.recordDraft, focused: $focused, sourceMode: sourceMode, control: editorControl)
+      MarkdownEditor(text: $store.recordDraft, focused: $focused, sourceMode: sourceMode, control: editorControl, tagTint: liveVoiceTint)
         .padding(.horizontal, 4)
         .overlay(alignment: .topLeading) {
           if store.recordDraft.isEmpty {
@@ -246,14 +254,14 @@ struct LiveCaptureSheet: View {
     RecordWritingToolbar(control: editorControl, sourceMode: $sourceMode) {
       Button { focused = false; choosePhoto = true } label: {
         Image(systemName: "photo").font(.system(size: 17, weight: .medium))
-          .frame(width: 40, height: 44).contentShape(Rectangle())
+          .frame(width: 44, height: 44).contentShape(Rectangle())
       }.disabled(!canChoosePhotos).accessibilityLabel("Insert image").accessibilityIdentifier("record-insert-image")
         .accessibilityHint(remainingPhotos == 0 ? "Photo limit reached" : "Select one or more photos")
       Menu {
         Button("Files", systemImage: "folder") { focused = false; chooseFile = true }
       } label: {
         Image(systemName: "paperclip").font(.system(size: 17, weight: .medium))
-          .frame(width: 40, height: 44).contentShape(Rectangle())
+          .frame(width: 44, height: 44).contentShape(Rectangle())
       }.disabled(stagedAttachment != nil).accessibilityLabel("Insert file").accessibilityIdentifier("record-attach")
       Button {
         let owner = store.identity, session = store.writingSessionID
@@ -263,7 +271,7 @@ struct LiveCaptureSheet: View {
         }
       } label: {
         Image(systemName: "location").font(.system(size: 17, weight: .medium))
-          .frame(width: 40, height: 44).contentShape(Rectangle())
+          .frame(width: 44, height: 44).contentShape(Rectangle())
       }.disabled(location.requesting).accessibilityLabel("Add current location")
         .accessibilityIdentifier("record-insert-location")
     }.disabled(saving || importing || removingAttachment)
@@ -1300,7 +1308,7 @@ struct LiveRecordEditor: View {
   private func writingContent(height: CGFloat) -> some View {
     let attachmentSpace: CGFloat = photos.isEmpty ? 0 : 72 + 12
     return VStack(alignment: .leading, spacing: 12) {
-      MarkdownEditor(text: $draft, focused: $focused, sourceMode: sourceMode, control: editorControl,
+      MarkdownEditor(text: $draft, focused: $focused, sourceMode: sourceMode, control: editorControl, tagTint: liveVoiceTint,
         accessibilityName: "Edit original record", accessibilityID: "record-edit-draft")
         .padding(.horizontal, 4)
         .frame(height: max(120, height - attachmentSpace - 16))

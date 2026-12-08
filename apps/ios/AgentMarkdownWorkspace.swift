@@ -42,9 +42,11 @@ struct AgentMarkdownWorkspaceView: View {
         }
         Section("Directories") {
           ForEach(markdownDirectories, id: \.self) { prefix in
-            DisclosureGroup(prefix) {
+            DisclosureGroup {
               ForEach(workspace.files.filter { $0.path.hasPrefix(prefix) }) { file in fileButton(file.path) }
               Button("New file", systemImage: "plus") { createUnder = prefix; filename = "" }
+            } label: {
+              Text(prefix).foregroundStyle(liveGreen)
             }
           }
         }

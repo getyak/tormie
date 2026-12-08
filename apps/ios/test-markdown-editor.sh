@@ -8,6 +8,6 @@ TORMIE_WRITING_ARCH="${TORMIE_SIMULATOR_ARCH:-$(uname -m)}"
 xcrun --sdk iphonesimulator swiftc -parse-as-library \
   -target "$TORMIE_WRITING_ARCH-apple-ios26.0-simulator" \
   -sdk "$(xcrun --sdk iphonesimulator --show-sdk-path)" \
-  ChatMarkdown.swift MarkdownEditor.swift Tests/MarkdownEditorTests.swift -o "$TORMIE_WRITING_TMP/writing-tests"
+  ChatMarkdown.swift RecordTags.swift MarkdownEditor.swift Tests/MarkdownEditorTests.swift -o "$TORMIE_WRITING_TMP/writing-tests"
 codesign --force --sign - "$TORMIE_WRITING_TMP/writing-tests"
 xcrun simctl spawn "$1" "$TORMIE_WRITING_TMP/writing-tests"

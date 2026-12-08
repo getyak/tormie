@@ -9,6 +9,7 @@ struct MarkdownEditor: UIViewRepresentable {
   @Environment(\.dynamicTypeSize) private var typeSize
   var sourceMode = false
   var control: WritingEditorControl? = nil
+  var tagTint = Color.accentColor
   var accessibilityName = "Original record"
   var accessibilityID = "record-draft"
   func makeCoordinator() -> Coordinator { Coordinator(self) }
@@ -59,47 +60,60 @@ struct MarkdownEditor: UIViewRepresentable {
     var pendingDecoration: Task<Void, Never>?
     private var styledSource: String?
     private var styledSpans: [WritingSpan] = []
+    private var styledTags: [RecordTagSpan] = []
     init(_ parent: MarkdownEditor) { self.parent = parent }
     func textView(_ view: UITextView, shouldChangeTextIn range: NSRange, replacementText text: String) -> Bool {
       guard let range = Range(range, in: view.text) else { return false }
-      return view.text.utf8.count - view.text[range].utf8.count + text.utf8.count <= 256_000
+      return view.text.utf8.count - view.text[range].utf8.count + text.utf8.count <= max(256_000, view.text.utf8.count)
     }
     func textViewDidBeginEditing(_ view: UITextView) { parent.focused = true; decorate(view); parent.control?.refresh() }
     func textViewDidEndEditing(_ view: UITextView) { parent.focused = false; decorate(view) }
     func textViewDidChange(_ view: UITextView) {
       guard !styling else { return }
       parent.text = view.text
-      parent.control?.refresh()
       pendingDecoration?.cancel()
       guard view.markedTextRange == nil else { return }
+      parent.control?.refresh()
       let source = view.text ?? "", sourceMode = parent.sourceMode
       pendingDecoration = Task { [weak self, weak view] in
         do { try await Task.sleep(for: .milliseconds(100)) } catch { return }
-        let parse = Task.detached(priority: .userInitiated) { sourceMode ? [] : MarkdownWriting.spans(source) }
-        let spans = await withTaskCancellationHandler { await parse.value } onCancel: { parse.cancel() }
+        let parse = Task.detached(priority: .userInitiated) { Self.styleRanges(source, sourceMode: sourceMode) }
+        let (spans, tags) = await withTaskCancellationHandler { await parse.value } onCancel: { parse.cancel() }
         guard let self, let view, !Task.isCancelled, view.text == source,
           view.markedTextRange == nil, self.parent.sourceMode == sourceMode else { return }
-        let needsStyle = !self.styledSpans.isEmpty || !spans.isEmpty || source.utf8.contains(UInt8(ascii: "#"))
+        let needsStyle = !self.styledSpans.isEmpty || !spans.isEmpty || !self.styledTags.isEmpty || !tags.isEmpty
         self.styledSource = source
         self.styledSpans = spans
-        if needsStyle { self.apply(spans, to: view) }
+        self.styledTags = tags
+        if needsStyle { self.apply(to: view) }
       }
     }
     func textViewDidChangeSelection(_ view: UITextView) {
-      guard !styling, view.markedTextRange == nil, styledSource == view.text,
-        !styledSpans.isEmpty || view.text.utf8.contains(UInt8(ascii: "#")) else { return }
-      let next = MarkdownWriting.activeParagraph(in: view.text, selection: view.selectedRange)
-      if lastActive != next { apply(styledSpans, to: view) }
+      guard !styling, view.markedTextRange == nil else { return }
       parent.control?.refresh()
+      guard styledSource == view.text, !styledSpans.isEmpty else { return }
+      let next = MarkdownWriting.activeParagraph(in: view.text, selection: view.selectedRange)
+      if lastActive != next { apply(to: view) }
     }
     func decorate(_ view: UITextView) {
       guard !styling, view.markedTextRange == nil else { return }
       pendingDecoration?.cancel()
       styledSource = view.text
-      styledSpans = parent.sourceMode ? [] : MarkdownWriting.spans(view.text)
-      apply(styledSpans, to: view)
+      (styledSpans, styledTags) = Self.styleRanges(view.text, sourceMode: parent.sourceMode)
+      apply(to: view)
     }
-    private func apply(_ spans: [WritingSpan], to view: UITextView) {
+    private nonisolated static func styleRanges(_ text: String, sourceMode: Bool) -> ([WritingSpan], [RecordTagSpan]) {
+      guard !sourceMode else { return ([], []) }
+      let spans = MarkdownWriting.spans(text)
+      let code = spans.filter { $0.kind == .code }
+      var index = code.startIndex
+      let tags = RecordTags.spans(text).filter { tag in
+        while index < code.endIndex, NSMaxRange(code[index].range) <= tag.range.location { index += 1 }
+        return index == code.endIndex || NSIntersectionRange(code[index].range, tag.range).length == 0
+      }
+      return (spans, tags)
+    }
+    private func apply(to view: UITextView) {
       styling = true; defer { styling = false }
       let selection = view.selectedRange, offset = view.contentOffset
       let font = UIFont.preferredFont(forTextStyle: .body, compatibleWith: view.traitCollection)
@@ -111,7 +125,7 @@ struct MarkdownEditor: UIViewRepresentable {
       if undoEnabled { undo?.disableUndoRegistration() }
       view.textStorage.beginEditing()
       view.textStorage.setAttributes(base, range: NSRange(location: 0, length: view.textStorage.length))
-      for span in spans {
+      for span in styledSpans {
         switch span.kind {
         case .heading(let level):
           let style: UIFont.TextStyle = level == 1 ? .title2 : (level == 2 ? .title3 : .headline)
@@ -133,11 +147,8 @@ struct MarkdownEditor: UIViewRepresentable {
           }
         }
       }
-      // Tags are the one inline control in a note, so they stay lit while typing.
-      let codeRanges = spans.filter { if case .code = $0.kind { true } else { false } }.map(\.range)
-      let tagInk = UIColor(liveVoiceTint)
-      for tag in RecordTags.spans(view.text)
-      where !codeRanges.contains(where: { NSIntersectionRange($0, tag.range).length > 0 }) {
+      let tagInk = UIColor(parent.tagTint)
+      for tag in styledTags {
         view.textStorage.addAttributes([.foregroundColor: tagInk,
           .backgroundColor: tagInk.withAlphaComponent(0.14)], range: tag.range)
       }
@@ -157,8 +168,10 @@ struct MarkdownEditor: UIViewRepresentable {
   private(set) var canRedo = false
   /// Markup already wrapping the caret or selection, so a control can show it and tap again to undo it.
   private(set) var formats: Set<Format> = []
-  private static let linePatterns: [Format: String] = [
-    .heading: "^ {0,3}#{1,6}[ \\t]+", .quote: "^ {0,3}>[ \\t]?", .list: "^ {0,3}([-*+]|\\d+[.)])[ \\t]+"
+  private static let linePatterns: [Format: NSRegularExpression] = [
+    .heading: try! NSRegularExpression(pattern: "^ {0,3}(#{1,6}[ \\t])"),
+    .quote: try! NSRegularExpression(pattern: "^ {0,3}(>[ \\t]?)"),
+    .list: try! NSRegularExpression(pattern: "^ {0,3}((?:[-*+]|\\d+[.)])[ \\t])")
   ]
   private static let lineMarkers: [Format: String] = [.heading: "## ", .list: "- ", .quote: "> "]
   func refresh() {
@@ -203,15 +216,14 @@ struct MarkdownEditor: UIViewRepresentable {
   private static func lines(of ns: NSString, in block: NSRange) -> [(text: String, range: NSRange)] {
     var result: [(String, NSRange)] = []
     var offset = block.location
-    while offset <= NSMaxRange(block), offset <= ns.length {
-      let lineRange = ns.lineRange(for: NSRange(location: offset, length: 0))
-      var text = ns.substring(with: lineRange)
-      if text.hasSuffix("\\n") { text.removeLast() }
-      result.append((text, NSRange(location: offset, length: (text as NSString).length)))
-      let next = NSMaxRange(lineRange)
+    repeat {
+      var start = 0, next = 0, end = 0
+      ns.getLineStart(&start, end: &next, contentsEnd: &end, for: NSRange(location: offset, length: 0))
+      let range = NSRange(location: start, length: end - start)
+      result.append((ns.substring(with: range), range))
       if next <= offset || next >= NSMaxRange(block) { break }
       offset = next
-    }
+    } while offset < ns.length
     return result
   }
   /// A caret parked inside an empty delimiter pair counts as that format being on,
@@ -228,101 +240,108 @@ struct MarkdownEditor: UIViewRepresentable {
     if outerBefore != "*" && outerAfter != "*" { return (.italic, NSRange(location: location - 1, length: 2)) }
     return nil
   }
-  private static func overlap(_ selection: NSRange, _ line: NSRange) -> NSRange? {
-    if selection.length > 0 {
-      let hit = NSIntersectionRange(selection, line)
-      return hit.length > 0 ? NSRange(location: hit.location - line.location, length: hit.length) : nil
-    }
-    guard selection.location >= line.location, selection.location <= NSMaxRange(line) else { return nil }
-    return NSRange(location: selection.location - line.location, length: 0)
+  private static func touches(_ range: NSRange, selection: NSRange) -> Bool {
+    if selection.length > 0 { return NSIntersectionRange(selection, range).length > 0 }
+    return selection.location >= range.location && selection.location <= NSMaxRange(range)
   }
   private static func active(in view: UITextView) -> Set<Format> {
     let ns = (view.text ?? "") as NSString
     guard ns.length > 0 else { return [] }
     let selection = clamped(view.selectedRange, in: ns)
-    let lines = WritingEditorControl.lines(of: ns, in: ns.paragraphRange(for: selection))
+    let block = ns.paragraphRange(for: selection)
+    let lines = WritingEditorControl.lines(of: ns, in: block)
     var result: Set<Format> = []
     for format in [Format.heading, .list, .quote] {
-      guard let pattern = linePatterns[format], let regex = try? NSRegularExpression(pattern: pattern),
-        !lines.isEmpty,
-        lines.allSatisfy({ regex.firstMatch(in: $0.text, range: NSRange(location: 0, length: ($0.text as NSString).length)) != nil })
+      guard let regex = linePatterns[format],
+        lines.allSatisfy({ regex.firstMatch(in: $0.text, range: NSRange(location: 0, length: $0.range.length)) != nil })
       else { continue }
       result.insert(format)
     }
     if selection.length == 0, let empty = emptyMarkup(ns, at: selection.location) { result.insert(empty.format) }
-    for line in lines {
-      guard let local = overlap(selection, line.range) else { continue }
-      for span in MarkdownWriting.spans(line.text) {
-        // A caret resting on the closing delimiter still sits inside the markup.
-        let touches = local.length > 0 ? NSIntersectionRange(span.range, local).length > 0
-                                       : (local.location >= span.range.location && local.location <= NSMaxRange(span.range))
-        guard touches else { continue }
-        switch span.kind {
-        case .strong: result.insert(.bold)
-        case .emphasis: result.insert(.italic)
-        case .code: result.insert(.code)
-        default: break
-        }
+    let local = NSRange(location: selection.location - block.location, length: selection.length)
+    for span in MarkdownWriting.spans(ns.substring(with: block)) where touches(span.range, selection: local) {
+      switch span.kind {
+      case .strong: result.insert(.bold)
+      case .emphasis: result.insert(.italic)
+      case .code: result.insert(.code)
+      default: break
       }
     }
     return result
   }
   private func toggleInline(_ view: UITextView, ns: NSString, selection: NSRange, format: Format) {
     let delimiters = format == .bold ? "**" : (format == .italic ? "*" : "`")
+    let width = delimiters.utf16.count
     let kind: WritingSpan.Kind = format == .bold ? .strong : (format == .italic ? .emphasis : .code)
     let spans = MarkdownWriting.spans(ns as String)
-    var cuts: [NSRange] = []
-    for span in spans where span.kind == kind {
-      let hit = selection.length > 0 ? NSIntersectionRange(span.range, selection).length > 0
-                                       : (selection.location >= span.range.location && selection.location <= NSMaxRange(span.range))
-      guard hit else { continue }
-      let before = spans.first { if case .marker = $0.kind { return NSMaxRange($0.range) == span.range.location } else { return false } }
-      let after = spans.first { if case .marker = $0.kind { return $0.range.location == NSMaxRange(span.range) } else { return false } }
-      if let before, let after { cuts.append(before.range); cuts.append(after.range) }
+    var edits: [Edit] = []
+    for span in spans where span.kind == kind && Self.touches(span.range, selection: selection) {
+      guard span.range.location >= width, NSMaxRange(span.range) + width <= ns.length else { continue }
+      let before = NSRange(location: span.range.location - width, length: width)
+      let after = NSRange(location: NSMaxRange(span.range), length: width)
+      let opening = ns.substring(with: before)
+      guard opening == delimiters || (format == .bold && opening == "__"),
+        ns.substring(with: after) == opening else { continue }
+      edits.append(Edit(range: before, replacement: ""))
+      edits.append(Edit(range: after, replacement: ""))
     }
-    guard !cuts.isEmpty else {
+    guard !edits.isEmpty else {
       if selection.length == 0, let empty = WritingEditorControl.emptyMarkup(ns, at: selection.location), empty.format == format {
-        view.selectedRange = empty.range
-        view.insertText("")
-        view.selectedRange = NSRange(location: empty.range.location, length: 0)
+        apply([Edit(range: empty.range, replacement: "")], to: view, source: ns, selection: selection)
       } else { wrap(delimiters, delimiters) }
       return
     }
-    cuts.sort { $0.location < $1.location }
-    let shift = { (location: Int) in cuts.reduce(0) { $0 + ($1.location < location ? $1.length : 0) } }
-    let start = selection.location - shift(selection.location)
-    let end = NSMaxRange(selection) - shift(NSMaxRange(selection))
-    for cut in cuts.reversed() { view.selectedRange = cut; view.insertText("") }
-    view.selectedRange = NSRange(location: max(0, start), length: max(0, end - start))
+    apply(edits, to: view, source: ns, selection: selection)
   }
-  private func toggleLine(_ view: UITextView, ns: NSString, selection: NSRange, pattern: String, marker: String) {
-    guard let regex = try? NSRegularExpression(pattern: pattern) else { return }
+  private func toggleLine(_ view: UITextView, ns: NSString, selection: NSRange, pattern: NSRegularExpression, marker: String) {
     let lines = WritingEditorControl.lines(of: ns, in: ns.paragraphRange(for: selection))
-    guard !lines.isEmpty else { return }
-    let matches = lines.map { regex.firstMatch(in: $0.text, range: NSRange(location: 0, length: ($0.text as NSString).length)) }
+    let matches = lines.map { pattern.firstMatch(in: $0.text, range: NSRange(location: 0, length: $0.range.length))?.range(at: 1) }
     let removing = matches.allSatisfy { $0 != nil }
-    var edits: [(range: NSRange, replacement: String)] = []
+    var edits: [Edit] = []
     for (line, match) in zip(lines, matches) {
       if removing {
-        if let match { edits.append((NSRange(location: line.range.location + match.range.location, length: match.range.length), "")) }
+        if let match {
+          edits.append(Edit(range: NSRange(location: line.range.location + match.location, length: match.length), replacement: ""))
+        }
       } else if match == nil {
-        edits.append((NSRange(location: line.range.location, length: 0), marker))
+        let indent = line.text.prefix(3).prefix(while: { $0 == " " }).count
+        edits.append(Edit(range: NSRange(location: line.range.location + indent, length: 0), replacement: marker))
       }
     }
-    guard !edits.isEmpty else { return }
-    let delta = { (location: Int) -> Int in
-      edits.reduce(0) { total, edit in
-        if edit.range.length == 0 { return total + (edit.range.location <= location ? (edit.replacement as NSString).length : 0) }
-        return total + (NSMaxRange(edit.range) <= location ? -edit.range.length : 0)
+    apply(edits, to: view, source: ns, selection: selection)
+  }
+  private struct Edit {
+    let range: NSRange
+    let replacement: String
+  }
+  /// Submit a single UIKit edit so validation and Undo cover the entire formatting action.
+  private func apply(_ edits: [Edit], to view: UITextView, source: NSString, selection: NSRange) {
+    let ordered = edits.sorted { $0.range.location < $1.range.location }
+    guard let first = ordered.first, let last = ordered.last else { return }
+    let extent = NSUnionRange(first.range, last.range)
+    let original = source.substring(with: extent)
+    var replacement = ""
+    var cursor = extent.location
+    for edit in ordered {
+      guard cursor <= edit.range.location else { return }
+      replacement += source.substring(with: NSRange(location: cursor, length: edit.range.location - cursor))
+      replacement += edit.replacement
+      cursor = NSMaxRange(edit.range)
+    }
+    let originalBytes = (source as String).utf8.count
+    let resultingBytes = originalBytes - original.utf8.count + replacement.utf8.count
+    guard resultingBytes <= max(256_000, originalBytes) else { return }
+    func mapped(_ location: Int) -> Int {
+      var result = location
+      for edit in ordered where edit.range.location <= location {
+        result += edit.replacement.utf16.count - min(edit.range.length, location - edit.range.location)
       }
+      return result
     }
-    let start = selection.location + delta(selection.location)
-    let end = NSMaxRange(selection) + delta(NSMaxRange(selection))
-    for edit in edits.sorted(by: { $0.range.location > $1.range.location }) {
-      view.selectedRange = edit.range
-      view.insertText(edit.replacement)
-    }
-    view.selectedRange = NSRange(location: max(0, start), length: max(0, end - start))
+    view.selectedRange = extent
+    if replacement.isEmpty { view.deleteBackward() } else { view.insertText(replacement) }
+    let start = mapped(selection.location), end = mapped(NSMaxRange(selection))
+    view.selectedRange = Self.clamped(NSRange(location: start, length: end - start), in: view.text as NSString)
   }
 }
 
@@ -331,6 +350,7 @@ struct MarkdownEditor: UIViewRepresentable {
 struct WritingTools: View {
   let control: WritingEditorControl
   @Binding var sourceMode: Bool
+  let tint: Color
   private var blockFormats: Set<WritingEditorControl.Format> { [.heading, .list, .quote, .code] }
   var body: some View {
     HStack(spacing: 0) {
@@ -362,8 +382,8 @@ struct WritingTools: View {
       .font(.system(size: 17, weight: .medium))
       .foregroundStyle(on ? Color(.systemBackground) : Color.primary)
       .frame(width: 30, height: 30)
-      .background(on ? liveGreen : Color.clear, in: Circle())
-      .frame(width: 40, height: 44)
+      .background(on ? tint : Color.clear, in: Circle())
+      .frame(width: 44, height: 44)
       .contentShape(Rectangle())
   }
   private func toggle(_ symbol: String, _ format: WritingEditorControl.Format, _ label: String, _ id: String) -> some View {
@@ -376,7 +396,7 @@ struct WritingTools: View {
     Button(action: perform) {
       Image(systemName: symbol).font(.system(size: 17, weight: .medium))
         .foregroundStyle(enabled ? AnyShapeStyle(Color.primary) : AnyShapeStyle(HierarchicalShapeStyle.tertiary))
-        .frame(width: 40, height: 44).contentShape(Rectangle())
+        .frame(width: 44, height: 44).contentShape(Rectangle())
     }.disabled(!enabled).accessibilityLabel(label).accessibilityIdentifier(id)
   }
   private var separator: some View { Divider().frame(height: 20).padding(.horizontal, 4) }

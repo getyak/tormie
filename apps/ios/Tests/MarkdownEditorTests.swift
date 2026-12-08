@@ -46,7 +46,7 @@ import UIKit
     check(view.selectedRange.location == (view.text as NSString).length, "Removing the pair returns the caret to where it was")
     let plainLength = (view.text as NSString).length
     control.toggle(.heading)
-    check(view.text.hasSuffix("## ") && control.formats.contains(.heading), "Heading marks the caret paragraph and reads as applied")
+    check(view.text.hasSuffix("## 拼音") && control.formats.contains(.heading), "Heading marks the caret paragraph and reads as applied")
     control.toggle(.heading)
     check((view.text as NSString).length == plainLength && !control.formats.contains(.heading), "Tapping heading again removes the marker")
     let strong = (view.text as NSString).range(of: "Strong")
@@ -57,6 +57,34 @@ import UIKit
     check(!(view.text as NSString).contains("**Strong**") && (view.text as NSString).contains("Strong"),
       "Tapping bold on bold words removes only the delimiters")
     check(view.selectedRange == (view.text as NSString).range(of: "Strong"), "The words stay selected after the delimiters are removed")
+    view.text = "Already written\n"
+    view.selectedRange = NSRange(location: view.text.utf16.count, length: 0)
+    control.toggle(.quote)
+    check(view.text == "Already written\n> ", "Formatting a trailing empty paragraph leaves the previous paragraph intact")
+    let multiLine = "  Café\r\n  中文 👨‍👩‍👧‍👦\r\n"
+    view.text = multiLine
+    view.selectedRange = NSRange(location: 0, length: multiLine.utf16.count)
+    control.toggle(.list)
+    check(view.text == "  - Café\r\n  - 中文 👨‍👩‍👧‍👦\r\n", "Formatting every selected line preserves indentation and CRLF")
+    control.toggle(.list)
+    check(Data(view.text.utf8) == Data(multiLine.utf8), "Toggling a multiline format round-trips exact source bytes")
+    let nearLimit = "one\ntwo" + String(repeating: "x", count: 255_990)
+    view.text = nearLimit
+    view.selectedRange = NSRange(location: 0, length: nearLimit.utf16.count)
+    let fullSelection = view.selectedRange
+    control.toggle(.list)
+    check(view.text == nearLimit && view.selectedRange == fullSelection, "Over-limit formatting changes neither line nor selection")
+    view.text = "See #notes and `#code`"
+    coordinator.decorate(view)
+    let noteTag = (view.text as NSString).range(of: "#notes").location
+    let codeTag = (view.text as NSString).range(of: "#code").location
+    let tagBackground = view.textStorage.attribute(.backgroundColor, at: noteTag, effectiveRange: nil) as? UIColor
+    let codeBackground = view.textStorage.attribute(.backgroundColor, at: codeTag, effectiveRange: nil) as? UIColor
+    check(tagBackground != nil && codeBackground == .secondarySystemBackground, "Live tags are highlighted without styling code as a tag")
+    coordinator.parent.sourceMode = true
+    coordinator.decorate(view)
+    check(view.textStorage.attribute(.backgroundColor, at: noteTag, effectiveRange: nil) == nil,
+      "Source mode removes tag styling without changing the original")
     print("\(checks) UIKit writing checks, \(failures) failures")
     exit(failures == 0 ? 0 : 1)
   }

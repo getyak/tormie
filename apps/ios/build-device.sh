@@ -7,18 +7,17 @@
 #
 # Environment:
 #   TORMIE_BUNDLE_IDENTIFIER  default com.tormie.prototype (never com.tormie.app)
-#   TORMIE_TEAM               default 6RG2F8YY59
-#   TORMIE_SIGN_IDENTITY      default the local Apple Development identity
-#   TORMIE_PROFILE            default the local wildcard team profile
+#   TORMIE_TEAM               Apple Developer team ID
+#   TORMIE_SIGN_IDENTITY      local Apple Development identity name or hash
+#   TORMIE_PROFILE            path to a compatible development profile for this app and device
 #   TORMIE_DISPLAY_NAME       default Tormie Dev
 set -eu
 cd "$(dirname "$0")"
 
 TORMIE_BUNDLE_IDENTIFIER="${TORMIE_BUNDLE_IDENTIFIER:-com.tormie.prototype}"
-TORMIE_TEAM="${TORMIE_TEAM:-6RG2F8YY59}"
-# The SHA-1 hash avoids the ambiguity of two certificates with the same common name.
-TORMIE_SIGN_IDENTITY="${TORMIE_SIGN_IDENTITY:-C591D18D199F0CAC15B7AC068B583B144ED3BBAE}"
-TORMIE_PROFILE="${TORMIE_PROFILE:-$HOME/.local/share/iphone-use/runner-build-backups/online-profile-gzmdaaqm/WebDriverAgentRunner-Runner.app/embedded.mobileprovision}"
+: "${TORMIE_TEAM:?Set TORMIE_TEAM to the Apple Developer team ID.}"
+: "${TORMIE_SIGN_IDENTITY:?Set TORMIE_SIGN_IDENTITY to an Apple Development identity.}"
+: "${TORMIE_PROFILE:?Set TORMIE_PROFILE to a compatible development profile.}"
 TORMIE_DISPLAY_NAME="${TORMIE_DISPLAY_NAME:-Tormie Dev}"
 TORMIE_DEVICE_SDK="$(xcrun --sdk iphoneos --show-sdk-path)"
 TORMIE_ASSET_SOURCE="../../design/assets/tormie"

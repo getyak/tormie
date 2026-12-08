@@ -8,6 +8,7 @@ struct LiveMessageComposer: View {
   @Bindable var setupAssistant: SetupAssistantModel
   var isActive = true
   var maximumVoiceHeight: CGFloat = 420
+  var resignToken = 0
   @Environment(\.colorScheme) private var colorScheme
   @Environment(\.dynamicTypeSize) private var typeSize
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -123,7 +124,7 @@ struct LiveMessageComposer: View {
       .onChange(of: store.chatMedia) { _, _ in store.scheduleChatDraftSave() }
       .onChange(of: store.analyzeChatImages) { _, _ in store.scheduleChatDraftSave() }
       .onChange(of: store.replySelectionRevision) { _, _ in attachments = false; if !chatVoice.active { focused = true } }
-      .onChange(of: store.composerResignToken) { _, _ in focused = false }
+      .onChange(of: resignToken) { _, _ in focused = false }
       .onChange(of: isActive) { _, active in
         if !active {
           focused = false

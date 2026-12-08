@@ -230,7 +230,9 @@ struct AccountSignIn: View {
   @State private var appeared = false
   @State private var authenticating = false
   @State private var oauth = NativeOAuth()
+  @FocusState private var signInField: SignInField?
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  private enum SignInField { case email, password }
   private var busy: Bool { store.busy || store.discoveringConfiguration || authenticating }
   private var providers: [String: Bool] { store.config?.auth.providers ?? [:] }
   var body: some View {
@@ -311,12 +313,12 @@ struct AccountSignIn: View {
   private var emailForm: some View {
     VStack(alignment: .leading, spacing: 12) {
       TextField("Email", text: $email).textContentType(.emailAddress).keyboardType(.emailAddress)
-        .textInputAutocapitalization(.never).autocorrectionDisabled()
-        .submitLabel(.next).onSubmit { focusSignInField(secure: true) }
+        .textInputAutocapitalization(.never).autocorrectionDisabled().focused($signInField, equals: .email)
+        .submitLabel(.next).onSubmit { signInField = .password }
         .padding(16).background(liveSurface, in: RoundedRectangle(cornerRadius: 12))
         .accessibilityLabel("Email").accessibilityIdentifier("auth-email")
       SecureField("Password", text: $password).textContentType(register ? .newPassword : .password)
-        .submitLabel(.go).onSubmit { submitEmail() }
+        .focused($signInField, equals: .password).submitLabel(.go).onSubmit { submitEmail() }
         .padding(16).background(liveSurface, in: RoundedRectangle(cornerRadius: 12))
         .accessibilityLabel("Password").accessibilityIdentifier("auth-password")
       Button(action: submitEmail) {
@@ -334,31 +336,9 @@ struct AccountSignIn: View {
         .buttonStyle(TormiePressStyle())
     }
   }
-  /// SwiftUI's FocusState hand-off between these two fields is dropped on device:
-  /// the keyboard dismisses instead of moving. Focus therefore moves through UIKit:
-  /// resign everything, then make the wanted field first responder.
-  /// Focus moves through UIKit rather than FocusState: the binding hand-off between
-  /// these two fields is not dependable on device. The second attempt covers the case
-  /// where the email field's own submit handling resigns first responder right after
-  /// the hand-off.
-  private func focusSignInField(secure: Bool) {
-    func focus() {
-      let windows = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap(\.windows)
-      guard let window = windows.first(where: \.isKeyWindow) ?? windows.first else { return }
-      var fields: [UITextField] = []
-      func collect(_ view: UIView) {
-        if let text = view as? UITextField { fields.append(text) }
-        view.subviews.forEach(collect)
-      }
-      collect(window)
-      fields.first { $0.isSecureTextEntry == secure && $0.isEnabled && !$0.bounds.isEmpty }?.becomeFirstResponder()
-    }
-    focus()
-    DispatchQueue.main.asyncAfter(deadline: .now() + 0.15, execute: focus)
-  }
   private func submitEmail() {
     guard !busy, !email.isEmpty, !password.isEmpty else { return }
-    UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+    signInField = nil
     Task {
       await store.login(email: email, password: password, register: register)
       password = ""
@@ -504,6 +484,8 @@ struct AccountWorkspace: View {
   @State private var voicePanelHeight: CGFloat = 620
   @State private var voiceNotice: String?
   @State private var showingMenu = false
+  @State private var menuAction: (() -> Void)?
+  @State private var composerResignToken = 0
   @Environment(\.scenePhase) private var scenePhase
   @State private var controls = ReadingControlsTracker()
   @State private var readingChrome = ReadingChromeState()
@@ -519,7 +501,7 @@ struct AccountWorkspace: View {
   private var workspaceCanvas: Color { tab == 0 ? notesCanvas : conversationCanvas }
   private var voiceActive: Bool { voiceCapture.starting || voiceCapture.recording }
   private var canSuggestScreenshotShare: Bool {
-    tab == 0 && store.identity != nil && !voiceActive && sheet == nil && editingRecord == nil
+    tab == 0 && store.identity != nil && !voiceActive && !showingMenu && sheet == nil && editingRecord == nil
       && editingCapture == nil && systemCaptureSheet == nil && remindedRecord == nil
       && !showSystemRecording && !showCaptureAttachments && !reviewVoice
       && store.selectedRecord == nil && recordShare == nil
@@ -560,13 +542,13 @@ struct AccountWorkspace: View {
     }
     .clipped()
     .overlay(alignment: .bottom) {
-      captureAccessory.padding(.bottom, captureDockClearance + 8)
-    }
-    .overlay(alignment: .bottom) {
       // Records scroll under the floating dock; fading them out makes that read as
       // intended depth instead of text colliding with the controls.
       LinearGradient(colors: [notesCanvas.opacity(0), notesCanvas], startPoint: .top, endPoint: .bottom)
         .frame(height: captureDockClearance + 28).allowsHitTesting(false).accessibilityHidden(true)
+    }
+    .overlay(alignment: .bottom) {
+      captureAccessory.padding(.bottom, captureDockClearance + 8)
     }
     .overlay(alignment: .bottom) { captureDock.padding(.bottom, captureDockBottomPadding) }
     .accessibilityElement(children: .contain).accessibilityIdentifier("workspace-records").environment(\.dynamicTypeSize, typeSize)
@@ -588,7 +570,7 @@ struct AccountWorkspace: View {
           .safeAreaInset(edge: .bottom, spacing: 0) {
             if !store.selectingMessages {
               LiveMessageComposer(store: store, chatVoice: chatVoice, setupAssistant: setupAssistant, isActive: tab == 1,
-                maximumVoiceHeight: chatVoiceHeight).padding(.vertical, 8)
+                maximumVoiceHeight: chatVoiceHeight, resignToken: composerResignToken).padding(.vertical, 8)
                 // Opaque, like the records dock: the list viewport reaches the bottom of the
                 // screen, so messages stayed readable through the input bar and in the
                 // home-indicator area below it.
@@ -662,7 +644,7 @@ struct AccountWorkspace: View {
       if requested { stopVoiceForNavigation();sheet = .privacy;store.requestedProcessingPrivacy=false }
     }
     .sheet(item: $sheet, onDismiss: { consumePendingEntry() }) { workspaceSheet($0) }
-    .sheet(isPresented: $showingMenu) { workspaceMenuSheet }
+    .sheet(isPresented: $showingMenu, onDismiss: finishMenuDismissal) { workspaceMenuSheet }
     .sheet(item: $editingRecord, onDismiss: { consumePendingEntry() }) { record in
       LiveRecordEditor(store: store, record: record).presentationDragIndicator(.visible)
     }
@@ -726,18 +708,20 @@ struct AccountWorkspace: View {
   }
   var body: some View {
     workspaceCaptureLifecycle.onChange(of: scenePhase) { _, next in
-      // A system alert (microphone permission, Control Center, a banner) makes
-      // the scene inactive while Tormie is still on screen. Only a real
-      // background transition revokes the microphone, so granting permission
-      // no longer cancels the recording that asked for it.
-      store.setChatVoiceActive(next != .background && tab == 1)
-      if next != .active { Task { await store.saveWritingDraft() } }
-      if next == .background { stopVoiceForNavigation(); focusedRecord = nil }
+      let waitingForPermission = next == .inactive &&
+        (voiceCapture.requestingMicrophonePermission || chatVoice.capture.requestingMicrophonePermission)
+      store.setChatVoiceActive((next == .active || waitingForPermission) && tab == 1)
+      if next != .active {
+        if !waitingForPermission { stopVoiceForNavigation() }
+        Task { await store.saveWritingDraft() }
+      }
+      if next == .background { focusedRecord = nil }
     }
     .onChange(of: store.referenceSelectionRevision) { _, _ in changePage(1) }
     .onChange(of: store.identity) { _, _ in
       readingChrome.restoreHeader()
       chatVoice.interrupt(); store.invalidateChatVoice()
+      menuAction = nil; showingMenu = false
       editingRecord = nil; focusedRecord = nil; focusedIdentity = nil; recordShare = nil; showCaptureAttachments = false
       captureAttachmentDestination = nil; recentCaptureDraft = nil; capturePickerOwner = nil; preparingCapturePhoto = false
     }
@@ -829,8 +813,8 @@ struct AccountWorkspace: View {
   private var workspaceHeader: some View {
     HStack(spacing: 8) {
       Button {
-        store.composerResignToken += 1
-        dismissKeyboard()
+        stopVoiceForNavigation()
+        composerResignToken &+= 1
         showingMenu = true
       } label: {
         headerSymbol("line.3.horizontal").overlay(alignment: .topTrailing) {
@@ -864,10 +848,6 @@ struct AccountWorkspace: View {
           .accessibilityLabel("Search notes").accessibilityIdentifier("workspace-search")
       }
     }.padding(.horizontal, 16)
-  }
-  /// A menu presented over the keyboard is clipped, so the keyboard leaves first.
-  private func dismissKeyboard() {
-    UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
   }
   /// A sheet, not a popover menu: a long menu is clipped by the keyboard and
   /// cannot scroll, so its lower destinations become unreachable.
@@ -932,16 +912,21 @@ struct AccountWorkspace: View {
         ToolbarItem(placement: .confirmationAction) { Button("Done") { showingMenu = false } }
       }
     }
-    .presentationDetents([.medium, .large]).presentationDragIndicator(.visible)
+    .presentationDetents([.large]).presentationDragIndicator(.visible)
       // Opaque: on the default material the blurred notes behind bled through the rows.
       .presentationBackground(notesCanvas)
   }
   private func closeMenu(_ action: @escaping () -> Void) {
+    guard showingMenu, menuAction == nil else { return }
+    let session = store.writingSessionID
+    menuAction = { if store.writingSessionID == session { action() } }
     showingMenu = false
-    Task { @MainActor in
-      try? await Task.sleep(for: .milliseconds(280))
-      action()
-    }
+  }
+  private func finishMenuDismissal() {
+    let action = menuAction
+    menuAction = nil
+    action?()
+    consumePendingEntry()
   }
   private func consumeSystemRoute() {
     guard let route = systemCapture.route, sheet == nil, editingRecord == nil,
@@ -961,7 +946,10 @@ struct AccountWorkspace: View {
     guard store.requestedConnectionSetup,let context=store.setupAssistantContext else{return}
     store.requestedConnectionSetup=false;stopVoiceForNavigation();changePage(1);setupAssistant.start(context:context)
   }
-  private func consumePendingEntry() { consumeConnectionSetup();consumeReminder(); consumeSystemRoute() }
+  private func consumePendingEntry() {
+    guard !showingMenu, menuAction == nil else { return }
+    consumeConnectionSetup(); consumeReminder(); consumeSystemRoute()
+  }
   private func consumeReminder() {
     guard let next = reminders.pendingOpen, store.identity?.storageKey == next.account.key,
       sheet == nil, editingRecord == nil, editingCapture == nil, store.selectedRecord == nil,
@@ -1098,11 +1086,7 @@ struct AccountWorkspace: View {
     voiceHolding = false; voiceLocked = false; voiceNotice = nil
   }
   private func changePage(_ next: Int) {
-    guard tab != next else {
-      // Tapping the page you are already on returns it to its unfiltered state.
-      if next == 0, store.recordTagScope.selectedTag != nil { store.recordTagScope.clear() }
-      return
-    }
+    guard tab != next else { return }
     // Both UIKit settlement and menu routes revoke voice synchronously before
     // publishing a page. Mounted hidden composers retain no microphone authority.
     stopVoiceForNavigation()
@@ -2159,12 +2143,13 @@ struct LiveMessageBubble: View {
         Button("Done", role: .cancel) {}
       } message: { Text(store.sentReplyIssue(message) ?? "Check this reply in the conversation.") }
   }
-  /// The alert only opens from the attention glyph, so it always reports a run that stopped.
   private var replyIssueTitle: String {
     switch store.sentReplyRunStatus(message) {
     case "cancelled": "Reply canceled"
     case "awaiting_approval": "Reply needs approval"
-    default: "Reply failed"
+    case "failed": "Reply failed"
+    case "pending", "running", "waiting_for_agent": "Reply in progress"
+    default: "Reply"
     }
   }
   @ViewBuilder private var bubbleContent: some View {
@@ -2210,14 +2195,12 @@ struct LiveMessageBubble: View {
       }
     }.accessibilityIdentifier("sent-reply-status-" + message.id)
   }
-  /// The status line stays as tight as the glyph, so the bubble above keeps hugging its words.
-  /// An invisible 44×44 square carries the tap instead, which is the smallest target the HIG allows.
   private func replyStatusButton(_ state: ReplyIndicatorState, label: String? = nil,
                                  action: @escaping () -> Void) -> some View {
     Button(action: action) {
       ReplyStateGlyph(state: state)
-        .frame(minHeight: 19)
-        .overlay { Color.clear.frame(width: 44, height: 44).contentShape(Rectangle()) }
+        .frame(width: 44, height: 44, alignment: .trailing)
+        .contentShape(Rectangle())
     }
     .buttonStyle(.plain)
     .modifier(OptionalAccessibilityLabel(label: label))

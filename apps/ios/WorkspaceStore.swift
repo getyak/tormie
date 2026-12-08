@@ -34,8 +34,6 @@ private struct SavedVoiceTextKey: Hashable {
   var onboarding = ConversationOnboardingModel()
   var conversationTargetMessageID: String?
   var conversationEntryRevision = 0
-  /// Bumped when a menu or sheet needs the conversation composer to give up focus.
-  var composerResignToken = 0
   private var pendingConversationEntry: ConversationEntryIntent?
   var serverAddress: String
   private var productionWorkspaceNoticePending = false

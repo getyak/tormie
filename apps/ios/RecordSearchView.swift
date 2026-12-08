@@ -246,14 +246,15 @@ struct LiveSearch: View {
   /// Tags from the newest notes first, so a search can start from what the
   /// person just wrote instead of typing a tag out by hand.
   private var recentTags: [String] {
-    var seen: Set<String> = []
+    var seen: Set<Data> = []
     var values: [String] = []
-    let records = (store.records + queuedRecords).sorted {
-      (RecordTimestamp.date($0.capturedAt) ?? .distantPast) > (RecordTimestamp.date($1.capturedAt) ?? .distantPast)
-    }
-    for record in records {
-      for tag in (record.tags ?? []) + RecordTags.spans(record.text).map(\.tag) {
-        guard let value = RecordTags.normalize(tag), seen.insert(value).inserted else { continue }
+    let records = (store.records + queuedRecords).filter(showsRecord).map {
+      (record: $0, date: RecordTimestamp.date($0.capturedAt) ?? .distantPast)
+    }.sorted { $0.date > $1.date }
+    for entry in records.prefix(100) {
+      let record = entry.record
+      for tag in record.tags ?? RecordTags.spans(record.text).map(\.tag) {
+        guard let value = RecordTags.normalize(tag), seen.insert(Data(value.utf8)).inserted else { continue }
         values.append(value)
         if values.count == 8 { return values }
       }
@@ -269,7 +270,8 @@ struct LiveSearch: View {
       sectionTitle("Recent tags")
       ScrollView(.horizontal, showsIndicators: false) {
         HStack(spacing: 8) {
-          ForEach(tags, id: \.self) { tag in
+          ForEach(tags.indices, id: \.self) { index in
+            let tag = tags[index]
             Button { searchFocused = false; filter.tag = tag } label: {
               Text(tag).font(.subheadline).foregroundStyle(liveGreen)
                 .padding(.horizontal, 12).frame(minHeight: 36)
@@ -328,8 +330,9 @@ struct LiveSearch: View {
   @ViewBuilder private var searchResults: some View {
     let matches = currentMatches
     let provisional = (remoteIssue || waitingForRemote) && pages.records.isEmpty
+    let incomplete = waitingForRemote || remoteIssue || pages.cursor != nil
     let title = provisional ? "On this iPhone"
-      : (waitingForRemote ? "Matches" : "\(matches.count) \(matches.count == 1 ? "match" : "matches")")
+      : (incomplete ? "Matches" : "\(matches.count) \(matches.count == 1 ? "match" : "matches")")
     if !matches.isEmpty {
       HStack {
         sectionTitle(title)

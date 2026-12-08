@@ -23,8 +23,8 @@ struct PhotoViewer: View {
     NavigationStack {
       ZoomablePhoto(image: image).ignoresSafeArea(edges: .bottom)
         .navigationTitle("Photo").navigationBarTitleDisplayMode(.inline)
-        .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
-    }.tint(liveGreen)
+        .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() }.tint(liveGreen) } }
+    }
   }
 }
 
