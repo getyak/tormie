@@ -52,6 +52,7 @@ import { noteReviewPage } from './external-note-review-page.mjs';
 import { AgentRoomCredentials } from './agentroom-credentials.mjs';
 import {SetupSuggestions} from './setup-suggestions.mjs';
 import { Library } from './library.mjs';
+import { libraryOrganizer } from './library-organizer.mjs';
 import { Panels, panelRoute } from './panels.mjs';
 import { libraryRoute } from './library-routes.mjs';
 import { createOriginalVerifier, importBundleRecords } from './record-bundle-import.mjs';
@@ -107,12 +108,12 @@ export function createApplication({ config = configuration(), store = null, fetc
 
 function assembleApplication({
   config, store, agents, connections, fetchImpl, releaseInstance, apiOrigin, webOrigin, oauth = null, runs = null,
-  voiceProvider, libraryExtract, startBackgroundWork = true, callbackDiagnostic = metadata => console.error(JSON.stringify(metadata))
+  voiceProvider, startBackgroundWork = true, callbackDiagnostic = metadata => console.error(JSON.stringify(metadata))
 }) {
   const originalVerifier = createOriginalVerifier();
   const recordPlaces = new RecordPlaces(store, config.photon_url, fetchImpl);
   const privacy = new AccountPrivacy({store,config}); store.privacy=privacy;
-  const library = new Library(store, { config, privacy, fetchImpl, extract: libraryExtract });
+  const library = new Library(store, { privacy, organize: libraryOrganizer(config.ai, fetchImpl) });
   store.library = library;
   const panels = new Panels({ store, privacy, config, fetchImpl });
   store.panels = panels;
@@ -253,6 +254,7 @@ function assembleApplication({
     if (ai) {
       setupSuggestions.revoke(user);
       panels.revoke(user);
+      library.setSettings(user, { enabled:false });
       runs.cancelActiveForOwner(user);
       remoteChat.reconcile();
     }

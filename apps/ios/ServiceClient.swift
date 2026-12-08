@@ -497,8 +497,15 @@ struct LibrarySettings: Decodable, Sendable {
     case organization = "enabled"
     case agentReplies = "agent_read_enabled"
   }
+  struct Organization: Decodable, Sendable {
+    var supported: Bool
+    var aiAllowed: Bool
+    var provider: String
+    var disclosureVersion: String
+  }
   var enabled: Bool
   var agentReadEnabled: Bool?
+  var organization: Organization?
 }
 
 struct LibrarySourceSnapshot: Sendable {
@@ -1067,8 +1074,10 @@ struct ServiceClient: Sendable {
     try await request("library/settings", timeout: 20)
   }
 
-  func setLibraryPreference(_ preference: LibrarySettings.Preference, enabled: Bool) async throws -> LibrarySettings {
-    try await request("library/settings", method: "PATCH", body: json([preference.rawValue: enabled]), timeout: 20)
+  func setLibraryPreference(_ preference: LibrarySettings.Preference, enabled: Bool, disclosureVersion: String? = nil) async throws -> LibrarySettings {
+    var payload: [String: Any] = [preference.rawValue: enabled]
+    if let disclosureVersion { payload["disclosure_version"] = disclosureVersion }
+    return try await request("library/settings", method: "PATCH", body: json(payload), timeout: 20)
   }
 
   func proposeLibraryChange(_ operation: LibraryChange.Operation, targetID: String, revision: Int,

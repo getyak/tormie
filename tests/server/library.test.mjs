@@ -6,28 +6,42 @@ import { join } from 'node:path';
 import { setTimeout } from 'node:timers/promises';
 import { Store } from '../../server/store.mjs';
 import { Library } from '../../server/library.mjs';
-import { extractLibraryCandidates } from '../../server/library-types.mjs';
 import { AccountPrivacy } from '../../server/privacy.mjs';
 import { configuration } from '../../server/config.mjs';
+import { libraryAgentResult, viewing, reading, juliet } from '../fixtures/library-agent.mjs';
 
-const viewing = '今晚和小林看了《夜王》，散场后他说更喜欢开心果冰淇淋。';
-const reading = 'I finished reading The Silent Garden.';
-const juliet = 'Juliet (colleague) said she prefers mint.';
 const localDate = '2026-11-18T18:00:00Z';
 
-function fixture(t, options = {}) {
+function enableOrganization(library, user) {
+  const disclosure_version = library.privacy.disclosure().version;
+  library.setSettings(user,{ enabled:true, disclosure_version });
+}
+
+function fixture(t, { clock, organize = libraryAgentResult, enroll = true } = {}) {
   const directory = mkdtempSync(join(tmpdir(),'tormie-library-'));
+  const config = configuration({
+    TORMIE_DATA_DIR:directory, TORMIE_AI_PROVIDER:'deepseek',
+    DEEPSEEK_API_KEY:'synthetic-key', DEEPSEEK_BASE_URL:'https://model.example.invalid'
+  });
   let store;
   const open = () => {
     store?.close();
-    store = new Store(directory, { clock:options.clock });
-    const library = new Library(store,options);
+    store = new Store(directory, { clock });
+    const privacy = new AccountPrivacy({ store, config });
+    const library = new Library(store,{ clock, organize, privacy });
     store.library = library;
     return library;
   };
   const library = open();
   const user = store.createUser('library@example.invalid','synthetic-password').id;
   const peer = store.createUser('library-peer@example.invalid','synthetic-password').id;
+  if (enroll) {
+    const disclosure_version = library.privacy.disclosure().version;
+    for (const owner of [user, peer]) {
+      library.privacy.update(owner,{ ai_processing:true, voice_transcription:false, disclosure_version });
+      enableOrganization(library,owner);
+    }
+  }
   t.after(() => { store.close(); rmSync(directory,{ recursive:true, force:true }); });
   return { library,user,peer,open };
 }
@@ -79,7 +93,7 @@ test('keeps ordinary writes and disabled captures outside the queue, and admits 
   const disabled = library.capture(user,{text:reading},'disabled');
   assert.equal(disabled.organization.status,'not_requested');
   assert.equal(await library.processNext(),false);
-  library.setSettings(user,{enabled:true});
+  enableOrganization(library,user);
   assert.equal(await library.processNext(),false);
   const book = await organize(library,user,reading);
   assert.equal(book.entries[0].type,'book.reading');
@@ -93,15 +107,23 @@ test('keeps ordinary writes and disabled captures outside the queue, and admits 
   assert.equal(library.recall(user,{question:'What does the trailer mention?'}).evidence[0].evidence_kind,'original_note');
 });
 
-test('migrates existing Library settings with built-in Agent reads off and preserves either setting on partial updates', async t => {
+test('retires legacy queued work and requires new enrollment while preserving existing entries', async t => {
   const { library,user,peer,open } = fixture(t);
+  const existing = await organize(library,user,'I watched The Quiet Harbour.','legacy-finished');
+  const legacyCapture = library.capture(user,{text:reading},'legacy-pending');
   library.db.exec('DROP TABLE library_settings; CREATE TABLE library_settings(user_id TEXT PRIMARY KEY, enabled INTEGER NOT NULL)');
-  library.db.prepare('INSERT INTO library_settings VALUES(?,0)').run(user);
+  library.db.prepare('INSERT INTO library_settings VALUES(?,1)').run(user);
+  library.db.exec('ALTER TABLE library_jobs DROP COLUMN agent_disclosure');
   const upgraded = open();
-  assert.deepEqual(upgraded.settings(peer),{enabled:true,agent_read_enabled:false});
+  assert.deepEqual(upgraded.settings(peer),{enabled:false,agent_read_enabled:false});
   assert.deepEqual(upgraded.settings(user),{enabled:false,agent_read_enabled:false});
+  assert.equal(upgraded.organization(user,legacyCapture.record.id).organization.status,'not_requested');
+  assert.equal(upgraded.capture(user,{text:reading},'legacy-pending').organization.status,'not_requested');
+  assert.equal(upgraded.search(user,{}).entries[0].id,existing.entries[0].id);
   assert.deepEqual(upgraded.setSettings(user,{agent_read_enabled:true}),{enabled:false,agent_read_enabled:true});
-  assert.deepEqual(upgraded.setSettings(user,{enabled:true}),{enabled:true,agent_read_enabled:true});
+  enableOrganization(upgraded,user);
+  assert.deepEqual(upgraded.settings(user),{enabled:true,agent_read_enabled:true});
+  assert.equal(await upgraded.processNext(),false);
   const capture = upgraded.capture(user,{text:reading},'pending');
   assert.equal(capture.organization.status,'queued');
   assert.deepEqual(upgraded.setSettings(user,{agent_read_enabled:false}),{enabled:true,agent_read_enabled:false});
@@ -141,9 +163,9 @@ test('reclaims durable leases after a restart and ignores abandoned worker resul
 test('blocks an in-flight stale version and organizes only the edited version', async t => {
   let unblock, entered;
   const began = new Promise(resolve => { entered = resolve; });
-  const { library,user } = fixture(t,{extract:async ({text}) => {
+  const { library,user } = fixture(t,{organize:async ({text}) => {
     if (text === viewing) { entered(); await new Promise(resolve => { unblock = resolve; }); }
-    return extractLibraryCandidates(text);
+    return libraryAgentResult({text});
   }});
   const { record } = library.capture(user,{text:viewing},'edit');
   const running = library.processNext();
@@ -261,33 +283,53 @@ test('enforces the recall byte budget for multibyte exact quotes', async t => {
   assert.equal(recall.coverage.truncated,true);
 });
 
-test('does not call an external extraction hook without consent and discards results after revocation', async t => {
+test('preserves the original and discards an Agent result after consent is revoked', async t => {
   let release, entered, calls = 0;
   const started = new Promise(resolve => { entered = resolve; });
-  const consent = { ai_processing:false, disclosure:{ version:'synthetic-disclosure' }, updated_at:null };
   const { library,user } = fixture(t,{
-    externalExtraction:true,
-    privacy:{ read:() => ({ ...consent }) },
-    extract:async ({text}) => {
+    enroll:false,
+    organize:async ({text}) => {
       calls++;
       entered();
       await new Promise(resolve => { release = resolve; });
-      return extractLibraryCandidates(text);
+      return libraryAgentResult({text});
     },
   });
-  const local = await organize(library,user,reading,'local-only');
-  assert.equal(local.status,'ready');
+  const disclosure_version = library.privacy.disclosure().version;
+  assert.throws(() => enableOrganization(library,user),{code:'ai_consent_required'});
+  const saved = library.capture(user,{text:reading},'without-consent');
+  assert.equal(saved.organization.status,'not_requested');
+  assert.equal(await library.processNext(),false);
   assert.equal(calls,0);
-  consent.ai_processing = true;
+  library.privacy.update(user,{ ai_processing:true, voice_transcription:false, disclosure_version });
+  enableOrganization(library,user);
   const { record } = library.capture(user,{text:viewing},'retired-consent');
   const active = library.processNext();
   await started;
-  consent.ai_processing = false;
+  library.privacy.update(user,{ ai_processing:false, voice_transcription:false, disclosure_version });
   release();
   await active;
   assert.equal(calls,1);
   assert.equal(library.organization(user,record.id).organization.status,'not_requested');
   assert.equal(library.store.getRecord(user,record.id).record.text,viewing);
+});
+
+test('invalid Agent evidence exhausts retries without creating entries from a recognizable note', async t => {
+  let instant = Date.parse(localDate);
+  const { library,user } = fixture(t,{
+    clock:() => new Date(instant),
+    organize:async () => libraryAgentResult({text:viewing})
+  });
+  const {record} = library.capture(user,{text:reading},'unrelated-evidence');
+  for (let attempt = 0; attempt < 3; attempt++) {
+    assert.equal(await library.processNext(),true);
+    instant += 5000;
+  }
+  assert.equal(await library.processNext(),false);
+  const {organization} = library.organization(user,record.id);
+  assert.equal(organization.status,'failed');
+  assert.deepEqual(organization.entries,[]);
+  assert.equal(library.store.getRecord(user,record.id).record.text,reading);
 });
 
 test('uses the saved version time for historical evidence and does not substitute an old edit', async t => {
