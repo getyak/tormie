@@ -217,9 +217,9 @@ struct NotePlacesSheet: View {
               choose(group, center: false)
             } label: {
               Image(systemName: group.place.symbol).font(.body.weight(.semibold))
-                .foregroundStyle(selectedPlaceID == group.id ? Color.white : liveGreen)
+                .foregroundStyle(selectedPlaceID == group.id ? Color(.systemBackground) : liveGreen)
                 .frame(width: 34, height: 34)
-                .background(selectedPlaceID == group.id ? Color(red: 0.216, green: 0.353, blue: 0.294) : livePaper,
+                .background(selectedPlaceID == group.id ? liveGreen : livePaper,
                   in: .circle)
                 .overlay { Circle().strokeBorder(liveGreen.opacity(0.32)) }
                 .frame(width: 44, height: 44)

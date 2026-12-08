@@ -91,7 +91,7 @@ async function openAgent(page){
  await page.waitForFunction(()=>document.querySelector('.conversation-composer textarea')?.matches(':enabled'));
 }
 test('Mac account Chat passes both directory scopes through its signed-in bridge',async t=>{
- const {page,app,user}=await fixture(t,chromium,{mac:true});
+ const {page,app,user}=await fixture(t,chromium,{mac:true,needCapture:false});
  const note=app.store.createRecord(user.id,{text:'Synthetic original for directory'},randomUUID());
  const topic=app.agents.contexts.topic(user.id,'tormie',{title:'Synthetic Mac side chat'});
  const card=app.agents.contexts.card(user.id,'tormie',{record_id:note.id,version:1},'card','Synthetic Mac note discussion');

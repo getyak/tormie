@@ -28,7 +28,7 @@ struct AccountSettings: View {
         }
         if linking { ProgressView("Finishing sign-in…") }
         if let linkStatus { Text(linkStatus).font(.footnote).foregroundStyle(.secondary) }
-      } header: { Text("Sign-in · Your account") } footer: {
+      } header: { Text("Sign-in") } footer: {
         Text("Only a verified email matching this account can be linked. A different email remains a separate account.")
       }
       Section {
@@ -40,7 +40,7 @@ struct AccountSettings: View {
         if passwordBusy { ProgressView("Saving password…") }
         if passwordSaved { Label("Password saved", systemImage: "checkmark.circle").font(.footnote).foregroundStyle(settingsTint) }
         if let passwordError { Text(passwordError).font(.footnote).foregroundStyle(.secondary) }
-      } header: { Text("Password · Your account") } footer: {
+      } header: { Text("Password") } footer: {
         Text("Changes your account password across devices. The password is cleared when you leave this page.")
       }
       if let error = store.error { Section { Text(error).font(.footnote).foregroundStyle(.secondary) } }
@@ -57,7 +57,9 @@ struct AccountSettings: View {
       } footer: { Text("Signs out this iPhone. Other devices stay signed in. Use Privacy & data to permanently delete your account.") }
     }.navigationTitle("Your account").navigationBarTitleDisplayMode(.inline).settingsDone()
       .onDisappear { password = "" }
-      .confirmationDialog("Sign out this iPhone?", isPresented: $signingOut, titleVisibility: .visible) {
+      // An alert, not a confirmation dialog: on iPhone the dialog renders as a
+      // small popover whose Cancel button falls below the visible area.
+      .alert("Sign out this iPhone?", isPresented: $signingOut) {
         Button("Sign out", role: .destructive) {
           let epoch = store.connectionOwnerEpoch
           Task {

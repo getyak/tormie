@@ -8,6 +8,7 @@ struct LiveMessageComposer: View {
   @Bindable var setupAssistant: SetupAssistantModel
   var isActive = true
   var maximumVoiceHeight: CGFloat = 420
+  var resignToken = 0
   @Environment(\.colorScheme) private var colorScheme
   @Environment(\.dynamicTypeSize) private var typeSize
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -123,6 +124,7 @@ struct LiveMessageComposer: View {
       .onChange(of: store.chatMedia) { _, _ in store.scheduleChatDraftSave() }
       .onChange(of: store.analyzeChatImages) { _, _ in store.scheduleChatDraftSave() }
       .onChange(of: store.replySelectionRevision) { _, _ in attachments = false; if !chatVoice.active { focused = true } }
+      .onChange(of: resignToken) { _, _ in focused = false }
       .onChange(of: isActive) { _, active in
         if !active {
           focused = false
@@ -193,7 +195,7 @@ struct LiveMessageComposer: View {
       showsAttachments: canAttach, sendMessageOnly: canSendMessageOnly ? {
         attachmentDestination = .messageOnly(store.messageDraft)
         attachments = false
-      } : nil)
+      } : nil, canvas: conversationCanvas)
   }
   private func stageRecentImage(_ url: URL, _ mime: String) async {
     let owner = pickerOwner, context = pickerConversationKey
@@ -260,7 +262,9 @@ struct LiveMessageComposer: View {
         .foregroundColor(liveReadingAnnotation), axis: .vertical)
       .textFieldStyle(.plain)
       .scrollContentBackground(.hidden)
-      .font(.callout).lineSpacing(3).lineLimit(1...(typeSize.isAccessibilitySize ? 2 : 6))
+      // No lineSpacing here: the field measures its height without it, so a
+      // six-line draft had its first line cut off.
+      .font(.callout).lineLimit(1...(typeSize.isAccessibilitySize ? 2 : 6))
       .foregroundStyle(liveInk)
       .padding(.vertical, 10).padding(.horizontal, 4)
       .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).focused($focused)
@@ -370,7 +374,7 @@ struct LiveMessageComposer: View {
         interrupted: { chatVoice.interrupt() }, symbolTint: colorScheme == .dark ? .black : .white,
         label: chatVoice.active ? "Send recording" : "Record a voice message",
         hint: "Hold and release to send. Slide up to lock or left to cancel. Tap to record hands-free.", identifier: "chat-voice")
-        .frame(width: 44, height: 44).background(liveInk, in: Circle())
+        .frame(width: 44, height: 44).background(liveGreen, in: Circle())
         .disabled(busy || !isActive || (!chatVoice.active && !store.canRecordChatVoice))
     } else { sendButton }
   }
@@ -379,7 +383,7 @@ struct LiveMessageComposer: View {
       Group {
         if store.savingMessage { ProgressView().tint(Color(.systemBackground)) }
         else { Image(systemName: "arrow.up").font(.body.weight(.semibold)).dynamicTypeSize(...DynamicTypeSize.xxxLarge) }
-      }.frame(width: 44, height: 44).background(liveInk, in: Circle()).foregroundStyle(Color(.systemBackground))
+      }.frame(width: 44, height: 44).background(liveGreen, in: Circle()).foregroundStyle(Color(.systemBackground))
     }.buttonStyle(TormiePressStyle()).disabled(busy || !store.canSendChat)
       .accessibilityLabel(store.savingMessage ? "Saving message" : "Send message")
       .accessibilityHint(store.conversationWaitingForReply ? "Available after the current reply." : "")

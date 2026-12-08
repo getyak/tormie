@@ -42,9 +42,11 @@ struct AgentMarkdownWorkspaceView: View {
         }
         Section("Directories") {
           ForEach(markdownDirectories, id: \.self) { prefix in
-            DisclosureGroup(prefix) {
+            DisclosureGroup {
               ForEach(workspace.files.filter { $0.path.hasPrefix(prefix) }) { file in fileButton(file.path) }
               Button("New file", systemImage: "plus") { createUnder = prefix; filename = "" }
+            } label: {
+              Text(prefix).foregroundStyle(liveGreen)
             }
           }
         }
@@ -251,6 +253,13 @@ private struct MarkdownFileEditor: View {
                 .textInputAutocapitalization(.never).autocorrectionDisabled().accessibilityLabel("Markdown")
                 .accessibilityIdentifier(document == nil ? "workspace-file-editor" : "agent-workspace-document-editor")
                 .disabled(model.busy)
+                // An empty file left a blank box with no hint that anything belongs there.
+                .overlay(alignment: .topLeading) {
+                  if (model.draft?.text ?? "").isEmpty {
+                    Text("Write Markdown…").font(.system(.body, design: .monospaced)).foregroundStyle(.tertiary)
+                      .padding(.horizontal, 5).padding(.vertical, 8).allowsHitTesting(false)
+                  }
+                }
             } else {
               Text(draft.text.isEmpty ? "No eligible memories." : draft.text).textSelection(.enabled)
                 .accessibilityIdentifier("agent-workspace-document-preview")
@@ -291,11 +300,25 @@ private struct MarkdownFileEditor: View {
           }
         }
       }
-      .confirmationDialog("Apply a new revision to this file?", isPresented: $removing, titleVisibility: .visible) {
-        Button("Apply", role: .destructive) { Task { await save(remove: true) } }
+      .confirmationDialog(removalTitle, isPresented: $removing, titleVisibility: .visible) {
+        Button(removalAction, role: .destructive) { Task { await save(remove: true) } }
+        Button("Cancel", role: .cancel) {}
+      } message: {
+        Text(removalMessage)
       }
     }
     .interactiveDismissDisabled(model.busy)
+  }
+
+  // The service empties a root document to its default and deletes anything else, so the
+  // dialog has to name the action the button actually performs.
+  private var removalIsReset: Bool { markdownRoots.contains(model.draft?.path ?? "") }
+  private var removalTitle: String { removalIsReset ? "Reset this file?" : "Remove this file?" }
+  private var removalAction: String { removalIsReset ? "Reset" : "Remove" }
+  private var removalMessage: String {
+    removalIsReset
+      ? "Its saved text is replaced with the default. You can restore an earlier revision from the workspace."
+      : "The file is removed from this workspace. You can restore an earlier revision from the workspace."
   }
 
   private func save(remove: Bool = false) async {

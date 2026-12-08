@@ -9,6 +9,7 @@ struct MarkdownEditor: UIViewRepresentable {
   @Environment(\.dynamicTypeSize) private var typeSize
   var sourceMode = false
   var control: WritingEditorControl? = nil
+  var tagTint = Color.accentColor
   var accessibilityName = "Original record"
   var accessibilityID = "record-draft"
   func makeCoordinator() -> Coordinator { Coordinator(self) }
@@ -18,6 +19,9 @@ struct MarkdownEditor: UIViewRepresentable {
     view.adjustsFontForContentSizeCategory = true
     view.keyboardDismissMode = .interactive
     view.alwaysBounceVertical = true
+    view.alwaysBounceHorizontal = false
+    view.showsHorizontalScrollIndicator = false
+    view.textContainer.widthTracksTextView = true
     view.textContainerInset = UIEdgeInsets(top: 8, left: 4, bottom: 40, right: 4)
     view.textContainer.lineFragmentPadding = 0
     view.delegate = context.coordinator
@@ -56,44 +60,60 @@ struct MarkdownEditor: UIViewRepresentable {
     var pendingDecoration: Task<Void, Never>?
     private var styledSource: String?
     private var styledSpans: [WritingSpan] = []
+    private var styledTags: [RecordTagSpan] = []
     init(_ parent: MarkdownEditor) { self.parent = parent }
     func textView(_ view: UITextView, shouldChangeTextIn range: NSRange, replacementText text: String) -> Bool {
       guard let range = Range(range, in: view.text) else { return false }
-      return view.text.utf8.count - view.text[range].utf8.count + text.utf8.count <= 256_000
+      return view.text.utf8.count - view.text[range].utf8.count + text.utf8.count <= max(256_000, view.text.utf8.count)
     }
-    func textViewDidBeginEditing(_ view: UITextView) { parent.focused = true; decorate(view) }
+    func textViewDidBeginEditing(_ view: UITextView) { parent.focused = true; decorate(view); parent.control?.refresh() }
     func textViewDidEndEditing(_ view: UITextView) { parent.focused = false; decorate(view) }
     func textViewDidChange(_ view: UITextView) {
       guard !styling else { return }
       parent.text = view.text
       pendingDecoration?.cancel()
       guard view.markedTextRange == nil else { return }
+      parent.control?.refresh()
       let source = view.text ?? "", sourceMode = parent.sourceMode
       pendingDecoration = Task { [weak self, weak view] in
         do { try await Task.sleep(for: .milliseconds(100)) } catch { return }
-        let parse = Task.detached(priority: .userInitiated) { sourceMode ? [] : MarkdownWriting.spans(source) }
-        let spans = await withTaskCancellationHandler { await parse.value } onCancel: { parse.cancel() }
+        let parse = Task.detached(priority: .userInitiated) { Self.styleRanges(source, sourceMode: sourceMode) }
+        let (spans, tags) = await withTaskCancellationHandler { await parse.value } onCancel: { parse.cancel() }
         guard let self, let view, !Task.isCancelled, view.text == source,
           view.markedTextRange == nil, self.parent.sourceMode == sourceMode else { return }
-        let needsStyle = !self.styledSpans.isEmpty || !spans.isEmpty
+        let needsStyle = !self.styledSpans.isEmpty || !spans.isEmpty || !self.styledTags.isEmpty || !tags.isEmpty
         self.styledSource = source
         self.styledSpans = spans
-        if needsStyle { self.apply(spans, to: view) }
+        self.styledTags = tags
+        if needsStyle { self.apply(to: view) }
       }
     }
     func textViewDidChangeSelection(_ view: UITextView) {
-      guard !styling, view.markedTextRange == nil, styledSource == view.text, !styledSpans.isEmpty else { return }
+      guard !styling, view.markedTextRange == nil else { return }
+      parent.control?.refresh()
+      guard styledSource == view.text, !styledSpans.isEmpty else { return }
       let next = MarkdownWriting.activeParagraph(in: view.text, selection: view.selectedRange)
-      if lastActive != next { apply(styledSpans, to: view) }
+      if lastActive != next { apply(to: view) }
     }
     func decorate(_ view: UITextView) {
       guard !styling, view.markedTextRange == nil else { return }
       pendingDecoration?.cancel()
       styledSource = view.text
-      styledSpans = parent.sourceMode ? [] : MarkdownWriting.spans(view.text)
-      apply(styledSpans, to: view)
+      (styledSpans, styledTags) = Self.styleRanges(view.text, sourceMode: parent.sourceMode)
+      apply(to: view)
     }
-    private func apply(_ spans: [WritingSpan], to view: UITextView) {
+    private nonisolated static func styleRanges(_ text: String, sourceMode: Bool) -> ([WritingSpan], [RecordTagSpan]) {
+      guard !sourceMode else { return ([], []) }
+      let spans = MarkdownWriting.spans(text)
+      let code = spans.filter { $0.kind == .code }
+      var index = code.startIndex
+      let tags = RecordTags.spans(text).filter { tag in
+        while index < code.endIndex, NSMaxRange(code[index].range) <= tag.range.location { index += 1 }
+        return index == code.endIndex || NSIntersectionRange(code[index].range, tag.range).length == 0
+      }
+      return (spans, tags)
+    }
+    private func apply(to view: UITextView) {
       styling = true; defer { styling = false }
       let selection = view.selectedRange, offset = view.contentOffset
       let font = UIFont.preferredFont(forTextStyle: .body, compatibleWith: view.traitCollection)
@@ -105,7 +125,7 @@ struct MarkdownEditor: UIViewRepresentable {
       if undoEnabled { undo?.disableUndoRegistration() }
       view.textStorage.beginEditing()
       view.textStorage.setAttributes(base, range: NSRange(location: 0, length: view.textStorage.length))
-      for span in spans {
+      for span in styledSpans {
         switch span.kind {
         case .heading(let level):
           let style: UIFont.TextStyle = level == 1 ? .title2 : (level == 2 ? .title3 : .headline)
@@ -127,6 +147,11 @@ struct MarkdownEditor: UIViewRepresentable {
           }
         }
       }
+      let tagInk = UIColor(parent.tagTint)
+      for tag in styledTags {
+        view.textStorage.addAttributes([.foregroundColor: tagInk,
+          .backgroundColor: tagInk.withAlphaComponent(0.14)], range: tag.range)
+      }
       view.textStorage.endEditing()
       if undoEnabled { undo?.enableUndoRegistration() }
       view.typingAttributes = base
@@ -137,43 +162,245 @@ struct MarkdownEditor: UIViewRepresentable {
 }
 
 @MainActor @Observable final class WritingEditorControl {
+  enum Format: Hashable { case bold, italic, code, heading, list, quote }
   weak var view: UITextView?
-  @discardableResult func insert(_ value: String) -> Bool {
-    guard let view, view.markedTextRange == nil, let range = Range(view.selectedRange, in: view.text),
-      view.text.utf8.count - view.text[range].utf8.count + value.utf8.count <= 256_000 else { return false }
-    view.becomeFirstResponder(); view.insertText(value); return true
+  private(set) var canUndo = false
+  private(set) var canRedo = false
+  /// Markup already wrapping the caret or selection, so a control can show it and tap again to undo it.
+  private(set) var formats: Set<Format> = []
+  private static let linePatterns: [Format: NSRegularExpression] = [
+    .heading: try! NSRegularExpression(pattern: "^ {0,3}(#{1,6}[ \\t])"),
+    .quote: try! NSRegularExpression(pattern: "^ {0,3}(>[ \\t]?)"),
+    .list: try! NSRegularExpression(pattern: "^ {0,3}((?:[-*+]|\\d+[.)])[ \\t])")
+  ]
+  private static let lineMarkers: [Format: String] = [.heading: "## ", .list: "- ", .quote: "> "]
+  func refresh() {
+    canUndo = view?.undoManager?.canUndo ?? false
+    canRedo = view?.undoManager?.canRedo ?? false
+    formats = view.map { WritingEditorControl.active(in: $0) } ?? []
   }
+  func undo() { view?.undoManager?.undo(); refresh() }
+  func redo() { view?.undoManager?.redo(); refresh() }
   func wrap(_ prefix: String, _ suffix: String = "") {
-    guard let view, view.markedTextRange == nil, let range = Range(view.selectedRange, in: view.text) else { return }
-    let selected = String(view.text[range])
-    let start = view.selectedRange.location
-    if insert(prefix + selected + suffix), selected.isEmpty { view.selectedRange = NSRange(location: start + prefix.utf16.count, length: 0) }
+    guard let view, view.markedTextRange == nil,
+      let range = Range(view.selectedRange, in: view.text) else { return }
+    let selection = view.selectedRange
+    let replacement = prefix + String(view.text[range]) + suffix
+    replace(selection, with: replacement, selecting: NSRange(
+      location: selection.location + prefix.utf16.count, length: selection.length))
+  }
+  /// Applies the format, or removes it when the selection already sits inside that markup.
+  func toggle(_ format: Format) {
+    guard let view, view.markedTextRange == nil else { return }
+    let ns = (view.text ?? "") as NSString
+    let selection = WritingEditorControl.clamped(view.selectedRange, in: ns)
+    view.becomeFirstResponder()
+    if let pattern = Self.linePatterns[format], let marker = Self.lineMarkers[format] {
+      toggleLine(ns, selection: selection, pattern: pattern, marker: marker)
+    } else {
+      toggleInline(ns, selection: selection, format: format)
+    }
+    refresh()
+  }
+  private static func clamped(_ selection: NSRange, in ns: NSString) -> NSRange {
+    let location = min(max(0, selection.location), ns.length)
+    return NSRange(location: location, length: min(max(0, selection.length), ns.length - location))
+  }
+  private static func lines(of ns: NSString, in block: NSRange) -> [(text: String, range: NSRange)] {
+    var result: [(String, NSRange)] = []
+    var offset = block.location
+    repeat {
+      var start = 0, next = 0, end = 0
+      ns.getLineStart(&start, end: &next, contentsEnd: &end, for: NSRange(location: offset, length: 0))
+      let range = NSRange(location: start, length: end - start)
+      result.append((ns.substring(with: range), range))
+      if next <= offset || next >= NSMaxRange(block) { break }
+      offset = next
+    } while offset < ns.length
+    return result
+  }
+  /// A caret parked inside an empty delimiter pair counts as that format being on,
+  /// so tapping the lit control again takes the pair back out.
+  private static func emptyMarkup(_ ns: NSString, at location: Int) -> (format: Format, range: NSRange)? {
+    guard location > 0, location < ns.length else { return nil }
+    let before = ns.substring(with: NSRange(location: location - 1, length: 1))
+    let after = ns.substring(with: NSRange(location: location, length: 1))
+    if before == "`" && after == "`" { return (.code, NSRange(location: location - 1, length: 2)) }
+    guard before == "*", after == "*" else { return nil }
+    let outerBefore = location - 2 >= 0 ? ns.substring(with: NSRange(location: location - 2, length: 1)) : ""
+    let outerAfter = location + 1 < ns.length ? ns.substring(with: NSRange(location: location + 1, length: 1)) : ""
+    if outerBefore == "*" && outerAfter == "*" { return (.bold, NSRange(location: location - 2, length: 4)) }
+    if outerBefore != "*" && outerAfter != "*" { return (.italic, NSRange(location: location - 1, length: 2)) }
+    return nil
+  }
+  private static func touches(_ range: NSRange, selection: NSRange) -> Bool {
+    if selection.length > 0 { return NSIntersectionRange(selection, range).length > 0 }
+    return selection.location >= range.location && selection.location <= NSMaxRange(range)
+  }
+  private static func active(in view: UITextView) -> Set<Format> {
+    let ns = (view.text ?? "") as NSString
+    guard ns.length > 0 else { return [] }
+    let selection = clamped(view.selectedRange, in: ns)
+    let block = ns.paragraphRange(for: selection)
+    let lines = WritingEditorControl.lines(of: ns, in: block)
+    var result: Set<Format> = []
+    for format in [Format.heading, .list, .quote] {
+      guard let regex = linePatterns[format],
+        lines.allSatisfy({ regex.firstMatch(in: $0.text, range: NSRange(location: 0, length: $0.range.length)) != nil })
+      else { continue }
+      result.insert(format)
+    }
+    if selection.length == 0, let empty = emptyMarkup(ns, at: selection.location) { result.insert(empty.format) }
+    let local = NSRange(location: selection.location - block.location, length: selection.length)
+    for span in MarkdownWriting.spans(ns.substring(with: block)) where touches(span.range, selection: local) {
+      switch span.kind {
+      case .strong: result.insert(.bold)
+      case .emphasis: result.insert(.italic)
+      case .code: result.insert(.code)
+      default: break
+      }
+    }
+    return result
+  }
+  private func toggleInline(_ ns: NSString, selection: NSRange, format: Format) {
+    let delimiters = format == .bold ? "**" : (format == .italic ? "*" : "`")
+    let width = delimiters.utf16.count
+    let kind: WritingSpan.Kind = format == .bold ? .strong : (format == .italic ? .emphasis : .code)
+    let spans = MarkdownWriting.spans(ns as String)
+    var edits: [Edit] = []
+    for span in spans where span.kind == kind && Self.touches(span.range, selection: selection) {
+      guard span.range.location >= width, NSMaxRange(span.range) + width <= ns.length else { continue }
+      let before = NSRange(location: span.range.location - width, length: width)
+      let after = NSRange(location: NSMaxRange(span.range), length: width)
+      let opening = ns.substring(with: before)
+      guard opening == delimiters || (format == .bold && opening == "__"),
+        ns.substring(with: after) == opening else { continue }
+      edits.append(Edit(range: before, replacement: ""))
+      edits.append(Edit(range: after, replacement: ""))
+    }
+    guard !edits.isEmpty else {
+      if selection.length == 0, let empty = WritingEditorControl.emptyMarkup(ns, at: selection.location), empty.format == format {
+        apply([Edit(range: empty.range, replacement: "")], source: ns, selection: selection)
+      } else { wrap(delimiters, delimiters) }
+      return
+    }
+    apply(edits, source: ns, selection: selection)
+  }
+  private func toggleLine(_ ns: NSString, selection: NSRange, pattern: NSRegularExpression, marker: String) {
+    let lines = WritingEditorControl.lines(of: ns, in: ns.paragraphRange(for: selection))
+    let matches = lines.map { pattern.firstMatch(in: $0.text, range: NSRange(location: 0, length: $0.range.length))?.range(at: 1) }
+    let removing = matches.allSatisfy { $0 != nil }
+    var edits: [Edit] = []
+    for (line, match) in zip(lines, matches) {
+      if removing {
+        if let match {
+          edits.append(Edit(range: NSRange(location: line.range.location + match.location, length: match.length), replacement: ""))
+        }
+      } else if match == nil {
+        let indent = line.text.prefix(3).prefix(while: { $0 == " " }).count
+        edits.append(Edit(range: NSRange(location: line.range.location + indent, length: 0), replacement: marker))
+      }
+    }
+    apply(edits, source: ns, selection: selection)
+  }
+  private struct Edit {
+    let range: NSRange
+    let replacement: String
+  }
+  /// Submit a single replacement so validation and Undo cover the entire formatting action.
+  private func apply(_ edits: [Edit], source: NSString, selection: NSRange) {
+    let ordered = edits.sorted { $0.range.location < $1.range.location }
+    guard let first = ordered.first, let last = ordered.last else { return }
+    let extent = NSUnionRange(first.range, last.range)
+    var replacement = ""
+    var cursor = extent.location
+    for edit in ordered {
+      guard cursor <= edit.range.location else { return }
+      replacement += source.substring(with: NSRange(location: cursor, length: edit.range.location - cursor))
+      replacement += edit.replacement
+      cursor = NSMaxRange(edit.range)
+    }
+    func mapped(_ location: Int) -> Int {
+      var result = location
+      for edit in ordered where edit.range.location <= location {
+        result += edit.replacement.utf16.count - min(edit.range.length, location - edit.range.location)
+      }
+      return result
+    }
+    let start = mapped(selection.location), end = mapped(NSMaxRange(selection))
+    replace(extent, with: replacement, selecting: NSRange(location: start, length: end - start))
+  }
+  private func replace(_ range: NSRange, with value: String, selecting selection: NSRange) {
+    guard let view, view.markedTextRange == nil, let sourceRange = Range(range, in: view.text) else { return }
+    let previous = String(view.text[sourceRange])
+    let previousSelection = view.selectedRange
+    let originalBytes = view.text.utf8.count
+    let resultingBytes = originalBytes - previous.utf8.count + value.utf8.count
+    let undo = view.undoManager
+    guard undo?.isUndoing == true || undo?.isRedoing == true || resultingBytes <= max(256_000, originalBytes) else { return }
+    let inverse = NSRange(location: range.location, length: value.utf16.count)
+    // Register a toolbar edit separately from UIKit's coalesced keyboard typing.
+    undo?.registerUndo(withTarget: self) { $0.replace(inverse, with: previous, selecting: previousSelection) }
+    view.textStorage.replaceCharacters(in: range, with: value)
+    view.selectedRange = Self.clamped(selection, in: view.text as NSString)
+    view.delegate?.textViewDidChange?(view)
+    refresh()
   }
 }
 
+/// Apple Notes keeps its writing tools one tap away and shows which ones are already
+/// applied; a lit circle is that state, and tapping a lit control removes the markup.
 struct WritingTools: View {
   let control: WritingEditorControl
   @Binding var sourceMode: Bool
-  var compact = false
+  let tint: Color
+  private var blockFormats: Set<WritingEditorControl.Format> { [.heading, .list, .quote, .code] }
   var body: some View {
     HStack(spacing: 0) {
+      toggle("bold", .bold, "Bold", "writing-bold")
+      toggle("italic", .italic, "Italic", "writing-italic")
       Menu {
-        Button("Heading", systemImage: "textformat.size.larger") { control.wrap("## ") }
-        Button("Bold", systemImage: "bold") { control.wrap("**", "**") }
-        Button("Italic", systemImage: "italic") { control.wrap("*", "*") }
-        Button("List", systemImage: "list.bullet") { control.wrap("- ") }
-        Button("Quote", systemImage: "text.quote") { control.wrap("> ") }
-        Button("Code", systemImage: "chevron.left.forwardslash.chevron.right") { control.wrap("`", "`") }
-      } label: { Image(systemName: "textformat").frame(width: 44, height: 44).contentShape(Rectangle()) }
+        Toggle("Heading", systemImage: "textformat.size.larger", isOn: binding(.heading))
+        Toggle("List", systemImage: "list.bullet", isOn: binding(.list))
+        Toggle("Quote", systemImage: "text.quote", isOn: binding(.quote))
+        Toggle("Code", systemImage: "chevron.left.forwardslash.chevron.right", isOn: binding(.code))
+      } label: { glyph("textformat", on: !control.formats.isDisjoint(with: blockFormats)) }
+        .menuOrder(.fixed)
         .accessibilityLabel("Text formatting").accessibilityIdentifier("writing-format")
-      if !compact { Spacer() }
-      Button { sourceMode.toggle() } label: {
-        Image(systemName: "chevron.left.forwardslash.chevron.right")
-          .foregroundStyle(sourceMode ? Color.accentColor : Color.secondary)
-          .frame(width: 44, height: 44).contentShape(Rectangle())
-      }.accessibilityLabel(sourceMode ? "Use live formatting" : "Show Markdown source")
+      separator
+      action("arrow.uturn.backward", "Undo", control.canUndo, "writing-undo") { control.undo() }
+      action("arrow.uturn.forward", "Redo", control.canRedo, "writing-redo") { control.redo() }
+      separator
+      Button { sourceMode.toggle() } label: { glyph("curlybraces", on: sourceMode) }
+        .accessibilityLabel(sourceMode ? "Use live formatting" : "Show Markdown source")
         .accessibilityValue(sourceMode ? "Source" : "Live formatting")
         .accessibilityIdentifier("writing-source-mode")
-    }.foregroundStyle(.secondary).buttonStyle(.plain)
+    }.buttonStyle(.plain)
   }
+  private func binding(_ format: WritingEditorControl.Format) -> Binding<Bool> {
+    Binding(get: { control.formats.contains(format) }, set: { _ in control.toggle(format) })
+  }
+  private func glyph(_ symbol: String, on: Bool) -> some View {
+    Image(systemName: symbol)
+      .font(.system(size: 17, weight: .medium))
+      .foregroundStyle(on ? Color(.systemBackground) : Color.primary)
+      .frame(width: 30, height: 30)
+      .background(on ? tint : Color.clear, in: Circle())
+      .frame(width: 44, height: 44)
+      .contentShape(Rectangle())
+  }
+  private func toggle(_ symbol: String, _ format: WritingEditorControl.Format, _ label: String, _ id: String) -> some View {
+    let on = control.formats.contains(format)
+    return Button { control.toggle(format) } label: { glyph(symbol, on: on) }
+      .accessibilityLabel(label).accessibilityIdentifier(id)
+      .accessibilityAddTraits(on ? .isSelected : [])
+  }
+  private func action(_ symbol: String, _ label: String, _ enabled: Bool, _ id: String, perform: @escaping () -> Void) -> some View {
+    Button(action: perform) {
+      Image(systemName: symbol).font(.system(size: 17, weight: .medium))
+        .foregroundStyle(enabled ? AnyShapeStyle(Color.primary) : AnyShapeStyle(HierarchicalShapeStyle.tertiary))
+        .frame(width: 44, height: 44).contentShape(Rectangle())
+    }.disabled(!enabled).accessibilityLabel(label).accessibilityIdentifier(id)
+  }
+  private var separator: some View { Divider().frame(height: 20).padding(.horizontal, 4) }
 }

@@ -120,10 +120,12 @@ struct ShareCardStudio: View {
 
   var body: some View {
     NavigationStack {
-      ScrollView {
+      VStack(spacing: 0) {
+        if document.hasContent && customizing { pinnedPreview }
+        ScrollView {
         VStack(spacing: 18) {
           if document.hasContent {
-            previewCard
+            if !customizing { previewCard }
             if waitingForPhotos {
               Label {
                 Text("Loading photos…")
@@ -138,7 +140,7 @@ struct ShareCardStudio: View {
                 Button("Retry photos") { photoRetry += 1 }.frame(minHeight: 44)
               }
             }
-            if pageCount > 1 { pageControls }
+            if pageCount > 1 && !customizing { pageControls }
             stylePicker
             Button(customizing ? "Done customizing" : "Customize") { customizing.toggle() }
               .font(.subheadline).foregroundStyle(.secondary).frame(minHeight: 44)
@@ -151,9 +153,12 @@ struct ShareCardStudio: View {
                     ForEach(ShareCardFont.allCases) { Text($0.title).tag($0) }
                   }.labelsHidden()
                 }.frame(minHeight: 44)
-                Picker("Alignment", selection: $options.alignment) {
-                  ForEach(ShareCardAlignment.allCases) { Text($0.title).tag($0) }
-                }.pickerStyle(.segmented).accessibilityLabel("Alignment")
+                HStack {
+                  Text("Alignment"); Spacer()
+                  Picker("Alignment", selection: $options.alignment) {
+                    ForEach(ShareCardAlignment.allCases) { Text($0.title).tag($0) }
+                  }.pickerStyle(.segmented).labelsHidden().accessibilityLabel("Alignment")
+                }.frame(minHeight: 44)
                 HStack {
                   Text("Format"); Spacer()
                   Picker("Format", selection: $options.format) {
@@ -182,11 +187,13 @@ struct ShareCardStudio: View {
                     Toggle("Total notes", isOn: $options.showsNotes).frame(minHeight: 44)
                     Toggle("Days of notes", isOn: $options.showsDays).frame(minHeight: 44)
                     Text("Calendar days since your earliest note, including the first day.").font(.footnote).foregroundStyle(.secondary)
-                    Text(statsStatus).font(.footnote).foregroundStyle(.secondary)
+                    if journeyStats == nil { Text(statsStatus).font(.footnote).foregroundStyle(.secondary) }
                     if journeyStats == nil { Button("Retry statistics") { statsRetry += 1 }.frame(minHeight: 44) }
                   }
                   Toggle("Show name", isOn: $options.showsName).frame(minHeight: 44)
-                  TextField("Display name", text: $options.displayName).textFieldStyle(.roundedBorder).accessibilityLabel("Display name")
+                  if options.showsName {
+                    TextField("Display name", text: $options.displayName).textFieldStyle(.roundedBorder).accessibilityLabel("Display name")
+                  }
                   if document.title != "Library entry" {
                     Text("Only the information enabled above is included.")
                       .font(.footnote).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
@@ -205,8 +212,9 @@ struct ShareCardStudio: View {
             }.padding(.vertical, 48)
           }
         }.padding(20).frame(maxWidth: 640).frame(maxWidth: .infinity).disabled(exporting)
-      }.accessibilityIdentifier("share-card-content")
-        .background(colorScheme == .dark ? Color(.secondarySystemBackground) : Color(red: 0.965, green: 0.969, blue: 0.957))
+          .animation(.snappy, value: customizing)
+        }.accessibilityIdentifier("share-card-content")
+      }.background(studioBackground)
         .navigationTitle("Share").navigationBarTitleDisplayMode(.inline)
         .toolbar {
           ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } }
@@ -241,9 +249,11 @@ struct ShareCardStudio: View {
           .accessibilityAddTraits(.updatesFrequently)
       }
       if destination == .wechat && document.hasWords {
-        Button("Copy as Quote", systemImage: "quote.bubble", action: copyText)
-          .font(.subheadline).frame(minHeight: 44)
-          .frame(maxWidth: .infinity, alignment: .leading)
+        Button(action: copyText) {
+          Label("Copy as Quote", systemImage: "quote.bubble")
+            .font(.subheadline).frame(minHeight: 44, alignment: .leading)
+            .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+        }
           .disabled(exporting)
       }
       HStack(spacing: 12) {
@@ -298,6 +308,7 @@ struct ShareCardStudio: View {
         .disabled(exporting)
         Button(action: performAction) {
           Text(primaryTitle)
+            .inverseFilledLabel()
             .multilineTextAlignment(.center)
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, minHeight: 44)
@@ -357,6 +368,30 @@ struct ShareCardStudio: View {
       } else { RoundedRectangle(cornerRadius: 4).fill(Color(.systemBackground)).aspectRatio(0.8, contentMode: .fit) }
       if rendering { ProgressView().padding(16).background(.regularMaterial, in: Capsule()) }
     }.frame(maxHeight: 390).shadow(color: .black.opacity(0.07), radius: 18, y: 8)
+      .accessibilityIdentifier("share-card-preview")
+  }
+  /// Keeps the card in sight while the options below it are edited.
+  private var pinnedPreview: some View {
+    VStack(spacing: 8) {
+      compactPreview
+      if pageCount > 1 { pageControls }
+    }
+    .padding(.horizontal, 20).padding(.top, 10).padding(.bottom, 10)
+    .background(studioBackground)
+    .overlay(alignment: .bottom) { Divider() }
+  }
+  private var studioBackground: Color {
+    colorScheme == .dark ? Color(.secondarySystemBackground) : Color(red: 0.965, green: 0.969, blue: 0.957)
+  }
+  private var compactPreview: some View {
+    ZStack {
+      if let preview {
+        if preview.size.height > 2000 {
+          ScrollView(.vertical) { previewImage(preview) }.frame(height: 168).id(page)
+        } else { previewImage(preview) }
+      } else { RoundedRectangle(cornerRadius: 4).fill(Color(.systemBackground)).aspectRatio(0.8, contentMode: .fit) }
+      if rendering { ProgressView().padding(12).background(.regularMaterial, in: Capsule()) }
+    }.frame(height: 168)
       .accessibilityIdentifier("share-card-preview")
   }
   private func previewImage(_ image: UIImage) -> some View {

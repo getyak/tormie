@@ -7,6 +7,7 @@ import Observation
 @MainActor @Observable final class VoiceCapture {
   var recording = false
   var starting = false
+  private(set) var requestingMicrophonePermission = false
   var drafts: [AudioDraft] = []
   var selectedID: UUID?
   var error: String?
@@ -97,7 +98,9 @@ import Observation
       if startAttempt.accepts(attempt, ownerKey: owner.storageKey) { starting = false; startAttempt.invalidate() }
       if !recording { CaptureMicrophoneGate.release(attempt); if microphoneLease == attempt { microphoneLease = nil } }
     }
+    requestingMicrophonePermission = AVAudioApplication.shared.recordPermission == .undetermined
     let permitted = await AVAudioApplication.requestRecordPermission()
+    if startAttempt.accepts(attempt, ownerKey: owner.storageKey) { requestingMicrophonePermission = false }
     guard startAttempt.accepts(attempt, ownerKey: owner.storageKey), identity == owner,
       !Task.isCancelled, authorized() else { return }
     guard permitted else {
@@ -135,6 +138,7 @@ import Observation
     }
   }
   func stop() {
+    requestingMicrophonePermission = false
     if let lease = microphoneLease { CaptureMicrophoneGate.release(lease); microphoneLease = nil }
     startAttempt.invalidate()
     starting = false

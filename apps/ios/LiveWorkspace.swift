@@ -22,8 +22,8 @@ let liveSurface = workspaceColor(
 let liveReadingAnnotation = workspaceColor(
   light: UIColor(red: 0.37, green: 0.42, blue: 0.39, alpha: 1),
   dark: UIColor(red: 0.67, green: 0.72, blue: 0.68, alpha: 1))
-private let conversationCanvas = workspaceColor(light: UIColor(white: 0.975, alpha: 1), dark: .black)
-private let notesCanvas = workspaceColor(
+let conversationCanvas = workspaceColor(light: UIColor(white: 0.975, alpha: 1), dark: .black)
+let notesCanvas = workspaceColor(
   light: UIColor(red: 0.961, green: 0.957, blue: 0.941, alpha: 1), dark: .black)
 private let notesCaptureSurface = workspaceColor(
   light: UIColor(red: 0.980, green: 0.976, blue: 0.961, alpha: 1),
@@ -56,6 +56,47 @@ struct TormiePressStyle: ButtonStyle {
         pressed && isEnabled
       }
   }
+}
+
+/// The system bottom search field draws no background on this OS build, so list rows
+/// stayed visible underneath it and collided with its placeholder. Every directory
+/// list uses this opaque bar instead: it reserves its own space below the content.
+struct TormieSearchBar: View {
+  let prompt: String
+  @Binding var query: String
+  var identifier: String
+  var background: Color = Color(uiColor: .systemGroupedBackground)
+
+  var body: some View {
+    HStack(spacing: 10) {
+      Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+      TextField(prompt, text: $query)
+        .textInputAutocapitalization(.never).autocorrectionDisabled()
+        .accessibilityIdentifier(identifier)
+      if !query.isEmpty {
+        Button { query = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary) }
+          .accessibilityLabel("Clear search").frame(minWidth: 44, minHeight: 44)
+      }
+    }
+    .padding(.horizontal, 14).frame(minHeight: 50)
+    .background(Color(uiColor: .secondarySystemBackground), in: Capsule())
+    .padding(.horizontal, 16).padding(.vertical, 8)
+    .background(background)
+  }
+}
+
+/// The dark appearance lightens the accent, so a filled action inverts its label
+/// with the background. A disabled prominent button keeps a pale fill, and a
+/// hard-coded inverse label then disappears into it, so the label follows isEnabled.
+struct InverseFilledLabel: ViewModifier {
+  @Environment(\.isEnabled) private var isEnabled
+  func body(content: Content) -> some View {
+    content.foregroundStyle(isEnabled ? Color(.systemBackground) : Color.secondary)
+  }
+}
+
+extension View {
+  func inverseFilledLabel() -> some View { modifier(InverseFilledLabel()) }
 }
 
 struct WorkspaceStateView: View {
@@ -189,9 +230,9 @@ struct AccountSignIn: View {
   @State private var appeared = false
   @State private var authenticating = false
   @State private var oauth = NativeOAuth()
-  @FocusState private var focus: Field?
+  @FocusState private var signInField: SignInField?
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
-  private enum Field { case email, password }
+  private enum SignInField { case email, password }
   private var busy: Bool { store.busy || store.discoveringConfiguration || authenticating }
   private var providers: [String: Bool] { store.config?.auth.providers ?? [:] }
   var body: some View {
@@ -226,12 +267,18 @@ struct AccountSignIn: View {
               if providers["email"] == true {
                 if providers["apple"] != true && providers["google"] != true {
                   emailForm
+                } else if showEmail {
+                  emailForm
                 } else {
-                  DisclosureGroup(isExpanded: $showEmail) {
-                    emailForm.padding(.top, 16)
+                  // Same weight and surface as the other two sign-in choices, so the
+                  // three read as one family instead of two buttons plus a text row.
+                  Button {
+                    withAnimation(reduceMotion ? nil : .smooth(duration: 0.22)) { showEmail = true }
                   } label: {
-                    Text("Continue with email").font(.body.weight(.medium)).frame(minHeight: 44)
-                  }.tint(liveGreen).disabled(busy)
+                    Text("Continue with email").font(.body.weight(.medium))
+                      .frame(maxWidth: .infinity, minHeight: 52)
+                  }.background(liveSurface, in: RoundedRectangle(cornerRadius: 12))
+                    .buttonStyle(TormiePressStyle()).disabled(busy)
                 }
               }
               if authenticating {
@@ -266,12 +313,12 @@ struct AccountSignIn: View {
   private var emailForm: some View {
     VStack(alignment: .leading, spacing: 12) {
       TextField("Email", text: $email).textContentType(.emailAddress).keyboardType(.emailAddress)
-        .textInputAutocapitalization(.never).autocorrectionDisabled().focused($focus, equals: .email)
-        .submitLabel(.next).onSubmit { focus = .password }
+        .textInputAutocapitalization(.never).autocorrectionDisabled().focused($signInField, equals: .email)
+        .submitLabel(.next).onSubmit { signInField = .password }
         .padding(16).background(liveSurface, in: RoundedRectangle(cornerRadius: 12))
         .accessibilityLabel("Email").accessibilityIdentifier("auth-email")
       SecureField("Password", text: $password).textContentType(register ? .newPassword : .password)
-        .focused($focus, equals: .password).submitLabel(.go).onSubmit { submitEmail() }
+        .focused($signInField, equals: .password).submitLabel(.go).onSubmit { submitEmail() }
         .padding(16).background(liveSurface, in: RoundedRectangle(cornerRadius: 12))
         .accessibilityLabel("Password").accessibilityIdentifier("auth-password")
       Button(action: submitEmail) {
@@ -291,7 +338,7 @@ struct AccountSignIn: View {
   }
   private func submitEmail() {
     guard !busy, !email.isEmpty, !password.isEmpty else { return }
-    focus = nil
+    signInField = nil
     Task {
       await store.login(email: email, password: password, register: register)
       password = ""
@@ -436,6 +483,9 @@ struct AccountWorkspace: View {
   @State private var preparingCapturePhoto = false
   @State private var voicePanelHeight: CGFloat = 620
   @State private var voiceNotice: String?
+  @State private var showingMenu = false
+  @State private var menuAction: (() -> Void)?
+  @State private var composerResignToken = 0
   @Environment(\.scenePhase) private var scenePhase
   @State private var controls = ReadingControlsTracker()
   @State private var readingChrome = ReadingChromeState()
@@ -451,7 +501,7 @@ struct AccountWorkspace: View {
   private var workspaceCanvas: Color { tab == 0 ? notesCanvas : conversationCanvas }
   private var voiceActive: Bool { voiceCapture.starting || voiceCapture.recording }
   private var canSuggestScreenshotShare: Bool {
-    tab == 0 && store.identity != nil && !voiceActive && sheet == nil && editingRecord == nil
+    tab == 0 && store.identity != nil && !voiceActive && !showingMenu && sheet == nil && editingRecord == nil
       && editingCapture == nil && systemCaptureSheet == nil && remindedRecord == nil
       && !showSystemRecording && !showCaptureAttachments && !reviewVoice
       && store.selectedRecord == nil && recordShare == nil
@@ -492,6 +542,12 @@ struct AccountWorkspace: View {
     }
     .clipped()
     .overlay(alignment: .bottom) {
+      // Records scroll under the floating dock; fading them out makes that read as
+      // intended depth instead of text colliding with the controls.
+      LinearGradient(colors: [notesCanvas.opacity(0), notesCanvas], startPoint: .top, endPoint: .bottom)
+        .frame(height: captureDockClearance + 28).allowsHitTesting(false).accessibilityHidden(true)
+    }
+    .overlay(alignment: .bottom) {
       captureAccessory.padding(.bottom, captureDockClearance + 8)
     }
     .overlay(alignment: .bottom) { captureDock.padding(.bottom, captureDockBottomPadding) }
@@ -514,7 +570,11 @@ struct AccountWorkspace: View {
           .safeAreaInset(edge: .bottom, spacing: 0) {
             if !store.selectingMessages {
               LiveMessageComposer(store: store, chatVoice: chatVoice, setupAssistant: setupAssistant, isActive: tab == 1,
-                maximumVoiceHeight: chatVoiceHeight).padding(.vertical, 8)
+                maximumVoiceHeight: chatVoiceHeight, resignToken: composerResignToken).padding(.vertical, 8)
+                // Opaque, like the records dock: the list viewport reaches the bottom of the
+                // screen, so messages stayed readable through the input bar and in the
+                // home-indicator area below it.
+                .background { conversationCanvas.ignoresSafeArea(.container, edges: .bottom) }
             }
           }
           .padding(.top, workspaceHeaderHeight)
@@ -561,7 +621,9 @@ struct AccountWorkspace: View {
     return try await store.recordPhotoBytes(asset, owner: owner)
   }
   private var workspacePresentation: some View {
-    workspaceNavigation.tint(liveInk)
+    // Every sheet already tints its actions liveGreen; the workspace was the one surface on
+    // near-black, which left unstyled buttons, links and alert actions reading as body text.
+    workspaceNavigation.tint(liveGreen)
     .overlay(alignment: .bottom) {
       RecordTrashFeedback(store: store, onOpenTrash: { sheet = .trash }).padding(.horizontal, 16).padding(.bottom, 82)
     }
@@ -582,6 +644,7 @@ struct AccountWorkspace: View {
       if requested { stopVoiceForNavigation();sheet = .privacy;store.requestedProcessingPrivacy=false }
     }
     .sheet(item: $sheet, onDismiss: { consumePendingEntry() }) { workspaceSheet($0) }
+    .sheet(isPresented: $showingMenu, onDismiss: finishMenuDismissal) { workspaceMenuSheet }
     .sheet(item: $editingRecord, onDismiss: { consumePendingEntry() }) { record in
       LiveRecordEditor(store: store, record: record).presentationDragIndicator(.visible)
     }
@@ -618,7 +681,7 @@ struct AccountWorkspace: View {
           if let draft = await store.stageRecordAttachment(url, mime: mime, owner: owner), store.identity == owner {
             recentCaptureDraft = draft; showCaptureAttachments = false
           }
-        }, onPreparing: { preparingCapturePhoto = $0 })
+        }, onPreparing: { preparingCapturePhoto = $0 }, canvas: notesCanvas)
     }
     .sheet(isPresented: $reviewVoice, onDismiss: { consumePendingEntry() }) { LiveVoiceSheet(store: store, capture: voiceCapture, compactReview: true) }
     .environment(\.recordPhotoLoader, loadRecordPhoto)
@@ -645,14 +708,20 @@ struct AccountWorkspace: View {
   }
   var body: some View {
     workspaceCaptureLifecycle.onChange(of: scenePhase) { _, next in
-      store.setChatVoiceActive(next == .active && tab == 1)
-      if next != .active { stopVoiceForNavigation(); Task { await store.saveWritingDraft() } }
+      let waitingForPermission = next == .inactive &&
+        (voiceCapture.requestingMicrophonePermission || chatVoice.capture.requestingMicrophonePermission)
+      store.setChatVoiceActive((next == .active || waitingForPermission) && tab == 1)
+      if next != .active {
+        if !waitingForPermission { stopVoiceForNavigation() }
+        Task { await store.saveWritingDraft() }
+      }
       if next == .background { focusedRecord = nil }
     }
     .onChange(of: store.referenceSelectionRevision) { _, _ in changePage(1) }
     .onChange(of: store.identity) { _, _ in
       readingChrome.restoreHeader()
       chatVoice.interrupt(); store.invalidateChatVoice()
+      menuAction = nil; showingMenu = false
       editingRecord = nil; focusedRecord = nil; focusedIdentity = nil; recordShare = nil; showCaptureAttachments = false
       captureAttachmentDestination = nil; recentCaptureDraft = nil; capturePickerOwner = nil; preparingCapturePhoto = false
     }
@@ -687,6 +756,7 @@ struct AccountWorkspace: View {
     case .conversationAgents:
       ConversationAgentPicker(store: store, onSelected: { changePage(1) }, onOpenSpace: { sheet = store.selectedAgentSettings })
         .presentationDetents(typeSize.isAccessibilitySize ? [.large] : [.medium, .large]).presentationDragIndicator(.visible)
+        .presentationBackground(conversationCanvas)
     case .connections: AgentConnectionsSheet(store: store)
     case .captureDrafts: CaptureDraftLibrary(store: store)
     case .search:
@@ -742,49 +812,10 @@ struct AccountWorkspace: View {
   }
   private var workspaceHeader: some View {
     HStack(spacing: 8) {
-      Menu {
-        Button(tab == 0 ? "Open conversation" : "Back to records",
-          systemImage: tab == 0 ? "bubble.left.and.bubble.right" : "rectangle.stack") { changePage(tab == 0 ? 1 : 0) }
-        if tab == 1 {
-          Button("Search notes", systemImage: "magnifyingglass") { sheet = .search }
-            .keyboardShortcut("f", modifiers: .command)
-          Button("Set up with Tormie", systemImage: "slider.horizontal.3") {
-            guard let context = store.setupAssistantContext else { return }
-            setupAssistant.start(context: context)
-          }.disabled(store.setupAssistantContext == nil || store.savingMessage || store.preparingChatMedia || chatVoice.active || chatVoice.finishing)
-            .accessibilityIdentifier("conversation-setup")
-        }
-        Divider()
-        Menu {
-          Button("Write a record", systemImage: "keyboard") { sheet = .capture }
-          Button("Voice recording", systemImage: "mic") { openShortcut(.voice) }
-          attachmentActions
-        } label: { Label("New record", systemImage: "square.and.pencil") }
-        Button("Record with screen locked", systemImage: "mic.circle") {
-          systemRecordingID = nil; startSystemRecording = true; showSystemRecording = true
-        }.accessibilityIdentifier("capture-lock-screen-recording")
-        if !store.recoverableCaptures.isEmpty {
-          Button("Unsent captures", systemImage: "tray") { sheet = .captureDrafts }
-        }
-        Divider()
-        if tab == 0, store.config?.capabilities.notePlaces == true, let epoch = store.connectionOwnerEpoch {
-          Button("Places", systemImage: "map") { sheet = .places(epoch) }
-            .accessibilityIdentifier("workspace-places")
-        }
-        if store.config?.capabilities.sharedLibrary == true, let epoch = store.connectionOwnerEpoch {
-          Button("Library", systemImage: "books.vertical") { sheet = .library(epoch) }
-            .accessibilityIdentifier("workspace-library")
-        }
-        if store.supportsRecordTrash {
-          Button("Trash", systemImage: "trash") { sheet = .trash }
-            .accessibilityIdentifier("workspace-trash")
-        }
-        Button("Agent Space", systemImage: "person.crop.circle") {
-          sheet = .identityButton(onChat: tab == 1, agentID: store.selectedConversationAgentID)
-        }
-        Button("App settings", systemImage: "gearshape") { sheet = .settings }
-        Button("Sync status", systemImage: "arrow.triangle.2.circlepath") { sheet = .syncSettings }
-        Button("Refresh", systemImage: "arrow.clockwise") { Task { await store.refresh() } }
+      Button {
+        stopVoiceForNavigation()
+        composerResignToken &+= 1
+        showingMenu = true
       } label: {
         headerSymbol("line.3.horizontal").overlay(alignment: .topTrailing) {
           if store.syncIssue != nil || store.savedPendingCount > 0 {
@@ -818,6 +849,85 @@ struct AccountWorkspace: View {
       }
     }.padding(.horizontal, 16)
   }
+  /// A sheet, not a popover menu: a long menu is clipped by the keyboard and
+  /// cannot scroll, so its lower destinations become unreachable.
+  private var workspaceMenuSheet: some View {
+    NavigationStack {
+      List {
+        Section {
+          Button(tab == 0 ? "Open conversation" : "Back to records",
+            systemImage: tab == 0 ? "bubble.left.and.bubble.right" : "rectangle.stack") {
+            closeMenu { changePage(tab == 0 ? 1 : 0) }
+          }
+          if tab == 1 {
+            Button("Search notes", systemImage: "magnifyingglass") { closeMenu { sheet = .search } }
+              .keyboardShortcut("f", modifiers: .command)
+            Button("Set up with Tormie", systemImage: "slider.horizontal.3") {
+              guard let context = store.setupAssistantContext else { return }
+              closeMenu { setupAssistant.start(context: context) }
+            }.disabled(store.setupAssistantContext == nil || store.savingMessage || store.preparingChatMedia || chatVoice.active || chatVoice.finishing)
+              .accessibilityIdentifier("conversation-setup")
+          }
+        }
+        Section {
+          NavigationLink {
+            captureMenuPage
+          } label: {
+            Label("New record", systemImage: "square.and.pencil")
+          }
+          Button("Record with screen locked", systemImage: "mic.circle") {
+            closeMenu { systemRecordingID = nil; startSystemRecording = true; showSystemRecording = true }
+          }.accessibilityIdentifier("capture-lock-screen-recording")
+          if !store.recoverableCaptures.isEmpty {
+            Button("Unsent captures", systemImage: "tray") { closeMenu { sheet = .captureDrafts } }
+          }
+        }
+        Section {
+          if tab == 0, store.config?.capabilities.notePlaces == true, let epoch = store.connectionOwnerEpoch {
+            Button("Places", systemImage: "map") { closeMenu { sheet = .places(epoch) } }
+              .accessibilityIdentifier("workspace-places")
+          }
+          if store.config?.capabilities.sharedLibrary == true, let epoch = store.connectionOwnerEpoch {
+            Button("Library", systemImage: "books.vertical") { closeMenu { sheet = .library(epoch) } }
+              .accessibilityIdentifier("workspace-library")
+          }
+          if store.supportsRecordTrash {
+            Button("Trash", systemImage: "trash") { closeMenu { sheet = .trash } }
+              .accessibilityIdentifier("workspace-trash")
+          }
+          Button("Agent Space", systemImage: "person.crop.circle") {
+            closeMenu { sheet = .identityButton(onChat: tab == 1, agentID: store.selectedConversationAgentID) }
+          }
+          Button("App settings", systemImage: "gearshape") { closeMenu { sheet = .settings } }
+          Button("Sync status", systemImage: "arrow.triangle.2.circlepath") { closeMenu { sheet = .syncSettings } }
+          Button("Refresh", systemImage: "arrow.clockwise") {
+            closeMenu {
+              Task { await store.refresh() }
+            }
+          }
+        }
+      }
+      .navigationTitle("Menu").navigationBarTitleDisplayMode(.inline)
+      .toolbar {
+        ToolbarItem(placement: .confirmationAction) { Button("Done") { showingMenu = false } }
+      }
+    }
+    .presentationDetents([.large]).presentationDragIndicator(.visible)
+      // Opaque: on the default material the blurred notes behind bled through the rows.
+      .presentationBackground(notesCanvas)
+  }
+  private func closeMenu(_ action: @escaping () -> Void) {
+    guard showingMenu, menuAction == nil else { return }
+    let session = store.writingSessionID
+    menuAction = { if store.writingSessionID == session { action() } }
+    showingMenu = false
+  }
+  private func finishMenuDismissal() {
+    let action = menuAction
+    menuAction = nil
+    action?()
+    consumePendingEntry()
+  }
   private func consumeSystemRoute() {
     guard let route = systemCapture.route, sheet == nil, editingRecord == nil,
       editingCapture == nil, store.selectedRecord == nil, systemCaptureSheet == nil, remindedRecord == nil, !showSystemRecording, !reviewVoice else { return }
@@ -836,7 +946,10 @@ struct AccountWorkspace: View {
     guard store.requestedConnectionSetup,let context=store.setupAssistantContext else{return}
     store.requestedConnectionSetup=false;stopVoiceForNavigation();changePage(1);setupAssistant.start(context:context)
   }
-  private func consumePendingEntry() { consumeConnectionSetup();consumeReminder(); consumeSystemRoute() }
+  private func consumePendingEntry() {
+    guard !showingMenu, menuAction == nil else { return }
+    consumeConnectionSetup(); consumeReminder(); consumeSystemRoute()
+  }
   private func consumeReminder() {
     guard let next = reminders.pendingOpen, store.identity?.storageKey == next.account.key,
       sheet == nil, editingRecord == nil, editingCapture == nil, store.selectedRecord == nil,
@@ -847,10 +960,17 @@ struct AccountWorkspace: View {
     Image(systemName: symbol).font(.system(size: 16, weight: .medium)).foregroundStyle(liveInk)
       .frame(width: 44, height: 44).contentShape(Rectangle())
   }
-  @ViewBuilder private var attachmentActions: some View {
-    Button("Photos or videos", systemImage: "photo.on.rectangle") { sheet = .photos }
-    Button("Video diary", systemImage: "video") { sheet = .video }
-    Button("Files", systemImage: "folder") { sheet = .attachment }
+  /// A drill-down, not a nested Menu: inside the sheet the submenu never opened,
+  /// and a NavigationLink also shows the chevron that marks a deeper level.
+  private var captureMenuPage: some View {
+    List {
+      Button("Write a record", systemImage: "keyboard") { closeMenu { sheet = .capture } }
+      Button("Voice recording", systemImage: "mic") { closeMenu { openShortcut(.voice) } }
+      Button("Choose a photo or video", systemImage: "photo.on.rectangle") { closeMenu { sheet = .photos } }
+      Button("Record a video diary", systemImage: "video") { closeMenu { sheet = .video } }
+      Button("Files", systemImage: "folder") { closeMenu { sheet = .attachment } }
+    }
+    .navigationTitle("New record").navigationBarTitleDisplayMode(.inline)
   }
   private var captureDock: some View {
     let shortcuts = CaptureShortcuts.decode(storedShortcuts)
@@ -858,8 +978,11 @@ struct AccountWorkspace: View {
       ForEach(shortcuts) { action in shortcut(action) }
     }
       .padding(.horizontal, 4)
-      .background(notesCaptureSurface.opacity(reduceTransparency ? 1 : 0.86), in: Capsule())
+      // Opaque with a shadow: at 86% the record text underneath stayed readable
+      // through the dock and the controls lost their figure.
+      .background(notesCaptureSurface, in: Capsule())
       .overlay { Capsule().strokeBorder(liveInk.opacity(0.12)).allowsHitTesting(false) }
+      .shadow(color: liveInk.opacity(0.14), radius: 14, x: 0, y: 5)
       .sensoryFeedback(.impact(weight: .light), trigger: voiceCapture.recording) { _, recording in recording }
       .task(id: voiceNotice) {
         guard let notice = voiceNotice else { return }
@@ -898,7 +1021,7 @@ struct AccountWorkspace: View {
     let available = voice || !voiceActive
     let tint = voice ? liveVoiceTint : Color.primary
     return Image(systemName: finishing ? "stop.fill" : action.symbol)
-      .font(.system(size: 19, weight: .medium))
+      .font(.system(size: 21, weight: .medium))
       .foregroundStyle(tint)
       .opacity(available ? 1 : 0.45)
       .frame(width: captureDockHeight, height: captureDockHeight)
@@ -1615,11 +1738,7 @@ struct LiveConversation: View {
           return requests.isEmpty ? nil : ChatRunActivity(id: entry.id, requests: requests)
         }
         if !history.isEmpty {
-          DisclosureGroup("Earlier tool activity") {
-            ForEach(history) { entry in
-              ChatRunToolCards(activity: entry, store: store)
-            }
-          }
+          EarlierToolActivity(history: history, store: store)
         }
         SetupAssistantConversation(store:store,model:setupAssistant)
         if isActive, store.selectedConversationAgentID == "tormie", !setupAssistant.active,
@@ -1780,7 +1899,7 @@ struct LiveConversation: View {
           }.padding(20)
         }.navigationTitle("Quoted reply").navigationBarTitleDisplayMode(.inline)
           .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { quotedExcerpt = nil } } }
-      }.presentationDetents([.medium, .large])
+      }.presentationDetents([.medium, .large]).presentationBackground(conversationCanvas)
     }
   }
   private func beginSelection(_ message: ServiceMessage?) {
@@ -2002,58 +2121,16 @@ struct LiveMessageBubble: View {
   @State private var showReplyIssue = false
   private var fromUser: Bool { message.role == "user" }
   var body: some View {
-    ChatMessageSurface(fromUser: fromUser) {
-        if fromUser {
-          ChatSentText(text: message.replyTo.map {
-            ChatReplyText.quoting(id: $0.messageId, text: $0.quote, draft: message.text, author: $0.author ?? ($0.role == "user" ? "You" : "Agent"))
-          } ?? message.text, onOpenQuote: onOpenQuote)
-        } else {
-          Text(store.messageAuthor(message)).font(.caption.weight(.medium)).foregroundStyle(liveReadingAnnotation)
-          AssistantMarkdown(text: message.text, sources: message.inlineCitationSources,
-            allowsTextSelection: false, onSource: onSource)
-        }
-        if fromUser, let state = store.sentReplyState(message) {
-          HStack {
-            Spacer(minLength: 0)
-            if state == .attention {
-              Button {
-                showReplyIssue = true
-              } label: {
-                ReplyStateGlyph(state: state).frame(width: 44, height: 44)
-              }.buttonStyle(.plain)
-            } else if state == .ready, let id = store.sentReplyResult(message), let onShowReply {
-              Button { onShowReply(id) } label: { ReplyStateGlyph(state: state).frame(width: 44, height: 44) }.buttonStyle(.plain)
-            } else if store.canStopSentReply(message) {
-              Button { showReplyIssue = true } label: { ReplyStateGlyph(state: state).frame(width: 44, height: 44) }
-                .buttonStyle(.plain).accessibilityLabel("Reply in progress")
-            } else {
-              ReplyStateGlyph(state: state).frame(minHeight: 19)
-            }
-          }.accessibilityIdentifier("sent-reply-status-" + message.id)
-        }
-        if fromUser, let sources = message.sources {
-          ForEach(sources) { ref in
-            if ref.purpose == "attachment" {
-              ChatAttachmentReference(store: store, source: ref, onOpen: { onSource(ref) })
-            } else {
-            Button { onSource(ref) } label: {
-              ReferencePreviewContent(store: store, reference: ref)
-                .padding(12).background(livePaper, in: RoundedRectangle(cornerRadius: 13))
-            }.buttonStyle(TormiePressStyle())
-              .matchedTransitionSource(id: "message:" + message.id + ":" + ref.contextKey, in: sourceZoom)
-              .accessibilityLabel("Open source, version \(ref.version). " + ref.quote)
-            }
-          }
-        } else if !fromUser {
-          SourcePreviewButton(sources: message.replySourceList,
-            assets: { store.referenceAssets(for: $0) }, onOpen: onSource)
-        }
-        ChatReactionStrip(message: message, onReact: onReact, assistantName: store.messageAuthor(message))
+    VStack(alignment: .trailing, spacing: 0) {
+      ChatMessageSurface(fromUser: fromUser) { bubbleContent }
+      // Apple Messages keeps delivery state under the bubble rather than inside it,
+      // so the bubble hugs its words and the state reads as its own line.
+      if fromUser, let state = store.sentReplyState(message) { replyStatus(state) }
     }.modifier(ChatMessageActions(message: message, reactionsAvailable: store.config?.capabilities.messageReactions == true,
       onQuote: onQuote, onSelect: onSelect, onReact: onReact, onSource: onSource, assistantName: store.messageAuthor(message),
       shareOwner: store.identity, shareEpoch: store.connectionOwnerEpoch,
       shareIsCurrent: { owner, epoch in store.identity == owner && store.connectionOwnerEpoch == epoch }))
-      .alert("Reply", isPresented: $showReplyIssue) {
+      .alert(replyIssueTitle, isPresented: $showReplyIssue) {
         if store.canStopSentReply(message) {
           Button("Stop reply", role: .destructive) { Task { await store.changeSentReply(message, retry: false) } }
         }
@@ -2065,6 +2142,76 @@ struct LiveMessageBubble: View {
         }
         Button("Done", role: .cancel) {}
       } message: { Text(store.sentReplyIssue(message) ?? "Check this reply in the conversation.") }
+  }
+  private var replyIssueTitle: String {
+    switch store.sentReplyRunStatus(message) {
+    case "cancelled": "Reply canceled"
+    case "awaiting_approval": "Reply needs approval"
+    case "failed": "Reply failed"
+    case "pending", "running", "waiting_for_agent": "Reply in progress"
+    default: "Reply"
+    }
+  }
+  @ViewBuilder private var bubbleContent: some View {
+    if fromUser {
+      ChatSentText(text: message.replyTo.map {
+        ChatReplyText.quoting(id: $0.messageId, text: $0.quote, draft: message.text, author: $0.author ?? ($0.role == "user" ? "You" : "Agent"))
+      } ?? message.text, onOpenQuote: onOpenQuote)
+    } else {
+      Text(store.messageAuthor(message)).font(.caption.weight(.medium)).foregroundStyle(liveReadingAnnotation)
+      AssistantMarkdown(text: message.text, sources: message.inlineCitationSources,
+        allowsTextSelection: false, onSource: onSource)
+    }
+    if fromUser, let sources = message.sources {
+      ForEach(sources) { ref in
+        if ref.purpose == "attachment" {
+          ChatAttachmentReference(store: store, source: ref, onOpen: { onSource(ref) })
+        } else {
+        Button { onSource(ref) } label: {
+          ReferencePreviewContent(store: store, reference: ref)
+            .padding(12).background(livePaper, in: RoundedRectangle(cornerRadius: 13))
+        }.buttonStyle(TormiePressStyle())
+          .matchedTransitionSource(id: "message:" + message.id + ":" + ref.contextKey, in: sourceZoom)
+          .accessibilityLabel("Open source, version \(ref.version). " + ref.quote)
+        }
+      }
+    } else if !fromUser {
+      SourcePreviewButton(sources: message.replySourceList,
+        assets: { store.referenceAssets(for: $0) }, onOpen: onSource)
+    }
+    ChatReactionStrip(message: message, onReact: onReact, assistantName: store.messageAuthor(message))
+  }
+  @ViewBuilder private func replyStatus(_ state: ReplyIndicatorState) -> some View {
+    HStack {
+      Spacer(minLength: 0)
+      if state == .attention {
+        replyStatusButton(state) { showReplyIssue = true }
+      } else if state == .ready, let id = store.sentReplyResult(message), let onShowReply {
+        replyStatusButton(state) { onShowReply(id) }
+      } else if store.canStopSentReply(message) {
+        replyStatusButton(state, label: "Reply in progress") { showReplyIssue = true }
+      } else {
+        ReplyStateGlyph(state: state).frame(minHeight: 19)
+      }
+    }.accessibilityIdentifier("sent-reply-status-" + message.id)
+  }
+  private func replyStatusButton(_ state: ReplyIndicatorState, label: String? = nil,
+                                 action: @escaping () -> Void) -> some View {
+    Button(action: action) {
+      ReplyStateGlyph(state: state)
+        .frame(width: 44, height: 44, alignment: .trailing)
+        .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+    .modifier(OptionalAccessibilityLabel(label: label))
+  }
+}
+
+/// Applies an accessibility label only when one is given, so the glyph keeps its own label otherwise.
+private struct OptionalAccessibilityLabel: ViewModifier {
+  let label: String?
+  @ViewBuilder func body(content: Content) -> some View {
+    if let label { content.accessibilityLabel(label) } else { content }
   }
 }
 
@@ -2104,7 +2251,9 @@ private struct LiveAssistantBubble: View {
           Text(error).font(.footnote).foregroundStyle(.red)
             .fixedSize(horizontal: false, vertical: true)
           if store.failedReplyMessage(runID) != nil {
-            Button("Edit message text") { store.editFailedReply(runID) }.font(.footnote).frame(minHeight: 44)
+            // The list's .buttonStyle(.plain) leaves this as a caption, so the tint carries it.
+            Button("Edit message text") { store.editFailedReply(runID) }
+              .font(.footnote.weight(.semibold)).foregroundStyle(liveGreen).frame(minHeight: 44)
           }
         } else {
         HStack(spacing: 8) {

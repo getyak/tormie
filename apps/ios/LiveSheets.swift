@@ -29,12 +29,20 @@ private struct RecordWritingToolbar<ExtraTools: View>: View {
   @ViewBuilder let extraTools: () -> ExtraTools
 
   var body: some View {
-    HStack(spacing: 8) {
-      WritingTools(control: control, sourceMode: $sourceMode, compact: true)
-      extraTools()
-      Spacer(minLength: 0)
-    }.buttonStyle(.plain).padding(.horizontal, 20)
+    ViewThatFits(in: .horizontal) {
+      HStack(spacing: 0) {
+        formatting
+        extraTools()
+      }
+      VStack(alignment: .leading, spacing: 0) {
+        formatting
+        HStack(spacing: 0) { extraTools() }
+      }
+    }.frame(maxWidth: .infinity, alignment: .leading)
+      .buttonStyle(.plain).padding(.horizontal, 12)
   }
+
+  private var formatting: some View { WritingTools(control: control, sourceMode: $sourceMode, tint: liveGreen) }
 }
 
 struct LiveCaptureSheet: View {
@@ -81,7 +89,8 @@ struct LiveCaptureSheet: View {
               guard writingIsCurrent else { return }
               if saved { dismiss() } else { localError = store.error }
             }
-          }.labelStyle(.iconOnly).disabled(saving || removingAttachment)
+          }.labelStyle(.iconOnly).frame(width: 44, height: 44).contentShape(Rectangle())
+            .disabled(saving || removingAttachment)
         }
         ToolbarItem(placement: .topBarTrailing) {
           Button {
@@ -101,7 +110,8 @@ struct LiveCaptureSheet: View {
               }
             }
           } label: {
-            if saving { ProgressView() } else { Text("Save") }
+            // The dark appearance lightens the accent, so its label inverts with the background.
+            if saving { ProgressView().tint(Color(.systemBackground)) } else { Text("Save").inverseFilledLabel() }
           }.disabled(saving || importing || removingAttachment || location.requesting || (stagedAttachment == nil && OriginalText.validate(store.recordDraft) == nil))
             .buttonStyle(.borderedProminent).tint(liveGreen)
             .accessibilityIdentifier("record-save")
@@ -175,7 +185,7 @@ struct LiveCaptureSheet: View {
     let photoHeight: CGFloat = originals.count > 1 ? 84 : (focused ? 110 : 180)
     let attachmentSpace: CGFloat = originals.isEmpty ? 0 : photoHeight + 48
     return VStack(alignment: .leading, spacing: 16) {
-      MarkdownEditor(text: $store.recordDraft, focused: $focused, sourceMode: sourceMode, control: editorControl)
+      MarkdownEditor(text: $store.recordDraft, focused: $focused, sourceMode: sourceMode, control: editorControl, tagTint: liveVoiceTint)
         .padding(.horizontal, 4)
         .overlay(alignment: .topLeading) {
           if store.recordDraft.isEmpty {
@@ -243,13 +253,15 @@ struct LiveCaptureSheet: View {
     placeRow.padding(.horizontal, 20)
     RecordWritingToolbar(control: editorControl, sourceMode: $sourceMode) {
       Button { focused = false; choosePhoto = true } label: {
-        Image(systemName: "photo").frame(width: 44, height: 44).contentShape(Rectangle())
+        Image(systemName: "photo").font(.system(size: 17, weight: .medium))
+          .frame(width: 44, height: 44).contentShape(Rectangle())
       }.disabled(!canChoosePhotos).accessibilityLabel("Insert image").accessibilityIdentifier("record-insert-image")
         .accessibilityHint(remainingPhotos == 0 ? "Photo limit reached" : "Select one or more photos")
       Menu {
         Button("Files", systemImage: "folder") { focused = false; chooseFile = true }
       } label: {
-        Image(systemName: "paperclip").frame(width: 44, height: 44).contentShape(Rectangle())
+        Image(systemName: "paperclip").font(.system(size: 17, weight: .medium))
+          .frame(width: 44, height: 44).contentShape(Rectangle())
       }.disabled(stagedAttachment != nil).accessibilityLabel("Insert file").accessibilityIdentifier("record-attach")
       Button {
         let owner = store.identity, session = store.writingSessionID
@@ -258,7 +270,8 @@ struct LiveCaptureSheet: View {
           store.recordContext.place = place
         }
       } label: {
-        Image(systemName: "location").frame(width: 44, height: 44).contentShape(Rectangle())
+        Image(systemName: "location").font(.system(size: 17, weight: .medium))
+          .frame(width: 44, height: 44).contentShape(Rectangle())
       }.disabled(location.requesting).accessibilityLabel("Add current location")
         .accessibilityIdentifier("record-insert-location")
     }.disabled(saving || importing || removingAttachment)
@@ -452,6 +465,7 @@ struct LiveVoiceSheet: View {
       .interactiveDismissDisabled(saving)
       .presentationDetents(typeSize.isAccessibilitySize ? [.large] : (showingReview ? [.height(340), .large] : [.medium, .large]))
       .presentationDragIndicator(.visible)
+      .presentationBackground(notesCanvas)
   }
   private func finishRecording() {
     recordingTask?.cancel()
@@ -474,8 +488,9 @@ struct LiveVoiceSheet: View {
           Task { await saveOriginal(draft, url: url) }
         } label: {
           HStack(spacing: 8) {
-            if saving { ProgressView().tint(.white) }
+            if saving { ProgressView().tint(Color(.systemBackground)) }
             Text(saving ? "Saving…" : (draft.pendingCapture == nil ? "Save original audio" : "Retry save"))
+              .inverseFilledLabel()
           }.font(.body.weight(.semibold)).frame(maxWidth: .infinity, minHeight: 50)
         }.buttonStyle(.borderedProminent).tint(liveGreen).disabled(saving)
           .accessibilityIdentifier("voice-review-save")
@@ -548,11 +563,28 @@ struct LiveRecordDetail: View {
     guard let synced = store.records.first(where: { $0.id == detail.id }) else { return detail }
     return RecordMerge.apply(existing: [detail], incoming: [synced]).first ?? detail
   }
+  /// Long identifiers must not be hyphenated: a dash inside a hash reads as part of it.
+  private func unbrokenIdentifier(_ value: String, monospaced: Bool = false) -> some View {
+    ScrollView(.horizontal) {
+      Text(value).font(monospaced ? .caption.monospaced() : .caption).fixedSize().textSelection(.enabled)
+    }
+  }
+  /// The wire timestamp is provenance, not the headline a reader wants.
+  private var capturedAtLabel: String {
+    guard let date = RecordTimestamp.date(current.capturedAt) else { return current.capturedAt }
+    var style = Date.FormatStyle(date: .long, time: .shortened)
+    style.timeZone = current.meta?.timezone.flatMap { TimeZone(identifier: $0) } ?? .current
+    return date.formatted(style)
+  }
   var body: some View {
     NavigationStack {
       ScrollView {
         VStack(alignment: .leading, spacing: 20) {
-          Text(current.capturedAt).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+          VStack(alignment: .leading, spacing: 2) {
+            Text(capturedAtLabel).font(.subheadline).foregroundStyle(.secondary)
+            Text(current.capturedAt).font(.caption2.monospacedDigit()).foregroundStyle(.tertiary)
+              .textSelection(.enabled)
+          }
           if let location = current.meta?.captureContext?.savedLocationLabel { RecordPlaceLabel(label: location) }
           if editing {
             TextEditor(text: $draft).font(.body).frame(minHeight: 230)
@@ -635,14 +667,12 @@ struct LiveRecordDetail: View {
                 }
               }
               Text(meta.source ?? "Unknown source")
-              if let id = meta.sourceID { Text(id).font(.caption).textSelection(.enabled) }
+              if let id = meta.sourceID { unbrokenIdentifier(id) }
               if let hash = meta.sourceHash {
-                DisclosureGroup("Source fingerprint") {
-                  Text(hash).font(.caption.monospaced()).textSelection(.enabled)
-                }
+                DisclosureGroup("Source fingerprint") { unbrokenIdentifier(hash, monospaced: true) }
               }
               if let timezone = meta.timezone {
-                Text(timezone).font(.caption).foregroundStyle(.secondary)
+                Text("Time zone · " + timezone).font(.caption).foregroundStyle(.secondary)
               }
               if let html = meta.originalHTML {
                 DisclosureGroup("Original imported HTML") {
@@ -697,7 +727,7 @@ struct LiveRecordDetail: View {
                 .frame(minHeight: 44).accessibilityIdentifier("record-library-organization")
             }
             if let owner = detailOwner, owner == store.identity {
-              Button("Remind Me", systemImage: "bell") {
+              Button("Remind me", systemImage: "bell") {
                 if let account = try? SystemCaptureAccount(origin: owner.origin, userID: owner.userID) {
                   reminderTarget = ReminderEditorTarget(account: account, recordID: current.id, version: current.version)
                 }
@@ -1061,9 +1091,11 @@ struct LiveNoteEditReview: View {
         }.buttonStyle(.bordered).controlSize(.large)
       }
     } else if proposal.canSave {
-      Button(saving ? "Saving…" : "Save note version") {
+      Button {
         saving = true
         Task { await save(proposal) }
+      } label: {
+        Text(saving ? "Saving…" : "Save note version").inverseFilledLabel()
       }.buttonStyle(.borderedProminent).tint(liveGreen).controlSize(.large).disabled(saving)
         .accessibilityIdentifier("save-note-update-version")
     } else {
@@ -1274,15 +1306,15 @@ struct LiveRecordEditor: View {
     }
   }
   private func writingContent(height: CGFloat) -> some View {
-    let attachmentSpace: CGFloat = photos.isEmpty ? 0 : 72 + 16
-    return VStack(alignment: .leading, spacing: 16) {
-      MarkdownEditor(text: $draft, focused: $focused, sourceMode: sourceMode, control: editorControl,
+    let attachmentSpace: CGFloat = photos.isEmpty ? 0 : 72 + 12
+    return VStack(alignment: .leading, spacing: 12) {
+      MarkdownEditor(text: $draft, focused: $focused, sourceMode: sourceMode, control: editorControl, tagTint: liveVoiceTint,
         accessibilityName: "Edit original record", accessibilityID: "record-edit-draft")
         .padding(.horizontal, 4)
-        .frame(height: max(120, height - attachmentSpace - 24))
+        .frame(height: max(120, height - attachmentSpace - 16))
         .disabled(saving)
       savedPhotos
-    }.padding(.horizontal, 20).padding(.vertical, 12)
+    }.padding(.horizontal, 20).padding(.vertical, 8)
   }
 
   private var editStatus: some View {
@@ -1308,10 +1340,7 @@ struct LiveRecordEditor: View {
           }
         }.font(.footnote).frame(minHeight: 44).disabled(loadingLatest || saving)
       }
-      Text(base.version == 0 ? "Changes save on this device and sync when connected."
-        : "Saving keeps version \(base.version) in your history.")
-        .font(.footnote).foregroundStyle(.secondary)
-    }.padding(.horizontal, 20).padding(.top, 8)
+    }.padding(.horizontal, 20).padding(.top, failure == nil ? 0 : 8)
   }
 
   var body: some View {
@@ -1321,7 +1350,9 @@ struct LiveRecordEditor: View {
       } toolbar: {
         editStatus
         RecordWritingToolbar(control: editorControl, sourceMode: $sourceMode) {
-          EmptyView()
+          Text(base.version == 0 ? "Saves on this device" : "Keeps version \(base.version)")
+            .font(.caption).foregroundStyle(.secondary)
+            .lineLimit(1).minimumScaleFactor(0.8).padding(.leading, 8)
         }.disabled(saving)
       }
       .navigationTitle("Edit record").navigationBarTitleDisplayMode(.inline)
@@ -1339,14 +1370,16 @@ struct LiveRecordEditor: View {
                 saving = false
               }
             } label: {
-              if saving { ProgressView() } else { Text("Save changes") }
+              if saving { ProgressView().tint(Color(.systemBackground)) } else { Text("Save").inverseFilledLabel() }
             }.disabled(!isCurrent || saving || !changed || !OriginalText.canSaveEdit(draft, hasSavedAttachment: !attachments.isEmpty))
               .buttonStyle(.borderedProminent).tint(liveGreen)
               .accessibilityIdentifier("record-edit-save")
           }
-        }.confirmationDialog("Discard your changes?", isPresented: $confirmDiscard, titleVisibility: .visible) {
+        }.alert("Discard your changes?", isPresented: $confirmDiscard) {
           Button("Discard changes", role: .destructive) { dismiss() }
           Button("Keep editing", role: .cancel) {}
+        } message: {
+          Text("Your edits to this record will not be saved.")
         }.sheet(isPresented: $comparing) {
           if let latest {
             NavigationStack {
@@ -1392,6 +1425,9 @@ struct LiveRecordEditor: View {
           if store.pendingTextEditNeedsComparison(base) {
             failure = "This note changed on another device. Compare the latest version before syncing your edits."
           }
+          // Focus requested while the sheet is still being presented is dropped,
+          // because the editor is not in a window yet.
+          try? await Task.sleep(for: .milliseconds(350))
           focused = true
         }
     }

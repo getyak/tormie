@@ -12,7 +12,7 @@ struct RecordTrashFeedback: View {
         HStack(alignment: .top, spacing: 8) {
           Text(error).font(.subheadline).fixedSize(horizontal: false, vertical: true)
           Spacer(minLength: 0)
-          Button("Trash", action: onOpenTrash).frame(minHeight: 44)
+          Button(action: onOpenTrash) { Text("Trash").frame(minHeight: 44).contentShape(Rectangle()) }
           Button { store.dismissRecordTrashError() } label: {
             Image(systemName: "xmark").frame(width: 44, height: 44)
           }.accessibilityLabel("Dismiss Trash error")
@@ -22,8 +22,11 @@ struct RecordTrashFeedback: View {
       if let notice = store.recordTrashNotice, notice.owner == store.state?.identity {
         ViewThatFits(in: .horizontal) {
           HStack(spacing: 12) { notificationText; undo(notice) }
-          VStack(alignment: .leading, spacing: 6) { notificationText; undo(notice) }
+          // The one-line form needs 382pt and the banner is 361pt wide, so the words wrap
+          // and Undo keeps the trailing edge instead of hanging under them on its own line.
+          HStack(spacing: 12) { notificationText; Spacer(minLength: 0); undo(notice) }
         }.padding(.horizontal, 16).padding(.vertical, 10)
+          .frame(maxWidth: .infinity, alignment: .leading)
           .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
           .accessibilityElement(children: .contain)
           .accessibilityIdentifier("record-deleted-notification")
@@ -47,8 +50,9 @@ struct RecordTrashFeedback: View {
       .font(.subheadline).fixedSize(horizontal: false, vertical: true)
   }
   private func undo(_ notice: RecordTrashNotice) -> some View {
-    Button("Undo") { Task { await store.restoreRecord(notice.receipt, owner: notice.owner) } }
-      .font(.subheadline.weight(.semibold)).frame(minWidth: 44, minHeight: 44)
+    Button { Task { await store.restoreRecord(notice.receipt, owner: notice.owner) } } label: {
+      Text("Undo").font(.subheadline.weight(.semibold)).frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+    }
       .disabled(store.recordTrashBusy.contains(notice.receipt.recordID))
       .accessibilityIdentifier("record-delete-undo")
   }

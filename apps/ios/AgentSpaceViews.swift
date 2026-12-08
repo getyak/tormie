@@ -75,7 +75,7 @@ private struct AgentSpaceWorkspace:View {
     .safeAreaInset(edge:.bottom){continueAction}
     .refreshable{await model.reload();await store.refreshConversationAgents()}
     .interactiveDismissDisabled(model.busy)
-  }.tint(liveInk)
+  }.tint(liveGreen)
    .task(id:(store.identity?.storageKey ?? "")+":"+agentID){await model.activate(owner:store.identity,client:store.client,agentID:agentID)}
    .task {
     while !Task.isCancelled {

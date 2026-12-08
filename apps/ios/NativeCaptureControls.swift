@@ -76,7 +76,7 @@ struct VoiceRecordingModule: View {
   @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
   @ScaledMetric(relativeTo: .body) private var readingHeight: CGFloat = 236
   @ScaledMetric(relativeTo: .body) private var transcriptHeight: CGFloat = 80
-  @ScaledMetric(relativeTo: .footnote) private var optionsHeight: CGFloat = 100
+  @State private var contentHeight: CGFloat = 0
   @AppStorage("tormie.voice.live-text-explanation-seen") private var hasSeenLiveExplanation = false
   @AppStorage("tormie.voice.transcription-explanation-seen") private var hasSeenDeferredExplanation = false
   @State private var showedLiveExplanation = false
@@ -87,9 +87,13 @@ struct VoiceRecordingModule: View {
 
   var body: some View {
     VStack(spacing: 10) {
-      ScrollView { content }
+      ScrollView { content.onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { contentHeight = $0 } }
         .scrollBounceBehavior(.basedOnSize)
-        .frame(height: min(readingHeight + (showingOptions ? optionsHeight : 0), max(0, maximumHeight - footerHeight - 42)))
+        // A caption notice or the expanded options grow the content past the reading
+        // height. A fixed height pushed the options row out of the panel, so the
+        // panel now takes the height its content actually needs and only scrolls
+        // once the available space is genuinely exhausted.
+        .frame(height: min(max(contentHeight, readingHeight), max(0, maximumHeight - footerHeight - 42)))
         .accessibilityIdentifier("voice-recording-content")
       footer.onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { footerHeight = $0 }
     }.padding(16)
@@ -358,18 +362,40 @@ struct LiveCaptionPreview: View {
   }
 }
 
+/// A recording option drawn as a check chip. `Toggle` with `.toggleStyle(.button)` never
+/// published its state to accessibility on this OS build — VoiceOver read "0" whether the
+/// option was on or off — so the chip is a plain button that owns its own value. Both states
+/// keep the same padding, so switching an option no longer shifts the rows below it.
+private struct VoiceOptionChip: View {
+  let title: String
+  let isOn: Bool
+  let hint: String
+  let identifier: String
+  let action: () -> Void
+  var body: some View {
+    Button(action: action) {
+      Label(title, systemImage: isOn ? "checkmark.circle.fill" : "circle")
+        .font(.caption)
+        .foregroundStyle(isOn ? liveVoiceTint : Color.secondary)
+        .fixedSize(horizontal: false, vertical: true).frame(minHeight: 44)
+        .padding(.horizontal, 12).padding(.vertical, 7)
+        .background(Capsule().fill(isOn ? liveVoiceTint.opacity(0.2) : Color.clear))
+        .contentShape(Capsule())
+    }.buttonStyle(TormiePressStyle())
+      .accessibilityLabel(title)
+      .accessibilityHint(hint)
+      .accessibilityIdentifier(identifier)
+      .accessibilityValue(isOn ? "On" : "Off")
+  }
+}
+
 private struct LiveCaptionControl: View {
   @Bindable var capture: VoiceCapture
   var body: some View {
     if capture.liveCaptionsAvailable {
-      Toggle(isOn: Binding(get: { capture.liveCaptions }, set: { capture.setLiveCaptions($0) })) {
-        Label("Live text · Doubao", systemImage: capture.liveCaptions ? "checkmark.circle.fill" : "circle")
-          .foregroundStyle(capture.liveCaptions ? liveVoiceTint : Color.secondary)
-          .fixedSize(horizontal: false, vertical: true).frame(minHeight: 44)
-      }.font(.caption).toggleStyle(.button).tint(liveVoiceTint)
-        .accessibilityHint("Streams this recording to Doubao while you speak. Language is recognized automatically.")
-        .accessibilityIdentifier("voice-live-captions")
-        .accessibilityValue(capture.liveCaptions ? "On" : "Off")
+      VoiceOptionChip(title: "Live text · Doubao", isOn: capture.liveCaptions,
+        hint: "Streams this recording to Doubao while you speak. Language is recognized automatically.",
+        identifier: "voice-live-captions") { capture.setLiveCaptions(!capture.liveCaptions) }
     }
   }
 }
@@ -391,15 +417,11 @@ struct VoiceTranscriptionChoice: View {
   }
   var body: some View {
     if isAvailable {
-      Toggle(isOn: $store.transcribeNewVoice) {
-        Label(store.canTranscribeVoice ? "Transcribe · Doubao" : "Transcribe when available", systemImage: store.transcribeNewVoice ? "checkmark.circle.fill" : "circle")
-          .foregroundStyle(store.transcribeNewVoice ? liveVoiceTint : Color.secondary)
-          .fixedSize(horizontal: false, vertical: true).frame(minHeight: 44)
-      }.font(.caption).toggleStyle(.button).tint(liveVoiceTint)
-        .accessibilityHint(hint)
-        .accessibilityIdentifier("voice-transcribe-choice")
-        .accessibilityValue(store.transcribeNewVoice ? "On" : "Off")
-        .onChange(of: store.transcribeNewVoice) { _, value in UserDefaults.standard.set(value, forKey: "tormie.voice.transcribe") }
+      VoiceOptionChip(title: store.canTranscribeVoice ? "Transcribe · Doubao" : "Transcribe when available",
+        isOn: store.transcribeNewVoice, hint: hint, identifier: "voice-transcribe-choice") {
+        store.transcribeNewVoice.toggle()
+      }
+      .onChange(of: store.transcribeNewVoice) { _, value in UserDefaults.standard.set(value, forKey: "tormie.voice.transcribe") }
     }
   }
 }

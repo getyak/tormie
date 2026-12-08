@@ -16,7 +16,7 @@ struct SetupAssistantComposer:View {
  var body:some View {
   if bound {
    VStack(alignment:.leading,spacing:8) {
-    HStack{Text(typeSize.isAccessibilitySize ? "Setup":"Set up with Tormie").font(.subheadline.weight(.medium));Spacer();Button("Close"){model.retire()}.font(.subheadline).frame(minHeight:44)}
+    HStack{Text(typeSize.isAccessibilitySize ? "Setup":"Set up with Tormie").font(.subheadline.weight(.medium));Spacer();Button{model.retire()}label:{Text("Close").font(.subheadline).frame(minHeight:44).contentShape(Rectangle())}}
     HStack(alignment:.bottom,spacing:8) {
      TextField("What would you like help with?",text:$model.goal,prompt:Text("What would you like help with?").foregroundColor(liveInk.opacity(0.65)),axis:.vertical).lineLimit(1...(typeSize.isAccessibilitySize ? 2:4))
       .focused($focused).frame(minHeight:44).fixedSize(horizontal:false,vertical:true).layoutPriority(1)
@@ -54,7 +54,7 @@ struct SetupAssistantConversation:View {
     if model.busy{HStack(spacing:8){ProgressView();Text("Checking available setup…").font(.subheadline).foregroundStyle(liveInk.opacity(0.65))}}
     if let error=model.error {
      Text(error).font(.subheadline).foregroundStyle(liveInk.opacity(0.65))
-     HStack{Button("Privacy settings"){store.requestedProcessingPrivacy=true};Button("Choose manually"){connections=true}}.font(.subheadline)
+     HStack{Button{store.requestedProcessingPrivacy=true}label:{Text("Privacy settings").font(.subheadline).frame(minHeight:44).contentShape(Rectangle())};Button{connections=true}label:{Text("Choose manually").font(.subheadline).frame(minHeight:44).contentShape(Rectangle())}}
     }
     if let proposal=model.proposal,proposal.context==store.setupAssistantContext {
      VStack(alignment:.leading,spacing:12) {
@@ -73,9 +73,9 @@ struct SetupAssistantConversation:View {
       }
       Text("Existing access is kept. New external tools require confirmation. Nothing changes until you review and apply.").font(.caption).foregroundStyle(liveInk.opacity(0.65)).fixedSize(horizontal:false,vertical:true)
       if !proposal.suggestion.setup.connections.isEmpty || !proposal.suggestion.setup.skills.isEmpty {
-       HStack{Button("Adjust"){adjusting=proposal};Spacer();Button("Review setup"){adjusting=proposal}.fontWeight(.medium)}.frame(minHeight:44)
+       HStack{Button{adjusting=proposal}label:{Text("Adjust").frame(minHeight:44).contentShape(Rectangle())};Spacer();Button{adjusting=proposal}label:{Text("Review setup").fontWeight(.medium).frame(minHeight:44).contentShape(Rectangle())}}
       }
-      if !proposal.suggestion.presets.isEmpty{Button("Connect apps"){connections=true}.frame(minHeight:44)}
+      if !proposal.suggestion.presets.isEmpty{Button{connections=true}label:{Text("Connect apps").frame(minHeight:44).contentShape(Rectangle())}}
      }.padding(16).background(livePaper,in:RoundedRectangle(cornerRadius:18)).overlay{RoundedRectangle(cornerRadius:18).strokeBorder(liveInk.opacity(0.07))}.accessibilityElement(children:.contain).accessibilityIdentifier("setup-suggestion-card")
     }
    }.foregroundStyle(liveInk).tint(liveGreen).frame(maxWidth:.infinity,alignment:.leading)

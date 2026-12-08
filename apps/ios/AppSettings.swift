@@ -210,7 +210,12 @@ struct DevicesSyncSettings: View {
             Text(issue).font(.footnote).foregroundStyle(.secondary).textSelection(.enabled)
           }
         } else if let date = store.lastSuccessfulSync {
-          LabeledContent("Last checked") { Text(date, style: .relative) }
+          LabeledContent("Last checked") {
+            // The system relative style renders 0 secs, which reads like a debug value.
+            TimelineView(.periodic(from: date, by: 30)) { timeline in
+              Text(timeline.date.timeIntervalSince(date) < 60 ? "Just now" : date.formatted(.relative(presentation: .numeric)))
+            }
+          }
         }
       } header: { Text("Sync · This iPhone") }
 

@@ -32,6 +32,7 @@ struct VideoDiarySheet: View {
   @State private var busy = false
   @State private var error: String?
   @State private var permissionDenied = false
+  @State private var contentHeight: CGFloat = 232
   @State private var work: Task<Void, Never>?
   private let storage = VideoDiaryStore.shared
   private var owner: WorkspaceIdentity? { store.identity }
@@ -41,19 +42,25 @@ struct VideoDiarySheet: View {
         VStack(alignment: .leading, spacing: 20) {
           Button { work = Task { await openCamera() } } label: {
             Label("Record a video diary", systemImage: "video")
-              .frame(maxWidth: .infinity, minHeight: 50)
-          }.buttonStyle(.borderedProminent).disabled(busy).accessibilityIdentifier("video-diary-record")
-          Button("Choose an existing video", systemImage: "photo.on.rectangle") {
+              .frame(maxWidth: .infinity, minHeight: 50).inverseFilledLabel()
+          }.buttonStyle(.borderedProminent).tint(liveGreen).disabled(busy).accessibilityIdentifier("video-diary-record")
+          // Two ways in, so both read as buttons: a bare text row beside a filled one reads as a footnote.
+          Button {
             importOwner = owner; importVideo = true
-          }.frame(minHeight: 44).disabled(busy)
+          } label: {
+            Label("Choose an existing video", systemImage: "photo.on.rectangle")
+              .frame(maxWidth: .infinity, minHeight: 50)
+          }.buttonStyle(.bordered).disabled(busy)
           if !UIImagePickerController.isSourceTypeAvailable(.camera) {
             Text("The camera isn’t available on this device. You can choose an existing video.")
               .font(.footnote).foregroundStyle(.secondary)
           }
           if let selected, selected.owner == owner, let file {
             if let player { VideoPlayer(player: player).frame(height: 280).clipShape(RoundedRectangle(cornerRadius: 16)) }
-            Button(busy ? "Saving…" : "Save video diary") { work = Task { await save(selected) } }
-              .buttonStyle(.borderedProminent).frame(minHeight: 44).disabled(busy || !selected.canUpload)
+            Button { work = Task { await save(selected) } } label: {
+              Text(busy ? "Saving…" : "Save video diary").inverseFilledLabel()
+            }
+              .buttonStyle(.borderedProminent).tint(liveGreen).frame(minHeight: 44).disabled(busy || !selected.canUpload)
               .accessibilityIdentifier("video-diary-save")
             ShareLink(item: file) { Label("Share original video", systemImage: "square.and.arrow.up") }.frame(minHeight: 44)
             if !selected.canUpload {
@@ -83,13 +90,13 @@ struct VideoDiarySheet: View {
           Text("Originals stay on this device if sending is interrupted.")
             .font(.footnote).foregroundStyle(.secondary)
         }.padding(24)
+          .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { contentHeight = $0 }
       }.navigationTitle("Video diary").navigationBarTitleDisplayMode(.inline)
-        .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() }.disabled(busy) } }
+        .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() }.disabled(busy).tint(liveGreen) } }
     }
     .task(id: owner?.storageKey) {
       camera = false; player?.pause(); player = nil; selected = nil; file = nil; error = nil
       await reload()
-      if UIImagePickerController.isSourceTypeAvailable(.camera) { await openCamera() }
     }
     .fullScreenCover(isPresented: $camera) {
       VideoDiaryCamera(microphoneLease: cameraLease, onCapture: { url in
@@ -111,7 +118,12 @@ struct VideoDiarySheet: View {
       player?.pause(); work?.cancel()
       if cameraOwner != owner || !camera, let lease = cameraLease { CaptureMicrophoneGate.release(lease); cameraLease = nil }
     }
-    .tint(liveInk)
+    .tint(liveGreen)
+    // The panel holds two buttons and a footnote, so a full-height sheet left most of the
+    // screen empty. It opens at its measured height and still expands for drafts and playback.
+    .presentationDetents([.height(contentHeight + 54), .large]).presentationDragIndicator(.visible)
+    // Opaque: on the default material the blurred records behind bled through the buttons.
+    .presentationBackground(notesCanvas)
   }
   private func openCamera() async {
     guard let current = owner else { return }

@@ -131,6 +131,9 @@ struct LiveRecordRow: View {
       .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
       .background(Color(colorScheme == .dark ? .secondarySystemBackground : .systemBackground), in: RoundedRectangle(cornerRadius: 16))
       .contentShape(RoundedRectangle(cornerRadius: 16))
+      // Card chrome that carries no control of its own opens the note too;
+      // child buttons, links and the text gesture keep their own handling.
+      .onTapGesture { if localActions == nil { focus() } }
       .background(RecordSwipePriority(recordID: record.id, isActive: isActive,
         onHold: showsFullText || localActions != nil ? nil : focus, onAnchor: onRecordAnchor))
       .accessibilityElement(children: .contain)
@@ -154,7 +157,7 @@ struct LiveRecordRow: View {
       }
   }
   private var moreLabel: some View {
-    Image(systemName: "ellipsis").font(.system(size: 13, weight: .semibold))
+    Image(systemName: "ellipsis.circle").font(.system(size: 18, weight: .regular))
       .foregroundStyle(recordMetadataInk).frame(width: 44, height: 44)
       .contentShape(Rectangle())
   }
@@ -191,8 +194,11 @@ struct LiveRecordRow: View {
   }
   @ViewBuilder private var originalText: some View {
     if showsFullText {
-      RecordTaggedText(text: item.displayText, sourceText: record.text, catalog: record.tags ?? [])
-        .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+      RecordTaggedText(text: item.displayText, sourceText: record.text, catalog: record.tags ?? [], onTag: { tag in
+        tagActivatedAt = ProcessInfo.processInfo.systemUptime
+        selectTag(tag)
+      })
+        .fixedSize(horizontal: false, vertical: true)
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityIdentifier("record-full-text")
     } else {
@@ -220,6 +226,9 @@ struct LiveRecordRow: View {
       if editing, let edit = localActions?.edit { edit() }
       else if editing, localActions == nil { onEdit() }
       else if canExpand || expanded { toggleExpansion() }
+      // A note short enough to show in full has nothing to expand, so the same
+      // tap opens it instead of doing nothing.
+      else if localActions == nil { focus() }
     }
   }
   private func focus() {
@@ -289,6 +298,7 @@ struct FocusedRecordView: View {
   var deletionBusy = false
   var screenshotSession: UUID? = nil
   @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+  @Environment(\.colorScheme) private var colorScheme
   @Environment(\.dynamicTypeSize) private var typeSize
   @Environment(\.sharedVoiceJobsEnabled) private var sharedJobs
   @State private var copied = false
@@ -298,14 +308,19 @@ struct FocusedRecordView: View {
     GeometryReader { geometry in
       ZStack {
         Rectangle().fill(reduceTransparency ? AnyShapeStyle(Color(.systemBackground)) : AnyShapeStyle(.ultraThinMaterial))
-          .overlay(Color.black.opacity(reduceTransparency ? 0 : 0.14))
+          // The dark appearance needs a deeper scrim: at 14% a bright photo behind the sheet still glowed through.
+          .overlay(Color.black.opacity(reduceTransparency ? 0 : (colorScheme == .dark ? 0.5 : 0.14)))
           .ignoresSafeArea().onTapGesture(perform: onClose).accessibilityHidden(true)
         VStack(spacing: 12) {
           HStack {
             Text("Record").font(.subheadline.weight(.medium)).foregroundStyle(.secondary)
             Spacer()
-            Button(action: onClose) { Image(systemName: "xmark").font(.body.weight(.medium)).frame(width: 44, height: 44) }
-              .buttonStyle(.plain).accessibilityLabel("Close record actions")
+            Button(action: onClose) {
+              Image(systemName: "xmark").font(.body.weight(.medium))
+                .frame(width: 44, height: 44).contentShape(Rectangle())
+            }
+              .buttonStyle(.plain).frame(width: 44, height: 44)
+              .accessibilityLabel("Close record actions")
               .accessibilityIdentifier("record-focus-close").accessibilityFocused($closeFocused)
           }
           ScrollView {
@@ -374,7 +389,9 @@ struct FocusedRecordView: View {
           .accessibilityIdentifier("record-focus-places")
       }
       if let onDelete {
-        Button(role: .destructive, action: onDelete) { actionLabel("Delete", symbol: "trash") }
+        // The custom press style drops the red a destructive role would otherwise give it,
+        // so the one irreversible action in this sheet is tinted by hand.
+        Button(role: .destructive, action: onDelete) { actionLabel("Delete", symbol: "trash").foregroundStyle(.red) }
           .disabled(deletionBusy).accessibilityIdentifier("record-focus-delete")
       }
     }.buttonStyle(TormiePressStyle())
