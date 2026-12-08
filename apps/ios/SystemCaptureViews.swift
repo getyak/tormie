@@ -96,9 +96,10 @@ struct SystemCaptureEditor: View {
 
 struct SystemCaptureSettings: View {
   @State private var bridge = SystemCaptureBridge.shared
+  @State private var showingRecorder = false
   var body: some View {
     Section("Quick Capture") {
-      NavigationLink { SystemRecordingView(startImmediately: true) } label: { Label("Record With Screen Locked", systemImage: "mic.circle") }
+      Button("Record voice", systemImage: "mic") { showingRecorder = true }
       NavigationLink {
         List {
           Section("Start where you are") {
@@ -113,6 +114,6 @@ struct SystemCaptureSettings: View {
       if bridge.pendingCount > 0 { LabeledContent("Waiting to sync", value: String(bridge.pendingCount)) }
       if let notice = bridge.notice { Text(notice).font(.footnote).foregroundStyle(.secondary) }
       if let error = bridge.error { Text(error).font(.footnote).foregroundStyle(.secondary) }
-    }
+    }.fullScreenCover(isPresented: $showingRecorder) { SystemRecordingView(startImmediately: true) }
   }
 }

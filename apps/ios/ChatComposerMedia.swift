@@ -76,6 +76,7 @@ struct ChatLocalImage: View {
   var error: String?
   var seeking = false
   private var resumeAfterSeek = false
+  private var needsRewind = false
   private let playbackID = UUID()
   private var requestID = UUID()
   private var seekID = UUID()
@@ -96,7 +97,7 @@ struct ChatLocalImage: View {
     if let timeObserver { player?.removeTimeObserver(timeObserver) }; timeObserver = nil
     stateObserver = nil; itemObserver = nil
     if let endObserver { NotificationCenter.default.removeObserver(endObserver) }; endObserver = nil
-    player?.replaceCurrentItem(with: nil); player = nil
+    player?.replaceCurrentItem(with: nil); player = nil; needsRewind = false
     if let downloadedFile { try? FileManager.default.removeItem(at: downloadedFile) }; downloadedFile = nil
   }
   func prepare(localURL: URL?, durationHint: Double?) async {
@@ -111,10 +112,9 @@ struct ChatLocalImage: View {
     if loading { stop(); return }
     if let player {
       if playing { player.pause(); playing = false; advancing = false }
-      else {
-        if duration > 0, position >= duration - 0.1 { player.seek(to: .zero) }
-        play(player)
-      }
+      else if needsRewind || (duration > 0 && position >= duration) {
+        beginSeek(); resumeAfterSeek = true; seek(to: 0)
+      } else { play(player) }
       return
     }
     guard !loading else { return }
@@ -146,10 +146,11 @@ struct ChatLocalImage: View {
           guard requestID == request else { throw CancellationError() }
         }
         downloadedFile = temporary; player = next
-        timeObserver = next.addPeriodicTimeObserver(forInterval: CMTime(seconds: 0.25, preferredTimescale: 600), queue: .main) { [weak self, weak next] time in
+        timeObserver = next.addPeriodicTimeObserver(forInterval: CMTime(seconds: 0.25, preferredTimescale: 600), queue: .main) { [weak self, weak next] _ in
           Task { @MainActor in
             guard let self, let next, self.player === next else { return }
-            if time.seconds.isFinite, !self.seeking { self.position = max(0, time.seconds) }
+            let current = next.currentTime().seconds
+            if current.isFinite, !self.seeking, !self.needsRewind { self.position = max(0, current) }
             let seconds = next.currentItem?.duration.seconds ?? 0
             if seconds.isFinite, seconds > 0 { self.duration = seconds }
           }
@@ -169,8 +170,12 @@ struct ChatLocalImage: View {
         }
         endObserver = NotificationCenter.default.addObserver(forName: .AVPlayerItemDidPlayToEndTime, object: next.currentItem, queue: .main) { [weak self, weak next] _ in
           Task { @MainActor in
-            guard let self, let next, self.player === next else { return }
-            self.playing = false; self.advancing = false; self.position = self.duration
+            guard let self, let next, self.player === next, !self.seeking,
+              let duration = next.currentItem?.duration.seconds, duration.isFinite,
+              next.currentTime().seconds >= duration - 0.05 else { return }
+            self.playing = false; self.advancing = false
+            self.needsRewind = true; self.position = 0
+            self.beginSeek(); self.seek(to: 0)
           }
         }
         loading = false; play(next)
@@ -193,7 +198,7 @@ struct ChatLocalImage: View {
     else if !loading { toggle(localURL: localURL, client: client, asset: asset, owner: owner, streaming: streaming) }
   }
   func seek(to seconds: Double) {
-    guard duration > 0, seconds.isFinite else { seeking = false; return }
+    guard (seconds == 0 || duration > 0), seconds.isFinite else { seeking = false; return }
     position = min(duration, max(0, seconds))
     // Pre-play scrubbing is useful in local review and on duration-bearing
     // cards; preserve the target until the lazy player is actually created.
@@ -204,7 +209,9 @@ struct ChatLocalImage: View {
       Task { @MainActor in
         guard let self, let player, self.player === player, self.requestID == request, self.seekID == attempt else { return }
         self.seeking = false
-        if completed, resume { self.play(player) }
+        guard completed else { return }
+        self.needsRewind = false
+        if resume { self.play(player) }
       }
     }
   }
@@ -232,6 +239,7 @@ struct ChatAudioPlayer: View {
   var title = "Recording"
   var durationHint: Double? = nil
   var compact = false
+  var showLocalWaveform = false
   @State private var playback = VoicePlayback()
   @State private var seekPosition = 0.0
   @State private var previewing = false
@@ -332,6 +340,15 @@ struct ChatAudioPlayer: View {
   }
   private func loadWaveform() async {
     waveform = nil; waveformUnavailable = false; detailedWaveform = nil; detailCenter = nil
+    if showLocalWaveform, let localURL {
+      let preview = Task.detached(priority: .userInitiated) { try VoiceWaveform.readLocalPreview(localURL) }
+      do {
+        let next = try await withTaskCancellationHandler { try await preview.value } onCancel: { preview.cancel() }
+        if !Task.isCancelled { waveform = next }
+      } catch is CancellationError {}
+      catch { if !Task.isCancelled { waveformUnavailable = true } }
+      return
+    }
     guard waveformsEnabled, let client, let asset, let owner,
       (try? WorkspaceIdentity(baseURL: client.baseURL, userID: owner.userID)) == owner else { return }
     let cacheKey = key + "|" + (asset.sha256 ?? "")

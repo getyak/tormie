@@ -1,5 +1,9 @@
 import Foundation
 
+enum SystemRecordingDestination: String, Codable, Sendable {
+  case notes, chat
+}
+
 /// Consume explicit new-recording intent once; viewing a session never starts one.
 struct SystemRecordingEntry {
   let startImmediately: Bool
@@ -18,7 +22,7 @@ struct SystemRecordingEntry {
 
 struct SystemRecordingState {
   static let maximumDuration: TimeInterval = 3600
-  enum Phase { case idle, preparing, recording, finishing }
+  enum Phase { case idle, preparing, recording, paused, finishing }
   private(set) var phase: Phase = .idle
   private(set) var id: UUID?
   private(set) var account: SystemCaptureAccount?
@@ -30,8 +34,16 @@ struct SystemRecordingState {
     guard self.id == id, phase == .preparing else { return false }
     phase = .recording; return true
   }
+  mutating func pause(id: UUID) -> Bool {
+    guard self.id == id, phase == .recording else { return false }
+    phase = .paused; return true
+  }
+  mutating func resume(id: UUID) -> Bool {
+    guard self.id == id, phase == .paused else { return false }
+    phase = .recording; return true
+  }
   mutating func claimFinish(id: UUID, account: SystemCaptureAccount) -> Bool {
-    guard self.id == id, self.account == account, phase == .recording else { return false }
+    guard self.id == id, self.account == account, phase == .recording || phase == .paused else { return false }
     phase = .finishing; return true
   }
   mutating func completeFinish(id: UUID, account: SystemCaptureAccount) -> Bool {
@@ -39,6 +51,21 @@ struct SystemRecordingState {
     end(); return true
   }
   mutating func end() { phase = .idle; id = nil; account = nil }
+}
+
+struct SystemRecordingClock {
+  private(set) var accumulated: TimeInterval = 0
+  private(set) var runningSince: TimeInterval?
+
+  func elapsed(at now: TimeInterval) -> TimeInterval {
+    accumulated + (runningSince.map { max(0, now - $0) } ?? 0)
+  }
+  mutating func resume(at now: TimeInterval) {
+    if runningSince == nil { runningSince = now }
+  }
+  mutating func pause(at now: TimeInterval) {
+    accumulated = elapsed(at: now); runningSince = nil
+  }
 }
 
 @MainActor enum CaptureMicrophoneGate {

@@ -448,14 +448,19 @@ private struct WorkspaceReadingHeader<Content: View>: View {
   }
 }
 
+private struct SystemRecordingPresentation: Identifiable {
+  let id = UUID()
+  var requestedID: UUID? = nil
+  let startsRecording: Bool
+  var destination: SystemRecordingDestination = .notes
+  var delivery: SystemRecordingDelivery? = nil
+}
+
 struct AccountWorkspace: View {
   @Bindable var store: WorkspaceStore
   @State private var systemCapture = SystemCaptureBridge.shared
   @State private var systemCaptureSheet: SystemCaptureRoute?
-  @State private var showSystemRecording = false
-  @State private var systemVoiceFallback = false
-  @State private var systemRecordingID: UUID?
-  @State private var startSystemRecording = false
+  @State private var systemRecording: SystemRecordingPresentation?
   @State private var reminders = RecordReminders.shared
   @State private var remindedRecord: RecordReminder?
   private var tab: Int { store.onboarding.page ?? 0 }
@@ -503,7 +508,7 @@ struct AccountWorkspace: View {
   private var canSuggestScreenshotShare: Bool {
     tab == 0 && store.identity != nil && !voiceActive && !showingMenu && sheet == nil && editingRecord == nil
       && editingCapture == nil && systemCaptureSheet == nil && remindedRecord == nil
-      && !showSystemRecording && !showCaptureAttachments && !reviewVoice
+      && systemRecording == nil && !showCaptureAttachments && !reviewVoice
       && store.selectedRecord == nil && recordShare == nil
   }
   private var recordsPage: some View {
@@ -538,7 +543,7 @@ struct AccountWorkspace: View {
         .padding(.top, voiceOver ? workspaceHeaderHeight : 0)
     .background(notesCanvas)
     .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) {
-      voicePanelHeight = max(140, $0 - workspaceHeaderHeight - captureDockClearance - 24)
+      voicePanelHeight = max(140, $0 - workspaceHeaderHeight - 24)
     }
     .clipped()
     .overlay(alignment: .bottom) {
@@ -548,9 +553,14 @@ struct AccountWorkspace: View {
         .frame(height: captureDockClearance + 28).allowsHitTesting(false).accessibilityHidden(true)
     }
     .overlay(alignment: .bottom) {
-      captureAccessory.padding(.bottom, captureDockClearance + 8)
+      // Keep the UIKit control mounted until the current press ends.
+      captureDock.padding(.bottom, captureDockBottomPadding)
+        .opacity(voiceActive ? 0 : 1).accessibilityHidden(voiceActive)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: voiceActive)
     }
-    .overlay(alignment: .bottom) { captureDock.padding(.bottom, captureDockBottomPadding) }
+    .overlay(alignment: .bottom) {
+      captureAccessory.padding(.bottom, voiceActive ? 8 : captureDockClearance + 8)
+    }
     .accessibilityElement(children: .contain).accessibilityIdentifier("workspace-records").environment(\.dynamicTypeSize, typeSize)
     .environment(\.beforeOriginalPresentation, stopVoiceForNavigation)
   }
@@ -562,15 +572,19 @@ struct AccountWorkspace: View {
         LiveConversation(store: store, setupAssistant: setupAssistant, isActive: tab == 1, latestRequest: chatLatestRequest, onCapture: { action in
           switch action {
           case .text: sheet = .capture
-          case .voice: sheet = .voice
+          case .voice: openRecorder(destination: .chat)
           case .photo: sheet = .photos
           }
         })
           .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { chatVoiceHeight = max(140, $0 - 100) }
           .safeAreaInset(edge: .bottom, spacing: 0) {
             if !store.selectingMessages {
-              LiveMessageComposer(store: store, chatVoice: chatVoice, setupAssistant: setupAssistant, isActive: tab == 1,
-                maximumVoiceHeight: chatVoiceHeight, resignToken: composerResignToken).padding(.vertical, 8)
+              VStack(spacing: 4) {
+                systemRecordingBanner
+                LiveMessageComposer(store: store, chatVoice: chatVoice, setupAssistant: setupAssistant, isActive: tab == 1,
+                  maximumVoiceHeight: chatVoiceHeight, resignToken: composerResignToken,
+                  openRecorder: { openRecorder(destination: .chat) })
+              }.padding(.vertical, 8)
                 // Opaque, like the records dock: the list viewport reaches the bottom of the
                 // screen, so messages stayed readable through the input bar and in the
                 // home-indicator area below it.
@@ -653,10 +667,10 @@ struct AccountWorkspace: View {
     .sheet(item: $remindedRecord, onDismiss: { reminders.finishOpen(); consumePendingEntry() }) { reminder in
       ReminderOriginalView(store: store, reminder: reminder) { LiveAssetView(client: store.client, asset: $0, identity: store.identity) }
     }
-    .sheet(isPresented: $showSystemRecording, onDismiss: {
-      if systemVoiceFallback { systemVoiceFallback = false; openShortcut(.voice) } else { consumePendingEntry() }
-    }) { SystemRecordingView(requestedID: systemRecordingID, startImmediately: startSystemRecording,
-      foreground: { systemVoiceFallback = true; showSystemRecording = false }) }
+    .fullScreenCover(item: $systemRecording, onDismiss: { consumePendingEntry() }) { presentation in
+      SystemRecordingView(requestedID: presentation.requestedID, startImmediately: presentation.startsRecording,
+        destination: presentation.destination, delivery: presentation.delivery, store: store)
+    }
     .sheet(item: $store.selectedRecord, onDismiss: { consumePendingEntry() }) { record in LiveRecordDetail(store: store, record: record) }
     .sheet(item: $recordShare) { request in
       if request.isCurrent(in: store) {
@@ -875,9 +889,11 @@ struct AccountWorkspace: View {
           } label: {
             Label("New record", systemImage: "square.and.pencil")
           }
-          Button("Record with screen locked", systemImage: "mic.circle") {
-            closeMenu { systemRecordingID = nil; startSystemRecording = true; showSystemRecording = true }
-          }.accessibilityIdentifier("capture-lock-screen-recording")
+          if !SystemRecordingCoordinator.shared.drafts.isEmpty {
+            Button("Saved recordings", systemImage: "waveform") {
+              closeMenu { systemRecording = .init(startsRecording: false) }
+            }
+          }
           if !store.recoverableCaptures.isEmpty {
             Button("Unsent captures", systemImage: "tray") { closeMenu { sheet = .captureDrafts } }
           }
@@ -930,13 +946,16 @@ struct AccountWorkspace: View {
   }
   private func consumeSystemRoute() {
     guard let route = systemCapture.route, sheet == nil, editingRecord == nil,
-      editingCapture == nil, store.selectedRecord == nil, systemCaptureSheet == nil, remindedRecord == nil, !showSystemRecording, !reviewVoice else { return }
+      editingCapture == nil, store.selectedRecord == nil, systemCaptureSheet == nil, remindedRecord == nil, systemRecording == nil, !reviewVoice else { return }
     switch route.mode {
     case .write, .attachment: systemCaptureSheet = route
     case .voice:
       if !voiceActive {
-        systemRecordingID = route.recordingID; startSystemRecording = route.recordingID == nil
-        showSystemRecording = true
+        if let id = route.recordingID {
+          systemRecording = .init(requestedID: id, startsRecording: false)
+        } else {
+          openRecorder()
+        }
       }
       systemCapture.finishRoute()
     case .search: sheet = .search; systemCapture.finishRoute()
@@ -953,7 +972,7 @@ struct AccountWorkspace: View {
   private func consumeReminder() {
     guard let next = reminders.pendingOpen, store.identity?.storageKey == next.account.key,
       sheet == nil, editingRecord == nil, editingCapture == nil, store.selectedRecord == nil,
-      systemCaptureSheet == nil, remindedRecord == nil, !showSystemRecording, !reviewVoice else { return }
+      systemCaptureSheet == nil, remindedRecord == nil, systemRecording == nil, !reviewVoice else { return }
     stopVoiceForNavigation(); remindedRecord = next
   }
   private func headerSymbol(_ symbol: String) -> some View {
@@ -996,8 +1015,8 @@ struct AccountWorkspace: View {
         VoiceRecordingModule(capture: voiceCapture, store: store, cancelArmed: voiceCancelArmed,
           holding: voiceHolding, locked: voiceLocked, maximumHeight: voicePanelHeight, progress: voiceGesture,
           finish: finishVoice, cancel: { handleVoice(.cancel) }, allowAuthorizedOfflineTranscription: true)
-          .frame(maxWidth: 440).padding(.horizontal, 16)
-          .transition(.opacity)
+          .frame(maxWidth: 440).padding(.horizontal, 14)
+          .transition(reduceMotion ? .opacity : .offset(y: 8).combined(with: .opacity))
       } else if SystemRecordingCoordinator.shared.isActive {
         systemRecordingBanner
       } else if let error = voiceCapture.error {
@@ -1013,7 +1032,7 @@ struct AccountWorkspace: View {
     }.animation(reduceMotion ? nil : .smooth(duration: 0.24, extraBounce: 0), value: voiceActive)
   }
   private var systemRecordingBanner: some View {
-    SystemRecordingBanner { systemRecordingID = nil; startSystemRecording = false; showSystemRecording = true }
+    SystemRecordingBanner { systemRecording = .init(startsRecording: false) }
   }
   private func shortcut(_ action: CaptureShortcut) -> some View {
     let voice = action == .voice
@@ -1030,21 +1049,45 @@ struct AccountWorkspace: View {
       .overlay {
         DirectVoiceControl(shortcut: action, active: voiceActive, recording: voiceCapture.recording, action: handleVoice,
           cancelArmed: { voiceCancelArmed = $0 }, holding: { voiceHolding = $0 },
-          progress: { voiceGesture = $0 }, tap: { openShortcut(action) },
-          showsSymbol: false, highlightsOnPress: true, acceptsNewTouches: available)
-          .accessibilityHidden(!available)
+          progress: { voiceGesture = $0 }, tap: { openShortcut(action) }, activation: voice ? .hold : nil,
+          showsSymbol: false, highlightsOnPress: true, acceptsNewTouches: !voiceActive)
+          .accessibilityHidden(voiceActive)
       }
   }
   private func openShortcut(_ action: CaptureShortcut) {
     guard !voiceActive else { return }
     switch action {
     case .write: sheet = .capture
-    case .voice: handleVoice(.start); handleVoice(.lock)
+    case .voice: openRecorder()
     case .add: capturePickerOwner = store.identity; showCaptureAttachments = true
     case .video: sheet = .video
     case .conversation: changePage(1)
     case .search: sheet = .search
     }
+  }
+  private func openRecorder(destination: SystemRecordingDestination = .notes) {
+    let recorder = SystemRecordingCoordinator.shared
+    if recorder.isActive {
+      systemRecording = .init(requestedID: recorder.state.id, startsRecording: false)
+      return
+    }
+    guard let owner = store.identity else { return }
+    let conversation = store.conversationPresentationKey
+    let delivery = SystemRecordingDelivery { draft, original, duration in
+      guard draft.account.origin == owner.origin, draft.account.userID == owner.userID, store.identity == owner else { return false }
+      let capturedAt = ISO8601DateFormatter().string(from: draft.createdAt)
+      switch destination {
+      case .notes:
+        return await store.queueMediaCapture(original, owner: owner, mime: "audio/mp4", id: draft.id,
+          createdAt: capturedAt, timezone: draft.timezone, transcribe: store.transcribeNewVoice && store.canQueueVoiceTranscription,
+          duration: duration)
+      case .chat:
+        guard store.conversationPresentationKey == conversation else { return false }
+        return await store.stageChatMedia(original, mime: "audio/mp4", createdAt: capturedAt,
+          timezone: draft.timezone, recordingID: draft.id, transcribe: store.transcribeChatVoiceOnSend, duration: duration, keepDraft: true)
+      }
+    }
+    systemRecording = .init(startsRecording: true, destination: destination, delivery: delivery)
   }
   private func handleVoice(_ action: VoicePressIntent.Action) {
     switch action {

@@ -15,6 +15,41 @@ extension EnvironmentValues {
   }
 }
 
+extension VoiceWaveform {
+  /// Bound local review work even for an hour-long AAC original. Each bin
+  /// samples a short span of the file, without uploading or rewriting it.
+  nonisolated static func readLocalPreview(_ url: URL) throws -> VoiceWaveform? {
+    let file = try AVAudioFile(forReading: url, commonFormat: .pcmFormatFloat32, interleaved: false)
+    let format = file.processingFormat
+    let frames = file.length
+    guard frames > 0, format.sampleRate > 0, format.channelCount > 0,
+      let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 1024),
+      let samples = buffer.floatChannelData?[0] else { return nil }
+    let count = Int(min(120, frames))
+    var peaks: [Double] = [], rms: [Double] = []
+    for index in 0..<count {
+      try Task.checkCancellation()
+      let start = frames * Int64(index) / Int64(count)
+      let end = frames * Int64(index + 1) / Int64(count)
+      let width = min(Int64(buffer.frameCapacity), end - start)
+      file.framePosition = start + (end - start - width) / 2
+      try file.read(into: buffer, frameCount: AVAudioFrameCount(width))
+      let length = Int(buffer.frameLength)
+      var peak = 0.0, energy = 0.0
+      for frame in 0..<length {
+        let value = Double(samples[frame])
+        peak = max(peak, abs(value))
+        energy += value * value
+      }
+      peaks.append(min(1, peak))
+      rms.append(length == 0 ? 0 : min(1, (energy / Double(length)).squareRoot()))
+    }
+    let duration = Double(frames) / format.sampleRate
+    return VoiceWaveform(schemaVersion: 1, status: "complete", durationSeconds: duration,
+      startSeconds: 0, endSeconds: duration, peaks: peaks, rms: rms)
+  }
+}
+
 /// Each AVFoundation request reads bounded authenticated HTTP ranges. The
 /// synthetic asset URL never contains a bearer token or a service address.
 @MainActor final class AuthenticatedVoiceStream: NSObject, AVAssetResourceLoaderDelegate {

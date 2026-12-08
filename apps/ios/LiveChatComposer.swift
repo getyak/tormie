@@ -9,6 +9,7 @@ struct LiveMessageComposer: View {
   var isActive = true
   var maximumVoiceHeight: CGFloat = 420
   var resignToken = 0
+  var openRecorder: () -> Void
   @Environment(\.colorScheme) private var colorScheme
   @Environment(\.dynamicTypeSize) private var typeSize
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -81,6 +82,10 @@ struct LiveMessageComposer: View {
       if let notice = chatVoice.notice {
         Text(notice).font(.footnote).foregroundStyle(liveInk.opacity(0.65)).fixedSize(horizontal: false, vertical: true)
           .accessibilityIdentifier("chat-voice-notice")
+      }
+      if !chatVoice.active, chatVoice.capture.savedURL != nil {
+        Button("Saved recording", systemImage: "waveform") { focused = false; voice = true }
+          .font(.footnote).frame(minHeight: 44)
       }
       inputBar
         .padding(6)
@@ -173,7 +178,7 @@ struct LiveMessageComposer: View {
     case .photos: photos = true
     case .files: files = true
     case .text: focused = true
-    case .voice: voice = true
+    case .voice: openRecorder()
     case .messageOnly(let text):
       let owner = pickerOwner, context = pickerConversationKey
       Task {
@@ -370,10 +375,10 @@ struct LiveMessageComposer: View {
       DirectVoiceControl(active: chatVoice.active, recording: chatVoice.capture.recording,
         action: { chatVoice.handle($0, store: store) }, cancelArmed: { chatVoice.cancelArmed = $0 },
         holding: { chatVoice.holding = $0 }, progress: { chatVoice.progress = $0 },
-        tap: { focused = false; chatVoice.handsFree(store) }, activation: .hold,
+        tap: { focused = false; openRecorder() }, activation: .hold,
         interrupted: { chatVoice.interrupt() }, symbolTint: colorScheme == .dark ? .black : .white,
         label: chatVoice.active ? "Send recording" : "Record a voice message",
-        hint: "Hold and release to send. Slide up to lock or left to cancel. Tap to record hands-free.", identifier: "chat-voice")
+        hint: "Tap to record an attachment. Hold and release to send. Slide up to lock or left to cancel.", identifier: "chat-voice")
         .frame(width: 44, height: 44).background(liveGreen, in: Circle())
         .disabled(busy || !isActive || (!chatVoice.active && !store.canRecordChatVoice))
     } else { sendButton }
