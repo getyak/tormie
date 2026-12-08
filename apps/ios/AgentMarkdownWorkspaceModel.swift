@@ -335,7 +335,7 @@ struct MarkdownArchive: Codable, Sendable, FileDocument {
         ]))
         workspace = response.workspace
         self.draft = nil
-        status = remove ? "File removed." : "File saved."
+        status = remove ? (markdownRoots.contains(draft.path) ? "File reset." : "File removed.") : "File saved."
         if refreshLists { await reloadLists() }
       } catch let conflict as ServiceRequestError where conflict.status == 409 {
         try await fetch()

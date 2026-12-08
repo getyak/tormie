@@ -41,7 +41,7 @@ struct AgentTaskEditor:View {
     if let error=model.error{Text(error).font(.footnote).foregroundStyle(.red)}
    }.disabled(model.busy).navigationTitle(value.expectedVersion==0 ? "New task":"Edit task").navigationBarTitleDisplayMode(.inline)
     .toolbar{ToolbarItem(placement:.cancellationAction){Button("Cancel"){dismiss()}.disabled(model.busy)};ToolbarItem(placement:.confirmationAction){Button(model.busy ? "Saving…":"Save"){Task{if await model.saveTask(value){dismiss()}}}.disabled(model.busy||value.title.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty||value.prompt.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty).accessibilityIdentifier("agent-task-save")}}
-  }.tint(liveInk).interactiveDismissDisabled(model.busy)
+  }.tint(liveGreen).interactiveDismissDisabled(model.busy)
  }
 }
 struct AgentTimeZonePicker:View {

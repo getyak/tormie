@@ -118,7 +118,7 @@ struct VideoDiarySheet: View {
       player?.pause(); work?.cancel()
       if cameraOwner != owner || !camera, let lease = cameraLease { CaptureMicrophoneGate.release(lease); cameraLease = nil }
     }
-    .tint(liveInk)
+    .tint(liveGreen)
     // The panel holds two buttons and a footnote, so a full-height sheet left most of the
     // screen empty. It opens at its measured height and still expands for drafts and playback.
     .presentationDetents([.height(contentHeight + 54), .large]).presentationDragIndicator(.visible)

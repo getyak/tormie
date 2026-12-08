@@ -34,7 +34,7 @@ struct AgentSpaceEditorSheet:View {
       ToolbarItem(placement:.cancellationAction){Button("Cancel"){dismiss()}.disabled(model.busy)}
       ToolbarItem(placement:.confirmationAction){Button(model.busy ? "Saving…":"Save"){Task{await save()}}.disabled(model.busy || !valid).accessibilityIdentifier("agent-editor-save")}
      }
-   }.tint(liveInk).interactiveDismissDisabled(model.busy)
+   }.tint(liveGreen).interactiveDismissDisabled(model.busy)
     .sheet(isPresented:$chooseSource){if let store{LiveSearch(store:store,epoch:store.connectionOwnerEpoch,destination:.choose{record in
      var reference=record.reference;reference.quote=String(record.text.prefix(400))
      if !memory.sources.contains(where:{$0.contextKey==reference.contextKey})&&memory.sources.count<4{memory.sources.append(reference)}
@@ -42,7 +42,7 @@ struct AgentSpaceEditorSheet:View {
     })}}
   }
  }
- private var title:String {switch target{case .profile:"Agent";case .soul:"Soul";case .prompt:"Prompt";case .memory:"Memory";case .skill:"Skill";case .link:"Link";case .task:"Task";case .newAgent:"New agent"}}
+ private var title:String {switch target{case .profile:"Agent";case .soul:"Soul";case .prompt:"Prompt";case .memory:"Memory";case .skill:"Skill";case .link:"Link";case .task:"Task";case .newAgent:"New Agent"}}
  private var valid:Bool {switch target{
  case .profile:return !profile.name.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty
  case .memory:return !memory.text.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty

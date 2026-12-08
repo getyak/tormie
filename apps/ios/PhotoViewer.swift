@@ -24,7 +24,7 @@ struct PhotoViewer: View {
       ZoomablePhoto(image: image).ignoresSafeArea(edges: .bottom)
         .navigationTitle("Photo").navigationBarTitleDisplayMode(.inline)
         .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
-    }.tint(liveInk)
+    }.tint(liveGreen)
   }
 }
 
