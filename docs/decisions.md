@@ -1,5 +1,9 @@
 # Decisions
 
+## 2026-12-08 — Agent organization for new Library entries
+
+The owner requested that Tormie decide which Library entries a new text note supports. The background organizer uses the account's configured AI provider after the owner enables it in Library settings. The service verifies the organizer's exact source quotes before publication. The original saves independently, and the organizer can return zero entries.
+
 ## 2026-11-28 — One harness for Tormie insights and chat
 
 The owner requested the DeepSeek Harness integration for Notes search Ask AI, saved-card insights and conversation, and the built-in Tormie sidebar chat. The built-in Agent defaults to all first-party note tools and access to the owner's library for new and existing accounts without a saved grant. Saved grants and conversation-only settings take precedence. DSH can call the metadata-only note count directly under the same account grant. AI processing still requires its account consent and a deliberate request or the existing capture preference. A collection write keeps exact review and receipts. Search drafts remain editable before sending, and card threads retain their original saved versions. See the [runtime and acceptance plan](superpowers/plans/2026-11-28-tormie-harness-rebuild.md).

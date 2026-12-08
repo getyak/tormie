@@ -27,15 +27,18 @@ export async function libraryRoute(library, request, response, context) {
 
   if (path === '/library/settings') {
     sessionOnly(session);
-    if (method === 'GET') return send(200, library.settings(user));
+    if (method === 'GET') return send(200, library.settingsView(user));
     if (method === 'PATCH') {
       const input = await data(request, 2048);
       requireLive();
-      const fields = Object.entries(input);
-      if (!fields.length || fields.some(([name,value]) => !['enabled','agent_read_enabled'].includes(name) || typeof value !== 'boolean')) {
+      const { disclosure_version, ...settings } = input;
+      const fields = Object.entries(settings);
+      if (!fields.length || fields.some(([name,value]) => !['enabled','agent_read_enabled'].includes(name) || typeof value !== 'boolean')
+        || (disclosure_version !== undefined && (settings.enabled !== true || typeof disclosure_version !== 'string'))) {
         fail(400, 'invalid_library_input', 'Choose a Library setting to update.');
       }
-      return send(200, library.setSettings(user, input));
+      library.setSettings(user, input);
+      return send(200, library.settingsView(user));
     }
   }
   if (path === '/library/captures' && method === 'POST') {
@@ -43,7 +46,8 @@ export async function libraryRoute(library, request, response, context) {
     const input = await data(request);
     requireLive();
     if ((input.kind && input.kind !== 'text') || input.assets?.length) fail(400, 'invalid_library_capture', 'Library capture supports original text. Save media through Notes.');
-    const result = library.capture(user, input, requireKey(key(request)), { ownerView });
+    const canOrganize = ownerView || libraryReadScopes.every(value => session.scopes.includes(value));
+    const result = library.capture(user, input, requireKey(key(request)), { ownerView, canOrganize });
     return send(201, result);
   }
   if (path === '/library/search' && method === 'POST') {

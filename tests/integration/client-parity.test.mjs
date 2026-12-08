@@ -9,7 +9,9 @@ import { randomUUID, createHash } from 'node:crypto';
 import { chromium, webkit } from 'playwright';
 import { createApplication } from '../../server/http.mjs';
 import { configuration } from '../../server/config.mjs';
+import { libraryOrganizer } from '../../server/library-organizer.mjs';
 import { createPreviewServer, closePreviewServer } from '../../scripts/serve.mjs';
+import { libraryAgentFetch } from '../fixtures/library-agent.mjs';
 
 // Independent acceptance: real service, actual shipping entrypoints, native-helper
 // child, persistent browser profiles. Every account/original is synthetic.
@@ -26,7 +28,14 @@ const artifactRoot = resolve(process.env.TORMIE_PARITY_EVIDENCE_DIR || '.local/p
 
 test('synthetic integrated Web ↔ Mac account workspace acceptance ('+engineName+')', {timeout:300000}, async t => {
   const directory=await mkdtemp(join(tmpdir(),'tormie-client-parity-'));
-  const app=createApplication({config:configuration({TORMIE_DATA_DIR:join(directory,'service'),TORMIE_AI_PROVIDER:'none'})});
+  const config=configuration({
+    TORMIE_DATA_DIR:join(directory,'service'), TORMIE_AI_PROVIDER:'deepseek',
+    DEEPSEEK_API_KEY:'synthetic-key', DEEPSEEK_BASE_URL:'https://model.example.invalid'
+  });
+  const organize=libraryOrganizer(config.ai,libraryAgentFetch);
+  // Conversation parity uses save-only Chat. Install the synthetic organizer in its own step.
+  config.ai.enabled=false;
+  const app=createApplication({config,fetchImpl:libraryAgentFetch});
   const server=createPreviewServer({application:app});await new Promise(r=>server.listen(0,'127.0.0.1',r));
   const origin='http://127.0.0.1:'+server.address().port;
   const accounts=[];for(const email of ['parity-a@example.invalid','parity-b@example.invalid']){
@@ -282,6 +291,11 @@ test('synthetic integrated Web ↔ Mac account workspace acceptance ('+engineNam
     const recovered=await webContext.newPage();try{await recovered.goto(origin);await recovered.locator('[data-capture-ready][data-editor-ready="true"]').waitFor();await recovered.locator('.desktop-other-drafts > summary').click();await recovered.getByRole('button',{name:'Find other drafts',exact:true}).click();await recovered.getByRole('button',{name:'Recover this draft',exact:true}).click();await recovered.getByText('Recovered copy on this device · not sent. The earlier draft is kept.',{exact:true}).waitFor();await recovered.locator('[data-capture-save]').click();await recovered.getByText('Saved to your account.',{exact:true}).waitFor();const saved=await waitUntil(async()=>(await api('/records')).records.find(record=>record.text==='  Synthetic recovered Web tab 中文  '),Boolean,'recovered tab original');assert.equal(saved.assets.length,1);const bytes=await fetch(origin+'/api/v1/assets/'+saved.assets[0].id,{headers:{Authorization:'Bearer '+accounts[0].access_token,'X-Tormie-User-ID':accounts[0].user.id}});assert.deepEqual(Buffer.from(await bytes.arrayBuffer()),fileBytes);}finally{await recovered.close();}
   });
   await step('Web and Mac open the same organized film and exact original from Library',async()=>{
+    app.library.organize=organize;
+    const {disclosure}=await api('/privacy');
+    await api('/privacy',{method:'PUT',body:{ai_processing:true,voice_transcription:false,disclosure_version:disclosure.version}});
+    const {organization:settings}=await api('/library/settings');
+    await api('/library/settings',{method:'PATCH',body:{enabled:true,disclosure_version:settings.disclosure_version}});
     const original='Tonight I watched The Shared Lighthouse.';
     const {record}=await api('/library/captures',{method:'POST',body:{text:original}});
     const {organization}=await waitUntil(()=>api('/library/records/'+record.id+'/organization'),

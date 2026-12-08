@@ -14,7 +14,7 @@ Visit the [Tormie website](https://tormie.com/) for the product and download opt
 
 - Capture text, recordings, photos and files to this Mac first. Note edits, including attachment changes, are saved locally and synchronize in the background. If another device has already changed a note, Tormie keeps your edit for review alongside the newer saved version.
 - Open and search downloaded Notes and recent Library entries while the workspace refreshes. Previously opened originals, available image previews and the recent Main chat page can be read offline with a previously verified, unexpired session. Content this Mac has yet to download needs a connection.
-- Open the exact saved version behind a reference. Background synchronization preserves original wording and media and does not invoke an Agent or transcription. See the [macOS workspace guide](apps/macos-prototype/README.md#sign-in-and-synchronize).
+- Open the exact saved version behind a reference. Synchronization preserves original wording and media. Library settings can enable Tormie's separate organization pass for newly saved text notes. See the [macOS workspace guide](apps/macos-prototype/README.md#sign-in-and-synchronize).
 
 ## Public website
 

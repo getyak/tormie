@@ -488,8 +488,17 @@ private struct LibraryOrganizationSettings: View {
       List {
         Section {
           if let settings {
-            Toggle("Organize new notes", isOn: Binding(get: { settings.enabled }, set: { value in Task { await save(.organization, enabled: value) } }))
-              .disabled(saving)
+            Toggle(isOn: Binding(get: { settings.enabled }, set: { value in Task { await save(.organization, enabled: value) } })) {
+              VStack(alignment: .leading, spacing: 4) {
+                Text(settings.organization == nil ? "Organize new notes" : "Organize new text notes with Tormie")
+                if let organization = settings.organization {
+                  Text(organizationDetail(organization))
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                }
+              }
+            }
+            .disabled(saving || (!settings.enabled && settings.organization.map { !$0.supported || !$0.aiAllowed } == true))
             if let agentReadEnabled = settings.agentReadEnabled {
               Toggle("Use Library in Agent replies", isOn: Binding(get: { agentReadEnabled }, set: { value in Task { await save(.agentReplies, enabled: value) } }))
                 .disabled(saving)
@@ -517,12 +526,19 @@ private struct LibraryOrganizationSettings: View {
     }
   }
 
+  private func organizationDetail(_ organization: LibrarySettings.Organization) -> String {
+    guard organization.supported else { return "Library organization needs an AI provider." }
+    guard organization.aiAllowed else { return "Allow AI processing in Privacy to use Library organization." }
+    return "Tormie sends text from new notes to \(organization.provider) to find Library entries."
+  }
+
   private func save(_ preference: LibrarySettings.Preference, enabled: Bool) async {
     guard let client = access.client, !saving else { return }
     saving = true; error = nil
     defer { saving = false }
     do {
-      let settings = try await client.setLibraryPreference(preference, enabled: enabled)
+      let disclosure = preference == .organization && enabled ? settings?.organization?.disclosureVersion : nil
+      let settings = try await client.setLibraryPreference(preference, enabled: enabled, disclosureVersion: disclosure)
       try access.checkCurrent()
       self.settings = settings
     } catch { if !Task.isCancelled, access.isCurrent { self.error = "The service didn’t confirm the new setting." } }

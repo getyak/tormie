@@ -172,12 +172,16 @@ export function createAccountSettings({ root, request, getIdentity, drafts, link
     const updateLibrary = field => act(async token=>{
       if(typeof libraryState.enabled!=='boolean'||!libraryAvailable())return;
       const next=!libraryState[field];
+      const body={[field]:next};
+      if(field==='enabled'&&next&&libraryState.organization){
+        body.disclosure_version=libraryState.organization.disclosure_version;
+      }
       try {
-        const result=await call('/library/settings',{method:'PATCH',body:{[field]:next}},token);
+        const result=await call('/library/settings',{method:'PATCH',body},token);
         if(result[field]!==next)throw new Error('The Library setting was not confirmed.');
         libraryState={...libraryState,...result,loading:false,error:''};status('Saved.');
       } catch {
-        if(valid(token)){await loadLibrary();if(valid(token))status('The change was not confirmed.','error');}
+        if(valid(token)){await loadLibrary();if(valid(token))status(error.message||'The change was not confirmed.','error');}
       }
     });
     bind('[data-library-organize]','click',()=>updateLibrary('enabled'));
@@ -430,7 +434,8 @@ export function createAccountSettings({ root, request, getIdentity, drafts, link
     try {
       const result=await call('/library/settings',{},token);
       if(typeof result.enabled!=='boolean')throw new Error('Invalid Library setting.');
-      if(valid(token))libraryState={enabled:result.enabled,agent_read_enabled:result.agent_read_enabled===true,loading:false,error:''};
+      if(valid(token))libraryState={enabled:result.enabled,agent_read_enabled:result.agent_read_enabled===true,
+        organization:result.organization,loading:false,error:''};
     } catch {
       if(valid(token))libraryState={enabled:null,loading:false,error:'Library settings could not load.'};
     }

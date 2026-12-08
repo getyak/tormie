@@ -130,7 +130,9 @@ test('narrow Library browses collections, opens the cited revision and shares on
   const person = { id: randomUUID(), type: 'person', name: 'Synthetic Ada', revision: 1 };
   const summary = 'Watched Synthetic Glass River at sunset.';
   const previous = 'Watched it at sunset. Private note that belongs only to the original.';
-  let selectedEntry, enabled = true;
+  let selectedEntry, enabled = false;
+  const settingsWrites = [];
+  const organization = { supported:true, ai_allowed:true, provider:'Synthetic model', disclosure_version:'synthetic-v1' };
   const searches = [];
   const { page } = await libraryWorkspace(t, { width: 390, height: 844 }, async ({ context, records }) => {
     const record = records[0];
@@ -153,8 +155,12 @@ test('narrow Library browses collections, opens the cited revision and shares on
       entity: film, entries: [selectedEntry], next_cursor: null
     } }));
     await context.route('**/api/v1/library/settings', route => {
-      if (route.request().method() === 'PATCH') enabled = route.request().postDataJSON().enabled;
-      return route.fulfill({ json: { enabled } });
+      if (route.request().method() === 'PATCH') {
+        const body = route.request().postDataJSON();
+        settingsWrites.push(body);
+        enabled = body.enabled;
+      }
+      return route.fulfill({ json: { enabled, organization } });
     });
   });
   await openLibrary(page);
@@ -190,12 +196,15 @@ test('narrow Library browses collections, opens the cited revision and shares on
   await page.getByRole('button', { name: 'Back', exact: true }).click();
   await page.getByRole('button', { name: 'Library', exact: true }).click();
   await page.getByRole('button', { name: 'Library settings', exact: true }).click();
-  const toggle = page.getByRole('switch', { name: 'Automatically organize new text notes' });
+  const toggle = page.getByRole('switch', { name: 'Organize new text notes with Tormie' });
   await toggle.waitFor();
-  assert.equal(await toggle.getAttribute('aria-checked'), 'true');
+  assert.equal(await toggle.getAttribute('aria-checked'), 'false');
+  await page.getByText('Tormie sends text from new notes to Synthetic model to find Library entries.').waitFor();
+  await toggle.click();
+  await page.waitForFunction(() => document.querySelector('[data-library-organize]')?.getAttribute('aria-checked') === 'true');
   await toggle.click();
   await page.waitForFunction(() => document.querySelector('[data-library-organize]')?.getAttribute('aria-checked') === 'false');
-  assert.equal(enabled, false);
+  assert.deepEqual(settingsWrites, [{enabled:true,disclosure_version:'synthetic-v1'}, {enabled:false}]);
 });
 
 test('a Library change link displays the proposal and only then confirms with a stable key', async t => {

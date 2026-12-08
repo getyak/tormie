@@ -10,7 +10,10 @@ import { configuration } from '../../server/config.mjs';
 
 test('Notes revision acknowledges only the same owned scope and still returns new pages after an edit', async t => {
   const directory = mkdtempSync(join(tmpdir(), 'tormie-notes-revision-'));
-  const config = configuration({ TORMIE_DATA_DIR: directory });
+  const config = configuration({
+    TORMIE_DATA_DIR: directory, TORMIE_AI_PROVIDER: 'deepseek',
+    DEEPSEEK_API_KEY: 'synthetic-key', DEEPSEEK_BASE_URL: 'https://model.example.invalid'
+  });
   let app = createApplication({ config, startBackgroundWork: false });
   const server = createServer((request, response) => app.handle(request, response));
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
@@ -60,7 +63,10 @@ test('Notes revision acknowledges only the same owned scope and still returns ne
   assert.equal((await read({ ...scope, if_revision: page.notes_revision }, scopedToken)).body.notes_revision, undefined);
   assert.equal((await read({ ...scope, include_replies: 'true', if_revision: page.notes_revision })).body.unchanged, undefined);
   assert.equal((await read({ ...scope, if_revision: 'invalid' })).status, 400);
-  app.library.queue(user, first);
+  const disclosure_version = app.store.privacy.disclosure().version;
+  app.store.privacy.update(user, { ai_processing: true, voice_transcription: false, disclosure_version });
+  app.library.setSettings(user, { enabled: true, disclosure_version });
+  app.library.queue(user, first, app.library.organizationConsent(user));
   const { body: queued } = await read({ ...scope, if_revision: page.notes_revision });
   assert.equal(queued.records[0].library_organization.status, 'queued');
   app.library.claim();
