@@ -181,20 +181,13 @@ struct MarkdownEditor: UIViewRepresentable {
   }
   func undo() { view?.undoManager?.undo(); refresh() }
   func redo() { view?.undoManager?.redo(); refresh() }
-  @discardableResult func insert(_ value: String) -> Bool {
-    guard let view, view.markedTextRange == nil, let range = Range(view.selectedRange, in: view.text),
-      view.text.utf8.count - view.text[range].utf8.count + value.utf8.count <= 256_000 else { return false }
-    view.becomeFirstResponder(); view.insertText(value); return true
-  }
   func wrap(_ prefix: String, _ suffix: String = "") {
-    guard let view, view.markedTextRange == nil, let range = Range(view.selectedRange, in: view.text) else { return }
-    let selected = String(view.text[range])
-    let start = view.selectedRange.location
-    // Leaving the words selected lets the same control be tapped again to undo it.
-    if insert(prefix + selected + suffix) {
-      view.selectedRange = NSRange(location: start + prefix.utf16.count, length: selected.utf16.count)
-      refresh()
-    }
+    guard let view, view.markedTextRange == nil,
+      let range = Range(view.selectedRange, in: view.text) else { return }
+    let selection = view.selectedRange
+    let replacement = prefix + String(view.text[range]) + suffix
+    replace(selection, with: replacement, selecting: NSRange(
+      location: selection.location + prefix.utf16.count, length: selection.length))
   }
   /// Applies the format, or removes it when the selection already sits inside that markup.
   func toggle(_ format: Format) {
@@ -203,9 +196,9 @@ struct MarkdownEditor: UIViewRepresentable {
     let selection = WritingEditorControl.clamped(view.selectedRange, in: ns)
     view.becomeFirstResponder()
     if let pattern = Self.linePatterns[format], let marker = Self.lineMarkers[format] {
-      toggleLine(view, ns: ns, selection: selection, pattern: pattern, marker: marker)
+      toggleLine(ns, selection: selection, pattern: pattern, marker: marker)
     } else {
-      toggleInline(view, ns: ns, selection: selection, format: format)
+      toggleInline(ns, selection: selection, format: format)
     }
     refresh()
   }
@@ -269,7 +262,7 @@ struct MarkdownEditor: UIViewRepresentable {
     }
     return result
   }
-  private func toggleInline(_ view: UITextView, ns: NSString, selection: NSRange, format: Format) {
+  private func toggleInline(_ ns: NSString, selection: NSRange, format: Format) {
     let delimiters = format == .bold ? "**" : (format == .italic ? "*" : "`")
     let width = delimiters.utf16.count
     let kind: WritingSpan.Kind = format == .bold ? .strong : (format == .italic ? .emphasis : .code)
@@ -287,13 +280,13 @@ struct MarkdownEditor: UIViewRepresentable {
     }
     guard !edits.isEmpty else {
       if selection.length == 0, let empty = WritingEditorControl.emptyMarkup(ns, at: selection.location), empty.format == format {
-        apply([Edit(range: empty.range, replacement: "")], to: view, source: ns, selection: selection)
+        apply([Edit(range: empty.range, replacement: "")], source: ns, selection: selection)
       } else { wrap(delimiters, delimiters) }
       return
     }
-    apply(edits, to: view, source: ns, selection: selection)
+    apply(edits, source: ns, selection: selection)
   }
-  private func toggleLine(_ view: UITextView, ns: NSString, selection: NSRange, pattern: NSRegularExpression, marker: String) {
+  private func toggleLine(_ ns: NSString, selection: NSRange, pattern: NSRegularExpression, marker: String) {
     let lines = WritingEditorControl.lines(of: ns, in: ns.paragraphRange(for: selection))
     let matches = lines.map { pattern.firstMatch(in: $0.text, range: NSRange(location: 0, length: $0.range.length))?.range(at: 1) }
     let removing = matches.allSatisfy { $0 != nil }
@@ -308,18 +301,17 @@ struct MarkdownEditor: UIViewRepresentable {
         edits.append(Edit(range: NSRange(location: line.range.location + indent, length: 0), replacement: marker))
       }
     }
-    apply(edits, to: view, source: ns, selection: selection)
+    apply(edits, source: ns, selection: selection)
   }
   private struct Edit {
     let range: NSRange
     let replacement: String
   }
-  /// Submit a single UIKit edit so validation and Undo cover the entire formatting action.
-  private func apply(_ edits: [Edit], to view: UITextView, source: NSString, selection: NSRange) {
+  /// Submit a single replacement so validation and Undo cover the entire formatting action.
+  private func apply(_ edits: [Edit], source: NSString, selection: NSRange) {
     let ordered = edits.sorted { $0.range.location < $1.range.location }
     guard let first = ordered.first, let last = ordered.last else { return }
     let extent = NSUnionRange(first.range, last.range)
-    let original = source.substring(with: extent)
     var replacement = ""
     var cursor = extent.location
     for edit in ordered {
@@ -328,9 +320,6 @@ struct MarkdownEditor: UIViewRepresentable {
       replacement += edit.replacement
       cursor = NSMaxRange(edit.range)
     }
-    let originalBytes = (source as String).utf8.count
-    let resultingBytes = originalBytes - original.utf8.count + replacement.utf8.count
-    guard resultingBytes <= max(256_000, originalBytes) else { return }
     func mapped(_ location: Int) -> Int {
       var result = location
       for edit in ordered where edit.range.location <= location {
@@ -338,10 +327,24 @@ struct MarkdownEditor: UIViewRepresentable {
       }
       return result
     }
-    view.selectedRange = extent
-    if replacement.isEmpty { view.deleteBackward() } else { view.insertText(replacement) }
     let start = mapped(selection.location), end = mapped(NSMaxRange(selection))
-    view.selectedRange = Self.clamped(NSRange(location: start, length: end - start), in: view.text as NSString)
+    replace(extent, with: replacement, selecting: NSRange(location: start, length: end - start))
+  }
+  private func replace(_ range: NSRange, with value: String, selecting selection: NSRange) {
+    guard let view, view.markedTextRange == nil, let sourceRange = Range(range, in: view.text) else { return }
+    let previous = String(view.text[sourceRange])
+    let previousSelection = view.selectedRange
+    let originalBytes = view.text.utf8.count
+    let resultingBytes = originalBytes - previous.utf8.count + value.utf8.count
+    let undo = view.undoManager
+    guard undo?.isUndoing == true || undo?.isRedoing == true || resultingBytes <= max(256_000, originalBytes) else { return }
+    let inverse = NSRange(location: range.location, length: value.utf16.count)
+    // Register a toolbar edit separately from UIKit's coalesced keyboard typing.
+    undo?.registerUndo(withTarget: self) { $0.replace(inverse, with: previous, selecting: previousSelection) }
+    view.textStorage.replaceCharacters(in: range, with: value)
+    view.selectedRange = Self.clamped(selection, in: view.text as NSString)
+    view.delegate?.textViewDidChange?(view)
+    refresh()
   }
 }
 
