@@ -12,7 +12,7 @@ const commit = 'a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4';
 const skillText = '---\nname: pdf\ndescription: Synthetic skill\n---\n\nRead references/guide.md and run scripts/build.sh.\n';
 const hash = value => createHash('sha256').update(value).digest('hex');
 
-function fixture(t, { raw = skillText, advertise = true } = {}) {
+function fixture(t, { raw = skillText, advertise = true, rawBlocked = false, contentsBlocked = false } = {}) {
   const directory = mkdtempSync(join(tmpdir(), 'tormie-link-import-'));
   const store = new Store(directory);
   const skills = new SkillLibrary(store);
@@ -22,8 +22,9 @@ function fixture(t, { raw = skillText, advertise = true } = {}) {
     const href = String(url);
     seen.push(href);
     if (href.includes('/info/refs')) return advertise ? new Response('001e# service=git-upload-pack\n0000' + commit + ' refs/heads/main\n', { status: 200 }) : new Response('missing', { status: 404 });
+    if (href.includes('/contents/')) { if (contentsBlocked) throw new Error('connect ECONNRESET'); return new Response(raw, { status: 200 }); }
     if (href.startsWith('https://api.github.com/')) return Response.json([{ sha: commit }]);
-    if (href.startsWith('https://raw.githubusercontent.com/')) return new Response(raw, { status: 200 });
+    if (href.startsWith('https://raw.githubusercontent.com/')) { if (rawBlocked) throw new Error('connect ECONNRESET'); return new Response(raw, { status: 200 }); }
     return new Response('missing', { status: 404 });
   };
   const link = createLinkImport({ config: { connections: { test_network: { allow_loopback: true } } }, fetchImpl, skills, previewMCP: async url => ({ url, tools: [{ name: 'read_wiki_structure', inputSchema: { type: 'object' } }] }) });
@@ -31,6 +32,23 @@ function fixture(t, { raw = skillText, advertise = true } = {}) {
   return { link, skills, user, seen };
 }
 const skillURL = 'https://github.com/anthropics/skills/blob/main/skills/pdf/SKILL.md';
+
+test('a host that cannot reach the raw file reads the same pinned bytes from the contents API', async t => {
+  const f = fixture(t, { rawBlocked: true });
+  const preview = await f.link.preview({ url: skillURL });
+  assert.equal(preview.kind, 'skill');
+  assert.equal(preview.source.commit, commit);
+  assert.equal(preview.source.content_hash, hash(skillText));
+  assert.equal(preview.text, skillText);
+  assert.ok(f.seen.some(href => href.includes('/contents/')), 'the pinned file was read from the contents API');
+  const imported = await f.link.importSkill(f.user, { url: preview.url, commit: preview.source.commit, content_hash: preview.source.content_hash }, 'import-fallback');
+  assert.equal(imported.provenance.content_hash, hash(skillText));
+});
+
+test('a source that cannot be reached at all says why instead of failing internally', async t => {
+  const f = fixture(t, { rawBlocked: true, contentsBlocked: true });
+  await assert.rejects(f.link.preview({ url: skillURL }), { status: 502, code: 'link_import_unavailable' });
+});
 
 test('a page previews as a reference and nothing is stored', async t => {
   const f = fixture(t);

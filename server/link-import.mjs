@@ -80,8 +80,15 @@ export function missingDependencies(text) {
 export function createLinkImport({ config = {}, fetchImpl, skills, previewMCP }) {
   const network = connectionNetwork({ ...config.connections, managed_endpoint: undefined }, config.connections?.test_network ? fetchImpl : undefined);
 
-  async function readText(url) {
-    const response = await network.fetch(url, { headers: { accept: 'text/plain, application/json', 'user-agent': AGENT } });
+  /** A transport failure is not an internal error: the source could not be
+   * reached, which the caller can act on. A boundary refusal stays itself. */
+  async function fetchSource(url, headers) {
+    try { return await network.fetch(url, { headers }); }
+    catch (error) { if (error?.status) throw error; fail(502, 'link_import_unavailable', 'The public source could not be reached. Try again later.'); }
+  }
+
+  async function readText(url, accept = 'text/plain, application/json') {
+    const response = await fetchSource(url, { accept, 'user-agent': AGENT });
     if (!response.ok) fail(response.status === 404 ? 404 : 502, 'link_import_unavailable', response.status === 404 ? 'That public file is not available.' : 'The public source could not be read.');
     const bytes = new Uint8Array(await response.arrayBuffer());
     let text;
@@ -109,7 +116,7 @@ export function createLinkImport({ config = {}, fetchImpl, skills, previewMCP })
     const advertised = forceAPI ? null : await advertisedCommit({ owner: repositoryOwner, repository, ref });
     if (advertised) return advertised;
     const query = new URLSearchParams({ path, sha: ref, per_page: '1' });
-    const response = await network.fetch(`https://api.github.com/repos/${repositoryOwner}/${repository}/commits?${query}`, { headers: { accept: 'application/vnd.github+json', 'user-agent': AGENT } });
+    const response = await fetchSource(`https://api.github.com/repos/${repositoryOwner}/${repository}/commits?${query}`, { accept: 'application/vnd.github+json', 'user-agent': AGENT });
     if (!response.ok) fail(502, 'link_import_unavailable', response.status === 403 ? 'GitHub is rate limiting this machine. Try again later.' : 'The public commit for this file could not be read.');
     let commits;
     try { commits = await response.json(); } catch { fail(502, 'link_import_unavailable', 'The public commit for this file could not be read.'); }
@@ -119,18 +126,28 @@ export function createLinkImport({ config = {}, fetchImpl, skills, previewMCP })
   }
 
   const rawURL = (source, commit) => `https://raw.githubusercontent.com/${source.owner}/${source.repository}/${commit}/${source.path}`;
+  const contentsURL = (source, commit) => `https://api.github.com/repos/${source.owner}/${source.repository}/contents/${source.path.split('/').map(encodeURIComponent).join('/')}?ref=${commit}`;
+
+  /** The pinned file, read at its raw URL. A host that cannot reach
+   * raw.githubusercontent.com reads the same bytes from the contents API at the
+   * same commit; an absent file stays absent, so the caller can still retry a
+   * tag that points at a tag object. */
+  async function readPinned(source, commit) {
+    try { return await readText(rawURL(source, commit)); }
+    catch (error) { if (error?.status === 404) throw error; return await readText(contentsURL(source, commit), 'application/vnd.github.raw'); }
+  }
 
   async function skillPreview(url, source) {
     let commit = await resolveCommit(source);
     let raw = rawURL(source, commit);
     let file;
-    try { file = await readText(raw); }
+    try { file = await readPinned(source, commit); }
     catch (error) {
       // An advertised tag can point at a tag object rather than its commit.
       if (error.code !== 'link_import_unavailable' || error.status !== 404 || /^[a-f0-9]{40}$/.test(source.ref)) throw error;
       commit = await resolveCommit(source, true);
       raw = rawURL(source, commit);
-      file = await readText(raw);
+      file = await readPinned(source, commit);
     }
     const { bytes, text, hash } = file;
     if (bytes.byteLength > MAX_SKILL_BYTES) fail(413, 'skill_source_too_large', `Keep SKILL.md within ${MAX_SKILL_BYTES} bytes.`);
@@ -170,7 +187,7 @@ export function createLinkImport({ config = {}, fetchImpl, skills, previewMCP })
       const source = parseSkillURL(input.url);
       if (!source || typeof input.commit !== 'string' || !/^[a-f0-9]{40}$/.test(input.commit) || typeof input.content_hash !== 'string' || !/^[a-f0-9]{64}$/.test(input.content_hash)) fail(400, 'invalid_skill_source', 'Confirm the exact previewed commit and content hash.');
       const raw = rawURL(source, input.commit);
-      const { bytes, text, hash } = await readText(raw);
+      const { bytes, text, hash } = await readPinned(source, input.commit);
       if (hash !== input.content_hash) fail(409, 'skill_source_changed', 'The source file changed. Preview it again before importing.');
       if (bytes.byteLength > MAX_SKILL_BYTES) fail(413, 'skill_source_too_large', `Keep SKILL.md within ${MAX_SKILL_BYTES} bytes.`);
       if (privateContent(text)) fail(400, 'invalid_skill_source', 'The file contains credential-like or local account text. It cannot be imported.');
