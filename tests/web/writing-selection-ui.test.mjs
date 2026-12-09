@@ -52,7 +52,13 @@ const read = host => {
     rects: runs.flatMap(part => [...part.getClientRects()]).map(rect => ({left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom, width: rect.width, height: rect.height})),
     raw: host.querySelector('textarea').value,
     html: field && field.isContentEditable ? field.innerHTML : '',
-    collapsed: document.getSelection().isCollapsed
+    collapsed: document.getSelection().isCollapsed,
+    // A textarea keeps its own selection, which the document selection never
+    // reports: read it so a control can prove it starts from a caret.
+    caret: field && typeof field.selectionStart === 'number' ? field.selectionStart === field.selectionEnd : null,
+    selStart: field?.selectionStart ?? null,
+    selEnd: field?.selectionEnd ?? null,
+    active: document.activeElement?.tagName || null
   };
 };
 
@@ -104,9 +110,20 @@ for (const engine of [chromium, webkit]) {
     await editor.focus();
 
     // Control: a caret without a selection paints nothing and offers nothing.
+    // Filling a field can leave a selection behind on some engines, and the
+    // browser's own band would then be counted against us, so start from a caret.
+    await page.evaluate(() => {
+      const field = document.activeElement;
+      if (field && typeof field.setSelectionRange === 'function') field.setSelectionRange(field.value.length, field.value.length);
+      document.getSelection()?.removeAllRanges();
+    });
+    await page.waitForTimeout(250);
     const idle = await page.evaluate(read, host);
     assert.equal(idle.bar, null, 'a caret without a selection shows no bar');
-    assert.ok(await tintedPixels(page, idle.field) < 10, 'a caret without a selection paints nothing');
+    assert.equal(idle.caret, true, 'the control starts from a caret');
+    assert.equal(idle.ranges ?? 0, 0, 'a caret registers no highlight');
+    const idleTint = await tintedPixels(page, idle.field);
+    assert.ok(idleTint < 10, `a caret without a selection paints nothing (tinted ${idleTint}, selection ${idle.selStart}-${idle.selEnd}, active ${idle.active})`);
 
     await page.keyboard.press('ControlOrMeta+a');
     await page.waitForTimeout(300);
@@ -177,6 +194,16 @@ for (const engine of [chromium, webkit]) {
     assert.equal(escaped.raw, keyed.raw, 'Escape from the bar changes nothing');
     assert.equal(await page.evaluate(() => document.activeElement?.tagName), 'TEXTAREA', 'Escape returns focus to the editor');
     assert.notEqual(escaped.bar, null, 'the bar stays while the selection does');
+
+    // A selection that covers only a line break has no text to highlight, so
+    // the treatment stays out of the way instead of floating a bar over nothing.
+    await editor.fill(source);
+    await editor.focus();
+    await page.evaluate(() => document.activeElement.setSelectionRange(9, 10));
+    await page.waitForTimeout(300);
+    const breakOnly = await page.evaluate(read, host);
+    assert.equal(breakOnly.bar, null, 'a line break alone offers no formatting');
+    assert.equal(breakOnly.ranges ?? 0, 0, 'a line break alone registers no highlight');
 
     assert.deepEqual(errors, [], 'no page errors');
   });
