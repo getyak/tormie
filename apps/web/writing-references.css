@@ -10,7 +10,8 @@
 .writing-references-entry .writing-references-field { flex: 1 1 12rem; min-width: 0; }
 .writing-references-entry .writing-references-find { flex: 0 0 auto; }
 .writing-references-root { min-width: 0; }
-.writing-references-hint { margin-top: 4px; }
+.writing-references-root .writing-references-hint { margin-top: 4px; }
+.writing-references-root .writing-references-status:not(:empty) { margin-top: 2px; }
 /* The results scroll inside their own box, so the writer never narrows to make
  * room for a scrollbar the dock would otherwise grow. */
 .writing-references-root[data-open="true"] .writing-references {
