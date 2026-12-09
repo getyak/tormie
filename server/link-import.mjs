@@ -87,12 +87,31 @@ export function createLinkImport({ config = {}, fetchImpl, skills, previewMCP })
     catch (error) { if (error?.status) throw error; fail(502, 'link_import_unavailable', 'The public source could not be reached. Try again later.'); }
   }
 
+  /** The contents API answers with a base64 envelope unless the raw media type
+   * is asked for. A host or a proxy that ignores that header would otherwise
+   * have its envelope saved as the file's own text, with a hash that matches
+   * the envelope, so the envelope is unwrapped here and an envelope this
+   * service cannot read is refused rather than imported. */
+  function envelope(text) {
+    const trimmed = text.trim();
+    if (!trimmed.startsWith('{')) return null;
+    let parsed;
+    try { parsed = JSON.parse(trimmed); } catch { return null; }
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) && typeof parsed.encoding === 'string' ? parsed : null;
+  }
+
   async function readText(url, accept = 'text/plain, application/json') {
     const response = await fetchSource(url, { accept, 'user-agent': AGENT });
     if (!response.ok) fail(response.status === 404 ? 404 : 502, 'link_import_unavailable', response.status === 404 ? 'That public file is not available.' : 'The public source could not be read.');
-    const bytes = new Uint8Array(await response.arrayBuffer());
+    let bytes = new Uint8Array(await response.arrayBuffer());
     let text;
     try { text = new TextDecoder('utf-8', { fatal: true }).decode(bytes); } catch { fail(400, 'invalid_skill_source', 'The source file is not UTF-8 text.'); }
+    const wrapped = envelope(text);
+    if (wrapped) {
+      if (wrapped.encoding !== 'base64' || typeof wrapped.content !== 'string' || !/^[A-Za-z0-9+/=\s]*$/.test(wrapped.content)) fail(502, 'link_import_unavailable', 'The public source answered with a file envelope this service cannot read.');
+      bytes = new Uint8Array(Buffer.from(wrapped.content.replace(/\s+/g, ''), 'base64'));
+      try { text = new TextDecoder('utf-8', { fatal: true }).decode(bytes); } catch { fail(502, 'link_import_unavailable', 'The public source answered with a file this service cannot read as text.'); }
+    }
     if (text.includes('\0')) fail(400, 'invalid_skill_source', 'The source file is not plain text.');
     return { bytes, text, hash: digest(bytes) };
   }

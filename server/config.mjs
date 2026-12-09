@@ -90,10 +90,13 @@ export function configuration(values = environment()) {
     web_search: { enabled: values.TORMIE_WEB_SEARCH_ENABLED === 'true' || values.TORMIE_WEB_SEARCH_ENABLED === '1', key: values.DEEPSEEK_API_KEY || '', timeout_ms: number('TORMIE_WEB_SEARCH_TIMEOUT_MS', 15000, 100, 60000) },
     photon_url: photonURL,
     directory: resolve(values.TORMIE_DATA_DIR || '.private/data'),
-    // Folders a reference database may live in. Empty leaves the choice to the
-    // signed-in account, which suits a single-owner service; a deployment whose
-    // accounts are not all trusted should name the folders it allows.
+    // Folders a reference database may live in. An unset or empty variable
+    // leaves the choice to the signed-in account, which suits a single-owner
+    // service; a deployment whose accounts are not all trusted should name the
+    // folders it allows. A variable that was written but names no usable folder
+    // is a configuration mistake, so the bound stays on and refuses every path.
     sql_source_roots: (values.TORMIE_SQL_SOURCE_ROOTS || '').split(',').map(x => x.trim()).filter(Boolean).map(x => resolve(x)),
+    sql_source_roots_declared: (values.TORMIE_SQL_SOURCE_ROOTS || '') !== '',
     public_url: values.TORMIE_PUBLIC_URL || null,
     web_url: webURL,
     website_preview_url: websitePreviewURL,

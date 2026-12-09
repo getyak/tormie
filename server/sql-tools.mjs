@@ -57,13 +57,17 @@ function sourceFailure(path, error) {
   return null;
 }
 
-export function createSqlTools({ store, capabilities, directory, roots = [] }) {
+export function createSqlTools({ store, capabilities, directory, roots = [], bounded } = {}) {
   const configuredRoots = (Array.isArray(roots) ? roots : []).filter(root => typeof root === 'string' && root);
   const allowedRoots = configuredRoots.map(root => { try { return realpathSync(root); } catch { return null; } }).filter(Boolean);
+  // A configuration that names folders bounds where a source may live. A
+  // variable that was written but names no folder at all is a mistake rather
+  // than a wish for no bound, so it bounds every path to nothing.
+  const limited = bounded === undefined ? configuredRoots.length > 0 : !!bounded;
   /** A configured folder bounds where a source may live. A folder that cannot
    * be resolved matches nothing, so a misspelled configuration refuses every
    * path instead of silently allowing all of them. */
-  const withinRoots = path => !configuredRoots.length || allowedRoots.some(root => path.startsWith(root + sep));
+  const withinRoots = path => !limited || allowedRoots.some(root => path.startsWith(root + sep));
   const db = store.db;
   db.exec('CREATE TABLE IF NOT EXISTS sql_sources(id TEXT PRIMARY KEY,user_id TEXT NOT NULL REFERENCES users(id),name TEXT NOT NULL,path TEXT NOT NULL,created_at TEXT NOT NULL)');
   const definitions = SQL_TOOL_DEFINITIONS.map(definition => ({ name: definition.name, description: definition.description, inputSchema: definition.inputSchema, schemaHash: sha(canonicalJSON({ name: definition.name, inputSchema: definition.inputSchema })), requiresConfirmation: false }));

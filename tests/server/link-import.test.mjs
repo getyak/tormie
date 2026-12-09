@@ -12,7 +12,7 @@ const commit = 'a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4';
 const skillText = '---\nname: pdf\ndescription: Synthetic skill\n---\n\nRead references/guide.md and run scripts/build.sh.\n';
 const hash = value => createHash('sha256').update(value).digest('hex');
 
-function fixture(t, { raw = skillText, advertise = true, rawBlocked = false, contentsBlocked = false } = {}) {
+function fixture(t, { raw = skillText, advertise = true, rawBlocked = false, contentsBlocked = false, contentsEnvelope = '' } = {}) {
   const directory = mkdtempSync(join(tmpdir(), 'tormie-link-import-'));
   const store = new Store(directory);
   const skills = new SkillLibrary(store);
@@ -24,8 +24,10 @@ function fixture(t, { raw = skillText, advertise = true, rawBlocked = false, con
     if (href.includes('/info/refs')) return advertise ? new Response('001e# service=git-upload-pack\n0000' + commit + ' refs/heads/main\n', { status: 200 }) : new Response('missing', { status: 404 });
     if (href.includes('/contents/')) {
       if (contentsBlocked) throw new Error('connect ECONNRESET');
+      // A host that cannot decode the file at all answers with an envelope that carries no bytes.
+      if (contentsEnvelope === 'unreadable') return Response.json({ content: '', encoding: 'none' });
       // The real endpoint answers with a base64 envelope unless the raw media type is asked for.
-      if (init?.headers?.get?.('accept') !== 'application/vnd.github.raw') return Response.json({ content: Buffer.from(raw).toString('base64'), encoding: 'base64' });
+      if (contentsEnvelope === 'always' || init?.headers?.get?.('accept') !== 'application/vnd.github.raw') return Response.json({ content: Buffer.from(raw).toString('base64'), encoding: 'base64' });
       return new Response(raw, { status: 200 });
     }
     if (href.startsWith('https://api.github.com/')) return Response.json([{ sha: commit }]);
@@ -51,6 +53,22 @@ test('a host that cannot reach the raw file reads the same pinned bytes from the
   const imported = await f.link.importSkill(f.user, { url: preview.url, commit: preview.source.commit, content_hash: preview.source.content_hash }, 'import-fallback');
   assert.equal(imported.provenance.content_hash, hash(skillText));
   assert.ok(imported.provenance.url.includes('/contents/'), imported.provenance.url);
+});
+
+test('a host that ignores the raw media type yields the file itself, not its envelope', async t => {
+  const f = fixture(t, { rawBlocked: true, contentsEnvelope: 'always' });
+  const preview = await f.link.preview({ url: skillURL });
+  assert.equal(preview.text, skillText);
+  assert.equal(preview.source.content_hash, hash(skillText));
+  const imported = await f.link.importSkill(f.user, { url: preview.url, commit: preview.source.commit, content_hash: preview.source.content_hash }, 'import-envelope');
+  assert.equal(imported.instructions, skillText);
+  assert.equal(imported.provenance.content_hash, hash(skillText));
+});
+
+test('an envelope this service cannot read is refused rather than imported', async t => {
+  const f = fixture(t, { rawBlocked: true, contentsEnvelope: 'unreadable' });
+  await assert.rejects(f.link.preview({ url: skillURL }), { status: 502, code: 'link_import_unavailable' });
+  assert.deepEqual(f.skills.list(f.user), []);
 });
 
 test('a source that cannot be reached at all says why instead of failing internally', async t => {

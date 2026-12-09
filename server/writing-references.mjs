@@ -105,11 +105,21 @@ export function createWritingReferences({ store, agents, connections, capabiliti
       const sql = !chosen && sqlTools ? manifest.connections.find(connection => connection.status === 'connected' && connection.kind === 'sql' && (!input.connection_id || connection.id === input.connection_id) && connection.tools.some(tool => tool.name === 'list_project_references')) : null;
       if (!chosen && !sql) fail(409, 'reference_tool_unavailable', 'This Agent has no granted repository documentation tool. Choose one in Connections & Skills.');
 
+      // A receipt is read back through the origin check a remote call uses, so
+      // an origin this service would refuse fails here, before either kind of
+      // call, rather than leaving a receipt that cannot be opened. The reason
+      // names this entry rather than an OAuth flow.
+      let receiptOrigin = origin;
+      if (typeof connections.serviceOrigin === 'function') {
+        try { receiptOrigin = connections.serviceOrigin(origin); }
+        catch (error) { if (error?.code === 'invalid_origin') fail(400, 'invalid_origin', 'Open Tormie on its HTTPS address to record a reference receipt.'); throw error; }
+      }
+
       let receipt, material, sources, source;
       if (chosen) {
         const call = await connections.callWithReceipt({
           user, agent, connection_id: chosen.connection.id, name: chosen.tool.name,
-          arguments: { repoName: repository }, key: randomUUID(), session_hash: sessionHash, origin
+          arguments: { repoName: repository }, key: randomUUID(), session_hash: sessionHash, origin: receiptOrigin
         });
         receipt = call;
         material = researchText(call.result);
@@ -120,11 +130,7 @@ export function createWritingReferences({ store, agents, connections, capabiliti
         ] : [];
         source = { kind: 'mcp', connection_id: chosen.connection.id, connection: chosen.connection.name, tool: chosen.tool.name, arguments: { repoName: repository } };
       } else {
-        // The receipt is read back through the same origin check a remote call
-        // uses, so an origin this service would refuse fails here rather than
-        // leaving a receipt that cannot be opened.
-        const normalized = typeof connections.serviceOrigin === 'function' ? connections.serviceOrigin(origin) : new URL(origin).origin;
-        const call = sqlTools.call(user, agent, sql.id, 'list_project_references', { project: repository, limit: 5 }, { session_hash: sessionHash, origin: normalized });
+        const call = sqlTools.call(user, agent, sql.id, 'list_project_references', { project: repository, limit: 5 }, { session_hash: sessionHash, origin: receiptOrigin });
         receipt = call;
         const rows = call.result.rows;
         material = rows.map(row => '- ' + row.title + ' (' + row.url + '): ' + row.note).join('\n').slice(0, MAX_RESEARCH_CHARS);

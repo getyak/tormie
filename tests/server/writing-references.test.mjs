@@ -263,6 +263,56 @@ test('a folder that cannot be resolved refuses every source, and narrowing the f
   assert.equal(found.data.error.code, 'sql_source_unavailable');
 });
 
+test('a folder list that names nothing usable keeps the bound on', async t => {
+  const external = mkdtempSync(join(tmpdir(), 'tormie-sql-source-'));
+  t.after(() => rmSync(external, { recursive: true, force: true }));
+  const file = join(external, 'references.sqlite');
+  const handle = new DatabaseSync(file);
+  handle.exec('CREATE TABLE project_references(project TEXT, title TEXT, url TEXT, note TEXT, updated_at TEXT)');
+  handle.close();
+  // A variable that was written but names no folder is a mistake, not a wish
+  // for no bound: every path is refused.
+  for (const value of [',', ' , ']) {
+    const f = await fixture(t, { sqlRoots: value });
+    const refused = await f.req('POST', '/sql-sources', { name: 'Outside', path: file });
+    assert.equal(refused.status, 400, value);
+    assert.equal(refused.data.error.code, 'invalid_sql_source');
+  }
+});
+
+test('a search from an origin this service would refuse records no receipt', async t => {
+  const f = await fixture(t);
+  const external = mkdtempSync(join(tmpdir(), 'tormie-sql-source-'));
+  t.after(() => rmSync(external, { recursive: true, force: true }));
+  const file = join(external, 'references.sqlite');
+  const handle = new DatabaseSync(file);
+  handle.exec('CREATE TABLE project_references(project TEXT, title TEXT, url TEXT, note TEXT, updated_at TEXT)');
+  handle.close();
+  const created = await f.req('POST', '/sql-sources', { name: 'Synthetic references', path: file });
+  assert.equal(created.status, 201);
+  const library = (await f.req('GET', '/capability-library')).data.library;
+  const connection = library.connections.find(item => item.id === created.data.source.id);
+  const tool = connection.tools.find(item => item.name === 'list_project_references');
+  const current = (await f.req('GET', '/agents/tormie/capabilities')).data;
+  const saved = await f.req('PATCH', '/agents/tormie/capabilities', { expected_revision: current.revision, mode: 'custom', setup: { connections: [{ id: connection.id, tools: ['list_project_references'], autoApprovedTools: [], schemaHashes: { list_project_references: tool.schemaHash } }], skills: [], links: [] } });
+  assert.equal(saved.status, 200);
+
+  // Outside the explicit local-test context a plain-HTTP origin is refused, so
+  // no receipt that could not be read back is written and no model is called.
+  const context = process.env.NODE_TEST_CONTEXT;
+  delete process.env.NODE_TEST_CONTEXT;
+  try {
+    const refused = await f.req('POST', '/writing/references', { repository: 'owner/repo', draft });
+    assert.equal(refused.status, 400);
+    assert.equal(refused.data.error.code, 'invalid_origin');
+    assert.match(refused.data.error.message, /HTTPS/);
+  } finally {
+    if (context === undefined) delete process.env.NODE_TEST_CONTEXT; else process.env.NODE_TEST_CONTEXT = context;
+  }
+  assert.equal(f.app.store.db.prepare('SELECT COUNT(*) AS count FROM connection_calls').get().count, 0);
+  assert.equal(f.modelRequests.length, 0);
+});
+
 test('a named source is the one that runs, and a source that cannot be opened read-only says why', async t => {
   const f = await fixture(t);
   const external = mkdtempSync(join(tmpdir(), 'tormie-sql-source-'));
