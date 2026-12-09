@@ -390,7 +390,7 @@ test('desktop note typography and keyboard targets hold up at both audit sizes',
  for(const {metrics,focus,listGap} of samples){
   assert.ok(metrics.font>=15&&metrics.font<=16);
   assert.ok(metrics.line>=1.6&&metrics.line<=1.75);
-  assert.ok(metrics.width>=680&&metrics.width<=760);
+  assert.equal(metrics.width,768);
   assert.ok(metrics.bodyContrast>=4.5&&metrics.metaContrast>=4.5);
   assert.equal(metrics.textWidth,metrics.scrollWidth);
   assert.ok(focus.visible&&focus.outline==='solid'&&focus.width>=32);

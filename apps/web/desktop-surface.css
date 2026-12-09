@@ -89,9 +89,9 @@
 }
 :is(#app,#application) .note-card.is-editing .record-actions { visibility: hidden; }
 :is(#app,#application) .note-card .record-actions > button {
-  width: 28px;
-  height: 28px;
-  min-height: 28px;
+  width: 32px;
+  height: 32px;
+  min-height: 32px;
 }
 @media (pointer:coarse) {
   :is(#app,#application) .note-card .record-actions > button { min-height: 34px; }
@@ -118,6 +118,8 @@
   font: inherit;
   white-space: pre-wrap;
 }
+:is(#app,#application) .note-card :is(.note-markdown,.note-card-writing) :is(ol,ul) > li { margin-block-end: .5em; }
+:is(#app,#application) .note-card :is(.note-markdown,.note-card-writing) :is(ol,ul) > li:last-child { margin-block-end: 0; }
 :is(#app,#application) .note-card :is(.note-markdown,.note-card-writing,[data-inline-writing] .vditor-reset) > :last-child { margin-block-end: 0; }
 :is(#app,#application) .note-card :is(.note-markdown,.note-card-writing) > :first-child { margin-block-start: 0; }
 :is(#app,#application) .note-card :is(.voice-transcript,[data-inline-writing] textarea,[data-inline-writing] .vditor-reset) {
@@ -126,7 +128,8 @@
 }
 :is(#app,#application) .note-card [data-inline-writing] .vditor-reset > p { margin-block: 0 .65em; }
 :is(#app,#application) .note-card [data-inline-writing] .vditor-reset > p:last-child { margin-block-end: 0; }
-:is(.desktop-surface,#application.desktop-surface) .record-actions button { display:grid; place-items:center; width:27px; height:27px; padding:0; border:0; background:transparent; border-radius:7px; color:#7d8d70; }
+:is(.desktop-surface,#application.desktop-surface) .record-actions button { display:grid; place-items:center; padding:0; border:0; background:transparent; border-radius:7px; color:#7d8d70; }
+:is(.desktop-surface,#application.desktop-surface) :not(.note-card).record .record-actions button { width:27px; height:27px; }
 :is(.desktop-surface,#application.desktop-surface) .record-actions button:hover { color:#455c34; background:#edf2e8; }
 :is(.desktop-surface,#application.desktop-surface) .record-actions > :is(.record-insight,.record-share,[data-desktop-menu],[data-action="record-menu"]) svg { width:16px; height:16px; }
 /* Keep action positions stable when quick actions appear. */
