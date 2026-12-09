@@ -58,7 +58,12 @@ function sourceFailure(path, error) {
 }
 
 export function createSqlTools({ store, capabilities, directory, roots = [] }) {
-  const allowedRoots = roots.map(root => { try { return realpathSync(root); } catch { return null; } }).filter(Boolean);
+  const configuredRoots = (Array.isArray(roots) ? roots : []).filter(root => typeof root === 'string' && root);
+  const allowedRoots = configuredRoots.map(root => { try { return realpathSync(root); } catch { return null; } }).filter(Boolean);
+  /** A configured folder bounds where a source may live. A folder that cannot
+   * be resolved matches nothing, so a misspelled configuration refuses every
+   * path instead of silently allowing all of them. */
+  const withinRoots = path => !configuredRoots.length || allowedRoots.some(root => path.startsWith(root + sep));
   const db = store.db;
   db.exec('CREATE TABLE IF NOT EXISTS sql_sources(id TEXT PRIMARY KEY,user_id TEXT NOT NULL REFERENCES users(id),name TEXT NOT NULL,path TEXT NOT NULL,created_at TEXT NOT NULL)');
   const definitions = SQL_TOOL_DEFINITIONS.map(definition => ({ name: definition.name, description: definition.description, inputSchema: definition.inputSchema, schemaHash: sha(canonicalJSON({ name: definition.name, inputSchema: definition.inputSchema })), requiresConfirmation: false }));
@@ -74,7 +79,7 @@ export function createSqlTools({ store, capabilities, directory, roots = [] }) {
     if (!info.isFile() || info.size > MAX_SOURCE_BYTES) fail(400, 'invalid_sql_source', 'Use one database file within 256 MB.');
     const own = realpathSync(directory);
     if (real === own || real.startsWith(own + sep)) fail(400, 'invalid_sql_source', 'Use a database outside this service’s own store.');
-    if (allowedRoots.length && !allowedRoots.some(root => real.startsWith(root + sep))) fail(400, 'invalid_sql_source', 'Choose a database inside a folder this service allows for reference sources.');
+    if (!withinRoots(real)) fail(400, 'invalid_sql_source', 'Choose a database inside a folder this service allows for reference sources.');
     return real;
   }
 
@@ -106,6 +111,9 @@ export function createSqlTools({ store, capabilities, directory, roots = [] }) {
     /** Runs one named query and keeps the same receipt shape a remote call keeps. */
     call(user, agent, id, name, args, { session_hash = '', origin = '' } = {}) {
       const row = owned(user, id);
+      // The bound is checked again here, so narrowing the configuration also
+      // stops a source that was saved before it.
+      if (!withinRoots(row.path)) fail(409, 'sql_source_unavailable', 'This database is outside the folders this service allows for reference sources.');
       const definition = SQL_TOOL_DEFINITIONS.find(item => item.name === name);
       if (!definition) fail(400, 'unknown_connection_tool', 'Choose a named query from this source.');
       const schemaHash = definitions.find(item => item.name === name).schemaHash;

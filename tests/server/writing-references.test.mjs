@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
+import { randomUUID } from 'node:crypto';
 import { accessSync, chmodSync, constants, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -71,7 +72,7 @@ async function fixture(t, { ai = true, consent = true, deepwiki = false, sqlRoot
     return { status: response.status, data: await response.json().catch(() => null) };
   };
   t.after(async () => { await new Promise(done => server.close(done)); await app.close(); await new Promise(done => remote.close(done)); rmSync(directory, { recursive: true, force: true }); });
-  return { req, owner, peer, received, modelRequests, remoteOrigin, directory };
+  return { req, owner, peer, received, modelRequests, remoteOrigin, directory, app };
 }
 
 async function grantOnly(f, toolName, url = f.remoteOrigin + '/mcp') {
@@ -231,6 +232,35 @@ test('a source inside this service store, a relative path or an ungranted query 
   const ungranted = await f.req('POST', '/writing/references', { repository: 'owner/repo', draft });
   assert.equal(ungranted.status, 409);
   assert.equal(ungranted.data.error.code, 'reference_tool_unavailable');
+});
+
+test('a folder that cannot be resolved refuses every source, and narrowing the folders stops a saved one', async t => {
+  const external = mkdtempSync(join(tmpdir(), 'tormie-sql-source-'));
+  const allowed = mkdtempSync(join(external, 'allowed-'));
+  t.after(() => rmSync(external, { recursive: true, force: true }));
+  const file = join(external, 'references.sqlite');
+  const handle = new DatabaseSync(file);
+  handle.exec('CREATE TABLE project_references(project TEXT, title TEXT, url TEXT, note TEXT, updated_at TEXT)');
+  handle.close();
+
+  // A misspelled folder must refuse every path rather than allow all of them.
+  const strict = await fixture(t, { sqlRoots: join(external, 'does-not-exist') });
+  const refused = await strict.req('POST', '/sql-sources', { name: 'Outside', path: file });
+  assert.equal(refused.status, 400);
+  assert.equal(refused.data.error.code, 'invalid_sql_source');
+
+  // A source saved before the folders were narrowed stops answering.
+  const f = await fixture(t, { sqlRoots: allowed });
+  const id = randomUUID();
+  f.app.store.db.prepare('INSERT INTO sql_sources VALUES(?,?,?,?,?)').run(id, f.owner.id, 'Saved earlier', file, new Date().toISOString());
+  const library = (await f.req('GET', '/capability-library')).data.library;
+  const tool = library.connections.find(item => item.id === id).tools.find(item => item.name === 'list_project_references');
+  const current = (await f.req('GET', '/agents/tormie/capabilities')).data;
+  const saved = await f.req('PATCH', '/agents/tormie/capabilities', { expected_revision: current.revision, mode: 'custom', setup: { connections: [{ id, tools: ['list_project_references'], autoApprovedTools: [], schemaHashes: { list_project_references: tool.schemaHash } }], skills: [], links: [] } });
+  assert.equal(saved.status, 200);
+  const found = await f.req('POST', '/writing/references', { repository: 'owner/repo', draft, connection_id: id });
+  assert.equal(found.status, 409);
+  assert.equal(found.data.error.code, 'sql_source_unavailable');
 });
 
 test('a named source is the one that runs, and a source that cannot be opened read-only says why', async t => {

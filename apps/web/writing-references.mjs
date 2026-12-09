@@ -65,6 +65,7 @@ export function createWritingReferences({root,request,getDraft=()=>''}){
   if(code==='reference_tool_unavailable')return 'This Agent has no repository documentation tool yet. Choose one in Connections & Skills, then try again.';
   if(code==='invalid_reference_draft')return 'This note is too long to read here. Shorten it and try again.';
   if(code==='invalid_reference_repository')return 'That repository could not be read. Enter it as owner/name, or paste its GitHub link.';
+  if(code==='invalid_origin')return 'This service cannot record a reference receipt from this address. Open Tormie on its HTTPS address and try again.';
   // A read-only source reports its own reason, which is more useful than advice about tools.
   if(code==='sql_source_unavailable'||code==='sql_query_failed')return error?.message||'The reference database could not be read.';
   if(status===503||code==='ai_unavailable')return 'Tormie\u2019s writing model is not available on this service right now. Try again later.';

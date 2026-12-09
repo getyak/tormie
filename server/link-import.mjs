@@ -133,29 +133,32 @@ export function createLinkImport({ config = {}, fetchImpl, skills, previewMCP })
    * same commit; an absent file stays absent, so the caller can still retry a
    * tag that points at a tag object. */
   async function readPinned(source, commit) {
-    try { return await readText(rawURL(source, commit)); }
-    catch (error) { if (error?.status === 404) throw error; return await readText(contentsURL(source, commit), 'application/vnd.github.raw'); }
+    const url = rawURL(source, commit);
+    try { return { ...(await readText(url)), url }; }
+    catch (error) {
+      if (error?.status === 404) throw error;
+      const fallback = contentsURL(source, commit);
+      return { ...(await readText(fallback, 'application/vnd.github.raw')), url: fallback };
+    }
   }
 
   async function skillPreview(url, source) {
     let commit = await resolveCommit(source);
-    let raw = rawURL(source, commit);
     let file;
     try { file = await readPinned(source, commit); }
     catch (error) {
       // An advertised tag can point at a tag object rather than its commit.
       if (error.code !== 'link_import_unavailable' || error.status !== 404 || /^[a-f0-9]{40}$/.test(source.ref)) throw error;
       commit = await resolveCommit(source, true);
-      raw = rawURL(source, commit);
       file = await readPinned(source, commit);
     }
-    const { bytes, text, hash } = file;
+    const { bytes, text, hash, url: readURL } = file;
     if (bytes.byteLength > MAX_SKILL_BYTES) fail(413, 'skill_source_too_large', `Keep SKILL.md within ${MAX_SKILL_BYTES} bytes.`);
     const { fields, issues } = frontmatter(text);
     const name = (fields.name || source.repository).slice(0, 120);
     return {
       kind: 'skill', url,
-      source: { url: raw, commit, path: source.path, repository: `${source.owner}/${source.repository}`, content_hash: hash },
+      source: { url: readURL, commit, path: source.path, repository: `${source.owner}/${source.repository}`, content_hash: hash },
       name, description: (fields.description || '').slice(0, 1000),
       text, bytes: bytes.byteLength,
       issues: [...issues, ...(privateContent(text) ? ['The file contains credential-like or local account text. It cannot be imported.'] : [])],
@@ -186,15 +189,14 @@ export function createLinkImport({ config = {}, fetchImpl, skills, previewMCP })
       if (!input || typeof input !== 'object' || Array.isArray(input) || Object.keys(input).some(name => !['url', 'commit', 'content_hash', 'name', 'description'].includes(name))) fail(400, 'invalid_skill_source', 'Confirm the exact previewed source.');
       const source = parseSkillURL(input.url);
       if (!source || typeof input.commit !== 'string' || !/^[a-f0-9]{40}$/.test(input.commit) || typeof input.content_hash !== 'string' || !/^[a-f0-9]{64}$/.test(input.content_hash)) fail(400, 'invalid_skill_source', 'Confirm the exact previewed commit and content hash.');
-      const raw = rawURL(source, input.commit);
-      const { bytes, text, hash } = await readPinned(source, input.commit);
+      const { bytes, text, hash, url: readURL } = await readPinned(source, input.commit);
       if (hash !== input.content_hash) fail(409, 'skill_source_changed', 'The source file changed. Preview it again before importing.');
       if (bytes.byteLength > MAX_SKILL_BYTES) fail(413, 'skill_source_too_large', `Keep SKILL.md within ${MAX_SKILL_BYTES} bytes.`);
       if (privateContent(text)) fail(400, 'invalid_skill_source', 'The file contains credential-like or local account text. It cannot be imported.');
       const { fields } = frontmatter(text);
       const name = typeof input.name === 'string' && input.name.trim() ? input.name.trim() : (fields.name || source.repository);
       const description = typeof input.description === 'string' ? input.description : (fields.description || '');
-      const skill = skills.create(user, { name, description, instructions: text, requires: [], resources: [], provenance: { url: raw, commit: input.commit, content_hash: hash } }, key);
+      const skill = skills.create(user, { name, description, instructions: text, requires: [], resources: [], provenance: { url: readURL, commit: input.commit, content_hash: hash } }, key);
       return { ...skill, missing: missingDependencies(text) };
     }
   };

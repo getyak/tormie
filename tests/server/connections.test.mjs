@@ -82,6 +82,8 @@ test('a preview lists the tools a service really exposes and stores nothing',asy
  assert.deepEqual(preview.body.preview.tools.map(tool=>tool.name),['echo']);
  // A preview creates no connection and no grant, and the account still lists none.
  assert.equal(f.store.db.prepare('SELECT COUNT(*) AS n FROM agent_connections').get().n,before);
+ assert.equal(f.store.db.prepare('SELECT COUNT(*) AS n FROM connection_grants').get().n,0);
+ assert.equal(f.store.db.prepare('SELECT COUNT(*) AS n FROM connection_calls').get().n,0);
  assert.equal((await f.request('GET','/connections')).body.connections.length,0);
  assert.equal((await f.request('GET','/agents/tormie/connections')).body.connections.length,0);
 });

@@ -18,11 +18,16 @@ function fixture(t, { raw = skillText, advertise = true, rawBlocked = false, con
   const skills = new SkillLibrary(store);
   const user = store.createUser('link-import@example.test', 'password').id;
   const seen = [];
-  const fetchImpl = async url => {
+  const fetchImpl = async (url, init) => {
     const href = String(url);
     seen.push(href);
     if (href.includes('/info/refs')) return advertise ? new Response('001e# service=git-upload-pack\n0000' + commit + ' refs/heads/main\n', { status: 200 }) : new Response('missing', { status: 404 });
-    if (href.includes('/contents/')) { if (contentsBlocked) throw new Error('connect ECONNRESET'); return new Response(raw, { status: 200 }); }
+    if (href.includes('/contents/')) {
+      if (contentsBlocked) throw new Error('connect ECONNRESET');
+      // The real endpoint answers with a base64 envelope unless the raw media type is asked for.
+      if (init?.headers?.get?.('accept') !== 'application/vnd.github.raw') return Response.json({ content: Buffer.from(raw).toString('base64'), encoding: 'base64' });
+      return new Response(raw, { status: 200 });
+    }
     if (href.startsWith('https://api.github.com/')) return Response.json([{ sha: commit }]);
     if (href.startsWith('https://raw.githubusercontent.com/')) { if (rawBlocked) throw new Error('connect ECONNRESET'); return new Response(raw, { status: 200 }); }
     return new Response('missing', { status: 404 });
@@ -41,8 +46,11 @@ test('a host that cannot reach the raw file reads the same pinned bytes from the
   assert.equal(preview.source.content_hash, hash(skillText));
   assert.equal(preview.text, skillText);
   assert.ok(f.seen.some(href => href.includes('/contents/')), 'the pinned file was read from the contents API');
+  // The recorded source is the address the bytes actually came from.
+  assert.ok(preview.source.url.includes('/contents/'), preview.source.url);
   const imported = await f.link.importSkill(f.user, { url: preview.url, commit: preview.source.commit, content_hash: preview.source.content_hash }, 'import-fallback');
   assert.equal(imported.provenance.content_hash, hash(skillText));
+  assert.ok(imported.provenance.url.includes('/contents/'), imported.provenance.url);
 });
 
 test('a source that cannot be reached at all says why instead of failing internally', async t => {
