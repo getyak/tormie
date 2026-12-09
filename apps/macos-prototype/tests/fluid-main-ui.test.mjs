@@ -185,8 +185,7 @@ for(const engine of [chromium,webkit]) {
     await page.evaluate(next=>window.emitSyntheticState(next),state);
     await page.waitForFunction(()=>document.querySelector('[data-record="ordinary"] .record-body').getBoundingClientRect().height>1400);
     assert.equal(await page.locator('[data-record="ordinary"] .record-body').evaluate(node=>node.classList.contains('clamped')),false,'saved originals open completely by default');
-    await page.getByRole('button',{name:'Show less',exact:true}).click();
-    assert.equal(await page.locator('[data-record="ordinary"] .record-body').evaluate(node=>node.classList.contains('clamped')),true,'collapsing a note remains deliberate');
+    assert.equal(await page.getByRole('button',{name:/^(Read more|Show less)$/}).count(),0,'desktop note bodies stay expanded');
     assert.deepEqual(errors,[]);assert.deepEqual(mutations,[]);
   });
 

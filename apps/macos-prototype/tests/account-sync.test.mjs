@@ -321,3 +321,24 @@ test('local Try provenance survives cloud replacements and is never inferred fro
  assert.equal(store.data.records[0].id,local);assert.equal(store.data.records[0].localDemo,true);assert.equal(store.data.records[0].syncState,'synced');
  assert.equal(store.data.records[1].id,synced);assert.equal(store.data.records[1].synthetic,true);assert.equal(store.data.records[1].localDemo,undefined);
 });
+
+test('an edited recording retries consent against its acknowledged note version and original',async t=>{
+  const {account}=fixture(t);
+  await account.login({email:'a@example.test',password:'synthetic'});
+  await settled(account);
+  const store=account.store,epoch=account.epoch;
+  const recordId=randomUUID(), assetId=randomUUID(), receipt=randomUUID();
+  store.data.noteEditTranscriptions={[receipt]:{recordId,version:2,assetIds:[assetId]}};
+  const attempts=[];
+  account.signedInRequest=async (path,options)=>{
+    attempts.push({path,options});
+    if(attempts.length===1)throw new ServiceError(403,'voice_consent_required','Synthetic consent is missing.');
+    return {};
+  };
+  await account.flushEditTranscriptions(store,epoch);
+  assert.ok(store.data.noteEditTranscriptions[receipt]);
+  await account.flushEditTranscriptions(store,epoch);
+  const expected={path:'records/'+recordId+'/transcription',options:{method:'POST',body:{expected_version:2,asset_ids:[assetId]},receipt:'edit-transcription-'+receipt}};
+  assert.deepEqual(attempts,[expected,expected]);
+  assert.deepEqual(store.data.noteEditTranscriptions,{});
+});

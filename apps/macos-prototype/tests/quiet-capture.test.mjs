@@ -111,7 +111,7 @@ test('Mac location picker keeps the note usable through failed fixes and saves t
  const editor=page.getByRole('textbox',{name:'New record',exact:true});
  const original='Synthetic original.\n';
  await editor.fill(original.trimEnd());
- for(const name of ['Add a tag','Bold','Add a list','Markdown source','Add files','Record voice','Photo','Record video','Add location']){
+ for(const name of ['Add a tag','Bold','Bulleted list','Numbered list','Markdown source','Add files','Record voice','Photo','Record video','Add location']){
   assert.equal(await toolbar.getByRole('button',{name,exact:true}).isVisible(),true,name);
  }
  const open=toolbar.getByRole('button',{name:'Add location',exact:true});
@@ -160,5 +160,470 @@ test('Mac location picker keeps the note usable through failed fixes and saves t
  assert.equal(submission.captureContext.place.city,'Synthetic City');
  assert.equal(await page.evaluate(()=>fixRequests),2);
  assert.ok([...drafts.values()].some(draft=>draft.text===''&&!draft.capturePlace));
+ assert.deepEqual(errors,[]);
+});
+
+test('Mac capture keeps Save available during composition and stores one of five matching places',async t=>{
+ const {page,drafts,errors}=await fixture(t,webkit,{signedIn:true,desktop:true,capabilities:{note_places:true}});
+ const editor=page.getByRole('textbox',{name:'New record',exact:true});
+ const save=page.getByRole('button',{name:'Save',exact:true});
+ let submission;
+ await page.route(url=>url.pathname==='/api/records'&&url.searchParams.get('receipt')==='local',route=>{
+  submission=route.request().postDataJSON();
+  const record={id:'33333333-3333-4333-8333-333333333333',version:1,text:submission.text,
+   meta:{capture_context:submission.captureContext},createdAt:'2026-12-07T08:00:00Z',syncState:'pending'};
+  return route.fulfill({json:{recordId:record.id,record}});
+ });
+ await editor.fill('Synthetic original.');
+ await editor.dispatchEvent('compositionstart');
+ await editor.fill('Synthetic original. 上海');
+ assert.equal(await save.isEnabled(),true);
+ await save.dispatchEvent('click');
+ assert.equal(submission,undefined);
+ await editor.dispatchEvent('compositionend');
+
+ const places=Array.from({length:7},(_,i)=>({
+  id:'osm:N'+(100+i),label:i===0?'上海':'上海站',detail:'Synthetic district '+i,
+  precision:i===0?'area':'place',latitude:31.2+i/100,longitude:121.5,category:'Station',aliases:['Shanghai'],
+ }));
+ const queries=[];
+ const stale=Promise.withResolvers(), release=Promise.withResolvers();
+ t.after(release.resolve);
+ await page.route('**/api/shared/places/search?*',async route=>{
+  const params=new URL(route.request().url()).searchParams;
+  queries.push(Object.fromEntries(params));
+  if(params.get('q')==='Paris'){
+   stale.resolve();
+   await release.promise;
+   return route.fulfill({json:{places:[{...places[0],label:'Paris'}]}}).catch(()=>{});
+  }
+  return route.fulfill({json:{places,discovery_available:true}});
+ });
+ await page.getByRole('button',{name:'Add location',exact:true}).click();
+ const picker=page.getByRole('dialog',{name:'Choose a place'});
+ const input=picker.getByRole('combobox',{name:'Place name or address'});
+ await input.fill('Paris');
+ await stale.promise;
+ await input.dispatchEvent('compositionstart');
+ await input.fill('shang');
+ await input.dispatchEvent('keydown',{key:'Enter',isComposing:true,bubbles:true});
+ assert.equal(await picker.isVisible(),true);
+ await input.fill('上海');
+ await input.dispatchEvent('compositionend');
+ const options=picker.getByRole('option');
+ await options.nth(4).waitFor();
+ release.resolve();
+ assert.equal(await options.count(),5);
+ assert.deepEqual(queries,[{q:'Paris',discover:'1'},{q:'上海',discover:'1'}]);
+ assert.equal(await options.first().textContent(),'上海Synthetic district 0');
+ await input.press('ArrowDown');
+ await input.press('ArrowDown');
+ assert.equal(await options.nth(1).getAttribute('aria-selected'),'true');
+ await input.press('Enter');
+ await picker.waitFor({state:'hidden'});
+ const selected=page.getByRole('button',{name:'Change location, 上海站',exact:true});
+ await selected.waitFor();
+ assert.equal(await selected.getAttribute('title'),'上海站 · Synthetic district 1');
+
+ await page.getByRole('button',{name:'Close editor',exact:true}).click();
+ assert.ok([...drafts.values()].some(draft=>draft.capturePlace?.selected_place?.id===places[1].id));
+ await page.getByRole('button',{name:'Resume note draft',exact:true}).click();
+ await selected.waitFor();
+ await save.click();
+ await selected.waitFor({state:'hidden'});
+ assert.equal(submission.text,'Synthetic original. 上海\n');
+ assert.deepEqual(submission.captureContext,{selected_place:places[1]});
+ assert.deepEqual(errors,[]);
+});
+
+test('editing a saved Mac note keeps Save changes available through IME confirmation',async t=>{
+ const {page,state,errors}=await fixture(t,webkit,{signedIn:true,desktop:true});
+ let savedText;
+ await page.route('**/api/records/note/queue-edit',route=>{
+  savedText=route.request().postDataJSON().text;
+  return route.fulfill({json:{record:{...state.records[0],text:savedText,version:3},queued:false}});
+ });
+ const card=page.locator('[data-record="note"]');
+ await card.locator('.record-body').dblclick();
+ const editor=card.getByRole('textbox',{name:'Edit note'});
+ const save=card.getByRole('button',{name:'Save changes'});
+ await editor.fill('Synthetic edited note.');
+ await editor.dispatchEvent('compositionstart');
+ await editor.fill('Synthetic edited note. 你好');
+ assert.equal(await save.isEnabled(),true);
+ await save.dispatchEvent('click');
+ assert.equal(savedText,undefined);
+ await editor.dispatchEvent('compositionend');
+ await save.click();
+ await editor.waitFor({state:'detached'});
+ assert.equal(savedText.trimEnd(),'Synthetic edited note. 你好');
+ assert.deepEqual(errors,[]);
+});
+
+test('Mac capture saves both list types with a single icon and counts visible characters',async t=>{
+ const {page,errors}=await fixture(t,webkit,{signedIn:true,desktop:true});
+ const editor=page.getByRole('textbox',{name:'New record',exact:true});
+ const toolbar=page.getByRole('group',{name:'Formatting',exact:true});
+ const save=page.getByRole('button',{name:'Save',exact:true});
+ const count=page.locator('[data-capture-count]');
+ assert.equal(await save.locator('svg').count(),1);
+ assert.equal(await save.textContent(),'');
+ assert.equal(await count.isVisible(),false);
+
+ await toolbar.getByRole('button',{name:'Bulleted list',exact:true}).click();
+ await editor.locator('ul > li').waitFor();
+ assert.equal(await count.isVisible(),false);
+ assert.equal(await save.isEnabled(),false);
+ await page.keyboard.insertText('笔记👩‍💻');
+ await page.waitForFunction(()=>document.querySelector('[data-capture-count]').textContent==='3');
+ await page.keyboard.press('Enter');
+ await page.keyboard.insertText('相册');
+ await editor.locator('ul > li').nth(1).waitFor();
+ await page.keyboard.press('Enter');
+ await page.keyboard.press('Enter');
+
+ await toolbar.getByRole('button',{name:'Numbered list',exact:true}).click();
+ await editor.locator('ol > li').waitFor();
+ await page.keyboard.insertText('第一步');
+ await page.keyboard.press('Enter');
+ await page.keyboard.insertText('第二步');
+ await editor.locator('ol > li').nth(1).waitFor();
+ await page.waitForFunction(()=>document.querySelector('[data-capture-count]').textContent==='11');
+
+ let saved;
+ await page.route(url=>url.pathname==='/api/records'&&url.searchParams.get('receipt')==='local',route=>{
+  saved=route.request().postDataJSON();
+  const record={id:'44444444-4444-4444-8444-444444444444',version:1,text:saved.text,
+   createdAt:'2026-12-09T04:00:00Z',syncState:'pending'};
+  return route.fulfill({json:{recordId:record.id,record}});
+ });
+ await save.click();
+ await page.getByRole('button',{name:'Write a note',exact:true}).waitFor();
+ assert.match(saved.text,/[*-] 笔记👩‍💻\n[*-] 相册/u);
+ assert.match(saved.text,/1\. 第一步\n2\. 第二步/u);
+ assert.deepEqual(errors,[]);
+});
+
+test('Mac inline edit inserts and continues a list in Markdown source',async t=>{
+ const {page,errors}=await fixture(t,webkit,{signedIn:true,desktop:true});
+ const card=page.locator('[data-record="note"]');
+ await card.locator('.record-body').dblclick();
+ const tools=card.getByRole('toolbar',{name:'Edit note tools'});
+ await tools.getByRole('button',{name:'Markdown source',exact:true}).click();
+ const source=card.getByRole('textbox',{name:'Edit note Markdown source',exact:true});
+ await source.fill('读原文\n做摘记');
+ await source.selectText();
+ await tools.getByRole('button',{name:'Numbered list',exact:true}).click();
+ assert.equal(await source.inputValue(),'1. 读原文\n2. 做摘记');
+ await source.evaluate(node=>node.setSelectionRange(node.value.length,node.value.length));
+ await source.press('Enter');
+ assert.equal(await source.inputValue(),'1. 读原文\n2. 做摘记\n3. ');
+ await source.press('Enter');
+ assert.equal(await source.inputValue(),'1. 读原文\n2. 做摘记\n\n');
+ await source.fill('记一个问题');
+ await tools.getByRole('button',{name:'Bulleted list',exact:true}).click();
+ await source.press('Enter');
+ assert.equal(await source.inputValue(),'- 记一个问题\n- ');
+ const save=card.getByRole('button',{name:'Save changes',exact:true});
+ assert.equal(await save.locator('svg').count(),1);
+ assert.equal(await card.locator('[data-inline-count]').isVisible(),true);
+ assert.deepEqual(errors,[]);
+});
+
+test('Mac inline edit accepts Return and finishes unchanged through the plane and native shortcut',async t=>{
+ const {page,state,drafts,errors}=await fixture(t,webkit,{signedIn:true,native:true,desktop:true,openCapture:false,initScript:()=>{
+  Object.defineProperty(window,'webkit',{configurable:true,value:{messageHandlers:{tormie:{postMessage(message){
+   const result={id:message.id,ok:true,noteActions:false,shortcuts:[]};
+   queueMicrotask(()=>dispatchEvent(new CustomEvent('tormie-native-result',{detail:result})));
+  }}}}});
+ }});
+ const card=page.locator('[data-record="note"]');
+ const rich=card.getByRole('textbox',{name:'Edit note',exact:true});
+ const save=card.getByRole('button',{name:'Save changes',exact:true});
+ const original=state.records[0].text;
+ const requests=[];
+ await page.route('**/api/records/note/queue-edit',route=>{
+  const {text}=route.request().postDataJSON();
+  requests.push(text);
+  return route.fulfill({json:{record:{...state.records[0],text,version:3},queued:false}});
+ });
+
+ await card.locator('.record-body').dblclick();
+ await rich.waitFor();
+ assert.equal(await save.isEnabled(),true);
+ await save.click();
+ await rich.waitFor({state:'detached'});
+ assert.deepEqual(requests,[]);
+ assert.equal(await card.evaluate(node=>node===document.activeElement),true);
+
+ await card.locator('.record-body').dblclick();
+ await rich.waitFor();
+ await rich.press('Meta+Enter');
+ await rich.waitFor({state:'detached'});
+ assert.deepEqual(requests,[]);
+
+ const resumeDraft=Promise.withResolvers();
+ await page.route('**/api/client-drafts?**',async route=>{
+  const key=new URL(route.request().url()).searchParams.get('key');
+  if(route.request().method()==='GET'&&key?.includes('account-record-edit:note'))await resumeDraft.promise;
+  await route.fallback();
+ });
+ await card.locator('.record-body').dblclick();
+ await rich.waitFor();
+ assert.equal(await rich.getAttribute('aria-readonly'),'true');
+ assert.equal(await rich.evaluate(node=>node===document.activeElement),true);
+ resumeDraft.resolve();
+ await page.locator('[data-record="note"] [data-inline-save]:enabled').waitFor();
+ await page.evaluate(()=>dispatchEvent(new CustomEvent('tormie-run-shortcut',{detail:{action:'save'}})));
+ await rich.waitFor({state:'detached'});
+ assert.deepEqual(requests,[]);
+
+ await card.locator('.record-body').dblclick();
+ await rich.waitFor();
+ await rich.fill('Synthetic temporary edit');
+ await rich.fill(original);
+ await save.click();
+ await rich.waitFor({state:'detached'});
+ assert.deepEqual(requests,[]);
+ assert.equal([...drafts.keys()].some(key=>key.includes('account-record-edit:note')),false);
+
+ await card.locator('.record-body').dblclick();
+ await rich.waitFor();
+ await rich.evaluate(node=>{
+  const range=document.createRange();
+  range.selectNodeContents(node);
+  range.collapse(false);
+  document.getSelection().removeAllRanges();
+  document.getSelection().addRange(range);
+ });
+ await rich.press('Enter');
+ assert.equal(await rich.isVisible(),true);
+ await page.keyboard.insertText('第二段');
+ await rich.locator('p').filter({hasText:'第二段'}).waitFor();
+ await rich.press('Meta+Enter');
+ await rich.waitFor({state:'detached'});
+ assert.deepEqual(requests,[original+'\n\n第二段']);
+ assert.deepEqual(errors,[]);
+});
+
+test('Mac Notes pins the writer and a blank composer exits without saving',async t=>{
+ const {page,errors}=await fixture(t,webkit,{signedIn:true,native:true,desktop:true,openCapture:false,capabilities:{voice_jobs:true,voice:true},
+  searchPage:({route,state})=>route.fulfill({json:{records:[...state.records,...Array.from({length:10},(_,index)=>({
+   id:'synthetic-scroll-'+index,version:1,text:'A synthetic scroll fixture.',createdAt:new Date(Date.UTC(2026,10,9,index)).toISOString(),
+  }))],next_cursor:null}}),
+  initScript:()=>{
+  Object.defineProperty(window,'webkit',{configurable:true,value:{messageHandlers:{tormie:{postMessage(message){
+   queueMicrotask(()=>dispatchEvent(new CustomEvent('tormie-native-result',{detail:{id:message.id,ok:true,noteActions:false,shortcuts:[]}})));
+  }}}}});
+ }});
+ const writes=[];
+ page.on('request',req=>{if(req.method()!=='GET'&&/\/api\/(records|shared\/records|capture)(\/|$)/.test(new URL(req.url()).pathname))writes.push(req.url());});
+ const start=page.getByRole('button',{name:'Write a note',exact:true});
+ const editor=page.getByRole('textbox',{name:'New record',exact:true});
+ await start.click();
+ await editor.waitFor();
+ const options=page.getByLabel('Recording options',{exact:true});
+ const audioOnly=page.getByRole('button',{name:'Record audio only',exact:true});
+ assert.equal(await audioOnly.isVisible(),false);
+ await options.click();
+ await audioOnly.waitFor();
+ await page.keyboard.press('Escape');
+ await audioOnly.waitFor({state:'hidden'});
+ assert.equal(await editor.isVisible(),true);
+ await editor.focus();
+ await page.evaluate(()=>dispatchEvent(new CustomEvent('tormie-run-shortcut',{detail:{action:'save'}})));
+ await editor.waitFor({state:'hidden'});
+ assert.equal(await start.evaluate(node=>node===document.activeElement),true);
+ await start.click();
+ await editor.press('Escape');
+ await editor.waitFor({state:'hidden'});
+ assert.deepEqual(writes,[]);
+
+ await page.setViewportSize({width:980,height:520});
+ const heading=page.locator('[data-mac-notes] > .feed-heading'),headingBefore=await heading.boundingBox();
+ await start.click();
+ await editor.fill(Array.from({length:28},(_,index)=>'Synthetic paragraph '+index+'.').join('\n\n'));
+ const layout=await page.locator('[data-mac-notes-scroll]').evaluate(pane=>{
+  const dock=pane.parentElement.querySelector('[data-mac-notes-capture]');
+  const documentBody=dock.querySelector('.capture-document');
+  const footer=dock.querySelector('.capture-footer');
+  const card=pane.querySelector('[data-record]');
+  pane.scrollTop=0;
+  const writerTop=dock.getBoundingClientRect().top,cardTop=card.getBoundingClientRect().top;
+  pane.scrollTop=140;
+  return {
+   writerMoves:dock.getBoundingClientRect().top-writerTop,
+   cardMoves:cardTop-card.getBoundingClientRect().top,
+   scrollableDraft:documentBody.scrollHeight>documentBody.clientHeight,
+   footerVisible:footer.getBoundingClientRect().bottom<=pane.getBoundingClientRect().top,
+   availableFeedHeight:pane.clientHeight,
+  };
+ });
+ assert.equal(layout.writerMoves,0);
+ assert.equal(layout.cardMoves,140);
+ assert.equal(layout.scrollableDraft,true);
+ assert.equal(layout.footerVisible,true);
+ assert.ok(layout.availableFeedHeight>180);
+ assert.deepEqual(await heading.boundingBox(),headingBefore);
+ await heading.getByRole('button',{name:'Notes, filter notes'}).click();
+ const filters=page.getByRole('dialog',{name:'Filter notes'});
+ await filters.waitFor();
+ await page.keyboard.press('Escape');
+ await filters.waitFor({state:'hidden'});
+ assert.deepEqual(errors,[]);
+});
+
+test('Mac double-click opens the editor at the original text position',async t=>{
+ const {page,errors}=await fixture(t,webkit,{signedIn:true,native:true,desktop:true,openCapture:false});
+ const card=page.locator('[data-record="note"]'), body=card.locator('.record-body');
+ const click=await body.evaluate(body=>{
+  const walker=document.createTreeWalker(body,NodeFilter.SHOW_TEXT);
+  while(walker.nextNode()){
+   const node=walker.currentNode,offset=node.data.indexOf('current');
+   if(offset===-1)continue;
+   const range=document.createRange();range.setStart(node,offset);range.collapse(true);
+   const point=range.getBoundingClientRect();
+   return {x:point.x+1,y:point.y+point.height/2};
+  }
+ });
+ await page.mouse.dblclick(click.x,click.y);
+ const editor=card.getByRole('textbox',{name:'Edit note',exact:true});
+ await page.locator('[data-inline-save]:enabled').waitFor();
+ await editor.evaluate(node=>node.focus({preventScroll:true}));
+ const caret=await editor.evaluate(node=>{
+  const selection=document.getSelection();
+  return {mode:node.tagName,focused:node===document.activeElement,readonly:node.getAttribute('aria-readonly'),text:selection.anchorNode?.textContent,offset:selection.anchorOffset};
+ });
+ assert.equal(caret.offset,'Synthetic '.length,JSON.stringify(caret));
+ await page.keyboard.insertText('visible ');
+ await editor.getByText('Synthetic visible current version.',{exact:true}).waitFor();
+ await page.keyboard.press('Meta+z');
+ assert.match(await editor.innerText(),/Synthetic current version/);
+ assert.deepEqual(errors,[]);
+});
+
+test('Mac Notes can write a new note alongside two in-place edits and save each independently',async t=>{
+ const {page,state,errors}=await fixture(t,webkit,{signedIn:true,native:true,desktop:true,openCapture:false});
+ const first=page.locator('[data-record="note"]'),second=page.locator('[data-record="ordinary"]');
+ const firstEdit=first.getByRole('textbox',{name:'Edit note',exact:true});
+ const secondEdit=second.getByRole('textbox',{name:'Edit note',exact:true});
+ const capture=page.getByRole('textbox',{name:'New record',exact:true});
+ const editing=page.locator('[data-inline-editor]');
+ const requests=[];
+ const releaseFirst=Promise.withResolvers();
+ t.after(()=>releaseFirst.resolve());
+ await page.route('**/api/records/*/queue-edit',async route=>{
+  const id=new URL(route.request().url()).pathname.split('/').at(-2);
+  const {text}=route.request().postDataJSON();
+  requests.push({id,text:text.trim()});
+  if(id==='note')await releaseFirst.promise;
+  const original=state.records.find(note=>note.id===id);
+  Object.assign(original,{text,version:original.version+1});
+  return route.fulfill({json:{record:original,queued:false}});
+ });
+ let savedCapture;
+ await page.route(url=>url.pathname==='/api/records'&&url.searchParams.get('receipt')==='local',route=>{
+  savedCapture=route.request().postDataJSON().text;
+  const record={id:'44444444-4444-4444-8444-444444444444',version:1,text:savedCapture,
+   createdAt:'2026-12-09T04:00:00Z',syncState:'pending'};
+  return route.fulfill({json:{recordId:record.id,record}});
+ });
+
+ await page.getByRole('button',{name:'Write a note',exact:true}).click();
+ await capture.fill('Synthetic new draft.');
+ await first.locator('.record-body').dblclick();
+ await firstEdit.fill('Synthetic edit A.');
+ await second.locator('.record-body').dblclick();
+ await secondEdit.fill('Synthetic edit B.');
+ assert.equal(await editing.count(),2);
+ await capture.fill('Synthetic new draft while editing.');
+ assert.equal(await firstEdit.innerText(),'Synthetic edit A.');
+ assert.equal(await secondEdit.innerText(),'Synthetic edit B.');
+
+ await firstEdit.press('Meta+Enter');
+ await first.locator('[data-inline-save]:disabled').waitFor();
+ await secondEdit.fill('Synthetic edit B continued.');
+ await secondEdit.press('Meta+Enter');
+ await secondEdit.waitFor({state:'detached'});
+ assert.equal(await firstEdit.isVisible(),true);
+ assert.equal(await capture.innerText(),'Synthetic new draft while editing.');
+ await capture.press('Meta+Enter');
+ await capture.waitFor({state:'hidden'});
+ assert.equal(savedCapture.trim(),'Synthetic new draft while editing.');
+ assert.equal(await firstEdit.isVisible(),true);
+ releaseFirst.resolve();
+ await firstEdit.waitFor({state:'detached'});
+ assert.deepEqual(requests,[{id:'note',text:'Synthetic edit A.'},{id:'ordinary',text:'Synthetic edit B continued.'}]);
+ assert.deepEqual(errors,[]);
+});
+
+test('Mac Notes shares tool order and commits text and a capture place together in edit mode',async t=>{
+ const {page,state,drafts,errors}=await fixture(t,webkit,{signedIn:true,native:true,desktop:true,openCapture:false,
+  capabilities:{note_attachment_edits:true,note_capture_place_edits:true,voice_jobs:true,voice:true}});
+ const card=page.locator('[data-record="note"]');
+ await page.getByRole('button',{name:'Write a note',exact:true}).click();
+ const newNote=page.getByRole('region',{name:'Capture a note'});
+ await newNote.getByRole('textbox',{name:'New record',exact:true}).fill('Synthetic new draft.');
+ await card.locator('.record-body').dblclick();
+ const inline=card.locator('[data-inline-editor]');
+ const tools=locator=>locator.locator('.capture-tools :is(button,summary)').evaluateAll(nodes=>
+  nodes.filter(node=>!node.closest('[hidden],[inert]')&&node.getClientRects().length).map(node=>node.getAttribute('aria-label')));
+ const expected=['Add a tag','Bold','Bulleted list','Numbered list','Markdown source','Add files','Record voice','Photo','Record video','Recording options','Add location'];
+ assert.deepEqual(await tools(newNote),expected);
+ assert.deepEqual(await tools(inline),expected);
+
+ await inline.getByRole('button',{name:'Add location'}).click();
+ const picker=inline.getByRole('dialog',{name:'Choose a place'});
+ await picker.getByRole('textbox',{name:'Place name or address'}).fill('京都');
+ await picker.getByRole('button',{name:'Add',exact:true}).click();
+ await inline.getByRole('button',{name:'Change location, 京都'}).waitFor();
+ let saved;
+ const record=state.records.find(note=>note.id==='note');
+ await page.route('**/api/records/note/queue-edit',route=>{
+  saved=route.request().postDataJSON();
+  Object.assign(record,{text:saved.text,version:3,meta:{capture_context:saved.capturePlace}});
+  return route.fulfill({json:{record,queued:false}});
+ });
+ const editor=inline.getByRole('textbox',{name:'Edit note',exact:true});
+ await editor.fill('Synthetic updated #Places.');
+ await editor.press('Meta+Enter');
+ await inline.waitFor({state:'detached'});
+ assert.equal(saved.text,'Synthetic updated #Places.');
+ assert.equal(saved.expectedVersion,2);
+ assert.deepEqual(saved.capturePlace,{place_text:'京都'});
+ assert.equal(await newNote.getByRole('textbox',{name:'New record',exact:true}).innerText(),'Synthetic new draft.');
+ assert.ok([...drafts.values()].some(value=>value.text?.trim()==='Synthetic new draft.'));
+ assert.deepEqual(errors,[]);
+});
+
+test('Mac Notes shows the end of a long note and the next card in both editing modes',async t=>{
+ const text=Array.from({length:42},(_,i)=>'Synthetic paragraph '+i+'. 中文文字，便于检查换行。').join('\n\n');
+ const {page,errors}=await fixture(t,webkit,{signedIn:true,native:true,desktop:true,openCapture:false,
+  searchPage:({route,state})=>route.fulfill({json:{records:[{...state.records[0],text},state.records[1]],next_cursor:null}})});
+ const card=page.locator('[data-record="note"]'),next=page.locator('[data-record="ordinary"]');
+ const body=card.locator('.record-body'),scroller=page.locator('[data-mac-notes-scroll]');
+ const tail=body.getByText(/Synthetic paragraph 41/);
+ await tail.waitFor();
+ assert.equal(await card.getByRole('button',{name:/^(Read more|Show less)$/}).count(),0);
+ assert.ok((await body.boundingBox()).height>1000);
+ await card.locator('.record-body p').first().dblclick();
+ const editor=card.getByRole('textbox',{name:'Edit note',exact:true});
+ await editor.getByText(/Synthetic paragraph 41/).waitFor();
+ const rich=await editor.evaluate(node=>({
+  document:node.clientHeight,
+  frame:node.closest('.vditor-ir').clientHeight,
+  scroll:node.closest('.vditor-ir').scrollHeight,
+ }));
+ assert.ok(rich.document>1000);
+ assert.ok(Math.abs(rich.scroll-rich.frame)<=1);
+ await card.getByRole('button',{name:'Markdown source',exact:true}).click();
+ const source=card.getByRole('textbox',{name:'Edit note Markdown source',exact:true});
+ assert.equal(await source.inputValue(),text);
+ assert.ok((await source.boundingBox()).height>1000);
+ assert.ok((await next.boundingBox()).y>(await source.boundingBox()).y+(await source.boundingBox()).height);
+ await scroller.evaluate(node=>{node.scrollTop=node.scrollHeight;});
+ const bounds=await next.boundingBox();
+ assert.ok(bounds.y>0&&bounds.y+bounds.height<=820);
+ assert.equal(await card.locator('[data-inline-editor]').count(),1);
  assert.deepEqual(errors,[]);
 });

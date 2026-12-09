@@ -3,7 +3,7 @@ import {openingScreen} from './opening-screen.mjs';
 import {workTarget} from './workspace-conversations.mjs';
 import {createVoiceRecords,voiceRecordMarkup,reconcileVoiceDOM} from './voice-player.mjs';
 import { recordingMimeType } from './capture-media.mjs';
-import {desktopCard,desktopMarkdown,desktopShareButton,desktopTimestamp} from './desktop-view.mjs';
+import {desktopCard,desktopMarkdown,desktopShareButton} from './desktop-view.mjs';
 import {createInlineCardEditor} from './desktop-inline-editor.mjs';
 import {icon as desktopIcon} from './desktop-icons.mjs';
 import { createBrowserWorkspaceHost, sharedWorkspaceAvailable } from './browser-workspace-host.mjs';
@@ -919,7 +919,7 @@ function shell() {
   <main id="workspace" data-view="records">
     <section id="recordsPane" class="records-pane" aria-label="Records"><h1 class="visually-hidden">Records</h1>
       <form id="recordSearch" class="connected-search" role="search" hidden><label for="queryInput" class="visually-hidden">Search all your records</label><input id="queryInput" type="search" placeholder="Search your records" autocomplete="off" maxlength="200"></form>
-      <div id="recordScroller" class="record-scroller" tabindex="-1"><div id="recordsError" class="inline-error" role="alert" hidden></div><div id="recordList"></div><div id="pageControls" class="page-controls record-continuation"></div></div>
+      <div id="recordScroller" class="record-scroller" tabindex="-1"><div id="recordsError" class="inline-error" role="alert" hidden></div><div id="recordList" data-note-card-list></div><div id="pageControls" class="page-controls record-continuation"></div></div>
       <section class="capture" aria-label="Capture a record"><form id="captureForm"><label class="visually-hidden" for="captureInput">Record text</label><textarea id="captureInput" placeholder="Leave a thought…" rows="1" maxlength="100000"></textarea><div id="voicePreview" hidden></div><div id="attachmentPreview" class="attachment-preview" hidden></div><input id="attachmentInput" type="file" multiple hidden><div class="capture-controls"><tormie-companion id="liveCaptureCompanion" state="idle"></tormie-companion><button id="voiceButton" class="quiet-button" type="button">Record voice</button><button id="addFiles" class="quiet-button" type="button">Add files</button><label class="ask-option"><input id="askAfterSave" type="checkbox" checked> Brief response to text</label><button id="saveCapture" class="solid-button" type="submit">Save</button></div><div id="captureStatus" class="capture-note" role="status"></div></form></section>
     </section>
     <div id="splitter" class="connected-divider" role="separator" tabindex="0" aria-label="Resize records and conversation" aria-orientation="vertical" aria-controls="recordsPane conversationPane" aria-valuemin="40" aria-valuemax="76" aria-valuenow="61" hidden></div>
@@ -1117,8 +1117,6 @@ function recordExcerpt(value, limit = 220) {
 function recordFullTimestamp(value) {
   return new Intl.DateTimeFormat('en', { month: 'long', day: 'numeric', year: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false, timeZoneName: 'short' }).format(new Date(value));
 }
-function cardTimestamp(value) {return desktopTimestamp(value);
-}
 function recordAssets(record) {
   return (record.assets || []).map(item => typeof item === 'string' ? { id: item } : item);
 }
@@ -1176,15 +1174,23 @@ function renderRecords() {
   const visibleRecords=[...state.records];if(!state.query&&!state.tag)for(const recovery of [...(webInlineEditor?.recoveries()||[]),...retainedCardDrafts.values()])if(!visibleRecords.some(record=>recordID(record)===recovery.id))visibleRecords.push(recovery);
   reconcileVoiceDOM($('#recordList'),visibleRecords.length ? visibleRecords.map(record => {
     const stamp = record.inlineUnavailable?'':timestamp(record);
+    const unavailableLabel = record.inlineUnavailable?'Unsent edit':undefined;
     const derived = bodyIsDerivedTranscript(record);
-    const content = text(record), long = content.length > 600 || content.split('\n').length > 6;
-    const preview = long ? content.slice(0, 600).split('\n').slice(0, 6).join('\n') + '…' : content;
+    const content = text(record);
     const assets = recordAssets(record);
     const attachments = assets.length ? `<ul class="record-attachments" aria-label="Original attachments">${assets.filter(asset=>!String(asset.mime_type||asset.mime||'').startsWith('audio/')).map(asset => `<li><button type="button" class="record-file-open" data-original="${token(recordID(record))}" aria-label="Inspect attachment: ${esc(recordAssetName(asset, record))}"><span class="record-file-name">${esc(recordAssetName(asset, record))}</span><span class="record-file-type">${esc(recordAssetType(asset, record))}</span></button></li>`).join('')}</ul>` : record.kind === 'audio' ? '<span class="record-origin">Original audio</span>' : '';
     const work=(state.recordWork||[]).filter(row=>row.record_id===recordID(record));
     const related=work.map(row=>`<section class="record-work" aria-label="Note work"><small>${row.agent_id==='tormie'?'Tormie':esc(row.agent_name||'Agent')} · ${row.kind==='feedback'?'Brief reply':'Discussion'} · ${esc(row.status)}${row.version!==version(record)?' · based on an earlier version':''}</small>${row.text?'<p>'+esc(row.text)+'</p>':''}<button type="button" data-note-work="${token(row.run_id)}">${row.status==='complete'?'Read result':'Inspect'}</button><button type="button" data-work-discuss="${token(row.run_id)}">Discuss</button></section>`).join('');
     const editing=webInlineEditor?.isEditing(recordID(record));
-    return desktopCard({id:recordID(record),label:record.inlineUnavailable?'Unsent edit':'Note from '+cardTimestamp(stamp),classes:'record-row card-record'+(editing?' is-editing':''),attributes:'id="record-'+token(recordID(record))+'"',timestamp:stamp,stampLabel:record.inlineUnavailable?'Unsent edit':cardTimestamp(stamp),stampTitle:record.inlineUnavailable?'Edit kept on this device':recordFullTimestamp(stamp),actions:`${record.inlineUnavailable?'':desktopShareButton(recordID(record))}<button type="button" class="card-record-more" data-card-menu="${token(recordID(record))}" aria-label="Record actions · ${token(record.inlineUnavailable?'Unsent edit':recordFullTimestamp(stamp))}" aria-haspopup="menu" aria-expanded="false">${desktopIcon('more',18)}</button>`,content:editing?webInlineEditor.markup(recordID(record)):`<div class="record-body note-markdown">${record.meta?.derived_from?.message_id?'<span class="record-origin">Saved from a reply</span>':''}${derived?'<span class="record-origin">Derived transcript</span>':''}${content?desktopMarkdown(content,{id:recordID(record),tags:record.tags||[]}):''}${voiceRecordMarkup({...record,id:recordID(record)})}${attachments}${record.inlineUnavailable?`<div class="inline-recovery">Original unavailable in this view · your edit is kept <button type="button" data-resume-inline="${token(recordID(record))}" aria-label="Resume unsent edit">Resume edit</button></div>`:''}</div>${related}<div data-record-work="${token(recordID(record))}"></div>`});
+    const writing=editing?'':`${record.meta?.derived_from?.message_id?'<span class="record-origin">Saved from a reply</span>':''}${derived?'<span class="record-origin">Derived transcript</span>':''}${content?desktopMarkdown(content,{id:recordID(record),tags:record.tags||[]}):''}${voiceRecordMarkup({...record,id:recordID(record)})}${record.inlineUnavailable?`<div class="inline-recovery">Original unavailable in this view · your edit is kept <button type="button" data-resume-inline="${token(recordID(record))}" aria-label="Resume unsent edit">Resume edit</button></div>`:''}`;
+    return desktopCard({
+      id:recordID(record),label:unavailableLabel,classes:'record-row card-record',
+      attributes:'id="record-'+token(recordID(record))+'"',timestamp:stamp,stampLabel:unavailableLabel,
+      stampTitle:record.inlineUnavailable?'Edit kept on this device':recordFullTimestamp(stamp),
+      actions:`${record.inlineUnavailable?'':desktopShareButton(recordID(record))}<button type="button" class="card-record-more" data-card-menu="${token(recordID(record))}" aria-label="Record actions · ${token(record.inlineUnavailable?'Unsent edit':recordFullTimestamp(stamp))}" aria-haspopup="menu" aria-expanded="false">${desktopIcon('more',18)}</button>`,
+      writing,attachments:editing?'':attachments,editor:editing?webInlineEditor.markup(recordID(record)):null,
+      details:editing?'':related+`<div data-record-work="${token(recordID(record))}"></div>`,
+    });
   }).join('') : `<div class="workspace-empty"><p>${state.query || state.tag ? 'No matching records.' : 'A place for your first note.'}</p><span>${state.query || state.tag ? 'Try another phrase or clear the filter.' : 'Write above, record your voice, or add an original file.'}</span>${state.query ? '<button type="button" class="quiet-button" data-clear-search>Clear search</button>' : ''}</div>`);
   voiceRecords.sync($('#recordList'),visibleRecords);
   renderRecordContinuation();

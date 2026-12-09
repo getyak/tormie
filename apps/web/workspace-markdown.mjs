@@ -41,12 +41,12 @@ function parser(breaks, linkify = false) {
 }
 const ordinary = parser(false); const authored = parser(true);
 const note = parser(true, true);
-export function hasSingleLineOrderedListItem(source, line) {
+export function hasSingleLineListItem(source, line, marker) {
   // Source line maps distinguish list markers from numbered lines inside code.
   const tokens = [];
   ordinary.block.parse(source, ordinary, {}, tokens);
   const item = tokens.find(token => token.type === 'list_item_open' &&
-    (token.markup === '.' || token.markup === ')') && token.map[0] === line);
+    token.markup === marker && token.map[0] === line);
   // Blank separator lines can be included in the item map.
   return !!item && source.split('\n', item.map[1]).slice(line + 1).every(text => !text.trim());
 }

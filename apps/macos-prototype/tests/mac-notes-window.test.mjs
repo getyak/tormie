@@ -19,7 +19,7 @@ const records=Array.from({length:TOTAL},(_,index)=>({
 }));
 
 const cards=page=>page.evaluate(()=>{
-  const scroller=document.querySelector('[data-desktop-feed]');
+  const scroller=document.querySelector('[data-mac-notes-scroll]');
   const list=document.querySelector('.records-list');
   const top=scroller.getBoundingClientRect().top;
   const nodes=[...list.children].filter(node=>node.dataset.record);
@@ -47,7 +47,7 @@ for(const engine of [chromium,webkit])test(`${engine.name()}: a long account kee
 
   // Reading to the end moves the window down without growing the document.
   for(let round=0;round<6;round++){
-    await page.evaluate(()=>{const scroller=document.querySelector('[data-desktop-feed]');scroller.scrollTop=scroller.scrollHeight;});
+    await page.evaluate(()=>{const scroller=document.querySelector('[data-mac-notes-scroll]');scroller.scrollTop=scroller.scrollHeight;});
     await page.waitForTimeout(120);
   }
   const bottom=await cards(page);
@@ -66,7 +66,7 @@ for(const engine of [chromium,webkit])test(`${engine.name()}: a long account kee
   for(let round=0;round<maxScrolls&&previous.firstId!==records[0].id;round++){
     const visible=previous.visibleId;
     await page.evaluate(async step=>{
-      const scroller=document.querySelector('[data-desktop-feed]');
+      const scroller=document.querySelector('[data-mac-notes-scroll]');
       scroller.scrollTop=Math.max(0,scroller.scrollTop-step);
       await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
     },scrollStep);
@@ -95,7 +95,7 @@ for(const engine of [chromium,webkit])test(`${engine.name()}: an open edit stays
   await editor.waitFor();
   await editor.fill('Synthetic windowed edit that must survive');
   for(let round=0;round<8;round++){
-    await page.evaluate(()=>{const scroller=document.querySelector('[data-desktop-feed]');scroller.scrollTop=scroller.scrollHeight;});
+    await page.evaluate(()=>{const scroller=document.querySelector('[data-mac-notes-scroll]');scroller.scrollTop=scroller.scrollHeight;});
     await page.waitForTimeout(150);
   }
   const state=await page.evaluate(id=>{
@@ -117,13 +117,13 @@ for(const engine of [chromium,webkit])test(`${engine.name()}: a scrollbar jump t
   const {page,errors}=await fixture(t,engine,{signedIn:true,native:true,desktop:true,
     searchPage:({route,params})=>route.fulfill({json:{records,tag_scope:params.get('tag')||null,next_cursor:null,total:TOTAL}})});
   await page.locator('.records-list [data-record]').first().waitFor();
-  await page.evaluate(()=>{const scroller=document.querySelector('[data-desktop-feed]');scroller.scrollTop=scroller.scrollHeight;});
+  await page.evaluate(()=>{const scroller=document.querySelector('[data-mac-notes-scroll]');scroller.scrollTop=scroller.scrollHeight;});
   await page.waitForTimeout(300);
   const bottom=await cards(page);
   assert.equal(bottom.count,600,'the window stays bounded after a jump');
   assert.equal(bottom.lastId,records[TOTAL-1].id,'one jump to the end reaches the oldest note');
   assert.equal(bottom.firstId,records[TOTAL-WINDOW_TOTAL].id,'the window moved to the end of the loaded notes');
-  await page.evaluate(()=>{document.querySelector('[data-desktop-feed]').scrollTop=0;});
+  await page.evaluate(()=>{document.querySelector('[data-mac-notes-scroll]').scrollTop=0;});
   await page.waitForTimeout(300);
   const top=await cards(page);
   assert.equal(top.count,600);
@@ -131,7 +131,7 @@ for(const engine of [chromium,webkit])test(`${engine.name()}: a scrollbar jump t
   assert.equal(top.scrollTop,0,'the reader lands on the top of the list');
   // Half way down the thumb is half way through the loaded notes, not half way
   // through whichever window happened to be on screen.
-  await page.evaluate(()=>{const scroller=document.querySelector('[data-desktop-feed]');scroller.scrollTop=Math.round((scroller.scrollHeight-scroller.clientHeight)/2);});
+  await page.evaluate(()=>{const scroller=document.querySelector('[data-mac-notes-scroll]');scroller.scrollTop=Math.round((scroller.scrollHeight-scroller.clientHeight)/2);});
   await page.waitForTimeout(300);
   const middle=await cards(page);
   const middleIndex=records.findIndex(note=>note.id===middle.visibleId);

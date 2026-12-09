@@ -3,6 +3,7 @@ import {
   featuredPlaces, foldPlace, placeCoordinates, placeMentions, placeNames, placeText, PublicPlaceSearch, searchPlaces,
 } from './place-search.mjs';
 import { fail, sha, validateID } from './store.mjs';
+import { capturePlaceSelection } from '../apps/web/note-location.mjs';
 
 const roles = new Set(['captured', 'mentioned']);
 const featuredCities = featuredPlaces.filter(place => place.category === 'City');
@@ -34,8 +35,10 @@ function parseContext(value) {
   catch { return null; }
 }
 
-function legacyPlace(row) {
+function capturedPlace(row) {
   const context = parseContext(row.capture_context);
+  const selection = capturePlaceSelection(context?.selected_place);
+  if (selection) return { ...selection, source: 'capture' };
   const city = placeText(context?.place?.city), district = placeText(context?.place?.district);
   const { latitude, longitude } = placeCoordinates(context?.location?.latitude, context?.location?.longitude);
   if (!city && !district && latitude === null) return null;
@@ -114,8 +117,11 @@ export function recordPlaceFilter(user, query) {
           WHERE known.user_id=? AND n.value=?))
       OR (NOT EXISTS(SELECT 1 FROM record_places p WHERE p.user_id=? AND p.record_id=records.id AND p.role='captured')
         AND (tormie_place_fold(json_extract(meta,'$.capture_context.place.city')) IN (${slots})
-          OR tormie_place_fold(json_extract(meta,'$.capture_context.place.district'))=?))`,
-    parameters: [user, user, name, user, ...cityNames, name],
+          OR tormie_place_fold(json_extract(meta,'$.capture_context.place.district'))=?
+          OR tormie_place_fold(json_extract(meta,'$.capture_context.selected_place.label'))=?
+          OR EXISTS (SELECT 1 FROM json_each(meta,'$.capture_context.selected_place.aliases') AS alias
+            WHERE tormie_place_fold(alias.value)=?)))`,
+    parameters: [user, user, name, user, ...cityNames, name, name, name],
   };
 }
 
@@ -137,6 +143,7 @@ function unknownNotes(store, user, recordID) {
     WHERE r.user_id=? AND r.deleted_at IS NULL AND NOT EXISTS
       (SELECT 1 FROM record_places p WHERE p.user_id=r.user_id AND p.record_id=r.id AND p.place_id IS NOT NULL)
     AND (json_type(r.meta,'$.capture_context.place') IS NULL AND json_type(r.meta,'$.capture_context.location') IS NULL
+      AND json_type(r.meta,'$.capture_context.selected_place') IS NULL
       OR EXISTS (SELECT 1 FROM record_places p WHERE p.user_id=r.user_id AND p.record_id=r.id AND p.role='captured' AND p.place_id IS NULL))
     ${filter}`).all(user, ...(recordID ? [recordID] : []));
   return records.map(record => noteRef(record));
@@ -167,7 +174,7 @@ export class RecordPlaces {
       if (row.place_id) add(JSON.parse(row.place), row, row.role);
       if (!row.override_capture && !captureSeen.has(row.id)) {
         captureSeen.add(row.id);
-        const original = legacyPlace(row);
+        const original = capturedPlace(row);
         if (original) add(original, row, 'captured');
         else if (!row.place_id) withoutLocation.set(row.id, noteRef(row));
       }
@@ -210,7 +217,7 @@ export class RecordPlaces {
         }
       }
     } else if (record && savedOnly !== '1') {
-      const context = legacyPlace({ id: record.id, capture_context: JSON.stringify(record.meta?.capture_context) });
+      const context = capturedPlace({ id: record.id, capture_context: JSON.stringify(record.meta?.capture_context) });
       const current = saved.filter(place => place.notes.some(note => note.id === record.id)).map(({ notes, ...place }) => place);
       const matches = placeMentions(distinct([...own, ...featuredPlaces]), record.text || '');
       places = distinct([...current, ...(context ? [context] : []), ...matches]);

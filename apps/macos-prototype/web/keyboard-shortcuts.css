@@ -187,8 +187,7 @@
 }
 #mac-shortcut-capture .capture-save::after { margin: 0; font-weight: 500; }
 #mac-shortcut-capture :is(button,summary):focus-visible { outline: 2px solid light-dark(#496953,#b3d3bd); outline-offset: 2px; }
-[data-capture-save][data-keyboard-hint]:not([data-keyboard-hint=""])::after,
-[data-inline-save][data-keyboard-hint]:not([data-keyboard-hint=""])::after { content: attr(data-keyboard-hint); display: inline-block; margin-inline-start: 6px; font-size: 11px; opacity: .8; }
+:is([data-capture-save],[data-inline-save])[data-keyboard-hint]:not([data-keyboard-hint=""],[data-save-icon])::after { content: attr(data-keyboard-hint); display: inline-block; margin-inline-start: 6px; font-size: 11px; opacity: .8; }
 @media(max-width: 520px) { .mac-keyboard-guide-actions { grid-template-columns: 1fr; } }
 .keyboard-search-hint { flex: none; pointer-events: none; }
 .keyboard-search-hint:empty { display: none; }

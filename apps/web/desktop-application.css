@@ -193,7 +193,7 @@
   flex-direction:column;
   gap:0;
   width:100%;
-  max-width:720px;
+  max-width:var(--note-card-column-width);
   height:100%;
   margin:auto;
 }
@@ -276,52 +276,10 @@
   .mac-notes-refresh[data-stage]:not([data-stage=""]) { transform:translateX(-50%); transition:none; }
   .mac-notes-refresh[data-stage] svg:first-child { transform:none; animation:none; }
 }
-:is(#app,#application).common-desktop-root .records-list {
-  display:grid;
-  grid-template-columns:minmax(0,1fr);
-  gap:10px;
-}
-:is(#app,#application).common-desktop-root .record {
-  padding:12px 18px 14px;
-  border:1px solid var(--hairline);
-  border-radius:var(--desktop-card-radius);
-}
-:is(#app,#application).common-desktop-root .record-top {
-  gap:8px;
-  min-height:28px;
-  margin-bottom:6px;
-  flex-wrap:wrap;
-  font-size:12px;
-  line-height:18px;
-}
-:is(#app,#application).common-desktop-root .record-top time { color:var(--secondary); }
-:is(#app,#application).common-desktop-root .record-body { width:auto; max-width:none; }
-:is(#app,#application).common-desktop-root .record-body p { margin:0 0 .65em; font:inherit; white-space:pre-wrap; }
-:is(#app,#application).common-desktop-root .record-body p:last-child { margin-bottom:0; }
-
-/* Keep the Web reading measure and keyboard targets comfortable on a wide desk. */
-#application.common-desktop-root .feed-column { max-width:744px; }
-#application.common-desktop-root .record-body.note-markdown {
-  font-size:16px;
-  line-height:1.68;
-  overflow-wrap:anywhere;
-}
-#application.common-desktop-root .note-markdown :is(ol,ul) > li { margin-block-end:.5em; }
-#application.common-desktop-root .note-markdown :is(ol,ul) > li:last-child { margin-block-end:0; }
-#application.common-desktop-root .record-top time { font-size:13px; }
-
 :is(#app,#application).common-desktop-root .record-actions > button {
-  width:28px;
-  height:28px;
-  min-height:28px;
   padding:0;
   color:var(--secondary);
   opacity:1;
-}
-#application.common-desktop-root .record-actions > button {
-  width:32px;
-  height:32px;
-  min-height:32px;
 }
 #application.common-desktop-root .record-actions > button:hover {
   background:var(--desktop-hover);
@@ -920,8 +878,7 @@
   overflow-wrap:anywhere;
 }
 :is(#app,#application).common-desktop-root .desktop-search-context span { color:var(--desktop-muted); }
-:is(#app,#application).common-desktop-root [data-search-pending] :is(.records-list,[data-continuation]),
-:is(#app,#application).common-desktop-root .desktop-notes-content:has([data-search-pending]) [data-note-scope] {
+:is(#app,#application).common-desktop-root [data-search-pending] .no-records {
   visibility:hidden;
 }
 :is(#app,#application).common-desktop-root .no-records { color:var(--secondary); }
@@ -1104,7 +1061,6 @@
 }
 
 @container note-column (max-width:34rem) {
-  :is(#app,#application).common-desktop-root .record { padding:12px 14px 14px; }
   :is(#app,#application).common-desktop-root .capture .desktop-capture-recipient select { width:104px; }
   :is(#app,#application).common-desktop-root .capture .desktop-capture-recipient select:has(option:checked[value=""]) { width:78px; }
 }
@@ -1118,7 +1074,6 @@
   #application.common-desktop-root .desktop-search-field input:not(:focus)::placeholder { color:transparent; }
   :is(#app,#application).common-desktop-root .desktop-other-drafts > summary { min-width:42px; min-height:42px; }
   :is(#app,#application).common-desktop-root :is(#sidebar-toggle,[data-desktop-navigation] > button,.desktop-more summary,.desktop-more button) { min-height:42px; }
-  :is(#app,#application).common-desktop-root .record-actions > button { min-height:34px; }
   :is(#app,#application).common-desktop-root .desktop-search-field input,
   :is(#app,#application).common-desktop-root .capture-editor > textarea,
   :is(#app,#application).common-desktop-root .capture-live .vditor-reset,

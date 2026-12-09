@@ -66,7 +66,7 @@
 .record:hover { border-color: #dce1d8; box-shadow: none; }
 .record-top { font-size: 12px; color: #6a6f65; }
 .record-actions .icon-button, .record-actions .icon-button:first-child { width: 28px; height: 28px; color: #62695d; opacity: 1; }
-.read-note, .pending-edit { font-size: 12px; }
+.pending-edit { font-size: 12px; }
 .note-save-state { font-size: 12px; }
 .record-work { border-top: 1px solid #e2e7de; margin-top: 17px; }
 .record-work-item { padding: 12px 0 0; }

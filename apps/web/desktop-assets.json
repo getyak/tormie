@@ -6,6 +6,7 @@
   "desktop-application-base.css",
   "desktop-capture-controller.mjs",
   "desktop-capture-place.mjs",
+  "note-tools.mjs",
   "capture-preferences.mjs",
   "desktop-feed.mjs",
   "record-order.mjs",

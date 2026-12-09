@@ -10,7 +10,7 @@ import { clearLibraryBrowseCache, hasLibraryBrowseCache } from './library-browse
 const normalizedEmail = value => typeof value === 'string' ? value.trim().toLowerCase() : '';
 const equalIdentity = (a, b) => a?.id === b?.id && normalizedEmail(a?.email) && normalizedEmail(a?.email) === normalizedEmail(b?.email);
 const failure = (message, status = 400) => Object.assign(new Error(message), { status });
-const offlineCapabilityNames = ['desktop_application','shared_library','image_previews','exact_record_versions','record_version_pages','note_attachment_edits','note_image_removal','conversation_context_management','focused_card_discussions','shared_agent_conversation','typed_replies'];
+const offlineCapabilityNames = ['desktop_application','shared_library','image_previews','exact_record_versions','record_version_pages','note_attachment_edits','note_image_removal','note_capture_place_edits','conversation_context_management','focused_card_discussions','shared_agent_conversation','typed_replies'];
 function durableCapabilities(configuration) {
   return Object.fromEntries(offlineCapabilityNames.filter(key => configuration?.capabilities?.[key] === true).map(key => [key,true]));
 }
@@ -256,6 +256,7 @@ export class AccountSync {
         store.data.cloudSync.total = page.total; this.persist(store); this.notify();
       }
       await this.flushOutbox(store, epoch); if (!valid()) return;
+      await this.flushEditTranscriptions(store, epoch); if (!valid()) return;
       let more = true; let notifiedAt = Date.now();
       while (more && valid()) {
         const mutationGeneration={...store.data.cardState?.mutationGeneration};
@@ -363,10 +364,10 @@ export class AccountSync {
     this.store.save();
     if (!deferSync) { this.notify(); void this.synchronize(); }
   }
-  queueEdit(record, text, { receipt = 'mac-edit-' + randomUUID(), expectedVersion = record.version, uploads = [], removed = [], preserveTags = false } = {}) {
+  queueEdit(record, text, { receipt = 'mac-edit-' + randomUUID(), expectedVersion = record.version, uploads = [], removed = [], capturePlace, preserveTags = false } = {}) {
     if (!this.store || !this.session) throw failure('Sign in to save this edit.');
     const store=this.store;
-    const signature=hash([record.id,text,expectedVersion,uploads,removed]);
+    const signature=hash([record.id,text,expectedVersion,uploads,removed,...(capturePlace!==undefined?[capturePlace]:[])]);
     const edits=store.data.noteEditReceipts ||= {};
     if(Object.hasOwn(edits,receipt)){
       if(edits[receipt].signature!==signature)throw failure('This edit identity already belongs to another draft.',409);
@@ -375,9 +376,9 @@ export class AccountSync {
     if (record.version!==expectedVersion) throw failure('This record changed. Review the current version before editing.',409);
     if (store.data.outbox.some(item => item.recordId === record.id)) throw failure('Finish syncing this record before editing it again.', 409);
     const previousEdit=record.pendingEdit;
-    const payload={text,expected_version:expectedVersion,...(!preserveTags?{tags:record.tags||[]}:{}),...(removed.length?{remove_image_asset_ids:removed}:{})};
+    const payload={text,expected_version:expectedVersion,...(!preserveTags?{tags:record.tags||[]}:{}),...(capturePlace!==undefined?{capture_place:capturePlace}:{}),...(removed.length?{remove_image_asset_ids:removed}:{})};
     const entry={id:randomUUID(),kind:'edit',recordId:record.id,receipt,payload,status:'pending',...(uploads.length?{uploads}:{})};
-    record.pendingEdit={text,expectedVersion,status:'pending',...(uploads.length?{uploads}:{}),...(removed.length?{removed}:{})};
+    record.pendingEdit={text,expectedVersion,status:'pending',...(uploads.length?{uploads}:{}),...(removed.length?{removed}:{}),...(capturePlace!==undefined?{capturePlace}:{})};
     store.data.outbox.push(entry);
     edits[receipt]={signature,recordId:record.id};
     try{store.save();}catch(error){
@@ -389,10 +390,10 @@ export class AccountSync {
     return record;
   }
   async stagedEditPayload(store,epoch,item){
-    if(!item.uploads?.length)return item.payload;
+    if(!item.uploads?.length)return {payload:item.payload,transcriptionAssets:[]};
     const current=()=>this.current(epoch,store);
     const files=new ClientDraftStore(store,{isCurrent:current});
-    const ids=new Set();
+    const ids=new Set(),transcriptionAssets=new Set();
     for(const file of item.uploads){
       const {bytes}=files.readAsset(file.localID);
       const result=await this.signedInRequest('assets',{method:'POST',body:bytes,
@@ -402,9 +403,12 @@ export class AccountSync {
       if(!validUUID(uploaded?.id)||uploaded.sha256!==file.sha256||(uploaded.user_id&&uploaded.user_id!==store.data.owner.id))
         throw failure('The uploaded original could not be verified.',502);
       ids.add(uploaded.id);
+      if(file.transcribe)transcriptionAssets.add(uploaded.id);
     }
-    return {...item.payload,append_asset_ids:[...ids],
-      ...(item.payload.remove_image_asset_ids?{remove_image_asset_ids:item.payload.remove_image_asset_ids.filter(id=>!ids.has(id))}:{})};
+    return {payload:{...item.payload,append_asset_ids:[...ids],
+      ...(item.payload.remove_image_asset_ids?{remove_image_asset_ids:item.payload.remove_image_asset_ids.filter(id=>!ids.has(id))}:{})},
+      transcriptionAssets:[...transcriptionAssets]};
+
   }
   resolveEdit(record, text, expectedVersion) {
     if (!this.store || !this.session || record.version !== expectedVersion) throw failure('The current version changed. Review it again before saving.', 409);
@@ -415,7 +419,7 @@ export class AccountSync {
     data.editHistory.push({ recordId: record.id, text: conflict.payload.text, expectedVersion: conflict.payload.expected_version, resolvedAt: new Date().toISOString() });
     data.outbox = outbox.filter(item => item !== conflict);
     try {
-      this.queueEdit(record, text, { uploads: conflict.uploads || [], preserveTags: !Object.hasOwn(conflict.payload, 'tags'),
+      this.queueEdit(record, text, { uploads: conflict.uploads || [], capturePlace:conflict.payload.capture_place, preserveTags: !Object.hasOwn(conflict.payload, 'tags'),
         removed: (conflict.payload.remove_image_asset_ids || []).filter(id => record.assets?.some(asset => asset.id === id)) });
     } catch (error) {
       data.outbox = outbox;
@@ -440,11 +444,17 @@ export class AccountSync {
       if (!this.current(epoch, store) || item.status === 'conflict') continue;
       try {
         const path = item.kind === 'edit' ? 'records/' + item.recordId : item.organizeInLibrary ? 'library/captures' : 'records';
-        const payload=await this.stagedEditPayload(store,epoch,item);
+        const {payload,transcriptionAssets}=await this.stagedEditPayload(store,epoch,item);
         if(!this.current(epoch,store))return;
         const result = await this.signedInRequest(path, { method: item.kind === 'create' ? 'POST' : 'PATCH', body: payload, receipt: item.receipt }, epoch);
         if (!this.current(epoch, store)) return;
         if(result.record?.id!==item.recordId)throw failure('The saved record identity could not be verified.',502);
+        if(item.kind==='edit'&&transcriptionAssets.length){
+          if(result.record.version!==item.payload.expected_version+1
+            ||transcriptionAssets.some(id=>!result.record.assets?.some(asset=>asset.id===id)))throw failure('The saved recording could not be verified.',502);
+          store.data.noteEditTranscriptions ||= {};
+          store.data.noteEditTranscriptions[item.receipt]={recordId:item.recordId,version:result.record.version,assetIds:transcriptionAssets};
+        }
         mergeRemoteRecord(store, result.organization ? { ...result.record, library_organization:result.organization } : result.record);
         const record = store.data.records.find(record => record.id === item.recordId); if (record) { delete record.pendingEdit; record.syncState = 'synced'; }
         store.data.outbox = store.data.outbox.filter(row => row.id !== item.id);
@@ -458,6 +468,29 @@ export class AccountSync {
         if (!this.current(epoch, store)) return;
         if ([400, 403, 404, 409, 413, 422].includes(error.status)) { item.status = 'conflict'; item.error = error.status === 404 ? 'This original is no longer available. Your local draft is kept.' : 'This record needs review. Your local original is kept.'; const record = store.data.records.find(row => row.id === item.recordId); if (record) { if (record.pendingEdit) record.pendingEdit.status = 'conflict'; else record.syncState = 'conflict'; if (error.status === 404) record.remoteDeleted = true; } this.persist(store); this.notify(); continue; }
         throw error;
+      }
+    }
+  }
+  async flushEditTranscriptions(store, epoch) {
+    const requests=store.data.noteEditTranscriptions;
+    for(const [receipt,job] of Object.entries(requests||{})){
+      if(!this.current(epoch,store))return;
+      if(job.needsReview)continue;
+      try{
+        await this.signedInRequest('records/'+job.recordId+'/transcription',{
+          method:'POST',body:{expected_version:job.version,asset_ids:job.assetIds},receipt:'edit-transcription-'+receipt,
+        },epoch);
+        if(!this.current(epoch,store))return;
+        delete requests[receipt];
+        this.persist(store);
+      }catch(error){
+        if(!this.current(epoch,store))return;
+        if([400,404,409,422].includes(error.status)){
+          job.needsReview=true;
+          this.persist(store);
+        }
+        // The original version is already saved. Retain requests blocked by
+        // consent or connectivity and retry against the exact version.
       }
     }
   }

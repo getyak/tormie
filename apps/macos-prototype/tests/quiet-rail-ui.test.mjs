@@ -99,6 +99,72 @@ test('Mac Notes opens with an unfocused writer and individually framed cards',as
   assert.deepEqual(errors,[]);
 });
 
+test('Mac Notes uses one card frame in the feed, search, tags, editing and local archive',async t=>{
+  const {page,state,errors}=await fixture(t,webkit,{signedIn:true,desktop:true,native:true,openCapture:false,
+    searchPage:({route,params,state})=>{
+      const tag=params.get('tag'),query=params.get('q')||'';
+      return route.fulfill({json:{records:state.records.filter(note=>note.text.includes(query)&&
+        (!tag||note.tags?.includes(tag))),tag_scope:tag,next_cursor:null}});
+    }});
+  await page.setViewportSize({width:1450,height:1050});
+  state.records[0].text='A synthetic shared card with #Layout';
+  state.records[0].tags=['#Layout'];
+  state.records[0].meta={transcript:{text:'Synthetic transcript uses the note typography.'}};
+  state.recordsRevision='card-template';
+  await page.evaluate(value=>window.emitSyntheticState(value),state);
+
+  const saved=page.getByRole('region',{name:'Saved notes',exact:true});
+  const card=saved.locator('.note-card[data-record="note"]');
+  await card.getByText('A synthetic shared card with',{exact:false}).first().waitFor();
+  const frame=card=>card.evaluate(node=>{
+    const style=getComputedStyle(node),header=node.querySelector('.card-record-header'),time=header.querySelector('time');
+    return {
+      width:node.getBoundingClientRect().width,padding:style.padding,radius:style.borderRadius,
+      borders:[style.borderTopWidth,style.borderRightWidth,style.borderBottomWidth,style.borderLeftWidth],
+      headerHeight:header.getBoundingClientRect().height,headerGap:getComputedStyle(header).marginBottom,
+      timeSize:getComputedStyle(time).fontSize,listGap:getComputedStyle(node.closest('[data-note-card-list]')).gap,
+    };
+  });
+  const typography=part=>part.evaluate(node=>{
+    const style=getComputedStyle(node);
+    return {size:style.fontSize,leading:style.lineHeight};
+  });
+  const measure=await frame(card);
+  const text=await typography(card.locator('.record-body > p'));
+  assert.equal(measure.width,768);
+  assert.equal(measure.listGap,'12px');
+  assert.deepEqual(await typography(card.locator('.voice-transcript')),text);
+
+  const search=page.getByRole('searchbox',{name:'Search Notes',exact:true});
+  await search.fill('synthetic shared card');
+  await search.press('Enter');
+  await saved.locator('[data-record="ordinary"]').waitFor({state:'detached'});
+  assert.deepEqual(await frame(card),measure);
+  assert.deepEqual(await typography(card.locator('.record-body > p')),text);
+
+  await page.getByRole('button',{name:'Clear search',exact:true}).click();
+  await saved.locator('[data-record="ordinary"]').waitFor();
+  await card.getByRole('button',{name:'Filter by #Layout',exact:true}).click();
+  await saved.locator('[data-record="ordinary"]').waitFor({state:'detached'});
+  assert.deepEqual(await frame(card),measure);
+
+  await card.locator('.record-body > p').dblclick({position:{x:47,y:8}});
+  const editor=card.getByRole('textbox',{name:'Edit note',exact:true});
+  await editor.waitFor();
+  assert.deepEqual(await frame(card),measure);
+  assert.deepEqual(await typography(editor),text);
+  await card.getByRole('button',{name:'Cancel editing',exact:true}).click();
+  assert.deepEqual(await frame(card),measure);
+
+  await page.locator('#sidebar-more-toggle').click();
+  await page.getByRole('menuitem',{name:'Local notes',exact:true}).click();
+  const local=page.getByRole('region',{name:'Local originals',exact:true}).locator('.note-card[data-record="note"]');
+  await local.waitFor();
+  assert.deepEqual(await frame(local),measure);
+  assert.deepEqual(await typography(local.locator('.record-body > p')),text);
+  assert.deepEqual(errors,[]);
+});
+
 test('native account capture keeps the full toolbar reachable in a compact window',async t=>{
   const {page,errors}=await fixture(t,webkit,{signedIn:true,desktop:true,native:true,openCapture:false});
   await page.setViewportSize({width:380,height:280});
@@ -110,7 +176,7 @@ test('native account capture keeps the full toolbar reachable in a compact windo
   assert.equal(await editor.evaluate(node=>node===document.activeElement),true);
   await editor.fill('A synthetic draft that stays in place.');
   const toolbar=capture.getByRole('group',{name:'Note tools'});
-  const names=['Add a tag','Bold','Add a list','Markdown source','Add files','Record voice','Photo','Record video','Add location'];
+  const names=['Add a tag','Bold','Bulleted list','Numbered list','Markdown source','Add files','Record voice','Photo','Record video','Add location'];
   for(const name of names){
     const tool=toolbar.getByRole('button',{name,exact:true});
     assert.equal(await tool.isVisible(),true,name);
@@ -166,7 +232,7 @@ test('the Mac editor cross discards the active recording and preserves the typed
   assert.deepEqual(errors,[]);
 });
 
-test('Mac draft recovery stays usable above the pinned writer',async t=>{
+test('Mac draft recovery stays usable above the writer',async t=>{
   const {page,state,drafts,errors}=await fixture(t,webkit,{signedIn:true,desktop:true,native:true,openCapture:false});
   const {origin,userId,workspaceKey}=state.account;
   const text='Synthetic previous draft.';

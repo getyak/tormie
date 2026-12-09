@@ -1,12 +1,73 @@
 import {tagSpans} from './record-tags.mjs';
+import {hasSingleLineListItem} from './workspace-markdown.mjs';
 
 const capturePlaceholder = 'What’s on your mind?';
 export const noteFormattingTools = [
   ['Add a tag', 'hash', 'tag'],
   ['Bold', 'type', 'bold'],
-  ['Add a list', 'records', 'list'],
+  ['Bulleted list', 'bulletList', 'list'],
+  ['Numbered list', 'numberedList', 'ordered-list'],
   ['Markdown source', 'code', 'source']
 ];
+
+// A small piece of visible text survives the card-to-editor swap, even when
+// the editor uses different DOM nodes or initially opens in Markdown source.
+export function writingAnchor(root, range) {
+  if (!root || !range || !root.contains(range.commonAncestorContainer)) return;
+  function point(node, offset) {
+    if (node.nodeType !== Node.TEXT_NODE || !node.length) return;
+    const start = Math.max(0, offset - 24);
+    const text = node.data.slice(start, offset + 24);
+    const prefix = document.createRange();
+    prefix.selectNodeContents(root);
+    prefix.setEnd(node, start);
+    return {text, offset: offset - start, occurrence: prefix.toString().split(text).length - 1};
+  }
+  const start = point(range.startContainer, range.startOffset);
+  const end = range.collapsed ? start : point(range.endContainer, range.endOffset);
+  if (start && end) return {start, end};
+}
+
+function anchorOffset(value, {text, offset, occurrence}) {
+  let index = value.indexOf(text);
+  while (index >= 0 && occurrence-- > 0) index = value.indexOf(text, index + text.length);
+  return index < 0 ? null : index + offset;
+}
+
+const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
+function noteCharacterCount(text) {
+  let count = 0;
+  for (const {segment} of graphemes.segment(text.trim())) {
+    if (segment !== '\n' && segment !== '\r' && segment !== '\r\n') count++;
+  }
+  return count;
+}
+
+const listLine = /^([ \t]*)(?:(\d{1,9})([.)])|([-+*]))[ \t]+(.*)$/u;
+
+export function continueSourceList(input) {
+  const {value, selectionStart: caret, selectionEnd} = input;
+  if (input.readOnly || caret !== selectionEnd || (caret < value.length && value[caret] !== '\n')) return false;
+
+  const lineStart = caret === 0 ? 0 : value.lastIndexOf('\n', caret - 1) + 1;
+  const match = listLine.exec(value.slice(lineStart, caret));
+  if (!match) return false;
+  const [, indent, number, delimiter, bullet, content] = match;
+  const empty = !content?.trim();
+  const next = number && String(Number(number) + 1).padStart(number.length, '0');
+  const lines = value.slice(0, lineStart).split('\n');
+  if ((!empty && next?.length > 9) || !hasSingleLineListItem(value, lines.length - 1, delimiter || bullet)) return false;
+
+  const from = empty ? lineStart : caret;
+  const marker = bullet || next + delimiter;
+  const replacement = empty ? (lines.at(-2)?.trim() ? '\n' : '') : '\n' + indent + marker + ' ';
+  input.setSelectionRange(from, caret);
+  if (!document.execCommand(replacement ? 'insertText' : 'delete', false, replacement)) {
+    input.setRangeText(replacement, from, caret, 'end');
+    input.dispatchEvent(new Event('input', {bubbles: true}));
+  }
+  return true;
+}
 
 function hasListContent(node) {
   return node.textContent.replace(/[\u200b\ufeff]/g, '').trim() ||
@@ -65,7 +126,7 @@ function returnAtListEnd(root, vditor, event) {
 
 // One editor per account epoch. Application renders move this node, not its document.
 export function createCaptureEditor({
-  owner, change, save, modeChanged, authored = () => {}, inputID = 'capture',
+  owner, change, save, modeChanged, authored, inputID = 'capture',
   accessibilityName = 'New record', sourceAccessibilityName = accessibilityName + ' Markdown source',
   placeholder = capturePlaceholder, highlightTags = false, startInSource = false, canRenderLive = () => true, losslessSource = false, loadRuntime
 }) {
@@ -82,10 +143,25 @@ export function createCaptureEditor({
     const visible = source ? session.raw.value : session.live.getValue();
     const projection = source ? session.rawProjection : session.liveProjection;
     if (visible === projection?.visible) return projection.original;
+    if (!source && /^(?:[-+*]|\d{1,9}[.)])$/u.test(visible.trim())) {
+      const emptyItem = editable(session)?.querySelector(':scope > :is(ul,ol):only-child > li:only-child');
+      if (emptyItem && !hasListContent(emptyItem)) return '';
+    }
     if (!source && losslessSource && projection?.addedTerminator && visible.endsWith('\n')) {
       return visible.slice(0, -1);
     }
     return visible;
+  }
+  function characterCount() {
+    if (!session || session.source) return noteCharacterCount(read() || '');
+    const root = editable(session);
+    const text = root.ownerDocument.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
+      acceptNode: node => node.parentElement.closest('.vditor-ir__marker, [contenteditable=false]')
+        ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT,
+    });
+    let visible = '';
+    for (let node = text.nextNode(); node; node = text.nextNode()) visible += node.data;
+    return noteCharacterCount(visible);
   }
   function projectRaw(current, value) {
     // An unchanged projection must leave the textarea's native history intact.
@@ -172,9 +248,9 @@ export function createCaptureEditor({
     const value = read(); current.value = value; change(value);
     if (current.source) reportMode(current);
   }
-  function selectionInfo() {
+  function selectionInfo(text = read()) {
     const current=session;if(!current||!owned(current))return null;
-    if(current.source)return {text:read(),caret:current.raw.selectionStart,collapsed:current.raw.selectionStart===current.raw.selectionEnd};
+    if(current.source)return {text,caret:current.raw.selectionStart,collapsed:current.raw.selectionStart===current.raw.selectionEnd};
     const selection=window.getSelection?.(),input=editable(current);
     if(!selection?.isCollapsed||!selection.anchorNode||!input?.contains(selection.anchorNode))return null;
     // Convert a detached clone containing a caret marker with the same parser
@@ -186,15 +262,15 @@ export function createCaptureEditor({
       const marker='TORMIECARET'+crypto.randomUUID().replace(/-/g,'');
       const range=document.createRange();range.setStart(node,selection.anchorOffset);range.collapse(true);range.insertNode(document.createTextNode(marker));
       const marked=current.live.vditor.lute.VditorIRDOM2Md(clone.innerHTML).replace(/\u00a0/g,' ');
-      const caret=marked.indexOf(marker),text=read();
+      const caret=marked.indexOf(marker);
       if(caret<0||marked.slice(0,caret)+marked.slice(caret+marker.length)!==text)return null;
       return {text,caret,collapsed:true};
     } catch {return null;}
   }
   function authoredInput(current,event) {
-    if(!owned(current)||!current.host.isConnected)return;
-    const selection=selectionInfo();
-    authored({...selection,inputType:current.pasted?'insertFromPaste':event?.inputType||current.inputType||'',isComposing:!!(current.composing||event?.isComposing),collapsed:selection?.collapsed??false});
+    if(!authored||!owned(current)||!current.host.isConnected)return;
+    const selection=selectionInfo(current.value);
+    authored({text:current.value,...selection,inputType:current.pasted?'insertFromPaste':event?.inputType||current.inputType||'',isComposing:!!(current.composing||event?.isComposing),collapsed:selection?.collapsed??false});
     current.pasted=false;
   }
   function applyLiveHistory(current, target, action) {
@@ -256,9 +332,12 @@ export function createCaptureEditor({
     current.lineObserver.observe(input, { childList: true });
     const value = read();
     if (!startInSource && !current.keepRawInput && canRenderLive(value)) {
+      const anchor = current.initialAnchor;
+      const restoreAnchor = anchor?.start === current.raw.selectionStart && anchor?.end === current.raw.selectionEnd;
+      current.initialAnchor = null;
       showSource(current, false, value, true);
       change(value);
-      if (hadFocus) focus();
+      if (hadFocus) focusAt(restoreAnchor ? anchor.value : null);
     } else reportMode(current);
   }
   function dispose() {
@@ -279,7 +358,7 @@ export function createCaptureEditor({
     try {
       current.live = new window.Vditor(current.surface, {
         mode: 'ir', value: '', lang: 'en_US', i18n: window.VditorI18n, cdn: '/vendor/vditor',
-        icon: '', toolbar: ['bold'], cache: { enable: false }, counter: { enable: false },
+        icon: '', toolbar: ['bold', 'list', 'ordered-list'], cache: { enable: false }, counter: { enable: false },
         placeholder: '', height: 'auto', minHeight: 96,
         hint: { parse: false, emoji: {}, extend: [] }, link: { isOpen: false }, image: { isPreview: false },
         preview: { delay: 120, actions: [], hljs: { enable: false }, theme: { current: '', path: '' },
@@ -333,14 +412,15 @@ export function createCaptureEditor({
       });
       raw.addEventListener('compositionend', () => { current.composing = false; if (!current.ready) activateLive(current); });
       host.addEventListener('beforeinput',event=>{current.inputType=event.inputType;},true);
-      host.addEventListener('paste',()=>{current.pasted=true;authored({inputType:'insertFromPaste'});},true);
+      host.addEventListener('paste',()=>{current.pasted=true;authored?.({inputType:'insertFromPaste'});},true);
       host.addEventListener('compositionstart', () => {
         current.composing = true;
         syncEmptyLine(current);
-        authored({ isComposing: true });
+        authored?.({ isComposing: true });
       }, true);
-      host.addEventListener('compositionend', () => {
+      host.addEventListener('compositionend', event => {
         current.composing = false;
+        current.compositionEndedAt = event.timeStamp;
         queueMicrotask(() => { if (owned(current)) syncEmptyLine(current); });
       }, true);
       host.addEventListener('input',event=>{
@@ -362,12 +442,20 @@ export function createCaptureEditor({
             return;
           }
         }
-        if (event.key === 'Enter' && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey &&
-            current.ready && !current.source && !current.composing &&
-            returnAtListEnd(editable(current), current.live.vditor, event)) {
-          notify(current);
-          authoredInput(current, {inputType:'insertParagraph'});
-          return;
+        if (event.key === 'Enter' && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey && !current.composing) {
+          const sinceComposition = event.timeStamp - current.compositionEndedAt;
+          if (!(sinceComposition >= 0 && sinceComposition < 50)) {
+            const continued = current.source
+              ? continueSourceList(current.raw)
+              : returnAtListEnd(editable(current), current.live.vditor, event);
+            if (continued) {
+              event.preventDefault();
+              event.stopPropagation();
+              notify(current);
+              authoredInput(current, {inputType:'insertParagraph'});
+              return;
+            }
+          }
         }
         if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') {
           event.preventDefault(); event.stopPropagation(); notify(current); save();
@@ -425,6 +513,37 @@ export function createCaptureEditor({
     session.scroll = live?.parentElement.scrollTop;
   }
   function focus() { input()?.focus({ preventScroll: true }); }
+  function focusAt(anchor) {
+    focus();
+    if (!anchor || !session) return;
+    const field = input();
+    if (!field) return;
+    if (session.source) {
+      const start = anchorOffset(field.value, anchor.start), end = anchorOffset(field.value, anchor.end);
+      if (start !== null && end !== null && start <= end) {
+        field.setSelectionRange(start, end);
+        if (!session.ready) session.initialAnchor = {value: anchor, start, end};
+      }
+      return;
+    }
+    const walker = document.createTreeWalker(field, NodeFilter.SHOW_TEXT, {acceptNode(node) {
+      return node.parentElement.closest('.vditor-ir__marker,[contenteditable=false]')
+        ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT;
+    }});
+    const nodes = [];
+    while (walker.nextNode()) nodes.push(walker.currentNode);
+    const value = nodes.map(node => node.data).join('');
+    function locate(anchor) {
+      let offset = anchorOffset(value, anchor);
+      if (offset === null) return;
+      for (const node of nodes) {
+        if (offset <= node.length) return [node, offset];
+        offset -= node.length;
+      }
+    }
+    const start = locate(anchor.start), end = locate(anchor.end);
+    if (start && end) document.getSelection()?.setBaseAndExtent(...start, ...end);
+  }
   function toggleSource() {
     const current = session;
     if (!current?.ready || !owned(current) || current.composing) return;
@@ -510,11 +629,31 @@ export function createCaptureEditor({
     const current = session; if (!current || !owned(current) || current.composing) return;
     focus();
     const selection = current.source ? current.raw.value.slice(current.raw.selectionStart, current.raw.selectionEnd) : current.live.getSelection();
-    if (kind === 'bold' && !current.source) {
+    if (['bold', 'list', 'ordered-list'].includes(kind) && !current.source) {
       // Delegate cursor placement and toggling to the editor's own formatting action.
-      current.surface.querySelector('[data-type="bold"]').click(); notify(current); authoredInput(current,{inputType:'formatBold'}); return;
+      current.surface.querySelector('[data-type="' + kind + '"]').click();
+      notify(current); authoredInput(current,{inputType:kind === 'bold' ? 'formatBold' : 'format' + kind}); return;
     }
-    const text = kind === 'tag' ? '#' : kind === 'bold' ? '**' + selection + '**' : kind === 'heading' ? '# ' + (selection || 'Heading') : kind === 'list' ? '- ' + selection : kind === 'task' ? '- [ ] ' + selection : kind === 'code' ? '```\n' + selection + '\n```' : kind === 'table' ? '| Column | Column |\n| --- | --- |\n|  |  |' : '> ' + selection;
+    if (kind === 'list' || kind === 'ordered-list') {
+      const {value, selectionStart, selectionEnd} = current.raw;
+      const from = selectionStart === 0 ? 0 : value.lastIndexOf('\n', selectionStart - 1) + 1;
+      const last = selectionEnd > selectionStart && value[selectionEnd - 1] === '\n' ? selectionEnd - 1 : selectionEnd;
+      const lineEnd = value.indexOf('\n', last);
+      const to = lineEnd === -1 ? value.length : lineEnd;
+      const lines = value.slice(from, to).split('\n');
+      let number = 1;
+      const replacement = lines.map(line => {
+        if (!line.trim() && lines.length > 1) return line;
+        const indent = /^[ \t]*/u.exec(line)[0];
+        const content = line.slice(indent.length).replace(/^(?:\d{1,9}[.)]|[-+*])(?:[ \t]+|$)/u, '');
+        return indent + (kind === 'list' ? '- ' : number++ + '. ') + content;
+      }).join('\n');
+      if (!replaceRaw(current, replacement, from, to)) return;
+      if (selectionStart !== selectionEnd) current.raw.setSelectionRange(from, from + replacement.length);
+      notify(current); authoredInput(current,{inputType:'format' + kind});
+      return;
+    }
+    const text = kind === 'tag' ? '#' : kind === 'bold' ? '**' + selection + '**' : kind === 'heading' ? '# ' + (selection || 'Heading') : kind === 'task' ? '- [ ] ' + selection : kind === 'code' ? '```\n' + selection + '\n```' : kind === 'table' ? '| Column | Column |\n| --- | --- |\n|  |  |' : '> ' + selection;
     if (current.source) {
       const from = current.raw.selectionStart;
       if (!replaceRaw(current, text, from, current.raw.selectionEnd)) return;
@@ -523,5 +662,5 @@ export function createCaptureEditor({
     else current.live.insertMD(text);
     notify(current); authoredInput(current,{inputType:'format'+kind});
   }
-  return { mount, beforeRender, restoreFocus, setValue, read, input, focus, toggleSource, insert, insertText, clear, dispose, selectionInfo, setTagCatalog, replaceMention, replaceTag: (query, token) => replaceMention(query, token, '#'), contains: node => !!session?.host.contains(node) };
+  return { mount, beforeRender, restoreFocus, setValue, read, characterCount, input, focus, focusAt, toggleSource, insert, insertText, clear, dispose, selectionInfo, setTagCatalog, replaceMention, replaceTag: (query, token) => replaceMention(query, token, '#'), contains: node => !!session?.host.contains(node) };
 }

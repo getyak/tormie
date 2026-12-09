@@ -15,6 +15,10 @@ Read `DESIGN.md` before visual changes. `docs/structure.md` describes the reposi
 - Quoting a note is not permission to send a user message or run a tool. Reopening the same cited version should reuse its reference context.
 - Default capture feedback should be brief. Avoid streaks, emotional pressure and automatic long commentary.
 
+## Desktop Notes cards
+
+Use the shared `desktopCard` template in `apps/web/desktop-view.mjs` and its stylesheet in `apps/web/desktop-surface.css` for desktop Notes. The feed, search, filters, local archive, and inline editing share the card frame, timestamp row, typography, padding, and list spacing. Picture, attachment, and transcript layouts belong inside the shared frame. Let each card grow with its content, keep the desktop column width capped, and let search highlight text without changing its layout. When changing a card, compare the same note across its reading, search, and editing entry points.
+
 ## Repository workflow
 
 Use small, reviewable changes. Product-facing text and repository documents are English-first. Keep the project's [Apache 2.0 license](LICENSE) and any third-party notices with redistributed source.

@@ -303,7 +303,7 @@ test('desktop search exposes its full query and suppresses empty results during 
   const results=document.querySelector('[data-desktop-feed]');
   return {busy:results.getAttribute('aria-busy'),visibility:getComputedStyle(results.querySelector('.records-list')).visibility};
  },query);
- assert.deepEqual(debounce,{busy:'true',visibility:'hidden'});
+ assert.deepEqual(debounce,{busy:'true',visibility:'visible'});
  assert.equal(await search.getAttribute('maxlength'),'500');
  await requested;
  assert.equal(await feed.getByText('No matching notes.',{exact:true}).isVisible(),false);
@@ -1166,7 +1166,7 @@ test('inline editing shares live Markdown and keeps the exact document through m
  assert.match(await live.locator('h2').innerText(),/Imported/);
  const source=card.getByRole('button',{name:'Markdown source',exact:true});
  const save=card.getByRole('button',{name:'Save changes',exact:true});
- assert.equal(await save.isEnabled(),false);
+ assert.equal(await save.isEnabled(),true);
  await source.click();
  const raw=card.getByRole('textbox',{name:'Edit note Markdown source',exact:true});
  assert.equal(await raw.inputValue(),original);
@@ -1174,8 +1174,13 @@ test('inline editing shares live Markdown and keeps the exact document through m
  await live.locator('h2').waitFor();
  await source.click();
  assert.equal(await raw.inputValue(),original);
- assert.equal(await save.isEnabled(),false);
+ await save.click();
+ await raw.waitFor({state:'detached'});
  assert.equal(calls.filter(call=>call.method==='PATCH').length,0);
+ assert.equal(records[0].text,original);
+ await card.locator('.record-body').dblclick();
+ await live.locator('h2').waitFor();
+ await source.click();
  const draft=original+'\n\nAdded **text** here';
  await raw.fill(draft);
  await source.click();
@@ -1633,6 +1638,7 @@ test('a slow search keeps the notes already on screen until its results arrive',
  const list=page.locator('.records-list');
  await page.locator('.records-list[data-pending-scope]').waitFor();
  assert.equal(await list.locator('[data-record]').count(),12);
+ assert.equal(await list.locator('[data-record]').first().isVisible(),true);
  assert.equal(await list.evaluate(node=>getComputedStyle(node).opacity),'0.5');
  assert.equal(await list.evaluate(node=>node.inert),true);
  assert.equal(await search.evaluate(node=>document.activeElement===node),true);
@@ -1670,4 +1676,35 @@ test('a Notes search marks its matches without rewriting the cards it reads',asy
  await search.fill('');
  await page.waitForFunction(()=>document.querySelectorAll('.records-list [data-record]').length===6);
  assert.equal(await page.evaluate(()=>CSS.highlights.get('tormie-notes-search')?.size??0),0,'clearing the search removes its marks');
+});
+
+test('Notes displays exact matches before a slower spelling page without replacing them',async t=>{
+ const {page,records}=await current(t,{count:3});
+ const exact=records[1],spelling=records[0];
+ let release,started;
+ const wait=new Promise(resolve=>release=resolve),requested=new Promise(resolve=>started=resolve);
+ t.after(()=>release());
+ await page.route('**/api/v1/records?*',async route=>{
+  const params=new URL(route.request().url()).searchParams;
+  if(!params.get('q'))return route.fallback();
+  const extra=params.get('cursor')==='spelling-page';
+  if(extra){started();await wait;}
+  return route.fulfill({json:{
+   records:[extra?spelling:exact],sort_scope:'newest',tag_scope:null,total:extra?null:1,
+   search_stage:extra?'spelling':'exact',next_search_stage:extra?null:'spelling',
+   next_cursor:extra?null:'spelling-page',
+  }});
+ });
+ const search=page.getByRole('searchbox',{name:'Search Notes'});
+ await search.fill('synthetic');
+ const feed=page.getByRole('region',{name:'Saved notes'});
+ const original=feed.locator('[data-record="'+exact.id+'"]');
+ await original.waitFor();
+ await original.evaluate(node=>window.firstExactTestCard=node);
+ await requested;
+ assert.equal(await feed.locator('[data-record]').count(),1);
+ release();
+ await feed.locator('[data-record="'+spelling.id+'"]').waitFor();
+ assert.deepEqual(await feed.locator('[data-record]').evaluateAll(nodes=>nodes.map(node=>node.dataset.record)),[exact.id,spelling.id]);
+ assert.equal(await original.evaluate(node=>node===window.firstExactTestCard),true);
 });

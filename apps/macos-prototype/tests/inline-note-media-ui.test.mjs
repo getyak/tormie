@@ -338,12 +338,19 @@ test('webkit: remove one saved photo, cancel, then restore and save a removal-on
   assert.deepEqual(await photos.evaluateAll(images => images.map(image => image.alt)), [second.filename]);
   const portrait=card.locator('[data-photo-portrait] .desktop-photo-tile');
   await portrait.waitFor();
-  const copy=card.locator('.mac-note-copy');
+  const copy=card.locator('.note-card-writing');
   const [widePhoto,wideCopy]=await Promise.all([portrait.boundingBox(),copy.boundingBox()]);
   assert.ok(wideCopy.x>=widePhoto.x+widePhoto.width);
   await f.page.setViewportSize({width:430,height:640});
   const [narrowPhoto,narrowCopy]=await Promise.all([portrait.boundingBox(),copy.boundingBox()]);
   assert.ok(narrowCopy.y>=narrowPhoto.y+narrowPhoto.height);
+  await f.page.setViewportSize({width:1200,height:820});
+  record.text='';
+  await f.page.reload();
+  await portrait.waitFor();
+  assert.equal(await copy.count(),0,'The shared template omits a blank writing column.');
+  assert.equal(await card.locator('.record-body').evaluate(node=>getComputedStyle(node).display),'block');
+
   assert.equal(routes.shared.size, 0);
   assert.deepEqual(f.errors, []);
 });

@@ -1,6 +1,10 @@
+import { capturePlaceContext, replaceCapturePlace } from '../apps/web/note-location.mjs';
 import { installNoteIndex, noteFeedTextFilter } from './note-index.mjs';
 import { installPlaces, recordPlaceFilter } from './record-places.mjs';
 import { DatabaseSync } from 'node:sqlite';
+import { setImmediate as yieldToRequests } from 'node:timers/promises';
+import { noteFilterTerms } from '../apps/web/note-filter-terms.mjs';
+import { supportsSpellingTolerance } from './card-search.mjs';
 import { createHash, randomBytes, randomUUID, scryptSync, timingSafeEqual } from 'node:crypto';
 import { mkdirSync, chmodSync } from 'node:fs';
 import { join } from 'node:path';
@@ -469,12 +473,12 @@ export class Store {
       ...(captured_from || captured_before ? { capture_scope: { from: captureBounds.captured_from ?? null, before: captureBounds.captured_before ?? null } } : {}) };
     return { where, args, q, responseScope, includePlaces: !agent };
   }
-  addRecordFeedQuery(user, filter, match) {
+  addRecordFeedQuery(user, filter, match, { exact = false } = {}) {
     const { where, args, q } = filter;
     if (!q) return filter;
     const place = filter.includePlaces ? recordPlaceFilter(user, q) : null;
     if (match === 'keywords') {
-      const text = noteFeedTextFilter(this, user, q);
+      const text = noteFeedTextFilter(this, user, q, { spelling: !exact });
       if (place && text.where.length) where.push(`((${text.where.join(' AND ')}) OR (${place.sql}))`);
       else where.push(...text.where);
       args.push(...text.parameters, ...(place && text.where.length ? place.parameters : []));
@@ -491,36 +495,50 @@ export class Store {
     const {where,args} = this.addRecordFeedQuery(user, this.recordFeedFilter(user, scope, {agent:true}), 'keywords');
     return {sql:`SELECT id,version FROM records WHERE ${where.join(' AND ')}`,args};
   }
-  listRecords(user, { limit = 60, cursor = null, match = '', sort = 'newest', if_revision, ...scope } = {}, { agent = false, revisionEpoch } = {}) {
+  listRecords(user, { limit = 60, cursor = null, match = '', sort = 'newest', if_revision, search_order, ...scope } = {}, { agent = false, revisionEpoch, canContinue } = {}) {
     const filter = this.recordFeedFilter(user, { ...scope, sort }, { agent });
     const { where, args, q, responseScope } = filter;
     const direction = sort === 'oldest' ? 'ASC' : 'DESC';
     const comparison = sort === 'oldest' ? '>' : '<';
     limit = Math.min(100, Math.max(1, Number(limit) || 60));
+    const progressive = search_order === 'exact_first' && match === 'keywords' && !!q.trim();
+    const hasSpelling = progressive && noteFilterTerms(q).some(supportsSpellingTolerance);
+    const searchKey = progressive && sha(json([user, q, responseScope, agent]));
     let notesRevision;
     if (revisionEpoch) {
       if (if_revision !== undefined && !/^[a-f0-9]{64}$/u.test(if_revision)) fail(400, 'invalid_notes_revision', 'Use a confirmed Notes revision.');
       // Chat and run activity do not change Notes. Record events also cover
       // derived voice-job state returned on the record, without a version edit.
       const { seq } = this.db.prepare("SELECT max(seq) AS seq FROM (SELECT max(seq) AS seq FROM changes WHERE user_id=? AND entity='record' UNION ALL SELECT max(seq) AS seq FROM changes WHERE user_id=? AND entity='record_place')").get(user, user);
-      notesRevision = sha(json([revisionEpoch, user, seq, limit, q, match === 'keywords', responseScope]));
+      notesRevision = sha(json([revisionEpoch, user, seq, limit, q, match === 'keywords', responseScope, ...(progressive ? ['exact_first'] : [])]));
       if (!cursor && if_revision === notesRevision) return { unchanged: true, notes_revision: notesRevision, server_time: now(), ...responseScope };
     }
-    this.addRecordFeedQuery(user, filter, match);
     let cursorSQL = '';
     const cursorArgs = [];
+    const phasedCursor = (stage, row) => Buffer.from(json([row?.captured_at || '', row?.id || '', stage, searchKey])).toString('base64url');
     if (cursor) {
       let position; try { position = parsed(Buffer.from(cursor, 'base64url').toString()); } catch { fail(400, 'invalid_cursor', 'Invalid record cursor.'); }
-      if (!Array.isArray(position) || ![2, 3].includes(position.length) ||
-          position.some(value => typeof value !== 'string') || (position[2] ?? 'newest') !== sort)
+      if (!Array.isArray(position) || position.some(value => typeof value !== 'string'))
+        fail(400, 'invalid_cursor', 'Invalid record cursor.');
+      if (progressive) {
+        const [captured, id, stage, key] = position;
+        if (position.length !== 4 || key !== searchKey || (captured === '') !== (id === '') ||
+            (stage !== 'exact' && stage !== 'spelling') || (stage === 'exact' && !captured) || (stage === 'spelling' && !hasSpelling))
+          fail(400, 'invalid_cursor', 'Invalid cursor for this search.');
+        if (stage === 'spelling') return this.spellingRecordPage(user, filter, {
+          position: captured ? [captured, id] : null, comparison, direction, limit, notesRevision, phasedCursor, canContinue,
+        });
+      } else if (![2, 3].includes(position.length) || (position[2] ?? 'newest') !== sort) {
         fail(400, 'invalid_cursor', 'Invalid record cursor for this order.');
-      cursorSQL = `(captured_at ${comparison} ? OR (captured_at = ? AND id ${comparison} ?))`;
-      cursorArgs.push(position[0], position[0], position[1]);
+      }
+      cursorSQL = `(captured_at,id) ${comparison} (?,?)`;
+      cursorArgs.push(position[0], position[1]);
     }
+    this.addRecordFeedQuery(user, filter, match, { exact: progressive });
     let total, rows;
-    if (filter.spelling) {
-      // Count and page the same matched IDs without re-running spelling
-      // comparisons or carrying full note bodies through the temporary table.
+    if (filter.spelling || progressive) {
+      // Count and page the same matched IDs without re-running the query
+      // or carrying full note bodies through the temporary table.
       const found = this.db.prepare(`WITH matched AS MATERIALIZED (
         SELECT id,captured_at FROM records WHERE ${where.join(' AND ')}
       ), page AS (
@@ -538,9 +556,46 @@ export class Store {
       rows = this.db.prepare(`SELECT * FROM records WHERE ${where.join(' AND ')} ORDER BY captured_at ${direction},id ${direction} LIMIT ?`).all(...args, ...cursorArgs, limit + 1);
     }
     const has = rows.length > limit; const records = rows.slice(0, limit).map(row => this.record(row)); const last = records.at(-1);
-    const nextCursor = has ? Buffer.from(json([last.captured_at, last.id, ...(sort === 'oldest' ? [sort] : [])])).toString('base64url') : null;
+    const nextStage = has ? 'exact' : hasSpelling ? 'spelling' : null;
+    const nextCursor = progressive
+      ? nextStage && phasedCursor(nextStage, has ? last : null)
+      : has ? Buffer.from(json([last.captured_at, last.id, ...(sort === 'oldest' ? [sort] : [])])).toString('base64url') : null;
     return { records, total, next_cursor: nextCursor, server_time: now(), ...responseScope,
+      ...(progressive ? { search_stage:'exact', next_search_stage:nextStage } : {}),
       ...(notesRevision ? { notes_revision: notesRevision } : {}) };
+  }
+  async spellingRecordPage(user, filter, { position, comparison, direction, limit, notesRevision, phasedCursor, canContinue = () => true }) {
+    const { q, where, args, responseScope } = filter;
+    const fuzzy = noteFeedTextFilter(this, user, q, { indexed:false });
+    const exact = noteFeedTextFilter(this, user, q, { spelling:false, indexed:false });
+    const place = filter.includePlaces ? recordPlaceFilter(user, q) : null;
+    const spellingOnly = `(${fuzzy.where.join(' AND ')}) AND NOT ((${exact.where.join(' AND ')})${place ? ' OR (' + place.sql + ')' : ''})`;
+    const order = `ORDER BY captured_at ${direction},id ${direction} LIMIT 192`;
+    const sameScope = where.join(' AND ');
+    const candidates = `SELECT id,captured_at,(${spellingOnly}) AS matches FROM records WHERE ${sameScope}`;
+    const first = this.db.prepare(`${candidates} ${order}`);
+    const next = this.db.prepare(`${candidates} AND (captured_at,id) ${comparison} (?,?) ${order}`);
+    const values = [...fuzzy.parameters, ...exact.parameters, ...(place?.parameters || []), ...args];
+    const found = [];
+    // Bound synchronous SQLite work and yield to exact lookups and other requests
+    // between slices, including for a miss in a large account.
+    while (canContinue()) {
+      const batch = position ? next.all(...values, ...position) : first.all(...values);
+      for (const row of batch) if (row.matches) found.push(row);
+      if (found.length > limit || batch.length < 192) break;
+      const last = batch.at(-1);
+      position = [last.captured_at,last.id];
+      await yieldToRequests();
+    }
+    if (!canContinue()) return null;
+    const ids = found.slice(0,limit).map(row=>row.id);
+    const rows = ids.length ? this.db.prepare(`SELECT * FROM records WHERE user_id=? AND deleted_at IS NULL AND id IN (${ids.map(()=>'?').join(',')})`).all(user,...ids) : [];
+    const byId = new Map(rows.map(row=>[row.id,row]));
+    const hasMore = found.length > limit;
+    return { records:ids.filter(id=>byId.has(id)).map(id=>this.record(byId.get(id))), total:null,
+      next_cursor:hasMore ? phasedCursor('spelling',found[limit-1]) : null, server_time:now(), ...responseScope,
+      search_stage:'spelling',next_search_stage:hasMore ? 'spelling' : null,
+      ...(notesRevision ? { notes_revision:notesRevision } : {}) };
   }
   updateRecord(user, id, input, key) {
     return this.receipt(user, 'records:edit:' + id, key, input, () => this.updateRecordInTransaction(user, id, input));
@@ -620,6 +675,16 @@ export class Store {
       if (value.tags.length > 200) fail(400, 'invalid_tags', 'Tags must be a bounded list of strings.');
     }
     const meta = { ...value.meta, text_sha256: sha(value.text), parent_version: record.version };
+    if (Object.hasOwn(input, 'capture_place')) {
+      const place = input.capture_place === null ? null : capturePlaceContext(input.capture_place);
+      if (input.capture_place !== null && !place) fail(400, 'invalid_capture_place', 'Choose a valid capture place or clear it.');
+      const context = replaceCapturePlace(meta.capture_context, place);
+      if (context) meta.capture_context = context;
+      else delete meta.capture_context;
+      // Inline capture edits replace the explicit recorded-at override, if
+      // present. The independently curated mentioned role remains separate.
+      this.db.prepare("DELETE FROM record_places WHERE user_id=? AND record_id=? AND role='captured'").run(user, id);
+    }
     if (value.text !== record.text || Object.hasOwn(input, 'transcript_text') && bodyDerived) {
       delete meta.text_restoration;
       delete meta.note_edit;

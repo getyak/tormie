@@ -363,7 +363,7 @@ function assembleApplication({
         card_vision: !!config.ai.vision, card_text_layers: true, reference_day_context: true,
         note_places: true, note_create_review: true, external_note_actions: true, agent_markdown_workspace: !!workspace, agent_markdown_memory_safe_edits: !!workspace,
         message_only_chat: true,
-        calendar_note_search: true, spaces_panel: true, conversation_directory_scopes: true,
+        calendar_note_search: true, spaces_panel: true, conversation_directory_scopes: true, note_capture_place_edits: true,
       },
     };
   }
@@ -791,7 +791,10 @@ function assembleApplication({
       if(includeReplies)scope(session,'messages:read');
       const revisionEpoch = session.kind === 'session' && !includeReplies ? notesRevisionEpoch + ':' + library.notesRevision(user) : undefined;
       if (revisionEpoch && url.searchParams.getAll('if_revision').length > 1) fail(400, 'invalid_notes_revision', 'Use one confirmed Notes revision.');
-      const page=store.listRecords(user,Object.fromEntries(url.searchParams), { agent:session.kind==='api', revisionEpoch });
+      const page=await store.listRecords(user,Object.fromEntries(url.searchParams), {
+        agent:session.kind==='api', revisionEpoch, canContinue:()=>!response.destroyed,
+      });
+      if(!page||response.destroyed)return;
       if (session.kind==='session' && page.records) page.records=page.records.map(record=>library.decorate(user, record));
       if(includeReplies)page.reply_summaries=recordReplySummaries(store,user,page.records);
       return json(response,200,page);
@@ -965,7 +968,7 @@ function assembleApplication({
         scope(session, 'records:write'); const input = await data(request);
         agentSource(id);
         if (['restore_text_from_version', 'apply_note_edit_message_id'].some(field => Object.hasOwn(input, field))) fail(400, 'invalid_edit', 'Use the dedicated version update endpoint.');
-        if (['transcript_text', 'append_asset_ids', 'remove_image_asset_ids', 'metadata_tags'].some(field => Object.hasOwn(input, field))) scope(session, 'records:read');
+        if (['transcript_text', 'append_asset_ids', 'remove_image_asset_ids', 'metadata_tags', 'capture_place'].some(field => Object.hasOwn(input, field))) scope(session, 'records:read');
         if (Object.hasOwn(input, 'append_asset_ids')) checkAssetReferences([{ assets: input.append_asset_ids }]);
         return json(response, 200, { record: store.updateRecord(user, id, input, key(request)) });
       }

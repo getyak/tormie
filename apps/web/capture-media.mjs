@@ -326,7 +326,7 @@ export function createCaptureMedia({ request, getIdentity, onChange = () => {}, 
   }
   let recordAction='voice';
   async function startRecording({ video = false, live = false, held = false, audioOnly = false } = {}) {
-    if (!refreshIdentity() || recording || permission || disposed) return;
+    if (!refreshIdentity() || recording || permission || disposed || toolbar?.canCapture?.()===false) return;
     if (items.length >= 20) return fail(problem('capture_limit', 'Remove an attachment before recording another original.'));
     const bound = identity, generation = epoch, token = { held };
     const automatic = !video && !audioOnly && captureVoice?.available();
@@ -715,17 +715,18 @@ export function createCaptureMedia({ request, getIdentity, onChange = () => {}, 
     picker.setAttribute('aria-label', 'Choose original files'); picker.onchange = () => { const files = [...picker.files]; picker.value = ''; selectFiles(files); };
     const camera = element('input', '', { type: 'file', accept: 'image/*', hidden: true }); camera.setAttribute('capture', 'environment'); camera.setAttribute('aria-label', 'Take or choose a photo'); camera.onchange = () => { const files = [...camera.files]; camera.value = ''; selectFiles(files); };
     const idle = !recording && !permission;
+    const cannotCapture = !identity || toolbar?.canCapture?.()===false;
     const actions = [
-      ['files',moreTools&&!toolbar?.mac?'Attach file':'Add files','paperclip',() => picker.click(),!identity],
-      ['photo','Photo','camera',() => camera.click(),!identity],
+      ['files',moreTools&&!toolbar?.mac?'Attach file':'Add files','paperclip',() => picker.click(),cannotCapture],
+      ['photo','Photo','camera',() => camera.click(),cannotCapture],
       ['voice',moreTools&&!toolbar?.mac?'Record audio':'Record voice','mic',event => {
         if (toolbar && event.detail && ignoreVoiceClick) return;
         void startRecording();
-      },!idle || !identity],
+      },!idle || cannotCapture],
       ['video','Record video','video',() => {
         void startRecording({ video: true });
         toolbar?.onSecondaryRecording?.();
-      },!idle || !identity],
+      },!idle || cannotCapture],
     ];
     const buttons=actions.map(([key,label,symbol,action,disabled])=>{
       const mic = key === 'voice' && voiceDock?.mic;
@@ -746,6 +747,7 @@ export function createCaptureMedia({ request, getIdentity, onChange = () => {}, 
       return control;
     });
     const [files,photo,voice,video]=buttons;
+    if(toolbar?.inline)files.dataset.inlineAttach='';
     if(moreTools){
       updatePrimaryTools([files,voice]);
       moreTools.replaceChildren(photo,video);
@@ -761,7 +763,7 @@ export function createCaptureMedia({ request, getIdentity, onChange = () => {}, 
           const audioOnly = button('Record audio only', () => {
             void startRecording({ audioOnly: true, live: false });
             toolbar.onSecondaryRecording?.();
-          }, !idle || !identity);
+          }, !idle || cannotCapture);
           audioOnly.dataset.mediaAction = 'voice';
           option.append(audioOnly);
         }
@@ -772,7 +774,7 @@ export function createCaptureMedia({ request, getIdentity, onChange = () => {}, 
             const live = button(label, () => {
               void startRecording({ video: key === 'video', live: true });
               toolbar.onSecondaryRecording?.();
-            }, !idle || !identity);
+            }, !idle || cannotCapture);
             live.dataset.mediaAction = key + '-live';
             live.setAttribute('aria-describedby', liveCaptionDescription);
             option.append(live);

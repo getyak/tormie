@@ -28,10 +28,104 @@
 :is(.desktop-surface,#application.desktop-surface) .account-status-dot { width:4px; height:4px; border-radius:50%; background:#91a684; }
 :is(.desktop-surface,#application.desktop-surface) .account-caret { font-size:12px; color:#96a08c; }
 :is(.desktop-surface,#application.desktop-surface) .records-pane { background:var(--desktop-canvas); min-width:0; }
-:is(.desktop-surface,#application.desktop-surface) .record { background:var(--desktop-paper); border:0; border-radius:17px; padding:14px 20px 16px; color:var(--desktop-ink); box-shadow:none; }
-:is(.desktop-surface,#application.desktop-surface) .record-top { display:flex; align-items:center; gap:10px; min-height:27px; margin-bottom:7px; }
-:is(.desktop-surface,#application.desktop-surface) .record-top time { color:#8a9580; font-size:12px; font-weight:400; line-height:1.5; font-variant-numeric:tabular-nums; }
-:is(.desktop-surface,#application.desktop-surface) .record-actions { display:flex; align-items:center; gap:2px; margin-left:auto; }
+/* Notes cards share their frame, reading column and writing rhythm across desktop hosts. */
+:root {
+  --note-card-column-width: 768px;
+  --note-card-type-size: 15.5px;
+  --note-card-type-leading: 1.65;
+}
+:is(#app,#application) [data-note-card-list] {
+  display: grid;
+  grid-template-columns: minmax(0,1fr);
+  gap: 12px;
+  width: 100%;
+  max-width: var(--note-card-column-width);
+  margin-inline: auto;
+  container-type: inline-size;
+}
+:is(#app,#application) .quick-note [data-note-card-list] { display: none; }
+:is(#app,#application) .note-card {
+  --writing-size: var(--note-card-type-size);
+  --writing-leading: var(--note-card-type-leading);
+  display: block;
+  box-sizing: border-box;
+  min-width: 0;
+  width: 100%;
+  margin: 0;
+  padding: 12px clamp(12px,3cqi,20px) 16px;
+  border: 1px solid var(--note-card-line,var(--hairline,#dedee3));
+  border-radius: 14px;
+  background: var(--note-card-paper,var(--paper,#fff));
+  color: var(--note-card-ink,var(--ink,#222327));
+  box-shadow: var(--note-card-lift,0 1px 2px #1719220b);
+}
+:is(#app,#application) .note-card:is(.selected,.is-editing) {
+  border-color: color-mix(in srgb,var(--note-card-focus,var(--desktop-focus,#587b64)) 26%,var(--note-card-line,var(--hairline,#dedee3)));
+}
+:is(#app,#application) .note-card.is-editing:focus-within {
+  border-color: color-mix(in srgb,var(--note-card-focus,var(--desktop-focus,#587b64)) 68%,var(--note-card-line,var(--hairline,#dedee3)));
+}
+:is(#app,#application) .note-card .card-record-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-height: 28px;
+  margin-bottom: 8px;
+  color: var(--note-card-secondary,var(--secondary,#61636c));
+}
+:is(#app,#application) .note-card .card-record-time {
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
+  color: inherit;
+}
+:is(#app,#application) .note-card .record-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  margin-inline-start: auto;
+}
+:is(#app,#application) .note-card.is-editing .record-actions { visibility: hidden; }
+:is(#app,#application) .note-card .record-actions > button {
+  width: 28px;
+  height: 28px;
+  min-height: 28px;
+}
+@media (pointer:coarse) {
+  :is(#app,#application) .note-card .record-actions > button { min-height: 34px; }
+}
+:is(#app,#application) .note-card :is(.record-body,[data-inline-writing]) {
+  min-width: 0;
+  max-width: none;
+  font-size: var(--note-card-type-size);
+  line-height: var(--note-card-type-leading);
+  color: inherit;
+  overflow-wrap: anywhere;
+}
+:is(#app,#application) .note-card .record-body {
+  width: auto;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  letter-spacing: normal;
+}
+:is(#app,#application) .note-card .note-markdown p {
+  margin: 0 0 .65em;
+  font: inherit;
+  white-space: pre-wrap;
+}
+:is(#app,#application) .note-card :is(.note-markdown,.note-card-writing,[data-inline-writing] .vditor-reset) > :last-child { margin-block-end: 0; }
+:is(#app,#application) .note-card :is(.note-markdown,.note-card-writing) > :first-child { margin-block-start: 0; }
+:is(#app,#application) .note-card :is(.voice-transcript,[data-inline-writing] textarea,[data-inline-writing] .vditor-reset) {
+  font-size: inherit;
+  line-height: inherit;
+}
+:is(#app,#application) .note-card [data-inline-writing] .vditor-reset > p { margin-block: 0 .65em; }
+:is(#app,#application) .note-card [data-inline-writing] .vditor-reset > p:last-child { margin-block-end: 0; }
 :is(.desktop-surface,#application.desktop-surface) .record-actions button { display:grid; place-items:center; width:27px; height:27px; padding:0; border:0; background:transparent; border-radius:7px; color:#7d8d70; }
 :is(.desktop-surface,#application.desktop-surface) .record-actions button:hover { color:#455c34; background:#edf2e8; }
 :is(.desktop-surface,#application.desktop-surface) .record-actions > :is(.record-insight,.record-share,[data-desktop-menu],[data-action="record-menu"]) svg { width:16px; height:16px; }
@@ -89,9 +183,8 @@
 #application.desktop-surface #recordSearch { display:flex; align-items:center; gap:6px; width:auto; min-width:100px; max-width:210px; padding:3px 7px; border:0; border-radius:8px; background:transparent; margin:0; flex:1; }
 #application.desktop-surface #queryInput { width:100%; min-width:0; border:0; box-shadow:none; outline:none; background:transparent; padding:3px 0; font:inherit; font-size:11px; }
 #application.desktop-surface #recordScroller { flex:1; min-height:0; overflow:auto; padding:0; margin:0; scrollbar-width:thin; overflow-anchor:none; }
-#application.desktop-surface #recordList { display:grid; gap:16px; padding-bottom:8px; }
+#application.desktop-surface #recordList { padding-bottom:8px; }
 #application.desktop-surface .record-row { display:block; margin:0; }
-#application.desktop-surface .record-body p { white-space:pre-wrap; }
 #application.desktop-surface .ask-option { margin-left:auto; font-size:11px; color:#8b967f; }
 #application.desktop-surface #saveCapture { margin-left:0; min-width:46px; width:46px; height:34px; font-size:0; border-radius:10px; }
 #application.desktop-surface #saveCapture svg { width:17px; height:17px; }
@@ -177,8 +270,6 @@
   :is(.desktop-surface,#application.desktop-surface).shell[data-capture-layout="fluid"] .capture-footer #capture-routing:has(.mention-recipients:empty) { display:none; }
   :is(.desktop-surface,#application.desktop-surface).shell[data-capture-position="pinned"] .capture-footer .search { grid-column:1 / -1; grid-row:auto; width:100%; max-width:none; min-width:0; height:30px; margin:0; padding:7px 0 0; border-top:1px solid #edf0e9; border-radius:0; }
   :is(.desktop-surface,#application.desktop-surface).shell[data-capture-position="pinned"] .capture-footer .search input { font-size:12px; }
-  :is(.desktop-surface,#application.desktop-surface).shell[data-capture-layout="fluid"] .record { padding:16px; border-radius:12px; }
-  :is(.desktop-surface,#application.desktop-surface).shell[data-capture-layout="fluid"] .record-top { margin-bottom:7px; }
   :is(.desktop-surface,#application.desktop-surface).shell[data-capture-layout="fluid"] .record-scroll { margin-inline:0; padding-inline:0; }
   :is(.desktop-surface,#application.desktop-surface).shell.quick-note .capture-footer .search { display:none; }
 }
