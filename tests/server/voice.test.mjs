@@ -64,6 +64,34 @@ test('explicit sentence timing retains compact exact offsets and drops unverifie
   assert.equal(missing.cues, undefined);
 });
 
+test('long transcripts add paragraph breaks at sentences and keep selectable audio cues aligned', async () => {
+  for (const [sentence, separator] of [
+    ['We recorded a synthetic note for the afternoon walk 👋.', ' '],
+    ['今天散步时留下这条合成语音记录，准备下午复查👋。', ''],
+  ]) {
+    const utterances = Array.from({ length: 35 }, (_, index) => ({
+      text: sentence, start_time: index * 1000, end_time: index * 1000 + 900,
+    }));
+    const text = utterances.map(utterance => utterance.text).join(separator);
+    const finished = await transcribeAudio({ ...input, includeTimestamps: true }, doubao,
+      async () => response({ result: { text, utterances } }));
+    assert.ok(finished.text.split('\n\n').length > 2);
+    assert.equal(finished.text.replaceAll('\n\n', separator), text);
+    assert.equal(finished.cues.length, utterances.length);
+    for (const [index, [from, to, start, end]] of finished.cues.entries()) {
+      assert.equal(finished.text.slice(from, to), sentence);
+      assert.deepEqual([start, end], [utterances[index].start_time, utterances[index].end_time]);
+    }
+  }
+});
+
+test('paragraph formatting preserves provider line breaks and speech without sentence boundaries', async () => {
+  for (const text of ['word '.repeat(120).trim(), 'A complete sentence. '.repeat(25) + '\n\nA separate paragraph.']) {
+    const result = await transcribeAudio(input, doubao, async () => response({ result: { text } }));
+    assert.equal(result.text, text);
+  }
+});
+
 test('Whisper is used only when selected, keeps multipart bytes and never receives Doubao credentials', async () => {
   let seen;
   const selected = { provider: 'whisper', key: 'synthetic-whisper-key', base_url: 'https://api.openai.com/v1', model: 'whisper-1', timeout_ms: 500, doubao: doubao.doubao };
