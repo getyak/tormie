@@ -30,6 +30,11 @@ function shortcutNames(item) {
  return combinations(item).map(keys=>keys.join('')).join(' or ');
 }
 
+function accessibleShortcuts(item) {
+ const modifiers={'⌃':'Control','⌥':'Alt','⇧':'Shift','⌘':'Meta','↵':'Enter'};
+ return combinations(item).map(keys=>keys.map(key=>modifiers[key]||key).join('+')).join(' ');
+}
+
 function panel(id,title) {
  const dialog=element('dialog','','keyboard-panel');
  dialog.id=id;
@@ -53,7 +58,7 @@ export function mountMacKeyboard({request,getHost,getDesktop,flushCaptures,onErr
 
  function updateCaps() {
   const mappings=[
-   ['.desktop-notes-search button[aria-label="Search Notes"], .desktop-notes-search input','search'],
+   ['.desktop-notes-search button[aria-label="Search Notes"], .desktop-notes-search input, [data-mac-note-search]','search'],
    ['[data-mac-compose]','new'],
    ['[data-note-refresh]',null]
   ];
@@ -62,18 +67,29 @@ export function mountMacKeyboard({request,getHost,getDesktop,flushCaptures,onErr
    if(!title)continue;
    control.dataset.keyboardTitle=title;
    control.title=item?.active?title+' ('+shortcutNames(item)+')':title;
-   const modifiers={'⌃':'Control','⌥':'Alt','⇧':'Shift','⌘':'Meta','↵':'Enter'};
-   const accessible=combinations(item).map(keys=>keys.map(key=>modifiers[key]||key).join('+')).join(' ');
+   const accessible=accessibleShortcuts(item);
    if(accessible)control.setAttribute('aria-keyshortcuts',accessible);
    else control.removeAttribute('aria-keyshortcuts');
    control.querySelector('.keyboard-caps')?.remove();
    if(item?.active&&control.tagName==='BUTTON'&&id==='new')control.append(caps(item.keys));
   }
+  const saveBinding=find('save'),saveKeys=shortcutNames(saveBinding);
   for(const save of document.querySelectorAll('[data-capture-save], [data-inline-save]')){
-   const item=find('save');
-   const label=save.getAttribute('aria-label')||save.textContent.trim()||'Save';
-   save.title=item?.active?label+' ('+item.keys.join('')+')':label;
-   save.dataset.keyboardHint=item?.active?item.keys.join(''):'';
+   const accessible=accessibleShortcuts(saveBinding);
+   if(accessible)save.setAttribute('aria-keyshortcuts',accessible);
+   else save.removeAttribute('aria-keyshortcuts');
+   if(save.hasAttribute('data-inline-save')){
+    save.title=(save.getAttribute('aria-label')||'Save changes')+(saveKeys?' ('+saveKeys+')':'');
+    continue;
+   }
+   const wrapper=save.parentElement;
+   let hint=wrapper.querySelector('.capture-save-hint');
+   if(!hint){
+    hint=element('span','','capture-save-hint');
+    hint.setAttribute('aria-hidden','true');
+    wrapper.append(hint);
+   }
+   hint.textContent=saveKeys;
   }
   if(guide?.isConnected)for(const control of guide.querySelectorAll('[data-guide-action]')){
    const item=find(control.dataset.guideAction);

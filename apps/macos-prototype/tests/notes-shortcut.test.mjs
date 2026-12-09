@@ -205,7 +205,7 @@ test('shipping Mac account entry supports the compact Notes shortcut without ste
 test('On this Mac keeps its existing search panel behind the named shortcut',async t=>{
  const {page,errors,writes}=await fixture(t,webkit,{signedIn:true,native:true,localNotes:true});
  const trigger=page.getByRole('button',{name:'Search Notes',exact:true});
- assert.equal(await trigger.innerText(),'⌘K');
+ assert.equal(await trigger.innerText(),'');
  await trigger.click();
  const panel=page.getByRole('region',{name:'Search notes',exact:true});
  const search=panel.getByRole('searchbox');
@@ -219,7 +219,7 @@ test('On this Mac keeps its existing search panel behind the named shortcut',asy
  if(process.env.TORMIE_SEARCH_SCREENSHOTS)await page.screenshot({path:join(process.env.TORMIE_SEARCH_SCREENSHOTS,'mac-local-panel.png')});
  await search.press('Escape');assert.equal(await panel.count(),0);
  await page.setViewportSize({width:390,height:820});
- assert.equal(await trigger.innerText(),'⌘K');
+ assert.equal(await trigger.innerText(),'');
  if(process.env.TORMIE_SEARCH_SCREENSHOTS)await page.screenshot({path:join(process.env.TORMIE_SEARCH_SCREENSHOTS,'mac-local-hint-390.png')});
  assert.equal(await page.locator('#app.common-desktop-root').count(),1);
  assert.deepEqual(writes,[]);assert.deepEqual(errors,[]);
@@ -227,7 +227,8 @@ test('On this Mac keeps its existing search panel behind the named shortcut',asy
 
 test('Mac Notes guide opens real tools and Quick Note keeps its draft', async t => {
  const {page,errors,mutations}=await fixture(t,webkit,{signedIn:true,desktop:true,native:true,openCapture:false,
-  capabilities:{voice_jobs:true,voice:true,ai:true,conversation_context_management:true,focused_card_discussions:true},initScript:()=>{
+  capabilities:{voice_jobs:true,voice:true,ai:true,conversation_context_management:true,focused_card_discussions:true},
+  account:{configuration:{voice:{live_captions:true}}},initScript:()=>{
   window.calls=[];
   const shortcuts=[
    {id:'quick',title:'Quick Note',keys:['⌃','⌥','⌘','N'],enabled:true,active:true,global:true},
@@ -264,7 +265,35 @@ test('Mac Notes guide opens real tools and Quick Note keeps its draft', async t 
  assert.equal(await guide.getByRole('heading',{name:'Welcome to Tormie'}).isVisible(),false);
  await screenshot('notes-formatting-wide.png');
  await guide.getByRole('button',{name:'Open editor'}).click();
- await page.getByRole('textbox',{name:'New record',exact:true}).waitFor();
+ const composer=page.locator('[data-desktop-capture]');
+ await composer.getByRole('textbox',{name:'New record',exact:true}).waitFor();
+ const desktopSave=composer.locator('[data-capture-save]');
+ const hint=composer.locator('.capture-save-hint');
+ const saveSize=await desktopSave.evaluate(node=>[node.offsetLeft,node.offsetTop,node.offsetWidth,node.offsetHeight]);
+ assert.equal(await desktopSave.isDisabled(),true);
+ assert.equal(await desktopSave.getAttribute('aria-keyshortcuts'),'Meta+S');
+ assert.equal(await hint.isVisible(),false);
+ await desktopSave.hover();
+ assert.equal(await hint.isVisible(),false);
+ await hint.waitFor();
+ assert.equal(await hint.textContent(),'⌘S');
+ assert.deepEqual(await desktopSave.evaluate(node=>[node.offsetLeft,node.offsetTop,node.offsetWidth,node.offsetHeight]),saveSize);
+ await screenshot('notes-save-shortcut.png');
+ const recordingOptions=composer.locator('summary[aria-label="Recording options"]');
+ const composerAudioOnly=composer.getByRole('button',{name:'Record audio only',exact:true});
+ const liveVideo=composer.getByRole('button',{name:'Record video with live captions',exact:true});
+ const cloudDisclosure=composer.getByText('Sends recording audio to Doubao for a live preview.');
+ assert.equal(await composerAudioOnly.isVisible(),false);
+ assert.equal(await liveVideo.isVisible(),false);
+ assert.equal(await cloudDisclosure.isVisible(),false);
+ await recordingOptions.click();
+ await composerAudioOnly.waitFor();
+ await liveVideo.waitFor();
+ await cloudDisclosure.waitFor();
+ assert.equal(await hint.isVisible(),false);
+ await screenshot('notes-recording-options.png');
+ await recordingOptions.press('Escape');
+ await liveVideo.waitFor({state:'hidden'});
  await page.getByRole('button',{name:'Close editor'}).click();
  await guide.getByRole('button',{name:'AI search',exact:true}).click();
  const find=guide.getByRole('button',{name:'Search Notes',exact:true});
@@ -310,7 +339,7 @@ test('Mac Notes guide opens real tools and Quick Note keeps its draft', async t 
   const centers=boxes.map(box=>box.y+box.height/2);
   assert.ok(Math.max(...centers)-Math.min(...centers)<=2,'All four controls are on a single line');
   assert.equal(await quick.evaluate(dialog=>dialog.scrollHeight<=dialog.clientHeight),true,'An empty note does not scroll');
-  assert.equal(await save.evaluate(button=>button.scrollWidth<=button.clientWidth),true,'Save has room for its keyboard hint');
+  assert.equal(await save.evaluate(button=>button.scrollWidth<=button.clientWidth),true,'The Save label fits');
  }
  assert.equal(await quick.getByRole('button',{name:'Record audio only'}).isVisible(),false);
  await more.click();

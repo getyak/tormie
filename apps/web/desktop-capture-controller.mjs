@@ -209,9 +209,9 @@ export function createDesktopCapture({root,docked=false,draftRoot=root,outboxRoo
    if(current()&&scan===recoveryScan&&!recoveryItems.children.length)recoveryItems.textContent='No other unfinished drafts for this account.';
   }catch(error){if(scan===recoveryScan)announceRecovery(error.message);}
  };
- function announce(value,{confirmed=false}={}){
+ function announce(value,{quiet=false}={}){
   if(!current())return;
-  status.toggleAttribute('data-confirmed-save',mac&&confirmed);
+  status.toggleAttribute('data-quiet-save',mac&&quiet);
   status.textContent=value;
  }
  function persist({coalesce=false,afterSave=false}={}){
@@ -261,7 +261,7 @@ export function createDesktopCapture({root,docked=false,draftRoot=root,outboxRoo
   if(event.type==='saved'&&event.item?.kind==='record'){
    const organization=event.receipt.organization;
    const label=organizationLabel(organization);
-   if(!latestSubmission||event.item.id===latestSubmission)announce(label?'Saved to your account. '+label:'Saved to your account.',{confirmed:!label});
+   if(!latestSubmission||event.item.id===latestSubmission)announce(label?'Saved to your account. '+label:'Saved to your account.',{quiet:!label});
    onSaved(event.receipt.record,{organization,confirmedCapture:true,capture:event.item.id===latestSubmission,captureVoicePreview:event.item.voicePreview});
    if(event.item.askFeedback){
     const message=event.item.stage==='transcription'?'A reply depends on transcription. Follow its progress on the saved note.':'Requesting a reply…';
@@ -275,7 +275,7 @@ export function createDesktopCapture({root,docked=false,draftRoot=root,outboxRoo
    if(web&&event.item?.stage==='feedback'&&event.item.receipt?.record)announceReply('Reply request did not finish.',event.item);
    else if(!latestSubmission||event.item?.id===latestSubmission){
     const retryable=event.item?.stage==='pending'&&!event.item.error?.permanent&&!event.item.manualRetry;
-    announce(retryable?'Saved on this device.':event.item?.error?.message||'Saved on this device. Account delivery did not finish.');
+    announce(retryable?'Saved on this device.':event.item?.error?.message||'Saved on this device. Account delivery did not finish.',{quiet:retryable});
    }
   }
   if(event.type==='feedback'){
@@ -437,7 +437,7 @@ export function createDesktopCapture({root,docked=false,draftRoot=root,outboxRoo
    submission=null;if(!routingOverride){applyDefault();updateLabel();}const checkpoint=persist({afterSave:true});
    const localLabel=organizationLabel(localReceipt?.organization);
    const confirmed=localReceipt?.record.pendingSync===false;
-   announce(localLabel?'Saved to your account. '+localLabel:confirmed?'Saved to your account.':'Saved on this device.',{confirmed:confirmed&&!localLabel});
+   announce(localLabel?'Saved to your account. '+localLabel:confirmed?'Saved to your account.':'Saved on this device.',{quiet:!localLabel});
    if(localReceipt)queueMicrotask(()=>{if(current())onSaved(localReceipt.record,{scope:'device',capture:true,organization:localReceipt.organization});});
    void checkpoint.then(()=>{
     if(!current())return;

@@ -1,6 +1,5 @@
 .mac-notes-heading{display:flex;align-items:center;justify-content:space-between;gap:10px;min-width:0}
 .mac-search-button{display:inline-flex;align-items:center;gap:7px;max-width:100%;margin-inline-start:auto;min-height:34px;padding:4px 10px;border:1px solid #dbe3d6;border-radius:8px;background:#f6f8f2;color:#40513d;font:inherit;font-size:13px;white-space:nowrap;cursor:pointer}
-.mac-search-button kbd{color:#677564;font:inherit;font-size:13px}
 .mac-search-button:hover,.mac-search-button[aria-expanded=true]{background:#eaf0e4}
 .mac-search-button:focus-visible,.mac-note-search :focus-visible{outline:2px solid #50734f;outline-offset:2px}
 .mac-note-search{box-sizing:border-box;width:min(100%,480px);margin:4px 0 10px auto;max-height:clamp(80px,24dvh,260px);overflow:auto;overscroll-behavior:contain;border:1px solid #dbe4d7;border-radius:11px;background:#fff;color:#253428;font:13px/1.45 system-ui,sans-serif}

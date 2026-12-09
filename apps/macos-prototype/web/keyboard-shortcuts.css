@@ -226,7 +226,34 @@
   background: var(--quick-hover);
   color: var(--quick-muted);
 }
-#mac-shortcut-capture .capture-save::after { margin: 0; font-weight: 500; }
 #mac-shortcut-capture :is(button,summary):focus-visible { outline: 2px solid light-dark(#496953,#b3d3bd); outline-offset: 2px; }
-:is([data-capture-save],[data-inline-save])[data-keyboard-hint]:not([data-keyboard-hint=""],[data-save-icon])::after { content: attr(data-keyboard-hint); display: inline-block; margin-inline-start: 6px; font-size: 11px; opacity: .8; }
+.desktop-capture-submit:has(.capture-save-hint) { position: relative; }
+.capture-save-hint {
+  position: absolute;
+  z-index: 2;
+  inset-inline-end: 0;
+  inset-block-end: calc(100% + 6px);
+  padding: 4px 8px;
+  border: 1px solid light-dark(#dadcde,#505458);
+  border-radius: 6px;
+  background: light-dark(#fff,#303236);
+  color: light-dark(#333639,#f0f1f2);
+  box-shadow: 0 2px 8px #0002;
+  font-size: 11px;
+  line-height: 1.3;
+  white-space: nowrap;
+  pointer-events: none;
+  opacity: 0;
+  visibility: hidden;
+}
+.capture-save-hint:empty { display: none; }
+.desktop-capture-submit:is(:hover, :has(button:focus-visible)) .capture-save-hint {
+  opacity: 1;
+  visibility: visible;
+  transition: opacity 120ms ease, visibility 0s;
+  transition-delay: 650ms;
+}
+@media (prefers-reduced-motion: reduce) {
+  .desktop-capture-submit:is(:hover, :has(button:focus-visible)) .capture-save-hint { transition-duration: 0s; }
+}
 #mac-shortcut-capture .keyboard-capture-status .keyboard-button { margin-left: 4px; }

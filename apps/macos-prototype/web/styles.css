@@ -346,6 +346,14 @@ html.native #app.common-desktop-root .shell.quick-note .mac-composer-close { dis
 :root #app.common-desktop-root .mac-compose:focus-visible,
 :root #app.common-desktop-root .mac-composer-close:focus-visible { outline: 2px solid var(--mac-focus); }
 :root[data-native-note-actions] #app.common-desktop-root .mac-compose { display: none; }
+@media (prefers-reduced-motion: no-preference) {
+  :root[data-native-note-actions] #app.common-desktop-root .desktop-notes-search:is(:focus-within, :has(input:not(:placeholder-shown))) {
+    animation: mac-note-search-in 160ms ease-out;
+  }
+}
+@keyframes mac-note-search-in {
+  from { opacity: 0; transform: translateY(-3px); }
+}
 :root[data-native-note-actions] #app.common-desktop-root .desktop-notes-search:not(:focus-within):not(:has(input:not(:placeholder-shown))) {
   position: absolute;
   clip-path: inset(50%);
@@ -714,6 +722,13 @@ html.native #app.common-desktop-root .shell.quick-note .mac-composer-close { dis
   text-align: start;
   color: var(--mac-ink);
 }
+:root #app.common-desktop-root [data-recording-options] .capture-live-caption-option > button:hover:enabled {
+  background: var(--mac-hover);
+}
+:root #app.common-desktop-root [data-recording-options] .capture-live-caption-option > span {
+  max-width: 32ch;
+  padding: 3px 8px 6px;
+}
 :root #app.common-desktop-root .capture .capture-save {
   height: 32px;
   min-width: 58px;
@@ -779,7 +794,7 @@ html.native #app.common-desktop-root .shell.quick-note .mac-composer-close { dis
   background: var(--mac-control);
   color: var(--mac-secondary);
 }
-:root #app.common-desktop-root [data-capture-status][data-confirmed-save] {
+:root :is(#app.common-desktop-root,#mac-shortcut-capture) [data-capture-status][data-quiet-save] {
   position: absolute;
   width: 1px;
   height: 1px;
