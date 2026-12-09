@@ -82,21 +82,33 @@ function assertPainted(state, label) {
 
 // Registered ranges are not the same as a painted highlight: count the
 // tinted pixels inside the field so a silent engine difference cannot pass.
-async function tintedPixels(page, field) {
+// The detail says where they sit, because the surface's own focus wash can
+// tint a pixel along the field's edge without anything of ours being painted.
+async function tinted(page, field) {
+  // Two pixels inside the field: the surface draws its own light focus wash
+  // along the composer's edge, and that is not ours to count.
+  const inset = 2;
   const clip = {
-    x: Math.max(0, Math.floor(field.left)),
-    y: Math.max(0, Math.floor(field.top)),
-    width: Math.ceil(field.width),
-    height: Math.ceil(field.height)
+    x: Math.max(0, Math.floor(field.left) + inset),
+    y: Math.max(0, Math.floor(field.top) + inset),
+    width: Math.max(1, Math.ceil(field.width) - inset * 2),
+    height: Math.max(1, Math.ceil(field.height) - inset * 2)
   };
   const { data, info } = await sharp(await page.screenshot({ clip })).raw().toBuffer({ resolveWithObject: true });
-  let count = 0;
-  for (let at = 0; at < data.length; at += info.channels) {
+  let count = 0, left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity;
+  const samples = [];
+  for (let at = 0, pixel = 0; at < data.length; at += info.channels, pixel++) {
     const red = data[at], green = data[at + 1], blue = data[at + 2];
-    if (green > red + 6 && green > blue + 3 && green > 190 && red < 245) count++;
+    if (!(green > red + 6 && green > blue + 3 && green > 190 && red < 245)) continue;
+    count++;
+    const x = pixel % info.width, y = Math.floor(pixel / info.width);
+    left = Math.min(left, x); right = Math.max(right, x); top = Math.min(top, y); bottom = Math.max(bottom, y);
+    if (samples.length < 4) samples.push([x, y, red, green, blue]);
   }
-  return count;
+  return { count, box: count ? [left, top, right, bottom] : null, samples };
 }
+
+const describe = detail => 'tinted ' + detail.count + (detail.box ? ' at ' + detail.box.join(',') + ' e.g. ' + JSON.stringify(detail.samples) : '');
 
 for (const engine of [chromium, webkit]) {
   test(engine.name() + ': a selected note highlights its text and offers formatting in source mode', async t => {
@@ -122,15 +134,22 @@ for (const engine of [chromium, webkit]) {
     assert.equal(idle.bar, null, 'a caret without a selection shows no bar');
     assert.equal(idle.caret, true, 'the control starts from a caret');
     assert.equal(idle.ranges ?? 0, 0, 'a caret registers no highlight');
-    const idleTint = await tintedPixels(page, idle.field);
-    assert.ok(idleTint < 10, `a caret without a selection paints nothing (tinted ${idleTint}, selection ${idle.selStart}-${idle.selEnd}, active ${idle.active})`);
+    // The mirror may already exist from an earlier selection; with no highlight
+    // registered it paints nothing, which the pixel count below confirms.
+    assert.equal(idle.painted ?? null, null, 'a caret marks nothing painted');
+    // A selection tints thousands of pixels here, so anything under a hundred is
+    // the surface's own edge wash rather than a band of ours.
+    const idleTint = await tinted(page, idle.field);
+    assert.ok(idleTint.count < 100, `a caret without a selection paints no band (${describe(idleTint)}, selection ${idle.selStart}-${idle.selEnd}, active ${idle.active})`);
 
     await page.keyboard.press('ControlOrMeta+a');
     await page.waitForTimeout(300);
 
     const selected = await page.evaluate(read, host);
     assertPainted(selected, 'source selection');
-    assert.ok(await tintedPixels(page, selected.field) > 100, 'source selection actually paints the highlight');
+    const sourceTint = await tinted(page, selected.field);
+    assert.ok(sourceTint.count > 100, 'source selection actually paints the highlight (' + describe(sourceTint) + ')');
+    assert.ok(sourceTint.count - idleTint.count > 100, 'the selection adds the highlight over a caret (' + describe(sourceTint) + ' vs ' + describe(idleTint) + ')');
     // The mirror must repeat the field's own box, whatever the host's position.
     assert.equal(selected.position, 'relative', 'the editor host becomes the mirror origin');
     assert.equal(selected.mirrorParent, 'capture-editor', 'the mirror is positioned inside the editor');
@@ -222,7 +241,8 @@ for (const engine of [chromium, webkit]) {
 
     const selected = await page.evaluate(read, host);
     assertPainted(selected, 'live selection');
-    assert.ok(await tintedPixels(page, selected.field) > 100, 'live selection actually paints the highlight');
+    const liveTint = await tinted(page, selected.field);
+    assert.ok(liveTint.count > 100, 'live selection actually paints the highlight (' + describe(liveTint) + ')');
     assert.equal(selected.mirror, null, 'the live editor needs no mirror');
 
     const bar = page.locator('.writing-format-bar:not([hidden])');
