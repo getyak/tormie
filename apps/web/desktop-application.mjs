@@ -19,8 +19,8 @@ import {openingScreen} from './opening-screen.mjs';
 import {mountMacNotesRefresh} from './mac-notes-refresh.mjs';
 
 const desktopStyles=['desktop-application.css','desktop-card-menu.css','desktop-inline.css','voice-player.css','record-trash.css','desktop-library.css','desktop-panels.css','desktop-places.css','writing-references.css'];
-// One entry in the writing area; the panel itself stays closed until it is opened.
-const writingReferencesEntry='<div class="writing-references-entry"><button type="button" class="text-button writing-references-toggle" data-writing-references-toggle aria-expanded="false" aria-controls="writing-references-panel">Find references</button></div><div class="writing-references-root" data-desktop-references></div>';
+// One row under the writer; the results panel stays closed until a search runs.
+const writingReferencesEntry='<div class="writing-references-root" data-desktop-references></div>';
 export function loadDesktopStyles(){return Promise.all([loadWorkspaceStyles(),loadWorkspaceStyles(desktopStyles,'desktopAsset')]);}
 
 /** Keep the host's opening surface until the shared appearance is ready. */
@@ -133,7 +133,7 @@ function mountDesktopApplication({root,host}){
   if(receipt?.scope!=='device')host.onSaved?.({record});
  };
  const capture=createDesktopCapture({capturePreferences,docked:mac,root:root.querySelector('[data-desktop-capture]'),draftRoot:root.querySelector('[data-desktop-drafts]'),outboxRoot:root.querySelector('[data-mac-outbox]')||undefined,host,onEmptySave:mac?()=>{if(!quickNote)return closeComposer();}:undefined,onRecovered:mac?()=>void focusCapture().catch(report):undefined,onPending:records=>notes.pending(records),onSaved:onCaptureSaved,onCommitted:()=>{if(mac&&!quickNote&&capture.canCollapse())hideComposer();},onError:report});
- const references=createWritingReferences({root:root.querySelector('[data-desktop-references]'),request:host.request,getDraft:()=>capture.draftSummary().text,toggle:[...root.querySelectorAll('[data-writing-references-toggle]')]});
+ const references=createWritingReferences({root:root.querySelector('[data-desktop-references]'),request:host.request,getDraft:()=>capture.draftSummary().text});
  const composeButton=notesPane.querySelector('[data-mac-compose]'),composePanel=notesPane.querySelector('.mac-note-composer');
  const restButton=notesPane.querySelector('[data-capture-rest]');
  const restLabel=notesPane.querySelector('[data-capture-rest-label]');

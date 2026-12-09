@@ -4,20 +4,22 @@ const list=value=>Array.isArray(value)?value:[];
 const REPOSITORY=/^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}\/[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$/;
 const RESULT_LIMIT=4000;
 
-/** One panel beside the writing area. Tormie reads a public repository with a
- * tool this Agent already has, then turns that material and the current draft
- * into a few writing leads. Every external call keeps its own receipt. */
-export function createWritingReferences({root,request,getDraft=()=>'',toggle}){
+/** One row under the writer: paste a public repository, press Find references,
+ * and Tormie reads it with a tool this Agent already has, then turns that
+ * material and the current draft into a few writing leads. Every external call
+ * keeps its own receipt. The results panel stays closed until a search runs. */
+export function createWritingReferences({root,request,getDraft=()=>''}){
  let open=false,busy=false,disposed=false,result=null,receipt=null,sequence=0;
- const toggles=(Array.isArray(toggle)?toggle:[toggle]).filter(Boolean);
- if(!root)return {open(){},close(){},toggle(){},dispose(){}};
+ if(!root)return {dispose(){}};
  root.classList.add('writing-references-root');
- root.innerHTML=`<section class="writing-references" id="writing-references-panel" aria-label="Find references">
-  <header class="writing-references-heading"><h2>Find references</h2><button type="button" class="writing-references-close" data-writing-references-close>Close</button></header>
+ root.innerHTML=`<div class="writing-references-entry">
   <label class="writing-references-field">Repository<input type="text" data-writing-references-repository placeholder="modelcontextprotocol/registry" spellcheck="false" autocomplete="off"></label>
-  <p class="writing-references-hint">Tormie reads this repository with a tool this Agent already has, then suggests angles for the note you are writing.</p>
-  <button type="button" class="writing-references-find" data-writing-references-find>Read the repository</button>
-  <p class="writing-references-status" data-writing-references-status role="status" aria-live="polite"></p>
+  <button type="button" class="writing-references-find" data-writing-references-find>Find references</button>
+ </div>
+ <p class="writing-references-hint">Tormie reads this repository with a tool this Agent already has, then suggests angles for the note you are writing.</p>
+ <p class="writing-references-status" data-writing-references-status role="status" aria-live="polite"></p>
+ <section class="writing-references" id="writing-references-panel" aria-label="References" hidden>
+  <header class="writing-references-heading"><h2>References</h2><button type="button" class="writing-references-close" data-writing-references-close>Close</button></header>
   <div class="writing-references-result" data-writing-references-result></div>
  </section>`;
  const at=name=>root.querySelector('[data-writing-references-'+name+']');
@@ -29,7 +31,6 @@ export function createWritingReferences({root,request,getDraft=()=>'',toggle}){
   panel.hidden=!open;
   root.dataset.open=String(open);
   findNode.disabled=busy;
-  for(const button of toggles)button.setAttribute('aria-expanded',String(open));
  }
  function receiptMarkup(){
   const call=receipt?.call||{};
@@ -63,7 +64,7 @@ export function createWritingReferences({root,request,getDraft=()=>'',toggle}){
   const draft=String((typeof getDraft==='function'?getDraft():'')||'');
   if(!draft.trim()){message('Write something first, then find references for it.');return;}
   const serial=++sequence;
-  busy=true;result=null;receipt=null;message('Reading the repository…');render();
+  busy=true;result=null;receipt=null;open=true;message('Reading the repository…');render();
   try{
    const value=await request('/writing/references',{method:'POST',body:{repository,draft}});
    if(disposed||serial!==sequence)return;
@@ -106,9 +107,8 @@ export function createWritingReferences({root,request,getDraft=()=>'',toggle}){
   if(button.hasAttribute('data-writing-references-find')){void find();return;}
   if(button.hasAttribute('data-writing-references-receipt'))void showReceipt(button);
  });
- for(const button of toggles)button.addEventListener('click',()=>{if(disposed)return;open?close():show();});
- function show(){if(disposed)return;open=true;render();if(!busy)repositoryNode.focus({preventScroll:true});}
+ repositoryNode.addEventListener('keydown',event=>{if(event.key==='Enter'&&!event.isComposing){event.preventDefault();void find();}});
  function close(){if(disposed)return;open=false;render();}
  render();
- return {open:show,close,dispose(){disposed=true;sequence++;open=false;root.replaceChildren();}};
+ return {close,dispose(){disposed=true;sequence++;open=false;root.replaceChildren();}};
 }

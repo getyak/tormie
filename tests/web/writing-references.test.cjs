@@ -18,9 +18,7 @@ async function fixture(t){
   const {createWritingReferences}=await import('/writing-references.mjs');
   const root=document.createElement('div');
   root.id='references';
-  const toggle=document.createElement('button');
-  toggle.type='button';toggle.textContent='Find references';
-  document.body.append(root,toggle);
+  document.body.append(root);
   window.references=createWritingReferences({
    root,
    request:async(path,options={})=>{
@@ -34,7 +32,6 @@ async function fixture(t){
     throw Error('Unexpected route '+path);
    },
    getDraft:()=>window.draftText,
-   toggle,
   });
  });
  return page;
@@ -43,9 +40,9 @@ async function fixture(t){
 test('a repository search shows the leads, the source link and the opened receipt',async t=>{
  const page=await fixture(t);
  await page.evaluate(()=>{window.draftText='How should a server declare its tools?';});
- await page.getByRole('button',{name:'Find references',exact:true}).first().click();
+ assert.equal(await page.locator('.writing-references').isVisible(),false,'results stay closed until a search runs');
  await page.locator('[data-writing-references-repository]').fill('modelcontextprotocol/registry');
- await page.locator('[data-writing-references-find]').click();
+ await page.locator('[data-writing-references-repository]').press('Enter');
  await page.getByText('Registry schema',{exact:true}).waitFor();
  const body=await page.evaluate(()=>calls.find(call=>call.path==='/writing/references').body);
  assert.deepEqual(body,{repository:'modelcontextprotocol/registry',draft:'How should a server declare its tools?'});

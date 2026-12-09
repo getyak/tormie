@@ -1,35 +1,28 @@
-/* Find references opens under the writer and shares the Tormie tokens. It is a
- * plain block, so a closed panel leaves the writer's own geometry untouched. */
+/* Find references is one row under the writer and shares the Tormie tokens. It
+ * is a plain block, so the writer's own geometry stays untouched at any width. */
 .writing-references-entry {
   display: flex;
-  justify-content: flex-end;
-  padding: 6px 2px 0;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 8px;
+  padding: 8px 2px 0;
 }
+.writing-references-entry .writing-references-field { flex: 1 1 12rem; min-width: 0; }
+.writing-references-entry .writing-references-find { flex: 0 0 auto; }
 .writing-references-root { min-width: 0; }
-/* The panel scrolls on its own, so the writer never narrows to make room for
- * a scrollbar the dock would otherwise grow. */
-.writing-references-root[data-open="true"] {
-  margin-block-start: var(--tormie-space-2, 8px);
+.writing-references-hint { margin-top: 4px; }
+/* The results scroll inside their own box, so the writer never narrows to make
+ * room for a scrollbar the dock would otherwise grow. */
+.writing-references-root[data-open="true"] .writing-references {
   max-height: min(40vh, 360px);
   overflow: auto;
   scrollbar-width: thin;
 }
-/* An opened panel is a deliberate step, so the writer may use the column height
- * the notes list would otherwise take. It stays scrollable inside the dock. */
+/* Opened results are a deliberate step, so the writer may use the column height
+ * the notes list would otherwise take. */
 [data-capture-position="pinned"] .capture-dock:has(.writing-references-root[data-open="true"]) {
   max-height: calc(100% - 96px);
 }
-.writing-references-toggle {
-  border: 0;
-  background: transparent;
-  color: var(--tormie-action, #375a4b);
-  font: inherit;
-  font-size: var(--tormie-text-small, 0.875rem);
-  cursor: pointer;
-  padding: 4px 0;
-}
-.writing-references-toggle:hover { color: var(--tormie-action-hover, #2d4a3e); }
-.writing-references-toggle:focus-visible { outline: 2px solid var(--tormie-focus, #4e6d5b); outline-offset: 3px; }
 .writing-references {
   display: grid;
   gap: var(--tormie-space-2, 8px);
@@ -71,7 +64,6 @@
   color: var(--tormie-muted, #66736b);
 }
 .writing-references-find {
-  justify-self: start;
   min-height: 34px;
   padding: 6px 12px;
   border: 0;
@@ -84,7 +76,7 @@
 }
 .writing-references-find:hover:not(:disabled) { background: var(--tormie-action-hover, #2d4a3e); }
 .writing-references-find:disabled { opacity: 0.5; cursor: default; }
-.writing-references :focus-visible { outline: 2px solid var(--tormie-focus, #4e6d5b); outline-offset: 2px; }
+.writing-references-root :focus-visible { outline: 2px solid var(--tormie-focus, #4e6d5b); outline-offset: 2px; }
 .writing-references-result { display: grid; gap: var(--tormie-space-3, 12px); }
 .writing-references-result:empty { display: none; }
 .writing-references-result h3 { margin: 0; font-size: var(--tormie-text-body, 0.9375rem); }
