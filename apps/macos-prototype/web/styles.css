@@ -39,6 +39,20 @@ html.native #app.common-desktop-root .shell.quick-note .capture-dock {
   flex: 1;
   max-height: none;
 }
+html.native #app.common-desktop-root .shell.quick-note [data-mac-notes-scroll] { display: none; }
+html.native #app.common-desktop-root .shell.quick-note :is(.mac-note-composer:not([hidden]), [data-desktop-capture]) {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-block-size: 0;
+  margin-block-end: 0;
+}
+html.native #app.common-desktop-root .shell.quick-note .capture-document {
+  min-block-size: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+html.native #app.common-desktop-root .shell.quick-note .capture-footer { flex: none; }
 html.native #app.common-desktop-root .shell.quick-note .capture {
   --editor-min-height: clamp(60px, calc(100dvh - 170px), 260px);
   --capture-min-height: var(--editor-min-height);

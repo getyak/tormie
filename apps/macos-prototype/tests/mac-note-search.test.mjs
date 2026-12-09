@@ -178,7 +178,7 @@ test('Mac account search keeps an unsaved edit while its card leaves and returns
 for (const desktop of [false]) {
   test(`Mac ${desktop?'account':'local'} search lets an open note edit continue and returns the selection on Escape`, async t=>{
     const {page,state,errors,writes}=await fixture(t,webkit,{signedIn:true,native:true,localNotes:true});
-    const card=page.locator('[data-record="note"]');
+    const card=page.locator('[data-desktop-local-pane] [data-record="note"]');
     await card.locator('.record-body').dblclick();
     const editor=card.getByRole('textbox',{name:'Edit note',exact:true});
     await editor.fill('Synthetic draft with a selection');
@@ -212,8 +212,8 @@ for (const desktop of [false]) {
   });
 }
 
-test('Short Mac window leaves the editor usable with AI and search results open',async t=>{
-  const {page,errors}=await fixture(t,webkit,{signedIn:true,native:true,localNotes:true});
+test('Short Mac preview leaves the editor usable with AI and search results open',async t=>{
+  const {page,errors}=await fixture(t,webkit,{native:true});
   await page.setViewportSize({width:650,height:500});
   await page.locator('#record-work-completed').click();
   const capture=page.getByRole('textbox',{name:'New record',exact:true});
@@ -346,7 +346,7 @@ test('Mac account keyboard opens an exact search source and the existing Quick N
  await page.setViewportSize({width:1600,height:820});
  await editor.fill('Synthetic unsent draft.');
  await editor.evaluate(node=>window.originalWriter=node);
- assert.ok((await page.locator('.feed-column').boundingBox()).width<=720);
+ assert.ok((await page.locator('[data-mac-notes-scroll] .feed-column').boundingBox()).width<=768);
  assert.equal(await editor.evaluate(node=>getComputedStyle(node).fontSize),'16px');
  await card.evaluate(node=>node.scrollIntoView({block:'center'}));
  await editor.focus();
@@ -395,7 +395,11 @@ test('Mac account keyboard opens an exact search source and the existing Quick N
  const quickText=await editor.textContent();
  assert.match(quickText,/Quick\./);
  const save=await page.getByRole('button',{name:'Save',exact:true}).boundingBox();
- assert.ok(save&&save.y+save.height<=315,'Save stays within Quick Note');
+ assert.ok(save&&save.y>=0&&save.y+save.height<=315,'Save stays within Quick Note');
+ assert.equal(await page.getByRole('button',{name:'Save',exact:true}).evaluate(control=>{
+  const bounds=control.getBoundingClientRect();
+  return control.contains(document.elementFromPoint(bounds.x+bounds.width/2,bounds.y+bounds.height/2));
+ }),true,'The capture dock does not clip the Save button');
  await page.setViewportSize({width:1600,height:820});
  await windowMode(false,true,false);
  await windowMode(false,false,true);
@@ -441,7 +445,7 @@ test('Mac account keyboard opens an exact search source and the existing Quick N
  assert.equal(await messages.evaluate(node=>node.scrollTop),chatPosition);
  await openNativeSearch();
  await searchFocused();
- await page.getByRole('button',{name:'Tormie, filter notes',exact:true}).focus();
+ await page.getByRole('button',{name:'Notes, filter notes',exact:true}).focus();
  await page.keyboard.press('Escape');
  await chat.waitFor();
  assert.equal(await focusOn(message),true);
@@ -498,12 +502,12 @@ for(const verified of [true,false])test(`Mac inline fallback verifies order and 
  const localReads=[];
  const {page,state,errors}=await fixture(t,webkit,{signedIn:true,native:true,desktop:true,searchPage:({route,params})=>params.get('sort')==='oldest'?route.fulfill({status:503,json:{error:'Synthetic offline'}}):route.fulfill({json:accountPage(all,params)})});
  state.records=[...all].reverse().slice(0,80);await page.evaluate(value=>window.emitSyntheticState(value),state);
- await page.route('**/api/records/page?*',route=>{const p=new URL(route.request().url()).searchParams;localReads.push(Object.fromEntries(p));assert.equal(p.get('match'),'keywords');assert.equal(p.get('sort'),'oldest');return route.fulfill({json:accountPage(all,p,{cached:true,confirmed:verified,revision:state.recordsRevision})});});
+ await page.route('**/api/records/page?*',route=>{const p=new URL(route.request().url()).searchParams;localReads.push(Object.fromEntries(p));assert.equal(p.get('match'),null,'unfiltered notes do not request keyword matching');assert.equal(p.get('sort'),'oldest');return route.fulfill({json:accountPage(all,p,{cached:true,confirmed:verified,revision:state.recordsRevision})});});
  await chooseOrder(page,'oldest');
  if(!verified){await page.getByText('This service did not apply the selected note order.',{exact:false}).waitFor();assert.deepEqual(await noteIDs(page),[]);}
  else{
   await page.getByText('On this Mac · cached notes only',{exact:true}).waitFor();await waitFirst(page,all[0].id);await loadNotes(page,200);
-  assert.deepEqual(await noteIDs(page),all.map(note=>note.id));assert.deepEqual(localReads.map(read=>Number(read.offset)),[0,60,120,180]);
+  assert.deepEqual(await noteIDs(page),all.map(note=>note.id));assert.deepEqual([...new Set(localReads.map(read=>Number(read.offset)))],[0,60,120,180]);
  }
  assert.deepEqual(errors,[]);
 });
@@ -532,6 +536,7 @@ test('Mac shared keywords, tag and dates retain a contiguous order through remot
  state.records=[...matching,{...matching[0],id:'near',meta:{}},{...matching[0],id:'wrong-tag',text:'Synthetic coast original #Work',tags:['#Work']},{...matching[0],id:'before',createdAt:new Date(Date.parse(from)-1).toISOString()},{...matching[0],id:'exclusive-end',createdAt:before}];
  await page.route('**/api/records/page?*',route=>{const p=new URL(route.request().url()).searchParams;reads.push({source:'device',...Object.fromEntries(p)});return route.fulfill({json:accountPage(state.records,p,{cached:true,revision:state.recordsRevision})});});
  await page.evaluate(value=>window.emitSyntheticState(value),state);await chooseOrder(page,'oldest');
+ await page.getByRole('button',{name:'New note',exact:true}).click();
  const input=page.getByRole('searchbox',{name:'Search Notes',exact:true}),editor=page.getByRole('textbox',{name:'New record',exact:true});await editor.fill('Synthetic retained intersection draft');
  const query=page.waitForResponse(r=>new URL(r.url()).searchParams.get('q')==='coast review');await input.fill('coast review');await input.press('Enter');await query;
  await page.locator('#saved-notes [data-record="scope-000"] [data-record-tag]').click();

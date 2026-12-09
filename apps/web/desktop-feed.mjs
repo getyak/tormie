@@ -183,7 +183,7 @@ export class DesktopFeed{
    if(kind==='initial'&&this.readLocal&&!scope.query){
     const local=await this.readLocal(scope).catch(()=>null);
     if(!this.current(serial,owner))return 'retired';
-    if(local?.records?.length){
+    if(local?.records?.length&&hasSortScope(local,scope.sort)&&hasCaptureScope(local,scope)&&(!scope.tag||local.tag_scope===scope.tag)){
      this.state.records=mergeDesktopRecords(this.state.records,local.records);
      this.state.total=local.total??null;
      this.state.cursor=local.next_cursor??null;
