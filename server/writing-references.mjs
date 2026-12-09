@@ -18,6 +18,21 @@ Return a JSON object {"leads":[]} with two or three leads. Each lead is {"title"
 A lead is a concrete angle the writer could take next, grounded in the repository material and connected to a specific part of the draft. Say in "why" which part of the draft it speaks to and what the repository shows. Do not write the draft, do not summarise the whole repository, and do not invent facts the material does not contain.
 Copy source_url and source_label exactly from the provided sources, or use null. Never invent a link. If the material does not support two leads, return fewer.`;
 
+/** One dependency, named once. The manifest can list the same path twice (a
+ * script is both an absent resource and an unavailable runner) and keeps the
+ * punctuation the Skill text had around the path. */
+const missingLabels = items => {
+  const named = new Map();
+  for (const item of (Array.isArray(items) ? items : []).slice(0, 32)) {
+    const label = typeof item === 'string' ? item : item?.resource ? String(item.resource).replace(/[.,;]+$/u, '') : JSON.stringify(item);
+    const reason = typeof item === 'string' ? '' : String(item?.reason ?? '');
+    const entry = named.get(label) ?? { label, reasons: [] };
+    if (reason && !entry.reasons.includes(reason)) entry.reasons.push(reason);
+    named.set(label, entry);
+  }
+  return [...named.values()].slice(0, 8).map(entry => entry.reasons.length ? entry.label + ' · ' + entry.reasons.join(', ') : entry.label);
+};
+
 const researchText = result => {
   const parts = [];
   const walk = value => {
@@ -112,7 +127,7 @@ export function createWritingReferences({ store, agents, connections, capabiliti
       // A selected Skill that cannot run is reported, never silently dropped.
       const unavailableSkills = manifest.skills.filter(skill => skill.ready === false).map(skill => ({
         id: skill.id, version: skill.version, name: skill.name,
-        missing: (skill.missing || []).slice(0, 8).map(item => typeof item === 'string' ? item : item.resource ? item.resource + ' · ' + item.reason : JSON.stringify(item))
+        missing: missingLabels(skill.missing)
       }));
       const answer = await leads({ repository, draft, material, skills, sources, signal });
       return {

@@ -286,6 +286,22 @@ test('a selected Skill that cannot run is reported instead of being used', async
   assert.doesNotMatch(JSON.stringify(f.modelRequests[0]), /Run scripts\/build.sh/);
 });
 
+test('a dependency named twice is reported once, without the punctuation its text had', async t => {
+  const f = await fixture(t);
+  const connection = await grantOnly(f, 'read_wiki_structure');
+  const created = await f.req('POST', '/skills', { name: 'Synthetic prose skill', description: 'Synthetic', instructions: 'Read references/guide.md. Then run scripts/build.sh.', requires: [], resources: [] });
+  assert.equal(created.status, 201);
+  const current = (await f.req('GET', '/agents/tormie/capabilities')).data;
+  const saved = await f.req('PATCH', '/agents/tormie/capabilities', {
+    expected_revision: current.revision, mode: 'custom',
+    setup: { connections: [{ id: connection.id, tools: ['read_wiki_structure'], autoApprovedTools: [], schemaHashes: { read_wiki_structure: connection.tools.find(item => item.name === 'read_wiki_structure').schemaHash } }], skills: [{ id: created.data.skill.id, version: 1 }], links: [] }
+  });
+  assert.equal(saved.status, 200);
+  const found = await f.req('POST', '/writing/references', { repository: 'owner/repo', draft });
+  assert.equal(found.status, 200);
+  assert.deepEqual(found.data.skills_unavailable[0].missing, ['references/guide.md · resource_missing', 'scripts/build.sh · resource_missing, runner_unavailable']);
+});
+
 test('a search reads a bounded number of ready Skills and names the rest', async t => {
   const f = await fixture(t);
   const connection = await grantOnly(f, 'read_wiki_structure');
