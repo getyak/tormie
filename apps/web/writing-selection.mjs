@@ -7,7 +7,7 @@ export const selectionTools = [
   ['Italic', 'italic', 'italic'],
   ['Strikethrough', 'strikethrough', 'strike'],
   ['Bulleted list', 'bulletList', 'list'],
-  ['Numbered list', 'orderedList', 'ordered'],
+  ['Numbered list', 'numberedList', 'ordered'],
   ['Quote', 'quote', 'quote'],
   ['Add a tag', 'hash', 'tag']
 ];

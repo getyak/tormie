@@ -1,6 +1,22 @@
 import assert from 'node:assert/strict';
+import {readFile} from 'node:fs/promises';
 import test from 'node:test';
-import {anchorRect, blockMarked, inlineWrapped, lineRanges, placeToolbar, sourceFormats, toggleBlock, toggleInline, unionRect} from '../../apps/web/writing-selection.mjs';
+import {icon} from '../../apps/web/desktop-icons.mjs';
+import {anchorRect, blockMarked, inlineWrapped, lineRanges, placeToolbar, selectionTools, sourceFormats, toggleBlock, toggleInline, unionRect} from '../../apps/web/writing-selection.mjs';
+
+test('the bar offers an icon of its own and the icon table defines each one once', async () => {
+  const source = await readFile(new URL('../../apps/web/desktop-icons.mjs', import.meta.url), 'utf8');
+  const table = source.slice(source.indexOf('const paths = {'), source.indexOf('};', source.indexOf('const paths = {')));
+  const keys = [...table.matchAll(/([A-Za-z][A-Za-z0-9]*)\s*:\s*'/g)].map(match => match[1]);
+  // A repeated key silently keeps the last definition, so a second icon of the
+  // same name would replace the one the rest of the app already draws.
+  assert.deepEqual(keys.filter((key, index) => keys.indexOf(key) !== index), [], 'no icon is defined twice');
+  const fallback = icon('an-icon-that-does-not-exist', 18);
+  for (const [label, symbol] of selectionTools) {
+    assert.ok(keys.includes(symbol), `${label} names the ${symbol} icon`);
+    assert.notEqual(icon(symbol, 18), fallback, `${label} draws ${symbol}, not the fallback`);
+  }
+});
 
 test('line ranges cover selected text without the line break', () => {
   const value = 'first\n\nthird';
