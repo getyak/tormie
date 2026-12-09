@@ -361,7 +361,6 @@ function assembleApplication({
         shared_agent_conversation: true, remote_agent_settings: true, note_eval: true, note_grounding: true,
         note_research: true, web_search: webTools.available, onboarding: true, mcp_connections: true,
         shared_connections: true, connection_management: true, external_tool_review: true, chat_media: true,
-        link_import: true, writing_references: true,
         ai: !!config.ai.enabled, vision: !!config.ai.vision,
         voice: config.voice.provider === 'doubao' ? !!(config.voice.doubao?.app_id && config.voice.doubao?.access_token) : !!config.voice.key,
         sync: true, voice_sentence_timing: supportsSentenceTiming(config.voice), exact_record_versions: true,
@@ -372,6 +371,8 @@ function assembleApplication({
         message_only_chat: true,
         calendar_note_search: true, spaces_panel: true, conversation_directory_scopes: true, remote_note_research_scope: true,
         note_capture_place_edits: true,
+        // Appended, never inserted: existing capability keys keep their order.
+        link_import: true, writing_references: true,
       },
     };
   }
