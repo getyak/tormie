@@ -97,7 +97,10 @@ export function createLinkImport({ config = {}, fetchImpl, skills, previewMCP })
     if (!trimmed.startsWith('{')) return null;
     let parsed;
     try { parsed = JSON.parse(trimmed); } catch { return null; }
-    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) && typeof parsed.encoding === 'string' ? parsed : null;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+    // Only the contents API's own shape counts. A file that happens to be JSON
+    // with an `encoding` field is a file, and is read as its own text.
+    return ['base64', 'none'].includes(parsed.encoding) && typeof parsed.content === 'string' ? parsed : null;
   }
 
   async function readText(url, accept = 'text/plain, application/json') {
@@ -108,8 +111,18 @@ export function createLinkImport({ config = {}, fetchImpl, skills, previewMCP })
     try { text = new TextDecoder('utf-8', { fatal: true }).decode(bytes); } catch { fail(400, 'invalid_skill_source', 'The source file is not UTF-8 text.'); }
     const wrapped = envelope(text);
     if (wrapped) {
-      if (wrapped.encoding !== 'base64' || typeof wrapped.content !== 'string' || !/^[A-Za-z0-9+/=\s]*$/.test(wrapped.content)) fail(502, 'link_import_unavailable', 'The public source answered with a file envelope this service cannot read.');
-      bytes = new Uint8Array(Buffer.from(wrapped.content.replace(/\s+/g, ''), 'base64'));
+      const encoded = wrapped.content.replace(/\s+/g, '');
+      const decoded = wrapped.encoding === 'base64' && /^[A-Za-z0-9+/=]*$/.test(encoded) ? Buffer.from(encoded, 'base64') : null;
+      // Buffer drops whatever it cannot decode, so a payload that arrived cut
+      // short would otherwise be saved as a shorter file whose hash matches
+      // itself and whose later re-read looks unchanged. The envelope's own
+      // size and blob id say what the file was meant to be.
+      const whole = !!decoded
+        && decoded.toString('base64').replace(/=+$/, '') === encoded.replace(/=+$/, '')
+        && (!Number.isInteger(wrapped.size) || wrapped.size === decoded.length)
+        && (typeof wrapped.sha !== 'string' || !/^[a-f0-9]{40}$/.test(wrapped.sha) || wrapped.sha === createHash('sha1').update(Buffer.concat([Buffer.from('blob ' + decoded.length + '\0'), decoded])).digest('hex'));
+      if (!whole) fail(502, 'link_import_unavailable', 'The public source answered with a file envelope this service cannot read.');
+      bytes = new Uint8Array(decoded);
       try { text = new TextDecoder('utf-8', { fatal: true }).decode(bytes); } catch { fail(502, 'link_import_unavailable', 'The public source answered with a file this service cannot read as text.'); }
     }
     if (text.includes('\0')) fail(400, 'invalid_skill_source', 'The source file is not plain text.');

@@ -112,7 +112,13 @@ export function createWritingReferences({ store, agents, connections, capabiliti
       let receiptOrigin = origin;
       if (typeof connections.serviceOrigin === 'function') {
         try { receiptOrigin = connections.serviceOrigin(origin); }
-        catch (error) { if (error?.code === 'invalid_origin') fail(400, 'invalid_origin', 'Open Tormie on its HTTPS address to record a reference receipt.'); throw error; }
+        catch (error) {
+          if (error?.code !== 'invalid_origin') throw error;
+          // One refusal in the shared check is worded for an OAuth flow; every
+          // other reason it gives names what is actually wrong and is kept.
+          const reason = String(error.message || '');
+          fail(400, 'invalid_origin', /OAuth/.test(reason) ? 'Open Tormie on its HTTPS address to record a reference receipt.' : reason);
+        }
       }
 
       let receipt, material, sources, source;

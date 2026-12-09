@@ -315,6 +315,24 @@ test('a search from an origin this service would refuse records no receipt', asy
   assert.equal(f.modelRequests.length, 0);
 });
 
+test('a refused origin stops the documentation tool before any external call', async t => {
+  const f = await fixture(t, { deepwiki: true });
+  await grantOnly(f, 'read_wiki_structure', 'https://mcp.deepwiki.com/mcp');
+  const context = process.env.NODE_TEST_CONTEXT;
+  delete process.env.NODE_TEST_CONTEXT;
+  try {
+    const refused = await f.req('POST', '/writing/references', { repository: 'owner/repo', draft });
+    assert.equal(refused.status, 400);
+    assert.equal(refused.data.error.code, 'invalid_origin');
+    assert.doesNotMatch(refused.data.error.message, /OAuth/);
+  } finally {
+    if (context === undefined) delete process.env.NODE_TEST_CONTEXT; else process.env.NODE_TEST_CONTEXT = context;
+  }
+  assert.equal(f.received.length, 0);
+  assert.equal(f.app.store.db.prepare('SELECT COUNT(*) AS count FROM connection_calls').get().count, 0);
+  assert.equal(f.modelRequests.length, 0);
+});
+
 test('a named source is the one that runs, and a source that cannot be opened read-only says why', async t => {
   const f = await fixture(t);
   const external = mkdtempSync(join(tmpdir(), 'tormie-sql-source-'));

@@ -11,6 +11,8 @@ import { Store } from '../../server/store.mjs';
 const commit = 'a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4';
 const skillText = '---\nname: pdf\ndescription: Synthetic skill\n---\n\nRead references/guide.md and run scripts/build.sh.\n';
 const hash = value => createHash('sha256').update(value).digest('hex');
+// The blob id the contents API reports for a file.
+const blob = value => createHash('sha1').update(Buffer.concat([Buffer.from('blob ' + Buffer.byteLength(value) + '\0'), Buffer.from(value)])).digest('hex');
 
 function fixture(t, { raw = skillText, advertise = true, rawBlocked = false, contentsBlocked = false, contentsEnvelope = '' } = {}) {
   const directory = mkdtempSync(join(tmpdir(), 'tormie-link-import-'));
@@ -26,8 +28,11 @@ function fixture(t, { raw = skillText, advertise = true, rawBlocked = false, con
       if (contentsBlocked) throw new Error('connect ECONNRESET');
       // A host that cannot decode the file at all answers with an envelope that carries no bytes.
       if (contentsEnvelope === 'unreadable') return Response.json({ content: '', encoding: 'none' });
+      const encoded = Buffer.from(raw).toString('base64');
+      // A payload that arrived cut short still decodes, into a shorter file.
+      if (contentsEnvelope === 'truncated') return Response.json({ content: encoded.slice(0, -4), encoding: 'base64', size: Buffer.byteLength(raw), sha: blob(raw) });
       // The real endpoint answers with a base64 envelope unless the raw media type is asked for.
-      if (contentsEnvelope === 'always' || init?.headers?.get?.('accept') !== 'application/vnd.github.raw') return Response.json({ content: Buffer.from(raw).toString('base64'), encoding: 'base64' });
+      if (contentsEnvelope === 'always' || init?.headers?.get?.('accept') !== 'application/vnd.github.raw') return Response.json({ content: encoded, encoding: 'base64', size: Buffer.byteLength(raw), sha: blob(raw) });
       return new Response(raw, { status: 200 });
     }
     if (href.startsWith('https://api.github.com/')) return Response.json([{ sha: commit }]);
@@ -68,7 +73,24 @@ test('a host that ignores the raw media type yields the file itself, not its env
 test('an envelope this service cannot read is refused rather than imported', async t => {
   const f = fixture(t, { rawBlocked: true, contentsEnvelope: 'unreadable' });
   await assert.rejects(f.link.preview({ url: skillURL }), { status: 502, code: 'link_import_unavailable' });
+  await assert.rejects(f.link.importSkill(f.user, { url: skillURL, commit, content_hash: hash(skillText) }, 'import-unreadable'), { status: 502, code: 'link_import_unavailable' });
   assert.deepEqual(f.skills.list(f.user), []);
+});
+
+test('an envelope whose payload arrived cut short is refused rather than imported', async t => {
+  const f = fixture(t, { rawBlocked: true, contentsEnvelope: 'truncated' });
+  await assert.rejects(f.link.preview({ url: skillURL }), { status: 502, code: 'link_import_unavailable' });
+  await assert.rejects(f.link.importSkill(f.user, { url: skillURL, commit, content_hash: hash(skillText) }, 'import-truncated'), { status: 502, code: 'link_import_unavailable' });
+  assert.deepEqual(f.skills.list(f.user), []);
+});
+
+test('a file that is JSON with an encoding field is read as the file itself', async t => {
+  const raw = '{"encoding":"utf-8","content":"not an envelope"}\n';
+  const f = fixture(t, { raw, rawBlocked: true });
+  const preview = await f.link.preview({ url: skillURL });
+  assert.equal(preview.kind, 'skill');
+  assert.equal(preview.text, raw);
+  assert.equal(preview.source.content_hash, hash(raw));
 });
 
 test('a source that cannot be reached at all says why instead of failing internally', async t => {
