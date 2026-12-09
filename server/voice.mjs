@@ -13,6 +13,7 @@ const DOUBAO_RESOURCE = 'volc.bigasr.auc_turbo';
 const MAX_CONVERTED = 64 * 1024 * 1024;
 const MAX_RESPONSE = 4 * 1024 * 1024;
 const MAX_SENTENCE_CUES = 2000;
+const sentenceBoundaries = new Intl.Segmenter('en', { granularity: 'sentence' });
 const safeCredential = value => typeof value === 'string' && !!value.trim() && value.length <= 4096 && !/[\r\n\0]/.test(value);
 const voiceFault = (status, code, message, retryable = false) => new Fault(status, code, message, retryable);
 const unsupported = () => voiceFault(415, 'voice_unsupported_format', 'This audio format is not supported by the selected transcription service. The original is retained.');
@@ -108,6 +109,51 @@ function transcript(text, provider) {
   return { text, provider, derived: true };
 }
 
+function formatTranscript(recognized, cues = []) {
+  const { text } = recognized;
+  const original = cues.length ? { ...recognized, cues } : recognized;
+  // Keep existing line layout. Only split long, uninterrupted provider text
+  // at complete sentences, with enough material left for a final paragraph.
+  if (text.length < 420 || /[\r\n]/u.test(text)) return original;
+  const breaks = [];
+  let paragraphStart = 0;
+  for (const { segment, index } of sentenceBoundaries.segment(text)) {
+    const end = index + segment.length;
+    if (end - paragraphStart < 220 || text.length - end < 110) continue;
+    const punctuationEnd = index + segment.trimEnd().length;
+    breaks.push({ from: punctuationEnd, to: end });
+    paragraphStart = end;
+  }
+  if (!breaks.length) return original;
+
+  const paragraphs = [];
+  let start = 0;
+  for (const { from, to } of breaks) {
+    paragraphs.push(text.slice(start, from));
+    start = to;
+  }
+  paragraphs.push(text.slice(start));
+  const formatted = paragraphs.join('\n\n');
+  if (formatted.length > 100000) return original;
+  if (!cues.length) return { ...recognized, text: formatted };
+
+  // Cue offsets refer to UTF-16 positions in the saved text. Inserted breaks
+  // belong between spans, including when two CJK sentences touch at one offset.
+  let boundary = 0, shift = 0;
+  function offset(position, isStart) {
+    while (boundary < breaks.length) {
+      const { from, to } = breaks[boundary];
+      if (position < from || (!isStart && position === from)) break;
+      if (position < to) return from + shift + (isStart ? 2 : 0);
+      shift += 2 - (to - from);
+      boundary++;
+    }
+    return position + shift;
+  }
+  const mapped = cues.map(([from, to, start, end]) => [offset(from, true), offset(to, false), start, end]);
+  return { ...recognized, text: formatted, cues: mapped };
+}
+
 export function supportsSentenceTiming(voice) {
   const credentials = voice?.doubao;
   return voice?.provider === 'doubao' && safeCredential(credentials?.app_id) && safeCredential(credentials?.access_token)
@@ -171,7 +217,7 @@ export async function transcribeAudio({ bytes, filename, mime, userId, includeTi
       const result = await responseJSON(response);
       const recognized = transcript(result?.result?.text, 'doubao');
       const cues = includeTimestamps ? sentenceCues(recognized.text, result.result.utterances, result.audio_info?.duration) : [];
-      return cues.length ? { ...recognized, cues } : recognized;
+      return formatTranscript(recognized, cues);
     }, timeoutMs);
   }
   if (!safeCredential(voice.key)) fail(503, 'voice_unconfigured', 'Whisper transcription requires its configured API credential.');
@@ -192,6 +238,6 @@ export async function transcribeAudio({ bytes, filename, mime, userId, includeTi
     form.set('file', new Blob([bytes], { type }), 'recording.' + extension);
     const response = await fetchImpl(endpoint, { method: 'POST', headers: { Authorization: 'Bearer ' + voice.key, Accept: 'application/json' }, body: form, signal, redirect: 'error' });
     checkHTTP(response);
-    return transcript((await responseJSON(response))?.text, 'whisper');
+    return formatTranscript(transcript((await responseJSON(response))?.text, 'whisper'));
   }, timeoutMs);
 }
