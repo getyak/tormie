@@ -3,6 +3,15 @@ import {escapeHTML as esc} from './api.mjs';
 const list=value=>Array.isArray(value)?value:[];
 const REPOSITORY=/^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}\/[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$/;
 const RESULT_LIMIT=4000;
+/** A pasted repository may be owner/name or that repository's own GitHub
+ * link. A link to anything else is not a repository, and the service is still
+ * asked for owner/name only. */
+function normalizeRepository(value){
+ const text=String(value||'').trim();
+ const link=text.match(/^(?:https?:\/\/)?(?:www\.)?github\.com\/([^/\s?#]+)\/([^/\s?#]+)/i)||text.match(/^git@github\.com:([^/\s]+)\/([^/\s]+)$/i);
+ const repository=link?link[1]+'/'+link[2].replace(/\.git$/i,''):text.replace(/\/+$/,'');
+ return REPOSITORY.test(repository)?repository:'';
+}
 
 /** One row under the writer: paste a public repository, press Find references,
  * and Tormie reads it with a tool this Agent already has, then turns that
@@ -60,8 +69,9 @@ export function createWritingReferences({root,request,getDraft=()=>''}){
  }
  async function find(){
   if(busy||disposed)return;
-  const repository=(repositoryNode.value||'').trim();
-  if(!REPOSITORY.test(repository)){message('Enter the repository as owner/name, for example modelcontextprotocol/registry.');return;}
+  const repository=normalizeRepository(repositoryNode.value);
+  if(!repository){message('Enter a public GitHub repository as owner/name, or paste its link.');return;}
+  if(repositoryNode.value!==repository)repositoryNode.value=repository;
   const draft=String((typeof getDraft==='function'?getDraft():'')||'');
   if(!draft.trim()){message('Write something first, then find references for it.');return;}
   const serial=++sequence;

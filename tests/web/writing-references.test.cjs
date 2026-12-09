@@ -68,6 +68,24 @@ test('a repository search shows the leads, the source link and the opened receip
  assert.equal(await page.evaluate(()=>calls.some(call=>call.path==='/agents/tormie/connections/connection-1/calls/call-1')),true);
 });
 
+test('a pasted GitHub link is read as owner/name and a link to another host is refused',async t=>{
+ const page=await fixture(t);
+ await page.evaluate(()=>{window.draftText='How should a server declare its tools?';});
+ for(const [pasted,expected] of [['https://github.com/modelcontextprotocol/registry','modelcontextprotocol/registry'],['https://github.com/modelcontextprotocol/registry.git','modelcontextprotocol/registry'],['github.com/modelcontextprotocol/registry/tree/main','modelcontextprotocol/registry'],['git@github.com:modelcontextprotocol/registry.git','modelcontextprotocol/registry'],['modelcontextprotocol/registry/','modelcontextprotocol/registry']]){
+  await page.locator('[data-writing-references-repository]').fill(pasted);
+  await page.locator('[data-writing-references-find]').click();
+  await page.getByText('Registry schema',{exact:true}).waitFor();
+  const body=await page.evaluate(()=>calls.filter(call=>call.path==='/writing/references').at(-1).body);
+  assert.equal(body.repository,expected,pasted);
+  assert.equal(await page.locator('[data-writing-references-repository]').inputValue(),expected,pasted);
+ }
+ const before=await page.evaluate(()=>calls.length);
+ await page.locator('[data-writing-references-repository]').fill('https://example.com/modelcontextprotocol/registry');
+ await page.locator('[data-writing-references-find]').click();
+ await page.locator('[data-writing-references-status]').filter({hasText:'owner/name'}).waitFor();
+ assert.equal(await page.evaluate(()=>calls.length),before,'a link to another host sends nothing');
+});
+
 test('a search with nothing to show closes the panel and keeps the reason visible',async t=>{
  for(const mode of ['failure','empty']){
   const page=await fixture(t);
