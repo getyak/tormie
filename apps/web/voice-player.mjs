@@ -55,13 +55,31 @@ export function reconcileVoiceNode(node,markup){
 
 export function createVoicePlayer({asset,request,loadAudio,localURL,audio=document.createElement('audio'),isCurrent=()=>true,observe=true,waveformEnabled=true,durationHint=0}={}){
  const element=document.createElement('div');element.className='voice-player';
- element.innerHTML='<div class="voice-controls"><button type="button" class="voice-play" aria-label="Play original audio">▶</button><div class="voice-timeline" role="slider" aria-label="Audio position" aria-valuemin="0" aria-valuemax="0" aria-valuenow="0" aria-disabled="true" tabindex="-1"><canvas class="voice-wave-unplayed" aria-hidden="true"></canvas><canvas class="voice-wave-played" aria-hidden="true"></canvas><span class="voice-hoverhead" aria-hidden="true" hidden></span><span class="voice-playhead" aria-hidden="true"></span><output class="voice-preview" hidden></output></div><span class="voice-time">—:—</span><button type="button" class="voice-zoom" hidden aria-label="Magnify audio around current position">＋</button></div><p class="voice-media-status" role="status"></p><button type="button" class="voice-wave-retry" hidden>Retry waveform</button>';
+ element.innerHTML='<div class="voice-controls"><button type="button" class="voice-play" aria-label="Play original audio">▶</button><div class="voice-timeline" role="slider" aria-label="Audio position" aria-valuemin="0" aria-valuemax="0" aria-valuenow="0" aria-disabled="true" tabindex="-1"><canvas class="voice-wave-unplayed" aria-hidden="true"></canvas><canvas class="voice-wave-played" aria-hidden="true"></canvas><span class="voice-hoverhead" aria-hidden="true" hidden></span><span class="voice-playhead" aria-hidden="true"></span><output class="voice-preview" hidden></output></div><span class="voice-time'+(localURL?'':' voice-time-full')+'">—:—</span></div><p class="voice-media-status" role="status"></p><button type="button" class="voice-wave-retry" hidden>Retry waveform</button>';
  audio.preload='none';audio.setAttribute('aria-label','Original audio');element.append(audio);audio.hidden=true;
- const button=element.querySelector('.voice-play'),slider=element.querySelector('[role=slider]'),canvas=element.querySelector('canvas'),head=element.querySelector('.voice-playhead'),time=element.querySelector('.voice-time'),preview=element.querySelector('output'),status=element.querySelector('[role=status]'),zoom=element.querySelector('.voice-zoom'),hoverhead=element.querySelector('.voice-hoverhead'),waveRetry=element.querySelector('.voice-wave-retry');
- let lastPositionPaint='',waveform=null,duration=Number.isFinite(durationHint)&&durationHint>0?durationHint:0,rangeStart=0,rangeEnd=duration,visible=false,disposed=false,loading=localURL?Promise.resolve():null,gesture=null,timer=null,frame=null,requestController=new AbortController(),waveAttempts=0;
+ const button=element.querySelector('.voice-play'),slider=element.querySelector('[role=slider]'),canvas=element.querySelector('canvas'),head=element.querySelector('.voice-playhead'),time=element.querySelector('.voice-time'),preview=element.querySelector('output'),status=element.querySelector('[role=status]'),hoverhead=element.querySelector('.voice-hoverhead'),waveRetry=element.querySelector('.voice-wave-retry');
+ let lastPositionPaint='',waveform=null,duration=Number.isFinite(durationHint)&&durationHint>0?durationHint:0,visible=false,disposed=false,loading=localURL?Promise.resolve():null,gesture=null,timer=null,frame=null,requestController=new AbortController(),waveAttempts=0;
  const valid=()=>!disposed&&isCurrent();
  function position(){return Number.isFinite(audio.currentTime)?audio.currentTime:0;}
- function update(){if(!valid()||document.hidden)return;const current=position(),signature=JSON.stringify([current,duration,rangeStart,rangeEnd,audio.paused]);if(signature===lastPositionPaint)return;lastPositionPaint=signature;slider.setAttribute('aria-valuemax',String(duration));slider.setAttribute('aria-valuenow',String(Math.round(current)));slider.setAttribute('aria-valuetext',duration>0?clock(current)+' of '+clock(duration):'Duration unavailable');slider.setAttribute('aria-disabled',String(duration<=0));slider.tabIndex=duration>0?0:-1;head.hidden=duration<=0;head.style.left=(clamp((current-rangeStart)/(rangeEnd-rangeStart||1),0,1)*100)+'%';time.textContent=duration>0?(localURL?clock(audio.paused&&!current?duration:current):clock(current)+' / '+clock(duration)):'—:—';button.textContent=audio.paused?'▶':'Ⅱ';button.toggleAttribute('data-playing',!audio.paused);button.setAttribute('aria-label',audio.paused?'Play original audio':'Pause original audio');element.style.setProperty('--voice-progress',clamp((current-rangeStart)/(rangeEnd-rangeStart||1),0,1)*100+'%');}
+ function update(){
+  if(!valid()||document.hidden)return;
+  const current=position(),signature=JSON.stringify([current,duration,audio.paused]);
+  if(signature===lastPositionPaint)return;
+  lastPositionPaint=signature;
+  const progress=clamp(current/(duration||1),0,1)*100+'%';
+  slider.setAttribute('aria-valuemax',String(duration));
+  slider.setAttribute('aria-valuenow',String(Math.round(current)));
+  slider.setAttribute('aria-valuetext',duration>0?clock(current)+' of '+clock(duration):'Duration unavailable');
+  slider.setAttribute('aria-disabled',String(duration<=0));
+  slider.tabIndex=duration>0?0:-1;
+  head.hidden=duration<=0;
+  head.style.left=progress;
+  time.textContent=duration>0?(localURL?clock(audio.paused&&!current?duration:current):clock(current)+' / '+clock(duration)):'—:—';
+  button.textContent=audio.paused?'▶':'Ⅱ';
+  button.toggleAttribute('data-playing',!audio.paused);
+  button.setAttribute('aria-label',audio.paused?'Play original audio':'Pause original audio');
+  element.style.setProperty('--voice-progress',progress);
+ }
  function draw(){
   if(!waveform||!valid()||document.hidden)return;const width=Math.max(1,Math.floor(slider.clientWidth)),scale=Math.min(devicePixelRatio||1,2),style=getComputedStyle(element);
   for(const [layer,color] of [[canvas,style.getPropertyValue('--voice-wave-muted').trim()||'#a1aaa1'],[element.querySelector('.voice-wave-played'),style.getPropertyValue('--voice-wave-played').trim()||'#375a4b']]){
@@ -69,31 +87,66 @@ export function createVoicePlayer({asset,request,loadAudio,localURL,audio=docume
    for(let i=0;i<bins.length;i++){const h=clamp(bins[i],0,1)*22;ctx.fillRect(i*width/bins.length,12-h/2,Math.max(1,width/bins.length-1),Math.max(1,h));}
   }update();
  }
- async function loadWave(start,end){if(!valid()||!request||!waveformEnabled)return;try{const suffix=start===undefined?'':'?start='+start+'&end='+end;const result=await request('/assets/'+encodeURIComponent(asset.id)+'/waveform'+suffix,{signal:requestController.signal});if(!valid())return;const value=result.waveform;if(value?.status==='queued'||value?.status==='processing'){status.textContent='Preparing waveform…';if(visible&&waveAttempts++<30)timer=setTimeout(()=>{timer=null;loadWave(start,end);},2000);else{status.textContent='Waveform is still pending. Check again when ready.';waveRetry.hidden=false;}return;}if(value?.status!=='complete'||!Number.isFinite(value.duration_seconds)||!Array.isArray(value.peaks)||!value.peaks.length||value.peaks.length>256||value.peaks.some(n=>!Number.isFinite(n)||n<0||n>1))throw new Error();waveform=value;duration=value.duration_seconds;rangeStart=value.start_seconds||0;rangeEnd=value.end_seconds??duration;status.textContent='';waveRetry.hidden=true;zoom.hidden=duration<120;slider.dataset.waveform='complete';draw();}catch{if(valid()){status.textContent='Waveform unavailable. Original audio is still playable.';waveRetry.hidden=false;fallback();}}}
+ async function loadWave(){
+  if(!valid()||!request||!waveformEnabled)return;
+  try{
+   const {waveform:value}=await request('/assets/'+encodeURIComponent(asset.id)+'/waveform',{signal:requestController.signal});
+   if(!valid())return;
+   if(value?.status==='queued'||value?.status==='processing'){
+    status.textContent='Preparing waveform…';
+    if(visible&&waveAttempts++<30)timer=setTimeout(()=>{timer=null;void loadWave();},2000);
+    else{status.textContent='Waveform is still pending. Check again when ready.';waveRetry.hidden=false;}
+    return;
+   }
+   if(value?.status!=='complete'||!Number.isFinite(value.duration_seconds)||!Array.isArray(value.peaks)||!value.peaks.length||value.peaks.length>256||value.peaks.some(n=>!Number.isFinite(n)||n<0||n>1))throw new Error();
+   waveform=value;
+   duration=value.duration_seconds;
+   status.textContent='';
+   waveRetry.hidden=true;
+   slider.dataset.waveform='complete';
+   draw();
+  }catch{
+   if(valid()){
+    status.textContent='Waveform unavailable. Original audio is still playable.';
+    waveRetry.hidden=false;
+    fallback();
+   }
+  }
+ }
  waveRetry.onclick=()=>{waveAttempts=0;waveRetry.hidden=true;slider.hidden=false;audio.hidden=true;void loadWave();};
- function fallback(){audio.hidden=false;audio.controls=true;slider.hidden=true;button.hidden=false;zoom.hidden=true;}
+ function fallback(){audio.hidden=false;audio.controls=true;slider.hidden=true;button.hidden=false;}
  async function ready(){if(!loading)loading=Promise.resolve().then(loadAudio).then(url=>{if(!valid()){if(url?.startsWith('blob:'))URL.revokeObjectURL(url);return;}if(url)audio.src=url;}).catch(error=>{loading=null;throw error;});await loading;}
  async function seek(value,play=true){if(!valid())return;try{await ready();if(!valid())return;const target=clamp(value,0,duration||audio.duration||0);if(audio.readyState===0&&typeof audio.load==='function')audio.load();audio.currentTime=target;update();if(play)await audio.play();}catch{if(valid())status.textContent='Audio did not play. Try again.';}}
  button.onclick=async()=>{if(!valid())return;if(!audio.paused){audio.pause();update();return;}await seek(position());};
  audio.addEventListener('pointerdown',()=>{if(!audio.src)void seek(position());});
- audio.addEventListener('play',()=>{if(activeAudio&&activeAudio!==audio)activeAudio.pause();activeAudio=audio;update();animate();});audio.addEventListener('pause',()=>{if(activeAudio===audio)activeAudio=null;cancelAnimationFrame(frame);frame=null;update();});audio.addEventListener('timeupdate',update);audio.addEventListener('ended',update);const updateDuration=()=>{if((!duration||localURL)&&Number.isFinite(audio.duration)&&audio.duration>0){duration=audio.duration;rangeEnd=duration;update();}};
+ audio.addEventListener('play',()=>{if(activeAudio&&activeAudio!==audio)activeAudio.pause();activeAudio=audio;update();animate();});audio.addEventListener('pause',()=>{if(activeAudio===audio)activeAudio=null;cancelAnimationFrame(frame);frame=null;update();});audio.addEventListener('timeupdate',update);audio.addEventListener('ended',update);const updateDuration=()=>{if((!duration||localURL)&&Number.isFinite(audio.duration)&&audio.duration>0){duration=audio.duration;update();}};
  audio.addEventListener('loadedmetadata',updateDuration);if(localURL)audio.addEventListener('durationchange',updateDuration);audio.addEventListener('error',()=>{if(valid())status.textContent='Original audio could not play in this browser.';});
  function animate(){if(frame!==null||!visible||document.hidden||audio.paused||!valid())return;frame=requestAnimationFrame(()=>{frame=null;if(!visible||document.hidden||audio.paused||!valid())return;update();animate();});}
- const showPreview=event=>{if(duration<=0){preview.hidden=true;hoverhead.hidden=true;return;}const rect=slider.getBoundingClientRect(),ratio=clamp((event.clientX-rect.left)/rect.width,0,1);preview.hidden=false;hoverhead.hidden=false;preview.style.left=clamp(ratio*100,8,92)+'%';hoverhead.style.left=(ratio*100)+'%';preview.textContent=clock(point(event));};
- const point=event=>{const rect=slider.getBoundingClientRect();return rangeStart+clamp((event.clientX-rect.left)/rect.width,0,1)*(rangeEnd-rangeStart||duration);};
+ function fractionAt(event){
+  const rect=slider.getBoundingClientRect();
+  return clamp((event.clientX-rect.left)/Math.max(1,rect.width),0,1);
+ }
+ function showPreview(event){
+  if(duration<=0){preview.hidden=true;hoverhead.hidden=true;return;}
+  const fraction=fractionAt(event);
+  preview.hidden=false;
+  hoverhead.hidden=false;
+  preview.style.left=clamp(fraction*100,8,92)+'%';
+  hoverhead.style.left=fraction*100+'%';
+  preview.textContent=clock(fraction*duration);
+ }
  slider.addEventListener('pointerdown',event=>{if(event.button!==0||duration<=0)return;gesture={id:event.pointerId,x:event.clientX,y:event.clientY,touch:event.pointerType==='touch',horizontal:false,cancelled:false};});
  slider.addEventListener('pointermove',event=>{if(!gesture){if(event.pointerType==='touch')return;showPreview(event);return;}if(event.pointerId!==gesture.id)return;const dx=Math.abs(event.clientX-gesture.x),dy=Math.abs(event.clientY-gesture.y);if(!gesture.horizontal&&dy>8&&dy>dx){gesture.cancelled=true;return;}if(dx>8&&dx>dy&&!gesture.cancelled){gesture.horizontal=true;try{slider.setPointerCapture?.(event.pointerId);}catch{}}if(gesture.horizontal){event.preventDefault();showPreview(event);}});
- slider.addEventListener('pointerup',event=>{const saved=gesture;gesture=null;preview.hidden=true;hoverhead.hidden=true;if(!saved||saved.id!==event.pointerId||saved.cancelled)return;void seek(point(event));});
+ slider.addEventListener('pointerup',event=>{const saved=gesture;gesture=null;preview.hidden=true;hoverhead.hidden=true;if(!saved||saved.id!==event.pointerId||saved.cancelled)return;void seek(fractionAt(event)*duration);});
  slider.addEventListener('pointercancel',()=>{gesture=null;preview.hidden=true;hoverhead.hidden=true;});slider.addEventListener('lostpointercapture',()=>{gesture=null;preview.hidden=true;hoverhead.hidden=true;});slider.addEventListener('pointerleave',()=>{if(!gesture){preview.hidden=true;hoverhead.hidden=true;}});
  slider.addEventListener('keydown',event=>{if(duration<=0)return;const moves={ArrowLeft:-5,ArrowDown:-5,ArrowRight:5,ArrowUp:5,PageDown:-30,PageUp:30};if(Object.hasOwn(moves,event.key)||['Home','End'].includes(event.key)){event.preventDefault();void seek(event.key==='Home'?0:event.key==='End'?duration:position()+moves[event.key]);}else if(event.key===' '||event.key==='Enter'){event.preventDefault();button.click();}});
- zoom.onclick=()=>{if(rangeStart||rangeEnd<duration){void loadWave();zoom.setAttribute('aria-label','Magnify audio around current position');return;}const center=position(),start=clamp(center-15,0,Math.max(0,duration-30));void loadWave(start,Math.min(duration,start+30));zoom.setAttribute('aria-label','Show complete audio waveform');};
  const resize=new ResizeObserver(draw);resize.observe(slider);const theme=new MutationObserver(draw);theme.observe(document.documentElement,{attributes:true,attributeFilter:['class','style','data-theme']});
  const observer=observe&&globalThis.IntersectionObserver?new IntersectionObserver(entries=>{visible=entries[0].isIntersecting;if(visible&&!document.hidden&&!waveform&&!timer)void loadWave();if(visible)animate();else{cancelAnimationFrame(frame);frame=null;clearTimeout(timer);timer=null;}},{rootMargin:'160px'}):null;
  if(observer)observer.observe(element);else{visible=true;void loadWave();}
  const visibility=()=>{if(document.hidden){cancelAnimationFrame(frame);frame=null;clearTimeout(timer);timer=null;}else if(visible){if(!waveform)void loadWave();animate();}};document.addEventListener('visibilitychange',visibility);
  if(localURL){audio.preload='metadata';audio.src=localURL;}
  update();
- return {element,audio,update,setAsset(value){asset=value;},enableWaveform(){if(waveformEnabled)return;waveformEnabled=true;slider.hidden=false;audio.hidden=true;if(visible&&!document.hidden&&!waveform)void loadWave();},dispose(){if(disposed)return;disposed=true;requestController.abort();observer?.disconnect();resize.disconnect();theme.disconnect();clearTimeout(timer);cancelAnimationFrame(frame);audio.pause();if(!localURL&&audio.src?.startsWith('blob:'))URL.revokeObjectURL(audio.src);audio.removeAttribute('src');document.removeEventListener('visibilitychange',visibility);},fallback(){fallback();},setDuration(value){if(!Number.isFinite(value)||value<=0)return;duration=value;rangeEnd=value;update();}};
+ return {element,audio,update,setAsset(value){asset=value;},enableWaveform(){if(waveformEnabled)return;waveformEnabled=true;slider.hidden=false;audio.hidden=true;if(visible&&!document.hidden&&!waveform)void loadWave();},dispose(){if(disposed)return;disposed=true;requestController.abort();observer?.disconnect();resize.disconnect();theme.disconnect();clearTimeout(timer);cancelAnimationFrame(frame);audio.pause();if(!localURL&&audio.src?.startsWith('blob:'))URL.revokeObjectURL(audio.src);audio.removeAttribute('src');document.removeEventListener('visibilitychange',visibility);},fallback(){fallback();},setDuration(value){if(!Number.isFinite(value)||value<=0)return;duration=value;update();}};
 }
 
 export function createVoiceRecords({request,getIdentity,capabilities=()=>({}),loadAudio,onRecord=()=>{},drafts,onError=()=>{}}){
