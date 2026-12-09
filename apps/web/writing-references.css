@@ -6,7 +6,14 @@
   padding: 6px 2px 0;
 }
 .writing-references-root { min-width: 0; }
-.writing-references-root[data-open="true"] { margin-block-start: var(--tormie-space-2, 8px); }
+/* The panel scrolls on its own, so the writer never narrows to make room for
+ * a scrollbar the dock would otherwise grow. */
+.writing-references-root[data-open="true"] {
+  margin-block-start: var(--tormie-space-2, 8px);
+  max-height: min(40vh, 360px);
+  overflow: auto;
+  scrollbar-width: thin;
+}
 /* An opened panel is a deliberate step, so the writer may use the column height
  * the notes list would otherwise take. It stays scrollable inside the dock. */
 [data-capture-position="pinned"] .capture-dock:has(.writing-references-root[data-open="true"]) {

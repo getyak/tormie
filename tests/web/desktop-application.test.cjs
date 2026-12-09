@@ -1708,3 +1708,35 @@ test('Notes displays exact matches before a slower spelling page without replaci
  assert.deepEqual(await feed.locator('[data-record]').evaluateAll(nodes=>nodes.map(node=>node.dataset.record)),[exact.id,spelling.id]);
  assert.equal(await original.evaluate(node=>node===window.firstExactTestCard),true);
 });
+test('the writing column keeps one references entry that opens below the composer without moving it',async t=>{
+ const {page,context}=await current(t,{count:3,viewport:{width:820,height:900}});
+ await context.route('**/api/v1/writing/references',route=>route.fulfill({json:{repository:'modelcontextprotocol/registry',agent_id:'tormie',available:true,
+  leads:[{title:'Registry schema',why:'The draft asks how a server declares its tools.',source_url:'https://deepwiki.com/modelcontextprotocol/registry',source_label:'modelcontextprotocol/registry on DeepWiki'}],
+  sources:[{label:'modelcontextprotocol/registry on DeepWiki',url:'https://deepwiki.com/modelcontextprotocol/registry'}],
+  skills:[{id:'method',version:1,name:'Synthetic method'}],
+  skills_unavailable:[{id:'pdf',version:2,name:'pdf',missing:['scripts/superscripts · runner_unavailable']}],
+  receipts:[]}}));
+ const draft=await sourceInput(page);
+ await draft.fill('How does a server declare its tools?');
+ const entry=page.getByRole('button',{name:'Find references',exact:true});
+ assert.equal(await entry.count(),1,'one entry in the writing column');
+ assert.equal(await entry.getAttribute('aria-expanded'),'false');
+ const before=await page.locator('.capture').boundingBox();
+ assert.equal(await page.locator('.writing-references').isVisible(),false);
+ await entry.click();
+ assert.equal(await entry.getAttribute('aria-expanded'),'true');
+ assert.equal(await entry.getAttribute('aria-controls'),await page.locator('.writing-references').getAttribute('id'));
+ assert.deepEqual(await page.locator('.capture').boundingBox(),before,'opening the panel leaves the composer where it was');
+ await page.locator('[data-writing-references-repository]').fill('modelcontextprotocol/registry');
+ const requested=page.waitForRequest(request=>new URL(request.url()).pathname==='/api/v1/writing/references');
+ await page.locator('[data-writing-references-find]').click();
+ const sent=await (await requested).postDataJSON();
+ assert.deepEqual(sent,{repository:'modelcontextprotocol/registry',draft:'How does a server declare its tools?'});
+ await page.getByText('Registry schema',{exact:true}).waitFor();
+ assert.equal(await page.locator('.writing-references-skills li').textContent(),'Synthetic method · version 1');
+ assert.match(await page.locator('.writing-references-withheld li').textContent(),/runner_unavailable/);
+ await page.locator('[data-writing-references-close]').click();
+ assert.equal(await entry.getAttribute('aria-expanded'),'false');
+ assert.equal(await page.locator('.writing-references').isVisible(),false);
+ assert.equal(await draft.inputValue(),'How does a server declare its tools?');
+});
