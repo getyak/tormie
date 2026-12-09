@@ -104,8 +104,11 @@ export function createWritingReferences({ store, agents, connections, capabiliti
         sources = rows.filter(row => /^https:\/\//.test(row.url)).slice(0, 5).map(row => ({ label: (row.title || row.url).slice(0, 120), url: row.url }));
         source = { kind: 'sql', connection_id: sql.id, connection: sql.name, tool: 'list_project_references', arguments: { project: repository, limit: 5 } };
       }
-      const skills = manifest.skills.filter(skill => skill.ready !== false).slice(0, MAX_SKILLS)
+      const readySkills = manifest.skills.filter(skill => skill.ready !== false);
+      const skills = readySkills.slice(0, MAX_SKILLS)
         .map(skill => ({ id: skill.id, version: skill.version, hash: skill.hash, name: skill.name, instructions: String(skill.instructions || '').slice(0, MAX_SKILL_CHARS) }));
+      // One search reads a bounded number of Skills; the rest are named rather than dropped.
+      const unreadSkills = readySkills.slice(MAX_SKILLS).map(skill => ({ id: skill.id, version: skill.version, name: skill.name }));
       // A selected Skill that cannot run is reported, never silently dropped.
       const unavailableSkills = manifest.skills.filter(skill => skill.ready === false).map(skill => ({
         id: skill.id, version: skill.version, name: skill.name,
@@ -120,7 +123,7 @@ export function createWritingReferences({ store, agents, connections, capabiliti
           tool: source.tool, arguments: source.arguments, status: 'complete',
           result_hash: sha(canonicalJSON(receipt.result))
         }],
-        sources, skills: skills.map(({ id, version, hash, name }) => ({ id, version, hash, name })), skills_unavailable: unavailableSkills,
+        sources, skills: skills.map(({ id, version, hash, name }) => ({ id, version, hash, name })), skills_unavailable: unavailableSkills, skills_not_read: unreadSkills,
         material_chars: material.length,
         ...answer
       };

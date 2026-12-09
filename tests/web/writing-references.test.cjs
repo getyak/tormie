@@ -28,6 +28,7 @@ async function fixture(t){
      if(window.tooLong)throw Object.assign(Error('The draft is too large to read here.'),{status:400,code:'invalid_reference_draft'});
      if(window.sourceDown)throw Object.assign(Error('This database uses WAL and its folder is not writable. Switch it to rollback journal mode or let this service write beside it.'),{status:409,code:'sql_source_unavailable'});
      if(window.empty)return {repository:'modelcontextprotocol/registry',agent_id:'tormie',available:true,leads:[],sources:[],skills:[],skills_unavailable:[],receipts:[]};
+     if(window.unread)return {repository:'modelcontextprotocol/registry',agent_id:'tormie',available:true,leads:[{title:'Registry schema',why:'The draft asks how a server declares its tools.'}],sources:[],skills:[{id:'used-1',version:1,name:'Synthetic used'}],skills_unavailable:[],skills_not_read:[{id:'unread-1',version:2,name:'Synthetic unread'}],receipts:[]};
     }
     if(path==='/writing/references')return {repository:'modelcontextprotocol/registry',agent_id:'tormie',available:true,
      leads:[{title:'Registry schema',why:'The draft asks how a server declares its tools.',source_url:'https://deepwiki.com/modelcontextprotocol/registry',source_label:'modelcontextprotocol/registry on DeepWiki'}],
@@ -99,6 +100,16 @@ test('a refused search says what actually went wrong',async t=>{
  await page.evaluate(()=>{window.tooLong=false;window.sourceDown=true;});
  await page.locator('[data-writing-references-find]').click();
  await page.locator('[data-writing-references-status]').filter({hasText:'uses WAL and its folder is not writable'}).waitFor();
+});
+
+test('the panel names a Skill the search did not read',async t=>{
+ const page=await fixture(t);
+ await page.evaluate(()=>{window.draftText='How should a server declare its tools?';window.unread=true;});
+ await page.locator('[data-writing-references-repository]').fill('modelcontextprotocol/registry');
+ await page.locator('[data-writing-references-find]').click();
+ await page.getByText('Skills not read',{exact:true}).waitFor();
+ assert.equal(await page.locator('.writing-references-unread li').textContent(),'Synthetic unread · version 2 — one search reads a bounded number of Skills');
+ assert.equal(await page.locator('.writing-references-skills li').textContent(),'Synthetic used · version 1');
 });
 
 test('a search with nothing to show closes the panel and keeps the reason visible',async t=>{

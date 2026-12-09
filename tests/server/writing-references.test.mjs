@@ -286,6 +286,28 @@ test('a selected Skill that cannot run is reported instead of being used', async
   assert.doesNotMatch(JSON.stringify(f.modelRequests[0]), /Run scripts\/build.sh/);
 });
 
+test('a search reads a bounded number of ready Skills and names the rest', async t => {
+  const f = await fixture(t);
+  const connection = await grantOnly(f, 'read_wiki_structure');
+  const selected = [];
+  for (const name of ['First', 'Second', 'Third', 'Fourth']) {
+    const created = await f.req('POST', '/skills', { name: 'Synthetic ' + name, description: 'Synthetic', instructions: 'Read the synthetic original.', requires: [], resources: [] });
+    assert.equal(created.status, 201);
+    selected.push({ id: created.data.skill.id, version: 1 });
+  }
+  const current = (await f.req('GET', '/agents/tormie/capabilities')).data;
+  const saved = await f.req('PATCH', '/agents/tormie/capabilities', {
+    expected_revision: current.revision, mode: 'custom',
+    setup: { connections: [{ id: connection.id, tools: ['read_wiki_structure'], autoApprovedTools: [], schemaHashes: { read_wiki_structure: connection.tools.find(item => item.name === 'read_wiki_structure').schemaHash } }], skills: selected, links: [] }
+  });
+  assert.equal(saved.status, 200);
+  const found = await f.req('POST', '/writing/references', { repository: 'owner/repo', draft });
+  assert.equal(found.status, 200);
+  assert.deepEqual(found.data.skills.map(skill => skill.name), ['Synthetic First', 'Synthetic Second', 'Synthetic Third']);
+  assert.deepEqual(found.data.skills_not_read.map(skill => skill.name), ['Synthetic Fourth']);
+  assert.deepEqual(found.data.skills_unavailable, []);
+});
+
 test('without AI processing permission the draft is not sent to a model', async t => {
   const f = await fixture(t, { consent: false });
   await grantOnly(f, 'read_wiki_structure');

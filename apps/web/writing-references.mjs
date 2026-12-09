@@ -35,7 +35,7 @@ export function createWritingReferences({root,request,getDraft=()=>''}){
  const panel=root.querySelector('.writing-references');
  const statusNode=at('status'),resultNode=at('result'),repositoryNode=at('repository'),findNode=at('find');
  function message(text){statusNode.textContent=text;}
- function hasContent(value){return !!value&&['leads','sources','receipts','skills','skills_unavailable'].some(name=>list(value[name]).length);}
+ function hasContent(value){return !!value&&['leads','sources','receipts','skills','skills_unavailable','skills_not_read'].some(name=>list(value[name]).length);}
  function render(){
   resultNode.innerHTML=resultMarkup();
   panel.hidden=!open;
@@ -51,11 +51,12 @@ export function createWritingReferences({root,request,getDraft=()=>''}){
  function resultMarkup(){
   if(!result&&!receipt)return '';
   const leads=result?list(result.leads):[],sources=result?list(result.sources):[],receipts=result?list(result.receipts):[];
-  const used=result?list(result.skills):[],withheld=result?list(result.skills_unavailable):[];
+  const used=result?list(result.skills):[],withheld=result?list(result.skills_unavailable):[],unread=result?list(result.skills_not_read):[];
   return `${leads.length?`<section class="writing-references-leads"><h3>Leads</h3>${leads.map(lead=>`<article class="writing-reference-lead"><h4>${esc(lead.title)}</h4><p>${esc(lead.why)}</p>${lead.source_url?`<a href="${esc(lead.source_url)}" target="_blank" rel="noopener noreferrer">${esc(lead.source_label||lead.source_url)}</a>`:''}</article>`).join('')}</section>`:''}
   ${sources.length?`<section class="writing-references-sources"><h3>Sources</h3><ul>${sources.map(source=>`<li><a href="${esc(source.url)}" target="_blank" rel="noopener noreferrer">${esc(source.label||source.url)}</a></li>`).join('')}</ul></section>`:''}
   ${used.length?`<section class="writing-references-skills"><h3>Skills used</h3><ul>${used.map(skill=>`<li>${esc(skill.name||'')}${skill.version?' · version '+esc(skill.version):''}</li>`).join('')}</ul></section>`:''}
   ${withheld.length?`<section class="writing-references-withheld"><h3>Skills not used</h3><ul>${withheld.map(skill=>`<li>${esc(skill.name||'')}${skill.version?' · version '+esc(skill.version):''}${list(skill.missing).length?' — missing '+esc(list(skill.missing).join(', ')):''}</li>`).join('')}</ul></section>`:''}
+  ${unread.length?`<section class="writing-references-unread"><h3>Skills not read</h3><ul>${unread.map(skill=>`<li>${esc(skill.name||'')}${skill.version?' · version '+esc(skill.version):''} — one search reads a bounded number of Skills</li>`).join('')}</ul></section>`:''}
   ${receipts.length?`<section class="writing-references-receipts"><h3>Receipts</h3><ul>${receipts.map(item=>`<li><button type="button" data-writing-references-receipt="${esc(item.call_id)}" data-writing-references-connection="${esc(item.connection_id)}">View receipt</button><span>${esc(item.connection||'')} · ${esc(item.tool||'')}</span></li>`).join('')}</ul></section>`:''}
   ${receipt?receiptMarkup():''}`;
  }
