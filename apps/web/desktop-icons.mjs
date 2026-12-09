@@ -64,6 +64,12 @@ const paths = {
   edit: '<path d="m16 3 5 5-12 12-6 1 1-6L16 3ZM13 6l5 5"/>',
   refresh: '<path d="M20 7a9 9 0 1 0 1 9M20 2v6h-6"/>',
   smile: '<circle cx="12" cy="12" r="9"/><path d="M8 14a4 4 0 0 0 8 0M9 9h.01M15 9h.01"/>',
-  warning: '<path d="m12 3 10 18H2L12 3Z"/><path d="M12 9v5M12 17v1"/>'
+  warning: '<path d="m12 3 10 18H2L12 3Z"/><path d="M12 9v5M12 17v1"/>',
+  bold: '<path d="M7 5h6a3.5 3.5 0 0 1 0 7H7zM7 12h7a3.5 3.5 0 0 1 0 7H7z"/>',
+  italic: '<path d="M10 5h8M6 19h8M14 5l-4 14"/>',
+  strikethrough: '<path d="M4 12h16M7.5 8.4A3.4 3.4 0 0 1 10.9 5h2.2a3.4 3.4 0 0 1 3.4 3.4M16.5 15.6a3.4 3.4 0 0 1-3.4 3.4h-2.2a3.4 3.4 0 0 1-3.4-3.4"/>',
+  bulletList: '<path d="M9 6h11M9 12h11M9 18h11"/><path d="M4.5 6h.01M4.5 12h.01M4.5 18h.01" stroke-width="2.4"/>',
+  orderedList: '<path d="M10 6h10M10 12h10M10 18h10M4 5.2l1-.8v4.4M3.2 9.2h2.2M3.4 12.4h2.2l-2.2 3.2h2.4M3.4 17.6h2.2v2.4H3.4z"/>',
+  quote: '<path d="M9 6H5.5A1.5 1.5 0 0 0 4 7.5V11a1.5 1.5 0 0 0 1.5 1.5H8a1 1 0 0 0 1-1V8a2 2 0 0 0-2-2M9 12.5c0 2-1 3.5-3 4M19 6h-3.5A1.5 1.5 0 0 0 14 7.5V11a1.5 1.5 0 0 0 1.5 1.5H18a1 1 0 0 0 1-1V8a2 2 0 0 0-2-2M19 12.5c0 2-1 3.5-3 4"/>'
 };
 export function icon(name, size = 20) { return '<svg width="' + size + '" height="' + size + '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + (paths[name] || paths.file) + '</svg>'; }
