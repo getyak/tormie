@@ -1,0 +1,136 @@
+/* Find references opens under the writer and shares the Tormie tokens. It is a
+ * plain block, so a closed panel leaves the writer's own geometry untouched. */
+.writing-references-entry {
+  display: flex;
+  justify-content: flex-end;
+  padding: 6px 2px 0;
+}
+.writing-references-root { min-width: 0; }
+.writing-references-root[data-open="true"] { margin-block-start: var(--tormie-space-2, 8px); }
+/* An opened panel is a deliberate step, so the writer may use the column height
+ * the notes list would otherwise take. It stays scrollable inside the dock. */
+[data-capture-position="pinned"] .capture-dock:has(.writing-references-root[data-open="true"]) {
+  max-height: calc(100% - 96px);
+}
+.writing-references-toggle {
+  border: 0;
+  background: transparent;
+  color: var(--tormie-action, #375a4b);
+  font: inherit;
+  font-size: var(--tormie-text-small, 0.875rem);
+  cursor: pointer;
+  padding: 4px 0;
+}
+.writing-references-toggle:hover { color: var(--tormie-action-hover, #2d4a3e); }
+.writing-references-toggle:focus-visible { outline: 2px solid var(--tormie-focus, #4e6d5b); outline-offset: 3px; }
+.writing-references {
+  display: grid;
+  gap: var(--tormie-space-2, 8px);
+  padding: var(--tormie-space-3, 12px);
+  border: 1px solid var(--tormie-line, #e3e8e3);
+  border-radius: var(--tormie-radius-medium, 8px);
+  background: var(--tormie-surface, #f5f7f5);
+  color: var(--tormie-text, #252a28);
+  font: var(--tormie-text-body, 0.9375rem)/1.6 var(--tormie-font-sans, system-ui, sans-serif);
+}
+.writing-references[hidden] { display: none; }
+.writing-references-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.writing-references-heading h2 { margin: 0; font-size: var(--tormie-text-section, 1.125rem); }
+.writing-references-close {
+  border: 0;
+  background: transparent;
+  color: var(--tormie-muted, #66736b);
+  font: inherit;
+  font-size: var(--tormie-text-small, 0.875rem);
+  cursor: pointer;
+  padding: 2px 4px;
+}
+.writing-references-field { display: grid; gap: 4px; font-size: var(--tormie-text-small, 0.875rem); }
+.writing-references-field input {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 34px;
+  padding: 6px 8px;
+  border: 1px solid var(--tormie-line, #e3e8e3);
+  border-radius: var(--tormie-radius-small, 4px);
+  background: var(--tormie-surface-raised, #fff);
+  color: inherit;
+  font: inherit;
+}
+.writing-references-hint, .writing-references-status {
+  margin: 0;
+  font-size: var(--tormie-text-meta, 0.75rem);
+  line-height: var(--tormie-leading-meta, 1.5);
+  color: var(--tormie-muted, #66736b);
+}
+.writing-references-find {
+  justify-self: start;
+  min-height: 34px;
+  padding: 6px 12px;
+  border: 0;
+  border-radius: var(--tormie-radius-small, 4px);
+  background: var(--tormie-action, #375a4b);
+  color: #fff;
+  font: inherit;
+  font-size: var(--tormie-text-small, 0.875rem);
+  cursor: pointer;
+}
+.writing-references-find:hover:not(:disabled) { background: var(--tormie-action-hover, #2d4a3e); }
+.writing-references-find:disabled { opacity: 0.5; cursor: default; }
+.writing-references :focus-visible { outline: 2px solid var(--tormie-focus, #4e6d5b); outline-offset: 2px; }
+.writing-references-result { display: grid; gap: var(--tormie-space-3, 12px); }
+.writing-references-result:empty { display: none; }
+.writing-references-result h3 { margin: 0; font-size: var(--tormie-text-body, 0.9375rem); }
+.writing-references-result a { color: var(--tormie-action, #375a4b); overflow-wrap: anywhere; }
+.writing-reference-lead { padding-top: 8px; border-top: 1px solid var(--tormie-line, #e3e8e3); }
+.writing-reference-lead h4 { margin: 0 0 4px; font-size: var(--tormie-text-small, 0.875rem); }
+.writing-reference-lead p { margin: 0 0 4px; font-size: var(--tormie-text-small, 0.875rem); }
+.writing-references-skills ul, .writing-references-withheld ul { margin: 0; padding: 0; list-style: none; display: grid; gap: 4px; font-size: var(--tormie-text-small, 0.875rem); }
+.writing-references-withheld { color: var(--tormie-muted, #66736b); }
+.writing-references-sources ul, .writing-references-receipts ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 6px;
+  font-size: var(--tormie-text-small, 0.875rem);
+}
+.writing-references-receipts li { display: grid; gap: 2px; justify-items: start; }
+.writing-references-receipts button {
+  padding: 4px 10px;
+  border: 1px solid var(--tormie-line, #e3e8e3);
+  border-radius: var(--tormie-radius-small, 4px);
+  background: var(--tormie-surface-raised, #fff);
+  color: inherit;
+  font: inherit;
+  font-size: var(--tormie-text-small, 0.875rem);
+  cursor: pointer;
+}
+.writing-references-receipt dl {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 2px 10px;
+  margin: 0;
+  font-size: var(--tormie-text-small, 0.875rem);
+}
+.writing-references-receipt dt { color: var(--tormie-muted, #66736b); }
+.writing-references-receipt dd { margin: 0; overflow-wrap: anywhere; }
+.writing-references-label {
+  margin: 8px 0 4px;
+  font-size: var(--tormie-text-meta, 0.75rem);
+  color: var(--tormie-muted, #66736b);
+}
+.writing-references pre {
+  box-sizing: border-box;
+  max-height: 220px;
+  overflow: auto;
+  margin: 0;
+  padding: 8px;
+  border: 1px solid var(--tormie-line, #e3e8e3);
+  border-radius: var(--tormie-radius-small, 4px);
+  background: var(--tormie-canvas, #fff);
+  color: var(--tormie-text, #252a28);
+  font: 12px/1.6 var(--tormie-font-mono, ui-monospace, monospace);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

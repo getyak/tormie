@@ -37,14 +37,26 @@ export function parseSkillURL(value) {
   return { owner: repositoryOwner, repository, ref, path };
 }
 
+/** Reads the few scalar fields a preview shows. YAML block scalars (`>` and
+ * `|`) are folded and literal respectively, so a description written across
+ * several lines is reported as text rather than as its indicator. */
 function frontmatter(text) {
   const fields = {};
   if (!/^---\r?\n/.test(text)) return { fields, issues: [] };
   const end = text.indexOf('\n---', 3);
   if (end < 0) return { fields, issues: ['The front matter is not closed.'] };
-  for (const line of text.slice(4, end).split(/\r?\n/)) {
-    const match = line.match(/^([A-Za-z][A-Za-z0-9_-]*):\s*(.*)$/);
-    if (match) fields[match[1].toLowerCase()] = match[2].trim().replace(/^["']|["']$/g, '');
+  const lines = text.slice(4, end).split(/\r?\n/);
+  for (let index = 0; index < lines.length; index++) {
+    const match = lines[index].match(/^([A-Za-z][A-Za-z0-9_-]*):[ \t]*(.*)$/);
+    if (!match) continue;
+    const key = match[1].toLowerCase(), value = match[2].trim();
+    const block = value.match(/^([|>])([-+]?)$/);
+    if (!block) { fields[key] = value.replace(/^["']|["']$/g, ''); continue; }
+    const body = [];
+    while (index + 1 < lines.length && (!lines[index + 1].trim() || /^[ \t]/.test(lines[index + 1]))) body.push(lines[++index].replace(/^[ \t]+/, ''));
+    while (body.length && !body.at(-1).trim()) body.pop();
+    // A folded scalar joins its lines with spaces and keeps blank lines as breaks.
+    fields[key] = block[1] === '>' ? body.join('\n').split(/\n{2,}/).map(part => part.split('\n').join(' ').trim()).filter(Boolean).join('\n') : body.join('\n');
   }
   const issues = [];
   if (!fields.name) issues.push('The front matter has no name.');

@@ -17,3 +17,11 @@
 .unified-app-action > .unified-meta{max-width:180px}.unified-app-action button{font-size:13px;min-height:40px}.unified-app-action form button[type=submit]{margin:0}.unified-app-action>button+form{margin-top:8px}
 .unified-app-auth{padding:10px 12px;border-radius:8px;background:#edf2e9}
 @media(max-width:540px){.unified-app-row{grid-template-columns:36px minmax(0,1fr)}.unified-app-action{grid-column:2}}
+
+.unified-link-import{margin:0 0 4px;padding:14px 0;border-top:1px solid #e4e8e1}
+.unified-link-import h3{margin:0 0 6px;font-size:16px}
+.unified-link-import>button{margin-top:10px}
+.unified-link-result{margin-top:12px;padding-top:12px;border-top:1px solid #e4e8e1}
+.unified-link-result p{margin:4px 0}
+.unified-link-tools{margin:8px 0;padding-left:18px;font-size:13px;color:#536050}
+.unified-link-tools li{margin:3px 0}

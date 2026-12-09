@@ -31,5 +31,7 @@
   "desktop-places.css",
   "place-editor.mjs",
   "place-search.mjs",
-  "places-map.mjs"
+  "places-map.mjs",
+  "writing-references.mjs",
+  "writing-references.css"
 ]

@@ -54,6 +54,21 @@ test('a public SKILL.md previews its commit, content hash, body and missing depe
   assert.deepEqual(f.skills.list(f.user), []);
 });
 
+test('a multi-line YAML description previews as its text, not as its indicator', async t => {
+  const folded = '---\nname: pdf\ndescription: >\n  Reads a PDF and\n  reports its pages.\n---\n\nRead references/guide.md.\n';
+  const preview = await fixture(t, { raw: folded }).link.preview({ url: skillURL });
+  assert.equal(preview.description, 'Reads a PDF and reports its pages.');
+  assert.deepEqual(preview.issues, []);
+  assert.deepEqual(preview.missing, [{ path: 'references/guide.md', reason: 'not_included' }]);
+  const literal = '---\nname: pdf\ndescription: |-\n  First line.\n  Second line.\n---\n\nNothing else.\n';
+  const second = await fixture(t, { raw: literal }).link.preview({ url: skillURL });
+  assert.equal(second.description, 'First line.\nSecond line.');
+  const empty = '---\nname: pdf\ndescription: >\n---\n\nNothing else.\n';
+  const third = await fixture(t, { raw: empty }).link.preview({ url: skillURL });
+  assert.equal(third.description, '');
+  assert.deepEqual(third.issues, ['The front matter has no description.']);
+});
+
 test('an unlisted ref still resolves through the commits API', async t => {
   const f = fixture(t, { advertise: false });
   const preview = await f.link.preview({ url: skillURL });
