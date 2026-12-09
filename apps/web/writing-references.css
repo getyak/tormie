@@ -85,8 +85,10 @@
 .writing-reference-lead { padding-top: 8px; border-top: 1px solid var(--tormie-line, #e3e8e3); }
 .writing-reference-lead h4 { margin: 0 0 4px; font-size: var(--tormie-text-small, 0.875rem); }
 .writing-reference-lead p { margin: 0 0 4px; font-size: var(--tormie-text-small, 0.875rem); }
-.writing-references-skills ul, .writing-references-withheld ul { margin: 0; padding: 0; list-style: none; display: grid; gap: 4px; font-size: var(--tormie-text-small, 0.875rem); }
-.writing-references-withheld { color: var(--tormie-muted, #66736b); }
+.writing-references-skills ul, .writing-references-withheld ul, .writing-references-unread ul { margin: 0; padding: 0; list-style: none; display: grid; gap: 4px; font-size: var(--tormie-text-small, 0.875rem); }
+/* A Skill that could not run and a Skill this search did not read are both
+ * explanations, so they share the quieter tone. */
+.writing-references-withheld, .writing-references-unread { color: var(--tormie-muted, #66736b); }
 .writing-references-sources ul, .writing-references-receipts ul {
   margin: 0;
   padding: 0;
