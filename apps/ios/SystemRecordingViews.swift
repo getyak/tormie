@@ -51,6 +51,9 @@ struct SystemRecordingView: View {
             else if recording.isActive || startRequestID != nil { pending("Starting microphone…") }
             else if !visibleDrafts.isEmpty { recoveredOriginals }
             else { message(sessionID == nil ? "Ready to record" : "Recording ended", symbol: "mic") }
+            if review == nil, let notice = recording.notice {
+              Text(notice).font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
+            }
             if let error = recording.error {
               Text(error).font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
             }
@@ -313,12 +316,16 @@ private struct RecordingReview: View {
       if let store, let record {
         Divider()
         transcript(for: record, store: store)
+      } else if let text = result.transcript {
+        Divider()
+        Text(text).font(.body).lineSpacing(5).textSelection(.enabled)
       }
     }.frame(maxWidth: .infinity, alignment: .leading)
   }
 
   @ViewBuilder private func transcript(for record: ServiceRecord, store: WorkspaceStore) -> some View {
-    if let text = record.attachedTranscriptText {
+    let displayedText = record.bodyIsDerivedTranscript ? record.text : record.attachedTranscriptText
+    if let text = displayedText, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
       HStack {
         Text("Transcript").font(.headline)
         Spacer()
@@ -333,7 +340,8 @@ private struct RecordingReview: View {
           Button("Save changes") {
             Task {
               working = true
-              failed = !(await store.editTranscript(record: record, text: current))
+              if record.bodyIsDerivedTranscript { failed = !(await store.edit(record: record, text: current)) }
+              else { failed = !(await store.editTranscript(record: record, text: current)) }
               if !failed { editText = nil }
               working = false
             }

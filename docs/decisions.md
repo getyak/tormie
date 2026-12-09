@@ -1,5 +1,9 @@
 # Decisions
 
+## 2026-12-08 — Finish iPhone voice capture with text
+
+New iPhone voice recordings default to transcription under the account's existing provider permission. A saved preference can turn off the automatic provider request. Short recordings are checked on the device before delivery. Below five seconds, a recording with recognized words can be saved, confirmed empty audio is skipped, and an unavailable or failed check leaves the original for local review. Recordings of five seconds or longer retain their originals if recognition yields no text. iPhone live captions buffer the first five seconds locally. Imports, past cards and recovered originals require their own transcription action.
+
 ## 2026-12-08 — Agent organization for new Library entries
 
 The owner requested that Tormie decide which Library entries a new text note supports. The background organizer uses the account's configured AI provider after the owner enables it in Library settings. The service verifies the organizer's exact source quotes before publication. The original saves independently, and the organizer can return zero entries.

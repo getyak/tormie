@@ -317,7 +317,7 @@ import Foundation
     let reconnectDisk = WorkspaceDisk(cache: WorkspaceCache(root: reconnectRoot))
     let onlineVoice = makeStore(cacheRoot: reconnectRoot)
     onlineVoice.config = try await onlineVoice.client!.config()
-    onlineVoice.transcribeNewVoice = true
+    check(onlineVoice.transcribeNewVoice, "A fresh device defaults to transcribing new recordings")
     for _ in 0..<200 {
       if try await reconnectDisk.load(identity: owner)?.lastVerifiedVoiceTranscriptionAvailability == true { break }
       try await Task.sleep(for: .milliseconds(10))
@@ -333,7 +333,6 @@ import Foundation
     coldVoice.state = nil
     coldVoice.processingPrivacy = nil
     try await coldVoice.activate(ServiceSession(user: user, accessToken: "synthetic-only"))
-    coldVoice.transcribeNewVoice = true
     let recordingID = UUID()
     check(await coldVoice.queueMediaCapture(input, owner: owner, mime: "audio/wav", id: recordingID,
       createdAt: "2026-11-30T00:00:00Z", timezone: "UTC", recordingID: recordingID),

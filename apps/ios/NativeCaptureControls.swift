@@ -382,7 +382,7 @@ private struct LiveCaptionControl: View {
   var body: some View {
     if capture.liveCaptionsAvailable {
       VoiceOptionChip(title: "Live text · Doubao", isOn: capture.liveCaptions,
-        hint: "Streams this recording to Doubao while you speak. Language is recognized automatically.",
+        hint: "Streams this recording to Doubao after the first five seconds. Language is recognized automatically.",
         identifier: "voice-live-captions") { capture.setLiveCaptions(!capture.liveCaptions) }
     }
   }

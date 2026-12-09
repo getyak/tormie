@@ -95,6 +95,7 @@ struct SystemCaptureEditor: View {
 }
 
 struct SystemCaptureSettings: View {
+  let store: WorkspaceStore
   @State private var bridge = SystemCaptureBridge.shared
   @State private var showingRecorder = false
   var body: some View {
@@ -108,12 +109,12 @@ struct SystemCaptureSettings: View {
             Text("Record Voice starts recording directly. The first use may ask for microphone access. Write a Record opens the text editor.")
             Link("Open Shortcuts", destination: URL(string: "shortcuts://")!)
           }
-          Section("Originals first") { Text("System capture keeps your originals on this device before syncing. AI replies and transcription are separate actions.") }
+          Section("Originals first") { Text("System capture saves originals on this device first. New voice recordings follow your transcription settings.") }
         }.navigationTitle("System Shortcuts").settingsDone()
       } label: { Label("System Shortcuts", systemImage: "square.stack.3d.up") }
       if bridge.pendingCount > 0 { LabeledContent("Waiting to sync", value: String(bridge.pendingCount)) }
       if let notice = bridge.notice { Text(notice).font(.footnote).foregroundStyle(.secondary) }
       if let error = bridge.error { Text(error).font(.footnote).foregroundStyle(.secondary) }
-    }.fullScreenCover(isPresented: $showingRecorder) { SystemRecordingView(startImmediately: true) }
+    }.fullScreenCover(isPresented: $showingRecorder) { SystemRecordingView(startImmediately: true, store: store) }
   }
 }

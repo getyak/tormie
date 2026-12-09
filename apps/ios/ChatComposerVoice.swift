@@ -62,10 +62,24 @@ import Observation
     guard capture.selectedID == draft.id, let original = capture.savedURL else {
       interrupt(); notice = "Recording kept on this device. Open Voice in + to review it."; return
     }
-    let duration = capture.duration, transcribe = store.transcribeChatVoiceOnSend
+    let transcribe = store.shouldTranscribeNewVoice
     finishTask = Task {
-      let result = await store.finishChatVoice(token, original: original, draft: draft,
-        duration: duration, transcribe: transcribe)
+      let admission = await FinishedVoiceRecording.inspect(original)
+      guard handoff === token, !Task.isCancelled, store.identity == draft.identity else { return }
+      let result: ChatVoiceFinishResult
+      switch admission {
+      case let .ready(duration, text):
+        let transcript = text.map { ChatTranscript(text: $0, provider: FinishedVoiceRecording.transcriptProvider) }
+        result = await store.finishChatVoice(token, original: original, draft: draft,
+          duration: duration, transcribe: transcribe && transcript == nil, transcript: transcript)
+      case .noWords:
+        capture.skipEmptyRecording(draft)
+        notice = FinishedVoiceRecording.discardedNotice
+        handoff = nil; active = false; finishing = false
+        return
+      case .needsReview:
+        result = .retained
+      }
       guard handoff === token else { return }
       handoff = nil; active = false; finishing = false
       switch result {

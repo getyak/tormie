@@ -25,7 +25,7 @@ cat > build/simulator-entitlements.plist <<EOF
 <key>keychain-access-groups</key><array><string>$TORMIE_SIGNING_ID</string></array>
 </dict></plist>
 EOF
-xcrun --sdk iphonesimulator swiftc -parse-as-library \
+xcrun --sdk iphonesimulator swiftc -parse-as-library -D TORMIE_STANDALONE_CAPTURE \
   -target "$TORMIE_SIMULATOR_ARCH-apple-ios26.0-simulator" \
   -sdk "$TORMIE_SIMULATOR_SDK" -Onone -whole-module-optimization -module-name TormiePrototype \
   -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __entitlements -Xlinker build/simulator-entitlements.plist \

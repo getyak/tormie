@@ -69,6 +69,11 @@ struct SystemCaptureContext: Codable, Equatable, Sendable {
 enum SystemCaptureMode: String, Codable, CaseIterable, Sendable {
   case write, voice, attachment, search
   var url: URL { URL(string: "tormie://capture?mode=" + rawValue)! }
+  init?(quickActionType: String) {
+    let prefix = "com.tormie.capture."
+    guard quickActionType.hasPrefix(prefix) else { return nil }
+    self.init(rawValue: String(quickActionType.dropFirst(prefix.count)))
+  }
   init?(url: URL) {
     guard let parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
       parts.scheme == "tormie", parts.host == "capture", parts.user == nil, parts.password == nil,
@@ -103,6 +108,18 @@ struct SystemCaptureRouteBuffer {
     return nil
   }
 }
+struct PendingCaptureQuickAction {
+  let mode: SystemCaptureMode
+  let context: SystemCaptureContext?
+  var createdAt = Date()
+
+  func route(in active: SystemCaptureContext, at now: Date = Date()) -> SystemCaptureRoute? {
+    let age = now.timeIntervalSince(createdAt)
+    guard age >= 0, age < SystemCaptureRouteBuffer.lifetime,
+      context == nil || context == active else { return nil }
+    return SystemCaptureRoute(mode: mode, context: active, createdAt: createdAt)
+  }
+}
 struct SystemCaptureFileInput: Sendable {
   let url: URL
   let filename: String
@@ -133,6 +150,15 @@ struct SystemCaptureFile: Codable, Identifiable, Equatable, Sendable {
   let size: Int
   let sha256: String
 }
+struct SystemVoiceCapture: Codable, Equatable, Sendable {
+  let duration: Double
+  let onDeviceText: String?
+  let transcribe: Bool
+
+  var withoutAutomaticTranscription: Self {
+    .init(duration: duration, onDeviceText: onDeviceText, transcribe: false)
+  }
+}
 struct SystemCaptureReceipt: Codable, Identifiable, Sendable {
   let id: UUID
   let account: SystemCaptureAccount
@@ -143,6 +169,7 @@ struct SystemCaptureReceipt: Codable, Identifiable, Sendable {
   let createdAt: Date
   let timezone: String
   let files: [SystemCaptureFile]
+  var voice: SystemVoiceCapture?
   var uploadedAssets: [UUID: Data] = [:]
   var frozenBody: Data?
   static func metadata(channel: String, suppliedText: String?, sourceURLs: [String], timezone: String) -> [String: Any] {
@@ -164,10 +191,18 @@ struct SystemCaptureReceipt: Codable, Identifiable, Sendable {
         asset["sha256"] as? String == file.sha256, asset["size_bytes"] as? Int == file.size else { throw SystemCaptureError.damaged }
       return asset
     }
+    var metadata = Self.metadata(channel: channel, suppliedText: suppliedText, sourceURLs: sourceURLs, timezone: timezone)
+    if let voice, let asset = assets.first as? [String: Any], let assetID = asset["id"] as? String {
+      metadata["audio_duration_seconds"] = voice.duration
+      if voice.onDeviceText != nil {
+        metadata["text_layer"] = "derived_transcript"
+        metadata["transcript"] = ["provider": "apple-on-device", "derived": true, "original_asset_id": assetID]
+      }
+    }
     return try JSONSerialization.data(withJSONObject: [
       "id": id.uuidString.lowercased(), "text": text, "kind": kind,
       "captured_at": ISO8601DateFormatter().string(from: createdAt), "assets": assets,
-      "meta": Self.metadata(channel: channel, suppliedText: suppliedText, sourceURLs: sourceURLs, timezone: timezone),
+      "meta": metadata,
     ], options: [.sortedKeys])
   }
 }
@@ -182,7 +217,13 @@ struct SystemCaptureJournal: Sendable {
   static let maximumManifestBytes = 16 * 1024 * 1024
   let root: URL
   static func live() throws -> Self {
+    #if TORMIE_STANDALONE_CAPTURE
+    // The standalone development app has no shared extensions or App Group.
+    let url = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
+      appropriateFor: nil, create: true)
+    #else
     guard let url = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroup) else { throw SystemCaptureError.unavailable }
+    #endif
     return Self(root: url.appendingPathComponent("SystemCapture", isDirectory: true))
   }
   private var contextURL: URL { root.appendingPathComponent("active.json") }
@@ -261,10 +302,15 @@ struct SystemCaptureJournal: Sendable {
 
   func stage(id: UUID = UUID(), context: SystemCaptureContext, text: String,
     suppliedText: String? = nil, sourceURLs: [String] = [], channel: String = "shortcut",
-    files: [SystemCaptureFileInput] = [], capturedAt: Date = Date(), timezone: String = TimeZone.current.identifier) throws -> SystemCaptureReceipt {
+    files: [SystemCaptureFileInput] = [], capturedAt: Date = Date(), timezone: String = TimeZone.current.identifier,
+    voice: SystemVoiceCapture? = nil, recoveringVoice: Bool = false) throws -> SystemCaptureReceipt {
     guard text.utf8.count <= 256_000, (suppliedText?.utf8.count ?? 0) <= 256_000,
       files.count <= 20, sourceURLs.count <= 20 else { throw SystemCaptureError.tooLarge }
     guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !files.isEmpty else { throw SystemCaptureError.empty }
+    if let voice {
+      guard channel == "voice", files.count == 1, files[0].mime.lowercased().hasPrefix("audio/"),
+        voice.duration.isFinite, voice.duration > 0, text == (voice.onDeviceText ?? "") else { throw SystemCaptureError.unsupported }
+    }
     guard ["shortcut", "share", "voice", "quick-editor", "watch"].contains(channel), sourceURLs.allSatisfy({ raw in
       guard raw.utf8.count <= 8192, let p = URLComponents(string: raw) else { return false }
       return ["https", "http"].contains(p.scheme ?? "") && p.host != nil && p.user == nil && p.password == nil
@@ -278,9 +324,13 @@ struct SystemCaptureJournal: Sendable {
       let finalManifest = destination.appendingPathComponent("receipt.json")
       if FileManager.default.fileExists(atPath: finalManifest.path) {
         let existing = try read(SystemCaptureReceipt.self, at: finalManifest)
+        // A recovery may reuse an already committed admission for this exact
+        // original. A fresh recovery never requests automatic transcription.
+        let sameVoice = existing.voice == voice ||
+          (recoveringVoice && existing.voice?.withoutAutomaticTranscription == voice)
         guard existing.account == context.account, existing.id == id, existing.text == text,
           existing.suppliedText == suppliedText, existing.sourceURLs == sourceURLs,
-          existing.channel == channel, existing.files.count == files.count else { throw SystemCaptureError.conflict }
+          existing.channel == channel, existing.files.count == files.count, sameVoice else { throw SystemCaptureError.conflict }
         // Retry must not silently accept changed incoming bytes.
         for (saved, input) in zip(existing.files, files) {
           guard saved.filename == String(input.filename.prefix(200)), saved.mime == input.mime,
@@ -310,7 +360,7 @@ struct SystemCaptureJournal: Sendable {
       }
       try validate(context)
       let receipt = SystemCaptureReceipt(id: id, account: context.account, text: text, suppliedText: suppliedText,
-        sourceURLs: sourceURLs, channel: channel, createdAt: capturedAt, timezone: timezone, files: originals)
+        sourceURLs: sourceURLs, channel: channel, createdAt: capturedAt, timezone: timezone, files: originals, voice: voice)
       try write(receipt, to: temporary.appendingPathComponent("receipt.json"))
       try FileManager.default.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
       try FileManager.default.moveItem(at: temporary, to: destination)
@@ -338,7 +388,7 @@ struct SystemCaptureJournal: Sendable {
       let original = try read(SystemCaptureReceipt.self, at: manifest(receipt))
       guard original.id == receipt.id, original.account == receipt.account, original.createdAt == receipt.createdAt,
         original.timezone == receipt.timezone, original.text == receipt.text, original.files == receipt.files, original.sourceURLs == receipt.sourceURLs,
-        original.suppliedText == receipt.suppliedText, original.channel == receipt.channel,
+        original.suppliedText == receipt.suppliedText, original.channel == receipt.channel, original.voice == receipt.voice,
         original.frozenBody == nil || original.frozenBody == receipt.frozenBody else { throw SystemCaptureError.conflict }
       try write(receipt, to: manifest(receipt))
     }

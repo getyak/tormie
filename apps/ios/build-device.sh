@@ -47,7 +47,7 @@ cat > build/device-entitlements.plist <<EOF
 EOF
 
 # The source list mirrors build.sh. Keep the two in step when files are added.
-xcrun --sdk iphoneos swiftc -parse-as-library \
+xcrun --sdk iphoneos swiftc -parse-as-library -D TORMIE_STANDALONE_CAPTURE \
   -target arm64-apple-ios26.0 \
   -sdk "$TORMIE_DEVICE_SDK" -Onone -whole-module-optimization -module-name TormiePrototype \
   -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __entitlements -Xlinker build/device-entitlements.plist \

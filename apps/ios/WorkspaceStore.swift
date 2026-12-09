@@ -421,7 +421,11 @@ private struct SavedVoiceTextKey: Hashable {
   private var requestCaptureFeedback: Bool {
     aiAfterCapture && aiProcessingAllowed && !onboarding.awaitingFirstOriginal
   }
-  var transcribeNewVoice = UserDefaults.standard.object(forKey: "tormie.voice.transcribe") as? Bool ?? false
+  static var storedVoiceTranscriptionPreference: Bool {
+    UserDefaults.standard.object(forKey: "tormie.voice.transcribe") as? Bool ?? true
+  }
+  var transcribeNewVoice = WorkspaceStore.storedVoiceTranscriptionPreference
+  var shouldTranscribeNewVoice: Bool { transcribeNewVoice && canQueueVoiceTranscription }
   var voiceCaptionContextKey: String { (identity?.storageKey ?? "") + "|" + String(canUseLiveCaptions) }
   var canTranscribeVoice: Bool { voiceProcessingAllowed && config?.capabilities.voice == true && config?.voice?.provider == "doubao" }
   private var voiceTranscriptionOwner: WorkspaceIdentity? {
@@ -1819,7 +1823,7 @@ private struct SavedVoiceTextKey: Hashable {
     defer { if !pending.contains(where: { $0.id == id }) { committingCaptures.remove(id) } }
     let stamp = generation
     let feedbackChoice = requestCaptureFeedback
-    let autoTranscribe = recordingID != nil && transcribeNewVoice && canQueueVoiceTranscription
+    let autoTranscribe = recordingID != nil && shouldTranscribeNewVoice
     let transcribeChoice = transcribe ?? autoTranscribe
     do {
       var media = try await chatFiles.stage(url, owner: owner, mime: mime, createdAt: createdAt, timezone: timezone)
@@ -4520,16 +4524,15 @@ private struct SavedVoiceTextKey: Hashable {
     return current.owner == context.owner && current.activation == context.activation
       && current.workspaceGeneration == context.workspaceGeneration
   }
-  var transcribeChatVoiceOnSend: Bool { transcribeNewVoice && canTranscribeVoice }
   /// Stage first, then revalidate the starting context before accepting any
   /// delayed Send. A changed draft keeps the audio for the next explicit Send.
   func finishChatVoice(_ handoff: ChatVoiceHandoff, original: URL, draft: AudioDraft,
-    duration: Double, transcribe: Bool) async -> ChatVoiceFinishResult {
+    duration: Double, transcribe: Bool, transcript: ChatTranscript? = nil) async -> ChatVoiceFinishResult {
     let context = handoff.context
     guard !Task.isCancelled, acceptsChatVoice(context),
       handoff.canFinish(recordingID: draft.id, owner: draft.identity) else { return .retained }
     guard await stageChatMedia(original, mime: "audio/mp4", createdAt: draft.createdAt, timezone: draft.timezone,
-      recordingID: draft.id, transcribe: transcribe, duration: duration) else { return .retained }
+      recordingID: draft.id, transcript: transcript, transcribe: transcribe, duration: duration) else { return .retained }
     guard let current = chatVoiceContext, current.owner == context.owner,
       let audio = current.media.first(where: { $0.recordingID == draft.id }) else { return .retained }
     let withoutAudio = ChatVoiceContext(owner: current.owner, activation: current.activation,
@@ -4733,13 +4736,19 @@ private struct SavedVoiceTextKey: Hashable {
     guard state?.identity == owner, activation == nil else { throw CancellationError() }
     try await chatFiles.retainRecordPhoto(data, asset: asset, owner: owner)
   }
-  func acceptSystemRecord(_ record: ServiceRecord, owner: WorkspaceIdentity) async throws {
+  func acceptSystemRecord(_ record: ServiceRecord, owner: WorkspaceIdentity, transcribeOriginal: UUID? = nil) async throws {
     guard state?.identity == owner, activation == nil else { throw CancellationError() }
     let stamp = generation
     try await applyRecords([record])
     guard generation == stamp, state?.identity == owner else { throw CancellationError() }
+    let shouldTranscribe = transcribeOriginal != nil && shouldTranscribeNewVoice && (config?.capabilities.voiceJobs ?? true)
+    if shouldTranscribe, let transcribeOriginal, let original = record.assets?.first,
+      record.assets?.count == 1, original.mimeType?.hasPrefix("audio/") == true {
+      enqueueVoiceAdmission(record, assetID: original.id, id: transcribeOriginal)
+    }
     try await persist()
     guard generation == stamp, state?.identity == owner else { throw CancellationError() }
+    if shouldTranscribe { Task { await flush() } }
   }
   func chatMediaURL(_ media: ChatMediaDraft) async throws -> URL {
     guard let owner = state?.identity else { throw WorkspaceError.notAuthenticated }

@@ -16,6 +16,7 @@ import Observation
   @ObservationIgnored private weak var store: WorkspaceStore?
   @ObservationIgnored private var drainTask: Task<Void, Never>?
   @ObservationIgnored private var routeQueue = SystemCaptureRouteBuffer()
+  @ObservationIgnored private var quickAction: PendingCaptureQuickAction?
 
   private func bind(_ store: WorkspaceStore) throws {
     self.store = store
@@ -31,15 +32,24 @@ import Observation
     context = next
     WatchPhoneBridge.shared.bind(store, context: next)
   }
-  func invalidate() {
+  func invalidate(keepingColdQuickAction: Bool = false) {
     WatchPhoneBridge.shared.invalidate()
     SystemRecordingCoordinator.shared.accountWillChange()
     RecordReminders.shared.invalidate()
     resetDelivery()
+    if !keepingColdQuickAction || quickAction?.context != nil { quickAction = nil }
     context = nil; route = nil; routeQueue.clear(); notice = nil; error = nil
     do { try SystemCaptureJournal.live().deactivate() }
     catch SystemCaptureError.unavailable { /* Historical prototype has no group entitlement. */ }
     catch { self.error = "Quick capture could not be closed. Open Tormie again before using system capture." }
+  }
+  func receiveQuickAction(_ mode: SystemCaptureMode) -> Bool {
+    let published = context ?? (try? SystemCaptureJournal.live().currentContext())
+    guard published != nil || store == nil || store?.restoringSession == true else { return false }
+    // UIKit delivers the cold-launch action before SwiftUI can restore the workspace.
+    quickAction = PendingCaptureQuickAction(mode: mode, context: published)
+    NotificationCenter.default.post(name: .tormieSystemCapture, object: nil)
+    return true
   }
   private func accepts(_ expected: SystemCaptureContext) -> Bool {
     guard context == expected, let identity = store?.state?.identity, store?.session != nil,
@@ -62,6 +72,11 @@ import Observation
       do {
         try bind(store)
         guard let active = context, accepts(active) else { return }
+        if let action = quickAction {
+          quickAction = nil
+          if let request = action.route(in: active) { try routeQueue.enqueue(request) }
+          nextRoute()
+        }
         let journal = try SystemCaptureJournal.live()
         // Publish the app-group journal before starting any network work.
         let revision = pendingRevision
@@ -192,7 +207,8 @@ import Observation
       guard response.record.id.lowercased() == receipt.id.uuidString.lowercased(), response.record.text == receipt.text,
         Set(response.record.assets?.map(\.id) ?? []) == Set(try receipt.uploadedAssets.values.map { try JSONDecoder.systemCaptureAsset.decode(ServiceAsset.self, from: $0).id })
       else { throw SystemCaptureError.damaged }
-      try await store.acceptSystemRecord(response.record, owner: owner)
+      try await store.acceptSystemRecord(response.record, owner: owner,
+        transcribeOriginal: receipt.voice?.transcribe == true ? receipt.id : nil)
       guard accepts(expected), !Task.isCancelled else { return }
       try journal.acknowledge(receipt, context: expected)
       replacePending(pending.filter { $0.id != receipt.id })

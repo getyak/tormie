@@ -169,7 +169,7 @@ struct CaptureSettings: View {
       } header: { Text("New voice recordings · This iPhone") } footer: {
         Text("Uses the existing transcription choice for new recordings and chat voice sends. Saved or queued originals keep their own choice. Watch recording behavior is shown in Devices & sync.")
       }
-      SystemCaptureSettings()
+      SystemCaptureSettings(store: store)
       RecordReminderSettings(store: store)
       Section {
         NavigationLink { PrivacyAccountSettings(store: store, processingOnly: true, showsDone: false) } label: {

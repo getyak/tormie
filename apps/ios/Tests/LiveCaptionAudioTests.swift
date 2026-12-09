@@ -33,6 +33,34 @@ import Foundation
     check(!writer.setCaptions(LivePCMQueue(), format: format), "A closed original writer cannot restart cloud preview")
     let duration = try await AVURLAsset(url: url).load(.duration).seconds
     check(duration > 5 && duration < 5.6, "The complete original survives after caption overflow")
+    if #available(iOS 26.0, macOS 26.0, *) {
+      func recording(frames: AVAudioFrameCount, signal: Float, name: String) throws -> URL {
+        let target = root.appendingPathComponent(name + ".wav")
+        let file = try AVAudioFile(forWriting: target, settings: format.settings)
+        let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frames)!
+        buffer.frameLength = frames
+        for index in 0..<Int(frames) { buffer.floatChannelData![0][index] = index.isMultiple(of: 2) ? signal : -signal }
+        try file.write(from: buffer)
+        return target
+      }
+      let shortSilence = try recording(frames: 47999, signal: 0, name: "short-silence")
+      let boundary = try recording(frames: 240000, signal: 0, name: "five-seconds")
+      let shortSound = try recording(frames: 96000, signal: 0.05, name: "short-signal")
+      check(await FinishedVoiceRecording.inspect(shortSilence) { _ in fatalError("Silence needs no recognition") } == .noWords,
+        "A short empty recording is rejected before upload")
+      check(await FinishedVoiceRecording.inspect(boundary) { _ in fatalError("Five seconds qualifies for the ordinary outbox") }
+        == .ready(duration: 5, text: nil), "The recording cutoff is strictly less than five seconds")
+      check(await FinishedVoiceRecording.inspect(shortSound) { _ in " 静静的一句话\n " }
+        == .ready(duration: 2, text: "静静的一句话"), "On-device words can admit short audio without live text")
+      check(await FinishedVoiceRecording.inspect(shortSound) { _ in " \n… " } == .noWords,
+        "A successful recognition with no words does not admit a short recording")
+      check(await FinishedVoiceRecording.inspect(shortSound) { _ in nil } == .needsReview,
+        "An unavailable on-device model leaves the short original for review")
+      check(await FinishedVoiceRecording.inspect(shortSound) { _ in throw CancellationError() } == .needsReview,
+        "An interrupted recognizer does not discard audio")
+      check(await FinishedVoiceRecording.inspect(root.appendingPathComponent("missing.wav")) == .needsReview,
+        "A file error is different from a recording with no words")
+    }
     print("\(checks) caption audio checks, 0 failures")
   }
 }
