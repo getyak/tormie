@@ -1,0 +1,41 @@
+# Adding from a link and finding references while writing — implementation and verification
+
+Date: December 9, 2026. Branch `codex/find-references-20261209`. This record separates implementation, executed local evidence, real-service evidence and what is still unverified. It does not claim production deployment, an installed App replacement, TestFlight or physical-device acceptance.
+
+## Delivered behavior
+
+One "Add from link" entry classifies a pasted link and previews it before anything is stored. An ordinary page becomes a passive reference link. A public GitHub `SKILL.md` shows the exact text that would be saved, the source commit, the content hash and every dependency the single-file import does not include; importing re-reads the pinned commit and refuses a changed hash. An MCP address shows the tools the service actually exposes, discovered without a credential and without creating a connection; saving it uses the existing connection route, and the tools are still chosen per Agent through the existing reviewed checkboxes.
+
+"Find references" is one entry in the writing sidebar. It starts only from the user's click, resolves the Agent's live capability manifest, and calls at most one external tool. With a granted repository documentation tool it sends only the confirmed `owner/repo`; the draft never leaves this service for an external tool. The returned material, the current draft and the selected Skill instructions are combined by the account's configured model into two or three leads. A lead carries a link only when the service itself produced that link.
+
+The same entry can be backed by a named query instead: `list_project_references(project, limit)` runs a fixed parameterized `SELECT` against a separate SQLite file opened read-only, and the Agent passes only a project name and a count. Remote and SQL calls keep the same `connection_calls` receipts.
+
+Skill versions imported from a link record `source_url`, `source_commit` and `source_content_hash`; a hand-edited version carries no source.
+
+## Executed evidence
+
+| Path | Evidence |
+| --- | --- |
+| Real DeepWiki call from the existing Chat | Only `read_wiki_structure` granted to the Agent; the chat run requested it, the owner approved it, the run completed and the chat receipt shows connection, tool and exact arguments. |
+| Real DeepWiki call from "Find references" | Three leads, each with a link the service produced; the receipt opens through `GET /agents/:id/connections/:id/calls/:callId` with status `complete`. |
+| Real GitHub `SKILL.md` import | `anthropics/skills` `skills/pdf/SKILL.md` previewed with its commit and content hash and one `runner_unavailable` dependency, imported with provenance, and refused again with a tampered hash. |
+| Configuration boundaries | The saved selection is restored after reopening; after revoking the grant the same call fails with `reference_tool_unavailable` and no external request is made; a second account sees no connection and cannot call. |
+| SQL source | A separate synthetic SQLite file answered the same entry with `source_kind: "sql"`; rows of another project did not appear; the service's own store, relative paths and an ungranted source were refused. |
+| Automated tests | `tests/server/link-import.test.mjs` and `tests/server/writing-references.test.mjs` cover preview, import, provenance, receipts, revocation, account isolation, argument narrowing and the SQL path. |
+
+All fixtures use synthetic content in temporary data directories. The real-service run used the public DeepWiki MCP service and the account's own configured model provider from a local `.env`; no credential, private record or account-specific link is part of this repository.
+
+## Not verified
+
+- No physical device, simulator or installed App was used. The iPhone and Mac clients were not changed.
+- The "Find references" panel and the "Add from link" entry were exercised in a browser only; see the pull request for the exact browser checks.
+- The GitHub commit resolution prefers the repository's public ref advertisement and falls back to the commits API. A repository whose advertisement exceeds the response limit, or a ref the advertisement does not list while the API is rate limited, returns an explicit unavailable state rather than a guessed commit.
+- A SQL source is a local file path. Nothing in this change serves a database over the network.
+
+## Reproduce
+
+```
+node scripts/demo-find-references.mjs --env .env
+```
+
+The script starts a real account service on loopback, uses two synthetic accounts, makes real calls to the public MCP service and prints every step: link preview, saved connection, granted tool, the chat call and its receipt, the leads, the opened receipt, the revocation and account-isolation checks, and the same entry backed by a synthetic read-only SQLite source. It sets `NODE_TEST_CONTEXT` so the loopback origin is accepted; production still requires an HTTPS service origin.

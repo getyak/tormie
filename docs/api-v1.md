@@ -514,6 +514,22 @@ The existing leased `/agent-hosts/:host/chats/:task/tools/{discover,call}` trans
 
 See [the implementation and verification record](unified-capabilities-2026-11-13.md) for adapter guarantees and executed platform checks.
 
+## Adding from a link and finding references while writing (December 9 implementation)
+
+`POST /link-import/preview` accepts exactly `{ "url": "https://…", "kind"?: "auto"|"reference"|"skill"|"mcp" }` from an interactive owner session and stores nothing. It returns `{ "preview": … }`:
+
+- `reference` — `{kind, url, label, host}` for an ordinary page.
+- `skill` — a public GitHub `SKILL.md` blob or raw URL. The response carries `source {url, commit, path, repository, content_hash}`, the exact `text` that would be saved, `name`, `description`, `bytes`, `issues` and the `missing` dependencies (`not_included`, `runner_unavailable`). The commit comes from the repository's public ref advertisement, with the commits API as the fallback; the file is always re-read at that commit.
+- `mcp` — `{kind, url, tools}` from an unauthenticated discovery against the address. No credential is sent or accepted.
+
+`POST /skills/import` requires an `Idempotency-Key` and `{url, commit, content_hash, name?, description?}`. It re-reads the pinned source, refuses a changed content hash (`skill_source_changed`) and credential-like text, and saves an immutable Skill version whose `provenance {url, commit, content_hash}` is returned by `GET /skills` and `GET /skills/:id`. A hand-edited version carries no provenance.
+
+`POST /connections/preview` accepts `{url}` and returns `{preview:{url, tools}}` without creating a connection.
+
+`POST /writing/references` accepts exactly `{repository: "owner/name", draft, agent_id?, connection_id?}` from an interactive session. It resolves the Agent's live capability manifest and calls at most one external tool: a granted repository documentation tool (`read_wiki_structure`, `read_wiki_contents`) with `{repoName}` only, or the named query `list_project_references(project, limit)` of a granted read-only SQL source. The draft never reaches an external tool; it is combined with the returned material by the account's configured model, which returns two or three leads. Only links the service itself produced are attached to a lead. The response is `{repository, agent_id, source_kind, receipts[], sources[], skills[], material_chars, available, reason?, leads[]}`; each receipt is readable through `GET /agents/:id/connections/:connectionId/calls/:callId`.
+
+`GET/POST /sql-sources` and `DELETE /sql-sources/:id` manage named-query sources. A source is an absolute path to a separate SQLite file opened read-only; this service's own store, relative paths and files above 256 MB are refused. The statement is fixed in the service, so a request carries only `project` and `limit`. Calls keep the same `connection_calls` receipt rows as remote calls.
+
 ## Temporary AI setup suggestions
 
 `GET /config.capabilities.setup_suggestions` is true only when the service has a supported configured AI provider. `POST /setup-suggestions` accepts exactly `{ "goal": "explicit short goal", "agent_id": "owned Agent ID" }` from an interactive session with current AI processing consent. Goals allow normal multiline whitespace and at most 4,000 UTF-8 bytes.

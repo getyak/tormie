@@ -1,0 +1,172 @@
+import { createHash } from 'node:crypto';
+import { connectionNetwork } from './connections-network.mjs';
+import { fail } from './store.mjs';
+import { referenceURL } from './reference-links.mjs';
+
+/** One "Add from link" entry. A link is classified, previewed and only then
+ * saved: a page becomes a reference, a public GitHub SKILL.md becomes an
+ * importable Skill version pinned to its commit, and an MCP address is opened
+ * as the tool list the service actually exposes. Nothing is stored by a
+ * preview, and no preview ever sends a credential. */
+
+const MAX_SKILL_BYTES = 32768;
+// GitHub resets a git advertisement request that names no client.
+const AGENT = 'tormie-link-import/1.0';
+const owner = value => typeof value === 'string' && /^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$/.test(value);
+const segment = value => typeof value === 'string' && value.length > 0 && value.length <= 200 && !value.includes('..') && !/[\\\s\0]/.test(value);
+const digest = bytes => createHash('sha256').update(bytes).digest('hex');
+// The same shapes the settings surface refuses before saving a package.
+const privateContent = text => /\b(?:sk-(?:proj-)?[A-Za-z0-9_-]{16,}|Bearer\s+[A-Za-z0-9._~-]{16,})|(?:api[_-]?key|access[_-]?token|password|secret)\s*[:=]\s*["']?[^\s"']{12,}|\/(?:Users|home)\/[^\s/]+\/|[A-Z]:\\Users\\/i.test(text);
+
+/** A public GitHub blob or raw URL that names one SKILL.md file. */
+export function parseSkillURL(value) {
+  let url;
+  try { url = new URL(referenceURL(value)); } catch { return null; }
+  let parts;
+  if (url.hostname === 'raw.githubusercontent.com') parts = url.pathname.split('/').filter(Boolean);
+  else if (url.hostname === 'github.com' || url.hostname === 'www.github.com') {
+    parts = url.pathname.split('/').filter(Boolean);
+    if (parts.length < 5 || !['blob', 'raw'].includes(parts[2])) return null;
+    parts = [parts[0], parts[1], parts[3], ...parts.slice(4)];
+  } else return null;
+  if (parts.length < 4) return null;
+  const [repositoryOwner, repository, ref, ...rest] = parts;
+  const path = rest.join('/');
+  if (!owner(repositoryOwner) || !owner(repository) || !segment(ref) || !segment(path)) return null;
+  if (path.split('/').pop().toLowerCase() !== 'skill.md') return null;
+  return { owner: repositoryOwner, repository, ref, path };
+}
+
+function frontmatter(text) {
+  const fields = {};
+  if (!/^---\r?\n/.test(text)) return { fields, issues: [] };
+  const end = text.indexOf('\n---', 3);
+  if (end < 0) return { fields, issues: ['The front matter is not closed.'] };
+  for (const line of text.slice(4, end).split(/\r?\n/)) {
+    const match = line.match(/^([A-Za-z][A-Za-z0-9_-]*):\s*(.*)$/);
+    if (match) fields[match[1].toLowerCase()] = match[2].trim().replace(/^["']|["']$/g, '');
+  }
+  const issues = [];
+  if (!fields.name) issues.push('The front matter has no name.');
+  if (!fields.description) issues.push('The front matter has no description.');
+  return { fields, issues };
+}
+
+/** Single-file import keeps only SKILL.md, so every sibling it points at is a
+ * dependency the account does not have yet. */
+export function missingDependencies(text) {
+  const missing = new Map();
+  const add = (path, reason) => { if (path && !missing.has(path)) missing.set(path, { path, reason }); };
+  for (const match of text.matchAll(/(?:resources|references|scripts|assets)\/[A-Za-z0-9_.\/-]+/g)) add(match[0].replace(/[.,;]+$/, ''), match[0].startsWith('scripts/') ? 'runner_unavailable' : 'not_included');
+  for (const match of text.matchAll(/\]\((?!https?:|mailto:|#)([^)\s]+)\)/g)) {
+    const target = match[1].split('#')[0];
+    if (target && !/^SKILL\.md$/i.test(target)) add(target, target.startsWith('scripts/') ? 'runner_unavailable' : 'not_included');
+  }
+  return [...missing.values()].slice(0, 40);
+}
+
+export function createLinkImport({ config = {}, fetchImpl, skills, previewMCP }) {
+  const network = connectionNetwork({ ...config.connections, managed_endpoint: undefined }, config.connections?.test_network ? fetchImpl : undefined);
+
+  async function readText(url) {
+    const response = await network.fetch(url, { headers: { accept: 'text/plain, application/json', 'user-agent': AGENT } });
+    if (!response.ok) fail(response.status === 404 ? 404 : 502, 'link_import_unavailable', response.status === 404 ? 'That public file is not available.' : 'The public source could not be read.');
+    const bytes = new Uint8Array(await response.arrayBuffer());
+    let text;
+    try { text = new TextDecoder('utf-8', { fatal: true }).decode(bytes); } catch { fail(400, 'invalid_skill_source', 'The source file is not UTF-8 text.'); }
+    if (text.includes('\0')) fail(400, 'invalid_skill_source', 'The source file is not plain text.');
+    return { bytes, text, hash: digest(bytes) };
+  }
+
+  /** A branch or tag resolves to the commit its public refs advertise, so the
+   * pinned source does not depend on an API quota. The commits API remains the
+   * fallback for a ref the advertisement does not list. */
+  async function advertisedCommit({ owner: repositoryOwner, repository, ref }) {
+    let body;
+    try {
+      const response = await network.fetch('https://github.com/' + repositoryOwner + '/' + repository + '.git/info/refs?service=git-upload-pack', { headers: { accept: 'text/plain', 'user-agent': AGENT } });
+      if (!response.ok) return null;
+      body = await response.text();
+    } catch { return null; }
+    for (const match of body.matchAll(/([a-f0-9]{40}) ([^\u0000\n ]+)/g)) if (match[2] === 'refs/heads/' + ref || match[2] === 'refs/tags/' + ref) return match[1];
+    return null;
+  }
+
+  async function resolveCommit({ owner: repositoryOwner, repository, ref, path }, forceAPI = false) {
+    if (/^[a-f0-9]{40}$/.test(ref)) return ref;
+    const advertised = forceAPI ? null : await advertisedCommit({ owner: repositoryOwner, repository, ref });
+    if (advertised) return advertised;
+    const query = new URLSearchParams({ path, sha: ref, per_page: '1' });
+    const response = await network.fetch(`https://api.github.com/repos/${repositoryOwner}/${repository}/commits?${query}`, { headers: { accept: 'application/vnd.github+json', 'user-agent': AGENT } });
+    if (!response.ok) fail(502, 'link_import_unavailable', response.status === 403 ? 'GitHub is rate limiting this machine. Try again later.' : 'The public commit for this file could not be read.');
+    let commits;
+    try { commits = await response.json(); } catch { fail(502, 'link_import_unavailable', 'The public commit for this file could not be read.'); }
+    const commit = Array.isArray(commits) && commits[0]?.sha;
+    if (typeof commit !== 'string' || !/^[a-f0-9]{40}$/.test(commit)) fail(404, 'link_import_unavailable', 'That public file has no readable commit.');
+    return commit;
+  }
+
+  const rawURL = (source, commit) => `https://raw.githubusercontent.com/${source.owner}/${source.repository}/${commit}/${source.path}`;
+
+  async function skillPreview(url, source) {
+    let commit = await resolveCommit(source);
+    let raw = rawURL(source, commit);
+    let file;
+    try { file = await readText(raw); }
+    catch (error) {
+      // An advertised tag can point at a tag object rather than its commit.
+      if (error.code !== 'link_import_unavailable' || error.status !== 404 || /^[a-f0-9]{40}$/.test(source.ref)) throw error;
+      commit = await resolveCommit(source, true);
+      raw = rawURL(source, commit);
+      file = await readText(raw);
+    }
+    const { bytes, text, hash } = file;
+    if (bytes.byteLength > MAX_SKILL_BYTES) fail(413, 'skill_source_too_large', `Keep SKILL.md within ${MAX_SKILL_BYTES} bytes.`);
+    const { fields, issues } = frontmatter(text);
+    const name = (fields.name || source.repository).slice(0, 120);
+    return {
+      kind: 'skill', url,
+      source: { url: raw, commit, path: source.path, repository: `${source.owner}/${source.repository}`, content_hash: hash },
+      name, description: (fields.description || '').slice(0, 1000),
+      text, bytes: bytes.byteLength,
+      issues: [...issues, ...(privateContent(text) ? ['The file contains credential-like or local account text. It cannot be imported.'] : [])],
+      missing: missingDependencies(text)
+    };
+  }
+
+  return {
+    async preview(input) {
+      if (!input || typeof input !== 'object' || Array.isArray(input) || Object.keys(input).some(key => !['url', 'kind'].includes(key))) fail(400, 'invalid_link_import', 'Provide one public link.');
+      const kind = input.kind ?? 'auto';
+      if (!['auto', 'reference', 'skill', 'mcp'].includes(kind)) fail(400, 'invalid_link_import', 'Choose reference, skill or MCP.');
+      const url = referenceURL(input.url);
+      const parsed = new URL(url);
+      const source = parseSkillURL(url);
+      if (kind === 'skill' && !source) fail(400, 'invalid_skill_source', 'Use a public GitHub link to a SKILL.md file.');
+      if (kind === 'skill' || (kind === 'auto' && source)) return skillPreview(url, source);
+      const mcp = kind === 'mcp' || (kind === 'auto' && (/^mcp\./i.test(parsed.hostname) || /\/(mcp|sse)\/?$/i.test(parsed.pathname)));
+      if (mcp) {
+        if (!previewMCP) fail(503, 'connection_unavailable', 'MCP discovery is not available on this service.');
+        return { kind: 'mcp', url, ...(await previewMCP(url)) };
+      }
+      const label = (decodeURIComponent(parsed.pathname.split('/').filter(Boolean).pop() || parsed.hostname)).slice(0, 120);
+      return { kind: 'reference', url, label, host: parsed.hostname };
+    },
+    /** Save exactly the text a preview showed, re-read from its pinned commit. */
+    async importSkill(user, input, key) {
+      if (!input || typeof input !== 'object' || Array.isArray(input) || Object.keys(input).some(name => !['url', 'commit', 'content_hash', 'name', 'description'].includes(name))) fail(400, 'invalid_skill_source', 'Confirm the exact previewed source.');
+      const source = parseSkillURL(input.url);
+      if (!source || typeof input.commit !== 'string' || !/^[a-f0-9]{40}$/.test(input.commit) || typeof input.content_hash !== 'string' || !/^[a-f0-9]{64}$/.test(input.content_hash)) fail(400, 'invalid_skill_source', 'Confirm the exact previewed commit and content hash.');
+      const raw = rawURL(source, input.commit);
+      const { bytes, text, hash } = await readText(raw);
+      if (hash !== input.content_hash) fail(409, 'skill_source_changed', 'The source file changed. Preview it again before importing.');
+      if (bytes.byteLength > MAX_SKILL_BYTES) fail(413, 'skill_source_too_large', `Keep SKILL.md within ${MAX_SKILL_BYTES} bytes.`);
+      if (privateContent(text)) fail(400, 'invalid_skill_source', 'The file contains credential-like or local account text. It cannot be imported.');
+      const { fields } = frontmatter(text);
+      const name = typeof input.name === 'string' && input.name.trim() ? input.name.trim() : (fields.name || source.repository);
+      const description = typeof input.description === 'string' ? input.description : (fields.description || '');
+      const skill = skills.create(user, { name, description, instructions: text, requires: [], resources: [], provenance: { url: raw, commit: input.commit, content_hash: hash } }, key);
+      return { ...skill, missing: missingDependencies(text) };
+    }
+  };
+}

@@ -122,6 +122,43 @@ export function createConnectionRoutes({store,agents,config={},fetchImpl}={}) {
    return {connection:view(owned(row.user_id,row.agent_id,row.id))};
   },options);}catch(error){if(error.code==='connection_failed')return {connection:view(owned(row.user_id,row.agent_id,row.id))};throw error;}
  }
+ /** Discover what a public MCP address actually exposes without storing it.
+  * No credential is sent or accepted: a preview can only read a service that
+  * needs none, and the tools it returns are metadata for the owner's choice. */
+ async function previewTools(value){
+  const href=network.parse(value,{endpoint:true}).href;await network.validate(href,{endpoint:true});
+  const controller=new AbortController();const signal=AbortSignal.any([controller.signal,AbortSignal.timeout(network.timeout)]);
+  const transport=new StreamableHTTPClientTransport(new URL(href),{requestInit:{redirect:'manual'},redirectPolicy:'follow',reconnectionOptions:{maxRetries:0,initialReconnectionDelay:1000,maxReconnectionDelay:1000,reconnectionDelayGrowFactor:1},fetch:async(url,init)=>network.fetch(url,{...init,signal:AbortSignal.any([signal,...(init?.signal?[init.signal]:[])])})});
+  const client=new Client({name:'tormie-connections-preview',version:'1.0.0'},{capabilities:{}});client.onerror=()=>{};
+  try{
+   await client.connect(transport,{timeout:network.timeout,signal});
+   const tools=[];let cursor;for(let page=0;page<5;page++){const result=await client.listTools(cursor?{cursor}:{},{timeout:network.timeout,signal});tools.push(...result.tools);if(tools.length>100)fail(502,'connection_tool_limit','The service exposes too many tools for this connection.');cursor=result.nextCursor;if(!cursor)break;if(page===4)fail(502,'connection_tool_limit','The service exposes too many tool pages.');}
+   const sanitized=scrub(tools.map(tool=>({name:tool.name,...(tool.description?{description:tool.description.slice(0,4096)}:{}),inputSchema:tool.inputSchema,...(tool.annotations?{annotations:tool.annotations}:{})}))).filter(usableTool);
+   if(!sanitized.length)fail(502,'no_connection_tools',problem.unavailable);
+   return {url:href,tools:sanitized};
+  }catch(error){if(error instanceof Fault)throw error;fail(502,'connection_failed',problem.unavailable);}
+  finally{controller.abort();await client.close().catch(()=>{});await transport.close().catch(()=>{});}
+ }
+ /** One owner-initiated call that keeps the receipt a chat call keeps. The
+  * action that started it is the approval for this exact tool and arguments,
+  * so the prepared row, the dispatch claim and the stored result are the same
+  * rows a reviewed chat call writes. */
+ async function callWithReceipt({user,agent,connection_id,name,arguments:args,key,session_hash,origin}){
+  const session=store.db.prepare("SELECT * FROM sessions WHERE hash=? AND user_id=? AND kind='session' AND expires_at>?").get(session_hash||'',user,stamp());requireSession(session);agents.resolve(user,agent);
+  if(typeof name!=='string'||!args||typeof args!=='object'||Array.isArray(args)||Buffer.byteLength(JSON.stringify(args))>32768)fail(400,'invalid_connection_arguments','Provide bounded tool arguments.');
+  const policy=toolPolicy(user,agent,connection_id,name);if(!policy.enabled)fail(409,'connection_disabled','Enable this tool before calling it.');
+  const review=await reviewTool(user,agent,connection_id,name,args);
+  const current=toolPolicy(user,agent,connection_id,name);if(!current.enabled||current.generation!==policy.generation||current.schema_hash!==policy.schema_hash||current.grant_revision!==policy.grant_revision)fail(409,'connection_tool_changed','The tool grant changed. Review again.');
+  requireSession(session);
+  const callID=randomUUID();
+  store.db.prepare("INSERT INTO connection_calls(id,user_id,agent_id,connection_id,session_hash,origin,name,arguments,sources,review,generation,schema_hash,grant_revision,status,created_at,expires_at,result,prepare_key,input_hash,remote_binding) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)").run(callID,user,agent,connection_id,session.hash,serviceOrigin(origin),name,JSON.stringify(args),'[]',review?JSON.stringify(review):null,policy.generation,policy.schema_hash,policy.grant_revision,'prepared',stamp(),new Date(Date.now()+600000).toISOString(),null,key,hashInput({name,arguments:args,sources:[]}),null);
+  if(!store.db.prepare("UPDATE connection_calls SET status='dispatching' WHERE id=? AND status='prepared' AND expires_at>?").run(callID,stamp()).changes)fail(409,'tool_already_decided','This call is no longer awaiting a decision.');
+  try{
+   const result=await invokeTool({user,agent,connection_id,name,arguments:args,key:'prepared:'+callID,session_hash:session.hash,origin,expected_generation:policy.generation,expected_schema_hash:policy.schema_hash,reviewed_call:{call_id:callID},check_context:()=>{requireSession(session);const live=toolPolicy(user,agent,connection_id,name);if(!live.enabled||live.generation!==policy.generation||live.schema_hash!==policy.schema_hash||live.grant_revision!==policy.grant_revision)fail(409,'connection_tool_changed','The tool grant changed. Review again.');}});
+   store.db.prepare("UPDATE connection_calls SET status='complete',result=? WHERE id=? AND status='dispatching'").run(JSON.stringify(result),callID);
+   return {call_id:callID,result};
+  }catch(error){store.db.prepare("UPDATE connection_calls SET status='uncertain' WHERE id=? AND status='dispatching'").run(callID);throw error;}
+ }
  function reviewTool(user,agent,id,name,args){const policy=toolPolicy(user,agent,id,name);if(!policy.enabled)fail(409,'connection_disabled','Enable this tool before calling it.');const row=accountOwned(user,id);if(row.preset_id==='gmail'&&name==='gmail_search'){if(!args||typeof args!=='object'||Array.isArray(args)||Object.keys(args).some(k=>!['query','limit'].includes(k))||typeof args.query!=='string'||!args.query.isWellFormed()||!args.query.length||args.query.length>2000||(args.limit!==undefined&&(!Number.isInteger(args.limit)||args.limit<1||args.limit>20)))fail(400,'invalid_gmail_arguments','Provide valid Gmail search arguments.');}if(row.preset_id==='gmail'&&name==='gmail_read_thread'){if(!args||typeof args!=='object'||Array.isArray(args)||Object.keys(args).some(k=>k!=='thread_id')||typeof args.thread_id!=='string'||!/^[A-Za-z0-9_-]{1,200}$/.test(args.thread_id))fail(400,'invalid_gmail_arguments','Provide a valid Gmail thread.');}if(row.preset_id==='gmail'&&['gmail_send_message','gmail_create_draft'].includes(name)){const account=unseal(row).account;if(!account?.email)fail(409,'connection_not_ready','Reconnect Gmail to verify the sending account.');return {...gmailReview(args),from:account.email};}return null;}
  function toolPolicy(user,agent,id,name){
   agents.resolve(user,agent);const {row,g}=binding(user,agent,id),tool=JSON.parse(row.tools).find(tool=>tool.name===name&&usableTool(tool));
@@ -205,6 +242,7 @@ export function createConnectionRoutes({store,agents,config={},fetchImpl}={}) {
   setCapabilityLibrary(value){capabilities=value;},
   reconcileBrokerCleanup:()=>nango.reconcile(),
   prepareRemoteToolCall,decideRemoteToolCall,cancelRemoteToolCall,closeRemoteCalls,
+  previewTools,callWithReceipt,
   searchTools(user,agent,query,limit=5){agents.resolve(user,agent);const rows=store.db.prepare("SELECT c.*,g.tools AS grant_tools,g.auto_approved_tools AS grant_auto,g.legacy_full AS grant_legacy_full FROM agent_connections c JOIN connection_grants g ON c.id=g.connection_id AND c.user_id=g.user_id WHERE c.user_id=? AND g.agent_id=? AND g.enabled=1 AND c.status='connected' ORDER BY c.id").all(user,agent).map(row=>({...row,tools:JSON.stringify(JSON.parse(row.tools).filter(t=>row.account_library===0&&row.agent_id===agent&&row.grant_legacy_full===1||JSON.parse(row.grant_tools).some(x=>(typeof x==='string'?x:x.name)===t.name))),auto_approved_tools:row.grant_auto}));return selectTools(rows,query,limit);},toolPolicy,invokeTool,reviewTool,
   async handle(request,response,{path,method,session,origin,url,json,data,key,check_context,on_confirmed,remote_binding}) {
    check_context?.();
@@ -219,6 +257,11 @@ export function createConnectionRoutes({store,agents,config={},fetchImpl}={}) {
     const {row,session:initiator,flow}=flowFor(state,origin);const issuer=url.searchParams.get('iss');if((flow.require_iss&&!issuer)||(issuer!==null&&issuer!==flow.issuer))fail(400,'oauth_issuer_mismatch','The authorization service could not be verified. Reconnect from Tormie.');store.db.prepare('DELETE FROM agent_connection_flows WHERE hash=?').run(sha(state));response.setHeader('Set-Cookie',cookie('',origin,true));
     let success=false;if(url.searchParams.has('error'))update(row,{status:'authorization_required',error:'Authorization was cancelled. Reconnect when ready.',tools:'[]'});else{const code=url.searchParams.get('code');if(!tokenValue(code))fail(400,'oauth_invalid_code','The service did not return a valid authorization code.');if(row.preset_id==='gmail'){const credentials=unseal(row);const exchanged=await gmailExchange({config,origin:serviceOrigin(origin),code,verifier:credentials.verifier,fetchImpl,check:()=>stillActive(row,initiator)});if(credentials.account?.email&&credentials.account.email.toLowerCase()!==exchanged.account.email.toLowerCase())fail(409,'gmail_account_mismatch','This connection belongs to a different Gmail account. Add a separate connection for another mailbox.');persist(row,exchanged,initiator);update(row,{status:'connected',tools:JSON.stringify(GMAIL_TOOLS),error:null});success=true;}else{const result=await discover(row,initiator,origin,{code,allowAuthorization:false});success=result.connection.status==='connected';if(success&&row.account_library===0){const current=accountOwned(row.user_id,row.id);const g=grant(row.user_id,row.agent_id,row.id);if(g&&legacyFull(row,g,row.agent_id))store.db.prepare('UPDATE connection_grants SET tools=?,revision=revision+1 WHERE connection_id=? AND agent_id=?').run(current.tools,row.id,row.agent_id);}}}
     response.writeHead(200,{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','Content-Security-Policy':"default-src 'none'; frame-ancestors 'none'; base-uri 'none'",'Referrer-Policy':'no-referrer'}).end(`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Tormie connection</title><body><h1>${success?'Connection ready':'Connection not completed'}</h1><p>Return to Tormie to inspect this connection.</p></body></html>`);return true;
+   }
+   if(path==='/connections/preview'&&method==='POST'){
+    requireSession(session);if(request.headers.origin&&request.headers.origin!==origin)fail(403,'origin_denied','This request came from another origin.');
+    const input=await data(request);if(!input||typeof input!=='object'||Array.isArray(input)||Object.keys(input).some(name=>name!=='url')||typeof input.url!=='string')fail(400,'invalid_connection','Provide one public HTTPS MCP endpoint.');
+    json(response,200,{preview:await previewTools(input.url)});return true;
    }
    const library=path.match(/^\/connections(?:\/([^/]+)(?:\/(connect))?)?$/);
    if(library){

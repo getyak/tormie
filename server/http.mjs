@@ -1,6 +1,9 @@
 import { recordTextLayer } from './record-text.mjs';
 import {CapabilityLibrary} from './capability-library.mjs';
 import {capabilityRoute} from './capability-routes.mjs';
+import {createLinkImport} from './link-import.mjs';
+import {createWritingReferences} from './writing-references.mjs';
+import {createSqlTools} from './sql-tools.mjs';
 import {clientAddress} from './client-address.mjs';
 import {RemoteAgentTools} from './remote-agent-tools.mjs';
 import {replyExcerpt} from '../apps/web/reply-excerpt.mjs';
@@ -125,12 +128,15 @@ function assembleApplication({
   const cardTools = new CardToolRoutes({ store, agents, defaultTormieAccess: config.default_tormie_note_access !== false });
   const conversationTools=new ConversationTools(store,agents);
   const capabilities = new CapabilityLibrary({store,agents,connections,cardTools,conversationTools});
+  capabilities.linkImport=createLinkImport({config,fetchImpl,skills:capabilities.skills,previewMCP:url=>connections.previewTools(url)});
+  const sqlTools=createSqlTools({store,capabilities,directory:config.directory});
+  const writingReferences=createWritingReferences({store,agents,connections,capabilities,sqlTools,config,fetchImpl});
   const connectionManagement = new ConnectionManagement({store,agents,connections,capabilities,config});
   const noteActions = new ExternalNoteActions(store, webOrigin?.origin);
   const agentRoom = new AgentRoomCredentials(store, agents);
   const setupSuggestions=new SetupSuggestions({config,capabilities,connectionManagement,agents,privacy,fetchImpl});
   const agentTools = new AgentCollaboration({store,agents,config});
-  capabilities.hostCatalogs=user=>agentTools.hostCapabilities(user);
+  capabilities.hostCatalogs=user=>[...agentTools.hostCapabilities(user),...sqlTools.catalog(user)];
   const remoteSettings = new RemoteAgentSettings({store,agents,hosts:agentTools});
   agentTools.remoteSettings=remoteSettings;
   const webTools = new WebSearchTools({config,fetchImpl});
@@ -355,6 +361,7 @@ function assembleApplication({
         shared_agent_conversation: true, remote_agent_settings: true, note_eval: true, note_grounding: true,
         note_research: true, web_search: webTools.available, onboarding: true, mcp_connections: true,
         shared_connections: true, connection_management: true, external_tool_review: true, chat_media: true,
+        link_import: true, writing_references: true,
         ai: !!config.ai.enabled, vision: !!config.ai.vision,
         voice: config.voice.provider === 'doubao' ? !!(config.voice.doubao?.app_id && config.voice.doubao?.access_token) : !!config.voice.key,
         sync: true, voice_sentence_timing: supportsSentenceTiming(config.voice), exact_record_versions: true,
@@ -612,6 +619,18 @@ function assembleApplication({
     if (await libraryRoute(library, request, response, { path, method, session, origin, url, json, data, key, scope, sessionOnly, reauth:() => store.authenticate(supplied) })) return;
     if(await collaborationRoute(agentTools,request,response,{path,method,session,json,data,remoteChat}))return;
     if(await capabilityRoute(capabilities,request,response,{path,method,session,json,data,url,reauth:()=>store.authenticate(supplied)}))return;
+    if(path==='/sql-sources'&&method==='GET'){sessionOnly(session);return json(response,200,{sources:sqlTools.list(user)});}
+    if(path==='/sql-sources'&&method==='POST'){sessionOnly(session);return json(response,201,{source:sqlTools.create(user,await data(request))});}
+    const sqlSource=path.match(/^\/sql-sources\/([^/]+)$/);
+    if(sqlSource&&method==='DELETE'){sessionOnly(session);return json(response,200,sqlTools.remove(user,sqlSource[1]));}
+    if(path==='/writing/references'&&method==='POST'){
+      sessionOnly(session);
+      // The draft and the material reach the model, so this needs the same
+      // explicit AI processing permission a chat reply needs.
+      if(writingReferences.available())privacy.require(user,'ai_processing');
+      const input=await data(request,96*1024);
+      return json(response,200,await writingReferences.find(user,session.hash,origin,input,{signal:AbortSignal.timeout(config.ai?.timeout_ms??45000)}));
+    }
     if(await conversationTools.handle(request,response,{path,method,session,json,data,key,cardTools,reauth:()=>store.authenticate(supplied)}))return;
     if(await cardTools.handle(request,response,{path,method,session,origin,url,json,data,key}))return;
     if (path === '/note-action-requests' && method === 'POST') {
