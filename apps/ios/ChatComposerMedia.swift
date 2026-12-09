@@ -244,9 +244,7 @@ struct ChatAudioPlayer: View {
   @State private var seekPosition = 0.0
   @State private var previewing = false
   @State private var waveform: VoiceWaveform?
-  @State private var detailedWaveform: VoiceWaveform?
   @State private var waveformUnavailable = false
-  @State private var detailCenter: Double?
   @Environment(\.voiceWaveformsEnabled) private var waveformsEnabled
   @Environment(\.scenePhase) private var phase
   @Environment(\.dynamicTypeSize) private var typeSize
@@ -266,7 +264,7 @@ struct ChatAudioPlayer: View {
         VStack(alignment: .leading, spacing: 2) {
           if playback.duration > 0 {
             VoiceWaveformSeek(waveform: waveform, duration: playback.duration, position: playback.position,
-              start: 0, end: playback.duration, advancing: playback.advancing && phase == .active, playbackTime: playbackClock, onPreview: preview,
+              advancing: playback.advancing && phase == .active, playbackTime: playbackClock, onPreview: preview,
               onCommit: seekAndPlay).frame(minHeight: 44)
             if !compact { HStack {
               Text(clock(playback.position)); Spacer(minLength: 8); Text(clock(playback.duration))
@@ -279,29 +277,13 @@ struct ChatAudioPlayer: View {
           }
         }
         if compact, playback.duration > 0 {
-          Text(clock(previewing ? seekPosition : (playback.playing || playback.position > 0 ? max(0, playback.duration - playback.position) : playback.duration)))
-            .font(.caption.monospacedDigit()).foregroundStyle(.secondary).fixedSize()
-            .accessibilityLabel(previewing ? "Preview time" : "Time remaining")
-        }
-      }
-      if waveformsEnabled, playback.duration > 90 {
-        Button(detailCenter == nil ? "Show audio detail" : "Hide audio detail") {
-          detailCenter = detailCenter == nil ? playback.position : nil
-        }.font(.caption).frame(minHeight: 44).buttonStyle(.plain).foregroundStyle(liveVoiceTint)
-        if let detailCenter {
-          let start = max(0, min(playback.duration - 30, detailCenter - 15))
-          let end = min(playback.duration, start + 30)
-          VStack(alignment: .leading, spacing: 0) {
-            Text(clock(start) + "–" + clock(end)).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
-            VoiceWaveformSeek(waveform: detailedWaveform, duration: playback.duration, position: playback.position,
-              start: start, end: end, advancing: playback.advancing && phase == .active, playbackTime: playbackClock,
-              onPreview: preview, onCommit: seekAndPlay).frame(minHeight: 44)
-          }.task(id: start) {
-            detailedWaveform = nil
-            guard let client, let asset else { return }
-            let result = try? await client.waveform(asset: asset, start: start, end: end)
-            guard !Task.isCancelled else { return }; detailedWaveform = result
+          ZStack(alignment: .trailing) {
+            // Reserve room for two minute digits so time updates cannot resize the waveform.
+            Text(clock(max(playback.duration, 600))).hidden().accessibilityHidden(true)
+            Text(clock(previewing ? seekPosition : max(0, playback.duration - playback.position)))
+              .accessibilityLabel(previewing ? "Preview time" : "Time remaining")
           }
+          .font(.caption.monospacedDigit()).foregroundStyle(.secondary).fixedSize()
         }
       }
       if waveformUnavailable { Text("Waveform unavailable. You can still play and seek.").font(.caption).foregroundStyle(.secondary) }
@@ -339,7 +321,7 @@ struct ChatAudioPlayer: View {
     previewing = value != nil; seekPosition = value ?? playback.position
   }
   private func loadWaveform() async {
-    waveform = nil; waveformUnavailable = false; detailedWaveform = nil; detailCenter = nil
+    waveform = nil; waveformUnavailable = false
     if showLocalWaveform, let localURL {
       let preview = Task.detached(priority: .userInitiated) { try VoiceWaveform.readLocalPreview(localURL) }
       do {
