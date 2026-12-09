@@ -23,6 +23,10 @@ async function fixture(t){
    root,
    request:async(path,options={})=>{
     calls.push({path,...options});
+    if(path==='/writing/references'){
+     if(window.failure)throw Object.assign(Error('This Agent has no granted repository documentation tool.'),{status:409,code:'reference_tool_unavailable'});
+     if(window.empty)return {repository:'modelcontextprotocol/registry',agent_id:'tormie',available:true,leads:[],sources:[],skills:[],skills_unavailable:[],receipts:[]};
+    }
     if(path==='/writing/references')return {repository:'modelcontextprotocol/registry',agent_id:'tormie',available:true,
      leads:[{title:'Registry schema',why:'The draft asks how a server declares its tools.',source_url:'https://deepwiki.com/modelcontextprotocol/registry',source_label:'modelcontextprotocol/registry on DeepWiki'}],
      sources:[{label:'modelcontextprotocol/registry on DeepWiki',url:'https://deepwiki.com/modelcontextprotocol/registry'},{label:'modelcontextprotocol/registry on GitHub',url:'https://github.com/modelcontextprotocol/registry'}],
@@ -62,4 +66,16 @@ test('a repository search shows the leads, the source link and the opened receip
  assert.match(await receipt.locator('pre').first().textContent(),/repoName/);
  assert.match(await receipt.locator('pre').last().textContent(),/Synthetic registry material/);
  assert.equal(await page.evaluate(()=>calls.some(call=>call.path==='/agents/tormie/connections/connection-1/calls/call-1')),true);
+});
+
+test('a search with nothing to show closes the panel and keeps the reason visible',async t=>{
+ for(const mode of ['failure','empty']){
+  const page=await fixture(t);
+  await page.evaluate(mode=>{window.draftText='How should a server declare its tools?';window[mode]=true;},mode);
+  await page.locator('[data-writing-references-repository]').fill('modelcontextprotocol/registry');
+  await page.locator('[data-writing-references-find]').click();
+  await page.locator('[data-writing-references-status]').filter({hasText:mode==='failure'?'Choose one in Connections & Skills':'did not offer a usable lead'}).waitFor();
+  assert.equal(await page.locator('.writing-references').isVisible(),false,mode+' leaves no empty panel');
+  assert.equal(await page.locator('[data-writing-references-repository]').inputValue(),'modelcontextprotocol/registry');
+ }
 });

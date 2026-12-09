@@ -26,6 +26,7 @@ export function createWritingReferences({root,request,getDraft=()=>''}){
  const panel=root.querySelector('.writing-references');
  const statusNode=at('status'),resultNode=at('result'),repositoryNode=at('repository'),findNode=at('find');
  function message(text){statusNode.textContent=text;}
+ function hasContent(value){return !!value&&['leads','sources','receipts','skills','skills_unavailable'].some(name=>list(value[name]).length);}
  function render(){
   resultNode.innerHTML=resultMarkup();
   panel.hidden=!open;
@@ -69,11 +70,13 @@ export function createWritingReferences({root,request,getDraft=()=>''}){
    const value=await request('/writing/references',{method:'POST',body:{repository,draft}});
    if(disposed||serial!==sequence)return;
    result=value||{};
+   // A panel with nothing to show closes again; the status line carries the reason.
+   open=hasContent(result);
    if(result.available===false)message(result.reason==='ai_unavailable'?'Tormie\u2019s writing model is not available on this service right now.':'References are not available for this Agent right now.');
    else message(list(result.leads).length?'Here are a few angles for your draft.':'The repository was read, but it did not offer a usable lead.');
   }catch(error){
    if(disposed||serial!==sequence)return;
-   result=null;receipt=null;message(failure(error));
+   result=null;receipt=null;open=false;message(failure(error));
   }finally{
    if(!disposed&&serial===sequence){busy=false;render();}
   }
