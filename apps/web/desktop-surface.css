@@ -199,7 +199,12 @@
 #application.desktop-surface .workspace-controls { width:auto; margin:0; }
 #application.desktop-surface #searchRecordsButton,#application.desktop-surface #conversationButton { display:none; }
 #application.desktop-surface #conversationPane { min-width:0; border:0; background:white; }
-@media(max-width:680px) { #application.desktop-surface #recordsPane { padding:18px 16px 10px; } #application.desktop-surface .toolbar { padding:0 16px; } #application.desktop-surface .capture { padding:16px; } :is(.desktop-surface,#application.desktop-surface) .record { padding:20px; } }
+@media(max-width:680px) {
+  #application.desktop-surface #recordsPane { padding:18px 16px 10px; }
+  #application.desktop-surface .toolbar { padding:0 16px; }
+  #application.desktop-surface .capture { padding:16px; }
+  :is(.desktop-surface,#application.desktop-surface) .record:not(.note-card) { padding:20px; }
+}
 @media(max-height:420px) { #application.desktop-surface #recordsPane { padding-top:10px; gap:10px; } #application.desktop-surface #captureInput { min-height:50px; } }
 #application.desktop-surface #workspace[data-discussion-mode="split"] { display:grid; grid-template-columns:minmax(0,1fr) 8px minmax(0,var(--discussion-width)); }
 #application.desktop-surface #workspace[data-discussion-mode="split"]>.records-pane { grid-column:1; grid-row:1; width:auto; }
