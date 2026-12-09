@@ -175,7 +175,7 @@ test('shipping Mac account entry supports the compact Notes shortcut without ste
  await capture.fill('Synthetic Mac note draft.');
  assert.equal(await search.getAttribute('placeholder'),'Search');
  await search.click();assert.equal(await search.evaluate(node=>node===document.activeElement),true);
- await capture.click();await page.keyboard.press('Meta+k');
+ await capture.click();await page.keyboard.press('Meta+f');
  assert.equal(await search.evaluate(node=>node===document.activeElement),true);
  await search.evaluate(node=>node.blur());await page.keyboard.press('Meta+k');
  assert.equal(await search.evaluate(node=>node===document.activeElement),true,'A Notes window with body focus accepts the shortcut');
@@ -192,7 +192,9 @@ test('shipping Mac account entry supports the compact Notes shortcut without ste
  await capture.dispatchEvent('compositionend');
  await page.evaluate(()=>{const dialog=document.createElement('dialog');dialog.setAttribute('aria-label','Synthetic Ask AI');dialog.innerHTML='<textarea aria-label="Synthetic AI draft">Synthetic Mac AI draft.</textarea>';document.querySelector('.common-desktop-root').append(dialog);dialog.show();dialog.querySelector('textarea').focus();});
  const ai=page.getByRole('textbox',{name:'Synthetic AI draft'});
- await page.keyboard.press('Meta+k');assert.equal(await ai.evaluate(node=>node===document.activeElement),true);
+ for(const chord of ['Meta+f','Meta+k']){
+  await page.keyboard.press(chord);assert.equal(await ai.evaluate(node=>node===document.activeElement),true);
+ }
  await page.evaluate(()=>document.querySelector('dialog[aria-label="Synthetic Ask AI"]').remove());
  await search.focus();
  if(process.env.TORMIE_SEARCH_SCREENSHOTS)await page.screenshot({path:join(process.env.TORMIE_SEARCH_SCREENSHOTS,'mac-account-focused.png')});
@@ -212,7 +214,7 @@ test('On this Mac keeps its existing search panel behind the named shortcut',asy
  await page.keyboard.press('Meta+k');
  assert.equal(await search.evaluate(node=>node===document.activeElement),true);
  assert.equal(await search.inputValue(),'Synthetic');
- await search.evaluate(node=>node.blur());await page.keyboard.press('Meta+k');
+ await search.evaluate(node=>node.blur());await page.keyboard.press('Meta+f');
  assert.equal(await search.evaluate(node=>node===document.activeElement),true);
  if(process.env.TORMIE_SEARCH_SCREENSHOTS)await page.screenshot({path:join(process.env.TORMIE_SEARCH_SCREENSHOTS,'mac-local-panel.png')});
  await search.press('Escape');assert.equal(await panel.count(),0);
@@ -223,14 +225,15 @@ test('On this Mac keeps its existing search panel behind the named shortcut',asy
  assert.deepEqual(writes,[]);assert.deepEqual(errors,[]);
 });
 
-test('Mac Quick Note has a single compact toolbar, working overflow, and keeps its draft', async t => {
- const {page,errors}=await fixture(t,webkit,{signedIn:true,desktop:true,native:true,openCapture:false,
-  capabilities:{voice_jobs:true,voice:true},initScript:()=>{
+test('Mac Notes guide opens real tools and Quick Note keeps its draft', async t => {
+ const {page,errors,mutations}=await fixture(t,webkit,{signedIn:true,desktop:true,native:true,openCapture:false,
+  capabilities:{voice_jobs:true,voice:true,ai:true,conversation_context_management:true,focused_card_discussions:true},initScript:()=>{
   window.calls=[];
   const shortcuts=[
    {id:'quick',title:'Quick Note',keys:['⌃','⌥','⌘','N'],enabled:true,active:true,global:true},
    {id:'voice',title:'Voice Note',keys:['⌃','⌥','⌘','V'],enabled:true,active:true,global:true},
    {id:'new',title:'New note',keys:['⌘','N'],enabled:true,active:true,global:false},
+   {id:'search',title:'Search Notes',keys:['⌘','K'],alternateKeys:[['⌘','F']],enabled:true,active:true,global:false},
    {id:'save',title:'Save',keys:['⌘','S'],enabled:true,active:true,global:false},
   ];
   window.webkit={messageHandlers:{tormie:{postMessage(message){
@@ -243,9 +246,51 @@ test('Mac Quick Note has a single compact toolbar, working overflow, and keeps i
    });
   }}}};
  }});
- const guide=page.getByRole('complementary',{name:'Capture from anywhere'});
+ const conversationID='98765432-1234-4234-8234-000000000001';
+ await page.route('**/api/shared/conversation',route=>route.fulfill({json:{conversation:{id:conversationID,agent_id:'tormie',kind:'daily',is_primary:true}}}));
+ await page.route('**/api/shared/agents',route=>route.fulfill({json:{agents:[]}}));
+ await page.route('**/api/shared/conversations?*',route=>route.fulfill({json:{conversations:[]}}));
+ await page.route('**/api/shared/conversations/'+conversationID+'/context',route=>route.fulfill({json:{context:{revision:1,sources:[]}}}));
+ await page.route('**/api/shared/messages?*',route=>route.fulfill({json:{conversation_id:conversationID,messages:[],runs:[]}}));
+ const guide=page.getByRole('complementary',{name:'Getting started with Notes'});
  await guide.waitFor();
- await page.waitForFunction(()=>window.calls.some(({operation})=>operation==='presented'));
+ assert.equal(await guide.getByRole('heading',{name:'Welcome to Tormie'}).isVisible(),true);
+ const screenshot=async name=>{
+  if(process.env.TORMIE_SEARCH_SCREENSHOTS)await page.screenshot({path:join(process.env.TORMIE_SEARCH_SCREENSHOTS,name)});
+ };
+ await screenshot('notes-welcome-wide.png');
+ await guide.getByRole('button',{name:'Formatting',exact:true}).click();
+ await guide.getByText('**Bold**',{exact:true}).waitFor();
+ assert.equal(await guide.getByRole('heading',{name:'Welcome to Tormie'}).isVisible(),false);
+ await screenshot('notes-formatting-wide.png');
+ await guide.getByRole('button',{name:'Open editor'}).click();
+ await page.getByRole('textbox',{name:'New record',exact:true}).waitFor();
+ await page.getByRole('button',{name:'Close editor'}).click();
+ await guide.getByRole('button',{name:'AI search',exact:true}).click();
+ const find=guide.getByRole('button',{name:'Search Notes',exact:true});
+ assert.deepEqual(await find.locator('.keyboard-caps').allTextContents(),['⌘K','⌘F']);
+ await page.setViewportSize({width:400,height:700});
+ await screenshot('notes-ai-search-narrow.png');
+ await page.setViewportSize({width:1200,height:820});
+ await find.click();
+ const search=page.getByRole('searchbox',{name:'Search Notes',exact:true});
+ assert.equal(await search.evaluate(input=>document.activeElement===input),true);
+ await search.fill('ordinary');
+ await guide.waitFor({state:'hidden'});
+ await search.press('Escape');
+ await guide.waitFor();
+ await guide.getByRole('button',{name:'Try a question'}).click();
+ const ai=page.getByRole('dialog',{name:'Ask AI',exact:true});
+ await ai.waitFor();
+ await page.waitForFunction(()=>document.querySelector('dialog[aria-label="Ask AI"] textarea[name="message"]')?.value==='What decisions did I write down last week?');
+ assert.ok(!mutations.includes('/api/shared/messages'));
+ await ai.getByRole('textbox',{name:'Message',exact:true}).press('Escape');
+ await ai.waitFor({state:'hidden'});
+ await guide.getByRole('button',{name:'Dismiss Notes guide'}).click();
+ await guide.waitFor({state:'detached'});
+ await page.waitForFunction(()=>window.calls.some(({operation})=>operation==='dismissGuide'));
+ await page.evaluate(()=>window.dispatchEvent(new Event('tormie-open-notes-guide')));
+ await guide.waitFor();
  await guide.getByRole('button',{name:/View all shortcuts/}).click();
  const settings=page.getByRole('dialog',{name:'Keyboard Shortcuts'});
  await settings.getByRole('switch',{name:'Quick Note'}).waitFor();

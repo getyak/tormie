@@ -253,6 +253,7 @@ html.native #app.common-desktop-root .shell.quick-note .mac-composer-close { dis
 }
 :root #app.common-desktop-root .desktop-notes-search {
   flex-basis: 6rem;
+  min-width: 34px;
   width: 6rem;
 }
 :root #app.common-desktop-root .desktop-notes-tools > [data-desktop-drafts] { border: 0; padding: 0; }

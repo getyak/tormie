@@ -1622,7 +1622,7 @@ const macKeyboard=native&&window.webkit?.messageHandlers?.tormie?mountMacKeyboar
  request:nativeRequest,getDesktop:()=>commonDesktop,
  getHost:()=>hasAccountDesktop()?accountWorkspace().desktopHost():null,
  flushCaptures:()=>accountWorkspace().flush(),
- searchFallback:()=>openLocalNotesSearch(document.activeElement||document.body),onError:toast
+ onError:toast
 }):null;
 function nativeRequest(kind, extra = {}) {
   if (!window.webkit?.messageHandlers?.tormie) return Promise.resolve(null);
@@ -2042,8 +2042,9 @@ document.addEventListener('keydown', event => {
     if(event.key==='Enter'&&!event.repeat&&!event.shiftKey&&!event.altKey&&!event.metaKey&&!event.ctrlKey&&candidates[app.mentionIndex]){event.preventDefault();chooseMention(candidates[app.mentionIndex].id,app.mentionQuery.composer);return;}
   }
   if(event.target.id==='reply'&&replyKeyboard.keyDown(event))return;
-  if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
-    if(commonDesktop||event.repeat||event.altKey||event.shiftKey||event.metaKey&&event.ctrlKey)return;
+  const key=event.key.toLowerCase();
+  if ((event.metaKey || event.ctrlKey) && key === 'k' || native && event.metaKey && key === 'f') {
+    if(macKeyboard||commonDesktop||event.repeat||event.altKey||event.shiftKey||event.metaKey&&event.ctrlKey)return;
     if(openLocalNotesSearch(event.target))event.preventDefault();
     return;
   }
