@@ -918,7 +918,7 @@ async function route(method, path, input, query, context) {
     const captureContext=capturePlaceContext({ ...input.captureContext, location:captureLocation });
     if((Object.hasOwn(input,'captureLocation')&&!captureLocation)||
       (Object.hasOwn(input,'captureContext')&&!captureContext))throw error('Use a valid place.');
-    const capturePlace=capturePlaceContext({place: captureContext?.place,place_text: captureContext?.place_text});
+    const capturePlace=capturePlaceContext({place: captureContext?.place,place_text: captureContext?.place_text,selected_place: captureContext?.selected_place});
     const requestHash=createHash('sha256').update(JSON.stringify({text:input.text,...(tags.length?{tags}:{}),...(captureLocation?{captureLocation}:{}),...(capturePlace?{capturePlace}:{}),...(input.capture_intent==='feedback'?{capture_intent:'feedback'}:{}),...(organizeInLibrary?{organizeInLibrary:true}:{}),authored:authored?.envelope??null,reception:input.reception??null,agentIds:input.agentIds??[]})).digest('hex');
     const confirmed = record => compact
       ? { recordId:record.id, record:{id:record.id,text:input.text,version:1,createdAt:record.createdAt,...(record.meta ? {meta:record.meta} : {}),...(record.syncState ? {syncState:record.syncState} : {})} }
@@ -1075,21 +1075,25 @@ async function route(method, path, input, query, context) {
     const id=queuedEdit[1],record=store.require('records',id);
     assertNotDeleting(store,id);
     if(!recordVisible(store,id)||record.remoteDeleted)throw error('This original is unavailable. Your draft is kept.',404);
-    const {text,expectedVersion,receipt,files=[],removed=[]}=input;
+    const {text,expectedVersion,receipt,files=[],removed=[],capturePlace}=input;
     const isUUID=value=>typeof value==='string'&&/^[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/i.test(value);
     if(typeof text!=='string'||Buffer.byteLength(text)>1024*1024||!Number.isSafeInteger(expectedVersion)||expectedVersion<1
       ||!isUUID(receipt)||!Array.isArray(files)||files.length>20||!Array.isArray(removed)||removed.length>20||!removed.every(isUUID))throw error('Choose a saved note version and valid original files.');
     const capabilities=account.public().capabilities;
+    const place=capturePlace==null?capturePlace:capturePlaceContext(capturePlace);
+    if(capturePlace!==undefined&&capabilities.note_capture_place_edits!==true)throw error('This account does not support changing a capture place in an edit.',409);
+    if(capturePlace!=null&&!place)throw error('Choose a valid capture place or clear it.');
     if(files.length&&capabilities.note_attachment_edits!==true||removed.length&&capabilities.note_image_removal!==true)throw error('This account does not support the requested attachment edit.',409);
     const originals=Object.entries(store.data.clientOriginals||{});
     const uploads=files.map(file=>{
       if(!isUUID(file?.key)||typeof file.filename!=='string'||!file.filename||file.filename.length>512||/[\r\n\0]/.test(file.filename))throw error('Choose a valid original attachment.');
       const retained=originals.find(([key,value])=>isUUID(key)&&value.sha256===file.sha256&&value.size===file.size&&value.type===file.type);
       if(!retained)throw error('This original could not be confirmed on this Mac. Your draft is kept.',409);
-      return {localID:retained[0],key:file.key,filename:file.filename,type:file.type,size:file.size,sha256:file.sha256};
+      if(file.transcribe===true&&(!capabilities.voice_jobs||!(/^(audio|video)\//.test(file.type))))throw error('Select a supported recording for transcription.',409);
+      return {localID:retained[0],key:file.key,filename:file.filename,type:file.type,size:file.size,sha256:file.sha256,...(file.transcribe===true?{transcribe:true}:{})};
     });
     if(!text.trim()&&!uploads.length&&!record.assets?.some(asset=>!removed.includes(asset.id)))throw error('Keep original text or an attachment.');
-    const saved=account.queueEdit(record,text,{receipt,expectedVersion,uploads,removed,preserveTags:true});
+    const saved=account.queueEdit(record,text,{receipt,expectedVersion,uploads,removed,capturePlace:place,preserveTags:true});
     return {record:{...saved,versions:undefined},queued:!!saved.pendingEdit};
   }
   const resolveEdit = path.match(/^\/api\/records\/([^/]+)\/resolve-edit$/);

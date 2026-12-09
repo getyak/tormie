@@ -61,6 +61,7 @@ export function createMacNoteReader({getIdentity,request,readLocal=createMacLoca
   if(cursor?.startsWith('device:'))return readLocal(scope);
   const params=noteListParams(scope);
   params.set('limit','50');
+  if(query)params.set('search_order','exact_first');
   if(cursor)params.set('cursor',cursor);
   if(knownRevision&&!cursor)params.set('if_revision',knownRevision);
   try{
@@ -90,8 +91,8 @@ export function createMacChatReader({getIdentity}) {
 }
 
 export function createMacNoteEditor({getIdentity}) {
- return (id, {text,expectedVersion,receipt,files=[],removed=[],identity=getIdentity()})=>
-  hostRequest('/api/records/'+encodeURIComponent(id)+'/queue-edit',{method:'POST',body:{text,expectedVersion,receipt,files,removed},identity,getIdentity});
+ return (id, {text,expectedVersion,receipt,files=[],removed=[],capturePlace,identity=getIdentity()})=>
+  hostRequest('/api/records/'+encodeURIComponent(id)+'/queue-edit',{method:'POST',body:{text,expectedVersion,receipt,files,removed,...(capturePlace!==undefined?{capturePlace}:{})},identity,getIdentity});
 }
 
 async function hostRequest(path,options={}) {

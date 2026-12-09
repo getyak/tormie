@@ -28,9 +28,10 @@ async function fixture(t, fetchImpl) {
   const machine = app.store.issueSession(owner, { kind: 'api', scopes: ['records:read', 'records:write'] }).token;
   const note = (user, text, capture_context) =>
     app.store.createRecord(user, { text, meta: { capture_context }, tags: ['#Places'] }, text);
-  const request = async (path, { token = session, method = 'GET', body } = {}) => {
+  const request = async (path, { token = session, method = 'GET', body, idempotencyKey } = {}) => {
     const headers = { Authorization: 'Bearer ' + token };
     if (body !== undefined) headers['Content-Type'] = 'application/json';
+    if (idempotencyKey) headers['Idempotency-Key'] = idempotencyKey;
     const response = await fetch('http://127.0.0.1:' + server.address().port + '/api/v1' + path, {
       method, headers, body: body && JSON.stringify(body),
     });
@@ -130,11 +131,24 @@ test('automatic suggestions are first-party; explicit public discovery sends onl
   assert.equal(places[0].source, 'openstreetmap');
   assert.equal(upstream.length, 1);
   assert.equal(upstream[0].url.searchParams.get('q'), 'Synthetic Transit Square');
+  assert.equal(upstream[0].headers['Accept-Language'], 'en');
+  assert.equal(upstream[0].url.searchParams.has('lang'), false);
   assert.equal(upstream[0].url.searchParams.has('record_id'), false);
   assert.equal(Object.hasOwn(upstream[0].headers, 'Authorization'), false);
   assert.equal(upstream[0].url.href.includes('Private'), false);
   assert.equal((await put(record, 'mentioned', places[0].selection_token)).status, 200);
   assert.equal((await search({ q: '合成廣場' })).places[0].id, 'osm:N999777');
+
+  const { selection_token, ...selectedPlace } = places[0];
+  const capture = note(owner, 'This original has no place names.', { selected_place: selectedPlace });
+  const mapped = (await request('/places?record_id=' + capture.id)).body;
+  assert.equal(mapped.places[0].notes[0].role, 'captured');
+  assert.equal(mapped.places[0].id, selectedPlace.id);
+  assert.equal(mapped.places[0].longitude, 103.8);
+  assert.deepEqual(mapped.unlocated, []);
+  const matches = (await request('/records?q=' + encodeURIComponent('合成廣場'))).body.records;
+  assert.ok(matches.some(note => note.id === capture.id && note.text === capture.text));
+  assert.equal((await request('/places?record_id=' + capture.id, { token: peerSession })).status, 404);
 
   await search({ q: 'Synthetic Transit Square', discover: '1' });
   assert.equal(upstream.length, 1); // Account-local cache
@@ -148,10 +162,14 @@ test('public fallback adds multilingual Wikidata labels without saving an ambigu
   const coordinate = (globe = 'http://www.wikidata.org/entity/Q2') => ({
     rank: 'normal', mainsnak: { datavalue: { value: { latitude: 48.8, longitude: 2.3, precision: 0.00001, globe } } },
   });
-  const fetchImpl = async url => {
+  const fetchImpl = async (url, options) => {
     const request = new URL(url);
     calls.push(request);
-    if (request.hostname === 'places.example.invalid') return Response.json({ features: [] });
+    if (request.hostname === 'places.example.invalid') {
+      assert.equal(request.searchParams.has('lang'), false);
+      assert.equal(options.headers['Accept-Language'], 'ja');
+      return Response.json({ features: [] });
+    }
     if (request.searchParams.get('action') === 'wbsearchentities') {
       return Response.json({ search: [{ id: 'Q99991' }, { id: 'Q99992' }] });
     }
@@ -204,4 +222,32 @@ test('the latest deliberate public query replaces an outdated request and still 
   assert.equal((await current).places[0].id, 'osm:N999973');
   assert.deepEqual(calls.map(call => call.query), ['Old sample', 'New sample']);
   assert.ok(calls[1].time - calls[0].time >= 1080);
+});
+
+test('note edits commit capture place and words to the same revision',async t=>{
+  const {app,owner,peerSession,note,request,search,put}=await fixture(t);
+  const original=note(owner,'Synthetic original', {format:'markdown', timezone:'Asia/Tokyo', place_text:'Old place'});
+  const {places:[station]}=await search({q:'京都車站'});
+  assert.equal((await put(original,'captured',station.selection_token)).status,200);
+  assert.equal((await put(original,'mentioned',station.selection_token)).status,200);
+  const path='/records/'+original.id;
+  const patch=(body,token,idempotencyKey=JSON.stringify(body))=>request(path,{method:'PATCH',body,token,idempotencyKey});
+  const invalid=await patch({expected_version:1,text:'Keep this unsaved',capture_place:{location:{latitude:400}}});
+  assert.equal(invalid.status,400);
+  assert.equal(app.store.getCurrentRecord(owner,original.id).version,1);
+  assert.equal((await patch({expected_version:1,capture_place:{place_text:'Other workspace'}},peerSession)).status,404);
+  const edit={expected_version:1,text:'Synthetic edit #Places',capture_place:{place_text:'New place'}};
+  const edited=await patch(edit,undefined,'capture-place-version-1');
+  const replay=await patch(edit,undefined,'capture-place-version-1');
+  assert.equal(replay.body.record.version,2);
+  assert.equal(edited.status,200);
+  assert.equal(edited.body.record.version,2);
+  assert.deepEqual(edited.body.record.meta.capture_context,{format:'markdown',timezone:'Asia/Tokyo',place_text:'New place'});
+  assert.equal(app.store.getRecordVersion(owner,original.id,1).record.meta.capture_context.place_text,'Old place');
+  const links=(await request('/places?record_id='+original.id)).body.places.flatMap(place=>place.notes);
+  assert.equal(links.filter(link=>link.role==='mentioned').length,1);
+  assert.equal((await patch({expected_version:1,capture_place:null})).status,409);
+  const cleared=await patch({expected_version:2,capture_place:null});
+  assert.equal(cleared.status,200);
+  assert.deepEqual(cleared.body.record.meta.capture_context,{format:'markdown',timezone:'Asia/Tokyo'});
 });

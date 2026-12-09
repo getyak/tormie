@@ -1,3 +1,4 @@
+import {createMacNoteReader} from '../web/host-adapters.mjs';
 import {grantSyntheticProcessing} from '../../../tests/helpers/privacy.mjs';
 import {readCitationSource} from '../../web/card-citation-read.mjs';
 import test from 'node:test';import assert from 'node:assert/strict';import {mkdtempSync,rmSync} from 'node:fs';import {tmpdir} from 'node:os';import {join} from 'node:path';import {createServer} from 'node:http';import {createHash} from 'node:crypto';
@@ -27,6 +28,19 @@ test('native adapter round-trips real service originals, metadata, versions, exa
  const unchanged=await request('/records?limit=1&sort=newest&if_revision='+feed.notes_revision);
  assert.equal(unchanged.unchanged,true);assert.equal(unchanged.notes_revision,feed.notes_revision);assert.equal(unchanged.records,undefined);
  await assert.rejects(request('/records?if_revision=incorrect'),{status:400});
+ const chinese=await request('/records','POST',{text:'合成笔记：柬埔寨旅行',captured_at:'2026-11-10T00:00:00Z'});
+ const spelling=await request('/records','POST',{text:'Synthetic spelling sapphrie',captured_at:'2026-11-12T00:00:00Z'});
+ const literal=await request('/records','POST',{text:'Synthetic exact sapphire',captured_at:'2026-11-11T00:00:00Z'});
+ const readNotes=createMacNoteReader({getIdentity:()=>account.public(),request:path=>request(path)});
+ const chinesePage=await readNotes({query:'柬埔寨'});
+ assert.equal(chinesePage.search_stage,'exact');
+ assert.deepEqual(chinesePage.records.map(record=>record.id),[chinese.record.id]);
+ const exactPage=await readNotes({query:'sapphire'});
+ assert.equal(exactPage.search_stage,'exact');
+ assert.deepEqual(exactPage.records.map(record=>record.id),[literal.record.id]);
+ const spellingPage=await readNotes({query:'sapphire',cursor:exactPage.next_cursor});
+ assert.equal(spellingPage.search_stage,'spelling');
+ assert.deepEqual(spellingPage.records.map(record=>record.id),[spelling.record.id]);
  const related=await request('/records/'+id+'/related?version=1&coordinate=original_text');
  assert.ok(related.items.some(item=>item.ref.record_id===sibling.record.id&&item.ref.version===1));
  await assert.rejects(request('/records/'+id+'/related?version=1&version=2'),{status:400});

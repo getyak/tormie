@@ -9,8 +9,15 @@ export function desktopNavItem({id,label,symbol='',selected=false,count,attribut
 export function desktopSidebar({navigation='',utilities='',contacts='',footer='',addition='',classes=''}){
  return `<aside id="workspace-sidebar" class="sidebar ${esc(classes)}" aria-label="Workspace sidebar"><div id="sidebar-navigation" class="sidebar-scroll" role="region" aria-label="Workspace navigation" tabindex="0"><section class="sidebar-section"><h2 class="sidebar-title">Workspace</h2><nav class="nav" aria-label="Main navigation">${navigation}</nav>${utilities}</section>${contacts||addition?`<section class="agent-group"><h2 class="sidebar-title">Your agents</h2>${contacts}${addition}</section>`:''}</div><footer class="sidebar-bottom">${footer}</footer></aside>`;
 }
-export function desktopCard({id,label,classes='',attributes='',timestamp,stampLabel,stampTitle,badges='',actions='',content=''}){
- return `<article class="record ${esc(classes)}" tabindex="0" data-record="${esc(id)}" aria-label="${esc(label)}" ${attributes}><div class="record-top card-record-header"><time class="card-record-time" datetime="${esc(timestamp)}" title="${esc(stampTitle)}">${esc(stampLabel)}</time>${badges}<div class="record-actions">${actions}</div></div>${content}</article>`;
+export function desktopCard({
+ id,classes='',attributes='',timestamp,stampLabel=desktopCardTimestamp(timestamp),stampTitle,
+ label='Note from '+stampLabel,badges='',actions='',
+ writing='',attachments='',photoFirst=false,editor=null,details='',
+}){
+ const editing=editor!==null;
+ const media=attachments?`<div class="record-media${editing?' desktop-edit-originals':''}"${editing?' aria-label="Saved attachments"':''}>${attachments}</div>`:'';
+ const body=editing?editor+media:`<div class="record-body note-markdown">${photoFirst&&writing?media+'<div class="note-card-writing">'+writing+'</div>':writing+media}</div>`;
+ return `<article class="record note-card${editing?' is-editing':''} ${esc(classes)}" tabindex="0" data-record="${esc(id)}" aria-label="${esc(label)}" ${attributes}><div class="record-top card-record-header"><time class="card-record-time" datetime="${esc(timestamp)}" title="${esc(stampTitle)}">${esc(stampLabel)}</time>${badges}<div class="record-actions">${actions}</div></div>${body}${details}</article>`;
 }
 export function desktopInsightButton(id,{local=false}={}){
  return `<button type="button" class="record-insight" ${local?'data-action="card-insight" data-id':'data-desktop-discuss'}="${esc(id)}" aria-label="Discuss with AI" title="Discuss with AI">${icon('insight',16)}</button>`;
@@ -51,6 +58,16 @@ export function standaloneNoteURL(text){
 /** Keep the exact original available without requesting the destination. */
 export function desktopNoteLink({value,host}){
  return `<details class="note-link-disclosure"><summary>${icon('link',15)}<span>${esc(host)}</span>${icon('down',12)}</summary><a href="${esc(value)}" target="_blank" rel="noopener noreferrer">${esc(value)}</a></details>`;
+}
+
+function desktopCardTimestamp(value){
+ if(value==null||value==='')return 'Saved note';
+ const date=new Date(value);
+ if(!Number.isFinite(date.getTime()))return 'Saved note';
+ const pad=value=>String(value).padStart(2,'0');
+ const day=[String(date.getFullYear()).padStart(4,'0'),pad(date.getMonth()+1),pad(date.getDate())].join('-');
+ const time=[date.getHours(),date.getMinutes(),date.getSeconds()].map(pad).join(':');
+ return day+' '+time;
 }
 
 export function desktopTimestamp(value){const date=new Date(value);if(!Number.isFinite(date.getTime()))return 'Saved note';return date.toLocaleDateString('en-US',{month:'short',day:'numeric'})+' · '+date.toLocaleTimeString('en-US',{hour:'2-digit',minute:'2-digit',hour12:false});}

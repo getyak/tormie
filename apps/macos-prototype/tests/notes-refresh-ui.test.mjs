@@ -45,7 +45,7 @@ test('Mac Notes pulls to sync on release, keeps writing and reports a cache fall
  assert.deepEqual(calls,[{wait:true}]);
  // The background read may observe the new head while uploads are still syncing.
  await feed.getByText('Synthetic from another device.').waitFor();
- assert.equal(await feed.evaluate(node=>node.scrollTop),0);
+ assert.equal(await page.locator('[data-mac-notes-scroll]').evaluate(node=>node.scrollTop),0);
  finish();
  await page.waitForFunction(()=>document.querySelector('.mac-notes-refresh')?.dataset.stage==='done');
  assert.equal(await feed.locator('[data-record]').first().getAttribute('data-record'),'fresh');

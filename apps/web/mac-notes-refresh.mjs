@@ -8,14 +8,15 @@ const labels={
  pending:'Notes refreshed · saves pending',review:'Notes refreshed · saves need review',
 };
 
-export function mountMacNotesRefresh({scroller,button,canRefresh,getScope,sync,refresh,keepTop,signal}){
+export function mountMacNotesRefresh({scroller,gestureRegion=scroller,indicatorRoot,button,canRefresh,getScope,sync,refresh,keepTop,signal}){
  const indicator=document.createElement('div'),live=document.createElement('span');
  indicator.className='mac-notes-refresh';
  indicator.setAttribute('aria-hidden','true');
  indicator.innerHTML=icon('refresh',14)+icon('check',14)+'<span></span>';
  live.className='sr-only';
  live.setAttribute('role','status');
- scroller.before(indicator,live);
+ if(indicatorRoot)indicatorRoot.append(indicator,live);
+ else scroller.before(indicator,live);
  let pull,flight,timer,visibilityRevision=0;
 
  function show(stage,progress=1){
@@ -73,8 +74,8 @@ export function mountMacNotesRefresh({scroller,button,canRefresh,getScope,sync,r
  function canStart({x,y}){
   if(scroller.scrollTop>1)return false;
   let target=document.elementFromPoint(x,y);
-  if(!target||!scroller.contains(target))return false;
-  for(;target!==scroller;target=target.parentElement){
+  if(!target||!gestureRegion.contains(target))return false;
+  for(;target!==gestureRegion;target=target.parentElement){
    if(target.matches('textarea,[contenteditable],select,[data-card-menu],[role="menu"]'))return false;
    if(target.scrollHeight>target.clientHeight&&/^(auto|scroll)$/.test(getComputedStyle(target).overflowY))return false;
   }

@@ -162,7 +162,7 @@ async function verifyReader(reader, expected) {
     assert.equal(await card.count(), 1, `${reader.kind} renders each iOS card once`);
     assert.equal(Date.parse(await card.locator('time.card-record-time').getAttribute('datetime')), Date.parse(original.captured_at));
     if (original.text) {
-      const copy = card.locator('.note-markdown > p, .note-markdown > .mac-note-copy > p').first();
+      const copy = card.locator('.note-markdown > p, .note-markdown > .note-card-writing > p').first();
       assert.equal(await copy.textContent(), original.text, `${reader.kind} preserves the rendered original text`);
     }
     const renderedTags = await card.locator('.record-tag').evaluateAll(buttons => buttons.map(button => button.dataset.recordTag).sort());

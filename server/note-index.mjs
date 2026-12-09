@@ -83,11 +83,11 @@ export function noteIndexMatch(user, branches) {
 }
 
 // Trigram candidates are verified against the owned note; terms may span fields.
-export function noteFeedTextFilter(store, user, query) {
+export function noteFeedTextFilter(store, user, query, { spelling = true, indexed = true } = {}) {
   const terms = noteFilterTerms(query);
   // A spelling correction can change every trigram in a short word.
   // Exact required terms still narrow the candidates when present.
-  const match = noteIndexMatch(user, [terms.filter(term => !supportsSpellingTolerance(term))]);
+  const match = indexed && noteIndexMatch(user, [spelling ? terms.filter(term => !supportsSpellingTolerance(term)) : terms]);
   const where = [], parameters = [];
   if (match) {
     flushNoteIndex(store, user);
@@ -97,15 +97,15 @@ export function noteFeedTextFilter(store, user, query) {
     parameters.push(match, user, user);
   }
   for (const term of terms) {
-    const spelling = supportsSpellingTolerance(term);
+    const tolerance = spelling && supportsSpellingTolerance(term);
     where.push(`(instr(tormie_search_fold(records.text),?)>0
       OR instr(tormie_search_fold(json_extract(records.meta,'$.transcript.text')),?)>0
-      OR EXISTS(SELECT 1 FROM json_each(records.tags) WHERE instr(tormie_search_fold(value),?)>0)${spelling ? `
+      OR EXISTS(SELECT 1 FROM json_each(records.tags) WHERE instr(tormie_search_fold(value),?)>0)${tolerance ? `
       OR tormie_search_spelling(records.text,?)
       OR tormie_search_spelling(json_extract(records.meta,'$.transcript.text'),?)
       OR EXISTS(SELECT 1 FROM json_each(records.tags) WHERE tormie_search_spelling(value,?))` : ''})`);
     parameters.push(term, term, term);
-    if (spelling) parameters.push(term, term, term);
+    if (tolerance) parameters.push(term, term, term);
   }
-  return { where, parameters, spelling: terms.some(supportsSpellingTolerance) };
+  return { where, parameters, spelling: spelling && terms.some(supportsSpellingTolerance) };
 }

@@ -138,12 +138,15 @@ test('image detail previews cross the native account bridge as bounded owned bin
 
 test('pinned Mac account bridge forwards keyword and date filters only to records GET', async () => {
  const f=fixture();
- const params = new URLSearchParams({q:'北京旅行',match:'keywords',captured_from:'2026-11-25T00:00:00.000Z',captured_before:'2026-11-26T00:00:00.000Z'});
+ const params = new URLSearchParams({q:'北京旅行',match:'keywords',search_order:'exact_first',captured_from:'2026-11-25T00:00:00.000Z',captured_before:'2026-11-26T00:00:00.000Z'});
  await handleAccountAPI({...f,path:'/records?'+params});
  assert.deepEqual([...new URLSearchParams(f.calls[0].path.split('?')[1])],[...params]);
  await assert.rejects(handleAccountAPI({...f,path:'/messages?'+params}),{status:400});
  await assert.rejects(handleAccountAPI({...f,path:'/messages?captured_from=2026-11-25T00%3A00%3A00Z'}),{status:400});
  await assert.rejects(handleAccountAPI({...f,path:'/records?'+params+'&captured_from=2026-11-24T00%3A00%3A00Z'}),{status:400});
+ await assert.rejects(handleAccountAPI({...f,path:'/records?'+params+'&search_order=exact_first'}),{status:400});
+ await assert.rejects(handleAccountAPI({...f,path:'/records?q=旅行&match=keywords&search_order=other'}),{status:400});
+ await assert.rejects(handleAccountAPI({...f,path:'/records?search_order=exact_first',method:'POST'}),{status:400});
  assert.equal(f.calls.length,1);
 });
 

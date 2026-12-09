@@ -64,7 +64,8 @@ export function mountMacKeyboard({request,getHost,getDesktop,flushCaptures,searc
   }
   for(const save of document.querySelectorAll('[data-capture-save], [data-inline-save]')){
    const item=find('save');
-   save.title=item?.active?'Save ('+item.keys.join('')+')':'Save';
+   const label=save.getAttribute('aria-label')||save.textContent.trim()||'Save';
+   save.title=item?.active?label+' ('+item.keys.join('')+')':label;
    save.dataset.keyboardHint=item?.active?item.keys.join(''):'';
   }
   if(guide?.isConnected)for(const control of guide.querySelectorAll('[data-guide-action]')){
@@ -324,9 +325,10 @@ export function mountMacKeyboard({request,getHost,getDesktop,flushCaptures,searc
 
  function saveFocused() {
   const target=document.activeElement;
-  const area=target?.closest('.inline-editor,[data-desktop-capture],#mac-shortcut-capture');
+  const area=target?.closest('.inline-editor,.mac-note-composer,[data-desktop-capture],#mac-shortcut-capture');
   const save=area?.querySelector('[data-capture-save], [data-inline-save]');
-  if(save&&!save.disabled)save.click();
+  if(save?.hasAttribute('data-capture-save'))save.dispatchEvent(new Event('tormie-save-capture'));
+  else if(save&&!save.disabled)save.click();
  }
 
  document.addEventListener('compositionstart',()=>{composing=true;},true);

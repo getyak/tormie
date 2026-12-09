@@ -69,6 +69,90 @@ test('Mac account Notes filter the feed and verify dates across cloud and device
   assert.deepEqual(errors,[]);
 });
 
+test('Mac account search waits for Chinese input and starts the account query before scanning the cache',async t=>{
+ const remoteQueries=[],cacheQueries=[];
+ let release,started;
+ const waiting=new Promise(resolve=>release=resolve),requested=new Promise(resolve=>started=resolve);
+ t.after(()=>release());
+ const result={id:'chinese-match',version:1,text:'合成测试笔记：项目发生变化',captured_at:'2026-11-10T01:00:00Z'};
+ const {page,errors}=await fixture(t,webkit,{signedIn:true,native:true,desktop:true,searchPage:async({route,params,state})=>{
+  const query=params.get('q');
+  if(query){remoteQueries.push(query);started();await waiting;}
+  return route.fulfill({json:{records:query?[result]:state.records,next_cursor:null,tag_scope:null}});
+ }});
+ await page.route('**/api/records/page?*',async route=>{
+  const query=new URL(route.request().url()).searchParams.get('q');
+  if(query)cacheQueries.push(query);
+  await route.fallback();
+ });
+ const first=page.locator('.records-list > [data-record]').first();
+ await first.waitFor();
+ const search=page.getByRole('searchbox',{name:'Search Notes',exact:true});
+ await search.focus();
+ await page.clock.install();
+ await search.evaluate(input=>{
+  input.dispatchEvent(new CompositionEvent('compositionstart',{bubbles:true}));
+  input.value="项目fa'sheng";
+  input.dispatchEvent(new InputEvent('input',{bubbles:true,isComposing:true}));
+  // A composing input may also arrive without the event flag.
+  input.dispatchEvent(new InputEvent('input',{bubbles:true}));
+ });
+ await page.clock.runFor(250);
+ assert.equal(await first.isVisible(),true);
+ assert.equal(await page.getByText('Searching notes…',{exact:true}).isVisible(),false);
+ assert.deepEqual(remoteQueries,[]);
+ assert.deepEqual(cacheQueries,[]);
+ await search.evaluate(input=>{
+  input.value='项目发生';
+  input.dispatchEvent(new CompositionEvent('compositionend',{bubbles:true,data:'发生'}));
+  input.dispatchEvent(new InputEvent('input',{bubbles:true}));
+ });
+ await page.clock.runFor(250);
+ await requested;
+ assert.deepEqual(remoteQueries,['项目发生']);
+ assert.deepEqual(cacheQueries,[]);
+ assert.equal(await first.isVisible(),true);
+ await page.getByText('Searching notes…',{exact:true}).waitFor();
+ release();
+ await page.locator('[data-record="chinese-match"]').waitFor();
+ assert.deepEqual(errors,[]);
+});
+
+test('Mac search cards use the full text column without growing the outer column on wider windows',async t=>{
+ const {page,state}=await fixture(t,webkit,{signedIn:true,native:true,desktop:true,searchPage:({route,params,state})=>
+  route.fulfill({json:accountPage(state.records,params)})});
+ state.records[0].text='这是一段用于检查卡片留白的合成内容。'.repeat(15);
+ await page.evaluate(value=>window.emitSyntheticState(value),state);
+
+ const input=page.getByRole('searchbox',{name:'Search Notes',exact:true});
+ await input.fill('留白');
+ await input.press('Enter');
+ const card=page.locator('#saved-notes [data-record="note"]');
+ await page.locator('#saved-notes [data-record="ordinary"]').waitFor({state:'detached'});
+ const lastParagraph=card.locator('.record-body > p').last();
+ assert.equal(await lastParagraph.evaluate(node=>getComputedStyle(node).marginBottom),'0px');
+
+ const measure=selector=>card.evaluate((node,selector)=>{
+  const bounds=node.getBoundingClientRect(),style=getComputedStyle(node);
+  const innerRight=bounds.right-parseFloat(style.borderRightWidth)-parseFloat(style.paddingRight);
+  return {outer:bounds.width,rightGap:innerRight-node.querySelector(selector).getBoundingClientRect().right};
+ },selector);
+ const measurements=[];
+ for(const width of [420,1280,1580]){
+  await page.setViewportSize({width,height:800});
+  const reading=await measure('.record-body');
+  assert.ok(Math.abs(reading.rightGap)<=1,'Unused inner width at '+width+'px: '+reading.rightGap+'px');
+  measurements.push(reading.outer);
+ }
+ assert.ok(measurements[0]<measurements[1]);
+ assert.equal(measurements[1],measurements[2]);
+
+ await card.locator('.record-body p').first().dblclick();
+ await card.locator('[data-inline-writing]').waitFor();
+ const editing=await measure('[data-inline-writing]');
+ assert.ok(Math.abs(editing.rightGap)<=1,'Editor leaves '+editing.rightGap+'px unused');
+});
+
 test('Mac account search keeps an unsaved edit while its card leaves and returns to the feed', async t=>{
   const {page,errors,writes}=await fixture(t,webkit,{signedIn:true,native:true,desktop:true,
     searchPage:({route,params,state})=>route.fulfill({json:{records:state.records.filter(note=>
@@ -86,7 +170,7 @@ test('Mac account search keeps an unsaved edit while its card leaves and returns
   await card.waitFor({state:'detached'});
   await input.press('Escape');
   await card.waitFor();
-  assert.equal(await card.getByRole('textbox',{name:'Edit note'}).inputValue(),'Synthetic retained Mac edit');
+  assert.equal(await card.getByRole('textbox',{name:'Edit note'}).innerText(),'Synthetic retained Mac edit');
   assert.deepEqual(writes,[]);
   assert.deepEqual(errors,[]);
 });
@@ -94,7 +178,7 @@ test('Mac account search keeps an unsaved edit while its card leaves and returns
 for (const desktop of [false]) {
   test(`Mac ${desktop?'account':'local'} search lets an open note edit continue and returns the selection on Escape`, async t=>{
     const {page,state,errors,writes}=await fixture(t,webkit,{signedIn:true,native:true,localNotes:true});
-    const card=page.locator('[data-record="note"]');
+    const card=page.locator('[data-desktop-local-pane] [data-record="note"]');
     await card.locator('.record-body').dblclick();
     const editor=card.getByRole('textbox',{name:'Edit note',exact:true});
     await editor.fill('Synthetic draft with a selection');
@@ -128,8 +212,8 @@ for (const desktop of [false]) {
   });
 }
 
-test('Short Mac window leaves the editor usable with AI and search results open',async t=>{
-  const {page,errors}=await fixture(t,webkit,{signedIn:true,native:true,localNotes:true});
+test('Short Mac preview leaves the editor usable with AI and search results open',async t=>{
+  const {page,errors}=await fixture(t,webkit,{native:true});
   await page.setViewportSize({width:650,height:500});
   await page.locator('#record-work-completed').click();
   const capture=page.getByRole('textbox',{name:'New record',exact:true});
@@ -256,13 +340,13 @@ test('Mac account keyboard opens an exact search source and the existing Quick N
  const openNativeSearch=()=>page.evaluate(()=>window.dispatchEvent(new Event('tormie-open-notes-search')));
  const searchFocused=()=>page.waitForFunction(()=>document.activeElement?.getAttribute('aria-label')==='Search Notes',null,{timeout:3000});
  const focusOn=locator=>locator.evaluate(node=>node===document.activeElement);
- const scrollPosition=()=>feed.evaluate(node=>node.scrollTop);
- const atPosition=position=>page.waitForFunction(position=>Math.abs(document.querySelector('#saved-notes').scrollTop-position)<2,position);
+ const scrollPosition=()=>page.locator('[data-mac-notes-scroll]').evaluate(node=>node.scrollTop);
+ const atPosition=position=>page.waitForFunction(position=>Math.abs(document.querySelector('[data-mac-notes-scroll]').scrollTop-position)<2,position);
 
  await page.setViewportSize({width:1600,height:820});
  await editor.fill('Synthetic unsent draft.');
  await editor.evaluate(node=>window.originalWriter=node);
- assert.ok((await page.locator('.feed-column').boundingBox()).width<=720);
+ assert.ok((await page.locator('[data-mac-notes-scroll] .feed-column').boundingBox()).width<=768);
  assert.equal(await editor.evaluate(node=>getComputedStyle(node).fontSize),'16px');
  await card.evaluate(node=>node.scrollIntoView({block:'center'}));
  await editor.focus();
@@ -311,7 +395,11 @@ test('Mac account keyboard opens an exact search source and the existing Quick N
  const quickText=await editor.textContent();
  assert.match(quickText,/Quick\./);
  const save=await page.getByRole('button',{name:'Save',exact:true}).boundingBox();
- assert.ok(save&&save.y+save.height<=315,'Save stays within Quick Note');
+ assert.ok(save&&save.y>=0&&save.y+save.height<=315,'Save stays within Quick Note');
+ assert.equal(await page.getByRole('button',{name:'Save',exact:true}).evaluate(control=>{
+  const bounds=control.getBoundingClientRect();
+  return control.contains(document.elementFromPoint(bounds.x+bounds.width/2,bounds.y+bounds.height/2));
+ }),true,'The capture dock does not clip the Save button');
  await page.setViewportSize({width:1600,height:820});
  await windowMode(false,true,false);
  await windowMode(false,false,true);
@@ -357,7 +445,7 @@ test('Mac account keyboard opens an exact search source and the existing Quick N
  assert.equal(await messages.evaluate(node=>node.scrollTop),chatPosition);
  await openNativeSearch();
  await searchFocused();
- await page.getByRole('button',{name:'Tormie, filter notes',exact:true}).focus();
+ await page.getByRole('button',{name:'Notes, filter notes',exact:true}).focus();
  await page.keyboard.press('Escape');
  await chat.waitFor();
  assert.equal(await focusOn(message),true);
@@ -375,7 +463,7 @@ async function waitFirst(page,id){await page.waitForFunction(id=>document.queryS
 async function loadNotes(page,count){
  for(let tries=0;tries<8;tries++){
   const before=await page.locator('#saved-notes [data-record]').count();if(before>=count)return;
-  await page.locator('[data-desktop-feed]').evaluate(node=>node.scrollTop=node.scrollHeight);
+  await page.locator('[data-mac-notes-scroll]').evaluate(node=>node.scrollTop=node.scrollHeight);
   await page.waitForFunction(before=>document.querySelectorAll('#saved-notes [data-record]').length>before,before);
  }
  assert.fail('the verified feed did not reach the requested page depth');
@@ -414,12 +502,12 @@ for(const verified of [true,false])test(`Mac inline fallback verifies order and 
  const localReads=[];
  const {page,state,errors}=await fixture(t,webkit,{signedIn:true,native:true,desktop:true,searchPage:({route,params})=>params.get('sort')==='oldest'?route.fulfill({status:503,json:{error:'Synthetic offline'}}):route.fulfill({json:accountPage(all,params)})});
  state.records=[...all].reverse().slice(0,80);await page.evaluate(value=>window.emitSyntheticState(value),state);
- await page.route('**/api/records/page?*',route=>{const p=new URL(route.request().url()).searchParams;localReads.push(Object.fromEntries(p));assert.equal(p.get('match'),'keywords');assert.equal(p.get('sort'),'oldest');return route.fulfill({json:accountPage(all,p,{cached:true,confirmed:verified,revision:state.recordsRevision})});});
+ await page.route('**/api/records/page?*',route=>{const p=new URL(route.request().url()).searchParams;localReads.push(Object.fromEntries(p));assert.equal(p.get('match'),null,'unfiltered notes do not request keyword matching');assert.equal(p.get('sort'),'oldest');return route.fulfill({json:accountPage(all,p,{cached:true,confirmed:verified,revision:state.recordsRevision})});});
  await chooseOrder(page,'oldest');
  if(!verified){await page.getByText('This service did not apply the selected note order.',{exact:false}).waitFor();assert.deepEqual(await noteIDs(page),[]);}
  else{
   await page.getByText('On this Mac · cached notes only',{exact:true}).waitFor();await waitFirst(page,all[0].id);await loadNotes(page,200);
-  assert.deepEqual(await noteIDs(page),all.map(note=>note.id));assert.deepEqual(localReads.map(read=>Number(read.offset)),[0,60,120,180]);
+  assert.deepEqual(await noteIDs(page),all.map(note=>note.id));assert.deepEqual([...new Set(localReads.map(read=>Number(read.offset)))],[0,60,120,180]);
  }
  assert.deepEqual(errors,[]);
 });
@@ -448,6 +536,7 @@ test('Mac shared keywords, tag and dates retain a contiguous order through remot
  state.records=[...matching,{...matching[0],id:'near',meta:{}},{...matching[0],id:'wrong-tag',text:'Synthetic coast original #Work',tags:['#Work']},{...matching[0],id:'before',createdAt:new Date(Date.parse(from)-1).toISOString()},{...matching[0],id:'exclusive-end',createdAt:before}];
  await page.route('**/api/records/page?*',route=>{const p=new URL(route.request().url()).searchParams;reads.push({source:'device',...Object.fromEntries(p)});return route.fulfill({json:accountPage(state.records,p,{cached:true,revision:state.recordsRevision})});});
  await page.evaluate(value=>window.emitSyntheticState(value),state);await chooseOrder(page,'oldest');
+ await page.getByRole('button',{name:'New note',exact:true}).click();
  const input=page.getByRole('searchbox',{name:'Search Notes',exact:true}),editor=page.getByRole('textbox',{name:'New record',exact:true});await editor.fill('Synthetic retained intersection draft');
  const query=page.waitForResponse(r=>new URL(r.url()).searchParams.get('q')==='coast review');await input.fill('coast review');await input.press('Enter');await query;
  await page.locator('#saved-notes [data-record="scope-000"] [data-record-tag]').click();

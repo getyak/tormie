@@ -1,7 +1,8 @@
 import {icon} from './desktop-icons.mjs';
-import {capturePlaceContext,noteLocation,PLACE_TEXT_LIMIT,placeSearchURL} from './note-location.mjs';
+import {capturePlaceContext,capturePlaceSelection,noteLocation,PLACE_TEXT_LIMIT,placeSearchURL} from './note-location.mjs';
+import {createPlaceSearch,placeNode} from './place-search.mjs';
 
-export function createCapturePlace({tools,row,id,platform,openExternal,canChange,onChange}) {
+export function createCapturePlace({tools,row,id,platform,openExternal,searchPlaces,request,canChange,onChange}) {
  const button=document.createElement('button');
  button.type='button';
  button.className='icon-button capture-location-tool';
@@ -21,30 +22,55 @@ export function createCapturePlace({tools,row,id,platform,openExternal,canChange
  panel.setAttribute('role','dialog');
  panel.setAttribute('aria-label','Choose a place');
  panel.innerHTML=`<form class="capture-place-input">
-  ${icon('location',16)}<input aria-label="Place name or address" placeholder="Place name or address" maxlength="${PLACE_TEXT_LIMIT}" autocomplete="off" autofocus>
+  ${icon('location',16)}<input aria-label="Place name or address" placeholder="Place name or address" maxlength="${PLACE_TEXT_LIMIT}" autocomplete="off" dir="auto" autofocus>
   <button type="submit" disabled>Add</button></form>
+  <div id="${id}-results" class="capture-place-results" role="listbox" aria-label="Suggested places" hidden></div>
+  <p role="status" data-place-search-status hidden></p>
   <div class="capture-place-options">
    <button type="button" data-use-current>${icon('currentLocation',15)}<span>Use current location</span></button>
    <button type="button" data-place-map hidden>Look up in Maps ${icon('open',14)}</button>
   </div>
-  <p role="status" data-place-feedback hidden></p>`;
+  <p role="status" data-place-feedback hidden></p>
+  <p data-place-search-credit hidden>Place data from © OpenStreetMap and Wikidata.</p>`;
  tools.after(panel);
  const form=panel.querySelector('form');
  const input=form.querySelector('input');
  const add=form.querySelector('button');
+ const results=panel.querySelector('[role="listbox"]');
+ const searchStatus=panel.querySelector('[data-place-search-status]');
+ const searchCredit=panel.querySelector('[data-place-search-credit]');
  const locate=panel.querySelector('[data-use-current]');
  const feedback=panel.querySelector('[data-place-feedback]');
  const maps=panel.querySelector('[data-place-map]');
  const events=new AbortController();
- let selection=null,request=null;
+ let selection=null,fixRequest=null;
+ let candidates=[],activeIndex=-1,composing=false,compositionEndedAt=-Infinity;
  let anchor=button;
+
+ const isOpen=()=>panel.matches(':popover-open');
+ function searchMessage(message='') {
+  searchStatus.textContent=message;
+  searchStatus.hidden=!message;
+  position();
+ }
+ const search=createPlaceSearch({
+  request,
+  isCurrent:()=>isOpen()&&canChange()&&searchPlaces(),
+  onResult(result) {
+   drawResults(result.places||[]);
+   searchMessage(result.discovery_unavailable||result.discovery_available===false
+    ? 'Public place search is unavailable.'
+    : candidates.length?'':'No matching places.');
+  },
+  onFailure() { searchMessage('Place search is unavailable.'); },
+ });
 
  function set(value) {
   selection=value;
   const location=noteLocation(value);
   row.hidden=!location;
   label.textContent=location?.label||'';
-  edit.title=location?.label||'';
+  edit.title=[location?.label,location?.detail].filter(Boolean).join(' · ');
   edit.setAttribute('aria-label',location?'Change location, '+location.label:'Change location');
   button.title=location?'Change location':'Add location';
   button.setAttribute('aria-label',button.title);
@@ -57,7 +83,7 @@ export function createCapturePlace({tools,row,id,platform,openExternal,canChange
   feedback.hidden=!message;
  }
  function position() {
-  if (!panel.matches(':popover-open')) return;
+  if (!isOpen()) return;
   const box=anchor.getBoundingClientRect();
   const view=window.visualViewport;
   const left=(view?.offsetLeft||0)+10, top=(view?.offsetTop||0)+10;
@@ -71,27 +97,81 @@ export function createCapturePlace({tools,row,id,platform,openExternal,canChange
  function refreshInput() {
   const text=input.value.trim();
   const valid=!!placeSearchURL(text);
-  add.disabled=!valid;
+  add.disabled=!valid||composing;
   maps.hidden=!valid||!openExternal;
   position();
  }
+ function highlight(index) {
+  activeIndex=index;
+  for(const [i,option] of Array.from(results.children).entries())option.setAttribute('aria-selected',String(i===index));
+  const option=results.children[index];
+  if(option){
+   input.setAttribute('aria-activedescendant',option.id);
+   option.scrollIntoView({block:'nearest'});
+  }else input.removeAttribute('aria-activedescendant');
+ }
+ function drawResults(places=[]) {
+  candidates=places.map(capturePlaceSelection).filter(Boolean).slice(0,5);
+  results.replaceChildren(...candidates.map((place,index)=>{
+   const row=placeNode('button',undefined,'capture-place-result');
+   row.type='button';
+   row.tabIndex=-1;
+   row.id=results.id+'-'+index;
+   row.setAttribute('role','option');
+   const name=placeNode('span',place.label);
+   name.dir='auto';
+   const sharedLabel=candidates.some(other=>other!==place&&other.label===place.label);
+   const detail=[place.detail,(!place.detail||sharedLabel)&&place.category].filter(Boolean).join(' · ');
+   row.append(name);
+   if(detail){
+    const context=placeNode('small',detail);
+    context.dir='auto';
+    row.append(context);
+   }
+   row.onclick=()=>apply(capturePlaceContext({selected_place:place}));
+   return row;
+  }));
+  results.hidden=!candidates.length;
+  panel.toggleAttribute('data-has-results',candidates.length>0);
+  if(input.hasAttribute('role'))input.setAttribute('aria-expanded',String(candidates.length>0));
+  highlight(-1);
+  position();
+ }
+ function queueSearch() {
+  search.cancel();
+  drawResults();
+  searchMessage();
+  const q=input.value.trim();
+  const length=[...q].length;
+  if(!searchPlaces()||composing||!placeSearchURL(q)||length<2||length>120)return;
+  searchMessage('Searching places…');
+  search.run(new URLSearchParams({q,discover:'1'}));
+ }
  function retire() {
-  request=null;
+  fixRequest=null;
   locate.removeAttribute('aria-busy');
   locate.querySelector('span').textContent='Use current location';
  }
  function close(restoreFocus=false) {
-  if (!panel.matches(':popover-open')) return;
-  retire();
+  if (!isOpen()) return;
   panel.hidePopover();
-  if(restoreFocus)button.focus({preventScroll:true});
+  if(restoreFocus)(anchor===edit&&!row.hidden?edit:button).focus({preventScroll:true});
  }
  function open(trigger) {
   if(!canChange())return;
-  if (panel.matches(':popover-open')) {close(true);return;}
+  if (isOpen()) {close(true);return;}
   anchor=trigger;
-  input.value=selection?.place_text||'';
-  add.textContent=selection?'Update':'Add';
+  composing=false;
+  compositionEndedAt=-Infinity;
+  input.value=selection?.selected_place?.label||selection?.place_text||'';
+  const onlineSearch=searchPlaces();
+  const semantics={role:'combobox','aria-autocomplete':'list','aria-controls':results.id,'aria-expanded':'false'};
+  for(const [key,value] of Object.entries(semantics)){
+   if(onlineSearch)input.setAttribute(key,value);
+   else input.removeAttribute(key);
+  }
+  searchCredit.hidden=!onlineSearch;
+  add.textContent=onlineSearch?'Add as text':selection?'Update':'Add';
   notify();
   panel.showPopover();
   refreshInput();
@@ -107,9 +187,48 @@ export function createCapturePlace({tools,row,id,platform,openExternal,canChange
  button.onclick=()=>open(button);
  edit.onclick=()=>open(edit);
  row.querySelector('[data-place-remove]').onclick=()=>{apply(null);button.focus({preventScroll:true});};
- input.addEventListener('input',()=>{notify();refreshInput();});
+ input.addEventListener('input',event=>{
+  retire();
+  notify();
+  refreshInput();
+  if(!composing&&!event.isComposing)queueSearch();
+ });
+ input.addEventListener('compositionstart',()=>{
+  composing=true;
+  retire();
+  refreshInput();
+  queueSearch();
+ });
+ input.addEventListener('compositionend',event=>{
+  composing=false;
+  compositionEndedAt=event.timeStamp;
+  if(!isOpen())return;
+  refreshInput();
+  queueSearch();
+ });
+ input.addEventListener('keydown',event=>{
+  if(composing||event.isComposing||event.keyCode===229)return;
+  if(event.key==='Enter'){
+   const sinceComposition=event.timeStamp-compositionEndedAt;
+   if(sinceComposition>=0&&sinceComposition<50){event.preventDefault();return;}
+   if(!candidates.length){
+    if(selection?.selected_place?.label===input.value.trim()){event.preventDefault();close(true);}
+    return;
+   }
+   event.preventDefault();
+   if(activeIndex===-1)highlight(0);
+   else results.children[activeIndex].click();
+   return;
+  }
+  if(!candidates.length||!['ArrowUp','ArrowDown'].includes(event.key))return;
+  event.preventDefault();
+  const step=event.key==='ArrowDown'?1:-1;
+  const start=activeIndex===-1&&step<0?0:activeIndex;
+  highlight((start+step+candidates.length)%candidates.length);
+ });
  form.onsubmit=event=>{
   event.preventDefault();
+  if(composing)return;
   const value=capturePlaceContext({place_text:input.value});
   if(value)apply(value);
  };
@@ -117,14 +236,14 @@ export function createCapturePlace({tools,row,id,platform,openExternal,canChange
   const url=placeSearchURL(input.value);
   if(!url)return;
   try { await openExternal(url); }
-  catch {if(panel.matches(':popover-open')){notify('Maps couldn’t open.');position();}}
+  catch {if(isOpen()){notify('Maps couldn’t open.');position();}}
  };
  locate.hidden=!platform?.getLocation;
  locate.onclick=async()=>{
-  if(request||!canChange())return;
+  if(fixRequest||composing||!canChange())return;
   const pending={};
-  request=pending;
-  const isCurrent=()=>request===pending&&panel.matches(':popover-open')&&canChange();
+  fixRequest=pending;
+  const isCurrent=()=>fixRequest===pending&&isOpen()&&canChange();
   locate.setAttribute('aria-busy','true');
   locate.querySelector('span').textContent='Finding your location…';
   notify();
@@ -143,18 +262,24 @@ export function createCapturePlace({tools,row,id,platform,openExternal,canChange
    notify('Current location unavailable. Enter a place above.');
    position();
   } finally {
-   if(request===pending)retire();
+   if(fixRequest===pending)retire();
   }
  };
  panel.addEventListener('beforetoggle',event=>{
   const open=event.newState==='open';
   button.setAttribute('aria-expanded',String(open));
-  if(!open)retire();
+  if(!open){
+   retire();
+   search.cancel();
+   drawResults();
+   searchMessage();
+  }
  });
  panel.addEventListener('keydown',event=>{
-  if(event.key!=='Escape'||event.isComposing)return;
-  event.preventDefault();
+  if(event.key!=='Escape')return;
   event.stopPropagation();
+  if(event.isComposing||event.keyCode===229||composing)return;
+  event.preventDefault();
   close(true);
  });
  document.addEventListener('pointerdown',event=>{

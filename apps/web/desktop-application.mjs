@@ -62,7 +62,7 @@ function mountDesktopApplication({root,host}){
   ? `<button type="button" class="web-support-trigger" data-web-support aria-haspopup="dialog" aria-label="Help & support" title="Help & support">${icon('conversation',17)}<span>Help &amp; support</span></button>`
   : '';
  root.className='common-desktop-root';root.dataset.desktopApplication='';
- root.innerHTML=`<header class="topbar desktop-app-titlebar"><span class="native-window-space" aria-hidden="true"></span><button type="button" class="icon-button" id="sidebar-toggle" data-desktop-route="sidebar" aria-label="Toggle sidebar" aria-controls="workspace-sidebar">${icon('sidebar',18)}</button><span class="titlebar-drag"></span></header><main class="shell desktop-surface" data-capture-position="pinned">${desktopSidebar({navigation:'<div data-desktop-navigation></div>',contacts:'<div data-desktop-contacts></div>',footer:`${supportControl}<button type="button" id="accountButton" class="account-row" data-desktop-route="settings"${browserHost?'':' aria-label="Open Settings"'} title="${esc(email||name)}">${desktopAccountContents({email,name,status:mac?"":"Signed in",chevron:"right"})}${browserHost?'<span class="sr-only">Open Settings</span>':''}</button>`})}<div id="sidebar-resize" class="sidebar-resize" data-sidebar-resize role="separator" aria-label="Resize sidebar" aria-orientation="vertical" tabindex="0"></div><button id="sidebar-scrim" class="sidebar-scrim" type="button" aria-label="Close navigation"></button><div class="workspace card-main-frame"><section class="records-pane" aria-label="Notes" ${mac?'data-mac-notes':''}><div class="feed-column">${mac?'':'<div class="capture-dock">'}
+ root.innerHTML=`<header class="topbar desktop-app-titlebar"><span class="native-window-space" aria-hidden="true"></span><button type="button" class="icon-button" id="sidebar-toggle" data-desktop-route="sidebar" aria-label="Toggle sidebar" aria-controls="workspace-sidebar">${icon('sidebar',18)}</button><span class="titlebar-drag"></span></header><main class="shell desktop-surface" data-capture-position="pinned">${desktopSidebar({navigation:'<div data-desktop-navigation></div>',contacts:'<div data-desktop-contacts></div>',footer:`${supportControl}<button type="button" id="accountButton" class="account-row" data-desktop-route="settings"${browserHost?'':' aria-label="Open Settings"'} title="${esc(email||name)}">${desktopAccountContents({email,name,status:mac?"":"Signed in",chevron:"right"})}${browserHost?'<span class="sr-only">Open Settings</span>':''}</button>`})}<div id="sidebar-resize" class="sidebar-resize" data-sidebar-resize role="separator" aria-label="Resize sidebar" aria-orientation="vertical" tabindex="0"></div><button id="sidebar-scrim" class="sidebar-scrim" type="button" aria-label="Close navigation"></button><div class="workspace card-main-frame"><section class="records-pane" aria-label="Notes" ${mac?'data-mac-notes':''}>${mac?'':'<div class="feed-column"><div class="capture-dock">'}
   <header class="pane-header feed-heading">
    <div data-desktop-note-heading></div>
    <div class="desktop-notes-tools">
@@ -74,7 +74,7 @@ function mountDesktopApplication({root,host}){
    </div>
   </header>
   ${mac?`<header class="desktop-quick-heading" data-quick-note-heading hidden><h1>Quick note</h1>${host.onExpandQuickNote?'<button type="button" class="text-button" data-expand-quick-note>Expand workspace</button>':''}</header>`:''}
-  ${mac?'<div class="capture-dock">':''}
+  ${mac?'<div class="capture-dock" data-mac-notes-capture>':''}
   <div id="mac-note-search-slot"></div>
   ${mac?`<div class="mac-capture-rest">
    <button type="button" data-capture-rest aria-label="Write a note" aria-expanded="false" aria-controls="mac-note-composer"><span data-capture-rest-label>Write a note…</span></button>
@@ -83,13 +83,14 @@ function mountDesktopApplication({root,host}){
    <button type="button" class="mac-composer-close icon-button" aria-label="Close editor" title="Close editor">${icon('close',14)}</button>
    <div data-desktop-capture></div>
   </section><div data-mac-outbox></div>`:'<div data-desktop-capture></div>'}
- </div><div data-desktop-notes></div></div></section><section class="desktop-account-page" data-desktop-page hidden></section><section class="desktop-library" aria-label="Library" data-desktop-library hidden></section><section class="desktop-places" aria-label="Places" data-desktop-places hidden></section><section class="desktop-panels" aria-label="Spaces" data-desktop-panels hidden></section>${mac?'<section class="desktop-local-pane" data-desktop-local-pane hidden></section>':''}<div data-card-discussion-slot></div></div></main><p class="desktop-app-status" data-desktop-status role="status"></p>`;
+ </div>${mac?'<div data-mac-notes-scroll><div class="feed-column">':''}<div data-desktop-notes></div></div>${mac?'</div>':''}</section><section class="desktop-account-page" data-desktop-page hidden></section><section class="desktop-library" aria-label="Library" data-desktop-library hidden></section><section class="desktop-places" aria-label="Places" data-desktop-places hidden></section><section class="desktop-panels" aria-label="Spaces" data-desktop-panels hidden></section>${mac?'<section class="desktop-local-pane" data-desktop-local-pane hidden></section>':''}<div data-card-discussion-slot></div></div></main><p class="desktop-app-status" data-desktop-status role="status"></p>`;
  const shell=root.querySelector('.shell'),notesPane=root.querySelector('.records-pane'),pageRoot=root.querySelector('[data-desktop-page]'),libraryRoot=root.querySelector('[data-desktop-library]'),nav=root.querySelector('[data-desktop-navigation]'),contacts=root.querySelector('[data-desktop-contacts]');
  const localPane=root.querySelector('[data-desktop-local-pane]');
+ const notesScroll=notesPane.querySelector('[data-mac-notes-scroll]');
  const layout=createSidebarLayout({getIdentity:()=>owner,defaultWidth:mac?220:252});layout.attach(shell);
  const trash=createRecordTrash({request:host.request,getOwner:host.getIdentity,onDeleted:id=>notes.remove(id),onRestored:()=>notes.restored(),onError:report});
  const notesHost={...host,trash};
- const notes=createDesktopNotes({root:root.querySelector('[data-desktop-notes]'),titleRoot:root.querySelector('[data-desktop-note-heading]'),searchRoot:root.querySelector('.desktop-notes-search'),getDraftRoot:()=>root.querySelector('[data-inline-edit-drafts]'),host:notesHost,onDiscuss:source=>void open('conversation',{card:source}),onAskAI:query=>void open('conversation',{askNotes:query}),onReference:source=>workspace.reference(source),onDismissSearch:()=>leaveChatNotesSearch(true),onOriginal:(source,opener)=>{
+ const notes=createDesktopNotes({scrollPort:notesScroll,root:root.querySelector('[data-desktop-notes]'),titleRoot:root.querySelector('[data-desktop-note-heading]'),searchRoot:root.querySelector('.desktop-notes-search'),getDraftRoot:()=>root.querySelector('[data-inline-edit-drafts]'),host:notesHost,onDiscuss:source=>void open('conversation',{card:source}),onAskAI:query=>void open('conversation',{askNotes:query}),onReference:source=>workspace.reference(source),onDismissSearch:()=>leaveChatNotesSearch(true),onOriginal:(source,opener)=>{
   if(!mac)return void open('records',{source});
   const id=CSS.escape(source.record_id);
   const detail={source,restoreOnClose:notes.rememberReadingPosition(),resolveOpener:()=>{
@@ -118,7 +119,8 @@ function mountDesktopApplication({root,host}){
   await open('conversation',destination);
  }},onTagScope:tag=>{tags.state.scope=tag;renderNavigation();},onError:report});
  const notesRefresh=hasNotesSync?mountMacNotesRefresh({
-  scroller:notesPane.querySelector('[data-desktop-feed]'),button:notesPane.querySelector('[data-note-refresh]'),
+  scroller:notesScroll||notesPane.querySelector('[data-desktop-feed]'),gestureRegion:notesPane.querySelector('[data-desktop-feed]'),
+  indicatorRoot:notesPane.querySelector('[data-mac-notes-capture]'),button:notesPane.querySelector('[data-note-refresh]'),
   canRefresh:()=>current()&&!notesPane.hidden&&!quickNote&&!chatNotesSearch&&!document.querySelector(':modal,.desktop-note-filters:popover-open'),
   getScope:notes.scopeGeneration,sync:host.syncNotes,refresh:notes.refreshManually,keepTop:notes.keepRefreshAtTop,signal:events.signal,
  }):null;
@@ -127,7 +129,7 @@ function mountDesktopApplication({root,host}){
   void notes.saved(record,receipt);
   if(receipt?.scope!=='device')host.onSaved?.({record});
  };
- const capture=createDesktopCapture({capturePreferences,root:root.querySelector('[data-desktop-capture]'),draftRoot:root.querySelector('[data-desktop-drafts]'),outboxRoot:root.querySelector('[data-mac-outbox]')||undefined,host,onRecovered:mac?()=>void focusCapture().catch(report):undefined,onPending:records=>notes.pending(records),onSaved:onCaptureSaved,onCommitted:()=>{if(mac&&!quickNote&&capture.canCollapse())hideComposer();},onError:report});
+ const capture=createDesktopCapture({capturePreferences,docked:mac,root:root.querySelector('[data-desktop-capture]'),draftRoot:root.querySelector('[data-desktop-drafts]'),outboxRoot:root.querySelector('[data-mac-outbox]')||undefined,host,onEmptySave:mac?()=>{if(!quickNote)return closeComposer();}:undefined,onRecovered:mac?()=>void focusCapture().catch(report):undefined,onPending:records=>notes.pending(records),onSaved:onCaptureSaved,onCommitted:()=>{if(mac&&!quickNote&&capture.canCollapse())hideComposer();},onError:report});
  const composeButton=notesPane.querySelector('[data-mac-compose]'),composePanel=notesPane.querySelector('.mac-note-composer');
  const restButton=notesPane.querySelector('[data-capture-rest]');
  const restLabel=notesPane.querySelector('[data-capture-rest-label]');
@@ -184,6 +186,15 @@ function mountDesktopApplication({root,host}){
    void capture.startVoice().catch(report);
   },eventOptions);
   composePanel.querySelector('.mac-composer-close').addEventListener('click',()=>void closeComposer().catch(report),eventOptions);
+  // The rich editor can consume Escape before it bubbles. A blank writer has
+  // no writing suggestion to dismiss, so close it at the editor boundary.
+  composePanel.addEventListener('keydown',event=>{
+   if(quickNote||event.key!=='Escape'||event.isComposing||event.keyCode===229||event.defaultPrevented
+    ||composePanel.querySelector(':popover-open')||!capture.canCollapse())return;
+   event.preventDefault();
+   event.stopPropagation();
+   void closeComposer().catch(report);
+  },{capture:true,...eventOptions});
   const collapseEmpty=target=>{
    // Moving a card on the first pointer click can swallow its double-click.
    if(target.closest?.('[data-desktop-feed]'))return;

@@ -181,7 +181,8 @@ test('synthetic integrated Web ↔ Mac account workspace acceptance ('+engineNam
       const snapshots={web:await metrics(web),mac:await metrics(mac)};
       await writeFile(join(artifactRoot,'geometry-'+engineName+'-'+width+'.json'),JSON.stringify(snapshots,null,2));
       await Promise.all([web.screenshot({path:join(artifactRoot,'common-notes-'+engineName+'-'+width+'-web.png')}),mac.screenshot({path:join(artifactRoot,'common-notes-'+engineName+'-'+width+'-mac.png')})]);
-      for(const [host,limit] of [['web',744],['mac',768]]){
+      const limit=768;
+      for(const host of ['web','mac']){
         const snapshot=snapshots[host];
         const [paneX,,paneWidth]=snapshot['.records-pane'].rect;
         const [columnX,,columnWidth]=snapshot['.feed-heading'].rect;
@@ -190,11 +191,20 @@ test('synthetic integrated Web ↔ Mac account workspace acceptance ('+engineNam
         assert.ok(columnX>=paneX&&columnX+columnWidth<=paneX+paneWidth&&columnWidth<=limit,host+' reading column fits');
         assert.ok(Math.abs(captureX-columnX)<=1&&Math.abs(captureWidth-columnWidth)<=1,host+' capture follows the reading column');
         assert.ok(Math.abs(cardX-columnX)<=1&&Math.abs(cardWidth-columnWidth)<=1,host+' note follows the reading column');
+        const [top,inset,bottom]=snapshot['[data-record="'+note.id+'"]'].padding.split(' ').map(parseFloat);
+        assert.equal(top,12);
+        assert.ok(Math.abs(inset-Math.max(12,Math.min(cardWidth*.03,20)))<.05,host+' note padding follows its card width');
+        assert.equal(bottom,16);
         if(width===1440)assert.equal(columnWidth,limit);
       }
-      const webType=snapshots.web['[data-record="'+note.id+'"] .record-body'];
-      assert.equal(webType.fontSize,'16px');
-      assert.ok(Math.abs(parseFloat(webType.lineHeight)/16-1.68)<.01);
+      const cardKey='[data-record="'+note.id+'"]';
+      for (const field of ['border','borderWidth'])
+        assert.equal(snapshots.web[cardKey][field],snapshots.mac[cardKey][field],field+' is shared');
+      for(const host of ['web','mac']){
+        const body=snapshots[host][cardKey+' .record-body'];
+        assert.equal(body.fontSize,'15.5px');
+        assert.ok(Math.abs(parseFloat(body.lineHeight)/15.5-1.65)<.01);
+      }
     }
     await closeMacWriter();
     for(const page of [web,mac])await page.setViewportSize({width:1440,height:1000});

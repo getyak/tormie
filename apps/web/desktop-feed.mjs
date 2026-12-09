@@ -1,6 +1,8 @@
 import {compareRecordOrder,hasSortScope} from './record-order.mjs';
 const identityKey = value => value ? JSON.stringify([value.origin,value.userId,value.generation,value.workspaceKey]) : '';
 export const desktopScopeKey = ({query,tag,from,before,sort='newest'}) => JSON.stringify([query,tag,from,before,sort]);
+export const compareDesktopFeedOrder = (left,right,sort) =>
+ Number(left?.search_match==='spelling')-Number(right?.search_match==='spelling')||compareRecordOrder(left,right,sort);
 export const isUnfilteredDesktopScope = ({query,tag,from,before}) => !query&&!tag&&!from&&!before;
 const knownOutsideTag = (state,record) => !!state.tag&&Array.isArray(record.tags)&&
  !record.tags.some(tag=>tag===state.tag||tag.startsWith(state.tag+'/'));
@@ -41,8 +43,9 @@ export function idlePollAge(idleMs){
 }
 const empty = ({query='',tag='',from='',before='',sort='newest'}={}) => ({
  records:[], query, tag, from, before, sort, cursor:null, hasMore:false, total:null, loading:false,
- requestKind:null, error:'', failedAppend:false, pages:0, cached:false, attemptedAt:null, notesRevision:null,
+ requestKind:null, error:'', failedAppend:false, pages:0, cached:false, attemptedAt:null, notesRevision:null, searchStage:null, nextSearchStage:null,
 });
+const stageRecords = result => (result.records || []).map(record=>result.search_stage==='spelling'?{...record,search_match:'spelling'}:record);
 const verifiedRevision = result => !result.cached && typeof result.notes_revision === 'string' && /^[a-f0-9]{64}$/u.test(result.notes_revision)
  ? result.notes_revision : null;
 
@@ -87,8 +90,8 @@ export class DesktopFeed{
   return note && structuredClone(note);
  }
  summary(){
-  const {query, tag, from, before, sort, loading, requestKind, error, pages} = this.#ownedState();
-  return {query, tag, from, before, sort, loading, requestKind, error, pages};
+  const {query, tag, from, before, sort, loading, requestKind, error, pages, total, searchStage, nextSearchStage} = this.#ownedState();
+  return {query, tag, from, before, sort, loading, requestKind, error, pages, total, searchStage, nextSearchStage};
  }
  emit(){this.onChange(this.view());}
  current(serial,owner){
@@ -175,10 +178,12 @@ export class DesktopFeed{
    return result;
   };
   try{
-   if(kind==='initial'&&this.readLocal){
+   // Text filtering can scan the whole cache. Let the reader try the service
+   // first for search, with its existing device fallback when offline.
+   if(kind==='initial'&&this.readLocal&&!scope.query){
     const local=await this.readLocal(scope).catch(()=>null);
     if(!this.current(serial,owner))return 'retired';
-    if(local?.records?.length){
+    if(local?.records?.length&&hasSortScope(local,scope.sort)&&hasCaptureScope(local,scope)&&(!scope.tag||local.tag_scope===scope.tag)){
      this.state.records=mergeDesktopRecords(this.state.records,local.records);
      this.state.total=local.total??null;
      this.state.cursor=local.next_cursor??null;
@@ -209,20 +214,20 @@ export class DesktopFeed{
    }
    let revision=verifiedRevision(result);
    if(append&&revision!==this.state.notesRevision)revision=null;
-   let incoming=result.records||[],cursor=result.next_cursor??result.nextCursor??null,pages=1;
+   let incoming=stageRecords(result),cursor=result.next_cursor??result.nextCursor??null,pages=1;
    if(cursor&&cursor===scope.cursor)throw Error('Earlier notes could not be verified. Try again.');
    const cached=result.cached===true;
    if(refresh){
     const seen=new Set();
     const previous=this.state.records;
     const tail=previous.at(-1);
-    while(cursor&&(incoming.length<previous.length||compareRecordOrder(incoming.at(-1),tail,scope.sort)<0)){
+    while(cursor&&(incoming.length<previous.length||compareDesktopFeedOrder(incoming.at(-1),tail,scope.sort)<0)){
      if(seen.has(cursor))throw Error('Earlier notes could not be verified.');
      seen.add(cursor);
      result=await read(cursor);
      if(!this.current(serial,owner))return 'retired';
      if(verifiedRevision(result)!==revision)revision=null;
-     incoming=mergeDesktopRecords(incoming,[...incoming,...(result.records||[])]);
+     incoming=mergeDesktopRecords(incoming,[...incoming,...stageRecords(result)]);
      cursor=result.next_cursor??result.nextCursor??null;
      pages++;
     }
@@ -249,6 +254,8 @@ export class DesktopFeed{
     }
    }
    this.state.total=result.total??null;
+   this.state.searchStage=result.search_stage??null;
+   this.state.nextSearchStage=result.next_search_stage??null;
    this.state.notesRevision=writes.size?null:revision;
    this.state.cached=cached;
    this.state.error='';
@@ -275,7 +282,11 @@ export class DesktopFeed{
      this.refreshQueued=false;
      void this.refresh({background:true});
     }
-    if(!this.state.error&&this.state.hasMore)this.prefetch();
+    if(!this.state.error&&this.state.hasMore){
+     if(this.state.searchStage==='exact'&&this.state.nextSearchStage==='spelling'){
+      queueMicrotask(()=>{if(this.current(serial,owner))void this.next();});
+     }else this.prefetch();
+    }
    }
   }
  }

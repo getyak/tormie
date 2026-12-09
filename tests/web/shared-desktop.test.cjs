@@ -25,14 +25,14 @@ test('closing the shared menu restores polling eligibility and its source window
 test('shared sidebar opener exposes drawer state and keeps focus visible across a real width crossing',async t=>{const {page}=await workspace(t,{count:1,viewport:{width:390,height:844}});const toggle=page.getByRole('button',{name:'Toggle sidebar',exact:true});assert.equal(await toggle.getAttribute('aria-expanded'),'false');await toggle.click();assert.equal(await toggle.getAttribute('aria-expanded'),'true');await page.locator('[data-card-nav="records"]').focus();await page.setViewportSize({width:1200,height:900});await page.waitForFunction(()=>document.querySelector('.shell').dataset.sidebarMode==='desktop');await page.setViewportSize({width:390,height:844});await page.waitForFunction(()=>document.querySelector('.shell').dataset.sidebarState==='closed');assert.equal(await page.evaluate(()=>!!document.activeElement?.getClientRects().length),true);});
 test('the shared full-note entrance keeps its mounted action after entering Notes',async t=>{const {page}=await workspace(t,{count:1});await page.route('**/api/v1/config',route=>route.fulfill({json:{auth:{providers:{email:true},identity_policy:'email-scoped-v1'},capabilities:{shared_workspace:true,agent_module:true,agent_space:true,identity_context:true,record_tags:true}}}));await page.reload();await page.locator('[data-record]').waitFor();await page.locator('[data-card-nav="records"]').click();await page.getByRole('button',{name:'Write a note',exact:true}).click();await page.locator('.desktop-workspace-dialog[data-workspace-kind="capture"]').waitFor();});
 
-test('Return closes an unchanged inline edit without creating a note version', async t => {
+test('Return inserts a line and Command-Return closes an unchanged inline edit without creating a version', async t => {
   const {page, records, calls} = await workspace(t, {count: 1});
   const {id, text, version} = records[0];
   const card = page.locator('[data-record]');
   const edit = card.getByRole('textbox', {name: 'Edit note', exact: true});
   await card.locator('.record-body').dblclick();
   await page.waitForFunction(() => document.querySelector('[data-inline-editor] textarea')?.readOnly === false);
-  await edit.press('Enter');
+  await edit.press('Meta+Enter');
   await edit.waitFor({state: 'detached'});
   await card.locator('.record-body').dblclick();
   await page.waitForFunction(() => document.querySelector('[data-inline-editor] textarea')?.readOnly === false);
@@ -44,8 +44,8 @@ test('Return closes an unchanged inline edit without creating a note version', a
     return input.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', cancelable: true}));
   });
   assert.equal(confirmationReachedInput, true);
-  await edit.press('End');
-  await edit.press('Shift+Enter');
+  await edit.evaluate(input => input.setSelectionRange(input.value.length, input.value.length));
+  await edit.press('Enter');
   assert.equal(await edit.inputValue(), text + '\n');
   await edit.press('Enter');
   assert.equal(await edit.inputValue(), text + '\n\n');

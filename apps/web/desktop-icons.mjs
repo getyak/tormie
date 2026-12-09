@@ -32,6 +32,8 @@ const paths = {
   currentLocation: '<circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="2" fill="currentColor" stroke="none"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3"/>',
   pin: '<path d="m16 3 5 5-4 1-4 6-4 1-1-4 6-4 2-5ZM8 16l-5 5"/>',
   records: '<rect x="5" y="3" width="14" height="18" rx="2"/><path d="M8 7h8M8 11h8M8 15h5"/>',
+  bulletList: '<path d="M9 5h12M9 12h12M9 19h12"/><circle cx="4" cy="5" r=".8" fill="currentColor"/><circle cx="4" cy="12" r=".8" fill="currentColor"/><circle cx="4" cy="19" r=".8" fill="currentColor"/>',
+  numberedList: '<path d="M10 5h11M10 12h11M10 19h11M3 4l2-1v4M3 7h4M3 11a2 2 0 0 1 4 0l-4 3h4M3 17h4l-2 2a2 2 0 1 1-2 2"/>',
   insight: '<path d="M12 3.5c0 5.1-3.4 8.5-8.5 8.5 5.1 0 8.5 3.4 8.5 8.5 0-5.1 3.4-8.5 8.5-8.5-5.1 0-8.5-3.4-8.5-8.5Z"/>',
   agents: '<path d="M12 2c0 7-3 10-10 10 7 0 10 3 10 10 0-7 3-10 10-10-7 0-10-3-10-10Z"/>',
   activity: '<path d="M5 21V13M10 21V9M15 21V4M20 21V1"/>',

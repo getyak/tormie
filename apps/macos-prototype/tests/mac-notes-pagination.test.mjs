@@ -35,7 +35,7 @@ for(const engine of [chromium,webkit])test(`${engine.name()}: reaching the end d
       return route.fulfill({json:{records:records.slice(start,start+size),tag_scope:params.get('tag')||null,next_cursor:start+size<TOTAL?String(start+size):null,total:TOTAL}});
     }});
   await page.locator('.records-list [data-record]').first().waitFor();
-  const scroller=page.locator('[data-desktop-feed]');
+  const scroller=page.locator('[data-mac-notes-scroll]');
   await scroller.evaluate(node=>{node.scrollTop=node.scrollHeight;});
   await page.waitForFunction(()=>document.querySelectorAll('.records-list > [data-record]').length===50,{timeout:8000}).catch(()=>{});
   await page.waitForTimeout(200);

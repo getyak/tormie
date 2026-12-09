@@ -101,15 +101,20 @@ export function photonPlaces(response) {
   return response.features.slice(0, 20).flatMap(feature => {
     const properties = feature?.properties ?? {};
     const { osm_type, osm_id } = properties;
-    const label = placeText(properties.name);
+    const street = placeText(properties.street);
+    const number = placeText(properties.housenumber);
+    const address = street && number ? number + ' ' + street : '';
+    const label = placeText(properties.name || address);
     const { latitude, longitude } = placeCoordinates(feature?.geometry?.coordinates?.[1], feature?.geometry?.coordinates?.[0]);
     if (!label || latitude === null || !['N', 'W', 'R'].includes(osm_type) || !Number.isSafeInteger(osm_id) || osm_id < 1) return [];
     const id = 'osm:' + osm_type + osm_id;
     const featured = featuredOSM.get(id);
     if (featured) return [featured];
     const category = placeText(properties.osm_value || properties.type, 50).replace(/_/g, ' ') || 'Place';
-    const detail = [...new Set([properties.city || properties.county, properties.state, properties.country].map(value => placeText(value)).filter(value => value && value !== label))].join(', ');
-    const aliases = [properties.name, ...Object.entries(properties).filter(([key]) => /^name:[a-z-]+$/i.test(key)).map(([, value]) => value)];
+    const detail = placeText([...new Set([address, properties.district, properties.city || properties.county, properties.state, properties.country]
+      .map(value => placeText(value)).filter(value => value && value !== label))].join(', '), 180);
+    const municipalName = ['city', 'state'].includes(category) && /^\p{Script=Han}{2,}市$/u.test(label) ? label.slice(0, -1) : '';
+    const aliases = [label, municipalName, ...Object.entries(properties).filter(([key]) => /^name:[a-z-]+$/i.test(key)).map(([, value]) => value)];
     return [{ id, label, detail, category, latitude, longitude, aliases: [...new Set(aliases.map(value => placeText(value)).filter(Boolean))].slice(0, 20),
       precision: areaCategories.has(properties.osm_value) || areaCategories.has(properties.type) ? 'area' : 'place',
       source: 'openstreetmap' }];
@@ -200,7 +205,8 @@ export class PublicPlaceSearch {
     const url = new URL(this.endpoint);
     url.searchParams.set('q', query);
     url.searchParams.set('limit', '12');
-    if (language) url.searchParams.set('lang', language);
+    // The header lets Photon fall back to local names when a language is not indexed.
+    const photonLanguage = language || (/^[\x20-\x7e]+$/u.test(query) ? 'en' : '');
     const run = async () => {
       try {
         const delay = this.#notBefore - Date.now();
@@ -214,7 +220,9 @@ export class PublicPlaceSearch {
           signal: deadline, redirect: 'error',
           headers: { Accept: 'application/json', 'User-Agent': 'Tormie Places/1.0 (https://tormie.com/)' }
         };
-        const response = await this.fetch(url, { ...options, signal: AbortSignal.any([deadline, AbortSignal.timeout(3200)]) })
+        const response = await this.fetch(url, { ...options,
+          headers: { ...options.headers, ...(photonLanguage ? { 'Accept-Language': photonLanguage } : {}) },
+          signal: AbortSignal.any([deadline, AbortSignal.timeout(3200)]) })
           .catch(() => null);
         if (response?.status === 429) {
           const retry = Number(response.headers.get('retry-after'));
