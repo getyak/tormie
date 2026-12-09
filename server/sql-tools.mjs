@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
-import { realpathSync, statSync } from 'node:fs';
-import { isAbsolute, resolve, sep } from 'node:path';
+import { accessSync, closeSync, constants, existsSync, openSync, readSync, realpathSync, statSync } from 'node:fs';
+import { dirname, isAbsolute, resolve, sep } from 'node:path';
 import { canonicalJSON } from './connection-catalog.mjs';
 import { fail, sha, validateID } from './store.mjs';
 
@@ -17,6 +17,45 @@ export const SQL_TOOL_DEFINITIONS = [{
   inputSchema: { type: 'object', properties: { project: { type: 'string', maxLength: 120 }, limit: { type: 'integer', minimum: 1, maximum: 20 } }, required: ['project'], additionalProperties: false },
   sql: 'SELECT title, url, note FROM project_references WHERE project = ? ORDER BY updated_at DESC LIMIT ?'
 }];
+
+/** The first bytes of a database file: the magic that proves it is SQLite and
+ * the format version that says whether it needs WAL sidecar files. */
+function header(path) {
+  try {
+    const fd = openSync(path, 'r');
+    const bytes = Buffer.alloc(20);
+    const read = readSync(fd, bytes, 0, 20, 0);
+    closeSync(fd);
+    return read >= 20 ? bytes : null;
+  } catch { return null; }
+}
+const isSQLite = bytes => !!bytes && bytes.subarray(0, 15).toString('latin1') === 'SQLite format 3';
+const usesWAL = bytes => isSQLite(bytes) && bytes[18] === 2 && bytes[19] === 2;
+
+/** Opening a file that is not a database succeeds and only fails at the first
+ * statement, so the header is checked before any query is prepared. */
+function sourceProblem(path) {
+  if (!existsSync(path)) return 'That database file is no longer at its saved path.';
+  const bytes = header(path);
+  return bytes && !isSQLite(bytes) ? 'That file is not a SQLite database.' : null;
+}
+
+/** Why this source cannot serve a read-only query, or null when the error
+ * says nothing about the source itself. A WAL database needs its sidecar
+ * files, which a folder this service cannot write beside it cannot provide,
+ * and SQLite reports that only once a statement reads the schema. */
+function sourceFailure(path, error) {
+  const early = sourceProblem(path);
+  if (early) return { message: early, retryable: false };
+  const primary = Number(error?.errcode) & 0xff;
+  if (primary === 5 || primary === 6) return { message: 'That database is locked by another process. Try again in a moment.', retryable: true };
+  if ((primary === 8 || primary === 14) && usesWAL(header(path))) {
+    let writable = true;
+    try { accessSync(dirname(path), constants.W_OK); } catch { writable = false; }
+    if (!writable) return { message: 'This database uses WAL and its folder is not writable. Switch it to rollback journal mode or let this service write beside it.', retryable: false };
+  }
+  return null;
+}
 
 export function createSqlTools({ store, capabilities, directory }) {
   const db = store.db;
@@ -75,9 +114,14 @@ export function createSqlTools({ store, capabilities, directory }) {
       const expires = new Date(Date.now() + 600000).toISOString();
       const write = (status, result) => db.prepare("INSERT INTO connection_calls(id,user_id,agent_id,connection_id,session_hash,origin,name,arguments,sources,review,generation,schema_hash,grant_revision,status,created_at,expires_at,result,prepare_key,input_hash,remote_binding) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
         .run(callID, user, agent, id, session_hash, origin, name, JSON.stringify({ project, limit }), '[]', null, 1, schemaHash, grant?.revision ?? 0, status, stamp(), expires, result ? JSON.stringify(result) : null, randomUUID(), sha(canonicalJSON({ name, arguments: { project, limit } })), null);
+      const unusable = sourceProblem(row.path);
+      if (unusable) fail(409, 'sql_source_unavailable', unusable);
       let handle;
       try { handle = new DatabaseSync(row.path, { readOnly: true }); }
-      catch { fail(409, 'sql_source_unavailable', 'That database could not be opened read-only.'); }
+      catch (error) {
+        const problem = sourceFailure(row.path, error) ?? { message: 'That database could not be opened read-only.', retryable: false };
+        fail(409, 'sql_source_unavailable', problem.message, problem.retryable);
+      }
       try {
         const rows = handle.prepare(definition.sql).all(project, limit).slice(0, 20).map(item => ({
           title: String(item.title ?? '').slice(0, 200), url: String(item.url ?? '').slice(0, 2048), note: String(item.note ?? '').slice(0, 600)
@@ -86,8 +130,10 @@ export function createSqlTools({ store, capabilities, directory }) {
         write('complete', result);
         return { call_id: callID, result };
       } catch (error) {
+        const problem = sourceFailure(row.path, error);
+        if (problem) fail(409, 'sql_source_unavailable', problem.message, problem.retryable);
         write('failed', null);
-        fail(502, 'sql_query_failed', 'The named query could not run against this source.');
+        fail(502, 'sql_query_failed', /no such table/i.test(String(error?.message)) ? 'That database has no project_references table for this named query.' : 'The named query could not run against this source.');
       } finally { handle.close(); }
     }
   };

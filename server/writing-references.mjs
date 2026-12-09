@@ -78,7 +78,7 @@ export function createWritingReferences({ store, agents, connections, capabiliti
       const chosen = candidates.map(connection => ({ connection, tool: toolFor(connection) })).find(candidate => candidate.tool);
       // The same entry can be backed by a named query over a separate read-only
       // database when the Agent has no repository documentation tool.
-      const sql = !chosen && sqlTools ? manifest.connections.find(connection => connection.status === 'connected' && connection.kind === 'sql' && connection.tools.some(tool => tool.name === 'list_project_references')) : null;
+      const sql = !chosen && sqlTools ? manifest.connections.find(connection => connection.status === 'connected' && connection.kind === 'sql' && (!input.connection_id || connection.id === input.connection_id) && connection.tools.some(tool => tool.name === 'list_project_references')) : null;
       if (!chosen && !sql) fail(409, 'reference_tool_unavailable', 'This Agent has no granted repository documentation tool. Choose one in Connections & Skills.');
 
       let receipt, material, sources, source;

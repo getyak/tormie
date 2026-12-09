@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { accessSync, chmodSync, constants, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
@@ -199,6 +199,71 @@ test('a source inside this service store, a relative path or an ungranted query 
   const ungranted = await f.req('POST', '/writing/references', { repository: 'owner/repo', draft });
   assert.equal(ungranted.status, 409);
   assert.equal(ungranted.data.error.code, 'reference_tool_unavailable');
+});
+
+test('a named source is the one that runs, and a source that cannot be opened read-only says why', async t => {
+  const f = await fixture(t);
+  const external = mkdtempSync(join(tmpdir(), 'tormie-sql-source-'));
+  t.after(() => { chmodSync(external, 0o755); rmSync(external, { recursive: true, force: true }); });
+  const make = (name, pragma) => {
+    const file = join(external, name);
+    const handle = new DatabaseSync(file);
+    if (pragma) handle.exec(pragma);
+    handle.exec('CREATE TABLE project_references(project TEXT, title TEXT, url TEXT, note TEXT, updated_at TEXT)');
+    handle.prepare('INSERT INTO project_references VALUES(?,?,?,?,?)').run('owner/repo', 'Row', 'https://example.com/row', 'Synthetic note', '2026-01-01T00:00:00Z');
+    handle.close();
+    return file;
+  };
+  // The unusable sources are saved first, so an unnamed pick would take one.
+  const text = join(external, 'notes.txt');
+  writeFileSync(text, 'This is not a database.');
+  const wal = make('wal.sqlite', 'PRAGMA journal_mode=WAL');
+  const ready = make('ready.sqlite');
+  const bare = join(external, 'bare.sqlite');
+  const other = new DatabaseSync(bare);
+  other.exec('CREATE TABLE unrelated(id TEXT)');
+  other.close();
+  const sources = {};
+  for (const [key, path] of [['text', text], ['wal', wal], ['bare', bare], ['ready', ready]]) {
+    const created = await f.req('POST', '/sql-sources', { name: key, path });
+    assert.equal(created.status, 201);
+    sources[key] = created.data.source.id;
+  }
+  const library = (await f.req('GET', '/capability-library')).data.library;
+  const tool = library.connections.find(item => item.id === sources.ready).tools.find(item => item.name === 'list_project_references');
+  const current = (await f.req('GET', '/agents/tormie/capabilities')).data;
+  const saved = await f.req('PATCH', '/agents/tormie/capabilities', {
+    expected_revision: current.revision, mode: 'custom',
+    setup: { connections: Object.values(sources).map(id => ({ id, tools: ['list_project_references'], autoApprovedTools: [], schemaHashes: { list_project_references: tool.schemaHash } })), skills: [], links: [] }
+  });
+  assert.equal(saved.status, 200);
+
+  const found = await f.req('POST', '/writing/references', { repository: 'owner/repo', draft, connection_id: sources.ready });
+  assert.equal(found.status, 200);
+  assert.equal(found.data.receipts[0].connection_id, sources.ready);
+
+  const notDatabase = await f.req('POST', '/writing/references', { repository: 'owner/repo', draft, connection_id: sources.text });
+  assert.equal(notDatabase.status, 409);
+  assert.equal(notDatabase.data.error.code, 'sql_source_unavailable');
+  assert.match(notDatabase.data.error.message, /not a SQLite database/);
+
+  const noTable = await f.req('POST', '/writing/references', { repository: 'owner/repo', draft, connection_id: sources.bare });
+  assert.equal(noTable.status, 502);
+  assert.equal(noTable.data.error.code, 'sql_query_failed');
+  assert.match(noTable.data.error.message, /no project_references table/);
+
+  rmSync(ready);
+  const missing = await f.req('POST', '/writing/references', { repository: 'owner/repo', draft, connection_id: sources.ready });
+  assert.equal(missing.status, 409);
+  assert.match(missing.data.error.message, /no longer at its saved path/);
+
+  // A WAL source needs its sidecar files, which a folder this service cannot
+  // write beside it cannot provide. A privileged runner can always write.
+  const canLock = () => { try { accessSync(external, constants.W_OK); return true; } catch { return false; } };
+  if (canLock()) { chmodSync(external, 0o555); if (canLock()) { chmodSync(external, 0o755); t.diagnostic('the source folder stays writable here, so the WAL reason is not exercised'); return; } }
+  const locked = await f.req('POST', '/writing/references', { repository: 'owner/repo', draft, connection_id: sources.wal });
+  assert.equal(locked.status, 409);
+  assert.match(locked.data.error.message, /uses WAL/);
 });
 
 test('a selected Skill that cannot run is reported instead of being used', async t => {
