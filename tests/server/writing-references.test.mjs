@@ -306,6 +306,8 @@ test('a search from an origin this service would refuse records no receipt', asy
     assert.equal(refused.status, 400);
     assert.equal(refused.data.error.code, 'invalid_origin');
     assert.match(refused.data.error.message, /HTTPS/);
+    // The reason names this entry rather than an OAuth flow.
+    assert.doesNotMatch(refused.data.error.message, /OAuth/);
   } finally {
     if (context === undefined) delete process.env.NODE_TEST_CONTEXT; else process.env.NODE_TEST_CONTEXT = context;
   }
