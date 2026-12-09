@@ -44,13 +44,13 @@ export class RemoteAgentChat {
  }
  hasHostWork(user,host){return !!this.store.db.prepare("SELECT 1 FROM remote_chat_tasks t JOIN collaboration_hosts h ON h.id=t.host_id WHERE t.user_id=? AND COALESCE(h.installation_id,h.id)=? AND (t.status IN ('queued','running') OR t.stop_requested=1)").get(user,this.hosts.installation(user,host));}
  contact(user,binding){const contact=this.hosts.list(user).find(item=>item.location==='mac'&&item.host_id===binding.host_id&&item.agent_id===binding.local_agent_id);return contact?{...contact,status:contact.chat_status||contact.status}:undefined;}
- send(user,session,input,origin,{defaultToPrimary=false,acceptWhileReplying=false}={}){
+ send(user,session,input,origin,{defaultToPrimary=false,acceptWhileReplying=false,noteResearchScope}={}){
   this.store.privacy?.require(user,'ai_processing');
   this.hosts.session(user,session);
   const binding=this.binding(user,input.agent_id);if(!binding)fail(404,'not_found','Agent not found.');
   const contact=this.contact(user,binding);
   const activeChat=this.hasHostWork(user,binding.host_id);
-  if(contact?.status==='unavailable'&&contact.chat_ready===false)fail(409,'remote_chat_unavailable','This Mac Agent is unavailable for phone conversations with its current setup. Review it on the Mac.');
+  if(contact?.status==='unavailable'&&contact.chat_ready===false)fail(409,'remote_chat_unavailable','This Mac Agent is unavailable for shared Chat with its current setup. Review it on the Mac.');
   if(contact?.status!=='online' && !(acceptWhileReplying && activeChat && contact?.status==='busy'))fail(409,contact?.status==='busy'?'host_busy':'host_offline',contact?.status==='busy'?'This Mac Agent is busy. Try again when it finishes.':'Open Tormie on your Mac to send this message.');
   if((!acceptWhileReplying && activeChat)||this.hosts.hostWork(user,binding.host_id)||this.hosts.remoteSettings?.hasHostWork(user,binding.host_id))fail(409,'host_busy','This Mac is finishing another request.');
   if(acceptWhileReplying && this.store.db.prepare("SELECT count(*) AS count FROM remote_chat_tasks WHERE user_id=? AND status IN ('queued','running','suspended')").get(user).count >= (this.runs.config?.ai?.max_pending_per_user || 16))
@@ -75,7 +75,8 @@ export class RemoteAgentChat {
   if(!acceptWhileReplying)this.agents.assertConversationIdle(user,conversation.id);
   const admitted={agent_id:input.agent_id,workspace_history_authorized:true,...(this.capabilities?{capability_manifest:this.capabilities.resolve(user,input.agent_id)}:{}),context_revision:state.revision,context_anchor:state.anchor,selected_sources:state.sources,excluded_sources:state.excluded_sources,excluded_conversations:state.excluded_conversations,
    conversation_tool_grant:this.runs.conversationTools.snapshot(user,input.agent_id),daily_feedback_filter:conversation.is_primary===1};
-  const history=this.history(user,conversation.id,null,admitted);
+  const history=noteResearchScope?[]:this.history(user,conversation.id,null,admitted);
+  if(noteResearchScope)Object.assign(admitted,{note_research:true,note_research_scope:noteResearchScope});
   const reply=input.reply_to_message_id?this.runs.conversationTools.evidence.reply(user,conversation.id,input.reply_to_message_id,undefined,admitted):null;
   if(reply){admitted.reply_to_message_id=reply.target_id;this.appendQuote(user,admitted,history,reply);}
   const message=this.store.insertMessage(user,{...input,conversation_id:conversation.id,sources},'user',reply);
@@ -86,7 +87,7 @@ export class RemoteAgentChat {
   const messageSequence=Number(this.store.db.prepare('SELECT rowid AS seq FROM messages WHERE id=? AND user_id=?').get(message.id,user).seq);
   const frozenTools=this.tools?.freeze(user,input.agent_id,admittedSources);
   const runInput={...admitted,...(this.store.privacy?{privacy_disclosure_version:this.store.privacy.disclosure().version}:{}),capability_provenance_version:1,message_id:message.id,message_sequence:messageSequence,agent_id:input.agent_id,agent_name:contact.name||binding.name,remote_chat:true,...(acceptWhileReplying?{continuous_chat:true}:{}),remote_retry_safe:true,remote_task_id:id,sources,tool_session_hash:session,...(origin?{tool_origin:origin}:{}),...(frozenTools?{remote_tool_grant:frozenTools,...(frozenTools.capability_manifest?{capability_manifest:frozenTools.capability_manifest}:{})}:{})};
-  const workspaceSelection=this.runs.freezeWorkspace(user,input.agent_id,owned,state,{purpose:'remote_chat',mac:true,journal:true});
+  const workspaceSelection=noteResearchScope?null:this.runs.freezeWorkspace(user,input.agent_id,owned,state,{purpose:'remote_chat',mac:true,journal:true});
   if(workspaceSelection)Object.assign(runInput,{workspace_selection:workspaceSelection,space_sources_authorized:true,workspace_source_ceiling:sources.map(excerpt)});
   this.store.db.prepare("INSERT INTO runs(id,user_id,conversation_id,kind,input,status,created_at,updated_at) VALUES(?,?,?,'conversation',?,'waiting_for_agent',?,?)").run(runID,user,conversation.id,JSON.stringify(runInput),stamp,stamp);
   this.store.db.prepare("INSERT INTO remote_chat_tasks(id,user_id,session_hash,host_id,local_agent_id,revision,agent_id,run_id,payload,status,deadline_at,created_at) VALUES(?,?,?,?,?,?,?,?,?,'queued',?,?)").run(id,user,session,binding.host_id,binding.local_agent_id,contact.revision,input.agent_id,runID,JSON.stringify(payload),this.now()+300000,stamp);
@@ -297,7 +298,7 @@ export class RemoteAgentChat {
    const run=this.runs.owned(user,row.run_id);
    if(this.store.db.prepare("SELECT 1 FROM runs WHERE user_id=? AND conversation_id=? AND id!=? AND (status IN ('running','awaiting_approval') OR (status IN ('pending','waiting_for_agent') AND rowid<(SELECT rowid FROM runs WHERE id=?))) LIMIT 1").get(user,run.conversation_id,run.id,run.id))return {task:null};
    const input=JSON.parse(run.input);
-   if(Number.isSafeInteger(input.message_sequence)&&(input.continuous_chat||this.agents.isSharedConversation(user,run.conversation_id))){
+   if(!input.note_research_scope&&Number.isSafeInteger(input.message_sequence)&&(input.continuous_chat||this.agents.isSharedConversation(user,run.conversation_id))){
     const history=this.history(user,run.conversation_id,run);
     if(input.reply_to_message_id){
      const admitted=JSON.parse(this.runs.owned(user,run.id).input);

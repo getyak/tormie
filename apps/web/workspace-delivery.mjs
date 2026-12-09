@@ -222,8 +222,11 @@ export function WorkspaceDelivery({ drafts, request, getIdentity, supportsTypedR
         throw fail('typed_reply_unsupported','This service cannot continue from a card reply in Main. Your original delivery is kept.');
       if (item.body.note_edit_target && config?.capabilities?.note_edit_proposals !== true)
         throw fail('note_edit_unsupported', 'This service cannot request a note update. Your draft is kept.');
-      if (item.body.note_research_scope && config?.capabilities?.note_research_scope !== true)
-        throw fail('note_research_scope_unsupported', 'Update the service to analyze this Notes search. Your draft is kept.');
+      if (item.body.note_research_scope) {
+        const macResearch=item.body.agent_id && item.body.agent_id!=='tormie';
+        if(config?.capabilities?.note_research_scope!==true || (macResearch && config.capabilities.remote_note_research_scope!==true))
+          throw fail('note_research_scope_unsupported', 'Update the service to analyze this Notes search. Your draft is kept.');
+      }
       if (item.body.analyze_card_images && config?.capabilities?.card_vision !== true)
         throw fail('card_vision_unsupported', 'Use a vision-capable service to inspect these saved card images. Your draft is kept.');
       if (item.body.include_card_text_layers && config?.capabilities?.card_text_layers !== true)

@@ -85,9 +85,9 @@ async function fixture(t,engine,{enableAI=false,provider,providerTimeout=5000,ma
  }
  return {page,context,app,user,capture,origin};
 }
-async function openAgent(page){
+async function openAgent(page,heading='With Tormie'){
  await page.locator('#sidebar-nav-conversation').click();
- await page.getByRole('heading',{name:'With Tormie',exact:true}).waitFor();
+ await page.getByRole('heading',{name:heading,exact:true}).waitFor();
  await page.waitForFunction(()=>document.querySelector('.conversation-composer textarea')?.matches(':enabled'));
 }
 test('Mac account Chat passes both directory scopes through its signed-in bridge',async t=>{
@@ -97,7 +97,7 @@ test('Mac account Chat passes both directory scopes through its signed-in bridge
  const card=app.agents.contexts.card(user.id,'tormie',{record_id:note.id,version:1},'card','Synthetic Mac note discussion');
  app.store.insertMessage(user.id,{conversation_id:topic.id,text:'Synthetic chat'},'user');
  app.store.insertMessage(user.id,{conversation_id:card.id,text:'Synthetic discussion'},'user');
- await openAgent(page);
+ await openAgent(page,'Chat');
  const drawer=page.locator('.conversation-directory');
  const ordinary=drawer.getByRole('button',{name:topic.title,exact:true});
  const discussion=drawer.getByRole('button',{name:card.title,exact:true});
@@ -107,6 +107,50 @@ test('Mac account Chat passes both directory scopes through its signed-in bridge
  await drawer.getByRole('button',{name:'Note discussions',exact:true}).click();
  await discussion.waitFor();
  assert.equal(await ordinary.count(),0);
+});
+
+test('Mac Notes search opens from a note discussion without losing its draft',async t=>{
+ const {page}=await fixture(t,webkit,{mac:true,needCapture:false});
+ await page.getByRole('button',{name:'Discuss with AI',exact:true}).first().press('Enter');
+ const pane=page.getByRole('dialog',{name:'Note discussion',exact:true});
+ const message=pane.getByRole('textbox',{name:'Message',exact:true});
+ await message.fill('A synthetic unsent reply');
+ await message.evaluate(input=>{window.originalDiscussionInput=input;});
+ const search=page.getByRole('searchbox',{name:'Search Notes',exact:true});
+ await page.evaluate(()=>{document.documentElement.dataset.nativeNoteActions='';});
+ await message.press('Meta+k');
+ await page.waitForFunction(()=>document.activeElement?.getAttribute('aria-label')==='Search Notes');
+ assert.equal(await search.evaluate(input=>getComputedStyle(input.closest('.desktop-notes-search')).clipPath),'none');
+ await search.press('Escape');
+ assert.equal(await message.evaluate(input=>input===window.originalDiscussionInput&&document.activeElement===input),true);
+ assert.equal(await message.inputValue(),'A synthetic unsent reply');
+ assert.equal(await pane.isVisible(),true);
+});
+
+test('Mac note discussion loads history while responder discovery is slow and opens activity on request',async t=>{
+ const {page,app,user}=await fixture(t,webkit,{mac:true,needCapture:false});
+ const card=page.locator('[data-record]').first();
+ const recordID=await card.getAttribute('data-record');
+ const conversation=app.agents.contexts.card(user.id,'tormie',{record_id:recordID,version:1},'card','Synthetic discussion');
+ app.store.insertMessage(user.id,{conversation_id:conversation.id,text:'Synthetic saved discussion history'},'user');
+ app.store.insertMessage(user.id,{conversation_id:conversation.id,text:'The original remains available from the note icon in the toolbar. You can continue this discussion while browsing Notes.',agent_id:'tormie'},'assistant');
+ let release;
+ const slowContacts=new Promise(resolve=>{release=resolve;});
+ t.after(()=>release());
+ await page.route(/\/api\/shared\/(?:conversation-agents|agents)(?:\?|$)/,async route=>{await slowContacts;await route.continue();});
+ await card.getByRole('button',{name:'Discuss with AI',exact:true}).press('Enter');
+ const pane=page.getByRole('dialog',{name:'Note discussion',exact:true});
+ await pane.getByText('Synthetic saved discussion history',{exact:true}).waitFor({timeout:5000});
+ const message=pane.getByRole('textbox',{name:'Message',exact:true});
+ await message.fill('A draft while the responder list loads');
+ assert.equal(await pane.getByRole('button',{name:'Send',exact:true}).isDisabled(),true);
+ release();
+ await pane.getByRole('button',{name:'Send',exact:true}).waitFor();
+ await page.waitForFunction(()=>!document.querySelector('.card-discussion-pane button[aria-label="Send"]').disabled);
+ if(process.env.TORMIE_UI_EVIDENCE_DIR)await page.screenshot({path:join(process.env.TORMIE_UI_EVIDENCE_DIR,'mac-note-discussion.png')});
+ await pane.getByLabel('More',{exact:true}).click();
+ await pane.getByRole('button',{name:'Activity',exact:true}).click();
+ await pane.getByRole('heading',{name:'Discussion activity',exact:true}).waitFor();
 });
 
 for(const engine of [chromium,webkit]){
@@ -230,6 +274,7 @@ for(const [engine,mac] of [[chromium,false],[webkit,true]]){
   assert.equal(await cards.count(),20);
   await open();
   await pane.getByRole('textbox',{name:'Message',exact:true}).fill('Explain these architecture decisions.');
+  assert.equal(await pane.getByRole('button',{name:'Remove search scope',exact:true}).isVisible(),true);
   await pane.getByRole('button',{name:'Send',exact:true}).click();
   await links.nth(1).waitFor({state:'attached'});
   const expected=app.store.validateSources(user.id,records.map(record=>({record_id:record.id,version:1})))

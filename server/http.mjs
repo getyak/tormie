@@ -363,7 +363,7 @@ function assembleApplication({
         card_vision: !!config.ai.vision, card_text_layers: true, reference_day_context: true,
         note_places: true, note_create_review: true, external_note_actions: true, agent_markdown_workspace: !!workspace, agent_markdown_memory_safe_edits: !!workspace,
         message_only_chat: true,
-        calendar_note_search: true, spaces_panel: true, conversation_directory_scopes: true,
+        calendar_note_search: true, spaces_panel: true, conversation_directory_scopes: true, remote_note_research_scope: true,
       },
     };
   }
@@ -1210,8 +1210,10 @@ function assembleApplication({
       if(Object.hasOwn(input,'note_research_scope')){
         const search=input.note_research_scope;
         const keys=['q','tag','captured_from','captured_before','sort'];
-        if(!useAI||input.note_research!==true||input.note_edit_target||input.card_context||requested?.anchor||
-            input.reply_to_message_id||input.sources?.length||input.analyze_images===true||cardVision||cardTextLayers||(input.agent_id??requested?.agent_id??'tormie')!=='tormie'||
+        const responder=input.agent_id??requested?.agent_id??'tormie';
+        const macResearch=session.kind==='session' && requested && remoteChat.binding(user,input.agent_id);
+        if(!useAI||input.note_research!==true||input.note_edit_target||input.card_context||requested?.anchor||(macResearch&&requested.sources?.length)||
+            input.reply_to_message_id||input.sources?.length||input.analyze_images===true||cardVision||cardTextLayers||responder!=='tormie'&&!macResearch||
             !search||typeof search!=='object'||Array.isArray(search)||Object.keys(search).some(key=>!keys.includes(key)||typeof search[key]!=='string')||
             !search.q?.trim()||search.q.length>500)
           fail(400,'invalid_note_research_scope','Choose the keyword, tag, date range and order for this Notes analysis.');
@@ -1254,7 +1256,7 @@ function assembleApplication({
         sessionOnly(session);if(!useAI)fail(400,'remote_reply_required','Send this message when the Mac Agent is online.');
         remoteChat.reconcile();const result=store.receipt(user,'messages:withrun',key(request),input,()=>{
           ensureResearchMode();
-          return remoteChat.send(user,session.hash,input,origin,{defaultToPrimary:true,acceptWhileReplying});
+          return remoteChat.send(user,session.hash,input,origin,{defaultToPrimary:true,acceptWhileReplying,noteResearchScope});
         });
         return json(response,201,{...result,message:provenanceView(session,result.message)});
       }
