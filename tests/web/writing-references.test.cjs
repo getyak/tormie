@@ -25,6 +25,8 @@ async function fixture(t){
     calls.push({path,...options});
     if(path==='/writing/references'){
      if(window.failure)throw Object.assign(Error('This Agent has no granted repository documentation tool.'),{status:409,code:'reference_tool_unavailable'});
+     if(window.tooLong)throw Object.assign(Error('The draft is too large to read here.'),{status:400,code:'invalid_reference_draft'});
+     if(window.sourceDown)throw Object.assign(Error('This database uses WAL and its folder is not writable. Switch it to rollback journal mode or let this service write beside it.'),{status:409,code:'sql_source_unavailable'});
      if(window.empty)return {repository:'modelcontextprotocol/registry',agent_id:'tormie',available:true,leads:[],sources:[],skills:[],skills_unavailable:[],receipts:[]};
     }
     if(path==='/writing/references')return {repository:'modelcontextprotocol/registry',agent_id:'tormie',available:true,
@@ -84,6 +86,19 @@ test('a pasted GitHub link is read as owner/name and a link to another host is r
  await page.locator('[data-writing-references-find]').click();
  await page.locator('[data-writing-references-status]').filter({hasText:'owner/name'}).waitFor();
  assert.equal(await page.evaluate(()=>calls.length),before,'a link to another host sends nothing');
+});
+
+test('a refused search says what actually went wrong',async t=>{
+ const page=await fixture(t);
+ await page.evaluate(()=>{window.draftText='How should a server declare its tools?';window.tooLong=true;});
+ await page.locator('[data-writing-references-repository]').fill('modelcontextprotocol/registry');
+ await page.locator('[data-writing-references-find]').click();
+ await page.locator('[data-writing-references-status]').filter({hasText:'too long to read here'}).waitFor();
+ assert.equal(await page.locator('.writing-references').isVisible(),false);
+ // A source that cannot be read keeps its own reason instead of tool advice.
+ await page.evaluate(()=>{window.tooLong=false;window.sourceDown=true;});
+ await page.locator('[data-writing-references-find]').click();
+ await page.locator('[data-writing-references-status]').filter({hasText:'uses WAL and its folder is not writable'}).waitFor();
 });
 
 test('a search with nothing to show closes the panel and keeps the reason visible',async t=>{

@@ -62,9 +62,13 @@ export function createWritingReferences({root,request,getDraft=()=>''}){
  function failure(error){
   const code=error?.code||'',status=error?.status||0;
   if(code==='reference_tool_unavailable')return 'This Agent has no repository documentation tool yet. Choose one in Connections & Skills, then try again.';
-  if(code==='invalid_reference_repository'||status===400)return 'That repository could not be read. Enter it as owner/name, for example modelcontextprotocol/registry.';
+  if(code==='invalid_reference_draft')return 'This note is too long to read here. Shorten it and try again.';
+  if(code==='invalid_reference_repository')return 'That repository could not be read. Enter it as owner/name, or paste its GitHub link.';
+  // A read-only source reports its own reason, which is more useful than advice about tools.
+  if(code==='sql_source_unavailable'||code==='sql_query_failed')return error?.message||'The reference database could not be read.';
   if(status===503||code==='ai_unavailable')return 'Tormie\u2019s writing model is not available on this service right now. Try again later.';
   if(status===409)return 'This Agent cannot use a repository tool right now. Choose one in Connections & Skills, then try again.';
+  if(status===400)return 'That request could not be read. Check the repository and try again.';
   return error?.message||'References could not be found right now.';
  }
  async function find(){
