@@ -1,21 +1,62 @@
-.mac-keyboard-guide { margin: 0 0 12px; padding: 13px 14px 7px; border: 1px solid light-dark(#d1dece,#465a4d); border-radius: 12px; background: light-dark(#eaf0e5,#26382e); color: light-dark(#263a2d,#eef3ed); }
-.mac-keyboard-guide header { display: grid; grid-template-columns: 30px minmax(0,1fr) 26px; gap: 9px; align-items: start; margin-bottom: 10px; }
-.mac-keyboard-guide h2 { margin: 0; font-size: 16px; font-weight: 650; letter-spacing: -.02em; }
-.mac-keyboard-guide p { margin: 2px 0 0; font-size: 12px; }
-.mac-keyboard-mark { display: grid; place-items: center; width: 30px; height: 30px; background: light-dark(#dce8d8,#344c3d); border-radius: 8px; font-size: 19px; }
-.mac-keyboard-guide-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 7px; }
-.mac-keyboard-guide footer { display: flex; justify-content: flex-end; padding-top: 2px; }
-[data-quick-note] .mac-keyboard-guide, .quick-note .mac-keyboard-guide { display: none; }
-.keyboard-guide-action { display: grid; grid-template-columns: 16px minmax(0,1fr) auto; gap: 7px; align-items: center; text-align: left; min-height: 34px; min-width: 0; padding: 5px 8px; border-radius: 8px; border: 1px solid light-dark(#d9e2d6,#475a4c); background: light-dark(#f8faf5,#304137); color: inherit; font-size: 13px; font-weight: 550; }
-.keyboard-guide-action:hover { background: light-dark(#fff,#3b5041); }
-.keyboard-action-icon { line-height: 0; }
+.notes-guide {
+ container: notes-guide / inline-size;
+ margin-block: 0 12px;
+ padding: 0 clamp(12px, 3vw, 22px);
+ border: 1px solid light-dark(#dedfd6,#465049);
+ border-radius: 14px;
+ background: light-dark(#fbfaf5,#242b27);
+ color: light-dark(#253029,#eef2ee);
+}
+.notes-guide-top { display: flex; justify-content: space-between; align-items: center; gap: 6px; border-bottom: 1px solid light-dark(#e4e5db,#404c44); }
+.notes-guide-sections { display: flex; flex-wrap: wrap; gap: 0 clamp(7px, 2vw, 22px); }
+.notes-guide-topic {
+ min-height: 40px;
+ padding: 0 2px;
+ border: 0;
+ background: none;
+ color: light-dark(#525d54,#bac6bd);
+ font: 600 13px/1.3 system-ui;
+ transition: none;
+}
+.notes-guide-topic[aria-pressed="true"] { box-shadow: inset 0 -2px light-dark(#4e6f59,#a6c9b1); color: inherit; }
+.notes-guide-dismiss { display: inline-grid; place-items: center; flex: 0 0 28px; height: 28px; border-radius: 7px; color: light-dark(#525d54,#bac6bd); }
+.notes-guide-page { display: flow-root; padding-block: 17px 16px; }
+.notes-guide-page[hidden] { display: none; }
+.notes-guide-page h2 { margin: 0; color: inherit; font: 500 clamp(24px, 4.5cqi, 33px)/1.12 ui-serif, Georgia, serif; letter-spacing: -.025em; }
+.notes-guide-page p { margin: 6px 0 0; max-width: 52ch; color: light-dark(#525d54,#bac6bd); font-size: 13px; line-height: 1.5; }
+.notes-guide-companion { float: right; width: clamp(70px, 14cqi, 108px); height: auto; margin: 0 4px 8px 14px; }
+.notes-guide-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin-top: 13px; }
+.notes-guide-action, .notes-guide-link {
+ display: inline-flex;
+ align-items: center;
+ gap: 6px;
+ min-height: 33px;
+ padding: 4px 8px;
+ border: 1px solid light-dark(#dedfd6,#48564d);
+ border-radius: 8px;
+ background: light-dark(#fffefa,#303b33);
+ color: inherit;
+ font: 600 12px/1.3 system-ui;
+}
+.notes-guide-action:hover, .notes-guide-dismiss:hover, .notes-guide-link:hover { background: light-dark(#edf1e8,#39493e); }
+.notes-guide-link { border-color: transparent; background: transparent; }
+.notes-guide-link svg { order: 1; }
+.notes-guide-keys { display: inline-flex; gap: 4px; margin-left: 2px; }
+.notes-guide-keys:empty { display: none; }
+.notes-guide-examples { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1px 12px; margin: 11px 0 0; max-width: 520px; }
+.notes-guide-examples div { display: flex; align-items: baseline; flex-wrap: wrap; gap: 3px 10px; padding: 5px 0; border-top: 1px solid light-dark(#e4e5db,#404c44); font-size: 13px; }
+.notes-guide-examples dt { color: light-dark(#475b4e,#b6cdbd); }
+.notes-guide-examples dd { margin: 0; }
+@container notes-guide (max-width: 400px) {
+ .notes-guide-companion { width: 62px; }
+ .notes-guide-keys .keyboard-caps { gap: 2px; }
+}
+.quick-note .notes-guide { display: none; }
 .keyboard-caps { display: inline-flex; gap: 3px; flex-wrap: nowrap; align-items: center; vertical-align: middle; }
 .keyboard-caps kbd { display: inline-grid; place-items: center; padding: 0 4px; min-width: 18px; height: 19px; border: 1px solid light-dark(#d1dacf,#55665b); border-radius: 4px; background: light-dark(#fefefa,#2a382f); color: light-dark(#4c6054,#dce9de); font: 500 11px/1 system-ui; white-space: nowrap; }
-.keyboard-link, .keyboard-close { border: 0; color: inherit; background: transparent; border-radius: 5px; }
-.keyboard-link { padding: 5px 6px; font-size: 12px; }
+.keyboard-close { border: 0; color: inherit; background: transparent; border-radius: 5px; }
 .keyboard-close { width: 27px; height: 27px; font-size: 19px; line-height: 1; }
-.keyboard-link:hover,.keyboard-close:hover { background: light-dark(#dce8da,#435347); }
-.keyboard-unavailable { font-size: 11px; font-weight: 400; }
+.keyboard-close:hover { background: light-dark(#dce8da,#435347); }
 .keyboard-panel { box-sizing: border-box; padding: 0; width: min(590px,calc(100vw - 24px)); max-height: calc(100dvh - 24px); border: 1px solid light-dark(#d1dbcf,#57685c); border-radius: 15px; background: light-dark(#f8f9f4,#25322a); box-shadow: 0 20px 70px #11201644; color: light-dark(#26372d,#f2f7f1); overflow: auto; }
 .keyboard-panel::backdrop { background: #16291a4f; backdrop-filter: blur(2px); }
 .keyboard-panel header { display: flex; justify-content: space-between; align-items: center; padding: 12px 18px; border-bottom: 1px solid light-dark(#e1e6de,#415245); }
@@ -185,10 +226,34 @@
   background: var(--quick-hover);
   color: var(--quick-muted);
 }
-#mac-shortcut-capture .capture-save::after { margin: 0; font-weight: 500; }
 #mac-shortcut-capture :is(button,summary):focus-visible { outline: 2px solid light-dark(#496953,#b3d3bd); outline-offset: 2px; }
-:is([data-capture-save],[data-inline-save])[data-keyboard-hint]:not([data-keyboard-hint=""],[data-save-icon])::after { content: attr(data-keyboard-hint); display: inline-block; margin-inline-start: 6px; font-size: 11px; opacity: .8; }
-@media(max-width: 520px) { .mac-keyboard-guide-actions { grid-template-columns: 1fr; } }
-.keyboard-search-hint { flex: none; pointer-events: none; }
-.keyboard-search-hint:empty { display: none; }
+.desktop-capture-submit:has(.capture-save-hint) { position: relative; }
+.capture-save-hint {
+  position: absolute;
+  z-index: 2;
+  inset-inline-end: 0;
+  inset-block-end: calc(100% + 6px);
+  padding: 4px 8px;
+  border: 1px solid light-dark(#dadcde,#505458);
+  border-radius: 6px;
+  background: light-dark(#fff,#303236);
+  color: light-dark(#333639,#f0f1f2);
+  box-shadow: 0 2px 8px #0002;
+  font-size: 11px;
+  line-height: 1.3;
+  white-space: nowrap;
+  pointer-events: none;
+  opacity: 0;
+  visibility: hidden;
+}
+.capture-save-hint:empty { display: none; }
+.desktop-capture-submit:is(:hover, :has(button:focus-visible)) .capture-save-hint {
+  opacity: 1;
+  visibility: visible;
+  transition: opacity 120ms ease, visibility 0s;
+  transition-delay: 650ms;
+}
+@media (prefers-reduced-motion: reduce) {
+  .desktop-capture-submit:is(:hover, :has(button:focus-visible)) .capture-save-hint { transition-duration: 0s; }
+}
 #mac-shortcut-capture .keyboard-capture-status .keyboard-button { margin-left: 4px; }

@@ -338,6 +338,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         let helpRoot=NSMenuItem();helpRoot.title="Help"
         let keyboard = help.addItem(withTitle: "Keyboard Shortcuts", action: #selector(openKeyboardShortcuts), keyEquivalent: "")
         keyboard.target = self
+        help.addItem(withTitle:"Getting Started with Notes",action:#selector(openNotesGuide),keyEquivalent:"").target = self
         help.addItem(withTitle:"Welcome to Tormie",action:#selector(replayWelcome),keyEquivalent:"")
         help.addItem(withTitle:"Install Command Line Tool…",action:#selector(installTerminalCommand),keyEquivalent:"")
         help.addItem(withTitle:"Prepare for Reinstall…",action:#selector(prepareReinstall),keyEquivalent:"")
@@ -454,6 +455,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
             return
         }
         if action == .sidebar { toggleWorkspaceSidebar(); return }
+        if action == .search { openNotesSearch(); return }
         sendKeyboardEvent("tormie-run-shortcut", detail: ["action": action.rawValue])
     }
 
@@ -547,6 +549,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
     }
 
     @objc func replayWelcome() { window.makeKeyAndOrderFront(nil); webView.evaluateJavaScript("window.dispatchEvent(new CustomEvent('tormie-replay-welcome'))") }
+    @objc private func openNotesGuide() {
+        guard keyboardWorkspaceReady, capturePanel == nil else { return }
+        window.makeKeyAndOrderFront(nil)
+        if quickNoteActive { setWindowMode("expand", focus: false) }
+        sendKeyboardEvent("tormie-open-notes-guide")
+    }
     @objc func prepareReinstall() { window.makeKeyAndOrderFront(nil); webView.evaluateJavaScript("window.dispatchEvent(new CustomEvent('tormie-prepare-reinstall'))") }
     @objc func quickNote() { setWindowMode("quick", focus: true) }
     @objc func openSettings() {
@@ -851,9 +859,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
             switch body["operation"] as? String {
             case "ready":
                 keyboardWorkspaceReady = owner.isReady
-            case "presented":
-                if keyboardWorkspaceReady && NSApp.isActive && window.isVisible && window.isKeyWindow {
-                    shortcutDefaults.set(true, forKey: "KeyboardShortcutWelcomeSeen.v1")
+            case "dismissGuide":
+                if owner.isReady && NSApp.isActive && window.isKeyWindow {
+                    shortcutDefaults.set(true, forKey: "NotesGettingStartedDismissed.v1")
                 }
             case "record":
                 shortcuts.editing = body["active"] as? Bool == true && NSApp.isActive
@@ -881,7 +889,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
             }
             var result: [String: Any] = ["shortcuts": shortcuts.state(),
                 "canPresent": keyboardWorkspaceReady && NSApp.isActive && window.isVisible && window.isKeyWindow &&
-                    !shortcutDefaults.bool(forKey: "KeyboardShortcutWelcomeSeen.v1")]
+                    !shortcutDefaults.bool(forKey: "NotesGettingStartedDismissed.v1")]
             if let error { result["error"] = error }
             respond(result)
             return

@@ -25,7 +25,7 @@ export function mountNoteTools({tools,locationRow,inputID,host,identity,canChang
   if(!compactMac)tools.append(formatting,mediaTools);
   tools.addEventListener('keydown',event=>{
    if(event.key!=='ArrowLeft'&&event.key!=='ArrowRight')return;
-   const buttons=[...tools.querySelectorAll('button:enabled')].filter(button=>button.getClientRects().length);
+   const buttons=[...tools.querySelectorAll('button:enabled, summary')].filter(button=>button.getClientRects().length);
    const index=buttons.indexOf(event.target);
    if(index<0)return;
    const step=event.key==='ArrowLeft'?-1:1;

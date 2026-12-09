@@ -374,7 +374,7 @@ function mountDesktopApplication({root,host}){
   if(!current()||serial!==navigationSerial)return;
   const closed=await workspace.close();if(!closed||!current()||serial!==navigationSerial)return;trash.close();if(page==='local-pane'&&!local)page='notes';if(page==='library'&&next!=='library'){library.close();page='notes';}if(page==='spaces'&&next!=='spaces'){panels.close();page='notes';}if(page==='places'&&next!=='places'){places.close();page='notes';}if(['notes','trash','library','spaces','places'].includes(next))page=next;
   renderPage();
-  if(next==='notes'){}else if(next==='library')library.open(detail);else if(next==='spaces')panels.open();else if(next==='places')places.open();else if(next==='trash')await trash.open({root:pageRoot});else if(local){await host.onLocalWorkspace?.({...detail,archive:next==='local-notes',isCurrent:()=>current()&&serial===navigationSerial,
+  if(next==='notes'){if(detail.gettingStarted)notes.clearScope();}else if(next==='library')library.open(detail);else if(next==='spaces')panels.open();else if(next==='places')places.open();else if(next==='trash')await trash.open({root:pageRoot});else if(local){await host.onLocalWorkspace?.({...detail,archive:next==='local-notes',isCurrent:()=>current()&&serial===navigationSerial,
    mount:()=>{page='local-pane';renderPage();layout.dismiss();return localPane;}});if(current()&&serial===navigationSerial)renderNavigation();return;}else if(next==='recovery')await host.onRecovery?.();else if(next==='tags'){page='notes';tags.toggle();}else {await workspace.open(next,next==='conversation'&&host.source==='web'?{resumeRecent:recentConversation}:undefined);if(!current()||serial!==navigationSerial)return;}
   if(current()&&serial===navigationSerial){renderPage();renderNavigation();layout.dismiss();}
   }catch(error){if(current()&&serial===navigationSerial)throw error;}
@@ -638,7 +638,9 @@ function mountDesktopApplication({root,host}){
   if(mac&&!host.nativeShortcuts&&event.metaKey&&!event.ctrlKey&&!event.altKey&&!event.shiftKey&&!event.repeat&&event.key.toLowerCase()==='n'&&!target.closest('dialog,[role=dialog],[role=menu]')&&!root.querySelector('dialog:modal')){
    event.preventDefault();event.stopPropagation();void focusCapture().catch(report);return;
   }
-  if(!host.nativeShortcuts&&(event.metaKey||event.ctrlKey)&&event.key.toLowerCase()==='k'){
+  const key=event.key.toLowerCase();
+  const searchesNotes=(event.metaKey||event.ctrlKey)&&key==='k'||mac&&event.metaKey&&key==='f';
+  if(!host.nativeShortcuts&&searchesNotes){
    if(event.repeat||event.altKey||event.shiftKey||event.metaKey&&event.ctrlKey||!canFocusNotesSearch(target))return;
    event.preventDefault();event.stopPropagation();void focusSearch().catch(report);return;
   }

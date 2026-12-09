@@ -16,10 +16,13 @@ struct ShortcutChord: Codable, Equatable {
         self.key = key
     }
 
-    init?(_ event: NSEvent) {
+    static func modifiers(for event: NSEvent) -> UInt32 {
         let flags: [(NSEvent.ModifierFlags, UInt32)] = [(.control, Self.control), (.option, Self.option),
                                                        (.shift, Self.shift), (.command, Self.command)]
-        let modifiers = flags.reduce(UInt32(0)) { $0 | (event.modifierFlags.contains($1.0) ? $1.1 : 0) }
+        return flags.reduce(UInt32(0)) { $0 | (event.modifierFlags.contains($1.0) ? $1.1 : 0) }
+    }
+
+    init?(_ event: NSEvent) {
         let key: String
         switch Int(event.keyCode) {
         case kVK_Space: key = "Space"
@@ -27,7 +30,7 @@ struct ShortcutChord: Codable, Equatable {
         default: key = event.charactersIgnoringModifiers?.uppercased() ?? ""
         }
         guard !key.isEmpty, key.count <= 8, !key.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains) else { return nil }
-        self.init(Int(event.keyCode), modifiers, key)
+        self.init(Int(event.keyCode), Self.modifiers(for: event), key)
     }
 
     func matches(_ other: Self) -> Bool { code == other.code && modifiers == other.modifiers }
@@ -96,6 +99,7 @@ final class MacShortcuts {
     private var registrations: [MacShortcut: (id: UInt32, ref: EventHotKeyRef)] = [:]
     private var nextID: UInt32 = 1
     private var bindings: [String: ShortcutBinding]
+    private let findChord = ShortcutChord(kVK_ANSI_F, ShortcutChord.command, "F")
     var editing = false
     var canHandleLocal: () -> Bool = { false }
     var onAction: (MacShortcut) -> Void = { _ in }
@@ -139,18 +143,36 @@ final class MacShortcuts {
             guard let self, self.canHandleLocal() else { return event }
             if Int(event.keyCode) == kVK_Escape, event.modifierFlags.intersection([.command, .shift, .option, .control]).isEmpty,
                self.onEscape() { return nil }
-            guard let chord = ShortcutChord(event), chord.modifiers != 0 else { return event }
+            let modifiers = ShortcutChord.modifiers(for: event)
+            guard modifiers != 0 else { return event }
             if self.editing {
+                guard let chord = ShortcutChord(event) else { return event }
                 if !event.isARepeat { self.onChord(chord) }
                 return nil
             }
-            guard let action = MacShortcut.allCases.first(where: { !$0.global && self.binding($0).enabled && self.binding($0).chord.matches(chord) }) else { return event }
+            // Input methods may omit the character. Existing bindings use the physical key.
+            guard let action = self.localAction(keyCode: event.keyCode, modifiers: modifiers) else { return event }
             if !event.isARepeat { self.onAction(action) }
             return nil
         }
     }
 
     func binding(_ action: MacShortcut) -> ShortcutBinding { bindings[action.rawValue] ?? action.defaultBinding }
+
+    func localAction(keyCode: UInt16, modifiers: UInt32) -> MacShortcut? {
+        let chord = ShortcutChord(Int(keyCode), modifiers, "")
+        return MacShortcut.allCases.first { action in
+            !action.global && chords(for: action, binding: binding(action)).contains { $0.matches(chord) }
+        }
+    }
+
+    private func chords(for action: MacShortcut, binding: ShortcutBinding) -> [ShortcutChord] {
+        guard binding.enabled else { return [] }
+        if action == .search && binding.chord.matches(action.defaultBinding.chord) {
+            return [binding.chord, findChord]
+        }
+        return [binding.chord]
+    }
 
     private func register(_ chord: ShortcutChord) -> (UInt32, EventHotKeyRef)? {
         let id = nextID
@@ -176,7 +198,8 @@ final class MacShortcuts {
             return "Include Command or Control."
         }
         let command = ShortcutChord.command, control = ShortcutChord.control, shift = ShortcutChord.shift, option = ShortcutChord.option
-        if (mods == command && ["A","C","F","H","M","Q","V","W","X","Z",",","Space"].contains(key))
+        if (mods == command && ["A","C","H","M","Q","V","W","X","Z",",","Space"].contains(key))
+            || (chord.matches(findChord) && action != .search)
             || (mods == command | shift && ["Z","3","4","5","Space"].contains(key))
             || (mods == control && key == "Space") || (mods == control | option && key == "Space")
             || (mods == command | control && ["Q","Space"].contains(key)) {
@@ -187,8 +210,12 @@ final class MacShortcuts {
 
     func update(_ action: MacShortcut, to proposed: ShortcutBinding) -> String? {
         if let error = validationError(proposed.chord, for: action) { return error }
-        if proposed.enabled,
-           let duplicate = MacShortcut.allCases.first(where: { $0 != action && binding($0).enabled && binding($0).chord.matches(proposed.chord) }) {
+        let proposedChords = chords(for: action, binding: proposed)
+        if let duplicate = MacShortcut.allCases.first(where: { other in
+            other != action && chords(for: other, binding: binding(other)).contains { existing in
+                proposedChords.contains(where: { $0.matches(existing) })
+            }
+        }) {
             return "Already used by \(duplicate.title)."
         }
         if action.global {
@@ -231,7 +258,7 @@ final class MacShortcuts {
             return ["id": action.rawValue, "title": action.title, "global": action.global, "optional": action.optional,
                     "enabled": binding.enabled, "active": binding.enabled && (!action.global || registrations[action] != nil),
                     "keys": binding.chord.symbols, "code": Int(binding.chord.code), "modifiers": Int(binding.chord.modifiers),
-                    "key": binding.chord.key]
+                    "key": binding.chord.key, "alternateKeys": Array(chords(for: action, binding: binding).dropFirst()).map(\.symbols)]
         }
     }
 }

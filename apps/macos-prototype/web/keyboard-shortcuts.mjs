@@ -22,6 +22,19 @@ function caps(keys=[]) {
  return group;
 }
 
+function combinations(item) {
+ return item?.active?[item.keys,...(item.alternateKeys||[])]:[];
+}
+
+function shortcutNames(item) {
+ return combinations(item).map(keys=>keys.join('')).join(' or ');
+}
+
+function accessibleShortcuts(item) {
+ const modifiers={'⌃':'Control','⌥':'Alt','⇧':'Shift','⌘':'Meta','↵':'Enter'};
+ return combinations(item).map(keys=>keys.map(key=>modifiers[key]||key).join('+')).join(' ');
+}
+
 function panel(id,title) {
  const dialog=element('dialog','','keyboard-panel');
  dialog.id=id;
@@ -29,9 +42,9 @@ function panel(id,title) {
  return dialog;
 }
 
-export function mountMacKeyboard({request,getHost,getDesktop,flushCaptures,searchFallback,onError}) {
+export function mountMacKeyboard({request,getHost,getDesktop,flushCaptures,onError}) {
  let bindings=[], guide=null, settings=null, recorder=null, currentCapture=null;
- let lastHeading, guideDismissed=false, presentationPending=false, readSequence=0, composing=false;
+ let lastGuideSlot, guideDismissed=false, readSequence=0, composing=false;
  const native=(operation,extra)=>request('keyboardShortcuts',{operation,...extra});
  const find=id=>bindings.find(item=>item.id===id);
  const modal=()=>document.querySelector('dialog:modal');
@@ -44,12 +57,8 @@ export function mountMacKeyboard({request,getHost,getDesktop,flushCaptures,searc
  }
 
  function updateCaps() {
-  for(const hint of document.querySelectorAll('.keyboard-search-hint')){
-   const search=find('search');
-   hint.replaceChildren(...(search?.active?[caps(search.keys)]:[]));
-  }
   const mappings=[
-   ['.desktop-notes-search button[aria-label="Search Notes"], .desktop-notes-search input','search'],
+   ['.desktop-notes-search button[aria-label="Search Notes"], .desktop-notes-search input, [data-mac-note-search]','search'],
    ['[data-mac-compose]','new'],
    ['[data-note-refresh]',null]
   ];
@@ -57,77 +66,120 @@ export function mountMacKeyboard({request,getHost,getDesktop,flushCaptures,searc
    const item=find(id), title=control.getAttribute('aria-label')||control.dataset.keyboardTitle||control.title;
    if(!title)continue;
    control.dataset.keyboardTitle=title;
-   control.title=item?.active?title+' ('+item.keys.join('')+')':title;
-   control.removeAttribute('aria-keyshortcuts');
+   control.title=item?.active?title+' ('+shortcutNames(item)+')':title;
+   const accessible=accessibleShortcuts(item);
+   if(accessible)control.setAttribute('aria-keyshortcuts',accessible);
+   else control.removeAttribute('aria-keyshortcuts');
    control.querySelector('.keyboard-caps')?.remove();
    if(item?.active&&control.tagName==='BUTTON'&&id==='new')control.append(caps(item.keys));
   }
+  const saveBinding=find('save'),saveKeys=shortcutNames(saveBinding);
   for(const save of document.querySelectorAll('[data-capture-save], [data-inline-save]')){
-   const item=find('save');
-   const label=save.getAttribute('aria-label')||save.textContent.trim()||'Save';
-   save.title=item?.active?label+' ('+item.keys.join('')+')':label;
-   save.dataset.keyboardHint=item?.active?item.keys.join(''):'';
+   const accessible=accessibleShortcuts(saveBinding);
+   if(accessible)save.setAttribute('aria-keyshortcuts',accessible);
+   else save.removeAttribute('aria-keyshortcuts');
+   if(save.hasAttribute('data-inline-save')){
+    save.title=(save.getAttribute('aria-label')||'Save changes')+(saveKeys?' ('+saveKeys+')':'');
+    continue;
+   }
+   const wrapper=save.parentElement;
+   let hint=wrapper.querySelector('.capture-save-hint');
+   if(!hint){
+    hint=element('span','','capture-save-hint');
+    hint.setAttribute('aria-hidden','true');
+    wrapper.append(hint);
+   }
+   hint.textContent=saveKeys;
   }
   if(guide?.isConnected)for(const control of guide.querySelectorAll('[data-guide-action]')){
    const item=find(control.dataset.guideAction);
-   const key=control.querySelector('.keyboard-caps, .keyboard-unavailable');
-   key?.replaceWith(item?.active?caps(item.keys):element('span',item?.enabled?'Shortcut unavailable':'Off','keyboard-unavailable'));
+   const hints=control.querySelector('.notes-guide-keys');
+   hints?.replaceChildren(...combinations(item).map(keys=>caps(keys)));
   }
  }
 
- function finishGuide(){
+ function dismissGuide(slot){
   guideDismissed=true;
   guide?.remove();
   guide=null;
+  slot.closest('[data-desktop-feed]')?.focus({preventScroll:true});
+  void native('dismissGuide').catch(report);
  }
- function showGuide(heading) {
-  if(guideDismissed||guide?.isConnected)return;
-  guide=element('aside','','mac-keyboard-guide');
-  guide.setAttribute('aria-label','Capture from anywhere');
-  const header=element('header');
-  const key=element('span','⌘','mac-keyboard-mark');
-  key.setAttribute('aria-hidden','true');
-  const text=element('div');
-  text.append(element('h2','Capture from anywhere'),element('p','While Tormie is running, these keys work from other apps.'));
-  const close=button('×',()=>{
-   finishGuide();
-   void getDesktop()?.focusCapture();
-  },'keyboard-close');
-  close.setAttribute('aria-label','Dismiss shortcut reminder');
-  header.append(key,text,close);
-  const actions=element('div','','mac-keyboard-guide-actions');
-  for(const [id,label,symbol] of [['quick','Quick Note','compose'],['voice','Voice Note','mic']]){
-   const control=button('',()=>void native('capture',{action:id}),'keyboard-guide-action');
-   control.dataset.guideAction=id;
-   const glyph=element('span','','keyboard-action-icon');
-   glyph.setAttribute('aria-hidden','true');
-   glyph.innerHTML=icon(symbol,16);
-   control.append(glyph,element('span',label),caps());
-   actions.append(control);
+ function showGuide(slot) {
+  if(guide?.isConnected)return;
+  guide=element('aside','','notes-guide');
+  guide.setAttribute('aria-label','Getting started with Notes');
+  guide.innerHTML=`
+   <div class="notes-guide-top">
+    <div class="notes-guide-sections" role="group" aria-label="Guide topics"></div>
+    <button type="button" class="notes-guide-dismiss" aria-label="Dismiss Notes guide" title="Dismiss Notes guide">${icon('close',15)}</button>
+   </div>
+   <section class="notes-guide-page" id="notes-guide-welcome">
+    <img class="notes-guide-companion" src="/design/assets/tormie/wave.png" alt="">
+    <h2>Welcome to Tormie</h2>
+    <p>Save a thought, a detail, or something you want to come back to.</p>
+    <div class="notes-guide-actions"></div>
+   </section>
+   <section class="notes-guide-page" id="notes-guide-formatting" hidden>
+    <h2>Format a note</h2>
+    <p>Use the writing toolbar for bold and lists, or switch to Markdown source to type the syntax directly.</p>
+    <dl class="notes-guide-examples">
+     <div><dt><code># Heading</code></dt><dd>Heading</dd></div>
+     <div><dt><code>**Bold**</code></dt><dd><strong>Bold</strong></dd></div>
+     <div><dt><code>*Italic*</code></dt><dd><em>Italic</em></dd></div>
+     <div><dt><code>- List item</code></dt><dd>• List item</dd></div>
+    </dl>
+    <div class="notes-guide-actions"></div>
+   </section>
+   <section class="notes-guide-page" id="notes-guide-search" hidden>
+    <h2>Ask your notes a question</h2>
+    <p>Search Notes by keyword or draft a question for Tormie. When an answer cites a note, you can open the saved version.</p>
+    <div class="notes-guide-actions"></div>
+   </section>`;
+  const topics=guide.querySelector('.notes-guide-sections');
+  for(const [id,label] of [['welcome','Welcome'],['formatting','Formatting'],['search','AI search']]){
+   const target=guide.querySelector('#notes-guide-'+id);
+   const control=button(label,()=>{
+    for(const topic of topics.children)topic.setAttribute('aria-pressed',String(topic===control));
+    for(const section of guide.querySelectorAll('.notes-guide-page'))section.hidden=section!==target;
+   },'notes-guide-topic');
+   control.setAttribute('aria-controls',target.id);
+   control.setAttribute('aria-pressed',String(id==='welcome'));
+   topics.append(control);
   }
-  const footer=element('footer');
-  footer.append(button('View all shortcuts ›',()=>void openSettings().catch(report),'keyboard-link'));
-  guide.append(header,actions,footer);
-  heading.after(guide);
+  guide.querySelector('.notes-guide-dismiss').onclick=()=>dismissGuide(slot);
+  function addAction(id,label,symbol,run,shortcut,style='notes-guide-action'){
+   const control=button('',run,style);
+   control.innerHTML=icon(symbol,15);
+   control.append(element('span',label));
+   if(shortcut){
+    control.dataset.guideAction=shortcut;
+    const hints=element('span','','notes-guide-keys');
+    hints.setAttribute('aria-hidden','true');
+    control.append(hints);
+   }
+   guide.querySelector('#notes-guide-'+id+' .notes-guide-actions').append(control);
+  }
+  for(const [id,label,symbol] of [['quick','Quick Note','compose'],['voice','Voice Note','mic']]){
+   addAction('welcome',label,symbol,()=>void native('capture',{action:id}).catch(report),id);
+  }
+  addAction('welcome','View all shortcuts','right',()=>void openSettings().catch(report),null,'notes-guide-link');
+  addAction('formatting','Open editor','compose',()=>void getDesktop()?.focusCapture().catch(report));
+  addAction('search','Search Notes','search',()=>void getDesktop()?.focusSearch().catch(report),'search');
+  addAction('search','Try a question','conversation',()=>void getDesktop()?.open('conversation',{askNotes:'What decisions did I write down last week?'}).catch(report));
+  slot.append(guide);
   updateCaps();
  }
 
  async function workspaceReady() {
-  const heading=document.querySelector('#app .feed-heading');
-  if(!heading?.isConnected||!getDesktop()||currentCapture||presentationPending||!heading.getClientRects().length)return;
+  const slot=document.querySelector('[data-mac-notes-guide]');
+  if(!slot||!getDesktop()||currentCapture)return;
   const serial=++readSequence;
   const result=await native('ready');
-  if(serial!==readSequence||!heading.isConnected)return;
+  if(serial!==readSequence||!slot.isConnected)return;
   apply(result);
   if(!result?.canPresent||guideDismissed||guide?.isConnected)return;
-  if(document.hidden||document.querySelector('.moving-day,[role="dialog"][aria-modal="true"],dialog:modal'))return;
-  showGuide(heading);
-  presentationPending=true;
-  try {
-   // Confirm only after a frame in which the card could actually be seen.
-   await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
-   if(guide?.isConnected&&guide.getClientRects().length&&!document.hidden)await native('presented');
-  } finally{presentationPending=false;}
+  showGuide(slot);
  }
 
  function settingsRows(items,group,refresh) {
@@ -137,6 +189,7 @@ export function mountMacKeyboard({request,getHost,getDesktop,flushCaptures,searc
    row.dataset.shortcut=item.id;
    const name=element('span',item.title);
    if(item.enabled&&!item.active)name.append(element('small','Shortcut unavailable'));
+   if(item.active&&item.alternateKeys?.length)name.append(element('small','Also '+item.alternateKeys.map(keys=>keys.join('')).join(', ')));
    const edit=button('',()=>void recordBinding(item,edit,refresh).catch(report));
    edit.setAttribute('aria-label','Change '+item.title+' shortcut, '+item.keys.join(' '));
    edit.append(caps(item.keys));
@@ -262,7 +315,6 @@ export function mountMacKeyboard({request,getHost,getDesktop,flushCaptures,searc
   try{
    if(!session.failed)await session.capture.prepareClose();
    if(currentCapture!==session)return;
-   if(saved)finishGuide();
    cleanupCapture();
    await native('dismissCapture');
   }catch(error){
@@ -334,6 +386,17 @@ export function mountMacKeyboard({request,getHost,getDesktop,flushCaptures,searc
  document.addEventListener('compositionstart',()=>{composing=true;},true);
  document.addEventListener('compositionend',()=>{queueMicrotask(()=>{composing=false;});},true);
  window.addEventListener('tormie-open-keyboard-shortcuts',()=>void openSettings().catch(report));
+ window.addEventListener('tormie-open-notes-guide',async()=>{
+  const desktop=getDesktop();
+  if(!desktop||currentCapture||modal())return;
+  try{
+   await desktop.navigate('notes',{gettingStarted:true});
+   const slot=document.querySelector('[data-mac-notes-guide]');
+   if(desktop!==getDesktop()||!slot?.getClientRects().length)return;
+   showGuide(slot);
+   guide?.querySelector('[aria-pressed="true"]')?.focus();
+  }catch(error){report(error);}
+ });
  window.addEventListener('tormie-keyboard-workspace-visible',()=>void workspaceReady().catch(report));
  window.addEventListener('tormie-open-shortcut-capture',event=>{
   const action=event.detail?.action;
@@ -358,18 +421,14 @@ export function mountMacKeyboard({request,getHost,getDesktop,flushCaptures,searc
   if(action==='save'){saveFocused();return;}
   if(currentCapture)return;
   if(action==='new'&&!modal())void desktop?.focusCapture().catch(report);
-  if(action==='search'){
-   if(desktop)void desktop.focusSearch({shortcut:true}).catch(report);
-   else searchFallback();
-  }
   if(action==='edit'&&!modal())desktop?.editFocusedNote();
  });
 
  const observer=new MutationObserver(()=>{
   if(currentCapture&&currentCapture.identity!==identityKey(workspaceIdentity(getHost()?.getIdentity())))cleanupCapture();
-  const heading=document.querySelector('#app .feed-heading');
-  if(heading&&heading!==lastHeading&&getDesktop()){
-   lastHeading=heading;
+  const slot=document.querySelector('[data-mac-notes-guide]');
+  if(slot&&slot!==lastGuideSlot&&getDesktop()){
+   lastGuideSlot=slot;
    void getDesktop().ready.then(workspaceReady).catch(report);
   }
  });

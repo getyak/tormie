@@ -215,8 +215,7 @@ export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraf
  const mac=host.source==='macos';
  searchRoot.innerHTML=`
   <div class="desktop-search-field">
-   ${icon('search',16)}<input type="search" aria-label="Search Notes" aria-keyshortcuts="Meta+K Control+K" maxlength="500" placeholder="${mac?'Search':'⌘K'}" title="Search Notes (⌘K)">
-   ${host.nativeShortcuts?'<span class="keyboard-search-hint" aria-hidden="true"></span>':''}
+   ${icon('search',16)}<input type="search" aria-label="Search Notes" aria-keyshortcuts="${mac?'Meta+K Meta+F Control+K':'Meta+K Control+K'}" maxlength="500" placeholder="${mac?'Search':'⌘K'}" title="Search Notes (${mac?'⌘K or ⌘F':'⌘K'})">
    <button type="button" data-clear-search aria-label="Clear search" title="Clear search" hidden>${icon('close',14)}</button>
   </div>`;
  root.innerHTML=`<section class="desktop-notes-content">
@@ -228,6 +227,7 @@ export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraf
   <div class="desktop-note-scope desktop-save-context"><span data-note-saved-status role="status" hidden></span><button data-view-new-note class="text-button" type="button" hidden>View note</button></div>
   ${host.source==='macos'&&host.syncNotes?'<div class="mac-notes-scroll-frame">':''}
   <div data-desktop-feed id="saved-notes" class="record-scroll" role="region" aria-label="Saved notes" tabindex="0">
+   ${host.nativeShortcuts?'<div data-mac-notes-guide></div>':''}
    <div class="records-list" data-note-card-list></div><div data-continuation role="status"></div>
   </div>
   ${host.source==='macos'&&host.syncNotes?'</div>':''}
@@ -288,6 +288,7 @@ export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraf
  document.addEventListener('focusin',event=>{if(!heading.contains(event.target))closeFilters();},{signal:filterEvents.signal});
  window.addEventListener('resize',positionFilters,{signal:filterEvents.signal});
  const ask=root.querySelector('[data-ask-note-search]');
+ const guide=root.querySelector('[data-mac-notes-guide]');
  let searchQuery='',searchComposing=false;
  const localDate=(date,days=0)=>{
   if(!date)return '';
@@ -297,7 +298,11 @@ export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraf
  };
  let dates={start:'',end:''},noteSort='newest';
  function captureRange(){return {from:localDate(dates.start),before:localDate(dates.end,1),sort:noteSort};}
+ function updateGuideVisibility(){
+  if(guide)guide.hidden=Boolean(searchQuery||dates.start||dates.end||feed.summary().tag);
+ }
  function updateDates(){
+  updateGuideVisibility();
   const tag=feed.summary().tag;
   let label=[...new Set([dates.start,dates.end].filter(Boolean))].join(' – ');
   if(dates.start&&!dates.end)label='From '+dates.start;
@@ -311,6 +316,7 @@ export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraf
   heading.querySelector('[data-all-check]').hidden=filtered;
  }
  function updateSearchContext({query,loading,error,pages,total,searchStage,nextSearchStage}){
+  updateGuideVisibility();
   if(!searchContext||!search)return;
   const value=searchQuery,pending=value!==query;
   const checkingSpelling=!error&&searchStage==='exact'&&nextSearchStage==='spelling'&&total===0;
