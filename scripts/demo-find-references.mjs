@@ -29,6 +29,8 @@ const mcpURL = option('mcp', 'https://mcp.deepwiki.com/mcp');
 const skipChat = args.includes('--skip-chat');
 const skipSkill = args.includes('--skip-skill');
 const skillURL = option('skill', 'https://github.com/anthropics/skills/blob/main/skills/pdf/SKILL.md');
+// A single-file Skill that declares no sibling dependency, so it can run.
+const readySkillURL = option('ready-skill', 'https://github.com/anthropics/skills/blob/main/skills/doc-coauthoring/SKILL.md');
 const draft = option('draft', 'We are writing about how an MCP registry publishes server metadata: what a publisher must provide, and how a client can verify it before it connects.');
 
 const values = {};
@@ -145,13 +147,19 @@ try {
   for (const lead of sqlFound.leads) show('lead', lead);
 
   if (!skipSkill) {
-    section('8. An imported Skill takes part in the same call');
-    const preview = must(await request('POST', '/link-import/preview', { url: skillURL }), 200).preview;
-    show('skill preview', { name: preview.name, commit: preview.source.commit, content_hash: preview.source.content_hash, missing: preview.missing });
-    const skill = must(await request('POST', '/skills/import', { url: preview.url, commit: preview.source.commit, content_hash: preview.source.content_hash }), 201).skill;
-    show('imported', { id: skill.id, version: skill.version, provenance: skill.provenance });
+    section('8. Imported Skills take part in the same call');
+    // One Skill that declares no sibling dependency runs; one that points at a
+    // script is reported as withheld instead of being silently dropped.
+    const selected = [];
+    for (const url of [readySkillURL, skillURL]) {
+      const preview = must(await request('POST', '/link-import/preview', { url }), 200).preview;
+      show('skill preview', { name: preview.name, commit: preview.source.commit, content_hash: preview.source.content_hash, missing: preview.missing });
+      const skill = must(await request('POST', '/skills/import', { url: preview.url, commit: preview.source.commit, content_hash: preview.source.content_hash }), 201).skill;
+      show('imported', { id: skill.id, version: skill.version, provenance: skill.provenance });
+      selected.push({ id: skill.id, version: skill.version });
+    }
     const before = must(await request('GET', '/agents/tormie/capabilities'), 200);
-    must(await request('PATCH', '/agents/tormie/capabilities', { expected_revision: before.revision, mode: 'custom', setup: { ...sqlSetup, skills: [{ id: skill.id, version: skill.version }] } }), 200);
+    must(await request('PATCH', '/agents/tormie/capabilities', { expected_revision: before.revision, mode: 'custom', setup: { ...sqlSetup, skills: selected } }), 200);
     const withSkill = must(await request('POST', '/writing/references', { repository, draft }), 200);
     show('skills used', withSkill.skills);
     show('skills withheld', withSkill.skills_unavailable);
