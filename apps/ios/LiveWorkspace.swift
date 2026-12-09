@@ -185,9 +185,11 @@ struct LiveWorkspace: View {
     .tint(liveGreen)
     .task {
       RecordReminders.shared.register()
-      store.onIdentityChange = { expected in
+      store.onIdentityChange = { [weak store] expected in
         let current = try? SystemCaptureJournal.live().currentContext().account.key
-        if expected == nil || current != expected?.storageKey { SystemCaptureBridge.shared.invalidate() }
+        if expected == nil || current != expected?.storageKey {
+          SystemCaptureBridge.shared.invalidate(keepingColdQuickAction: expected != nil && store?.restoringSession == true)
+        }
       }
       store.onSyncCycle = { SystemCaptureBridge.shared.retryPending() }
       store.onRecordDeletion = { RecordReminders.shared.cancelRecords($0) }
@@ -1073,18 +1075,19 @@ struct AccountWorkspace: View {
     }
     guard let owner = store.identity else { return }
     let conversation = store.conversationPresentationKey
-    let delivery = SystemRecordingDelivery { draft, original, duration in
+    let delivery = SystemRecordingDelivery { draft, original, duration, transcript in
       guard draft.account.origin == owner.origin, draft.account.userID == owner.userID, store.identity == owner else { return false }
       let capturedAt = ISO8601DateFormatter().string(from: draft.createdAt)
       switch destination {
       case .notes:
         return await store.queueMediaCapture(original, owner: owner, mime: "audio/mp4", id: draft.id,
-          createdAt: capturedAt, timezone: draft.timezone, transcribe: store.transcribeNewVoice && store.canQueueVoiceTranscription,
-          duration: duration)
+          createdAt: capturedAt, timezone: draft.timezone, text: transcript?.text ?? "", transcriptProvider: transcript?.provider,
+          transcribe: transcript == nil && store.shouldTranscribeNewVoice, duration: duration)
       case .chat:
         guard store.conversationPresentationKey == conversation else { return false }
         return await store.stageChatMedia(original, mime: "audio/mp4", createdAt: capturedAt,
-          timezone: draft.timezone, recordingID: draft.id, transcribe: store.transcribeChatVoiceOnSend, duration: duration, keepDraft: true)
+          timezone: draft.timezone, recordingID: draft.id, transcript: transcript,
+          transcribe: transcript == nil && store.shouldTranscribeNewVoice, duration: duration, keepDraft: true)
       }
     }
     systemRecording = .init(startsRecording: true, destination: destination, delivery: delivery)
@@ -1114,13 +1117,28 @@ struct AccountWorkspace: View {
       voiceCapture.error = "This recording couldn’t be prepared. Check saved recordings before sending again."
       return
     }
-    let duration = voiceCapture.duration
+    let transcribe = store.shouldTranscribeNewVoice
     // A new recording or navigation may cancel microphone startup. It must not
     // cancel the independent handoff of an original that was already sent.
     Task {
-      let queued = await store.queueMediaCapture(url, owner: draft.identity, mime: "audio/mp4", id: draft.id,
-        createdAt: draft.createdAt, timezone: draft.timezone, recordingID: draft.id, duration: duration)
-      if !queued, voiceCapture.selectedID == draft.id, !voiceActive { reviewVoice = true }
+      let result = await FinishedVoiceRecording.inspect(url)
+      guard store.identity == draft.identity else { return }
+      switch result {
+      case let .ready(duration, text):
+        let queued = await store.queueMediaCapture(url, owner: draft.identity, mime: "audio/mp4", id: draft.id,
+          createdAt: draft.createdAt, timezone: draft.timezone, text: text ?? "",
+          transcriptProvider: text.map { _ in FinishedVoiceRecording.transcriptProvider },
+          recordingID: draft.id, transcribe: transcribe && text == nil, duration: duration)
+        if !queued, voiceCapture.selectedID == draft.id, !voiceActive { reviewVoice = true }
+      case .noWords:
+        voiceCapture.skipEmptyRecording(draft)
+        if !voiceActive { voiceNotice = FinishedVoiceRecording.discardedNotice }
+      case .needsReview:
+        if voiceCapture.selectedID == draft.id, !voiceActive {
+          voiceCapture.error = FinishedVoiceRecording.reviewNotice
+          reviewVoice = true
+        }
+      }
     }
   }
   private func stopVoiceForNavigation() {

@@ -69,6 +69,19 @@ import Foundation
     try navigation.enqueue(cold)
     let foreign = SystemCaptureContext(account: b, generation: context.generation, expiresAt: context.expiresAt)
     check(navigation.next(context: foreign) == nil)
+    let tapTime = Date()
+    check(SystemCaptureMode(quickActionType: "com.tormie.capture.voice") == .voice)
+    check(SystemCaptureMode(quickActionType: "other.capture.voice") == nil)
+    let coldTap = PendingCaptureQuickAction(mode: .voice, context: nil, createdAt: tapTime)
+    guard let activeTap = coldTap.route(in: context, at: tapTime.addingTimeInterval(1)) else {
+      fatalError("The shortcut was lost while the session restored")
+    }
+    check(activeTap.context == context && activeTap.mode == .voice && activeTap.recordingID == nil)
+    check(coldTap.route(in: context, at: tapTime.addingTimeInterval(SystemCaptureRouteBuffer.lifetime)) == nil)
+    let warmTap = PendingCaptureQuickAction(mode: .voice, context: context, createdAt: tapTime)
+    check(warmTap.route(in: foreign, at: tapTime) == nil)
+    let replaced = SystemCaptureContext(account: a, generation: UUID(), expiresAt: context.expiresAt)
+    check(warmTap.route(in: replaced, at: tapTime) == nil)
     let id = UUID()
     let saved = try journal.stage(id: id, context: context, text: "  Original\nwords  ")
     precondition(saved.text == "  Original\nwords  ")
@@ -120,6 +133,28 @@ import Foundation
     check(provenance["supplied_text"] as? String == "Original selection")
     check(provenance["source_urls"] as? [String] == ["https://example.com/path"])
     check(meta["text_layer"] as? String == "original_text")
+    let audio = SystemCaptureFileInput(url: file, filename: "synthetic.m4a", mime: "audio/mp4")
+    let voice = SystemVoiceCapture(duration: 8, onDeviceText: nil, transcribe: true)
+    let captured = try journal.stage(context: restored, text: "", channel: "voice", files: [audio], voice: voice)
+    let restoredVoice = try SystemCaptureJournal(root: root).pending(account: a).first { $0.id == captured.id }
+    check(restoredVoice?.voice == voice && restoredVoice?.files == captured.files)
+    let recovered = try journal.stage(id: captured.id, context: restored, text: "", channel: "voice", files: [audio],
+      voice: voice.withoutAutomaticTranscription, recoveringVoice: true)
+    check(recovered.voice == voice && recovered.files == captured.files)
+    let recoveredWithoutAdmission = try journal.stage(context: restored, text: "", channel: "voice", files: [audio],
+      voice: voice.withoutAutomaticTranscription, recoveringVoice: true)
+    check(recoveredWithoutAdmission.voice?.transcribe == false)
+    check(try journal.pending(account: a).first { $0.id == shared.id }?.voice == nil)
+    var spoken = try journal.stage(context: restored, text: "Synthetic words", channel: "voice", files: [audio],
+      voice: .init(duration: 2, onDeviceText: "Synthetic words", transcribe: false))
+    let uploadedID = UUID().uuidString.lowercased()
+    spoken.uploadedAssets[spoken.files[0].id] = try JSONSerialization.data(withJSONObject: [
+      "id": uploadedID, "sha256": spoken.files[0].sha256, "size_bytes": spoken.files[0].size,
+    ])
+    let spokenBody = try JSONSerialization.jsonObject(with: spoken.recordBody()) as! [String: Any]
+    let spokenMeta = spokenBody["meta"] as! [String: Any]
+    check(spokenMeta["text_layer"] as? String == "derived_transcript")
+    check((spokenMeta["transcript"] as? [String: Any])?["original_asset_id"] as? String == uploadedID)
     // Accepted UTF-8 budgets must survive JSON escaping and the frozen retry body.
     let escaped = String(repeating: "\\", count: 256_000)
     var largest = try journal.stage(context: restored, text: escaped, suppliedText: escaped, channel: "share")

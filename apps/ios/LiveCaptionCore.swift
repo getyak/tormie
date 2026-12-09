@@ -20,22 +20,30 @@ final class LivePCMQueue: @unchecked Sendable {
   static let packetBytes = 6400 // 200 ms, 16 kHz mono signed 16-bit PCM.
   private let lock = NSLock()
   private var bytes = Data()
+  private let capacity: Int
+  private var bytesBeforeSending: Int
   private var ended = false
   private var overflow = false
   var isClosed: Bool { lock.withLock { ended } }
   var overflowed: Bool { lock.withLock { overflow } }
+  var catchingUp: Bool { lock.withLock { capacity > 96000 && bytesBeforeSending == 0 && bytes.count >= Self.packetBytes * 2 } }
+  init(initialDelaySeconds: Int = 0) {
+    bytesBeforeSending = initialDelaySeconds * 32000
+    capacity = 96000 + bytesBeforeSending
+  }
   func append(_ data: Data) {
     lock.withLock {
       guard !ended else { return }
-      guard data.count % 2 == 0, bytes.count + data.count <= 96000 else {
+      guard data.count % 2 == 0, bytes.count + data.count <= capacity else {
         overflow = true; ended = true; bytes.removeAll(); return
       }
       bytes.append(data)
+      bytesBeforeSending = max(0, bytesBeforeSending - data.count)
     }
   }
   func take() -> Data? {
     lock.withLock {
-      guard !ended, bytes.count >= Self.packetBytes else { return nil }
+      guard !ended, bytesBeforeSending == 0, bytes.count >= Self.packetBytes else { return nil }
       let packet = Data(bytes.prefix(Self.packetBytes)); bytes.removeFirst(Self.packetBytes); return packet
     }
   }
@@ -88,7 +96,7 @@ actor LiveCaptionSession {
     defer { cancel() }
     while !Task.isCancelled, !buffer.isClosed {
       if ready, let packet = buffer.take() { try await socket.send(.data(packet)) }
-      try await Task.sleep(for: .milliseconds(200))
+      try await Task.sleep(for: .milliseconds(buffer.catchingUp && ready ? 40 : 200))
     }
     if buffer.overflowed { throw LiveCaptionError.backlog }
   }

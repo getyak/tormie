@@ -29,15 +29,20 @@ import AVFoundation
 
   // Substitute only the microphone source. The product owns the recording
   // manifest, durable capture, playback, upload, and transcription admission.
-  static func writeOfflineVoiceFixture(to target: URL) throws {
-    let original = URL(fileURLWithPath: root + "/SYNTHETIC-offline-original.m4a")
+  static func chatVoiceFixture(_ id: String) -> URL {
+    URL(fileURLWithPath: root + "/SYNTHETIC-chat-original-" + id + ".m4a")
+  }
+  static func writeOfflineVoiceFixture(to target: URL, chatID: UUID? = nil) throws {
+    let original = chatID.map { chatVoiceFixture($0.uuidString) }
+      ?? URL(fileURLWithPath: root + "/SYNTHETIC-offline-original.m4a")
+    let offset = chatID.map { Double($0.uuid.0) + Double($0.uuid.1) / 256 } ?? 0
     if !FileManager.default.fileExists(atPath: original.path) {
       guard let format = AVAudioFormat(standardFormatWithSampleRate: 16_000, channels: 1),
         let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 96_000),
         let samples = buffer.floatChannelData?[0] else { throw WorkspaceError.storage }
       buffer.frameLength = buffer.frameCapacity
       for index in 0..<Int(buffer.frameLength) {
-        samples[index] = Float(sin(2 * Double.pi * 440 * Double(index) / format.sampleRate)) * 0.2
+        samples[index] = Float(sin(2 * Double.pi * (440 + offset) * Double(index) / format.sampleRate)) * 0.2
       }
       let staging = original.deletingLastPathComponent().appendingPathComponent(
         "SYNTHETIC-offline-writing-" + UUID().uuidString + ".m4a")
@@ -58,7 +63,7 @@ import AVFoundation
     mark("chat-voice-review-entry", ["id": id, "active": active, "recording": capture.recording,
       "starting": capture.starting, "hasOriginal": capture.savedURL != nil,
       "phase": capture.selected?.phase ?? "missing",
-      "bytesRetained": !id.isEmpty && bytes == Data(("SYNTHETIC recorder stand-in " + id).utf8)])
+      "bytesRetained": bytes != nil && bytes == (try? Data(contentsOf: chatVoiceFixture(id)))])
   }
   static func voicePermission() async -> Bool {
     if offlineVoiceStandIn { return true }
@@ -237,7 +242,7 @@ extension UIApplication {
     let defaults = UserDefaults.standard
     if QAMetrics.offlineVoiceStandIn {
       if defaults.object(forKey: savedPreference) == nil {
-        defaults.set(defaults.bool(forKey: preference), forKey: savedPreference)
+        defaults.set(defaults.object(forKey: preference) as? Bool ?? true, forKey: savedPreference)
       }
     } else if let previous = defaults.object(forKey: savedPreference) as? Bool {
       defaults.set(previous, forKey: preference)

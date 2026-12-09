@@ -17,13 +17,8 @@ final class TormieSystemSceneDelegate: NSObject, UIWindowSceneDelegate {
     completionHandler: @escaping (Bool) -> Void) { completionHandler(SystemQuickAction.receive(shortcutItem)) }
 }
 enum SystemQuickAction {
-  @discardableResult static func receive(_ item: UIApplicationShortcutItem) -> Bool {
-    guard let mode = SystemCaptureMode(rawValue: String(item.type.split(separator: ".").last ?? "")),
-      item.type == "com.tormie.capture." + mode.rawValue else { return false }
-    do {
-      try SystemCaptureJournal.live().enqueueRoute(mode)
-      NotificationCenter.default.post(name: .tormieSystemCapture, object: nil)
-    } catch { /* Opening the app still provides sign-in and a normal capture path. */ }
-    return true
+  @MainActor @discardableResult static func receive(_ item: UIApplicationShortcutItem) -> Bool {
+    guard let mode = SystemCaptureMode(quickActionType: item.type) else { return false }
+    return SystemCaptureBridge.shared.receiveQuickAction(mode)
   }
 }

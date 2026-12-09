@@ -130,6 +130,7 @@ import Observation
       startedAt = Date()
       recording = true
       drafts.insert(draft, at: 0)
+      FinishedVoiceRecording.prepareOnDeviceModel()
       if liveCaptions, liveCaptionsAvailable { startLiveCaptions() }
     } catch {
       try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
@@ -183,6 +184,15 @@ import Observation
       self.error = "Cancel didn’t finish. Your original is still available in saved recordings."
     }
   }
+  func skipEmptyRecording(_ draft: AudioDraft) {
+    guard identity == draft.identity else { return }
+    do {
+      try storage.cancel(identity: draft.identity, id: draft.id)
+      reload()
+    } catch {
+      self.error = "The empty recording couldn’t be cleared. It remains on this device."
+    }
+  }
   func setLiveCaptions(_ enabled: Bool) {
     liveCaptions = enabled
     // Previous device-only caption consent does not authorize cloud streaming.
@@ -202,7 +212,8 @@ import Observation
     stopLiveCaptions()
     guard liveCaptionsAvailable, let client = captionClient, let owner = identity,
       let engine, let sink, let recordingID = selectedID else { return }
-    let attempt = UUID(), buffer = LivePCMQueue()
+    let attempt = UUID()
+    let buffer = LivePCMQueue(initialDelaySeconds: FinishedVoiceRecording.minimumDurationWithoutText)
     let prefix = liveTranscript
     captionSequence += 1
     captionAttempt = attempt; speechNotice = nil

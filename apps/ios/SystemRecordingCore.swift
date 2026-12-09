@@ -83,6 +83,7 @@ struct SystemRecordingDraft: Codable, Identifiable, Sendable {
   let createdAt: Date
   let timezone: String
   var phase: String
+  var voice: SystemVoiceCapture?
 }
 struct SystemRecordingDraftStore: Sendable {
   var root = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Tormie-System-Recordings")
@@ -101,18 +102,23 @@ struct SystemRecordingDraftStore: Sendable {
     try JSONEncoder().encode(draft).write(to: manifest(draft), options: .atomic)
     #endif
   }
-  func ready(_ draft: SystemRecordingDraft) throws {
+  func ready(_ draft: SystemRecordingDraft, voice: SystemVoiceCapture? = nil) throws {
     guard (try audioURL(draft).resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0) > 0 else { throw SystemCaptureError.damaged }
-    var next = draft; next.phase = "ready"; try write(next)
+    var next = draft
+    next.phase = "ready"
+    if let voice { next.voice = voice }
+    try write(next)
   }
   func markStaged(_ draft: SystemRecordingDraft) throws { var next = draft; next.phase = "staged"; try write(next) }
+  func markDiscarded(_ draft: SystemRecordingDraft) throws { var next = draft; next.phase = "discarded"; try write(next) }
   func recover(account: SystemCaptureAccount) throws -> [SystemRecordingDraft] {
     guard FileManager.default.fileExists(atPath: folder(account).path) else { return [] }
     return try FileManager.default.contentsOfDirectory(at: folder(account), includingPropertiesForKeys: nil).compactMap { url -> SystemRecordingDraft? in
       guard url.pathExtension == "json", let id = UUID(uuidString: url.deletingPathExtension().lastPathComponent) else { return nil }
       let draft = try JSONDecoder().decode(SystemRecordingDraft.self, from: Data(contentsOf: url))
-      guard draft.account == account, draft.id == id, ["recording", "ready", "staged"].contains(draft.phase) else { throw SystemCaptureError.damaged }
-      guard draft.phase != "staged", ((try? audioURL(draft).resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0) > 0 else { return nil }
+      guard draft.account == account, draft.id == id, ["recording", "ready", "staged", "discarded"].contains(draft.phase) else { throw SystemCaptureError.damaged }
+      guard ["recording", "ready"].contains(draft.phase),
+        ((try? audioURL(draft).resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0) > 0 else { return nil }
       return draft
     }.sorted { $0.createdAt > $1.createdAt }
   }

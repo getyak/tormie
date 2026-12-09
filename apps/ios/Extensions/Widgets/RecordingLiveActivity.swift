@@ -70,6 +70,7 @@ private struct RecordingActivityDisplay {
     case "paused": "Paused"
     case "saving": isChat ? "Attaching" : "Saving"
     case "saved": isChat ? "Attached" : "Saved"
+    case "discarded": "Recording skipped"
     case "preparing": "Starting"
     default: "Recording ended"
     }
@@ -77,6 +78,7 @@ private struct RecordingActivityDisplay {
   var detail: String {
     switch phase {
     case "saved": isChat ? "Chat draft" : "Notes · On this device"
+    case "discarded": "No speech captured"
     case "stale", "draft": "Open Tormie to check the original"
     default: isChat ? "Adds to Chat draft" : "Saves to Notes"
     }

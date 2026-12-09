@@ -367,6 +367,7 @@ extension TormieModel {
 }
 
 @main struct TormieApp:App {
+ @UIApplicationDelegateAdaptor(TormieSystemDelegate.self) private var systemDelegate
  var body:some Scene {WindowGroup{if ProcessInfo.processInfo.arguments.contains("-demo"){TormieDemoHost()}else{LiveWorkspace()}}}
 }
 struct TormieDemoHost:View {
