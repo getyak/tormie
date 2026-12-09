@@ -57,7 +57,8 @@ function sourceFailure(path, error) {
   return null;
 }
 
-export function createSqlTools({ store, capabilities, directory }) {
+export function createSqlTools({ store, capabilities, directory, roots = [] }) {
+  const allowedRoots = roots.map(root => { try { return realpathSync(root); } catch { return null; } }).filter(Boolean);
   const db = store.db;
   db.exec('CREATE TABLE IF NOT EXISTS sql_sources(id TEXT PRIMARY KEY,user_id TEXT NOT NULL REFERENCES users(id),name TEXT NOT NULL,path TEXT NOT NULL,created_at TEXT NOT NULL)');
   const definitions = SQL_TOOL_DEFINITIONS.map(definition => ({ name: definition.name, description: definition.description, inputSchema: definition.inputSchema, schemaHash: sha(canonicalJSON({ name: definition.name, inputSchema: definition.inputSchema })), requiresConfirmation: false }));
@@ -73,6 +74,7 @@ export function createSqlTools({ store, capabilities, directory }) {
     if (!info.isFile() || info.size > MAX_SOURCE_BYTES) fail(400, 'invalid_sql_source', 'Use one database file within 256 MB.');
     const own = realpathSync(directory);
     if (real === own || real.startsWith(own + sep)) fail(400, 'invalid_sql_source', 'Use a database outside this service’s own store.');
+    if (allowedRoots.length && !allowedRoots.some(root => real.startsWith(root + sep))) fail(400, 'invalid_sql_source', 'Choose a database inside a folder this service allows for reference sources.');
     return real;
   }
 

@@ -24,6 +24,7 @@ async function fixture(t){
    request:async(path,options={})=>{
     calls.push({path,...options});
     if(path==='/writing/references'){
+     if(window.holdSearch)return new Promise(resolve=>{window.releaseSearch=()=>resolve(window.heldResult);});
      if(window.failure)throw Object.assign(Error('This Agent has no granted repository documentation tool.'),{status:409,code:'reference_tool_unavailable'});
      if(window.tooLong)throw Object.assign(Error('The draft is too large to read here.'),{status:400,code:'invalid_reference_draft'});
      if(window.sourceDown)throw Object.assign(Error('This database uses WAL and its folder is not writable. Switch it to rollback journal mode or let this service write beside it.'),{status:409,code:'sql_source_unavailable'});
@@ -110,6 +111,19 @@ test('the panel names a Skill the search did not read',async t=>{
  await page.getByText('Skills not read',{exact:true}).waitFor();
  assert.equal(await page.locator('.writing-references-unread li').textContent(),'Synthetic unread · version 2 — one search reads a bounded number of Skills');
  assert.equal(await page.locator('.writing-references-skills li').textContent(),'Synthetic used · version 1');
+});
+
+test('closing the panel while a search runs keeps it closed when the result arrives',async t=>{
+ const page=await fixture(t);
+ await page.evaluate(()=>{window.draftText='How should a server declare its tools?';window.holdSearch=true;window.heldResult={repository:'modelcontextprotocol/registry',agent_id:'tormie',available:true,leads:[{title:'Registry schema',why:'The draft asks how a server declares its tools.'}],sources:[],skills:[],skills_unavailable:[],receipts:[]};});
+ await page.locator('[data-writing-references-repository]').fill('modelcontextprotocol/registry');
+ await page.locator('[data-writing-references-find]').click();
+ await page.locator('.writing-references').waitFor();
+ await page.locator('[data-writing-references-close]').click();
+ assert.equal(await page.locator('.writing-references').isVisible(),false,'the panel closes at once');
+ await page.evaluate(()=>window.releaseSearch());
+ await page.locator('[data-writing-references-status]').filter({hasText:'Here are a few angles for your draft.'}).waitFor();
+ assert.equal(await page.locator('.writing-references').isVisible(),false,'a late result does not reopen a closed panel');
 });
 
 test('a search with nothing to show closes the panel and keeps the reason visible',async t=>{

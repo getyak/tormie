@@ -13,7 +13,7 @@ import { configuration } from '../../server/config.mjs';
 
 const draft = 'Synthetic draft about what a publisher must provide and how a client verifies it.';
 
-async function fixture(t, { ai = true, consent = true } = {}) {
+async function fixture(t, { ai = true, consent = true, deepwiki = false, sqlRoots = '' } = {}) {
   const directory = mkdtempSync(join(tmpdir(), 'tormie-writing-references-'));
   const received = [], modelRequests = [];
   const remote = createServer(async (req, res) => {
@@ -38,8 +38,8 @@ async function fixture(t, { ai = true, consent = true } = {}) {
   await new Promise(done => remote.listen(0, '127.0.0.1', done));
   const remoteOrigin = 'http://127.0.0.1:' + remote.address().port;
   const config = {
-    ...configuration({ TORMIE_DATA_DIR: directory, TORMIE_AI_PROVIDER: ai ? 'openrouter' : 'none', ...(ai ? { OPENROUTER_API_KEY: 'synthetic-key', OPENROUTER_BASE_URL: 'https://synthetic.invalid/v1', TORMIE_AI_MODEL: 'synthetic-model' } : {}) }),
-    connections: { timeout_ms: 5000, test_network: { allow_loopback: true } }
+    ...configuration({ TORMIE_DATA_DIR: directory, TORMIE_AI_PROVIDER: ai ? 'openrouter' : 'none', ...(ai ? { OPENROUTER_API_KEY: 'synthetic-key', OPENROUTER_BASE_URL: 'https://synthetic.invalid/v1', TORMIE_AI_MODEL: 'synthetic-model' } : {}), ...(sqlRoots ? { TORMIE_SQL_SOURCE_ROOTS: sqlRoots } : {}) }),
+    connections: { timeout_ms: 5000, test_network: { allow_loopback: true, ...(deepwiki ? { lookup: async () => [{ address: '127.0.0.1', family: 4 }] } : {}) } }
   };
   const fetchImpl = async (url, init) => {
     if (String(url).startsWith('https://synthetic.invalid')) {
@@ -49,6 +49,8 @@ async function fixture(t, { ai = true, consent = true } = {}) {
         { title: 'A second angle', why: 'Section 1 Overview supports this.', source_url: 'https://example.com/not-provided', source_label: 'Invented' }
       ] }) } }] });
     }
+    // A connection saved under the DeepWiki endpoint reaches the synthetic server here.
+    if (String(url).startsWith('https://mcp.deepwiki.com')) return fetch(remoteOrigin + new URL(url).pathname, init);
     return fetch(url, init);
   };
   const app = createApplication({ config, fetchImpl });
@@ -72,8 +74,8 @@ async function fixture(t, { ai = true, consent = true } = {}) {
   return { req, owner, peer, received, modelRequests, remoteOrigin, directory };
 }
 
-async function grantOnly(f, toolName) {
-  const created = await f.req('POST', '/connections', { name: 'Synthetic wiki', url: f.remoteOrigin + '/mcp', auth: { type: 'none' } });
+async function grantOnly(f, toolName, url = f.remoteOrigin + '/mcp') {
+  const created = await f.req('POST', '/connections', { name: 'Synthetic wiki', url, auth: { type: 'none' } });
   assert.equal(created.status, 201);
   const library = (await f.req('GET', '/capability-library')).data.library;
   const connection = library.connections.find(item => item.id === created.data.connection.id);
@@ -88,8 +90,8 @@ async function grantOnly(f, toolName) {
 }
 
 test('one click reads the confirmed repository, keeps a receipt and returns sourced leads', async t => {
-  const f = await fixture(t);
-  const connection = await grantOnly(f, 'read_wiki_structure');
+  const f = await fixture(t, { deepwiki: true });
+  const connection = await grantOnly(f, 'read_wiki_structure', 'https://mcp.deepwiki.com/mcp');
   const found = await f.req('POST', '/writing/references', { repository: 'owner/repo', draft });
   assert.equal(found.status, 200);
   assert.equal(found.data.available, true);
@@ -114,6 +116,36 @@ test('one click reads the confirmed repository, keeps a receipt and returns sour
   assert.equal(receipt.data.call.status, 'complete');
   assert.deepEqual(receipt.data.call.arguments, { repoName: 'owner/repo' });
   assert.match(JSON.stringify(receipt.data.result), /Available pages for owner\/repo/);
+});
+
+test('a documentation service this service cannot link returns leads without a source link', async t => {
+  const f = await fixture(t);
+  const connection = await grantOnly(f, 'read_wiki_structure');
+  const found = await f.req('POST', '/writing/references', { repository: 'owner/repo', draft });
+  assert.equal(found.status, 200);
+  // This connection is not DeepWiki, so this service cannot name a page the material came from.
+  assert.deepEqual(found.data.sources, []);
+  assert.deepEqual(found.data.leads.map(lead => lead.title), ['Ground the publisher requirements', 'A second angle']);
+  // The model named a page this service did not provide, so no lead carries it.
+  assert.equal(found.data.leads[0].source_url, undefined);
+  assert.equal(found.data.leads[1].source_url, undefined);
+  assert.equal(found.data.receipts[0].connection, 'Synthetic wiki');
+  const receipt = await f.req('GET', '/agents/tormie/connections/' + connection.id + '/calls/' + found.data.receipts[0].call_id);
+  assert.equal(receipt.status, 200);
+  assert.equal(receipt.data.call.status, 'complete');
+});
+
+test('a configured folder limits where a reference database may live', async t => {
+  const allowed = mkdtempSync(join(tmpdir(), 'tormie-sql-allowed-'));
+  const outside = mkdtempSync(join(tmpdir(), 'tormie-sql-outside-'));
+  t.after(() => { rmSync(allowed, { recursive: true, force: true }); rmSync(outside, { recursive: true, force: true }); });
+  const f = await fixture(t, { sqlRoots: allowed });
+  const database = directory => { const file = join(directory, 'references.sqlite'); const handle = new DatabaseSync(file); handle.exec('CREATE TABLE project_references(project TEXT, title TEXT, url TEXT, note TEXT, updated_at TEXT)'); handle.close(); return file; };
+  const refused = await f.req('POST', '/sql-sources', { name: 'Outside', path: database(outside) });
+  assert.equal(refused.status, 400);
+  assert.equal(refused.data.error.code, 'invalid_sql_source');
+  const created = await f.req('POST', '/sql-sources', { name: 'Allowed', path: database(allowed) });
+  assert.equal(created.status, 201);
 });
 
 test('revoking the grant stops the call and another account cannot reach the connection', async t => {

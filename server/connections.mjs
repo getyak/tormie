@@ -242,7 +242,11 @@ export function createConnectionRoutes({store,agents,config={},fetchImpl}={}) {
   setCapabilityLibrary(value){capabilities=value;},
   reconcileBrokerCleanup:()=>nango.reconcile(),
   prepareRemoteToolCall,decideRemoteToolCall,cancelRemoteToolCall,closeRemoteCalls,
-  previewTools,callWithReceipt,
+  previewTools,callWithReceipt,serviceOrigin,
+  /** The endpoint a connection was saved with. A caller that already resolved
+   * the connection through this user's grants may read it to name where
+   * material came from; it never carries a credential. */
+  endpoint(user,id){let row;try{row=store.db.prepare('SELECT url FROM agent_connections WHERE user_id=? AND id=?').get(user,validateID(id));}catch{return '';}return row?.url??'';},
   searchTools(user,agent,query,limit=5){agents.resolve(user,agent);const rows=store.db.prepare("SELECT c.*,g.tools AS grant_tools,g.auto_approved_tools AS grant_auto,g.legacy_full AS grant_legacy_full FROM agent_connections c JOIN connection_grants g ON c.id=g.connection_id AND c.user_id=g.user_id WHERE c.user_id=? AND g.agent_id=? AND g.enabled=1 AND c.status='connected' ORDER BY c.id").all(user,agent).map(row=>({...row,tools:JSON.stringify(JSON.parse(row.tools).filter(t=>row.account_library===0&&row.agent_id===agent&&row.grant_legacy_full===1||JSON.parse(row.grant_tools).some(x=>(typeof x==='string'?x:x.name)===t.name))),auto_approved_tools:row.grant_auto}));return selectTools(rows,query,limit);},toolPolicy,invokeTool,reviewTool,
   async handle(request,response,{path,method,session,origin,url,json,data,key,check_context,on_confirmed,remote_binding}) {
    check_context?.();
