@@ -155,6 +155,7 @@ let commonDesktop=null,commonDesktopOwner=null,accountQuickNote=false;
 let noteSearch,localPane;
 // The installed Mac app has the account desktop even before service discovery.
 const hasAccountDesktop=()=>app.state?.account?.status==='signed_in'&&(native||app.state.account.capabilities?.desktop_application===true);
+const hasSharedChat=()=>app.state?.account?.status==='signed_in'&&app.state.account.capabilities?.shared_agent_conversation===true;
 const usesHeaderSearch=()=>native || app.state?.account?.capabilities?.desktop_application===true;
 let sharedWorkspaceHost=null;
 let inlineMediaBinding=null,inlineMediaOwner=null;
@@ -1071,6 +1072,8 @@ async function openAgentChat(id,threadId=null,{isCurrent=()=>true,onOpen}={}){
   const request=++chatNavigation,owner=cardOwner();
   const current=()=>request===chatNavigation&&owner===cardOwner()&&isCurrent();
   if(!onOpen&&commonDesktop){
+    if(!threadId&&hasSharedChat())
+      return commonDesktop.navigate('conversation');
     return commonDesktop.navigate('local',{agentID:id,threadId,conversation:true});
   }
   if(!onOpen&&sharedWorkspaceHost){
@@ -1078,6 +1081,7 @@ async function openAgentChat(id,threadId=null,{isCurrent=()=>true,onOpen}={}){
     if(!closed||!current())return;
   }
   const saved=threadId&&app.state.threads.find(item=>item.id===threadId&&item.direct&&item.agentId===id);
+  if(hasSharedChat()&&!saved)throw new Error('This Mac conversation history is unavailable.');
   let result;
   try{
     result=saved?{threadId:saved.id,state:app.state}:await api('agents/'+encodeURIComponent(id)+'/chat',{});
@@ -1093,6 +1097,12 @@ function directChatPage(){
   const item=agent(app.selectedAgent),thread=currentThread();if(!item||!thread)return '<section class="full-pane"><p>Opening conversation…</p></section>';
   const latest=runForThread(thread.id),ready=canChatAgent(item);
   const history=thread.messages.map(message=>messageMarkup(message,thread)).join('');
+  if(hasSharedChat()){
+    const retained=app.reply?'<label>Saved draft<textarea readonly>'+esc(app.reply)+'</textarea></label>':'';
+    return '<section class="inspector agent-chat" aria-label="Local conversation history"><div class="inspector-heading"><h2>'+
+      esc(item.name)+' · Local history</h2>'+button('agent-chat','Open Chat','subtle')+'</div><div class="conversation" id="conversation">'+
+      (history||'<p>No saved messages.</p>')+'</div>'+retained+'</section>';
+  }
   const notesActions=localPane?.isConnected?
     '<button type="button" class="text-button" data-action="search-local-chat-notes">Search Notes</button><button type="button" class="text-button" data-action="review-local-chat-duplicates">Review duplicates</button>':'';
   const selectedNotes=app.replyEnvelope.researchRefs?.length;
@@ -1126,7 +1136,7 @@ function profilePage() {
   else if (app.profileTab === 'environment') body = '<div class="profile-grid"><div><div class="detail-row"><label>Execution</label><p>Pi ' + esc(app.state.host.version) + ' · My Mac</p><p class="small muted">Model and sign-in from your existing Pi configuration.</p></div><div class="detail-row"><label>Model</label><p>' + esc(item.model) + '</p></div><div class="detail-row"><label>Workspace</label><p>' + esc(item.workspaceLabel) + '</p><p class="small muted">' + esc(item.workspace) + '</p></div><div class="detail-row"><label>Enabled tools</label><p>' + item.tools.map(esc).join(' · ') + '</p></div><div class="detail-row"><label>Selected Skills</label><p>' + (item.skills.map(esc).join(' · ') || 'No Skills selected') + '</p></div><div class="detail-row"><label>Other services</label><p class="small muted">Global Pi extensions are not loaded in this prototype. Create another contact to try a different workspace or Skill.</p></div></div></div>';
   else if (app.profileTab === 'activity') body = runsTable(runs);
   else body = '<div class="profile-grid"><div>' + (app.newlyCreated ? '<div class="test-banner"><h3>' + esc(item.name) + ' is connected</h3><p>Try the example reading record. Pi will use its real model and tools; the result stays on this Mac.</p>' + button('try-record', 'Try a record', 'primary') + '</div>' : '') + '<div class="detail-row"><label>Instructions</label><p>' + esc(item.instructions || 'Use your environment to help with each invited record.') + '</p></div><div class="detail-row"><label>Receives</label><p>' + (item.routing === 'manual' ? 'Only when invited' : item.routing === 'all' ? 'All new records' : item.tags.map(tag => '#' + esc(tag)).join(' ')) + '</p><p class="small muted">Existing records are only processed when you invite this Agent.</p></div><div class="detail-row"><label>Workspace</label><p>' + esc(item.workspaceLabel) + '</p></div><div class="detail-row"><label>Conversation environment</label><p class="small muted">Each record keeps the setup it started with. Updates apply to new conversations.</p></div></div><aside class="profile-side"><p class="eyebrow">ON THIS MAC</p><div class="run-status"><span class="dot ' + readiness.tone + '"></span>' + esc(readiness.text) + '</div><p class="small muted">' + esc(item.model) + '</p><p class="small muted" style="margin-top:14px">' + runs.filter(run => run.status === 'completed').length + ' confirmed replies</p></aside></div>';
-  return '<section class="full-pane"><button class="back" data-action="nav" data-page="agents">' + icon('left', 15) + 'Agents</button><div class="profile-header"><span class="agent-avatar">' + localAgentPortrait(item) + '</span><div><h1>' + esc(item.name) + '</h1><p class="small muted" style="margin-top:6px">'+esc(agentIdentity(item))+(capabilityReadiness(item)?' · '+esc(capabilityReadiness(item)):'')+'</p></div><div class="actions">' + button('agent-chat','Open local conversation','primary')+button('pause-agent', item.enabled ? 'Pause Agent' : 'Resume Agent', 'subtle') + button('edit-agent', icon('edit', 14) + ' Edit setup') + '</div></div><nav class="tabs" aria-label="Agent details">' + ['overview', 'abilities', 'environment', 'activity'].map(tab => '<button data-action="profile-tab" data-tab="' + tab + '" class="' + (app.profileTab === tab ? 'active' : '') + '">' + tab[0].toUpperCase() + tab.slice(1) + '</button>').join('') + '</nav>' + body + '</section>';
+  return '<section class="full-pane"><button class="back" data-action="nav" data-page="agents">' + icon('left', 15) + 'Agents</button><div class="profile-header"><span class="agent-avatar">' + localAgentPortrait(item) + '</span><div><h1>' + esc(item.name) + '</h1><p class="small muted" style="margin-top:6px">'+esc(agentIdentity(item))+(capabilityReadiness(item)?' · '+esc(capabilityReadiness(item)):'')+'</p></div><div class="actions">' + button('agent-chat',hasSharedChat()?'Open Chat':'Open local conversation','primary')+button('pause-agent', item.enabled ? 'Pause Agent' : 'Resume Agent', 'subtle') + button('edit-agent', icon('edit', 14) + ' Edit setup') + '</div></div><nav class="tabs" aria-label="Agent details">' + ['overview', 'abilities', 'environment', 'activity'].map(tab => '<button data-action="profile-tab" data-tab="' + tab + '" class="' + (app.profileTab === tab ? 'active' : '') + '">' + tab[0].toUpperCase() + tab.slice(1) + '</button>').join('') + '</nav>' + body + '</section>';
 }
 
 function runsTable(runs) {

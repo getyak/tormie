@@ -1343,3 +1343,13 @@
   border-radius:1px;
   background:linear-gradient(to right, var(--voice-wave-played) var(--voice-progress, 0%), var(--hairline) var(--voice-progress, 0%));
 }
+
+:is(#app,#application).common-desktop-root .shell[data-unified-mac-chat] > .sidebar {
+  background: color-mix(in srgb, Canvas 94%, CanvasText 6%);
+  color: CanvasText;
+}
+:is(#app,#application).common-desktop-root .shell[data-unified-mac-chat] [data-desktop-navigation] > button,
+:is(#app,#application).common-desktop-root .shell[data-unified-mac-chat] .desktop-more > summary {
+  min-height: 34px;
+  padding-block: 6px;
+}
