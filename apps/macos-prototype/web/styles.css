@@ -270,6 +270,7 @@ html.native #app.common-desktop-root .shell.quick-note .mac-composer-close { dis
   width: calc(100% - 2 * var(--mac-notes-gutter));
   max-width: var(--mac-notes-width);
   margin: 10px auto 12px;
+  padding-inline: 0;
 }
 :root #app.common-desktop-root .shell:not(.quick-note) [data-mac-notes-capture] :is(.mac-capture-rest, .mac-note-composer) {
   margin-bottom: 0;
