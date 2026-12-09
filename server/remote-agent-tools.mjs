@@ -9,6 +9,7 @@ import {connectionManagementDefinitions,connectionManagementNames,connectionMana
 import {inspectedNoteReads} from './citation-sources.mjs';
 
 const object=value=>value&&typeof value==='object'&&!Array.isArray(value);
+const scopedNoteReads=new Set(['tormie_notes_search','tormie_notes_list','tormie_notes_read','tormie_notes_stats']);
 const readNames=new Set(['tormie_notes_stats','tormie_notes_search','tormie_notes_list','tormie_notes_read','tormie_notes_on_date','tormie_notes_terms','tormie_notes_related','tormie_groups_preview','tormie_context_build','tormie_eval','tormie_notes_compare_versions']);
 const canonical=value=>Array.isArray(value)?value.map(canonical):object(value)?Object.fromEntries(Object.keys(value).sort().map(key=>[key,canonical(value[key])])):value;
 const confirmed=new Set(['complete','tool_error']);
@@ -103,14 +104,14 @@ export class RemoteAgentTools{
  discover(user,session,hostID,id,payload){
   const context=this.authorize(user,session,hostID,id,payload,['lease_id']),{row,grant}=context;
   const tools=[];
-  for(const definition of cardToolDefinitions){if(!readNames.has(definition.name)||!this.builtinAllowed(context,'tormie-cards',definition.name))continue;try{const policy=this.cardTools.toolPolicy(user,row.agent_id,definition.name,grant);tools.push({...definition,generation:policy.generation,schema_hash:policy.schema_hash});}catch(error){if(error.code!=='card_tool_denied')throw error;}}
-  if(!grant.capability_manifest)tools.push(agentToolDefinitions.find(item=>item.name==='tormie_agents_list'));
+  for(const definition of cardToolDefinitions){if(!readNames.has(definition.name)||context.input.note_research_scope&&!scopedNoteReads.has(definition.name)||!this.builtinAllowed(context,'tormie-cards',definition.name))continue;try{const policy=this.cardTools.toolPolicy(user,row.agent_id,definition.name,grant);tools.push({...definition,generation:policy.generation,schema_hash:policy.schema_hash});}catch(error){if(error.code!=='card_tool_denied')throw error;}}
+  if(!context.input.note_research_scope&&!grant.capability_manifest)tools.push(agentToolDefinitions.find(item=>item.name==='tormie_agents_list'));
   const selected=this.selected(context);tools.push(...selected.tools);
-  if(this.connectionManagement&&grant.capability_manifest?.mode!=='none')tools.push(...connectionManagementDefinitions);
+  if(!context.input.note_research_scope&&this.connectionManagement&&grant.capability_manifest?.mode!=='none')tools.push(...connectionManagementDefinitions);
   if(selected.skills.length)this.recordCapabilityEvidence(context,{skills:selected.skills.map(({id,version,hash})=>({id,version,hash}))});
   if(selected.skills.length)tools.push(...skillTools);
   const evidence=this.evidence(context);
-  return {tools,skills:selected.skills,links:context.grant.capability_manifest?.links||[],protocol:'tormie_tool_round_v1',limits:{max_calls:12,max_rounds:6,reply_sources:20},grounding:{tool_errors:evidence.tool_errors,history_results:evidence.history_results,conversation_only:grant.capability_manifest?.mode==='none',metadata_results:evidence.metadata_results,setup_metadata:evidence.setup_metadata,external_results:evidence.external_results,checked_sources:evidence.refs.length,retrieved:evidence.retrieved,needs_retrieval:evidence.refs.length===0&&!evidence.retrieved&&!evidence.external_results&&!evidence.setup_metadata&&!evidence.tool_errors&&tools.some(tool=>readNames.has(tool.name)),no_evidence:evidence.refs.length===0&&!evidence.metadata_results&&!evidence.history_results,reply_omitted_sources:Math.max(0,evidence.refs.length-20)},unavailable_actions:[{name:'tormie_agent_delegate',reason:'Remote delegation requires explicit target/action approval; same-Mac delegation would also wait on its own execution slot.'}],evidence_refs:evidence.refs.slice(0,20).map(({quote,...ref})=>ref)};
+  return {tools,skills:selected.skills,links:context.input.note_research_scope?[]:context.grant.capability_manifest?.links||[],protocol:'tormie_tool_round_v1',limits:{max_calls:12,max_rounds:6,reply_sources:20},grounding:{tool_errors:evidence.tool_errors,history_results:evidence.history_results,conversation_only:grant.capability_manifest?.mode==='none',metadata_results:evidence.metadata_results,setup_metadata:evidence.setup_metadata,external_results:evidence.external_results,checked_sources:evidence.refs.length,retrieved:evidence.retrieved,needs_retrieval:evidence.refs.length===0&&!evidence.retrieved&&!evidence.external_results&&!evidence.setup_metadata&&!evidence.tool_errors&&tools.some(tool=>readNames.has(tool.name)),no_evidence:evidence.refs.length===0&&!evidence.metadata_results&&!evidence.history_results,reply_omitted_sources:Math.max(0,evidence.refs.length-20)},unavailable_actions:[{name:'tormie_agent_delegate',reason:'Remote delegation requires explicit target/action approval; same-Mac delegation would also wait on its own execution slot.'}],evidence_refs:evidence.refs.slice(0,20).map(({quote,...ref})=>ref)};
  }
  async invoke(user,session,hostID,id,payload){
   if(payload?.phase==='dispatch-check')return this.hostDispatchCheck(user,session,hostID,id,payload);
@@ -119,6 +120,8 @@ export class RemoteAgentTools{
   let context=this.authorize(user,session,hostID,id,payload,['lease_id','call_id','name','arguments','defer_dispatch']);
   const {row,grant}=context;
   if(typeof payload.call_id!=='string'||!/^[A-Za-z0-9_-]{1,100}$/.test(payload.call_id)||typeof payload.name!=='string'||!object(payload.arguments)||Buffer.byteLength(JSON.stringify(payload.arguments))>24000)fail(400,'invalid_remote_tool','Use a bounded call identity, tool name and argument object.');
+  if(context.input.note_research_scope&&!scopedNoteReads.has(payload.name))
+   fail(403,'tool_scope_denied','This analysis uses the active Notes search.');
   if(connectionManagementNames.has(payload.name))return this.invokeConnectionManagement(user,session,hostID,id,payload,context);
   if(this.selected(context).tools.some(tool=>tool.name===payload.name)||skillTools.some(tool=>tool.name===payload.name))return this.invokeAccount(user,session,hostID,id,payload,context);
   if((readNames.has(payload.name)&&!this.builtinAllowed(context,'tormie-cards',payload.name))||(payload.name==='tormie_agents_list'&&grant.capability_manifest)||!readNames.has(payload.name)&&payload.name!=='tormie_agents_list')fail(403,'remote_tool_denied','This remote conversation has no authority for that action.');
@@ -130,7 +133,7 @@ export class RemoteAgentTools{
   if(readNames.has(payload.name))this.runs.requireAllowed(context.input,this.cardTools.retainedSources(user,payload.arguments),context.input.conversation_sources);
   this.store.db.prepare("INSERT INTO remote_agent_tool_calls(user_id,task_id,call_id,name,input_hash,status,result,created_at) VALUES(?,?,?,?,?,'executing',NULL,?)").run(user,id,payload.call_id,payload.name,hash,new Date().toISOString());
   try{
-   const result=payload.name==='tormie_agents_list'?{agents:this.agentTools.list(user,row.agent_id)}:await this.cardTools.invokeTool({user,agent:row.agent_id,name:payload.name,arguments:payload.arguments,frozen:grant,expected_generation:policy.generation,expected_schema_hash:policy.schema_hash,key:'remote:'+id+':'+payload.call_id,runId:row.run_id,approved:false,excludedSources:context.input.excluded_sources||[]});
+   const result=payload.name==='tormie_agents_list'?{agents:this.agentTools.list(user,row.agent_id)}:await this.cardTools.invokeTool({user,agent:row.agent_id,name:payload.name,arguments:payload.arguments,frozen:grant,expected_generation:policy.generation,expected_schema_hash:policy.schema_hash,key:'remote:'+id+':'+payload.call_id,runId:row.run_id,approved:false,excludedSources:context.input.excluded_sources||[],noteResearchScope:context.input.note_research_scope});
    context=this.authorize(user,session,hostID,id,payload,['lease_id','call_id','name','arguments','defer_dispatch']);
    if(readNames.has(payload.name)){this.cardTools.validateEvidence(user,row.agent_id,grant,result);this.runs.requireAllowed(context.input,references(result),context.input.conversation_sources);}
    if(Buffer.byteLength(JSON.stringify(result))>24000)fail(413,'remote_tool_result_limit','This tool result exceeds the remote handoff budget. Narrow the request.');
@@ -166,7 +169,7 @@ export class RemoteAgentTools{
  selected(context){
   const manifest=context.grant.capability_manifest,tools=[];
   const live=manifest?this.capabilities.assertCurrent(context.row.user_id,context.row.agent_id,manifest):null;
-  if(manifest?.mode==='none')return {tools,skills:[]};
+  if(context.input.note_research_scope||manifest?.mode==='none')return {tools,skills:[]};
   const connections=manifest?.connections||[
    {id:'tormie-cards',name:'Tormie notes',tools:cardToolDefinitions.filter(tool=>tool.name==='tormie_collection_save'),autoApprovedTools:[]},
    {id:'account-conversations',name:'Account conversations',tools:conversationDefinitions,autoApprovedTools:context.input.conversation_tool_grant?.auto_approved_tools||[]}

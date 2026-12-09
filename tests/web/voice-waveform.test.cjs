@@ -4,16 +4,16 @@ const assert=require('node:assert/strict');
 const {workspace}=require('./helpers/workspace.cjs');
 const {randomUUID}=require('node:crypto');
 
-async function player(t){
+async function player(t,duration=120){
  const {page}=await workspace(t,{count:0});
- await page.evaluate(async()=>{
+ await page.evaluate(async duration=>{
   const {createVoicePlayer}=await import('/voice-player.mjs');
   window.voiceCalls=[];window.mediaLoads=0;window.mediaPlays=0;
   const audio=document.createElement('audio');audio.load=()=>{mediaLoads++;};audio.play=async()=>{mediaPlays++;};
-  Object.defineProperty(audio,'duration',{get:()=>120});
-  window.player=createVoicePlayer({asset:{id:'10000000-0000-4000-8000-000000000001'},audio,request:async path=>{voiceCalls.push(path);return {waveform:{schema_version:1,status:'complete',duration_seconds:120,start_seconds:0,end_seconds:120,peaks:[0,.8,0,.4],rms:[0,.4,0,.2]}};},loadAudio:async()=>{mediaLoads++;return 'blob:synthetic';}});
+  Object.defineProperty(audio,'duration',{get:()=>duration});
+  window.player=createVoicePlayer({asset:{id:'10000000-0000-4000-8000-000000000001'},audio,request:async path=>{voiceCalls.push(path);return {waveform:{schema_version:1,status:'complete',duration_seconds:duration,start_seconds:0,end_seconds:duration,peaks:[0,.8,0,.4],rms:[0,.4,0,.2]}};},loadAudio:async()=>{mediaLoads++;return null;}});
   const mount=document.createElement('section');mount.style='position:fixed;bottom:20px;left:260px;width:480px;background:white;z-index:10000';document.body.append(mount);mount.append(player.element);window.voiceAudio=audio;
- });
+ },duration);
  return page;
 }
 test('waveform hover previews time without original media loading; click and keyboard seek then play',async t=>{
@@ -72,8 +72,40 @@ test('late waveform capability enables the retained player without loading the o
   const {createVoiceRecords,voiceRecordMarkup}=await import('/voice-player.mjs');let capabilities={};window.lateCalls=[];const records=[{id:crypto.randomUUID(),version:1,text:'Synthetic',assets:[{id:crypto.randomUUID(),mime_type:'audio/wav'}]}];const host=document.createElement('section');host.style='position:fixed;bottom:20px;left:260px;width:480px;z-index:10000';document.body.append(host);host.innerHTML=voiceRecordMarkup(records[0]);const view=createVoiceRecords({request:async path=>{lateCalls.push(path);return {waveform:{schema_version:1,status:'complete',duration_seconds:10,start_seconds:0,end_seconds:10,peaks:[0,.5,0],rms:[0,.2,0]}};},getIdentity:()=>({id:'synthetic'}),capabilities:()=>capabilities,loadAudio:async()=>{throw new Error('Original must stay unloaded');}});view.sync(host,records);window.lateRetained=host.querySelector('audio');capabilities={voice_waveforms:true};view.sync(host,records);
  });await page.waitForFunction(()=>document.querySelector('[data-voice-slot] [role=slider]')?.dataset.waveform==='complete');assert.equal(await page.evaluate(()=>lateRetained===document.querySelector('[data-voice-slot] audio')),true);assert.equal(await page.evaluate(()=>lateCalls.length),1);
 });
-test('horizontal drag previews the chosen time and plays only on release',async t=>{
- const page=await player(t),slider=page.getByRole('slider',{name:'Audio position',exact:true});await page.waitForFunction(()=>player.element.querySelector('[role=slider]').dataset.waveform==='complete');const box=await slider.boundingBox();await page.mouse.move(box.x+box.width*.2,box.y+20);const hover=await slider.locator('.voice-hoverhead').getAttribute('style');assert.match(hover,/left: 20/);await page.mouse.down();await page.mouse.move(box.x+box.width*.7,box.y+21);assert.equal(await page.evaluate(()=>mediaLoads),0);assert.equal(await slider.locator('output').isVisible(),true);await page.mouse.up();await page.waitForFunction(()=>mediaPlays===1);assert.ok(Math.abs(await page.evaluate(()=>voiceAudio.currentTime)-84)<1);
+test('one waveform maps clicks and drags to the full duration at the same width',async t=>{
+ let timelineWidth;
+ for(const duration of [60,300,600]) {
+  await t.test(duration+' seconds',async t=>{
+   const page=await player(t,duration);
+   const slider=page.getByRole('slider',{name:'Audio position',exact:true});
+   await page.waitForFunction(()=>player.element.querySelector('[role=slider]').dataset.waveform==='complete');
+   assert.equal(await page.locator('.voice-zoom').count(),0);
+   const box=await slider.boundingBox();
+   timelineWidth??=box.width;
+   assert.equal(box.width,timelineWidth);
+   const x=fraction=>box.x+box.width*fraction;
+   const y=box.y+box.height/2;
+
+   await page.mouse.move(x(.1),y);
+   const hoverPercent=await slider.locator('.voice-hoverhead').evaluate(node=>parseFloat(node.style.left));
+   assert.ok(Math.abs(hoverPercent-10)<.2);
+   assert.equal(await page.evaluate(()=>mediaLoads),0);
+   await page.mouse.click(x(.1),y);
+   await page.waitForFunction(()=>mediaPlays===1);
+   assert.ok(Math.abs(await page.evaluate(()=>voiceAudio.currentTime)-duration*.1)<.5);
+   assert.equal((await slider.boundingBox()).width,timelineWidth);
+
+   await page.mouse.move(x(.2),y);
+   await page.mouse.down();
+   await page.mouse.move(x(.5),y);
+   assert.equal(await page.evaluate(()=>mediaPlays),1);
+   assert.equal(await slider.locator('output').isVisible(),true);
+   await page.mouse.up();
+   await page.waitForFunction(()=>mediaPlays===2);
+   assert.ok(Math.abs(await page.evaluate(()=>voiceAudio.currentTime)-duration*.5)<.5);
+   assert.equal((await slider.boundingBox()).width,timelineWidth);
+  });
+ }
 });
 test('starting another real synthetic audio player pauses the previous card',async t=>{
  const {page}=await workspace(t,{count:0});await page.evaluate(async()=>{

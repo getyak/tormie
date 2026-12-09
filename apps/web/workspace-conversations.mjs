@@ -113,6 +113,7 @@ export function createConversationWorkspace(options) {
   const focused=options.capabilities?.focused_card_discussions===true;
   const sharedMain=options.capabilities?.shared_agent_conversation===true;
   const cardPane=options.cardPane===true;
+  const macDiscussion=cardPane&&options.source==='macos';
   const chatPage=managed && !cardPane && options.composeConversationHeader===true && !options.hasConversationDirectory?.();
   const scopedDirectory=chatPage&&options.capabilities?.conversation_directory_scopes===true;
   let directoryScope='chat';
@@ -737,6 +738,27 @@ export function createConversationWorkspace(options) {
       showPanel(result.source,element('p','The reply could not load.'),button('Retry',()=>workView(row)));
     }
   }
+  async function discussionWork(ref,agentID,conversationID,token){
+    const {work}=await call('/record-work?record_ids='+encodeURIComponent(ref.record_id),{},token);
+    return work.filter(row=>row.version===ref.version && row.agent_id===agentID &&
+      (row.kind==='feedback' ? !row.coordinate||row.coordinate===(ref.coordinate||discussionSource?.coordinate) : row.conversation_id===conversationID));
+  }
+  async function openDiscussionActivity(ref){
+    const token=serial;
+    const heading=element('h3','Discussion activity');
+    showPanel(heading,element('p','Loading activity…'));
+    const requestedPanel=panelRequest;
+    try{
+      const rows=await discussionWork(ref,selection.agentID||'tormie',target.conversationID,token);
+      if(!live(token)||panelRequest!==requestedPanel)return;
+      const content=rows.map(row=>button((row.kind==='feedback'?'Note feedback':'Discussion reply')+' · '+row.status,()=>workView(row)));
+      if(!content.length)content.push(element('p','No recorded activity for this discussion.'));
+      showPanel(heading,...content);
+    }catch(error){
+      if(!live(token)||panelRequest!==requestedPanel)return;
+      showPanel(heading,element('p',error.message),button('Try again',()=>openDiscussionActivity(ref)));
+    }
+  }
   async function reviewChanged(item){
     const card=item.body.card_context;
     const settings=item.error?.code==='space_version_conflict';
@@ -795,6 +817,8 @@ export function createConversationWorkspace(options) {
       summary.innerHTML=icon('more',18);summary.setAttribute('aria-label','More');summary.title='Discussion actions';
       const actions=element('div');actions.className='discussion-more-actions';
       actions.append(contextButton,button('Refresh',()=>chat?.refresh()));
+      const source=context?.anchor||selection.card;
+      if(macDiscussion&&source)actions.append(button('Activity',()=>openDiscussionActivity(source)));
       if(newDiscussion)actions.append(newDiscussion);
       if(archive)actions.append(archive);
       more.append(actions);
@@ -860,6 +884,7 @@ export function createConversationWorkspace(options) {
     if(value.noteResult&&value.work&&cardPane){await workView(value.work);return;}
     let agentID=value.agentID||'tormie';
     let conversation,card=value.card,result;
+    const openingSource=macDiscussion&&card?readSnapshot(card,token).then(original=>({original}),error=>({error})):null;
     if(value.topic){
       if(!managed){status.textContent='Topics require an updated service.';return;}
       const topic=value.topic;
@@ -926,10 +951,11 @@ export function createConversationWorkspace(options) {
     }else if(value.conversationID){
       if(!managed){status.textContent='This discussion requires an updated service.';return;}
       const params=new URLSearchParams({conversation_id:value.conversationID,limit:'1'});
-      conversation=(await call('/messages?'+params,{},token)).conversation;
+      const [summary,settings]=await Promise.all([call('/messages?'+params,{},token),call('/conversations/'+value.conversationID+'/context',{},token)]);
+      conversation=summary.conversation;
       if(conversation?.id!==value.conversationID)throw new Error('Unable to confirm this discussion.');
       agentID=conversation.agent_id;selection={...value,agentID};
-      context=(await call('/conversations/'+conversation.id+'/context',{},token)).context;
+      context=settings.context;
       target={draftScope:conversation.is_primary?'':'id:'+conversation.id,draftAgentID:conversation.is_primary?undefined:agentID,title:conversation.title,kind:conversation.kind,researchHistory:conversation.is_note_research===true};
     }else target={title:value.agentName?'With '+value.agentName:agentID==='tormie'?'With Tormie':'Agent conversation'};
     if(['card','topic'].includes(conversation?.kind)){
@@ -971,7 +997,14 @@ export function createConversationWorkspace(options) {
     const ref=context?.anchor||card;
     if(ref){
       let original;
-      try{original=await readSnapshot(ref,token);}
+      try{
+        if(openingSource&&ref.record_id===card.record_id&&ref.version===card.version){
+          const prefetched=await openingSource;
+          assertLive(token);
+          if(prefetched.error)throw prefetched.error;
+          original=prefetched.original;
+        }else original=await readSnapshot(ref,token);
+      }
       catch(error){
         assertLive(token);
         if(!conversation || !(error.status===404||error.code==='not_found'))throw error;
@@ -987,7 +1020,7 @@ export function createConversationWorkspace(options) {
           return typeof value==='string' && value.trim().length>0;
         });
         const wording=layerText(snap,ref.coordinate);
-        discussionSource={...ref,preview:wording?.trim().slice(0,320)};
+        discussionSource={...ref,coordinate:ref.coordinate||coordinate(snap),preview:wording?.trim().slice(0,320)};
         const source=button('View source',()=>sourceView(ref));
         if(cardPane){
           source.className='discussion-source-link';
@@ -998,12 +1031,13 @@ export function createConversationWorkspace(options) {
           headerTools.prepend(source);
         }else tools.append(source);
         if(original.current.version!==ref.version)tools.append(element('span','Based on an earlier version'),button('Discuss latest',()=>open({card:{record_id:ref.record_id,version:original.current.version,coordinate:original.current.coordinate},agentID})));
-        try{
-          const {work}=await call('/record-work?record_ids='+ref.record_id,{},token);
-          for(const row of work.filter(row=>row.version===ref.version && row.agent_id===agentID &&
-            (row.kind==='feedback' ? !row.coordinate||row.coordinate===(ref.coordinate||coordinate(snap)) : row.conversation_id===conversation?.id)))
-            tools.append(button((row.kind==='feedback'?'Note feedback':'Discussion reply')+' · '+row.status,()=>workView(row)));
-        }catch(error){assertLive(token);status.textContent=error.message;}
+        if(!macDiscussion){
+          try{
+            const work=await discussionWork(ref,agentID,conversation?.id,token);
+            for(const row of work)
+              tools.append(button((row.kind==='feedback'?'Note feedback':'Discussion reply')+' · '+row.status,()=>workView(row)));
+          }catch(error){assertLive(token);status.textContent=error.message;}
+        }
       }
     }
     assertLive(token);
@@ -1036,15 +1070,10 @@ export function createConversationWorkspace(options) {
     // device's retained next responder. Only an explicit Agent choice does that.
     const sharedDaily=sharedMain && !target.draftScope && !target.cardContext && !target.prepareTopic;
     const namedAgent={agentName:value.agentName,agentLocation:value.agentLocation};
-    await chat.open(sharedDaily?(value.agentID?{agentID:value.agentID,...namedAgent}:{}):{agentID:conversation?.agent_id||agentID,...namedAgent});
+    const selectedAgentID=sharedDaily?value.agentID:conversation?.agent_id||agentID;
+    const responder=selectedAgentID?{agentID:selectedAgentID,...namedAgent}:{};
+    await chat.open({...responder,onDraftReady:value.askNotes?()=>{if(live(token))useNotesSearch(value.askNotes);}:undefined});
     assertLive(token);
-    if(value.askNotes&&!chat.putSearchInDraft(value.askNotes)){
-      const use=button('Use search as question',()=>{
-        if(chat.putSearchInDraft(value.askNotes))use.remove();
-        else status.textContent='Clear the current draft before using this search.';
-      });
-      tools.append(use);
-    }
     if(rememberRecent)resumeRecent.value=value;
     if(value.quoteFromResult){
       await chat.quote(value.quoteFromResult,{cardHandoff:value.cardHandoff===true});
@@ -1061,7 +1090,17 @@ export function createConversationWorkspace(options) {
     }
     chatReady=true;
   }
-  return {open,canSwitchMainResponder:()=>sharedMain && chatReady && chat?.isShowingMain() && !!target && !target.draftScope && !target.cardContext && !target.prepareTopic,
+  function useNotesSearch(search){
+    tools.querySelector('[data-use-notes-search]')?.remove();
+    if(chat.putSearchInDraft(search))return;
+    const use=button('Use search as question',()=>{
+      if(chat.putSearchInDraft(search))use.remove();
+      else status.textContent='Clear the current draft before using this search.';
+    });
+    use.dataset.useNotesSearch='';
+    tools.append(use);
+  }
+  return {open,useNotesSearch,canSwitchMainResponder:()=>sharedMain && chatReady && chat?.isShowingMain() && !!target && !target.draftScope && !target.cardContext && !target.prepareTopic,
     switchMainResponder(agent){closePanel({restore:false});return chat.selectAgent(agent);},
     selectedAgent:()=>chat?.selectedAgent?.()||{id:selection.agentID||'tormie',name:'Tormie'},focusAgent:()=>chat?.focusAgent?.(),selectAgent:agent=>focused && (target?.conversationID || target?.cardContext) ?chat?.selectAgent?.(agent):context?.anchor?open({card:context.anchor,agentID:agent.id}):target?.kind==='topic'?open({agentID:agent.id,topic:{id:crypto.randomUUID(),title:target.title,sources:context?.sources||[]}}):chat?.selectAgent?.(agent),newTopic:()=>managed&&pickSources(true),prepareClose:()=>chat?.prepareClose?.(),async reference(...args){if(!chat)await open({daily:true});return chat?.reference(...args);},refresh:()=>chat?.refresh(),dispose(){disposed=true;serial++;directoryWidth.removeEventListener('change',resizeDirectory);chat?.dispose();root.replaceChildren();}};
 }

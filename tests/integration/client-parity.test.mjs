@@ -51,11 +51,16 @@ test('synthetic integrated Web ↔ Mac account workspace acceptance ('+engineNam
     const response=await fetch(origin+'/api/v1'+path,{method,headers:{Authorization:'Bearer '+account.access_token,'X-Tormie-User-ID':account.user.id,'Content-Type':'application/json','Idempotency-Key':randomUUID()},body:body===undefined?undefined:JSON.stringify(body)});
     const result=await response.json();assert.ok(response.ok,JSON.stringify(result));return result;
   };
-  const fakePi=join(directory,'pi'),fakeVault=join(directory,'vault');
+  const fakePi=join(directory,'pi'),fakeVault=join(directory,'vault'),piConfig=join(directory,'pi-configuration');
   await Promise.all([copyFile('apps/macos-prototype/tests/fake-pi.mjs',fakePi),copyFile('apps/macos-prototype/tests/fixture-vault.mjs',fakeVault)]);await Promise.all([chmod(fakePi,0o700),chmod(fakeVault,0o700)]);
+  await mkdir(piConfig);
+  await writeFile(join(piConfig,'models.json'),JSON.stringify({providers:{fixture:{
+    baseUrl:'https://model.example.invalid',api:'openai-completions',apiKey:'synthetic-pi-key',
+    models:[{id:'fixture-model',name:'Fixture model'}],
+  }}}));
   let child,helperURL,helperOutput='',macPage;
   async function startHelper(){
-    child=spawn(process.execPath,['apps/macos-prototype/server.mjs'],{env:{...process.env,PORT:'0',TORMIE_START_DEMO:'0',TORMIE_PROTO_DATA:join(directory,'mac-data'),TORMIE_PI_BIN:fakePi,TORMIE_KEYCHAIN_HELPER:fakeVault,TORMIE_FIXTURE_VAULT:join(directory,'fixture-session.json'),TORMIE_SERVICE_URL:origin},stdio:['ignore','pipe','pipe']});
+    child=spawn(process.execPath,['apps/macos-prototype/server.mjs'],{env:{...process.env,PORT:'0',TORMIE_START_DEMO:'0',TORMIE_PROTO_DATA:join(directory,'mac-data'),TORMIE_PI_BIN:fakePi,PI_CODING_AGENT_DIR:piConfig,TORMIE_KEYCHAIN_HELPER:fakeVault,TORMIE_FIXTURE_VAULT:join(directory,'fixture-session.json'),TORMIE_SERVICE_URL:origin},stdio:['ignore','pipe','pipe']});
     const ready=await new Promise((resolve,reject)=>{let buffer='';const timeout=setTimeout(()=>reject(new Error('Mac helper readiness timeout: '+helperOutput)),45000);child.stdout.on('data',chunk=>{buffer+=chunk;for(const line of buffer.split('\n'))try{const data=JSON.parse(line);if(data.ready){clearTimeout(timeout);resolve(data);}}catch{}});child.stderr.on('data',chunk=>{helperOutput+=chunk;});child.once('error',reject);child.once('exit',code=>{clearTimeout(timeout);reject(new Error('Mac helper exited '+code+': '+helperOutput));});});helperURL=ready.url;
   }
   async function stopHelper(){if(macPage&&!macPage.isClosed())await macPage.goto('about:blank');const c=child;child=null;if(!c||c.exitCode!==null)return;c.kill('SIGTERM');let timer;try{await Promise.race([once(c,'exit'),new Promise((_,reject)=>{timer=setTimeout(()=>reject(new Error('Mac helper failed to exit')),8000);})]);}finally{clearTimeout(timer);}}
@@ -121,7 +126,7 @@ test('synthetic integrated Web ↔ Mac account workspace acceptance ('+engineNam
     for(const page of [web,mac])await page.setViewportSize({width:1440,height:1000});
   });
   await step('full conversations share navigation, frame and readable controls on both actual hosts',async()=>{
-    for(const page of [web,mac]){await commonPage(page,'conversation');await common(page).getByRole('heading',{name:'With Tormie',exact:true}).waitFor();assert.equal(await page.locator('#sidebar-nav-records').getAttribute('aria-current'),'false');assert.equal(await page.locator('#sidebar-nav-conversation').getAttribute('aria-current'),'page');assert.equal(await page.locator('.records-pane').isVisible(),false);}
+    for(const page of [web,mac]){await commonPage(page,'conversation');await common(page).getByRole('heading',{name:page===mac?'Chat':'With Tormie',exact:true}).waitFor();assert.equal(await page.locator('#sidebar-nav-records').getAttribute('aria-current'),'false');assert.equal(await page.locator('#sidebar-nav-conversation').getAttribute('aria-current'),'page');assert.equal(await page.locator('.records-pane').isVisible(),false);}
     for(const width of [1440,820]){
       for(const page of [web,mac]){await page.setViewportSize({width,height:1000});await page.evaluate(()=>document.fonts.ready);await page.waitForFunction(()=>document.querySelector('.conversation-directory')?.open===false);}
       const metrics=page=>page.evaluate(()=>Object.fromEntries(['.desktop-workspace-dialog','.desktop-workspace-content','.discussion-workspace','.conversation-directory','.discussion-detail','.account-conversation','.account-conversation-heading','.account-conversation-heading h2','.account-conversation-actions','.conversation-header-tools','.message-scroller','.conversation-composer','.conversation-composer textarea','.conversation-composer-actions','.conversation-send-options','.conversation-composer .solid-button'].map(selector=>{const node=document.querySelector(selector),box=node.getBoundingClientRect(),style=getComputedStyle(node);return [selector,{rect:['x','y','width','height'].map(key=>Math.round(box[key]*100)/100),font:style.font,fontSize:style.fontSize,lineHeight:style.lineHeight,padding:style.padding,margin:style.margin,color:style.color,background:style.backgroundColor,border:style.borderRadius,borderWidth:style.borderWidth,display:style.display}];})));
@@ -186,10 +191,14 @@ test('synthetic integrated Web ↔ Mac account workspace acceptance ('+engineNam
         assert.ok(columnX>=paneX&&columnX+columnWidth<=paneX+paneWidth&&columnWidth<=limit,host+' reading column fits');
         assert.ok(Math.abs(captureX-columnX)<=1&&Math.abs(captureWidth-columnWidth)<=1,host+' capture follows the reading column');
         assert.ok(Math.abs(cardX-columnX)<=1&&Math.abs(cardWidth-columnWidth)<=1,host+' note follows the reading column');
+        const [top,inset,bottom]=snapshot['[data-record="'+note.id+'"]'].padding.split(' ').map(parseFloat);
+        assert.equal(top,12);
+        assert.ok(Math.abs(inset-Math.max(12,Math.min(cardWidth*.03,20)))<.05,host+' note padding follows its card width');
+        assert.equal(bottom,16);
         if(width===1440)assert.equal(columnWidth,limit);
       }
       const cardKey='[data-record="'+note.id+'"]';
-      for (const field of ['padding','border','borderWidth'])
+      for (const field of ['border','borderWidth'])
         assert.equal(snapshots.web[cardKey][field],snapshots.mac[cardKey][field],field+' is shared');
       for(const host of ['web','mac']){
         const body=snapshots[host][cardKey+' .record-body'];
@@ -322,7 +331,11 @@ test('synthetic integrated Web ↔ Mac account workspace acceptance ('+engineNam
   });
   await step('Mac keeps cached originals readable offline and retains the explicit local workspace entrance',async()=>{
     await close(mac);const reject=route=>route.fulfill({status:503,json:{error:{message:'Synthetic service interruption'}}});await mac.route('**/api/shared/records?*',reject);await mac.reload();await mac.getByText('On this Mac · cached notes only',{exact:true}).waitFor();await mac.locator('[data-record="'+note.id+'"] .record-body').waitFor();assert.match(await mac.locator('[data-record="'+note.id+'"] .record-body').innerText(),/Mac v2/);await mac.unroute('**/api/shared/records?*',reject);await mac.evaluate(()=>window.dispatchEvent(new Event('online')));await mac.getByText('On this Mac · cached notes only',{exact:true}).waitFor({state:'hidden'});
-    const menu=mac.locator('.desktop-more');if(await menu.getAttribute('open')===null)await menu.locator('summary').click();await menu.locator('[data-desktop-route="local"]').click();await mac.getByRole('heading',{name:'Agents',exact:true}).waitFor();assert.equal(await mac.locator('#app.common-desktop-root').count(),1);await mac.locator('#sidebar-nav-records').click();
+    await commonPage(mac,'agent');
+    await common(mac).getByRole('button',{name:'Configure Mac Agents',exact:true}).click();
+    await mac.getByRole('heading',{name:'Agents',exact:true}).waitFor();
+    assert.equal(await mac.locator('#app.common-desktop-root').count(),1);
+    await mac.locator('#sidebar-nav-records').click();
   });
   await step('Account Notes filter in place on both hosts and the local Mac search still opens originals',async()=>{
     for(const page of [web,mac]){
@@ -361,29 +374,35 @@ test('synthetic integrated Web ↔ Mac account workspace acceptance ('+engineNam
     await mac.locator('#sidebar-nav-records').click();
     await mac.locator('[data-desktop-application]').waitFor();
   });
-  await step('the signed-in Mac opens an owned local Agent conversation directly and keeps details reachable',async()=>{
+  await step('the signed-in Mac selects its owned Pi in the shared composer and reaches its configuration',async()=>{
     const {account}=await mac.request.get(helperURL+'/api/account/status').then(response=>response.json());
     const headers={Origin:helperURL,'X-Tormie-Prototype':'1','X-Tormie-Workspace':account.workspaceKey,'X-Tormie-Epoch':String(account.generation)};
     await waitUntil(async()=>mac.request.get(helperURL+'/api/state',{headers}).then(response=>response.json()),state=>state.host?.connected===true,'Synthetic Pi connection');
     const create=await mac.request.post(helperURL+'/api/agents',{headers,data:{name:'Synthetic local Pi',kind:'pi',quietPlanning:false}});
     assert.equal(create.status(),200);
     const {agentId}=await create.json();
-    const shortcut=mac.locator('[data-desktop-agent="'+agentId+'"]');
-    await shortcut.waitFor();
-    assert.equal(await shortcut.locator('img').getAttribute('src'),'/assets/agents/pi.png');
+    const shared=await waitUntil(async()=>(await api('/conversation-agents')).agents.find(agent=>agent.name==='Synthetic local Pi'),
+      agent=>agent?.status==='online','Synthetic Pi registered for Chat');
     const requests=[],observe=request=>requests.push(new URL(request.url()).pathname);
     mac.on('request',observe);
     try {
-      await shortcut.click();
-      await mac.getByRole('textbox',{name:'Reply to Synthetic local Pi',exact:true}).waitFor();
-      assert.equal(await mac.locator('[data-desktop-application] [data-desktop-local-pane]:visible').count(),1);
-      const profile=mac.locator('.profile-header');
-      assert.equal(await profile.count(),0);
-      assert.equal(requests.filter(path=>path===`/api/agents/${agentId}/chat`).length,1);
-      assert.equal(requests.some(path=>path==='/api/shared/conversation'),false);
-      await mac.getByRole('button',{name:'Agent details',exact:true}).click();
-      await profile.getByRole('heading',{name:'Synthetic local Pi',exact:true}).waitFor();
-      assert.equal(await mac.getByRole('button',{name:'Account workspace',exact:true}).count(),0);
+      await mac.locator('#sidebar-nav-conversation').click();
+      const composer=common(mac).getByRole('textbox',{name:'Message',exact:true});
+      await composer.fill('Synthetic draft retained across responders');
+      const responder=common(mac).getByRole('combobox',{name:'Choose responder'});
+      await responder.selectOption(shared.id);
+      assert.equal(await composer.inputValue(),'Synthetic draft retained across responders');
+      assert.equal(await mac.locator('[data-desktop-agent="'+agentId+'"]').count(),0);
+      assert.equal(requests.includes(`/api/agents/${agentId}/chat`),false);
+      await common(mac).getByText('Synthetic shared chat', {exact:false}).waitFor();
+      await common(mac).getByRole('button',{name:'Open Synthetic local Pi Agent space',exact:true}).click();
+      await common(mac).getByRole('button',{name:'Configure Mac Agents',exact:true}).click();
+      await mac.locator('.agent-contact[data-id="'+agentId+'"]').click();
+      await mac.locator('.profile-header').getByRole('heading',{name:'Synthetic local Pi',exact:true}).waitFor();
+      await mac.getByRole('button',{name:'Open Chat',exact:true}).click();
+      await waitUntil(()=>composer.inputValue(),value=>value==='Synthetic draft retained across responders','Shared Chat draft restored');
+      assert.equal(await responder.inputValue(),shared.id);
+      await composer.fill('');
     } finally {mac.off('request',observe);}
     await mac.locator('#sidebar-nav-records').click();
     await mac.getByRole('region',{name:'Saved notes',exact:true}).waitFor();

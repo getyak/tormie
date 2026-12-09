@@ -33,6 +33,29 @@ test('shared phone conversation executes scoped note tools over HTTP and commits
  const completed=await request('/agent-hosts/'+host+'/chats/'+task.id+'/result',{token:hostToken,body:{lease_id:task.lease_id,status:'complete',text:'The admitted note contains 45 synthetic minutes.'}});assert.equal(completed.status,200);
  const answer=(await request('/messages?conversation_id='+conversation.id)).value.messages.find(x=>x.role==='assistant');assert.equal(answer.agent_name,'Codex');assert.equal(answer.sources[0].record_id,note.id);assert.equal(answer.sources[0].version,1);
  assert.equal((await request('/runs/'+sent.value.run.id)).value.run.grounding.state,'verified_sources');
+
+ const unrelated=app.store.createRecord(user.id,{text:'An unrelated synthetic note'},'outside-search');
+ const scoped=await request('/messages',{body:{agent_id:agent.id,conversation_id:conversation.id,
+  text:'Describe the matching notes.',request_ai:true,note_research:true,note_research_scope:{q:'45 synthetic',sort:'newest'}}});
+ assert.equal(scoped.status,201,JSON.stringify(scoped.value));
+ assert.equal(scoped.value.message.conversation_id,conversation.id);
+ const scopedTask=(await request('/agent-hosts/'+host+'/chats/claim',{token:hostToken,body:{}})).value.task;
+ assert.deepEqual(scopedTask.history,[]);
+ const scopedPrefix='/agent-hosts/'+host+'/chats/'+scopedTask.id+'/tools/';
+ const lease={lease_id:scopedTask.lease_id};
+ const catalog=await request(scopedPrefix+'discover',{token:hostToken,body:lease});
+ assert.deepEqual(catalog.value.tools.map(tool=>tool.name).sort(),['tormie_notes_list','tormie_notes_read']);
+ const call=(call_id,name,args)=>request(scopedPrefix+'call',{token:hostToken,body:{...lease,call_id,name,arguments:args}});
+ assert.equal((await call('unlisted','tormie_eval',{refs:[],code:'return 1;'})).value.error.code,'tool_scope_denied');
+ assert.equal((await call('unrelated','tormie_notes_read',{record_id:unrelated.id,version:1})).value.error.code,'card_out_of_scope');
+ const result=await call('matching','tormie_notes_read',{record_id:note.id,version:1});
+ assert.equal(result.value.result.text,note.text);
+ const scopedAnswer=await request('/agent-hosts/'+host+'/chats/'+scopedTask.id+'/result',{token:hostToken,
+  body:{...lease,status:'complete',text:'A scoped answer in the same conversation.'}});
+ assert.equal(scopedAnswer.status,200,JSON.stringify(scopedAnswer.value));
+ const after=(await request('/messages?conversation_id='+conversation.id)).value.messages.at(-1);
+ assert.equal(after.text,'A scoped answer in the same conversation.');
+ assert.deepEqual(after.sources.map(source=>source.record_id),[note.id]);
 });
 
 test('phone approves an exact synthetic MCP action and the same Mac runtime reads selected Skill resources',{timeout:15000},async t=>{
