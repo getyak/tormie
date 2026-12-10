@@ -13,10 +13,11 @@ const privateContent=text=>/\b(?:sk-(?:proj-)?[A-Za-z0-9_-]{16,}|Bearer\s+[A-Za-
 /** One account-bound setup surface shared by Web and the Mac host. */
 export function createCapabilitySettings({request,getIdentity=()=>true,getServiceOrigin=()=>getIdentity()?.origin||location.origin,onChanged=()=>{},manageLocal,openExternal}){
  let dialog,owner,library,workspace,target='workspace',selection,mode='custom',draft=empty(),busy=false,ready=false,revision=0,notice='',tab='connections',generation=0,disposed=false,watcher,conflict=false,editor=newEditor(),inspecting,preview,migrationReview;
+ let linkImport=null,linkImportUrl='',linkImportLabel='',linkImportName='';
  let directory=null,accountConnections=[],directoryError='',advancedOpen=false,pendingAuthorization=null,appQuery='';
  const launchExternal=openExternal??(url=>window.open(url,'_blank','noopener,noreferrer'));
  const drafts=new Map(),versions=new Map(),expandedConnections=new Set(),saveReviews=new Map();
- function clear(){generation++;clearInterval(watcher);watcher=null;drafts.clear();versions.clear();saveReviews.clear();expandedConnections.clear();library=workspace=selection=null;draft=empty();editor=newEditor();preview=null;migrationReview=null;directory=null;accountConnections=[];directoryError='';advancedOpen=false;pendingAuthorization=null;appQuery='';ready=false;dialog?.close();dialog?.remove();dialog=null;}
+ function clear(){generation++;clearInterval(watcher);watcher=null;drafts.clear();versions.clear();saveReviews.clear();expandedConnections.clear();library=workspace=selection=null;draft=empty();editor=newEditor();preview=null;migrationReview=null;directory=null;accountConnections=[];directoryError='';advancedOpen=false;pendingAuthorization=null;appQuery='';linkImport=null;linkImportUrl='';linkImportLabel='';linkImportName='';ready=false;dialog?.close();dialog?.remove();dialog=null;}
  const current=()=>{const valid=!disposed&&owner===JSON.stringify(getIdentity())&&dialog?.open;if(!valid&&dialog&&owner!==JSON.stringify(getIdentity()))clear();return valid;};
  const call=async(path,options={})=>{if(!current())throw Error('The account changed. Reopen settings.');const activeDialog=dialog,value=await request(path,options);if(dialog!==activeDialog||!current())throw Error('The account changed. Reopen settings.');return value;};
  function status(value){notice=value;const node=dialog?.querySelector('[role="status"]');if(node)node.textContent=value;}
@@ -88,6 +89,21 @@ export function createCapabilitySettings({request,getIdentity=()=>true,getServic
   return `<section class="unified-review" aria-label="Affected Agents"><p>${target==='workspace'?affected.length?'This changes the next send for:':'No existing Agents inherit this setup.':'Apply to:'}</p>${affected.map(agent=>`<p class="unified-agent">${esc(agent.name)}${agent.location==='mac'?' · Mac':''}${agent.provider?' · '+esc(agent.provider):''}${agent.model?' · '+esc(agent.model):''}</p>`).join('')}<p class="unified-meta">Retrieved notes and service results enter these Agents’ configured model context. Access is saved to your account and checked again on the next send. Mac capabilities need that Mac online.</p></section>`;
  }
  function linksMarkup(setup){return `${list(library.links).filter(link=>!list(setup.links).some(row=>row.id===link.id)).map(link=>`<p>${esc(link.label)} <button type="button" data-select-link="${esc(link.id)}">Use in this setup</button></p>`).join('')}${list(setup.links).map(link=>`<p>${esc(link.label)} <a href="${esc(link.url)}" target="_blank" rel="noopener noreferrer">${esc(link.url)}</a><button type="button" data-remove-link="${esc(link.id)}">Remove</button></p>`).join('')||'<p>No reference links.</p>'}<label>Link label<input name="linkLabel" maxlength="160"></label><label>HTTPS URL<input name="linkURL" type="url" placeholder="https://example.com"></label><button type="button" data-add-link>Add reference</button><p class="unified-meta">A reference link does not grant browsing or tool access.</p>`;}
+ const linkReason=value=>value==='runner_unavailable'?'needs a script runner Tormie does not have':value==='not_included'?'is not included in this Skill':'is missing from this Skill';
+ const linkHost=preview=>{try{return new URL(preview?.url||'').host||'';}catch{return preview?.host||'';}};
+ function linkImportMarkup(){
+  const preview=linkImport;
+  if(!preview)return '';
+  if(preview.kind==='reference')return `<div class="unified-link-result"><p class="unified-meta">A reference is a link you keep. It does not grant browsing or tool access.</p><label>Reference label<input id="link-import-label" maxlength="160" value="${esc(linkImportLabel)}"></label><p class="unified-meta">${esc(preview.url)}</p><button type="button" id="link-import-save-reference" ${busy?'disabled':''}>Save as reference</button></div>`;
+  if(preview.kind==='skill'){const source=preview.source||{};
+   return `<div class="unified-link-result"><p><strong>${esc(preview.name||'Skill')}</strong></p><p>${esc(preview.description||'')}</p><p class="unified-meta">Repository: ${esc(source.repository||'')}</p><p class="unified-meta">Commit: ${esc(source.commit||'')}</p><p class="unified-meta">Content hash: ${esc(source.content_hash||'')}</p><p class="unified-meta">Source file: ${esc(source.path||'')} · ${esc(source.url||'')}</p>${list(preview.missing).length?`<p class="unified-warning">This Skill points at files Tormie does not have:</p><ul class="unified-warning">${list(preview.missing).map(item=>`<li>${esc(item.path)} ${esc(linkReason(item.reason))}</li>`).join('')}</ul>`:''}${list(preview.issues).length?`<p class="unified-warning">Read these before importing:</p><ul class="unified-warning">${list(preview.issues).map(issue=>`<li>${esc(issue)}</li>`).join('')}</ul>`:''}<pre>${esc(preview.text||'')}</pre><button type="button" id="link-import-save-skill" ${busy?'disabled':''}>Import this Skill</button></div>`;}
+  if(preview.kind==='mcp'){const tools=list(preview.tools);
+   return `<div class="unified-link-result"><p class="unified-meta">This service exposes ${tools.length} tool${tools.length===1?'':'s'}:</p><ul class="unified-link-tools">${tools.map(tool=>`<li><strong>${esc(tool.name)}</strong>${tool.description?' · '+esc(tool.description):''}</li>`).join('')}</ul><label>Connection name<input id="link-import-connection-name" maxlength="100" value="${esc(linkImportName)}"></label><button type="button" id="link-import-save-connection" ${busy?'disabled':''}>Save this connection</button></div>`;}
+  return '';
+ }
+ function linkImportSection(){
+  return `<section class="unified-link-import" aria-label="Add from link"><h3>Add from link</h3><p class="unified-meta">Paste one public HTTPS link. Tormie shows what it is before anything is saved.</p><label>HTTPS URL<input id="link-import-url" type="url" inputmode="url" spellcheck="false" autocomplete="off" placeholder="https://github.com/owner/repo/blob/main/SKILL.md" value="${esc(linkImportUrl)}" ${busy||!ready?'disabled':''}></label><button type="button" id="link-import-preview" ${busy||!ready?'disabled':''}>Preview</button>${linkImportMarkup()}</section>`;
+ }
  function dependenciesMarkup(){
   const choices=[];
   for(const connection of list(library.connections)){choices.push({value:connection.id,label:connection.name});for(const tool of list(connection.tools))choices.push({value:{connectionId:connection.id,tool:tool.name},label:connection.name+' · '+toolLabel(tool)});}
@@ -193,7 +209,7 @@ export function createCapabilitySettings({request,getIdentity=()=>true,getServic
    else if(attribute)focusSelector=`[${attribute}="${CSS.escape(active.getAttribute(attribute))}"]`;
   }
   const connectionId=active?.closest('[data-connection]')?.dataset.connection;
-  dialog.innerHTML=`<div class="unified-heading"><h2>Connections &amp; Skills</h2><button type="button" data-close aria-label="Close settings">Close</button></div><p role="status" aria-live="polite">${esc(notice)}</p>${conflict?'<button type="button" data-review-latest>Review latest saved setup</button>':''}${library?`<div ${tab==='apps'?'hidden':''}><label>Configure<select id="unified-target" aria-label="Configure" aria-disabled="${busy}"><option value="workspace">Workspace defaults</option>${list(library.agents).map(agent=>`<option value="${esc(agent.id)}">${esc(agent.name)}${agent.location==='mac'?' · Mac':''}</option>`).join('')}</select></label>${target!=='workspace'?`<label>Capability setup<select id="unified-mode" aria-label="Capability setup" aria-disabled="${busy}"><option value="workspace" ${mode==='workspace'?'selected':''}>Use workspace setup</option><option value="custom" ${mode==='custom'?'selected':''}>Customize for this Agent</option><option value="none" ${mode==='none'?'selected':''}>Conversation only</option></select></label>`:''}<p class="unified-summary">${mode==='none'&&target!=='workspace'?'Conversation only':count+(count===1?' tool · ':' tools · ')+list(setup.skills).length+' Skills'}${target!=='workspace'&&mode==='workspace'?' · Inherits workspace defaults':''}</p></div><nav aria-label="Capability sections">${['apps','connections','skills','links'].map(value=>`<button type="button" data-tab="${value}" aria-pressed="${tab===value}" aria-disabled="${busy}">${value==='apps'?'Connect Apps':value==='links'?'Reference links':value[0].toUpperCase()+value.slice(1)}</button>`).join('')}<button type="button" data-refresh ${busy?'disabled':''}>Refresh</button></nav><form id="unified-access" ${tab==='apps'?'hidden':''}><fieldset ${busy||inherited||!ready?'disabled':''}><div ${tab!=='connections'?'hidden':''}>${list(library.connections).map(connection=>connectionMarkup(connection,setup)).join('')}</div><div ${tab!=='skills'?'hidden':''}>${list(library.skills).map(skill=>skillMarkup(skill,setup)).join('')||'<p>No shared Skills yet.</p>'}</div><div ${tab!=='links'?'hidden':''}>${linksMarkup(setup)}</div></fieldset>${reviewMarkup()}<label><input name="reviewed" type="checkbox" required ${busy||!ready?'disabled':''}>I reviewed the access and selected Agents</label><button type="submit" ${busy||!ready?'disabled':''}>${target==='workspace'?'Save workspace setup':'Apply to Agent'}</button></form>${tab==='skills'?skillForm()+migrationMarkup('skills'):tab==='links'?migrationMarkup('links'):''}${tab==='apps'?appDirectory():''}${tab==='connections'?connectionForm()+(typeof manageLocal==='function'?'<button type="button" data-manage-local>Local capabilities on this Mac</button>':''):''}`:'<p>Loading account setup…</p>'}`;
+  dialog.innerHTML=`<div class="unified-heading"><h2>Connections &amp; Skills</h2><button type="button" data-close aria-label="Close settings">Close</button></div><p role="status" aria-live="polite">${esc(notice)}</p>${conflict?'<button type="button" data-review-latest>Review latest saved setup</button>':''}${library?`<div ${tab==='apps'?'hidden':''}><label>Configure<select id="unified-target" aria-label="Configure" aria-disabled="${busy}"><option value="workspace">Workspace defaults</option>${list(library.agents).map(agent=>`<option value="${esc(agent.id)}">${esc(agent.name)}${agent.location==='mac'?' · Mac':''}</option>`).join('')}</select></label>${target!=='workspace'?`<label>Capability setup<select id="unified-mode" aria-label="Capability setup" aria-disabled="${busy}"><option value="workspace" ${mode==='workspace'?'selected':''}>Use workspace setup</option><option value="custom" ${mode==='custom'?'selected':''}>Customize for this Agent</option><option value="none" ${mode==='none'?'selected':''}>Conversation only</option></select></label>`:''}<p class="unified-summary">${mode==='none'&&target!=='workspace'?'Conversation only':count+(count===1?' tool · ':' tools · ')+list(setup.skills).length+' Skills'}${target!=='workspace'&&mode==='workspace'?' · Inherits workspace defaults':''}</p></div><nav aria-label="Capability sections">${['apps','connections','skills','links'].map(value=>`<button type="button" data-tab="${value}" aria-pressed="${tab===value}" aria-disabled="${busy}">${value==='apps'?'Connect Apps':value==='links'?'Reference links':value[0].toUpperCase()+value.slice(1)}</button>`).join('')}<button type="button" data-refresh ${busy?'disabled':''}>Refresh</button></nav>${linkImportSection()}<form id="unified-access" ${tab==='apps'?'hidden':''}><fieldset ${busy||inherited||!ready?'disabled':''}><div ${tab!=='connections'?'hidden':''}>${list(library.connections).map(connection=>connectionMarkup(connection,setup)).join('')}</div><div ${tab!=='skills'?'hidden':''}>${list(library.skills).map(skill=>skillMarkup(skill,setup)).join('')||'<p>No shared Skills yet.</p>'}</div><div ${tab!=='links'?'hidden':''}>${linksMarkup(setup)}</div></fieldset>${reviewMarkup()}<label><input name="reviewed" type="checkbox" required ${busy||!ready?'disabled':''}>I reviewed the access and selected Agents</label><button type="submit" ${busy||!ready?'disabled':''}>${target==='workspace'?'Save workspace setup':'Apply to Agent'}</button></form>${tab==='skills'?skillForm()+migrationMarkup('skills'):tab==='links'?migrationMarkup('links'):''}${tab==='apps'?appDirectory():''}${tab==='connections'?connectionForm()+(typeof manageLocal==='function'?'<button type="button" data-manage-local>Local capabilities on this Mac</button>':''):''}`:'<p>Loading account setup…</p>'}`;
   dialog.querySelector('[data-close]').onclick=()=>dialog.close();
   if(library){dialog.querySelector('#unified-target').value=target;bind();}
   if(focusSelector){
@@ -222,6 +238,22 @@ export function createCapabilitySettings({request,getIdentity=()=>true,getServic
   for(const input of dialog.querySelectorAll('[data-skill],[data-tool],[data-auto],[data-skill-version],[data-host-local]'))input.onchange=()=>{remember();render();};
   dialog.querySelector('[data-manage-local]')?.addEventListener('click',()=>{remember();dialog.close();manageLocal();});
   for(const button of dialog.querySelectorAll('[data-review-host]'))button.onclick=()=>{remember();const binding=draft.connections.find(row=>row.id===button.dataset.reviewHost),connection=library.connections.find(row=>row.id===button.dataset.reviewHost);saveReviews.clear();if(binding)Object.assign(binding,{catalogHash:connection.catalogHash,hostCatalogHash:connection.hostCatalogHash,hostCatalogRevision:connection.hostCatalogRevision});render();};
+  const linkUrl=dialog.querySelector('#link-import-url');
+  if(linkUrl)linkUrl.oninput=()=>{
+   linkImportUrl=linkUrl.value;
+   if(!linkImport)return;
+   linkImport=null;
+   dialog.querySelector('.unified-link-result')?.remove();
+   status('Preview the new link before saving it.');
+  };
+  const linkLabel=dialog.querySelector('#link-import-label');
+  if(linkLabel)linkLabel.oninput=()=>{linkImportLabel=linkLabel.value;};
+  const linkName=dialog.querySelector('#link-import-connection-name');
+  if(linkName)linkName.oninput=()=>{linkImportName=linkName.value;};
+  dialog.querySelector('#link-import-preview')?.addEventListener('click',()=>void previewLink());
+  dialog.querySelector('#link-import-save-reference')?.addEventListener('click',()=>void saveReferenceLink());
+  dialog.querySelector('#link-import-save-skill')?.addEventListener('click',()=>void importPreviewSkill());
+  dialog.querySelector('#link-import-save-connection')?.addEventListener('click',()=>void savePreviewConnection());
   dialog.querySelector('[data-refresh]').onclick=()=>void refresh();
   dialog.querySelector('[data-review-latest]')?.addEventListener('click',()=>void refresh(true));
   dialog.querySelector('[data-add-link]').onclick=()=>{remember();const form=dialog.querySelector('#unified-access'),label=form.elements.linkLabel.value.trim(),url=form.elements.linkURL.value.trim();try{const parsed=new URL(url);if(parsed.protocol!=='https:'||parsed.username||parsed.password||!label||label.length>160)throw Error();saveReviews.clear();draft.links.push({id:crypto.randomUUID(),label,url:parsed.href});render();}catch{status('Enter a label and an HTTPS link without credentials.');}};
@@ -301,6 +333,66 @@ export function createCapabilitySettings({request,getIdentity=()=>true,getServic
   if(!value.instructions.trim()){status('Enter instructions or import a complete Skill package.');return;}if(privateContent([value.instructions,...value.resources.map(row=>row.text)].join('\n'))){status('Remove credentials and local account paths before saving a portable Skill.');return;}
   busy=true;render();try{const body={name:value.name,description:value.description,instructions:value.instructions,requires:value.requires,resources:value.resources,...(value.id?{expected_version:value.expected_version}:{})};await call(value.id?'/skills/'+encodeURIComponent(value.id):'/skills',{method:value.id?'PATCH':'POST',idempotencyKey:crypto.randomUUID(),body});library=(await call('/capability-library')).library;editor=newEditor();notice=value.id?'New Skill version saved. Existing selections remain pinned until you choose the new version.':'Skill saved. Select its exact version to use it.';}
   catch(error){notice=(error.message||'The Skill was not saved.')+' Your package draft is kept.';}finally{if(current()){busy=false;render();}}
+ }
+ async function previewLink(){
+  if(busy||!ready)return;
+  const value=(dialog?.querySelector('#link-import-url')?.value||'').trim();
+  let url;
+  try{url=new URL(value);if(url.protocol!=='https:'||url.username||url.password)throw Error();}catch{notice='Enter one HTTPS link without credentials.';render();return;}
+  const activeDialog=dialog;
+  linkImportUrl=value;busy=true;notice='Reading that link…';render();
+  try{
+   const result=await call('/link-import/preview',{method:'POST',body:{url:url.href}});
+   const preview=result?.preview;
+   if(!preview||!['reference','skill','mcp'].includes(preview.kind))throw Error('That link could not be classified.');
+   linkImport=preview;
+   linkImportLabel=preview.kind==='reference'?(preview.label||''):'';
+   linkImportName=preview.kind==='mcp'?linkHost(preview):'';
+   notice=preview.kind==='reference'?'This link is a reference. Give it a label and save it.':preview.kind==='skill'?'Review this Skill before importing it.':'Review the tools this service exposes, then save the connection.';
+  }catch(error){if(dialog===activeDialog&&current()){linkImport=null;notice=error.message||'That link could not be read.';}}
+  finally{if(dialog===activeDialog&&current()){busy=false;render();}}
+ }
+ async function saveReferenceLink(){
+  if(busy||!ready||linkImport?.kind!=='reference')return;
+  const label=(dialog?.querySelector('#link-import-label')?.value||'').trim();
+  if(!label||label.length>160){notice='Give this reference a short label.';render();return;}
+  draft.links.push({id:crypto.randomUUID(),label,url:linkImport.url});
+  linkImport=null;
+  remember();saveReviews.clear();
+  notice='Reference added to this setup. Save the setup to keep it.';
+  render();
+ }
+ async function importPreviewSkill(){
+  if(busy||!ready||linkImport?.kind!=='skill')return;
+  const activeDialog=dialog,source=linkImport.source||{};
+  busy=true;notice='Importing this Skill…';render();
+  try{
+   const result=await call('/skills/import',{method:'POST',idempotencyKey:crypto.randomUUID(),body:{url:linkImport.url,commit:source.commit,content_hash:source.content_hash}});
+   const skill=result?.skill||{};
+   linkImport=null;
+   notice='Skill saved'+(skill.name?' · '+skill.name:'')+(skill.version?' · version '+skill.version:'')+'. Select that exact version to use it.';
+   try{library=(await call('/capability-library')).library;}
+   catch{if(dialog===activeDialog&&current())notice='Skill saved. Reopen settings to refresh the list.';}
+  }catch(error){if(dialog===activeDialog&&current())notice=error.message||'The Skill import could not be confirmed.';}
+  finally{if(dialog===activeDialog&&current()){busy=false;render();}}
+ }
+ async function savePreviewConnection(){
+  if(busy||!ready||linkImport?.kind!=='mcp')return;
+  const name=(dialog?.querySelector('#link-import-connection-name')?.value||'').trim();
+  if(!name||name.length>100){notice='Give this connection a short name.';render();return;}
+  const activeDialog=dialog;
+  busy=true;notice='Saving this connection…';render();
+  try{
+   const result=await call('/connections',{method:'POST',idempotencyKey:crypto.randomUUID(),body:{name,url:linkImport.url,auth:{type:'none'}}});
+   remember();
+   const id=result?.connection?.id;
+   if(id)expandedConnections.add(id);
+   tab='connections';linkImport=null;
+   notice=result?.connection?.status==='connected'?'Connection saved and verified. Tick the tools this Agent may use, then apply the setup.':'Connection saved. Its tools appear once the service verifies them. Tick the tools this Agent may use, then apply the setup.';
+   try{library=(await call('/capability-library')).library;}
+   catch{if(dialog===activeDialog&&current())notice='Connection saved. Reopen settings to refresh its tools.';}
+  }catch(error){if(dialog===activeDialog&&current())notice=error.message||'The connection save could not be confirmed.';}
+  finally{if(dialog===activeDialog&&current()){busy=false;render();}}
  }
  return {
   async open({agentId,section}={}){

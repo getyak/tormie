@@ -16,6 +16,16 @@ test('shared conversation and explicit per-Agent note policy cross the pinned Ma
  assert.equal(f.calls[0].path,'conversation-agents');assert.equal(f.calls[1].path,'conversation');assert.equal(f.calls[3].options.receipt,'synthetic-policy');
  await assert.rejects(handleAccountAPI({...f,path:'/agents/'+id+'/card-tools',method:'POST',body:{}}));
 });
+test('writing tools and the exact receipt cross the pinned Mac bridge', async () => {
+ const f=fixture(),receipt='/agents/tormie/connections/'+id+'/calls/'+id;
+ for(const path of ['/link-import/preview','/skills/import','/writing/references']){
+  await handleAccountAPI({...f,path,method:'POST',body:{}});
+  await assert.rejects(handleAccountAPI({...f,path,method:'GET'}),{status:404});
+ }
+ await handleAccountAPI({...f,path:receipt,method:'GET'});
+ await assert.rejects(handleAccountAPI({...f,path:receipt,method:'POST',body:{}}),{status:404});
+ assert.deepEqual(f.calls.map(call=>call.path),['link-import/preview','skills/import','writing/references',receipt.slice(1)]);
+});
 test('Markdown workspace owner controls cross only the explicit native account routes', async () => {
  const f=fixture(),prefix='/agents/'+id+'/workspace';
  for(const [suffix,method] of [['','GET'],['','PATCH'],['/import/preview','POST'],['/import','POST'],['/export','GET'],

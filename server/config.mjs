@@ -90,6 +90,8 @@ export function configuration(values = environment()) {
     web_search: { enabled: values.TORMIE_WEB_SEARCH_ENABLED === 'true' || values.TORMIE_WEB_SEARCH_ENABLED === '1', key: values.DEEPSEEK_API_KEY || '', timeout_ms: number('TORMIE_WEB_SEARCH_TIMEOUT_MS', 15000, 100, 60000) },
     photon_url: photonURL,
     directory: resolve(values.TORMIE_DATA_DIR || '.private/data'),
+    // Deployments explicitly expose dedicated folders for SQL reference sources.
+    sql_source_roots: (values.TORMIE_SQL_SOURCE_ROOTS || '').split(',').map(x => x.trim()).filter(Boolean).map(x => resolve(x)),
     public_url: values.TORMIE_PUBLIC_URL || null,
     web_url: webURL,
     website_preview_url: websitePreviewURL,

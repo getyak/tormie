@@ -1,6 +1,9 @@
 import { recordTextLayer } from './record-text.mjs';
 import {CapabilityLibrary} from './capability-library.mjs';
 import {capabilityRoute} from './capability-routes.mjs';
+import {createLinkImport} from './link-import.mjs';
+import {createWritingReferences} from './writing-references.mjs';
+import {createSqlTools} from './sql-tools.mjs';
 import {clientAddress} from './client-address.mjs';
 import {RemoteAgentTools} from './remote-agent-tools.mjs';
 import {replyExcerpt} from '../apps/web/reply-excerpt.mjs';
@@ -125,12 +128,15 @@ function assembleApplication({
   const cardTools = new CardToolRoutes({ store, agents, defaultTormieAccess: config.default_tormie_note_access !== false });
   const conversationTools=new ConversationTools(store,agents);
   const capabilities = new CapabilityLibrary({store,agents,connections,cardTools,conversationTools});
+  capabilities.linkImport=createLinkImport({config,fetchImpl,skills:capabilities.skills,previewMCP:url=>connections.previewTools(url)});
+  const sqlTools=createSqlTools({store,capabilities,directory:config.directory,roots:config.sql_source_roots});
+  const writingReferences=createWritingReferences({store,agents,connections,capabilities,sqlTools,config,fetchImpl});
   const connectionManagement = new ConnectionManagement({store,agents,connections,capabilities,config});
   const noteActions = new ExternalNoteActions(store, webOrigin?.origin);
   const agentRoom = new AgentRoomCredentials(store, agents);
   const setupSuggestions=new SetupSuggestions({config,capabilities,connectionManagement,agents,privacy,fetchImpl});
   const agentTools = new AgentCollaboration({store,agents,config});
-  capabilities.hostCatalogs=user=>agentTools.hostCapabilities(user);
+  capabilities.hostCatalogs=user=>[...agentTools.hostCapabilities(user),...sqlTools.catalog(user)];
   const remoteSettings = new RemoteAgentSettings({store,agents,hosts:agentTools});
   agentTools.remoteSettings=remoteSettings;
   const webTools = new WebSearchTools({config,fetchImpl});
@@ -365,6 +371,8 @@ function assembleApplication({
         message_only_chat: true,
         calendar_note_search: true, spaces_panel: true, conversation_directory_scopes: true, remote_note_research_scope: true,
         note_capture_place_edits: true,
+        // Appended, never inserted: existing capability keys keep their order.
+        link_import: true, writing_references: true,
       },
     };
   }
@@ -611,7 +619,31 @@ function assembleApplication({
     if (await panelRoute(panels, request, response, { path, method, session, json, data, key, sessionOnly, reauth: () => store.authenticate(supplied) })) return;
     if (await libraryRoute(library, request, response, { path, method, session, origin, url, json, data, key, scope, sessionOnly, reauth:() => store.authenticate(supplied) })) return;
     if(await collaborationRoute(agentTools,request,response,{path,method,session,json,data,remoteChat}))return;
+    if(method==='POST'&&['/link-import/preview','/connections/preview','/skills/import'].includes(path)){
+      sessionOnly(session);
+      limitRate(request,'link-import',30,user);
+    }
     if(await capabilityRoute(capabilities,request,response,{path,method,session,json,data,url,reauth:()=>store.authenticate(supplied)}))return;
+    if(path==='/sql-sources'&&method==='GET'){sessionOnly(session);return json(response,200,{sources:sqlTools.list(user)});}
+    if(path==='/sql-sources'&&method==='POST'){sessionOnly(session);return json(response,201,{source:sqlTools.create(user,await data(request))});}
+    const sqlSource=path.match(/^\/sql-sources\/([^/]+)$/);
+    if(sqlSource&&method==='DELETE'){sessionOnly(session);return json(response,200,sqlTools.remove(user,sqlSource[1]));}
+    if(path==='/writing/references'&&method==='POST'){
+      sessionOnly(session);
+      const checkAccess=()=>{
+        const live=store.authenticate(supplied);
+        sessionOnly(live);
+        if(live.hash!==session.hash||live.user_id!==user)fail(409,'user_context_mismatch','The signed-in workspace changed.');
+        if(writingReferences.available())privacy.require(user,'ai_processing');
+      };
+      checkAccess();
+      limitRate(request,'writing-references',30,user);
+      const input=await data(request,96*1024);
+      checkAccess();
+      return json(response,200,await writingReferences.find(user,session.hash,origin,input,{
+        signal:AbortSignal.timeout(config.ai?.timeout_ms??45000),checkAccess
+      }));
+    }
     if(await conversationTools.handle(request,response,{path,method,session,json,data,key,cardTools,reauth:()=>store.authenticate(supplied)}))return;
     if(await cardTools.handle(request,response,{path,method,session,origin,url,json,data,key}))return;
     if (path === '/note-action-requests' && method === 'POST') {

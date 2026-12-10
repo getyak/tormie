@@ -7,13 +7,13 @@ const {chromium}=require('playwright');
 
 async function fixture(t,{local=false}={}){
  const server=createServer(async(req,res)=>{if(req.url==='/')return res.end('<!doctype html><html lang="en"><title>Synthetic unified setup</title><body></body></html>');try{res.setHeader('Content-Type',req.url.endsWith('.css')?'text/css':'text/javascript');res.end(await readFile(join(__dirname,'../../apps/web',req.url)));}catch{res.writeHead(404).end();}});
- await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));const browser=await chromium.launch();const page=await browser.newPage();page.setDefaultTimeout(1500);t.after(async()=>{await browser.close();await new Promise(resolve=>server.close(resolve));});await page.goto('http://127.0.0.1:'+server.address().port);
+ await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));const browser=await chromium.launch();const page=await browser.newPage();page.setDefaultTimeout(1500);t.after(async()=>{await browser.close();await new Promise(resolve=>server.close(resolve));});await page.goto('http://127.0.0.1:'+server.address().port,{timeout:10000});
  await page.evaluate(async(addLocal)=>{
   window.calls=[];window.owner='synthetic-owner';window.setup={connections:[],skills:[],links:[]};
   const library=window.library={agents:[{id:'tormie',name:'Tormie'},{id:'contact',name:'Synthetic Pi',location:'mac'}],connections:[{id:'tormie-cards',name:'Tormie notes',status:'connected',kind:'cards',generation:1,tools:[{name:'tormie_notes_stats',schemaHash:'synthetic-stats-schema',description:'Count notes',inputSchema:{type:'object'}},{name:'tormie_notes_read',schemaHash:'synthetic-read-schema',description:'Read an original',inputSchema:{type:'object'}}]}],skills:[{id:'method',version:1,name:'Synthetic method',description:'Read a source',instructions:'Read the synthetic original.',requires:['tormie-cards'],resources:[]}]};
   if(addLocal)library.connections.push({id:'synthetic-host',name:'Synthetic local service',location:'host',hostStatus:'online',status:'unavailable',catalogHash:'synthetic-local-catalog',hostCatalogHash:'synthetic-host-catalog',hostCatalogRevision:2,tools:[{name:'echo',schemaHash:'synthetic-local-schema',description:'Synthetic local echo',inputSchema:{type:'object'}}]});
   const {createCapabilitySettings}=await import('/capability-settings.mjs');
-  window.manager=createCapabilitySettings({getIdentity:()=>owner,...(addLocal?{manageLocal:()=>{window.localOpened=(window.localOpened||0)+1;}}:{}),request:async(path,options={})=>{calls.push({path,...options});if(window.unsupported)throw Object.assign(Error('Unavailable on this service'),{status:window.failureStatus||404});if(path==='/capability-library')return {library};if(path==='/workspace-setup'){if(options.method)window.setup=options.body.setup;return {revision:window.workspaceRevision||3,setup:structuredClone(setup)};}if(path.endsWith('/capabilities')){if(window.agentSelectionGate)await window.agentSelectionGate;return window.agentSelection||{revision:1,mode:'custom',setup:{connections:[],skills:[],links:[]}};}if(path.endsWith('/space'))return {space:window.migrationSpace};if(path.startsWith('/capability-migrations/'))return {selected:false,legacyUnchanged:true};if(path.startsWith('/skills/')&&!options.method)return {skill:window.skillVersion};if(path==='/skills'||path.startsWith('/skills/'))return {skill:window.savedSkill||library.skills[0]};if(path.startsWith('/connections/'))return window.connectionResponse||{connection:library.connections[0]};if(path==='/connections')return window.connectionResponse||{connection:library.connections[0]};throw Error('Unexpected route '+path);}});await manager.open();
+  window.manager=createCapabilitySettings({getIdentity:()=>owner,...(addLocal?{manageLocal:()=>{window.localOpened=(window.localOpened||0)+1;}}:{}),request:async(path,options={})=>{calls.push({path,...options});if(window.unsupported)throw Object.assign(Error('Unavailable on this service'),{status:window.failureStatus||404});if(path==='/capability-library')return {library};if(path==='/workspace-setup'){if(options.method)window.setup=options.body.setup;return {revision:window.workspaceRevision||3,setup:structuredClone(setup)};}if(path.endsWith('/capabilities')){if(window.agentSelectionGate)await window.agentSelectionGate;return window.agentSelection||{revision:1,mode:'custom',setup:{connections:[],skills:[],links:[]}};}if(path.endsWith('/space'))return {space:window.migrationSpace};if(path.startsWith('/capability-migrations/'))return {selected:false,legacyUnchanged:true};if(path==='/link-import/preview')return {preview:window.linkPreview};if(path==='/skills/import')return {skill:window.importedSkill||{id:'imported-skill',version:1,name:'Synthetic imported skill'}};if(path.startsWith('/skills/')&&!options.method)return {skill:window.skillVersion};if(path==='/skills'||path.startsWith('/skills/'))return {skill:window.savedSkill||library.skills[0]};if(path.startsWith('/connections/'))return window.connectionResponse||{connection:library.connections[0]};if(path==='/connections')return window.connectionResponse||{connection:library.connections[0]};throw Error('Unexpected route '+path);}});await manager.open();
  },local);await page.locator('summary').filter({hasText:'Tormie notes'}).click();return page;
 }
 
@@ -182,3 +182,78 @@ test('host-local setup requires explicit opt-in and pins the reviewed catalog be
 test('the Mac-only local capability entrance hands off after closing the shared dialog',async t=>{const page=await fixture(t,{local:true});await page.getByRole('button',{name:'Local capabilities on this Mac',exact:true}).click();assert.equal(await page.locator('dialog[open]').count(),0);assert.equal(await page.evaluate(()=>window.localOpened),1);});
 
 test('editing and re-reviewing a failed setup creates a new request identity even when values return',async t=>{const page=await fixture(t);await page.getByLabel('Read an original',{exact:true}).check();await page.getByLabel('I reviewed the access and selected Agents').check();await page.evaluate(()=>{window.unsupported=true;});await page.getByRole('button',{name:'Save workspace setup',exact:true}).click();await page.getByRole('status').filter({hasText:'Your draft is kept'}).waitFor();await page.getByLabel('Read an original',{exact:true}).uncheck();await page.getByLabel('Read an original',{exact:true}).check();await page.evaluate(()=>{window.unsupported=false;});await page.getByLabel('I reviewed the access and selected Agents').check();await page.getByRole('button',{name:'Save workspace setup',exact:true}).click();await page.getByRole('status').filter({hasText:'Workspace setup saved'}).waitFor();const keys=await page.evaluate(()=>calls.filter(row=>row.path==='/workspace-setup'&&row.method==='PATCH').map(row=>row.idempotencyKey));assert.notEqual(keys[0],keys[1]);});
+
+test('an MCP link previews the tools the service exposes, then saves a connection whose tools can be ticked',async t=>{
+ const page=await fixture(t);
+ await page.evaluate(()=>{window.linkPreview={kind:'mcp',url:'https://mcp.synthetic.invalid/mcp',tools:[{name:'read_wiki_structure',description:'Read the structure'},{name:'ask_wiki_question',description:'Ask a question'}]};});
+ await page.locator('#link-import-url').fill('https://mcp.synthetic.invalid/mcp');
+ await page.locator('#link-import-preview').click();
+ await page.getByRole('status').filter({hasText:'Review the tools this service exposes'}).waitFor();
+ await page.getByText('This service exposes 2 tools:').waitFor();
+ assert.equal(await page.getByText('read_wiki_structure',{exact:true}).count(),1);
+ assert.equal(await page.getByText('ask_wiki_question',{exact:true}).count(),1);
+ // A preview saves nothing.
+ assert.equal(await page.evaluate(()=>calls.filter(row=>row.method==='POST'&&row.path!=='/link-import/preview').length),0);
+ await page.evaluate(()=>{window.connectionResponse={connection:{id:'synthetic-wiki',name:'Synthetic wiki',status:'connected'}};window.library.connections.push({id:'synthetic-wiki',name:'Synthetic wiki',status:'connected',kind:'mcp',generation:1,tools:[{name:'read_wiki_structure',schemaHash:'synthetic-wiki-schema',description:'Read the structure',inputSchema:{type:'object'}},{name:'ask_wiki_question',schemaHash:'synthetic-ask-schema',description:'Ask a question',inputSchema:{type:'object'}}]});});
+ await page.locator('#link-import-connection-name').fill('Synthetic wiki');
+ await page.locator('#link-import-save-connection').click();
+ await page.getByRole('status').filter({hasText:'Connection saved and verified'}).waitFor();
+ const saved=await page.evaluate(()=>calls.find(row=>row.path==='/connections'&&row.method==='POST'));
+ assert.deepEqual(saved.body,{name:'Synthetic wiki',url:'https://mcp.synthetic.invalid/mcp',auth:{type:'none'}});
+ await page.getByLabel('Read the structure',{exact:true}).check();
+ await page.getByLabel('I reviewed the access and selected Agents').check();
+ await page.getByRole('button',{name:'Save workspace setup',exact:true}).click();
+ await page.getByRole('status').filter({hasText:'Workspace setup saved'}).waitFor();
+ const body=await page.evaluate(()=>calls.find(row=>row.path==='/workspace-setup'&&row.method==='PATCH').body);
+ assert.deepEqual(body.setup.connections.find(row=>row.id==='synthetic-wiki').tools,['read_wiki_structure']);
+});
+
+test('a public SKILL.md link previews the exact text, commit and missing files, then imports only that source',async t=>{
+ const page=await fixture(t);
+ const commit='c'.repeat(40),hash='h'.repeat(64);
+ await page.evaluate(([commit,hash])=>{window.linkPreview={kind:'skill',url:'https://github.com/synthetic/skills/blob/main/SKILL.md',name:'Synthetic imported skill',description:'Reads a synthetic source.',source:{url:'https://raw.githubusercontent.com/synthetic/skills/'+commit+'/SKILL.md',commit,content_hash:hash,path:'SKILL.md',repository:'synthetic/skills'},text:'---\nname: Synthetic imported skill\n---\nRead scripts/build.sh before answering.',bytes:96,missing:[{path:'scripts/build.sh',reason:'runner_unavailable'}],issues:[]};},[commit,hash]);
+ await page.locator('#link-import-url').fill('https://github.com/synthetic/skills/blob/main/SKILL.md');
+ await page.locator('#link-import-preview').click();
+ await page.getByRole('status').filter({hasText:'Review this Skill before importing it'}).waitFor();
+ await page.getByText('Commit: '+commit).waitFor();
+ await page.getByText('Content hash: '+hash).waitFor();
+ await page.getByText('scripts/build.sh needs a script runner Tormie does not have').waitFor();
+ await page.getByText('Read scripts/build.sh before answering.').waitFor();
+ assert.equal(await page.evaluate(()=>calls.filter(row=>row.path==='/skills/import').length),0);
+ await page.locator('#link-import-save-skill').click();
+ await page.getByRole('status').filter({hasText:'Skill saved · Synthetic imported skill · version 1'}).waitFor();
+ const imported=await page.evaluate(()=>calls.find(row=>row.path==='/skills/import'&&row.method==='POST'));
+ // The request carries the previewed source and nothing else; the text is re-read from that commit.
+ assert.deepEqual(imported.body,{url:'https://github.com/synthetic/skills/blob/main/SKILL.md',commit,content_hash:hash});
+});
+
+test('an ordinary page becomes a reference that only the saved setup keeps',async t=>{
+ const page=await fixture(t);
+ await page.evaluate(()=>{window.linkPreview={kind:'reference',url:'https://example.com/synthetic-post',label:'synthetic-post',host:'example.com'};});
+ await page.locator('#link-import-url').fill('https://example.com/synthetic-post');
+ await page.locator('#link-import-preview').click();
+ await page.getByRole('status').filter({hasText:'This link is a reference'}).waitFor();
+ await page.locator('#link-import-url').fill('https://example.com/new-link');
+ assert.equal(await page.locator('#link-import-save-reference').count(),0,'editing the URL retires the previous preview');
+ await page.locator('#link-import-url').fill('https://example.com/synthetic-post');
+ await page.locator('#link-import-preview').click();
+ await page.getByRole('status').filter({hasText:'This link is a reference'}).waitFor();
+ await page.locator('#link-import-label').fill('Synthetic post');
+ await page.locator('#link-import-save-reference').click();
+ await page.getByRole('status').filter({hasText:'Reference added to this setup'}).waitFor();
+ assert.equal(await page.evaluate(()=>calls.filter(row=>row.method==='POST'&&row.path!=='/link-import/preview').length),0);
+ await page.getByLabel('I reviewed the access and selected Agents').check();
+ await page.getByRole('button',{name:'Save workspace setup',exact:true}).click();
+ await page.getByRole('status').filter({hasText:'Workspace setup saved'}).waitFor();
+ const body=await page.evaluate(()=>calls.find(row=>row.path==='/workspace-setup'&&row.method==='PATCH').body);
+ assert.deepEqual(body.setup.links.map(link=>({label:link.label,url:link.url})),[{label:'Synthetic post',url:'https://example.com/synthetic-post'}]);
+});
+
+test('a link that is not a plain HTTPS address is refused before any request',async t=>{
+ const page=await fixture(t);
+ const before=await page.evaluate(()=>calls.length);
+ await page.locator('#link-import-url').fill('http://example.com/synthetic-post');
+ await page.locator('#link-import-preview').click();
+ await page.getByRole('status').filter({hasText:'Enter one HTTPS link without credentials'}).waitFor();
+ assert.equal(await page.evaluate(()=>calls.length),before);
+});

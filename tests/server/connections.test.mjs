@@ -73,6 +73,34 @@ test('discovers real remote tools, keeps secrets encrypted and calls only after 
  const requests=f.state.requests;assert.equal((await f.request('POST',`/agents/tormie/connections/${id}/connect`,{})).status,409);assert.equal((await f.request('POST',`/agents/tormie/connections/${id}/call`,{name:'echo',arguments:{value:'hello'},approved:true})).status,409);assert.equal(f.state.requests,requests);
 });
 
+test('a preview lists the tools a service really exposes and stores nothing',async t=>{
+ const f=await fixture(t);
+ const before=f.store.db.prepare('SELECT COUNT(*) AS n FROM agent_connections').get().n;
+ const preview=await f.request('POST','/connections/preview',{url:f.remoteOrigin+'/mcp'});
+ assert.equal(preview.status,200);
+ assert.equal(preview.body.preview.url,f.remoteOrigin+'/mcp');
+ assert.deepEqual(preview.body.preview.tools.map(tool=>tool.name),['echo']);
+ // A preview creates no connection and no grant, and the account still lists none.
+ assert.equal(f.store.db.prepare('SELECT COUNT(*) AS n FROM agent_connections').get().n,before);
+ assert.equal(f.store.db.prepare('SELECT COUNT(*) AS n FROM connection_grants').get().n,0);
+ assert.equal(f.store.db.prepare('SELECT COUNT(*) AS n FROM connection_calls').get().n,0);
+ assert.equal((await f.request('GET','/connections')).body.connections.length,0);
+ assert.equal((await f.request('GET','/agents/tormie/connections')).body.connections.length,0);
+});
+
+test('a preview needs a session and refuses an endpoint outside the network boundary',async t=>{
+ const f=await fixture(t,{testNetwork:false});
+ assert.equal((await f.request('POST','/connections/preview',{url:'https://mcp.example.com/mcp'},null)).status,401);
+ const priv=await f.request('POST','/connections/preview',{url:'https://127.0.0.1/mcp'});
+ assert.equal(priv.status,400);assert.equal(priv.body.error.code,'unsafe_connection_url');
+ const plain=await f.request('POST','/connections/preview',{url:'http://mcp.example.com/mcp'});
+ assert.equal(plain.status,400);assert.equal(plain.body.error.code,'unsafe_connection_url');
+ const credentialed=await f.request('POST','/connections/preview',{url:'https://user:secret@mcp.example.com/mcp'});
+ assert.equal(credentialed.status,400);assert.equal(credentialed.body.error.code,'unsafe_connection_url');
+ assert.equal(f.state.requests,0);
+ assert.equal(f.store.db.prepare('SELECT COUNT(*) AS n FROM agent_connections').get().n,0);
+});
+
 test('empty capabilities and revoked access never claim a connected usable service',async t=>{
  const f=await fixture(t,{empty:true});const added=await f.request('POST','/agents/tormie/connections',{name:'Empty',url:f.remoteOrigin+'/mcp',auth:{type:'none'}});assert.equal(added.body.connection.status,'unavailable');assert.deepEqual(added.body.connection.tools,[]);
  const g=await fixture(t,{auth:'bearer'});const connected=await g.request('POST','/agents/tormie/connections',{name:'Revoked',url:g.remoteOrigin+'/mcp',auth:{type:'bearer',token:secret}});g.state.revoke=true;
