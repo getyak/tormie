@@ -14,7 +14,7 @@
 .capture-save svg { display:block; }
 [data-capture-layout="fluid"] .format-menu { left:0; bottom:calc(100% + 8px); max-width:100%; flex-wrap:wrap; padding:6px; border-radius:11px; box-shadow:0 7px 28px #2533211a; }
 [data-capture-layout="fluid"] .format-menu button { font-size:12px; padding:8px 10px; }
-[data-capture-layout="fluid"] .capture-editor textarea::selection,[data-capture-layout="fluid"] .capture-live ::selection { background:#caecd6; }
+[data-capture-layout="fluid"] .capture-editor:not([data-writing-selection]) :is(textarea, .capture-live *)::selection { background:#caecd6; }
 @media(max-width:600px){
   [data-capture-layout="fluid"] .capture { padding:16px 16px 11px; }
   [data-capture-layout="fluid"] .capture-footer { column-gap:7px; row-gap:7px; }

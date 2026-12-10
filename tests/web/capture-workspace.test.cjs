@@ -11,8 +11,10 @@ async function fixture(t, { live = false } = {}) {
   const server = createServer(async (req, res) => {
     const path = new URL(req.url, 'http://local').pathname;
     if (path === '/') return res.writeHead(200, {'Content-Type':'text/html'}).end('<!doctype html><html lang="en"><title>Synthetic note capture</title><main id="capture-root"></main></html>');
-    const base = path.startsWith('/vendor/vditor/') ? '../../node_modules/vditor/' + path.slice('/vendor/vditor/'.length) : '../../apps/web/' + path.slice(1);
-    if (!live && path.startsWith('/vendor/')) return res.writeHead(404).end();
+    const vditor = '/vendor/vditor/', markdown = '/vendor/markdown-it/';
+    if (!live && path.startsWith(vditor)) return res.writeHead(404).end();
+    const base = path.startsWith(markdown) ? '../../node_modules/markdown-it/' + path.slice(markdown.length)
+      : path.startsWith(vditor) ? '../../node_modules/vditor/' + path.slice(vditor.length) : '../../apps/web/' + path.slice(1);
     try { const body = await readFile(join(__dirname, base)); res.writeHead(200, {'Content-Type':path.endsWith('.css') ? 'text/css' : 'text/javascript'}).end(body); } catch { res.writeHead(404).end(); }
   });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
@@ -164,7 +166,7 @@ test('pinned real Vditor preserves restored source and offers live formatting wi
   await page.getByRole('button',{name:'Show Markdown source',exact:true}).waitFor();
   await page.getByRole('button',{name:'Show Markdown source',exact:true}).click();
   assert.equal(await input(page).inputValue(),'  # Synthetic heading  \n\n\nA  paragraph.\n\n');
-  await input(page).fill('Synthetic text');await page.getByRole('button',{name:'Bold',exact:true}).click();
+  await input(page).fill('Synthetic text');await page.locator('.capture-workspace-tools').getByRole('button',{name:'Bold',exact:true}).click();
   assert.match(await input(page).inputValue(),/\*\*/);
   await page.getByRole('button',{name:'Show live formatting',exact:true}).click();
   assert.equal(await page.getByRole('textbox',{name:'Note',exact:true}).isVisible(),true);
@@ -216,7 +218,7 @@ test('source toolbar formatting can be undone and redone in a restored draft', a
   await page.evaluate(text => capture.open({text}), original);
   assert.equal(await raw.inputValue(), original);
   await raw.selectText();
-  await page.getByRole('button', {name:'Bold',exact:true}).click();
+  await page.locator('.capture-workspace-tools').getByRole('button', {name:'Bold',exact:true}).click();
   assert.equal(await raw.inputValue(), '**' + original + '**');
   await raw.press('ControlOrMeta+z');
   assert.equal(await raw.inputValue(), original);

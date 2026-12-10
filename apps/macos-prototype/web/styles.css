@@ -807,7 +807,7 @@ html.native #app.common-desktop-root .shell.quick-note .mac-composer-close { dis
 :root #app .note-card [data-inline-writing] {
   --note-edit-selection: color-mix(in srgb, var(--mac-accent) 26%, var(--mac-paper));
 }
-:root #app .note-card [data-inline-writing] ::selection {
+:root #app .note-card [data-inline-writing] .capture-editor:not([data-writing-selection]) ::selection {
   background: var(--note-edit-selection);
   color: var(--mac-ink);
 }
