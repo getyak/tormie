@@ -100,6 +100,10 @@ test('block markers keep indentation and only touch selected lines', () => {
   assert.equal(next.text, '  - second');
   assert.deepEqual([next.from, next.to], [6, 14]);
   assert.equal(value.slice(0, next.from) + next.text + value.slice(next.to), 'first\n  - second\nthird');
+  const removed = toggleBlock(next.text, 0, next.text.length, 'list');
+  assert.equal(removed.text, '  second');
+  const throughLineBreak = toggleBlock('  + first\nsecond', 0, 10, 'list');
+  assert.deepEqual([throughLineBreak.text, throughLineBreak.to], ['  first', 9]);
   assert.equal(toggleBlock(value, 0, value.length, 'table'), null);
   assert.equal(blockMarked('- one\n- two', 0, 11, 'list'), true);
   assert.equal(blockMarked('- one\ntwo', 0, 9, 'list'), false);

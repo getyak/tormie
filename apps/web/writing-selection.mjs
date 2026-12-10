@@ -76,7 +76,7 @@ export function placeToolbar(anchor, size, viewport, gap = 10, margin = 8, bound
   const high = bounds ? Math.min(viewport.width - width - margin, bounds.right - width) : viewport.width - width - margin;
   const left = Math.round(Math.min(Math.max(anchor.left + anchor.width / 2 - width / 2, low), Math.max(low, high)));
   const above = anchor.top - gap - size.height;
-  const placement = above >= margin ? 'above' : 'below';
+  const placement = above >= Math.max(margin, viewport.top ?? 0) ? 'above' : 'below';
   const top = placement === 'above' ? above : Math.min(anchor.bottom + gap, Math.max(margin, viewport.height - size.height - margin));
   return {left, top, width, placement};
 }
@@ -110,7 +110,7 @@ export function inlineWrapped(value, start, end, marker) {
 }
 
 const BLOCK_MARKERS = {
-  list: line => /^(?<indent>[ \t]*)-[ \t]+/.exec(line),
+  list: line => /^(?<indent>[ \t]*)[-*+][ \t]+/.exec(line),
   ordered: line => /^(?<indent>[ \t]*)\d{1,9}[.)][ \t]+/.exec(line),
   quote: line => /^(?<indent>[ \t]*)>[ \t]?/.exec(line)
 };
@@ -122,8 +122,10 @@ const blockPrefix = (kind, index, rest) => kind === 'list' ? '- ' : kind === 'or
 /** The whole block of lines a selection touches, without its line breaks. */
 function blockLines(value, start, end) {
   const from = value.lastIndexOf('\n', Math.max(0, start - 1)) + 1;
-  const newline = value.indexOf('\n', end);
-  return {from, to: newline === -1 ? value.length : newline, lines: value.slice(from, newline === -1 ? value.length : newline).split('\n')};
+  const last = end > start && value[end - 1] === '\n' ? end - 1 : end;
+  const newline = value.indexOf('\n', last);
+  const to = newline === -1 ? value.length : newline;
+  return {from, to, lines: value.slice(from, to).split('\n')};
 }
 
 /** True when every touched line already carries the block marker. */
@@ -132,15 +134,50 @@ export function blockMarked(value, start, end, kind) {
   return !!match && blockLines(value, start, end).lines.every(line => match(line));
 }
 
-/**
- * Toggle an inline marker around an exact source range. `from`/`to` address the
- * replaced region in the current text; `start`/`end` are the selection to keep.
- */
-export function toggleInline(value, start, end, marker) {
+// Markdown inline styles cannot span separate paragraphs or list items.
+function inlineRuns(value, start, end) {
+  return lineRanges(value, start, end).flatMap(([from, to]) => {
+    const lineStart = value.lastIndexOf('\n', from - 1) + 1;
+    const prefix = /^[ \t]*(?:(?:> ?)+)?(?:(?:[-*+]|\d{1,9}[.)]|#{1,6})[ \t]+)?/.exec(value.slice(lineStart))[0];
+    const content = Math.max(from, lineStart + prefix.length);
+    const text = value.slice(content, to);
+    if (!text.trim()) return [];
+    return [[content + text.length - text.trimStart().length, content + text.trimEnd().length]];
+  });
+}
+
+function inlineContent(value, runs, marker) {
   const size = marker.length;
-  const selected = value.slice(start, end);
-  if (inlineWrapped(value, start, end, marker)) return {from: start - size, to: end + size, text: selected, start: start - size, end: end - size, applied: false};
-  return {from: start, to: end, text: marker + selected + marker, start: start + size, end: end + size, applied: true};
+  return runs.map(([first, last]) => {
+    // A continuous multiline selection includes markers on its interior lines.
+    const candidates = [[first, last], [first + size, last], [first, last - size], [first + size, last - size]];
+    return candidates.find(([from, to]) => to > from && inlineWrapped(value, from, to, marker)) ?? [first, last];
+  });
+}
+
+/** Apply or remove a marker on the selected text of each Markdown line. */
+export function toggleInline(value, start, end, marker) {
+  const runs = inlineContent(value, inlineRuns(value, start, end), marker);
+  if (!runs.length) return null;
+  const size = marker.length;
+  const applied = !runs.every(([from, to]) => inlineWrapped(value, from, to, marker));
+  let text = '', from, to, selectionStart, selectionEnd;
+  for (const [first, last] of runs) {
+    const wrapped = inlineWrapped(value, first, last, marker);
+    const remove = !applied;
+    const add = applied && !wrapped;
+    const replaceFrom = remove ? first - size : first;
+    from ??= replaceFrom;
+    text += value.slice(to ?? from, replaceFrom);
+    selectionStart ??= from + text.length + (add ? size : 0);
+    const selected = value.slice(first, last);
+    if (add) text += marker;
+    text += selected;
+    selectionEnd = from + text.length;
+    if (add) text += marker;
+    to = remove ? last + size : last;
+  }
+  return {from, to, text, start: selectionStart, end: selectionEnd, applied};
 }
 
 /** Toggle a block marker on every line the selection touches. */
@@ -150,11 +187,10 @@ export function toggleBlock(value, start, end, kind) {
   const {from, to, lines} = blockLines(value, start, end);
   const applied = !lines.every(line => match(line));
   const next = lines.map((line, index) => {
-    if (!applied) return line.slice(match(line)[0].length);
-    const found = ANY_BLOCK.exec(line);
+    const found = applied ? ANY_BLOCK.exec(line) : match(line);
     const indent = found ? found.groups.indent : /^\s*/.exec(line)[0];
     const rest = line.slice(found ? found[0].length : indent.length);
-    return indent + blockPrefix(kind, index, rest) + rest;
+    return indent + (applied ? blockPrefix(kind, index, rest) : '') + rest;
   });
   const block = next.join('\n');
   return {from, to, text: block, start: from, end: from + block.length, applied};
@@ -163,21 +199,22 @@ export function toggleBlock(value, start, end, kind) {
 /** Source actions already in effect for the current selection. */
 export function sourceFormats(value, start, end) {
   const active = [];
-  for (const [kind, marker] of Object.entries(inlineMarkers)) if (inlineWrapped(value, start, end, marker)) active.push(kind);
+  const runs = inlineRuns(value, start, end);
+  for (const [kind, marker] of Object.entries(inlineMarkers)) {
+    if (runs.length && inlineContent(value, runs, marker).every(([from, to]) => inlineWrapped(value, from, to, marker))) active.push(kind);
+  }
   for (const kind of Object.keys(BLOCK_MARKERS)) if (blockMarked(value, start, end, kind)) active.push(kind);
   return active;
 }
 
-/** Live actions already in effect around the selection's focus node. */
-export function liveFormats(node, field) {
-  const element = node?.nodeType === 1 ? node : node?.parentElement;
-  const active = [];
-  if (!element) return active;
-  for (const [kind, selector] of Object.entries(LIVE_MARKERS)) {
-    const found = element.closest(selector);
-    if (found && field.contains(found)) active.push(kind);
-  }
-  return active;
+/** Keep a format pressed only when it applies to all selected text. */
+function liveFormats(parts, field) {
+  const nodes = parts.filter(part => part.toString().trim()).map(part => part.startContainer.parentElement);
+  if (!nodes.length) return [];
+  return Object.keys(LIVE_MARKERS).filter(kind => nodes.every(node => {
+    const mark = node?.closest(LIVE_MARKERS[kind]);
+    return mark && field.contains(mark);
+  }));
 }
 
 /**
@@ -203,7 +240,7 @@ export function createWritingSelection({host, input: getInput, source: isSource,
     button.type = 'button';
     button.dataset.writingFormat = kind;
     button.setAttribute('aria-label', label);
-    button.setAttribute('aria-pressed', 'false');
+    if (kind !== 'tag') button.setAttribute('aria-pressed', 'false');
     button.title = label;
     button.innerHTML = iconFactory(symbol, 18);
     bar.append(button);
@@ -260,8 +297,8 @@ export function createWritingSelection({host, input: getInput, source: isSource,
       at += lines[index].length + 1;
     }
     const built = [];
+    let index = 0;
     for (const [from, to] of lineRanges(value, textarea.selectionStart, textarea.selectionEnd)) {
-      let index = 0;
       while (index + 1 < starts.length && starts[index + 1] <= from) index++;
       const row = rows[index], text = row?.firstChild, base = starts[index];
       if (!row || text?.nodeType !== 3) continue;
@@ -274,7 +311,9 @@ export function createWritingSelection({host, input: getInput, source: isSource,
   }
 
   function pressed(active) {
-    for (const button of buttons) button.setAttribute('aria-pressed', String(active.includes(button.dataset.writingFormat)));
+    for (const button of buttons) {
+      if (button.hasAttribute('aria-pressed')) button.setAttribute('aria-pressed', String(active.includes(button.dataset.writingFormat)));
+    }
   }
 
   function paint() {
@@ -292,8 +331,8 @@ export function createWritingSelection({host, input: getInput, source: isSource,
     } else {
       const selection = doc.getSelection();
       if (!selection || selection.isCollapsed || !field.contains(selection.anchorNode) || !field.contains(selection.focusNode)) return clear();
-      built = [selection.getRangeAt(0)];
-      formats = liveFormats(selection.focusNode, field);
+      built = textRanges(selection.getRangeAt(0));
+      formats = liveFormats(built, field);
     }
     if (!built.length) return clear();
     const highlight = new globalThis.Highlight();
@@ -308,13 +347,18 @@ export function createWritingSelection({host, input: getInput, source: isSource,
 
   function position() {
     if (!ranges.length) { bar.hidden = true; return; }
-    const rects = ranges.flatMap(range => textRanges(range).flatMap(part => [...part.getClientRects()]));
-    const anchor = anchorRect(rects);
+    const column = getInput()?.getBoundingClientRect();
+    const top = Math.max(0, column?.top ?? 0);
+    const bottom = Math.min(view.innerHeight, column?.bottom ?? view.innerHeight);
+    const rects = ranges.flatMap(range => [...range.getClientRects()]);
+    const anchor = anchorRect(rects.filter(rect => rect.width && rect.bottom > top && rect.top < bottom));
     if (!anchor) { bar.hidden = true; return; }
+    bar.style.maxWidth = Math.min(view.innerWidth - 16, column?.width ?? Infinity) + 'px';
     bar.hidden = false;
     const size = bar.getBoundingClientRect();
-    const column = getInput()?.getBoundingClientRect();
-    const placement = placeToolbar(anchor, {width: size.width, height: size.height}, {width: view.innerWidth, height: view.innerHeight}, 10, 8, column);
+    const captureTools = host.closest('.capture-workspace')?.querySelector('.capture-workspace-tools');
+    const viewport = {width: view.innerWidth, height: view.innerHeight, top: captureTools?.getBoundingClientRect().bottom};
+    const placement = placeToolbar(anchor, size, viewport, 8, 8, column);
     bar.dataset.placement = placement.placement;
     bar.style.left = placement.left + 'px';
     bar.style.top = Math.round(placement.top) + 'px';
@@ -355,6 +399,11 @@ export function createWritingSelection({host, input: getInput, source: isSource,
   listen(host, 'input', schedule, true);
   listen(host, 'select', schedule, true);
   listen(host, 'keyup', schedule, true);
+  listen(host, 'keydown', event => {
+    if (event.key !== 'F10' || !event.altKey || bar.hidden) return;
+    event.preventDefault();
+    buttons[0]?.focus({preventScroll: true});
+  });
   listen(host, 'pointerup', schedule, true);
   listen(host, 'focusin', schedule, true);
   listen(host, 'focusout', schedule, true);

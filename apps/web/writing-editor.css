@@ -216,11 +216,18 @@
    while that highlight is registered. */
 :root {
   --writing-selection: rgba(52, 120, 78, .2);
-  --writing-bar-surface: #ffffff;
-  --writing-bar-line: rgba(28, 40, 32, .1);
-  --writing-bar-ink: #4a544a;
-  --writing-bar-hover: #eef4ee;
-  --writing-bar-active: #2b7845;
+  --writing-bar-surface: var(--mac-paper, #fff);
+  --writing-bar-line: var(--mac-line, #dde3dd);
+  --writing-bar-ink: var(--mac-ink, #373b35);
+  --writing-bar-hover: var(--mac-accent-wash, #e6eee8);
+  --writing-bar-active: var(--mac-accent-ink, #375a4b);
+  --writing-bar-focus: var(--mac-focus, #4e6d5b);
+  --writing-bar-shadow: var(--mac-float, 0 2px 6px #17192212, 0 12px 32px #17192216);
+}
+@media (prefers-color-scheme: dark) {
+  html.native {
+    --writing-selection: rgba(140, 183, 154, .34);
+  }
 }
 /* Only the run behind the text is tinted; the text keeps its own colour. */
 ::highlight(tormie-writing-selection) {
@@ -259,7 +266,10 @@
 .writing-format-bar {
   position: fixed;
   z-index: 60;
+  box-sizing: border-box;
   display: flex;
+  flex-wrap: wrap;
+  width: max-content;
   align-items: center;
   gap: 2px;
   padding: 4px;
@@ -267,7 +277,7 @@
   border-radius: 12px;
   background: var(--writing-bar-surface);
   color: var(--writing-bar-ink);
-  box-shadow: 0 1px 2px rgba(28, 40, 32, .06), 0 10px 30px rgba(28, 40, 32, .16);
+  box-shadow: var(--writing-bar-shadow);
   animation: writing-bar-in 120ms cubic-bezier(.2, 0, 0, 1);
 }
 .writing-format-bar[hidden] { display: none; }
@@ -286,7 +296,7 @@
 .writing-format-bar button:hover { background: var(--writing-bar-hover); color: var(--writing-bar-active); }
 .writing-format-bar button:active { background: var(--writing-bar-hover); }
 .writing-format-bar button[aria-pressed="true"] { background: var(--writing-bar-hover); color: var(--writing-bar-active); }
-.writing-format-bar button:focus-visible { outline: 2px solid #279757; outline-offset: 1px; }
+.writing-format-bar button:focus-visible { outline: 2px solid var(--writing-bar-focus); outline-offset: 1px; }
 .writing-format-bar svg { width: 18px; height: 18px; }
 .writing-format-bar button[data-writing-format="list"] { position: relative; margin-inline-start: 8px; }
 .writing-format-bar button[data-writing-format="list"]::before {

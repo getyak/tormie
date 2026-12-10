@@ -168,7 +168,7 @@ for (const engine of [chromium, webkit]) {
       await bar.locator('button[data-writing-format="' + kind + '"]').click();
       await page.waitForTimeout(200);
       const applied = await page.evaluate(read, host);
-      assert.ok(applied.raw.startsWith(marker) && applied.raw.endsWith(marker), kind + ' wraps the selection');
+      assert.equal(applied.raw, source.split('\n').map(line => line.replace(/^(\d+\. )?(.+)$/, (_, prefix, text) => (prefix || '') + marker + text + marker)).join('\n'), kind + ' formats each line without breaking the list');
       assert.deepEqual(applied.pressed, [kind], kind + ' shows as pressed');
       await bar.locator('button[data-writing-format="' + kind + '"]').click();
       await page.waitForTimeout(200);
@@ -200,7 +200,8 @@ for (const engine of [chromium, webkit]) {
     await editor.focus();
     await page.keyboard.press('ControlOrMeta+a');
     await page.waitForTimeout(150);
-    await bar.locator('button[data-writing-format="bold"]').focus();
+    await page.keyboard.press('Alt+F10');
+    assert.equal(await bar.locator('button[data-writing-format="bold"]').evaluate(button => button === document.activeElement), true, 'the editor shortcut opens keyboard access to the bar');
     await page.keyboard.press('Enter');
     await page.waitForTimeout(250);
     const keyed = await page.evaluate(read, host);
@@ -243,6 +244,7 @@ for (const engine of [chromium, webkit]) {
     assertPainted(selected, 'live selection');
     const liveTint = await tinted(page, selected.field);
     assert.ok(liveTint.count > 100, 'live selection actually paints the highlight (' + describe(liveTint) + ')');
+    assert.ok(liveTint.box[2] < selected.field.width - 20, 'the Mac inline selection leaves the empty side of each line clear');
     assert.equal(selected.mirror, null, 'the live editor needs no mirror');
 
     const bar = page.locator('.writing-format-bar:not([hidden])');
