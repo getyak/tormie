@@ -123,7 +123,7 @@ test('closing the panel while a search runs keeps it closed when the result arri
  await page.locator('[data-writing-references-close]').click();
  assert.equal(await page.locator('.writing-references').isVisible(),false,'the panel closes at once');
  await page.evaluate(()=>window.releaseSearch());
- await page.locator('[data-writing-references-status]').filter({hasText:'Here are a few angles for your draft.'}).waitFor();
+ await page.locator('[data-writing-references-status]').getByText('References are ready.',{exact:true}).waitFor();
  assert.equal(await page.locator('.writing-references').isVisible(),false,'a late result does not reopen a closed panel');
 });
 
