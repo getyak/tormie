@@ -72,6 +72,7 @@ struct ServiceConfig: Decodable, Sendable {
     var recordTrash: Bool? = nil
     var recordTags: Bool? = nil
     var notePlaces: Bool? = nil
+    var noteAttachmentEdits: Bool? = nil
     var voiceJobs: Bool? = nil
     var voiceWaveforms: Bool? = nil
     var sharedLibrary: Bool? = nil
@@ -1126,13 +1127,15 @@ struct ServiceClient: Sendable {
     else { throw WorkspaceError.invalidResponse }
     return LibrarySourceSnapshot(text: words, assets: exact.assets ?? [])
   }
-  func edit(_ record: ServiceRecord, text: String, removingImages: [String] = []) async throws -> RecordResponse {
+  func edit(_ record: ServiceRecord, text: String, removingImages: [String] = [],
+    appendingAssets: [String] = [], idempotency: UUID = UUID()) async throws -> RecordResponse {
     var input: [String: Any] = ["text": text, "expected_version": record.version, "tags": record.tags ?? []]
     if !removingImages.isEmpty { input["remove_image_asset_ids"] = removingImages }
+    if !appendingAssets.isEmpty { input["append_asset_ids"] = appendingAssets }
     return try await request(
       "records/" + record.id, method: "PATCH",
-      body: json(input),
-      idempotency: UUID().uuidString)
+      body: JSONSerialization.data(withJSONObject: input, options: .sortedKeys),
+      idempotency: idempotency.uuidString)
   }
   func replayCaptureRevision(_ revision: QueuedCaptureRevision, of record: ServiceRecord,
     removingImages: Set<String>) async throws -> RecordResponse {

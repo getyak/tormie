@@ -1,6 +1,25 @@
 import CryptoKit
 import Foundation
 
+enum NoteCopyLength {
+  case none, short, medium, long
+
+  init(_ text: String) {
+    let copy = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !copy.isEmpty else { self = .none; return }
+    var width = 0, lines = 1
+    for scalar in copy.unicodeScalars {
+      switch scalar.value {
+      case 13: continue
+      case 10: lines += 1
+      default: width += scalar.value < 0x2E80 ? 1 : 2
+      }
+      if width > 480 || lines > 8 { self = .long; return }
+    }
+    self = width <= 160 && lines <= 3 ? .short : .medium
+  }
+}
+
 enum VoiceDeliveryStage { case uploading, transcribing, sending
   var label: String { switch self { case .uploading: "Uploading…"; case .transcribing: "Transcribing…"; case .sending: "Sending…" } }
 }

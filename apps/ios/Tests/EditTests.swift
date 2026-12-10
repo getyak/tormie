@@ -28,6 +28,20 @@ import Foundation
   check(await store.edit(record:photoRecord,text:"",sessionID:store.writingSessionID),"An attachment-backed record can save a cleared caption")
   let savedPhoto = store.records.first { $0.id == photoRecord.id }
   check(savedPhoto?.text == "" && savedPhoto?.assets == [photo] && savedPhoto?.version == 3,"Caption removal preserves the exact attachment")
+  let fixture = root.appendingPathComponent("synthetic-edit-attachment.png")
+  try FileManager.default.createDirectory(at: root, withIntermediateDirectories:true)
+  try Data([0x89, 0x50, 0x4e, 0x47]).write(to:fixture)
+  store.config=ServiceConfig(auth:.init(mode:"email",providers:[:]), capabilities:.init(ai:false,voice:false,sync:true,noteAttachmentEdits:true))
+  let attached = try await store.stageEditAttachment(fixture, mime:"image/png", owner:identity, sessionID:store.writingSessionID)
+  let key=UUID(uuidString:"33333333-3333-4333-8333-333333333333")!
+  guard let base=savedPhoto else { throw WorkspaceError.invalidResponse }
+  check(await store.edit(record:base,text:"  Revised caption\n",addingMedia:[attached],requestID:key,sessionID:store.writingSessionID),
+    "An added original and caption save together")
+  let revised=store.records.first { $0.id == photoRecord.id }
+  check(revised?.text == "  Revised caption\n" && revised?.version == 4 && revised?.assets?.count == 2 && revised?.assets?.first == photo,
+    "The revision retains the previous photo and appends the uploaded original")
+  check(revised?.assets?.last?.sha256 == attached.sha256, "The original bytes keep their checksum")
+  await store.releaseEditAttachments([attached],owner:identity)
   print("\(checks) editor checks, 0 failures")
  }
 }

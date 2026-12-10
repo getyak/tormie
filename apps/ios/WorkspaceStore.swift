@@ -3778,13 +3778,29 @@ private struct SavedVoiceTextKey: Hashable {
       return false
     }
   }
-  func edit(record: ServiceRecord, text: String, removingImages: Set<String> = [], sessionID: UUID? = nil) async -> Bool {
+  func stageEditAttachment(_ url: URL, mime: String, owner: WorkspaceIdentity, sessionID: UUID) async throws -> ChatMediaDraft {
+    guard generation == sessionID, identity == owner else { throw CancellationError() }
+    let media = try await chatFiles.stage(url, owner: owner, mime: mime)
+    guard generation == sessionID, identity == owner, !Task.isCancelled else {
+      try? await chatFiles.remove(media, owner: owner)
+      throw CancellationError()
+    }
+    return media
+  }
+
+  func releaseEditAttachments(_ media: [ChatMediaDraft], owner: WorkspaceIdentity) async {
+    await releaseUnreferencedCopies(media, owner: owner)
+  }
+
+  func edit(record: ServiceRecord, text: String, removingImages: Set<String> = [],
+    addingMedia: [ChatMediaDraft] = [], requestID: UUID = UUID(), sessionID: UUID? = nil) async -> Bool {
     let assets = record.assets ?? []
     let removed = assets.filter { $0.isImage && removingImages.contains($0.id) }.map(\.id)
     guard sessionID == nil || sessionID == generation,
       removed.count == removingImages.count,
-      OriginalText.canSaveEdit(text, hasSavedAttachment: assets.contains { !removingImages.contains($0.id) }) else { return false }
+      OriginalText.canSaveEdit(text, hasSavedAttachment: !addingMedia.isEmpty || assets.contains { !removingImages.contains($0.id) }) else { return false }
     if record.version == 0 {
+      guard addingMedia.isEmpty else { return false }
       if let id = UUID(uuidString: record.id), pending.contains(where: { $0.id == id }) {
         return await editPendingRecord(record, text: text, removingImages: removingImages)
       }
@@ -3802,7 +3818,34 @@ private struct SavedVoiceTextKey: Hashable {
     guard let client else { return false }
     let stamp = generation
     do {
-      let result = try await client.edit(record, text: text, removingImages: removed)
+      var appended: [String] = []
+      if !addingMedia.isEmpty {
+        guard config?.capabilities.noteAttachmentEdits == true, let owner = identity,
+          addingMedia.count <= 20, addingMedia.allSatisfy({ $0.owner == owner }) else { return false }
+        let retained = assets.filter { !removingImages.contains($0.id) }
+        let addedPhotos = addingMedia.filter { $0.kind == "image" }.count
+        guard retained.count + addingMedia.count <= 100,
+          addedPhotos == 0 || retained.filter(\.isImage).count + addedPhotos <= QueuedCapture.maximumRecordPhotos else {
+          error = "Remove an attachment before adding more to this record."
+          return false
+        }
+        for media in addingMedia {
+          let bytes = try await chatFiles.bytes(media, owner: owner)
+          guard generation == stamp, identity == owner, !Task.isCancelled else { return false }
+          let asset = try await client.upload(data: bytes, filename: media.filename,
+            contentType: media.mime, sha256: media.sha256, id: media.id)
+          guard generation == stamp, identity == owner, !Task.isCancelled else { return false }
+          appended.append(asset.id)
+        }
+      }
+      let result = try await client.edit(record, text: text, removingImages: removed,
+        appendingAssets: appended, idempotency: requestID)
+      guard stamp == generation else { return false }
+      if let owner = identity {
+        for media in addingMedia where media.kind == "image" {
+          try? await chatFiles.retainRecordPhoto(media, owner: owner)
+        }
+      }
       guard stamp == generation else { return false }
       try await applyRecords([result.record])
       guard stamp == generation else { return false }

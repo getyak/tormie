@@ -9,6 +9,7 @@ struct AudioDraft: Codable, Identifiable, Sendable {
   var pendingCapture: QueuedCapture?
   var linkedRecordID: String?
   var transcript: String? = nil
+  var reviewedTranscript: String? = nil
 }
 enum AudioDraftError: LocalizedError {
   case wrongOwner, invalidManifest, pendingMismatch, missingAudio
@@ -84,6 +85,22 @@ struct AudioDraftStore: Sendable {
       throw AudioDraftError.pendingMismatch
     }
     draft.phase = "canceled"
+    try write(draft)
+  }
+  func discard(identity: WorkspaceIdentity, id: UUID) throws {
+    let draft = try load(identity: identity, id: id)
+    try cancel(identity: identity, id: id)
+    let url = try audioURL(identity: identity, draft: draft)
+    if FileManager.default.fileExists(atPath: url.path) { try FileManager.default.removeItem(at: url) }
+  }
+  func keepReviewedTranscript(identity: WorkspaceIdentity, id: UUID, text: String) throws {
+    var draft = try load(identity: identity, id: id)
+    guard ["ready", "recording"].contains(draft.phase), draft.pendingCapture == nil, draft.linkedRecordID == nil,
+      text.utf8.count <= 256_000 else { throw AudioDraftError.pendingMismatch }
+    let url = try audioURL(identity: identity, draft: draft)
+    guard (try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0) > 0 else { throw AudioDraftError.missingAudio }
+    draft.phase = "ready"
+    draft.reviewedTranscript = text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : text
     try write(draft)
   }
   func finish(identity: WorkspaceIdentity, id: UUID) throws {

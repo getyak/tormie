@@ -110,7 +110,12 @@ struct SystemRecordingDraftStore: Sendable {
     try write(next)
   }
   func markStaged(_ draft: SystemRecordingDraft) throws { var next = draft; next.phase = "staged"; try write(next) }
-  func markDiscarded(_ draft: SystemRecordingDraft) throws { var next = draft; next.phase = "discarded"; try write(next) }
+  private func markDiscarded(_ draft: SystemRecordingDraft) throws { var next = draft; next.phase = "discarded"; try write(next) }
+  func discard(_ draft: SystemRecordingDraft) throws {
+    try markDiscarded(draft)
+    let audio = audioURL(draft)
+    if FileManager.default.fileExists(atPath: audio.path) { try FileManager.default.removeItem(at: audio) }
+  }
   func recover(account: SystemCaptureAccount) throws -> [SystemRecordingDraft] {
     guard FileManager.default.fileExists(atPath: folder(account).path) else { return [] }
     return try FileManager.default.contentsOfDirectory(at: folder(account), includingPropertiesForKeys: nil).compactMap { url -> SystemRecordingDraft? in

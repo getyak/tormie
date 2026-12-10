@@ -391,7 +391,7 @@
 .desktop-note-photos[data-photo-columns="1"] {
   grid-template-columns:minmax(0,1fr);
   justify-items:start;
-  width:min(100%, 460px);
+  width:min(100%, 600px);
 }
 .record-media .desktop-photo-tile {
   position:relative;
@@ -418,18 +418,49 @@
   object-position:center;
 }
 .record-media .desktop-photo-tile img[hidden] { display:none; }
+/* Singles keep the complete image. Contact sheets use bounded thumbnails. */
 .record-media [data-photo-columns="1"] .desktop-photo-tile {
+  width:100%;
+  min-height:76px;
   aspect-ratio:auto;
-  min-width:min(100%, 72px);
-  min-height:48px;
-  max-width:100%;
+  background:transparent;
 }
 .record-media [data-photo-columns="1"] img {
   position:relative;
   width:auto;
   height:auto;
-  max-height:320px;
+  max-width:100%;
+  max-height:min(46vh, 320px);
   object-fit:contain;
+  justify-self:start;
+}
+.record-media [data-photo-columns="1"] .desktop-photo-tile:not([data-photo-state=ready]) {
+  background:var(--field);
+  min-height:120px;
+}
+.record-media [data-photo-columns="1"] .desktop-photo-tile[data-photo-state=ready] {
+  min-height:0;
+  width:fit-content;
+  max-width:100%;
+}
+:is(#app,#application).common-desktop-root [data-note-photo-copy] > .record-media {
+  display:block;
+  margin-block:0;
+}
+[data-note-photo-copy] > .record-media + .note-card-writing,
+:is(#app,#application).common-desktop-root [data-note-photo-copy] > .note-card-writing + .record-media { margin-block-start:12px; }
+[data-note-photo-copy="long"] > .note-card-writing { max-inline-size:42rem; }
+@container note-column (min-width: 38rem) {
+  :is(#app,#application).common-desktop-root [data-note-photo-copy="short"]:has(> .record-media [data-photo-portrait]):has(> .note-card-writing) {
+    display:grid;
+    grid-template-columns:minmax(0, 1fr) minmax(0, 2.1fr);
+    gap:20px;
+    align-items:start;
+  }
+  :is(#app,#application).common-desktop-root [data-note-photo-copy="short"]:has(> .record-media [data-photo-portrait]) > .note-card-writing {
+    margin-block-start:0;
+  }
+  .record-media [data-photo-portrait] img { max-height:min(32vh, 245px); }
 }
 .desktop-photo-placeholder { display:grid; place-items:center; }
 .desktop-photo-tile[data-photo-state=ready] .desktop-photo-placeholder { visibility:hidden; }
@@ -446,12 +477,6 @@
 }
 .desktop-photo-tile[data-photo-state=failed] .desktop-photo-placeholder { gap:5px; padding:5px; min-width:0; max-width:100%; }
 .desktop-photo-filename { display:block; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
-:is(#application).common-desktop-root .record-media [data-photo-columns="1"] .desktop-photo-tile {
-  width:100%;
-  min-height:0;
-  height:clamp(140px, 32vw, 320px);
-}
-:is(#application).common-desktop-root .record-media [data-photo-columns="1"] img { max-width:100%; max-height:100%; }
 [data-photo-columns="1"] .desktop-photo-placeholder { position:absolute; inset:0; }
 .desktop-photo-more,
 .desktop-photo-expand {

@@ -163,7 +163,9 @@ struct LiveRecordRow: View {
   }
   // Content leads; original audio and recovery remain directly reachable.
   private var recordContent: some View {
-    VStack(alignment: .leading, spacing: 6) {
+    let photoFirst = audioAsset == nil && NoteCopyLength(record.text) == .short
+    return VStack(alignment: .leading, spacing: 6) {
+      if photoFirst { photoGroup }
       if !record.text.isEmpty { originalText.padding(.bottom, audioAsset == nil ? 0 : 4) }
       attachedWords
       if let audioAsset {
@@ -172,8 +174,7 @@ struct LiveRecordRow: View {
           transcriptionRecovery
         }
       }
-      RecordPhotoGroup(client: client, identity: identity, assets: imageAssets, recordID: record.id,
-        maximumHeight: showsFullText ? 360 : 260)
+      if !photoFirst { photoGroup }
       let missingPhotoWithCaption = record.kind == "image" && !record.text.isEmpty && (record.assets ?? []).isEmpty
       if !missingPhotoWithCaption && audioAsset == nil && imageAssets.isEmpty && (record.kind != "text" || !(record.assets ?? []).isEmpty) {
         Label(attachmentName, systemImage: attachmentSymbol)
@@ -181,6 +182,10 @@ struct LiveRecordRow: View {
           .lineLimit(2).frame(maxWidth: .infinity, alignment: .leading)
       }
     }
+  }
+  private var photoGroup: some View {
+    RecordPhotoGroup(client: client, identity: identity, assets: imageAssets, recordID: record.id,
+      maximumHeight: showsFullText ? 360 : 260)
   }
   @ViewBuilder private var attachedWords: some View {
     if let recognized = record.attachedTranscriptText {

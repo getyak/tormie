@@ -345,6 +345,20 @@ test('webkit: remove one saved photo, cancel, then restore and save a removal-on
   const [narrowPhoto,narrowCopy]=await Promise.all([portrait.boundingBox(),copy.boundingBox()]);
   assert.ok(narrowCopy.y>=narrowPhoto.y+narrowPhoto.height);
   await f.page.setViewportSize({width:1200,height:820});
+  record.text = [
+    '河边的冬日',
+    ...Array.from({ length: 9 }, () => '沿着结了薄冰的河走，树影映在石桥旁边，远处的光缓慢地穿过云。')
+  ].join('\n\n');
+  await f.page.reload();
+  await portrait.waitFor();
+  const article = card.locator('[data-note-photo-copy="long"]');
+  await article.waitFor();
+  const [longCopy, longPhoto] = await Promise.all([copy.boundingBox(), portrait.boundingBox()]);
+  assert.ok(longPhoto.y >= longCopy.y + longCopy.height);
+  assert.ok(Math.abs(longCopy.x - longPhoto.x) < 2, 'Long CJK prose and the photo share a single reading column.');
+  assert.equal(await article.evaluate(node => getComputedStyle(node).display), 'block');
+  if (output) await card.screenshot({ path: join(output, 'long-portrait-note-mac.png') });
+
   record.text='';
   await f.page.reload();
   await portrait.waitFor();

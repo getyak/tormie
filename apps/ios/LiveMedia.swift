@@ -144,7 +144,6 @@ struct RecordPhotoGroup: View {
   var body: some View {
     if !assets.isEmpty {
       VStack(alignment: .leading, spacing: 6) {
-        if assets.count > 1 { disclosure }
         if assets.count == 1 || expanded {
           LazyVStack(alignment: .leading, spacing: 10) {
             ForEach(assets) { asset in
@@ -162,6 +161,7 @@ struct RecordPhotoGroup: View {
             }
           }
         }
+        if assets.count > 1 { disclosure }
       }.onChange(of: recordID) { _, _ in expanded = false }
     }
   }
@@ -169,7 +169,7 @@ struct RecordPhotoGroup: View {
     Button {
       withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.18)) { expanded.toggle() }
     } label: {
-      Label(expanded ? "Collapse photos" : "\(assets.count) photos",
+      Label(expanded ? "Collapse photos" : assets.count > 3 ? "View all \(assets.count) photos" : "\(assets.count) photos",
         systemImage: expanded ? "chevron.up" : "chevron.down")
         .font(.footnote.weight(.medium))
         .frame(minHeight: 44, alignment: .leading)

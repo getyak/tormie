@@ -184,6 +184,16 @@ import Observation
       self.error = "Cancel didn’t finish. Your original is still available in saved recordings."
     }
   }
+  func discardDraft(_ draft: AudioDraft) throws {
+    guard identity == draft.identity, selectedID == draft.id, !recording else { throw AudioDraftError.wrongOwner }
+    try storage.discard(identity: draft.identity, id: draft.id)
+    reload()
+  }
+  func keepReviewedTranscript(_ text: String, draft: AudioDraft) throws {
+    guard identity == draft.identity, selectedID == draft.id, !recording else { throw AudioDraftError.wrongOwner }
+    try storage.keepReviewedTranscript(identity: draft.identity, id: draft.id, text: text)
+    reload()
+  }
   func skipEmptyRecording(_ draft: AudioDraft) {
     guard identity == draft.identity else { return }
     do {

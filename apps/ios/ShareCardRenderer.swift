@@ -152,11 +152,41 @@ final class ShareCardLayout: @unchecked Sendable {
       measure = min(measure, max(440, ceil(row.height * photo.size.width / photo.size.height)))
     }
     let pageWidth = metrics.left + measure + metrics.right
+    let leadsWithPhoto = document.isNote && document.blocks.count == 1
+      && NoteCopyLength(document.blocks.first?.text ?? "") == .short
+    let textGap = max(40, pointSize * 0.72)
+    func place(_ row: PhotoRow, y: CGFloat, height: CGFloat) -> [Photo] {
+      let widths = row.photos.map { height * ($0.size.width / $0.size.height) }
+      let rowWidth = widths.reduce(0, +) + photoGap * CGFloat(widths.count - 1)
+      let spareWidth = max(0, measure - rowWidth)
+      var x = metrics.left
+      switch options.alignment {
+      case .left: break
+      case .center: x += spareWidth / 2
+      case .right: x += spareWidth
+      }
+      return zip(row.photos, widths).map { photo, width in
+        let rect = CGRect(x: x, y: y, width: width, height: height)
+        x += width + photoGap
+        return Photo(image: photo, rect: rect)
+      }
+    }
     var output: [Page] = [], offset = 0, rowIndex = 0
     while offset < text.length || rowIndex < rows.count {
       try Task.checkCancellation()
       let continued = offset > 0 ? authors.first(where: { NSLocationInRange(offset, $0.0) })?.1 : nil
-      let top: CGFloat = metrics.top + (continued == nil ? 0 : 52)
+      var top: CGFloat = metrics.top + (continued == nil ? 0 : 52)
+      var placedPhotos: [Photo] = []
+      if output.isEmpty, leadsWithPhoto, text.length > 0, let first = rows.first {
+        let fit = CTFramesetterSuggestFrameSizeWithConstraints(framesetter, CFRange(location: 0, length: 0), nil,
+          CGSize(width: measure, height: CGFloat.greatestFiniteMagnitude), nil)
+        let height = min(first.height, bottom - top - ceil(fit.height) - textGap - 2)
+        if height >= first.height * 0.67 {
+          placedPhotos = place(first, y: top, height: height)
+          top += height + textGap
+          rowIndex += 1
+        }
+      }
       var content = CGRect(x: metrics.left, y: top, width: measure, height: max(0, bottom - top))
       var range = NSRange(location: offset, length: 0)
       var usedBottom = top
@@ -170,9 +200,8 @@ final class ShareCardLayout: @unchecked Sendable {
           CGSize(width: measure, height: CGFloat.greatestFiniteMagnitude), nil)
         usedBottom = top + ceil(fit.height)
       }
-      var placedPhotos: [Photo] = []
       if offset == text.length {
-        var rowTop = range.length > 0 ? usedBottom + max(40, pointSize * 0.72) : usedBottom
+        var rowTop = range.length > 0 ? usedBottom + textGap : usedBottom
         while rowIndex < rows.count, rowTop < bottom {
           let row = rows[rowIndex]
           let availableHeight = bottom - rowTop
@@ -181,19 +210,7 @@ final class ShareCardLayout: @unchecked Sendable {
           // Move other overflowing rows intact to the next one.
           let afterCaption = range.length > 0 && placedPhotos.isEmpty && options.format != .auto
           guard height >= row.height || (afterCaption && height >= row.height * 0.67) else { break }
-          let widths = row.photos.map { height * ($0.size.width / $0.size.height) }
-          let rowWidth = widths.reduce(0, +) + photoGap * CGFloat(widths.count - 1)
-          let spareWidth = max(0, measure - rowWidth)
-          var x: CGFloat = metrics.left
-          switch options.alignment {
-          case .left: break
-          case .center: x += spareWidth / 2
-          case .right: x += spareWidth
-          }
-          for (photo, width) in zip(row.photos, widths) {
-            placedPhotos.append(Photo(image: photo, rect: CGRect(x: x, y: rowTop, width: width, height: height)))
-            x += width + photoGap
-          }
+          placedPhotos.append(contentsOf: place(row, y: rowTop, height: height))
           usedBottom = rowTop + height
           rowTop = usedBottom + photoGap
           rowIndex += 1

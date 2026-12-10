@@ -18,14 +18,15 @@ enum SystemRecordingError: LocalizedError {
 }
 
 struct SystemRecordingDelivery {
-  let save: @MainActor (SystemRecordingDraft, URL, TimeInterval, ChatTranscript?) async -> Bool
+  let save: @MainActor (SystemRecordingDraft, URL, TimeInterval, ChatTranscript?, Bool) async -> Bool
 }
 
 struct SystemRecordingResult: Identifiable {
-  let draft: SystemRecordingDraft
+  var draft: SystemRecordingDraft
   let duration: TimeInterval
   let destination: SystemRecordingDestination
   var transcript: String? = nil
+  var isSaved = true
   var id: UUID { draft.id }
 }
 
@@ -47,6 +48,8 @@ struct SystemRecordingResult: Identifiable {
   var elapsedSeconds: TimeInterval { state.phase == .paused ? pausedElapsed : clock.elapsed(at: ProcessInfo.processInfo.systemUptime) }
   @ObservationIgnored private var clock = SystemRecordingClock()
   @ObservationIgnored private var delivery: SystemRecordingDelivery?
+  @ObservationIgnored private var reviewDelivery: SystemRecordingDelivery?
+  @ObservationIgnored private var reviewContext: SystemCaptureContext?
   @ObservationIgnored private let storage = SystemRecordingDraftStore()
   @ObservationIgnored private var recorder: AVAudioRecorder?
   @ObservationIgnored private var audioSessionActive = false
@@ -73,7 +76,7 @@ struct SystemRecordingResult: Identifiable {
     observers.append(NotificationCenter.default.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
       Task { @MainActor in
         guard let self, !self.hasLiveActivity, let id = self.state.id, self.isRecording || self.isPaused else { return }
-        try? await self.finish(id: id)
+        try? await self.finish(id: id, forReview: true)
       }
     })
   }
@@ -85,7 +88,7 @@ struct SystemRecordingResult: Identifiable {
     try Task.checkCancellation()
     let journal = try SystemCaptureJournal.live(), expected = try journal.currentContext()
     if let id = state.id, state.account == expected.account, isRecording || isPaused { return id }
-    guard !isActive, !savingDraft else { throw SystemRecordingError.busy }
+    guard !isActive, !savingDraft, result?.isSaved != false else { throw SystemRecordingError.busy }
     let activitiesEnabled = ActivityAuthorizationInfo().areActivitiesEnabled
     guard activitiesEnabled || allowPermissionRequest else { throw SystemRecordingError.activity }
     let draft = try storage.begin(account: expected.account)
@@ -183,7 +186,7 @@ struct SystemRecordingResult: Identifiable {
       }
     }
   }
-  func finish(id: UUID) async throws {
+  func finish(id: UUID, forReview: Bool = false) async throws {
     if state.id == id, state.phase == .finishing { return }
     guard let expected = context, let draft = activeDraft,
       try SystemCaptureJournal.live().currentContext() == expected,
@@ -201,9 +204,27 @@ struct SystemRecordingResult: Identifiable {
       let original = storage.audioURL(draft)
       let admission = await FinishedVoiceRecording.inspect(original)
       guard state.id == id, try SystemCaptureJournal.live().currentContext() == expected else { throw SystemRecordingError.inactive }
+      if forReview {
+        let duration: TimeInterval
+        let text: String?
+        if case let .ready(measured, words) = admission { duration = measured; text = words }
+        else { duration = clock.accumulated; text = nil }
+        let voice = SystemVoiceCapture(duration: duration, onDeviceText: text, transcribe: false)
+        try storage.ready(draft, voice: voice)
+        if state.completeFinish(id: id, account: expected.account) {
+          var ready = draft
+          ready.phase = "ready"; ready.voice = voice
+          result = SystemRecordingResult(draft: ready, duration: duration, destination: destination,
+            transcript: text, isSaved: false)
+          reviewDelivery = delivery; reviewContext = expected
+          activeDraft = nil; context = nil; delivery = nil; error = nil; notice = nil
+          endActivity(phase: "draft"); reloadDrafts()
+        }
+        return
+      }
       guard case let .ready(duration, text) = admission else {
         let empty = admission == .noWords
-        if empty { try storage.markDiscarded(draft) }
+        if empty { try storage.discard(draft) }
         if state.completeFinish(id: id, account: expected.account) {
           activeDraft = nil; context = nil; delivery = nil
           notice = empty ? FinishedVoiceRecording.discardedNotice : FinishedVoiceRecording.reviewNotice
@@ -213,7 +234,7 @@ struct SystemRecordingResult: Identifiable {
       }
       let transcript = text.map { ChatTranscript(text: $0, provider: FinishedVoiceRecording.transcriptProvider) }
       if let delivery {
-        guard await delivery.save(draft, original, duration, transcript),
+        guard await delivery.save(draft, original, duration, transcript, true),
           try SystemCaptureJournal.live().currentContext() == expected else { throw SystemRecordingError.failed }
         try storage.markStaged(draft)
       } else {
@@ -238,6 +259,75 @@ struct SystemRecordingResult: Identifiable {
       throw error
     }
   }
+  func openDraft(_ draft: SystemRecordingDraft) {
+    guard !isActive, !savingDraft, result?.isSaved != false, drafts.contains(where: { $0.id == draft.id }),
+      let expected = try? SystemCaptureJournal.live().currentContext(), expected.account == draft.account else { return }
+    let file = try? AVAudioFile(forReading: storage.audioURL(draft))
+    let duration = draft.voice?.duration ?? file.map { Double($0.length) / $0.processingFormat.sampleRate } ?? 0
+    reviewContext = expected; reviewDelivery = nil; error = nil; notice = nil
+    result = .init(draft: draft, duration: duration, destination: .notes, transcript: draft.voice?.onDeviceText, isSaved: false)
+  }
+  func updateDraftTranscript(_ words: String, id: UUID) throws {
+    let text = words.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : words
+    guard var review = result, review.id == id, !review.isSaved, !savingDraft,
+      let reviewContext, try SystemCaptureJournal.live().currentContext() == reviewContext,
+      words.utf8.count <= 256_000 else { throw SystemRecordingError.inactive }
+    let voice = SystemVoiceCapture(duration: review.duration, onDeviceText: text, transcribe: false)
+    try storage.ready(review.draft, voice: voice)
+    review.draft.phase = "ready"; review.draft.voice = voice; review.transcript = text
+    result = review
+    reloadDrafts()
+  }
+  func saveReview(id: UUID) async {
+    guard var review = result, review.id == id, !review.isSaved, !savingDraft,
+      let expected = reviewContext, (try? SystemCaptureJournal.live().currentContext()) == expected else { return }
+    savingDraft = true; error = nil
+    defer { savingDraft = false }
+    do {
+      if let reviewDelivery {
+        let transcript = review.transcript.map { ChatTranscript(text: $0, provider: FinishedVoiceRecording.transcriptProvider) }
+        guard await reviewDelivery.save(review.draft, storage.audioURL(review.draft), review.duration, transcript, false) else {
+          throw SystemRecordingError.failed
+        }
+        try? storage.markStaged(review.draft)
+      } else {
+        let voice = review.duration > 0
+          ? SystemVoiceCapture(duration: review.duration, onDeviceText: review.transcript, transcribe: false) : nil
+        try await stage(review.draft, context: expected, voice: voice, recovering: true)
+      }
+      guard result?.id == id, reviewContext == expected else { return }
+      review.isSaved = true; result = review
+      reviewContext = nil; reviewDelivery = nil
+      reloadDrafts()
+      NotificationCenter.default.post(name: .tormieSystemCapture, object: nil)
+    } catch {
+      if result?.id == id { self.error = "The recording is still on this device. Try saving again." }
+    }
+  }
+  func discard(id: UUID) -> Bool {
+    guard !savingDraft, let expected = try? SystemCaptureJournal.live().currentContext() else { return false }
+    let active = state.id == id && (isRecording || isPaused)
+    let review = result?.id == id && result?.isSaved == false ? result?.draft : nil
+    guard let draft = (active ? activeDraft : review ?? drafts.first(where: { $0.id == id })),
+      draft.account == expected.account else { return false }
+    if active {
+      stopAudio(); clock.pause(at: ProcessInfo.processInfo.systemUptime)
+      CaptureMicrophoneGate.release(id)
+      state.end(); activeDraft = nil; context = nil; delivery = nil
+      endActivity(phase: "discarded")
+    }
+    do {
+      try storage.discard(draft)
+      if review != nil { result = nil; reviewContext = nil; reviewDelivery = nil }
+      error = nil; notice = "Recording discarded."
+      reloadDrafts()
+      return true
+    } catch {
+      self.error = "The recording couldn’t be discarded. Try again from Saved recordings."
+      reloadDrafts()
+      return false
+    }
+  }
   func originalURL(_ draft: SystemRecordingDraft) -> URL? {
     guard (try? SystemCaptureJournal.live().currentContext().account) == draft.account else { return nil }
     return storage.audioURL(draft)
@@ -254,18 +344,6 @@ struct SystemRecordingResult: Identifiable {
     guard try journal.currentContext() == context else { throw SystemCaptureError.signIn }
     try storage.markStaged(draft)
   }
-  func saveOriginal(_ draft: SystemRecordingDraft) async {
-    guard !savingDraft, !isActive else { return }
-    savingDraft = true; defer { savingDraft = false }
-    do {
-      let current = try SystemCaptureJournal.live().currentContext()
-      try await stage(draft, context: current, voice: draft.voice?.withoutAutomaticTranscription, recovering: true)
-      result = SystemRecordingResult(draft: draft, duration: draft.voice?.duration ?? 0,
-        destination: .notes, transcript: draft.voice?.onDeviceText)
-      notice = "Saved on this device."; error = nil; reloadDrafts()
-      NotificationCenter.default.post(name: .tormieSystemCapture, object: nil)
-    } catch { self.error = error.localizedDescription }
-  }
   func reloadDrafts() {
     guard let current = try? SystemCaptureJournal.live().currentContext() else { drafts = []; return }
     do { drafts = try storage.recover(account: current.account).filter { $0.id != state.id } }
@@ -273,7 +351,7 @@ struct SystemRecordingResult: Identifiable {
   }
   func accountWillChange() {
     interrupt(nil)
-    drafts = []; result = nil; error = nil; notice = nil
+    drafts = []; result = nil; reviewDelivery = nil; reviewContext = nil; error = nil; notice = nil
   }
   func cancelPendingStart(requestID: UUID) {
     if state.phase == .preparing, startRequestID == requestID { interrupt(nil) }
