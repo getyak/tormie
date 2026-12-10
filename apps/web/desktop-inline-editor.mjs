@@ -96,7 +96,7 @@ export function createInlineCardEditor({
     const record=getRecord(draft.id),unavailable=originalUnavailable(record),changed=!unavailable&&record.version!==draft.expectedVersion;
     draft.host.querySelector('[data-inline-save]').disabled=saveBlocked(draft)||unavailable
       ||hasEdits(draft)&&(!hasContent(draft,record)||changed||!!record.pendingEdit);
-    draft.host.querySelector('[data-inline-cancel]').disabled=draft.saving||draft.closing||draft.composing||draft.recording||draft.pendingPermission;
+    draft.host.querySelector('[data-inline-cancel]').disabled=draft.saving||draft.closing||draft.recording||draft.pendingPermission;
     const readOnly=!!(draft.closing||draft.loading||draft.restoreError||draft.savingMedia);
     const input=field(draft);
     if(input?.tagName==='TEXTAREA')input.readOnly=readOnly;
@@ -108,19 +108,19 @@ export function createInlineCardEditor({
       input.setAttribute('aria-readonly',String(readOnly));
     }
     for(const tool of draft.host.querySelectorAll('[data-inline-format]')){
-      tool.disabled=readOnly||draft.composing||tool.dataset.inlineFormat==='source'&&!draft.canSwitchMode;
+      tool.disabled=readOnly||tool.dataset.inlineFormat==='source'&&!draft.canSwitchMode;
     }
     const mediaSlot=draft.host.querySelector('[data-inline-media]');
     if(mediaSlot){
       mediaSlot.inert=!!(draft.saving||draft.closing||draft.loading||draft.restoreError);
       for(const button of draft.host.querySelectorAll('.capture-media-tools button[data-media-action], .capture-caption-tools [data-media-action], [data-inline-attach]')){
-        const blocked=mediaSlot.inert||draft.composing||!draft.mediaOptions.canSave();
+        const blocked=mediaSlot.inert||!draft.mediaOptions.canSave();
         if(!draft.recording&&!draft.pendingPermission)button.disabled=blocked;
       }
     }
     if(draft.noteTools){
       const placeButton=draft.host.querySelector('.capture-location-tool');
-      placeButton.disabled=saveBlocked(draft)||draft.composing||noteToolsHost.capabilities?.()?.note_capture_place_edits!==true;
+      placeButton.disabled=saveBlocked(draft)||noteToolsHost.capabilities?.()?.note_capture_place_edits!==true;
       if(noteToolsHost.capabilities?.()?.note_capture_place_edits!==true)placeButton.title='Location changes require a newer service version';
     }
     draft.host.querySelector('[data-inline-count]').textContent=iconSave?draft.editor.characterCount().toLocaleString():String([...draft.text].length);
@@ -178,7 +178,7 @@ export function createInlineCardEditor({
     host.className='inline-editor';
     host.dataset.inlineEditor=draft.id;
     const cancelButton='<button type="button" data-inline-cancel aria-label="Cancel editing">Cancel</button>';
-    host.innerHTML=`<div data-inline-writing></div><div class="inline-edit-footer">
+    host.innerHTML=`<div data-inline-writing></div><div class="inline-edit-footer" role="group" aria-label="Edit note controls">
       <div class="inline-edit-tools" role="toolbar" aria-label="Edit note tools"></div>
       ${iconSave?`<div class="inline-edit-actions">${cancelButton}<span data-inline-count class="note-character-count" title="Characters"></span>
       <button type="button" data-inline-save data-save-icon aria-label="Save changes" title="Save changes (⌘ Return)">${icon('save',19)}</button></div>`
@@ -186,6 +186,7 @@ export function createInlineCardEditor({
       </div><p data-inline-status role="status"></p><button type="button" data-inline-retry hidden>Retry draft</button><div data-inline-conflict></div>`;
     if(!liveFormatting)host.querySelector('[data-inline-save]').setAttribute('aria-label','Save edit');
     const writing=host.querySelector('[data-inline-writing]');
+    const footer=host.querySelector('.inline-edit-footer');
     const tools=host.querySelector('.inline-edit-tools');
     const slot=writing.appendChild(document.createElement('div'));
     if(noteToolsHost){
@@ -225,12 +226,23 @@ export function createInlineCardEditor({
       }
     });
     writer.mount(slot,writerIdentity,draft.text);
+    // Keep button styles steady across IME clauses and protect the marked text
+    // from toolbar actions, including the recorder's press-and-hold gesture.
+    function protectComposition(event){
+      if(!draft.composing)return;
+      event.preventDefault();
+      event.stopPropagation();
+    }
+    footer.addEventListener('pointerdown',protectComposition,true);
+    footer.addEventListener('click',protectComposition,true);
     writing.addEventListener('compositionstart',()=>{
       draft.composing=true;
+      footer.setAttribute('aria-disabled','true');
       refresh(draft);
     },true);
     writing.addEventListener('compositionend',()=>{
       draft.composing=false;
+      footer.removeAttribute('aria-disabled');
       queueMicrotask(()=>{
         if(!current(draft))return;
         change(draft,writer.read());
@@ -273,7 +285,7 @@ export function createInlineCardEditor({
         const {mediaTools,secondaryMedia,captionTools,onSecondaryRecording}=draft.noteTools;
         sharedMedia={...noteVoiceTools(noteToolsHost,words),deferTranscription:true,
           toolbar:{root:mediaTools,secondaryRoot:secondaryMedia,captionRoot:captionTools,mac:true,inline:true,onSecondaryRecording,icon,
-            canCapture:()=>current(draft)&&!saveBlocked(draft)&&!draft.composing&&draft.mediaOptions.canSave()}};
+            canCapture:()=>current(draft)&&!saveBlocked(draft)&&draft.mediaOptions.canSave()}};
       }
       draft.media=createCaptureMedia({...draft.mediaOptions,...sharedMedia,draftKey:key(draft.id)+':media',compact:!sharedMedia,
         onChange:(items,details)=>{
