@@ -8,7 +8,7 @@ const labels={
  pending:'Notes refreshed · saves pending',review:'Notes refreshed · saves need review',
 };
 
-export function mountMacNotesRefresh({scroller,gestureRegion=scroller,indicatorRoot,button,canRefresh,getScope,sync,refresh,keepTop,signal}){
+export function mountMacNotesRefresh({scroller,gestureRegion=scroller,indicatorRoot,canRefresh,getScope,sync,refresh,keepTop,signal}){
  const indicator=document.createElement('div'),live=document.createElement('span');
  indicator.className='mac-notes-refresh';
  indicator.setAttribute('aria-hidden','true');
@@ -30,8 +30,7 @@ export function mountMacNotesRefresh({scroller,gestureRegion=scroller,indicatorR
   if(['pulling','armed'].includes(indicator.dataset.stage))show('');
  }
  function updateVisibility(visible){
-  button.hidden=!visible;
-  if(button.hidden){visibilityRevision++;cancelPull();clearTimeout(timer);show('');}
+  if(!visible){visibilityRevision++;cancelPull();clearTimeout(timer);show('');}
  }
  async function syncNotes(){
   if(!canRefresh()||flight)return;
@@ -39,7 +38,6 @@ export function mountMacNotesRefresh({scroller,gestureRegion=scroller,indicatorR
   cancelPull();
   const scope=getScope(),visibility=visibilityRevision,releaseTop=keepTop();
   flight=true;
-  button.setAttribute('aria-disabled','true');
   show('syncing');
   const active=()=>!signal.aborted&&canRefresh()&&getScope()===scope&&visibilityRevision===visibility;
   let stage='failed';
@@ -67,7 +65,6 @@ export function mountMacNotesRefresh({scroller,gestureRegion=scroller,indicatorR
   }finally{
    releaseTop();
    flight=false;
-   button.removeAttribute('aria-disabled');
    if(indicator.dataset.stage==='syncing')show('');
   }
  }
@@ -111,7 +108,6 @@ export function mountMacNotesRefresh({scroller,gestureRegion=scroller,indicatorR
    show(progress===1?'armed':'pulling',progress);
   }else if(['pulling','armed'].includes(indicator.dataset.stage))show('');
  }
- button.addEventListener('click',syncNotes,{signal});
  window.addEventListener('tormie-refresh-notes',syncNotes,{signal});
  window.addEventListener('tormie-notes-scroll',gesture,{signal});
  window.addEventListener('blur',cancelPull,{signal});

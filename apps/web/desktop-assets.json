@@ -33,5 +33,6 @@
   "place-search.mjs",
   "places-map.mjs",
   "writing-references.mjs",
-  "writing-references.css"
+  "writing-references.css",
+  "plugin-catalog.mjs"
 ]

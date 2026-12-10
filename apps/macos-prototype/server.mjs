@@ -1339,6 +1339,11 @@ const server = http.createServer(async (req, res) => {
         const packaged=join(here,'web',path.slice(1)),source=existsSync(packaged)?packaged:join(here,'../website/public',path.slice(1));
         res.writeHead(200,{'Content-Type':'image/png'});res.end(readFileSync(source));return;
       }
+      if (['/assets/plugins/github.png','/assets/plugins/linear.png','/assets/plugins/notion.png'].includes(path)) {
+        const name=path.split('/').at(-1),packaged=join(here,'web',path.slice(1));
+        const source=existsSync(packaged)?packaged:join(here,'../ios/Resources/ConnectApps',name);
+        res.writeHead(200,{'Content-Type':'image/png'});res.end(readFileSync(source));return;
+      }
       if(path==='/design/workspace-sharing.css'){
         const packaged=join(here,'web/design/workspace-sharing.css'),source=existsSync(packaged)?packaged:join(here,'../../design/workspace-sharing.css');
         res.writeHead(200,{'Content-Type':'text/css'});res.end(readFileSync(source));return;

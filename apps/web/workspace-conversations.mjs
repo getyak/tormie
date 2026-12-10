@@ -883,13 +883,22 @@ export function createConversationWorkspace(options) {
     assertLive(token);selection=value;
     if(value.noteResult&&value.work&&cardPane){await workView(value.work);return;}
     let agentID=value.agentID||'tormie';
+    const writing=value.writingSession;
+    if(writing&&!managed){
+      status.textContent='Open Chat to ask Tormie a question.';return;
+    }
+    const includeWritingDraft=writing&&options.capabilities?.writing_draft_context===true;
+    if(writing&&!includeWritingDraft)
+      status.textContent='Paste an excerpt into your message to share draft text with Tormie.';
+    if(writing?.conversationID)value={...value,conversationID:writing.conversationID};
+    else if(writing)value={...value,topic:{id:writing.id,title:'Writing',sources:[]}};
     let conversation,card=value.card,result;
     const openingSource=macDiscussion&&card?readSnapshot(card,token).then(original=>({original}),error=>({error})):null;
     if(value.topic){
       if(!managed){status.textContent='Topics require an updated service.';return;}
       const topic=value.topic;
       context={sources:topic.sources,anchor:null,excluded_conversations:[],latest_space_version:topic.space_version};
-      target={title:topic.title||'New side chat',kind:'topic',draftScope:'topic:'+topic.id,async prepareTopic(text){
+      target={title:topic.title||'New side chat',kind:'topic',draftAgentID:agentID,draftScope:'topic:'+topic.id,async prepareTopic(text){
         const key=sideDraftKey(topic.id);
         const initial={kind:'topic',title:topic.title||sideChatLabel(text),sources:topic.sources,agent_id:agentID,
           ...(Number.isInteger(topic.space_version)?{space_version:topic.space_version}:{})};
@@ -905,7 +914,8 @@ export function createConversationWorkspace(options) {
         const {conversation:row}=await write('/conversations','POST',payload,topic.id);
         if(!row?.id || row.kind!=='topic' || row.agent_id!==agentID || row.user_id!==owner.userId)throw new Error('The service did not confirm the selected topic.');
         await drafts.save('conversation-draft-scope:'+row.id,{scope:'topic:'+topic.id});assertLive(token);
-        if(!chatPage){await drafts.save(remembered,{conversationID:row.id,agentID});assertLive(token);}
+        if(writing)writing.conversationID=row.id;
+        else if(!chatPage){await drafts.save(remembered,{conversationID:row.id,agentID});assertLive(token);}
         if(saved){await drafts.save(key,{...saved,conversationID:row.id});assertLive(token);}
         context.revision=row.context_revision;target.revision=row.context_revision;target.conversationID=row.id;target.title=row.title||payload.title;toolbar();return row.id;
       }};
@@ -973,6 +983,8 @@ export function createConversationWorkspace(options) {
       }
       if(conversation.anchor)target.anchor=exact(conversation.anchor);
     }
+    if(writing)target.writing=true;
+    if(includeWritingDraft)target.readWritingDraft=value.readWritingDraft;
     if(conversation){target.conversationID=conversation.id;target.revision=context?.revision;target.archived=!!conversation.archived_at;}
     const openMacMain=options.source==='macos'&&chatPage&&sharedMain&&!card&&!conversation&&!value.topic;
     async function loadInitialContext(id){

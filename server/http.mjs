@@ -368,7 +368,7 @@ function assembleApplication({
         notes_page_revisions: true, note_edit_proposals: true, continuous_chat: true, note_research_scope: true, note_research_sessions: true, scoped_note_research_sessions: true,
         card_vision: !!config.ai.vision, card_text_layers: true, reference_day_context: true,
         note_places: true, note_create_review: true, external_note_actions: true, agent_markdown_workspace: !!workspace, agent_markdown_memory_safe_edits: !!workspace,
-        message_only_chat: true,
+        message_only_chat: true, writing_draft_context: true,
         calendar_note_search: true, spaces_panel: true, conversation_directory_scopes: true, remote_note_research_scope: true,
         note_capture_place_edits: true,
         // Appended, never inserted: existing capability keys keep their order.
@@ -1215,6 +1215,13 @@ function assembleApplication({
       if(Object.hasOwn(input,'card_context') && Object.hasOwn(input,'conversation_id')) fail(400,'ambiguous_context','Choose a card or an existing conversation.');
       if(input.card_context && Object.hasOwn(input.card_context,'space_version'))scope(session,'space:read');
       const requested=input.conversation_id?contexts.get(user,input.conversation_id):null;
+      if(Object.hasOwn(input,'writing_draft')){
+        sessionOnly(session);
+        if(path!=='/messages'||!useAI||requested?.kind!=='topic'||input.note_research_session===true||
+           typeof input.text!=='string'||!input.text.trim()||typeof input.writing_draft!=='string'||
+           !input.writing_draft.trim()||input.writing_draft.length>32000)
+          fail(400,'invalid_writing_draft','Send a question with your current draft from the writing assistant.');
+      }
       const researchSession=input.note_research_session===true;
       if(Object.hasOwn(input,'note_research_session')){
         sessionOnly(session);
@@ -1333,6 +1340,7 @@ function assembleApplication({
         const run=useAI?runs.insert(user,{
           kind:'conversation',agent_id:agent.id,conversation_id:conversation.id,message_id:message.id,accept_while_replying:acceptWhileReplying,
           ...(messageOnly?{context_mode:'message_only'}:{}),
+          writing_draft:input.writing_draft,
           sources:message.sources,reply_to_message_id:input.reply_to_message_id,reference_day:referenceDay,
           note_create_review:signedIn && input.note_create_review===true && !calendarNoteSearch, agentroom_connector: agentRoomBinding?.conversation_id || null,
           note_research:input.note_research===true||!!calendarNoteSearch,note_research_scope:noteResearchScope,calendar_note_search:calendarNoteSearch,note_edit_target:input.note_edit_target,analyze_images:input.analyze_images===true,analyze_card_images:cardVision,allow_reaction:!researchSession&&!input.note_edit_target&&!terminalReadTools&&input.allow_reaction===true,

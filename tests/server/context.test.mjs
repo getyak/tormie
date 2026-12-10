@@ -131,3 +131,14 @@ test('the triggering user message stays last when a scheduled answer shares its 
  assert.equal(request.messages.at(-1).content,'SYNTHETIC_RETRIED_USER_TURN');
  assert.ok(!request.optional_messages.some(turn=>turn.content==='SYNTHETIC_RETRIED_USER_TURN'));
 });
+
+test('a long writing draft retains its latest lines as quoted context within the budget',()=>{
+ const question='Could this ending land better?';
+ const writingDraft='Synthetic distant beginning.\n'+'\\\t\n'.repeat(9000)+'Synthetic final line. 中文';
+ const context=compileContext({budget:3000,writingDraft,messages:[{role:'user',text:question}]});
+ assert.ok(context.input_bytes<=3000);
+ assert.equal(context.messages.at(-1).content,question);
+ assert.match(context.messages.at(-2).content,/Excerpt from the end.*quoted text/);
+ assert.match(context.messages.at(-2).content,/Synthetic final line\. 中文/);
+ assert.doesNotMatch(context.messages.at(-2).content,/distant beginning/);
+});

@@ -639,8 +639,8 @@ for(const engine of [chromium,webkit]){
   const send=chat.getByRole('button',{name:'Send',exact:true});
   assert.equal(await send.locator('svg').count(),1);
   const jump=chat.getByRole('button',{name:'Jump to latest',exact:true});
-  await transcript.evaluate(node=>{node.scrollTop=0;});await jump.waitFor();
-  assert.match(await jump.innerText(),/\d+ below/);
+  await transcript.evaluate(node=>{node.scrollTop=0;});
+  await jump.getByText(/\d+ below/).waitFor();
   await jump.click();await jump.waitFor({state:'hidden'});
   await transcript.evaluate(node=>{node.scrollTop=0;});await jump.waitFor();
   await transcript.press('Control+End');await jump.waitFor({state:'hidden'});
@@ -783,7 +783,7 @@ for(const engine of [chromium,webkit]){
   await page.locator('#sidebar-more-toggle').press('ArrowDown');assert.equal(await page.getByRole('menuitem',{name:'Write a note',exact:true}).evaluate(n=>n===document.activeElement),true);
   await page.keyboard.press('Escape');await menu.waitFor({state:'hidden'});
   assert.equal(await page.locator('#sidebar-more-toggle').getAttribute('aria-expanded'),'false');
-  await page.locator('#sidebar-more-toggle').click();await menu.getByRole('menuitem',{name:'Chat',exact:true}).click();await page.getByRole('heading',{name:'With Tormie',exact:true}).waitFor();await page.locator('#sidebar-more-toggle').click();await menu.waitFor();const settings=page.getByRole('menuitem',{name:'Settings',exact:true});assert.equal(await settings.evaluate(n=>document.elementFromPoint(n.getBoundingClientRect().x+10,n.getBoundingClientRect().y+10)?.closest('[role=menuitem]')===n),true,'menu remains above the conversation page');await settings.click();await page.getByRole('dialog',{name:'Settings',exact:true}).waitFor();
+  await page.locator('#sidebar-nav-conversation').click();await page.getByRole('heading',{name:'With Tormie',exact:true}).waitFor();await page.locator('#sidebar-more-toggle').click();await menu.waitFor();const settings=page.getByRole('menuitem',{name:'Settings',exact:true});assert.equal(await settings.evaluate(n=>document.elementFromPoint(n.getBoundingClientRect().x+10,n.getBoundingClientRect().y+10)?.closest('[role=menuitem]')===n),true,'menu remains above the conversation page');await settings.click();await page.getByRole('dialog',{name:'Settings',exact:true}).waitFor();
   await page.getByRole('button',{name:'Close workspace',exact:true}).click();
   assert.equal(await capture.innerText(),'Synthetic writing remains while browsing menus');
  });

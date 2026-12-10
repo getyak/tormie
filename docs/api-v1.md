@@ -29,6 +29,10 @@ printf '%s\n' '{"question":"What workspace instructions apply to this turn?"}' |
 
 Use `tormie agent workspace files --query <text>` to find accessible dated journal files. Search returns file metadata. Use `--path` to read the selected date. Tormie-launched Mac Agents offer the same workspace to local and remote chat with no extra tool grants. Delegated Mac tasks retain their existing selected-input boundary.
 
+## Desktop writing assistant
+
+Services advertising `writing_draft_context` accept `writing_draft` on an authenticated interactive `POST /messages` that asks the selected Agent a text question in an owned topic. A Mac Harness receives the draft as quoted data in its existing bounded conversation context. The draft is an unsaved text snapshot at Send. The request can carry up to 32,000 UTF-16 code units. Long drafts send an excerpt from the end, which the model context may shorten further to fit its budget. The snapshot is quoted data for the current run, retained with that run for retries. The question remains the chat message. The draft has no saved-note identity or citation, and it grants no tools or permissions.
+
 ## Built-in Tormie insights and chat
 
 When `GET /config.capabilities.deepseek_harness` is enabled, new built-in Tormie conversation and card feedback Runs use the isolated DSH SDK. Existing Run, context, approval, source and retry endpoints are unchanged. Completed DSH runs report `metrics.execution_engine: "dsh"`. A saved tool decision resumes the same run with its admitted receipts.

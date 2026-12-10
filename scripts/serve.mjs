@@ -36,6 +36,7 @@ for (const name of ['app-icon', 'idle', 'wave', 'listening', 'thinking', 'saved'
 }
 routes.set('/design/assets/tormie/opening.webp', resolve(root, 'design/assets/tormie/opening.webp'));
 for (const name of ['pi', 'codex', 'claude']) routes.set(`/assets/agents/${name}.png`, resolve(root, `apps/website/public/assets/agents/${name}.png`));
+for (const name of ['github','linear','notion']) routes.set(`/assets/plugins/${name}.png`, resolve(root, `apps/ios/Resources/ConnectApps/${name}.png`));
 for (const name of ['TormieBook-Regular.woff2', 'TormieLetter-Regular.woff2', 'TormieCursive-Regular.woff2', 'Noto-OFL.txt', 'WenKai-OFL.txt', 'Caveat-OFL.txt']) routes.set('/design/fonts/' + name, resolve(root, 'design/fonts', name));
 const specimen = resolve(homedir(), '.gstack/projects/github-com-getyak-tormie/designs/2026-10-30-foundation/preview.html');
 routes.set('/brand/', specimen);

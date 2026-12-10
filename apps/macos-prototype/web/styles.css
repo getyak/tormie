@@ -886,18 +886,6 @@ html.native #app.common-desktop-root .shell.quick-note .mac-composer-close { dis
   border-bottom-color: var(--mac-line);
   background: var(--mac-canvas);
 }
-:root [data-workspace-navigation="host"] [data-chat-page] .conversation-agent-avatar {
-  width: 32px;
-  height: 32px;
-  border-radius: 9px;
-  background: var(--mac-control);
-  box-shadow: none;
-  overflow: hidden;
-}
-:root [data-workspace-navigation="host"] [data-chat-page] .conversation-agent-avatar img[src*="/tormie/"] {
-  transform: scale(1.5);
-}
-:root [data-workspace-navigation="host"] [data-chat-page] .chat-identity > span { display: none; }
 :root [data-workspace-navigation="host"] [data-chat-page] .side-chats-toggle {
   border-color: transparent;
   border-radius: 100px;
@@ -928,51 +916,6 @@ html.native #app.common-desktop-root .shell.quick-note .mac-composer-close { dis
 }
 :root [data-workspace-navigation="host"] [data-chat-page] .chat-date::before,
 :root [data-workspace-navigation="host"] [data-chat-page] .chat-date::after { display: none; }
-:root [data-workspace-navigation="host"] [data-chat-page] .conversation-fields {
-  border-color: var(--mac-surface-ring);
-  border-radius: 17px;
-  background: var(--mac-paper);
-  box-shadow: var(--mac-lift);
-}
-:root [data-workspace-navigation="host"] [data-chat-page] .conversation-fields:focus-within {
-  border-color: var(--mac-focus);
-}
-:root [data-workspace-navigation="host"] [data-chat-page] :is(.conversation-fields textarea, .conversation-empty, .conversation-icon-control, .chat-header-icon) {
-  color: var(--mac-ink);
-}
-:root [data-workspace-navigation="host"] [data-chat-page] .conversation-composer textarea { background: transparent; }
-:root [data-workspace-navigation="host"] [data-chat-page] .conversation-empty:empty { display: none; }
-:root [data-workspace-navigation="host"] [data-chat-page] .conversation-fields textarea::placeholder { color: var(--mac-secondary); }
-:root [data-workspace-navigation="host"] [data-chat-page] .account-conversation .conversation-composer .solid-button:enabled {
-  background: var(--mac-accent);
-  background: AccentColor;
-  color: var(--mac-paper);
-  color: AccentColorText;
-}
-
-:root [data-workspace-navigation="host"] [data-chat-page] .conversation-composer .solid-button:disabled {
-  background: var(--mac-control);
-  color: var(--mac-secondary);
-}
-:root [data-workspace-navigation="host"] [data-chat-page] .account-conversation .conversation-composer .solid-button:enabled:hover {
-  background: color-mix(in srgb, AccentColor 85%, var(--mac-ink));
-}
-
-:root #app.common-desktop-root .card-discussion-pane .discussion-detail,
-:root #app.common-desktop-root .card-discussion-pane .account-conversation-heading {
-  background: var(--mac-canvas);
-  color: var(--mac-ink);
-}
-:root #app.common-desktop-root .card-discussion-pane .conversation-fields {
-  background: var(--mac-paper);
-  border-color: var(--mac-line);
-  color: var(--mac-ink);
-}
-:root #app.common-desktop-root .card-discussion-pane .conversation-fields textarea {
-  background: transparent;
-  color: var(--mac-ink);
-}
-
 /* Settings keep the established page layout with the same compact controls. */
 [data-workspace-navigation="host"][data-workspace-kind="settings"] .desktop-workspace-heading {
   min-height: 45px;

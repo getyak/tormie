@@ -173,7 +173,7 @@ test('a picker original survives a same-blob checkpoint and a browser reload aft
 async function fixture(t) {
   const server = createServer(async (req,res) => {
     if(req.url === '/') return res.writeHead(200,{'Content-Type':'text/html'}).end('<!doctype html><html lang="en"><title>Synthetic shared Conversation</title><link rel="stylesheet" href="/account-conversation.css"><link rel="stylesheet" href="/card-citations.css"><main id="chat"></main></html>');
-    if (req.url === '/design/assets/tormie/idle.png') {
+    if (['/design/assets/tormie/idle.png','/design/assets/tormie/thinking.png'].includes(req.url)) {
       res.writeHead(200, {'Content-Type':'image/png'}).end(await readFile(join(rootPath,req.url.slice(1))));
       return;
     }
@@ -245,6 +245,50 @@ test('shared chat Enter sends while Shift Enter, IME and held Enter preserve the
  await input.fill('Synthetic compatible shortcut');await input.press('Control+Enter');
  await page.waitForFunction(()=>calls.filter(c=>c.path==='/messages').length===2,{},{timeout:2000});
  assert.equal(await input.inputValue(),'');
+});
+
+test('Tormie responds to delivery and reply states with one motion-aware character',async t=>{
+ const {page}=await fixture(t);
+ await page.evaluate(async()=>{
+  syntheticMessages=[];
+  const transport=request;
+  window.request=async(path,options)=>{
+   const response=await transport(path,options);
+   if(path==='/messages'){
+    await new Promise(resolve=>{window.acknowledge=resolve;});
+    syntheticMessages.push(response.message);
+    return {...response,run:{...response.run,trigger_message_id:response.message.id}};
+   }
+   if(path.startsWith('/runs/'))return {run:{id:ids.run,status:window.replyPhase||'running',partial_text:window.replyWords||'',message_id:ids.message}};
+   return response;
+  };
+  await makeChat({chatPage:true}).open();
+ });
+ const activity=page.locator('.conversation-reply-activity');
+ await activity.waitFor({state:'hidden'});
+ const input=page.getByRole('textbox',{name:'Message',exact:true});
+ await input.fill('你好，帮我想一个开头');
+ await input.press('Enter');
+ await activity.getByText('Sending…',{exact:true}).waitFor();
+ await page.waitForFunction(()=>typeof window.acknowledge==='function');
+ await page.evaluate(()=>window.acknowledge());
+ await activity.getByText('Thinking…',{exact:true}).waitFor();
+ const pose=activity.locator('.reply-activity-thinking');
+ await page.waitForFunction(()=>document.querySelector('.reply-activity-thinking').naturalWidth>0);
+ assert.equal(await pose.evaluate(node=>getComputedStyle(node).animationName),'reply-activity-ponder');
+ await page.emulateMedia({reducedMotion:'reduce'});
+ assert.equal(await pose.evaluate(node=>getComputedStyle(node).animationName),'none');
+ await page.evaluate(()=>{window.replyWords='Synthetic first words';});
+ await activity.getByText('Replying…',{exact:true}).waitFor();
+ await page.evaluate(()=>{window.replyPhase='awaiting_approval';});
+ await page.getByText('Waiting for explicit tool approval',{exact:true}).waitFor();
+ await activity.waitFor({state:'hidden'});
+ await page.evaluate(()=>{
+  syntheticMessages.push({id:ids.message,role:'assistant',text:'Synthetic finished reply',status:'complete'});
+  window.replyPhase='complete';
+ });
+ await page.getByText('Synthetic finished reply',{exact:true}).waitFor();
+ await activity.waitFor({state:'hidden'});
 });
 
 test('shared chat keyboard cannot bypass loading or disabled input gates',async t=>{
@@ -792,6 +836,8 @@ test('Main can send without Notes and retries only that route after a server dow
   const input=page.getByRole('textbox',{name:'Message',exact:true});
   const message='Synthetic: suggest a name for a fictional tree.';
   await input.fill(message);
+  assert.equal(await page.getByRole('button',{name:'Send without Notes',exact:true}).isVisible(),false);
+  await page.getByLabel('Message options',{exact:true}).click();
   await page.getByRole('button',{name:'Send without Notes',exact:true}).click();
   await page.waitForFunction(()=>window.messageOnlyQueueHeld===true);
   const staged=await page.evaluate(()=>drafts.read('account-conversation:'+ids.conversation));
@@ -863,14 +909,15 @@ test('direct chat accepts the next message while an earlier acknowledgement and 
   const sendingBubble = page.locator('.conversation-messages .conversation-pending').filter({
     has: page.getByText('Synthetic immediate message', { exact: true }),
   });
-  const deliveryStatus = /^(Sending…|Queued…)$/;
-  await sendingBubble.getByText(deliveryStatus).waitFor({ timeout: 2500 });
+  const deliveryStatus = page.locator('.conversation-reply-activity').getByText('Sending…',{exact:true});
+  await deliveryStatus.waitFor({ timeout: 2500 });
   assert.equal(await sendingBubble.getAttribute('aria-busy'), 'true');
   await input.fill('Synthetic follow-up before acknowledgement', { timeout: 2500 });
   await page.getByRole('button', { name: 'Send', exact: true }).click({ timeout: 2500 });
   const second = page.locator('.conversation-messages .message.user').getByText('Synthetic follow-up before acknowledgement', { exact: true });
   await second.waitFor({ timeout: 2500 });
-  assert.equal(await page.locator('.conversation-pending').getByText(deliveryStatus).count(), 2);
+  assert.equal(await page.locator('.conversation-pending[aria-busy=true]').count(), 2);
+  assert.equal(await deliveryStatus.count(), 1);
   await page.evaluate(() => window.releaseMessage());
   const saved = page.locator('[data-account-messages] .message.user:not(.conversation-pending)');
   await saved.getByText('Synthetic immediate message', { exact: true }).waitFor({ timeout: 8000 });
