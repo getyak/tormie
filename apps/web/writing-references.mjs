@@ -19,13 +19,13 @@ function normalizeRepository(value){
  * keeps its own receipt. The results panel stays closed until a search runs. */
 export function createWritingReferences({root,request,getDraft=()=>''}){
  let open=false,busy=false,disposed=false,result=null,receipt=null,sequence=0,dismissed=-1;
- if(!root)return {dispose(){}};
+ if(!root)return {reset(){},dispose(){}};
  root.classList.add('writing-references-root');
  root.innerHTML=`<div class="writing-references-entry">
   <label class="writing-references-field">Repository<input type="text" data-writing-references-repository placeholder="modelcontextprotocol/registry" spellcheck="false" autocomplete="off"></label>
   <button type="button" class="writing-references-find" data-writing-references-find>Find references</button>
  </div>
- <p class="writing-references-hint">Tormie reads this repository with a tool this Agent already has, then suggests angles for the note you are writing.</p>
+ <p class="writing-references-hint">Tormie uses its granted tools and the writing model to suggest angles for this draft.</p>
  <p class="writing-references-status" data-writing-references-status role="status" aria-live="polite"></p>
  <section class="writing-references" id="writing-references-panel" aria-label="References" hidden>
   <header class="writing-references-heading"><h2>References</h2><button type="button" class="writing-references-close" data-writing-references-close>Close</button></header>
@@ -34,13 +34,14 @@ export function createWritingReferences({root,request,getDraft=()=>''}){
  const at=name=>root.querySelector('[data-writing-references-'+name+']');
  const panel=root.querySelector('.writing-references');
  const statusNode=at('status'),resultNode=at('result'),repositoryNode=at('repository'),findNode=at('find');
- function message(text){statusNode.textContent=text;}
+ function message(text,{announceOnly=false}={}){statusNode.classList.toggle('sr-only',announceOnly);statusNode.textContent=text;}
  function hasContent(value){return !!value&&['leads','sources','receipts','skills','skills_unavailable','skills_not_read'].some(name=>list(value[name]).length);}
  function render(){
   resultNode.innerHTML=resultMarkup();
   panel.hidden=!open;
   root.dataset.open=String(open);
   findNode.disabled=busy;
+  repositoryNode.disabled=busy;
  }
  function receiptMarkup(){
   const call=receipt?.call||{};
@@ -62,7 +63,7 @@ export function createWritingReferences({root,request,getDraft=()=>''}){
  }
  function failure(error){
   const code=error?.code||'',status=error?.status||0;
-  if(code==='reference_tool_unavailable')return 'This Agent has no repository documentation tool yet. Choose one in Connections & Skills, then try again.';
+  if(code==='reference_tool_unavailable')return 'Tormie has no repository documentation tool yet. Choose one in Connections & Skills, then try again.';
   if(code==='invalid_reference_draft')return 'This note is too long to read here. Shorten it and try again.';
   if(code==='invalid_reference_repository')return 'That repository could not be read. Enter it as owner/name, or paste its GitHub link.';
   if(code==='invalid_origin')return 'This service cannot record a reference receipt from this address. Open Tormie on its HTTPS address and try again.';
@@ -89,8 +90,10 @@ export function createWritingReferences({root,request,getDraft=()=>''}){
    // A panel with nothing to show closes again; the status line carries the reason.
    // A panel closed while this search ran stays closed.
    open=hasContent(result)&&dismissed!==serial;
-   if(result.available===false)message(result.reason==='ai_unavailable'?'Tormie\u2019s writing model is not available on this service right now.':'References are not available for this Agent right now.');
-   else message(list(result.leads).length?'Here are a few angles for your draft.':'The repository was read, but it did not offer a usable lead.');
+   if(result.reason==='reference_source_unavailable')message('The source could not read this repository. Open the receipt for details.');
+   else if(result.available===false)message(result.reason==='ai_unavailable'?'Tormie\u2019s writing model is not available on this service right now.':'References are not available for this Agent right now.');
+   else if(list(result.leads).length)message('References are ready.',{announceOnly:open});
+   else message('The repository was read, but it did not offer a usable lead.');
   }catch(error){
    if(disposed||serial!==sequence)return;
    result=null;receipt=null;open=false;message(failure(error));
@@ -128,7 +131,12 @@ export function createWritingReferences({root,request,getDraft=()=>''}){
   if(button.hasAttribute('data-writing-references-receipt'))void showReceipt(button);
  });
  repositoryNode.addEventListener('keydown',event=>{if(event.key==='Enter'&&!event.isComposing){event.preventDefault();void find();}});
- function close(){if(disposed)return;dismissed=sequence;open=false;render();}
+ function close(){if(disposed)return;dismissed=sequence;open=false;render();findNode.focus();}
+ function reset(){
+  if(disposed)return;
+  sequence++;open=false;busy=false;result=null;receipt=null;
+  message('');render();
+ }
  render();
- return {close,dispose(){disposed=true;sequence++;open=false;root.replaceChildren();}};
+ return {reset,dispose(){disposed=true;sequence++;open=false;root.replaceChildren();}};
 }

@@ -13,7 +13,7 @@ const MAX_SKILL_BYTES = 32768;
 // GitHub resets a git advertisement request that names no client.
 const AGENT = 'tormie-link-import/1.0';
 const owner = value => typeof value === 'string' && /^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$/.test(value);
-const segment = value => typeof value === 'string' && value.length > 0 && value.length <= 200 && !value.includes('..') && !/[\\\s\0]/.test(value);
+const segment = value => typeof value === 'string' && value.length > 0 && value.length <= 200 && !value.includes('..') && !/[\\\u0000-\u001f\u007f]/u.test(value);
 const digest = bytes => createHash('sha256').update(bytes).digest('hex');
 // The same shapes the settings surface refuses before saving a package.
 const privateContent = text => /\b(?:sk-(?:proj-)?[A-Za-z0-9_-]{16,}|Bearer\s+[A-Za-z0-9._~-]{16,})|(?:api[_-]?key|access[_-]?token|password|secret)\s*[:=]\s*["']?[^\s"']{12,}|\/(?:Users|home)\/[^\s/]+\/|[A-Z]:\\Users\\/i.test(text);
@@ -30,9 +30,11 @@ export function parseSkillURL(value) {
     parts = [parts[0], parts[1], parts[3], ...parts.slice(4)];
   } else return null;
   if (parts.length < 4) return null;
+  try { parts = parts.map(part => decodeURIComponent(part)); } catch { return null; }
+  if (parts.some(part => part.includes('/'))) return null;
   const [repositoryOwner, repository, ref, ...rest] = parts;
   const path = rest.join('/');
-  if (!owner(repositoryOwner) || !owner(repository) || !segment(ref) || !segment(path)) return null;
+  if (!owner(repositoryOwner) || !owner(repository) || !segment(ref) || rest.some(part => !segment(part) || part === '.')) return null;
   if (path.split('/').pop().toLowerCase() !== 'skill.md') return null;
   return { owner: repositoryOwner, repository, ref, path };
 }
@@ -109,7 +111,7 @@ export function createLinkImport({ config = {}, fetchImpl, skills, previewMCP })
     let bytes = new Uint8Array(await response.arrayBuffer());
     let text;
     try { text = new TextDecoder('utf-8', { fatal: true }).decode(bytes); } catch { fail(400, 'invalid_skill_source', 'The source file is not UTF-8 text.'); }
-    const wrapped = envelope(text);
+    const wrapped = accept === 'application/vnd.github.raw' ? envelope(text) : null;
     if (wrapped) {
       const encoded = wrapped.content.replace(/\s+/g, '');
       const decoded = wrapped.encoding === 'base64' && /^[A-Za-z0-9+/=]*$/.test(encoded) ? Buffer.from(encoded, 'base64') : null;
@@ -157,8 +159,9 @@ export function createLinkImport({ config = {}, fetchImpl, skills, previewMCP })
     return commit;
   }
 
-  const rawURL = (source, commit) => `https://raw.githubusercontent.com/${source.owner}/${source.repository}/${commit}/${source.path}`;
-  const contentsURL = (source, commit) => `https://api.github.com/repos/${source.owner}/${source.repository}/contents/${source.path.split('/').map(encodeURIComponent).join('/')}?ref=${commit}`;
+  const encodedPath = source => source.path.split('/').map(encodeURIComponent).join('/');
+  const rawURL = (source, commit) => `https://raw.githubusercontent.com/${source.owner}/${source.repository}/${commit}/${encodedPath(source)}`;
+  const contentsURL = (source, commit) => `https://api.github.com/repos/${source.owner}/${source.repository}/contents/${encodedPath(source)}?ref=${commit}`;
 
   /** The pinned file, read at its raw URL. A host that cannot reach
    * raw.githubusercontent.com reads the same bytes from the contents API at the
@@ -213,7 +216,9 @@ export function createLinkImport({ config = {}, fetchImpl, skills, previewMCP })
         if (!previewMCP) fail(503, 'connection_unavailable', 'MCP discovery is not available on this service.');
         return { kind: 'mcp', url, ...(await previewMCP(url)) };
       }
-      const label = (decodeURIComponent(parsed.pathname.split('/').filter(Boolean).pop() || parsed.hostname)).slice(0, 120);
+      const tail = parsed.pathname.split('/').filter(Boolean).pop();
+      let label = parsed.hostname;
+      try { if (tail) label = decodeURIComponent(tail).slice(0, 120); } catch { /* The host is still a useful label. */ }
       return { kind: 'reference', url, label, host: parsed.hostname };
     },
     /** Save exactly the text a preview showed, re-read from its pinned commit. */

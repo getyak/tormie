@@ -14,7 +14,7 @@ import { configuration } from '../../server/config.mjs';
 
 const draft = 'Synthetic draft about what a publisher must provide and how a client verifies it.';
 
-async function fixture(t, { ai = true, consent = true, deepwiki = false, sqlRoots } = {}) {
+async function fixture(t, { ai = true, consent = true, deepwiki = false, sqlRoots, beforeMaterial } = {}) {
   const directory = mkdtempSync(join(tmpdir(), 'tormie-writing-references-'));
   const received = [], modelRequests = [];
   const remote = createServer(async (req, res) => {
@@ -22,7 +22,8 @@ async function fixture(t, { ai = true, consent = true, deepwiki = false, sqlRoot
     const mcp = new McpServer({ name: 'synthetic-wiki', version: '1.0.0' });
     mcp.registerTool('read_wiki_structure', { description: 'Synthetic structure', inputSchema: { repoName: z.string() } }, async ({ repoName }) => {
       received.push({ tool: 'read_wiki_structure', args: { repoName } });
-      return { content: [{ type: 'text', text: 'Available pages for ' + repoName + ':\n- 1 Overview\n- 2 Publishing' }] };
+      const reply = await beforeMaterial?.();
+      return reply ?? { content: [{ type: 'text', text: 'Available pages for ' + repoName + ':\n- 1 Overview\n- 2 Publishing' }] };
     });
     mcp.registerTool('read_wiki_contents', { description: 'Synthetic contents', inputSchema: { repoName: z.string() } }, async ({ repoName }) => {
       received.push({ tool: 'read_wiki_contents', args: { repoName } });
@@ -117,6 +118,18 @@ test('one click reads the confirmed repository, keeps a receipt and returns sour
   assert.equal(receipt.data.call.status, 'complete');
   assert.deepEqual(receipt.data.call.arguments, { repoName: 'owner/repo' });
   assert.match(JSON.stringify(receipt.data.result), /Available pages for owner\/repo/);
+});
+
+test('a failed repository read has a receipt and never goes to the model', async t => {
+  const f = await fixture(t, { beforeMaterial: () => ({ isError: true, content: [{ type: 'text', text: 'Synthetic repository not found' }] }) });
+  await grantOnly(f, 'read_wiki_structure');
+  const found = await f.req('POST', '/writing/references', { repository: 'owner/repo', draft });
+  assert.equal(found.status, 200);
+  assert.equal(found.data.reason, 'reference_source_unavailable');
+  assert.deepEqual(found.data.leads, []);
+  assert.deepEqual(found.data.sources, []);
+  assert.equal(found.data.receipts.length, 1);
+  assert.equal(f.modelRequests.length, 0);
 });
 
 test('a documentation service this service cannot link returns leads without a source link', async t => {
@@ -462,6 +475,24 @@ test('without AI processing permission the draft is not sent to a model', async 
   assert.equal(refused.data.error.code, 'ai_consent_required');
   assert.equal(f.modelRequests.length, 0);
   assert.equal(f.received.length, 0);
+});
+
+test('revoking AI processing during repository research withholds the draft from the model', async t => {
+  let release;
+  const material = new Promise(resolve => { release = resolve; });
+  let dispatched;
+  const started = new Promise(resolve => { dispatched = resolve; });
+  const f = await fixture(t, { beforeMaterial: () => { dispatched(); return material; } });
+  await grantOnly(f, 'read_wiki_structure');
+  const pending = f.req('POST', '/writing/references', { repository: 'owner/repo', draft });
+  await started;
+  try {
+    await f.req('PUT', '/privacy', { ai_processing: false, voice_transcription: true, disclosure_version: f.app.store.privacy.disclosure().version });
+  } finally { release(); }
+  const response = await pending;
+  assert.equal(response.status, 403);
+  assert.equal(response.data.error.code, 'ai_consent_required');
+  assert.equal(f.modelRequests.length, 0);
 });
 
 test('without a model the material and its receipt still return', async t => {

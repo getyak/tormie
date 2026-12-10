@@ -233,6 +233,11 @@ test('an ordinary page becomes a reference that only the saved setup keeps',asyn
  await page.locator('#link-import-url').fill('https://example.com/synthetic-post');
  await page.locator('#link-import-preview').click();
  await page.getByRole('status').filter({hasText:'This link is a reference'}).waitFor();
+ await page.locator('#link-import-url').fill('https://example.com/new-link');
+ assert.equal(await page.locator('#link-import-save-reference').count(),0,'editing the URL retires the previous preview');
+ await page.locator('#link-import-url').fill('https://example.com/synthetic-post');
+ await page.locator('#link-import-preview').click();
+ await page.getByRole('status').filter({hasText:'This link is a reference'}).waitFor();
  await page.locator('#link-import-label').fill('Synthetic post');
  await page.locator('#link-import-save-reference').click();
  await page.getByRole('status').filter({hasText:'Reference added to this setup'}).waitFor();

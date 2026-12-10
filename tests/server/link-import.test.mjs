@@ -60,6 +60,15 @@ test('a host that cannot reach the raw file reads the same pinned bytes from the
   assert.ok(imported.provenance.url.includes('/contents/'), imported.provenance.url);
 });
 
+test('a public Skill path is encoded once for the pinned contents lookup', async t => {
+  const f = fixture(t, { rawBlocked: true });
+  const preview = await f.link.preview({ url: 'https://github.com/anthropics/skills/blob/main/field%20notes/SKILL.md' });
+  assert.equal(preview.source.path, 'field notes/SKILL.md');
+  assert.match(preview.source.url, /\/contents\/field%20notes\/SKILL\.md\?ref=/);
+  assert.equal(preview.text, skillText);
+  const reference = await f.link.preview({ url: 'https://example.com/literal-%' });
+  assert.equal(reference.label, 'example.com');
+});
 test('a host that ignores the raw media type yields the file itself, not its envelope', async t => {
   const f = fixture(t, { rawBlocked: true, contentsEnvelope: 'always' });
   const preview = await f.link.preview({ url: skillURL });

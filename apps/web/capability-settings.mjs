@@ -239,7 +239,13 @@ export function createCapabilitySettings({request,getIdentity=()=>true,getServic
   dialog.querySelector('[data-manage-local]')?.addEventListener('click',()=>{remember();dialog.close();manageLocal();});
   for(const button of dialog.querySelectorAll('[data-review-host]'))button.onclick=()=>{remember();const binding=draft.connections.find(row=>row.id===button.dataset.reviewHost),connection=library.connections.find(row=>row.id===button.dataset.reviewHost);saveReviews.clear();if(binding)Object.assign(binding,{catalogHash:connection.catalogHash,hostCatalogHash:connection.hostCatalogHash,hostCatalogRevision:connection.hostCatalogRevision});render();};
   const linkUrl=dialog.querySelector('#link-import-url');
-  if(linkUrl)linkUrl.oninput=()=>{linkImportUrl=linkUrl.value;};
+  if(linkUrl)linkUrl.oninput=()=>{
+   linkImportUrl=linkUrl.value;
+   if(!linkImport)return;
+   linkImport=null;
+   dialog.querySelector('.unified-link-result')?.remove();
+   status('Preview the new link before saving it.');
+  };
   const linkLabel=dialog.querySelector('#link-import-label');
   if(linkLabel)linkLabel.oninput=()=>{linkImportLabel=linkLabel.value;};
   const linkName=dialog.querySelector('#link-import-connection-name');
@@ -333,6 +339,7 @@ export function createCapabilitySettings({request,getIdentity=()=>true,getServic
   const value=(dialog?.querySelector('#link-import-url')?.value||'').trim();
   let url;
   try{url=new URL(value);if(url.protocol!=='https:'||url.username||url.password)throw Error();}catch{notice='Enter one HTTPS link without credentials.';render();return;}
+  const activeDialog=dialog;
   linkImportUrl=value;busy=true;notice='Reading that link…';render();
   try{
    const result=await call('/link-import/preview',{method:'POST',body:{url:url.href}});
@@ -342,8 +349,8 @@ export function createCapabilitySettings({request,getIdentity=()=>true,getServic
    linkImportLabel=preview.kind==='reference'?(preview.label||''):'';
    linkImportName=preview.kind==='mcp'?linkHost(preview):'';
    notice=preview.kind==='reference'?'This link is a reference. Give it a label and save it.':preview.kind==='skill'?'Review this Skill before importing it.':'Review the tools this service exposes, then save the connection.';
-  }catch(error){linkImport=null;notice=error.message||'That link could not be read.';}
-  finally{if(current()){busy=false;render();}}
+  }catch(error){if(dialog===activeDialog&&current()){linkImport=null;notice=error.message||'That link could not be read.';}}
+  finally{if(dialog===activeDialog&&current()){busy=false;render();}}
  }
  async function saveReferenceLink(){
   if(busy||!ready||linkImport?.kind!=='reference')return;
@@ -357,32 +364,35 @@ export function createCapabilitySettings({request,getIdentity=()=>true,getServic
  }
  async function importPreviewSkill(){
   if(busy||!ready||linkImport?.kind!=='skill')return;
-  const source=linkImport.source||{};
+  const activeDialog=dialog,source=linkImport.source||{};
   busy=true;notice='Importing this Skill…';render();
   try{
    const result=await call('/skills/import',{method:'POST',idempotencyKey:crypto.randomUUID(),body:{url:linkImport.url,commit:source.commit,content_hash:source.content_hash}});
-   library=(await call('/capability-library')).library;
    const skill=result?.skill||{};
    linkImport=null;
    notice='Skill saved'+(skill.name?' · '+skill.name:'')+(skill.version?' · version '+skill.version:'')+'. Select that exact version to use it.';
-  }catch(error){notice=(error.message||'The Skill was not imported.')+' Nothing was saved.';}
-  finally{if(current()){busy=false;render();}}
+   try{library=(await call('/capability-library')).library;}
+   catch{if(dialog===activeDialog&&current())notice='Skill saved. Reopen settings to refresh the list.';}
+  }catch(error){if(dialog===activeDialog&&current())notice=error.message||'The Skill import could not be confirmed.';}
+  finally{if(dialog===activeDialog&&current()){busy=false;render();}}
  }
  async function savePreviewConnection(){
   if(busy||!ready||linkImport?.kind!=='mcp')return;
   const name=(dialog?.querySelector('#link-import-connection-name')?.value||'').trim();
   if(!name||name.length>100){notice='Give this connection a short name.';render();return;}
+  const activeDialog=dialog;
   busy=true;notice='Saving this connection…';render();
   try{
    const result=await call('/connections',{method:'POST',idempotencyKey:crypto.randomUUID(),body:{name,url:linkImport.url,auth:{type:'none'}}});
    remember();
-   library=(await call('/capability-library')).library;
    const id=result?.connection?.id;
    if(id)expandedConnections.add(id);
    tab='connections';linkImport=null;
    notice=result?.connection?.status==='connected'?'Connection saved and verified. Tick the tools this Agent may use, then apply the setup.':'Connection saved. Its tools appear once the service verifies them. Tick the tools this Agent may use, then apply the setup.';
-  }catch(error){notice=(error.message||'The connection was not saved.');}
-  finally{if(current()){busy=false;render();}}
+   try{library=(await call('/capability-library')).library;}
+   catch{if(dialog===activeDialog&&current())notice='Connection saved. Reopen settings to refresh its tools.';}
+  }catch(error){if(dialog===activeDialog&&current())notice=error.message||'The connection save could not be confirmed.';}
+  finally{if(dialog===activeDialog&&current()){busy=false;render();}}
  }
  return {
   async open({agentId,section}={}){

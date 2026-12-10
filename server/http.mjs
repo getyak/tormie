@@ -619,6 +619,10 @@ function assembleApplication({
     if (await panelRoute(panels, request, response, { path, method, session, json, data, key, sessionOnly, reauth: () => store.authenticate(supplied) })) return;
     if (await libraryRoute(library, request, response, { path, method, session, origin, url, json, data, key, scope, sessionOnly, reauth:() => store.authenticate(supplied) })) return;
     if(await collaborationRoute(agentTools,request,response,{path,method,session,json,data,remoteChat}))return;
+    if(method==='POST'&&['/link-import/preview','/connections/preview','/skills/import'].includes(path)){
+      sessionOnly(session);
+      limitRate(request,'link-import',30,user);
+    }
     if(await capabilityRoute(capabilities,request,response,{path,method,session,json,data,url,reauth:()=>store.authenticate(supplied)}))return;
     if(path==='/sql-sources'&&method==='GET'){sessionOnly(session);return json(response,200,{sources:sqlTools.list(user)});}
     if(path==='/sql-sources'&&method==='POST'){sessionOnly(session);return json(response,201,{source:sqlTools.create(user,await data(request))});}
@@ -626,11 +630,19 @@ function assembleApplication({
     if(sqlSource&&method==='DELETE'){sessionOnly(session);return json(response,200,sqlTools.remove(user,sqlSource[1]));}
     if(path==='/writing/references'&&method==='POST'){
       sessionOnly(session);
-      // The draft and the material reach the model, so this needs the same
-      // explicit AI processing permission a chat reply needs.
-      if(writingReferences.available())privacy.require(user,'ai_processing');
+      const checkAccess=()=>{
+        const live=store.authenticate(supplied);
+        sessionOnly(live);
+        if(live.hash!==session.hash||live.user_id!==user)fail(409,'user_context_mismatch','The signed-in workspace changed.');
+        if(writingReferences.available())privacy.require(user,'ai_processing');
+      };
+      checkAccess();
+      limitRate(request,'writing-references',30,user);
       const input=await data(request,96*1024);
-      return json(response,200,await writingReferences.find(user,session.hash,origin,input,{signal:AbortSignal.timeout(config.ai?.timeout_ms??45000)}));
+      checkAccess();
+      return json(response,200,await writingReferences.find(user,session.hash,origin,input,{
+        signal:AbortSignal.timeout(config.ai?.timeout_ms??45000),checkAccess
+      }));
     }
     if(await conversationTools.handle(request,response,{path,method,session,json,data,key,cardTools,reauth:()=>store.authenticate(supplied)}))return;
     if(await cardTools.handle(request,response,{path,method,session,origin,url,json,data,key}))return;

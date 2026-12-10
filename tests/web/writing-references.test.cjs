@@ -147,3 +147,25 @@ test('a search with nothing to show closes the panel and keeps the reason visibl
   assert.equal(await page.locator('[data-writing-references-repository]').inputValue(),'modelcontextprotocol/registry');
  }
 });
+
+test('resetting the composer discards outstanding results but keeps the repository',async t=>{
+ const page=await fixture(t);
+ await page.evaluate(()=>{
+  window.draftText='First draft';
+  window.holdSearch=true;
+  window.heldResult={available:true,leads:[{title:'Old lead',why:'Belongs to a saved draft'}]};
+ });
+ const field=page.locator('[data-writing-references-repository]');
+ await field.fill('modelcontextprotocol/registry');
+ await field.press('Enter');
+ await page.waitForFunction(()=>!!window.releaseSearch);
+ await page.evaluate(async()=>{
+  references.reset();
+  window.draftText='Second draft';
+  window.releaseSearch();
+ });
+ assert.equal(await field.inputValue(),'modelcontextprotocol/registry');
+ assert.equal(await page.locator('.writing-references').isVisible(),false);
+ assert.equal(await page.getByText('Old lead',{exact:true}).count(),0);
+ assert.equal(await page.locator('[data-writing-references-status]').textContent(),'');
+});

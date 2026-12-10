@@ -10,7 +10,7 @@ const MAX_SKILL_CHARS = 4000;
 const MAX_SKILLS = 3;
 // Only a repository-reading tool whose arguments are the confirmed repository
 // may run here. The draft never leaves this service for an external tool.
-const REPOSITORY_TOOLS = new Set(['read_wiki_structure', 'read_wiki_contents']);
+const REPOSITORY_TOOLS = ['read_wiki_structure', 'read_wiki_contents'];
 
 /** A source link is offered only when this service can name the page the
  * material came from. DeepWiki publishes one page per repository, so its
@@ -85,7 +85,7 @@ export function createWritingReferences({ store, agents, connections, capabiliti
 
   return {
     available: () => !!model,
-    async find(user, sessionHash, origin, input, { signal } = {}) {
+    async find(user, sessionHash, origin, input, { signal, checkAccess } = {}) {
       if (!input || typeof input !== 'object' || Array.isArray(input) || Object.keys(input).some(key => !['repository', 'draft', 'agent_id', 'connection_id'].includes(key))) fail(400, 'invalid_reference_request', 'Provide the confirmed repository and the current draft.');
       const repository = typeof input.repository === 'string' ? input.repository.trim() : '';
       if (!REPOSITORY.test(repository)) fail(400, 'invalid_reference_repository', 'Confirm a public repository as owner/name.');
@@ -97,8 +97,10 @@ export function createWritingReferences({ store, agents, connections, capabiliti
       const candidates = manifest.connections.filter(connection => connection.status === 'connected' && connection.kind === 'mcp' && (!input.connection_id || connection.id === input.connection_id));
       // A structure read is preferred, and a tool is usable only when the
       // confirmed repository alone satisfies its required arguments.
-      const order = ['read_wiki_structure', 'read_wiki_contents'];
-      const toolFor = connection => order.map(name => connection.tools.find(tool => tool.name === name)).find(tool => tool && [...(tool.inputSchema?.required || [])].every(name => name === 'repoName'));
+      const toolFor = connection => REPOSITORY_TOOLS.map(name => connection.tools.find(tool => tool.name === name)).find(tool =>
+        tool?.inputSchema?.properties?.repoName?.type === 'string' &&
+        tool.annotations?.readOnlyHint !== false &&
+        (tool.inputSchema.required ?? []).every(name => name === 'repoName'));
       const chosen = candidates.map(connection => ({ connection, tool: toolFor(connection) })).find(candidate => candidate.tool);
       // The same entry can be backed by a named query over a separate read-only
       // database when the Agent has no repository documentation tool.
@@ -122,15 +124,17 @@ export function createWritingReferences({ store, agents, connections, capabiliti
       }
 
       let receipt, material, sources, source;
+      let sourceFailed = false;
       if (chosen) {
         const call = await connections.callWithReceipt({
           user, agent, connection_id: chosen.connection.id, name: chosen.tool.name,
           arguments: { repoName: repository }, key: randomUUID(), session_hash: sessionHash, origin: receiptOrigin
         });
         receipt = call;
-        material = researchText(call.result);
+        sourceFailed = call.result?.isError === true;
+        material = sourceFailed ? '' : researchText(call.result);
         const endpoint = typeof connections.endpoint === 'function' ? connections.endpoint(user, chosen.connection.id) : '';
-        sources = deepWikiEndpoint(endpoint) ? [
+        sources = !sourceFailed && deepWikiEndpoint(endpoint) ? [
           { label: repository + ' on DeepWiki', url: 'https://deepwiki.com/' + repository },
           { label: repository + ' on GitHub', url: 'https://github.com/' + repository }
         ] : [];
@@ -153,7 +157,10 @@ export function createWritingReferences({ store, agents, connections, capabiliti
         id: skill.id, version: skill.version, name: skill.name,
         missing: missingLabels(skill.missing)
       }));
-      const answer = await leads({ repository, draft, material, skills, sources, signal });
+      checkAccess?.();
+      const answer = sourceFailed
+        ? { available: false, reason: 'reference_source_unavailable', leads: [] }
+        : await leads({ repository, draft, material, skills, sources, signal });
       return {
         repository, agent_id: agent,
         source_kind: source.kind,
@@ -162,7 +169,7 @@ export function createWritingReferences({ store, agents, connections, capabiliti
           tool: source.tool, arguments: source.arguments, status: 'complete',
           result_hash: sha(canonicalJSON(receipt.result))
         }],
-        sources, skills: skills.map(({ id, version, hash, name }) => ({ id, version, hash, name })), skills_unavailable: unavailableSkills, skills_not_read: unreadSkills,
+        sources, skills: sourceFailed ? [] : skills.map(({ id, version, hash, name }) => ({ id, version, hash, name })), skills_unavailable: unavailableSkills, skills_not_read: unreadSkills,
         material_chars: material.length,
         ...answer
       };

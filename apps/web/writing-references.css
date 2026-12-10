@@ -10,6 +10,18 @@
 .writing-references-entry .writing-references-field { flex: 1 1 12rem; min-width: 0; }
 .writing-references-entry .writing-references-find { flex: 0 0 auto; }
 .writing-references-root { min-width: 0; }
+.shell.quick-note .writing-references-root { display: none; }
+html.native .writing-references-root {
+  --tormie-line: var(--mac-line);
+  --tormie-text: var(--mac-ink);
+  --tormie-muted: var(--mac-secondary);
+  --tormie-surface: var(--mac-canvas);
+  --tormie-surface-raised: var(--mac-paper);
+  --tormie-canvas: var(--mac-paper);
+  --tormie-focus: var(--mac-focus);
+  --tormie-action: var(--mac-accent-ink);
+  --reference-button-hover: var(--mac-accent-wash);
+}
 .writing-references-root .writing-references-hint { margin-top: 4px; }
 .writing-references-root .writing-references-status:not(:empty) { margin-top: 2px; }
 /* The results scroll inside their own box, so the writer never narrows to make
@@ -67,15 +79,15 @@
 .writing-references-find {
   min-height: 34px;
   padding: 6px 12px;
-  border: 0;
+  border: 1px solid var(--tormie-line, #e3e8e3);
   border-radius: var(--tormie-radius-small, 4px);
-  background: var(--tormie-action, #375a4b);
-  color: #fff;
+  background: var(--tormie-surface-raised, #fff);
+  color: var(--tormie-action, #375a4b);
   font: inherit;
   font-size: var(--tormie-text-small, 0.875rem);
   cursor: pointer;
 }
-.writing-references-find:hover:not(:disabled) { background: var(--tormie-action-hover, #2d4a3e); }
+.writing-references-find:hover:not(:disabled) { background: var(--reference-button-hover, #e6eee8); }
 .writing-references-find:disabled { opacity: 0.5; cursor: default; }
 .writing-references-root :focus-visible { outline: 2px solid var(--tormie-focus, #4e6d5b); outline-offset: 2px; }
 .writing-references-result { display: grid; gap: var(--tormie-space-3, 12px); }

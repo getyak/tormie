@@ -132,7 +132,11 @@ function mountDesktopApplication({root,host}){
   void notes.saved(record,receipt);
   if(receipt?.scope!=='device')host.onSaved?.({record});
  };
- const capture=createDesktopCapture({capturePreferences,docked:mac,root:root.querySelector('[data-desktop-capture]'),draftRoot:root.querySelector('[data-desktop-drafts]'),outboxRoot:root.querySelector('[data-mac-outbox]')||undefined,host,onEmptySave:mac?()=>{if(!quickNote)return closeComposer();}:undefined,onRecovered:mac?()=>void focusCapture().catch(report):undefined,onPending:records=>notes.pending(records),onSaved:onCaptureSaved,onCommitted:()=>{if(mac&&!quickNote&&capture.canCollapse())hideComposer();},onError:report});
+ const capture=createDesktopCapture({capturePreferences,docked:mac,root:root.querySelector('[data-desktop-capture]'),draftRoot:root.querySelector('[data-desktop-drafts]'),outboxRoot:root.querySelector('[data-mac-outbox]')||undefined,host,onEmptySave:mac?()=>{if(!quickNote)return closeComposer();}:undefined,onRecovered:mac?()=>void focusCapture().catch(report):undefined,onPending:records=>notes.pending(records),onSaved:onCaptureSaved,onCommitted:()=>{
+  if(!capture.canCollapse())return;
+  if(mac&&!quickNote)hideComposer();
+  else references.reset();
+ },onError:report});
  const references=createWritingReferences({root:root.querySelector('[data-desktop-references]'),request:host.request,getDraft:()=>capture.draftSummary().text});
  const composeButton=notesPane.querySelector('[data-mac-compose]'),composePanel=notesPane.querySelector('.mac-note-composer');
  const restButton=notesPane.querySelector('[data-capture-rest]');
@@ -154,6 +158,7 @@ function mountDesktopApplication({root,host}){
  }
  function hideComposer(){
   const restoreFocus=composePanel.contains(document.activeElement);
+  references.reset();
   setComposerOpen(false);
   if(restoreFocus)restButton.focus({preventScroll:true});
  }
