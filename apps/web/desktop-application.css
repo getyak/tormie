@@ -1345,7 +1345,7 @@
   font-size:13px;
   font-weight:600;
 }
-:is(#app,#application).common-desktop-root .desktop-writing-ai[hidden] { display:none; }
+:is(#app,#application).common-desktop-root :is(.desktop-writing-ai[hidden],.desktop-notes-search[data-search-active] + .desktop-writing-ai) { display:none; }
 :is(#app,#application).common-desktop-root .desktop-writing-ai[aria-expanded="true"] { background:var(--desktop-hover); }
 :is(#app,#application).common-desktop-root .desktop-notes-tools > [data-desktop-drafts] { display:contents; }
 :is(#app,#application).common-desktop-root [data-desktop-drafts] .desktop-other-drafts > summary { display:none; }

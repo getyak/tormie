@@ -78,7 +78,10 @@ test('Notes Ask AI and Chat share the mounted composer, saved turn order and Mac
 
  assert.equal(await page.getByText('Your agents',{exact:true}).isVisible(),false);
  const search=page.getByRole('searchbox',{name:'Search Notes'});
+ const writing=page.getByRole('button',{name:'Ask Tormie',exact:true});
+ await writing.waitFor();
  await search.fill('current');await search.press('Enter');
+ await writing.waitFor({state:'hidden'});
  await page.getByRole('button',{name:'Ask AI',exact:true}).click();
  const input=page.getByRole('textbox',{name:'Message',exact:true});
  const responder=page.getByRole('combobox',{name:'Choose responder'});
@@ -86,6 +89,7 @@ test('Notes Ask AI and Chat share the mounted composer, saved turn order and Mac
   await page.getByText('Synthetic reply from Tormie',{exact:true}).waitFor();
   assert.equal(sent.length,1);
   assert.equal(sent[0].note_research_scope.q,'current');
+ assert.equal(await page.getByRole('dialog',{name:'Writing assistant',exact:true}).count(),0);
  await input.evaluate(node=>{window.originalComposer=node;});
  await responder.selectOption(agents[1].id);
 

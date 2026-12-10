@@ -299,7 +299,7 @@ function mountDesktopApplication({root,host}){
   if(event.button===0&&notesPane.querySelector('[data-capture-editor]')?.contains(document.activeElement))event.preventDefault();
  },eventOptions);
  writingButton.addEventListener('click',async()=>{
-  if(writingTogglePending||!current()||writingButton.hidden)return;
+  if(writingTogglePending||!current()||writingButton.hidden||notes.searchScope().query)return;
   writingTogglePending=true;
   try{
    if(writingButton.getAttribute('aria-expanded')==='true'){

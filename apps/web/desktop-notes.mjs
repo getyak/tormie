@@ -319,6 +319,7 @@ export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraf
   updateGuideVisibility();
   if(!searchContext||!search)return;
   const value=searchQuery,pending=value!==query;
+  searchRoot.toggleAttribute('data-search-active',!!value);
   const checkingSpelling=!error&&searchStage==='exact'&&nextSearchStage==='spelling'&&total===0;
   const searching=pending||!!value&&loading&&!pages||checkingSpelling;
   const heading=searchContext.querySelector('strong');

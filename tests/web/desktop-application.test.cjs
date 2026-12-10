@@ -484,7 +484,8 @@ async function editSource(container){
  return input;
 }
 test('a compact Notes workspace keeps Save, media and search reachable without changing the draft',async t=>{
- const {page}=await current(t,{count:3,viewport:{width:320,height:640},hasTouch:true});
+ const {page}=await current(t,{count:3,viewport:{width:320,height:640},hasTouch:true,
+  capabilities:{conversation_context_management:true}});
  const save=page.locator('[data-capture-save]'),draft=await sourceInput(page);
  assert.equal(await save.isDisabled(),true);
  await draft.fill('Draft kept across resizing and search');
@@ -523,8 +524,11 @@ test('a compact Notes workspace keeps Save, media and search reachable without c
  await page.waitForFunction(()=>document.activeElement?.getAttribute('aria-label')==='Search Notes');
  await search.fill('note 2');
  await page.waitForFunction(()=>document.querySelectorAll('[data-desktop-feed] .record').length===1);
+ assert.equal(await writingAI.isVisible(),false);
+ assert.equal(await page.getByRole('button',{name:'Ask AI',exact:true}).isVisible(),true);
  await page.getByRole('button',{name:'Clear search',exact:true}).click();
  await page.waitForFunction(()=>document.querySelectorAll('[data-desktop-feed] .record').length===3);
+ await writingAI.waitFor();
  assert.equal(await search.evaluate(node=>node===document.activeElement),true);
  assert.equal(await draft.inputValue(),'Draft kept across resizing and search');
 });
