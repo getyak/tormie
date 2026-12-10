@@ -492,7 +492,15 @@ export class Store {
     return filter;
   }
   noteResearchRecords(user, scope) {
-    const {where,args} = this.addRecordFeedQuery(user, this.recordFeedFilter(user, scope, {agent:true}), 'keywords');
+    const {where,args} = this.addRecordFeedQuery(user, this.recordFeedFilter(user, scope, {agent:true}),
+      scope.match === 'literal' ? '' : 'keywords');
+    if (scope.kind === 'text') where.push("kind='text' AND json_array_length(assets)=0");
+    else if (scope.kind) {
+      where.push(`(kind=? OR EXISTS (SELECT 1 FROM json_each(records.assets) item
+        LEFT JOIN assets saved ON item.type='text' AND saved.id=item.value AND saved.user_id=records.user_id
+        WHERE lower(COALESCE(CASE WHEN item.type='object' THEN json_extract(item.value,'$.mime_type') END,saved.mime_type,'')) LIKE ?))`);
+      args.push(scope.kind, scope.kind+'/%');
+    }
     return {sql:`SELECT id,version FROM records WHERE ${where.join(' AND ')}`,args};
   }
   listRecords(user, { limit = 60, cursor = null, match = '', sort = 'newest', if_revision, search_order, ...scope } = {}, { agent = false, revisionEpoch, canContinue } = {}) {

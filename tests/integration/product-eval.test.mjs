@@ -642,6 +642,53 @@ test('PRODUCT-17 an analysis from a 20-card feed inspects all 120 exact matching
  for(const fact of Object.values(facts))assert.equal(next.includes(fact),false);
 });
 
+test('a scoped research session reads long Chinese notes in budget and retains the last research exchange',async t=>{
+ const text='SYNTHETIC 柬埔寨的可信线索。';
+ const foreign='SYNTHETIC 柬埔寨无关标签';
+ const calls=[];
+ const f=await fixture(t,{configOverrides:{TORMIE_CONTEXT_INPUT_BYTES:'10000'},fetchImpl:async(_url,init)=>{
+  const body=JSON.parse(init.body);calls.push(body);
+  const packet=body.messages.find(message=>message.content.startsWith('Selected passages'));
+  const rows=JSON.parse(packet.content.slice(packet.content.indexOf('\n')+1));
+  const evidence=rows.find(row=>row.at(-1).includes(text)) || rows[0];
+  return say(evidence ? '发现一条线索。 [笔记](#tormie-source/'+evidence.slice(0,3).join('/')+')' : '没有可用片段。');
+ }});
+ const created=await f.post('/conversations',{kind:'topic',agent_id:'tormie',title:'Notes research'});
+ const topic=created.conversation.id;
+ const policy='/agents/tormie/card-tools';
+ const {grant}=await f.request(policy);
+ assert.equal((await f.request(policy,{method:'PATCH',body:{enabled:true,expected_generation:grant.generation,
+  tools:['tormie_notes_list','tormie_notes_read'],scope:{kind:'library'}}})).status,200);
+ const date='2026-11-20T04:00:00Z';
+ for(let i=0;i<4;i++){
+  f.app.store.createRecord(f.owner,{kind:'text',text:'同一条记录的长段落。'.repeat(2400)+text,tags:['#Travel/Asia'],captured_at:date},'scope-long-'+i);
+ }
+ f.app.store.createRecord(f.owner,{text:foreign,tags:['#Other'],captured_at:date},'scope-wrong-tag');
+ f.app.store.createRecord(f.owner,{kind:'audio',text:foreign,tags:['#Travel/Asia'],captured_at:date},'scope-wrong-kind');
+ f.app.store.createRecord(f.owner,{text:foreign,tags:['#Travel/Asia'],captured_at:'2026-01-12T00:00:00Z'},'scope-wrong-date');
+ const scope={q:'柬埔寨',tag:'#Travel/Asia',kind:'text',match:'literal',captured_from:'2026-11-19T00:00:00Z',sort:'oldest'};
+ for (const question of ['我的笔记里有哪些内容和「柬埔寨」相关？','能详细说说第一条吗？']) {
+  const sent=await f.post('/messages',{text:question,conversation_id:topic,agent_id:'tormie',note_research:true,
+   note_research_session:true,note_research_scope:scope,request_ai:true});
+  assert.equal(sent.status,201,JSON.stringify(sent.error));
+  const run=await f.waitForRun(sent.run.id);
+  assert.equal(run.status,'complete',JSON.stringify(run.error));
+  assert.equal(run.analysis_coverage.matched_records,4);
+  assert.equal(run.analysis_coverage.inspected_records,4);
+  assert.equal(run.analysis_coverage.excerpted,true);
+  assert.ok(run.partial_text.includes('/1/original_text'),JSON.stringify({coverage:run.analysis_coverage,text:run.partial_text}));
+ }
+ assert.equal(calls.length,2);
+ for (const body of calls) {
+  const context=JSON.stringify(body.messages);
+  assert.equal(body.tools,undefined);
+  assert.ok(Buffer.byteLength(context)<=10000);
+  assert.ok(context.includes(text), 'the relevant passage reaches the provider');
+  assert.ok(!context.includes(foreign));
+ }
+ assert.ok(calls[1].messages.some(message=>message.role==='assistant'&&message.content.includes('发现一条线索')));
+});
+
 test('PRODUCT-19 a bounded analysis covers 2,000 short notes', {timeout:30000}, async t=>{
  const inputs=[],facts={45:'Rollback is automatic after five incidents.',845:'The budget cap is twelve teams.',2000:'Keep a twelve-minute response deadline.'};
  const notes=[];
@@ -1116,7 +1163,7 @@ test('an owner reviews each exact version filed in their Agent Room collection',
   assert.equal(f.app.store.listRecords(f.owner).total, 1);
 });
 
-test('PRODUCT-20 an empty narrower lookup cannot open public web tools in a nonempty scope',async t=>{
+test('PRODUCT-20 a nonempty Notes scope cannot open public web tools',async t=>{
  let webDispatches=0;
  const f=await fixture(t,{configOverrides:{TORMIE_WEB_SEARCH_ENABLED:'true',DEEPSEEK_API_KEY:'synthetic-web-key'},
   fetchImpl:async(url,init)=>{
@@ -1138,7 +1185,7 @@ test('PRODUCT-20 an empty narrower lookup cannot open public web tools in a none
  assert.equal(sent.status,201);
  const result=await f.waitForRun(sent.run.id);
  assert.equal(result.status,'failed');
- assert.equal(result.error.code,'tool_scope_denied');
+ assert.equal(result.error.code,'provider_tools_unavailable');
  assert.equal(webDispatches,0);
  assert.equal(result.tool_requests.some(request=>request.tool==='web_search'),false);
 });
@@ -1186,19 +1233,11 @@ test('PRODUCT-21 architecture decisions are chronological and each claim opens i
  const f=await fixture(t,{fetchImpl:async(_url,init)=>{
   const {messages}=JSON.parse(init.body);
   inputs.push(messages);
-  const receipts=messages.filter(message=>message.role==='tool').map(message=>JSON.parse(message.content));
-  const listing=receipts.find(receipt=>receipt.tool==='tormie_notes_list')?.result;
-  const read=receipts.find(receipt=>receipt.tool==='tormie_notes_read')?.result;
-  if(!receipts.length)return toolReply('search_tools',{query:'tormie_notes_list'});
-  if(!listing)return toolReply('tormie_notes_list',{});
-  if(!read){
-   if(!receipts.at(-1).tools?.some(tool=>tool.name==='tormie_notes_read'))
-    return toolReply('search_tools',{query:'tormie_notes_read'});
-   return toolReply('tormie_notes_read',{requests:listing.items.map(({ref})=>ref)});
-  }
-  const sources=decisions.map(decision=>read.items.find(item=>item.text.includes(decision.support)));
+  const packet=messages.find(message=>message.content.startsWith('Saved Notes from the active search'));
+  const rows=JSON.parse(packet.content.split('\n').slice(1).join('\n'));
+  const sources=decisions.map(decision=>rows.find(row=>row[4].includes(decision.support)));
   if(sources.some(source=>!source))return say('无法核实这三次决策。');
-  const lines=decisions.map(({claim},index)=>`${index+1}. ${claim} [${index+1}](#tormie-source/${key(sources[index].ref)})`);
+  const lines=decisions.map(({claim},index)=>`${index+1}. ${claim} [${index+1}](#tormie-source/${sources[index].slice(0,3).join('/')})`);
   return say(lines.join('\n')+'\n\n核心变化是从直接选择 SDK，转向比较适用性，再确定 MVP 的技术路线。');
  }});
  const records=new Map();
@@ -1220,11 +1259,7 @@ test('PRODUCT-21 architecture decisions are chronological and each claim opens i
  assert.equal(inputs[0].findLast(message=>message.role==='user').content,question);
  assert.ok(inputs.every(messages=>!JSON.stringify(messages).includes(outside.id)));
  assert.ok(inputs.every(messages=>!JSON.stringify(messages).includes(outside.text)));
- const listed=run.tool_requests.find(request=>request.tool==='tormie_notes_list').result;
- assert.equal(listed.coverage.exhaustive,true);
- assert.deepEqual(listed.items.map(item=>item.ref.record_id),decisions.map(decision=>records.get(decision.day).id));
- const read=run.tool_requests.find(request=>request.tool==='tormie_notes_read').result;
- assert.deepEqual(read.coverage,{requested:3,returned:3,omitted:0});
+ assert.deepEqual(run.analysis_coverage,{matched_records:3,inspected_records:3,batches:1,complete:true});
 
  const history=await f.request('/messages?conversation_id='+sent.conversation.id);
  const answer=history.messages.find(message=>message.id===run.message_id);
@@ -1233,12 +1268,9 @@ test('PRODUCT-21 architecture decisions are chronological and each claim opens i
  assert.match(lines.at(-1),/从直接选择 SDK，转向比较适用性，再确定 MVP 的技术路线/);
  for(const [index,decision] of decisions.entries()){
   const record=records.get(decision.day);
-  const passage=read.items[index];
-  assert.equal(passage.text,decision.original);
-  assert.equal(passage.metadata.captured_at,record.captured_at);
   assert.equal(lines[index],`${index+1}. ${decision.claim} [${index+1}](#tormie-source/${record.id}/1/original_text)`);
-  const reference=answer.citation_sources.find(source=>key(source)===key(passage.ref));
-  assert.equal(reference.source_hash,passage.ref.source_hash);
+  const reference=answer.citation_sources.find(source=>source.record_id===record.id);
+  assert.equal(reference.version,1);
   assert.equal(reference.quote,decision.original);
   assert.deepEqual(reference.range_codepoints,[0,[...decision.original].length]);
   const original=await f.request(`/records/${reference.record_id}/versions/${reference.version}`);

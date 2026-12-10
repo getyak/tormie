@@ -1149,11 +1149,13 @@ export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraf
   if(!dates.start&&!dates.end&&!feed.summary().tag)return;
   clearTimeout(searchTimer);dates={start:'',end:''};updateDates();onTagScope(null);void openFilters('');
  };
- ask.onclick=()=>{
+ ask.onclick=async()=>{
   const q=searchQuery;
-  if(!q)return;
+  if(!q||ask.disabled)return;
   const {tag}=feed.summary(),{from,before,sort}=captureRange();
-  onAskAI({q,sort,...(tag?{tag}:{}),...(from?{captured_from:from}:{}),...(before?{captured_before:before}:{})});
+  ask.disabled=true;
+  try { await onAskAI({q,sort,...(tag?{tag}:{}),...(from?{captured_from:from}:{}),...(before?{captured_before:before}:{})}); }
+  finally { ask.disabled=false; }
  };
  const selectTag=async tag=>{
   if(!current())return;

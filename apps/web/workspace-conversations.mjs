@@ -1072,7 +1072,9 @@ export function createConversationWorkspace(options) {
     const namedAgent={agentName:value.agentName,agentLocation:value.agentLocation};
     const selectedAgentID=sharedDaily?value.agentID:conversation?.agent_id||agentID;
     const responder=selectedAgentID?{agentID:selectedAgentID,...namedAgent}:{};
-    await chat.open({...responder,onDraftReady:value.askNotes?()=>{if(live(token))useNotesSearch(value.askNotes);}:undefined});
+    await chat.open(responder);
+    assertLive(token);
+    if(value.askNotes)await useNotesSearch(value.askNotes);
     assertLive(token);
     if(rememberRecent)resumeRecent.value=value;
     if(value.quoteFromResult){
@@ -1090,12 +1092,14 @@ export function createConversationWorkspace(options) {
     }
     chatReady=true;
   }
-  function useNotesSearch(search){
+  async function useNotesSearch(search){
+    const conversation=chat;
     tools.querySelector('[data-use-notes-search]')?.remove();
-    if(chat.putSearchInDraft(search))return;
-    const use=button('Use search as question',()=>{
-      if(chat.putSearchInDraft(search))use.remove();
-      else status.textContent='Clear the current draft before using this search.';
+    if(await conversation.askNotesSearch(search)||conversation!==chat||disposed)return;
+    const example=typeof search==='string';
+    const use=button(example?'Use example question':'Ask about this search',async()=>{
+      if(await conversation.askNotesSearch(search))use.remove();
+      else status.textContent=example?'Finish your current draft before using this question.':'Finish your current draft before asking about this search.';
     });
     use.dataset.useNotesSearch='';
     tools.append(use);

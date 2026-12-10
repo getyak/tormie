@@ -33,14 +33,14 @@ Use `tormie agent workspace files --query <text>` to find accessible dated journ
 
 When `GET /config.capabilities.deepseek_harness` is enabled, new built-in Tormie conversation and card feedback Runs use the isolated DSH SDK. Existing Run, context, approval, source and retry endpoints are unchanged. Completed DSH runs report `metrics.execution_engine: "dsh"`. A saved tool decision resumes the same run with its admitted receipts.
 
-`POST /messages` accepts optional `note_research: true` for an explicitly sent Notes Ask AI draft. An API token must also carry `records:read`. The request keeps the conversation ID and exact supplied sources. Note retrieval uses the built-in Agent's owned-library default or the Agent's saved policy. Date scoping, card versions, consent, exclusions and collection review still apply.
+`POST /messages` accepts optional `note_research: true` when the user selects Ask AI in Notes. An API token must also carry `records:read`. The request keeps the conversation ID and exact supplied sources. Note retrieval uses the built-in Agent's owned-library default or the Agent's saved policy. Date scoping, card versions, consent, exclusions and collection review still apply.
 
-When `/config` advertises `capabilities.note_research_scope`, Notes Ask AI can also send `note_research_scope` with `q`, optional `tag`, `captured_from`, `captured_before` and `sort`. For this mode, send the analysis question to Tormie without separate note references, image analysis or a quoted reply. The service applies the same keyword, tag and absolute capture bounds as the Notes feed within the existing Agent grant. The analysis uses the current question and matching notes. Clients check support again before retrying a queued analysis.
+When `/config` advertises `capabilities.note_research_scope`, Notes Ask AI can also send `note_research_scope` with `q`, optional `tag`, `captured_from`, `captured_before` and `sort`. With `scoped_note_research_sessions`, a dedicated research topic can send the same scope on each turn, plus optional `match: "literal"` and `kind` (`text`, `image`, `audio` or `video`) to match native search filters. For this mode, send the analysis question to Tormie without separate note references, image analysis or a quoted reply. The service applies the search constraints within the existing Agent grant. The analysis uses the current question and matching notes, and dedicated topics admit a bounded excerpt of the latest exchange. Clients check support again before retrying a queued analysis.
 
 On services advertising `calendar_note_search`, a direct text request such as “Summarize all my travel notes from last month” can send `context_timezone` as an IANA timezone. The service fixes the previous calendar month at message admission, applies the Notes keyword filter within the current search and exact-read grant, and verifies fixed pages of saved originals. The answer and run expose `analysis_coverage`. If a page fails or the remaining originals exceed the context budget, the answer identifies the number of authorized matches it actually used and states that the remainder was unprocessed.
 
-For a search spanning multiple Notes pages whose authorized matches fit the
-model context, the service reads the exact saved versions for the analysis.
+When the authorized matches fit the model context, the service supplies the
+exact saved versions directly for scoped analysis.
 The run and the saved reply expose `analysis_coverage` with `matched_records`,
 `inspected_records`, `batches`, and `complete`. Inline citations link the
 passages used in the reply to their saved versions. The same Notes list and

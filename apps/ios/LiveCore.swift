@@ -408,14 +408,39 @@ struct RecordSearchHistory: Codable, Equatable, Sendable {
     }
   }
 }
+struct NoteResearchScope: Codable, Hashable, Sendable {
+  let q: String
+  let tag: String?
+  let capturedFrom: String?
+  let kind: String?
+
+  var question: String {
+    if q.hasSuffix("?") || q.hasSuffix("？") { return q }
+    if q.range(of: "\\p{Han}", options: .regularExpression) != nil {
+      return "我的笔记里有哪些内容和「\(q)」相关？"
+    }
+    return "What do my notes say about “\(q)”?"
+  }
+
+  var request: [String: String] {
+    var value = ["q": q, "sort": "newest", "match": "literal"]
+    value["tag"] = tag
+    value["captured_from"] = capturedFrom
+    value["kind"] = kind
+    return value
+  }
+}
+
 struct NoteResearchSession: Codable, Equatable, Sendable {
   struct Question: Codable, Equatable, Sendable {
     let id: UUID
     let text: String
+    var scope: NoteResearchScope? = nil
   }
 
   let id: UUID
   let keyword: String
+  var scope: NoteResearchScope? = nil
   var conversationID: String? = nil
   var pending: Question? = nil
   var runID: String? = nil

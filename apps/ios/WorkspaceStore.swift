@@ -2059,9 +2059,13 @@ private struct SavedVoiceTextKey: Hashable {
     noteResearchAvailable && config?.capabilities.noteResearchSessions == true
   }
 
-  func restoredNoteResearch(keyword: String, epoch: UUID) -> NoteResearchSession? {
-    guard connectionOwnerEpoch == epoch, let research = state?.noteResearchSession,
-      research.keyword == keyword else { return nil }
+  func restoredNoteResearch(scope: NoteResearchScope, epoch: UUID) -> NoteResearchSession? {
+    guard connectionOwnerEpoch == epoch, var research = state?.noteResearchSession,
+      research.keyword == scope.q else { return nil }
+    if let savedScope = research.scope { return savedScope == scope ? research : nil }
+    // Older saved sessions tracked only the keyword.
+    guard scope.tag == nil, scope.capturedFrom == nil, scope.kind == nil else { return nil }
+    research.scope = scope
     return research
   }
 
@@ -2069,7 +2073,8 @@ private struct SavedVoiceTextKey: Hashable {
     guard connectionOwnerEpoch == epoch, let client else { throw WorkspaceError.notAuthenticated }
     guard separateNoteResearchAvailable else { throw WorkspaceError.server("Notes research is unavailable on this service.") }
     guard aiProcessingAllowed else { throw WorkspaceError.server("Allow AI processing to ask Tormie about your notes.") }
-    let question = research.pending ?? .init(id: UUID(), text: text)
+    let scope = config?.capabilities.scopedNoteResearchSessions == true ? research.scope : nil
+    let question = research.pending ?? .init(id: UUID(), text: text, scope: scope)
     guard !question.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, question.text.utf8.count <= 256_000 else {
       throw WorkspaceError.server("Enter a question under 256 KB.")
     }

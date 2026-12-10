@@ -184,22 +184,16 @@ const server = createServer(async (req, res) => {
         finish_reason:message.tool_calls?'tool_calls':'stop'}]}));
       return;
     }
-    if (latest?.content === 'SYNTHETIC GET-366 SHORT') {
-      const readCall = 'synthetic-short-note-read';
-      const discoveryCall = 'synthetic-short-note-discovery';
+    if (latest?.content === 'What do my notes say about “SYNTHETIC GET-366 SHORT”?') {
       const note = fixtures.find(item => item.index === 2);
-      const available = (input.tools ?? []).map(tool => tool.function.name);
-      const read = available.find(name => name === 'tormie_notes_read' || name.endsWith('_tormie_notes_read'));
-      const receivedNote = messages.some(message => message.role === 'tool' && message.tool_call_id === readCall);
-      const discovered = messages.some(message => message.role === 'tool' && message.tool_call_id === discoveryCall);
-      let message = {content: 'Synthetic reply about the short note.'};
-      if (!receivedNote && (read || !discovered && available.includes('search_tools'))) {
-        const args = read ? {record_id: note.id, version: 1} : {query: 'notes read', limit: 5};
-        message = {content: null, tool_calls: [{id: read ? readCall : discoveryCall, type: 'function',
-          function: {name: read ?? 'search_tools', arguments: JSON.stringify(args)}}]};
+      const evidence = messages.find(message => message.content?.startsWith?.('Saved Notes from the active search'));
+      if (!evidence?.content.includes(note.id) || input.tools?.length) {
+        res.writeHead(422).end('Expected the exact scoped note without model tools.');
+        return;
       }
+      const message = {content: 'Synthetic reply about the short note.\n\n[Source](#tormie-source/'+note.id+'/1/original_text)'};
       res.writeHead(200, {'Content-Type': 'application/json'}).end(JSON.stringify({choices: [{message,
-        finish_reason: message.tool_calls ? 'tool_calls' : 'stop'}]}));
+        finish_reason: 'stop'}]}));
       return;
     }
     const marker = JSON.stringify(latest?.content ?? '').match(/TAIL-[0-9a-f-]{36}/i)?.[0];

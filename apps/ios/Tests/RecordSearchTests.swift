@@ -20,6 +20,11 @@ import Foundation
     precondition(RecordSearchHit.query("  two words  \n") == "two words")
     precondition(RecordSearchHit.query(String(repeating: "💬", count: 400)).utf16.count == 500)
 
+    let research = NoteResearchScope(q: "柬埔寨", tag: "#travel", capturedFrom: early, kind: "image")
+    precondition(research.question == "我的笔记里有哪些内容和「柬埔寨」相关？")
+    precondition(research.request == ["q": "柬埔寨", "tag": "#travel", "captured_from": early,
+      "kind": "image", "sort": "newest", "match": "literal"])
+
     var filter = RecordSearchFilter(kind: .text, age: .week, tag: "#work")
     var calendar = Calendar(identifier: .gregorian)
     calendar.timeZone = TimeZone(secondsFromGMT: 8 * 3600)!

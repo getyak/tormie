@@ -365,7 +365,7 @@ function assembleApplication({
         voice: config.voice.provider === 'doubao' ? !!(config.voice.doubao?.app_id && config.voice.doubao?.access_token) : !!config.voice.key,
         sync: true, voice_sentence_timing: supportsSentenceTiming(config.voice), exact_record_versions: true,
         record_version_pages: true, record_text_restoration: true, related_note_sources: true,
-        notes_page_revisions: true, note_edit_proposals: true, continuous_chat: true, note_research_scope: true, note_research_sessions: true,
+        notes_page_revisions: true, note_edit_proposals: true, continuous_chat: true, note_research_scope: true, note_research_sessions: true, scoped_note_research_sessions: true,
         card_vision: !!config.ai.vision, card_text_layers: true, reference_day_context: true,
         note_places: true, note_create_review: true, external_note_actions: true, agent_markdown_workspace: !!workspace, agent_markdown_memory_safe_edits: !!workspace,
         message_only_chat: true,
@@ -1221,7 +1221,7 @@ function assembleApplication({
         if(!researchSession || messageOnly || !useAI || input.note_research!==true ||
             requested?.kind!=='topic' || requested.agent_id!=='tormie' || (input.agent_id??'tormie')!=='tormie' ||
             requested.sources?.length || input.sources?.length ||
-            ['card_context','card_handoff','reply_to_message_id','note_research_scope','note_edit_target','reference_day'].some(key=>Object.hasOwn(input,key)) ||
+            ['card_context','card_handoff','reply_to_message_id','note_edit_target','reference_day'].some(key=>Object.hasOwn(input,key)) ||
             ['analyze_images','analyze_card_images','include_card_text_layers','note_create_review','allow_reaction'].some(key=>input[key]===true))
           fail(400,'invalid_note_research_session','Open a separate Tormie research conversation to search notes.');
       }
@@ -1245,17 +1245,20 @@ function assembleApplication({
       let calendarNoteSearch;
       if(Object.hasOwn(input,'note_research_scope')){
         const search=input.note_research_scope;
-        const keys=['q','tag','captured_from','captured_before','sort'];
+        const keys=['q','tag','captured_from','captured_before','sort','match','kind'];
         const responder=input.agent_id??requested?.agent_id??'tormie';
         const macResearch=session.kind==='session' && requested && remoteChat.binding(user,input.agent_id);
         if(!useAI||input.note_research!==true||input.note_edit_target||input.card_context||requested?.anchor||(macResearch&&requested.sources?.length)||
             input.reply_to_message_id||input.sources?.length||input.analyze_images===true||cardVision||cardTextLayers||responder!=='tormie'&&!macResearch||
             !search||typeof search!=='object'||Array.isArray(search)||Object.keys(search).some(key=>!keys.includes(key)||typeof search[key]!=='string')||
-            !search.q?.trim()||search.q.length>500)
+            !search.q?.trim()||search.q.length>500||
+            search.match!==undefined&&!['literal','keywords'].includes(search.match)||
+            search.kind!==undefined&&!['text','image','audio','video'].includes(search.kind))
           fail(400,'invalid_note_research_scope','Choose the keyword, tag, date range and order for this Notes analysis.');
         const {q,responseScope}=store.recordFeedFilter(user,search);
         const {tag_scope,sort_scope,capture_scope}=responseScope;
         noteResearchScope={q,sort:sort_scope,...(tag_scope?{tag:tag_scope}:{}),
+          ...(search.match==='literal'?{match:'literal'}:{}),...(search.kind?{kind:search.kind}:{}),
           ...(capture_scope?.from?{captured_from:capture_scope.from}:{}),...(capture_scope?.before?{captured_before:capture_scope.before}:{})};
       }else if(!messageOnly&&useAI&&!input.note_edit_target&&!input.card_context&&!requested?.anchor&&!input.reply_to_message_id&&
           !input.sources?.length&&input.analyze_images!==true&&!cardVision&&!cardTextLayers&&

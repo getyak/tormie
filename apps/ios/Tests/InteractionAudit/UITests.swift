@@ -737,7 +737,7 @@ import XCTest
     XCTAssertTrue(current.contains { $0["event"] as? String == "press-state" && $0["pressed"] as? Bool == true }, "Explicit expansion must use its Button press feedback")
     XCTAssertFalse(current.contains { $0["event"] as? String == "single-tap" }, "Explicit button must not wait for the card double-tap recognizer")
   }
-  func testNotesAskAIRequiresExplicitSend() async throws {
+  func testNotesAskAISendsActiveSearch() async throws {
     launch(requireFirstFixture: false)
     conversation()
     let draftMarker = "SYNTHETIC ordinary chat draft " + UUID().uuidString
@@ -759,27 +759,19 @@ import XCTest
     XCTAssertTrue(ask.waitForExistence(timeout: 10))
     ask.tap()
     XCTAssertTrue(app.navigationBars["Notes research"].waitForExistence(timeout: 5))
-    let editor = app.descendants(matching: .any)["record-search-ai-question"].firstMatch
-    XCTAssertEqual(editor.value as? String, question)
-    let prepared = try await setupStatus()
-    XCTAssertEqual(prepared["messages"] as? Int, before["messages"] as? Int)
-    XCTAssertEqual(prepared["runs"] as? Int, before["runs"] as? Int)
+    let asked = app.staticTexts["What do my notes say about “\(question)”?"]
+    XCTAssertTrue(asked.waitForExistence(timeout: 10), "Ask AI sends the first scoped question without a second tap")
     snapshot("notes-ask-ai-question")
-
-    let send = app.buttons["record-search-ai-send"]
-    XCTAssertTrue(send.isEnabled)
-    send.tap()
-    XCTAssertTrue(app.navigationBars["Notes research"].exists)
-    XCTAssertTrue(app.staticTexts[question].waitForExistence(timeout: 10))
     let reply = app.staticTexts["Synthetic reply about the short note."]
     XCTAssertTrue(reply.waitForExistence(timeout: 15))
+    XCTAssertTrue(app.buttons["Open source, version 1"].exists)
     let submitted = try await setupStatus()
     XCTAssertEqual(submitted["runs"] as? Int, (before["runs"] as? Int ?? -1) + 1)
     app.navigationBars["Notes research"].buttons.firstMatch.tap()
     app.buttons["record-search-done"].tap()
     conversation()
     XCTAssertEqual(chatInput.value as? String, draftMarker)
-    XCTAssertFalse(app.staticTexts["You: " + question].exists, "Notes research does not add a turn to Main")
+    XCTAssertFalse(asked.exists, "Notes research does not add a turn to Main")
   }
   func control(_ route: String, _ body: [String: Any]) {
     var request = URLRequest(url: URL(string: (config["origin"] as! String) + "/qa/" + route)!, timeoutInterval: 10)

@@ -1799,23 +1799,30 @@ export function createAccountConversation({ root, request, readLocalChat, getIde
     ui.input.value = composer.text; resizeInput(); renderContexts();
     await saveDraft();
   }
-  function putSearchInDraft(search) {
-    if(!current()||!opened||ui.input.disabled)return false;
-    if(composer.text||composer.references.length||composer.reply||capture.attachments().length)return false;
+  async function askNotesSearch(search) {
+    const owner=bound, token=epoch;
+    const canUseComposer=()=>current(owner,token)&&opened&&!ui.input.disabled&&!sending&&!chatKeyboard.composing&&
+      !captureBusy&&!hasDraftWords(composer)&&!composer.prepared&&!composer.noteEditTarget&&!capture.attachments().length;
+    if(!canUseComposer())return false;
     if(agentID!=='tormie'&&!remoteNotesSelected()){
       if(!shared())return false;
-      void selectAgent({id:'tormie',name:'Tormie',location:'cloud'}).catch(error=>announce(error.message,true));
+      await selectAgent({id:'tormie',name:'Tormie',location:'cloud'});
+      if(!canUseComposer())return false;
     }
-    const query=typeof search==='string'?search:search.q;
+    const scope=typeof search==='string'?null:search;
+    const query=scope?.q??search;
     const question=/[?？]$/u.test(query)||/^(?:请|帮我|我想|找一下|查找|总结|回顾|what\b|where\b|when\b|how\b|find\b|show\b|please\b)/iu.test(query);
     const text=question?query:/\p{Script=Han}/u.test(query)?'我的笔记里有哪些内容和「'+query+'」相关？':'What do my notes say about “'+query+'”?';
     composer.noteResearch=true;
-    if(typeof search==='string')delete composer.noteResearchScope;
-    else composer.noteResearchScope=copy(search);
+    if(scope)composer.noteResearchScope=copy(scope);
+    else delete composer.noteResearchScope;
     ui.input.value=text;
     ui.input.dispatchEvent(new Event('input',{bubbles:true}));
     renderContexts();
+    // Only the search button sends. A plain example from the shortcut guide prepares a draft.
+    if(scope&&capability('note_research_scope')===true&&canSend()&&!ui.send.disabled&&replyAvailable()&&composer.saveOnlyFor!==agentID)
+      await send();
     return true;
   }
-  return {open,quote,reference,refresh,dispose,putSearchInDraft,draftNoteEdit,prepareClose,recover,selectAgent,restoreFocus:citations.restoreFocus,holdFocus:citations.holdFocus,reconcileSources:citations.reconcile,isShowingMain:()=>!previousEditor,selectedAgent:()=>({id:agentID,name:agentName}),focusAgent:()=>ui.avatar.focus(),visibleReply:()=>current()?copy(messages.findLast(message=>message.role==='assistant')||null):null};
+  return {open,quote,reference,refresh,dispose,askNotesSearch,draftNoteEdit,prepareClose,recover,selectAgent,restoreFocus:citations.restoreFocus,holdFocus:citations.holdFocus,reconcileSources:citations.reconcile,isShowingMain:()=>!previousEditor,selectedAgent:()=>({id:agentID,name:agentName}),focusAgent:()=>ui.avatar.focus(),visibleReply:()=>current()?copy(messages.findLast(message=>message.role==='assistant')||null):null};
 }

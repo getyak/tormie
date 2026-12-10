@@ -47,7 +47,7 @@ struct LiveSearch: View {
   @Environment(\.timeZone) private var timeZone
   @FocusState private var searchFocused: Bool
   @State private var query = ""
-  @State private var questionSeed: String?
+  @State private var questionSeed: NoteResearchScope?
   @State private var filter = RecordSearchFilter()
   @State private var showingFilters = false
   @State private var selected: NoteSearchSelection?
@@ -98,10 +98,10 @@ struct LiveSearch: View {
         .navigationDestination(item: $questionSeed) { seed in
           if let epoch {
             if store.separateNoteResearchAvailable {
-              NoteResearchConversation(store: store, epoch: epoch, keyword: seed,
-                restored: store.restoredNoteResearch(keyword: seed, epoch: epoch))
+              NoteResearchConversation(store: store, epoch: epoch, scope: seed,
+                restored: store.restoredNoteResearch(scope: seed, epoch: epoch))
             } else {
-              NoteSearchQuestion(store: store, epoch: epoch, question: seed, onSent: onSearchQuestionSent)
+              NoteSearchQuestion(store: store, epoch: epoch, question: seed.question, onSent: onSearchQuestionSent)
             }
           }
         }
@@ -203,7 +203,15 @@ struct LiveSearch: View {
         if !choosingSource, !request.query.isEmpty, store.noteResearchAvailable {
           Button {
             searchFocused = false
-            questionSeed = request.query
+            let kind: String? = switch request.filter.kind {
+            case .all: nil
+            case .text: "text"
+            case .photo: "image"
+            case .audio: "audio"
+            case .video: "video"
+            }
+            questionSeed = NoteResearchScope(q: request.query, tag: request.filter.tag,
+              capturedFrom: request.filter.cutoff(in: searchCalendar).map { ISO8601DateFormatter().string(from: $0) }, kind: kind)
           } label: {
             Label("Ask AI", systemImage: "sparkles")
               .font(.subheadline.weight(.semibold))
@@ -501,12 +509,16 @@ private struct NoteResearchConversation: View {
   @State private var sendIssue: String?
   @State private var readIssue: String?
   @State private var updateRevision = 0
+  @State private var submitOnEntry: Bool
+  let scope: NoteResearchScope
 
-  init(store: WorkspaceStore, epoch: UUID, keyword: String, restored: NoteResearchSession?) {
+  init(store: WorkspaceStore, epoch: UUID, scope: NoteResearchScope, restored: NoteResearchSession?) {
     self.store = store
     self.epoch = epoch
-    self._research = State(initialValue: restored ?? NoteResearchSession(id: UUID(), keyword: keyword))
-    self._draft = State(initialValue: restored?.pending?.text ?? (restored == nil ? keyword : ""))
+    self.scope = scope
+    self._research = State(initialValue: restored ?? NoteResearchSession(id: UUID(), keyword: scope.q, scope: scope))
+    self._draft = State(initialValue: restored?.pending?.text ?? (restored == nil ? scope.question : ""))
+    self._submitOnEntry = State(initialValue: restored == nil)
   }
 
   private var ownsResearch: Bool { store.connectionOwnerEpoch == epoch }
@@ -547,6 +559,14 @@ private struct NoteResearchConversation: View {
           if let run, run.status == "failed" || run.status == "cancelled" {
             Section { Text(run.error?.message ?? "This research run ended without a reply.").foregroundStyle(.secondary) }
           }
+          if run?.status == "complete", let coverage = run?.analysisCoverage {
+            Section {
+              Text("Reviewed \(coverage.inspectedRecords) of \(coverage.matchedRecords) matching notes.")
+              if let supplied = coverage.suppliedRecords {
+                Text("Included passages from \(supplied) notes.")
+              }
+            }.font(.footnote).foregroundStyle(.secondary)
+          }
           Section {
             TextField(messages.isEmpty ? "Ask about your notes" : "Ask a follow-up", text: $draft, axis: .vertical)
               .lineLimit(3...8)
@@ -572,8 +592,8 @@ private struct NoteResearchConversation: View {
           if research.conversationID != nil, research.pending == nil, !awaitingReply {
             Section {
               Button("Start a new research session") {
-                research = NoteResearchSession(id: UUID(), keyword: research.keyword)
-                draft = research.keyword
+                research = NoteResearchSession(id: UUID(), keyword: scope.q, scope: scope)
+                draft = scope.question
                 messages = []
                 run = nil
                 readIssue = nil
@@ -599,6 +619,11 @@ private struct NoteResearchConversation: View {
           .disabled(!canSend).accessibilityIdentifier("record-search-ai-send")
       }
     }
+    .task {
+      guard submitOnEntry else { return }
+      submitOnEntry = false
+      await submit()
+    }
     .task(id: updateRevision) { await readConversation() }
   }
 
@@ -615,7 +640,7 @@ private struct NoteResearchConversation: View {
       return
     } catch {
       guard ownsResearch else { return }
-      if let saved = store.restoredNoteResearch(keyword: research.keyword, epoch: epoch), saved.id == research.id {
+      if let saved = store.restoredNoteResearch(scope: scope, epoch: epoch), saved.id == research.id {
         research = saved
       }
       sendIssue = error.localizedDescription
@@ -666,6 +691,7 @@ private struct NoteSearchQuestion: View {
   let onSent: () -> Void
   @State private var sending = false
   @State private var errorMessage: String?
+  @State private var submitOnEntry = true
 
   private var isBlank: Bool { question.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
@@ -696,22 +722,28 @@ private struct NoteSearchQuestion: View {
     .interactiveDismissDisabled(sending)
     .toolbar {
       ToolbarItem(placement: .confirmationAction) {
-        Button("Send") {
-          sending = true
-          errorMessage = nil
-          Task {
-            do {
-              try await store.queueNoteSearchQuestion(question, epoch: epoch)
-              onSent()
-            } catch {
-              errorMessage = error.localizedDescription
-              sending = false
-            }
-          }
-        }
-        .disabled(sending || isBlank || !store.aiProcessingAllowed || !store.noteResearchAvailable)
-        .accessibilityIdentifier("record-search-ai-send")
+        Button("Send") { Task { await sendQuestion() } }
+          .disabled(sending || isBlank || !store.aiProcessingAllowed || !store.noteResearchAvailable)
+          .accessibilityIdentifier("record-search-ai-send")
       }
+    }
+    .task {
+      guard submitOnEntry else { return }
+      submitOnEntry = false
+      await sendQuestion()
+    }
+  }
+
+  private func sendQuestion() async {
+    guard !sending, !isBlank, store.aiProcessingAllowed, store.noteResearchAvailable else { return }
+    sending = true
+    errorMessage = nil
+    do {
+      try await store.queueNoteSearchQuestion(question, epoch: epoch)
+      onSent()
+    } catch {
+      errorMessage = error.localizedDescription
+      sending = false
     }
   }
 }

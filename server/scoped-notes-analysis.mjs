@@ -53,7 +53,6 @@ export function prepareScopedNotes({store, cards, user, input, budget}) {
       inspected.push({...ref,coordinate:layer.coordinate,...(layer.text.trim() ? {range_codepoints:[0,[...layer.text].length]} : {})});
     }
   }
-  if(selection.total<=PAGE_SIZE && !manifest)return null;
   return { ...plan, message: envelope+JSON.stringify(rows), receipt: {manifest:selection.refs, inspected,
     coverage:{matched_records:selection.total,inspected_records:selection.refs.length,batches:1,complete:true}} };
 }
@@ -126,9 +125,9 @@ async function bestPassage(text, terms, checkpoint) {
   return best;
 }
 
-export async function extractScopedPassages({store,user,plan,question,budget,measure,authorize,signal}) {
+export async function extractScopedPassages({store,user,plan,question,query,budget,measure,authorize,signal}) {
   const {selection,tools}=plan;
-  const terms=noteFilterTerms(question);
+  const terms=[...new Set([...noteFilterTerms(question),...noteFilterTerms(query)])];
   const candidates=[];
   let scanned=0,batches=0,failedBatches=0,scannedBytes=0;
   const checkpoint=async()=>{
@@ -165,7 +164,7 @@ export async function extractScopedPassages({store,user,plan,question,budget,mea
       }
     }
     batch.sort((left,right)=>right.score-left.score);
-    candidates.push(...batch.slice(0,4).map((item,rank)=>({...item,rank})));
+    candidates.push(...(selection.total<=PAGE_SIZE?batch:batch.slice(0,4)).map((item,rank)=>({...item,rank})));
     if(failed)failedBatches++;
     await yieldToService(undefined,{signal});
   }
