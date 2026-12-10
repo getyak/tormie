@@ -21,6 +21,12 @@ export const replyActivityThoughts = '<span class="reply-activity-thoughts" aria
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const composerWrites = new Map();
+function outgoingQuestion(draft) {
+  const prepared=draft.prepared;
+  if(!prepared?.writingDraftInMessage||!prepared.writingDraft?.trim())return draft.text;
+  const quote=prepared.writingDraft.trimEnd().split(/\r?\n/).map(line=>'> '+line).join('\n');
+  return draft.text+'\n\n用户正在输入过程中的文字如下：\n'+quote;
+}
 // One shared activity clock serves every conversation surface on the page, so an
 // unattended window stops reading the account every second and a half.
 let lastActivity = 0;
@@ -288,7 +294,7 @@ export function createAccountConversation({ root, request, readLocalChat, getIde
         try { saved = (await call('/messages/'+prepared.id+'/inspection',{},owner,token)).message; }
         catch { return; }
       }
-      if (saved?.role !== 'user' || saved.conversation_id !== conversationID || saved.text !== draft.text) return;
+      if (saved?.role !== 'user' || saved.conversation_id !== conversationID || saved.text !== outgoingQuestion(draft)) return;
       mediaIDs = prepared.mediaIDs || [];
     }
     if (!current(owner, token) || composer !== draft || composer.prepared !== prepared) return;
@@ -1510,7 +1516,15 @@ export function createAccountConversation({ root, request, readLocalChat, getIde
     let queued, retainedComposer, nextComposer;
     try{
       composer.prepared ||= {id:crypto.randomUUID(),key:crypto.randomUUID(),...(messageOnly?{messageOnly:true}:{})};
-      if(target?.readWritingDraft)composer.prepared.writingDraft??=target.readWritingDraft().slice(-32000);
+      if(target?.readWritingDraft&&ask&&!messageOnly&&composer.prepared.writingDraft===undefined){
+        const inMessage=capability('writing_draft_context')!==true;
+        const draft=target.readWritingDraft();
+        // The text-only service counts the excerpt as part of the question's input.
+        const limit=inMessage?2000:32000;
+        const excerpt=draft.slice(-limit);
+        composer.prepared.writingDraft=(excerpt.trim()?excerpt:draft.trimEnd().slice(-limit)).replace(/^[\uDC00-\uDFFF]/u,'');
+        composer.prepared.writingDraftInMessage=inMessage;
+      }
       composer.prepared.mediaIDs=attachments.map(original => original.id);
       retainedComposer=copy(composer);
       // Freeze the entire send intent before storage yields. Choosing the next
@@ -1534,7 +1548,10 @@ export function createAccountConversation({ root, request, readLocalChat, getIde
       const message={id:retainedComposer.prepared.id,text:retainedComposer.text};
       const body=messageOnly ? {...message,conversation_id:frozen.conversationID}
         : {...message,...(retainedComposer.reply?{reply_to_message_id:retainedComposer.reply.messageID}:{}),...(retainedComposer.reply?.cardHandoff?{card_handoff:true}:{}),sources:copy(retainedComposer.references),...(frozen.conversationID&&!frozen.activateSettings?{conversation_id:frozen.conversationID,...(frozen.revision?{context_revision:frozen.revision}:{})}:{card_context:frozen.cardContext,...(frozen.revision?{context_revision:frozen.revision}:{})}),agent_id:recipient,request_ai:ask&&(hasText||retainedComposer.references.some(source=>source.purpose!=='attachment')),allow_reaction:ask&&hasText,analyze_images:frozen.vision&&hasText,...(frozen.cardVision&&ask&&hasText?{analyze_card_images:true}:{}),...(frozen.cardTextLayers&&ask&&hasText?{include_card_text_layers:true}:{}),...((retainedComposer.noteResearch===true||retainedComposer.noteEditTarget)&&notesResponder&&ask&&hasText?{note_research:true}:{}),...(retainedComposer.noteEditTarget?{note_edit_target:retainedComposer.noteEditTarget}:{})};
-      if(body.request_ai&&retainedComposer.prepared.writingDraft?.trim())body.writing_draft=retainedComposer.prepared.writingDraft;
+      if(body.request_ai&&retainedComposer.prepared.writingDraft?.trim()){
+        if(retainedComposer.prepared.writingDraftInMessage)body.text=outgoingQuestion(retainedComposer);
+        else body.writing_draft=retainedComposer.prepared.writingDraft;
+      }
       if(body.note_research&&retainedComposer.noteResearchScope&&!retainedComposer.noteEditTarget)
         body.note_research_scope=copy(retainedComposer.noteResearchScope);
       if(body.request_ai&&hasText&&recipient==='tormie'&&frozen.contextTimezone&&!body.note_research_scope)

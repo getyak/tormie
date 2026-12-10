@@ -887,9 +887,6 @@ export function createConversationWorkspace(options) {
     if(writing&&!managed){
       status.textContent='Open Chat to ask Tormie a question.';return;
     }
-    const includeWritingDraft=writing&&options.capabilities?.writing_draft_context===true;
-    if(writing&&!includeWritingDraft)
-      status.textContent='Paste an excerpt into your message to share draft text with Tormie.';
     if(writing?.conversationID)value={...value,conversationID:writing.conversationID};
     else if(writing)value={...value,topic:{id:writing.id,title:'Writing',sources:[]}};
     let conversation,card=value.card,result;
@@ -983,8 +980,10 @@ export function createConversationWorkspace(options) {
       }
       if(conversation.anchor)target.anchor=exact(conversation.anchor);
     }
-    if(writing)target.writing=true;
-    if(includeWritingDraft)target.readWritingDraft=value.readWritingDraft;
+    if(writing){
+      target.writing=true;
+      target.readWritingDraft=value.readWritingDraft;
+    }
     if(conversation){target.conversationID=conversation.id;target.revision=context?.revision;target.archived=!!conversation.archived_at;}
     const openMacMain=options.source==='macos'&&chatPage&&sharedMain&&!card&&!conversation&&!value.topic;
     async function loadInitialContext(id){

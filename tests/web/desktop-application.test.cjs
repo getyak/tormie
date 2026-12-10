@@ -1751,7 +1751,7 @@ test('Notes omits writing actions when the service does not support them', async
 
 for(const draftContext of [true,false])test(draftContext
  ?'Ask Tormie keeps the desktop note open and attaches the live draft on each send'
- :'Ask Tormie works as question-only chat when the draft context is unavailable',async t=>{
+ :'Ask Tormie quotes the live draft with services that lack a draft field',async t=>{
  const {page,context,user,records}=await current(t,{count:0,viewport:{width:1440,height:920}});
  const {randomUUID}=require('node:crypto');
  const sent=[],replies=[];
@@ -1790,7 +1790,7 @@ for(const draftContext of [true,false])test(draftContext
  await ask.click();
  const question=pane.getByRole('textbox',{name:'Message',exact:true});
  await question.waitFor();
- assert.equal(await pane.getByText('Paste an excerpt into your message to share draft text with Tormie.',{exact:true}).isVisible(),!draftContext);
+ assert.equal(await pane.getByText('Paste an excerpt into your message to share draft text with Tormie.',{exact:true}).count(),0);
  assert.equal(await page.locator('[data-writing-references-find]').isVisible(),false);
  assert.equal(await question.getAttribute('placeholder'),null);
  assert.equal(await pane.locator('.conversation-empty').count(),0);
@@ -1805,11 +1805,11 @@ for(const draftContext of [true,false])test(draftContext
  await responder.selectOption(codex.id);
  assert.equal(await question.inputValue(),'How could I open this?');
  await pane.getByRole('button',{name:'Send',exact:true}).click();
- await pane.getByText('How could I open this?',{exact:true}).waitFor();
+ await pane.getByText(/How could I open this\?/).first().waitFor();
  await page.waitForFunction(()=>!document.querySelector('.conversation-pending'));
- assert.deepEqual(sent.map(({text,writing_draft})=>[text,writing_draft]),[['How could I open this?',draftContext?latest+'\n':undefined]]);
+ const payloadText=(question,words)=>draftContext?question:question+'\n\n用户正在输入过程中的文字如下：\n> '+words;
+ assert.deepEqual(sent.map(({text,writing_draft})=>[text,writing_draft]),[[payloadText('How could I open this?',latest),draftContext?latest+'\n':undefined]]);
  assert.equal(Object.hasOwn(sent[0],'writing_draft'),draftContext);
- if(!draftContext)assert.equal(JSON.stringify(sent[0]).includes(latest),false);
  assert.equal(topicCount,1);
  assert.equal(sent[0].agent_id,codex.id);
  assert.equal(await pane.locator('.message .author').count(),0);
@@ -1818,20 +1818,30 @@ for(const draftContext of [true,false])test(draftContext
  await ask.click();
  await pane.waitFor({state:'detached'});
  await ask.click();
- await pane.getByText('How could I open this?',{exact:true}).waitFor();
+ await pane.getByText(/How could I open this\?/).first().waitFor();
  assert.equal(await responder.inputValue(),codex.id);
  await responder.selectOption('tormie');
  const revised='Synthetic third opening.';
  await note.fill(revised);
  await question.fill('A second idea?');
+ const second=page.waitForRequest(request=>request.method()==='POST'&&new URL(request.url()).pathname==='/api/v1/messages');
  await pane.getByRole('button',{name:'Send',exact:true}).click();
+ await second;
  await page.waitForFunction(()=>!document.querySelector('.conversation-pending'));
  assert.equal(sent.at(-1).writing_draft,draftContext?revised+'\n':undefined);
  assert.equal(Object.hasOwn(sent.at(-1),'writing_draft'),draftContext);
- if(!draftContext)assert.equal(JSON.stringify(sent.at(-1)).includes(revised),false);
+ assert.equal(sent.at(-1).text,payloadText('A second idea?',revised));
  assert.equal(sent.at(-1).agent_id,'tormie');
  assert.equal(sent.at(-1).conversation_id,sent[0].conversation_id);
  assert.equal(topicCount,1);
+ await note.fill('');
+ await question.fill('A question with no draft.');
+ const third=page.waitForRequest(request=>request.method()==='POST'&&new URL(request.url()).pathname==='/api/v1/messages');
+ await pane.getByRole('button',{name:'Send',exact:true}).click();
+ const withoutDraft=(await third).postDataJSON();
+ assert.equal(withoutDraft.text,'A question with no draft.');
+ assert.equal(Object.hasOwn(withoutDraft,'writing_draft'),false);
+ await page.waitForFunction(()=>!document.querySelector('.conversation-pending'));
  await openOtherDrafts(page);
  await page.getByRole('button',{name:'Find other drafts',exact:true}).waitFor();
  assert.equal(await page.getByRole('button',{name:'Find other drafts',exact:true}).evaluate(node=>node===document.activeElement),true);
