@@ -39,7 +39,8 @@ if (existsSync(envPath)) for (const line of readFileSync(envPath, 'utf8').split(
   if (match) values[match[1]] = match[2].replace(/^["']|["']$/g, '');
 }
 const directory = mkdtempSync(join(tmpdir(), 'tormie-find-references-'));
-const config = configuration({ ...values, TORMIE_DATA_DIR: directory });
+const externalSource = mkdtempSync(join(tmpdir(), 'tormie-demo-sql-'));
+const config = configuration({ ...values, TORMIE_DATA_DIR: directory, TORMIE_SQL_SOURCE_ROOTS: externalSource });
 const app = createApplication({ config });
 const server = createServer(app.handle);
 await new Promise(done => server.listen(0, '127.0.0.1', done));
@@ -63,7 +64,6 @@ const show = (label, value) => console.log(label + ': ' + (typeof value === 'str
 const must = (result, expected) => { if (result.status !== expected) { console.error('Unexpected ' + result.status + ': ' + JSON.stringify(result.data)); throw new Error('The walkthrough stopped.'); } return result.data; };
 const wait = ms => new Promise(done => setTimeout(done, ms));
 
-let externalSource = null;
 try {
   section('1. Add from link: the MCP address shows the tools it actually exposes');
   const preview = must(await request('POST', '/link-import/preview', { url: mcpURL }), 200).preview;
@@ -126,8 +126,7 @@ try {
   show('other account call', { status: peerCall.status, code: peerCall.data?.error?.code });
 
   section('7. The same entry can read a separate read-only SQL source');
-  const external = externalSource = mkdtempSync(join(tmpdir(), 'tormie-demo-sql-'));
-  const file = join(external, 'references.sqlite');
+  const file = join(externalSource, 'references.sqlite');
   const handle = new DatabaseSync(file);
   handle.exec('CREATE TABLE project_references(project TEXT NOT NULL, title TEXT NOT NULL, url TEXT NOT NULL, note TEXT NOT NULL, updated_at TEXT NOT NULL)');
   const insert = handle.prepare('INSERT INTO project_references VALUES(?,?,?,?,?)');
@@ -171,5 +170,5 @@ try {
   await new Promise(done => server.close(done));
   await app.close();
   rmSync(directory, { recursive: true, force: true });
-  if (externalSource) rmSync(externalSource, { recursive: true, force: true });
+  rmSync(externalSource, { recursive: true, force: true });
 }

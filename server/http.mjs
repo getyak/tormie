@@ -129,7 +129,7 @@ function assembleApplication({
   const conversationTools=new ConversationTools(store,agents);
   const capabilities = new CapabilityLibrary({store,agents,connections,cardTools,conversationTools});
   capabilities.linkImport=createLinkImport({config,fetchImpl,skills:capabilities.skills,previewMCP:url=>connections.previewTools(url)});
-  const sqlTools=createSqlTools({store,capabilities,directory:config.directory,roots:config.sql_source_roots,bounded:config.sql_source_roots_declared});
+  const sqlTools=createSqlTools({store,capabilities,directory:config.directory,roots:config.sql_source_roots});
   const writingReferences=createWritingReferences({store,agents,connections,capabilities,sqlTools,config,fetchImpl});
   const connectionManagement = new ConnectionManagement({store,agents,connections,capabilities,config});
   const noteActions = new ExternalNoteActions(store, webOrigin?.origin);

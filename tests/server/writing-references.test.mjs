@@ -14,7 +14,7 @@ import { configuration } from '../../server/config.mjs';
 
 const draft = 'Synthetic draft about what a publisher must provide and how a client verifies it.';
 
-async function fixture(t, { ai = true, consent = true, deepwiki = false, sqlRoots = '' } = {}) {
+async function fixture(t, { ai = true, consent = true, deepwiki = false, sqlRoots } = {}) {
   const directory = mkdtempSync(join(tmpdir(), 'tormie-writing-references-'));
   const received = [], modelRequests = [];
   const remote = createServer(async (req, res) => {
@@ -39,7 +39,7 @@ async function fixture(t, { ai = true, consent = true, deepwiki = false, sqlRoot
   await new Promise(done => remote.listen(0, '127.0.0.1', done));
   const remoteOrigin = 'http://127.0.0.1:' + remote.address().port;
   const config = {
-    ...configuration({ TORMIE_DATA_DIR: directory, TORMIE_AI_PROVIDER: ai ? 'openrouter' : 'none', ...(ai ? { OPENROUTER_API_KEY: 'synthetic-key', OPENROUTER_BASE_URL: 'https://synthetic.invalid/v1', TORMIE_AI_MODEL: 'synthetic-model' } : {}), ...(sqlRoots ? { TORMIE_SQL_SOURCE_ROOTS: sqlRoots } : {}) }),
+    ...configuration({ TORMIE_DATA_DIR: directory, TORMIE_AI_PROVIDER: ai ? 'openrouter' : 'none', ...(ai ? { OPENROUTER_API_KEY: 'synthetic-key', OPENROUTER_BASE_URL: 'https://synthetic.invalid/v1', TORMIE_AI_MODEL: 'synthetic-model' } : {}), ...(sqlRoots === undefined ? {} : { TORMIE_SQL_SOURCE_ROOTS: sqlRoots }) }),
     connections: { timeout_ms: 5000, test_network: { allow_loopback: true, ...(deepwiki ? { lookup: async () => [{ address: '127.0.0.1', family: 4 }] } : {}) } }
   };
   const fetchImpl = async (url, init) => {
@@ -176,8 +176,8 @@ test('a repository that is not owner/name is refused before any external call', 
 });
 
 test('the same entry can be backed by a named query over a separate read-only database', async t => {
-  const f = await fixture(t);
   const external = mkdtempSync(join(tmpdir(), 'tormie-sql-source-'));
+  const f = await fixture(t, { sqlRoots: external });
   t.after(() => rmSync(external, { recursive: true, force: true }));
   const file = join(external, 'references.sqlite');
   const handle = new DatabaseSync(file);
@@ -215,14 +215,14 @@ test('the same entry can be backed by a named query over a separate read-only da
 });
 
 test('a source inside this service store, a relative path or an ungranted query is refused', async t => {
-  const f = await fixture(t);
+  const external = mkdtempSync(join(tmpdir(), 'tormie-sql-source-'));
+  t.after(() => rmSync(external, { recursive: true, force: true }));
+  const f = await fixture(t, { sqlRoots: external });
   const own = await f.req('POST', '/sql-sources', { name: 'Own store', path: join(f.directory, 'store.db') });
   assert.equal(own.status, 400);
   assert.equal(own.data.error.code, 'invalid_sql_source');
   const relative = await f.req('POST', '/sql-sources', { name: 'Relative', path: 'references.sqlite' });
   assert.equal(relative.status, 400);
-  const external = mkdtempSync(join(tmpdir(), 'tormie-sql-source-'));
-  t.after(() => rmSync(external, { recursive: true, force: true }));
   const file = join(external, 'references.sqlite');
   const handle = new DatabaseSync(file);
   handle.exec('CREATE TABLE project_references(project TEXT, title TEXT, url TEXT, note TEXT, updated_at TEXT)');
@@ -263,16 +263,14 @@ test('a folder that cannot be resolved refuses every source, and narrowing the f
   assert.equal(found.data.error.code, 'sql_source_unavailable');
 });
 
-test('a folder list that names nothing usable keeps the bound on', async t => {
+test('unset, blank and empty folder settings refuse SQL reference sources', async t => {
   const external = mkdtempSync(join(tmpdir(), 'tormie-sql-source-'));
   t.after(() => rmSync(external, { recursive: true, force: true }));
   const file = join(external, 'references.sqlite');
   const handle = new DatabaseSync(file);
   handle.exec('CREATE TABLE project_references(project TEXT, title TEXT, url TEXT, note TEXT, updated_at TEXT)');
   handle.close();
-  // A variable that was written but names no folder is a mistake, not a wish
-  // for no bound: every path is refused.
-  for (const value of [',', ' , ']) {
+  for (const value of [undefined, '', ',', ' , ']) {
     const f = await fixture(t, { sqlRoots: value });
     const refused = await f.req('POST', '/sql-sources', { name: 'Outside', path: file });
     assert.equal(refused.status, 400, value);
@@ -281,8 +279,8 @@ test('a folder list that names nothing usable keeps the bound on', async t => {
 });
 
 test('a search from an origin this service would refuse records no receipt', async t => {
-  const f = await fixture(t);
   const external = mkdtempSync(join(tmpdir(), 'tormie-sql-source-'));
+  const f = await fixture(t, { sqlRoots: external });
   t.after(() => rmSync(external, { recursive: true, force: true }));
   const file = join(external, 'references.sqlite');
   const handle = new DatabaseSync(file);
@@ -334,8 +332,8 @@ test('a refused origin stops the documentation tool before any external call', a
 });
 
 test('a named source is the one that runs, and a source that cannot be opened read-only says why', async t => {
-  const f = await fixture(t);
   const external = mkdtempSync(join(tmpdir(), 'tormie-sql-source-'));
+  const f = await fixture(t, { sqlRoots: external });
   t.after(() => { chmodSync(external, 0o755); rmSync(external, { recursive: true, force: true }); });
   const make = (name, pragma) => {
     const file = join(external, name);
