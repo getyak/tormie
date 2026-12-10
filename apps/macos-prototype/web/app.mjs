@@ -237,11 +237,17 @@ function updateWorkPending(inventory){
 }
 async function openAccountWorkspace(kind,detail={}){try{return await (commonDesktop||accountWorkspace()).open(kind,detail);}catch(error){toast(error.message);}}
 let unifiedSettings,deviceCapabilities;
-function openDeviceCapabilities(){deviceCapabilities?.dispose();deviceCapabilities=createDeviceCapabilities({request:api,getState:()=>app.state,onState:updateState,onBack:()=>void openUnifiedSettings()});deviceCapabilities.open();}
+function openDeviceCapabilities(onBack=()=>void openUnifiedSettings()){
+ deviceCapabilities?.dispose();
+ deviceCapabilities=createDeviceCapabilities({request:api,getState:()=>app.state,onState:updateState,onBack});
+ deviceCapabilities.open();
+}
 function capabilityIdentity(){const account=app.state?.account;return account?.status==='signed_in'?{origin:account.origin,userId:account.userId,generation:account.generation,workspaceKey:account.workspaceKey}:null;}
 async function openUnifiedSettings(localAgentID){
+ const accountAgentID=localAgentID?agent(localAgentID)?.accountAgentID:undefined;
+ if(commonDesktop)return commonDesktop.navigate('plugins',{agentId:accountAgentID,section:'connections'});
  if(!unifiedSettings)unifiedSettings=createCapabilitySettings({request:createMacRequest({getIdentity:capabilityIdentity}),getIdentity:capabilityIdentity,manageLocal:openDeviceCapabilities,onChanged:()=>void api('state').then(updateState).catch(()=>{}),openExternal:url=>native?void nativeRequest('openExternal',{url}):window.open(url,'_blank','noopener,noreferrer')});
- await unifiedSettings.open({agentId:localAgentID?agent(localAgentID)?.accountAgentID:undefined});
+ await unifiedSettings.open({agentId:accountAgentID});
 }
 
 document.documentElement.classList.toggle('native', native);
@@ -1252,6 +1258,8 @@ function render() {
     if(commonDesktopOwner!==owner){disposeCommonDesktop();commonDesktopOwner=owner;}
     if(!commonDesktop){commonDesktop=mountMacDesktop({root:$('#app'),workspaceHost:accountWorkspace(),nativeShortcuts:!!macKeyboard,onError:error=>toast(error.message),
       onImportedDraftClosed:()=>checkCaptureLinks(commonDesktop),
+      onDeviceTools:()=>openDeviceCapabilities(()=>{}),
+      onPluginsChanged:()=>void api('state').then(updateState).catch(()=>{}),
       onExpandQuickNote:native?async()=>{
         const result=await nativeRequest('window',{action:'expand'});
         if(!result?.ok)throw Error('The workspace window did not expand.');

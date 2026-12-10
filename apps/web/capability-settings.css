@@ -25,3 +25,46 @@
 .unified-link-result p{margin:4px 0}
 .unified-link-tools{margin:8px 0;padding-left:18px;font-size:13px;color:#536050}
 .unified-link-tools li{margin:3px 0}
+
+.desktop-workspace-dialog.mac-plugins-page > .desktop-workspace-content {
+ overflow:auto;
+}
+.unified-capability-settings.unified-capability-page {
+ width:min(100%,800px);
+ max-height:none;
+ margin:0 auto;
+ padding:28px clamp(16px,4vw,40px) 40px;
+ border:0;
+ border-radius:0;
+ background:transparent;
+ color:var(--mac-ink,#222327);
+ color-scheme:var(--mac-scheme,light);
+}
+.unified-capability-page h1 {
+ margin:0 0 16px;
+ font-size:24px;
+ letter-spacing:-.025em;
+}
+.unified-capability-page nav { flex-wrap:wrap; }
+.unified-capability-page :is(label,p,summary) { overflow-wrap:anywhere; }
+.unified-capability-page :is(p,.unified-meta,.unified-link-tools) { color:var(--mac-secondary,#61636c); }
+.unified-capability-page [role=status] { color:var(--mac-accent-ink,#2e553e); }
+.unified-capability-page :is(input:not([type=checkbox]),select,textarea,button) {
+ background:var(--mac-paper,#fff);
+ border-color:var(--mac-line,#dedee3);
+ color:var(--mac-ink,#222327);
+}
+.unified-capability-page :is(button[aria-pressed=true],button[type=submit],.unified-app-mark,.unified-app-auth) {
+ background:var(--mac-accent-wash,#e6eee8);
+ color:var(--mac-accent-ink,#2e553e);
+}
+.unified-capability-page :is(.unified-app-row,.unified-link-import,.unified-link-result,details,.unified-tool,.unified-skill) {
+ border-color:var(--mac-line,#dedee3);
+}
+.unified-capability-page .unified-scope:not([hidden]) {
+ display:flex;
+ flex-wrap:wrap;
+ align-items:end;
+ column-gap:16px;
+}
+.unified-capability-page .unified-scope label { min-width:min(185px,100%); }

@@ -86,9 +86,11 @@ function mountDesktopApplication({root,host}){
    <button type="button" class="mac-composer-close icon-button" aria-label="Close editor" title="Close editor">${icon('close',14)}</button>
    <div data-desktop-capture></div>${writingReferencesEntry}
   </section><div data-mac-outbox></div>`:'<div data-desktop-capture></div>'+writingReferencesEntry}
- </div>${mac?'<div data-mac-notes-scroll><div class="feed-column">':''}<div data-desktop-notes></div></div>${mac?'</div>':''}</section><section class="desktop-account-page" data-desktop-page hidden></section><section class="desktop-library" aria-label="Library" data-desktop-library hidden></section><section class="desktop-places" aria-label="Places" data-desktop-places hidden></section><section class="desktop-panels" aria-label="Spaces" data-desktop-panels hidden></section>${mac?'<section class="desktop-local-pane" data-desktop-local-pane hidden></section>':''}<div data-card-discussion-slot></div></div></main><p class="desktop-app-status" data-desktop-status role="status"></p>`;
+ </div>${mac?'<div data-mac-notes-scroll><div class="feed-column">':''}<div data-desktop-notes></div></div>${mac?'</div>':''}</section><section class="desktop-account-page" data-desktop-page hidden></section><section class="desktop-library" aria-label="Library" data-desktop-library hidden></section><section class="desktop-places" aria-label="Places" data-desktop-places hidden></section><section class="desktop-panels" aria-label="Spaces" data-desktop-panels hidden></section>${mac?'<section class="desktop-local-pane" data-desktop-local-pane hidden></section><section class="desktop-workspace-page" data-desktop-workspace-page hidden></section>':''}<div data-card-discussion-slot></div></div></main><p class="desktop-app-status" data-desktop-status role="status"></p>`;
  const shell=root.querySelector('.shell'),notesPane=root.querySelector('.records-pane'),pageRoot=root.querySelector('[data-desktop-page]'),libraryRoot=root.querySelector('[data-desktop-library]'),nav=root.querySelector('[data-desktop-navigation]'),contacts=root.querySelector('[data-desktop-contacts]');
  const localPane=root.querySelector('[data-desktop-local-pane]');
+ const workspaceMount=root.querySelector('[data-desktop-workspace-page]');
+ const pluginsAvailable=()=>mac&&host.capabilities?.()?.unified_capabilities===true;
  const notesScroll=notesPane.querySelector('[data-mac-notes-scroll]');
  const layout=createSidebarLayout({getIdentity:()=>owner,defaultWidth:mac?220:252});layout.attach(shell);
  const trash=createRecordTrash({request:host.request,getOwner:host.getIdentity,onDeleted:id=>notes.remove(id),onRestored:()=>notes.restored(),onError:report});
@@ -281,7 +283,7 @@ function mountDesktopApplication({root,host}){
 
  capture.setAgents(host.captureAgents?.(agents)||[]);
  const tags=createTagNavigation({getOwner:()=>owner,getQuery:()=>notes.snapshot().query,icon,escape:esc,request:path=>{if(path!=='records/tags')throw Error('Choose a tag operation.');return host.request('/tags');},onSelect:async path=>{await navigate('notes');await notes.selectTag(path);layout.dismiss();},onChange:()=>renderNavigation()});
- const workspaceOptions={capturePreferences,request:host.request,assetURL:host.assetURL,readLocalOriginal:host.readLocalOriginal,saveLocalEdit:host.saveLocalEdit,readLocalChat:host.readLocalChat,getIdentity:host.getIdentity,drafts:host.drafts,readPastedImage:host.readPastedImage,sharing:{shareNote:host.shareNote,shareMessages:host.shareMessages,copyText:host.copyText,exportFile:host.exportFile},onSaved:(receipt,item)=>{void notes.refresh();void host.onSaved?.(receipt,item);},onQueued:()=>{},onSignOut:host.onSignOut,onMoreSettings:host.onRecovery,onManageLocalAgents:mac&&host.onLocalWorkspace?()=>navigate('local'):undefined,onBrowseTags:path=>path?tags.select(path):tags.toggle(),onNotes:()=>navigate('notes'),onContinueInConversation:detail=>open('conversation',detail),openExternal:host.openExternal,deviceSettings:host.deviceSettings,linkProvider:host.linkProvider,scheduleReminder:host.platformActions?.scheduleReminder,cancelReminder:host.platformActions?.cancelReminder,getLocation:host.platformActions?.getLocation,liveCaptions:host.liveCaptions,capabilities:host.capabilities,source:host.source,presentation:'desktop',hostNavigation:true,getCardMount:()=>shell.querySelector('[data-card-discussion-slot]'),onViewChange:view=>{if(!current())return;workspacePage=view?.mode==='page'?view.kind:null;renderPage();renderNavigation();}};
+ const workspaceOptions={capturePreferences,request:host.request,assetURL:host.assetURL,readLocalOriginal:host.readLocalOriginal,saveLocalEdit:host.saveLocalEdit,readLocalChat:host.readLocalChat,getIdentity:host.getIdentity,drafts:host.drafts,readPastedImage:host.readPastedImage,sharing:{shareNote:host.shareNote,shareMessages:host.shareMessages,copyText:host.copyText,exportFile:host.exportFile},onSaved:(receipt,item)=>{void notes.refresh();void host.onSaved?.(receipt,item);},onQueued:()=>{},onSignOut:host.onSignOut,onMoreSettings:host.onRecovery,onManageLocalAgents:mac&&host.onLocalWorkspace?()=>navigate('local'):undefined,onBrowseTags:path=>path?tags.select(path):tags.toggle(),onNotes:()=>navigate('notes'),onContinueInConversation:detail=>open('conversation',detail),openExternal:host.openExternal,deviceSettings:host.deviceSettings,linkProvider:host.linkProvider,scheduleReminder:host.platformActions?.scheduleReminder,cancelReminder:host.platformActions?.cancelReminder,getLocation:host.platformActions?.getLocation,liveCaptions:host.liveCaptions,capabilities:host.capabilities,source:host.source,presentation:'desktop',hostNavigation:true,getCardMount:()=>shell.querySelector('[data-card-discussion-slot]'),getPageMount:()=>workspaceMount,onPlugins:mac?detail=>navigate('plugins',detail):undefined,onDeviceTools:host.onDeviceTools,onPluginsChanged:host.onPluginsChanged,onViewChange:view=>{if(!current())return;workspacePage=view?.mode==='page'?view.kind:null;renderPage();renderNavigation();}};
  workspace=createDesktopWorkspace(workspaceOptions);
  const panelsRoot=root.querySelector('[data-desktop-panels]');
  const panelsAvailable=()=>host.capabilities?.()?.spaces_panel===true;
@@ -304,6 +306,7 @@ function mountDesktopApplication({root,host}){
   notesPane.hidden=!showNotes&&(page!=='notes'||!!workspacePage);
   pageRoot.hidden=showNotes||page!=='trash'||!!workspacePage;
   if(localPane)localPane.hidden=showNotes||page!=='local-pane'||!!workspacePage;
+  if(workspaceMount)workspaceMount.hidden=showNotes||!['agent','plugins'].includes(workspacePage);
   notesRefresh?.updateVisibility(!notesPane.hidden&&!quickNote&&!chatNotesSearch);
   if(notesPane.hidden){notes.closeFilters();if(!notesWereHidden)notes.closeDrafts();}
   else if(notesWereHidden&&!quickNote){refreshVisibleNotes();void notes.refreshWork({force:true});}
@@ -313,9 +316,8 @@ function mountDesktopApplication({root,host}){
   if(!nav.children.length){
    const destinations=[
     ['capture','Write a note','edit'],
-    ['conversation','Chat','conversation'],
     ['agent','Agents','agents'],
-    ['settings','Settings','settings'],
+    ...(!mac?[['settings','Settings','settings']]:[]),
     ['trash','Trash','trash'],
     ...(host.onRecovery?[['recovery','Data on this device','records']]:[]),
     ...(host.onLocalWorkspace?[['local','On this Mac','laptop'],['local-notes','Local notes','records']]:[]),
@@ -326,9 +328,16 @@ function mountDesktopApplication({root,host}){
     desktopNavItem({id:'sidebar-nav-library',label:'Library',symbol:icon('library',18),attributes:'data-desktop-route="library"'})+
     desktopNavItem({id:'sidebar-nav-spaces',label:'Spaces',symbol:icon('spaces',18),attributes:'data-desktop-route="spaces"'})+
     desktopNavItem({id:'sidebar-nav-tags',label:'Tags',symbol:icon('hash',18),attributes:'data-desktop-route="tags"'})+
+    (mac?desktopNavItem({id:'sidebar-nav-plugins',label:'Plugins',symbol:icon('plugins',18),attributes:'data-desktop-route="plugins"'}):'')+
     '<div data-desktop-tag-directory></div>'+desktopMoreMenu(destinations);
   }
   const noteButton=nav.querySelector('#sidebar-nav-records');noteButton.classList.toggle('selected',page==='notes'&&!workspacePage);noteButton.setAttribute('aria-current',page==='notes'&&!workspacePage?'page':'false');const conversationButton=nav.querySelector('#sidebar-nav-conversation'),chatSelected=workspacePage==='conversation'||page==='local-pane'&&!workspacePage&&!!localPane?.querySelector('.agent-chat');conversationButton.classList.toggle('selected',chatSelected);conversationButton.setAttribute('aria-current',chatSelected?'page':'false');nav.querySelector('#sidebar-nav-tags').setAttribute('aria-expanded',String(tags.state.open));
+  const pluginsButton=nav.querySelector('#sidebar-nav-plugins');
+  if(pluginsButton){
+   pluginsButton.hidden=!pluginsAvailable();
+   pluginsButton.classList.toggle('selected',workspacePage==='plugins');
+   pluginsButton.setAttribute('aria-current',workspacePage==='plugins'?'page':'false');
+  }
   const libraryButton=nav.querySelector('#sidebar-nav-library'),librarySelected=page==='library'&&!workspacePage;
   libraryButton.hidden=!libraryAvailable();
   libraryButton.classList.toggle('selected',librarySelected);
@@ -371,6 +380,7 @@ function mountDesktopApplication({root,host}){
  }
  async function open(kind,detail={}){if(kind==='library'||kind==='spaces'||kind==='places')return navigate(kind,detail);closeMore();const serial=++navigationSerial;if(!current())return;try{if(chatNotesSearch&&!await prepareChatNotesSearch())return;if(!current()||serial!==navigationSerial)return;if(kind==='agent'||kind==='conversation'&&!detail.card&&!detail.askNotes)await capture.prepareClose();if(page==='local-pane')await host.prepareLocalPane?.();if(!current()||serial!==navigationSerial)return;const opened=await workspace.open(kind,detail);if(current()&&serial===navigationSerial){if(kind==='conversation'&&page==='local-pane'){page='notes';renderPage();renderNavigation();}layout.dismiss();return opened;}}catch(error){if(current()&&serial===navigationSerial)report(error);}}
  async function navigate(next,detail={}){
+  if(next==='plugins'&&(!pluginsAvailable()||workspacePage==='plugins'&&!detail.agentId))return;
   if(next==='library'&&!libraryAvailable()||next==='spaces'&&!panelsAvailable()||next==='places'&&!placesAvailable())return;
   closeMore();
   const local=next==='local'||next==='local-notes';
@@ -384,7 +394,7 @@ function mountDesktopApplication({root,host}){
   const closed=await workspace.close();if(!closed||!current()||serial!==navigationSerial)return;trash.close();if(page==='local-pane'&&!local)page='notes';if(page==='library'&&next!=='library'){library.close();page='notes';}if(page==='spaces'&&next!=='spaces'){panels.close();page='notes';}if(page==='places'&&next!=='places'){places.close();page='notes';}if(['notes','trash','library','spaces','places'].includes(next))page=next;
   renderPage();
   if(next==='notes'){if(detail.gettingStarted)notes.clearScope();}else if(next==='library')library.open(detail);else if(next==='spaces')panels.open();else if(next==='places')places.open();else if(next==='trash')await trash.open({root:pageRoot});else if(local){await host.onLocalWorkspace?.({...detail,archive:next==='local-notes',isCurrent:()=>current()&&serial===navigationSerial,
-   mount:()=>{page='local-pane';renderPage();layout.dismiss();return localPane;}});if(current()&&serial===navigationSerial)renderNavigation();return;}else if(next==='recovery')await host.onRecovery?.();else if(next==='tags'){page='notes';tags.toggle();}else {await workspace.open(next,next==='conversation'&&host.source==='web'?{resumeRecent:recentConversation}:undefined);if(!current()||serial!==navigationSerial)return;}
+   mount:()=>{page='local-pane';renderPage();layout.dismiss();return localPane;}});if(current()&&serial===navigationSerial)renderNavigation();return;}else if(next==='recovery')await host.onRecovery?.();else if(next==='tags'){page='notes';tags.toggle();}else {await workspace.open(next,next==='conversation'&&host.source==='web'?{resumeRecent:recentConversation}:detail);if(!current()||serial!==navigationSerial)return;}
   if(current()&&serial===navigationSerial){renderPage();renderNavigation();layout.dismiss();}
   }catch(error){if(current()&&serial===navigationSerial)throw error;}
  }

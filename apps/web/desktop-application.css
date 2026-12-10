@@ -127,7 +127,7 @@
 }
 :is(#app,#application).common-desktop-root .account-row-status::before { content:"·"; margin-inline-end:5px; }
 :is(#app,#application).common-desktop-root .account-caret { flex:none; color:var(--secondary); }
-:is(#app,#application).common-desktop-root .shell[data-sidebar-state=rail] :is(#sidebar-nav-conversation,.account-row-copy,.desktop-more > summary > span) { display:none; }
+:is(#app,#application).common-desktop-root .shell[data-sidebar-state=rail] :is(.account-row-copy,.desktop-more > summary > span) { display:none; }
 :is(#app,#application).common-desktop-root .shell[data-sidebar-state=rail] :is(.account-row,.desktop-more > summary) {
   justify-content:center;
   padding-inline:0;

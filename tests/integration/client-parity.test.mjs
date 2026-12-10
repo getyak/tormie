@@ -90,6 +90,7 @@ test('synthetic integrated Web ↔ Mac account workspace acceptance ('+engineNam
   async function commonPage(page,kind){
     await close(page);
     if(kind==='settings')await page.locator('.account-row[data-desktop-route="settings"]').click();
+    else if(kind==='conversation')await page.locator('#sidebar-nav-conversation').click();
     else {const menu=page.locator('.desktop-more');if(await menu.getAttribute('open')===null)await menu.locator('summary').click();await menu.locator('[data-desktop-route="'+kind+'"]').click();}
     await common(page).waitFor();await page.waitForFunction(()=>document.querySelector('.desktop-workspace-dialog')?.getAttribute('aria-busy')==='false');
   }
@@ -97,7 +98,7 @@ test('synthetic integrated Web ↔ Mac account workspace acceptance ('+engineNam
   await step('shipping entrypoints sign in to the same synthetic UUID and expose common workspace navigation',async()=>{
     await web.goto(origin,{waitUntil:'domcontentloaded'});await web.locator('#authEmail').fill(accounts[0].user.email);await web.locator('#authPassword').fill('synthetic-password');await web.locator('#authSubmit').click();await web.locator('#captureForm').waitFor({state:'attached'});await web.locator('[data-card-nav="records"]').waitFor();
     await mac.goto(helperURL,{waitUntil:'domcontentloaded'});await mac.locator('#auth-email').fill(accounts[0].user.email);await mac.locator('#auth-password').fill('synthetic-password');await mac.locator('#sign-in-form button[type="submit"]').click();await mac.locator('#sidebar-more-toggle').waitFor();
-    for(const page of [web,mac]){await commonPage(page,'settings');await common(page).getByText(accounts[0].user.email,{exact:true}).first().waitFor();await common(page).getByRole('button',{name:'Advanced',exact:true}).click();assert.ok((await visible(page)).includes(accounts[0].user.id));assert.deepEqual(await page.locator('.sidebar [id^=sidebar-nav-]:visible > span:first-of-type').allTextContents(),['Notes','Places','Chat','Library','Spaces','Tags']);await close(page);}
+    for(const page of [web,mac]){await commonPage(page,'settings');await common(page).getByText(accounts[0].user.email,{exact:true}).first().waitFor();await common(page).getByRole('button',{name:'Advanced',exact:true}).click();assert.ok((await visible(page)).includes(accounts[0].user.id));assert.deepEqual(await page.locator('.sidebar [id^=sidebar-nav-]:visible > span:first-of-type').allTextContents(),['Notes','Places','Chat','Library','Spaces','Tags',...(page===mac?['Plugins']:[])]);await close(page);}
     const status=await mac.request.get(helperURL+'/api/account/status');assert.equal((await status.json()).account.userId,accounts[0].user.id);
   });
   const noteWriter = page => page.locator('[data-capture-ready][data-editor-ready=true]');

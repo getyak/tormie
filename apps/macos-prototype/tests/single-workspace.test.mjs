@@ -108,6 +108,13 @@ test('Notes Ask AI and Chat share the mounted composer, saved turn order and Mac
  const firstRow=page.locator(`[data-message-id="${first.id}"]`);
  assert.match(await firstRow.evaluate(row=>row.nextElementSibling.textContent),/Reply interrupted/);
 
+ await input.fill('Draft retained from Agent settings.');
+ await page.getByRole('button',{name:'Open Tormie Agent space',exact:true}).click();
+ const inspector=page.locator('.mac-agent-inspector');
+ await inspector.getByRole('button',{name:'Back to Chat',exact:true}).click();
+ assert.equal(await input.evaluate(node=>node===window.originalComposer),true);
+ assert.equal(await input.inputValue(),'Draft retained from Agent settings.');
+
  await page.getByText('More',{exact:true}).click();
  await page.getByRole('menuitem',{name:'Agents',exact:true}).click();
  await page.getByRole('button',{name:'Configure Mac Agents',exact:true}).click();
@@ -116,4 +123,120 @@ test('Notes Ask AI and Chat share the mounted composer, saved turn order and Mac
  await page.getByText('Synthetic reply from Tormie',{exact:true}).waitFor();
  assert.equal(await page.getByRole('combobox',{name:'Choose responder'}).inputValue(),'tormie');
  assert.equal(mutations.some(path=>/^\/api\/agents\/[^/]+\/chat$/.test(path)),false);
+});
+
+test('Mac sidebar and Agent settings open the same Plugins page with reviewed access for the selected Agent', async t => {
+ const engine=process.env.TORMIE_TEST_BROWSER==='webkit'?webkit:chromium;
+ const capabilities={desktop_application:true,shared_agent_conversation:true,unified_capabilities:true,ai:true};
+ const {page,errors}=await fixture(t,engine,{signedIn:true,native:true,desktop:true,openCapture:false,capabilities});
+ const macID='20000000-0000-4000-8000-000000000001';
+ const agents=[
+  {id:'tormie',name:'Tormie',location:'cloud',status:'available'},
+  {id:macID,name:'Synthetic Codex',kind:'codex',location:'mac',status:'online',host_name:'Test Mac'},
+ ];
+ const empty={connections:[],skills:[],links:[]};
+ const catalog={agents,skills:[],connections:[],links:[]};
+ const reads=[],writes=[];
+ const reply=(route,json)=>route.fulfill({json});
+ await page.route('**/api/shared/**',async route=>{
+  const request=route.request(),method=request.method(),path=new URL(request.url()).pathname.replace('/api/shared','');
+  if(path==='/conversation-agents')return reply(route,{agents});
+  if(path==='/connection-presets')return reply(route,{presets:[]});
+  if(path==='/connections'&&method==='GET')return reply(route,{connections:[]});
+  if(path==='/capability-library')return reply(route,{library:catalog});
+  if(path==='/workspace-setup')return reply(route,{revision:1,setup:empty});
+  if(path===`/agents/${macID}/capabilities`){
+   if(method==='PATCH'){
+    writes.push({path,body:request.postDataJSON()});
+    return reply(route,{revision:4,mode:'custom',setup:writes.at(-1).body.setup});
+   }
+   reads.push(path);
+   return reply(route,{revision:3,mode:'custom',setup:empty});
+  }
+  if(path.endsWith('/space')){
+   const agent=agents.find(item=>path.includes('/'+item.id+'/'));
+   if(agent)return reply(route,{space:{version:1,prompt:'',soul:'',profile:{name:agent.name,pose:'idle'},memory:[],skills:[],links:[]},
+    runtime:{location:agent.location,configured:true,provider:agent.kind||'cloud',...(agent.location==='mac'?{model:'Synthetic model',editable_fields:['profile.name','prompt']}:{})}});
+  }
+  if(path==='/connections'&&method==='POST'){
+   writes.push({path,body:request.postDataJSON()});
+   const connection={id:'synthetic-mcp',name:'Synthetic library',location:'remote',status:'connected',tools:[{name:'lookup',description:'Look up a synthetic record',schemaHash:'synthetic-schema'}]};
+   catalog.connections.push(connection);
+   return reply(route,{connection});
+  }
+  if(path==='/skills'&&method==='POST'){
+   writes.push({path,body:request.postDataJSON()});
+   const skill={...writes.at(-1).body,id:'synthetic-skill',version:1,hash:'synthetic-skill-hash'};
+   catalog.skills.push(skill);
+   return reply(route,{skill});
+  }
+  return route.fallback();
+ });
+
+ await page.locator('#sidebar-nav-records').evaluate(node=>{window.settingsNotesButton=node;});
+ const sidebarPlugins=page.locator('#sidebar-nav-plugins');
+ const plugins=page.getByRole('region',{name:'Plugins',exact:true});
+ await sidebarPlugins.click();
+ await plugins.getByRole('heading',{name:'Plugins',exact:true}).waitFor();
+ await plugins.getByRole('button',{name:'Connect Apps',exact:true,pressed:true}).waitFor();
+ assert.equal(await sidebarPlugins.getAttribute('aria-current'),'page');
+ await page.getByText('More',{exact:true}).click();
+ assert.equal(await page.getByRole('menuitem',{name:'Chat',exact:true}).count(),0);
+ assert.equal(await page.getByRole('menuitem',{name:'Settings',exact:true}).count(),0);
+ assert.equal(await page.locator('#sidebar-nav-conversation').count(),1);
+ await page.getByRole('menuitem',{name:'Agents',exact:true}).click();
+ const settings=page.getByRole('region',{name:'Agent settings',exact:true});
+ await settings.getByRole('heading',{name:'Tormie',exact:true}).waitFor();
+ assert.equal(await settings.evaluate(node=>node.matches(':modal')),false);
+ assert.equal(await page.getByRole('region',{name:'Notes',exact:true}).isVisible(),false);
+ await settings.getByRole('button',{name:/Inspect Synthetic Codex/}).click();
+ await settings.getByText('Synthetic model',{exact:true}).waitFor();
+
+ assert.equal(await settings.getByRole('button',{name:'Connectors',exact:true}).count(),0);
+ assert.equal(await settings.getByRole('button',{name:'Skills',exact:true}).count(),0);
+ await page.setViewportSize({width:500,height:620});
+ const chooser=settings.getByRole('combobox',{name:'Choose Agent',exact:true});
+ await chooser.waitFor();
+ assert.equal(await chooser.inputValue(),macID);
+ assert.equal(await settings.evaluate(node=>node.scrollWidth<=node.clientWidth),true);
+ await page.setViewportSize({width:1200,height:820});
+
+ await settings.getByRole('button',{name:'Plugins',exact:true}).click();
+ await plugins.getByRole('combobox',{name:'Configure',exact:true}).waitFor();
+ assert.equal(await plugins.getByRole('combobox',{name:'Configure',exact:true}).inputValue(),macID);
+ assert.equal(await plugins.getByRole('button',{name:'Connections',exact:true,pressed:true}).count(),1);
+ await settings.waitFor({state:'hidden'});
+ await plugins.getByText('Add a remote MCP connection',{exact:true}).click();
+ await plugins.getByLabel('Service name',{exact:true}).fill('Synthetic library');
+ await plugins.getByLabel('HTTPS endpoint',{exact:true}).fill('https://mcp.example.invalid/mcp');
+ await plugins.getByRole('button',{name:'Connect service',exact:true}).click();
+ await plugins.getByText('Connection verified. Choose its tools in this setup.',{exact:true}).waitFor();
+ await plugins.locator('[data-connection="synthetic-mcp"] > summary').click();
+ await plugins.getByRole('checkbox',{name:'Look up a synthetic record',exact:true}).check();
+
+ await plugins.getByRole('button',{name:'Skills',exact:true}).click();
+ await plugins.getByText('Add a shared Skill',{exact:true}).click();
+ const editor=plugins.locator('#unified-skill-create');
+ await editor.getByLabel('Name',{exact:true}).fill('Synthetic reading Skill');
+ await editor.getByLabel('Instructions',{exact:true}).fill('Summarize the given synthetic note.');
+ await editor.getByRole('checkbox',{name:'I reviewed the instructions, dependencies and all package files'}).check();
+ await editor.getByRole('button',{name:'Save Skill',exact:true}).click();
+ await plugins.getByRole('checkbox',{name:'Synthetic reading Skill',exact:true}).check();
+ await plugins.getByRole('checkbox',{name:'I reviewed the access and selected Agents'}).check();
+ await plugins.getByRole('button',{name:'Apply to Agent',exact:true}).click();
+ await plugins.getByText('Agent setup saved. New access applies on the next send.',{exact:true}).waitFor();
+ assert.deepEqual(reads,[`/agents/${macID}/capabilities`]);
+ assert.deepEqual(writes.map(write=>write.path),['/connections','/skills',`/agents/${macID}/capabilities`]);
+ assert.deepEqual(writes.at(-1).body,{expected_revision:3,mode:'custom',setup:{
+  connections:[{id:'synthetic-mcp',tools:['lookup'],autoApprovedTools:[],schemaHashes:{lookup:'synthetic-schema'}}],
+  skills:[{id:'synthetic-skill',version:1}],links:[],
+ }});
+ assert.equal(await page.locator('dialog:modal').count(),0);
+ await page.setViewportSize({width:500,height:620});
+ assert.equal(await plugins.evaluate(node=>node.scrollWidth<=node.clientWidth),true);
+ await page.setViewportSize({width:1200,height:820});
+ await page.locator('#sidebar-nav-records').click();
+ await plugins.waitFor({state:'hidden'});
+ assert.equal(await page.locator('#sidebar-nav-records').evaluate(node=>node===window.settingsNotesButton),true);
+ assert.deepEqual(errors,[]);
 });

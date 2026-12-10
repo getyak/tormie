@@ -171,7 +171,7 @@ for(const engine of [chromium,webkit]){
   assert.equal(await composer.inputValue(),'Synthetic draft retained during navigation');
  });
 
- test(`${engine.name()}: both Chat entrances open Main and preserve the Notes scope and side-chat draft`,async t=>{
+ test(`${engine.name()}: the Chat sidebar opens Main and preserves the Notes scope and side-chat draft`,async t=>{
   const f=await fixture(t,engine);await f.ready();
   const {page,app,user}=f;
   for(let index=0;index<30;index++)app.store.createRecord(user.id,{text:`Synthetic navigation note ${index} #Navigation`},randomUUID());
@@ -221,8 +221,7 @@ for(const engine of [chromium,webkit]){
   assert.equal(await scope.innerText(),activeTag);
   assert.equal(await feed.evaluate(node=>node.scrollTop),scroll);
   assert.equal(await page.locator('#sidebar-nav-records').getAttribute('aria-current'),'page');
-  await page.locator('#sidebar-more-toggle').click();
-  await page.getByRole('menuitem',{name:'Chat',exact:true}).click();
+  await sidebar.click();
   await dialog.getByRole('heading',{name:'With Tormie',exact:true}).waitFor();
   await dialog.getByRole('button',{name:'Side chats',exact:true}).click();
   await dialog.locator('.conversation-directory').getByRole('button',{name:topic.title,exact:true}).click();

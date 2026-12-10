@@ -7,7 +7,7 @@ export function createDeviceCapabilities({request,getState,onState,onBack}){
  const current=()=>dialog?.open&&key()===identity;
  const connections=()=>getState().library.connections.filter(row=>!row.accountOwned&&!['cards','history'].includes(row.kind));
  const agents=()=>getState().agents.filter(agent=>['pi','codex','claude'].includes(agent.kind));
- async function mutate(work){busy=true;render();try{const state=await work();if(!current())return;onState(state);notice='Saved on this Mac. Account tool selection is managed in Connections & Skills.';}catch(error){if(current())notice=error.message;}finally{busy=false;if(current())render();}}
+ async function mutate(work){busy=true;render();try{const state=await work();if(!current())return;onState(state);notice='Saved on this Mac. Choose Agent access in Plugins.';}catch(error){if(current())notice=error.message;}finally{busy=false;if(current())render();}}
  function render(){
   if(!dialog||!current())return;
   const displayedConnections=connections(),displayedAgents=agents();

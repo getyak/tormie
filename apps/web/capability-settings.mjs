@@ -11,14 +11,14 @@ const safePath=path=>typeof path==='string'&&path.length<=240&&!/[:%\\\x00-\x1f\
 const privateContent=text=>/\b(?:sk-(?:proj-)?[A-Za-z0-9_-]{16,}|Bearer\s+[A-Za-z0-9._~-]{16,})|(?:api[_-]?key|access[_-]?token|password|secret)\s*[:=]\s*["']?[^\s"']{12,}|\/(?:Users|home)\/[^\s/]+\/|[A-Z]:\\Users\\/i.test(text);
 
 /** One account-bound setup surface shared by Web and the Mac host. */
-export function createCapabilitySettings({request,getIdentity=()=>true,getServiceOrigin=()=>getIdentity()?.origin||location.origin,onChanged=()=>{},manageLocal,openExternal}){
+export function createCapabilitySettings({request,getIdentity=()=>true,getServiceOrigin=()=>getIdentity()?.origin||location.origin,onChanged=()=>{},manageLocal,openExternal,root}){
  let dialog,owner,library,workspace,target='workspace',selection,mode='custom',draft=empty(),busy=false,ready=false,revision=0,notice='',tab='connections',generation=0,disposed=false,watcher,conflict=false,editor=newEditor(),inspecting,preview,migrationReview;
  let linkImport=null,linkImportUrl='',linkImportLabel='',linkImportName='';
  let directory=null,accountConnections=[],directoryError='',advancedOpen=false,pendingAuthorization=null,appQuery='';
  const launchExternal=openExternal??(url=>window.open(url,'_blank','noopener,noreferrer'));
  const drafts=new Map(),versions=new Map(),expandedConnections=new Set(),saveReviews=new Map();
- function clear(){generation++;clearInterval(watcher);watcher=null;drafts.clear();versions.clear();saveReviews.clear();expandedConnections.clear();library=workspace=selection=null;draft=empty();editor=newEditor();preview=null;migrationReview=null;directory=null;accountConnections=[];directoryError='';advancedOpen=false;pendingAuthorization=null;appQuery='';linkImport=null;linkImportUrl='';linkImportLabel='';linkImportName='';ready=false;dialog?.close();dialog?.remove();dialog=null;}
- const current=()=>{const valid=!disposed&&owner===JSON.stringify(getIdentity())&&dialog?.open;if(!valid&&dialog&&owner!==JSON.stringify(getIdentity()))clear();return valid;};
+ function clear(){generation++;clearInterval(watcher);watcher=null;drafts.clear();versions.clear();saveReviews.clear();expandedConnections.clear();library=workspace=selection=null;draft=empty();editor=newEditor();preview=null;migrationReview=null;directory=null;accountConnections=[];directoryError='';advancedOpen=false;pendingAuthorization=null;appQuery='';linkImport=null;linkImportUrl='';linkImportLabel='';linkImportName='';ready=false;dialog?.close?.();dialog?.remove();dialog=null;}
+ const current=()=>{const valid=!disposed&&owner===JSON.stringify(getIdentity())&&(root?dialog?.isConnected:dialog?.open);if(!valid&&dialog&&owner!==JSON.stringify(getIdentity()))clear();return valid;};
  const call=async(path,options={})=>{if(!current())throw Error('The account changed. Reopen settings.');const activeDialog=dialog,value=await request(path,options);if(dialog!==activeDialog||!current())throw Error('The account changed. Reopen settings.');return value;};
  function status(value){notice=value;const node=dialog?.querySelector('[role="status"]');if(node)node.textContent=value;}
  const inheritedSetup=()=>selection?.mode==='workspace'?selection.setup:workspace?.setup||empty();
@@ -209,8 +209,10 @@ export function createCapabilitySettings({request,getIdentity=()=>true,getServic
    else if(attribute)focusSelector=`[${attribute}="${CSS.escape(active.getAttribute(attribute))}"]`;
   }
   const connectionId=active?.closest('[data-connection]')?.dataset.connection;
-  dialog.innerHTML=`<div class="unified-heading"><h2>Connections &amp; Skills</h2><button type="button" data-close aria-label="Close settings">Close</button></div><p role="status" aria-live="polite">${esc(notice)}</p>${conflict?'<button type="button" data-review-latest>Review latest saved setup</button>':''}${library?`<div ${tab==='apps'?'hidden':''}><label>Configure<select id="unified-target" aria-label="Configure" aria-disabled="${busy}"><option value="workspace">Workspace defaults</option>${list(library.agents).map(agent=>`<option value="${esc(agent.id)}">${esc(agent.name)}${agent.location==='mac'?' · Mac':''}</option>`).join('')}</select></label>${target!=='workspace'?`<label>Capability setup<select id="unified-mode" aria-label="Capability setup" aria-disabled="${busy}"><option value="workspace" ${mode==='workspace'?'selected':''}>Use workspace setup</option><option value="custom" ${mode==='custom'?'selected':''}>Customize for this Agent</option><option value="none" ${mode==='none'?'selected':''}>Conversation only</option></select></label>`:''}<p class="unified-summary">${mode==='none'&&target!=='workspace'?'Conversation only':count+(count===1?' tool · ':' tools · ')+list(setup.skills).length+' Skills'}${target!=='workspace'&&mode==='workspace'?' · Inherits workspace defaults':''}</p></div><nav aria-label="Capability sections">${['apps','connections','skills','links'].map(value=>`<button type="button" data-tab="${value}" aria-pressed="${tab===value}" aria-disabled="${busy}">${value==='apps'?'Connect Apps':value==='links'?'Reference links':value[0].toUpperCase()+value.slice(1)}</button>`).join('')}<button type="button" data-refresh ${busy?'disabled':''}>Refresh</button></nav>${linkImportSection()}<form id="unified-access" ${tab==='apps'?'hidden':''}><fieldset ${busy||inherited||!ready?'disabled':''}><div ${tab!=='connections'?'hidden':''}>${list(library.connections).map(connection=>connectionMarkup(connection,setup)).join('')}</div><div ${tab!=='skills'?'hidden':''}>${list(library.skills).map(skill=>skillMarkup(skill,setup)).join('')||'<p>No shared Skills yet.</p>'}</div><div ${tab!=='links'?'hidden':''}>${linksMarkup(setup)}</div></fieldset>${reviewMarkup()}<label><input name="reviewed" type="checkbox" required ${busy||!ready?'disabled':''}>I reviewed the access and selected Agents</label><button type="submit" ${busy||!ready?'disabled':''}>${target==='workspace'?'Save workspace setup':'Apply to Agent'}</button></form>${tab==='skills'?skillForm()+migrationMarkup('skills'):tab==='links'?migrationMarkup('links'):''}${tab==='apps'?appDirectory():''}${tab==='connections'?connectionForm()+(typeof manageLocal==='function'?'<button type="button" data-manage-local>Local capabilities on this Mac</button>':''):''}`:'<p>Loading account setup…</p>'}`;
-  dialog.querySelector('[data-close]').onclick=()=>dialog.close();
+  const heading=root?'<h1 tabindex="-1">Plugins</h1>':'<div class="unified-heading"><h2>Connections &amp; Skills</h2><button type="button" data-close aria-label="Close settings">Close</button></div>';
+  dialog.innerHTML=`${heading}<p role="status" aria-live="polite">${esc(notice)}</p>${conflict?'<button type="button" data-review-latest>Review latest saved setup</button>':''}${library?`<div class="unified-scope" ${tab==='apps'?'hidden':''}><label>Configure<select id="unified-target" aria-label="Configure" aria-disabled="${busy}"><option value="workspace">Workspace defaults</option>${list(library.agents).map(agent=>`<option value="${esc(agent.id)}">${esc(agent.name)}${agent.location==='mac'?' · Mac':''}</option>`).join('')}</select></label>${target!=='workspace'?`<label>Capability setup<select id="unified-mode" aria-label="Capability setup" aria-disabled="${busy}"><option value="workspace" ${mode==='workspace'?'selected':''}>Use workspace setup</option><option value="custom" ${mode==='custom'?'selected':''}>Customize for this Agent</option><option value="none" ${mode==='none'?'selected':''}>Conversation only</option></select></label>`:''}<p class="unified-summary">${mode==='none'&&target!=='workspace'?'Conversation only':count+(count===1?' tool · ':' tools · ')+list(setup.skills).length+' Skills'}${target!=='workspace'&&mode==='workspace'?' · Inherits workspace defaults':''}</p></div><nav aria-label="Capability sections">${['apps','connections','skills','links'].map(value=>`<button type="button" data-tab="${value}" aria-pressed="${tab===value}" aria-disabled="${busy}">${value==='apps'?'Connect Apps':value==='links'?'Reference links':value[0].toUpperCase()+value.slice(1)}</button>`).join('')}<button type="button" data-refresh ${busy?'disabled':''}>Refresh</button></nav>${linkImportSection()}<form id="unified-access" ${tab==='apps'?'hidden':''}><fieldset ${busy||inherited||!ready?'disabled':''}><div ${tab!=='connections'?'hidden':''}>${list(library.connections).map(connection=>connectionMarkup(connection,setup)).join('')}</div><div ${tab!=='skills'?'hidden':''}>${list(library.skills).map(skill=>skillMarkup(skill,setup)).join('')||'<p>No shared Skills yet.</p>'}</div><div ${tab!=='links'?'hidden':''}>${linksMarkup(setup)}</div></fieldset>${reviewMarkup()}<label><input name="reviewed" type="checkbox" required ${busy||!ready?'disabled':''}>I reviewed the access and selected Agents</label><button type="submit" ${busy||!ready?'disabled':''}>${target==='workspace'?'Save workspace setup':'Apply to Agent'}</button></form>${tab==='skills'?skillForm()+migrationMarkup('skills'):tab==='links'?migrationMarkup('links'):''}${tab==='apps'?appDirectory():''}${tab==='connections'?connectionForm()+(typeof manageLocal==='function'?'<button type="button" data-manage-local>Local capabilities on this Mac</button>':''):''}`:busy?'<p>Loading account setup…</p>':'<button type="button" data-retry-setup>Retry setup</button>'}`;
+  dialog.querySelector('[data-close]')?.addEventListener('click',()=>dialog.close());
+  dialog.querySelector('[data-retry-setup]')?.addEventListener('click',()=>void load());
   if(library){dialog.querySelector('#unified-target').value=target;bind();}
   if(focusSelector){
    const scope=connectionId?dialog.querySelector(`[data-connection="${CSS.escape(connectionId)}"]`):dialog;
@@ -236,7 +238,7 @@ export function createCapabilitySettings({request,getIdentity=()=>true,getServic
   for(const button of dialog.querySelectorAll('[data-manage-preset]'))button.onclick=()=>showExisting(Number(button.dataset.managePreset));
   dialog.querySelector('#unified-access').onsubmit=save;
   for(const input of dialog.querySelectorAll('[data-skill],[data-tool],[data-auto],[data-skill-version],[data-host-local]'))input.onchange=()=>{remember();render();};
-  dialog.querySelector('[data-manage-local]')?.addEventListener('click',()=>{remember();dialog.close();manageLocal();});
+  dialog.querySelector('[data-manage-local]')?.addEventListener('click',()=>{remember();if(!root)dialog.close();manageLocal();});
   for(const button of dialog.querySelectorAll('[data-review-host]'))button.onclick=()=>{remember();const binding=draft.connections.find(row=>row.id===button.dataset.reviewHost),connection=library.connections.find(row=>row.id===button.dataset.reviewHost);saveReviews.clear();if(binding)Object.assign(binding,{catalogHash:connection.catalogHash,hostCatalogHash:connection.hostCatalogHash,hostCatalogRevision:connection.hostCatalogRevision});render();};
   const linkUrl=dialog.querySelector('#link-import-url');
   if(linkUrl)linkUrl.oninput=()=>{
@@ -394,12 +396,41 @@ export function createCapabilitySettings({request,getIdentity=()=>true,getServic
   }catch(error){if(dialog===activeDialog&&current())notice=error.message||'The connection save could not be confirmed.';}
   finally{if(dialog===activeDialog&&current()){busy=false;render();}}
  }
+ async function load(){
+  busy=true;notice='';render();
+  try{
+   const [catalog,defaults]=await Promise.all([call('/capability-library'),call('/workspace-setup')]);
+   if(!current())return;
+   library=catalog.library;workspace=defaults;
+   if(tab==='apps')await readDirectory();
+   if(current())await loadTarget();
+  }catch(error){
+   if(!current())return;
+   notice=error.status===404?'Unified setup is unavailable on this service. Existing access is kept.':error.message;
+   busy=false;render();
+  }
+ }
  return {
   async open({agentId,section}={}){
-   if(disposed)return;if(dialog?.open){dialog.focus();return;}clear();if(!getIdentity())return;owner=JSON.stringify(getIdentity());target=agentId||'workspace';mode='custom';tab=['apps','connections','skills','links'].includes(section)?section:'connections';notice='';busy=true;dialog=document.createElement('dialog');dialog.className='unified-capability-settings';dialog.setAttribute('aria-label','Connections & Skills');document.body.append(dialog);
-   if(!document.querySelector('link[data-unified-capability-style]')){const style=document.createElement('link');style.rel='stylesheet';style.href=new URL('./capability-settings.css',import.meta.url).href;style.dataset.unifiedCapabilityStyle='1';document.head.append(style);}
-   dialog.addEventListener('close',()=>{clearInterval(watcher);watcher=null;});dialog.showModal();render();watcher=setInterval(()=>{current();},150);
-   try{const [catalog,defaults]=await Promise.all([call('/capability-library'),call('/workspace-setup')]);library=catalog.library;workspace=defaults;if(tab==='apps')await readDirectory();await loadTarget();}catch(error){notice=error.status===404?'Unified setup is unavailable on this service. Existing access is kept.':error.message;if(current()){busy=false;render();}}
+   if(disposed)return;
+   if(dialog?.open){dialog.focus();return;}
+   clear();
+   if(!getIdentity())return;
+   owner=JSON.stringify(getIdentity());target=agentId||'workspace';mode='custom';
+   tab=['apps','connections','skills','links'].includes(section)?section:root&&!agentId?'apps':'connections';
+   dialog=document.createElement(root?'section':'dialog');dialog.className='unified-capability-settings';
+   if(root)dialog.classList.add('unified-capability-page');
+   else dialog.setAttribute('aria-label','Connections & Skills');
+   (root||document.body).append(dialog);
+   if(!document.querySelector('link[data-unified-capability-style]')){
+    const style=document.createElement('link');style.rel='stylesheet';style.href=new URL('./capability-settings.css',import.meta.url).href;
+    style.dataset.unifiedCapabilityStyle='1';document.head.append(style);
+   }
+   if(!root){
+    dialog.addEventListener('close',()=>{clearInterval(watcher);watcher=null;});
+    dialog.showModal();watcher=setInterval(()=>{current();},150);
+   }
+   await load();
   },
   dispose(){disposed=true;window.removeEventListener('focus',onBrowserFocus);clear();}
  };
