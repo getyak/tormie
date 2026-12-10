@@ -35,9 +35,28 @@ async function fixture(t) {
  const brokerFetch=async(url,init={})=>{
   const target=new URL(url);
   if(target.origin==='https://remote.synthetic.test')return fetch(remoteOrigin+target.pathname,init);
+  if(target.origin==='https://mcp.notion.com'){
+   if(target.pathname.startsWith('/.well-known/oauth-protected-resource'))return Response.json({
+    resource:target.origin+'/mcp',authorization_servers:[target.origin],
+   });
+   if(target.pathname.startsWith('/.well-known/oauth-authorization-server'))return Response.json({
+    issuer:target.origin,authorization_endpoint:target.origin+'/authorize',token_endpoint:target.origin+'/token',
+    registration_endpoint:target.origin+'/register',response_types_supported:['code'],
+    grant_types_supported:['authorization_code'],code_challenge_methods_supported:['S256'],
+    token_endpoint_auth_methods_supported:['none'],
+   });
+   if(target.pathname==='/register')return Response.json({
+    client_id:'synthetic-direct-client',redirect_uris:['https://tormie.example.test/api/v1/connections/oauth/callback'],
+   },{status:201});
+   if(target.pathname==='/mcp')return new Response(null,{status:401,headers:{
+    'WWW-Authenticate':'Bearer resource_metadata="https://mcp.notion.com/.well-known/oauth-protected-resource"',
+   }});
+   throw Error('Unexpected direct OAuth test endpoint');
+  }
   if(target.origin!=='https://nango.example.test')throw Error('Unexpected synthetic endpoint');
   if(target.pathname==='/connect/sessions'){
    const body=JSON.parse(init.body);state.sessions.push(body);
+   if(state.sessionUnavailable)return new Response(null,{status:502});
    return Response.json({data:{token:'synthetic-connect-session-token',connect_link:'https://connect.nango.example.test/?session_token=synthetic-connect-session-token',expires_at:new Date(Date.now()+600000).toISOString()}},{status:201});
   }
   if(target.pathname==='/connections'){
@@ -107,6 +126,35 @@ test('Nango connection waits for bound consent then discovers and executes throu
  assert.equal(f.state.calls,1);
  assert.ok(f.state.credentialReads>=3);
  assert.equal((await f.request('GET','/connections',undefined,f.peerToken)).body.connections.length,0);
+});
+
+test('a fresh official preset can start direct OAuth while Nango is down',async t=>{
+ const f=await fixture(t);
+ f.state.sessionUnavailable=true;
+ const added=await f.request('POST','/connections',{preset_id:'notion'});
+ assert.equal(added.status,201);
+ assert.equal(added.body.connection.status,'authorization_required');
+ assert.equal(added.body.connection.authorization_provider,undefined);
+ assert.deepEqual(added.body.connection.grants,[]);
+ assert.ok(added.body.authorization_url);
+ const handoff=new URL(added.body.authorization_url);
+ const redirect=await f.request('GET',handoff.pathname.slice('/api/v1'.length)+handoff.search);
+ assert.equal(redirect.status,302);
+ assert.equal(new URL(redirect.headers.Location).origin,'https://mcp.notion.com');
+
+ const custom=await f.request('POST','/connections',{name:'Custom OAuth',url:f.endpoint,auth:{type:'oauth'}});
+ assert.equal(custom.body.error.code,'nango_unavailable');
+});
+
+test('an existing official Nango session retains its authorization path',async t=>{
+ const f=await fixture(t);
+ const added=await f.request('POST','/connections',{preset_id:'notion'});
+ assert.equal(added.body.connection.authorization_provider,'nango');
+ f.state.sessionUnavailable=true;
+ const retry=await f.request('POST',`/connections/${added.body.connection.id}/connect`,{});
+ assert.equal(retry.body.connection.authorization_provider,'nango');
+ assert.equal(retry.body.authorization_url,added.body.authorization_url);
+ assert.equal(f.state.sessions.length,1);
 });
 
 test('Nango metadata from another account cannot connect or enable a tool',async t=>{

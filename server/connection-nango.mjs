@@ -1,5 +1,10 @@
 import { createCipheriv, createDecipheriv, createHmac, randomBytes, randomUUID } from 'node:crypto';
 import { fail, sha } from './store.mjs';
+import { connectionPresets } from './connection-catalog.mjs';
+
+const directOAuthPresets = new Map(connectionPresets()
+ .filter(preset=>preset.flow==='browser'&&preset.auth_type==='oauth'&&preset.url)
+ .map(preset=>[preset.id,preset.url]));
 
 // Nango owns persisted OAuth credentials. This module retains only encrypted
 // attempt/connection references and cleanup tombstones, including after erasure.
@@ -87,7 +92,21 @@ export function createNangoConnections({store,broker,encryptionKey,seal,unseal,p
    row=accountOwned(row.user_id,row.id);credentials={nango:{}};saved={};
   }
   if(!allowAuthorization)return {connection:view(accountOwned(row.user_id,row.id))};
-  const binding=await broker.createSession({user:row.user_id,connection_id:row.id,generation:row.generation,url:row.url,request_id:randomUUID(),signal});
+  let binding;
+  try {
+   binding=await broker.createSession({user:row.user_id,connection_id:row.id,generation:row.generation,url:row.url,request_id:randomUUID(),signal});
+  } catch(error) {
+   const unavailable=['nango_unavailable','nango_timeout'].includes(error.code);
+   const freshPreset=row.account_library===1&&row.status==='connecting'&&
+    row.auth_type==='oauth'&&directOAuthPresets.get(row.preset_id)===row.url&&
+    Object.keys(saved).length===0;
+   if(!unavailable||!freshPreset)throw error;
+   signal?.throwIfAborted();
+   // No broker session was handed to the browser. Start the standard direct
+   // OAuth flow for this exact service, preserving any other Nango connection.
+   persist(row,{},session);
+   return null;
+  }
   const state=randomBytes(32).toString('base64url');
   credentials={nango:{binding,initiator_hash:session.hash,state},authorization_url:binding.link};
   try{
