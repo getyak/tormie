@@ -39,13 +39,16 @@ for (const width of [1440, 390]) {
     const editor = page.getByRole('textbox', { name: 'New record', exact: true });
     const feed = page.getByRole('region', { name: 'Saved notes' });
     const find = page.getByRole('searchbox', { name: 'Search Notes' });
+    const writing = page.getByRole('button', { name: 'Ask Tormie', exact: true });
     const cards = feed.locator('[data-record]');
     await cards.nth(3).waitFor();
+    await writing.waitFor();
     await editor.fill('Synthetic draft still being written.');
     const editorBefore = await editor.boundingBox();
     await find.fill('帮我找一下关于北京旅行的笔记');
     await find.press('Enter');
     await page.waitForFunction(() => document.querySelectorAll('#saved-notes [data-record]').length === 3);
+    await writing.waitFor({ state: 'hidden' });
     assert.deepEqual(await editor.boundingBox(), editorBefore);
     assert.equal(await editor.evaluate(node => node.value ?? node.textContent), 'Synthetic draft still being written.');
     const first = feed.locator('[data-record="' + records[0].id + '"]');
@@ -105,6 +108,7 @@ for (const width of [1440, 390]) {
     await assistant.waitFor({ state: 'hidden' });
     await find.press('Escape');
     assert.equal(await find.inputValue(), '');
+    await writing.waitFor();
     assert.equal(await editor.evaluate(node => node.value ?? node.textContent), 'Synthetic draft still being written.');
     await title.click();
     await dates.getByRole('button', { name: 'Clear tag filter', exact: true }).click();
