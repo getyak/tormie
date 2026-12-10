@@ -1,5 +1,6 @@
 import {tagSpans} from './record-tags.mjs';
 import {hasSingleLineListItem} from './workspace-markdown.mjs';
+import {createWritingSelection, inlineMarkers, selectionTools, toggleBlock, toggleInline} from './writing-selection.mjs';
 
 const capturePlaceholder = 'What’s on your mind?';
 export const noteFormattingTools = [
@@ -246,6 +247,7 @@ export function createCaptureEditor({
     syncEmptyLine(current);
     paintTags(current);
     const value = read(); current.value = value; change(value);
+    current.selectionUI?.refresh();
     if (current.source) reportMode(current);
   }
   function selectionInfo(text = read()) {
@@ -313,6 +315,7 @@ export function createCaptureEditor({
     current.updating = false;
     current.value = value;
     paintTags(current);
+    current.selectionUI?.refresh();
     reportMode(current);
   }
   function activateLive(current) {
@@ -344,6 +347,7 @@ export function createCaptureEditor({
     const previous = session; session = undefined;
     if (!previous) return;
     previous.lineObserver?.disconnect();
+    previous.selectionUI?.dispose();
     if (highlightTags) globalThis.CSS?.highlights?.delete('tormie-capture-tags');
     const liveInput = editable(previous);
     previous.raw.value = '';
@@ -358,7 +362,7 @@ export function createCaptureEditor({
     try {
       current.live = new window.Vditor(current.surface, {
         mode: 'ir', value: '', lang: 'en_US', i18n: window.VditorI18n, cdn: '/vendor/vditor',
-        icon: '', toolbar: ['bold', 'list', 'ordered-list'], cache: { enable: false }, counter: { enable: false },
+        icon: '', toolbar: ['bold', 'italic', 'strike', 'list', 'ordered-list', 'quote'], cache: { enable: false }, counter: { enable: false },
         placeholder: '', height: 'auto', minHeight: 96,
         hint: { parse: false, emoji: {}, extend: [] }, link: { isOpen: false }, image: { isPreview: false },
         preview: { delay: 120, actions: [], hljs: { enable: false }, theme: { current: '', path: '' },
@@ -397,6 +401,10 @@ export function createCaptureEditor({
       host.append(raw, surface);
       const current = session = { ...identity, host, raw, surface, value, source: true, ready: false, updating: false };
       projectRaw(current, value);
+      current.selectionUI = createWritingSelection({
+        host, input: () => input(), source: () => !!current.source, tools: selectionTools,
+        onFormat: kind => insert(kind, true)
+      });
       raw.addEventListener('input', event => {
         if (current.updating) return;
         notify(current);
@@ -498,6 +506,7 @@ export function createCaptureEditor({
       }
     }
     if (current.scroll !== undefined && editable(current)) editable(current).parentElement.scrollTop = current.scroll;
+    current.selectionUI?.refresh();
   }
   function beforeRender() {
     if (!session || !owned(session)) return;
@@ -625,14 +634,62 @@ export function createCaptureEditor({
     else current.live.insertMD(String(value));
     notify(current); authoredInput(current,{inputType:'insertText'}); return read();
   }
-  function insert(kind) {
+  const liveFormats = {bold: 'bold', italic: 'italic', strike: 'strike', list: 'list', ordered: 'ordered-list', quote: 'quote'};
+  const sourceMarkers = inlineMarkers;
+  /**
+   * A block action can collapse the selection, and the caret may land after the
+   * block it just created. Keep that block selected so the bar stays and shows
+   * the action as applied.
+   */
+  function keepBlockSelected(input, kind) {
+    const selection = window.getSelection();
+    if (!selection || !selection.isCollapsed) return;
+    const selector = kind === 'quote' ? 'blockquote' : kind === 'list' ? 'ul' : kind === 'ordered' ? 'ol' : null;
+    if (!selector) return;
+    const node = selection.anchorNode, element = node?.nodeType === 1 ? node : node?.parentElement;
+    const inside = element?.closest(selector);
+    const caret = document.createRange();
+    caret.setStart(selection.anchorNode, selection.anchorOffset);
+    caret.collapse(true);
+    const blocks = [...input.querySelectorAll(selector)];
+    const block = inside && input.contains(inside) ? inside
+      : blocks.filter(candidate => {
+        const range = document.createRange();
+        range.selectNodeContents(candidate);
+        return range.compareBoundaryPoints(Range.START_TO_START, caret) <= 0;
+      }).at(-1) || blocks[0];
+    if (!block) return;
+    const range = document.createRange();
+    range.selectNodeContents(block);
+    selection.removeAllRanges();
+    selection.addRange(range);
+  }
+  function insert(kind, toggle = false) {
     const current = session; if (!current || !owned(current) || current.composing) return;
     focus();
     const selection = current.source ? current.raw.value.slice(current.raw.selectionStart, current.raw.selectionEnd) : current.live.getSelection();
-    if (['bold', 'list', 'ordered-list'].includes(kind) && !current.source) {
+    // The selection bar speaks 'ordered'; the note tools speak 'ordered-list'.
+    const action = kind === 'ordered-list' ? 'ordered' : kind;
+    if (!current.source && liveFormats[action]) {
       // Delegate cursor placement and toggling to the editor's own formatting action.
-      current.surface.querySelector('[data-type="' + kind + '"]').click();
-      notify(current); authoredInput(current,{inputType:kind === 'bold' ? 'formatBold' : 'format' + kind}); return;
+      const control = current.surface.querySelector('[data-type="' + liveFormats[action] + '"]');
+      if (control) {
+        const input = editable(current), before = window.getSelection();
+        const hadRange = toggle && !!input && !!before && !before.isCollapsed && input.contains(before.anchorNode);
+        control.click();
+        if (hadRange) keepBlockSelected(input, action);
+        notify(current); authoredInput(current,{inputType:kind === 'bold' ? 'formatBold' : 'format' + kind}); return;
+      }
+    }
+    // Only the selection bar toggles; the note tools keep their established action.
+    if (toggle && current.source && (sourceMarkers[action] || action === 'list' || action === 'ordered' || action === 'quote')) {
+      // Toggle the exact selected source so a second use removes the formatting.
+      const next = sourceMarkers[action]
+        ? toggleInline(current.raw.value, current.raw.selectionStart, current.raw.selectionEnd, sourceMarkers[action])
+        : toggleBlock(current.raw.value, current.raw.selectionStart, current.raw.selectionEnd, action);
+      if (!next || !replaceRaw(current, next.text, next.from, next.to)) return;
+      current.raw.setSelectionRange(next.start, next.end);
+      notify(current); authoredInput(current,{inputType:'format'+kind}); return;
     }
     if (kind === 'list' || kind === 'ordered-list') {
       const {value, selectionStart, selectionEnd} = current.raw;

@@ -11,7 +11,7 @@
   overflow:visible;
 }
 .inline-editor textarea { display:block; box-sizing:border-box; width:100%; min-height:54px; max-height:none; resize:none; overflow:hidden; border:0; outline:0; padding:0; margin:0; background:transparent; color:var(--ink); font:inherit; font-size:var(--writing-size,15px); line-height:var(--writing-leading,1.65); letter-spacing:normal; white-space:pre-wrap; }
-.inline-editor textarea::selection { background:#caecd6; }
+.inline-editor textarea::selection { background:var(--writing-selection, #caecd6); }
 .inline-edit-footer { display:flex; flex-wrap:wrap; align-items:center; gap:12px; margin-top:16px; padding-top:9px; padding-bottom:3px; background:var(--paper,#fff); }
 .inline-edit-tools { display:flex; align-items:center; gap:3px; margin-right:auto; }
 .inline-edit-tools button { display:grid; place-items:center; width:30px; height:30px; padding:5px; border:0; border-radius:7px; background:transparent; color:#818b7b; cursor:pointer; }

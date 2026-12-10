@@ -210,3 +210,106 @@
   caret-color: var(--accent, #425c48);
 }
 .capture-editor > textarea::placeholder { color: var(--writing-muted); }
+
+/* Selection follows the text, not the browser's block band. The custom
+   highlight paints exactly the selected runs; the native band is hidden only
+   while that highlight is registered. */
+:root {
+  --writing-selection: rgba(52, 120, 78, .2);
+  --writing-bar-surface: var(--mac-paper, #fff);
+  --writing-bar-line: var(--mac-line, #dde3dd);
+  --writing-bar-ink: var(--mac-ink, #373b35);
+  --writing-bar-hover: var(--mac-accent-wash, #e6eee8);
+  --writing-bar-active: var(--mac-accent-ink, #375a4b);
+  --writing-bar-focus: var(--mac-focus, #4e6d5b);
+  --writing-bar-shadow: var(--mac-float, 0 2px 6px #17192212, 0 12px 32px #17192216);
+}
+@media (prefers-color-scheme: dark) {
+  html.native {
+    --writing-selection: rgba(140, 183, 154, .34);
+  }
+}
+/* Only the run behind the text is tinted; the text keeps its own colour. */
+::highlight(tormie-writing-selection) {
+  background-color: var(--writing-selection);
+}
+.capture-editor { position: relative; }
+.capture-editor[data-writing-selection] :is(textarea, .vditor-reset)::selection,
+.capture-editor[data-writing-selection] .vditor-reset *::selection {
+  background: transparent;
+  color: inherit;
+}
+.capture-editor textarea::selection,
+.capture-live .vditor-reset::selection,
+.capture-live .vditor-reset *::selection { background: var(--writing-selection); }
+.capture-live .vditor-toolbar { display: none; }
+
+/* The source mirror repeats the textarea's metrics so the same highlight can
+   paint a plain textarea. It sits above the field so a filled background
+   cannot hide the highlight, its own text stays invisible and pointer events
+   fall through. It must remain selectable: WebKit paints no highlight inside
+   a user-select:none subtree. */
+.writing-source-mirror {
+  position: absolute;
+  z-index: 2;
+  margin: 0;
+  border: 0;
+  color: transparent;
+  pointer-events: none;
+  overflow: hidden;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+}
+.writing-source-mirror > div { margin: 0; padding: 0; white-space: pre-wrap; overflow-wrap: break-word; }
+.capture-editor > textarea { position: relative; z-index: 1; }
+
+.writing-format-bar {
+  position: fixed;
+  z-index: 60;
+  box-sizing: border-box;
+  display: flex;
+  flex-wrap: wrap;
+  width: max-content;
+  align-items: center;
+  gap: 2px;
+  padding: 4px;
+  border: 1px solid var(--writing-bar-line);
+  border-radius: 12px;
+  background: var(--writing-bar-surface);
+  color: var(--writing-bar-ink);
+  box-shadow: var(--writing-bar-shadow);
+  animation: writing-bar-in 120ms cubic-bezier(.2, 0, 0, 1);
+}
+.writing-format-bar[hidden] { display: none; }
+.writing-format-bar button {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+.writing-format-bar button:hover { background: var(--writing-bar-hover); color: var(--writing-bar-active); }
+.writing-format-bar button:active { background: var(--writing-bar-hover); }
+.writing-format-bar button[aria-pressed="true"] { background: var(--writing-bar-hover); color: var(--writing-bar-active); }
+.writing-format-bar button:focus-visible { outline: 2px solid var(--writing-bar-focus); outline-offset: 1px; }
+.writing-format-bar svg { width: 18px; height: 18px; }
+.writing-format-bar button[data-writing-format="list"] { position: relative; margin-inline-start: 8px; }
+.writing-format-bar button[data-writing-format="list"]::before {
+  content: "";
+  position: absolute;
+  inset-inline-start: -5px;
+  inset-block: 7px;
+  width: 1px;
+  background: var(--writing-bar-line);
+}
+@keyframes writing-bar-in {
+  from { opacity: 0; transform: translateY(2px); }
+  to { opacity: 1; transform: none; }
+}
+@media (prefers-reduced-motion: reduce) { .writing-format-bar { animation: none; } }
+
