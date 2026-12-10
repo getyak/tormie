@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {chromium,webkit} from 'playwright';
 import {fixture} from './helpers/mac-surface.mjs';
+import {connectionPresets} from '../../../server/connection-catalog.mjs';
 
 test('a signed-in Mac mounts the account workspace before remote capabilities arrive', async t => {
  const {page,state}=await fixture(t,chromium,{signedIn:true,native:true,openCapture:false});
@@ -141,8 +142,14 @@ test('Mac sidebar and Agent settings open the same Plugins page with reviewed ac
  await page.route('**/api/shared/**',async route=>{
   const request=route.request(),method=request.method(),path=new URL(request.url()).pathname.replace('/api/shared','');
   if(path==='/conversation-agents')return reply(route,{agents});
+  if(path==='/connection-catalog')return reply(route,{presets:connectionPresets({accountLibrary:true,gmailAvailable:true})});
   if(path==='/connection-presets')return reply(route,{presets:[]});
-  if(path==='/connections'&&method==='GET')return reply(route,{connections:[]});
+  if(path==='/connections'&&method==='GET')return reply(route,{connections:[
+   {id:'synthetic-context7',preset_id:'context7-public',status:'connected'},
+  ]});
+  if(path==='/link-import/preview'&&method==='POST')return reply(route,{preview:{
+   kind:'reference',label:'Synthetic reference',url:'https://example.invalid/skill',
+  }});
   if(path==='/capability-library')return reply(route,{library:catalog});
   if(path==='/workspace-setup')return reply(route,{revision:1,setup:empty});
   if(path===`/agents/${macID}/capabilities`){
@@ -179,6 +186,26 @@ test('Mac sidebar and Agent settings open the same Plugins page with reviewed ac
  await sidebarPlugins.click();
  await plugins.getByRole('heading',{name:'Plugins',exact:true}).waitFor();
  await plugins.getByRole('button',{name:'Connect Apps',exact:true,pressed:true}).waitFor();
+ await plugins.getByRole('heading',{name:'Context7 Docs',exact:true}).waitFor();
+ const context7=plugins.locator('article').filter({has:page.getByRole('heading',{name:'Context7 Docs',exact:true})});
+ await context7.getByText('Connected',{exact:true}).waitFor();
+ await context7.getByRole('button',{name:'Manage Context7 Docs',exact:true}).waitFor();
+ const notionMark=plugins.locator('img[src="/assets/plugins/notion.png"]');
+ await notionMark.evaluate(node=>node.decode());
+ const linkInput=plugins.getByRole('textbox',{name:'HTTPS URL',exact:true});
+ assert.equal(await linkInput.isVisible(),false);
+ await plugins.getByText('Add from link',{exact:true}).first().click();
+ await linkInput.fill('https://example.invalid/skill');
+ await plugins.getByRole('button',{name:'Preview',exact:true}).click();
+ await plugins.getByRole('button',{name:'Save as reference',exact:true}).waitFor();
+ await linkInput.press('Escape');
+ assert.equal(await linkInput.isVisible(),false);
+ const searchApps=plugins.getByRole('searchbox',{name:'Search apps'});
+ await searchApps.fill('github');
+ await plugins.getByRole('heading',{name:'GitHub',exact:true}).waitFor();
+ assert.equal(await plugins.getByRole('heading',{name:'Context7 Docs',exact:true}).isVisible(),false);
+ await searchApps.clear();
+ assert.equal(await plugins.getByRole('heading',{name:'GitHub',exact:true}).isVisible(),false);
  assert.equal(await sidebarPlugins.getAttribute('aria-current'),'page');
  await page.getByText('More',{exact:true}).click();
  assert.equal(await page.getByRole('menuitem',{name:'Chat',exact:true}).count(),0);

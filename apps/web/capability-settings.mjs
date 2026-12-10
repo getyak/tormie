@@ -1,4 +1,5 @@
 import {escapeHTML as esc} from './api.mjs';
+import {icon} from './desktop-icons.mjs';
 
 const list=value=>Array.isArray(value)?value:[];
 const empty=()=>({connections:[],skills:[],links:[]});
@@ -6,6 +7,7 @@ const bytes=value=>new TextEncoder().encode(value).length;
 const toolLabel=tool=>({tormie_notes_stats:'Count notes',tormie_notes_search:'Find notes',tormie_notes_list:'Browse notes',tormie_notes_read:'Read an original',tormie_notes_on_date:'Find by date',tormie_collection_save:'Save a reviewed collection'}[tool.name]||tool.description||tool.name);
 const requiredReview=tool=>tool.requiresConfirmation===true||tool.requires_confirmation===true||['gmail_send_message','tormie_collection_save'].includes(tool.name);
 const newEditor=()=>({name:'',description:'',instructions:'',requires:[],resources:[]});
+const appLogos=new Set(['notion','linear','github']);
 const setupControlAttributes=['data-tool','data-auto','data-skill','data-skill-version','data-host-local'];
 const safePath=path=>typeof path==='string'&&path.length<=240&&!/[:%\\\x00-\x1f\x7f]/.test(path)&&path.split('/').every(part=>part&&part!=='.'&&part!=='..');
 const privateContent=text=>/\b(?:sk-(?:proj-)?[A-Za-z0-9_-]{16,}|Bearer\s+[A-Za-z0-9._~-]{16,})|(?:api[_-]?key|access[_-]?token|password|secret)\s*[:=]\s*["']?[^\s"']{12,}|\/(?:Users|home)\/[^\s/]+\/|[A-Z]:\\Users\\/i.test(text);
@@ -41,7 +43,7 @@ export function createCapabilitySettings({request,getIdentity=()=>true,getServic
   }
   return {connections,skills:[...form.querySelectorAll('[data-skill]:checked')].map(input=>({id:input.dataset.skill,version:Number(form.querySelector('[data-skill-version="'+CSS.escape(input.dataset.skill)+'"]').value)})),links:list(draft.links)};
  }
- function remember(){advancedOpen=dialog?.querySelector('[data-app-advanced]')?.open??advancedOpen;for(const node of dialog?.querySelectorAll('[data-connection]')||[]){if(node.open)expandedConnections.add(node.dataset.connection);else expandedConnections.delete(node.dataset.connection);}if(dialog?.querySelector('#unified-access')){const before=JSON.stringify(draft);draft=readDraft();if(before!==JSON.stringify(draft))saveReviews.clear();drafts.set(target,{draft:structuredClone(draft),mode,revision});}rememberEditor();}
+ function remember(){if(!appQuery.trim())advancedOpen=dialog?.querySelector('[data-app-advanced]')?.open??advancedOpen;for(const node of dialog?.querySelectorAll('[data-connection]')||[]){if(node.open)expandedConnections.add(node.dataset.connection);else expandedConnections.delete(node.dataset.connection);}if(dialog?.querySelector('#unified-access')){const before=JSON.stringify(draft);draft=readDraft();if(before!==JSON.stringify(draft))saveReviews.clear();drafts.set(target,{draft:structuredClone(draft),mode,revision});}rememberEditor();}
  async function hydrate(setup){
   for(const selected of list(setup.skills)){
    const key=selected.id+':'+selected.version,head=list(library.skills).find(skill=>skill.id===selected.id);
@@ -102,7 +104,7 @@ export function createCapabilitySettings({request,getIdentity=()=>true,getServic
   return '';
  }
  function linkImportSection(){
-  return `<section class="unified-link-import" aria-label="Add from link"><h3>Add from link</h3><p class="unified-meta">Paste one public HTTPS link. Tormie shows what it is before anything is saved.</p><label>HTTPS URL<input id="link-import-url" type="url" inputmode="url" spellcheck="false" autocomplete="off" placeholder="https://github.com/owner/repo/blob/main/SKILL.md" value="${esc(linkImportUrl)}" ${busy||!ready?'disabled':''}></label><button type="button" id="link-import-preview" ${busy||!ready?'disabled':''}>Preview</button>${linkImportMarkup()}</section>`;
+  return `<section class="unified-link-import" aria-label="Add from link">${root?'':'<h3>Add from link</h3>'}<p class="unified-meta">Paste one public HTTPS link. Tormie shows what it is before anything is saved.</p><label>HTTPS URL<input id="link-import-url" type="url" inputmode="url" spellcheck="false" autocomplete="off" placeholder="https://github.com/owner/repo/blob/main/SKILL.md" value="${esc(linkImportUrl)}" ${busy||!ready?'disabled':''}></label><button type="button" id="link-import-preview" ${busy||!ready?'disabled':''}>Preview</button>${linkImportMarkup()}</section>`;
  }
  function dependenciesMarkup(){
   const choices=[];
@@ -136,27 +138,43 @@ export function createCapabilitySettings({request,getIdentity=()=>true,getServic
   function row(preset,index){
    const name=esc(preset.name),existing=activeFor(preset),category=preset.category==='development'?'Developer tools':preset.category==='productivity'?'Productivity':'';
    const actions=[],disabled=busy?'disabled':'';
-   if(existing.length)actions.push(`<button type="button" data-manage-preset="${index}" ${disabled}>Manage ${name}</button>`);
+   if(existing.length)actions.push(`<button type="button" data-manage-preset="${index}" aria-label="Manage ${name}" ${disabled}>${root?'Manage':'Manage '+name}</button>`);
    if(!preset.available&&!existing.length)actions.push(`<p class="unified-meta">${esc(preset.reason||'Unavailable')}</p>`);
    const additional=preset.flow==='browser'&&existing.some(item=>item.status==='connected');
    if(preset.available&&(!existing.length||additional)){
     const field=preset.flow==='credential'?`<label>${name} access token<input name="token" type="password" autocomplete="off" spellcheck="false" required></label>`:'';
-    const label=additional?'Add another account':(preset.flow==='public'?'Add ':'Connect ')+name;
-    actions.push(`<form data-create-preset="${index}">${field}<button type="submit" ${additional?`aria-label="Add another account for ${name}"`:''} ${disabled}>${label}</button></form>`);
+    const verb=preset.flow==='public'?'Add':'Connect';
+    const label=additional?'Add another account for '+name:verb+' '+name;
+    actions.push(`<form data-create-preset="${index}">${field}<button type="submit" aria-label="${label}" ${disabled}>${additional?'Add another account':root?verb:label}</button></form>`);
    }
    const search=[preset.name,preset.description,preset.access_summary,category].filter(Boolean).join(' ').toLocaleLowerCase();
-   return `<article class="unified-app-row" data-app-search="${esc(search)}"><span class="unified-app-mark" aria-hidden="true">${esc(preset.mark||preset.name.slice(0,1))}</span><div><h4>${name}</h4><p>${esc(preset.description)}</p><p class="unified-meta">${esc(preset.access_summary||'')}</p></div><div class="unified-app-action">${actions.join('')}</div></article>`;
+   const connected=existing.some(item=>item.status==='connected');
+   const pending=existing.some(item=>item.status==='authorization_required');
+   const state=connected?'Connected':pending?'Authorization pending':existing.length?'Check connection':'';
+   const logo=root&&appLogos.has(preset.icon)?`<img src="/assets/plugins/${preset.icon}.png" alt="" loading="lazy">`:'';
+   const appSymbol=preset.id==='context7-public'?'book':preset.id==='context7'?'person':preset.id==='deepwiki'?'code':null;
+   const mark=`<span class="unified-app-mark" data-app-icon="${esc(preset.icon||'')}" aria-hidden="true">${root&&appSymbol?icon(appSymbol,20):esc(preset.mark||preset.name.slice(0,1))}${logo}</span>`;
+   if(!root)return `<article class="unified-app-row" data-app-search="${esc(search)}">${mark}<div><h4>${name}</h4><p>${esc(preset.description)}</p><p class="unified-meta">${esc(preset.access_summary||'')}</p></div><div class="unified-app-action">${actions.join('')}</div></article>`;
+   return `<article class="unified-app-row" data-app-search="${esc(search)}">${mark}<div class="unified-app-info"><h4>${name}</h4><p>${esc(preset.description)}</p></div><div class="unified-app-footer"><p class="unified-meta">${state?`<span class="unified-app-state" data-connected="${connected}">${state}</span>`:esc(preset.access_summary||'')}</p><div class="unified-app-action">${actions.join('')}</div></div></article>`;
   }
   const groups={browser:[],public:[],advanced:[]};
   directory.forEach((preset,index)=>groups[preset.flow==='browser'||preset.flow==='public'?preset.flow:'advanced'].push(row(preset,index)));
-  const section=(label,body)=>body.length?`<section class="unified-app-group"><h3>${label}</h3>${body.join('')}</section>`:'';
-  return `<label>Search apps<input type="search" data-app-query value="${esc(appQuery)}"></label><p data-app-empty hidden>No matching apps.</p>${pendingAuthorization?`<p class="unified-app-auth">Finish signing in with the provider, then return to Tormie. <a href="${esc(pendingAuthorization.url)}" target="_blank" rel="noopener noreferrer">Continue authorization</a></p>`:''}${section('Public sources',groups.public)}${section('Connect an account',groups.browser)}${groups.advanced.length?`<details data-app-advanced ${advancedOpen?'open':''}><summary>Advanced setup</summary>${groups.advanced.join('')}${connectionForm()}</details>`:connectionForm()}`;
+  const section=(label,body)=>body.length?`<section class="unified-app-group"><h3>${label}</h3><div class="unified-app-grid">${body.join('')}</div></section>`:'';
+  const search=root
+   ?`<label class="unified-app-search">${icon('search',18)}<input type="search" aria-label="Search apps" placeholder="Search plugins" data-app-query value="${esc(appQuery)}"></label>`
+   :`<label>Search apps<input type="search" data-app-query value="${esc(appQuery)}"></label>`;
+  return `${search}<p data-app-empty hidden>No matching apps.</p>${pendingAuthorization?`<p class="unified-app-auth">Finish signing in with the provider, then return to Tormie. <a href="${esc(pendingAuthorization.url)}" target="_blank" rel="noopener noreferrer">Continue authorization</a></p>`:''}${section(root?'Public resources':'Public sources',groups.public)}${section(root?'Account connectors':'Connect an account',groups.browser)}${groups.advanced.length?`<details data-app-advanced ${advancedOpen?'open':''}><summary>Advanced setup</summary>${groups.advanced.join('')}${connectionForm()}</details>`:connectionForm()}`;
  }
  function filterApps(){
   const terms=appQuery.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean),rows=[...dialog.querySelectorAll('[data-app-search]')];
   for(const row of rows)row.hidden=!terms.every(term=>row.dataset.appSearch.includes(term));
   for(const group of dialog.querySelectorAll('.unified-app-group'))group.hidden=!group.querySelector('[data-app-search]:not([hidden])');
   dialog.querySelector('[data-app-empty]').hidden=!terms.length||rows.some(row=>!row.hidden);
+  const advanced=dialog.querySelector('[data-app-advanced]');
+  if(advanced){
+   advanced.hidden=!!terms.length&&!advanced.querySelector('[data-app-search]:not([hidden])');
+   advanced.open=terms.length?!advanced.hidden:advancedOpen;
+  }
  }
  async function createPreset(event){
   event.preventDefault();
@@ -204,13 +222,17 @@ export function createCapabilitySettings({request,getIdentity=()=>true,getServic
   let focusSelector=null;
   if(active===dialog)focusSelector='[data-close]';
   else if(dialog.contains(active)){
-   const attribute=['data-close','data-tab',...setupControlAttributes].find(name=>active.hasAttribute(name));
+   const attribute=['data-close','data-tab','data-app-query','data-refresh','data-import-toggle','data-manage-preset',...setupControlAttributes].find(name=>active.hasAttribute(name));
    if(active.id)focusSelector='#'+CSS.escape(active.id);
    else if(attribute)focusSelector=`[${attribute}="${CSS.escape(active.getAttribute(attribute))}"]`;
   }
   const connectionId=active?.closest('[data-connection]')?.dataset.connection;
-  const heading=root?'<h1 tabindex="-1">Plugins</h1>':'<div class="unified-heading"><h2>Connections &amp; Skills</h2><button type="button" data-close aria-label="Close settings">Close</button></div>';
-  dialog.innerHTML=`${heading}<p role="status" aria-live="polite">${esc(notice)}</p>${conflict?'<button type="button" data-review-latest>Review latest saved setup</button>':''}${library?`<div class="unified-scope" ${tab==='apps'?'hidden':''}><label>Configure<select id="unified-target" aria-label="Configure" aria-disabled="${busy}"><option value="workspace">Workspace defaults</option>${list(library.agents).map(agent=>`<option value="${esc(agent.id)}">${esc(agent.name)}${agent.location==='mac'?' · Mac':''}</option>`).join('')}</select></label>${target!=='workspace'?`<label>Capability setup<select id="unified-mode" aria-label="Capability setup" aria-disabled="${busy}"><option value="workspace" ${mode==='workspace'?'selected':''}>Use workspace setup</option><option value="custom" ${mode==='custom'?'selected':''}>Customize for this Agent</option><option value="none" ${mode==='none'?'selected':''}>Conversation only</option></select></label>`:''}<p class="unified-summary">${mode==='none'&&target!=='workspace'?'Conversation only':count+(count===1?' tool · ':' tools · ')+list(setup.skills).length+' Skills'}${target!=='workspace'&&mode==='workspace'?' · Inherits workspace defaults':''}</p></div><nav aria-label="Capability sections">${['apps','connections','skills','links'].map(value=>`<button type="button" data-tab="${value}" aria-pressed="${tab===value}" aria-disabled="${busy}">${value==='apps'?'Connect Apps':value==='links'?'Reference links':value[0].toUpperCase()+value.slice(1)}</button>`).join('')}<button type="button" data-refresh ${busy?'disabled':''}>Refresh</button></nav>${linkImportSection()}<form id="unified-access" ${tab==='apps'?'hidden':''}><fieldset ${busy||inherited||!ready?'disabled':''}><div ${tab!=='connections'?'hidden':''}>${list(library.connections).map(connection=>connectionMarkup(connection,setup)).join('')}</div><div ${tab!=='skills'?'hidden':''}>${list(library.skills).map(skill=>skillMarkup(skill,setup)).join('')||'<p>No shared Skills yet.</p>'}</div><div ${tab!=='links'?'hidden':''}>${linksMarkup(setup)}</div></fieldset>${reviewMarkup()}<label><input name="reviewed" type="checkbox" required ${busy||!ready?'disabled':''}>I reviewed the access and selected Agents</label><button type="submit" ${busy||!ready?'disabled':''}>${target==='workspace'?'Save workspace setup':'Apply to Agent'}</button></form>${tab==='skills'?skillForm()+migrationMarkup('skills'):tab==='links'?migrationMarkup('links'):''}${tab==='apps'?appDirectory():''}${tab==='connections'?connectionForm()+(typeof manageLocal==='function'?'<button type="button" data-manage-local>Local capabilities on this Mac</button>':''):''}`:busy?'<p>Loading account setup…</p>':'<button type="button" data-retry-setup>Retry setup</button>'}`;
+  const importOpen=dialog.querySelector('[data-add-from-link]')?.open;
+  const addFromLink=library?`<details class="unified-import-menu" data-add-from-link ${importOpen?'open':''}><summary data-import-toggle>${icon('plus',16)} Add from link</summary>${linkImportSection()}</details>`:'';
+  const heading=root
+   ?`<header class="unified-page-header"><h1 tabindex="-1">Plugins</h1>${addFromLink}</header>`
+   :'<div class="unified-heading"><h2>Connections &amp; Skills</h2><button type="button" data-close aria-label="Close settings">Close</button></div>';
+  dialog.innerHTML=`${heading}<p role="status" aria-live="polite">${esc(notice)}</p>${conflict?'<button type="button" data-review-latest>Review latest saved setup</button>':''}${library?`<div class="unified-scope" ${tab==='apps'?'hidden':''}><label>Configure<select id="unified-target" aria-label="Configure" aria-disabled="${busy}"><option value="workspace">Workspace defaults</option>${list(library.agents).map(agent=>`<option value="${esc(agent.id)}">${esc(agent.name)}${agent.location==='mac'?' · Mac':''}</option>`).join('')}</select></label>${target!=='workspace'?`<label>Capability setup<select id="unified-mode" aria-label="Capability setup" aria-disabled="${busy}"><option value="workspace" ${mode==='workspace'?'selected':''}>Use workspace setup</option><option value="custom" ${mode==='custom'?'selected':''}>Customize for this Agent</option><option value="none" ${mode==='none'?'selected':''}>Conversation only</option></select></label>`:''}<p class="unified-summary">${mode==='none'&&target!=='workspace'?'Conversation only':count+(count===1?' tool · ':' tools · ')+list(setup.skills).length+' Skills'}${target!=='workspace'&&mode==='workspace'?' · Inherits workspace defaults':''}</p></div><nav aria-label="Capability sections">${['apps','connections','skills','links'].map(value=>`<button type="button" data-tab="${value}" aria-pressed="${tab===value}" aria-disabled="${busy}">${value==='apps'?'Connect Apps':value==='links'?'Reference links':value[0].toUpperCase()+value.slice(1)}</button>`).join('')}<button type="button" data-refresh aria-label="Refresh" title="Refresh" ${busy?'disabled':''}>${root?icon('refresh',17):'Refresh'}</button></nav>${root?'':linkImportSection()}<form id="unified-access" ${tab==='apps'?'hidden':''}><fieldset ${busy||inherited||!ready?'disabled':''}><div ${tab!=='connections'?'hidden':''}>${list(library.connections).map(connection=>connectionMarkup(connection,setup)).join('')}</div><div ${tab!=='skills'?'hidden':''}>${list(library.skills).map(skill=>skillMarkup(skill,setup)).join('')||'<p>No shared Skills yet.</p>'}</div><div ${tab!=='links'?'hidden':''}>${linksMarkup(setup)}</div></fieldset>${reviewMarkup()}<label><input name="reviewed" type="checkbox" required ${busy||!ready?'disabled':''}>I reviewed the access and selected Agents</label><button type="submit" ${busy||!ready?'disabled':''}>${target==='workspace'?'Save workspace setup':'Apply to Agent'}</button></form>${tab==='skills'?skillForm()+migrationMarkup('skills'):tab==='links'?migrationMarkup('links'):''}${tab==='apps'?appDirectory():''}${tab==='connections'?connectionForm()+(typeof manageLocal==='function'?'<button type="button" data-manage-local>Local capabilities on this Mac</button>':''):''}`:busy?'<p>Loading account setup…</p>':'<button type="button" data-retry-setup>Retry setup</button>'}`;
   dialog.querySelector('[data-close]')?.addEventListener('click',()=>dialog.close());
   dialog.querySelector('[data-retry-setup]')?.addEventListener('click',()=>void load());
   if(library){dialog.querySelector('#unified-target').value=target;bind();}
@@ -233,7 +255,23 @@ export function createCapabilitySettings({request,getIdentity=()=>true,getServic
   bindSetupChoice(dialog.querySelector('#unified-mode'),event=>{remember();saveReviews.clear();mode=event.target.value;if(mode==='custom'&&selection?.mode==='workspace')draft=structuredClone(inheritedSetup());render();});
   for(const button of dialog.querySelectorAll('[data-tab]'))button.onclick=()=>{if(busy)return;remember();tab=button.dataset.tab;render();if(tab==='apps'&&!directory&&!directoryError)void loadDirectory();};
   const query=dialog.querySelector('[data-app-query]');
-  if(query){query.oninput=()=>{appQuery=query.value;filterApps();};filterApps();}
+  if(query){
+   query.oninput=()=>{
+    if(!appQuery.trim())advancedOpen=dialog.querySelector('[data-app-advanced]')?.open??advancedOpen;
+    appQuery=query.value;filterApps();
+   };
+   filterApps();
+  }
+  const importMenu=dialog.querySelector('[data-add-from-link]');
+  dialog.onclick=importMenu?event=>{
+   if(importMenu.open&&!event.target.closest('[data-add-from-link]'))importMenu.open=false;
+  }:null;
+  if(importMenu)importMenu.onkeydown=event=>{
+   if(!importMenu.open||event.key!=='Escape'||event.isComposing)return;
+   event.stopPropagation();event.preventDefault();
+   importMenu.open=false;
+   importMenu.querySelector('summary').focus();
+  };
   for(const form of dialog.querySelectorAll('[data-create-preset]'))form.onsubmit=createPreset;
   for(const button of dialog.querySelectorAll('[data-manage-preset]'))button.onclick=()=>showExisting(Number(button.dataset.managePreset));
   dialog.querySelector('#unified-access').onsubmit=save;
