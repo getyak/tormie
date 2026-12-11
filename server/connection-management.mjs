@@ -151,7 +151,9 @@ export class ConnectionManagement{
   this.requester(row);
   if(['complete','declined'].includes(row.status)){if(input.approved!==(row.status==='complete'))fail(409,'tool_already_decided','This request already has a different decision.');return {request:this.view(row,{human:true})};}
   if(row.kind==='setup'&&row.status==='connection_created'&&input.approved)return {request:this.view(row,{human:true})};
-  if(row.origin!==origin||row.expires_at<=stamp()||row.revision!==input.expected_revision)fail(409,'connection_request_changed','This request changed or expired. Reload its review.');
+  // A different service origin is not an expired request: say where the review actually lives.
+  if(row.origin!==origin)fail(409,'connection_request_origin','Open the review link on the service that received this request.');
+  if(row.expires_at<=stamp()||row.revision!==input.expected_revision)fail(409,'connection_request_changed','This request changed or expired. Reload its review.');
   if(!['awaiting_review','creating'].includes(row.status))fail(409,'connection_request_changed','This request is no longer awaiting a decision.');
   if(this.active.has(row.id))fail(409,'connection_request_busy','This request is being processed. Inspect its saved status.');
   if(!input.approved){if(row.prepared_call_id)this.store.db.prepare("UPDATE connection_calls SET status='cancelled' WHERE id=? AND user_id=? AND status='prepared'").run(row.prepared_call_id,row.user_id);this.store.db.prepare("UPDATE connection_setup_requests SET status='declined',revision=revision+1 WHERE id=?").run(row.id);return {request:this.view(this.owned(row.user_id,row.id),{human:true})};}

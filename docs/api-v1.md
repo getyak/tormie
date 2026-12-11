@@ -175,6 +175,7 @@ These reads follow the existing primary Tormie conversation. They include comple
 - `GET /agent-directory` returns same-account Agent metadata. Session-only `/agent-hosts` registration and `/agent-hosts/:id/heartbeat`, `/claim`, `/tasks/:task/result`, plus host DELETE, bind to the enrolling sign-in and expected account. Mac presence expires after 45 seconds. `GET /agent-delegations/:id` inspects a durable owned task.
 - Runs add `delegation` as a separate invocation kind and `waiting_for_agent` as a durable state. Waiting parents release workers and block later turns only in their own conversation. Child results restore the original typed tool continuation once. A terminal uncertain outcome can still carry a separate pending stop request to its Mac.
 - Web tools return typed external sources, requested URLs, retrieval times and truncation. Public URLs never become account original sources automatically. DeepSeek target retrieval does not attest a final redirect URL or target HTTP status.
+- Discovery offers the web tools only when the request names the public web. A Chinese request reaches them when it names the web, a public page or URL, fetching, news or weather; the generic verbs that let Chinese requests find connected services never offer an external tool on their own. A request without Han script keeps its existing English ranking. A Chinese request that names the public web still reaches both tools when no description word matches.
 - Full protocol and verification boundaries are in the [collaboration contract](agent-collaboration-contract-2026-11-11.md), [web adapter contract](dsh-web-search-2026-11-11.md) and [tool assessment](tools-exploration-2026-11-11.md).
 
 ## November 5 message reactions (source implementation; deployment pending)
@@ -439,6 +440,8 @@ These additive local routes are advertised by `/config.capabilities.onboarding` 
 - `POST /agents/:agent/connections/:id/connect` explicitly retries discovery/authorization. `DELETE /agents/:agent/connections/:id` disconnects, erases credentials and invalidates flows.
 - `POST /agents/:agent/connections/:id/call` with Idempotency-Key accepts `{name,arguments,approved:true}` → `{result}`. Reusing an identity never dispatches a second remote call. An uncertain outcome requires external inspection rather than blind repetition.
 - `GET /connections/oauth/start?state=...` and `/connections/oauth/callback` are one-use browser endpoints bound to the originating active session and a separate flow cookie. Open the returned service authorization URL unchanged; no permanent token appears in return URLs.
+
+Connection setup and one approved tool call use separate budgets. `TORMIE_CONNECTION_TIMEOUT_MS` (default 10,000, 100–30,000) bounds address verification, connect, initialization and tool discovery. `TORMIE_CONNECTION_CALL_TIMEOUT_MS` (default 30,000, 100–120,000, never below the setup budget) bounds one approved call from the moment it is dispatched, so a slow remote tool is not cut off by the handshake it already used. A call that exceeds its own budget still reports an uncertain external outcome.
 
 These outbound HTTPS MCP connections are distinct from Tormie's existing stdio server. See the [scope and verification record](onboarding-and-connections-2026-10-31.md).
 

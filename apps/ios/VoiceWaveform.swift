@@ -129,13 +129,15 @@ struct VoiceWaveformSeek: UIViewRepresentable {
   let waveform: VoiceWaveform?
   let duration: Double
   let position: Double
+  let start: Double
+  let end: Double
   var advancing = false
   var playbackTime: (() -> Double?)? = nil
   var onPreview: (Double?) -> Void
   var onCommit: (Double) -> Void
   func makeUIView(context: Context) -> VoiceWaveformControl { VoiceWaveformControl() }
   func updateUIView(_ view: VoiceWaveformControl, context: Context) {
-    view.configure(waveform: waveform, duration: duration, position: position,
+    view.configure(waveform: waveform, duration: duration, position: position, start: start, end: end,
       advancing: advancing, playbackTime: playbackTime)
     view.onPreview = onPreview; view.onCommit = onCommit
   }
@@ -158,6 +160,8 @@ final class VoiceWaveformControl: UIView, UIGestureRecognizerDelegate {
   private var waveform: VoiceWaveform?
   private var duration = 0.0
   private var position = 0.0
+  private var start = 0.0
+  private var end = 0.0
   private var pendingPosition: Double?
   private let unplayed = CAShapeLayer()
   private let played = CAShapeLayer()
@@ -185,10 +189,10 @@ final class VoiceWaveformControl: UIView, UIGestureRecognizerDelegate {
     registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (view: VoiceWaveformControl, _: UITraitCollection) in view.rebuild() }
   }
   required init?(coder: NSCoder) { nil }
-  func configure(waveform: VoiceWaveform?, duration: Double, position: Double,
+  func configure(waveform: VoiceWaveform?, duration: Double, position: Double, start: Double, end: Double,
     advancing: Bool, playbackTime: (() -> Double?)?) {
-    let changed = self.waveform != waveform || self.duration != duration
-    self.waveform = waveform; self.duration = duration; self.position = position
+    let changed = self.waveform != waveform || self.start != start || self.end != end
+    self.waveform = waveform; self.duration = duration; self.position = position; self.start = start; self.end = end
     self.advancing = advancing; self.playbackTime = playbackTime
     if advancing, let seconds = playbackTime?(), seconds.isFinite { self.position = min(duration, max(0, seconds)) }
     isUserInteractionEnabled = duration > 0
@@ -255,7 +259,7 @@ final class VoiceWaveformControl: UIView, UIGestureRecognizerDelegate {
   }
   private func updatePosition(updatesAccessibility: Bool = true) {
     let value = pendingPosition ?? position
-    let fraction = duration > 0 ? min(1, max(0, value / duration)) : 0
+    let fraction = end > start ? min(1, max(0, (value - start) / (end - start))) : 0
     CATransaction.begin(); CATransaction.setDisableActions(true)
     playedMask.frame = CGRect(x: 0, y: 0, width: bounds.width * fraction, height: bounds.height)
     playhead.frame = CGRect(x: max(0, min(bounds.width - 2, bounds.width * fraction - 1)), y: bounds.midY - 12, width: 2, height: 24)
@@ -263,7 +267,7 @@ final class VoiceWaveformControl: UIView, UIGestureRecognizerDelegate {
     if updatesAccessibility { accessibilityValue = "\(Int(value)) of \(Int(duration)) seconds" }
   }
   private func seconds(at point: CGPoint) -> Double {
-    min(1, max(0, Double(point.x / max(1, bounds.width)))) * duration
+    start + min(1, max(0, Double(point.x / max(1, bounds.width)))) * max(0, end - start)
   }
   @objc private func tapped(_ gesture: UITapGestureRecognizer) {
     guard gesture.state == .ended else { return }

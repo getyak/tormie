@@ -245,6 +245,8 @@ struct ChatAudioPlayer: View {
   @State private var previewing = false
   @State private var waveform: VoiceWaveform?
   @State private var waveformUnavailable = false
+  @State private var detailedWaveform: VoiceWaveform?
+  @State private var detailCenter: Double?
   @Environment(\.voiceWaveformsEnabled) private var waveformsEnabled
   @Environment(\.scenePhase) private var phase
   @Environment(\.dynamicTypeSize) private var typeSize
@@ -286,6 +288,26 @@ struct ChatAudioPlayer: View {
           .font(.caption.monospacedDigit()).foregroundStyle(.secondary).fixedSize()
         }
       }
+      if waveformsEnabled, playback.duration > 90 {
+        Button(detailCenter == nil ? "Show audio detail" : "Hide audio detail") {
+          detailCenter = detailCenter == nil ? playback.position : nil
+        }.font(.caption).frame(minHeight: 44).buttonStyle(.plain).foregroundStyle(liveVoiceTint)
+        if let detailCenter {
+          let start = max(0, min(playback.duration - 30, detailCenter - 15))
+          let end = min(playback.duration, start + 30)
+          VStack(alignment: .leading, spacing: 0) {
+            Text(clock(start) + "–" + clock(end)).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+            VoiceWaveformSeek(waveform: detailedWaveform, duration: playback.duration, position: playback.position,
+              start: start, end: end, advancing: playback.advancing && phase == .active, playbackTime: playbackClock,
+              onPreview: preview, onCommit: seekAndPlay).frame(minHeight: 44)
+          }.task(id: start) {
+            detailedWaveform = nil
+            guard let client, let asset else { return }
+            let result = try? await client.waveform(asset: asset, start: start, end: end)
+            guard !Task.isCancelled else { return }; detailedWaveform = result
+          }
+        }
+      }
       if waveformUnavailable { Text("Waveform unavailable. You can still play and seek.").font(.caption).foregroundStyle(.secondary) }
       if let error = playback.error { Text(error).font(.caption).foregroundStyle(.secondary) }
     }.padding(.horizontal, compact ? 4 : 0)
@@ -321,7 +343,7 @@ struct ChatAudioPlayer: View {
     previewing = value != nil; seekPosition = value ?? playback.position
   }
   private func loadWaveform() async {
-    waveform = nil; waveformUnavailable = false
+    waveform = nil; waveformUnavailable = false; detailedWaveform = nil; detailCenter = nil
     if showLocalWaveform, let localURL {
       let preview = Task.detached(priority: .userInitiated) { try VoiceWaveform.readLocalPreview(localURL) }
       do {

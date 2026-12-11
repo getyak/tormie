@@ -29,6 +29,12 @@ Keep credentials, private records, account-specific administration links, local 
 
 Keep imported originals private. Imports must not trigger model or speech processing. New capture feedback and explicit transcription remain separate visible actions. API tokens require source and history read scopes before they can include data in a write or model request.
 
+## Local updates and releases
+
+When the owner requests a Tormie update, rebuild, or release, review the entire local repository before choosing the build source. Inspect the primary checkout, local branches, and every linked worktree for uncommitted changes, new source files, unpushed commits, and unmerged work. Check for changes already integrated under a different commit. Reconcile the latest local code for Tormie into the build source, including plugin, extension, and shared asset changes. Preserve divergent work and surface unresolved conflicts or exclusions before presenting the update as complete.
+
+Build and verify each requested destination from the reconciled source. Check that separately packaged plugins or extensions are included or updated through their own build and installation paths. In the handoff, identify the exact source revision and installed build for each destination, with any components that are still pending. Keep delivery within the destinations the owner requested.
+
 ## Account boundaries
 
 Use a dedicated test workspace and synthetic content for routine checks. Confirm the service origin and authenticated account UUID before touching account data. If account ownership is unclear, limit checks to identity metadata. Account operations on a user's data require their specific authorization.

@@ -44,6 +44,16 @@ function iconControl(control,name,label){
 }
 const copy = value => structuredClone(value);
 const problem = (code,message) => Object.assign(new Error(message), { code });
+/** Generic service and transport fallbacks name neither a cause nor a next step,
+ * so the composer keeps them out of its status line. The console keeps the text
+ * for diagnosis, and every message that tells the person what to do stays. */
+const UNINFORMATIVE_FAILURES = new Set([
+  'This action could not finish. Your original records are still saved.',
+  'This action could not finish.',
+  'The service could not complete this request.',
+  'The request did not finish. Try again.',
+  'This action did not finish. Your draft is retained.',
+]);
 const hasDraftWords = draft => !!(draft?.text || draft?.references?.length || draft?.reply);
 const noteDraftPrefix = scope => 'account-note-update:' + scope + ':';
 const hasDraftMedia = (storage, key) => storage.read(key, {
@@ -224,6 +234,7 @@ export function createAccountConversation({ root, request, readLocalChat, getIde
   }
   function emptyComposer() { return { text: '', references: [], reply: null, prepared: null, pendingRuns: [], reactionIntents: {}, toolDecisions: {} }; }
   function announce(text,error=false,{quiet=false}={}) {
+    if(error&&UNINFORMATIVE_FAILURES.has(text)){console.warn('Tormie conversation: '+text);text='';error=false;}
     status=text;
     if(ui.status){
       ui.status.textContent=text;

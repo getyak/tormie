@@ -274,3 +274,19 @@ test('legacy Agent attachment reads and reattachment respect excluded notes', as
   await owner.createNote({text:'Independently shared.',assets:[asset]},'attachment-independent');
   assert.equal((await agent.request('/assets')).assets[0].id,asset);
 });
+
+test('a failing Library tool returns a readable tool error instead of a protocol error', async t => {
+  const { account, connect } = await fixture(t);
+  const transport = connect(account, ['records:read', 'library:read']);
+  const server = await createTormieMcp({ client: transport, requestedScopes: ['records:read', 'library:read'] });
+  const client = new Client({ name: 'synthetic-library-error', version: '1' });
+  const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
+  await server.connect(serverSide);
+  await client.connect(clientSide);
+  t.after(async () => { await client.close(); await server.close(); });
+  // A strict client rejects an error envelope that claims the declared output shape.
+  const missing = await client.callTool({ name: 'tormie_library_read', arguments: { target: 'entity', id: randomUUID() } });
+  assert.equal(missing.isError, true);
+  assert.equal(missing.structuredContent, undefined);
+  assert.equal(JSON.parse(missing.content[0].text).error.code, 'not_found');
+});
