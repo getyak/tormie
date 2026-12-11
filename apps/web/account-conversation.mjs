@@ -973,7 +973,7 @@ export function createAccountConversation({ root, request, readLocalChat, getIde
     const userIDs = new Set(messages.filter(message=>message.role==='user').map(message=>message.id));
     const assistantIDs = new Set(messages.filter(message=>message.role==='assistant').map(message=>message.id));
     const active = document.activeElement;
-    const toolFocus = inlineTurns && ui.list.contains(active) && active.closest('[data-tool-run]') ? active : null;
+    const toolFocus = ui.list.contains(active) && active.closest('[data-tool-run]') ? active : null;
     const place = (map, id, row) => {
       if(!map.has(id))map.set(id,[]);
       map.get(id).push(row);
@@ -988,12 +988,15 @@ export function createAccountConversation({ root, request, readLocalChat, getIde
         if(trigger)replyAnchors.set(message.id,trigger);
         if(userIDs.has(trigger))place(replies,trigger,message);
       }
-      const activity=(tools?.activity()||[]).sort((a,b)=>(a.run.created_at||'').localeCompare(b.run.created_at||''));
-      for(const {run,row} of activity){
-        if(assistantIDs.has(run.message_id))place(replyTools,run.message_id,row);
-        else if(userIDs.has(run.trigger_message_id))place(after,run.trigger_message_id,row);
-        else if((!cursor&&source!=='macos')||run.tool_requests.some(item=>['pending','awaiting_approval'].includes(item.status)))ordered.push(row);
-      }
+    }
+    // Tool activity belongs to the turn that ran it on every surface. A row whose
+    // messages are not on this page stays in the activity container below them.
+    const activity=(tools?.activity()||[]).sort((a,b)=>(a.run.created_at||'').localeCompare(b.run.created_at||''));
+    for(const {run,row} of activity){
+      if(assistantIDs.has(run.message_id))place(replyTools,run.message_id,row);
+      else if(userIDs.has(run.trigger_message_id))place(after,run.trigger_message_id,row);
+      else if(inlineTurns&&((!cursor&&source!=='macos')||run.tool_requests.some(item=>['pending','awaiting_approval'].includes(item.status))))ordered.push(row);
+      else if(!inlineTurns&&row.parentNode!==ui.tools)ui.tools.append(row);
     }
     if(loading && !messages.length && !pending.length && !ordered.length)
       ordered.push(node('p','Loading conversation…','conversation-empty'));
@@ -1325,7 +1328,7 @@ export function createAccountConversation({ root, request, readLocalChat, getIde
       onOriginal:async (source,opener)=>{if(valid())await onOriginal({...source,identity:copy(owner)},opener);},
       onRun:async run=>{
         if(!valid())return;
-        if(inlineTurns){citationRuns.set(run.id,run);renderMessages();}
+        citationRuns.set(run.id,run);renderMessages();
         if(['complete','failed','cancelled'].includes(run.status)){
           clearTimeout(runTimers.get(run.id));runTimers.delete(run.id);if(run.status==='complete')runs.delete(run.id);else runs.set(run.id,run);renderPartials();
           composer.pendingRuns=composer.pendingRuns.filter(item=>item.id!==run.id);await saveDraft();if(valid())await loadMessages(cursor,{quiet:true});
@@ -1433,9 +1436,9 @@ export function createAccountConversation({ root, request, readLocalChat, getIde
   function rememberRunUpdate(run){
     const previous=citationRuns.get(run.id);
     if(previous?.status==='complete'&&run.status!=='complete')return false;
-    const viewport=inlineTurns?captureViewport():null;
+    const viewport=captureViewport();
     const changed=tools?.update(run);citationRuns.set(run.id,run);
-    if(inlineTurns&&(changed||run.trigger_message_id!==previous?.trigger_message_id||run.message_id!==previous?.message_id))renderMessages(viewport);
+    if(changed||run.trigger_message_id!==previous?.trigger_message_id||run.message_id!==previous?.message_id)renderMessages(viewport);
     return true;
   }
   function watchRun(initial){

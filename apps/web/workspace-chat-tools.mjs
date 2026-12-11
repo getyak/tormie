@@ -108,7 +108,18 @@ export function createChatTools({ root, request, isCurrent, onRun = () => {}, ge
     if (disposed || !isCurrent()) return;
     if(onChange)onChange([...runs.values()].map(run=>({...run,tool_requests:(run.tool_requests||[]).filter(item=>!editableReview(item))})),{busy,errors,decisions},authoritative);
     const ids = new Set(), usedSections = new Set();
-    const parents = inlineActivity ? [...sections.values()] : [root, noteActivity];
+    const sectionFor = run => {
+      usedSections.add(run.id);
+      let section = sections.get(run.id);
+      if (!section) {
+        section = root.ownerDocument.createElement('div');
+        section.className = 'conversation-turn-tools';
+        section.dataset.toolRun = run.id;
+        sections.set(run.id, section);
+      }
+      return section;
+    };
+    const parents = [...sections.values(), root, noteActivity];
     const cards = new Map(parents.flatMap(parent => [...parent.children]).filter(node => node.dataset.chatTool).map(node => [node.dataset.chatTool, node]));
     let changed = false;
     let hasNoteActivity = false;
@@ -119,17 +130,9 @@ export function createChatTools({ root, request, isCurrent, onRun = () => {}, ge
       const quietRead = !inlineActivity && compactNoteReads && item.connection_id === 'tormie_cards' && item.status === 'complete' &&
         ['tormie_notes_search', 'tormie_notes_read'].includes(item.tool) && item.result !== undefined &&
         !item.error && !item.result?.error && !item.result?.isError && !errors.has(id);
-      let parent = quietRead ? noteActivity : root;
-      if (inlineActivity) {
-        usedSections.add(run.id);
-        if (!sections.has(run.id)) {
-          const section = root.ownerDocument.createElement('div');
-          section.className = 'conversation-turn-tools';
-          section.dataset.toolRun = run.id;
-          sections.set(run.id, section);
-        }
-        parent = sections.get(run.id);
-      }
+      // Every run that shows a card owns one row. The host places that row in its
+      // own turn; a row no host placed stays in the activity container.
+      const parent = quietRead ? noteActivity : sectionFor(run);
       if (quietRead) hasNoteActivity = true;
       let card = cards.get(id);
       if (!card) { card = root.ownerDocument.createElement('article'); card.className = inlineActivity ? 'chat-tool-trace' : 'chat-tool-event'; card.dataset.chatTool = id; }
@@ -181,7 +184,10 @@ export function createChatTools({ root, request, isCurrent, onRun = () => {}, ge
       card.querySelectorAll('[data-tool-source]').forEach(button=>button.onclick=async()=>{if(disposed||!isCurrent())return;try{await onOriginal(structuredClone(sources[Number(button.dataset.toolSource)]));}catch(error){if(!disposed&&isCurrent()){errors.set(id,error.message||'The source did not open.');render();}}});
     }
     for (const [id, card] of cards) if (!ids.has(id)) { card.remove(); noteDrafts.delete(id); submittedNotes.delete(id); changed = true; }
-    for (const [id, section] of sections) if (!usedSections.has(id)) { section.remove(); sections.delete(id); }
+    for (const [id, section] of sections) {
+      if (!usedSections.has(id)) { section.remove(); sections.delete(id); }
+      else if (!section.isConnected) root.append(section);
+    }
     if (hasNoteActivity && noteActivity.parentElement !== root) root.append(noteActivity);
     if (!hasNoteActivity) { noteActivity.remove(); noteActivity.open = false; }
     if (ids.size && root.previousElementSibling?.querySelector('.companion-empty')) root.previousElementSibling.querySelector('.companion-empty').hidden = true;

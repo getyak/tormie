@@ -60,3 +60,26 @@ test('the side pane keeps completed note reads inspectable without opening raw r
   assert.equal(await activities.evaluate(node => node.open), true);
   assert.equal(await page.getByRole('button', { name: 'Allow once', exact: true }).isVisible(), true);
 });
+
+test('tool activity stays in the turn that ran it instead of trailing later messages', async t => {
+  const { page } = await fixture(t);
+  await page.evaluate(async () => {
+    const question = { id: '60000000-0000-4000-8000-000000000001', role: 'user', text: 'How many notes?', created_at: '2026-01-01T10:00:00.000Z' };
+    const reply = { id: '60000000-0000-4000-8000-000000000002', role: 'assistant', text: 'You have 5079 notes.', created_at: '2026-01-01T10:00:05.000Z' };
+    const later = { id: '60000000-0000-4000-8000-000000000003', role: 'user', text: 'Show the distribution.', created_at: '2026-01-01T10:01:00.000Z' };
+    run = { ...run, status: 'complete', message_id: reply.id, created_at: '2026-01-01T10:00:02.000Z',
+      tool_requests: run.tool_requests.map(item => ({ ...item, status: 'complete', result: { text: 'Synthetic exact result' } })) };
+    window.request = async (path, options = {}) => {
+      if (path.includes('/conversation')) return { conversation: { id: run.conversation_id } };
+      if (path.startsWith('/messages?')) return { messages: [question, reply, later], conversation_id: run.conversation_id, runs: [run] };
+      if (path.startsWith('/runs/')) return { run };
+      throw new Error('Unexpected synthetic request ' + path);
+    };
+    await makeChat().open();
+  });
+  await page.locator('[data-chat-tool]').first().waitFor();
+  assert.equal(await page.locator('[data-message-id="60000000-0000-4000-8000-000000000002"] [data-chat-tool]').count(), 1);
+  assert.equal(await page.locator('.conversation-tools [data-chat-tool]').count(), 0);
+  const order = await page.evaluate(() => [...document.querySelectorAll('#chat [data-message-id],[data-chat-tool]')].map(node => node.dataset.messageId || 'tool'));
+  assert.deepEqual(order, ['60000000-0000-4000-8000-000000000001', '60000000-0000-4000-8000-000000000002', 'tool', '60000000-0000-4000-8000-000000000003']);
+});
