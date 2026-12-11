@@ -203,3 +203,42 @@ test('Margin uses a paper edge and compact bilingual layout without changing the
   renderCard(canvas, document, options, pages, 0);
   assert.deepEqual(fills, [[0, 0, 1080, 720], [0, 0, 1080, 8]]);
 });
+
+test('photo-count and text-length combinations keep every selected original and every line in view', () => {
+  const sources = [
+    '河边的薄冰化了。', '路过河边，冰面反着光，树影投在旧石桥上。'.repeat(7),
+    '路过河边，冰面反着光，树影投在旧石桥上。\n\n'.repeat(30)
+  ];
+  const sizes = [[640, 1060], [650, 1040], [1400, 530], [680, 900], [1080, 1080], [720, 1500]];
+  for (const [index, text] of sources.entries()) {
+    for (const count of [1, 2, 3, 6]) {
+      const assets = sizes.slice(0, count).map((_, slot) => ({ id: 'photo-' + slot, mime_type: 'image/png' }));
+      const document = module.noteDocument(text, { assets });
+      document.blocks[0].images.forEach((image, slot) => {
+        const [width, height] = sizes[slot];
+        Object.assign(image, { bitmap: {}, width, height });
+      });
+      for (const format of ['auto', 'square', 'portrait', 'story']) {
+        const pages = module.layoutCards(document, { format }, value => [...value].length * 48);
+        assert.equal(pages.flatMap(page => page.lines).map(line => line.raw).join(''), text);
+        assert.deepEqual(pages.flatMap(page => page.images).map(image => image.id), assets.map(asset => asset.id));
+        for (const page of pages) {
+          for (const image of page.images) {
+            assert.ok(image.x >= page.geometry.left && image.x + image.width <= page.geometry.left + page.geometry.contentWidth + 1);
+            assert.ok(image.y + image.height <= page.geometry.bottom);
+          }
+          for (const line of page.lines) {
+            assert.ok(line.y + line.height <= page.geometry.bottom);
+            assert.ok(page.images.every(image => line.y + line.height <= image.y || line.y >= image.y + image.height));
+          }
+        }
+        if (index === 0) assert.ok(pages[0].images[0].y < pages[0].lines[0].y);
+        else assert.ok(!pages[0].images.length || pages[0].lines[0].y < pages[0].images[0].y);
+        if (count >= 2) {
+          const images = pages.flatMap(page => page.images);
+          assert.equal(images[0].y, images[1].y, 'Consecutive portraits can share one row');
+        }
+      }
+    }
+  }
+});

@@ -30,6 +30,8 @@ import { tormieProfile, agentIdentity } from './tormie-agent-ui.mjs';
 import { workCard, workIdentity, sourceSnapshot, workSources, requestErrorDetails, requestRecovery } from './work-card.mjs';
 import { cardInsightTarget } from './card-insight.mjs';
 import { createChatKeyboard } from '/chat-keyboard.mjs';
+import { replyActivityCharacter, replyActivityThoughts } from '/account-conversation.mjs';
+import { loadWorkspaceStyles } from '/desktop-workspace.mjs';
 import {createCapabilitySettings} from '/capability-settings.mjs';
 import {createDeviceCapabilities} from './device-capabilities.mjs';
 import {createMacRequest} from './host-adapters.mjs';
@@ -237,11 +239,17 @@ function updateWorkPending(inventory){
 }
 async function openAccountWorkspace(kind,detail={}){try{return await (commonDesktop||accountWorkspace()).open(kind,detail);}catch(error){toast(error.message);}}
 let unifiedSettings,deviceCapabilities;
-function openDeviceCapabilities(){deviceCapabilities?.dispose();deviceCapabilities=createDeviceCapabilities({request:api,getState:()=>app.state,onState:updateState,onBack:()=>void openUnifiedSettings()});deviceCapabilities.open();}
+function openDeviceCapabilities(onBack=()=>void openUnifiedSettings()){
+ deviceCapabilities?.dispose();
+ deviceCapabilities=createDeviceCapabilities({request:api,getState:()=>app.state,onState:updateState,onBack});
+ deviceCapabilities.open();
+}
 function capabilityIdentity(){const account=app.state?.account;return account?.status==='signed_in'?{origin:account.origin,userId:account.userId,generation:account.generation,workspaceKey:account.workspaceKey}:null;}
 async function openUnifiedSettings(localAgentID){
+ const accountAgentID=localAgentID?agent(localAgentID)?.accountAgentID:undefined;
+ if(commonDesktop)return commonDesktop.navigate('plugins',{agentId:accountAgentID,section:'connections'});
  if(!unifiedSettings)unifiedSettings=createCapabilitySettings({request:createMacRequest({getIdentity:capabilityIdentity}),getIdentity:capabilityIdentity,manageLocal:openDeviceCapabilities,onChanged:()=>void api('state').then(updateState).catch(()=>{}),openExternal:url=>native?void nativeRequest('openExternal',{url}):window.open(url,'_blank','noopener,noreferrer')});
- await unifiedSettings.open({agentId:localAgentID?agent(localAgentID)?.accountAgentID:undefined});
+ await unifiedSettings.open({agentId:accountAgentID});
 }
 
 document.documentElement.classList.toggle('native', native);
@@ -983,9 +991,18 @@ function researchSourcesMarkup(run) {
 
 function messageMarkup(message, thread) {
   const run = app.state.runs.find(item => item.id === message.runId); const author = agent(thread.agentId);
-  if (message.role === 'user') return '<div class="message user"><div class="message-head">You<time class="time">' + time(message.at) + '</time></div><div class="markdown">' + markdown(message.text) + '</div></div>';
+  if (message.role === 'user') return '<div class="message user" aria-label="Your message"><div class="message-head">You<time class="time">' + time(message.at) + '</time></div><div class="markdown">' + markdown(message.text) + '</div></div>';
   const accountVersion = run?.accountSpaceVersion != null ? '<p class="small muted">Account setup v'+esc(run.accountSpaceVersion)+'</p>' : '';
-  const status = active(run) ? '<span class="reply-state" role="status">'+(run.status==='queued'?'':'<span class="spinner"></span>')+esc(run.status==='queued'?'Queued':label(run.status))+'</span>' + iconButton('stop', 'stop', run.status==='queued'?'Cancel queued reply':'Stop this run', 'data-id="' + run.id + '"') : '';
+  let status='';
+  if(active(run)){
+    const animated = ['starting','running','waiting_for_agent'].includes(run.status);
+    const progress = run.status==='running' ? (message.text ? 'Replying…' : 'Thinking…') : label(run.status);
+    if(animated)void loadWorkspaceStyles(['account-conversation.css']).catch(()=>{});
+    const activity = animated
+      ? '<span class="conversation-reply-activity" data-motion="'+(run.status==='starting'?'sending':'thinking')+'">'+replyActivityCharacter+esc(progress)+replyActivityThoughts+'</span>'
+      : esc(run.status==='queued'?'Queued':progress);
+    status='<span class="reply-state" role="status">'+activity+'</span>'+iconButton('stop','stop',run.status==='queued'?'Cancel queued reply':'Stop this run','data-id="'+run.id+'"');
+  }
   const approval = run?.toolRequests?.find(item => item.status === 'awaiting_approval');
   const approvalMarkup = approval ? '<div class="cap-pending-call"><p><strong>' + esc(approval.connectionName) + '</strong> · ' + esc(approval.name) + '</p><button class="button primary" data-cap-action="review-tool" data-run-id="' + run.id + '" data-request-id="' + approval.id + '">Review tool call</button><p class="small muted">Waiting for your decision. This tool call has not been sent.</p></div>' : '';
   const memory = run?.memorySources?.length ? '<button class="text-button" data-action="account-memory-sources" data-run-id="'+run.id+'">Account Memory · '+run.memorySources.length+' sources</button>' : run?.memorySourcesRedacted ? '<p class="small muted">Account Memory sources are unavailable in this session.</p>' : '';
@@ -1035,7 +1052,7 @@ function discussionSource(item=record(),thread=currentThread()) {
 }
 
 function inspector() {
-  const item=record();if(unavailableSource(item)){const thread=currentThread();return thread?'<aside class="inspector"><div class="inspector-heading"><h2>On this Mac</h2>'+iconButton('close-inspector','close','Close record discussion')+'<p>Original unavailable</p></div><div class="conversation">'+thread.messages.map(m=>messageMarkup(m,thread)).join('')+'</div></aside>':'';}
+  const item=record();if(unavailableSource(item)){const thread=currentThread();return thread?'<aside class="inspector local-chat-surface"><div class="inspector-heading"><h2>On this Mac</h2>'+iconButton('close-inspector','close','Close record discussion')+'<p>Original unavailable</p></div><div class="conversation">'+thread.messages.map(m=>messageMarkup(m,thread)).join('')+'</div></aside>':'';}
   const thread=currentThread(),recipient=thread&&agent(thread.agentId),latest=thread&&runForThread(thread.id);
   const allThreads=app.state.threads.filter(value=>value.recordId===item.id);
   const sourceInfo=discussionSource(item,thread),title=sourceInfo.text===undefined?'Source unavailable':sourceInfo.text.split('\n').find(line=>line.trim())?.replace(/^#{1,6}\s+/,'').slice(0,160)||'Empty source';
@@ -1048,7 +1065,7 @@ function inspector() {
   const conflict=thread&&replyDraftWrites.get(writerKey(thread.id,thread.runtimeGeneration||0))?.conflict;
   const draftReview=conflict?button('review-draft-conflict','Review draft conflict','subtle'):previousReplyDraft(thread)?button('review-earlier-draft','Review earlier draft','subtle'):'';
   const composer=sharedContinuation?'<div class="reply-wrap">'+button('continue-shared','Discuss','primary')+'</div>':thread?'<div class="reply-wrap">'+draftReview+'<div class="reply-composer">'+(thread.requiresNewConversation?'<div class="notice">This earlier conversation predates versioned Skills. Start with the current setup to continue.</div>'+button('ask-again','Start with current setup','primary'):'')+'<textarea id="reply" aria-label="'+esc(app.replyEnvelope.recipient_agent_ids.length?'Reply to '+composerRecipients('reply').map(item=>item.name).join(', '):'Choose an Agent with @')+'" placeholder="Ask a follow-up…" '+(thread.requiresNewConversation||app.insightLoading||(thread.provisional&&app.insightSending===thread.id)?'disabled':'')+'>'+esc(app.reply)+'</textarea><div id="reply-mention-picker" class="mention-anchor"></div><div class="reply-actions"><div class="reply-recipient-area"><div id="reply-routing">'+routingMarkup('reply')+'</div>'+(active(latest)?'<span class="reply-hint">'+(canQueueReply(thread)?'Next message will wait its turn.':'You can keep writing while the Agent replies.')+'</span>':'')+'</div><button class="send" data-action="send-reply" aria-label="Send follow-up" title="Send follow-up (⌘ Return)" '+(!app.reply.trim()||active(latest)&&!canQueueReply(thread)||thread.requiresNewConversation||app.busy||app.insightLoading||!recipient?.enabled?'disabled':'')+'>'+icon('send',18)+'</button></div></div></div>':'';
-  return '<aside class="inspector"><div class="inspector-heading">'+header+source+threadSelect+'</div><div class="conversation" id="conversation">'+content+'</div>'+composer+'</aside>';
+  return '<aside class="inspector local-chat-surface"><div class="inspector-heading">'+header+source+threadSelect+'</div><div class="conversation" id="conversation">'+content+'</div>'+composer+'</aside>';
 }
 
 function harnessCards() {
@@ -1107,15 +1124,21 @@ function directChatPage(){
   const history=thread.messages.map(message=>messageMarkup(message,thread)).join('');
   if(hasSharedChat()){
     const retained=app.reply?'<label>Saved draft<textarea readonly>'+esc(app.reply)+'</textarea></label>':'';
-    return '<section class="inspector agent-chat" aria-label="Local conversation history"><div class="inspector-heading"><h2>'+
+    return '<section class="inspector agent-chat local-chat-surface" aria-label="Local conversation history"><div class="inspector-heading"><h2>'+
       esc(item.name)+' · Local history</h2>'+button('agent-chat','Open Chat','subtle')+'</div><div class="conversation" id="conversation">'+
       (history||'<p>No saved messages.</p>')+'</div>'+retained+'</section>';
   }
   const notesActions=localPane?.isConnected?
     '<button type="button" class="text-button" data-action="search-local-chat-notes">Search Notes</button><button type="button" class="text-button" data-action="review-local-chat-duplicates">Review duplicates</button>':'';
+  const chooser = '<label class="local-chat-harness">'+icon('down',12)+'<select aria-label="Choose responder" id="local-chat-harness">'+
+    app.state.agents.filter(contact=>contact.id===item.id||canChatAgent(contact)).map(contact=>{
+      const name=harnessTitle(contact.kind);
+      const label=name==='Agent'||name===contact.name?contact.name:contact.name+' · '+name;
+      return '<option value="'+esc(contact.id)+'" '+(contact.id===item.id?'selected':'')+'>'+esc(label)+'</option>';
+    }).join('')+'</select></label>';
   const selectedNotes=app.replyEnvelope.researchRefs?.length;
   const noteContext=selectedNotes?'<div class="local-chat-research">'+selectedNotes+' exact note versions selected <button type="button" class="text-button" data-action="clear-local-chat-notes">Remove</button></div>':'';
-  return '<section class="inspector agent-chat" aria-label="Chat with '+esc(item.name)+'"><div class="inspector-heading"><div class="discussion-header"><div class="discussion-identity"><span class="discussion-avatar">'+localAgentPortrait(item)+'</span><div><h2>'+esc(item.name)+'</h2><p>'+esc(agentIdentity(item))+(capabilityReadiness(item)?' · '+esc(capabilityReadiness(item)):'')+'</p></div></div>'+notesActions+button('profile','Agent details','subtle','data-id="'+esc(item.id)+'"')+'</div></div><div class="conversation" id="conversation">'+(history||'<div class="direct-chat-empty"><span class="direct-chat-avatar">'+localAgentPortrait(item)+'</span><h3>Talk with '+esc(item.name)+'</h3><p>Ask a question or share a thought.</p></div>')+'</div><div class="reply-wrap">'+noteContext+(!ready?'<p class="notice">'+esc(!item.enabled?'This Agent is paused. Open Agent details to resume.':'Check this Agent’s connection before sending.')+'</p>':'')+'<div class="reply-composer"><textarea id="reply" aria-label="Reply to '+esc(item.name)+'" placeholder="Message '+esc(item.name)+'…">'+esc(app.reply)+'</textarea><div class="reply-actions"><span class="small muted">'+esc(active(latest)&&canQueueReply(thread)?'Next message will wait its turn.':harnessTitle(item.kind))+'</span><button class="send" data-action="send-reply" aria-label="Send follow-up" title="Send (⌘ Return)" '+(!app.reply.trim()||!ready||active(latest)&&!canQueueReply(thread)||app.busy?'disabled':'')+'>'+icon('send',18)+'</button></div></div></div></section>';
+  return '<section class="inspector agent-chat local-chat-surface" aria-label="Chat with '+esc(item.name)+'"><div class="inspector-heading"><div class="discussion-header"><div class="discussion-identity"><span class="discussion-avatar">'+localAgentPortrait(item)+'</span><div><h2>'+esc(item.name)+'</h2><p>'+esc(agentIdentity(item))+(capabilityReadiness(item)?' · '+esc(capabilityReadiness(item)):'')+'</p></div></div>'+notesActions+button('profile','Agent details','subtle','data-id="'+esc(item.id)+'"')+'</div></div><div class="conversation" id="conversation">'+history+'</div><div class="reply-wrap">'+noteContext+(!ready?'<p class="notice">'+esc(!item.enabled?'This Agent is paused. Open Agent details to resume.':'Check this Agent’s connection before sending.')+'</p>':'')+'<div class="reply-composer"><textarea id="reply" aria-label="Reply to '+esc(item.name)+'">'+esc(app.reply)+'</textarea><div class="reply-actions">'+(active(latest)&&canQueueReply(thread)?'<span class="small muted">Next message will wait its turn.</span>':'')+chooser+'<button class="send" data-action="send-reply" aria-label="Send follow-up" title="Send (⌘ Return)" '+(!app.reply.trim()||!ready||active(latest)&&!canQueueReply(thread)||app.busy?'disabled':'')+'>'+icon('send',18)+'</button></div></div></div></section>';
 }
 function cliSetupPage(draft,editing){
  const name=harnessTitle(draft.kind);
@@ -1252,6 +1275,8 @@ function render() {
     if(commonDesktopOwner!==owner){disposeCommonDesktop();commonDesktopOwner=owner;}
     if(!commonDesktop){commonDesktop=mountMacDesktop({root:$('#app'),workspaceHost:accountWorkspace(),nativeShortcuts:!!macKeyboard,onError:error=>toast(error.message),
       onImportedDraftClosed:()=>checkCaptureLinks(commonDesktop),
+      onDeviceTools:()=>openDeviceCapabilities(()=>{}),
+      onPluginsChanged:()=>void api('state').then(updateState).catch(()=>{}),
       onExpandQuickNote:native?async()=>{
         const result=await nativeRequest('window',{action:'expand'});
         if(!result?.ok)throw Error('The workspace window did not expand.');
@@ -1732,6 +1757,13 @@ document.addEventListener('change', event => {
   if(event.target.id==='directory-filter'){directory.filter=event.target.value;void loadDirectory();return;}
   const input = event.target;
   if(input.id==='reply-language'){void saveReplyLanguage(input.value);return;}
+  if(input.id==='local-chat-harness'){
+    const contact=agent(input.value);
+    if(contact && contact.id!==app.selectedAgent && canChatAgent(contact)){
+      void openAgentChat(contact.id).catch(error=>toast(error.message));
+    }
+    return;
+  }
   if (input.closest?.('#cap-abilities-form')) { rememberAbilities(); render(); return; }
   if (input.closest?.('#cap-skill-form,#cap-connection-form,#cap-import-form')) { rememberCapabilityModal(); refreshCapabilityValidity(); return; }
   if (input.id === 'capture-recipient') { app.recipient=input.value; app.captureEnvelope={recipient_agent_ids:['none','rules','mentions'].includes(input.value)?[]:[input.value],mentions:[],dispatch_mode:['none','rules','mentions'].includes(input.value)?'none':'single'}; app.mentionQuery=null; refreshRouting(); refreshMentionPicker(); }

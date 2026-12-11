@@ -2,7 +2,7 @@ import {compareRecordOrder} from './record-order.mjs';
 import {noteLocation} from './note-location.mjs';
 import {imagePreviewURL,supportsImagePreview} from './api.mjs';
 import {writingAnchor} from './writing-editor.mjs';
-import {derivedRecordBody} from './record-text-layer.mjs';
+import {derivedRecordBody,noteCopyLength} from './record-text-layer.mjs';
 import {DesktopFeed,desktopScopeKey,isUnfilteredDesktopScope} from './desktop-feed.mjs';
 import {desktopCard,desktopMarkdown,desktopInsightButton,desktopShareButton,standaloneNoteURL,desktopNoteLink} from './desktop-view.mjs';
 import {createCardMenu} from './desktop-card-menu.mjs';
@@ -319,6 +319,7 @@ export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraf
   updateGuideVisibility();
   if(!searchContext||!search)return;
   const value=searchQuery,pending=value!==query;
+  searchRoot.toggleAttribute('data-search-active',!!value);
   const checkingSpelling=!error&&searchStage==='exact'&&nextSearchStage==='spelling'&&total===0;
   const searching=pending||!!value&&loading&&!pages||checkingSpelling;
   const heading=searchContext.querySelector('strong');
@@ -503,7 +504,7 @@ export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraf
    const original=host.assetURL(asset,note),filename=asset.filename||'Original image';
    const preview=photoPreview(host,asset,original,columns===1?960:480);
    const source=preview||original,recovery=thumbnailRecovery.get(source);
-   if(mac&&photos.length===1)portrait=recovery?.portrait===true;
+   if(photos.length===1)portrait=recovery?.portrait===true;
    const responsive=preview&&columns===1&&!recovery?.src
     ?`srcset="${esc(imagePreviewURL(original,480))} 480w, ${esc(preview)} 960w" sizes="${mac?'(max-width: 760px) 92vw, 650px':'(max-width: 540px) 80vw, 460px'}"`:'';
    const remaining=index===visibleCount-1?photos.length-visibleCount:0;
@@ -550,7 +551,7 @@ export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraf
   if(thumbnailRecovery.size>=256&&!previous)thumbnailRecovery.delete(thumbnailRecovery.keys().next().value);
   const portrait=photo.naturalHeight>photo.naturalWidth;
   thumbnailRecovery.set(source,{...previous,ready:true,unavailable:false,portrait});
-  if(mac)tile.closest('[data-photo-columns="1"]')?.toggleAttribute('data-photo-portrait',portrait);
+  tile.closest('[data-photo-columns="1"]')?.toggleAttribute('data-photo-portrait',portrait);
   tile.dataset.photoState='ready';
   tile.removeAttribute('aria-describedby');
  },true);
@@ -714,7 +715,8 @@ export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraf
    `<button type="button" class="icon-button" data-desktop-menu="${id}" data-card-menu="${id}" aria-label="Note actions" title="Note actions">${icon('more',16)}</button>`;
   const pendingMedia=note.pendingAttachments?`<p>${note.pendingAttachments} ${note.pendingAttachments===1?'attachment':'attachments'} saved on this device</p>`:'';
   const attachments=editing?mediaMarkup(note,true):readingMediaMarkup(preview);
-  const photoFirst=mac&&!editing&&preview.assets?.some(asset=>String(asset.mime_type||'').startsWith('image/'));
+  const photoCopyLength=!editing&&notePhotos(preview).length?noteCopyLength(preview.text):'';
+  const photoFirst=photoCopyLength==='short'||photoCopyLength==='none';
   const finalTranscript=derivedRecordBody(note)||note.meta?.transcript?.text;
   if(finalTranscript)voicePreviews.delete(note.id);
   const provisional=!finalTranscript&&(note.captureVoicePreview||voicePreviews.get(note.id));
@@ -727,7 +729,7 @@ export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraf
   const attributes = outbox ? 'data-local-pending' : canSwipe ? 'data-note-reference-swipe="' + note.version + '"' : '';
   return desktopCard({id:note.id,attributes,timestamp:stamp,
    stampTitle:outbox?'Waiting for account sync':'Version '+note.version,badges,actions,
-   writing,attachments,photoFirst,editor:editing?inline.markup(note.id):null,details});
+   writing,attachments,photoFirst,photoCopyLength,editor:editing?inline.markup(note.id):null,details});
  }
  // Cards keep their mounted DOM until their own inputs change, so appending a page
  // never re-renders, re-parses or re-compares the notes already on screen.
@@ -1148,11 +1150,13 @@ export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraf
   if(!dates.start&&!dates.end&&!feed.summary().tag)return;
   clearTimeout(searchTimer);dates={start:'',end:''};updateDates();onTagScope(null);void openFilters('');
  };
- ask.onclick=()=>{
+ ask.onclick=async()=>{
   const q=searchQuery;
-  if(!q)return;
+  if(!q||ask.disabled)return;
   const {tag}=feed.summary(),{from,before,sort}=captureRange();
-  onAskAI({q,sort,...(tag?{tag}:{}),...(from?{captured_from:from}:{}),...(before?{captured_before:before}:{})});
+  ask.disabled=true;
+  try { await onAskAI({q,sort,...(tag?{tag}:{}),...(from?{captured_from:from}:{}),...(before?{captured_before:before}:{})}); }
+  finally { ask.disabled=false; }
  };
  const selectTag=async tag=>{
   if(!current())return;

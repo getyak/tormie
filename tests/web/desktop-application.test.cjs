@@ -4,10 +4,18 @@ const {readFile}=require('node:fs/promises');
 const {workspace}=require('./helpers/workspace.cjs');
 async function current(t,options={}){
  const fixture=await workspace(t,{count:120,...options});
- await fixture.context.route('**/api/v1/config',route=>route.fulfill({json:{auth:{providers:{email:true},identity_policy:'email-scoped-v1'},capabilities:{desktop_application:true,shared_workspace:true,record_tags:true,record_trash:true,ai:false}}}));
+ await fixture.context.route('**/api/v1/config',route=>route.fulfill({json:{auth:{providers:{email:true},identity_policy:'email-scoped-v1'},capabilities:{desktop_application:true,shared_workspace:true,record_tags:true,record_trash:true,ai:false,...options.capabilities}}}));
  await fixture.context.route('**/api/v1/conversation-agents',route=>route.fulfill({json:{agents:[{id:'tormie',name:'Tormie',location:'cloud',status:'online'}]}}));
  await fixture.context.route('**/api/v1/record-work?*',route=>route.fulfill({json:{work:[]}}));
  await fixture.page.reload();return fixture;
+}
+async function openOtherDrafts(page){
+ const more=page.locator('#sidebar-more-toggle');
+ if(await more.getAttribute('aria-expanded')!=='true'){
+  if(await more.evaluate(node=>!!node.closest('[inert]')))await page.locator('#sidebar-toggle').click();
+  await more.click();
+ }
+ await page.getByRole('menuitem',{name:'Other drafts',exact:true}).click();
 }
 async function captureDefault(page,value){
  await page.locator('#accountButton').click();await page.locator('[data-settings-section="capture"]').click();
@@ -482,18 +490,18 @@ test('a compact Notes workspace keeps Save, media and search reachable without c
  await draft.fill('Draft kept across resizing and search');
  assert.equal(await save.isEnabled(),true);
  const search=page.getByRole('searchbox',{name:'Search Notes'});
- const drafts=page.locator('.desktop-other-drafts > summary');
+ const writingAI=page.getByRole('button',{name:'Ask Tormie',exact:true});
  for(const width of [320,390,820,1440]){
   await page.setViewportSize({width,height:640});
-  const [title,searchField,draftTrigger,composer,headerTools]=await Promise.all([
+  const [title,searchField,writingTrigger,composer,headerTools]=await Promise.all([
    page.locator('.feed-heading .wordmark').boundingBox(),
    search.boundingBox(),
-   drafts.boundingBox(),
+   writingAI.boundingBox(),
    page.locator('.capture').boundingBox(),
    page.locator('.desktop-notes-tools').boundingBox(),
   ]);
-  assert.ok(title.x+title.width<searchField.x&&searchField.x+searchField.width<draftTrigger.x,width+'px header actions follow the wordmark');
-  assert.ok(searchField.y+searchField.height<composer.y&&draftTrigger.y+draftTrigger.height<composer.y,width+'px header actions sit above the composer');
+  assert.ok(title.x+title.width<searchField.x&&searchField.x+searchField.width<=writingTrigger.x,width+'px header actions follow the wordmark');
+  assert.ok(searchField.y+searchField.height<composer.y&&writingTrigger.y+writingTrigger.height<composer.y,width+'px header actions sit above the composer');
   assert.ok(Math.abs(headerTools.x+headerTools.width-composer.x-composer.width)<1,width+'px header actions align with the composer');
   const outside=await page.locator('.capture-footer :is(button,select)').evaluateAll(controls=>controls.filter(control=>control.getClientRects().length).filter(control=>{
    const box=control.getBoundingClientRect(),card=control.closest('.capture').getBoundingClientRect();
@@ -502,8 +510,7 @@ test('a compact Notes workspace keeps Save, media and search reachable without c
   assert.deepEqual(outside,[],width+'px capture controls');
  }
  await page.setViewportSize({width:320,height:640});
- await drafts.focus();
- await page.keyboard.press('Enter');
+ await openOtherDrafts(page);
  const find=page.getByRole('button',{name:'Find other drafts',exact:true});
  await find.waitFor();
  const panel=await page.locator('.desktop-draft-panel').boundingBox();
@@ -511,7 +518,7 @@ test('a compact Notes workspace keeps Save, media and search reachable without c
  await find.focus();
  await page.keyboard.press('Escape');
  assert.equal(await find.isVisible(),false);
- assert.equal(await drafts.evaluate(node=>node===document.activeElement),true);
+ assert.equal(await page.locator('#sidebar-toggle').evaluate(node=>node===document.activeElement),true);
  await page.keyboard.press('Control+k');
  await page.waitForFunction(()=>document.activeElement?.getAttribute('aria-label')==='Search Notes');
  await search.fill('note 2');
@@ -1082,12 +1089,11 @@ test('a closed tab draft recovers exact words and original bytes in a new tab',a
  await reopened.setViewportSize({width:320,height:640});
  await reopened.goto(url);
  const draft=await sourceInput(reopened);
- const trigger=reopened.locator('.desktop-other-drafts > summary');
  const panel=reopened.locator('.desktop-draft-panel');
  const recover=panel.getByRole('button',{name:'Recover this draft',exact:true});
  await draft.fill('Synthetic current draft');
  await reopened.evaluate(()=>{window.draftListBytes=0;window.checkDraftListBytes=true;const read=Blob.prototype.arrayBuffer;Blob.prototype.arrayBuffer=function(...args){if(window.checkDraftListBytes)window.draftListBytes+=this.size;return read.apply(this,args);};});
- await trigger.click();
+ await openOtherDrafts(reopened);
  await panel.getByRole('button',{name:'Find other drafts',exact:true}).click();
  await recover.waitFor();
  const listingBytes=await reopened.evaluate(()=>{window.checkDraftListBytes=false;return window.draftListBytes;});
@@ -1095,9 +1101,8 @@ test('a closed tab draft recovers exact words and original bytes in a new tab',a
  await recover.click();
  await panel.getByRole('status').filter({hasText:'Keep or save this draft before recovering another one.'}).waitFor();
  assert.equal(await draft.inputValue(),'Synthetic current draft');
- await trigger.click();
  await draft.fill('');
- await trigger.click();
+ await openOtherDrafts(reopened);
  assert.equal(await recover.evaluate(button=>{button.click();return document.querySelector('[data-capture-ready]').inert;}),true);
  await reopened.getByText('Recovered copy on this device · not sent. The earlier draft is kept.',{exact:true}).waitFor();
  assert.equal(await (await sourceInput(reopened)).inputValue(),'  Synthetic closed-tab original 中文  ');
@@ -1234,7 +1239,7 @@ test('recovering an old listing asks for a new selection when the saved draft ch
   window.replaceListedDraft = text => drafts.save(source, { text, key: crypto.randomUUID(), updatedAt: new Date().toISOString() });
   await replaceListedDraft('Synthetic listed wording');
  });
- await page.locator('.desktop-other-drafts > summary').click();
+ await openOtherDrafts(page);
  const panel = page.locator('.desktop-draft-panel');
  const find = panel.getByRole('button', { name: 'Find other drafts', exact: true });
  await find.click();
@@ -1258,7 +1263,7 @@ test('other drafts find an original that was checkpointed before any text existe
  await page.getByText('Draft kept on this device · not sent.',{exact:true}).waitFor();
  const url=page.url();await page.close();
  const reopened=await context.newPage();await reopened.goto(url);await sourceInput(reopened);
- await reopened.locator('.desktop-other-drafts > summary').click();
+ await openOtherDrafts(reopened);
  const panel = reopened.locator('.desktop-draft-panel');
  await panel.getByRole('button', { name: 'Find other drafts', exact: true }).click();
  await panel.getByText(/Original files · 1 file/).waitFor();
@@ -1282,7 +1287,7 @@ test('recovering an unchanged pending save reuses the original identity and cons
   });
   return id;
  }, text);
- await page.locator('.desktop-other-drafts > summary').click();
+ await openOtherDrafts(page);
  const panel = page.locator('.desktop-draft-panel');
  await panel.getByRole('button', { name: 'Find other drafts', exact: true }).click();
  await panel.getByRole('button', { name: 'Recover this draft', exact: true }).click();
@@ -1313,7 +1318,7 @@ test('retrying a recovered save keeps the caption and any original added after t
   await store.save(key + ':media', { version: 1, key: crypto.randomUUID(), attachments: [earlier, later] });
   return id;
  }, text);
- await page.locator('.desktop-other-drafts > summary').click();
+ await openOtherDrafts(page);
  const panel = page.locator('.desktop-draft-panel');
  await panel.getByRole('button', { name: 'Find other drafts', exact: true }).click();
  await panel.getByRole('button', { name: 'Recover this draft', exact: true }).click();
@@ -1502,7 +1507,7 @@ test('the Notes feed leaves an unavailable edit in Drafts across reload',async t
  await card.waitFor({state:'detached'});
  assert.equal(await page.locator('[data-desktop-feed] [data-edit-recovery]').count(),0);
  await page.reload();
- await page.locator('.desktop-other-drafts > summary').click();
+ await openOtherDrafts(page);
  const drafts=page.locator('[data-inline-edit-drafts]');
  await drafts.getByRole('button',{name:'Resume edit',exact:true}).click();
  const edit=await editSource(drafts);
@@ -1530,7 +1535,7 @@ test('a superseded draft lookup cannot take focus from a second off-page edit',a
   await route.fallback().catch(()=>{});
  });
  await page.reload();
- await page.locator('.desktop-other-drafts > summary').click();
+ await openOtherDrafts(page);
  const first=page.locator('[data-edit-draft="'+older[0].id+'"]');
  const second=page.locator('[data-edit-draft="'+older[1].id+'"]');
  await first.getByRole('button',{name:'Resume edit',exact:true}).click();
@@ -1709,7 +1714,7 @@ test('Notes displays exact matches before a slower spelling page without replaci
  assert.equal(await original.evaluate(node=>node===window.firstExactTestCard),true);
 });
 test('the writing column keeps one references row that searches without moving the composer',async t=>{
- const {page,context}=await current(t,{count:3,viewport:{width:820,height:900}});
+ const {page,context}=await current(t,{count:3,viewport:{width:820,height:900},capabilities:{writing_references:true}});
  await context.route('**/api/v1/writing/references',route=>route.fulfill({json:{repository:'modelcontextprotocol/registry',agent_id:'tormie',available:true,
   leads:[{title:'Registry schema',why:'The draft asks how a server declares its tools.',source_url:'https://deepwiki.com/modelcontextprotocol/registry',source_label:'modelcontextprotocol/registry on DeepWiki'}],
   sources:[{label:'modelcontextprotocol/registry on DeepWiki',url:'https://deepwiki.com/modelcontextprotocol/registry'}],
@@ -1734,4 +1739,110 @@ test('the writing column keeps one references row that searches without moving t
  await page.locator('[data-writing-references-close]').click();
  assert.equal(await page.locator('.writing-references').isVisible(),false);
  assert.equal(await draft.inputValue(),'How does a server declare its tools?');
+});
+
+test('Notes omits writing actions when the service does not support them', async t=>{
+ const {page}=await current(t,{count:0});
+ await sourceInput(page);
+ assert.equal(await page.locator('[data-writing-ai]').isVisible(),false);
+ assert.equal(await page.locator('[data-writing-references-find]').isVisible(),false);
+ assert.equal(await page.locator('#sidebar-nav-conversation').isVisible(),true);
+});
+
+for(const draftContext of [true,false])test(draftContext
+ ?'Ask Tormie keeps the desktop note open and attaches the live draft on each send'
+ :'Ask Tormie quotes the live draft with services that lack a draft field',async t=>{
+ const {page,context,user,records}=await current(t,{count:0,viewport:{width:1440,height:920}});
+ const {randomUUID}=require('node:crypto');
+ const sent=[],replies=[];
+ const codex={id:randomUUID(),name:'Synthetic Codex',kind:'codex',location:'mac',status:'online'};
+ let conversation,topicCount=0;
+ await context.route('**/api/v1/config',route=>route.fulfill({json:{
+  auth:{providers:{email:true}},capabilities:{desktop_application:true,shared_workspace:true,
+   conversation_context_management:true,focused_card_discussions:true,remote_agent_chat:true,...(draftContext?{writing_draft_context:true}:{}),ai:true},
+ }}));
+ await context.route('**/api/v1/conversation-agents',route=>route.fulfill({json:{agents:[
+  {id:'tormie',name:'Tormie',location:'cloud',status:'online'},codex,
+ ]}}));
+ await context.route('**/api/v1/conversations',route=>{
+  topicCount++;
+  const {title,kind}=route.request().postDataJSON();
+  conversation={id:randomUUID(),kind,title,user_id:user.id,agent_id:'tormie',context_revision:1};
+  return route.fulfill({json:{conversation}});
+ });
+ await context.route('**/api/v1/conversations/*/context',route=>route.fulfill({json:{context:{revision:1,sources:[]}}}));
+ await context.route(/\/api\/v1\/messages(?:\?|$)/,route=>{
+  if(route.request().method()==='GET')return route.fulfill({json:{conversation,messages:replies}});
+  const body=route.request().postDataJSON();
+  const {writing_draft,...fields}=body;
+  sent.push(body);
+  const message={...fields,role:'user',created_at:new Date().toISOString()};
+  replies.push(message);
+  return route.fulfill({json:{conversation,message,run:{id:null,status:'not_requested'}}});
+ });
+ await page.reload();
+ const note=page.getByRole('textbox',{name:'New record',exact:true});
+ const ask=page.locator('[data-writing-ai]');
+ const pane=page.getByRole('dialog',{name:'Writing assistant',exact:true});
+ const first='Synthetic outline, composed before the panel opens.';
+ const latest='Synthetic second opening, revised after opening AI.';
+ await note.fill(first);
+ await ask.click();
+ const question=pane.getByRole('textbox',{name:'Message',exact:true});
+ await question.waitFor();
+ assert.equal(await pane.getByText('Paste an excerpt into your message to share draft text with Tormie.',{exact:true}).count(),0);
+ assert.equal(await page.locator('[data-writing-references-find]').isVisible(),false);
+ assert.equal(await question.getAttribute('placeholder'),null);
+ assert.equal(await pane.locator('.conversation-empty').count(),0);
+ assert.equal(await pane.locator('.conversation-contexts').textContent(),'');
+ assert.equal(await ask.getAttribute('aria-expanded'),'true');
+ assert.equal(topicCount,0);
+ assert.deepEqual(sent,[]);
+ assert.equal(await note.isVisible(),true);
+ await note.fill(latest);
+ await question.fill('How could I open this?');
+ const responder=pane.getByRole('combobox',{name:'Choose responder'});
+ await responder.selectOption(codex.id);
+ assert.equal(await question.inputValue(),'How could I open this?');
+ await pane.getByRole('button',{name:'Send',exact:true}).click();
+ await pane.getByText(/How could I open this\?/).first().waitFor();
+ await page.waitForFunction(()=>!document.querySelector('.conversation-pending'));
+ const payloadText=(question,words)=>draftContext?question:question+'\n\n用户正在输入过程中的文字如下：\n> '+words;
+ assert.deepEqual(sent.map(({text,writing_draft})=>[text,writing_draft]),[[payloadText('How could I open this?',latest),draftContext?latest+'\n':undefined]]);
+ assert.equal(Object.hasOwn(sent[0],'writing_draft'),draftContext);
+ assert.equal(topicCount,1);
+ assert.equal(sent[0].agent_id,codex.id);
+ assert.equal(await pane.locator('.message .author').count(),0);
+ assert.equal(records.length,0);
+ assert.equal(await note.innerText(),latest);
+ await ask.click();
+ await pane.waitFor({state:'detached'});
+ await ask.click();
+ await pane.getByText(/How could I open this\?/).first().waitFor();
+ assert.equal(await responder.inputValue(),codex.id);
+ await responder.selectOption('tormie');
+ const revised='Synthetic third opening.';
+ await note.fill(revised);
+ await question.fill('A second idea?');
+ const second=page.waitForRequest(request=>request.method()==='POST'&&new URL(request.url()).pathname==='/api/v1/messages');
+ await pane.getByRole('button',{name:'Send',exact:true}).click();
+ await second;
+ await page.waitForFunction(()=>!document.querySelector('.conversation-pending'));
+ assert.equal(sent.at(-1).writing_draft,draftContext?revised+'\n':undefined);
+ assert.equal(Object.hasOwn(sent.at(-1),'writing_draft'),draftContext);
+ assert.equal(sent.at(-1).text,payloadText('A second idea?',revised));
+ assert.equal(sent.at(-1).agent_id,'tormie');
+ assert.equal(sent.at(-1).conversation_id,sent[0].conversation_id);
+ assert.equal(topicCount,1);
+ await note.fill('');
+ await question.fill('A question with no draft.');
+ const third=page.waitForRequest(request=>request.method()==='POST'&&new URL(request.url()).pathname==='/api/v1/messages');
+ await pane.getByRole('button',{name:'Send',exact:true}).click();
+ const withoutDraft=(await third).postDataJSON();
+ assert.equal(withoutDraft.text,'A question with no draft.');
+ assert.equal(Object.hasOwn(withoutDraft,'writing_draft'),false);
+ await page.waitForFunction(()=>!document.querySelector('.conversation-pending'));
+ await openOtherDrafts(page);
+ await page.getByRole('button',{name:'Find other drafts',exact:true}).waitFor();
+ assert.equal(await page.getByRole('button',{name:'Find other drafts',exact:true}).evaluate(node=>node===document.activeElement),true);
 });

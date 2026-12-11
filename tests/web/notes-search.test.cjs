@@ -39,13 +39,16 @@ for (const width of [1440, 390]) {
     const editor = page.getByRole('textbox', { name: 'New record', exact: true });
     const feed = page.getByRole('region', { name: 'Saved notes' });
     const find = page.getByRole('searchbox', { name: 'Search Notes' });
+    const writing = page.getByRole('button', { name: 'Ask Tormie', exact: true });
     const cards = feed.locator('[data-record]');
     await cards.nth(3).waitFor();
+    await writing.waitFor();
     await editor.fill('Synthetic draft still being written.');
     const editorBefore = await editor.boundingBox();
     await find.fill('帮我找一下关于北京旅行的笔记');
     await find.press('Enter');
     await page.waitForFunction(() => document.querySelectorAll('#saved-notes [data-record]').length === 3);
+    await writing.waitFor({ state: 'hidden' });
     assert.deepEqual(await editor.boundingBox(), editorBefore);
     assert.equal(await editor.evaluate(node => node.value ?? node.textContent), 'Synthetic draft still being written.');
     const first = feed.locator('[data-record="' + records[0].id + '"]');
@@ -62,13 +65,19 @@ for (const width of [1440, 390]) {
     await first.getByRole('button', { name: 'Note actions' }).click();
     await page.getByRole('menuitem', { name: 'Edit', exact: true }).waitFor();
     await page.keyboard.press('Escape');
+    const firstQuestion = page.waitForRequest(request => request.method() === 'POST' && new URL(request.url()).pathname === '/api/v1/messages');
     await page.getByRole('button', { name: 'Ask AI', exact: true }).click();
     const assistant = page.getByRole('dialog', { name: 'Ask AI', exact: true });
     await assistant.waitFor();
     const prompt = assistant.getByRole('textbox', { name: 'Message', exact: true });
     await prompt.waitFor();
-    await page.waitForFunction(() => [...document.querySelectorAll('dialog[aria-label="Ask AI"] textarea')].some(node => node.value.includes('北京旅行')));
-    assert.equal(calls.some(call => call.endpoint === '/messages' && call.method === 'POST'), false);
+    const firstSent = (await firstQuestion).postDataJSON();
+    assert.equal(firstSent.note_research, true);
+    assert.match(firstSent.text, /北京旅行/);
+    assert.deepEqual(firstSent.note_research_scope, {
+      q: '帮我找一下关于北京旅行的笔记', tag: '#Trips/China',
+      captured_from: '2026-10-29T16:00:00.000Z', captured_before: '2026-10-30T16:00:00.000Z', sort: 'newest',
+    });
     if (width === 1440) {
       const [note, ai] = await Promise.all([editor.boundingBox(), assistant.boundingBox()]);
       assert.ok(ai.x >= note.x + note.width, 'Ask AI is to the right of Notes');
@@ -78,12 +87,11 @@ for (const width of [1440, 390]) {
     await prompt.press('Escape');
     await assistant.waitFor({ state: 'hidden' });
     await page.getByRole('button', { name: 'Ask AI', exact: true }).click();
-    await assistant.getByRole('button', { name: 'Use search as question' }).waitFor();
+    await assistant.getByRole('button', { name: 'Ask about this search' }).waitFor();
     assert.equal(await prompt.inputValue(), 'Synthetic existing chat draft.');
     await prompt.fill('');
-    await assistant.getByRole('button', { name: 'Use search as question' }).click();
     const posted = page.waitForRequest(request => request.method() === 'POST' && new URL(request.url()).pathname === '/api/v1/messages');
-    await assistant.getByRole('button', { name: 'Send', exact: true }).click();
+    await assistant.getByRole('button', { name: 'Ask about this search' }).click();
     const sent = (await posted).postDataJSON();
     assert.equal(sent.note_research, true);
     assert.match(sent.text, /北京旅行/);
@@ -100,6 +108,7 @@ for (const width of [1440, 390]) {
     await assistant.waitFor({ state: 'hidden' });
     await find.press('Escape');
     assert.equal(await find.inputValue(), '');
+    await writing.waitFor();
     assert.equal(await editor.evaluate(node => node.value ?? node.textContent), 'Synthetic draft still being written.');
     await title.click();
     await dates.getByRole('button', { name: 'Clear tag filter', exact: true }).click();
@@ -282,17 +291,13 @@ test('Product 11 keeps the current Notes range and reading position while analys
   await page.waitForFunction(id => document.querySelector('#saved-notes [data-record]')?.dataset.record === id &&
     document.querySelectorAll('#saved-notes [data-record]').length === 25, records.at(-1).id);
   const ids = await cards.evaluateAll(nodes => nodes.map(node => node.dataset.record));
+  const started = page.waitForRequest(request => request.method() === 'POST' && new URL(request.url()).pathname === '/api/v1/messages');
   await page.getByRole('button', { name: 'Ask AI', exact: true }).click();
   const pane = page.getByRole('dialog', { name: 'Ask AI', exact: true });
   const prompt = pane.getByRole('textbox', { name: 'Message', exact: true });
   await prompt.waitFor();
-  await pane.getByRole('button', { name: 'Remove search scope' }).waitFor();
-  await prompt.fill('');
-  await prompt.fill('Summarize only these search results.');
-  const started = page.waitForRequest(request => request.method() === 'POST' && new URL(request.url()).pathname === '/api/v1/messages');
-  await pane.getByRole('button', { name: 'Send', exact: true }).click();
   const sent = (await started).postDataJSON();
-  assert.equal(sent.text, 'Summarize only these search results.');
+  assert.match(sent.text, /coastal/);
   assert.deepEqual(sent.note_research_scope, { q: 'coastal', tag, sort: 'oldest',
     captured_from: '2026-10-29T16:00:00.000Z', captured_before: '2026-10-30T16:00:00.000Z' });
   const scroller = page.locator('[data-desktop-feed]');
@@ -364,15 +369,21 @@ test('PRODUCT-17 Ask AI reports and cites all 120 matches while Notes has the fi
  page.setDefaultTimeout(8000);
  await page.goto(origin);
  const search=page.getByRole('searchbox',{name:'Search Notes'});
+ const filtered=page.waitForResponse(response=>{
+  const url=new URL(response.url());
+  return url.pathname==='/api/v1/records'&&url.searchParams.get('q')==='agent'&&url.searchParams.get('limit')==='20'&&response.ok();
+ });
  await search.fill('agent');await search.press('Enter');
  const cards=page.getByRole('region',{name:'Saved notes'}).locator('[data-record]');
- await page.waitForFunction(()=>document.querySelectorAll('#saved-notes [data-record]').length===20);
- assert.deepEqual(await cards.evaluateAll(nodes=>nodes.map(node=>node.dataset.record)),records.slice(0,20).map(note=>note.id));
+ const shown=(await (await filtered).json()).records.map(note=>note.id);
+ assert.equal(shown.length,20);
+ await page.waitForFunction(ids=>{
+  const nodes=[...document.querySelectorAll('#saved-notes [data-record]')];
+  return nodes.length===ids.length&&nodes.every((node,index)=>node.dataset.record===ids[index]);
+ },shown);
+ const sent=page.waitForResponse(response=>response.request().method()==='POST'&&new URL(response.url()).pathname==='/api/v1/messages');
  await page.getByRole('button',{name:'Ask AI',exact:true}).click();
  const pane=page.getByRole('dialog',{name:'Ask AI',exact:true});
- await pane.getByRole('textbox',{name:'Message',exact:true}).fill('Identify rollout decisions and their supporting notes.');
- const sent=page.waitForResponse(response=>response.request().method()==='POST'&&new URL(response.url()).pathname==='/api/v1/messages');
- await pane.getByRole('button',{name:'Send',exact:true}).click();
  const response=await sent;
  assert.equal(response.status(),201,await response.text());
  const delivery=await response.json();

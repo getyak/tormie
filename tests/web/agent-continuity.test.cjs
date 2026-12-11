@@ -78,14 +78,13 @@ test('Notes search keeps an existing Pi draft and chooses Tormie when a search i
  await page.evaluate(()=>chat.selectAgent(roster[1]));
  await input.fill('Synthetic Pi draft');
  await page.evaluate(async()=>{window.chat=await desktop.open('conversation',{askNotes:'old notes'});});
- const use=page.getByRole('button',{name:'Use search as question',exact:true});
+ const use=page.getByRole('button',{name:'Ask about this search',exact:true});
  await use.waitFor();
  assert.equal(await page.getByRole('button',{name:'Open Pi Agent space',exact:true}).isVisible(),true);
  assert.equal(await input.inputValue(),'Synthetic Pi draft');
  await input.fill('');
  await use.click();
  await page.getByRole('button',{name:'Open Tormie Agent space',exact:true}).waitFor();
- await page.getByRole('button',{name:'Send',exact:true}).click();
  await page.waitForFunction(()=>calls.some(c=>c.path==='/messages'&&c.body?.note_research===true));
  const sent=await page.evaluate(()=>calls.find(c=>c.path==='/messages').body);
  assert.equal(sent.agent_id,'tormie');

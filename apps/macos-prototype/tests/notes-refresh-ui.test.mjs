@@ -52,7 +52,8 @@ test('Mac Notes pulls to sync on release, keeps writing and reports a cache fall
  assert.equal(await draft.innerText(),'Synthetic unsent draft');
  assert.equal(await draft.evaluate(node=>node===document.activeElement),true);
  offline=true;
- await page.getByRole('button',{name:'Sync Notes',exact:true}).click();
+ assert.equal(await page.getByRole('button',{name:'Sync Notes',exact:true}).count(),0);
+ await page.evaluate(()=>window.dispatchEvent(new Event('tormie-refresh-notes')));
  await page.waitForFunction(()=>document.querySelector('.mac-notes-refresh')?.dataset.stage==='cached');
  assert.equal(calls.length,2);
  assert.equal(await feed.getByText('Synthetic from another device.').count(),1);

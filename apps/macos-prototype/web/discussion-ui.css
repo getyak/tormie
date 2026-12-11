@@ -32,6 +32,7 @@
 .inspector .reply-author { color:#375a4b;font-weight:600; }
 .inspector .message-head time { margin-left:auto;font-variant-numeric:tabular-nums; }
 .inspector .reply-state { display:inline-flex;align-items:center;gap:6px; }
+.inspector .reply-state > .conversation-reply-activity { margin: 0; }
 .inspector .message-head .icon-button { width:28px;height:28px;min-height:28px; }
 .inspector .message.assistant .markdown > :last-child { margin-bottom:0; }
 .inspector .message .markdown { font-size:15px;line-height:1.65;color:#344038;overflow-wrap:anywhere; }
@@ -142,3 +143,68 @@
 .desktop-local-pane[data-local-view="records"] > .records-pane { flex:1; min-width:0; }
 .desktop-local-pane[data-local-view="records"] > .inspector { position:relative; inset:auto; flex:0 1 400px; min-width:280px; }
 .desktop-local-pane[hidden] { display:none; }
+
+.inspector.local-chat-surface {
+  --local-chat-paper: var(--mac-canvas, #fbfcfa);
+  --local-chat-line: var(--mac-line, #dde4dc);
+  --local-chat-ink: var(--mac-ink, #25312a);
+  background: var(--local-chat-paper);
+}
+.inspector.local-chat-surface .inspector-heading { border-bottom-color: var(--local-chat-line); }
+.inspector.local-chat-surface .message.user > .message-head,
+.inspector.local-chat-surface .message.assistant > .message-head:not(:has(.reply-state)),
+.inspector.local-chat-surface .message-head :is(.reply-author,time) { display: none; }
+.inspector.local-chat-surface .message:is(.user,.assistant) {
+  width: fit-content;
+  max-width: min(93%,650px);
+  padding: 10px 13px;
+  border: 0;
+  border-radius: 15px;
+  box-shadow: none;
+  color: var(--local-chat-ink);
+}
+.inspector.local-chat-surface .message.user {
+  align-self: flex-end;
+  border-end-end-radius: 5px;
+  background: color-mix(in srgb, #365e49 13%, var(--mac-paper, #fff));
+}
+.inspector.local-chat-surface .message.assistant {
+  align-self: flex-start;
+  border-end-start-radius: 5px;
+  background: color-mix(in srgb, var(--local-chat-ink) 5%, var(--local-chat-paper));
+}
+.inspector.local-chat-surface .reply-wrap { background: var(--local-chat-paper); }
+.inspector.local-chat-surface .reply-composer {
+  padding: 7px 9px;
+  border-color: var(--local-chat-line);
+  border-radius: 16px;
+  background: var(--mac-paper, #fff);
+}
+.inspector.local-chat-surface .reply-composer textarea {
+  min-height: 40px;
+  height: 40px;
+  margin-block-end: 2px;
+  padding: 6px 7px;
+  color: var(--local-chat-ink);
+}
+.inspector.local-chat-surface .reply-actions { justify-content: flex-end; gap: 5px; }
+.local-chat-harness { position: relative; max-width: 65%; }
+.local-chat-harness > svg {
+  position: absolute;
+  inset-inline-end: 8px;
+  top: calc(50% - 6px);
+  pointer-events: none;
+}
+.local-chat-harness > select {
+  appearance: none;
+  max-width: 100%;
+  min-height: 32px;
+  padding: 4px 24px 4px 10px;
+  border: 1px solid transparent;
+  border-radius: 100px;
+  background: color-mix(in srgb, var(--local-chat-ink) 5%, var(--local-chat-paper));
+  color: var(--local-chat-ink);
+  font: 550 12px/1.3 system-ui, sans-serif;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}

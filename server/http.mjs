@@ -365,10 +365,10 @@ function assembleApplication({
         voice: config.voice.provider === 'doubao' ? !!(config.voice.doubao?.app_id && config.voice.doubao?.access_token) : !!config.voice.key,
         sync: true, voice_sentence_timing: supportsSentenceTiming(config.voice), exact_record_versions: true,
         record_version_pages: true, record_text_restoration: true, related_note_sources: true,
-        notes_page_revisions: true, note_edit_proposals: true, continuous_chat: true, note_research_scope: true, note_research_sessions: true,
+        notes_page_revisions: true, note_edit_proposals: true, continuous_chat: true, note_research_scope: true, note_research_sessions: true, scoped_note_research_sessions: true,
         card_vision: !!config.ai.vision, card_text_layers: true, reference_day_context: true,
         note_places: true, note_create_review: true, external_note_actions: true, agent_markdown_workspace: !!workspace, agent_markdown_memory_safe_edits: !!workspace,
-        message_only_chat: true,
+        message_only_chat: true, writing_draft_context: true,
         calendar_note_search: true, spaces_panel: true, conversation_directory_scopes: true, remote_note_research_scope: true,
         note_capture_place_edits: true,
         // Appended, never inserted: existing capability keys keep their order.
@@ -1215,13 +1215,20 @@ function assembleApplication({
       if(Object.hasOwn(input,'card_context') && Object.hasOwn(input,'conversation_id')) fail(400,'ambiguous_context','Choose a card or an existing conversation.');
       if(input.card_context && Object.hasOwn(input.card_context,'space_version'))scope(session,'space:read');
       const requested=input.conversation_id?contexts.get(user,input.conversation_id):null;
+      if(Object.hasOwn(input,'writing_draft')){
+        sessionOnly(session);
+        if(path!=='/messages'||!useAI||requested?.kind!=='topic'||input.note_research_session===true||
+           typeof input.text!=='string'||!input.text.trim()||typeof input.writing_draft!=='string'||
+           !input.writing_draft.trim()||input.writing_draft.length>32000)
+          fail(400,'invalid_writing_draft','Send a question with your current draft from the writing assistant.');
+      }
       const researchSession=input.note_research_session===true;
       if(Object.hasOwn(input,'note_research_session')){
         sessionOnly(session);
         if(!researchSession || messageOnly || !useAI || input.note_research!==true ||
             requested?.kind!=='topic' || requested.agent_id!=='tormie' || (input.agent_id??'tormie')!=='tormie' ||
             requested.sources?.length || input.sources?.length ||
-            ['card_context','card_handoff','reply_to_message_id','note_research_scope','note_edit_target','reference_day'].some(key=>Object.hasOwn(input,key)) ||
+            ['card_context','card_handoff','reply_to_message_id','note_edit_target','reference_day'].some(key=>Object.hasOwn(input,key)) ||
             ['analyze_images','analyze_card_images','include_card_text_layers','note_create_review','allow_reaction'].some(key=>input[key]===true))
           fail(400,'invalid_note_research_session','Open a separate Tormie research conversation to search notes.');
       }
@@ -1245,17 +1252,20 @@ function assembleApplication({
       let calendarNoteSearch;
       if(Object.hasOwn(input,'note_research_scope')){
         const search=input.note_research_scope;
-        const keys=['q','tag','captured_from','captured_before','sort'];
+        const keys=['q','tag','captured_from','captured_before','sort','match','kind'];
         const responder=input.agent_id??requested?.agent_id??'tormie';
         const macResearch=session.kind==='session' && requested && remoteChat.binding(user,input.agent_id);
         if(!useAI||input.note_research!==true||input.note_edit_target||input.card_context||requested?.anchor||(macResearch&&requested.sources?.length)||
             input.reply_to_message_id||input.sources?.length||input.analyze_images===true||cardVision||cardTextLayers||responder!=='tormie'&&!macResearch||
             !search||typeof search!=='object'||Array.isArray(search)||Object.keys(search).some(key=>!keys.includes(key)||typeof search[key]!=='string')||
-            !search.q?.trim()||search.q.length>500)
+            !search.q?.trim()||search.q.length>500||
+            search.match!==undefined&&!['literal','keywords'].includes(search.match)||
+            search.kind!==undefined&&!['text','image','audio','video'].includes(search.kind))
           fail(400,'invalid_note_research_scope','Choose the keyword, tag, date range and order for this Notes analysis.');
         const {q,responseScope}=store.recordFeedFilter(user,search);
         const {tag_scope,sort_scope,capture_scope}=responseScope;
         noteResearchScope={q,sort:sort_scope,...(tag_scope?{tag:tag_scope}:{}),
+          ...(search.match==='literal'?{match:'literal'}:{}),...(search.kind?{kind:search.kind}:{}),
           ...(capture_scope?.from?{captured_from:capture_scope.from}:{}),...(capture_scope?.before?{captured_before:capture_scope.before}:{})};
       }else if(!messageOnly&&useAI&&!input.note_edit_target&&!input.card_context&&!requested?.anchor&&!input.reply_to_message_id&&
           !input.sources?.length&&input.analyze_images!==true&&!cardVision&&!cardTextLayers&&
@@ -1330,6 +1340,7 @@ function assembleApplication({
         const run=useAI?runs.insert(user,{
           kind:'conversation',agent_id:agent.id,conversation_id:conversation.id,message_id:message.id,accept_while_replying:acceptWhileReplying,
           ...(messageOnly?{context_mode:'message_only'}:{}),
+          writing_draft:input.writing_draft,
           sources:message.sources,reply_to_message_id:input.reply_to_message_id,reference_day:referenceDay,
           note_create_review:signedIn && input.note_create_review===true && !calendarNoteSearch, agentroom_connector: agentRoomBinding?.conversation_id || null,
           note_research:input.note_research===true||!!calendarNoteSearch,note_research_scope:noteResearchScope,calendar_note_search:calendarNoteSearch,note_edit_target:input.note_edit_target,analyze_images:input.analyze_images===true,analyze_card_images:cardVision,allow_reaction:!researchSession&&!input.note_edit_target&&!terminalReadTools&&input.allow_reaction===true,

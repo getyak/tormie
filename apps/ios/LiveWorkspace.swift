@@ -1019,7 +1019,7 @@ struct AccountWorkspace: View {
           finish: finishVoice, cancel: { handleVoice(.cancel) }, allowAuthorizedOfflineTranscription: true)
           .frame(maxWidth: 440).padding(.horizontal, 14)
           .transition(reduceMotion ? .opacity : .offset(y: 8).combined(with: .opacity))
-      } else if SystemRecordingCoordinator.shared.isActive {
+      } else if SystemRecordingCoordinator.shared.isActive || SystemRecordingCoordinator.shared.result?.isSaved == false {
         systemRecordingBanner
       } else if let error = voiceCapture.error {
         VStack(spacing: 4) {
@@ -1069,25 +1069,25 @@ struct AccountWorkspace: View {
   }
   private func openRecorder(destination: SystemRecordingDestination = .notes) {
     let recorder = SystemRecordingCoordinator.shared
-    if recorder.isActive {
-      systemRecording = .init(requestedID: recorder.state.id, startsRecording: false)
+    if recorder.isActive || recorder.result?.isSaved == false {
+      systemRecording = .init(requestedID: recorder.state.id ?? recorder.result?.id, startsRecording: false)
       return
     }
     guard let owner = store.identity else { return }
     let conversation = store.conversationPresentationKey
-    let delivery = SystemRecordingDelivery { draft, original, duration, transcript in
+    let delivery = SystemRecordingDelivery { draft, original, duration, transcript, transcribe in
       guard draft.account.origin == owner.origin, draft.account.userID == owner.userID, store.identity == owner else { return false }
       let capturedAt = ISO8601DateFormatter().string(from: draft.createdAt)
       switch destination {
       case .notes:
         return await store.queueMediaCapture(original, owner: owner, mime: "audio/mp4", id: draft.id,
           createdAt: capturedAt, timezone: draft.timezone, text: transcript?.text ?? "", transcriptProvider: transcript?.provider,
-          transcribe: transcript == nil && store.shouldTranscribeNewVoice, duration: duration)
+          transcribe: transcribe && transcript == nil && store.shouldTranscribeNewVoice, duration: duration)
       case .chat:
         guard store.conversationPresentationKey == conversation else { return false }
         return await store.stageChatMedia(original, mime: "audio/mp4", createdAt: capturedAt,
           timezone: draft.timezone, recordingID: draft.id, transcript: transcript,
-          transcribe: transcript == nil && store.shouldTranscribeNewVoice, duration: duration, keepDraft: true)
+          transcribe: transcribe && transcript == nil && store.shouldTranscribeNewVoice, duration: duration, keepDraft: true)
       }
     }
     systemRecording = .init(startsRecording: true, destination: destination, delivery: delivery)
@@ -1113,33 +1113,11 @@ struct AccountWorkspace: View {
     voiceStartTask?.cancel(); voiceCancelArmed = false; voiceHolding = false; voiceLocked = false
     let finishedID = voiceCapture.selectedID
     voiceCapture.stop()
-    guard voiceCapture.selectedID == finishedID, let url = voiceCapture.savedURL, let draft = voiceCapture.selected else {
-      voiceCapture.error = "This recording couldn’t be prepared. Check saved recordings before sending again."
+    guard voiceCapture.selectedID == finishedID, voiceCapture.savedURL != nil else {
+      voiceCapture.error = "This recording couldn’t be prepared. Check saved recordings."
       return
     }
-    let transcribe = store.shouldTranscribeNewVoice
-    // A new recording or navigation may cancel microphone startup. It must not
-    // cancel the independent handoff of an original that was already sent.
-    Task {
-      let result = await FinishedVoiceRecording.inspect(url)
-      guard store.identity == draft.identity else { return }
-      switch result {
-      case let .ready(duration, text):
-        let queued = await store.queueMediaCapture(url, owner: draft.identity, mime: "audio/mp4", id: draft.id,
-          createdAt: draft.createdAt, timezone: draft.timezone, text: text ?? "",
-          transcriptProvider: text.map { _ in FinishedVoiceRecording.transcriptProvider },
-          recordingID: draft.id, transcribe: transcribe && text == nil, duration: duration)
-        if !queued, voiceCapture.selectedID == draft.id, !voiceActive { reviewVoice = true }
-      case .noWords:
-        voiceCapture.skipEmptyRecording(draft)
-        if !voiceActive { voiceNotice = FinishedVoiceRecording.discardedNotice }
-      case .needsReview:
-        if voiceCapture.selectedID == draft.id, !voiceActive {
-          voiceCapture.error = FinishedVoiceRecording.reviewNotice
-          reviewVoice = true
-        }
-      }
-    }
+    reviewVoice = true
   }
   private func stopVoiceForNavigation() {
     chatVoice.interrupt(); store.invalidateChatVoice()

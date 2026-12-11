@@ -71,6 +71,7 @@ export async function fixture(t, engine = chromium, options = {}) {
     let file;
     if(path.startsWith('/vendor/vditor/'))file=new URL('../../../../node_modules/vditor/'+path.slice(15),import.meta.url);
     else if(path.startsWith('/assets/agents/'))file=new URL('../../../website/public'+path,import.meta.url);
+    else if(/^\/assets\/plugins\/(github|linear|notion)\.png$/.test(path))file=new URL('../../../ios/Resources/ConnectApps/'+path.split('/').at(-1),import.meta.url);
     else if(path.startsWith('/design/assets/tormie/'))file=new URL('../../../..'+path,import.meta.url);
     else if(path.startsWith('/vendor/markdown-it/'))file=new URL('../../../../node_modules/markdown-it/'+path.slice(20),import.meta.url);
     else {

@@ -74,9 +74,20 @@ enum FinishedVoiceRecording: Equatable {
     return nil
   }
 
+  static func draftTranscript(_ url: URL) async throws -> String? {
+    let file = try AVAudioFile(forReading: url)
+    guard let result = try await transcribeOnDevice(file, preset: .longDictation, timeout: nil) else { return nil }
+    return usableWords(result)
+  }
+
   private static func transcribeOnDevice(_ file: AVAudioFile) async throws -> String? {
+    try await transcribeOnDevice(file, preset: .shortDictation, timeout: .seconds(5))
+  }
+
+  private static func transcribeOnDevice(_ file: AVAudioFile, preset: DictationTranscriber.Preset,
+    timeout: Duration?) async throws -> String? {
     guard let locale = preferredLocale(from: await DictationTranscriber.installedLocales) else { return nil }
-    let transcriber = DictationTranscriber(locale: locale, preset: .shortDictation)
+    let transcriber = DictationTranscriber(locale: locale, preset: preset)
     let analyzer = SpeechAnalyzer(modules: [transcriber])
     return try await withThrowingTaskGroup(of: String.self) { group in
       group.addTask {
@@ -91,9 +102,11 @@ enum FinishedVoiceRecording: Equatable {
           return try await words
         } onCancel: { Task { await analyzer.cancelAndFinishNow() } }
       }
-      group.addTask {
-        try await Task.sleep(for: .seconds(5))
-        throw CancellationError()
+      if let timeout {
+        group.addTask {
+          try await Task.sleep(for: timeout)
+          throw CancellationError()
+        }
       }
       defer { group.cancelAll() }
       return try await group.next()

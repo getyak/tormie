@@ -72,6 +72,7 @@ struct ServiceConfig: Decodable, Sendable {
     var recordTrash: Bool? = nil
     var recordTags: Bool? = nil
     var notePlaces: Bool? = nil
+    var noteAttachmentEdits: Bool? = nil
     var voiceJobs: Bool? = nil
     var voiceWaveforms: Bool? = nil
     var sharedLibrary: Bool? = nil
@@ -82,6 +83,7 @@ struct ServiceConfig: Decodable, Sendable {
     var feedbackQuotation: Bool? = nil
     var noteResearch: Bool? = nil
     var noteResearchSessions: Bool? = nil
+    var scopedNoteResearchSessions: Bool? = nil
     var referenceDayContext: Bool? = nil
     var noteCreateReview: Bool? = nil
     var noteEditProposals: Bool? = nil
@@ -669,6 +671,12 @@ indirect enum MCPJSON:Codable,Equatable,Sendable {
  }
  var pretty:String {let e=JSONEncoder();e.outputFormatting = [.prettyPrinted,.sortedKeys,.withoutEscapingSlashes];return (try? String(decoding:e.encode(self),as:UTF8.self)) ?? "null"}
 }
+struct NoteResearchCoverage: Decodable, Sendable {
+  let matchedRecords: Int
+  let inspectedRecords: Int
+  var suppliedRecords: Int?
+}
+
 struct ServiceRun: Decodable, Sendable {
   var id: String?
   var status: String
@@ -686,8 +694,9 @@ struct ServiceRun: Decodable, Sendable {
   var triggerMessageID: String? = nil
   var retryOf: String? = nil
   var canRetry: Bool? = nil
+  var analysisCoverage: NoteResearchCoverage? = nil
   enum CodingKeys: String, CodingKey {
-    case id, status, kind, contextMode, partialText, memorySources, agentName, spaceVersion, toolRequests, retryOf, canRetry
+    case id, status, kind, contextMode, partialText, memorySources, agentName, spaceVersion, toolRequests, retryOf, canRetry, analysisCoverage
     case conversationID = "conversationId"
     case triggerMessageID = "triggerMessageId"
     case messageID = "messageId"
@@ -1126,13 +1135,15 @@ struct ServiceClient: Sendable {
     else { throw WorkspaceError.invalidResponse }
     return LibrarySourceSnapshot(text: words, assets: exact.assets ?? [])
   }
-  func edit(_ record: ServiceRecord, text: String, removingImages: [String] = []) async throws -> RecordResponse {
+  func edit(_ record: ServiceRecord, text: String, removingImages: [String] = [],
+    appendingAssets: [String] = [], idempotency: UUID = UUID()) async throws -> RecordResponse {
     var input: [String: Any] = ["text": text, "expected_version": record.version, "tags": record.tags ?? []]
     if !removingImages.isEmpty { input["remove_image_asset_ids"] = removingImages }
+    if !appendingAssets.isEmpty { input["append_asset_ids"] = appendingAssets }
     return try await request(
       "records/" + record.id, method: "PATCH",
-      body: json(input),
-      idempotency: UUID().uuidString)
+      body: JSONSerialization.data(withJSONObject: input, options: .sortedKeys),
+      idempotency: idempotency.uuidString)
   }
   func replayCaptureRevision(_ revision: QueuedCaptureRevision, of record: ServiceRecord,
     removingImages: Set<String>) async throws -> RecordResponse {
@@ -1172,11 +1183,13 @@ struct ServiceClient: Sendable {
 
   func sendNoteResearchQuestion(_ question: NoteResearchSession.Question, conversationID: String) async throws -> SendResponse {
     guard UUID(uuidString: conversationID) != nil else { throw WorkspaceError.invalidResponse }
-    let body = try json([
+    var payload: [String: Any] = [
       "id": question.id.uuidString.lowercased(), "text": question.text, "conversation_id": conversationID,
       "agent_id": "tormie", "note_research": true, "note_research_session": true, "request_ai": true
-    ] as [String: Any])
-    let response: SendResponse = try await request("messages", method: "POST", body: body, idempotency: question.id.uuidString)
+    ]
+    if let scope = question.scope { payload["note_research_scope"] = scope.request }
+    let response: SendResponse = try await request("messages", method: "POST",
+      body: json(payload), idempotency: question.id.uuidString)
     guard response.message.id.lowercased() == question.id.uuidString.lowercased(),
       response.message.conversationID == conversationID, response.run?.conversationID == conversationID,
       let runID = response.run?.id, UUID(uuidString: runID) != nil else { throw WorkspaceError.invalidResponse }

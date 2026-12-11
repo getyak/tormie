@@ -1,3 +1,4 @@
+import {noteCopyLength} from './record-text-layer.mjs';
 import {noteLocation} from './note-location.mjs';
 import { normalizeTag } from './record-tags.mjs';
 
@@ -179,6 +180,27 @@ function wrapCardText(text, geometry, measure) {
 }
 export const shareTagFont = geometry => geometry.font.replace(/^\d+px/, '26px');
 
+function sharePhotoRows(images, options, geometry) {
+  if (options.includesImages === false) return [];
+  const available = (images || []).filter(image => !image.excluded && (image.bitmap || image.number));
+  const gap = 24;
+  const maximumHeight = Math.min(geometry.style.photoHeight || 1040, geometry.bottom - geometry.top);
+  const ratio = image => (image.width || 4) / (image.height || 3);
+  const rows = [];
+  for (let index = 0; index < available.length; index++) {
+    const first = available[index], next = available[index + 1];
+    const firstRatio = ratio(first), nextRatio = next ? ratio(next) : 0;
+    const pairHeight = (geometry.contentWidth - gap) / (firstRatio + nextRatio);
+    if (next && Math.max(firstRatio, nextRatio) <= 2 * Math.min(firstRatio, nextRatio) && pairHeight >= 148) {
+      rows.push({ photos: [first, next], ratios: [firstRatio, nextRatio], height: Math.min(maximumHeight, pairHeight), gap });
+      index++;
+    } else {
+      rows.push({ photos: [first], ratios: [firstRatio], height: Math.min(maximumHeight, geometry.contentWidth / firstRatio), gap });
+    }
+  }
+  return rows;
+}
+
 export function layoutCards(document, options = {}, measure, measureTag) {
   let geometry = cardSettings(options, document);
   const measuredBlocks = document.blocks.map(block => document.kind === 'note'
@@ -190,21 +212,33 @@ export function layoutCards(document, options = {}, measure, measureTag) {
   const nextPage = () => { if (occupied()) pages.push(current); fresh(); };
   fresh();
   document.blocks.forEach((block, blockIndex) => {
-    if (options.includesImages !== false) for (const image of block.images || []) {
-      if (image.excluded || (!image.bitmap && !image.number)) continue;
-      const sourceWidth = image.width || 4, sourceHeight = image.height || 3;
-      const scale = Math.min(geometry.contentWidth / sourceWidth, Math.min(geometry.style.photoHeight || 580, geometry.bottom - geometry.top) / sourceHeight);
-      const width = Math.max(1, Math.round(sourceWidth * scale)), height = Math.max(1, Math.round(sourceHeight * scale));
-      if (y + height > geometry.bottom) nextPage();
-      current.images.push({ ...image, x: geometry.left + Math.round((geometry.contentWidth - width) / 2), y, width, height });
-      y += height + (geometry.style.photoGap || 48);
-    }
-    if (!block.text && !block.author) return;
-    const lines = measuredBlocks[blockIndex];
+    const rows = sharePhotoRows(block.images, options, geometry);
+    const lines = block.text || block.author ? measuredBlocks[blockIndex] : [];
     const label = block.author || (document.derived ? document.title || 'Derived transcript' : '');
-    const labelHeight = label ? 52 : 0;
-    if (y + labelHeight + geometry.lineHeight > geometry.bottom) nextPage();
-    if (label) { current.labels.push({ text: label, y }); y += labelHeight; }
+    const labelHeight = label && lines.length ? 52 : 0;
+    const photoGap = geometry.style.photoGap || 40;
+    const placeRow = (row, height = row.height) => {
+      if (y + height > geometry.bottom) nextPage();
+      const widths = row.ratios.map(ratio => Math.max(1, Math.floor(ratio * height)));
+      const spare = Math.max(0, geometry.contentWidth - widths.reduce((sum, width) => sum + width, 0) - row.gap * (widths.length - 1));
+      let x = geometry.left + (geometry.alignment === 'right' ? spare : geometry.alignment === 'center' ? spare / 2 : 0);
+      row.photos.forEach((image, index) => {
+        current.images.push({ ...image, x, y, width: widths[index], height });
+        x += widths[index] + row.gap;
+      });
+      y += height + row.gap;
+    };
+    // Lead with one photo row only when its caption can stay on the page.
+    if (rows.length && lines.length && document.kind === 'note' && noteCopyLength(block.text) === 'short') {
+      const available = geometry.bottom - y - lines.length * geometry.lineHeight - labelHeight - photoGap;
+      const height = Math.min(rows[0].height, available);
+      if (height >= rows[0].height * 0.67) {
+        placeRow(rows.shift(), height);
+        y += photoGap - 24;
+      }
+    }
+    if (lines.length && y + labelHeight + geometry.lineHeight > geometry.bottom) nextPage();
+    if (labelHeight) { current.labels.push({ text: label, y }); y += labelHeight; }
     for (const line of lines) {
       if (y + geometry.lineHeight > geometry.bottom) {
         nextPage();
@@ -212,7 +246,9 @@ export function layoutCards(document, options = {}, measure, measureTag) {
       }
       current.lines.push({ ...line, block: blockIndex, y, height: geometry.lineHeight }); y += geometry.lineHeight;
     }
-    y += geometry.lineHeight * 0.55;
+    if (rows.length && lines.length) y += photoGap;
+    for (const row of rows) placeRow(row);
+    if (lines.length) y += geometry.lineHeight * 0.55;
   });
   if (document.kind === 'note' && options.tags?.length) {
     const accepted = new Set(document.tags);
@@ -248,7 +284,7 @@ export function layoutCards(document, options = {}, measure, measureTag) {
     const bottom = Math.max(geometry.top, ...page.lines.map(l => l.y + l.height), ...page.images.map(i => i.y + i.height), ...page.tags.map(tag => tag.y + tag.height));
     const fittedHeight = Math.ceil((bottom + geometry.footerHeight) / 2) * 2;
     const height = geometry.format.id === 'auto'
-      ? Math.min(geometry.height, Math.max(geometry.style.minimumHeight ?? 1080, fittedHeight))
+      ? Math.min(geometry.height, Math.max(page.images.length ? 0 : geometry.style.minimumHeight ?? 1080, fittedHeight))
       : geometry.height;
     page.geometry = { ...geometry, height, bottom: height - geometry.footerHeight };
     if (pages.length === 1 && !page.images.length && document.blocks.length === 1 && !page.labels.length) {

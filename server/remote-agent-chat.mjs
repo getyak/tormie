@@ -1,3 +1,4 @@
+import {quotedWritingDraft} from './context.mjs';
 import {compactSources} from './conversation-evidence.mjs';
 import {messageCitationSources,projectCitationSources} from './citation-sources.mjs';
 import {unique} from '../packages/conversation-tools/contract.mjs';
@@ -86,7 +87,7 @@ export class RemoteAgentChat {
   const admittedSources=[...sources,...history.flatMap(message=>message.sources||[])];
   const messageSequence=Number(this.store.db.prepare('SELECT rowid AS seq FROM messages WHERE id=? AND user_id=?').get(message.id,user).seq);
   const frozenTools=this.tools?.freeze(user,input.agent_id,admittedSources);
-  const runInput={...admitted,...(this.store.privacy?{privacy_disclosure_version:this.store.privacy.disclosure().version}:{}),capability_provenance_version:1,message_id:message.id,message_sequence:messageSequence,agent_id:input.agent_id,agent_name:contact.name||binding.name,remote_chat:true,...(acceptWhileReplying?{continuous_chat:true}:{}),remote_retry_safe:true,remote_task_id:id,sources,tool_session_hash:session,...(origin?{tool_origin:origin}:{}),...(frozenTools?{remote_tool_grant:frozenTools,...(frozenTools.capability_manifest?{capability_manifest:frozenTools.capability_manifest}:{})}:{})};
+  const runInput={...admitted,...(input.writing_draft?{writing_draft:input.writing_draft}:{}),...(this.store.privacy?{privacy_disclosure_version:this.store.privacy.disclosure().version}:{}),capability_provenance_version:1,message_id:message.id,message_sequence:messageSequence,agent_id:input.agent_id,agent_name:contact.name||binding.name,remote_chat:true,...(acceptWhileReplying?{continuous_chat:true}:{}),remote_retry_safe:true,remote_task_id:id,sources,tool_session_hash:session,...(origin?{tool_origin:origin}:{}),...(frozenTools?{remote_tool_grant:frozenTools,...(frozenTools.capability_manifest?{capability_manifest:frozenTools.capability_manifest}:{})}:{})};
   const workspaceSelection=noteResearchScope?null:this.runs.freezeWorkspace(user,input.agent_id,owned,state,{purpose:'remote_chat',mac:true,journal:true});
   if(workspaceSelection)Object.assign(runInput,{workspace_selection:workspaceSelection,space_sources_authorized:true,workspace_source_ceiling:sources.map(excerpt)});
   this.store.db.prepare("INSERT INTO runs(id,user_id,conversation_id,kind,input,status,created_at,updated_at) VALUES(?,?,?,'conversation',?,'waiting_for_agent',?,?)").run(runID,user,conversation.id,JSON.stringify(runInput),stamp,stamp);
@@ -313,7 +314,13 @@ export class RemoteAgentChat {
    this.store.db.prepare("UPDATE remote_chat_tasks SET status='running',lease_id=? WHERE id=? AND status='queued'").run(lease,row.id);
    this.store.db.prepare("UPDATE runs SET input=json_set(input,'$.remote_retry_safe',json('false')) WHERE user_id=? AND id=?").run(user,run.id);
    const frozen=JSON.parse(this.runs.owned(user,row.run_id).input);
-   return {task:{id:row.id,...(frozen.remote_tool_grant?{agent_id:row.agent_id}:{}),...(frozen.workspace_selection?{workspace_required:true}:{}),local_agent_id:row.local_agent_id,agent_revision:row.revision,lease_id:lease,deadline_at:row.deadline_at,...JSON.parse(row.payload)}};
+   const payload=JSON.parse(row.payload);
+   if(frozen.writing_draft){
+    const excerpt=quotedWritingDraft(frozen.writing_draft,6000);
+    payload.history.push({role:'user',kind:'writing_draft',text:excerpt});
+    while(payload.history.length>20||Buffer.byteLength(JSON.stringify(payload.history))>32000)payload.history.shift();
+   }
+   return {task:{id:row.id,...(frozen.remote_tool_grant?{agent_id:row.agent_id}:{}),...(frozen.workspace_selection?{workspace_required:true}:{}),local_agent_id:row.local_agent_id,agent_revision:row.revision,lease_id:lease,deadline_at:row.deadline_at,...payload}};
   });
  }
  complete(user,session,host,id,payload){

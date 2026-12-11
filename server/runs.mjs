@@ -85,7 +85,7 @@ export class RunService {
 
   // This method intentionally does not open a transaction. The HTTP caller
   // inserts the durable user message and this run in one store.receipt.
-  insert(user, { kind, conversation_id, message_id, context_mode, accept_while_replying = false, reply_to_message_id, reference_day, note_create_review = false, history_sources_authorized = true, history_space_authorized = true, sources = [], record_id, retry_run_id, include_transcript = false, analyze_images = false, analyze_card_images = false, note_research = false, note_research_session = false, note_research_scope, calendar_note_search, note_edit_target, allow_reaction = false, include_space = false, include_workspace = false, include_onboarding = false, task_id, task_title, task_prompt, task_version, task_watch_id, task_automatic = false, task_workspace_proposals = null, agent_id = 'tormie', agentroom_connector = null, space_sources_authorized = false, tools_authorized = false, terminal_read_tools = false, builtin_tools_only = false, tool_session_hash = null, tool_origin = null } = {}) {
+  insert(user, { kind, conversation_id, message_id, context_mode, writing_draft, accept_while_replying = false, reply_to_message_id, reference_day, note_create_review = false, history_sources_authorized = true, history_space_authorized = true, sources = [], record_id, retry_run_id, include_transcript = false, analyze_images = false, analyze_card_images = false, note_research = false, note_research_session = false, note_research_scope, calendar_note_search, note_edit_target, allow_reaction = false, include_space = false, include_workspace = false, include_onboarding = false, task_id, task_title, task_prompt, task_version, task_watch_id, task_automatic = false, task_workspace_proposals = null, agent_id = 'tormie', agentroom_connector = null, space_sources_authorized = false, tools_authorized = false, terminal_read_tools = false, builtin_tools_only = false, tool_session_hash = null, tool_origin = null } = {}) {
     if (!['conversation', 'feedback', 'scheduled', 'delegation'].includes(kind)) fail(400, 'invalid_run_kind', 'Unknown AI request kind.');
     if (!Array.isArray(sources)) fail(400, 'invalid_sources', 'Use a bounded list of source references.');
     const messageOnly=context_mode==='message_only';
@@ -162,6 +162,7 @@ export class RunService {
       input.reply_kind=handoff?'card_handoff':this.store.db.prepare('SELECT 1 FROM attributed_feedback WHERE user_id=? AND conversation_id=? AND message_id=?')
         .get(user,quoted.conversation_id,reply_to_message_id)?'feedback':'message';
     }
+    if (writing_draft) input.writing_draft = writing_draft;
     if (agentroom_connector) input.agentroom_connector = agentroom_connector;
     input.agent_id = agent_id;
     input.agent_name = responder.name;
@@ -611,7 +612,7 @@ export class RunService {
     }
     return { priorSummary: { text, excerpt_offsets:offsets,message_ids:entries.map(entry=>entry.id), omitted_messages:total-entries.length,covered_messages:total }, dependencies:entries,reused,coverage:total };
   }
-  context(row, input, imageReferences = [], reservedInput = 0, scopedAnalysis = null) {
+  context(row, input, imageReferences = [], reservedInput = 0, scopedAnalysis = null, preview = false) {
     // Recompile eligibility on retries/restart rather than trusting a stale
     // previous attempt's historical-source set.
     input.capability_provenance_version=1;input.capability_evidence={skills:input.capability_evidence?.skills||[],tools:input.capability_evidence?.tools||[],sources:[]};
@@ -639,7 +640,21 @@ export class RunService {
       const trigger=this.store.db.prepare("SELECT * FROM messages WHERE user_id=? AND conversation_id=? AND id=? AND role='user' AND status='complete'")
         .get(row.user_id,row.conversation_id,input.message_id);
       if(!trigger)throw failure('source_unavailable','The original Notes question is unavailable. Send it again.');
-      history=[this.store.message(trigger)];
+      history=[];
+      if(input.note_research_session){
+        const scope=this.historyScope(row,input);
+        const previous=this.store.db.prepare(scope.sql+'SELECT * FROM eligible WHERE id<>? ORDER BY causal_sequence DESC,role_rank DESC,sequence DESC LIMIT 2')
+          .all(...scope.args,trigger.id).reverse();
+        for(const previousMessage of previous){
+          const evidence=this.eligibleHistory(row,input,previousMessage);
+          if(!evidence)continue;
+          candidates.set(previousMessage.id,evidence);
+          const turn=this.store.message(previousMessage);
+          // Keep the thread of the discussion. The active search supplies its evidence.
+          history.push({...turn,sources:[],text:[...turn.text].slice(0,320).join('')});
+        }
+      }
+      history.push(this.store.message(trigger));
     }
     else {
       const scope = this.historyScope(row, input);
@@ -725,7 +740,8 @@ export class RunService {
         ? {tags:tags||[]} : {tags_omitted:true})};
     }
     const referenceDay=input.tool_state?.requests?.some(request=>request.reference_day_read&&request.tool==='tormie_notes_read'&&request.status==='complete') ? input.reference_day : null;
-    const compiled = compileContext({ messages: history, sources, referencedFeedback, budget, mode, anchor:input.context_anchor, anchorMetadata, brief: row.kind === 'feedback', priorSummary: summary.priorSummary, imageReferences, agentSpace, workspace, reactionActions, onboardingContext:input.onboarding_context, responderID:input.agent_id||'tormie', currentMessageID:input.message_id, noteGrounded:input.note_grounding === true, publicNotesFallback:!input.note_research_scope || input.scoped_notes_empty===true, noteEditTarget:input.note_edit_target, knowledgeTools:input.card_tool_grant?.enabled === true || this.library?.settings(row.user_id).agent_read_enabled === true, toolsAvailable: !scopedAnalysis && input.tools_authorized === true && row.kind === 'conversation' && !!this.connections, toolDiscovery, searchEvidence:scopedAnalysis, referenceDay, referenceDayRequested:!!input.reference_day });
+    const compiled = compileContext({ messages: history, sources, referencedFeedback, budget, mode, writingDraft:input.writing_draft, anchor:input.context_anchor, anchorMetadata, brief: row.kind === 'feedback', priorSummary: summary.priorSummary, imageReferences, agentSpace, workspace, reactionActions, onboardingContext:input.onboarding_context, responderID:input.agent_id||'tormie', currentMessageID:input.message_id, noteGrounded:input.note_grounding === true, publicNotesFallback:!input.note_research_scope || input.scoped_notes_empty===true, noteEditTarget:input.note_edit_target, knowledgeTools:input.card_tool_grant?.enabled === true || this.library?.settings(row.user_id).agent_read_enabled === true, toolsAvailable: !scopedAnalysis && input.tools_authorized === true && row.kind === 'conversation' && !!this.connections, toolDiscovery, searchEvidence:scopedAnalysis, referenceDay, referenceDayRequested:!!input.reference_day });
+    if(preview)return compiled;
     if(scopedAnalysis){
       if(input.execution_engine==='dsh' && dshContextWireBytes(compiled.messages)>budget)
         fail(413,'context_too_large','The selected Notes search exceeds the current model budget.');
@@ -913,12 +929,19 @@ export class RunService {
               catch(error){if(!(error instanceof Fault) || error.code!=='context_too_large')throw error;}
             }
             if(!context){
-              const base=this.context(row,input);
-              const measure=productionDsh?dshContextWireBytes:modelInputCost;
-              const overhead=measure(base.messages);
+              // Budget excerpts against the final tool-free prompt, including its framing and recent turns.
+              const marker='Scoped Notes evidence packet';
+              const {total,refs}=plan.selection;
+              const base=this.context(row,structuredClone(input),[],0,{message:marker,receipt:{mode:'passages',
+                coverage:{matched_records:total,inspected_records:refs.length,supplied_records:refs.length}}},true);
+              const evidenceIndex=base.messages.findIndex(message=>message.content===marker);
+              const measure=content=>{
+                const messages=base.messages.with(evidenceIndex,{role:'user',content});
+                const cost=modelInputCost(messages);
+                return productionDsh?Math.max(cost,dshContextWireBytes(messages)):cost;
+              };
               const analysis=await extractScopedPassages({store:this.store,user:row.user_id,plan,
-                question:base.messages.at(-1).content,budget:Math.max(0,budget-overhead-1024),signal:controller.signal,
-                measure:content=>measure([...base.messages,{role:'user',content}])-overhead,
+                question:base.messages.at(-1).content,query:input.note_research_scope.q,budget,signal:controller.signal,measure,
                 authorize:()=>{if(!this.current(row))throw failure('aborted','The run was interrupted.');toolRuntime.authorize();}});
               context=this.context(row,input,[],0,analysis);
             }

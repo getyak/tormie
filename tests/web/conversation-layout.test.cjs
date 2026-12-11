@@ -269,17 +269,21 @@ for(const [engine,mac] of [[chromium,false],[webkit,true]]){
    const {record_id,version,coordinate,source_hash}=JSON.parse(node.dataset.cardCitation);
    return {number:node.textContent,record_id,version,coordinate,source_hash};
   }));
-  await searchNotes();await cards.nth(19).waitFor();
+  const initialPage=page.waitForResponse(response=>{
+   const url=new URL(response.url());
+   return response.ok()&&url.pathname===recordsRoute&&url.searchParams.get('q')===scope&&!url.searchParams.has('cursor');
+  });
+  await searchNotes();
+  await initialPage;
+  await page.waitForFunction(()=>document.querySelectorAll('#saved-notes [data-record]').length===20);
   if(mac)await page.locator('[data-note-cache]').waitFor({state:'hidden'});
   assert.equal(await cards.count(),20);
   await open();
-  await pane.getByRole('textbox',{name:'Message',exact:true}).fill('Explain these architecture decisions.');
-  assert.equal(await pane.getByRole('button',{name:'Remove search scope',exact:true}).isVisible(),true);
-  await pane.getByRole('button',{name:'Send',exact:true}).click();
   await links.nth(1).waitFor({state:'attached'});
   const expected=app.store.validateSources(user.id,records.map(record=>({record_id:record.id,version:1})))
    .map(({record_id,version,coordinate,source_hash},index)=>({number:String(index+1),record_id,version,coordinate,source_hash}));
   assert.deepEqual(await citations(),expected);
+  await pane.getByRole('textbox',{name:'Message',exact:true}).fill('Synthetic retained chat draft.');
   await close();
   app.store.updateRecord(user.id,records[0].id,{expected_version:1,text:'Synthetic architecture first note changed after the reply.'},randomUUID());
 
@@ -293,12 +297,14 @@ for(const [engine,mac] of [[chromium,false],[webkit,true]]){
   await page.waitForFunction(id=>document.querySelector('#saved-notes [data-record]')?.dataset.record===id,filler[0].id);
   if(mac)await page.locator('[data-note-cache]').waitFor({state:'hidden'});
   assert.equal(await cards.count(),20);
-  await feed.evaluate(node=>{node.scrollTop=node.scrollHeight;});
+  const scrollPort=mac?page.locator('[data-mac-notes-scroll]'):feed;
+  await scrollPort.evaluate(node=>{node.scrollTop=node.scrollHeight;});
   await cards.nth(25).waitFor({state:'attached'});
   assert.ok(pages.includes(200),'the continuation was read successfully');
   assert.equal(await cards.count(),26);
   assert.deepEqual(await cards.evaluateAll(nodes=>nodes.map(node=>node.dataset.record)),filler.map(record=>record.id));
   await open();await links.nth(1).waitFor({state:'attached'});assert.deepEqual(await citations(),expected);
+  if(mac)await page.waitForLoadState('networkidle');
   await page.reload();
   await searchNotes();await open();await links.nth(1).waitFor({state:'attached'});
   assert.deepEqual(await citations(),expected);
@@ -324,6 +330,7 @@ for(const [engine,mac] of [[chromium,false],[webkit,true]]){
    assert.equal(await viewport.evaluate(node=>node.scrollTop),position);
    await preview.waitFor({state:'hidden'});
   }
+  if(mac)await page.waitForLoadState('networkidle');
   assert.equal(providerCalls,1);
  });
 }
@@ -632,8 +639,8 @@ for(const engine of [chromium,webkit]){
   const send=chat.getByRole('button',{name:'Send',exact:true});
   assert.equal(await send.locator('svg').count(),1);
   const jump=chat.getByRole('button',{name:'Jump to latest',exact:true});
-  await transcript.evaluate(node=>{node.scrollTop=0;});await jump.waitFor();
-  assert.match(await jump.innerText(),/\d+ below/);
+  await transcript.evaluate(node=>{node.scrollTop=0;});
+  await jump.getByText(/\d+ below/).waitFor();
   await jump.click();await jump.waitFor({state:'hidden'});
   await transcript.evaluate(node=>{node.scrollTop=0;});await jump.waitFor();
   await transcript.press('Control+End');await jump.waitFor({state:'hidden'});
@@ -776,7 +783,7 @@ for(const engine of [chromium,webkit]){
   await page.locator('#sidebar-more-toggle').press('ArrowDown');assert.equal(await page.getByRole('menuitem',{name:'Write a note',exact:true}).evaluate(n=>n===document.activeElement),true);
   await page.keyboard.press('Escape');await menu.waitFor({state:'hidden'});
   assert.equal(await page.locator('#sidebar-more-toggle').getAttribute('aria-expanded'),'false');
-  await page.locator('#sidebar-more-toggle').click();await menu.getByRole('menuitem',{name:'Chat',exact:true}).click();await page.getByRole('heading',{name:'With Tormie',exact:true}).waitFor();await page.locator('#sidebar-more-toggle').click();await menu.waitFor();const settings=page.getByRole('menuitem',{name:'Settings',exact:true});assert.equal(await settings.evaluate(n=>document.elementFromPoint(n.getBoundingClientRect().x+10,n.getBoundingClientRect().y+10)?.closest('[role=menuitem]')===n),true,'menu remains above the conversation page');await settings.click();await page.getByRole('dialog',{name:'Settings',exact:true}).waitFor();
+  await page.locator('#sidebar-nav-conversation').click();await page.getByRole('heading',{name:'With Tormie',exact:true}).waitFor();await page.locator('#sidebar-more-toggle').click();await menu.waitFor();const settings=page.getByRole('menuitem',{name:'Settings',exact:true});assert.equal(await settings.evaluate(n=>document.elementFromPoint(n.getBoundingClientRect().x+10,n.getBoundingClientRect().y+10)?.closest('[role=menuitem]')===n),true,'menu remains above the conversation page');await settings.click();await page.getByRole('dialog',{name:'Settings',exact:true}).waitFor();
   await page.getByRole('button',{name:'Close workspace',exact:true}).click();
   assert.equal(await capture.innerText(),'Synthetic writing remains while browsing menus');
  });

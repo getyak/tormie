@@ -28,7 +28,7 @@ const attachmentIntent = item => [item.id,item.transcriptionRequested===true,ite
 const mediaIntent = items => JSON.stringify(items.map(attachmentIntent));
 
 /** Persistent authoring surface: neither routing nor a feed update remounts it. */
-export function createDesktopCapture({root,docked=false,draftRoot=root,outboxRoot=root,host,capturePreferences,importedDraft,onSaved=()=>{},onCommitted=()=>{},onPending=()=>{},onRecovered,onDiscuss=()=>{},onError=()=>{},onDurableSave,onEmptySave}){
+export function createDesktopCapture({root,docked=false,draftRoot=root,outboxRoot=root,host,capturePreferences,importedDraft,onSaved=()=>{},onCommitted=()=>{},onPending=()=>{},onRecovered,onDraftReplaced=()=>{},onDiscuss=()=>{},onError=()=>{},onDurableSave,onEmptySave}){
  const identity=workspaceIdentity(host.getIdentity()),owner=identityKey(identity),key='desktop-capture-v1:'+(host.composerID||'main');
  const current=()=>!disposed&&owner===identityKey(workspaceIdentity(host.getIdentity()));
  let disposed=false,text='',revision=0,writes=Promise.resolve(),writeToken=0,submission=null,saving=false,recovering=false,ready=false,recipients=[],mediaState={},sourceMode=true,mentionQuery=null,mentionIndex=0,composing=false,recipient='',mediaSignature=mediaIntent([]),attachmentCount=0;
@@ -109,7 +109,7 @@ export function createDesktopCapture({root,docked=false,draftRoot=root,outboxRoo
   event.preventDefault();
   event.stopPropagation();
   recoveryRoot.open=false;
-  recoverySummary.focus({preventScroll:true});
+  (recoveryOpener?.()||recoverySummary).focus({preventScroll:true});
  });
  function announceRecovery(message){
   if(!current())return;
@@ -117,7 +117,7 @@ export function createDesktopCapture({root,docked=false,draftRoot=root,outboxRoo
   recoveryStatus.textContent=message;
   recoveryStatus.scrollIntoView({block:'nearest'});
  }
- let recoveryScan=0;
+ let recoveryScan=0,recoveryOpener;
  findDrafts.onclick=async()=>{
   if(recovering)return;
   const scan=++recoveryScan;
@@ -170,6 +170,7 @@ export function createDesktopCapture({root,docked=false,draftRoot=root,outboxRoo
       if(!current())return;
       await media.restore({savedDraft,strict:true});
       if(!current())return;
+      onDraftReplaced();
       text=value?.text||'';
       draftLocation=capturePlaceContext(value?.capturePlace||{location:value?.location});
       placePicker?.set(draftLocation);
@@ -192,7 +193,7 @@ export function createDesktopCapture({root,docked=false,draftRoot=root,outboxRoo
       recoveryStatus.textContent='';
       if(recoveryRoot.open){
        recoveryRoot.open=false;
-       recoverySummary.focus({preventScroll:true});
+       (recoveryOpener?.()||recoverySummary).focus({preventScroll:true});
       }
      }catch(error){announceRecovery(error.message);}
      finally{
@@ -421,6 +422,7 @@ export function createDesktopCapture({root,docked=false,draftRoot=root,outboxRoo
    let retainedMedia=media.attachments();
    const consumed=revision===frozen.targetRevision&&text===frozen.body.text&&mediaIntent(retainedMedia)===mediaIntent(frozen.media);
    if(consumed){
+    onDraftReplaced();
     text='';draftLocation=null;placePicker?.set(null);selectedTags=[];collapsedByUser=false;editor.setTagCatalog(selectedTags);editor.clear();routingOverride=false;applyDefault();mentionQuery=null;tagQuery=null;renderPicker();updateLabel();
     if(frozen.media.length){
      // Keep the same retry receipt until both the caption and the media are retired.
@@ -482,6 +484,14 @@ export function createDesktopCapture({root,docked=false,draftRoot=root,outboxRoo
   return updateReady()&&!media.attachments().some(item=>!item.durable);
  }
  return {setAgents,ready:initialization,focus:()=>editor.focus(),flush:()=>delivery.flush().catch(error=>announce(error.message)),
+  writingText:()=>current()&&ready?text:'',
+  async openDraftRecovery(opener){
+   await initialization;
+   if(!current()||!ready)return;
+   recoveryOpener=opener;
+   recoveryRoot.open=true;
+   findDrafts.focus({preventScroll:true});
+  },
   draftSummary:()=>({text:text.trim(),attachmentCount,hasLocation:!!draftLocation,pending:!!submission,collapsedByUser}),
   setCollapsed(value){
    if(!current()||!ready||collapsedByUser===value)return Promise.resolve();

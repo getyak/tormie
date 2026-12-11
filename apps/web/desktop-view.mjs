@@ -12,11 +12,12 @@ export function desktopSidebar({navigation='',utilities='',contacts='',footer=''
 export function desktopCard({
  id,classes='',attributes='',timestamp,stampLabel=desktopCardTimestamp(timestamp),stampTitle,
  label='Note from '+stampLabel,badges='',actions='',
- writing='',attachments='',photoFirst=false,editor=null,details='',
+ writing='',attachments='',photoFirst=false,photoCopyLength='',editor=null,details='',
 }){
  const editing=editor!==null;
  const media=attachments?`<div class="record-media${editing?' desktop-edit-originals':''}"${editing?' aria-label="Saved attachments"':''}>${attachments}</div>`:'';
- const body=editing?editor+media:`<div class="record-body note-markdown">${photoFirst&&writing?media+'<div class="note-card-writing">'+writing+'</div>':writing+media}</div>`;
+ const words=photoCopyLength&&writing?'<div class="note-card-writing">'+writing+'</div>':writing;
+ const body=editing?editor+media:`<div class="record-body note-markdown"${photoCopyLength?' data-note-photo-copy="'+esc(photoCopyLength)+'"':''}>${photoFirst?media+words:words+media}</div>`;
  return `<article class="record note-card${editing?' is-editing':''} ${esc(classes)}" tabindex="0" data-record="${esc(id)}" aria-label="${esc(label)}" ${attributes}><div class="record-top card-record-header"><time class="card-record-time" datetime="${esc(timestamp)}" title="${esc(stampTitle)}">${esc(stampLabel)}</time>${badges}<div class="record-actions">${actions}</div></div>${body}${details}</article>`;
 }
 export function desktopInsightButton(id,{local=false}={}){

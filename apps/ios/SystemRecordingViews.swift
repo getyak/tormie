@@ -11,7 +11,10 @@ struct SystemRecordingView: View {
   @State private var sessionID: UUID?
   @State private var startTask: Task<Void, Never>?
   @State private var startRequestID: UUID?
-  @State private var listeningTo: UUID?
+  @State private var discardID: UUID?
+  @State private var confirmDiscard = false
+  @State private var editingTranscript = false
+  @State private var transcribingDraft = false
   @State private var recording = SystemRecordingCoordinator.shared
   @Environment(\.dismiss) private var dismiss
   @Environment(\.scenePhase) private var scenePhase
@@ -44,9 +47,12 @@ struct SystemRecordingView: View {
         ScrollView {
           VStack(spacing: 24) {
             Spacer(minLength: 20)
-            if let review { RecordingReview(result: review, store: store) }
+            if let review {
+              if review.isSaved { RecordingReview(result: review, store: store) }
+              else { RecordingDraftReview(result: review, editing: $editingTranscript, transcribing: $transcribingDraft).id(review.id) }
+            }
             else if inSession { activeFace }
-            else if recording.state.phase == .finishing || recording.savingDraft { pending("Saving recording…") }
+            else if recording.state.phase == .finishing || recording.savingDraft { pending(recording.savingDraft ? "Saving recording…" : "Preparing recording…") }
             else if !currentSession && recording.isActive { message("Recording ended", symbol: "mic") }
             else if recording.isActive || startRequestID != nil { pending("Starting microphone…") }
             else if !visibleDrafts.isEmpty { recoveredOriginals }
@@ -62,20 +68,21 @@ struct SystemRecordingView: View {
           .padding(.horizontal, 28).frame(maxWidth: 490)
           .frame(minHeight: geometry.size.height)
           .frame(maxWidth: .infinity)
-        }.scrollBounceBehavior(.basedOnSize)
+        }.scrollBounceBehavior(.basedOnSize).scrollDismissesKeyboard(.interactively)
       }
       .background(notesCanvas)
       .safeAreaInset(edge: .bottom, spacing: 0) { transport }
       .navigationTitle("Voice recording").navigationBarTitleDisplayMode(.inline)
       .toolbar {
         ToolbarItem(placement: .topBarTrailing) {
-          Button(inSession ? "Minimize recording" : "Close", systemImage: inSession ? "chevron.down" : "xmark") { dismiss() }
-            .labelStyle(.iconOnly)
+          let minimizing = inSession || review?.isSaved == false
+          Button(minimizing ? "Minimize recording" : "Close", systemImage: minimizing ? "chevron.down" : "xmark") { dismiss() }
+            .labelStyle(.iconOnly).disabled(recording.savingDraft || editingTranscript)
         }
       }
       .task {
         recording.reloadDrafts()
-        if sessionID == nil { sessionID = recording.state.id }
+        if sessionID == nil { sessionID = recording.state.id ?? (recording.result?.isSaved == false ? recording.result?.id : nil) }
         startIfRequested()
       }
       .onChange(of: scenePhase) { _, phase in
@@ -83,7 +90,16 @@ struct SystemRecordingView: View {
         else if phase == .background { cancelPendingStart() }
       }
       .onChange(of: recording.state.id) { _, id in
-        if let id, startRequestID != nil || sessionID == nil { sessionID = id; listeningTo = nil }
+        if let id, startRequestID != nil || sessionID == nil { sessionID = id }
+      }
+      .alert("Discard this recording?", isPresented: $confirmDiscard, presenting: discardID) { id in
+        Button("Discard recording", role: .destructive) {
+          if recording.discard(id: id) { dismiss() }
+          discardID = nil
+        }
+        Button("Keep recording", role: .cancel) { discardID = nil }
+      } message: { _ in
+        Text("This removes the audio and any transcript for this draft from this device.")
       }
       .animation(reduceMotion ? nil : .smooth(duration: 0.28), value: review?.id)
       .onDisappear { cancelPendingStart() }
@@ -125,15 +141,21 @@ struct SystemRecordingView: View {
     VStack(spacing: 14) {
       if inSession {
         let paused = recording.isPaused
-        let action = recording.destination == .notes ? "Finish and save" : "Finish and attach"
         ZStack(alignment: .trailing) {
           Button(action: finish) {
             Image(systemName: "stop.fill").font(.title3.weight(.semibold))
               .foregroundStyle(.white).frame(width: 72, height: 72)
               .background(recordingRed, in: .circle)
-          }.buttonStyle(TormiePressStyle()).accessibilityLabel(action)
+          }.buttonStyle(TormiePressStyle()).accessibilityLabel("Stop and review")
             .accessibilityIdentifier("system-recording-finish")
             .frame(maxWidth: .infinity)
+            .overlay(alignment: .leading) {
+              Button { if let id = recording.state.id { askToDiscard(id) } } label: {
+                Image(systemName: "trash").font(.body.weight(.medium))
+                  .frame(width: 48, height: 48).background(liveInk.opacity(0.07), in: .circle)
+              }.buttonStyle(TormiePressStyle()).foregroundStyle(liveInk)
+                .accessibilityLabel("Discard recording").accessibilityIdentifier("system-recording-discard")
+            }
           Button {
             do {
               try withAnimation(reduceMotion ? nil : .smooth(duration: 0.24)) { try recording.togglePause() }
@@ -157,8 +179,18 @@ struct SystemRecordingView: View {
           }
           destinationLabel
         }.font(.footnote).foregroundStyle(liveReadingAnnotation)
-      } else if review != nil {
-        primaryButton("Done", identifier: "system-recording-done") { dismiss() }
+      } else if let review {
+        if review.isSaved {
+          primaryButton("Done", identifier: "system-recording-done") { dismiss() }
+        } else {
+          primaryButton(recording.savingDraft ? "Saving…" : review.destination == .notes ? "Save to Notes" : "Add to Chat draft",
+            identifier: "system-recording-save") { Task { await recording.saveReview(id: review.id) } }
+            .disabled(recording.savingDraft || editingTranscript || transcribingDraft)
+          Button("Discard recording", role: .destructive) { askToDiscard(review.id) }
+            .font(.footnote.weight(.medium)).frame(minHeight: 44)
+            .disabled(recording.savingDraft)
+            .accessibilityIdentifier("system-recording-discard")
+        }
       } else if !currentSession && recording.isActive {
         primaryButton("Open active recording", identifier: "system-recording-open-active") { sessionID = recording.state.id }
       } else if !recording.isActive, startRequestID == nil, !recording.savingDraft {
@@ -168,11 +200,11 @@ struct SystemRecordingView: View {
     .padding(.horizontal, 28).padding(.bottom, 18).padding(.top, 8)
     .frame(maxWidth: 490).frame(maxWidth: .infinity).background(notesCanvas)
     .sensoryFeedback(.selection, trigger: recording.isPaused)
-    .sensoryFeedback(.success, trigger: review?.id) { _, id in id != nil }
+    .sensoryFeedback(.success, trigger: review?.isSaved == true) { _, saved in saved }
   }
 
   private var destinationLabel: some View {
-    Text(recording.destination == .notes ? "Saves to Notes" : "Adds to Chat draft")
+    Text("Stop to review")
   }
 
   private func primaryButton(_ title: String, identifier: String, action: @escaping () -> Void) -> some View {
@@ -183,26 +215,27 @@ struct SystemRecordingView: View {
 
   private var recoveredOriginals: some View {
     VStack(alignment: .leading, spacing: 16) {
-      Text("Saved originals").font(.title2.weight(.semibold)).accessibilityAddTraits(.isHeader)
+      Text("Recording drafts").font(.title2.weight(.semibold)).accessibilityAddTraits(.isHeader)
       ForEach(visibleDrafts) { draft in
         VStack(alignment: .leading, spacing: 6) {
           Text(draft.createdAt, format: .dateTime.month().day().hour().minute()).font(.subheadline).foregroundStyle(.secondary)
-          if listeningTo == draft.id, let url = recording.originalURL(draft), !recording.isActive {
-            ChatAudioPlayer(localURL: url, title: "Original recording", showLocalWaveform: true)
-              .fixedSize(horizontal: false, vertical: true)
-          } else {
-            Button("Listen to original", systemImage: "play.circle") { listeningTo = draft.id }.frame(minHeight: 44)
-          }
-          Button("Save to Notes") {
-            Task {
-              await recording.saveOriginal(draft)
+          HStack {
+            Button("Review", systemImage: "play.circle") {
+              recording.openDraft(draft)
               if recording.result?.id == draft.id { sessionID = draft.id }
-            }
-          }.disabled(recording.savingDraft || recording.isActive).frame(minHeight: 44)
+            }.frame(minHeight: 44)
+            Spacer()
+            Button("Discard", role: .destructive) { askToDiscard(draft.id) }.frame(minHeight: 44)
+          }.disabled(recording.savingDraft || recording.isActive)
           Divider()
         }
       }
     }.frame(maxWidth: .infinity, alignment: .leading)
+  }
+
+  private func askToDiscard(_ id: UUID) {
+    discardID = id
+    confirmDiscard = true
   }
 
   private func startIfRequested() {
@@ -231,7 +264,7 @@ struct SystemRecordingView: View {
   private func finish() {
     guard let id = recording.state.id else { return }
     Task {
-      do { try await recording.finish(id: id) }
+      do { try await recording.finish(id: id, forReview: true) }
       catch { if recording.error == nil { recording.error = error.localizedDescription } }
     }
   }
@@ -286,6 +319,110 @@ struct RecordingTrace: View {
         if samples.count > 120 { samples.removeFirst() }
         do { try await Task.sleep(for: .milliseconds(reduceMotion ? 160 : 40)) } catch { return }
       }
+    }
+  }
+}
+
+private struct RecordingDraftReview: View {
+  let result: SystemRecordingResult
+  @Binding var editing: Bool
+  @Binding var transcribing: Bool
+  private var recording: SystemRecordingCoordinator { .shared }
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 20) {
+      VStack(alignment: .leading, spacing: 4) {
+        Text("Review recording").font(.title2.weight(.semibold)).accessibilityAddTraits(.isHeader)
+        Text("On this device").font(.subheadline).foregroundStyle(.secondary)
+      }
+      if let url = recording.originalURL(result.draft) {
+        ChatAudioPlayer(localURL: url, title: "Original recording", durationHint: result.duration > 0 ? result.duration : nil,
+          showLocalWaveform: true)
+          .fixedSize(horizontal: false, vertical: true)
+        RecordingDraftTranscript(url: url, transcript: result.transcript, saving: recording.savingDraft,
+          editing: $editing, transcribing: $transcribing) {
+            try recording.updateDraftTranscript($0, id: result.id)
+          }
+      }
+    }.frame(maxWidth: .infinity, alignment: .leading)
+  }
+}
+
+struct RecordingDraftTranscript: View {
+  let url: URL
+  let transcript: String?
+  let saving: Bool
+  @Binding var editing: Bool
+  @Binding var transcribing: Bool
+  let save: (String) throws -> Void
+  @State private var words = ""
+  @State private var error: String?
+  @State private var transcription: Task<Void, Never>?
+  @FocusState private var transcriptFocused: Bool
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 8) {
+      HStack {
+        Text("Transcript").font(.headline).accessibilityAddTraits(.isHeader)
+        Spacer()
+        if let transcript, !editing {
+          Button("Edit") { words = transcript; editing = true; transcriptFocused = true; error = nil }
+            .frame(minHeight: 44).disabled(saving)
+            .accessibilityIdentifier("recording-draft-edit-transcript")
+        }
+      }
+      if editing {
+        TextEditor(text: $words).font(.body).scrollContentBackground(.hidden)
+          .frame(minHeight: 180).focused($transcriptFocused).accessibilityLabel("Transcript text")
+        HStack {
+          Button("Cancel") { editing = false; error = nil }.frame(minHeight: 44)
+          Spacer()
+          Button("Apply") { apply(words) }.frame(minHeight: 44)
+            .disabled(words.utf8.count > 256_000)
+        }
+      } else if let transcript {
+        Text(transcript).font(.body).lineSpacing(5).textSelection(.enabled)
+          .fixedSize(horizontal: false, vertical: true)
+          .accessibilityIdentifier("recording-draft-transcript")
+      } else if transcribing {
+        ProgressView("Transcribing on this device…")
+        Button("Cancel transcription") { transcription?.cancel(); transcription = nil; transcribing = false }
+          .frame(minHeight: 44)
+      } else {
+        Button("Transcribe on device", systemImage: "quote.bubble", action: transcribe)
+          .frame(minHeight: 44).disabled(saving)
+          .accessibilityIdentifier("recording-draft-transcribe")
+      }
+      if let error { Text(error).font(.footnote).foregroundStyle(.secondary) }
+    }.padding(16).frame(maxWidth: .infinity, alignment: .leading)
+      .background(.background, in: RoundedRectangle(cornerRadius: 16))
+      .onDisappear {
+        transcription?.cancel(); transcribing = false; editing = false
+      }
+  }
+
+  private func apply(_ text: String) {
+    do {
+      try save(text)
+      editing = false; transcriptFocused = false; error = nil
+    } catch {
+      self.error = "The transcript couldn’t be saved to this draft."
+    }
+  }
+
+  private func transcribe() {
+    transcribing = true; error = nil
+    transcription = Task {
+      do {
+        let text = try await FinishedVoiceRecording.draftTranscript(url)
+        guard !Task.isCancelled else { return }
+        if let text { apply(text) }
+        else { error = "No transcript is available. You can still save the audio." }
+      } catch {
+        guard !Task.isCancelled else { return }
+        self.error = "Transcription couldn’t finish. Try again or save the audio."
+      }
+      transcribing = false
     }
   }
 }
@@ -369,18 +506,18 @@ struct SystemRecordingBanner: View {
   @State private var recording = SystemRecordingCoordinator.shared
   let open: () -> Void
   var body: some View {
-    if recording.isActive {
+    if recording.isActive || recording.result?.isSaved == false {
       Button(action: open) {
         HStack(spacing: 10) {
           Image(systemName: recording.isPaused ? "pause.fill" : "waveform")
             .foregroundStyle(recording.isPaused ? liveReadingAnnotation : recordingRed)
-          Text(recording.isPaused ? "Paused" : recording.isRecording ? "Recording" :
-            (recording.state.phase == .finishing ? "Saving…" : "Starting…"))
+          Text(recording.result?.isSaved == false ? "Review recording" : recording.isPaused ? "Paused" : recording.isRecording ? "Recording" :
+            (recording.state.phase == .finishing ? "Preparing…" : "Starting…"))
           if recording.isRecording || recording.isPaused { RecordingElapsed(recording: recording) }
           Image(systemName: "chevron.up").font(.caption.weight(.semibold))
         }.font(.subheadline).padding(.horizontal, 16).frame(minHeight: 44)
           .glassEffect(.regular.interactive(), in: .capsule)
-      }.buttonStyle(.plain).accessibilityLabel("Open active recording")
+      }.buttonStyle(.plain).accessibilityLabel(recording.result?.isSaved == false ? "Review recording" : "Open active recording")
     }
   }
 }

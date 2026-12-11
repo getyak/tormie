@@ -13,20 +13,30 @@ async function fixture(t,{local=false}={}){
   const library=window.library={agents:[{id:'tormie',name:'Tormie'},{id:'contact',name:'Synthetic Pi',location:'mac'}],connections:[{id:'tormie-cards',name:'Tormie notes',status:'connected',kind:'cards',generation:1,tools:[{name:'tormie_notes_stats',schemaHash:'synthetic-stats-schema',description:'Count notes',inputSchema:{type:'object'}},{name:'tormie_notes_read',schemaHash:'synthetic-read-schema',description:'Read an original',inputSchema:{type:'object'}}]}],skills:[{id:'method',version:1,name:'Synthetic method',description:'Read a source',instructions:'Read the synthetic original.',requires:['tormie-cards'],resources:[]}]};
   if(addLocal)library.connections.push({id:'synthetic-host',name:'Synthetic local service',location:'host',hostStatus:'online',status:'unavailable',catalogHash:'synthetic-local-catalog',hostCatalogHash:'synthetic-host-catalog',hostCatalogRevision:2,tools:[{name:'echo',schemaHash:'synthetic-local-schema',description:'Synthetic local echo',inputSchema:{type:'object'}}]});
   const {createCapabilitySettings}=await import('/capability-settings.mjs');
-  window.manager=createCapabilitySettings({getIdentity:()=>owner,...(addLocal?{manageLocal:()=>{window.localOpened=(window.localOpened||0)+1;}}:{}),request:async(path,options={})=>{calls.push({path,...options});if(window.unsupported)throw Object.assign(Error('Unavailable on this service'),{status:window.failureStatus||404});if(path==='/capability-library')return {library};if(path==='/workspace-setup'){if(options.method)window.setup=options.body.setup;return {revision:window.workspaceRevision||3,setup:structuredClone(setup)};}if(path.endsWith('/capabilities')){if(window.agentSelectionGate)await window.agentSelectionGate;return window.agentSelection||{revision:1,mode:'custom',setup:{connections:[],skills:[],links:[]}};}if(path.endsWith('/space'))return {space:window.migrationSpace};if(path.startsWith('/capability-migrations/'))return {selected:false,legacyUnchanged:true};if(path==='/link-import/preview')return {preview:window.linkPreview};if(path==='/skills/import')return {skill:window.importedSkill||{id:'imported-skill',version:1,name:'Synthetic imported skill'}};if(path.startsWith('/skills/')&&!options.method)return {skill:window.skillVersion};if(path==='/skills'||path.startsWith('/skills/'))return {skill:window.savedSkill||library.skills[0]};if(path.startsWith('/connections/'))return window.connectionResponse||{connection:library.connections[0]};if(path==='/connections')return window.connectionResponse||{connection:library.connections[0]};throw Error('Unexpected route '+path);}});await manager.open();
+  window.manager=createCapabilitySettings({getIdentity:()=>owner,...(addLocal?{manageLocal:()=>{window.localOpened=(window.localOpened||0)+1;}}:{}),request:async(path,options={})=>{calls.push({path,...options});if(window.unsupported)throw Object.assign(Error('Unavailable on this service'),{status:window.failureStatus||404});if(path==='/capability-library')return {library};if(path==='/workspace-setup'){if(options.method)window.setup=options.body.setup;return {revision:window.workspaceRevision||3,setup:structuredClone(setup)};}if(path.endsWith('/capabilities')){if(window.agentSelectionGate)await window.agentSelectionGate;return window.agentSelection||{revision:1,mode:'custom',setup:{connections:[],skills:[],links:[]}};}if(path.endsWith('/space'))return {space:window.migrationSpace};if(path.startsWith('/capability-migrations/'))return {selected:false,legacyUnchanged:true};if(path==='/link-import/preview')return {preview:window.linkPreview};if(path==='/skills/import')return {skill:window.importedSkill||{id:'imported-skill',version:1,name:'Synthetic imported skill'}};if(path.startsWith('/skills/')&&!options.method)return {skill:window.skillVersion};if(path==='/skills'||path.startsWith('/skills/'))return {skill:window.savedSkill||library.skills[0]};if(path==='/connection-catalog')return {presets:window.presets};if(path==='/connections'&&!options.method&&window.presets)return {connections:window.accountConnections||[]};if(path.startsWith('/connections/'))return window.connectionResponse||{connection:library.connections[0]};if(path==='/connections')return window.connectionResponse||{connection:library.connections[0]};throw Error('Unexpected route '+path);}});await manager.open();
  },local);await page.locator('summary').filter({hasText:'Tormie notes'}).click();return page;
 }
 
+async function reveal(page,key) {
+ const section=page.locator(`[data-plugin-disclosure="${key}"]`);
+ if(!await section.evaluate(node=>node.open))await section.locator(':scope > summary').click();
+}
+
+async function reviewAccess(page) {
+ await reveal(page,'review-access');
+ await page.getByLabel('I reviewed the access and selected Agents').check();
+}
+
 test('one workspace setup selects note scope and Skills then explicitly applies to an Agent',async t=>{
- const page=await fixture(t);await page.getByLabel('Count notes',{exact:true}).check();await page.getByLabel('Read an original',{exact:true}).check();await page.getByLabel('Note access').selectOption('library');await page.getByRole('button',{name:'Skills',exact:true}).click();await page.getByLabel('Synthetic method', {exact:true}).check();await page.getByLabel('I reviewed the access and selected Agents').check();await page.getByRole('button',{name:'Save workspace setup',exact:true}).click();
+ const page=await fixture(t);await page.getByLabel('Count notes',{exact:true}).check();await page.getByLabel('Read an original',{exact:true}).check();await page.getByLabel('Note access').selectOption('library');await page.getByRole('button',{name:'Skills',exact:true}).click();await page.getByLabel('Synthetic method', {exact:true}).check();await reviewAccess(page);await page.getByRole('button',{name:'Save workspace setup',exact:true}).click();
  await page.getByRole('status').filter({hasText:'Workspace setup saved'}).waitFor();
  const body=await page.evaluate(()=>calls.find(x=>x.path==='/workspace-setup'&&x.method==='PATCH').body);assert.equal(body.expected_revision,3);assert.equal(body.setup.connections[0].scope,'library');assert.deepEqual(body.setup.skills,[{id:'method',version:1}]);
- await page.getByLabel('Configure').selectOption('contact');await page.getByLabel('Capability setup').selectOption('workspace');await page.getByLabel('I reviewed the access and selected Agents').check();await page.getByRole('button',{name:'Apply to Agent',exact:true}).click();
+ await page.getByLabel('Configure').selectOption('contact');await reveal(page,'access-options');await page.getByLabel('Capability setup').selectOption('workspace');await reviewAccess(page);await page.getByRole('button',{name:'Apply to Agent',exact:true}).click();
  await page.getByRole('status').filter({hasText:'Agent setup saved'}).waitFor();const selection=await page.evaluate(()=>calls.find(x=>x.path==='/agents/contact/capabilities'&&x.method==='PATCH'));assert.equal(selection.body.mode,'workspace');assert.equal(selection.body.expected_revision,1);
 });
 
 test('a failed save keeps selected tools and setup draft',async t=>{
- const page=await fixture(t);await page.getByLabel('Read an original',{exact:true}).check();await page.getByLabel('I reviewed the access and selected Agents').check();await page.evaluate(()=>{window.unsupported=true;});await page.getByRole('button',{name:'Save workspace setup',exact:true}).click();await page.getByRole('status').filter({hasText:'Unavailable'}).waitFor();assert.equal(await page.getByLabel('Read an original',{exact:true}).isChecked(),true);
+ const page=await fixture(t);await page.getByLabel('Read an original',{exact:true}).check();await reviewAccess(page);await page.evaluate(()=>{window.unsupported=true;});await page.getByRole('button',{name:'Save workspace setup',exact:true}).click();await page.getByRole('status').filter({hasText:'Unavailable'}).waitFor();assert.equal(await page.getByLabel('Read an original',{exact:true}).isChecked(),true);
 });
 
 test('the selected capability section keeps focus for the next Tab key', async t => {
@@ -80,12 +90,18 @@ for (const failed of [false, true]) {
   await waitForConfigureToSettle(page);
   if (failed) {
    await page.getByRole('status').filter({hasText: 'Synthetic Agent setup unavailable.'}).waitFor();
+   await reveal(page,'review-access');
    assert.equal(await page.getByRole('button', {name: 'Apply to Agent', exact: true}).isDisabled(), true);
+   await configure.focus();
   }
   assert.equal(await configure.evaluate(node => document.activeElement === node), true);
   await page.keyboard.press('Tab');
-  const mode = page.getByRole('combobox', {name: 'Capability setup', exact: true});
-  assert.equal(await mode.evaluate(node => document.activeElement === node), true);
+  const options=page.locator('[data-plugin-summary="access-options"]');
+  assert.equal(await options.evaluate(node => document.activeElement === node), true);
+  await options.press('Enter');
+  await page.keyboard.press('Tab');
+  const mode=page.getByRole('combobox',{name:'Capability setup',exact:true});
+  assert.equal(await mode.evaluate(node=>document.activeElement===node),true);
  });
 }
 
@@ -93,26 +109,26 @@ test('an Agent setup response respects focus moved while waiting', async t => {
  const page = await fixture(t);
  await holdAgentSelection(page);
  await page.getByRole('combobox', {name: 'Configure', exact: true}).press('ArrowDown');
- await page.keyboard.press('Shift+Tab');
  const close = page.getByRole('button', {name: 'Close settings', exact: true});
+ await close.focus();
  assert.equal(await close.evaluate(node => document.activeElement === node), true);
  await page.evaluate(() => settleAgentSelection(false));
  await waitForConfigureToSettle(page);
  assert.equal(await close.evaluate(node => document.activeElement === node), true);
 });
 
-test('changing Capability setup keeps focus and lets Tab reach the sections', async t => {
+test('changing Capability setup keeps focus inside Access options', async t => {
  const page = await fixture(t);
  await page.getByRole('combobox', {name: 'Configure', exact: true}).selectOption('tormie');
  await waitForConfigureToSettle(page);
+ await reveal(page,'access-options');
  const mode = page.getByRole('combobox', {name: 'Capability setup', exact: true});
  await mode.focus();
  await mode.selectOption('workspace');
  assert.equal(await mode.inputValue(), 'workspace');
  assert.equal(await mode.evaluate(node => document.activeElement === node), true);
- await page.keyboard.press('Tab');
- const apps = page.getByRole('button', {name: 'Connect Apps', exact: true});
- assert.equal(await apps.evaluate(node => document.activeElement === node), true);
+ await page.keyboard.press('Shift+Tab');
+ assert.equal(await page.locator('[data-plugin-summary="access-options"]').evaluate(node=>document.activeElement===node),true);
 });
 
 test('account replacement closes settings and removes the previous owner content',async t=>{
@@ -120,31 +136,32 @@ test('account replacement closes settings and removes the previous owner content
 });
 test('selected Skills show missing tool and file dependencies before setup is applied',async t=>{
  const page=await fixture(t);await page.evaluate(()=>{library.skills[0].instructions='Read references/missing.txt';});await page.getByRole('button',{name:'Skills',exact:true}).click();await page.getByLabel('Synthetic method',{exact:true}).check();
- await page.getByText('Missing resource: references/missing.txt',{exact:true}).waitFor();await page.getByText('Requires Tormie notes',{exact:true}).waitFor();assert.equal(await page.getByRole('button',{name:'Save workspace setup',exact:true}).isDisabled(),false);
+ await page.getByText('Needs setup',{exact:true}).waitFor();await page.getByRole('button',{name:'Details for Synthetic method'}).click();await page.getByText('Missing resource: references/missing.txt',{exact:true}).waitFor();await page.getByText('Requires Tormie notes',{exact:true}).waitFor();assert.equal(await page.getByRole('button',{name:'Save workspace setup',exact:true}).isVisible(),false);
 });
 test('workspace review names existing inheritors and CAS recovery retains the proposed scope',async t=>{
- const page=await fixture(t);await page.evaluate(()=>{library.agents[1].mode='workspace';});await page.getByRole('button',{name:'Skills',exact:true}).click();await page.getByRole('region',{name:'Affected Agents'}).getByText('Synthetic Pi · Mac',{exact:true}).waitFor();
- await page.getByRole('button',{name:'Connections',exact:true}).click();await page.getByLabel('Read an original',{exact:true}).check();await page.getByLabel('Note access').selectOption('library');await page.getByLabel('I reviewed the access and selected Agents').check();await page.evaluate(()=>{window.unsupported=true;});await page.getByRole('button',{name:'Save workspace setup',exact:true}).click();await page.getByRole('status').filter({hasText:'Unavailable'}).waitFor();assert.equal(await page.getByLabel('Read an original',{exact:true}).isChecked(),true);assert.equal(await page.getByLabel('Note access').inputValue(),'library');
+ const page=await fixture(t);await page.evaluate(()=>{library.agents[1].mode='workspace';});await page.getByRole('button',{name:'Skills',exact:true}).click();await reveal(page,'review-access');await page.getByRole('region',{name:'Affected Agents'}).getByText('Synthetic Pi · Mac',{exact:true}).waitFor();
+ await page.getByRole('button',{name:'Connections',exact:true}).click();await page.getByLabel('Read an original',{exact:true}).check();await page.getByLabel('Note access').selectOption('library');await reviewAccess(page);await page.evaluate(()=>{window.unsupported=true;});await page.getByRole('button',{name:'Save workspace setup',exact:true}).click();await page.getByRole('status').filter({hasText:'Unavailable'}).waitFor();assert.equal(await page.getByLabel('Read an original',{exact:true}).isChecked(),true);assert.equal(await page.getByLabel('Note access').inputValue(),'library');
 });
 test('OAuth handoff rejects another service origin even when its path resembles Tormie',async t=>{
- const page=await fixture(t);await page.locator('summary').filter({hasText:'Add a remote MCP connection'}).click();await page.getByLabel('Service name').fill('Synthetic OAuth');await page.getByLabel('HTTPS endpoint').fill('https://synthetic.invalid/mcp');await page.getByLabel('Authentication',{exact:true}).selectOption('oauth');
+ const page=await fixture(t);await reveal(page,'connection-advanced');await reveal(page,'connection-create');await page.getByLabel('Service name').fill('Synthetic OAuth');await page.getByLabel('HTTPS endpoint').fill('https://synthetic.invalid/mcp');await page.getByLabel('Authentication',{exact:true}).selectOption('oauth');
  await page.evaluate(()=>{window.connectionResponse={authorization_url:'https://untrusted.invalid/api/v1/connections/oauth/start?state=synthetic',connection:{status:'authorization_required'}};window.opened=[];window.open=(url)=>opened.push(url);});await page.getByRole('button',{name:'Connect service',exact:true}).click();await page.getByRole('status').filter({hasText:'handoff could not be verified'}).waitFor();assert.deepEqual(await page.evaluate(()=>opened),[]);
 });
 test('selected historical Skill stays pinned until a deliberate version change',async t=>{
  const page=await fixture(t);await page.evaluate(async()=>{library.skills[0].version=2;window.skillVersion={...library.skills[0],version:1,instructions:'Synthetic earlier instructions',description:'Earlier synthetic method'};window.agentSelection={revision:1,mode:'custom',setup:{connections:[],skills:[{id:'method',version:1}],links:[]}};});await page.getByLabel('Configure').selectOption('contact');await page.getByRole('button',{name:'Skills',exact:true}).click();await page.getByText('Earlier synthetic method',{exact:true}).waitFor();assert.equal(await page.getByLabel('Skill version for Synthetic method').inputValue(),'1');
- await page.getByLabel('Skill version for Synthetic method').selectOption('2');await page.getByLabel('I reviewed the access and selected Agents').check();await page.getByRole('button',{name:'Apply to Agent',exact:true}).click();await page.getByRole('status').filter({hasText:'Agent setup saved'}).waitFor();assert.equal((await page.evaluate(()=>calls.find(x=>x.path==='/agents/contact/capabilities'&&x.method==='PATCH').body.setup.skills[0].version)),2);
+ await page.getByRole('button',{name:'Details for Synthetic method'}).click();
+ await page.getByLabel('Skill version for Synthetic method').selectOption('2');await reviewAccess(page);await page.getByRole('button',{name:'Apply to Agent',exact:true}).click();await page.getByRole('status').filter({hasText:'Agent setup saved'}).waitFor();assert.equal((await page.evaluate(()=>calls.find(x=>x.path==='/agents/contact/capabilities'&&x.method==='PATCH').body.setup.skills[0].version)),2);
 });
 
 test('a revision conflict can review the latest setup without replacing the proposed draft',async t=>{
- const page=await fixture(t);await page.getByLabel('Read an original',{exact:true}).check();await page.getByLabel('Note access').selectOption('library');await page.getByLabel('I reviewed the access and selected Agents').check();await page.evaluate(()=>{window.unsupported=true;window.failureStatus=409;});await page.getByRole('button',{name:'Save workspace setup',exact:true}).click();await page.getByRole('button',{name:'Review latest saved setup',exact:true}).waitFor();await page.evaluate(()=>{window.unsupported=false;window.workspaceRevision=6;});await page.getByRole('button',{name:'Review latest saved setup',exact:true}).click();await page.getByRole('status').filter({hasText:'Latest saved setup checked'}).waitFor();assert.equal(await page.getByLabel('Read an original',{exact:true}).isChecked(),true);assert.equal(await page.getByLabel('Note access').inputValue(),'library');await page.getByLabel('I reviewed the access and selected Agents').check();await page.getByRole('button',{name:'Save workspace setup',exact:true}).click();await page.getByRole('status').filter({hasText:'Workspace setup saved'}).waitFor();assert.equal(await page.evaluate(()=>calls.filter(row=>row.path==='/workspace-setup'&&row.method==='PATCH').at(-1).body.expected_revision),6);
+ const page=await fixture(t);await page.getByLabel('Read an original',{exact:true}).check();await page.getByLabel('Note access').selectOption('library');await reviewAccess(page);await page.evaluate(()=>{window.unsupported=true;window.failureStatus=409;});await page.getByRole('button',{name:'Save workspace setup',exact:true}).click();await page.getByRole('button',{name:'Review latest saved setup',exact:true}).waitFor();await page.evaluate(()=>{window.unsupported=false;window.workspaceRevision=6;});await page.getByRole('button',{name:'Review latest saved setup',exact:true}).click();await page.getByRole('status').filter({hasText:'Latest saved setup checked'}).waitFor();assert.equal(await page.getByLabel('Read an original',{exact:true}).isChecked(),true);assert.equal(await page.getByLabel('Note access').inputValue(),'library');await reviewAccess(page);await page.getByRole('button',{name:'Save workspace setup',exact:true}).click();await page.getByRole('status').filter({hasText:'Workspace setup saved'}).waitFor();assert.equal(await page.evaluate(()=>calls.filter(row=>row.path==='/workspace-setup'&&row.method==='PATCH').at(-1).body.expected_revision),6);
 });
 test('changing a selected schema is reviewed explicitly and cannot silently refresh the saved binding',async t=>{
  const page=await fixture(t);await page.getByRole('button',{name:'Close settings',exact:true}).click();await page.evaluate(async()=>{library.connections[0].tools[1].schemaHash='new-synthetic-hash';window.setup={connections:[{id:'tormie-cards',tools:['tormie_notes_read'],autoApprovedTools:[],schemaHashes:{tormie_notes_read:'earlier-synthetic-hash'},scope:'selected'}],skills:[],links:[]};await manager.open();});await page.getByRole('button',{name:'Accept current schema for tormie_notes_read',exact:true}).waitFor();
- await page.getByLabel('I reviewed the access and selected Agents').check();await page.evaluate(()=>{window.unsupported=true;window.failureStatus=409;});await page.getByRole('button',{name:'Save workspace setup',exact:true}).click();await page.getByRole('status').filter({hasText:'Your draft is kept'}).waitFor();assert.equal(await page.evaluate(()=>calls.filter(row=>row.path==='/workspace-setup'&&row.method==='PATCH').at(-1).body.setup.connections[0].schemaHashes.tormie_notes_read),'earlier-synthetic-hash');
- await page.evaluate(()=>{window.unsupported=false;});await page.getByRole('button',{name:'Accept current schema for tormie_notes_read',exact:true}).click();await page.getByLabel('I reviewed the access and selected Agents').check();await page.getByRole('button',{name:'Save workspace setup',exact:true}).click();await page.getByRole('status').filter({hasText:'Workspace setup saved'}).waitFor();assert.equal(await page.evaluate(()=>calls.filter(row=>row.path==='/workspace-setup'&&row.method==='PATCH').at(-1).body.setup.connections[0].schemaHashes.tormie_notes_read),'new-synthetic-hash');
+ await reviewAccess(page);await page.evaluate(()=>{window.unsupported=true;window.failureStatus=409;});await page.getByRole('button',{name:'Save workspace setup',exact:true}).click();await page.getByRole('status').filter({hasText:'Your draft is kept'}).waitFor();assert.equal(await page.evaluate(()=>calls.filter(row=>row.path==='/workspace-setup'&&row.method==='PATCH').at(-1).body.setup.connections[0].schemaHashes.tormie_notes_read),'earlier-synthetic-hash');
+ await page.evaluate(()=>{window.unsupported=false;});await page.getByRole('button',{name:'Accept current schema for tormie_notes_read',exact:true}).click();await reviewAccess(page);await page.getByRole('button',{name:'Save workspace setup',exact:true}).click();await page.getByRole('status').filter({hasText:'Workspace setup saved'}).waitFor();assert.equal(await page.evaluate(()=>calls.filter(row=>row.path==='/workspace-setup'&&row.method==='PATCH').at(-1).body.setup.connections[0].schemaHashes.tormie_notes_read),'new-synthetic-hash');
 });
 test('an unavailable connection never claims to be connected after credential submission',async t=>{
- const page=await fixture(t);await page.locator('summary').filter({hasText:'Add a remote MCP connection'}).click();await page.getByLabel('Service name').fill('Synthetic unavailable');await page.getByLabel('HTTPS endpoint').fill('https://synthetic.invalid/mcp');await page.evaluate(()=>{window.connectionResponse={connection:{status:'unavailable'}};});await page.getByRole('button',{name:'Connect service',exact:true}).click();await page.getByRole('status').filter({hasText:'verified tools are not available yet'}).waitFor();
+ const page=await fixture(t);await reveal(page,'connection-advanced');await reveal(page,'connection-create');await page.getByLabel('Service name').fill('Synthetic unavailable');await page.getByLabel('HTTPS endpoint').fill('https://synthetic.invalid/mcp');await page.evaluate(()=>{window.connectionResponse={connection:{status:'unavailable'}};});await page.getByRole('button',{name:'Connect service',exact:true}).click();await page.getByRole('status').filter({hasText:'verified tools are not available yet'}).waitFor();
 });
 test('actual shared service preserves every resource and dependency when saving a new Skill version',async t=>{
  const {mkdtempSync,rmSync}=require('node:fs'),{tmpdir}=require('node:os');const {createApplication}=await import('../../server/http.mjs'),{configuration}=await import('../../server/config.mjs');
@@ -153,6 +170,7 @@ test('actual shared service preserves every resource and dependency when saving 
  const server=createServer(async(req,res)=>{if(req.url.startsWith('/api/v1'))return app.handle(req,res);if(req.url==='/')return res.end('<!doctype html><html lang="en"><title>Synthetic settings service</title><body></body></html>');try{res.setHeader('Content-Type',req.url.endsWith('.css')?'text/css':'text/javascript');res.end(await readFile(join(__dirname,'../../apps/web',req.url)));}catch{res.writeHead(404).end();}});await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
  const browser=await chromium.launch(),page=await browser.newPage();page.setDefaultTimeout(3000);t.after(async()=>{await browser.close();server.closeAllConnections();await new Promise(resolve=>server.close(resolve));await app.close();rmSync(directory,{recursive:true,force:true});});await page.goto('http://127.0.0.1:'+server.address().port);
  await page.evaluate(async({user,token})=>{const {createCapabilitySettings}=await import('/capability-settings.mjs');window.manager=createCapabilitySettings({getIdentity:()=>({userId:user,origin:location.origin}),request:async(path,options={})=>{const response=await fetch('/api/v1'+path,{method:options.method||'GET',headers:{Authorization:'Bearer '+token,'X-Tormie-User-ID':user,'Content-Type':'application/json','Idempotency-Key':crypto.randomUUID()},...(options.body?{body:JSON.stringify(options.body)}:{})});const value=await response.json();if(!response.ok)throw Object.assign(Error(value.error.message),{status:response.status});return value;}});await manager.open({section:'skills'});},{user:user.id,token});
+ await page.getByRole('button',{name:'Details for Synthetic package'}).click();
  await page.getByRole('button',{name:'Edit latest version',exact:true}).click();await page.waitForFunction(()=>document.querySelector('[role="status"]').textContent.length>0);assert.match(await page.getByRole('status').innerText(),/Editing a new version/);await page.getByLabel('Resource text',{exact:true}).waitFor({state:'attached'});assert.equal(await page.getByLabel('Resource text',{exact:true}).inputValue(),resource);await page.getByLabel('Instructions',{exact:true}).fill('Read references/guide.txt with the updated synthetic method.');await page.getByLabel('I reviewed the instructions, dependencies and all package files').check();await page.getByRole('button',{name:'Save new Skill version',exact:true}).click();await page.getByRole('status').filter({hasText:'New Skill version saved'}).waitFor();
  const updated=app.capabilities.skills.get(user.id,skill.id,2);assert.deepEqual(updated.requires,['tormie-cards']);assert.equal(app.capabilities.skills.read(user.id,{id:skill.id,version:2,hash:updated.hash,path:'references/guide.txt',limit:8000}).text,Array.from(resource).slice(0,8000).join(''));assert.equal(await page.getByLabel('Skill version for Synthetic package').inputValue(),'1');assert.equal(app.capabilities.getWorkspace(user.id).setup.skills[0].version,1);
 });
@@ -175,17 +193,18 @@ test('legacy instruction import reviews the exact source and leaves current acce
  const page=await fixture(t);await page.evaluate(()=>{library.migration={skills:[{agentId:'tormie',spaceVersion:4,skillId:'legacy',hash:'synthetic-source-hash',name:'Synthetic legacy method',resourceReferences:['references/guide.txt'],status:'review_required'}]};window.migrationSpace={version:4,skills:[{id:'legacy',instructions:'Read references/guide.txt before the synthetic method.'}]};});await page.getByRole('button',{name:'Skills',exact:true}).click();await page.locator('summary').filter({hasText:'Existing Agent instructions'}).click();await page.getByRole('button',{name:'Review import',exact:true}).click();await page.getByText('Referenced files are missing from this instruction copy. Add all referenced resources before using the imported Skill.',{exact:true}).waitFor();assert.equal(await page.evaluate(()=>calls.some(row=>row.path==='/capability-migrations/skills')),false);await page.getByLabel('I reviewed this exact instruction or reference').check();await page.getByRole('button',{name:'Import reviewed copy',exact:true}).click();await page.getByRole('status').filter({hasText:'existing access is unchanged'}).waitFor();assert.deepEqual(await page.evaluate(()=>calls.find(row=>row.path==='/capability-migrations/skills').body),{agentId:'tormie',spaceVersion:4,hash:'synthetic-source-hash',skillId:'legacy'});assert.equal(await page.evaluate(()=>calls.some(row=>row.method==='PATCH')),false);
 });
 
-test('a workspace inheritance apply sends the exact reviewed defaults revision',async t=>{const page=await fixture(t);await page.getByLabel('Configure').selectOption('contact');await page.getByLabel('Capability setup').selectOption('workspace');await page.getByLabel('I reviewed the access and selected Agents').check();await page.getByRole('button',{name:'Apply to Agent',exact:true}).click();await page.getByRole('status').filter({hasText:'Agent setup saved'}).waitFor();assert.equal(await page.evaluate(()=>calls.find(row=>row.path==='/agents/contact/capabilities'&&row.method==='PATCH').body.expected_workspace_revision),3);});
-test('retrying an unchanged setup after a lost acknowledgement reuses its immutable request key',async t=>{const page=await fixture(t);await page.getByLabel('Read an original',{exact:true}).check();await page.getByLabel('I reviewed the access and selected Agents').check();await page.evaluate(()=>{window.unsupported=true;});await page.getByRole('button',{name:'Save workspace setup',exact:true}).click();await page.getByRole('status').filter({hasText:'Your draft is kept'}).waitFor();await page.evaluate(()=>{window.unsupported=false;});await page.getByLabel('I reviewed the access and selected Agents').check();await page.getByRole('button',{name:'Save workspace setup',exact:true}).click();await page.getByRole('status').filter({hasText:'Workspace setup saved'}).waitFor();const keys=await page.evaluate(()=>calls.filter(row=>row.path==='/workspace-setup'&&row.method==='PATCH').map(row=>row.idempotencyKey));assert.equal(keys.length,2);assert.equal(keys[0],keys[1]);});
+test('a workspace inheritance apply sends the exact reviewed defaults revision',async t=>{const page=await fixture(t);await page.getByLabel('Configure').selectOption('contact');await reveal(page,'access-options');await page.getByLabel('Capability setup').selectOption('workspace');await reviewAccess(page);await page.getByRole('button',{name:'Apply to Agent',exact:true}).click();await page.getByRole('status').filter({hasText:'Agent setup saved'}).waitFor();assert.equal(await page.evaluate(()=>calls.find(row=>row.path==='/agents/contact/capabilities'&&row.method==='PATCH').body.expected_workspace_revision),3);});
+test('retrying an unchanged setup after a lost acknowledgement reuses its immutable request key',async t=>{const page=await fixture(t);await page.getByLabel('Read an original',{exact:true}).check();await reviewAccess(page);await page.evaluate(()=>{window.unsupported=true;});await page.getByRole('button',{name:'Save workspace setup',exact:true}).click();await page.getByRole('status').filter({hasText:'Your draft is kept'}).waitFor();await page.evaluate(()=>{window.unsupported=false;});await reviewAccess(page);await page.getByRole('button',{name:'Save workspace setup',exact:true}).click();await page.getByRole('status').filter({hasText:'Workspace setup saved'}).waitFor();const keys=await page.evaluate(()=>calls.filter(row=>row.path==='/workspace-setup'&&row.method==='PATCH').map(row=>row.idempotencyKey));assert.equal(keys.length,2);assert.equal(keys[0],keys[1]);});
 
-test('host-local setup requires explicit opt-in and pins the reviewed catalog before allowing a tool',async t=>{const page=await fixture(t,{local:true});await page.locator('summary').filter({hasText:'Synthetic local service'}).click();await page.getByLabel('Use this Mac’s local capabilities').check();await page.getByLabel('Synthetic local echo',{exact:true}).check();await page.getByLabel('I reviewed the access and selected Agents').check();await page.getByRole('button',{name:'Save workspace setup',exact:true}).click();await page.getByRole('status').filter({hasText:'Workspace setup saved'}).waitFor();const binding=await page.evaluate(()=>calls.filter(row=>row.path==='/workspace-setup'&&row.method==='PATCH').at(-1).body.setup.connections.find(row=>row.id==='synthetic-host'));assert.equal(binding.allowHostLocal,true);assert.equal(binding.catalogHash,'synthetic-local-catalog');assert.equal(binding.hostCatalogHash,'synthetic-host-catalog');assert.equal(binding.hostCatalogRevision,2);assert.deepEqual(binding.schemaHashes,{echo:'synthetic-local-schema'});assert.deepEqual(binding.autoApprovedTools,[]);await page.getByLabel('Use this Mac’s local capabilities').uncheck();await page.getByLabel('I reviewed the access and selected Agents').check();await page.getByRole('button',{name:'Save workspace setup',exact:true}).click();await page.getByRole('status').filter({hasText:'Workspace setup saved'}).waitFor();assert.equal(await page.evaluate(()=>calls.filter(row=>row.path==='/workspace-setup'&&row.method==='PATCH').at(-1).body.setup.connections.some(row=>row.id==='synthetic-host')),false);});
-test('the Mac-only local capability entrance hands off after closing the shared dialog',async t=>{const page=await fixture(t,{local:true});await page.getByRole('button',{name:'Local capabilities on this Mac',exact:true}).click();assert.equal(await page.locator('dialog[open]').count(),0);assert.equal(await page.evaluate(()=>window.localOpened),1);});
+test('host-local setup requires explicit opt-in and pins the reviewed catalog before allowing a tool',async t=>{const page=await fixture(t,{local:true});await page.locator('summary').filter({hasText:'Synthetic local service'}).click();await page.getByLabel('Use this Mac’s local capabilities').check();await page.getByLabel('Synthetic local echo',{exact:true}).check();await reviewAccess(page);await page.getByRole('button',{name:'Save workspace setup',exact:true}).click();await page.getByRole('status').filter({hasText:'Workspace setup saved'}).waitFor();const binding=await page.evaluate(()=>calls.filter(row=>row.path==='/workspace-setup'&&row.method==='PATCH').at(-1).body.setup.connections.find(row=>row.id==='synthetic-host'));assert.equal(binding.allowHostLocal,true);assert.equal(binding.catalogHash,'synthetic-local-catalog');assert.equal(binding.hostCatalogHash,'synthetic-host-catalog');assert.equal(binding.hostCatalogRevision,2);assert.deepEqual(binding.schemaHashes,{echo:'synthetic-local-schema'});assert.deepEqual(binding.autoApprovedTools,[]);await page.getByLabel('Use this Mac’s local capabilities').uncheck();await reviewAccess(page);await page.getByRole('button',{name:'Save workspace setup',exact:true}).click();await page.getByRole('status').filter({hasText:'Workspace setup saved'}).waitFor();assert.equal(await page.evaluate(()=>calls.filter(row=>row.path==='/workspace-setup'&&row.method==='PATCH').at(-1).body.setup.connections.some(row=>row.id==='synthetic-host')),false);});
+test('the Mac-only local capability entrance hands off after closing the shared dialog',async t=>{const page=await fixture(t,{local:true});await reveal(page,'connection-advanced');await page.getByRole('button',{name:'Local capabilities on this Mac',exact:true}).click();assert.equal(await page.locator('dialog[open]').count(),0);assert.equal(await page.evaluate(()=>window.localOpened),1);});
 
-test('editing and re-reviewing a failed setup creates a new request identity even when values return',async t=>{const page=await fixture(t);await page.getByLabel('Read an original',{exact:true}).check();await page.getByLabel('I reviewed the access and selected Agents').check();await page.evaluate(()=>{window.unsupported=true;});await page.getByRole('button',{name:'Save workspace setup',exact:true}).click();await page.getByRole('status').filter({hasText:'Your draft is kept'}).waitFor();await page.getByLabel('Read an original',{exact:true}).uncheck();await page.getByLabel('Read an original',{exact:true}).check();await page.evaluate(()=>{window.unsupported=false;});await page.getByLabel('I reviewed the access and selected Agents').check();await page.getByRole('button',{name:'Save workspace setup',exact:true}).click();await page.getByRole('status').filter({hasText:'Workspace setup saved'}).waitFor();const keys=await page.evaluate(()=>calls.filter(row=>row.path==='/workspace-setup'&&row.method==='PATCH').map(row=>row.idempotencyKey));assert.notEqual(keys[0],keys[1]);});
+test('editing and re-reviewing a failed setup creates a new request identity even when values return',async t=>{const page=await fixture(t);await page.getByLabel('Read an original',{exact:true}).check();await reviewAccess(page);await page.evaluate(()=>{window.unsupported=true;});await page.getByRole('button',{name:'Save workspace setup',exact:true}).click();await page.getByRole('status').filter({hasText:'Your draft is kept'}).waitFor();await page.getByLabel('Read an original',{exact:true}).uncheck();await page.getByLabel('Read an original',{exact:true}).check();await page.evaluate(()=>{window.unsupported=false;});await reviewAccess(page);await page.getByRole('button',{name:'Save workspace setup',exact:true}).click();await page.getByRole('status').filter({hasText:'Workspace setup saved'}).waitFor();const keys=await page.evaluate(()=>calls.filter(row=>row.path==='/workspace-setup'&&row.method==='PATCH').map(row=>row.idempotencyKey));assert.notEqual(keys[0],keys[1]);});
 
 test('an MCP link previews the tools the service exposes, then saves a connection whose tools can be ticked',async t=>{
  const page=await fixture(t);
  await page.evaluate(()=>{window.linkPreview={kind:'mcp',url:'https://mcp.synthetic.invalid/mcp',tools:[{name:'read_wiki_structure',description:'Read the structure'},{name:'ask_wiki_question',description:'Ask a question'}]};});
+ await page.locator('[data-import-toggle]').click();
  await page.locator('#link-import-url').fill('https://mcp.synthetic.invalid/mcp');
  await page.locator('#link-import-preview').click();
  await page.getByRole('status').filter({hasText:'Review the tools this service exposes'}).waitFor();
@@ -201,7 +220,7 @@ test('an MCP link previews the tools the service exposes, then saves a connectio
  const saved=await page.evaluate(()=>calls.find(row=>row.path==='/connections'&&row.method==='POST'));
  assert.deepEqual(saved.body,{name:'Synthetic wiki',url:'https://mcp.synthetic.invalid/mcp',auth:{type:'none'}});
  await page.getByLabel('Read the structure',{exact:true}).check();
- await page.getByLabel('I reviewed the access and selected Agents').check();
+ await reviewAccess(page);
  await page.getByRole('button',{name:'Save workspace setup',exact:true}).click();
  await page.getByRole('status').filter({hasText:'Workspace setup saved'}).waitFor();
  const body=await page.evaluate(()=>calls.find(row=>row.path==='/workspace-setup'&&row.method==='PATCH').body);
@@ -212,6 +231,7 @@ test('a public SKILL.md link previews the exact text, commit and missing files, 
  const page=await fixture(t);
  const commit='c'.repeat(40),hash='h'.repeat(64);
  await page.evaluate(([commit,hash])=>{window.linkPreview={kind:'skill',url:'https://github.com/synthetic/skills/blob/main/SKILL.md',name:'Synthetic imported skill',description:'Reads a synthetic source.',source:{url:'https://raw.githubusercontent.com/synthetic/skills/'+commit+'/SKILL.md',commit,content_hash:hash,path:'SKILL.md',repository:'synthetic/skills'},text:'---\nname: Synthetic imported skill\n---\nRead scripts/build.sh before answering.',bytes:96,missing:[{path:'scripts/build.sh',reason:'runner_unavailable'}],issues:[]};},[commit,hash]);
+ await page.locator('[data-import-toggle]').click();
  await page.locator('#link-import-url').fill('https://github.com/synthetic/skills/blob/main/SKILL.md');
  await page.locator('#link-import-preview').click();
  await page.getByRole('status').filter({hasText:'Review this Skill before importing it'}).waitFor();
@@ -230,6 +250,7 @@ test('a public SKILL.md link previews the exact text, commit and missing files, 
 test('an ordinary page becomes a reference that only the saved setup keeps',async t=>{
  const page=await fixture(t);
  await page.evaluate(()=>{window.linkPreview={kind:'reference',url:'https://example.com/synthetic-post',label:'synthetic-post',host:'example.com'};});
+ await page.locator('[data-import-toggle]').click();
  await page.locator('#link-import-url').fill('https://example.com/synthetic-post');
  await page.locator('#link-import-preview').click();
  await page.getByRole('status').filter({hasText:'This link is a reference'}).waitFor();
@@ -240,9 +261,9 @@ test('an ordinary page becomes a reference that only the saved setup keeps',asyn
  await page.getByRole('status').filter({hasText:'This link is a reference'}).waitFor();
  await page.locator('#link-import-label').fill('Synthetic post');
  await page.locator('#link-import-save-reference').click();
- await page.getByRole('status').filter({hasText:'Reference added to this setup'}).waitFor();
+ await page.getByRole('status').filter({hasText:'Reference added. Review access to save it.'}).waitFor();
  assert.equal(await page.evaluate(()=>calls.filter(row=>row.method==='POST'&&row.path!=='/link-import/preview').length),0);
- await page.getByLabel('I reviewed the access and selected Agents').check();
+ await reviewAccess(page);
  await page.getByRole('button',{name:'Save workspace setup',exact:true}).click();
  await page.getByRole('status').filter({hasText:'Workspace setup saved'}).waitFor();
  const body=await page.evaluate(()=>calls.find(row=>row.path==='/workspace-setup'&&row.method==='PATCH').body);
@@ -252,8 +273,61 @@ test('an ordinary page becomes a reference that only the saved setup keeps',asyn
 test('a link that is not a plain HTTPS address is refused before any request',async t=>{
  const page=await fixture(t);
  const before=await page.evaluate(()=>calls.length);
+ await page.locator('[data-import-toggle]').click();
  await page.locator('#link-import-url').fill('http://example.com/synthetic-post');
  await page.locator('#link-import-preview').click();
  await page.getByRole('status').filter({hasText:'Enter one HTTPS link without credentials'}).waitFor();
  assert.equal(await page.evaluate(()=>calls.length),before);
+});
+
+
+test('a returning browser authorization reviews the exact connection for the selected Agent', async t => {
+ const page=await fixture(t);
+ await page.evaluate(()=>{
+  window.presets=[{
+   id:'notion',name:'Notion',flow:'browser',available:true,description:'Find project notes.',
+   access_summary:'Read selected pages.',
+  }];
+  window.accountConnections=[];
+  const connection={id:'synthetic-notion',name:'Synthetic Notion',preset_id:'notion',status:'authorization_required'};
+  window.connectionResponse={connection,authorization_url:'/api/v1/connections/oauth/start?state=synthetic'};
+  window.open=()=>({location:{replace:url=>{
+   window.handoff=new URL(url).pathname;
+   accountConnections=[connection,{id:'another-notion',name:'Other Notion',preset_id:'notion',status:'connected'}];
+  }},close(){}});
+ });
+ await page.getByLabel('Configure').selectOption('contact');
+ await waitForConfigureToSettle(page);
+ await page.getByRole('button',{name:'Connect Apps',exact:true}).click();
+ await page.getByRole('heading',{name:'Recommended for Tormie'}).waitFor();
+ await page.getByRole('button',{name:'Connect Notion',exact:true}).click();
+ const account=page.locator('.unified-plugin-accounts article').filter({hasText:'Synthetic Notion'});
+ await account.getByRole('link',{name:'Continue authorization'}).waitFor();
+ await account.getByRole('button',{name:'Check connection'}).click();
+ await page.getByRole('status').filter({hasText:'Authorization is still pending'}).waitFor();
+ assert.equal(await account.getByRole('button',{name:'Review tools',exact:true}).count(),0);
+ assert.equal(await page.evaluate(()=>window.handoff),'/api/v1/connections/oauth/start');
+
+ await page.evaluate(()=>{
+  const connection=accountConnections[0];
+  connection.status='connected';
+  connection.tools=[{name:'notion_search',schemaHash:'synthetic-notion-schema',description:'Search selected pages'}];
+  library.connections.push(connection);
+  dispatchEvent(new Event('focus'));
+ });
+ await account.getByRole('button',{name:'Review tools',exact:true}).click();
+ assert.equal(await page.getByLabel('Configure').inputValue(),'contact');
+ assert.equal(await page.locator('[data-connection="synthetic-notion"]').evaluate(node=>node.open),true);
+ const tool=page.getByRole('checkbox',{name:'Search selected pages',exact:true});
+ assert.equal(await tool.isChecked(),false);
+ assert.equal(await page.evaluate(()=>calls.some(call=>call.method==='PATCH')),false);
+ await tool.check();
+ await reviewAccess(page);
+ await page.getByRole('button',{name:'Apply to Agent',exact:true}).click();
+ await page.getByRole('status').filter({hasText:'Agent setup saved'}).waitFor();
+ const grant=await page.evaluate(()=>calls.find(call=>call.path==='/agents/contact/capabilities'&&call.method==='PATCH').body.setup.connections[0]);
+ assert.equal(grant.id,'synthetic-notion');
+ assert.deepEqual(grant.tools,['notion_search']);
+ await page.getByRole('button',{name:'Back to Notion',exact:true}).click();
+ await account.getByRole('button',{name:'Review tools',exact:true}).waitFor();
 });

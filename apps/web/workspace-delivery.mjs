@@ -132,12 +132,15 @@ export function WorkspaceDelivery({ drafts, request, getIdentity, supportsTypedR
     if (messageOnly && (typeof given.text !== 'string' || !given.text.trim() || input.media?.length ||
         Object.keys(given).some(name => !['id','text','conversation_id','accept_while_replying'].includes(name))))
       throw fail('delivery_input', 'Send a text-only message without a reply quote or attachments.');
-    const allowed = kind === 'record' ? ['text','kind','assets','meta','captured_at','tags'] : ['text','sources','reply_to_message_id','card_handoff','conversation_id','card_context','context_revision','agent_id','request_ai','accept_while_replying','allow_reaction','analyze_images','analyze_card_images','include_card_text_layers','note_research','note_research_scope','note_edit_target','note_create_review','context_timezone'];
+    const allowed = kind === 'record' ? ['text','kind','assets','meta','captured_at','tags'] : ['text','sources','reply_to_message_id','card_handoff','conversation_id','card_context','context_revision','agent_id','request_ai','accept_while_replying','allow_reaction','analyze_images','analyze_card_images','include_card_text_layers','note_research','note_research_scope','note_edit_target','note_create_review','context_timezone','writing_draft'];
     const body = Object.fromEntries(allowed.filter(name => given[name] !== undefined).map(name => [name, copy(given[name])]));
     body.id = given.id || input.id || uuid(); body.text ??= '';
     if (!UUID.test(body.id) || typeof body.text !== 'string') throw fail('delivery_input', 'This save needs original text and a valid identity.');
     if (new TextEncoder().encode(body.text).byteLength > (kind === 'message' ? 256000 : 1024*1024)) throw fail('delivery_text_limit', kind === 'message' ? 'This message exceeds the 256,000-byte text limit. Keep the draft and shorten it before sending.' : 'This original exceeds the 1 MiB text limit.');
     if (kind === 'message' && ((body.card_context ? !validCard(body.card_context) || body.conversation_id !== undefined : !UUID.test(body.conversation_id || '')) || !Array.isArray(body.sources || []) || (body.sources || []).some(source => !UUID.test(source.record_id || '') || !Number.isInteger(source.version) || source.version < 1 || typeof source.quote !== 'string' || (source.purpose && !['reference','attachment'].includes(source.purpose))))) throw fail('delivery_source', 'Choose a conversation and exact original source versions before sending.');
+    if(body.writing_draft!==undefined && (!body.request_ai || !body.text.trim() ||
+        typeof body.writing_draft!=='string' || !body.writing_draft.trim() || body.writing_draft.length>32000))
+      throw fail('delivery_writing_draft','Send a question with your current writing draft.');
     if(body.reply_to_message_id!==undefined){
       if(!UUID.test(body.reply_to_message_id))throw fail('delivery_reply','Choose an existing message to reply to.');
       if(!supportsTypedReplies())throw fail('typed_reply_unsupported','This service cannot save the selected reply. Your draft is kept.');
@@ -213,10 +216,12 @@ export function WorkspaceDelivery({ drafts, request, getIdentity, supportsTypedR
   }
   async function deliver(bound, controller, initial) {
     let item = initial;
-    if (item.body.reply_to_message_id || item.body.note_edit_target || item.body.note_research_scope || item.body.analyze_card_images || item.body.include_card_text_layers) {
+    if (item.body.reply_to_message_id || item.body.note_edit_target || item.body.note_research_scope || item.body.analyze_card_images || item.body.include_card_text_layers || item.body.writing_draft) {
       // A frozen offline item can outlive the service version that admitted
       // its draft. Check before uploading any originals or sending the words.
       const config=await call(bound,controller,'/config',{});
+      if(item.body.writing_draft && config?.capabilities?.writing_draft_context!==true)
+        throw fail('writing_draft_unsupported','Update the service to send your question with the writing draft. Your message is kept.');
       if(item.body.reply_to_message_id && config?.capabilities?.typed_replies!==true)throw fail('typed_reply_unsupported','This service cannot confirm the selected reply. Your original delivery is kept.');
       if(item.body.card_handoff && config.capabilities.card_handoff!==true)
         throw fail('typed_reply_unsupported','This service cannot continue from a card reply in Main. Your original delivery is kept.');
@@ -361,7 +366,7 @@ export function WorkspaceDelivery({ drafts, request, getIdentity, supportsTypedR
     } else await update(bound, item.id, () => null);
   }
   const confirmedBusy = error => Number(error?.status)===409 && error?.code==='conversation_busy';
-  const permanent = error => confirmedBusy(error) || [400,404,413,422].includes(Number(error?.status)) || ['card_context_changed','card_version_choice_required','context_revision_conflict','space_version_conflict','ai_consent_required','reply_unavailable','typed_reply_unsupported','invalid_sources','invalid_source_quote','source_version_missing','note_edit_target_changed','note_edit_unsupported','invalid_message','record_too_large','invalid_kind','invalid_assets','invalid_meta','invalid_time','idempotency_conflict','record_exists'].includes(error?.code);
+  const permanent = error => confirmedBusy(error) || [400,404,413,422].includes(Number(error?.status)) || ['card_context_changed','card_version_choice_required','context_revision_conflict','space_version_conflict','ai_consent_required','reply_unavailable','typed_reply_unsupported','writing_draft_unsupported','invalid_sources','invalid_source_quote','source_version_missing','note_edit_target_changed','note_edit_unsupported','invalid_message','record_too_large','invalid_kind','invalid_assets','invalid_meta','invalid_time','idempotency_conflict','record_exists'].includes(error?.code);
   const transient = error => {
     const status = Number(error?.status || 0);
     return !permanent(error) && error?.retryable !== false && error?.name !== 'AbortError' &&

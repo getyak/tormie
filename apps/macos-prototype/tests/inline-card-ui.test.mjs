@@ -1,4 +1,68 @@
 import test from 'node:test';import assert from 'node:assert/strict';import {chromium,webkit} from 'playwright';import {fixture} from './helpers/mac-surface.mjs';
+for (const engine of [chromium, webkit]) {
+  test(`${engine.name()}: inline edit toolbar stays steady during IME composition`, async t => {
+    const {page, errors, drafts, writes} = await fixture(t, engine, {
+      signedIn: true, native: true, desktop: true, openCapture: false,
+      capabilities: {note_attachment_edits: true, note_capture_place_edits: true},
+    });
+    const card = page.locator('[data-record="note"]');
+    await card.locator('.record-body').dblclick();
+    const editor = card.getByRole('textbox', {name: 'Edit note', exact: true});
+    await editor.waitFor();
+    await editor.press('ControlOrMeta+a');
+    await page.keyboard.insertText('Synthetic draft ');
+    const footer = card.locator('.inline-edit-footer');
+    const source = footer.locator('[data-source]');
+    const save = footer.getByRole('button', {name: 'Save changes', exact: true});
+    const cancel = footer.getByRole('button', {name: 'Cancel editing', exact: true});
+    const appearance = () => footer.locator('button:visible').evaluateAll(buttons => buttons.map(button => {
+      const {opacity, visibility, color, backgroundColor} = getComputedStyle(button);
+      return {label: button.getAttribute('aria-label'), opacity, visibility, color, backgroundColor};
+    }));
+    const settleToolbar = () => footer.evaluate(async node => {
+      await new Promise(resolve => requestAnimationFrame(resolve));
+      await Promise.allSettled(node.getAnimations({subtree: true}).map(animation => animation.finished));
+    });
+    await page.mouse.move(0, 0);
+    assert.equal(await source.isEnabled(), true);
+    assert.equal(await footer.getByRole('button', {name: 'Add files', exact: true}).isEnabled(), true);
+    await settleToolbar();
+    const before = await appearance();
+
+    for (const [pinyin, chinese] of [['ni', '你'], ['hao', '好']]) {
+      await editor.dispatchEvent('compositionstart');
+      await editor.dispatchEvent('compositionupdate', {data: pinyin});
+      assert.deepEqual(await appearance(), before);
+      const {x, y, width, height} = await source.boundingBox();
+      await page.mouse.click(x + width / 2, y + height / 2);
+      await page.mouse.move(0, 0);
+      assert.equal(await editor.evaluate(node => node === document.activeElement), true);
+      await cancel.evaluate(button => button.click());
+      await save.evaluate(button => button.click());
+      assert.equal(await editor.count(), 1);
+      assert.deepEqual(writes, []);
+      const retained = page.waitForResponse(response =>
+        response.request().method() === 'PUT' &&
+        decodeURIComponent(response.url()).includes('account-record-edit:note') &&
+        response.request().postDataJSON().value.text.endsWith(chinese));
+      await page.keyboard.insertText(chinese);
+      await editor.dispatchEvent('compositionend', {data: chinese});
+      await retained;
+      await settleToolbar();
+      assert.deepEqual(await appearance(), before);
+    }
+
+    assert.equal(await editor.innerText(), 'Synthetic draft 你好');
+    assert.ok([...drafts.values()].some(draft => draft.text === 'Synthetic draft 你好'));
+    await source.click();
+    await card.getByRole('textbox', {name: 'Edit note Markdown source', exact: true}).waitFor();
+    await cancel.click();
+    await footer.waitFor({state: 'detached'});
+    assert.equal(await card.locator('.record-body').innerText(), 'Synthetic current version.');
+    assert.deepEqual(errors, []);
+  });
+}
+
 for(const engine of [chromium,webkit]) {
  test(`${engine.name()}: double click edits the original card and cancel retains the independent capture`,async t=>{
   const {page,errors,writes}=await fixture(t,engine);const capture=page.getByRole('textbox',{name:'New record',exact:true});await capture.fill('Synthetic separate unsent capture.');

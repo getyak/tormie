@@ -737,7 +737,7 @@ import XCTest
     XCTAssertTrue(current.contains { $0["event"] as? String == "press-state" && $0["pressed"] as? Bool == true }, "Explicit expansion must use its Button press feedback")
     XCTAssertFalse(current.contains { $0["event"] as? String == "single-tap" }, "Explicit button must not wait for the card double-tap recognizer")
   }
-  func testNotesAskAIRequiresExplicitSend() async throws {
+  func testNotesAskAISendsActiveSearch() async throws {
     launch(requireFirstFixture: false)
     conversation()
     let draftMarker = "SYNTHETIC ordinary chat draft " + UUID().uuidString
@@ -759,27 +759,19 @@ import XCTest
     XCTAssertTrue(ask.waitForExistence(timeout: 10))
     ask.tap()
     XCTAssertTrue(app.navigationBars["Notes research"].waitForExistence(timeout: 5))
-    let editor = app.descendants(matching: .any)["record-search-ai-question"].firstMatch
-    XCTAssertEqual(editor.value as? String, question)
-    let prepared = try await setupStatus()
-    XCTAssertEqual(prepared["messages"] as? Int, before["messages"] as? Int)
-    XCTAssertEqual(prepared["runs"] as? Int, before["runs"] as? Int)
+    let asked = app.staticTexts["What do my notes say about “\(question)”?"]
+    XCTAssertTrue(asked.waitForExistence(timeout: 10), "Ask AI sends the first scoped question without a second tap")
     snapshot("notes-ask-ai-question")
-
-    let send = app.buttons["record-search-ai-send"]
-    XCTAssertTrue(send.isEnabled)
-    send.tap()
-    XCTAssertTrue(app.navigationBars["Notes research"].exists)
-    XCTAssertTrue(app.staticTexts[question].waitForExistence(timeout: 10))
     let reply = app.staticTexts["Synthetic reply about the short note."]
     XCTAssertTrue(reply.waitForExistence(timeout: 15))
+    XCTAssertTrue(app.buttons["Open source, version 1"].exists)
     let submitted = try await setupStatus()
     XCTAssertEqual(submitted["runs"] as? Int, (before["runs"] as? Int ?? -1) + 1)
     app.navigationBars["Notes research"].buttons.firstMatch.tap()
     app.buttons["record-search-done"].tap()
     conversation()
     XCTAssertEqual(chatInput.value as? String, draftMarker)
-    XCTAssertFalse(app.staticTexts["You: " + question].exists, "Notes research does not add a turn to Main")
+    XCTAssertFalse(asked.exists, "Notes research does not add a turn to Main")
   }
   func control(_ route: String, _ body: [String: Any]) {
     var request = URLRequest(url: URL(string: (config["origin"] as! String) + "/qa/" + route)!, timeoutInterval: 10)
@@ -1124,6 +1116,9 @@ import XCTest
     let recordID = try XCTUnwrap(event["id"] as? String)
     XCTAssertNotEqual(recordID, warmID, "The offline save must refer to the new recording")
     finish.tap()
+    let saveDraft = app.buttons["voice-review-save"]
+    XCTAssertTrue(saveDraft.waitForExistence(timeout: 8))
+    saveDraft.tap()
     let pending = app.descendants(matching: .any)["pending-record-" + recordID].firstMatch
     XCTAssertTrue(pending.waitForExistence(timeout: 8))
     app.terminate()
@@ -1606,7 +1601,7 @@ import XCTest
     XCTAssertTrue(transcript.label.contains("明天"))
     XCTAssertEqual(app.staticTexts["voice-recording-state"].label, "Recording")
     XCTAssertTrue(app.staticTexts["voice-recording-elapsed"].exists)
-    XCTAssertEqual(finish.label, "Save recording")
+    XCTAssertEqual(finish.label, "Stop and review")
     XCTAssertFalse(app.buttons["voice-live-captions"].exists)
     XCTAssertEqual(app.buttons["voice-transcription-options"].value as? String, "Collapsed")
     let initialTranscript = viewport.frame
@@ -3882,6 +3877,9 @@ import XCTest
         XCTAssertEqual(choice.value as? String, "Off")
       }
       finish.tap()
+      let saveDraft = app.buttons["voice-review-save"]
+      XCTAssertTrue(saveDraft.waitForExistence(timeout: 8))
+      saveDraft.tap()
       await waitForCount(number)
     }
 
@@ -4225,6 +4223,96 @@ import XCTest
     }
     destination.tap()
     app.buttons["Any App"].tap()
+  }
+
+  func test53RecordEditorCanAddPhotosToTheSameVersionedNote() async throws {
+    let id = UUID().uuidString.lowercased()
+    control("share-photo", ["id": id, "caption": "SYNTHETIC photo edit original."])
+    control("share-photo", [:])
+    app.launchEnvironment["TORMIE_QA_EDIT_PHOTO"] = "1"
+    launch(requireFirstFixture: false)
+    let menu = app.buttons["record-more-" + id]
+    XCTAssertTrue(menu.waitForExistence(timeout: 10))
+    menu.tap()
+    let edit = app.buttons["record-focus-edit"]
+    XCTAssertTrue(edit.waitForExistence(timeout: 5))
+    edit.tap()
+    let insert = app.buttons["record-insert-image"]
+    let save = app.buttons["record-edit-save"]
+    XCTAssertTrue(insert.waitForExistence(timeout: 5))
+    XCTAssertTrue(insert.isEnabled)
+    insert.tap()
+    let staged = app.buttons["Remove synthetic-portrait.png"]
+    XCTAssertTrue(staged.waitForExistence(timeout: 8))
+    let editor = app.textViews["record-edit-draft"]
+    editor.tap()
+    editor.typeText(" Revised.")
+    snapshot("edit-record-staged-photo")
+    save.tap()
+    XCTAssertTrue(app.navigationBars["Edit record"].waitForNonExistence(timeout: 12))
+
+    let auth = try XCTUnwrap(JSONSerialization.jsonObject(with:
+      Data(contentsOf: URL(fileURLWithPath: root + "/synthetic-auth.json"))) as? [String: Any])
+    let token = try XCTUnwrap(auth["access_token"] as? String)
+    let origin = try XCTUnwrap(config["origin"] as? String)
+    func read(_ suffix: String) async throws -> [String: Any] {
+      var request = URLRequest(url: try XCTUnwrap(URL(string: origin + "/api/v1/records/" + id + suffix)))
+      request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
+      let (bytes, response) = try await URLSession.shared.data(for: request)
+      XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200)
+      let result = try XCTUnwrap(JSONSerialization.jsonObject(with: bytes) as? [String: Any])
+      return try XCTUnwrap(result["record"] as? [String: Any])
+    }
+    let latest = try await read("")
+    let original = try await read("/versions/1")
+    let latestAssets = try XCTUnwrap(latest["assets"] as? [[String: Any]])
+    let originalAssets = try XCTUnwrap(original["assets"] as? [[String: Any]])
+    XCTAssertEqual(latest["version"] as? Int, 2)
+    XCTAssertTrue((latest["text"] as? String)?.contains("Revised.") == true)
+    XCTAssertEqual(original["text"] as? String, "SYNTHETIC photo edit original.")
+    XCTAssertEqual(latestAssets.count, 2)
+    XCTAssertEqual(originalAssets.count, 1)
+    XCTAssertEqual(latestAssets.first?["id"] as? String, originalAssets.first?["id"] as? String)
+    XCTAssertEqual(latestAssets.last?["filename"] as? String, "synthetic-portrait.png")
+  }
+
+  func test54RecordingReviewEditsAndDiscardsTheLocalDraft() async throws {
+    app.launchEnvironment["TORMIE_QA_RECORDING_DRAFT"] = "1"
+    launch(requireFirstFixture: false, resetCaptureShortcuts: true, systemJournal: true)
+    let voice = app.buttons["capture-direct-voice"]
+    XCTAssertTrue(voice.waitForExistence(timeout: 8))
+    voice.tap()
+    let transcript = app.staticTexts["recording-draft-transcript"]
+    XCTAssertTrue(transcript.waitForExistence(timeout: 8))
+    XCTAssertEqual(transcript.label, "SYNTHETIC draft transcript.")
+    let edit = app.buttons["recording-draft-edit-transcript"]
+    edit.tap()
+    let editor = app.textViews["Transcript text"]
+    XCTAssertTrue(editor.waitForExistence(timeout: 5))
+    editor.tap()
+    editor.typeText(" Corrected.")
+    app.buttons["Apply"].tap()
+    XCTAssertTrue(transcript.waitForExistence(timeout: 5))
+    XCTAssertTrue(transcript.label.contains("Corrected."))
+    snapshot("recording-review-transcript")
+
+    let event = try XCTUnwrap(currentRunEvents().last { $0["event"] as? String == "recording-draft-fixture" })
+    let path = try XCTUnwrap(event["url"] as? String)
+    let id = try XCTUnwrap(event["id"] as? String)
+    XCTAssertTrue(FileManager.default.fileExists(atPath: path))
+    app.buttons["system-recording-discard"].tap()
+    app.alerts.buttons["Discard recording"].tap()
+    XCTAssertTrue(app.navigationBars["Voice recording"].waitForNonExistence(timeout: 5))
+    XCTAssertFalse(FileManager.default.fileExists(atPath: path))
+
+    let auth = try XCTUnwrap(JSONSerialization.jsonObject(with:
+      Data(contentsOf: URL(fileURLWithPath: root + "/synthetic-auth.json"))) as? [String: Any])
+    let token = try XCTUnwrap(auth["access_token"] as? String)
+    let origin = try XCTUnwrap(config["origin"] as? String)
+    var request = URLRequest(url: try XCTUnwrap(URL(string: origin + "/api/v1/records/" + id)))
+    request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
+    let (_, response) = try await URLSession.shared.data(for: request)
+    XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 404)
   }
 
   func test52SavedPhotoStaysVisibleDuringEditAndPlaceIsOptionalInShare() {

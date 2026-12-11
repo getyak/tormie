@@ -1,6 +1,25 @@
 import CryptoKit
 import Foundation
 
+enum NoteCopyLength {
+  case none, short, medium, long
+
+  init(_ text: String) {
+    let copy = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !copy.isEmpty else { self = .none; return }
+    var width = 0, lines = 1
+    for scalar in copy.unicodeScalars {
+      switch scalar.value {
+      case 13: continue
+      case 10: lines += 1
+      default: width += scalar.value < 0x2E80 ? 1 : 2
+      }
+      if width > 480 || lines > 8 { self = .long; return }
+    }
+    self = width <= 160 && lines <= 3 ? .short : .medium
+  }
+}
+
 enum VoiceDeliveryStage { case uploading, transcribing, sending
   var label: String { switch self { case .uploading: "Uploading…"; case .transcribing: "Transcribing…"; case .sending: "Sending…" } }
 }
@@ -389,14 +408,39 @@ struct RecordSearchHistory: Codable, Equatable, Sendable {
     }
   }
 }
+struct NoteResearchScope: Codable, Hashable, Sendable {
+  let q: String
+  let tag: String?
+  let capturedFrom: String?
+  let kind: String?
+
+  var question: String {
+    if q.hasSuffix("?") || q.hasSuffix("？") { return q }
+    if q.range(of: "\\p{Han}", options: .regularExpression) != nil {
+      return "我的笔记里有哪些内容和「\(q)」相关？"
+    }
+    return "What do my notes say about “\(q)”?"
+  }
+
+  var request: [String: String] {
+    var value = ["q": q, "sort": "newest", "match": "literal"]
+    value["tag"] = tag
+    value["captured_from"] = capturedFrom
+    value["kind"] = kind
+    return value
+  }
+}
+
 struct NoteResearchSession: Codable, Equatable, Sendable {
   struct Question: Codable, Equatable, Sendable {
     let id: UUID
     let text: String
+    var scope: NoteResearchScope? = nil
   }
 
   let id: UUID
   let keyword: String
+  var scope: NoteResearchScope? = nil
   var conversationID: String? = nil
   var pending: Question? = nil
   var runID: String? = nil

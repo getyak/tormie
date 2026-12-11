@@ -57,11 +57,11 @@ struct VoiceRecordingModule: View {
   enum Destination {
     case notes, chat
 
-    var actionTitle: String { self == .notes ? "Save" : "Send" }
-    var accessibilityTitle: String { self == .notes ? "Save recording" : "Send recording" }
+    var actionTitle: String { self == .notes ? "Review" : "Send" }
+    var accessibilityTitle: String { self == .notes ? "Stop and review" : "Send recording" }
     var detail: String {
       switch self {
-      case .notes: "Saves the original to Notes on this device."
+      case .notes: "Review before saving to Notes."
       case .chat: "Saves on this device first, then sends to this chat."
       }
     }

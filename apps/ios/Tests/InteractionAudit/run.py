@@ -187,6 +187,35 @@ def prepare(root, revision, phase, *, product04=False):
           await attach(URL(fileURLWithPath: QAMetrics.root + "/" + fixture + "-portrait.png"))
         } else if startWithPhotos {
 """, 1)
+            # The Photos provider is substituted inside the button action only.
+            # The editor, file staging, revision and asset upload remain real.
+            text = text.replace('focused = false; choosePhoto = true\n          }.disabled(!canAppend', """if ProcessInfo.processInfo.environment["TORMIE_QA_EDIT_PHOTO"] == "1" {
+              prepareAttachments {
+                do {
+                  try await addAttachment(URL(fileURLWithPath: QAMetrics.root + "/synthetic-portrait.png"))
+                  return 0
+                } catch { return 1 }
+              }
+            } else { focused = false; choosePhoto = true }
+          }.disabled(!canAppend""", 1)
+        if name == 'SystemRecordingViews.swift':
+            # Seed the real local journal without depending on the simulator microphone.
+            text = text.replace('        recording.reloadDrafts()\n', """        if ProcessInfo.processInfo.environment["TORMIE_QA_RECORDING_DRAFT"] == "1",
+          let context = try? SystemCaptureJournal.live().currentContext() {
+          do {
+            let storage = SystemRecordingDraftStore()
+            let draft = try storage.begin(account: context.account)
+            try QAMetrics.writeOfflineVoiceFixture(to: storage.audioURL(draft))
+            try storage.ready(draft, voice: .init(duration: 6, onDeviceText: "SYNTHETIC draft transcript.", transcribe: false))
+            recording.reloadDrafts()
+            recording.openDraft(draft)
+            sessionID = draft.id
+            QAMetrics.mark("recording-draft-fixture", ["id": draft.id.uuidString.lowercased(), "url": storage.audioURL(draft).path])
+            return
+          } catch { recording.error = error.localizedDescription }
+        }
+        recording.reloadDrafts()
+""", 1)
         if name == 'LiveRecordCard.swift':
             text = text.replace('private func setExpansion(_ next: Bool) {', 'private func setExpansion(_ next: Bool) {\n    QAMetrics.mark("set-expansion", ["id": record.id, "old": expanded, "next": next])')
             text = text.replace('longPressedAt = ProcessInfo.processInfo.systemUptime', 'QAMetrics.mark("card-long-press", ["id": record.id]); longPressedAt = ProcessInfo.processInfo.systemUptime')

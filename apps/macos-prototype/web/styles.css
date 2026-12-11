@@ -828,49 +828,6 @@ html.native #app.common-desktop-root .shell.quick-note .mac-composer-close { dis
   background: var(--mac-hover);
   color: var(--mac-ink);
 }
-:root #app.common-desktop-root .record-media:has(.desktop-note-photos) { display: block; margin-block: 0 13px; }
-:root #app.common-desktop-root .desktop-note-photos { width: 100%; gap: 5px; }
-:root #app.common-desktop-root .desktop-note-photos .desktop-photo-tile { border-radius: 10px; }
-:root #app.common-desktop-root .desktop-note-photos[data-photo-columns="1"]:not([data-photo-portrait]) { display: block; }
-:root #app.common-desktop-root .desktop-note-photos[data-photo-columns="1"] .desktop-photo-tile {
-  width: 100%;
-  min-height: 0;
-  aspect-ratio: 5 / 3;
-  max-height: 435px;
-  background: var(--mac-control);
-}
-:root #app.common-desktop-root .desktop-note-photos[data-photo-columns="1"] img {
-  position: absolute;
-  width: 100%;
-  height: 100%;
-  max-height: none;
-  object-fit: cover;
-}
-:root #app.common-desktop-root .desktop-note-photos[data-photo-portrait] .desktop-photo-tile {
-  width: auto;
-  aspect-ratio: auto;
-  max-height: none;
-  background: transparent;
-}
-:root #app.common-desktop-root .desktop-note-photos[data-photo-portrait] img {
-  position: relative;
-  width: auto;
-  height: auto;
-  max-width: 100%;
-  max-height: min(53vh, 435px);
-  object-fit: contain;
-}
-@container note-column (min-width: 38rem) {
-  :root #app.common-desktop-root .record-body:has(> .record-media .desktop-note-photos[data-photo-portrait]):has(> .note-card-writing) {
-    display: grid;
-    grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
-    gap: 24px;
-    align-items: start;
-  }
-  :root #app.common-desktop-root .record-body:has(> .record-media .desktop-note-photos[data-photo-portrait]):has(> .note-card-writing) > .record-media {
-    margin-block: 0;
-  }
-}
 :root #app.common-desktop-root .record-pinned {
   display: inline-flex;
   padding: 2px;
@@ -929,18 +886,6 @@ html.native #app.common-desktop-root .shell.quick-note .mac-composer-close { dis
   border-bottom-color: var(--mac-line);
   background: var(--mac-canvas);
 }
-:root [data-workspace-navigation="host"] [data-chat-page] .conversation-agent-avatar {
-  width: 32px;
-  height: 32px;
-  border-radius: 9px;
-  background: var(--mac-control);
-  box-shadow: none;
-  overflow: hidden;
-}
-:root [data-workspace-navigation="host"] [data-chat-page] .conversation-agent-avatar img[src*="/tormie/"] {
-  transform: scale(1.5);
-}
-:root [data-workspace-navigation="host"] [data-chat-page] .chat-identity > span { display: none; }
 :root [data-workspace-navigation="host"] [data-chat-page] .side-chats-toggle {
   border-color: transparent;
   border-radius: 100px;
@@ -971,51 +916,6 @@ html.native #app.common-desktop-root .shell.quick-note .mac-composer-close { dis
 }
 :root [data-workspace-navigation="host"] [data-chat-page] .chat-date::before,
 :root [data-workspace-navigation="host"] [data-chat-page] .chat-date::after { display: none; }
-:root [data-workspace-navigation="host"] [data-chat-page] .conversation-fields {
-  border-color: var(--mac-surface-ring);
-  border-radius: 17px;
-  background: var(--mac-paper);
-  box-shadow: var(--mac-lift);
-}
-:root [data-workspace-navigation="host"] [data-chat-page] .conversation-fields:focus-within {
-  border-color: var(--mac-focus);
-}
-:root [data-workspace-navigation="host"] [data-chat-page] :is(.conversation-fields textarea, .conversation-empty, .conversation-icon-control, .chat-header-icon) {
-  color: var(--mac-ink);
-}
-:root [data-workspace-navigation="host"] [data-chat-page] .conversation-composer textarea { background: transparent; }
-:root [data-workspace-navigation="host"] [data-chat-page] .conversation-empty:empty { display: none; }
-:root [data-workspace-navigation="host"] [data-chat-page] .conversation-fields textarea::placeholder { color: var(--mac-secondary); }
-:root [data-workspace-navigation="host"] [data-chat-page] .account-conversation .conversation-composer .solid-button:enabled {
-  background: var(--mac-accent);
-  background: AccentColor;
-  color: var(--mac-paper);
-  color: AccentColorText;
-}
-
-:root [data-workspace-navigation="host"] [data-chat-page] .conversation-composer .solid-button:disabled {
-  background: var(--mac-control);
-  color: var(--mac-secondary);
-}
-:root [data-workspace-navigation="host"] [data-chat-page] .account-conversation .conversation-composer .solid-button:enabled:hover {
-  background: color-mix(in srgb, AccentColor 85%, var(--mac-ink));
-}
-
-:root #app.common-desktop-root .card-discussion-pane .discussion-detail,
-:root #app.common-desktop-root .card-discussion-pane .account-conversation-heading {
-  background: var(--mac-canvas);
-  color: var(--mac-ink);
-}
-:root #app.common-desktop-root .card-discussion-pane .conversation-fields {
-  background: var(--mac-paper);
-  border-color: var(--mac-line);
-  color: var(--mac-ink);
-}
-:root #app.common-desktop-root .card-discussion-pane .conversation-fields textarea {
-  background: transparent;
-  color: var(--mac-ink);
-}
-
 /* Settings keep the established page layout with the same compact controls. */
 [data-workspace-navigation="host"][data-workspace-kind="settings"] .desktop-workspace-heading {
   min-height: 45px;
@@ -1057,8 +957,6 @@ html.native #app.common-desktop-root .shell.quick-note .mac-composer-close { dis
   :root #app.common-desktop-root .capture { padding-inline: 12px; }
   :root #app.common-desktop-root .mac-compose { padding-inline: 8px; }
   :root #app.common-desktop-root .mac-compose > span { display: none; }
-  :root #app.common-desktop-root .desktop-note-photos[data-photo-columns="1"]:not([data-photo-portrait]) .desktop-photo-tile { aspect-ratio: 4 / 3; }
-  :root #app.common-desktop-root .desktop-note-photos[data-photo-portrait] { justify-items: center; }
 }
 
 #app.common-desktop-root .mac-imported-capture {

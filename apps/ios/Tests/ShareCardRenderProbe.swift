@@ -125,6 +125,7 @@ import UniformTypeIdentifiers
     let compact = ShareCardDocument(title: "Note", blocks: [ShareCardBlock(text: "A sunny day.")], images: [tall])
     let compactLayout = try ShareCardLayout(document: compact, options: fixed, photos: photos)
     precondition(compactLayout.pages.count == 1 && compactLayout.pages[0].photos.count == 1)
+    precondition(compactLayout.pages[0].photos[0].rect.maxY < compactLayout.pages[0].content.minY)
     var longPhoto = mixed
     longPhoto.blocks = [ShareCardBlock(text: String(repeating: paragraph + "\n", count: 8))]
     let split = try ShareCardLayout(document: longPhoto, options: fixed, photos: photos)
@@ -165,7 +166,7 @@ import UniformTypeIdentifiers
       precondition(bytes == expected && UIImage(data: bytes)?.size == social.pages[index].size)
     }
     evidence.append(["case": "social-image-handoff", "orderedPNGPages": providers.count, "exactRangeCoverage": true])
-    evidence.append(["case": "mixed-proportions", "textFirst": true, "orderedPhotos": true, "aspectPreserved": true])
+    evidence.append(["case": "mixed-proportions", "shortCaptionSharesPhotoPage": true, "orderedPhotos": true, "aspectPreserved": true])
     evidence.append(["case": "photo-pagination", "pages": split.pages.count, "exactRangeCoverage": true, "fullExport": true])
     try JSONSerialization.data(withJSONObject: evidence, options: .prettyPrinted).write(to: directory.appendingPathComponent("native-proof.json"))
   }

@@ -45,6 +45,64 @@ private struct RecordWritingToolbar<ExtraTools: View>: View {
   private var formatting: some View { WritingTools(control: control, sourceMode: $sourceMode, tint: liveGreen) }
 }
 
+private struct RecordAttachmentRail<Content: View>: View {
+  @ViewBuilder let content: () -> Content
+
+  var body: some View {
+    ScrollView(.horizontal) {
+      HStack(spacing: 8, content: content)
+        .padding(.horizontal, 20)
+    }
+    .scrollIndicators(.hidden)
+    .frame(height: 60)
+    .padding(.top, 6)
+    .accessibilityElement(children: .contain)
+    .accessibilityLabel("Attachments")
+  }
+}
+
+private struct RecordAttachmentRemove: View {
+  let label: String
+  let remove: () -> Void
+
+  var body: some View {
+    Button(action: remove) {
+      Image(systemName: "xmark").font(.caption2.weight(.semibold))
+        .frame(width: 22, height: 22).background(.regularMaterial, in: Circle())
+        .frame(width: 44, height: 44, alignment: .topTrailing)
+        .padding(3)
+        .contentShape(Rectangle())
+    }.buttonStyle(.plain).accessibilityLabel(label)
+  }
+}
+
+private struct RecordAttachmentTool: View {
+  let symbol: String
+  let label: String
+  let identifier: String
+  let action: () -> Void
+
+  var body: some View {
+    Button(action: action) {
+      Image(systemName: symbol).font(.system(size: 17, weight: .medium))
+        .frame(width: 44, height: 44).contentShape(Rectangle())
+    }.accessibilityLabel(label).accessibilityIdentifier(identifier)
+  }
+}
+
+private struct RecordAttachmentName: View {
+  let filename: String
+  let kind: String
+
+  var body: some View {
+    Label(filename, systemImage: kind == "video" ? "video" : "doc")
+      .font(.footnote).lineLimit(1)
+      .padding(.leading, 12).padding(.trailing, 44)
+      .frame(width: 174, height: 60, alignment: .leading)
+      .background(Color(.tertiarySystemFill), in: RoundedRectangle(cornerRadius: 10))
+  }
+}
+
 struct LiveCaptureSheet: View {
   @Bindable var store: WorkspaceStore
   var startWithAttachment = false
@@ -182,87 +240,42 @@ struct LiveCaptureSheet: View {
     }
   }
   private func writingContent(height: CGFloat) -> some View {
-    let photoHeight: CGFloat = originals.count > 1 ? 84 : (focused ? 110 : 180)
-    let attachmentSpace: CGFloat = originals.isEmpty ? 0 : photoHeight + 48
-    return VStack(alignment: .leading, spacing: 16) {
-      MarkdownEditor(text: $store.recordDraft, focused: $focused, sourceMode: sourceMode, control: editorControl, tagTint: liveVoiceTint)
-        .padding(.horizontal, 4)
-        .overlay(alignment: .topLeading) {
-          if store.recordDraft.isEmpty {
-            Text("What would you like to keep?").font(.body).foregroundStyle(.tertiary)
-              .padding(.horizontal, 9).padding(.top, 8)
-              .allowsHitTesting(false).accessibilityHidden(true)
-          }
+    MarkdownEditor(text: $store.recordDraft, focused: $focused, sourceMode: sourceMode, control: editorControl, tagTint: liveVoiceTint)
+      .padding(.horizontal, 4)
+      .overlay(alignment: .topLeading) {
+        if store.recordDraft.isEmpty {
+          Text("What would you like to keep?").font(.body).foregroundStyle(.tertiary)
+            .padding(.horizontal, 9).padding(.top, 8)
+            .allowsHitTesting(false).accessibilityHidden(true)
         }
-        .frame(height: max(120, height - attachmentSpace - 24))
-        .disabled(saving)
-      attachmentPreviews(height: photoHeight)
-      if let error = localError {
-        Text(error).font(.footnote).foregroundStyle(.secondary).accessibilityIdentifier("record-attachment-error")
       }
-      if importing { ProgressView("Preparing attachments…") }
-    }.padding(.horizontal, 20).padding(.vertical, 12)
-  }
-
-  @ViewBuilder private func attachmentPreviews(height: CGFloat) -> some View {
-    if originals.count > 1 {
-      ScrollView(.horizontal) {
-        HStack(alignment: .top, spacing: 8) {
-          ForEach(Array(originals.enumerated()), id: \.element.id) { index, media in
-            attachmentPreview(media, index: index, height: height).frame(width: height, height: height, alignment: .top)
-          }
-        }
-      }.scrollIndicators(.hidden).accessibilityIdentifier("record-attached-photos")
-    } else if let media = originals.first {
-      attachmentPreview(media, index: 0, height: height)
-    }
-  }
-  @ViewBuilder private func attachmentPreview(_ media: ChatMediaDraft, index: Int, height: CGFloat) -> some View {
-    if media.kind == "image" {
-      ChatLocalImage(store: store, media: media, height: height, opensViewer: !importing && !saving && !removingAttachment)
-        .accessibilityIdentifier(index == 0 ? "record-attached-photo" : "record-attached-photo-\(index + 1)")
-        .overlay(alignment: .topTrailing) { removeAttachmentButton(media, index: index) }
-    } else {
-      HStack(spacing: 8) {
-        Label(media.filename, systemImage: media.kind == "video" ? "video" : "doc").font(.callout).lineLimit(2)
-        Spacer(minLength: 0)
-        removeAttachmentButton(media, index: index)
-      }
-    }
-  }
-  private func removeAttachmentButton(_ media: ChatMediaDraft, index: Int) -> some View {
-    Button {
-      guard let owner = pickerOwner, let session = writingSession, writingIsCurrent else { return }
-      removingAttachment = true
-      localError = nil
-      Task {
-        if !(await store.removeWritingAttachment(media.id, owner: owner, session: session)), writingIsCurrent {
-          localError = store.error ?? "The attachment couldn’t be removed. Try again."
-        }
-        removingAttachment = false
-      }
-    } label: {
-      Image(systemName: "xmark").font(.caption.weight(.semibold))
-        .frame(width: 26, height: 26).background(.regularMaterial, in: Circle())
-        .frame(width: 44, height: 44).contentShape(Rectangle())
-    }.buttonStyle(.plain).disabled(saving || importing || removingAttachment)
-      .accessibilityLabel(media.kind == "image" ? "Remove photo \(index + 1)" : "Remove attachment")
+      .frame(height: max(88, height - 16))
+      .padding(.horizontal, 20).padding(.vertical, 8)
+      .disabled(saving)
   }
 
   @ViewBuilder private var writingToolbar: some View {
+    if !originals.isEmpty {
+      RecordAttachmentRail {
+        ForEach(Array(originals.enumerated()), id: \.element.id) { index, media in
+          attachmentPreview(media, index: index)
+        }
+      }.accessibilityIdentifier("record-attached-photos")
+    }
+    if let error = localError {
+      Text(error).font(.footnote).foregroundStyle(.secondary).accessibilityIdentifier("record-attachment-error")
+        .padding(.horizontal, 20).padding(.top, 6)
+    }
+    if importing { ProgressView("Preparing attachments…").font(.footnote).padding(.horizontal, 20).padding(.top, 6) }
     placeRow.padding(.horizontal, 20)
     RecordWritingToolbar(control: editorControl, sourceMode: $sourceMode) {
-      Button { focused = false; choosePhoto = true } label: {
-        Image(systemName: "photo").font(.system(size: 17, weight: .medium))
-          .frame(width: 44, height: 44).contentShape(Rectangle())
-      }.disabled(!canChoosePhotos).accessibilityLabel("Insert image").accessibilityIdentifier("record-insert-image")
+      RecordAttachmentTool(symbol: "photo", label: "Insert image", identifier: "record-insert-image") {
+        focused = false; choosePhoto = true
+      }.disabled(!canChoosePhotos)
         .accessibilityHint(remainingPhotos == 0 ? "Photo limit reached" : "Select one or more photos")
-      Menu {
-        Button("Files", systemImage: "folder") { focused = false; chooseFile = true }
-      } label: {
-        Image(systemName: "paperclip").font(.system(size: 17, weight: .medium))
-          .frame(width: 44, height: 44).contentShape(Rectangle())
-      }.disabled(stagedAttachment != nil).accessibilityLabel("Insert file").accessibilityIdentifier("record-attach")
+      RecordAttachmentTool(symbol: "paperclip", label: "Insert file", identifier: "record-attach") {
+        focused = false; chooseFile = true
+      }.disabled(stagedAttachment != nil)
       Button {
         let owner = store.identity, session = store.writingSessionID
         location.request { place in
@@ -278,6 +291,29 @@ struct LiveCaptureSheet: View {
     if let error = location.error {
       Text(error).font(.footnote).foregroundStyle(.secondary).accessibilityIdentifier("record-location-error")
         .padding(.horizontal, 20).padding(.bottom, 8)
+    }
+  }
+
+  private func attachmentPreview(_ media: ChatMediaDraft, index: Int) -> some View {
+    Group {
+      if media.kind == "image" {
+        ChatLocalImage(store: store, media: media, height: 60, opensViewer: !importing && !saving && !removingAttachment)
+          .frame(width: 78, height: 60)
+          .accessibilityIdentifier(index == 0 ? "record-attached-photo" : "record-attached-photo-\(index + 1)")
+      } else {
+        RecordAttachmentName(filename: media.filename, kind: media.kind)
+      }
+    }.overlay(alignment: .topTrailing) {
+      RecordAttachmentRemove(label: media.kind == "image" ? "Remove photo \(index + 1)" : "Remove attachment") {
+        guard let owner = pickerOwner, let session = writingSession, writingIsCurrent else { return }
+        removingAttachment = true; localError = nil
+        Task {
+          if !(await store.removeWritingAttachment(media.id, owner: owner, session: session)), writingIsCurrent {
+            localError = store.error ?? "The attachment couldn’t be removed. Try again."
+          }
+          removingAttachment = false
+        }
+      }.disabled(saving || importing || removingAttachment)
     }
   }
 
@@ -345,12 +381,16 @@ struct LiveVoiceSheet: View {
   var compactReview = false
   @State private var recordingTask: Task<Void, Never>?
   @State private var showAllRecordings = false
+  @State private var finishedInSheet = false
+  @State private var editingTranscript = false
+  @State private var transcribingDraft = false
+  @State private var confirmDiscard = false
   @State private var recordingViewport: CGFloat = 560
   @State private var saving = false
   @State private var error: String?
   @Environment(\.dismiss) private var dismiss
   @Environment(\.dynamicTypeSize) private var typeSize
-  private var showingReview: Bool { compactReview && !showAllRecordings }
+  private var showingReview: Bool { (compactReview || finishedInSheet) && !showAllRecordings }
   var body: some View {
     NavigationStack {
       ScrollView {
@@ -424,7 +464,7 @@ struct LiveVoiceSheet: View {
               Text("Transcription is unavailable. You can still save or share the original audio.")
                 .font(.footnote).foregroundStyle(.secondary)
             }
-            Button("Save original audio") { Task { await saveOriginal(draft, url: url) } }
+            Button("Review recording") { showAllRecordings = false; finishedInSheet = true }
               .buttonStyle(.borderedProminent).disabled(saving).frame(minHeight: 44)
             Text(
               "Your recording stays here until it’s saved. If saving doesn’t finish, you can try again."
@@ -462,8 +502,18 @@ struct LiveVoiceSheet: View {
       }
     }.task(id: store.voiceCaptionContextKey) { capture.bind(identity: store.identity, client: store.client, liveCaptionsAvailable: store.canUseLiveCaptions) }
       .onDisappear { recordingTask?.cancel(); capture.stop() }
-      .interactiveDismissDisabled(saving)
-      .presentationDetents(typeSize.isAccessibilitySize ? [.large] : (showingReview ? [.height(340), .large] : [.medium, .large]))
+      .interactiveDismissDisabled(saving || editingTranscript)
+      .alert("Discard this recording?", isPresented: $confirmDiscard) {
+        Button("Discard recording", role: .destructive) {
+          guard let draft = capture.selected else { return }
+          do { try capture.discardDraft(draft); dismiss() }
+          catch { self.error = "The recording couldn’t be discarded. Try again." }
+        }
+        Button("Keep recording", role: .cancel) {}
+      } message: {
+        Text("This removes the audio and any transcript for this draft from this device.")
+      }
+      .presentationDetents(typeSize.isAccessibilitySize || showingReview ? [.large] : [.medium, .large])
       .presentationDragIndicator(.visible)
       .presentationBackground(notesCanvas)
   }
@@ -474,7 +524,7 @@ struct LiveVoiceSheet: View {
       let id = capture.selectedID
       await capture.finish()
       saving = false
-      if capture.selectedID == id { await queueCompleted() }
+      if capture.selectedID == id, capture.savedURL != nil { showAllRecordings = false; finishedInSheet = true }
     }
   }
   private var completedRecording: some View {
@@ -484,26 +534,29 @@ struct LiveVoiceSheet: View {
           .frame(maxWidth: .infinity, alignment: .leading)
           .padding(.horizontal, 8).padding(.vertical, 6)
           .background(liveSurface, in: RoundedRectangle(cornerRadius: 16))
+        if draft.pendingCapture == nil {
+          RecordingDraftTranscript(url: url, transcript: draft.reviewedTranscript, saving: saving,
+            editing: $editingTranscript, transcribing: $transcribingDraft) {
+              try capture.keepReviewedTranscript($0, draft: draft)
+            }.id(draft.id)
+          if draft.reviewedTranscript == nil {
+            VoiceTranscriptionChoice(store: store, allowAuthorizedOffline: true)
+          }
+        }
         Button {
           Task { await saveOriginal(draft, url: url) }
         } label: {
           HStack(spacing: 8) {
             if saving { ProgressView().tint(Color(.systemBackground)) }
-            Text(saving ? "Saving…" : (draft.pendingCapture == nil ? "Save original audio" : "Retry save"))
+            Text(saving ? "Saving…" : (draft.pendingCapture == nil ? "Save to Notes" : "Retry save"))
               .inverseFilledLabel()
           }.font(.body.weight(.semibold)).frame(maxWidth: .infinity, minHeight: 50)
-        }.buttonStyle(.borderedProminent).tint(liveGreen).disabled(saving)
+        }.buttonStyle(.borderedProminent).tint(liveGreen).disabled(saving || editingTranscript || transcribingDraft)
           .accessibilityIdentifier("voice-review-save")
-        HStack(alignment: .center, spacing: 12) {
-          Text("Kept on this device. Save adds it to Records.")
-            .font(.caption).foregroundStyle(.secondary)
-            .fixedSize(horizontal: false, vertical: true)
-          Spacer(minLength: 0)
-          if store.canTranscribeVoice, draft.pendingCapture == nil {
-            Button("Transcribe & save") { Task { await transcribe(draft, url: url) } }
-              .font(.footnote).tint(liveGreen).frame(minHeight: 44).disabled(saving)
-              .accessibilityIdentifier("voice-review-transcribe")
-          }
+        if draft.pendingCapture == nil {
+          Button("Discard recording", role: .destructive) { confirmDiscard = true }
+            .font(.footnote.weight(.medium)).frame(minHeight: 44)
+            .disabled(saving).accessibilityIdentifier("voice-review-discard")
         }
       } else {
         WorkspaceStateView(kind: .error, title: "Recording couldn’t be opened",
@@ -522,7 +575,9 @@ struct LiveVoiceSheet: View {
     saving = true
     defer { saving = false }
     if await store.queueMediaCapture(url, owner: draft.identity, mime: "audio/mp4", id: draft.id, createdAt: draft.createdAt,
-      timezone: draft.timezone, recordingID: draft.id, transcribe: transcribe, duration: capture.duration,
+      timezone: draft.timezone, text: draft.reviewedTranscript ?? "",
+      transcriptProvider: draft.reviewedTranscript.map { _ in FinishedVoiceRecording.transcriptProvider },
+      recordingID: draft.id, transcribe: draft.reviewedTranscript == nil ? transcribe : false, duration: capture.duration,
       recoveredCapture: draft.pendingCapture) { dismiss() }
     else { error = "The original is still here. Try saving it again." }
   }
@@ -534,7 +589,7 @@ struct LiveVoiceSheet: View {
   }
   private func saveOriginal(_ draft: AudioDraft, url _: URL) async {
     guard capture.selected?.id == draft.id else { return }
-    await queueCompleted(transcribe: false)
+    await queueCompleted(transcribe: store.shouldTranscribeNewVoice)
   }
 
 }
@@ -542,8 +597,6 @@ struct LiveRecordDetail: View {
   @Bindable var store: WorkspaceStore
   let record: ServiceRecord
   @Environment(\.dismiss) private var dismiss
-  @State private var editing = false
-  @State private var draft = ""
   @State private var saving = false
   @State private var detailOwner: WorkspaceIdentity?
   @State private var detailSession: UUID?
@@ -586,12 +639,7 @@ struct LiveRecordDetail: View {
               .textSelection(.enabled)
           }
           if let location = current.meta?.captureContext?.savedLocationLabel { RecordPlaceLabel(label: location) }
-          if editing {
-            TextEditor(text: $draft).font(.body).frame(minHeight: 230)
-          } else {
-            RecordTaggedText(text: current.text, catalog: current.tags ?? [])
-              .textSelection(.enabled)
-          }
+          RecordTaggedText(text: current.text, catalog: current.tags ?? []).textSelection(.enabled)
           if let words = current.attachedTranscriptText {
             VStack(alignment: .leading, spacing: 8) {
               Text(current.meta?.transcript?.edited == true ? "Corrected from audio" : "From audio").font(.caption).foregroundStyle(.secondary)
@@ -610,7 +658,7 @@ struct LiveRecordDetail: View {
                 }.frame(minHeight: 44)
               } else {
                 Text(words).font(.body).lineSpacing(5).textSelection(.enabled)
-                Button("Correct recognized text") { transcriptDraft = words; transcriptBasis = current; editingTranscript = true }.frame(minHeight: 44).disabled(editing || saving)
+                Button("Correct recognized text") { transcriptDraft = words; transcriptBasis = current; editingTranscript = true }.frame(minHeight: 44).disabled(saving)
               }
             }
           }
@@ -646,7 +694,7 @@ struct LiveRecordDetail: View {
                 if completed { transcriptionRequest = UUID() }
                 transcribing = false
               }
-            }.disabled(transcribing || saving || editing || editingTranscript || store.voiceTextState(for: current) == .inProgress).frame(minHeight: 44)
+            }.disabled(transcribing || saving || editingTranscript || store.voiceTextState(for: current) == .inProgress).frame(minHeight: 44)
               .accessibilityIdentifier("record-transcribe")
           }
           if let meta = current.meta {
@@ -713,41 +761,42 @@ struct LiveRecordDetail: View {
           if saving {
             WorkspaceStateView(kind: .loading, title: "Saving this version…", compact: true)
           }
-          if !editing {
-            if current.version > 0, store.config?.capabilities.notePlaces == true,
-              let detailSession, detailSession == store.connectionOwnerEpoch {
-              Button("Manage Places", systemImage: "mappin.and.ellipse") { editingPlaces = true }
-                .frame(minHeight: 44).accessibilityIdentifier("record-detail-places")
-            }
-            if store.config?.capabilities.sharedLibrary == true, detailOwner == store.identity,
-              let epoch = store.connectionOwnerEpoch {
-              NavigationLink {
-                LibraryOrganizationDetail(access: LibraryAccess(store: store, epoch: epoch), record: current)
-              } label: { Label("Library organization", systemImage: "books.vertical") }
-                .frame(minHeight: 44).accessibilityIdentifier("record-library-organization")
-            }
-            if let owner = detailOwner, owner == store.identity {
-              Button("Remind me", systemImage: "bell") {
-                if let account = try? SystemCaptureAccount(origin: owner.origin, userID: owner.userID) {
-                  reminderTarget = ReminderEditorTarget(account: account, recordID: current.id, version: current.version)
-                }
-              }.frame(minHeight: 44).accessibilityIdentifier("record-remind-me")
-            }
-            Button("Reference in conversation") {
-              store.referenceRecord(current)
-              dismiss()
+          if current.version > 0, store.config?.capabilities.notePlaces == true,
+            let detailSession, detailSession == store.connectionOwnerEpoch {
+            Button("Manage Places", systemImage: "mappin.and.ellipse") { editingPlaces = true }
+              .frame(minHeight: 44).accessibilityIdentifier("record-detail-places")
+          }
+          if store.config?.capabilities.sharedLibrary == true, detailOwner == store.identity,
+            let epoch = store.connectionOwnerEpoch {
+            NavigationLink {
+              LibraryOrganizationDetail(access: LibraryAccess(store: store, epoch: epoch), record: current)
+            } label: { Label("Library organization", systemImage: "books.vertical") }
+              .frame(minHeight: 44).accessibilityIdentifier("record-library-organization")
+          }
+          if let owner = detailOwner, owner == store.identity {
+            Button("Remind me", systemImage: "bell") {
+              if let account = try? SystemCaptureAccount(origin: owner.origin, userID: owner.userID) {
+                reminderTarget = ReminderEditorTarget(account: account, recordID: current.id, version: current.version)
+              }
+            }.frame(minHeight: 44).accessibilityIdentifier("record-remind-me")
+          }
+          Button("Reference in conversation") {
+            store.referenceRecord(current)
+            dismiss()
+          }.frame(minHeight: 44)
+          if store.config?.capabilities.ai == true {
+            Button("Ask Tormie about this record") {
+              Task { await store.requestFeedback(current) }
             }.frame(minHeight: 44)
-            if store.config?.capabilities.ai == true {
-              Button("Ask Tormie about this record") {
-                Task { await store.requestFeedback(current) }
-              }.frame(minHeight: 44)
-            }
           }
         }.padding(24)
       }.navigationTitle("Original record").navigationBarTitleDisplayMode(.inline)
         .task { detailOwner = store.identity; detailSession = store.writingSessionID }
         .onAppear { isReadingDetail = true }
         .onDisappear { isReadingDetail = false }
+        .sheet(item: $editingBasis) { basis in
+          LiveRecordEditor(store: store, record: basis).presentationDragIndicator(.visible)
+        }
         .sheet(item: $reminderTarget) { RecordReminderEditor(target: $0) }
         .sheet(isPresented: $editingPlaces) {
           if let detailSession {
@@ -766,23 +815,7 @@ struct LiveRecordDetail: View {
         .toolbar {
         ToolbarItem(placement: .topBarLeading) { Button("Done") { dismiss() }.disabled(saving) }
         ToolbarItem(placement: .topBarTrailing) {
-          if editing {
-            Button("Save version") {
-              saving = true
-              Task {
-                if let detailSession, await store.edit(record: editingBasis ?? current, text: draft, sessionID: detailSession) {
-                  editing = false
-                }
-                saving = false
-              }
-            }.disabled(saving || !OriginalText.canSaveEdit(draft, hasSavedAttachment: (editingBasis ?? current).assets?.isEmpty == false))
-          } else {
-            Button("Edit") {
-              draft = current.text
-              editingBasis = current
-              editing = true
-            }.disabled(saving || editingTranscript)
-          }
+          Button("Edit") { editingBasis = current }.disabled(saving || editingTranscript)
         }
         ToolbarItem(placement: .topBarTrailing) {
           Button("Share card", systemImage: "square.and.arrow.up") { presentShare(.record(current)) }
@@ -793,7 +826,7 @@ struct LiveRecordDetail: View {
     .onChange(of: store.writingSessionID) { _, _ in shareRequest = nil; dismiss() }
   }
   private var canShareCard: Bool {
-    isReadingDetail && detailOwner != nil && detailOwner == store.identity && detailSession == store.writingSessionID && !editing
+    isReadingDetail && detailOwner != nil && detailOwner == store.identity && detailSession == store.writingSessionID && editingBasis == nil
       && !editingTranscript && !saving && reminderTarget == nil && !editingPlaces && ShareCardDocument.record(current).hasContent
   }
   private func presentShare(_ document: ShareCardDocument) {
@@ -1262,6 +1295,14 @@ struct LiveRecordEditor: View {
   @State private var loadingLatest = false
   @State private var draft: String
   @State private var removedPhotos: Set<String> = []
+  @State private var addedMedia: [ChatMediaDraft] = []
+  @State private var pickedPhotos: [PhotosPickerItem] = []
+  @State private var choosePhoto = false
+  @State private var chooseFile = false
+  @State private var importTask: Task<Void, Never>?
+  @State private var importing = false
+  @State private var importError: String?
+  @State private var requestID = UUID()
   @State private var saving = false
   @State private var failure: String?
   @State private var confirmDiscard = false
@@ -1276,45 +1317,93 @@ struct LiveRecordEditor: View {
     _draft = State(initialValue: record.text)
     _base = State(initialValue: record)
   }
-  private var changed: Bool { !draft.utf8.elementsEqual(base.text.utf8) || !removedPhotos.isEmpty }
+  private var changed: Bool { !draft.utf8.elementsEqual(base.text.utf8) || !removedPhotos.isEmpty || !addedMedia.isEmpty }
   private var isCurrent: Bool { owner != nil && store.identity == owner && store.writingSessionID == editorSession }
   private var attachments: [ServiceAsset] { (base.assets ?? []).filter { !removedPhotos.contains($0.id) } }
-  private var photos: [ServiceAsset] {
-    attachments.filter(\.isImage)
+  private var photos: [ServiceAsset] { attachments.filter(\.isImage) }
+  private var canAppend: Bool { isCurrent && base.version > 0 && store.config?.capabilities.noteAttachmentEdits == true }
+  private var remainingAttachments: Int { max(0, min(20, 100 - attachments.count) - addedMedia.count) }
+  private var remainingPhotos: Int {
+    max(0, min(remainingAttachments, QueuedCapture.maximumRecordPhotos - photos.count - addedMedia.filter { $0.kind == "image" }.count))
   }
-  @ViewBuilder private var savedPhotos: some View {
-    if let owner, isCurrent, !photos.isEmpty {
-      ScrollView(.horizontal) {
-        LazyHStack(spacing: 8) {
-          ForEach(Array(photos.enumerated()), id: \.element.id) { index, photo in
-            LiveImagePreview(client: store.client, identity: owner, asset: photo, height: 72,
-              compact: true, cropsThumbnail: true, opensViewer: true, allowsRetry: true)
-              .frame(width: 96, height: 72)
-              .accessibilityIdentifier("record-edit-photo-" + photo.id)
-              .overlay(alignment: .topTrailing) {
-                Button { removedPhotos.insert(photo.id) } label: {
-                  Image(systemName: "xmark").font(.caption.weight(.semibold))
-                    .frame(width: 26, height: 26).background(.regularMaterial, in: Circle())
-                    .frame(width: 44, height: 44).contentShape(Rectangle())
-                }.buttonStyle(.plain).disabled(saving).accessibilityLabel("Remove photo \(index + 1)")
-              }
+
+  @ViewBuilder private var attachmentRail: some View {
+    if let owner, isCurrent, !attachments.isEmpty || !addedMedia.isEmpty {
+      RecordAttachmentRail {
+        ForEach(Array(photos.enumerated()), id: \.element.id) { index, photo in
+          LiveImagePreview(client: store.client, identity: owner, asset: photo, height: 60,
+            compact: true, cropsThumbnail: true, opensViewer: true, allowsRetry: true)
+            .frame(width: 78, height: 60)
+            .accessibilityIdentifier("record-edit-photo-" + photo.id)
+            .overlay(alignment: .topTrailing) {
+              RecordAttachmentRemove(label: "Remove photo \(index + 1)") { removedPhotos.insert(photo.id) }
+                .disabled(saving || importing)
+            }
+        }
+        ForEach(attachments.filter { !$0.isImage }) { asset in
+          RecordAttachmentName(filename: asset.filename ?? "Original attachment",
+            kind: asset.mimeType?.hasPrefix("video/") == true ? "video" : "file")
+        }
+        ForEach(addedMedia) { media in
+          Group {
+            if media.kind == "image" {
+              ChatLocalImage(store: store, media: media, height: 60, opensViewer: !importing && !saving)
+                .frame(width: 78, height: 60)
+            } else {
+              RecordAttachmentName(filename: media.filename, kind: media.kind)
+            }
+          }.overlay(alignment: .topTrailing) {
+            RecordAttachmentRemove(label: "Remove \(media.filename)") {
+              addedMedia.removeAll { $0.id == media.id }
+              Task { await store.releaseEditAttachments([media], owner: owner) }
+            }.disabled(saving || importing)
           }
         }
-      }.frame(height: 72).scrollIndicators(.hidden)
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel("Saved photos")
+      }
     }
   }
+
   private func writingContent(height: CGFloat) -> some View {
-    let attachmentSpace: CGFloat = photos.isEmpty ? 0 : 72 + 12
-    return VStack(alignment: .leading, spacing: 12) {
-      MarkdownEditor(text: $draft, focused: $focused, sourceMode: sourceMode, control: editorControl, tagTint: liveVoiceTint,
-        accessibilityName: "Edit original record", accessibilityID: "record-edit-draft")
-        .padding(.horizontal, 4)
-        .frame(height: max(120, height - attachmentSpace - 16))
-        .disabled(saving)
-      savedPhotos
-    }.padding(.horizontal, 20).padding(.vertical, 8)
+    MarkdownEditor(text: $draft, focused: $focused, sourceMode: sourceMode, control: editorControl, tagTint: liveVoiceTint,
+      accessibilityName: "Edit original record", accessibilityID: "record-edit-draft")
+      .padding(.horizontal, 4)
+      .frame(height: max(88, height - 16))
+      .padding(.horizontal, 20).padding(.vertical, 8)
+      .disabled(saving)
+  }
+
+  private func prepareAttachments(_ load: @escaping @MainActor () async -> Int) {
+    guard canAppend, !saving, !importing else { return }
+    importing = true; importError = nil; focused = false
+    importTask = Task {
+      let failed = await load()
+      guard !Task.isCancelled, isCurrent else { return }
+      importing = false; focused = true
+      if failed > 0 { importError = failed == 1 ? "An attachment couldn’t be added." : "\(failed) attachments couldn’t be added." }
+    }
+  }
+
+  private func closeEditor() {
+    importTask?.cancel()
+    if let owner, !addedMedia.isEmpty {
+      let media = addedMedia
+      Task { await store.releaseEditAttachments(media, owner: owner) }
+    }
+    dismiss()
+  }
+
+  private func addAttachment(_ url: URL) async throws {
+    guard canAppend, let owner, !Task.isCancelled, remainingAttachments > 0 else { throw CancellationError() }
+    let mime = (try? url.resourceValues(forKeys: [.contentTypeKey]).contentType?.preferredMIMEType) ?? "application/octet-stream"
+    if mime.hasPrefix("image/"), remainingPhotos == 0 { throw ChatMediaError.unsupported }
+    let media = try await store.stageEditAttachment(url, mime: mime, owner: owner, sessionID: editorSession)
+    guard !Task.isCancelled, isCurrent,
+      !attachments.contains(where: { $0.sha256 == media.sha256 }),
+      !addedMedia.contains(where: { $0.sha256 == media.sha256 }) else {
+      await store.releaseEditAttachments([media], owner: owner)
+      throw ChatMediaError.unsupported
+    }
+    addedMedia.append(media)
   }
 
   private var editStatus: some View {
@@ -1338,7 +1427,7 @@ struct LiveRecordEditor: View {
               if isCurrent { failure = "The latest version couldn’t load. Your draft is still here." }
             }
           }
-        }.font(.footnote).frame(minHeight: 44).disabled(loadingLatest || saving)
+        }.font(.footnote).frame(minHeight: 44).disabled(loadingLatest || saving || importing)
       }
     }.padding(.horizontal, 20).padding(.top, failure == nil ? 0 : 8)
   }
@@ -1348,35 +1437,46 @@ struct LiveRecordEditor: View {
       RecordWritingSurface { height in
         writingContent(height: height)
       } toolbar: {
+        attachmentRail
+        if importing { ProgressView("Preparing attachments…").font(.footnote).padding(.horizontal, 20).padding(.top, 6) }
+        if let importError { Text(importError).font(.footnote).foregroundStyle(.secondary).padding(.horizontal, 20).padding(.top, 6) }
         editStatus
         RecordWritingToolbar(control: editorControl, sourceMode: $sourceMode) {
-          Text(base.version == 0 ? "Saves on this device" : "Keeps version \(base.version)")
-            .font(.caption).foregroundStyle(.secondary)
-            .lineLimit(1).minimumScaleFactor(0.8).padding(.leading, 8)
-        }.disabled(saving)
+          RecordAttachmentTool(symbol: "photo", label: "Insert image", identifier: "record-insert-image") {
+            focused = false; choosePhoto = true
+          }.disabled(!canAppend || remainingPhotos == 0)
+          RecordAttachmentTool(symbol: "paperclip", label: "Insert file", identifier: "record-attach") {
+            focused = false; chooseFile = true
+          }.disabled(!canAppend || remainingAttachments == 0)
+          if base.version == 0 {
+            Text("On this device").font(.caption).foregroundStyle(.secondary).padding(.leading, 8)
+              .accessibilityHint("More attachments can be added after this record syncs.")
+          }
+        }.disabled(saving || importing)
       }
       .navigationTitle("Edit record").navigationBarTitleDisplayMode(.inline)
         .toolbar {
           ToolbarItem(placement: .cancellationAction) {
-            Button("Cancel") { if changed { confirmDiscard = true } else { dismiss() } }
+            Button("Cancel") { if changed || importing { confirmDiscard = true } else { closeEditor() } }
               .disabled(saving)
           }
           ToolbarItem(placement: .confirmationAction) {
             Button {
               saving = true; failure = nil
               Task {
-                if await store.edit(record: base, text: draft, removingImages: removedPhotos, sessionID: editorSession) { dismiss() }
+                if await store.edit(record: base, text: draft, removingImages: removedPhotos,
+                  addingMedia: addedMedia, requestID: requestID, sessionID: editorSession) { closeEditor() }
                 else { failure = store.error ?? "This version wasn’t saved. Your draft is still here." }
                 saving = false
               }
             } label: {
               if saving { ProgressView().tint(Color(.systemBackground)) } else { Text("Save").inverseFilledLabel() }
-            }.disabled(!isCurrent || saving || !changed || !OriginalText.canSaveEdit(draft, hasSavedAttachment: !attachments.isEmpty))
+            }.disabled(!isCurrent || saving || importing || !changed || !OriginalText.canSaveEdit(draft, hasSavedAttachment: !attachments.isEmpty || !addedMedia.isEmpty))
               .buttonStyle(.borderedProminent).tint(liveGreen)
               .accessibilityIdentifier("record-edit-save")
           }
         }.alert("Discard your changes?", isPresented: $confirmDiscard) {
-          Button("Discard changes", role: .destructive) { dismiss() }
+          Button("Discard changes", role: .destructive, action: closeEditor)
           Button("Keep editing", role: .cancel) {}
         } message: {
           Text("Your edits to this record will not be saved.")
@@ -1420,7 +1520,39 @@ struct LiveRecordEditor: View {
                 .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Back") { comparing = false } } }
             }
           }
-        }.interactiveDismissDisabled(changed || saving)
+        }
+        .photosPicker(isPresented: $choosePhoto, selection: $pickedPhotos, maxSelectionCount: max(1, remainingPhotos),
+          selectionBehavior: .ordered, matching: .images, preferredItemEncoding: .current)
+        .onChange(of: pickedPhotos) { _, items in
+          guard !items.isEmpty else { return }
+          pickedPhotos = []
+          prepareAttachments {
+            var failed = 0
+            for item in items {
+              guard !Task.isCancelled else { break }
+              do {
+                guard let original = try await item.loadTransferable(type: ImportedCaptureMedia.self) else { throw ChatMediaError.unsupported }
+                defer { try? FileManager.default.removeItem(at: original.url.deletingLastPathComponent()) }
+                try await addAttachment(original.url)
+              } catch { failed += 1 }
+            }
+            return failed
+          }
+        }
+        .fileImporter(isPresented: $chooseFile, allowedContentTypes: [.data], allowsMultipleSelection: false) { result in
+          if case .success(let urls) = result, let url = urls.first {
+            prepareAttachments {
+              do { try await addAttachment(url); return 0 }
+              catch { return 1 }
+            }
+          }
+        }
+        .onChange(of: Data(draft.utf8)) { requestID = UUID() }
+        .onChange(of: removedPhotos) { requestID = UUID() }
+        .onChange(of: addedMedia) { requestID = UUID() }
+        .onChange(of: base.version) { requestID = UUID() }
+        .onChange(of: store.connectionOwnerEpoch) { closeEditor() }
+        .interactiveDismissDisabled(changed || saving || importing)
         .task {
           if store.pendingTextEditNeedsComparison(base) {
             failure = "This note changed on another device. Compare the latest version before syncing your edits."

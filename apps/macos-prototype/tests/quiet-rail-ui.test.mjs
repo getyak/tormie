@@ -245,7 +245,8 @@ test('Mac draft recovery stays usable above the writer',async t=>{
   const editor=page.getByRole('textbox',{name:'New record',exact:true});
   await page.getByRole('button',{name:'Write a note',exact:true}).click();
   await editor.waitFor();
-  await page.locator('.desktop-other-drafts > summary').click();
+  await page.locator('#sidebar-more-toggle').click();
+  await page.getByRole('menuitem',{name:'Other drafts',exact:true}).click();
   await page.getByRole('button',{name:'Find other drafts',exact:true}).click();
   const rows=page.locator('.desktop-draft-items article');
   await rows.nth(3).waitFor();

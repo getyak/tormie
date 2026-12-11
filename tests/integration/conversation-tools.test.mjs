@@ -62,10 +62,7 @@ test('filtered Notes analysis in Main keeps previous searches and Memory outside
   const answer='The matching note says '+record.text+' [Source](#tormie-source/'+record.id+'/1/original_text).';
   app.runs.fetch=async(_url,{body})=>{
    const input=JSON.parse(body);bodies.push(input);
-   const choice=bodies.length===1?['search_tools',{query:'tormie notes list read and conversation history'}]:
-    bodies.length===2?['tormie_notes_list',{}]:bodies.length===3?['tormie_notes_read',{record_id:record.id,version:1}]:null;
-   const message=choice?{content:null,tool_calls:[{id:randomUUID(),type:'function',function:{name:choice[0],arguments:JSON.stringify(choice[1])}}]}:{content:answer};
-   return Response.json({choices:[{message,finish_reason:choice?'tool_calls':'stop'}]});
+   return Response.json({choices:[{message:{content:answer},finish_reason:'stop'}]});
   };
   const sent=await send(label,tag);
   assert.equal(sent.status,201,JSON.stringify(sent.body));
@@ -77,16 +74,16 @@ test('filtered Notes analysis in Main keeps previous searches and Memory outside
    await new Promise(resolve=>setTimeout(resolve,20));
   }
   assert.equal(run.status,'complete',JSON.stringify(run.error));
-  assert.equal(bodies.length,4);
+  assert.equal(bodies.length,1);
   assert.deepEqual(JSON.parse(app.runs.owned(owner,id).input).note_research_scope,scope(tag));
   for(const input of bodies){
    assert.equal(input.messages.some(message=>message.role==='user'&&message.content===label),true);
    assert.equal(JSON.stringify(input).includes(excluded.text),false);
    assert.equal(JSON.stringify(input).includes('SYNTHETIC OUTSIDE MEMORY'),false);
-   assert.ok(input.tools.every(tool=>tool.function.name!==historyTool));
+   assert.equal(input.tools,undefined);
+   assert.ok(JSON.stringify(input.messages).includes(record.text));
   }
-  const listed=run.tool_requests.find(tool=>tool.tool==='tormie_notes_list');
-  assert.deepEqual(listed.result.items.map(item=>item.ref.record_id),[record.id]);
+  assert.deepEqual(run.analysis_coverage,{matched_records:1,inspected_records:1,batches:1,complete:true});
   assert.equal(run.grounding.state,'verified_sources');
   const message=app.store.listMessages(owner,{conversation_id:main.id}).messages.find(item=>item.id===run.message_id);
   assert.deepEqual(message.sources.map(source=>source.record_id),[record.id]);

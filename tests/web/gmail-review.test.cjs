@@ -111,7 +111,7 @@ test('Connect Apps shows the actual provider flow and reuses connected accounts'
  const directory=page.getByRole('dialog',{name:'Connections & Skills'});
  await directory.getByRole('combobox',{name:'Configure'}).selectOption('tormie');
  await directory.getByRole('button',{name:'Connect Apps',exact:true}).click();
- await directory.getByRole('heading',{name:'Public sources'}).waitFor();
+ await directory.getByRole('heading',{name:'Recommended for Tormie'}).waitFor();
  assert.equal(await directory.getByLabel('GitHub access token').isVisible(),false);
  const search=directory.getByRole('searchbox',{name:'Search apps'});
  await search.fill('developer tools');
@@ -119,17 +119,23 @@ test('Connect Apps shows the actual provider flow and reuses connected accounts'
  assert.equal(await directory.getByRole('button',{name:'Add DeepWiki'}).count(),0);
  await search.clear();
  await directory.getByText('Advanced setup',{exact:true}).click();
- assert.equal(await directory.getByLabel('GitHub access token').isVisible(),true);
- await directory.getByRole('button',{name:'Add DeepWiki'}).click();
- await directory.getByRole('button',{name:'Manage DeepWiki'}).click();
+ await directory.getByRole('button',{name:'View GitHub',exact:true}).click();
+ await directory.getByLabel('GitHub access token').waitFor();
+ await directory.getByRole('button',{name:'Browse plugins',exact:true}).click();
+ await directory.getByRole('button',{name:'Add DeepWiki',exact:true}).click();
+ await directory.getByRole('button',{name:'Review tools',exact:true}).click();
  await directory.locator('summary').filter({hasText:'DeepWiki'}).waitFor();
  assert.equal(await directory.getByRole('combobox',{name:'Configure'}).inputValue(),'tormie');
- await directory.getByRole('button',{name:'Connect Apps',exact:true}).click();
+ await directory.getByRole('button',{name:'Back to DeepWiki',exact:true}).click();
+ await directory.getByRole('button',{name:'Browse plugins',exact:true}).click();
+ await directory.getByRole('button',{name:'Manage DeepWiki',exact:true}).waitFor();
  assert.deepEqual(writes,[{preset_id:'deepwiki'}]);
  const [popup]=await Promise.all([page.waitForEvent('popup'),directory.getByRole('button',{name:'Connect Context7'}).click()]);
  await popup.getByText('Synthetic provider consent').waitFor();
  await popup.close();
- await directory.getByRole('button',{name:'Manage Context7'}).waitFor();
+ await directory.getByRole('link',{name:'Continue authorization'}).waitFor();
+ await directory.getByRole('button',{name:'Browse plugins',exact:true}).click();
+ await directory.getByRole('button',{name:'Manage Context7',exact:true}).waitFor();
  assert.deepEqual(writes,[{preset_id:'deepwiki'},{preset_id:'context7'}]);
 });
 

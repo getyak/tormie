@@ -275,14 +275,29 @@ class Handler(BaseHTTPRequestHandler):
     def do_PATCH(self):
         value = json.loads(self.rfile.read(int(self.headers.get("Content-Length", "0"))) or b"{}")
         record = PHOTO_RECORD if urlsplit(self.path).path == "/api/v1/records/" + PHOTO_RECORD["id"] else RECORD
-        if value.get("expected_version") != record["version"]:
+        version = record["version"] + int("append_asset_ids" in value)
+        if value.get("expected_version") != version:
             return self.reply(409, {"error": {"code": "version_conflict", "message": "This record changed. Your draft is unchanged."}})
-        return self.reply(200, {"record": dict(record, text=value["text"], version=record["version"]+1)})
+        if "append_asset_ids" in value:
+            asset = getattr(self.server, "synthetic_edit_asset", None)
+            expected_key = "33333333-3333-4333-8333-333333333333"
+            if (record is not PHOTO_RECORD or not asset or value["append_asset_ids"] != [asset["id"]]
+                    or self.headers.get("Idempotency-Key", "").lower() != expected_key):
+                return self.reply(422, {"error": {"message": "Incorrect revision attachment or retry identity."}})
+            record = dict(record, assets=[*record["assets"], asset])
+        return self.reply(200, {"record": dict(record, text=value["text"], version=version+1)})
     def do_POST(self):
         body = self.rfile.read(int(self.headers.get("Content-Length", "0")))
         path = urlsplit(self.path).path
         if self.headers.get("Authorization") == "Bearer synthetic-photo-staging":
             return self.photo_note(path, body)
+        if path == "/api/v1/assets" and self.headers.get("X-Filename") == "synthetic-edit-attachment.png":
+            digest = hashlib.sha256(body).hexdigest()
+            if digest != self.headers.get("X-Content-SHA256") or not self.headers.get("Idempotency-Key"):
+                return self.reply(422, {"error": {"message": "Incorrect original checksum or upload identity."}})
+            self.server.synthetic_edit_asset = {"id": "aaaaaaa3-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+                "mime_type": "image/png", "sha256": digest, "filename": "synthetic-edit-attachment.png", "size_bytes": len(body)}
+            return self.reply(201, {"asset": self.server.synthetic_edit_asset})
         value = json.loads(body or b"{}")
         if path == "/api/v1/auth/email/login":
             if value.get("password") != " pass " or value.get("client") != "native":
