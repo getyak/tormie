@@ -198,10 +198,35 @@
   position: absolute;
   inset-block-start: 0;
   inset-inline: 0;
+  padding-inline-start: 3px;
   font: inherit;
   color: var(--writing-muted);
   pointer-events: none;
   user-select: none;
+}
+/* A blank paragraph gives WebKit no insertion-point geometry, so the system
+   draws no caret until the first character exists. The opening line shows its
+   own insertion point while it is empty and focused, and the first character
+   hands the real caret back to the system. It stays out of the document, so
+   the Markdown, its undo history and an IME composition are untouched. */
+.capture-live .vditor-ir .vditor-reset[data-writing-empty]:focus::after {
+  content: "";
+  position: absolute;
+  inset-block-start: calc((var(--writing-leading) * 1em - 1.2em) / 2);
+  inset-inline-start: 0;
+  inline-size: 1.5px;
+  block-size: 1.2em;
+  background: var(--accent, #425c48);
+  pointer-events: none;
+  animation: writing-empty-caret 1.1s steps(1, end) infinite;
+}
+@keyframes writing-empty-caret {
+  0% { opacity: 1; }
+  50% { opacity: 0; }
+  100% { opacity: 1; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .capture-live .vditor-ir .vditor-reset[data-writing-empty]:focus::after { animation: none; }
 }
 .capture-live .vditor-reset[contenteditable="true"],
 .capture-editor > textarea,
