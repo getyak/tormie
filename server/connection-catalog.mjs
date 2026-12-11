@@ -1,4 +1,5 @@
 import { sha } from './store.mjs';
+import { queryTerms } from './tool-query.mjs';
 
 // Presets describe setup entry points. Tool discovery and Agent grants own execution.
 export const context7KeyEndpoint = 'https://mcp.context7.com/mcp';
@@ -76,14 +77,24 @@ export function usableTool(tool) {
 export function toolIdentity(row,tool) {
  return {function_name:'mcp_'+tool.name.replace(/[^A-Za-z0-9_-]/g,'_').slice(0,24)+'_'+sha(row.id+'\0'+tool.name).slice(0,32),generation:row.generation,schema_hash:sha(canonicalJSON({name:tool.name,inputSchema:tool.inputSchema}))};
 }
+const escapeRegExp=value=>value.replace(/[.*+?^${}()|[\]\\]/gu,'\\$&');
+// A bridged word must match a whole word: "all" is not part of "install_app"
+// and "read" is not part of "thread_reply". Camel case is split first so a
+// name like "searchPages" still matches "search". An ordinary English
+// inflection still counts, so "page" reaches "pages" and "list" reaches
+// "listing"; the look-around rules above stay in force for every form.
+const wordPattern=word=>new RegExp(`(?<![A-Za-z0-9])${escapeRegExp(word)}(?:s|es|ed|ing)?(?![A-Za-z0-9])`,'u');
+const normalize=text=>text.replace(/([a-z0-9])([A-Z])/gu,'$1_$2').toLowerCase();
+
 export function selectTools(rows,query,limit=5) {
  if(typeof query!=='string'||query.length>1000)return [];
- const words=query.toLowerCase().match(/[\p{L}\p{N}_-]+/gu)?.slice(0,20)||[];
+ const words=queryTerms(query);
  if(!words.length)return [];
+ const patterns=words.map(wordPattern);
  const results=[];
  for(const row of rows)for(const tool of JSON.parse(row.tools).filter(usableTool)){
-  const name=tool.name.toLowerCase(),description=String(tool.description||'').toLowerCase(),service=row.name.toLowerCase();
-  const score=words.reduce((sum,word)=>sum+(name===word?12:name.includes(word)?7:0)+(description.includes(word)?2:0)+(service.includes(word)?1:0),0);
+  const name=normalize(tool.name),description=normalize(String(tool.description||'')),service=normalize(row.name);
+  const score=words.reduce((sum,word,index)=>sum+(name===word?12:patterns[index].test(name)?7:name.includes(word)&&word.length>=5?3:0)+(patterns[index].test(description)?2:description.includes(word)&&word.length>=5?1:0)+(patterns[index].test(service)?1:0),0);
   if(score)results.push({score,tool:{connection_id:row.id,service:row.name,name:tool.name,...toolIdentity(row,tool),description:String(tool.description||'').slice(0,1024),inputSchema:tool.inputSchema,requires_confirmation:row.preset_id==='gmail'&&tool.name==='gmail_send_message',auto_approved:!(row.preset_id==='gmail'&&tool.name==='gmail_send_message')&&JSON.parse(row.auto_approved_tools).includes(tool.name)}});
  }
  results.sort((a,b)=>b.score-a.score||a.tool.function_name.localeCompare(b.tool.function_name));

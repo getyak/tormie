@@ -15,7 +15,7 @@ import { createConnectionRoutes } from '../../server/connections.mjs';
 
 const secret = 'synthetic-only-connection-secret-7391';
 async function listen(server) { await new Promise(resolve => server.listen(0, '127.0.0.1', resolve)); return `http://127.0.0.1:${server.address().port}`; }
-async function fixture(t, { auth = 'none', empty = false, oauth = false, reflect = false, issSupported = false, testNetwork = true, managed = false, badSchema = false, fetchImpl } = {}) {
+async function fixture(t, { auth = 'none', empty = false, oauth = false, reflect = false, issSupported = false, testNetwork = true, managed = false, badSchema = false, fetchImpl, timeout = 2000, callTimeout = 2000 } = {}) {
  const directory = mkdtempSync(join(tmpdir(), 'tormie-connections-')); const store = new Store(directory); const agents = new AgentModule(store);
  const owner = store.createUser('owner@example.test','password').id, peer = store.createUser('peer@example.test','password').id;
  const token = store.issueSession(owner).token, peerToken = store.issueSession(peer).token, apiToken = store.issueSession(owner,{kind:'api',scopes:['space:read']}).token;
@@ -38,7 +38,7 @@ async function fixture(t, { auth = 'none', empty = false, oauth = false, reflect
   try {await mcp.connect(transport);await transport.handleRequest(req,res);} catch {if(!res.headersSent)res.writeHead(500).end();}
  });
  remoteOrigin = await listen(remote);
- const routes = createConnectionRoutes({store,agents,config:{directory,...(managed?{managed_mcp:{url:remoteOrigin+'/mcp',token:secret}}:{}),connections:{timeout_ms:2000,...(testNetwork?{test_network:{allow_loopback:true}}:{})}},fetchImpl});
+ const routes = createConnectionRoutes({store,agents,config:{directory,...(managed?{managed_mcp:{url:remoteOrigin+'/mcp',token:secret}}:{}),connections:{timeout_ms:timeout,call_timeout_ms:callTimeout,...(testNetwork?{test_network:{allow_loopback:true}}:{})}},fetchImpl});
  const local = createServer(async (req,res)=>{
   try {
    const url=new URL(req.url,'http://localhost');const supplied=req.headers.authorization?.slice(7);const session=supplied?store.authenticate(supplied):null;
@@ -250,6 +250,14 @@ test('automatic grants revoked during handshake cannot dispatch a formerly permi
 
 test('discovery with only over-budget schemas cannot claim a usable connected service',async t=>{
  const f=await fixture(t,{badSchema:true});const added=await f.request('POST','/agents/tormie/connections',{name:'Invalid schema service',url:f.remoteOrigin+'/mcp',auth:{type:'none'}});assert.equal(added.body.connection.status,'unavailable');assert.deepEqual(added.body.connection.tools,[]);assert.equal(f.state.calls,0);
+});
+
+test('an approved call gets its own budget after the connection handshake',async t=>{
+ const f=await fixture(t,{timeout:1000,callTimeout:6000});const added=await f.request('POST','/agents/tormie/connections',{name:'Slow call',url:f.remoteOrigin+'/mcp',auth:{type:'none'}});assert.equal(added.body.connection.status,'connected',JSON.stringify(added.body));const id=added.body.connection.id;
+ let release;f.state.gate=new Promise(resolve=>{release=resolve;});const started=new Promise(resolve=>{f.state.onCall=resolve;});
+ const pending=f.request('POST',`/agents/tormie/connections/${id}/call`,{name:'echo',arguments:{value:'slow'},approved:true},f.token,{'idempotency-key':'slow-call-budget'});
+ try{await started;await new Promise(resolve=>setTimeout(resolve,2000));}finally{release();}
+ const response=await pending;assert.equal(response.status,200,JSON.stringify(response.body));assert.equal(f.state.calls,1);
 });
 
 

@@ -1,7 +1,7 @@
 import { ApiError } from '../cli/client.mjs';
 import { boundedResult, OutputBudgetError } from './output.mjs';
 
-export function operationError(error, { readOnly = true } = {}) {
+export function operationError(error, { readOnly = true, structured = true } = {}) {
   const api = error instanceof ApiError;
   const budget = error instanceof OutputBudgetError;
   const retryable = api && (error.status === 0 || error.status === 408 || error.status === 429 || error.status >= 500 || error.code === 'invalid_response');
@@ -17,5 +17,10 @@ export function operationError(error, { readOnly = true } = {}) {
         : api && error.code === 'version_conflict' && !readOnly ? 'read_current_note_and_review_new_edit' : 'check_scope_identity_and_input',
     message: api || budget ? error.message : 'Tormie operation failed. Verify scope, identifiers and input; no private details are logged.',
   } };
-  return { ...boundedResult(data), isError: true };
+  const result = boundedResult(data);
+  // A concrete output schema describes successful data only. Strict MCP clients
+  // reject an error envelope delivered as structured content, which turns an
+  // ordinary tool failure into a protocol error, so those failures travel as
+  // text content and never claim the tool's success shape.
+  return structured ? { ...result, isError: true } : { isError: true, content: result.content };
 }

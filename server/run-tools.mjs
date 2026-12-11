@@ -642,10 +642,25 @@ export class RunTools {
       const namespace = namespaceLoad && typeof args.namespace === 'string' && Object.hasOwn(toolNamespaces,args.namespace) ? toolNamespaces[args.namespace] : null;
       const max = namespaceLoad ? 3 : 5;
       const keys = namespaceLoad ? ['query','limit','namespace'] : ['query','limit'];
+      // Connected services share no default query, and the schema makes the
+      // query optional. An omitted query lists the reachable services instead
+      // of failing the run, so the model can pick one and search again.
+      const overview = namespaceLoad && namespace?.family === 'connected' && args.query === undefined;
       if ((namespaceLoad && !namespace) || Object.keys(args).some(key => !keys.includes(key)) ||
-          (args.query === undefined ? !namespace?.query : typeof args.query !== 'string' || !args.query.trim() || args.query.length > 500) ||
+          (!overview && (args.query === undefined ? !namespace?.query : typeof args.query !== 'string' || !args.query.trim() || args.query.length > 500)) ||
           (args.limit !== undefined && (!Number.isInteger(args.limit) || args.limit < 1 || args.limit > max)))
         fail(502, 'tool_arguments', 'Choose an available tool namespace or a short search query and a valid limit.');
+      if (overview) {
+        const reachable = !this.input.builtin_tools_only && !this.readsOnly();
+        const services = reachable ? (this.input.capability_manifest?.connections || [])
+          .filter(connection => connection.status === 'connected' && connection.tools?.length &&
+            !['tormie-cards', 'account-conversations'].includes(connection.id) && !String(connection.id).startsWith('host-local:'))
+          .map(connection => String(connection.name || connection.id).slice(0, 160)) : [];
+        this.state.turns.push(assistantToolTurn(calls, text), { role: 'tool', tool_call_id: call.id, content: JSON.stringify({
+          discovery_only: true, untrusted: true, namespace: args.namespace, services,
+          message: 'Call load_tool_namespace again with a short query for the service you need.' }) });
+        this.checkBudget(); this.persist(); return true;
+      }
       const limit = args.limit || max;
       if(namespace?.family==='metadata'){
         const available=!this.readsOnly() && (args.namespace==='references'?this.referenceLinks().length:this.input.capability_manifest?.skills.length);
@@ -676,14 +691,21 @@ export class RunTools {
         includes('connected') && !this.input.builtin_tools_only && !this.readsOnly() ? this.service.connections.searchTools(this.row.user_id, this.input.agent_id || 'tormie', query, limit) : [],
       ]),signal);
       const history = !this.input.note_research_scope && !this.input.note_research_session && includes('history') ? this.service.conversationTools.searchTools(this.row.user_id,this.input.agent_id,query,limit,this.input.conversation_tool_grant) : [];
-      const found = [...agents,...web,...history,...cards, ...(Array.isArray(connected) ? connected : [])].filter(item=>{
+      const eligible = item => {
         if(this.readsOnly() && !this.terminalReadAllowed(item.connection_id,item.name))return false;
         if (namespace?.accepts && (typeof item.function_name !== 'string' || !namespace.accepts(item.function_name))) return false;
         const manifest=this.input.capability_manifest;
         if(!manifest||['tormie-agents','tormie-web'].includes(item.connection_id))return true;
         const id=item.connection_id===CARD_CONNECTION_ID?'tormie-cards':item.connection_id===CONVERSATION_CONNECTION_ID?'account-conversations':item.connection_id;
         return manifest.connections.some(c=>c.id===id&&c.status==='connected'&&c.tools.some(t=>t.name===item.name&&t.schemaHash===item.schema_hash));
-      }).sort((left, right) => Number(exactName(right)) - Number(exactName(left)));
+      };
+      // One family can match a whole request on its own. The ranked families
+      // are interleaved so an earlier family cannot fill the result limit and
+      // cut off a service the request names explicitly.
+      const families = [agents, web, history, cards, connected].map(list => (Array.isArray(list) ? list : []).filter(eligible));
+      const found = [...families.flat().filter(exactName)];
+      const ranked = families.map(list => list.filter(item => !exactName(item)));
+      for (let index = 0; ranked.some(list => list.length > index); index++) for (const list of ranked) if (list[index]) found.push(list[index]);
       if (signal.aborted || !this.service.current(this.row)) return false;
       this.authorize();
       const selected = [];

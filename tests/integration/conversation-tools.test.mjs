@@ -199,7 +199,7 @@ test('bilingual Chat discovery selects the intended eligible tool without dispat
  for(const [query,expected] of [
   ['取消任务','tormie_agent_task_cancel'],['委派给智能体','tormie_agent_delegate'],
   ['查看任务状态','tormie_agent_task_status'],['查询取消任务的状态','tormie_agent_task_status'],
-  ['在线的智能体有哪些','tormie_agents_list'],['读取对话',read],['查找昨天的对话',search],
+  ['在线的智能体有哪些','tormie_agents_list'],['智能体列表','tormie_agents_list'],['读取对话',read],['查找昨天的对话',search],['回顾之前的会话',read],
   ['delegate','tormie_agent_delegate'],['cancel task','tormie_agent_task_cancel'],
   ['get task status','tormie_agent_task_status'],['search conversation',search],[read,read],
   ['取消通知',null],['任务',null],['对话',null],['a',null],['status',null],['How is the weather?',null],

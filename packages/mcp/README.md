@@ -38,6 +38,12 @@ controls second, and vision only when a structured route is unavailable.
 the token does not have. Scope checks, expiry, account isolation and token
 revocation are enforced by the backend on every request.
 
+A credential that carries `agent-workspace:read` or `agent-workspace:propose` is an
+Agent workspace grant. The service limits such a credential to workspace reads and
+proposals, so this server advertises only the workspace tools for it and reports
+`workspace_only_credential: true` in `tormie_workspace_status`, even when the local
+allowlist asks for more. Use a separate data token for notes, messages and connections.
+
 | Tool | Required scope | Behavior |
 | --- | --- | --- |
 | `tormie_workspace_status` | Valid scoped API token | Fresh identity, effective scopes and service capabilities |
@@ -95,7 +101,7 @@ service/local Agent automatic grants continue through their existing executors.
 
 ### Shared Library
 
-On services advertising `shared_library`, the same verified account supplies `tormie_library_search`, `tormie_library_read` and `tormie_library_recall` with `records:read,library:read`. Include both scopes in the local allowlist and the issued token. `tormie_library_capture` requires `records:write,library:write` and returns separate original and organization states. `tormie_library_propose_change` requires Library read access and `library:write`; its review link opens the owner’s Tormie workspace. The app confirms that proposal interactively. Use the existing exact note reader for cited originals.
+On services advertising `shared_library`, the same verified account supplies `tormie_library_search`, `tormie_library_read` and `tormie_library_recall` with `records:read,library:read`. Include both scopes in the local allowlist and the issued token. `tormie_library_capture` requires `records:write,library:write` and returns separate original and organization states. `tormie_library_propose_change` requires Library read access and `library:write`; its review link opens the owner’s Tormie workspace. Its `correct` and `relink` operations target an entry id returned by `tormie_library_read` or `tormie_library_search`, while `exclude_source` targets a record id; an entity id is rejected. The app confirms that proposal interactively. Use the existing exact note reader for cited originals.
 
 Each serialized tool result is at most 32 KiB, including both its text and
 structured payload. This limit is separate from the backend model-input budget.
@@ -167,9 +173,12 @@ To change text and metadata tags in one revision, the exact-version response
 must advertise `edit_capabilities.replace_metadata_tags`. Earlier services
 support individually reviewed text edits and tag edits.
 
-Operational errors retain `isError: true` and return redacted structured data
-under `data.error`: `code`, `http_status`, `retryable`, `write_outcome`,
-`next_action` and `message`. A failed write has `write_outcome: "unknown"`, never
+Operational errors retain `isError: true` and return redacted data under
+`data.error`: `code`, `http_status`, `retryable`, `write_outcome`,
+`next_action` and `message`. A tool that declares a concrete output schema
+returns the same envelope as text content only, because its schema describes
+successful data and strict clients reject an error envelope that claims that
+shape. A failed write has `write_outcome: "unknown"`, never
 an invented rollback claim. `retry_same_input_and_key` means a retry with the
 original request; nonretryable errors require checking scope, identity or input.
 MCP schema-validation failures can be ordinary protocol errors before the

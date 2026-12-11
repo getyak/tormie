@@ -617,7 +617,7 @@ function assembleApplication({
       return json(response, 200, result);
     }
     if (await panelRoute(panels, request, response, { path, method, session, json, data, key, sessionOnly, reauth: () => store.authenticate(supplied) })) return;
-    if (await libraryRoute(library, request, response, { path, method, session, origin, url, json, data, key, scope, sessionOnly, reauth:() => store.authenticate(supplied) })) return;
+    if (await libraryRoute(library, request, response, { path, method, session, origin, url, json, data, key, scope, sessionOnly, reauth:() => store.authenticate(supplied), appOrigin: webOrigin?.origin })) return;
     if(await collaborationRoute(agentTools,request,response,{path,method,session,json,data,remoteChat}))return;
     if(method==='POST'&&['/link-import/preview','/connections/preview','/skills/import'].includes(path)){
       sessionOnly(session);

@@ -154,17 +154,52 @@ export class CardToolRoutes {
     try { current = this.currentPolicy(user, agent, frozen); } catch { return []; }
     if (!current.enabled || !frozen.enabled) return [];
     const intent = String(query).trim().toLowerCase();
-    const terms = intent.split(/[\s_\-/]+/u).filter(term => Array.from(term).length > 1);
-    const allCards = /\b(cards?|records?|tormie)\b|卡片|笔记/u.test(intent);
+    const terms = intent.split(/[\s_\-/]+/u).filter(term => Array.from(term).length > 1 && term !== 'agent' && term !== 'agents');
+    // "记录" names records, but only when no other kind of record precedes
+    // it: a chat, call, mail or voice record is not a note.
+    const otherRecord='聊天|对话|会话|历史|通话|语音|邮件|消息|会议|电话|短信|浏览|访问|操作|变更|审批|登录|交易|订单|消费';
+    const allCards=/\b(cards?|notes?|records?|tormie)\b|卡片|笔记|记过/u.test(intent)||new RegExp(`(?<!${otherRecord}|搜索)记录`,'u').test(intent);
+    const listNoun = allCards;
+    // One grouping tool describes itself as "Agent-proposed", so any request
+    // that names an Agent would otherwise pull it in. A request about Agents
+    // is not a request about cards unless it also names cards or notes.
+    const agentWord=/\bagents?\b|智能体|代理/u.test(intent);
+    if(!allCards&&agentWord)return [];
+    // A request about some other kind of record is not a request about cards.
+    // Without a card noun, a chat, call, mail or voice record leaves the whole
+    // family out, so counting or listing those never reaches a note tool.
+    if(!allCards&&new RegExp(`${otherRecord}|搜索记录`,'u').test(intent))return [];
     return cardToolDefinitions.map((definition, index) => {
       const text = `${definition.name} ${definition.description}`.toLowerCase();
-      let score = terms.reduce((count, term) => count + (text.includes(term) ? 1 : 0), 0);
+      // Ordinary words such as "list" or "every" also occur in these English
+      // descriptions, so plain word overlap only counts for a request that
+      // names cards, notes or records, or that asks for one tool by its name.
+      // "Agent" is excluded above: a description that says the grouping is
+      // Agent-proposed is not a request for a grouping.
+      let score = allCards || definition.name === intent ? terms.reduce((count, term) => count + (text.includes(term) ? 1 : 0), 0) : 0;
+      // English boosts need word boundaries: an unrelated, encoded or ordinary
+      // request must not select a tool whose name only appears inside a word.
       if(definition.name==='tormie_notes_stats'&&/\b(count|total|stats|how many)\b|统计|多少|总数/u.test(intent))score+=8;
-      if(definition.name==='tormie_eval'&&/eval|calculat|comput|code|统计|计算|代码/u.test(intent))score+=4;
-      if(definition.name==='tormie_notes_list'&&/list|all notes|every note|全部|所有|遍历/u.test(intent))score+=3;
-      if(definition.name==='tormie_notes_on_date'&&/date|calendar|day|日期|某天/u.test(intent))score+=3;
-      if(definition.name==='tormie_notes_related'&&/related|similar|相似|相关/u.test(intent))score+=3;
-      return { definition, score: score || (allCards ? 0.5 : 0), index };
+      if(definition.name==='tormie_eval'&&/\b(?:eval\w*|calculat\w*|comput\w*|codes?)\b|统计|计算|代码|算个|算数|算一下|算算/u.test(intent))score+=4;
+      // A generic listing request only reaches the note list when it also
+      // names cards, notes or records; "list every conversation" is not a
+      // note list, in either language.
+      if(definition.name==='tormie_notes_list'&&listNoun&&(/\b(?:list(?:s|ing)?|all notes|every note)\b/u.test(intent)||/全部|所有|遍历/u.test(intent)))score+=3;
+      if(definition.name==='tormie_notes_on_date'&&/\b(?:dates?|calendar|day)\b|日期|某天/u.test(intent))score+=3;
+      if(definition.name==='tormie_notes_related'&&/\b(?:related|similar)\b|相似|相关/u.test(intent))score+=3;
+      // The remaining tools need their own word in either language: a Chinese
+      // request requires a card noun, so the same words about something else
+      // never reach the note family.
+      if(definition.name==='tormie_notes_compare_versions'&&(/\b(?:compare|diff|versions?)\b/u.test(intent)||(allCards&&/版本|对比|比较|差异|不同|不一样|差别|改了没|改了什么|变了没/u.test(intent))))score+=3;
+      if(definition.name==='tormie_notes_terms'&&(/\b(?:terms?|keywords?|vocabulary)\b/u.test(intent)||(allCards&&/提取|关键词|术语|词频/u.test(intent))))score+=3;
+      if(definition.name==='tormie_groups_preview'&&(/\b(?:group(?:s|ing)?|cluster(?:s|ing)?)\b/u.test(intent)||(allCards&&/分组|归类|分类|聚类/u.test(intent))))score+=3;
+      if(definition.name==='tormie_context_build'&&(/\b(?:context|pack)\b/u.test(intent)||(allCards&&/上下文|打包|整理成/u.test(intent))))score+=3;
+      if(definition.name==='tormie_collection_save'&&(/\b(?:collections?)\b/u.test(intent)||(allCards&&/合集|收藏/u.test(intent))))score+=3;
+      // A card noun alone offers every card tool at a low score. The grouping
+      // tool is the exception when the request also names an Agent: there it
+      // waits for a grouping word rather than arriving on that fallback.
+      const fallback = allCards && !(definition.name === 'tormie_groups_preview' && agentWord) ? 0.5 : 0;
+      return { definition, score: score || fallback, index };
     }).filter(({ definition, score }) => score && current.tools.includes(definition.name) && frozen.tools.includes(definition.name) && (definition.name !== WRITE_TOOL || current.allow_collection_save && frozen.allow_collection_save))
       .sort((a, b) => Number(b.definition.name === intent) - Number(a.definition.name === intent) || b.score - a.score || a.index - b.index)
       .slice(0, limit).map(({ definition }) => ({ ...definition, function_name: definition.name, connection_id: CARD_CONNECTION_ID, service: 'Tormie cards', generation: current.generation, schema_hash: schemaHash(definition) }));

@@ -50,6 +50,29 @@ function fixture(t) {
   return { store, service, agents, user, peer, session, otherSession, peerSession, cloud, record, id, local, hostID, register, target, invoke, delegate, waitFor, runs, cleanup, advance: ms => { clock += ms; }, wakes: () => wakes };
 }
 
+test('colloquial Chinese delegation requests still select their exact Agent tool', t => {
+  const f = fixture(t);
+  const names = query => f.service.searchTools(f.user, 'tormie', query, 5).map(tool => tool.name);
+  assert.deepEqual(names('那个任务跑完了吗'), ['tormie_agent_task_status']);
+  assert.deepEqual(names('把任务停掉'), ['tormie_agent_task_cancel']);
+  assert.deepEqual(names('查看任务状态'), ['tormie_agent_task_status']);
+  assert.deepEqual(names('取消那个任务'), ['tormie_agent_task_cancel']);
+  assert.deepEqual(names('智能体列表'), ['tormie_agents_list']);
+  assert.deepEqual(names('别让那个任务跑了'), ['tormie_agent_task_cancel']);
+  // A request that names the English word still scores every Agent tool, so the
+  // intended one has to lead rather than stand alone.
+  assert.equal(names('让另一个 agent 去处理这件事')[0], 'tormie_agent_delegate');
+  assert.equal(names('派个 agent 去')[0], 'tormie_agent_delegate');
+  assert.deepEqual(names('别让这个任务跑完'), ['tormie_agent_task_cancel']);
+  assert.deepEqual(names('不要让这个任务跑完'), ['tormie_agent_task_cancel']);
+  // "代理" also means a network proxy, so a proxy setting is not an Agent.
+  assert.deepEqual(names('请设置 HTTP 代理'), []);
+  assert.deepEqual(names('列出所有代理服务器'), []);
+  assert.deepEqual(names('代理服务器在哪个端口'), []);
+  assert.deepEqual(names('把任务交给代理'), ['tormie_agent_delegate']);
+  assert.deepEqual(names('今天天气怎么样'), []);
+});
+
 test('host availability expires and only the enrolling account and session may update it', async t => {
   const f = fixture(t); f.register();
   const list = () => f.invoke('tormie_agents_list');

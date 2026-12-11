@@ -87,6 +87,7 @@ export function configuration(values = environment()) {
     agent_markdown_workspace: !/^(0|false)$/i.test(values.TORMIE_AGENT_MARKDOWN_WORKSPACE || ''),
     managed_mcp: managedMCP,
     nango: nangoConfiguration(values),
+    connections: { timeout_ms: number('TORMIE_CONNECTION_TIMEOUT_MS', 10000, 100, 30000), call_timeout_ms: number('TORMIE_CONNECTION_CALL_TIMEOUT_MS', 30000, 100, 120000) },
     web_search: { enabled: values.TORMIE_WEB_SEARCH_ENABLED === 'true' || values.TORMIE_WEB_SEARCH_ENABLED === '1', key: values.DEEPSEEK_API_KEY || '', timeout_ms: number('TORMIE_WEB_SEARCH_TIMEOUT_MS', 15000, 100, 60000) },
     photon_url: photonURL,
     directory: resolve(values.TORMIE_DATA_DIR || '.private/data'),

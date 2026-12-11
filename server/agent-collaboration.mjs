@@ -20,11 +20,15 @@ export const agentToolDefinitions = [
   definition('tormie_agent_task_status', 'Read the actual status and bounded confirmed outcome of one delegation created by this Agent. Pending, stopped and uncertain outcomes are distinct.', { task_id: { type: 'string' } }, ['task_id']),
   definition('tormie_agent_task_cancel', 'Request cancellation of one delegation created by this Agent. Requires exact approval. Running local work is only cancelled after the Mac confirms it stopped.', { task_id: { type: 'string' } }, ['task_id'])
 ];
+// "代理" also means a network proxy, so it counts as an Agent only next to
+// an explicit hand-over and never before a server, port, setting, address or
+// pool word.
+const proxyNoun='代理(?!服务器|端口|设置|配置|地址|池|IP|ip)';
 const agentDiscoveryIntents = [
-  ['tormie_agent_task_status', /\b(?:task|delegation)\b.{0,24}\b(?:status|progress|result)\b|\b(?:status|progress|result)\b.{0,24}\b(?:task|delegation)\b|(?:任务|委派).{0,8}(?:状态|进度|结果)|(?:状态|进度|结果).{0,8}(?:任务|委派)/u],
-  ['tormie_agent_task_cancel', /\b(?:cancel|stop)\b.{0,24}\b(?:task|delegation)\b|(?:取消|停止|终止).{0,8}(?:任务|委派)/u],
-  ['tormie_agent_delegate', /\bdelegate\b|委派(?:给|到|任务)|(?:交给|交由).{0,8}(?:智能体|代理)/u],
-  ['tormie_agents_list', /\b(?:list|which|online|available)\b.{0,24}\bagents?\b|\bagents?\b.{0,24}\b(?:online|available)\b|(?:哪些|列出|在线|可用).{0,8}(?:智能体|代理)|(?:智能体|代理).{0,8}(?:哪些|在线|可用)/u],
+  ['tormie_agent_task_status', /\b(?:task|delegation)\b.{0,24}\b(?:status|progress|result)\b|\b(?:status|progress|result)\b.{0,24}\b(?:task|delegation)\b|(?:任务|委派).{0,8}(?:状态|进度|结果|跑完了吗|做完了吗|完成了吗|好了吗|跑完没)|(?:状态|进度|结果).{0,8}(?:任务|委派)/u],
+  ['tormie_agent_task_cancel', /\b(?:cancel|stop)\b.{0,24}\b(?:task|delegation)\b|(?:取消|停止|终止|停掉|停下|叫停).{0,8}(?:任务|委派)|(?:任务|委派).{0,8}(?:取消|停止|终止|停掉|停下|叫停|别跑|不要跑|停下来)|(?:别让|不要让).{0,8}(?:任务|委派)/u],
+  ['tormie_agent_delegate', new RegExp(`\\bdelegate\\b|委派(?:给|到|任务)|(?:交给|交由).{0,8}(?:智能体|${proxyNoun})|(?:让|叫|派|请)[^，。？！]{0,10}(?:智能体|\\bagents?\\b)`,'u')],
+  ['tormie_agents_list', new RegExp(`\\b(?:list|which|online|available)\\b.{0,24}\\bagents?\\b|\\bagents?\\b.{0,24}\\b(?:online|available)\\b|(?:哪些|列出|列表|在线|可用|所有|全部).{0,8}(?:智能体|${proxyNoun})|(?:智能体|${proxyNoun}).{0,8}(?:哪些|列表|在线|可用)`,'u')],
 ];
 
 function text(value, maximum, label, empty = false) {

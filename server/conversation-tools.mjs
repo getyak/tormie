@@ -5,11 +5,17 @@ import {fail,validateID} from './store.mjs';
 export {conversationDefinitions};
 export const CONVERSATION_CONNECTION_ID='tormie_conversations';
 const names=conversationDefinitions.map(def=>def.name);
+// An explicit action wins over a bare quantifier: "search every conversation
+// record" is a search, not a list, so the specific intents come first.
 const localizedHistoryIntents=[
- ['tormie_conversations_list',/列出|列表|有哪些/u],
- ['tormie_conversations_search',/查找|搜索|检索|找出|查询/u],
- ['tormie_conversations_read',/读取|读一下|打开|查看|翻看/u],
+ ['tormie_conversations_search',/查找|搜索|检索|找出|查询|找一下|找找|搜一下|查一下|查一查|查查|还在吗|还有吗|在不在|找不到|在哪|在哪儿|在哪里/u],
+ ['tormie_conversations_read',/读取|读一下|打开|查看|翻看|翻一下|翻出来|翻翻|看一下|看看|回顾|回看|重温|聊到哪|说到哪|讲到哪|聊了什么|说了什么|讲了什么|聊了啥|说了啥|讲了啥|再说一遍|再讲一遍|复述|重复一遍/u],
+ ['tormie_conversations_list',/列出|列表|有哪些|所有|全部/u],
 ];
+// A Chinese request names its action in ordinary words, so the earlier
+// conversations it refers to have to be recognised before the action is read.
+// A bare reference without an action still discovers nothing.
+const chineseHistory=/对话|会话|聊天记录|历史消息|历史记录|聊过|聊了|说过|讨论过|聊到|说到|讲到|提到|(?:之前|上次|刚才|以前)(?:说|聊|讨论|提|讲|的(?:消息|聊天|对话|会话|事|话|方案|数字|内容))/u;
 export function resultReferences(result){
  return (result?.messages||result?.matches||result?.conversations||[]).filter(row=>row.message_hash||row.title_hash).map(row=>row.message_hash?
   {location:'account',conversation_id:row.conversation_id,message_id:row.message_id,message_hash:row.message_hash,offset:row.offset,length:Array.from(row.text).length,truncated:row.truncated}:
@@ -52,7 +58,7 @@ export class ConversationTools {
   const live=this.snapshot(user,agent);
   if(!live.enabled||live.generation!==frozen.generation)return [];
   const intent=query.trim().toLowerCase();
-  const preferred=names.find(name=>name===intent)??(/对话|会话|聊天记录|历史消息/u.test(intent)
+  const preferred=names.find(name=>name===intent)??(chineseHistory.test(intent)
    ?localizedHistoryIntents.find(([,pattern])=>pattern.test(intent))?.[0]:undefined);
   const englishHistory=/\b(?:conversations?|chats?|history|messages?)\b/u.test(intent)&&
    /\b(?:list|search|read|find|recall|retrieve|past|previous|history)\b/u.test(intent);

@@ -13,7 +13,7 @@ function requireKey(value) {
 }
 
 export async function libraryRoute(library, request, response, context) {
-  const { path, method, session, origin, url, json, data, key, scope, sessionOnly, reauth } = context;
+  const { path, method, session, origin, url, json, data, key, scope, sessionOnly, reauth, appOrigin } = context;
   if (!path.startsWith('/library/')) return false;
   const user = session.user_id;
   const requireRead = () => libraryReadScopes.forEach(value => scope(session, value));
@@ -61,7 +61,8 @@ export async function libraryRoute(library, request, response, context) {
   if (path === '/library/changes' && method === 'POST') {
     requireRead(); scope(session, 'library:write'); const input = await read(libraryChangeInput); requireLive();
     const result = library.propose(user, input, requireKey(key(request)), session.kind === 'api' ? session.hash : null, { ownerView });
-    return send(201, { ...result, review_url: new URL('/?library_change=' + encodeURIComponent(result.id), origin).href });
+    // The owner reviews this in the workspace app, so the link follows the configured web origin when there is one.
+    return send(201, { ...result, review_url: new URL('/?library_change=' + encodeURIComponent(result.id), appOrigin || origin).href });
   }
   const proposal = path.match(/^\/library\/changes\/([^/]+)(\/confirm)?$/);
   if (proposal) {

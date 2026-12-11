@@ -1,6 +1,7 @@
 import { isIP } from 'node:net';
 import { createHash } from 'node:crypto';
 import { Fault, fail } from './store.mjs';
+import { allowsPublicWeb, queryTerms } from './tool-query.mjs';
 
 export const WEB_CONNECTION_ID = 'tormie-web';
 const API = 'https://api.deepseek.com/v1/tools';
@@ -147,9 +148,14 @@ export class WebSearchTools {
     return settings?.enabled === true && typeof settings.key === 'string' && settings.key.length > 0 && settings.key.length <= 8192 && !/[\s\x00-\x1f\x7f]/u.test(settings.key);
   }
   searchTools(_user, _agent, query, limit = 5) {
-    if (!this.available || typeof query !== 'string' || query.length > 500) return [];
-    const words = query.toLowerCase().match(/[\p{L}\p{N}_-]+/gu)?.slice(0, 20) || [];
-    return definitions.map((definition, index) => ({ definition, index, score: words.reduce((score, word) => score + (definition.name.includes(word) ? 6 : 0) + (`${definition.description} ${definition.keywords}`.toLowerCase().includes(word) ? 1 : 0), 0) }))
+    if (!this.available || typeof query !== 'string' || query.length > 500 || !allowsPublicWeb(query)) return [];
+    const words = queryTerms(query);
+    const scored = definitions.map((definition, index) => ({ definition, index, score: words.reduce((score, word) => score + (definition.name.includes(word) ? 6 : 0) + (`${definition.description} ${definition.keywords}`.toLowerCase().includes(word) ? 1 : 0), 0) }));
+    // These descriptions are English, so a Chinese request that names the
+    // public web can still match no word at all. Such a request reaches both
+    // tools rather than nothing; ranking among them stays lexical.
+    const floor = /\p{Script=Han}/u.test(query) && scored.every(item => item.score === 0) ? 1 : 0;
+    return scored.map(item => ({ ...item, score: item.score + floor }))
       .filter(item => item.score > 0).sort((a, b) => b.score - a.score || a.index - b.index).slice(0, Math.min(5, Math.max(1, Number.isInteger(limit) ? limit : 5)))
       .map(({ definition: { keywords: _keywords, ...definition } }) => ({ ...structuredClone(definition), connection_id: WEB_CONNECTION_ID, service: 'DeepSeek web', function_name: definition.name, generation: 1 }));
   }
