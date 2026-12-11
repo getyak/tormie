@@ -189,3 +189,18 @@ test('React replies honor an authoritative citation catalog while retaining thei
   await page.locator('.message-sources summary').click(); assert.equal(await page.locator('.message-sources [data-source-record]').count(), 1);
   assert.equal(f.calls.filter(c => c.endpoint === '/card-tools/call' || c.endpoint === '/messages' && c.method === 'POST').length, 0);
 });
+
+test('a run no saved message claims stays in its turn instead of trailing later messages', async t => {
+  const f = await workspace(t), { page } = f;
+  const questionID = randomUUID(), replyID = randomUUID(), laterID = randomUUID();
+  f.messages.push({ id: questionID, role: 'user', text: 'How many notes?', created_at: '2026-01-01T10:00:00.000Z' });
+  f.messages.push({ id: replyID, role: 'assistant', text: 'You have 5079 notes.', created_at: '2026-01-01T10:00:05.000Z' });
+  f.messages.push({ id: laterID, role: 'user', text: 'Show the distribution.', created_at: '2026-01-01T10:01:00.000Z' });
+  const run = { id: randomUUID(), status: 'complete', created_at: '2026-01-01T10:00:02.000Z',
+    tool_requests: [{ id: randomUUID(), service: 'Tormie cards', tool: 'tormie_notes_stats', status: 'complete', arguments: {}, result: { content: [{ type: 'text', text: '5079' }] } }] };
+  await page.route('**/api/v1/messages*', route => route.fulfill({ json: { messages: f.messages, runs: [run] } }));
+  await page.reload(); await page.locator('.card-workspace').waitFor(); await chooseView(page, 'chat');
+  await page.locator('.aui-run-event').waitFor();
+  const order = await page.evaluate(() => [...document.querySelectorAll('#messageList .aui-message')].map(node => node.classList.contains('aui-run-event') ? 'tool' : node.dataset.messageId));
+  assert.deepEqual(order, [questionID, 'tool', replyID, laterID]);
+});

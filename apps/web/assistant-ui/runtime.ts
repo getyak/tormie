@@ -36,7 +36,16 @@ export function toThreadMessages(snapshot: Snapshot): ThreadMessageLike[] {
     if (run.partial_text && displayText) content.push({ type: 'text', text: run.partial_text });
     const active = ['pending', 'running', 'dispatching', 'approved'].includes(run.status);
     if (!content.length && !active && run.status !== 'failed') continue;
-    messages.push({ id: `run:${run.id}`, role: 'assistant', content,
+    const createdAt = run.created_at && Number.isFinite(Date.parse(run.created_at)) ? new Date(run.created_at) : undefined;
+    // A run no saved message claims belongs after the messages that preceded it,
+    // not after every message that came later.
+    let index = messages.length;
+    if (createdAt) for (let at = 0; at < messages.length; at++) {
+      const earlier = messages[at].createdAt;
+      if (earlier && earlier.valueOf() <= createdAt.valueOf()) index = at + 1;
+    }
+    messages.splice(index, 0, { id: `run:${run.id}`, role: 'assistant', content,
+      ...(createdAt ? { createdAt } : {}),
       status: run.status === 'awaiting_approval' ? { type: 'requires-action', reason: 'tool-calls' } : active ? { type: 'running' } : run.status === 'failed' ? { type: 'incomplete', reason: 'error' } : { type: 'complete', reason: 'stop' },
       metadata: { custom: { run, eventOnly: (!run.partial_text || !displayText) && !!run.tool_requests?.length } } });
   }
