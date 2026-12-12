@@ -18,6 +18,15 @@ function hasExecutableHeader(bytes, platform) {
   return false;
 }
 
+export function verifyPublicCliCandidateRun(run, {repository, sha, runId, workflowId}) {
+  assert.ok(String(run?.id) === runId && String(run.workflow_id) === workflowId &&
+    run.path === '.github/workflows/cli-candidate.yml' &&
+    run.repository?.full_name === repository && run.head_repository?.full_name === repository &&
+    run.event === 'workflow_dispatch' && run.head_branch === 'main' && run.head_sha === sha &&
+    run.status === 'completed' && run.conclusion === 'success',
+  'A successful CLI candidate run from this main revision is required');
+}
+
 export async function verifyPublicCliArchive(tarball, manifest, expectedSha256) {
   if (!/^[a-f0-9]{64}$/.test(expectedSha256 ?? '')) throw new Error('Expected the candidate SHA-256');
   if ((await stat(tarball)).size > 64 * 1024 * 1024) throw new Error('Candidate archive is too large');
