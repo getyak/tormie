@@ -1,6 +1,6 @@
 # Tormie CLI Beta
 
-Tormie CLI reads and cites exact notes from your workspace. The package includes the `tormie` command and the local `tormie-mcp` server. It requires Node.js 22 or newer.
+Tormie CLI reads and cites exact notes from your workspace. The package runs the platform-specific Rust `tormie` executable and includes a separate local `tormie-mcp` server. The npm launcher and MCP server require Node.js 22 or newer.
 
 ## Connect a terminal
 

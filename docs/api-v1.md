@@ -242,6 +242,15 @@ Assistant messages and runs may contain `agent_id`, `space_version` and `memory_
 
 `GET /messages` now includes its resolved top-level `conversation_id`, including empty pages. Omitting a conversation always selects the existing primary conversation. Account-wide `/sync` still includes other owned Agents' conversations: a client displaying only Tormie's default chat must filter messages by that primary ID while advancing the shared cursor. Clients interoperating with older responses can infer it from a populated primary page; they must not infer it from an arbitrary sync event.
 
+## Native CLI device sign-in
+
+The `cli_device_login` capability exposes a scoped terminal grant through an interactive Web approval. The CLI generates a random API bearer and commits to its SHA-256 hash at start. The Web browser authorizes the human code without receiving the bearer or the separate polling code.
+
+- `POST /auth/cli/device/start` with `{access,token_hash,expected_email?}` starts a ten-minute challenge. The response contains `device_code`, `user_code`, `expires_at` and `interval_seconds`. Read grants allow `records:read`. Write grants also allow `records:write`.
+- `POST /auth/cli/device/inspect` and `POST /auth/cli/device/approve` accept `{user_code}` from an interactive, identity-bound session. Inspect returns the requested access and scopes. Approval binds the grant to the displayed account. A device expectation mismatch has its own `cli_device_account_mismatch` response.
+- `POST /auth/cli/device/poll` accepts `{device_code,token}`. A valid request reports pending or returns the exact approved account, scopes and expiry. A grant is issued once with a 30-day expiry. Repeated proof returns the same receipt while the grant remains live within the challenge window.
+- `POST /auth/cli/device/cancel` uses the polling proof to cancel an unclaimed challenge. The CLI revokes its own issued API bearer through `POST /auth/logout`; browser session and pending sign-in links are independent.
+
 ## Native authored capture context
 
 Native writing optionally supplies `meta.capture_context` with `format: "markdown"`, `writing_started_at`, `timezone`, and `locale`. Explicitly added iPhone places use `place: { city, district? }`. The district is optional. The iPhone displays the place alongside the record, and `text` contains the user's original writing. The coordinate fix used to look up a place is discarded after the request.

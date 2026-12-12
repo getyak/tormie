@@ -12,8 +12,36 @@ export function settingsSections(device,libraryAvailable=false,developerAvailabl
  return [...(device?[['general','General']]:[]),['account','Account'],['security','Security'],['devices','Devices'],['privacy','Privacy'],...(libraryAvailable?[['library','Library']]:[]),...(developerAvailable?[['developer','Developer access']]:[]),['advanced','Advanced']];
 }
 
-function developerMarkup(user,{available,tokens,loading,pending,issued,confirming}){
- if(!available)return '<p class="as-note">Developer access is unavailable on this service.</p>';
+function developerWorkspace(user,canCopy){
+ const copy=canCopy?button('Copy workspace ID','id="as-developer-copy-id" data-developer-copy="workspace"'):'';
+ return `${row(user.email,'','',copy)}<p class="as-note"><code>${esc(user.id)}</code>${canCopy?' · Use as <code>TORMIE_EXPECTED_USER_ID</code>.':''}</p>`;
+}
+
+function cliDeviceMarkup(user,{review,pending,message,error,approved},canCopy){
+ const status=`<p id="as-cli-status" class="as-status ${error?'as-error':''}" role="status" aria-live="polite" tabindex="-1">${esc(message)}</p>`;
+ const checking=pending==='inspect',approving=pending==='approve';
+ return `<section class="as-group" aria-labelledby="as-cli-title">
+  <h3 id="as-cli-title">CLI sign-in</h3>
+  <p class="as-note">Signed-in workspace</p>
+  ${developerWorkspace(user,canCopy)}
+  ${approved?'':review?`<form data-cli-approve-form class="as-developer-form" aria-labelledby="as-cli-review-title" aria-busy="${approving}">
+    <strong id="as-cli-review-title" tabindex="-1">${review.access==='write'?'Read and write access':'Read-only access'}</strong>
+    <p class="as-note">${review.access==='write'?'This grant can read, create, update, and delete notes and access and upload attachments.':'This grant can read and search notes and access attachments.'} Your Library exclusions apply.</p>
+    <p class="as-note">Permissions · ${review.scopes.map(scope=>`<code>${esc(scope)}</code>`).join(' · ')}</p>
+    <p class="as-note">Code expires <time datetime="${esc(review.expiresAt)}">${esc(new Date(review.expiresAt).toLocaleString())}</time>.</p>
+    <p class="as-note">Approve only for the workspace and terminal you intend to connect.</p>
+    <div class="as-form-actions">${button('Cancel','data-cli-cancel '+(approving?'disabled':''))}<button type="submit" class="as-primary" ${approving?'disabled':''}>${approving?'Approving…':'Approve CLI sign-in'}</button></div>
+  </form>`:`<form data-cli-review-form class="as-developer-form" aria-busy="${checking}">
+    <label class="as-field">Verification code<input id="as-cli-code" required maxlength="24" autocomplete="off" spellcheck="false" autocapitalize="characters" aria-describedby="as-cli-code-help as-cli-status" ${checking?'disabled':''}></label>
+    <p class="as-note" id="as-cli-code-help">Enter the code from <code>tormie-native auth login</code>. The default is read-only access.</p>
+    <button type="submit" class="as-primary" ${checking?'disabled':''}>${checking?'Reviewing access…':'Review access'}</button>
+  </form>`}${status}
+ </section>`;
+}
+
+function developerMarkup(user,{available,tokens,loading,pending,issued,confirming,cliDevice}){
+ const signIn=cliDevice?cliDeviceMarkup(user,cliDevice,available):'';
+ if(!available)return signIn||'<p class="as-note">Developer access is unavailable on this service.</p>';
  const unknown=tokens?.find(item=>item.name===pending);
  const activeToken=(name,token)=>row(name,'',`${token.scopes.join(', ') || 'Scopes unavailable'} · ${Date.parse(token.expiresAt)>Date.now()?'Expires':'Expired'} ${new Date(token.expiresAt).toLocaleString()}`,
     button('Revoke…',`id="as-developer-revoke-${token.id}" data-developer-revoke="${token.id}" aria-label="Revoke ${esc(name)}"`));
@@ -25,10 +53,8 @@ function developerMarkup(user,{available,tokens,loading,pending,issued,confirmin
    <div class="as-form-actions">${button('Copy token','id="as-developer-copy-token" data-developer-copy="token"')}${button('Done','id="as-developer-done" data-developer-done','as-primary')}</div></div>`:'';
  const cliTokens=tokens?.filter(item=>item.scopes.length===1&&item.scopes[0]==='knowledge:read')||[];
  const otherTokens=tokens?.filter(item=>!cliTokens.includes(item))||[];
- return `<section class="as-group" aria-label="CLI access">
-   <h3>Account</h3>
-   ${row(user.email,'','',button('Copy workspace ID','id="as-developer-copy-id" data-developer-copy="workspace"'))}
-   <p class="as-note"><code>${esc(user.id)}</code> · Use as <code>TORMIE_EXPECTED_USER_ID</code>.</p>
+ return `${signIn}<section class="as-group" aria-label="CLI access">
+   ${signIn?'':`<h3>Account</h3>${developerWorkspace(user,true)}`}
    <form data-developer-form class="as-developer-form">
      <label class="as-field">Credential name<input id="as-developer-name" name="label" required maxlength="60" autocomplete="off" placeholder="e.g. My terminal"></label>
      <p class="as-note">Read access covers original text and available transcripts of eligible notes across this account, subject to your Library exclusions. Each credential lasts 30 days. Create one per terminal or MCP host.</p>
