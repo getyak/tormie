@@ -98,7 +98,13 @@ test('synthetic integrated Web ↔ Mac account workspace acceptance ('+engineNam
   await step('shipping entrypoints sign in to the same synthetic UUID and expose common workspace navigation',async()=>{
     await web.goto(origin,{waitUntil:'domcontentloaded'});await web.locator('#authEmail').fill(accounts[0].user.email);await web.locator('#authPassword').fill('synthetic-password');await web.locator('#authSubmit').click();await web.locator('#captureForm').waitFor({state:'attached'});await web.locator('[data-card-nav="records"]').waitFor();
     await mac.goto(helperURL,{waitUntil:'domcontentloaded'});await mac.locator('#auth-email').fill(accounts[0].user.email);await mac.locator('#auth-password').fill('synthetic-password');await mac.locator('#sign-in-form button[type="submit"]').click();await mac.locator('#sidebar-more-toggle').waitFor();
-    for(const page of [web,mac]){await commonPage(page,'settings');await common(page).getByText(accounts[0].user.email,{exact:true}).first().waitFor();await common(page).getByRole('button',{name:'Advanced',exact:true}).click();assert.ok((await visible(page)).includes(accounts[0].user.id));assert.deepEqual(await page.locator('.sidebar [id^=sidebar-nav-]:visible > span:first-of-type').allTextContents(),['Notes','Places','Chat','Library','Tags',...(page===mac?['Plugins']:[])]);await close(page);}
+    for(const page of [web,mac]){await commonPage(page,'settings');await common(page).getByText(accounts[0].user.email,{exact:true}).first().waitFor();await common(page).getByRole('button',{name:'Advanced',exact:true}).click();assert.ok((await visible(page)).includes(accounts[0].user.id));assert.deepEqual(await page.locator('.sidebar [id^=sidebar-nav-]:visible > span:first-of-type').allTextContents(),['Notes','Chat','Library','Tags',...(page===mac?['Plugins']:[])]);
+      await close(page);
+      await page.locator('#sidebar-more-toggle').click();
+      await page.getByRole('menuitem',{name:'Places',exact:true}).click();
+      await page.getByRole('heading',{name:'Places',exact:true}).waitFor();
+      await page.locator('#sidebar-nav-records').click();
+    }
     const status=await mac.request.get(helperURL+'/api/account/status');assert.equal((await status.json()).account.userId,accounts[0].user.id);
   });
   const noteWriter = page => page.locator('[data-capture-ready][data-editor-ready=true]');
@@ -130,12 +136,12 @@ test('synthetic integrated Web ↔ Mac account workspace acceptance ('+engineNam
     for(const page of [web,mac]){await commonPage(page,'conversation');await common(page).getByRole('heading',{name:page===mac?'Chat':'With Tormie',exact:true}).waitFor();assert.equal(await page.locator('#sidebar-nav-records').getAttribute('aria-current'),'false');assert.equal(await page.locator('#sidebar-nav-conversation').getAttribute('aria-current'),'page');assert.equal(await page.locator('.records-pane').isVisible(),false);}
     for(const width of [1440,820]){
       for(const page of [web,mac]){await page.setViewportSize({width,height:1000});await page.evaluate(()=>document.fonts.ready);await page.waitForFunction(()=>document.querySelector('.conversation-directory')?.open===false);}
-      const metrics=page=>page.evaluate(()=>Object.fromEntries(['.desktop-workspace-dialog','.desktop-workspace-content','.discussion-workspace','.conversation-directory','.discussion-detail','.account-conversation','.account-conversation-heading','.account-conversation-heading h2','.account-conversation-actions','.conversation-header-tools','.message-scroller','.conversation-composer','.conversation-composer textarea','.conversation-composer-actions','.conversation-send-options','.conversation-composer .solid-button'].map(selector=>{const node=document.querySelector(selector),box=node.getBoundingClientRect(),style=getComputedStyle(node);return [selector,{rect:['x','y','width','height'].map(key=>Math.round(box[key]*100)/100),font:style.font,fontSize:style.fontSize,lineHeight:style.lineHeight,padding:style.padding,margin:style.margin,color:style.color,background:style.backgroundColor,border:style.borderRadius,borderWidth:style.borderWidth,display:style.display}];})));
+      const metrics=page=>page.evaluate(()=>Object.fromEntries(['.desktop-workspace-dialog','.desktop-workspace-content','.discussion-workspace','.conversation-directory','.discussion-detail','.account-conversation','.account-conversation-heading','.account-conversation-heading h2','.account-conversation-actions','.conversation-header-tools','.message-scroller','.conversation-composer','.conversation-composer textarea','.conversation-composer-actions','.conversation-send-options','.conversation-composer .solid-button','.conversation-composer .conversation-voice'].map(selector=>{const node=document.querySelector(selector),box=node.getBoundingClientRect(),style=getComputedStyle(node);return [selector,{rect:['x','y','width','height'].map(key=>Math.round(box[key]*100)/100),font:style.font,fontSize:style.fontSize,lineHeight:style.lineHeight,padding:style.padding,margin:style.margin,color:style.color,background:style.backgroundColor,border:style.borderRadius,borderWidth:style.borderWidth,display:style.display}];})));
       const snapshots={web:await metrics(web),mac:await metrics(mac)};await writeFile(join(artifactRoot,'conversation-geometry-'+engineName+'-'+width+'.json'),JSON.stringify(snapshots,null,2));
       await Promise.all([web.screenshot({path:join(artifactRoot,'conversation-'+engineName+'-'+width+'-web.png')}),mac.screenshot({path:join(artifactRoot,'conversation-'+engineName+'-'+width+'-mac.png')})]);
       for(const [host,snapshot] of Object.entries(snapshots)){
         const [left, , width] = snapshot['.account-conversation'].rect;
-        for(const selector of ['.message-scroller','.conversation-composer','.conversation-composer textarea','.conversation-composer .solid-button']){
+        for(const selector of ['.message-scroller','.conversation-composer','.conversation-composer textarea',host==='mac'?'.conversation-composer .conversation-voice':'.conversation-composer .solid-button']){
           const [x, , controlWidth,height]=snapshot[selector].rect;
           assert.ok(x>=left-1&&x+controlWidth<=left+width+1&&height>0,host+' '+selector+' fits the Chat surface');
         }
@@ -143,6 +149,11 @@ test('synthetic integrated Web ↔ Mac account workspace acceptance ('+engineNam
       }
     }
     for(const page of [web,mac]){
+      const input=common(page).getByRole('textbox',{name:'Message',exact:true});
+      await input.fill('Synthetic unsent draft');
+      await common(page).getByRole('button',{name:'Send',exact:true}).waitFor();
+      if(page===mac)assert.equal(await common(page).locator('.conversation-voice').isVisible(),false);
+      await input.fill('');
       await page.setViewportSize({width:1440,height:1000});
       const toggle=common(page).getByRole('button',{name:'Side chats',exact:true});
       await toggle.click();await common(page).getByRole('searchbox',{name:'Search side chats',exact:true}).waitFor();

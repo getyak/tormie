@@ -84,26 +84,31 @@ test('Notes Ask AI and Chat share the mounted composer, saved turn order and Mac
  await writing.waitFor({state:'hidden'});
  await page.getByRole('button',{name:'Ask AI',exact:true}).click();
  const input=page.getByRole('textbox',{name:'Message',exact:true});
- const responder=page.getByRole('combobox',{name:'Choose responder'});
+ const responder=page.getByRole('button',{name:/^Choose Agent,/});
+ const choose=async agent=>{
+  await responder.click();
+  await page.locator('.asw-row').filter({has:page.getByText(agent.name,{exact:true})}).click();
+  await page.getByRole('button',{name:'Choose Agent, '+agent.name+' ·'}).waitFor();
+ };
  await input.waitFor();
   await page.getByText('Synthetic reply from Tormie',{exact:true}).waitFor();
   assert.equal(sent.length,1);
   assert.equal(sent[0].note_research_scope.q,'current');
  assert.equal(await page.getByRole('dialog',{name:'Writing assistant',exact:true}).count(),0);
  await input.evaluate(node=>{window.originalComposer=node;});
- await responder.selectOption(agents[1].id);
+ await choose(agents[1]);
 
  await input.fill('Draft kept while expanding Chat.');
  await page.locator('#sidebar-nav-conversation').click();
  await page.locator('dialog.web-conversations-page[open]').waitFor();
  assert.equal(await input.evaluate(node=>node===window.originalComposer),true);
  assert.equal(await input.inputValue(),'Draft kept while expanding Chat.');
- assert.equal(await responder.inputValue(),agents[1].id);
- await responder.selectOption(agents[2].id);
+ assert.equal(await responder.textContent(),agents[1].name);
+ await choose(agents[2]);
  await page.getByRole('button',{name:'Send',exact:true}).click();
  await page.getByText('Synthetic reply from Codex',{exact:true}).waitFor();
 
- await responder.selectOption('tormie');
+ await choose(agents[0]);
  await input.fill('One last turn on the same conversation.');
  await page.getByRole('button',{name:'Send',exact:true}).click();
   await page.getByText('Synthetic reply from Tormie',{exact:true}).nth(1).waitFor();
@@ -125,7 +130,7 @@ test('Notes Ask AI and Chat share the mounted composer, saved turn order and Mac
  await page.locator('.agent-contact[data-id="one"]').click();
  await page.getByRole('button',{name:'Open Chat',exact:true}).click();
   await page.getByText('Synthetic reply from Tormie',{exact:true}).nth(1).waitFor();
- assert.equal(await page.getByRole('combobox',{name:'Choose responder'}).inputValue(),'tormie');
+ assert.equal(await responder.textContent(),'Tormie');
  assert.equal(mutations.some(path=>/^\/api\/agents\/[^/]+\/chat$/.test(path)),false);
 });
 
