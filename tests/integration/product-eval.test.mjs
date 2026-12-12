@@ -8,6 +8,7 @@ import {join} from 'node:path';
 import sharp from 'sharp';
 import {createApplication} from '../../server/http.mjs';
 import {configuration} from '../../server/config.mjs';
+import {readCalendarNotePages, calendarPartialAnswer} from '../../server/scoped-notes-analysis.mjs';
 import {Fault} from '../../server/store.mjs';
 import {grantSyntheticProcessing} from '../helpers/privacy.mjs';
 
@@ -497,6 +498,23 @@ test('PRODUCT-16 spelling variants return the same complete Notes and Agent resu
  assert.deepEqual(toolIds.sort(),[...ordered].sort());
 });
 
+test('PRODUCT-09 calendar budget retains whole notes and excludes unrelated citations',async()=>{
+ const refs=[1,2].map(i=>({record_id:randomUUID(),version:1,source_hash:String(i)}));
+ const store={readAgentSourceRevision(_user,id){
+  const reference=refs.find(ref=>ref.record_id===id);
+  return {reference,original:{text:reference===refs[0]?'First note':'Excluded note',
+   meta:reference===refs[0]?{}:{transcript:{derived:true,text:'x'.repeat(1000)}}}};
+ }};
+ const {message,receipt}=await readCalendarNotePages({store,user:'synthetic',plan:{selection:{refs,total:2}},
+  calendar:{language:'en'},budget:512,measure:Buffer.byteLength,authorize(){}});
+ assert.equal(receipt.coverage.inspected_records,1);
+ assert.doesNotMatch(message,/Excluded note/);
+ const answer=calendarPartialAnswer({store,user:'synthetic',analysis:receipt,cited:[refs[1]]});
+ assert.match(answer.text,/Reviewed 1 of 2/);
+ assert.match(answer.text,/First note/);
+ assert.deepEqual(answer.sources.map(ref=>ref.record_id),[refs[0].record_id]);
+});
+
 for(const latePageFailure of [false,true]){
  test('PRODUCT-09 ordinary chat reports original coverage'+(latePageFailure?' after a later page fails':''),async t=>{
   t.mock.timers.enable({apis:['Date'],now:new Date('2026-11-30T16:30:00Z')});
@@ -506,7 +524,8 @@ for(const latePageFailure of [false,true]){
   let cited, providerInput;
   const f=await fixture(t,{fetchImpl:async(_url,init)=>{
    providerInput=JSON.parse(init.body);
-   return say(cited.map(({id,text})=>text+' [原文](#tormie-source/'+id+'/1/original_text)').join('\n'));
+   const summary=cited.map(({id,text})=>text+' [原文](#tormie-source/'+id+'/1/original_text)').join('\n');
+   return say(latePageFailure?'我已总结上个月全部 61 条旅行记录。\n'+summary:summary);
   }});
   const expected=Array.from({length:61},(_,index)=>f.app.store.createRecord(f.owner,{
    text:'旅行记录 '+index+'。'+(facts[index/20]??'核对行程保存时间。'),
@@ -548,6 +567,8 @@ for(const latePageFailure of [false,true]){
    assert.ok(expected.slice(20).every(record=>!input.includes(record.id)));
    assert.match(run.partial_text,/20.{0,12}61/u);
    assert.match(run.partial_text,/未处理|未读取/u);
+   assert.ok(run.partial_text.includes(facts[0]));
+   assert.doesNotMatch(run.partial_text,/我已总结上个月全部/u);
   }
   const history=await f.request('/messages?conversation_id='+sent.conversation.id);
   const answer=history.messages.find(message=>message.id===run.message_id);
