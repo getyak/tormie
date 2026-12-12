@@ -7,6 +7,7 @@ import { reportShape, subjectSchema } from '../../server/feedback/contract.mjs';
 import { z } from 'zod';
 import { conversationDefinitions } from '../conversation-tools/contract.mjs';
 import { cardToolDefinitions, cardToolBudget } from '../../server/card-tools.mjs';
+import { recordTextLayer } from '../../server/record-text.mjs';
 import { libraryToolDefinitions, callLibraryClient } from '../knowledge/library-tools.mjs';
 import { TormieClient, ApiError } from '../cli/client.mjs';
 import { MCP_READ_SCOPES as READ_ONLY, MCP_SCOPES as ALL, verifyWorkspace, workspaceStatus } from '../cli/workspace.mjs';
@@ -141,6 +142,27 @@ export async function createTormieMcp({ client = new TormieClient(), requestedSc
     tool('tormie_notes_read', 'records:read', 'Read one exact saved text layer; omit coordinate for the existing body, or select derived_transcript for attached spoken words. Offset/max_chars count Unicode code points. Follow next_offset until null; output may use fewer characters to respect 32 KiB. HTML and full version bodies are omitted.', { id, version: z.number().int().min(1).optional(), coordinate, offset: z.number().int().min(0).default(0), max_chars: z.number().int().min(1).max(6000).default(6000) }, async args => noteChunk(await client.note(args.id), args));
   }
   tool('tormie_notes_create', 'records:write', 'Intentionally save a new original text record. Returns saved ID/version, preview and a scope-aware read-back instruction. Requires user authorization; no AI feedback or external action.', { text: z.string().min(1).max(1_000_000), tags: z.array(z.string().max(200)).max(100).default([]), idempotency_key: key }, async (args, authority) => savedNote(await client.createNote({ text: args.text, tags: args.tags, meta: { source: 'mcp' } }, args.idempotency_key), { readAllowed: authority.allowed.has('records:read') }), false);
+  if (capabilities.exact_record_versions === true) tool('tormie_notes_update', ['records:read', 'records:write'],
+    'Save a version of one owned note after intentional user authorization. Read and review the exact current version first. Provide replacement written text, replacement tags, or both. To rename a Markdown heading, change that heading in the full text. Returns the same record ID, new version and a read-back instruction.',
+    {
+      id, expected_version: z.number().int().positive().describe('The saved version reviewed for this change.'),
+      text: z.string().max(1_000_000).optional().describe('Complete replacement written text. Omit to keep the note text.'),
+      tags: z.array(z.string().max(200)).max(100).optional().describe('Replacement metadata tags. Omit to keep existing tags.'),
+      idempotency_key: key,
+    }, async ({ id, idempotency_key, ...input }) => {
+      if (input.text === undefined && input.tags === undefined) throw new ApiError(400, 'invalid_edit');
+      let patch = input;
+      if (input.text !== undefined) {
+        const { record, edit_capabilities } = await client.noteVersion(id, input.expected_version);
+        if (recordTextLayer(record).coordinate !== 'original_text') throw new ApiError(409, 'source_coordinate_missing');
+        if (input.tags !== undefined) {
+          if (edit_capabilities?.replace_metadata_tags !== true) throw new ApiError(409, 'metadata_tag_edit_unavailable');
+          const { tags, ...fields } = input;
+          patch = { ...fields, metadata_tags: tags };
+        }
+      }
+      return savedNote(await client.updateNote(id, patch, idempotency_key));
+    }, false, 'exact_record_versions');
 
   if(capabilities.conversation_tools===true){
     for(const def of conversationDefinitions)tool(def.name,'messages:read',def.description,z.fromJSONSchema(def.inputSchema).shape,

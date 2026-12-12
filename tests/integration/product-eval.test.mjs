@@ -707,6 +707,178 @@ for(const {scoped,approve} of [{scoped:false,approve:true},{scoped:true,approve:
  });
 }
 
+test('a public search outage leaves verified private note results available', async t => {
+  const titles = ['Synthetic Atlas', 'Synthetic Harbor', 'Synthetic Orchard'];
+  const noteText = 'Synthetic book shortlist: ' + titles.join(', ') + '. Local reading note.';
+  const publicQuery = 'Synthetic Atlas, Synthetic Harbor, Synthetic Orchard publisher purchase channels';
+  let note;
+  const publicRequests = [];
+  const modelSteps = [];
+  const f = await fixture(t, {
+    configOverrides: { TORMIE_WEB_SEARCH_ENABLED: 'true', DEEPSEEK_API_KEY: 'synthetic-web-key' },
+    fetchImpl: async (url, init) => {
+      const body = JSON.parse(init.body);
+      if (String(url).includes('/v1/tools/')) {
+        publicRequests.push(body);
+        return Response.json({ error: 'Synthetic provider outage' }, { status: 503 });
+      }
+      assert.equal(new URL(url).hostname, 'model.invalid');
+      const results = body.messages.filter(message => message.role === 'tool').map(message => JSON.parse(message.content));
+      modelSteps.push(results.map(result => result.tool || result.tools?.map(tool => tool.name).join(',') || 'other'));
+      const search = results.find(result => result.tool === 'tormie_notes_search');
+      const read = results.find(result => result.tool === 'tormie_notes_read');
+      const publicSearch = results.find(result => result.tool === 'web_search');
+      if (publicSearch) {
+        assert.equal(publicSearch.status, 'failed');
+        return say('My Notes mention ' + titles.join(', ') +
+          '. [Original](#tormie-source/' + note.id + '/1/original_text). Purchase channels could not be verified.');
+      }
+      if (!results.some(result => result.tools?.some(tool => tool.name === 'tormie_notes_search'))) {
+        return toolReply('search_tools', { query: 'tormie_notes_search', limit: 1 });
+      }
+      if (!search) return toolReply('tormie_notes_search', { query: 'Synthetic book shortlist', mode: 'literal' });
+      if (!results.some(result => result.tools?.some(tool => tool.name === 'tormie_notes_read'))) {
+        return toolReply('search_tools', { query: 'tormie_notes_read', limit: 1 });
+      }
+      if (!read) return toolReply('tormie_notes_read', search.result.items[0].ref);
+      assert.equal(read.result.text, noteText);
+      if (!results.some(result => result.tools?.some(tool => tool.name === 'web_search'))) {
+        return toolReply('search_tools', { query: 'web_search', limit: 1 });
+      }
+      return toolReply('web_search', { queries: [publicQuery] });
+    },
+  });
+  note = f.app.store.createRecord(f.owner, { text: noteText }, 'synthetic-book-shortlist');
+  const policy = '/agents/tormie/card-tools';
+  const { grant } = await f.request(policy);
+  assert.equal((await f.request(policy, { method: 'PATCH', body: {
+    enabled: true, expected_generation: grant.generation,
+    tools: ['tormie_notes_search', 'tormie_notes_read'], scope: { kind: 'library' },
+  } })).status, 200);
+  const conversationID = f.app.agents.sharedConversation(f.owner).id;
+  const { run } = await f.post('/messages', {
+    text: 'Find the three books in my Notes and check where to buy them.',
+    conversation_id: conversationID,
+  });
+  const pending = await f.waitForRun(run.id);
+  assert.equal(pending.status, 'awaiting_approval', JSON.stringify({ error: pending.error, modelSteps }));
+  const web = pending.tool_requests.find(request => request.tool === 'web_search');
+  assert.deepEqual(web.arguments, { queries: [publicQuery] });
+  assert.deepEqual(publicRequests, []);
+  assert.equal((await f.post('/runs/' + run.id + '/tools/' + web.id + '/decision', { approved: true })).status, 200);
+  const finished = await f.waitForRun(run.id);
+  assert.equal(finished.status, 'complete', JSON.stringify(finished.error));
+  assert.equal(finished.grounding.state, 'verified_sources');
+  assert.equal(finished.tool_requests.find(request => request.id === web.id).status, 'failed');
+  assert.equal(finished.tool_requests.find(request => request.tool === 'tormie_notes_read').status, 'complete');
+  for (const title of titles) assert.ok(finished.partial_text.includes(title));
+  assert.match(finished.partial_text, /Purchase channels could not be verified/);
+  const history = await f.request('/messages?conversation_id=' + conversationID);
+  const answer = history.messages.find(message => message.id === finished.message_id);
+  assert.equal(answer.sources[0].record_id, note.id);
+  assert.equal(answer.sources[0].version, 1);
+  assert.deepEqual(publicRequests, [{ query: publicQuery, count: 5, need_content: false }]);
+});
+
+test('an owner reviews each exact version filed in their Agent Room collection', async t => {
+  let proposal;
+  const f = await fixture(t, { fetchImpl: async (url, init) => {
+    assert.equal(new URL(url).hostname, 'model.invalid');
+    const body = JSON.parse(init.body);
+    const turns = body.messages.filter(message => message.role === 'tool').map(message => JSON.parse(message.content));
+    if (turns.some(turn => turn.tool === 'tormie_collection_save' && turn.status === 'complete')) {
+      return say('The reviewed collection revision is saved.');
+    }
+    if (!turns.some(turn => turn.tools?.some(tool => tool.name === 'tormie_collection_save'))) {
+      return toolReply('search_tools', { query: 'tormie_collection_save', limit: 1 });
+    }
+    return toolReply('tormie_collection_save', proposal);
+  } });
+  const text = '# Synthetic original title\n\nAn example product design idea.';
+  const updatedText = '# Synthetic revised title\n\nAn example product design idea.';
+  const tags = ['#产品设计'];
+  const created = await f.post('/records', { text, tags });
+  assert.equal(created.status, 201);
+  const recordID = created.record.id;
+  const agentCards = '/agents/tormie/card-tools';
+  const selectVersion = async version => {
+    const { grant } = await f.request(agentCards);
+    const response = await f.request(agentCards, { method: 'PATCH', body: {
+      expected_generation: grant.generation, enabled: true, allow_collection_save: true,
+      tools: ['tormie_notes_read', 'tormie_collection_save'],
+      scope: { kind: 'selected', refs: [{ record_id: recordID, version }] },
+    } });
+    assert.equal(response.status, 200);
+  };
+  const exact = version => f.post(agentCards + '/call', {
+    name: 'tormie_notes_read', arguments: { record_id: recordID, version },
+  });
+  const savedRevisions = () => f.app.store.db.prepare(
+    'SELECT collection_id, snapshot FROM card_collection_revisions WHERE user_id=? ORDER BY revision',
+  ).all(f.owner).map(row => {
+    const snapshot = JSON.parse(row.snapshot);
+    assert.equal(snapshot.id, row.collection_id);
+    return snapshot;
+  });
+
+  const review = async (ref, expectedRevision, collectionID) => {
+    proposal = { title: 'Agent Room', draft: { refs: [ref] }, reviewed: true, expected_revision: expectedRevision,
+      ...(collectionID ? { collection_id: collectionID } : {}) };
+    const sent = await f.post('/messages', {
+      text: 'Review filing version ' + ref.version + ' in my Agent Room collection.',
+    });
+    assert.equal(sent.status, 201);
+    const pending = await f.waitForRun(sent.run.id);
+    assert.equal(pending.status, 'awaiting_approval', JSON.stringify(pending.error));
+    const request = pending.tool_requests.find(tool => tool.tool === 'tormie_collection_save');
+    assert.equal(request.status, 'awaiting_approval');
+    assert.deepEqual(request.arguments, proposal);
+    assert.equal(savedRevisions().length, expectedRevision);
+    const approval = await f.post('/runs/' + sent.run.id + '/tools/' + request.id + '/decision', { approved: true });
+    assert.equal(approval.status, 200);
+    const finished = await f.waitForRun(sent.run.id);
+    assert.equal(finished.status, 'complete', JSON.stringify(finished.error));
+    const receipt = finished.tool_requests.find(tool => tool.id === request.id);
+    assert.equal(receipt.status, 'complete');
+    return receipt.result.collection;
+  };
+
+  await selectVersion(1);
+  const original = await exact(1);
+  assert.equal(original.status, 200);
+  assert.equal(original.result.text, text);
+  const collection = await review(original.result.ref, 0);
+  assert.equal(collection.revision, 1);
+  assert.equal(collection.title, 'Agent Room');
+  assert.equal(collection.source_count, 1);
+  assert.equal(collection.derived, true);
+
+  const edited = await f.request('/records/' + recordID, { method: 'PATCH', body: { text: updatedText, expected_version: 1 } });
+  assert.equal(edited.status, 200);
+  assert.equal(edited.record.id, recordID);
+  assert.equal(edited.record.version, 2);
+  assert.deepEqual(edited.record.tags, tags);
+  assert.equal((await exact(2)).status, 403);
+  assert.deepEqual(savedRevisions().map(row => row.draft.refs), [[original.result.ref]]);
+
+  await selectVersion(2);
+  const updated = await exact(2);
+  assert.equal(updated.status, 200);
+  assert.equal(updated.result.text, updatedText);
+  assert.notEqual(updated.result.ref.source_hash, original.result.ref.source_hash);
+  const next = await review(updated.result.ref, 1, collection.id);
+  assert.equal(next.id, collection.id);
+  assert.equal(next.revision, 2);
+  assert.deepEqual(savedRevisions().map(row => ({ id: row.id, revision: row.revision, refs: row.draft.refs })), [
+    { id: collection.id, revision: 1, refs: [original.result.ref] },
+    { id: collection.id, revision: 2, refs: [updated.result.ref] },
+  ]);
+  const originalVersion = await f.request('/records/' + recordID + '/versions/1');
+  assert.equal(originalVersion.record.text, text);
+  assert.deepEqual(originalVersion.record.tags, tags);
+  assert.equal(f.app.store.listRecords(f.owner).total, 1);
+});
+
 test('PRODUCT-20 an empty narrower lookup cannot open public web tools in a nonempty scope',async t=>{
  let webDispatches=0;
  const f=await fixture(t,{configOverrides:{TORMIE_WEB_SEARCH_ENABLED:'true',DEEPSEEK_API_KEY:'synthetic-web-key'},

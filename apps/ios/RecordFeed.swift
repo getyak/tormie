@@ -56,36 +56,14 @@ struct RecordCardItem: Equatable, Identifiable, Sendable {
     attachedTranscriptPreview = record.attachedTranscriptText.map(RecordTextPreview.init)
   }
 }
-struct RecordDaySection: Equatable, Identifiable, Sendable {
-  let date: Date?
-  let records: [RecordCardItem]
-  var id: String { date.map { String($0.timeIntervalSinceReferenceDate) } ?? "undated" }
-
-  static func group(_ rows: [RecordCardItem], calendar: Calendar) -> [Self] {
-    var days: [Date: [RecordCardItem]] = [:]
-    var undated: [RecordCardItem] = []
-    for row in rows {
-      if let date = row.capturedDate {
-        days[calendar.startOfDay(for: date), default: []].append(row)
-      } else {
-        undated.append(row)
-      }
-    }
-    var sections = days.keys.sorted(by: >).map { Self(date: $0, records: days[$0] ?? []) }
-    if !undated.isEmpty { sections.append(Self(date: nil, records: undated)) }
-    return sections
-  }
-}
 struct RecordFeedSnapshot: Equatable, Sendable {
   let identity: WorkspaceIdentity?
-  let sections: [RecordDaySection]
-  let count: Int
   // Prepared once off the UI actor; every List element has one stable row.
   let rows: [RecordCardItem]
+  var count: Int { rows.count }
   private let positions: [String: Int]
-  init(identity: WorkspaceIdentity?, sections: [RecordDaySection], count: Int) {
-    self.identity = identity; self.sections = sections; self.count = count
-    rows = sections.flatMap(\.records)
+  init(identity: WorkspaceIdentity?, rows: [RecordCardItem]) {
+    self.identity = identity; self.rows = rows
     positions = Dictionary(uniqueKeysWithValues: rows.enumerated().map { ($0.element.id, $0.offset) })
   }
   func rows(including local: [RecordCardItem], replacingWithLocal ids: Set<String> = []) -> [RecordCardItem] {
@@ -107,18 +85,22 @@ struct RecordFeedSnapshot: Equatable, Sendable {
     merged.append(contentsOf: waiting[next...])
     return merged
   }
-  private static func newer(_ lhs: RecordCardItem, _ rhs: RecordCardItem) -> Bool {
-    let left = lhs.capturedDate ?? .distantPast, right = rhs.capturedDate ?? .distantPast
-    return left == right ? lhs.id > rhs.id : left > right
+  fileprivate static func newer(_ lhs: RecordCardItem, _ rhs: RecordCardItem) -> Bool {
+    switch (lhs.capturedDate, rhs.capturedDate) {
+    case let (left?, right?) where left != right: return left > right
+    case (_?, nil): return true
+    case (nil, _?): return false
+    default: return lhs.id > rhs.id
+    }
   }
   func shouldPrefetch(near recordID: String, total: Int) -> Bool {
     guard total > count, let index = positions[recordID] else { return false }
     return count - index - 1 <= ServiceClient.recordPageSize
   }
   static func == (lhs: Self, rhs: Self) -> Bool {
-    lhs.identity == rhs.identity && lhs.count == rhs.count && lhs.sections == rhs.sections
+    lhs.identity == rhs.identity && lhs.rows == rhs.rows
   }
-  static let empty = RecordFeedSnapshot(identity: nil, sections: [], count: 0)
+  static let empty = RecordFeedSnapshot(identity: nil, rows: [])
   var isEmpty: Bool { count == 0 }
 }
 struct PreparedRecordFeed: Sendable {
@@ -132,14 +114,15 @@ actor RecordFeedBuilder {
   private var owner: WorkspaceIdentity?
   private var items: [String: RecordCardItem] = [:]
   private var prepared: PreparedRecordFeed?
-  private var preparedCalendar: Calendar?
-  func clear() { owner = nil; items = [:]; prepared = nil; preparedCalendar = nil }
+  func clear() { owner = nil; items = [:]; prepared = nil }
   func merge(existing: [ServiceRecord], incoming: [ServiceRecord], deleting: Set<String>,
-    identity: WorkspaceIdentity, calendar: Calendar) -> PreparedRecordFeed {
+    identity: WorkspaceIdentity) -> PreparedRecordFeed {
     if owner != identity { clear(); owner = identity }
+    if let prepared, deleting.isEmpty, prepared.records == existing,
+      incoming.allSatisfy({ items[$0.id]?.record == $0 }) { return prepared }
     let retained = deleting.isEmpty ? existing : existing.filter { !deleting.contains($0.id) }
     let records = RecordMerge.apply(existing: retained, incoming: incoming)
-    if let prepared, preparedCalendar == calendar, prepared.records == records { return prepared }
+    if let prepared, prepared.records == records { return prepared }
     var current: [String: RecordCardItem] = [:]
     current.reserveCapacity(records.count)
     let rows = records.map { record in
@@ -150,11 +133,12 @@ actor RecordFeedBuilder {
       return item
     }
     items = current
-    let sections = RecordDaySection.group(rows, calendar: calendar)
+    // Older caches can be unsorted. Current pages normally arrive in this order.
+    let ordered = zip(rows, rows.dropFirst()).contains(where: { RecordFeedSnapshot.newer($0.1, $0.0) })
+      ? rows.sorted(by: RecordFeedSnapshot.newer) : rows
     let result = PreparedRecordFeed(records: records,
-      snapshot: RecordFeedSnapshot(identity: identity, sections: sections, count: records.count))
+      snapshot: RecordFeedSnapshot(identity: identity, rows: ordered))
     prepared = result
-    preparedCalendar = calendar
     return result
   }
 }
