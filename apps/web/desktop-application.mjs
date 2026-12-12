@@ -70,7 +70,7 @@ function mountDesktopApplication({root,host}){
    <div data-desktop-note-heading></div>
    <div class="desktop-notes-tools">
     <div class="desktop-notes-search" role="search" aria-label="Notes"></div>
-    <button type="button" class="icon-button desktop-writing-ai" data-writing-ai hidden aria-expanded="false" aria-controls="notes-companion-slot">${icon('insight',17)}<span>Ask Tormie</span></button>
+    <button type="button" class="icon-button desktop-writing-ai" data-writing-ai hidden aria-label="Ask Tormie" title="Ask Tormie" aria-expanded="false" aria-controls="notes-companion-slot">${icon('insight',17)}<span>Ask Tormie</span></button>
     <div data-desktop-drafts></div>
     ${host.onLocalNoteScope?'<div data-local-notes-actions hidden><button type="button" class="text-button" data-use-local-notes>Use notes in chat</button><button type="button" class="text-button" data-review-duplicates>Review duplicates</button></div>':''}
     ${mac?`<button type="button" class="mac-compose" data-mac-compose aria-label="New note" title="New Note (⌘N)" aria-expanded="false" aria-controls="mac-note-composer">${icon('compose',17)}<span>New note</span></button>`:''}

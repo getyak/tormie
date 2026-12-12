@@ -564,6 +564,7 @@ test('a compact Notes workspace keeps Save, media and search reachable without c
    page.locator('.desktop-notes-tools').boundingBox(),
   ]);
   assert.ok(title.x+title.width<searchField.x&&searchField.x+searchField.width<=writingTrigger.x,width+'px header actions follow the wordmark');
+  assert.ok(searchField.width>=24,width+'px search input has room for typing');
   assert.ok(searchField.y+searchField.height<composer.y&&writingTrigger.y+writingTrigger.height<composer.y,width+'px header actions sit above the composer');
   assert.ok(Math.abs(headerTools.x+headerTools.width-composer.x-composer.width)<1,width+'px header actions align with the composer');
   const outside=await page.locator('.capture-footer :is(button,select)').evaluateAll(controls=>controls.filter(control=>control.getClientRects().length).filter(control=>{
