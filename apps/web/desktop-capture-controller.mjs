@@ -244,7 +244,18 @@ export function createDesktopCapture({root,docked=false,draftRoot=root,outboxRoo
  slot.addEventListener('compositionstart',()=>{composing=true;});
  slot.addEventListener('compositionend',()=>{composing=false;queueMicrotask(()=>{commitComposition();if(current())updateSaveState();});});
  const {liveCaptions,captureVoice}=noteVoiceTools(host,root.querySelector('[data-capture-live-words]'));
- const media=createCaptureMedia({captureVoice,getIdentity:host.getIdentity,drafts:host.drafts,request:host.request,readPastedImage:host.readPastedImage,draftKey:key+':media',toolbar:{root:mediaTools,secondaryRoot:secondaryMedia,captionRoot:captionTools,mac,onSecondaryRecording,icon},deferTranscription:true,exportFile:host.exportFile,liveCaptions,onChange:(_items,state)=>{mediaState=state;attachmentCount=_items.length;updateSaveState();const signature=mediaIntent(_items);if(ready&&signature!==mediaSignature)revision++;mediaSignature=signature;},onError:error=>{announce(error.message);onError(error);}});
+ function onUseTranscript(words){
+  if(!updateReady()||!words||submission)return;
+  const original=editor.read()??text;
+  const next=original+(original.trim()?'\n\n':'')+words;
+  editor.setValue(next);
+  commitText(next);
+  editor.focus();
+  const input=editor.input();
+  if(input?.setSelectionRange)input.setSelectionRange(next.length,next.length);
+  else if(input)window.getSelection()?.collapse(input,input.childNodes.length);
+ }
+ const media=createCaptureMedia({captureVoice,getIdentity:host.getIdentity,drafts:host.drafts,request:host.request,readPastedImage:host.readPastedImage,draftKey:key+':media',toolbar:{root:mediaTools,secondaryRoot:secondaryMedia,captionRoot:captionTools,mac,onSecondaryRecording,icon,onUseTranscript},deferTranscription:true,exportFile:host.exportFile,liveCaptions,onChange:(_items,state)=>{mediaState=state;attachmentCount=_items.length;updateSaveState();const signature=mediaIntent(_items);if(ready&&signature!==mediaSignature)revision++;mediaSignature=signature;},onError:error=>{announce(error.message);onError(error);}});
  media.mount(mediaRoot);const unbind=media.bindInput(slot);
  function pendingNote(item){
   const audio=(item.media||[]).filter(original=>original.mime?.startsWith('audio/')&&original.blob instanceof Blob);

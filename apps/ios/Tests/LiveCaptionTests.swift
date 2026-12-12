@@ -33,6 +33,11 @@ import Foundation
     check(LiveCaptionWindow.continued(prefix: "先前说过的话。", stream: "Then review the design.") == "先前说过的话。\nThen review the design.", "A revised partial replaces its own stream without duplicating earlier words")
     check(LiveCaptionWindow.continued(prefix: "", stream: "中文 English 👨‍👩‍👧‍👦") == "中文 English 👨‍👩‍👧‍👦", "The first stream keeps its exact recognized text")
     check(LiveCaptionWindow.continued(prefix: "原话", stream: "") == "原话", "Empty restart updates cannot erase prior speech")
+    var phrases = LiveCaptionWindow.Dictation()
+    check(phrases.update("今天下", final: false) == "今天下", "On-device partials appear before finalization")
+    check(phrases.update("今天下午。", final: true) == "今天下午。", "Final words replace the current partial")
+    check(phrases.update(" A short", final: false) == "今天下午。 A short", "The next phrase retains the recognized separator")
+    check(phrases.update(" A small note.", final: true) == "今天下午。 A small note.", "Revisions never duplicate the partial")
     for input in [#"{"type":"caption","provider":"apple","text":"incorrect fallback"}"#, #"{"type":"caption","provider":"doubao"}"#, #"{"type":"unknown","provider":"doubao"}"#] {
       do { _ = try LiveCaptionMessage.read(Data(input.utf8)); check(false, "Invalid captions cannot masquerade as Doubao") }
       catch { check(true, "Invalid captions are rejected") }

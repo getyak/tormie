@@ -1213,3 +1213,67 @@
   0%, 55%, 100% { opacity: .38; transform: translateY(0); }
   25% { opacity: .8; transform: translateY(-2px); }
 }
+
+/* Keep the microphone in the action row, and its live text and original in
+   the writing surface. Closing the attachments menu never hides recording. */
+.account-conversation .conversation-composer-actions:has(> .conversation-voice) {
+  grid-template-columns: repeat(2, var(--tool-size, 34px)) auto minmax(0,1fr) auto;
+}
+.conversation-voice { grid-area: 1 / 3; }
+.conversation-voice .capture-media-tools { display: flex; align-items: center; }
+.conversation-voice .capture-voice-slot { --voice-control: var(--tool-size, 34px); }
+.account-conversation .conversation-voice .capture-mic {
+  display: grid;
+  place-items: center;
+  width: var(--voice-control);
+  min-height: var(--voice-control);
+  padding: 0;
+  border-radius: 10px;
+  color: var(--conversation-action, var(--im-action, #375a4b));
+  touch-action: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+.account-conversation .conversation-composer-actions:has(> .conversation-voice) > .solid-button { grid-column: 5; }
+.account-conversation .conversation-voice ~ .conversation-responder-control,
+[data-chat-page] .account-conversation .conversation-voice ~ .conversation-send-options,
+[data-chat-page] .conversation-voice ~ .conversation-send-options > label { grid-column: 4; }
+.account-conversation .conversation-composer-actions:has(.capture-voice-slot[data-active]) > :is(.conversation-attachments,.conversation-attachments + button,.conversation-responder-control) {
+  visibility: hidden;
+}
+.conversation-voice:has(.capture-voice-slot[data-active]) { grid-column: 1 / 5; z-index: 1; }
+.conversation-voice .capture-voice-slot[data-active] { max-inline-size: min(100%, 328px); }
+.conversation-media-tools, .conversation-media-tools .capture-live-caption-option {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 3px 6px;
+}
+.conversation-media-tools .capture-live-caption-option > span {
+  flex-basis: 100%;
+  padding: 0 10px 4px;
+  font-size: 12px;
+  color: var(--conversation-muted, #526057);
+}
+.conversation-fields > .conversation-media .capture-media-originals {
+  max-height: min(210px, 30dvh);
+  overflow: auto;
+  overscroll-behavior: contain;
+  margin: 3px 0 7px;
+  padding: 3px;
+}
+.conversation-fields > .conversation-media .capture-media-originals:empty { display: none; }
+.conversation-fields > .conversation-media .capture-media-status { margin-block: 4px; }
+.card-discussion-pane[data-card-discussion-layout=stacked] .account-conversation:has(.capture-voice-slot[data-active],.capture-audio-draft) .conversation-composer {
+  max-height: calc(100% - 58px);
+}
+.card-discussion-pane[data-card-discussion-layout=stacked] .account-conversation:has(.capture-voice-slot[data-active],.capture-audio-draft) .message-scroller {
+  padding-block: 0;
+}
+@media (pointer: coarse) {
+  .conversation-voice .capture-voice-slot { --voice-control: 44px; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .conversation-voice .capture-mic { transition: transform 130ms ease, background 130ms ease; }
+  .conversation-voice [data-voice-pressed] .capture-mic { transform: scale(.9); }
+}

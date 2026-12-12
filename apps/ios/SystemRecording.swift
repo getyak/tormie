@@ -27,10 +27,12 @@ struct SystemRecordingResult: Identifiable {
   let destination: SystemRecordingDestination
   var transcript: String? = nil
   var isSaved = true
+  var preview: String?
+  var allowsTranscriptionOnSave = false
   var id: UUID { draft.id }
 }
 
-@MainActor @Observable final class SystemRecordingCoordinator: NSObject, AVAudioRecorderDelegate {
+@MainActor @Observable final class SystemRecordingCoordinator: NSObject {
   static let shared = SystemRecordingCoordinator()
   private(set) var state = SystemRecordingState()
   private(set) var startedAt: Date?
@@ -43,7 +45,9 @@ struct SystemRecordingResult: Identifiable {
   var notice: String?
   private(set) var savingDraft = false
   var isActive: Bool { state.phase != .idle }
-  var isRecording: Bool { state.phase == .recording && recorder?.isRecording == true }
+  var isRecording: Bool { state.phase == .recording }
+  let devicePreview = DeviceCaptionPreview()
+  private(set) var devicePreviewEnabled = DeviceCaptionPreview.enabled
   var isPaused: Bool { state.phase == .paused }
   var elapsedSeconds: TimeInterval { state.phase == .paused ? pausedElapsed : clock.elapsed(at: ProcessInfo.processInfo.systemUptime) }
   @ObservationIgnored private var clock = SystemRecordingClock()
@@ -51,7 +55,9 @@ struct SystemRecordingResult: Identifiable {
   @ObservationIgnored private var reviewDelivery: SystemRecordingDelivery?
   @ObservationIgnored private var reviewContext: SystemCaptureContext?
   @ObservationIgnored private let storage = SystemRecordingDraftStore()
-  @ObservationIgnored private var recorder: AVAudioRecorder?
+  @ObservationIgnored private var recorder: AVAudioEngine?
+  @ObservationIgnored private var sink: VoiceAudioSink?
+  @ObservationIgnored private var recordingMonitor: Task<Void, Never>?
   @ObservationIgnored private var audioSessionActive = false
   @ObservationIgnored private var activeDraft: SystemRecordingDraft?
   @ObservationIgnored private var startRequestID: UUID?
@@ -115,17 +121,12 @@ struct SystemRecordingResult: Identifiable {
       try AVAudioSession.sharedInstance().setCategory(.record, mode: .default)
       try AVAudioSession.sharedInstance().setActive(true)
       audioSessionActive = true
-      let next = try AVAudioRecorder(url: storage.audioURL(draft), settings: [
-        AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: 24000, AVNumberOfChannelsKey: 1,
-        AVEncoderBitRateKey: 48000, AVEncoderAudioQualityKey: AVAudioQuality.high.rawValue,
-      ])
-      next.delegate = self
-      next.isMeteringEnabled = true
-      guard next.prepareToRecord() else { throw SystemRecordingError.failed }
-      try FileManager.default.setAttributes([.protectionKey: FileProtectionType.completeUnlessOpen], ofItemAtPath: next.url.path)
-      guard next.record(forDuration: SystemRecordingState.maximumDuration) else { throw SystemRecordingError.failed }
-      recorder = next
-      guard state.started(id: draft.id) else { next.stop(); throw SystemRecordingError.inactive }
+      let (next, writer) = try VoiceAudioSink.start(at: storage.audioURL(draft), whileLocked: true)
+      recorder = next; sink = writer
+      guard state.started(id: draft.id) else { throw SystemRecordingError.inactive }
+      devicePreviewEnabled = DeviceCaptionPreview.enabled
+      if devicePreviewEnabled { devicePreview.start(sink: writer, format: next.inputNode.outputFormat(forBus: 0)) }
+      observeAudio(id: draft.id)
       startedAt = .now
       clock.resume(at: ProcessInfo.processInfo.systemUptime)
       FinishedVoiceRecording.prepareOnDeviceModel()
@@ -141,10 +142,32 @@ struct SystemRecordingResult: Identifiable {
       throw error
     }
   }
-  func microphoneLevel() -> Double {
-    guard isRecording, let recorder else { return 0 }
-    recorder.updateMeters()
-    return max(0, min(1, (Double(recorder.averagePower(forChannel: 0)) + 55) / 55))
+  func microphoneLevel() -> Double { isRecording ? sink?.level ?? 0 : 0 }
+  func setDevicePreview(_ enabled: Bool) {
+    devicePreviewEnabled = enabled
+    UserDefaults.standard.set(enabled, forKey: "tormie.voice.device-preview")
+    if enabled, let recorder, let sink {
+      devicePreview.start(sink: sink, format: recorder.inputNode.outputFormat(forBus: 0))
+    } else { devicePreview.stop() }
+  }
+  // The engine has no AVAudioRecorder deadline or failure delegate. Observe the
+  // active take only, including sessions started without a Live Activity.
+  private func observeAudio(id: UUID) {
+    recordingMonitor = Task { [weak self] in
+      while !Task.isCancelled {
+        do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
+        guard let self, state.id == id else { return }
+        guard isRecording else { continue }
+        if sink?.failed != false || recorder?.isRunning != true {
+          interrupt("Recording stopped. The audio captured so far is on this device.")
+          return
+        }
+        if elapsedSeconds >= SystemRecordingState.maximumDuration {
+          interrupt("Recording reached its one-hour limit. The original is kept on this device.")
+          return
+        }
+      }
+    }
   }
   func togglePause() throws {
     guard let id = state.id, let recorder, let context,
@@ -154,7 +177,9 @@ struct SystemRecordingResult: Identifiable {
       recorder.pause(); clock.pause(at: now); pausedElapsed = clock.accumulated
     } else if isPaused {
       let remaining = SystemRecordingState.maximumDuration - clock.accumulated
-      guard remaining > 0, recorder.record(forDuration: remaining), state.resume(id: id) else { throw SystemRecordingError.failed }
+      guard remaining > 0 else { throw SystemRecordingError.failed }
+      try recorder.start()
+      guard state.resume(id: id) else { recorder.pause(); throw SystemRecordingError.inactive }
       startedAt = Date().addingTimeInterval(-clock.accumulated)
       clock.resume(at: now)
     }
@@ -192,6 +217,7 @@ struct SystemRecordingResult: Identifiable {
       try SystemCaptureJournal.live().currentContext() == expected,
       state.claimFinish(id: id, account: expected.account) else { throw SystemRecordingError.inactive }
     clock.pause(at: ProcessInfo.processInfo.systemUptime)
+    let preview = devicePreview.text
     stopAudio()
     CaptureMicrophoneGate.release(id)
     do {
@@ -215,7 +241,8 @@ struct SystemRecordingResult: Identifiable {
           var ready = draft
           ready.phase = "ready"; ready.voice = voice
           result = SystemRecordingResult(draft: ready, duration: duration, destination: destination,
-            transcript: text, isSaved: false)
+            transcript: text, isSaved: false, preview: preview.isEmpty ? nil : preview,
+            allowsTranscriptionOnSave: delivery != nil)
           reviewDelivery = delivery; reviewContext = expected
           activeDraft = nil; context = nil; delivery = nil; error = nil; notice = nil
           endActivity(phase: "draft"); reloadDrafts()
@@ -278,7 +305,7 @@ struct SystemRecordingResult: Identifiable {
     result = review
     reloadDrafts()
   }
-  func saveReview(id: UUID) async {
+  func saveReview(id: UUID, transcribe: Bool = false) async {
     guard var review = result, review.id == id, !review.isSaved, !savingDraft,
       let expected = reviewContext, (try? SystemCaptureJournal.live().currentContext()) == expected else { return }
     savingDraft = true; error = nil
@@ -286,7 +313,8 @@ struct SystemRecordingResult: Identifiable {
     do {
       if let reviewDelivery {
         let transcript = review.transcript.map { ChatTranscript(text: $0, provider: FinishedVoiceRecording.transcriptProvider) }
-        guard await reviewDelivery.save(review.draft, storage.audioURL(review.draft), review.duration, transcript, false) else {
+        guard await reviewDelivery.save(review.draft, storage.audioURL(review.draft), review.duration, transcript,
+          review.allowsTranscriptionOnSave && transcribe && transcript == nil) else {
           throw SystemRecordingError.failed
         }
         try? storage.markStaged(review.draft)
@@ -357,7 +385,10 @@ struct SystemRecordingResult: Identifiable {
     if state.phase == .preparing, startRequestID == requestID { interrupt(nil) }
   }
   private func stopAudio() {
-    recorder?.stop(); recorder = nil
+    recordingMonitor?.cancel(); recordingMonitor = nil
+    devicePreview.stop()
+    recorder?.stop(); recorder?.inputNode.removeTap(onBus: 0); recorder = nil
+    sink?.close(); sink = nil
     if audioSessionActive {
       try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
       audioSessionActive = false
@@ -382,14 +413,5 @@ struct SystemRecordingResult: Identifiable {
     let final = RecordingActivityAttributes.ContentState(phase: phase, startedAt: start, endedAt: .now,
       elapsed: clock.accumulated, destination: destination)
     Task { await ending?.end(ActivityContent(state: final, staleDate: nil), dismissalPolicy: .after(Date().addingTimeInterval(15))) }
-  }
-  nonisolated func audioRecorderDidFinishRecording(_ recorder: AVAudioRecorder, successfully flag: Bool) {
-    Task { @MainActor in
-      guard self.recorder === recorder, state.phase != .finishing else { return }
-      interrupt(flag ? "Recording reached its one-hour limit. The original is kept on this device." : "Recording stopped. The original is kept on this device.")
-    }
-  }
-  nonisolated func audioRecorderEncodeErrorDidOccur(_ recorder: AVAudioRecorder, error: Error?) {
-    Task { @MainActor in if self.recorder === recorder { interrupt("Recording stopped after an audio error. The original is kept on this device.") } }
   }
 }

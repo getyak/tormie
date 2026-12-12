@@ -547,12 +547,13 @@ struct LiveVoiceSheet: View {
   private var completedRecording: some View {
     VStack(alignment: .leading, spacing: 16) {
       if let url = capture.savedURL, let draft = capture.selected {
-        ChatAudioPlayer(localURL: url, title: "Original recording")
+        ChatAudioPlayer(localURL: url, title: "Original recording",
+          durationHint: capture.duration > 0 ? capture.duration : nil, showLocalWaveform: true)
           .frame(maxWidth: .infinity, alignment: .leading)
           .padding(.horizontal, 8).padding(.vertical, 6)
           .background(liveSurface, in: RoundedRectangle(cornerRadius: 16))
         if draft.pendingCapture == nil {
-          RecordingDraftTranscript(url: url, transcript: draft.reviewedTranscript, saving: saving,
+          RecordingDraftTranscript(url: url, transcript: draft.reviewedTranscript, preview: draft.transcript, saving: saving,
             editing: $editingTranscript, transcribing: $transcribingDraft) {
               try capture.keepReviewedTranscript($0, draft: draft)
             }.id(draft.id)
