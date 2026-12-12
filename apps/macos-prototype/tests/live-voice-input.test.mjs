@@ -184,6 +184,11 @@ test('Mac WebKit keeps words across a pause, accepts the final revision and can 
     await quick.screenshot({path:join(process.env.TORMIE_VOICE_EVIDENCE,'mac-shortcut.png')});
   await finish.click();
   await quick.locator('.capture-media-transcript').filter({hasText:second}).waitFor();
+  assert.ok(await quick.locator('.voice-controls').evaluate(row=>{
+    const bottom = row.getBoundingClientRect().bottom;
+    return bottom <= row.closest('[data-capture-media]').getBoundingClientRect().bottom + 1 &&
+      bottom <= row.closest('.capture').querySelector('.capture-footer').getBoundingClientRect().top + 1;
+  }), 'Quick Note leaves the playback controls in view');
   if (process.env.TORMIE_VOICE_EVIDENCE)
     await quick.screenshot({path:join(process.env.TORMIE_VOICE_EVIDENCE,'mac-shortcut-review.png')});
   assert.equal(streams.length,3);
