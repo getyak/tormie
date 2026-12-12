@@ -1,8 +1,12 @@
 # Decisions
 
-## 2026-12-08 — Finish iPhone voice capture with text
+## 2026-12-10 — Review foreground Notes recordings on iPhone
 
-New iPhone voice recordings default to transcription under the account's existing provider permission. A saved preference can turn off the automatic provider request. Short recordings are checked on the device before delivery. Below five seconds, a recording with recognized words can be saved, confirmed empty audio is skipped, and an unavailable or failed check leaves the original for local review. Recordings of five seconds or longer retain their originals if recognition yields no text. iPhone live captions buffer the first five seconds locally. Imports, past cards and recovered originals require their own transcription action.
+Stopping an in-app Notes recording opens a local draft with playback, an on-device transcription action, transcript editing, Save, and Discard. Saving from this review retains the audio and any reviewed transcript. The lock-screen Finish & Save action delivers the recording directly and follows the direct-delivery rules below. Reopened drafts require an explicit transcription action.
+
+## 2026-12-08 — Finish direct iPhone voice delivery with text
+
+New iPhone recordings delivered directly default to transcription under the account's existing provider permission. A saved preference can turn off the automatic provider request. Short recordings are checked on the device before delivery. Below five seconds, a recording with recognized words can be saved, confirmed empty audio is skipped, and an unavailable or failed check leaves the original for local review. Recordings of five seconds or longer retain their originals if recognition yields no text. iPhone live captions buffer the first five seconds locally. Imports, past cards and recovered originals require their own transcription action.
 
 ## 2026-12-08 — Agent organization for new Library entries
 
