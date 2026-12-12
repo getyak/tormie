@@ -110,14 +110,17 @@ export function calendarPartialAnswer({store,user,analysis,cited}){
   const available=new Map(analysis.inspected.filter(ref=>ref.range_codepoints).map(ref=>[citationKey(ref),ref]));
   const selected=cited.map(ref=>available.get(citationKey(ref))).filter(Boolean);
   const refs=selected.length?selected:[...available.values()];
-  const sources=[...new Map(refs.map(ref=>[ref.record_id,ref])).values()].slice(0,4)
-    .map(ref=>scopedQuote(store,user,ref,200));
+  const originals=[...new Map(refs.map(ref=>[ref.record_id,ref])).values()];
+  const sources=originals.slice(0,4).map(ref=>scopedQuote(store,user,ref,200));
+  const receipt={state:sources.length?'verified_sources':'empty',retrieved:true,
+    checked_sources:sources.length,included_sources:sources.length,omitted_sources:0,
+    truncated_quotes:sources.filter((ref,i)=>ref.range_codepoints[1]<originals[i].range_codepoints[1]).length};
   const entries=sources.map(ref=>{
     const quote=ref.quote.split(/\r\n|[\r\n]/u).map(line=>'> '+line.replace(/[\\`*_{}\[\]<>()#+.!|~-]/gu,'\\$&')).join('\n');
     const link=`[${chinese?'原文':'Original note'}](#tormie-source/${ref.record_id}/${ref.version}/${ref.coordinate})`;
     return quote+'\n\n'+link;
   });
-  return {sources,text:[notice,...entries].join('\n\n')};
+  return {sources,receipt,text:[notice,...entries].join('\n\n')};
 }
 
 async function bestPassage(text, terms, checkpoint) {

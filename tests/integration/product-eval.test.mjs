@@ -510,6 +510,8 @@ test('PRODUCT-09 calendar budget retains whole notes and excludes unrelated cita
  assert.equal(receipt.coverage.inspected_records,1);
  assert.doesNotMatch(message,/Excluded note/);
  const answer=calendarPartialAnswer({store,user:'synthetic',analysis:receipt,cited:[refs[1]]});
+ assert.equal(answer.receipt.checked_sources,1);
+ assert.equal(answer.receipt.included_sources,1);
  assert.match(answer.text,/Reviewed 1 of 2/);
  assert.match(answer.text,/First note/);
  assert.deepEqual(answer.sources.map(ref=>ref.record_id),[refs[0].record_id]);

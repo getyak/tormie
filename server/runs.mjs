@@ -825,8 +825,7 @@ export class RunService {
       const partial=calendarPartialAnswer({store:this.store,user:row.user_id,analysis:input.scoped_analysis,cited:sources});
       if(partial){
         ({text,sources}=partial);
-        if(sources.length)input.note_grounding_receipt={...input.note_grounding_receipt,state:'verified_sources',
-          included_sources:sources.length};
+        input.note_grounding_receipt=partial.receipt;
       }
       if(input.context_mode==='message_only')input.note_grounding_receipt={state:'not_required',response_basis:'message_only'};
       const output = ['scheduled','delegation'].includes(row.kind) ? (row.kind === 'delegation' ? 'Delegated task · ' : 'Scheduled task · ') + input.task_title + '\n\n' + text : text;
