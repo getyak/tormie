@@ -266,7 +266,8 @@ struct ChatAudioPlayer: View {
         VStack(alignment: .leading, spacing: 2) {
           if playback.duration > 0 {
             VoiceWaveformSeek(waveform: waveform, duration: playback.duration, position: playback.position,
-              advancing: playback.advancing && phase == .active, playbackTime: playbackClock, onPreview: preview,
+              start: 0, end: playback.duration, advancing: playback.advancing && phase == .active,
+              playbackTime: playbackClock, onPreview: preview,
               onCommit: seekAndPlay).frame(minHeight: 44)
             if !compact { HStack {
               Text(clock(playback.position)); Spacer(minLength: 8); Text(clock(playback.duration))
