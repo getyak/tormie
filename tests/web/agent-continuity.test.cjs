@@ -67,24 +67,27 @@ test('avatar opens mounted Agent inspector; inspect and Continue preserve shared
  assert.equal(await page.evaluate(()=>retainedInput===document.querySelector('.conversation-composer textarea')),true);
  assert.equal(await page.getByRole('textbox',{name:'Message',exact:true}).inputValue(),'Synthetic unsent draft');
  assert.equal(await page.getByText('Synthetic exact quote',{exact:true}).count(),1);
- assert.equal(await page.getByText('Tormie · AI',{exact:true}).count(),1);
+ await page.getByRole('article',{name:'Reply from Tormie',exact:true}).getByText('Synthetic earlier reply',{exact:true}).waitFor();
  await page.getByRole('button',{name:'Send',exact:true}).click();await page.waitForFunction(()=>calls.some(c=>c.path==='/messages'));
  const sent=await page.evaluate(()=>calls.find(c=>c.path==='/messages').body);assert.equal(sent.conversation_id,'30000000-0000-4000-8000-000000000001');assert.equal(sent.agent_id,'20000000-0000-4000-8000-000000000002');assert.equal(sent.sources[0].version,2);
 });
 
-test('Notes search keeps an existing Pi draft and chooses Tormie when a search is actually inserted',async t=>{
+test('the Notes example preserves a Pi draft and switches to Tormie when explicitly used',async t=>{
  const{page}=await fixture(t);
  const input=page.getByRole('textbox',{name:'Message',exact:true});
  await page.evaluate(()=>chat.selectAgent(roster[1]));
  await input.fill('Synthetic Pi draft');
  await page.evaluate(async()=>{window.chat=await desktop.open('conversation',{askNotes:'old notes'});});
- const use=page.getByRole('button',{name:'Ask about this search',exact:true});
+ const use=page.getByRole('button',{name:'Use example question',exact:true});
  await use.waitFor();
  assert.equal(await page.getByRole('button',{name:'Open Pi Agent space',exact:true}).isVisible(),true);
  assert.equal(await input.inputValue(),'Synthetic Pi draft');
  await input.fill('');
  await use.click();
  await page.getByRole('button',{name:'Open Tormie Agent space',exact:true}).waitFor();
+ await page.waitForFunction(()=>document.querySelector('.conversation-composer textarea')?.value.includes('old notes'));
+ assert.equal(await page.evaluate(()=>calls.some(c=>c.path==='/messages')),false);
+ await page.getByRole('button',{name:'Send',exact:true}).click();
  await page.waitForFunction(()=>calls.some(c=>c.path==='/messages'&&c.body?.note_research===true));
  const sent=await page.evaluate(()=>calls.find(c=>c.path==='/messages').body);
  assert.equal(sent.agent_id,'tormie');
@@ -242,7 +245,7 @@ test('an interrupted primary media copy leaves the original bundle visibly recov
 test('a cloud reply in progress freezes author and blocks the next Mac send without losing its draft',async t=>{
  const{page}=await fixture(t);await page.evaluate(async()=>{window.currentRuns=[{id:'70000000-0000-4000-8000-000000000001',conversation_id:sharedID,agent_id:'tormie',agent_name:'Original Cloud Name',status:'running',partial_text:'Synthetic work in progress'}];await chat.refresh();await chat.selectAgent(roster[1]);});
  await page.getByRole('textbox',{name:'Message',exact:true}).fill('Synthetic next Mac question');assert.equal(await page.getByRole('button',{name:'Send',exact:true}).isDisabled(),true);
- await page.getByRole('textbox',{name:'Message',exact:true}).press('Control+Enter');assert.equal(await page.evaluate(()=>calls.some(c=>c.path==='/messages')),false);assert.equal(await page.getByRole('textbox',{name:'Message',exact:true}).inputValue(),'Synthetic next Mac question');await page.getByText('Original Cloud Name · AI',{exact:true}).waitFor();
+ await page.getByRole('textbox',{name:'Message',exact:true}).press('Control+Enter');assert.equal(await page.evaluate(()=>calls.some(c=>c.path==='/messages')),false);assert.equal(await page.getByRole('textbox',{name:'Message',exact:true}).inputValue(),'Synthetic next Mac question');await page.getByRole('article',{name:'Reply from Original Cloud Name',exact:true}).getByText('Synthetic work in progress',{exact:true}).waitFor();
  await page.evaluate(()=>{currentRuns[0].status='complete';});await page.waitForFunction(()=>!document.querySelector('.conversation-composer button[type=submit]').disabled);await page.getByRole('button',{name:'Send',exact:true}).click();await page.waitForFunction(()=>calls.some(c=>c.path==='/messages'));assert.equal(await page.evaluate(()=>calls.find(c=>c.path==='/messages').body.agent_id),'20000000-0000-4000-8000-000000000002');
 });
 
@@ -271,9 +274,19 @@ test('cross-device conversation_busy restores the frozen draft and requires an e
 });
 
 test('busy message retry reuses saved attachment references without creating duplicate originals',async t=>{
- const{page}=await fixture(t);await page.evaluate(async()=>{await chat.selectAgent(roster[1]);window.busyFailure=true;});await page.getByRole('textbox',{name:'Message',exact:true}).fill('Synthetic attachment retry');await page.getByLabel('Choose original files',{exact:true}).setInputFiles({name:'Synthetic retry.wav',mimeType:'audio/wav',buffer:Buffer.from([0,255,17,30])});await page.getByRole('button',{name:'Send',exact:true}).click();
- await page.waitForFunction(()=>document.querySelector('.conversation-composer textarea').value==='Synthetic attachment retry'&&!document.querySelector('.conversation-composer textarea').disabled);
- const before=await page.evaluate(async()=>{const queue=await drafts.read('workspace-delivery-v1'),item=queue.items.find(value=>value.error?.confirmed_non_admission);return{assets:calls.filter(c=>c.path==='/assets').length,records:calls.filter(c=>c.path==='/records'&&c.method==='POST').length,ref:item.deliveryBody.sources[0],bytes:[...new Uint8Array(await item.media[0].blob.arrayBuffer())]};});assert.equal(before.assets,1);assert.equal(before.records,1);assert.deepEqual(before.bytes,[0,255,17,30]);
+ const{page}=await fixture(t);await page.evaluate(()=>window.busyFailure=true);
+ await page.getByRole('textbox',{name:'Message',exact:true}).fill('Synthetic attachment retry');
+ await page.getByLabel('Choose original files',{exact:true}).setInputFiles({name:'Synthetic retry.wav',mimeType:'audio/wav',buffer:Buffer.from([0,255,17,30])});
+ await page.getByText('Draft kept on this device · not sent.',{exact:true}).first().waitFor();
+ await page.getByRole('button',{name:'Send',exact:true}).click();
+ await page.getByText('Your message is back in the composer. Send again when the reply finishes.',{exact:true}).waitFor();
+ const before=await page.evaluate(async()=>{
+  const uploads=calls.filter(c=>c.path==='/assets');
+  const message=calls.find(c=>c.path==='/messages');
+  return {assets:uploads.length,records:calls.filter(c=>c.path==='/records'&&c.method==='POST').length,
+   ref:message.body.sources[0],bytes:[...new Uint8Array(await uploads[0].body.arrayBuffer())]};
+ });
+ assert.equal(before.assets,1);assert.equal(before.records,1);assert.deepEqual(before.bytes,[0,255,17,30]);
  await page.evaluate(()=>window.busyFailure=false);await page.getByRole('button',{name:'Send',exact:true}).click();await page.waitForFunction(()=>calls.filter(c=>c.path==='/messages').length===2);
  const after=await page.evaluate(()=>({assets:calls.filter(c=>c.path==='/assets').length,records:calls.filter(c=>c.path==='/records'&&c.method==='POST').length,sources:calls.filter(c=>c.path==='/messages')[1].body.sources}));assert.equal(after.assets,1);assert.equal(after.records,1);assert.deepEqual(after.sources,[before.ref]);
 });

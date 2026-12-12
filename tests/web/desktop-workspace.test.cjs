@@ -7,7 +7,8 @@ const {resolve}=require('node:path');
 const {chromium,webkit}=require('playwright');
 
 async function fixture(t,{browseTags=false}={}){
-  const server=createServer(async(req,res)=>{const path=new URL(req.url,'http://local').pathname;if(path==='/')return res.writeHead(200,{'Content-Type':'text/html'}).end('<!doctype html><html lang="en"><head><title>Synthetic common host</title></head><body><button id="entry">Open</button></body></html>');if(!/^\/[a-z-]+\.(mjs|css)$/.test(path))return res.writeHead(404).end();try{res.writeHead(200,{'Content-Type':path.endsWith('.css')?'text/css':'text/javascript'}).end(await readFile(resolve(__dirname,'../../apps/web',path.slice(1))));}catch{res.writeHead(404).end();}});
+  const markdown='/vendor/markdown-it/dist/browser/markdown-it.esm.min.mjs';
+  const server=createServer(async(req,res)=>{const path=new URL(req.url,'http://local').pathname;if(path==='/')return res.writeHead(200,{'Content-Type':'text/html'}).end('<!doctype html><html lang="en"><head><title>Synthetic common host</title></head><body><button id="entry">Open</button></body></html>');if(path!==markdown&&!/^\/[a-z-]+\.(mjs|css)$/.test(path))return res.writeHead(404).end();try{const bytes=await readFile(path===markdown?resolve(__dirname,'../../node_modules',path.slice('/vendor/'.length)):resolve(__dirname,'../../apps/web',path.slice(1)));res.writeHead(200,{'Content-Type':path.endsWith('.css')?'text/css':'text/javascript'}).end(bytes);}catch{res.writeHead(404).end();}});
   await new Promise(r=>server.listen(0,'127.0.0.1',r));
   const browser=await (process.env.TORMIE_TEST_BROWSER==='webkit'?webkit:chromium).launch({headless:true}),page=await browser.newPage();
   t.after(async()=>{await browser.close();await new Promise(r=>server.close(r));});

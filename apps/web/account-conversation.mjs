@@ -998,8 +998,10 @@ export function createAccountConversation({ root, request, readLocalChat, getIde
       else if(inlineTurns&&((!cursor&&source!=='macos')||run.tool_requests.some(item=>['pending','awaiting_approval'].includes(item.status))))ordered.push(row);
       else if(!inlineTurns&&row.parentNode!==ui.tools)ui.tools.append(row);
     }
-    if(loading && !messages.length && !pending.length && !ordered.length)
-      ordered.push(node('p','Loading conversation…','conversation-empty'));
+    if(!messages.length && !pending.length && !ordered.length){
+      const label=loading?'Loading conversation…':!chatPage&&!contextBar?'Leave a message when you want to talk.':'';
+      if(label)ordered.push(node('p',label,'conversation-empty'));
+    }
     selected=new Set([...selected].filter(id=>visible.has(id)));
     for(const id of messageRows.keys())if(!visible.has(id))messageRows.delete(id);
     let previousDay=null,previousMessage=null;
@@ -1215,7 +1217,7 @@ export function createAccountConversation({ root, request, readLocalChat, getIde
         loading = Math.max(0,loading-1);
         if (!loading && status === 'Loading conversation…') announce('');
         const empty = ui.list.querySelector('.conversation-empty');
-        if (empty && !loading) empty.remove();
+        if (empty && !loading) renderMessages();
         if (foregroundPageSerial === serial) {
           foregroundPageSerial = null;
           if (refreshAfterPage) {

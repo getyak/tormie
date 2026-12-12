@@ -303,6 +303,7 @@
 .account-conversation .conversation-composer-actions>.conversation-send-options{grid-column:1/-1;grid-row:2;margin:0;font-size:12px;line-height:1.5;gap:4px 12px;align-items:center}
 .account-conversation .conversation-send-options>small{flex-basis:100%;font-size:12px;line-height:1.5}
 .account-conversation .conversation-attachments[open]{display:contents}
+.account-conversation .conversation-attachments[open]::details-content{display:contents}
 .account-conversation .conversation-attachments[open]>summary{grid-column:1;grid-row:1}
 .account-conversation .conversation-attachments[open] .conversation-attachment-panel{grid-column:1/-1;grid-row:3;max-height:160px}
 @media(min-width:1120px){
@@ -877,7 +878,6 @@
 [data-chat-page] .conversation-send-options > label { grid-column: 3; grid-row: 1; justify-self: end; margin-inline-end: 5px; white-space: nowrap; font-size: 12px; }
 [data-chat-page] .conversation-send-options > label > input { margin: 0; accent-color: var(--chat-blue); }
 [data-chat-page] .conversation-send-options > small { grid-column: 1/-1; grid-row: 2; padding-inline: 4px; font-size: 12px; }
-[data-chat-page] .conversation-attachments[open]::details-content { display: contents; }
 [data-chat-page] .conversation-attachments[open] .conversation-attachment-panel { grid-row: 3; }
 @media (max-width: 600px) {
   [data-chat-page] .account-conversation-actions .conversation-header-tools .main-chat-return { display: none; }

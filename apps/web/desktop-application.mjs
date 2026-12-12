@@ -333,20 +333,27 @@ function mountDesktopApplication({root,host}){
   onNotes:()=>void navigate('notes').catch(report),
  });
  const library=createDesktopLibrary({root:libraryRoot,request:host.request,readLocal:host.readLocalLibrary,getIdentity:host.getIdentity,share:host.shareNote,onOriginal:source=>void open('records',{source,highlightQuote:true}),onSettings:()=>void open('settings',{section:'library'}),onNotes:()=>void navigate('notes').catch(report),onChanged:()=>void notes.refresh()});
+ let restoreNotesPosition;
  function renderPage(){
   const notesWereHidden=notesPane.hidden;
   const showNotes=quickNote||!!chatNotesSearch;
+  const hideNotes=!showNotes&&(page!=='notes'||!!workspacePage);
+  if(hideNotes&&!notesWereHidden)restoreNotesPosition=notes.rememberReadingPosition();
   panelsRoot.hidden=showNotes||page!=='spaces'||!!workspacePage;
   libraryRoot.hidden=showNotes||page!=='library'||!!workspacePage;
   placesRoot.hidden=showNotes||page!=='places'||!!workspacePage;
-  notesPane.hidden=!showNotes&&(page!=='notes'||!!workspacePage);
+  notesPane.hidden=hideNotes;
   pageRoot.hidden=showNotes||page!=='trash'||!!workspacePage;
   if(localPane)localPane.hidden=showNotes||page!=='local-pane'||!!workspacePage;
   if(workspaceMount)workspaceMount.hidden=showNotes||!['agent','plugins'].includes(workspacePage);
   renderWritingAvailability();
   notesRefresh?.updateVisibility(!notesPane.hidden&&!quickNote&&!chatNotesSearch);
   if(notesPane.hidden){notes.closeFilters();if(!notesWereHidden)notes.closeDrafts();}
-  else if(notesWereHidden&&!quickNote){refreshVisibleNotes();void notes.refreshWork({force:true});}
+  else if(notesWereHidden){
+   restoreNotesPosition?.();
+   restoreNotesPosition=null;
+   if(!quickNote){refreshVisibleNotes();void notes.refreshWork({force:true});}
+  }
  }
  function renderNavigation(){
   if(!current())return;
