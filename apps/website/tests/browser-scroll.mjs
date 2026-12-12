@@ -82,8 +82,10 @@ async function checkHomepage(page, base, width, height) {
     assert.equal(await page.locator('.card-citation-preview-text').innerText(), creativeSources[1].text);
   }
   await links.first().click();
-  await page.locator('dialog[open]').waitFor({ state: 'visible' });
-  assert.ok((await page.locator('dialog[open]').innerText()).includes(creativeSources[1].text));
+  // The dialog opens with a loading status before the cited version is ready.
+  const original = page.locator('dialog[open] .original-content');
+  await original.waitFor({ state: 'visible' });
+  assert.equal(await original.innerText(), creativeSources[1].text);
   await page.keyboard.press('Escape');
   await page.locator('dialog[open]').waitFor({ state: 'hidden' });
   await input.focus();
