@@ -1223,8 +1223,12 @@ test('message actions fit a narrow discussion and close without losing the selec
  assert.equal(await panel.isVisible(),false);
  // Leave room for the whole message while placing its trigger in the lower half.
  await scroller.evaluate(element=>{
-  element.querySelector('[data-message-id]').style.paddingTop='156px';
+  const message=element.querySelector('[data-message-id]');
+  const trigger=message.querySelector('.conversation-message-menu summary');
   element.scrollTop=0;
+  const region=element.getBoundingClientRect();
+  const target=region.top+region.height*0.7;
+  message.style.marginTop=Math.max(0,target-trigger.getBoundingClientRect().top)+'px';
  });
  const lowerAnchor=await trigger.evaluate(element=>{
   const anchor=element.getBoundingClientRect();

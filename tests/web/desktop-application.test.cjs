@@ -484,7 +484,7 @@ async function editSource(container){
  return input;
 }
 test('a compact Notes workspace keeps Save, media and search reachable without changing the draft',async t=>{
- const {page}=await current(t,{count:3,viewport:{width:320,height:640},hasTouch:true});
+ const {page}=await current(t,{count:3,viewport:{width:320,height:640},hasTouch:true,capabilities:{conversation_context_management:true}});
  const save=page.locator('[data-capture-save]'),draft=await sourceInput(page);
  assert.equal(await save.isDisabled(),true);
  await draft.fill('Draft kept across resizing and search');
@@ -510,6 +510,7 @@ test('a compact Notes workspace keeps Save, media and search reachable without c
   assert.deepEqual(outside,[],width+'px capture controls');
  }
  await page.setViewportSize({width:320,height:640});
+ await page.waitForFunction(()=>document.querySelector(".shell")?.dataset.sidebarState==="closed");
  await openOtherDrafts(page);
  const find=page.getByRole('button',{name:'Find other drafts',exact:true});
  await find.waitFor();

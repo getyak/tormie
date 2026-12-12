@@ -175,7 +175,16 @@
 :is(.desktop-surface,#application.desktop-surface) #sidebar-toggle svg { width:17px; height:17px; }
 #application.desktop-surface #workspace { flex:1; height:auto; min-height:0; min-width:0; max-width:none; width:100%; margin:0; padding:0; gap:0; overflow:hidden; position:relative; }
 #application.desktop-surface #recordsPane { min-width:0; min-height:0; padding:24px 36px 12px; display:flex; flex-direction:column; gap:16px; overflow:hidden; }
-#application.desktop-surface .capture-dock { flex:none; min-height:0; max-height:calc(100% - 56px); overflow:auto; scrollbar-width:thin; }
+#application.desktop-surface .capture-dock {
+  flex: none;
+  min-height: 0;
+  max-height: calc(100% - 56px);
+  width: 100%;
+  max-width: calc(var(--note-card-column-width) + 2px);
+  margin-inline: auto;
+  overflow: auto;
+  scrollbar-width: thin;
+}
 #application.desktop-surface #captureForm { margin:0; padding:0; min-width:0; }
 #application.desktop-surface .capture { padding:20px; margin:0; border:1px solid #e0e7da; box-shadow:0 2px 10px #25341e05; }
 #application.desktop-surface .capture:focus-within { border-color:#329956; box-shadow:0 0 0 1px #329956,0 3px 14px #28441b0b; }
