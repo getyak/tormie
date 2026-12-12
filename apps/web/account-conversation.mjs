@@ -727,7 +727,7 @@ export function createAccountConversation({ root, request, readLocalChat, getIde
         event.preventDefault();event.stopPropagation();
         setEmojiOpen(false);
         ui.emojiToggle.focus();
-      }else if(ui.attachments.open){
+      }else if(captureBusy||ui.attachments.open){
         event.preventDefault();event.stopPropagation();
         // Dismissing a tool must not navigate away or interrupt a recording.
         if(captureBusy)return;
