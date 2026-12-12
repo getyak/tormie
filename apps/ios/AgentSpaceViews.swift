@@ -121,16 +121,33 @@ private struct AgentSpaceWorkspace:View {
   }.padding(.horizontal,20).padding(.vertical,12).background(.background)
  }
  private var hero:some View {
-  HStack(alignment:.top,spacing:16) {
-   ConversationAgentMark(agentID:agentID,name:inspectedName,kind:inspectedAgent?.kind,size:64,muted:inspectedAgent?.isMac == true && !inspectedAvailability.canSend)
-   VStack(alignment:.leading,spacing:6) {
-    Text(inspectedName).font(.title2.weight(.semibold)).textSelection(.enabled)
-    Text([inspectedAvailability.label,inspectedAgent?.hostName].compactMap{$0}.joined(separator:" · ")).font(.subheadline).foregroundStyle(.secondary)
-    if !model.document.profile.tagline.isEmpty {Text(model.document.profile.tagline).font(.subheadline).foregroundStyle(.secondary)}
-    Text(statusText).font(.caption).foregroundStyle(.secondary)
-   }.frame(maxWidth:.infinity,alignment:.leading)
-   if !isRemoteSpace || model.runtime?.editableFields?.contains("profile.name") == true {Button{editor = .profile}label:{Image(systemName:"pencil").frame(width:44,height:44)}.accessibilityLabel("Edit agent profile")}
+  let portrait = ConversationAgentMark(agentID:agentID,name:inspectedName,kind:inspectedAgent?.kind,
+    size:64,muted:inspectedAgent?.isMac == true && !inspectedAvailability.canSend)
+  return Group {
+   if typeSize.isAccessibilitySize {
+    VStack(alignment:.leading,spacing:12) {
+     HStack { portrait; Spacer(); editProfile }
+     profileSummary
+    }
+   } else {
+    HStack(alignment:.top,spacing:16) { portrait; profileSummary; editProfile }
+   }
   }.frame(maxWidth:.infinity,alignment:.leading).padding(.vertical,6)
+ }
+ private var profileSummary:some View {
+  VStack(alignment:.leading,spacing:6) {
+   Text(inspectedName).font(.title2.weight(.semibold)).textSelection(.enabled).accessibilityAddTraits(.isHeader)
+   Text([inspectedAvailability.label,inspectedAgent?.hostName].compactMap{$0}.joined(separator:" · ")).font(.subheadline).foregroundStyle(.secondary)
+   if !model.document.profile.tagline.isEmpty {Text(model.document.profile.tagline).font(.subheadline).foregroundStyle(.secondary)}
+   Text(statusText).font(.caption).foregroundStyle(.secondary)
+  }.frame(maxWidth:.infinity,alignment:.leading).fixedSize(horizontal:false,vertical:true)
+ }
+ @ViewBuilder private var editProfile:some View {
+  if !isRemoteSpace || model.runtime?.editableFields?.contains("profile.name") == true {
+   Button { editor = .profile } label: {
+    Image(systemName:"pencil").frame(width:44,height:44).contentShape(Rectangle())
+   }.accessibilityLabel("Edit agent profile")
+  }
  }
  private var statusText:String {
   if model.loading{return "Opening space…"}
@@ -362,6 +379,7 @@ struct ConversationAgentMark:View {
    } else {
     Text(String(name.trimmingCharacters(in:.whitespacesAndNewlines).prefix(1)).uppercased())
      .font(size>50 ? .largeTitle.weight(.medium):.headline.weight(.medium))
+     .lineLimit(1).minimumScaleFactor(0.5)
      .foregroundStyle(liveGreen).frame(width:size,height:size)
      .background(liveSurface,in:RoundedRectangle(cornerRadius:size*0.32))
    }

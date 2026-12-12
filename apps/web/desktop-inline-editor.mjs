@@ -182,7 +182,7 @@ export function createInlineCardEditor({
       <div class="inline-edit-tools" role="toolbar" aria-label="Edit note tools"></div>
       ${iconSave?`<div class="inline-edit-actions">${cancelButton}<span data-inline-count class="note-character-count" title="Characters"></span>
       <button type="button" data-inline-save data-save-icon aria-label="Save changes" title="Save changes (⌘ Return)">${icon('save',19)}</button></div>`
-      :`<span data-inline-count aria-hidden="true"></span>${cancelButton}<button type="button" data-inline-save title="Save changes (⌘ Return)">Save changes</button>`}
+      :`<div class="inline-edit-actions"><span data-inline-count aria-hidden="true"></span>${cancelButton}<button type="button" data-inline-save title="Save changes (⌘ Return)">Save changes</button></div>`}
       </div><p data-inline-status role="status"></p><button type="button" data-inline-retry hidden>Retry draft</button><div data-inline-conflict></div>`;
     if(!liveFormatting)host.querySelector('[data-inline-save]').setAttribute('aria-label','Save edit');
     const writing=host.querySelector('[data-inline-writing]');

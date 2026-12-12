@@ -121,10 +121,11 @@ struct LiveRecordRow: View {
           .accessibilityIdentifier("capture-delivery-status")
       }
       if !showsFullText && (canExpand || expanded) {
-        Button(expanded ? "Collapse" : "Show More") { setExpansion(!expanded) }
-          .font(.subheadline.weight(.medium)).foregroundStyle(liveVoiceTint)
-          .frame(minHeight: 44, alignment: .leading)
-          .buttonStyle(TormiePressStyle())
+        Button { setExpansion(!expanded) } label: {
+          Text(expanded ? "Collapse" : "Show More")
+            .font(.subheadline.weight(.medium)).foregroundStyle(liveVoiceTint)
+            .frame(minHeight: 44, alignment: .leading).contentShape(Rectangle())
+        }.buttonStyle(TormiePressStyle())
           .accessibilityIdentifier("record-expand-" + record.id)
       }
     }.foregroundStyle(.primary).padding(.horizontal, 16).padding(.top, 2).padding(.bottom, 14)
@@ -138,20 +139,24 @@ struct LiveRecordRow: View {
         onHold: showsFullText || localActions != nil ? nil : focus, onAnchor: onRecordAnchor))
       .accessibilityElement(children: .contain)
       .accessibilityIdentifier((showsFullText ? "focused-record-card-" : localActions == nil ? "record-card-" : "pending-record-") + record.id)
-      .accessibilityAction(named: Text("Expand record")) { setExpansion(true) }
       .accessibilityActions {
+        if !showsFullText && (canExpand || expanded) {
+          Button(expanded ? "Collapse record" : "Expand record") { setExpansion(!expanded) }
+        }
         if let localActions {
           if let edit = localActions.edit { Button("Edit record", action: edit) }
           if let share = localActions.share { Button("Share", action: share) }
           if let retry = localActions.retry { Button("Retry syncing this original", action: retry) }
         } else {
-          Button("Show record actions", action: focus)
+          if !showsFullText { Button("Show record actions", action: focus) }
           Button("Edit record", action: onEdit)
           Button("View original and versions", action: onOpen)
           Button("Reference in conversation", action: onReference)
         }
+        if !record.text.isEmpty {
+          Button("Copy original") { UIPasteboard.general.string = record.text }
+        }
       }
-      .accessibilityAction(named: Text("Copy original")) { UIPasteboard.general.string = record.text }
       .onChange(of: record.version) { previous, next in
         if previous != 0 || next != 1 { expanded = false }
       }

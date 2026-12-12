@@ -260,7 +260,12 @@ def prepare(root, revision, phase, *, product04=False):
             if start >= 0 and end > start:
                 section = text[start:end].replace('scrollToBottom(proxy)', 'QAMetrics.mark("chat-settlement-execute"); scrollToBottom(proxy)')
                 text = text[:start] + section + text[end:]
-            text = text.replace('Button(action: action) {', 'Button { QAMetrics.mark("return-latest"); action() } label: {')
+            # Other controls, including Retry, share the same SwiftUI button initializer.
+            start = text.find('private struct ReturnToLatestButton: View {')
+            end = text.find('\n}', start)
+            if start >= 0 and end > start:
+                section = text[start:end].replace('Button(action: action) {', 'Button { QAMetrics.mark("return-latest"); action() } label: {', 1)
+                text = text[:start] + section + text[end:]
             text = text.replace('latest.update(distance: new.offset, viewport: new.viewportHeight - new.topInset - new.bottomInset)', 'latest.update(distance: new.offset, viewport: new.viewportHeight - new.topInset - new.bottomInset)\n      QAMetrics.recordsGeometry(offset: new.offset, height: new.viewportHeight, top: new.topInset, bottom: new.bottomInset, visible: latest.visible)')
             text = text.replace('private func changePage(_ next: Int) {', 'private func changePage(_ next: Int) {\n    QAMetrics.mark("page-request", ["next": next])')
             text = text.replace('.onChange(of: tab) { _, _ in stopVoiceForNavigation();', '.onChange(of: tab) { _, next in QAMetrics.mark("page-changed", ["next": next]); stopVoiceForNavigation();')

@@ -66,6 +66,7 @@ private struct SettingsHome: View {
 }
 
 struct SettingsRow: View {
+  @Environment(\.dynamicTypeSize) private var typeSize
   @ScaledMetric(relativeTo: .title3) private var symbolWidth = 28.0
   let title: String
   let detail: String
@@ -75,10 +76,13 @@ struct SettingsRow: View {
   }
   var body: some View {
     HStack(alignment: .center, spacing: 14) {
-      Image(systemName: symbol).font(.title3).foregroundStyle(settingsTint)
-        .frame(width: symbolWidth).accessibilityHidden(true)
+      if !typeSize.isAccessibilitySize {
+        Image(systemName: symbol).font(.title3).foregroundStyle(settingsTint)
+          .frame(width: symbolWidth).accessibilityHidden(true)
+      }
       VStack(alignment: .leading, spacing: 4) {
         Text(title).font(.body).foregroundStyle(.primary)
+          .fixedSize(horizontal: false, vertical: true)
         Text(detail).font(.caption).foregroundStyle(.secondary)
           .fixedSize(horizontal: false, vertical: true)
       }

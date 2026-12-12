@@ -17,6 +17,7 @@
           x:Name="PanelList"
           Background="Transparent"
           ItemsSource="{Binding Panels}"
+          SelectedItem="{Binding SelectedPanel, Mode=OneWay}"
           SelectionMode="Single"
           ItemContainerStyle="{StaticResource TormieListItem}"
           SelectionChanged="OnPanelSelectionChanged"
@@ -53,7 +54,6 @@
           ItemsSource="{Binding Items}"
           SelectionMode="Single"
           ItemContainerStyle="{StaticResource TormieListItem}"
-          SelectionChanged="OnItemSelectionChanged"
           AutomationProperties.AutomationId="Tormie.Spaces.Items"
           AutomationProperties.Name="Space items">
         <ListView.ItemTemplate>
@@ -77,9 +77,10 @@
                   Grid.Column="1"
                   x:Name="StatusBox"
                   Width="110"
-                  SelectedIndex="0"
-                  Tag="{Binding}"
-                  SelectionChanged="OnStatusChanged"
+                  IsEnabled="{Binding CanEditStatus}"
+                  SelectedValuePath="Content"
+                  SelectedValue="{Binding PendingStatus, Mode=TwoWay}"
+                  AutomationProperties.Name="Item status"
                   AutomationProperties.AutomationId="Tormie.Spaces.Status">
                 <!-- The service stores exactly these states; any other value is rejected. -->
                 <ComboBoxItem Content="open" AutomationProperties.AutomationId="Tormie.Spaces.StatusOption" />
@@ -90,6 +91,7 @@
               <Button
                   Grid.Column="2"
                   Content="Save status"
+                  IsEnabled="{Binding CanEditStatus}"
                   Style="{StaticResource TormieQuietButton}"
                   Tag="{Binding}"
                   Click="OnUpdateStatusClick"
@@ -103,29 +105,39 @@
       <StackPanel Grid.Row="2" Spacing="8">
         <TextBox
             x:Name="NewTitleBox"
+            IsEnabled="{Binding HasPanel}"
+            Text="{Binding Draft.Title, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
             Style="{StaticResource TormieField}"
             PlaceholderText="Item title"
             AutomationProperties.AutomationId="Tormie.Spaces.NewTitle"
             AutomationProperties.Name="New item title" />
         <TextBox
             x:Name="NewTextBox"
+            IsEnabled="{Binding HasPanel}"
+            Text="{Binding Draft.Text, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
             Style="{StaticResource TormieField}"
             PlaceholderText="Item text"
             AutomationProperties.AutomationId="Tormie.Spaces.NewText"
             AutomationProperties.Name="New item text" />
-        <StackPanel Orientation="Horizontal" Spacing="10">
+        <Grid ColumnSpacing="10">
+          <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="Auto" />
+            <ColumnDefinition Width="*" />
+          </Grid.ColumnDefinitions>
           <Button
               Content="Add item"
               Style="{StaticResource TormiePrimaryButton}"
-              Click="OnAddItemClick"
+              IsEnabled="{Binding HasPanel}"
+              Command="{Binding CreateItemCommand}"
               AutomationProperties.AutomationId="Tormie.Spaces.AddItem"
               AutomationProperties.Name="Add item to the space" />
           <TextBlock
+              Grid.Column="1" AutomationProperties.LiveSetting="Polite"
               Text="{Binding StatusText}"
               Style="{StaticResource TormieMetaText}"
               VerticalAlignment="Center"
               AutomationProperties.AutomationId="Tormie.Spaces.PageStatus" />
-        </StackPanel>
+        </Grid>
       </StackPanel>
     </Grid>
   </Grid>

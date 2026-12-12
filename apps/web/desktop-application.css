@@ -889,28 +889,49 @@
 .desktop-filter-bar :is(button,summary,input):focus-visible { outline:2px solid var(--desktop-focus); outline-offset:2px; }
 @media (max-width:600px) {
   .desktop-date-filter > summary,.desktop-filter-bar [data-ask-note-search] { min-height:40px; }
-  .desktop-filter-bar .desktop-search-context { order:1; flex-basis:100%; padding-block:3px; }
   .desktop-filter-bar [data-ask-note-search] { margin-inline-start:auto; }
 }
 :is(#app,#application).common-desktop-root .desktop-search-context {
   display:flex;
   align-items:baseline;
-  flex-wrap:wrap;
-  gap:2px 8px;
+  gap:8px;
   padding:8px 0;
   font-size:13px;
-  overflow-wrap:anywhere;
 }
-:is(#app,#application).common-desktop-root .desktop-search-context span { color:var(--desktop-muted); }
+:is(#app,#application).common-desktop-root .desktop-search-context strong { flex-shrink:0; max-width:100%; }
+:is(#app,#application).common-desktop-root .desktop-search-context span {
+  overflow:hidden;
+  text-overflow:ellipsis;
+  white-space:nowrap;
+  color:var(--secondary);
+}
 :is(#app,#application).common-desktop-root [data-search-pending] .no-records {
   visibility:hidden;
 }
-:is(#app,#application).common-desktop-root .no-records { color:var(--secondary); }
+:is(#app,#application).common-desktop-root .no-records {
+  min-width:0;
+  overflow-wrap:anywhere;
+  text-align:center;
+  color:var(--secondary);
+  line-height:1.55;
+}
+:is(#app,#application).common-desktop-root .no-records p { margin:0 0 12px; }
+:is(#app,#application).common-desktop-root .no-records [role=status] {
+  display:-webkit-box;
+  -webkit-line-clamp:3;
+  -webkit-box-orient:vertical;
+  overflow:hidden;
+  margin-block-end:4px;
+  font-size:15px;
+  font-weight:550;
+  color:var(--ink);
+}
 :is(#app,#application).common-desktop-root .records-list[data-pending-scope] { opacity:.5; }
 :is(#app,#application).common-desktop-root .no-records [data-empty-clear] {
-  min-height:32px;
-  padding:4px 10px;
-  border-radius:6px;
+  min-height:36px;
+  padding:4px 12px;
+  border:0;
+  border-radius:8px;
   color:var(--accent);
   background:var(--accent-light);
 }
@@ -1247,11 +1268,11 @@
 
 ::highlight(tormie-notes-search) {
   background-color:#ecf0c8;
-  color:inherit;
+  color:#303a25;
 }
 :is(#app,#application).common-desktop-root .record-tag {
-  background:#e2ece0;
-  color:#365b46;
+  background:var(--accent-light);
+  color:var(--accent);
   border-radius:3px;
 }
 

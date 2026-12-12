@@ -32,6 +32,7 @@ struct WatchCaptureFace: View {
   private let dimmed = false
   #endif
   @Environment(\.dynamicTypeSize) private var typeSize
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
   var body: some View {
     VStack(spacing: 8) {
       if state.mode == .recording {
@@ -110,8 +111,13 @@ struct WatchCaptureFace: View {
           captionPanel(lines: 1)
         }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
       } else if !dimmed {
-        WatchLevelMeter(level: state.level).frame(height: 16)
-          .frame(maxWidth: .infinity, maxHeight: .infinity).accessibilityHidden(true)
+        Group {
+          if reduceMotion {
+            Image(systemName: "waveform").font(.title2).foregroundStyle(WatchPalette.sage)
+          } else {
+            WatchLevelMeter(level: state.level).frame(height: 16)
+          }
+        }.frame(maxWidth: .infinity, maxHeight: .infinity).accessibilityHidden(true)
       }
     case .saving:
       ProgressView().tint(WatchPalette.sage)
@@ -141,8 +147,8 @@ struct WatchCaptureFace: View {
         HStack(alignment: .top, spacing: 6) {
           captionWords(lines: lines)
           Image(systemName: "arrow.clockwise").font(.caption2).foregroundStyle(WatchPalette.sage).accessibilityHidden(true)
-        }.contentShape(Rectangle())
-      }.buttonStyle(.plain).frame(minHeight: 44).fixedSize(horizontal: false, vertical: true)
+        }.frame(maxWidth: .infinity, minHeight: 44).contentShape(Rectangle())
+      }.buttonStyle(.plain).fixedSize(horizontal: false, vertical: true)
         .accessibilityIdentifier("watch-retry-text")
         .accessibilityLabel("Retry live text. " + (state.caption.isEmpty ? "Live text paused." : WatchCaptionPreview.tail(state.caption)))
         .accessibilityHint("Original audio is still recording.").privacySensitive()
@@ -166,6 +172,7 @@ struct WatchCaptureFace: View {
     case .recording:
       WatchPill("Finish", symbol: "stop.fill", style: .finish, action: primary)
         .accessibilityIdentifier("watch-finish")
+        .accessibilityHint("Saves the original audio on this Watch.")
     case .saved, .interrupted:
       WatchPill("Record again", style: .primary, action: primary).accessibilityIdentifier("watch-record-again")
     case .recovery: WatchPill("Try saving again", style: .primary, action: primary)
@@ -192,9 +199,10 @@ struct WatchPill: View {
   var body: some View {
     Button(action: action) {
       HStack(spacing: 7) {
-        if let symbol { Image(systemName: symbol).font(.caption) }
+        if let symbol { Image(systemName: symbol).font(.caption).accessibilityHidden(true) }
         Text(label).font(.body.weight(.semibold)).multilineTextAlignment(.center)
-      }.frame(maxWidth: .infinity, minHeight: 44).contentShape(Capsule())
+          .fixedSize(horizontal: false, vertical: true)
+      }.padding(.horizontal, 6).frame(maxWidth: .infinity, minHeight: 44).contentShape(Rectangle())
         .foregroundStyle(style == .primary ? .black : style == .finish ? Color(red: 1, green: 0.73, blue: 0.7) : .white)
         .background(style == .primary ? WatchPalette.sage : style == .finish ? Color(red: 0.3, green: 0.13, blue: 0.12) : WatchPalette.surface, in: Capsule())
     }.buttonStyle(.plain)

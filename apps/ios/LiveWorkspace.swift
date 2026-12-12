@@ -67,21 +67,53 @@ struct TormieSearchBar: View {
   var identifier: String
   var background: Color = Color(uiColor: .systemGroupedBackground)
 
+  @FocusState private var focused: Bool
+
   var body: some View {
-    HStack(spacing: 10) {
-      Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+    TormieSearchField(prompt: prompt, query: $query, identifier: identifier, focused: $focused)
+      .onSubmit { focused = false }
+      .padding(.horizontal, 16).padding(.vertical, 8)
+      .background(background)
+  }
+}
+
+/// Keep the field mounted while clearing a search so typing can resume immediately.
+struct TormieSearchField: View {
+  let prompt: String
+  @Binding var query: String
+  let identifier: String
+  let focused: FocusState<Bool>.Binding
+  var clearIdentifier: String? = nil
+  private var shape: RoundedRectangle { .init(cornerRadius: 16, style: .continuous) }
+
+  var body: some View {
+    HStack(spacing: 8) {
+      Image(systemName: "magnifyingglass").font(.body.weight(.medium))
+        .foregroundStyle(.secondary).accessibilityHidden(true)
       TextField(prompt, text: $query)
+        .focused(focused).submitLabel(.search)
         .textInputAutocapitalization(.never).autocorrectionDisabled()
+        .frame(minHeight: 44)
         .accessibilityIdentifier(identifier)
       if !query.isEmpty {
-        Button { query = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary) }
-          .accessibilityLabel("Clear search").frame(minWidth: 44, minHeight: 44)
+        Button {
+          query = ""
+          focused.wrappedValue = true
+        } label: {
+          Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+            .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+        }.buttonStyle(.plain)
+          .accessibilityLabel("Clear search")
+          .accessibilityIdentifier(clearIdentifier ?? identifier + "-clear")
       }
     }
-    .padding(.horizontal, 14).frame(minHeight: 50)
-    .background(Color(uiColor: .secondarySystemBackground), in: Capsule())
-    .padding(.horizontal, 16).padding(.vertical, 8)
-    .background(background)
+    .padding(.leading, 14).padding(.trailing, query.isEmpty ? 14 : 2)
+    .frame(minHeight: 48)
+    .background(livePaper, in: shape)
+    .overlay {
+      shape.strokeBorder(focused.wrappedValue ? liveGreen : Color.secondary.opacity(0.28),
+        lineWidth: focused.wrappedValue ? 1.5 : 1).allowsHitTesting(false)
+    }
   }
 }
 
@@ -132,8 +164,10 @@ struct WorkspaceStateView: View {
         Text(message).font(compact ? .footnote : .body).foregroundStyle(.secondary)
       }
       if let actionTitle, let action {
-        Button(actionTitle, action: action).font(.body.weight(.semibold)).foregroundStyle(liveGreen)
-          .frame(minHeight: 44).buttonStyle(TormiePressStyle())
+        Button(action: action) {
+          Text(actionTitle).font(.body.weight(.semibold)).foregroundStyle(liveGreen)
+            .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+        }.buttonStyle(TormiePressStyle())
       }
     }.multilineTextAlignment(compact ? .leading : .center).fixedSize(horizontal: false, vertical: true)
   }

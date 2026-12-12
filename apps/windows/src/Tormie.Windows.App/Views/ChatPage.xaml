@@ -42,7 +42,8 @@
         <ListView.ItemTemplate>
           <DataTemplate>
             <StackPanel Spacing="2">
-              <TextBlock Text="{Binding Title}" Style="{StaticResource TormieBodyText}" TextTrimming="CharacterEllipsis" />
+              <TextBlock Text="{Binding Title}" Style="{StaticResource TormieBodyText}" MaxLines="2"
+                  TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="{Binding Title}" />
               <TextBlock Text="{Binding UpdatedAt}" Style="{StaticResource TormieMetaText}" />
             </StackPanel>
           </DataTemplate>
@@ -131,6 +132,7 @@
                     FontWeight="SemiBold" AutomationProperties.AutomationId="Tormie.Chat.MessageRole" />
                 <TextBlock
                     Text="{Binding Text}"
+                    IsTextSelectionEnabled="True"
                     Style="{StaticResource TormieBodyText}"
                     AutomationProperties.AutomationId="Tormie.Chat.MessageText" />
                 <TextBlock Text="{Binding TimeText}" Style="{StaticResource TormieMetaText}" />
@@ -177,7 +179,12 @@
           BorderThickness="0,1,0,0"
           Padding="24,12,24,16">
         <StackPanel Spacing="8" MaxWidth="712">
-          <StackPanel Spacing="4" Visibility="{Binding HasReferences, Converter={StaticResource BooleanVisibility}}">
+          <TextBlock x:Name="ThreadStatus" Text="{Binding StatusText}" Visibility="Collapsed"
+              Style="{StaticResource TormieMetaText}" AutomationProperties.LiveSetting="Polite"
+              AutomationProperties.AutomationId="Tormie.Chat.ThreadStatus" />
+          <ScrollViewer MaxHeight="140" VerticalScrollBarVisibility="Auto" HorizontalScrollMode="Disabled"
+              Visibility="{Binding HasReferences, Converter={StaticResource BooleanVisibility}}">
+          <StackPanel Spacing="4">
             <TextBlock Text="Unsent references" Style="{StaticResource TormieMetaText}" />
             <ItemsControl ItemsSource="{Binding References}" AutomationProperties.AutomationId="Tormie.Chat.ReferenceChips">
               <ItemsControl.ItemTemplate>
@@ -196,6 +203,8 @@
                       </Grid.ColumnDefinitions>
                       <TextBlock
                           FontSize="12"
+                          TextWrapping="Wrap" MaxLines="3"
+                          ToolTipService.ToolTip="{Binding Quote}"
                           TextTrimming="CharacterEllipsis"
                           VerticalAlignment="Center"
                           Foreground="{ThemeResource TormieTextBrush}"
@@ -220,6 +229,7 @@
               </ItemsControl.ItemTemplate>
             </ItemsControl>
           </StackPanel>
+          </ScrollViewer>
 
           <TextBox
               x:Name="Composer"

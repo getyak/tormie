@@ -15,6 +15,11 @@
 
   <ItemGroup>
     <ProjectReference Include="..\Tormie.Windows.Core\Tormie.Windows.Core.csproj" />
+    <!-- Exercise the same platform-independent editor logic used by the WinUI window. -->
+    <Compile Include="..\Tormie.Windows.App\Infrastructure\ObservableObject.cs" Link="App\ObservableObject.cs" />
+    <Compile Include="..\Tormie.Windows.App\Infrastructure\AsyncRelayCommand.cs" Link="App\AsyncRelayCommand.cs" />
+    <Compile Include="..\Tormie.Windows.App\ViewModels\SpacesViewModel.cs" Link="App\SpacesViewModel.cs" />
+    <Compile Include="..\Tormie.Windows.App\ViewModels\QuickCaptureViewModel.cs" Link="App\QuickCaptureViewModel.cs" />
   </ItemGroup>
 
 </Project>

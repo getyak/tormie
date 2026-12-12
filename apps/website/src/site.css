@@ -36,6 +36,14 @@ textarea,
 summary {
   outline-offset: 6px;
 }
+a:focus-visible,
+button:focus-visible,
+summary:focus-visible,
+input:focus-visible,
+textarea:focus-visible {
+  outline: 2px solid var(--green);
+  outline-offset: 3px;
+}
 button {
   color: inherit;
   cursor: pointer;
@@ -1098,7 +1106,7 @@ em {
 .access-copy > p:last-child {
   font-size: 13px;
   line-height: 1.8;
-  color: #748863;
+  color: #455a3d;
 }
 .access-form {
   position: relative;
@@ -1106,7 +1114,8 @@ em {
   padding-bottom: 25px;
 }
 .access-form > label:first-child {
-  font-size: 9px;
+  font-size: 13px;
+  font-weight: 550;
   letter-spacing: 0.06em;
   display: block;
   margin-bottom: 12px;
@@ -1129,7 +1138,7 @@ em {
   padding: 10px 0;
 }
 .email-field input::placeholder {
-  color: #93a482;
+  color: #536547;
 }
 .email-field button {
   background: #2e4c38;
@@ -1155,15 +1164,16 @@ em {
   gap: 9px;
   align-items: flex-start;
   margin-top: 19px;
-  font-size: 9px;
-  line-height: 1.8;
-  color: #4e633e;
+  font-size: 13px;
+  line-height: 1.6;
+  color: #394c31;
+  cursor: pointer;
 }
 .consent-label input {
   accent-color: #42623f;
-  width: 13px;
-  height: 13px;
-  margin: 2px 0;
+  width: 18px;
+  height: 18px;
+  margin: 1px 0;
   flex: none;
 }
 .consent-label a {
@@ -1172,7 +1182,7 @@ em {
   white-space: nowrap;
 }
 .form-note {
-  font-size: 8px;
+  font-size: 12px;
   line-height: 1.8;
   color: #526641;
   margin-top: 11px;
@@ -1202,8 +1212,8 @@ em {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  color: #82946e;
-  font-size: 9px;
+  color: #4e6243;
+  font-size: 12px;
 }
 .access-bottom svg {
   height: 45px;
@@ -1225,19 +1235,25 @@ em {
   color: #8a9e72;
 }
 .footer > span {
-  font-size: 9px;
-  color: #939d86;
+  font-size: 12px;
+  color: #53634e;
   margin-right: auto;
 }
 .footer > div {
   display: flex;
   flex-wrap: wrap;
-  gap: 30px;
-  font-size: 9px;
-  color: #7c8e6c;
+  gap: 4px 24px;
+  align-items: center;
+  font-size: 13px;
+  color: #344a30;
+}
+.footer > div > a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
 }
 .footer > div > span {
-  color: #9da68f;
+  color: #53634e;
 }
 .source-dialog {
   max-width: 540px;
@@ -1392,9 +1408,6 @@ em {
   .email-field button {
     padding: 13px 17px;
     gap: 12px;
-  }
-  .email-field button > span:first-child {
-    font-size: 10px;
   }
   .footer > div {
     gap: 18px;
@@ -1808,15 +1821,10 @@ em {
     gap: 14px;
   }
   .consent-label {
-    font-size: 9px;
     max-width: 390px;
-  }
-  .form-note {
-    font-size: 8px;
   }
   .access-bottom {
     margin-top: 30px;
-    font-size: 8px;
     gap: 15px;
     line-height: 1.6;
   }
@@ -1832,15 +1840,13 @@ em {
     font-size: 25px;
   }
   .footer > span {
-    font-size: 8px;
     margin-left: auto;
     margin-right: 0;
   }
   .footer > div {
     width: 100%;
-    font-size: 8px;
-    justify-content: space-between;
-    gap: 10px;
+    justify-content: flex-start;
+    gap: 0 18px;
   }
   .source-dialog {
     padding: 23px;
@@ -1850,6 +1856,21 @@ em {
   }
   .source-dialog > p {
     font-size: 15px;
+  }
+}
+@media (max-width: 480px) {
+  .email-field {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 16px;
+    padding-bottom: 0;
+    border: 0;
+  }
+  .email-field input {
+    border-bottom: 1px solid #728763;
+  }
+  .email-field button {
+    font-size: 13px;
   }
 }
 @media (max-width: 359px) {
@@ -1879,13 +1900,6 @@ em {
   .principles-companion {
     width: 105px;
     right: -8px;
-  }
-  .email-field button > span:first-child {
-    display: none;
-  }
-  .email-field button {
-    min-width: 44px;
-    padding: 12px;
   }
   .access-copy h2 {
     font-size: 57px;
@@ -1921,14 +1935,6 @@ body.motion-paused .waveform i {
   }
 }
 
-.consent-label {
-  font-size: 11px;
-  color: #4e633e;
-}
-.form-note {
-  font-size: 10px;
-  color: #526641;
-}
 .demo-disclosure {
   font-size: 10px;
 }
@@ -1944,12 +1950,6 @@ body.motion-paused .waveform i {
   }
   .principles-list details p {
     font-size: 13px;
-  }
-  .consent-label {
-    font-size: 11px;
-  }
-  .form-note {
-    font-size: 10px;
   }
   .demo-disclosure {
     font-size: 10px;
