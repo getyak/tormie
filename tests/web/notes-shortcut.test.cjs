@@ -13,7 +13,7 @@ async function notes(t,width=1440){
  await f.page.getByRole('region',{name:'Saved notes'}).locator('[data-record]').first().waitFor();
  return f;
 }
-for(const width of [1440,390])test(`Notes search hint, mouse and keyboard preserve writing at ${width}px`,async t=>{
+for(const width of [1440,390,375])test(`Notes search hint, mouse and keyboard preserve writing at ${width}px`,async t=>{
  const {page,calls}=await notes(t,width);
  const search=page.getByRole('searchbox',{name:'Search Notes',exact:true});
  const capture=page.getByRole('textbox',{name:'New record',exact:true});

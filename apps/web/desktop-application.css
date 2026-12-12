@@ -1368,6 +1368,9 @@
 }
 :is(#app,#application).common-desktop-root :is(.desktop-writing-ai[hidden],.desktop-notes-search[data-search-active] + .desktop-writing-ai) { display:none; }
 @container note-column (max-width:360px) {
+  /* Keep the same toolbar height when filtering hides Ask Tormie. */
+  :is(#app,#application).common-desktop-root .desktop-search-field { min-height:40px; }
+  :is(#app,#application).common-desktop-root .desktop-notes-search { min-width:4rem; }
   :is(#app,#application).common-desktop-root .desktop-writing-ai {
     min-width:40px;
     min-height:40px;
