@@ -154,3 +154,15 @@ Terminal-capable third-party Agents use the portable Skill and JSON help/schema.
 For isolated account acceptance, launch a separate bundle with explicit `TORMIE_PROTO_DATA`, `TORMIE_SERVICE_URL` and a unique `TORMIE_SESSION_NAMESPACE`. The namespace changes only the app-session Keychain key, leaving the ordinary signed-in account intact. Do not copy a private account cache or alter global preserved defaults for a test.
 
 For an isolated Claude executor, the host projects only allowlisted authentication/model environment values from the selected vendor user settings, preserving explicit process overrides. A legacy stored API key is a fallback only when no auth override is present. It never imports vendor hooks, MCP servers, helper commands, global instructions or project history. Missing/invalid configuration remains unavailable rather than changing accounts.
+
+### Mac chat and ACP
+
+Shared conversations with Mac responders use ACP v1 over stdio. The host keys an active session by service, owner, conversation and responder. Older services without a conversation ID use the task ID. A fresh session receives only the admitted turn and its approved history. All tool rounds in the turn share it. The account service owns continuity across turns, including revocation and source checks. Changing workspace, cancellation and completion retire the child. Never replay a failed prompt automatically.
+
+The bundled adapter runs the installed Codex and Claude CLIs or isolated Pi RPC behind ACP. It receives its launch profile on a private pipe, with no account bearer token. The parent owns tool discovery, approvals and source validation. New services advertise a lightweight renewal check. Earlier releases use discovery to validate the same lease. Tormie cloud and local non-shared workflows keep their existing execution paths.
+
+Connect Agent opens a separate temporary ACP v1 session over stdio. No Tormie draft, account history, note references or MCP servers are attached. The client declines tool permission requests and offers no file or terminal methods. A local executable still has the OS access of the signed-in Mac user and can use its own credentials, provider, tools and storage. Only connect trusted programs.
+
+The native confirmation binds the launch to the resolved path. The curated Codex and Claude Code entries use pinned lockfiles from the ACP Registry packages with npm lifecycle scripts disabled. Installed adapters are detected separately from native CLIs. Other Agent accepts a standalone executable with no arguments. Closing the chat, stopping a request or changing workspace ends the session. Tormie does not save these turns to the account.
+
+Run `node --test apps/macos-prototype/tests/acp-client.test.mjs` for the synthetic protocol tests.

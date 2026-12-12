@@ -408,6 +408,7 @@ export function WorkspaceDelivery({ drafts, request, getIdentity, supportsTypedR
     });
     ensure(bound);notify(bound,{type:'queued',item});return item;
   }
+  const deniedAI = item => item.kind==='message' && item.status==='failed' && item.error?.code==='ai_consent_required';
   function deliveryLane(item) {
     if (item.kind === 'record') return 'record';
     const context = item.body.card_context;
@@ -423,7 +424,7 @@ export function WorkspaceDelivery({ drafts, request, getIdentity, supportsTypedR
       const lanes = new Set();
       let retry;
       for(const item of state.items){
-        if (item.kind !== 'message' || item.status === 'withdrawn') continue;
+        if (item.kind !== 'message' || item.status === 'withdrawn' || deniedAI(item)) continue;
         const lane = deliveryLane(item);
         if (lanes.has(lane)) continue;
         lanes.add(lane);
@@ -455,6 +456,9 @@ export function WorkspaceDelivery({ drafts, request, getIdentity, supportsTypedR
           try {
             const claimed = await update(bound, id, value => {
               if (!current(bound) || controller.signal.aborted || value.status === 'withdrawn' || value.stage === 'transcription_review') return;
+              // A rejected AI request was never admitted. Keep it for explicit retry
+              // without blocking a later question or replaying it after consent.
+              if (deniedAI(value)) return;
               if (value.retryAt > Date.now() || value.status === 'failed' && (value.error?.permanent || value.manualRetry)) {
                 blocked = value.kind === 'message';
                 return;

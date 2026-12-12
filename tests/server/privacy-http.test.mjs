@@ -124,3 +124,24 @@ test('trusted Cloudflare clients keep independent authentication rate buckets on
  const limited=await login('198.51.100.7');assert.equal(limited.status,429);await limited.arrayBuffer();
  const peer=await login('198.51.100.8');assert.equal(peer.status,401);await peer.arrayBuffer();
 });
+
+test('chat consent survives model upgrades but does not change voice or authorize new recipients',async t=>{
+ const {app,user,peer,request}=await fixture(t);
+ const privacy=app.store.privacy;
+ const first=privacy.read(user.id);
+ const grant={ai_processing:true,ai_only:true,voice_transcription:false,disclosure_version:first.disclosure.version};
+ assert.equal((await request('/privacy',{method:'PUT',body:grant})).status,200);
+ app.config.ai.model='synthetic-upgrade';
+ const upgraded=privacy.read(user.id);
+ assert.notEqual(upgraded.disclosure.version,first.disclosure.version);
+ assert.equal(upgraded.ai_processing,true);
+ assert.equal(privacy.read(peer.id).ai_processing,false);
+ assert.throws(()=>privacy.requireRun(user.id,{privacy_disclosure_version:first.disclosure.version}),{code:'privacy_request_expired'});
+ privacy.update(user.id,{ai_processing:false,voice_transcription:true,disclosure_version:upgraded.disclosure.version});
+ assert.equal((await request('/privacy',{method:'PUT',body:{...grant,disclosure_version:upgraded.disclosure.version}})).status,409);
+ assert.equal(privacy.read(user.id).voice_transcription,true);
+ assert.equal(privacy.read(user.id).ai_processing,false);
+ privacy.update(user.id,{...grant,voice_transcription:true,disclosure_version:upgraded.disclosure.version});
+ app.config.ai.base_url='https://different-provider.invalid';
+ assert.equal(privacy.read(user.id).ai_processing,false);
+});

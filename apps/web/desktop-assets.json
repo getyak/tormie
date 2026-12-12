@@ -12,6 +12,7 @@
   "account-settings.mjs",
   "agent-identity.mjs",
   "agent-markdown-panel.mjs",
+  "agent-switcher.mjs",
   "agent-workspace.css",
   "agent-workspace.mjs",
   "api.mjs",

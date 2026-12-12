@@ -50,7 +50,7 @@ function accountErasurePlan(db) {
 const admittedOriginals = `SELECT f.id FROM main.account_deletion_files f
   JOIN main.account_deletions d ON d.id=f.id WHERE NOT EXISTS (SELECT 1 FROM main.users u WHERE u.id=f.id)`;
 
-// Consent belongs to the account and the exact configured disclosure, never to
+// Consent belongs to the account and the disclosed processing scope, never to
 // a device preference or a scoped agent token. Reading/updating it dispatches no work.
 export class AccountPrivacy {
  #originalCleanupAfter = '';
@@ -59,6 +59,10 @@ export class AccountPrivacy {
   store.db.exec(`CREATE TABLE IF NOT EXISTS account_privacy(user_id TEXT PRIMARY KEY REFERENCES users(id),ai_processing INTEGER NOT NULL DEFAULT 0,voice_transcription INTEGER NOT NULL DEFAULT 0,disclosure_version TEXT NOT NULL,updated_at TEXT NOT NULL);
    CREATE TABLE IF NOT EXISTS account_deletions(id TEXT PRIMARY KEY,deleted_at TEXT NOT NULL);
    CREATE TABLE IF NOT EXISTS account_deletion_files(id TEXT PRIMARY KEY);`);
+  // Upgrade only verified legacy choices. Unknown old terms cannot be reconstructed.
+  const current=this.disclosure();
+  store.db.prepare('UPDATE account_privacy SET disclosure_version=? WHERE disclosure_version=?')
+    .run(this.consentScope(current),current.version);
   for (const {id} of store.db.prepare('SELECT d.id FROM main.account_deletions d JOIN main.users u ON u.id=d.id').all()) this.#eraseRows(id);
   this.cleanupDeletedOriginals();
  }
@@ -75,19 +79,30 @@ export class AccountPrivacy {
   }
   return {...value,version:sha(JSON.stringify(value)).slice(0,24)};
  }
+ consentScope(disclosure){
+  // Exact disclosure versions still fence in-flight requests and stale permission forms.
+  // Hosted model routers can change the recipient when the model changes.
+  const {version,ai,...rest}=disclosure;
+  const model=this.config.ai.provider==='openrouter' ? ai.model : null;
+  return 'scope:'+sha(JSON.stringify({...rest,ai:{...ai,model},provider:this.config.ai.provider,
+    host:this.config.ai.base_url ? new URL(this.config.ai.base_url).hostname : null})).slice(0,24);
+ }
  read(user){
   this.store.publicUser(user);
   const disclosure=this.disclosure(),row=this.store.db.prepare('SELECT * FROM account_privacy WHERE user_id=?').get(user);
-  const current=row?.disclosure_version===disclosure.version;
+  const matches=value=>row?.disclosure_version===value.version || row?.disclosure_version===this.consentScope(value);
+  const current=matches(disclosure);
   // Only the AI terms changed. Honor an unchanged, previously approved voice disclosure.
-  const voiceCurrent=current || (disclosure.ai.image_tools && row?.disclosure_version===this.disclosure({legacyImages:true}).version);
+  const voiceCurrent=current || (disclosure.ai.image_tools && matches(this.disclosure({legacyImages:true})));
   return {user_id:user,ai_processing:current&&!!row.ai_processing,voice_transcription:!!voiceCurrent&&!!row?.voice_transcription,updated_at:row?.updated_at||null,disclosure};
  }
  update(user,input){
   this.assertOpen(user);
   if(typeof input.ai_processing!=='boolean'||typeof input.voice_transcription!=='boolean')fail(400,'invalid_privacy','Choose both processing permissions explicitly.');
   const previous=this.read(user);const disclosure=this.disclosure();if((input.ai_processing||input.voice_transcription)&&input.disclosure_version!==disclosure.version)fail(409,'privacy_disclosure_changed','Review the current processing disclosure before allowing access.');
-  this.store.db.prepare('INSERT INTO account_privacy VALUES(?,?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET ai_processing=excluded.ai_processing,voice_transcription=excluded.voice_transcription,disclosure_version=excluded.disclosure_version,updated_at=excluded.updated_at').run(user,input.ai_processing?1:0,input.voice_transcription?1:0,disclosure.version,new Date().toISOString());this.onRevoke?.(user,{ai:previous.ai_processing&&!input.ai_processing,voice:previous.voice_transcription&&!input.voice_transcription});return this.read(user);
+  if(input.ai_only===true && input.voice_transcription!==previous.voice_transcription)
+   fail(409,'privacy_disclosure_changed','Your audio permission changed. Review the current permissions.');
+  this.store.db.prepare('INSERT INTO account_privacy VALUES(?,?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET ai_processing=excluded.ai_processing,voice_transcription=excluded.voice_transcription,disclosure_version=excluded.disclosure_version,updated_at=excluded.updated_at').run(user,input.ai_processing?1:0,input.voice_transcription?1:0,this.consentScope(disclosure),new Date().toISOString());this.onRevoke?.(user,{ai:previous.ai_processing&&!input.ai_processing,voice:previous.voice_transcription&&!input.voice_transcription});return this.read(user);
  }
  assertOpen(user){this.store.publicUser(user);if(this.deleting.has(user))fail(409,'account_deleting','Account deletion is in progress. Try again shortly.');}
  require(user,kind){this.assertOpen(user);const value=this.read(user);if(!value[kind])fail(403,kind==='ai_processing'?'ai_consent_required':'voice_consent_required',kind==='ai_processing'?'Review AI processing in Settings > Privacy before requesting a reply.':'Review audio transcription in Settings > Privacy before transcribing or using live captions.');}

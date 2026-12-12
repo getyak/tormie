@@ -91,6 +91,11 @@ test('Web and Mac Notes place browsing and edits share an account and open its o
   const { record: oldNote } = await call('/records', { method: 'POST', body: {
     text: 'Synthetic older Kyoto record.', meta: { capture_context: { place: { city: 'Kyoto' } } },
   } });
+  for (let index = 1; index <= 4; index++) {
+    await call('/records', { method: 'POST', body: {
+      text: 'Synthetic area note ' + index, meta: { capture_context: { place: { city: 'Riverton', district: 'North' } } },
+    } });
+  }
   const { places } = await call('/places/search?q=' + encodeURIComponent('京都駅'));
   await call('/records/' + record.id + '/places', { method: 'PUT', body: { role: 'captured', selection_token: places[0].selection_token } });
   await call('/records/' + record.id + '/places', { method: 'PUT', body: { role: 'mentioned', selection_token: places[0].selection_token } });
@@ -133,7 +138,10 @@ test('Web and Mac Notes place browsing and edits share an account and open its o
     await page.locator(host === 'web' ? '#authPassword' : '#auth-password').fill(credentials.password);
     await page.locator(host === 'web' ? '#authSubmit' : '#sign-in-form button[type="submit"]').click();
 
-    await page.locator('#sidebar-nav-places').click();
+    await page.locator('#sidebar-more-toggle').waitFor();
+    assert.equal(await page.locator('[data-desktop-route="places"]').isVisible(), false);
+    await page.locator('#sidebar-more-toggle').click();
+    await page.getByRole('menuitem', { name: 'Places', exact: true }).click();
     const panel = page.locator('.places-panel');
     const input = page.getByRole('searchbox', { name: 'Search saved places' });
     const station = panel.getByRole('button', { name: /Kyoto Station.*1 note/ });
@@ -150,6 +158,17 @@ test('Web and Mac Notes place browsing and edits share an account and open its o
     } else {
       await page.getByText('The basemap could not load.', { exact: false }).waitFor();
     }
+    const area = panel.getByRole('button', { name: /Riverton · North.*4 notes/ });
+    await area.waitFor();
+    await input.fill('Riverton');
+    await area.waitFor();
+    await page.locator('.places-style').waitFor({ state: 'hidden' });
+    assert.equal(await panel.locator('.places-row').count(), 1);
+    if (evidence) await page.screenshot({ path: join(evidence, host + '-area.png') });
+    await area.click();
+    assert.equal(await panel.locator('.places-note-row').count(), 4);
+    await panel.locator('.places-back').click();
+    await area.waitFor();
     await input.fill('Louvre');
     await panel.getByText('No saved places match this name.').waitFor();
     await input.fill('京都車站');
@@ -205,7 +224,7 @@ test('Web and Mac Notes place browsing and edits share an account and open its o
   assert.deepEqual(providerQueries, ['Observation Deck']);
   const saved = await call('/places');
   assert.ok(saved.places.find(place => place.label === 'Observation Deck').notes.some(note => note.id === oldNote.id && note.role === 'captured'));
-  assert.equal(saved.places.some(place => place.precision === 'area'), false);
+  assert.equal(saved.places.some(place => place.precision === 'area' && place.notes.some(note => note.id === oldNote.id)), false);
   assert.equal((await call('/records/' + oldNote.id)).record.version, 1);
 
   const [web] = pages;
@@ -213,7 +232,8 @@ test('Web and Mac Notes place browsing and edits share an account and open its o
   await web.locator('.shell[data-sidebar-mode="drawer"]').waitFor();
   const sidebarToggle = web.getByRole('button', { name: 'Toggle sidebar' });
   if (await sidebarToggle.getAttribute('aria-expanded') === 'false') await sidebarToggle.click();
-  await web.locator('#sidebar-nav-places').click();
+  await web.locator('#sidebar-more-toggle').click();
+  await web.getByRole('menuitem', { name: 'Places', exact: true }).click();
   const place = web.locator('.places-panel').getByRole('button', { name: /Observation Deck/ });
   await place.click();
   await web.locator('.places-panel').getByRole('heading', { name: 'Observation Deck' }).waitFor();

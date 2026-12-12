@@ -59,7 +59,7 @@ export function createMacWorkspaceTools({account,store,agent,run,workspace,signa
    return {content:[{type:'text',text:JSON.stringify(value)}],structuredContent:value};
   },
   bridge(broker){
-   return {async discover(){
+   return {async validateLease(){await validate();return broker.validateLease();},async discover(){
     await validate();
     const catalog=await broker.discover();
     if(catalog.tools.some(entry=>selected.has(entry.name)))throw invalid();

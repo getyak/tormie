@@ -1,3 +1,5 @@
+import {agentSwitcher} from './agent-switcher.mjs';
+import {validatePrivacy} from './account-privacy.mjs';
 import {agentPortrait} from './agent-identity.mjs';
 import {supportsImagePreview} from './api.mjs';
 import {replyExcerpt} from './reply-excerpt.mjs';
@@ -118,7 +120,7 @@ function normalizedSource(value) {
  * transport, Blob-capable WorkspaceDrafts and sharing. onOriginal receives
  * an exact source object {record_id,version,quote,...}. Opening/referencing never sends a message.
  */
-export function createAccountConversation({ root, request, readLocalChat, getIdentity, drafts, sharing = {}, onOriginal = () => {}, onSaved = () => {}, onAgentSpace = () => {}, media: suppliedMedia, readPastedImage, liveCaptions, target=null, onResolved=()=>{}, onInspect=null, onReviewContext=null, onReviewNoteEdit=null, onReviewNoteTarget=null, headerActions=null, contextBar=null, chatPage=false, source, onBack=null, onBackToMain=null, prepareContext=null, capabilities = {} } = {}) {
+export function createAccountConversation({ root, request, agentBridge, onManageLocalAgents, readLocalChat, getIdentity, drafts, sharing = {}, onOriginal = () => {}, onSaved = () => {}, onAgentSpace = () => {}, media: suppliedMedia, readPastedImage, liveCaptions, target=null, onResolved=()=>{}, onInspect=null, onReviewContext=null, onReviewNoteEdit=null, onReviewNoteTarget=null, headerActions=null, contextBar=null, chatPage=false, source, onBack=null, onBackToMain=null, prepareContext=null, capabilities = {} } = {}) {
   const macDiscussion=source==='macos'&&contextBar&&target?.kind==='card';
   const inlineTurns=chatPage||macDiscussion;
   const restoreBeforeHistory=!!prepareContext||macDiscussion&&!!target?.conversationID;
@@ -145,6 +147,7 @@ export function createAccountConversation({ root, request, readLocalChat, getIde
   const announcedRunStatuses = new Map();
   const requests = new Set(), urls = new Set(), deliveryURLs = new Set(), runTimers = new Map(), runs = new Map();
   const ui = {};
+  let permissionCard=null, aiAllowed=false;
   const messageMenuEvents = new AbortController();
   const chatKeyboard = createChatKeyboard({ onSend: () => runAction(send)(), canSend: () => !!ui.send && !ui.send.disabled });
   let unbindCaptureInput;
@@ -219,6 +222,15 @@ export function createAccountConversation({ root, request, readLocalChat, getIde
     const retainedMode = composer.prepared?.messageOnly === true;
     const available = canSendWithoutNotes() && (!composer.prepared || retainedMode);
     ui.send.disabled = blocked || (retainedMode && !available);
+    if (macComposer && ui.voice) {
+      const showVoice = captureBusy || !hasContent();
+      ui.voice.hidden = !showVoice;
+      ui.send.hidden = showVoice;
+    }
+    if(ui.switcher&&ui.replyAvailability&&!replyBlocksSend()){
+      ui.replyAvailability.hidden=!hasContent()||!ui.replyAvailability.textContent;
+      if(ui.replyOptions)ui.replyOptions.hidden=ui.replyAvailability.hidden;
+    }
     const sendLabel = retainedMode ? 'Send without Notes' : 'Send';
     ui.send.setAttribute('aria-label',sendLabel);
     ui.send.title=sendLabel;
@@ -333,7 +345,7 @@ export function createAccountConversation({ root, request, readLocalChat, getIde
     const height=ui.input.value?Math.min(ui.input.scrollHeight,Math.max(minimum,limit)):minimum;
     ui.input.style.height=height+'px';
   }
-  function edited() { composer.prepared = null;updateSend();resizeInput();saveDraft().then(()=>{ if(current()) announce('Draft kept on this device · not sent.',false,{quiet:true}); }).catch(error=>{if(current())announce(error.message,true);}); }
+  function edited() { dismissPermission();composer.prepared = null;updateSend();resizeInput();saveDraft().then(()=>{ if(current()) announce('Draft kept on this device · not sent.',false,{quiet:true}); }).catch(error=>{if(current())announce(error.message,true);}); }
   async function call(path, options = {}, owner = bound, token = epoch) {
     if (!current(owner,token)) throw problem('conversation_identity','The account changed. Reopen this conversation.');
     const controller = new AbortController(); requests.add(controller);
@@ -345,6 +357,8 @@ export function createAccountConversation({ root, request, readLocalChat, getIde
     } finally { requests.delete(controller); }
   }
   function clearWork() {
+    ui.switcher?.close();
+    dismissPermission();aiAllowed=false;
     closePreviousDraft(false);
     failedPage = null;
     foregroundPageSerial = null;
@@ -371,6 +385,7 @@ export function createAccountConversation({ root, request, readLocalChat, getIde
     return true;
   }
   const directVoice = !suppliedMedia && !!(chatPage || contextBar);
+  const macComposer = directVoice && source === 'macos';
   function captureChanged(items, details = {}) {
     const wasBusy = captureBusy;
     captureBusy = !!(details.recording || details.pendingPermission || details.pendingPaste); updateSendAvailability(); if(ui.attachmentsLabel){
@@ -478,6 +493,7 @@ export function createAccountConversation({ root, request, readLocalChat, getIde
   }
   const delivery = WorkspaceDelivery({ drafts, request, getIdentity, supportsTypedReplies:()=>capability('typed_replies')===true, onChange: event => {
     if (!current()) return;
+    if(event.item?.error?.code==='ai_consent_required')aiAllowed=false;
     if (event.type === 'saved') {
       try { onSaved(event.receipt, event.item); } catch {}
       if (event.item.kind === 'message' && ownsItem(event.item)) {
@@ -653,9 +669,11 @@ export function createAccountConversation({ root, request, readLocalChat, getIde
     ui.scroller.focus({preventScroll:true});updateJumpToLatest();
   }
   function mount() {
+    ui.switcher?.dispose();
     root.replaceChildren(); root.classList.add('account-conversation'); root.setAttribute('aria-label','Account conversation');
     root.toggleAttribute('data-mac-note-discussion',!!macDiscussion);
     root.classList.add('desktop-chat');
+    root.toggleAttribute('data-mac-composer',macComposer);
     const heading = node('header',undefined,'account-conversation-heading');
     ui.avatar = button('T',runAction(()=>onAgentSpace({agentID})), 'conversation-agent-avatar');ui.avatar.setAttribute('aria-label','Open Tormie Agent space');ui.avatar.title='Agent settings';
     if(onBack||onBackToMain){
@@ -751,7 +769,52 @@ export function createAccountConversation({ root, request, readLocalChat, getIde
       attachmentPanel.append(ui.mediaOptions);
     } else attachmentPanel.append(ui.live, ui.media);
     ui.attachments.append(ui.attachmentsLabel,attachmentPanel);
-    if (directVoice) ui.attachments.addEventListener('toggle', () => {
+    if (macComposer && attachmentPanel.showPopover) {
+      // Keep the native disclosure and tab order, but escape the scrollable editor.
+      attachmentPanel.popover = 'manual';
+      const place = () => {
+        if (!attachmentPanel.matches(':popover-open')) return;
+        const box = ui.attachmentsLabel.getBoundingClientRect();
+        attachmentPanel.style.left = Math.max(8, Math.min(box.left, innerWidth - attachmentPanel.offsetWidth - 8))+'px';
+        const editor = ui.fields.getBoundingClientRect();
+        const top = editor.top > 200 ? editor.top : box.top;
+        const above = top >= innerHeight - box.bottom;
+        attachmentPanel.style.maxHeight = Math.max(0,(above ? top : innerHeight-box.bottom)-16)+'px';
+        attachmentPanel.style.top = (above ? top-attachmentPanel.offsetHeight-8 : box.bottom+8)+'px';
+      };
+      ui.attachments.addEventListener('toggle', () => {
+        if (!attachmentPanel.isConnected) return;
+        attachmentPanel.togglePopover(ui.attachments.open);
+        place();
+      });
+      const resize = new ResizeObserver(place);
+      resize.observe(ui.form);
+      resize.observe(ui.attachmentsLabel);
+      resize.observe(attachmentPanel);
+      const signal = messageMenuEvents.signal;
+      signal.addEventListener('abort',()=>resize.disconnect(),{once:true});
+      window.addEventListener('resize',place,{signal});
+      ui.form.addEventListener('scroll',place,{signal});
+      const dismiss = event => {
+        if (ui.attachments.open && !ui.attachments.contains(event.target)) ui.attachments.open=false;
+      };
+      document.addEventListener('pointerdown',dismiss,{signal,capture:true});
+      document.addEventListener('focusin',event=>{
+        // WebKit focuses the containing dialog between pointerdown and click.
+        if (!event.target.contains(ui.attachments)) dismiss(event);
+      },{signal});
+      document.addEventListener('keydown',event=>{
+        if(event.key==='Escape' && ui.attachments.open && !event.isComposing && !event.defaultPrevented){
+          event.preventDefault();
+          event.stopPropagation();
+          ui.attachments.open=false;
+          ui.attachmentsLabel.focus();
+        }
+      },{signal,capture:true});
+      attachmentPanel.addEventListener('click',event=>{
+        if(event.target.closest('[data-media-action]')) ui.attachments.open=false;
+      });
+    } else if (directVoice) ui.attachments.addEventListener('toggle', () => {
       if (ui.attachments.open) attachmentPanel.scrollIntoView({block:'nearest'});
     });
     mountCapture();
@@ -816,7 +879,7 @@ export function createAccountConversation({ root, request, readLocalChat, getIde
       responderControl=node('span',undefined,'conversation-responder-control');
       ui.responderPicker=node('select',undefined,'conversation-responder');
       ui.responderPicker.setAttribute('aria-label','Choose responder');
-      ui.responderPicker.title='Choose a Harness';
+      ui.responderPicker.title='Choose Agent';
       ui.responderPicker.addEventListener('change',runAction(()=>{
         const contact=contacts.find(item=>item.id===ui.responderPicker.value);
         if(contact)return selectAgent(contact);
@@ -824,7 +887,10 @@ export function createAccountConversation({ root, request, readLocalChat, getIde
       ui.responderMark=node('span',undefined,'conversation-responder-mark');
       ui.responderMark.setAttribute('aria-hidden','true');
       responderControl.innerHTML=icon('down',12);
-      responderControl.prepend(ui.responderMark,ui.responderPicker);
+      if(source==='macos'&&agentBridge?.request&&agentBridge.authorize){
+        ui.switcher=agentSwitcher({root,bridge:agentBridge,current,select:selectAgent,manage:onManageLocalAgents,refresh:refreshContacts,report:announce});
+      }
+      responderControl.prepend(ui.responderMark,ui.switcher?.trigger||ui.responderPicker);
     }
     actions.append(ui.attachments,ui.emojiToggle,...(directVoice?[ui.voice]:[]),...(responderControl?[responderControl]:[]),
       ...(contextBar?[]:[options]),ui.send);
@@ -1244,7 +1310,15 @@ export function createAccountConversation({ root, request, readLocalChat, getIde
     citations.reconcile();
   }
   function renderSelection(){ui.selectBar.hidden=!selected.size;ui.selectionCount.textContent=selected.size?`${selected.size} selected`:'No messages selected';ui.copy.disabled=ui.share.disabled=!selected.size;}
-  async function copyMessages(items){if(!current())return;const value=items.map(message=>authorOf(message)+':\n'+textOf(message)).join('\n\n');try{await navigator.clipboard.writeText(value);if(current())announce('Selected words copied.');}catch{throw problem('conversation_copy','Copy did not finish. Select the visible message text and copy it.');}}
+  async function copyMessages(items){
+    if(!current())return;
+    const value=items.map(message=>authorOf(message)+':\n'+textOf(message)).join('\n\n');
+    try { await navigator.clipboard.writeText(value); }
+    catch { throw problem('conversation_copy','Copy did not finish. Select the visible message text and copy it.'); }
+    if(!current())return;
+    if(source==='macos')ui.activityAnnouncement.textContent='Selected words copied.';
+    else announce('Selected words copied.');
+  }
   const selectedMessages=()=>messages.filter(message=>selected.has(message.id));
   const copySelected=()=>copyMessages(selectedMessages());
   async function shareMessages(items){if(!current())return;if(!sharing.shareMessages)throw problem('conversation_share','Sharing is unavailable in this window.');const only=items.map(message=>Object.fromEntries(['id','role','text','created_at','agent_id','agent_name'].filter(key=>message[key]!==undefined).map(key=>[key,copy(message[key])])));await sharing.shareMessages(only,new Set(only.map(message=>message.id)));}
@@ -1408,6 +1482,33 @@ export function createAccountConversation({ root, request, readLocalChat, getIde
       row.append(sendFailure(item));
       return row;
     }
+    const retry = runAction(async()=>{
+      if(item.body.card_context&&ownsItem(item)&&needsDiscussionReceipt()){pendingNewDiscussion=item.id;updateSendAvailability();}
+      await delivery.retry(item.id);await delivery.flushMessages(item.id);
+    });
+    const keep = runAction(()=>{dismissPermission();return delivery.withdraw(item.id);});
+    const copyText = runAction(()=>copyMessages([{role:'user',text:queuedWords(item)}]));
+    if((source==='macos'||capability('privacy_consent')===true) && !savedRecovery && item.error?.code==='ai_consent_required'){
+      const details=node('details',undefined,'conversation-ai-permission');
+      const device=source==='macos'?'this Mac':'this device';
+      const label=withdrawn?'Kept on '+device+' · Not sent':'Not sent · AI permission required';
+      details.append(node('summary',label));
+      const inline=capability('privacy_consent')===true;
+      if(!inline)details.append(node('p','For AI replies, turn on “Allow AI processing” in Settings → Privacy and save permissions.'));
+      if(item.body.writing_draft || (target?.readWritingDraft && item.body.text.includes('用户正在输入过程中的文字如下：'))){
+        details.append(node('p','Retry includes the writing excerpt from your original request.'));
+      }
+      const actions=node('div');
+      const requestRetry=runAction(async()=>{
+        if(await askPermission(retry,{retry:true,messageOnly:!!item.restrictedMessage,writing:!!item.body.writing_draft}))await retry();
+      });
+      actions.append(button(inline?'Review & retry':'Retry',inline?requestRetry:retry));
+      if(failed)actions.append(button('Keep on '+device,keep));
+      actions.append(button('Copy message',copyText));
+      details.append(actions);
+      row.append(details);
+      return row;
+    }
     const status=node('div',undefined,'conversation-delivery-status');
     status.setAttribute('role','status');
     const summary = savedRecovery ? 'Message saved. Finish delivery on this device.'
@@ -1417,12 +1518,9 @@ export function createAccountConversation({ root, request, readLocalChat, getIde
     row.append(status);
     if(onReviewContext && ['card_context_changed','card_version_choice_required','context_revision_conflict','space_version_conflict'].includes(item.error?.code))row.append(button(item.error.code==='space_version_conflict'?'Review updated settings':'Review changed context',runAction(()=>onReviewContext(item))));
     if(onReviewNoteTarget && item.error?.code==='note_edit_target_changed')row.append(button('Review updated note',runAction(()=>onReviewNoteTarget(item))));
-    else row.append(button(withdrawn?'Resume unchanged delivery':item.error?.permanent?'Retry unchanged delivery':'Retry delivery',runAction(async()=>{
-      if(item.body.card_context&&ownsItem(item)&&needsDiscussionReceipt()){pendingNewDiscussion=item.id;updateSendAvailability();}
-      await delivery.retry(item.id);await delivery.flushMessages(item.id);
-    })));
-    if(failed)row.append(button('Stop retrying; keep originals',runAction(()=>delivery.withdraw(item.id))));
-    row.append(button('Copy retained words',runAction(()=>copyMessages([{role:'user',text:queuedWords(item)}]))));
+    else row.append(button(withdrawn?'Resume unchanged delivery':item.error?.permanent?'Retry unchanged delivery':'Retry delivery',retry));
+    if(failed)row.append(button('Stop retrying; keep originals',keep));
+    row.append(button('Copy retained words',copyText));
     return row;
   }
   function bindTools(){
@@ -1508,7 +1606,9 @@ export function createAccountConversation({ root, request, readLocalChat, getIde
       if(source==='macos'&&inlineTurns&&run.trigger_message_id&&!slot&&terminalReply(run))continue;
       const row=node('article',undefined,'message assistant partial-reply');row.dataset.runId=run.id;
       const retrying=activeRunActions.has(run.id)&&terminalReply(run);
-      const label={failed:'Reply interrupted. Your message is saved.',awaiting_approval:'Waiting for explicit tool approval',waiting_for_agent:'Waiting for the Agent',cancelled:'Reply cancelled'}[run.status]||'Reply in progress';
+      const failure=run.error?.code==='remote_agent_failed'&&run.error.message&&run.error.message!=='The delegated Agent could not finish this task.'
+        ?run.error.message:'Reply interrupted. Your message is saved.';
+      const label={failed:failure,awaiting_approval:'Waiting for explicit tool approval',waiting_for_agent:'Waiting for the Agent',cancelled:'Reply cancelled'}[run.status]||'Reply in progress';
       const status=retrying?'Retrying reply…':run.progressPaused?'Reply updates paused':label;
       const separateStatus=run===currentReply&&!cursor&&!target?.researchHistory&&!run.progressPaused&&run.status!=='awaiting_approval';
       if(!separateStatus&&slot&&announcedRunStatuses.get(run.id)!==status){announcedRunStatuses.set(run.id,status);announcement=authorOf({...run,role:'assistant'})+'. '+status;}
@@ -1587,8 +1687,79 @@ export function createAccountConversation({ root, request, readLocalChat, getIde
     };
     runTimers.set(id,setTimeout(poll,100));
   }
+  function dismissPermission(){
+    permissionCard?.remove();
+    permissionCard=null;
+  }
+  async function askPermission(resume,{retry=false,messageOnly=false,writing=false}={}){
+    const owner=bound,token=epoch,recipient=agentID,draft=composer;
+    const read=async()=>validatePrivacy(await call('/privacy',{},owner,token),owner.userId);
+    const permission=await read();
+    if(!current(owner,token)||draft!==composer||recipient!==agentID)return false;
+    if(permission.ai_processing){aiAllowed=true;return true;}
+    aiAllowed=false;
+    dismissPermission();
+    const card=permissionCard=node('section',undefined,'conversation-consent');
+    card.setAttribute('aria-label','AI replies');
+    const disclosure=permission.disclosure;
+    const provider=remoteSelected()?'the provider configured on your Mac':disclosure.ai.provider;
+    const title=node('strong','Enable AI replies?');
+    title.tabIndex=-1;
+    const mark=node('span',undefined,'consent-mark');
+    mark.innerHTML=icon('shield',17);
+    title.prepend(mark);
+    const description=messageOnly?'Only this message will be sent to '+provider+' for a reply.':
+      'For AI replies, Tormie shares your message, relevant context and selected sources with '+provider+'.';
+    card.append(title,node('p',description));
+    if(writing)card.append(node('p',retry?'Retry includes the original writing excerpt.':'An excerpt of your draft will go with this question.'));
+    const info=node('details');
+    info.append(node('summary','What’s shared'),node('p',disclosure.ai.description),node('p',disclosure.terms),
+      node('p','This choice applies to your account. Change it in Settings → Privacy. Audio transcription is separate.'));
+    const actions=node('div',undefined,'consent-actions');
+    const active=()=>permissionCard===card && current(owner,token) && recipient===agentID && draft===composer;
+    const cancel=button('Not now',()=>{
+      if(!active())return;
+      dismissPermission();
+      ui.input.focus();
+    });
+    const accept=button(retry?'Enable & retry':'Enable & send',runAction(async()=>{
+      if(!active()||accept.disabled)return;
+      const excerpt=writing&&!retry?target.readWritingDraft():null;
+      accept.disabled=cancel.disabled=true;
+      try{
+        const fresh=await read();
+        if(!active())return;
+        if(fresh.disclosure.version!==disclosure.version){
+          dismissPermission();
+          announce('AI permissions changed. Review them before sending again.',true);
+          return;
+        }
+        const saved=fresh.ai_processing?fresh:validatePrivacy(await call('/privacy',{method:'PUT',body:{
+          ai_processing:true,ai_only:true,voice_transcription:fresh.voice_transcription,disclosure_version:disclosure.version
+        }},owner,token),owner.userId);
+        if(!active())return;
+        if(!saved.ai_processing||saved.disclosure.version!==disclosure.version||saved.voice_transcription!==fresh.voice_transcription)
+          throw problem('privacy_unconfirmed','Check your permissions in Settings → Privacy. Nothing was sent.');
+        aiAllowed=true;
+        dismissPermission();
+        if(excerpt!==null && target.readWritingDraft()!==excerpt){
+          announce('AI replies are enabled. Your writing changed. Review it and send when ready.');
+          return;
+        }
+        announce('');
+        await resume();
+      }finally{
+        if(active())accept.disabled=cancel.disabled=false;
+      }
+    }),'consent-accept');
+    actions.append(cancel,accept);
+    card.append(info,actions);
+    ui.form.before(card);
+    requestAnimationFrame(()=>{if(active())title.focus({preventScroll:true});});
+    return false;
+  }
   function send(withoutNotes = false) {
-    if (sending) return;
+    if (sending || permissionCard?.querySelector('.consent-accept:disabled')) return;
     const handoff = stageSend(withoutNotes === true || composer.prepared?.messageOnly === true);
     localHandoff = handoff;
     return handoff.finally(()=>{if(localHandoff===handoff)localHandoff=null;});
@@ -1646,6 +1817,12 @@ export function createAccountConversation({ root, request, readLocalChat, getIde
     sending=true;ui.fields.disabled=true;ui.send.disabled=true;ui.input.disabled=true;
     let queued, retainedComposer, nextComposer;
     try{
+      dismissPermission();
+      const requestsAI=messageOnly || (ask && (composer.text.trim() || composer.references.some(ref=>ref.purpose!=='attachment')));
+      if(requestsAI && !aiAllowed && capability('privacy_consent')===true){
+        if(!await askPermission(()=>send(messageOnly),{messageOnly,writing:!!target?.readWritingDraft && !messageOnly}))return;
+        if(!current(owner,token))return;
+      }
       composer.prepared ||= {id:crypto.randomUUID(),key:crypto.randomUUID(),...(messageOnly?{messageOnly:true}:{})};
       if(target?.readWritingDraft&&ask&&!messageOnly&&composer.prepared.writingDraft===undefined){
         const inMessage=capability('writing_draft_context')!==true;
@@ -1668,6 +1845,7 @@ export function createAccountConversation({ root, request, readLocalChat, getIde
         cardTextLayers:!remoteSelected()&&!!ui.cardTextLayers?.checked};
       const provisional={id:retainedComposer.prepared.id,status:'sending',body:{text:retainedComposer.text}};
       stagedMessage={item:provisional,row:pendingMessage(provisional)};
+      if(macComposer)stagedMessage.row.classList.add('conversation-entering');
       ui.input.value='';resizeInput();announce('');renderMessages();ui.scroller.scrollTop=ui.scroller.scrollHeight;
       await saveDraft();if(!current(owner,token))return;
       if(!frozen.conversationID && focused() && frozen.cardContext && target?.draftAgentID!==recipient){
@@ -1721,8 +1899,9 @@ export function createAccountConversation({ root, request, readLocalChat, getIde
     ui.avatar.innerHTML=agentPortrait(selectedContact()||{id:agentID,name:agentName});
     ui.avatar.setAttribute('aria-label','Open '+agentName+' Agent space');
     if(ui.responderPicker){
-      const selected={id:agentID,name:agentName};
+      const selected={id:agentID,name:agentName,location:composer.responder?.location};
       const configured=contacts.some(contact=>contact.id===agentID)?contacts:[selected,...contacts];
+      ui.switcher?.update(configured,agentID,capability('ai')!==false,continuousChat());
       const options=configured.map(contact=>{
         const harness={pi:'Pi',codex:'Codex',claude:'Claude Code'}[contact.kind];
         const name=harness&&harness!==contact.name?contact.name+' · '+harness:contact.name;
@@ -1742,6 +1921,7 @@ export function createAccountConversation({ root, request, readLocalChat, getIde
   }
   async function selectAgent(agent){
     if(!current())return;
+    dismissPermission();
     if(!canChooseResponder()){await open({agentID:agent.id,agentName:agent.name});return;}
     const retainedLocation=composer.responder?.id===agent.id?composer.responder.location:null;
     agentID=agent.id;
@@ -1926,7 +2106,7 @@ export function createAccountConversation({ root, request, readLocalChat, getIde
     // Inspect only the visible latest page; never retry sends or disturb history.
     if(opened&&conversationID&&current()&&!cursor&&!loading&&!sending&&!document.hidden&&root.isConnected&&root.getClientRects().length&&Date.now()-lastPeerCheck>=conversationPollAge(activityAge(),waitingOnReply())){lastPeerCheck=Date.now();void loadMessages(null,{quiet:true});}
   },400);
-  function dispose(){if(disposed)return;disposed=true;epoch++;messageMenuEvents.abort();chatKeyboard.reset();clearInterval(monitor);clearWork();citations.dispose();unbindCaptureInput?.();capture.dispose();if(messageFlights.size)void Promise.allSettled(messageFlights).then(()=>delivery.dispose());else delivery.dispose();root.replaceChildren();}
+  function dispose(){if(disposed)return;disposed=true;epoch++;messageMenuEvents.abort();chatKeyboard.reset();clearInterval(monitor);clearWork();ui.switcher?.dispose();citations.dispose();unbindCaptureInput?.();capture.dispose();if(messageFlights.size)void Promise.allSettled(messageFlights).then(()=>delivery.dispose());else delivery.dispose();root.replaceChildren();}
   mount();bound=workspaceIdentity(getIdentity());
   async function recover(item, { noteEditSource, isCurrent = () => true } = {}){
     const owner = bound, token = epoch;

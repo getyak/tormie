@@ -1273,7 +1273,11 @@ function render() {
   if(!workspaceGate&&hasAccountDesktop()){
     const owner=cardOwner();
     if(commonDesktopOwner!==owner){disposeCommonDesktop();commonDesktopOwner=owner;}
-    if(!commonDesktop){commonDesktop=mountMacDesktop({root:$('#app'),workspaceHost:accountWorkspace(),nativeShortcuts:!!macKeyboard,onError:error=>toast(error.message),
+    if(!commonDesktop){commonDesktop=mountMacDesktop({root:$('#app'),workspaceHost:accountWorkspace(),
+      agentBridge:native?{
+        request:(operation,input={})=>api('acp/'+operation,input),
+        authorize:(operation,adapter)=>nativeRequest('acpAdapter',{operation,adapter}),
+      }:undefined,nativeShortcuts:!!macKeyboard,onError:error=>toast(error.message),
       onImportedDraftClosed:()=>checkCaptureLinks(commonDesktop),
       onDeviceTools:()=>openDeviceCapabilities(()=>{}),
       onPluginsChanged:()=>void api('state').then(updateState).catch(()=>{}),
