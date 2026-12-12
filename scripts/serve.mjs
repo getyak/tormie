@@ -10,22 +10,23 @@ import { editorAssetFiles, editorAssetRoot } from '../apps/macos-prototype/edito
 import { mapAssetFiles, mapAssetSource } from '../apps/macos-prototype/map-assets.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
-const webFiles = ['index.html', 'app.js', 'boot.js', 'api.mjs', 'workspace.mjs', 'workspace-layout.mjs', 'workspace-composer.mjs', 'workspace-quiet.mjs', 'workspace-motion.mjs', 'workspace-feedback.mjs', 'product-feedback.mjs', 'workspace-cards.mjs', 'workspace-record-work.mjs', 'workspace-onboarding.mjs', 'workspace-connections.mjs', 'workspace-chat-tools.mjs', 'outbox.mjs', 'style.css', 'shell.css', 'brand-shell.css', 'components.css', 'finishing.css', 'sw.js', 'companion.js', 'companion.css', 'companion-preview.html', 'companion-preview.css', 'companion-preview.js'];
-const desktopFiles=['record-trash.mjs','record-trash.css','voice-player.mjs','voice-player.css','record-tags.mjs','desktop-card-menu.mjs','desktop-card-menu.css','desktop-view.mjs','desktop-surface.css','desktop-sidebar.mjs','desktop-discussion.mjs','desktop-capture.mjs','desktop-inline-editor.mjs','desktop-tags.mjs','desktop-icons.mjs','desktop-sidebar.css','desktop-discussion.css','desktop-inline.css','desktop-writing.css','desktop-tags.css'];
-webFiles.push('assistant-ui.generated.mjs', 'workspace-chat-attachments.mjs');
-webFiles.push('card-citations.mjs', 'card-citations.css', 'card-citation-read.mjs', 'insight-sources.mjs');
-webFiles.push('chat-keyboard.mjs');
-webFiles.push('capability-settings.mjs','capability-settings.css');
-webFiles.push('writing-references.mjs','writing-references.css');
-webFiles.push(...desktopApplicationFiles);
+// Shared desktop resources are also bundled by Mac and cached by the Web worker.
+const webFiles = [
+  ...desktopApplicationFiles,
+  'app.js', 'assistant-ui.generated.mjs', 'boot.js', 'brand-shell.css',
+  'browser-workspace-host.mjs', 'companion-preview.css', 'companion-preview.html', 'companion-preview.js',
+  'companion.css', 'companion.js', 'components.css', 'finishing.css',
+  'index.html', 'outbox.mjs', 'product-feedback.mjs', 'shell.css',
+  'style.css', 'sw.js', 'workspace-cards.mjs', 'workspace-chat-attachments.mjs',
+  'workspace-composer.mjs', 'workspace-connections.mjs', 'workspace-feedback.mjs', 'workspace-layout.mjs',
+  'workspace-motion.mjs', 'workspace-onboarding.mjs', 'workspace-quiet.mjs', 'workspace-record-work.mjs',
+  'workspace.mjs',
+];
 const routes = new Map(webFiles.map(name => ['/' + name, resolve(root, 'apps/web', name)]));
-for (const name of ['share-core.mjs', 'share-studio.mjs']) routes.set('/' + name, resolve(root, 'apps/web', name));
 routes.set('/design/workspace-sharing.css', resolve(root, 'design/workspace-sharing.css'));
-for (const name of ['workspace-chat-tools.mjs','workspace-reminders.mjs','account-onboarding.mjs','live-caption-host.mjs','browser-workspace-host.mjs','capture-workspace.mjs','capture-workspace.css','writing-editor.mjs','writing-editor.css','writing-selection.mjs','desktop-workspace.mjs','desktop-workspace.css','workspace-markdown.mjs','workspace-drafts.mjs','capture-media.mjs','capture-media.css','agent-workspace.mjs','agent-workspace.css','account-conversation.mjs','account-conversation.css','workspace-delivery.mjs','workspace-conversations.mjs','reply-excerpt.mjs','account-records.mjs','account-records.css','account-privacy.mjs','account-settings.mjs','account-settings-view.mjs','account-settings.css','account-devices.mjs','account-devices.css']) routes.set('/' + name, resolve(root, 'apps/web', name));
 routes.set('/vendor/markdown-it/dist/browser/markdown-it.esm.min.mjs', resolve(root, 'node_modules/markdown-it/dist/browser/markdown-it.esm.min.mjs'));
 for (const name of editorAssetFiles) routes.set('/vendor/vditor/' + name, resolve(editorAssetRoot(resolve(root,'apps/macos-prototype')), name));
 for (const name of mapAssetFiles.keys()) routes.set('/vendor/maplibre/' + name, mapAssetSource(root, name));
-for(const name of desktopFiles)routes.set('/'+name,resolve(root,'apps/web',name));
 routes.set('/', routes.get('/index.html'));
 routes.set('/design/tokens.css', resolve(root, 'design/tokens.css'));
 routes.set('/design/workspace.css', resolve(root, 'design/workspace.css'));

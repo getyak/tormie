@@ -44,13 +44,7 @@ cp "$source_root/"*.mjs "$source_root/pi-guard.ts" "$bundle_path/Contents/Resour
 "$node_path" "$source_root/package-shared-capabilities.mjs" "$bundle_path/Contents/packages/capabilities"
 cp -R "$source_root/web" "$source_root/skills" "$bundle_path/Contents/Resources/prototype/"
 "$node_path" "$source_root/package-cards.mjs" "$bundle_path/Contents/Resources/prototype/card-tool-catalog.json"
-# Package the common studio from its owning source; there is no Mac fork.
-for common_file in capability-settings.mjs capability-settings.css inline-note-media.mjs chat-keyboard.mjs record-trash.mjs record-trash.css voice-player.mjs voice-player.css record-tags.mjs desktop-card-menu.mjs desktop-card-menu.css desktop-view.mjs desktop-surface.css desktop-sidebar.mjs desktop-discussion.mjs desktop-capture.mjs desktop-inline-editor.mjs desktop-tags.mjs desktop-icons.mjs desktop-sidebar.css desktop-discussion.css desktop-inline.css desktop-writing.css desktop-tags.css workspace-chat-tools.mjs workspace-reminders.mjs account-onboarding.mjs api.mjs share-core.mjs share-studio.mjs card-citations.mjs card-citations.css insight-sources.mjs card-citation-read.mjs workspace-markdown.mjs writing-editor.mjs writing-editor.css writing-selection.mjs desktop-workspace.mjs desktop-workspace.css browser-workspace-host.mjs capture-media.mjs capture-media.css workspace-drafts.mjs workspace-delivery.mjs workspace-conversations.mjs reply-excerpt.mjs account-conversation.mjs account-conversation.css capture-workspace.mjs capture-workspace.css agent-workspace.mjs agent-workspace.css account-records.mjs account-records.css account-privacy.mjs account-settings.mjs account-settings-view.mjs account-settings.css account-devices.mjs account-devices.css live-caption-host.mjs; do
-  cp "$source_root/../web/$common_file" "$bundle_path/Contents/Resources/prototype/web/$common_file"
-done
-"$node_path" -e 'process.stdout.write(JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).join("\n")+"\n")' "$source_root/../web/desktop-assets.json" | while IFS= read -r common_file; do
-  cp "$source_root/../web/$common_file" "$bundle_path/Contents/Resources/prototype/web/$common_file"
-done
+"$node_path" "$source_root/package-desktop.mjs" "$bundle_path/Contents/Resources/prototype/web/"
 mkdir -p "$bundle_path/Contents/Resources/prototype/web/design"
 cp "$source_root/../../design/workspace-sharing.css" "$bundle_path/Contents/Resources/prototype/web/design/"
 mkdir -p "$bundle_path/Contents/Resources/prototype/web/design/fonts"

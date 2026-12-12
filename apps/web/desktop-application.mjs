@@ -368,6 +368,7 @@ function mountDesktopApplication({root,host}){
     ['capture','Write a note','edit'],
     ['drafts','Other drafts','drafts'],
     ['agent','Agents','agents'],
+    ['spaces','Spaces','spaces'],
     ...(!mac?[['settings','Settings','settings']]:[]),
     ['trash','Trash','trash'],
     ...(host.onRecovery?[['recovery','Data on this device','records']]:[]),
@@ -377,7 +378,6 @@ function mountDesktopApplication({root,host}){
     desktopNavItem({id:'sidebar-nav-places',label:'Places',symbol:icon('place',18),attributes:'data-desktop-route="places"'})+
     desktopNavItem({id:'sidebar-nav-conversation',label:'Chat',symbol:icon('conversation',18),attributes:'data-desktop-route="conversation" data-card-nav="conversation"'})+
     desktopNavItem({id:'sidebar-nav-library',label:'Library',symbol:icon('library',18),attributes:'data-desktop-route="library"'})+
-    desktopNavItem({id:'sidebar-nav-spaces',label:'Spaces',symbol:icon('spaces',18),attributes:'data-desktop-route="spaces"'})+
     desktopNavItem({id:'sidebar-nav-tags',label:'Tags',symbol:icon('hash',18),attributes:'data-desktop-route="tags"'})+
     (mac?desktopNavItem({id:'sidebar-nav-plugins',label:'Plugins',symbol:icon('plugins',18),attributes:'data-desktop-route="plugins"'}):'')+
     '<div data-desktop-tag-directory></div>'+desktopMoreMenu(destinations);
@@ -397,7 +397,7 @@ function mountDesktopApplication({root,host}){
   placesButton.hidden=!placesAvailable();
   placesButton.classList.toggle('selected',placesSelected);
   placesButton.setAttribute('aria-current',placesSelected?'page':'false');
-  const panelsButton=nav.querySelector('#sidebar-nav-spaces'),panelsSelected=page==='spaces'&&!workspacePage;
+  const panelsButton=nav.querySelector('[data-desktop-route="spaces"]'),panelsSelected=page==='spaces'&&!workspacePage;
   panelsButton.hidden=!panelsAvailable();
   panelsButton.classList.toggle('selected',panelsSelected);
   panelsButton.setAttribute('aria-current',panelsSelected?'page':'false');

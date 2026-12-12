@@ -368,6 +368,16 @@ The original record may retain `meta.viewing_copy: { asset_id, source_asset_id, 
 
 `POST /messages` / `/agent/run` accept `analyze_images: true` as explicit current-message consent. The default is false. Image understanding requires `agent:run`, `messages:read`, `messages:write` and source `records:read` scopes as before. Only `purpose: attachment` sources with an owned immutable `viewing_asset` are eligible; ordinary note references and historical images are excluded even when combined with new photos. Up to four images, 8 MiB each, are read with integrity checks; no authenticated/private URLs are sent to a provider. Inline model requests are separately bounded to 48 MiB. Only metadata, source pointers and image counts are persisted; image request bytes remain ephemeral. The adapter uses the existing configured DeepSeek Flash model, not an automatic provider/model fallback.
 
+Desktop clients on services advertising `capabilities.image_tools` send
+`image_tools: true` for interactive questions with photos. This requires
+current AI consent, a signed-in session and the chat tools header. The Agent
+receives turn-local `image_paths` for the exact discussion anchor and current
+attachments. One `tormie_read_images` call selects up to four distinct paths.
+The server validates ownership, version and integrity before supplying pixels
+to the next model request. No file paths, bearer URLs or image bytes enter
+the tool ledger. Saving, importing and attachment-only delivery do not invoke
+this tool. Direct image flags and on-demand mode are mutually exclusive.
+
 Services advertising `capabilities.card_vision` accept `analyze_card_images: true`
 on an AI send to a card discussion. This separate consent includes photos
 from the exact saved card version. Current message attachments use their own

@@ -16,9 +16,10 @@ import { authoredRecipients } from './authored-recipients.mjs';
 import { editorAssetFiles, editorAssetRoot, markdownAssetFiles, markdownAssetRoot } from './editor-assets.mjs';
 import { mapAssetFiles, mapAssetSource } from './map-assets.mjs';
 import http from 'node:http';
+import { macDesktopFiles } from './desktop-assets.mjs';
 import { mkdirSync, readFileSync, writeFileSync, existsSync, realpathSync, statSync, lstatSync } from 'node:fs';
 import { dirname, join, basename, resolve, extname } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { randomUUID, randomBytes, createHash } from 'node:crypto';
 import { homedir } from 'node:os';
 import { CLIHarness, checkCLIHarness, harnessName } from './cli-harness.mjs';
@@ -56,11 +57,14 @@ import { cachedRecordHasTag, readTagCatalog, readTagPage } from './tag-reader.mj
 
 const cardDefinitions = await loadCardCatalog();
 const here = dirname(fileURLToPath(import.meta.url));
-const {compareRecordOrder}=await import(existsSync(join(here,'web/record-order.mjs'))?'./web/record-order.mjs':'../web/record-order.mjs');
-const {captureLocationSnapshot,capturePlaceContext}=await import(existsSync(join(here,'web/note-location.mjs'))?'./web/note-location.mjs':'../web/note-location.mjs');
-const searchModelPath = existsSync(join(here,'web/mac-note-search-model.mjs'))
-  ? './web/mac-note-search-model.mjs' : '../web/mac-note-search-model.mjs';
-const {recordDate,searchQuery,searchRecords,foldCardText,noteFilterTerms} = await import(searchModelPath);
+const desktopRoot = existsSync(join(here, 'web/desktop-assets.json')) ? join(here, 'web') : join(here, '../web');
+const commonFiles = macDesktopFiles(desktopRoot);
+const desktopURL = pathToFileURL(desktopRoot + '/');
+const { compareRecordOrder } = await import(new URL('record-order.mjs', desktopURL));
+const { captureLocationSnapshot, capturePlaceContext } = await import(new URL('note-location.mjs', desktopURL));
+const { recordDate, searchQuery, searchRecords, foldCardText, noteFilterTerms } =
+  await import(new URL('mac-note-search-model.mjs', desktopURL));
+
 function recordSort(query){const sort=query.get('sort')??'newest';if(!['newest','oldest'].includes(sort))throw error('Choose newest or oldest record order.');return sort;}
 
 function recordCaptureRange(query){
@@ -1314,11 +1318,9 @@ const server = http.createServer(async (req, res) => {
       if (path === '/api/library/local-browse' || path === '/api/chat/local-head' || path.startsWith('/api/records/local-original/')) res.setHeader('Cache-Control', 'no-store');
       res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(result));
     } else {
-      const desktopManifest=JSON.parse(readFileSync(existsSync(join(here,'web/desktop-assets.json'))?join(here,'web/desktop-assets.json'):join(here,'../web/desktop-assets.json'),'utf8'));
-      const commonFiles = new Set([...desktopManifest,'capability-settings.mjs','capability-settings.css','inline-note-media.mjs','chat-keyboard.mjs','record-trash.mjs','record-trash.css','voice-player.mjs','voice-player.css','record-tags.mjs','desktop-card-menu.mjs','desktop-card-menu.css','desktop-view.mjs','desktop-surface.css','desktop-sidebar.mjs','desktop-discussion.mjs','desktop-capture.mjs','desktop-inline-editor.mjs','desktop-tags.mjs','desktop-icons.mjs','desktop-sidebar.css','desktop-discussion.css','desktop-inline.css','desktop-writing.css','desktop-tags.css','workspace-chat-tools.mjs','workspace-reminders.mjs','api.mjs','live-caption-host.mjs','capture-workspace.mjs','capture-workspace.css','writing-editor.mjs','writing-editor.css','writing-selection.mjs','desktop-workspace.mjs','desktop-workspace.css','workspace-markdown.mjs','card-citations.mjs','card-citations.css','card-citation-read.mjs','insight-sources.mjs','share-core.mjs','share-studio.mjs','workspace-drafts.mjs','capture-media.mjs','capture-media.css','agent-workspace.mjs','agent-workspace.css','workspace-conversations.mjs','reply-excerpt.mjs','account-conversation.mjs','account-conversation.css','workspace-delivery.mjs','account-records.mjs','account-records.css','account-privacy.mjs','account-settings.mjs','account-settings-view.mjs','account-settings.css','account-devices.mjs','account-devices.css','account-onboarding.mjs']);
       const commonName=path.slice(1);
       if(commonFiles.has(commonName)){
-        const packaged=join(here,'web',commonName),source=existsSync(packaged)?packaged:join(here,'../web',commonName);
+        const source = join(desktopRoot, commonName);
         if(!existsSync(source))throw error('Not found.',404);
         res.writeHead(200,{'Content-Type':path.endsWith('.css')?'text/css':path.endsWith('.json')?'application/json':'text/javascript'});res.end(readFileSync(source));return;
       }
@@ -1368,7 +1370,7 @@ const server = http.createServer(async (req, res) => {
         const bytes = readFileSync(join(editorAssetRoot(here), name));
         res.writeHead(200, { 'Content-Type': name.endsWith('.css') ? 'text/css' : name.endsWith('.js') ? 'text/javascript' : 'text/plain' }); res.end(bytes); return;
       }
-      const files = { '/keyboard-shortcuts.mjs':'keyboard-shortcuts.mjs', '/keyboard-shortcuts.css':'keyboard-shortcuts.css', '/mac-note-search.mjs':'mac-note-search.mjs', '/mac-note-search.css':'mac-note-search.css', '/mac-desktop-entry.mjs':'mac-desktop-entry.mjs', '/moving-day-settings.mjs':'moving-day-settings.mjs','/moving-day.mjs':'moving-day.mjs','/moving-day.css':'moving-day.css','/moving-day-policy.mjs':'moving-day-policy.mjs','/paper-theatre.mjs':'paper-theatre.mjs', '/': 'index.html', '/device-capabilities.mjs':'device-capabilities.mjs', '/app.mjs': 'app.mjs', '/card-insight.mjs':'card-insight.mjs','/conversation-directory.mjs':'conversation-directory.mjs', '/tag-navigation.mjs':'tag-navigation.mjs', '/tag-navigation.css':'tag-navigation.css', '/icons.mjs': 'icons.mjs', '/markdown.mjs': 'markdown.mjs', '/preferences.mjs': 'preferences.mjs', '/settings.css': 'settings.css', '/account-ui.mjs': 'account-ui.mjs', '/capture-editor.mjs': 'capture-editor.mjs', '/agent-readiness.mjs': 'agent-readiness.mjs', '/capabilities-ui.mjs': 'capabilities-ui.mjs', '/tormie-agent-ui.mjs': 'tormie-agent-ui.mjs', '/mentions.mjs':'mentions.mjs', '/mentions.css':'mentions.css', '/capabilities.css': 'capabilities.css', '/styles.css': 'styles.css', '/work-card.mjs':'work-card.mjs', '/work-ui.css': 'work-ui.css', '/writing.css': 'writing.css', '/sharing.mjs':'sharing.mjs', '/host-adapters.mjs':'host-adapters.mjs', '/device-settings.mjs':'device-settings.mjs', '/shared-workspace-host.mjs':'shared-workspace-host.mjs', '/record-window.html':'record-window.html', '/record-window.mjs':'record-window.mjs', '/record-window.css':'record-window.css', '/card-menu.mjs':'card-menu.mjs', '/card-menu.css':'card-menu.css', '/inline-card-editor.mjs':'inline-card-editor.mjs', '/inline-card.css':'inline-card.css', '/discussion-layout.mjs':'discussion-layout.mjs', '/discussion-layout.css':'discussion-layout.css', '/discussion-ui.css':'discussion-ui.css', '/capture-layout.mjs':'capture-layout.mjs', '/sidebar-layout.mjs':'sidebar-layout.mjs', '/sidebar-layout.css':'sidebar-layout.css', '/fluid-writing.css':'fluid-writing.css', '/interaction-ui.css':'interaction-ui.css' };
+      const files = { '/keyboard-shortcuts.mjs':'keyboard-shortcuts.mjs', '/keyboard-shortcuts.css':'keyboard-shortcuts.css', '/mac-note-search.mjs':'mac-note-search.mjs', '/mac-note-search.css':'mac-note-search.css', '/mac-desktop-entry.mjs':'mac-desktop-entry.mjs', '/moving-day-settings.mjs':'moving-day-settings.mjs','/moving-day.mjs':'moving-day.mjs','/moving-day.css':'moving-day.css','/moving-day-policy.mjs':'moving-day-policy.mjs','/paper-theatre.mjs':'paper-theatre.mjs', '/': 'index.html', '/device-capabilities.mjs':'device-capabilities.mjs', '/app.mjs': 'app.mjs', '/card-insight.mjs':'card-insight.mjs','/conversation-directory.mjs':'conversation-directory.mjs', '/tag-navigation.mjs':'tag-navigation.mjs', '/tag-navigation.css':'tag-navigation.css', '/icons.mjs': 'icons.mjs', '/markdown.mjs': 'markdown.mjs', '/preferences.mjs': 'preferences.mjs', '/settings.css': 'settings.css', '/account-ui.mjs': 'account-ui.mjs', '/capture-editor.mjs': 'capture-editor.mjs', '/agent-readiness.mjs': 'agent-readiness.mjs', '/capabilities-ui.mjs': 'capabilities-ui.mjs', '/tormie-agent-ui.mjs': 'tormie-agent-ui.mjs', '/mentions.mjs':'mentions.mjs', '/capabilities.css': 'capabilities.css', '/styles.css': 'styles.css', '/work-card.mjs':'work-card.mjs', '/work-ui.css': 'work-ui.css', '/writing.css': 'writing.css', '/sharing.mjs':'sharing.mjs', '/host-adapters.mjs':'host-adapters.mjs', '/device-settings.mjs':'device-settings.mjs', '/shared-workspace-host.mjs':'shared-workspace-host.mjs', '/record-window.html':'record-window.html', '/record-window.mjs':'record-window.mjs', '/record-window.css':'record-window.css', '/card-menu.mjs':'card-menu.mjs', '/card-menu.css':'card-menu.css', '/inline-card-editor.mjs':'inline-card-editor.mjs', '/inline-card.css':'inline-card.css', '/discussion-layout.mjs':'discussion-layout.mjs', '/discussion-layout.css':'discussion-layout.css', '/discussion-ui.css':'discussion-ui.css', '/capture-layout.mjs':'capture-layout.mjs', '/sidebar-layout.mjs':'sidebar-layout.mjs', '/sidebar-layout.css':'sidebar-layout.css', '/fluid-writing.css':'fluid-writing.css', '/interaction-ui.css':'interaction-ui.css' };
       if (path === '/favicon.ico') { res.writeHead(204); res.end(); return; }
       if (path === '/journal-lake.webp') {
         res.writeHead(200, { 'Content-Type': 'image/webp' });

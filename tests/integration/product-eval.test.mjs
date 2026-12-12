@@ -1472,3 +1472,65 @@ test('PRODUCT-24 review edits and cancellation are atomic and a retried Chat app
  assert.equal((await f.post(review.path,decision,{...headers,Authorization:'Bearer '+foreign.token})).status,404);
  assert.equal(f.app.store.listRecords(f.owner).total,1);
 });
+
+test('image tools read one ordered batch from this turn and persist no pixels', async t=>{
+ const bodies=[];
+ let paths;
+ const f=await fixture(t,{fetchImpl:async(_,init)=>{
+  bodies.push(JSON.parse(init.body));
+  return bodies.length===1 ? toolReply('tormie_read_images',{paths}) : say('Synthetic image details.');
+ }});
+ const photos=[],notes=[];
+ for(const background of ['#ab4020','#229944','#777777']){
+  const png=await sharp({create:{width:8,height:8,channels:3,background}}).png().toBuffer();
+  photos.push(png.toString('base64'));
+  const upload=await f.post('/assets',png,{'Content-Type':'image/png','X-Filename':'synthetic.png'});
+  notes.push(f.app.store.createRecord(f.owner,{kind:'image',text:'Synthetic photo',assets:[{id:upload.asset.id}]},randomUUID()));
+ }
+ paths=['/attachment/'+notes[1].id+'/v1/images/1','/note/'+notes[0].id+'/v1/images/1'];
+ const body={text:'Compare these photos.',image_tools:true,card_context:{record_id:notes[0].id,version:1},
+  sources:[{record_id:notes[1].id,version:1,purpose:'attachment'},{record_id:notes[2].id,version:1,purpose:'reference'}]};
+ assert.equal((await f.post('/messages',body,{'X-Tormie-Chat-Tools':'0'})).status,400);
+ assert.equal((await f.post('/messages',{...body,analyze_card_images:true})).status,400);
+ const sent=await f.post('/messages',body);
+ assert.equal(sent.status,201,JSON.stringify(sent.error));
+ const run=await f.waitForRun(sent.run.id);
+ assert.equal(run.status,'complete',JSON.stringify(run.error));
+ assert.equal(run.metrics.vision_images,2);
+ assert.equal(bodies.length,2);
+ const prompt=JSON.stringify(bodies[0].messages);
+ for(const path of paths)assert.ok(prompt.includes(path));
+ assert.ok(!prompt.includes(notes[2].id+'/v1/images'));
+ assert.ok(!prompt.includes('data:image/'));
+ const parts=bodies[1].messages.flatMap(m=>Array.isArray(m.content)?m.content:[]);
+ assert.deepEqual(parts.filter(p=>p.type==='image_url').map(p=>p.image_url.url),
+  [photos[1],photos[0]].map(value=>'data:image/png;base64,'+value));
+ const stored=f.app.store.db.prepare('SELECT input FROM runs WHERE id=?').get(run.id).input;
+ for(const value of photos)assert.ok(!stored.includes(value));
+ assert.equal(run.metrics.tool_calls,1);
+ assert.equal(run.tool_requests.length,1);
+ assert.equal(run.tool_requests[0].tool,'tormie_read_images');
+ assert.deepEqual(run.tool_requests[0].arguments.paths,paths);
+});
+
+test('image tools reject paths outside the current message before reading files',async t=>{
+ const {readTurnImages}=await import('../../server/vision.mjs');
+ const fake={sources:()=>[{record_id:'synthetic',version:1,coordinate:'original_text',purpose:'attachment',
+  assets:[{id:'test',mime_type:'image/png'}]}]};
+ const valid='/attachment/synthetic/v1/images/1';
+ for(const paths of [[],[valid,valid],[valid,'/etc/passwd'],['https://example.invalid/photo'],[valid.replace('v1','v2')],
+  [valid.replace('synthetic','other-account')],Array.from({length:5},(_,i)=>valid+i)]){
+  await assert.rejects(readTurnImages(fake,{}, {image_tools:true,tools_authorized:true},{paths}),{code:'tool_arguments'});
+ }
+});
+
+test('the new image disclosure requires fresh AI consent without changing voice access',async t=>{
+ const {app,owner}=await fixture(t);
+ const privacy=app.store.privacy;
+ const old=privacy.disclosure({legacyImages:true});
+ app.store.db.prepare('UPDATE account_privacy SET disclosure_version=?,voice_transcription=1 WHERE user_id=?').run(old.version,owner);
+ const current=privacy.read(owner);
+ assert.equal(current.ai_processing,false);
+ assert.equal(current.voice_transcription,true);
+ assert.notEqual(current.disclosure.version,old.version);
+});

@@ -1,5 +1,5 @@
 import { memoryRevision } from './conversation-evidence.mjs';
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import { fail, validateID } from './store.mjs';
 
 export const emptySpace = () => ({ schema_version:1, version:0, updated_at:null,

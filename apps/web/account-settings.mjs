@@ -1,6 +1,5 @@
 import {validatePrivacy} from './account-privacy.mjs';
 import {accountSettingsMarkup,settingsSections} from './account-settings-view.mjs';
-import { escapeHTML as esc } from './api.mjs';
 import { workspaceIdentity, identityKey } from './workspace-drafts.mjs';
 import {deviceName,validateDevices} from './account-devices.mjs';
 import {createCapabilitySettings} from './capability-settings.mjs';

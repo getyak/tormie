@@ -62,16 +62,27 @@ export class AccountPrivacy {
   for (const {id} of store.db.prepare('SELECT d.id FROM main.account_deletions d JOIN main.users u ON u.id=d.id').all()) this.#eraseRows(id);
   this.cleanupDeletedOriginals();
  }
- disclosure(){
+ disclosure({legacyImages=false}={}){
   const ai=this.config.ai,voice=this.config.voice;
   const aiHost=ai.base_url?new URL(ai.base_url).hostname:null;
   const voiceHost=voice.base_url?new URL(voice.base_url).hostname:null;
   const aiName=ai.provider==='deepseek'&&aiHost==='api.deepseek.com'?'DeepSeek':ai.provider==='openrouter'&&aiHost==='openrouter.ai'?'OpenRouter and the selected model provider':aiHost?`${ai.provider} (${aiHost})`:'No AI provider configured';
   const voiceName=voice.provider==='doubao'?'ByteDance / Volcengine Doubao':voiceHost==='api.openai.com'?'OpenAI Whisper':`${voice.provider} (${voiceHost||'not configured'})`;
   const value={ai:{provider:aiName,model:ai.model||null,description:'When you request an AI reply, Tormie sends your message, bounded conversation context, selected source text, and any images you explicitly choose to analyze to this provider. Agent tools can retrieve additional sources only within their separate grants. Mac Agents use the provider configured on that Mac.'},voice:{provider:voiceName,model:voice.provider==='doubao'?'Doubao ASR':voice.model,description:'When you request transcription or enable live captions, Tormie sends the selected audio to this provider. The original audio is preserved. This permission is separate from AI replies.'},terms:'Provider processing and retention are governed by the provider’s terms. Tormie does not promise zero retention or that providers never use data for improvement. Permissions can be turned off here. Turning them on does not send existing records or start processing.',policy_url:'https://tormie.com/app-privacy/'};
+  if (ai.vision && !legacyImages) {
+   value.ai.image_tools = true;
+   value.ai.description = 'For a requested reply, the provider receives your message, bounded context and selected text. The Agent may inspect up to four original images or viewing copies from the note being discussed and current attachments when needed. Saving alone never triggers this tool. Other tools require their own grants. Mac Agents use their configured provider.';
+  }
   return {...value,version:sha(JSON.stringify(value)).slice(0,24)};
  }
- read(user){this.store.publicUser(user);const disclosure=this.disclosure(),row=this.store.db.prepare('SELECT * FROM account_privacy WHERE user_id=?').get(user);const current=row?.disclosure_version===disclosure.version;return {user_id:user,ai_processing:current&&!!row.ai_processing,voice_transcription:current&&!!row.voice_transcription,updated_at:row?.updated_at||null,disclosure};}
+ read(user){
+  this.store.publicUser(user);
+  const disclosure=this.disclosure(),row=this.store.db.prepare('SELECT * FROM account_privacy WHERE user_id=?').get(user);
+  const current=row?.disclosure_version===disclosure.version;
+  // Only the AI terms changed. Honor an unchanged, previously approved voice disclosure.
+  const voiceCurrent=current || (disclosure.ai.image_tools && row?.disclosure_version===this.disclosure({legacyImages:true}).version);
+  return {user_id:user,ai_processing:current&&!!row.ai_processing,voice_transcription:!!voiceCurrent&&!!row?.voice_transcription,updated_at:row?.updated_at||null,disclosure};
+ }
  update(user,input){
   this.assertOpen(user);
   if(typeof input.ai_processing!=='boolean'||typeof input.voice_transcription!=='boolean')fail(400,'invalid_privacy','Choose both processing permissions explicitly.');
