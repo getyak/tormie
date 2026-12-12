@@ -959,7 +959,7 @@ html.native #app.common-desktop-root .shell.quick-note .mac-composer-close { dis
           color: var(--as-ink);
           border-color: var(--as-line);
         }
-        & button:not(.as-nav button, .as-primary, .as-destructive, .as-text-danger, .ad-confirm-action) {
+        & button:not(.as-nav button, [role=switch], .as-primary, .as-destructive, .as-text-danger, .ad-confirm-action) {
           color: var(--as-ink);
           border-color: var(--as-line);
           background: var(--mac-control);
