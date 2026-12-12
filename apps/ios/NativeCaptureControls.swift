@@ -162,11 +162,12 @@ struct VoiceRecordingModule: View {
   }
 
   private var transcriptionOptions: some View {
-    VStack(alignment: .leading, spacing: 2) {
+    VStack(alignment: .leading, spacing: 0) {
+      Divider()
       LiveCaptionControl(capture: capture)
       deferredChoice
       if capture.liveCaptionsAvailable {
-        Text("With Doubao live text on, streaming starts after five seconds.").font(.caption)
+        Text("Doubao live text starts streaming audio after five seconds.").font(.caption)
           .foregroundStyle(liveReadingAnnotation)
       }
     }.frame(maxWidth: .infinity, alignment: .leading)
@@ -265,7 +266,8 @@ struct VoiceCaptionViewport: View {
   let text: String
   let placeholder: String
   var expanded = false
-  @ScaledMetric(relativeTo: .subheadline) private var lineHeight: CGFloat = 23
+  @ScaledMetric(relativeTo: .subheadline) private var lineHeight: CGFloat = 22
+  @State private var scrolled = false
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
   var body: some View {
@@ -287,7 +289,14 @@ struct VoiceCaptionViewport: View {
       }.defaultScrollAnchor(.bottom)
         .defaultScrollAnchor(.topLeading, for: .alignment)
         .scrollBounceBehavior(.basedOnSize)
-        .frame(height: lineHeight * (expanded ? 5 : 3))
+        .frame(height: lineHeight * (expanded ? 5.5 : 3))
+        .onScrollGeometryChange(for: Bool.self, of: { $0.contentOffset.y + $0.contentInsets.top > 1 }) { _, value in
+          scrolled = value
+        }
+        .mask {
+          LinearGradient(stops: [.init(color: scrolled ? .clear : .black, location: 0),
+            .init(color: .black, location: 0.09)], startPoint: .top, endPoint: .bottom)
+        }
         .accessibilityIdentifier("voice-transcript-viewport")
         .onChange(of: tail) { _, _ in
           guard !voiceOver else { return }
@@ -358,11 +367,9 @@ struct LiveCaptionPreview: View {
   }
 }
 
-/// A recording option drawn as a check chip. `Toggle` with `.toggleStyle(.button)` never
-/// published its state to accessibility on this OS build — VoiceOver read "0" whether the
-/// option was on or off — so the chip is a plain button that owns its own value. Both states
-/// keep the same padding, so switching an option no longer shifts the rows below it.
-private struct VoiceOptionChip: View {
+/// The button owns its accessibility value because Toggle's button style
+/// announces the same value in both states on the supported OS.
+private struct VoiceOptionRow: View {
   let title: String
   let isOn: Bool
   let hint: String
@@ -370,13 +377,13 @@ private struct VoiceOptionChip: View {
   let action: () -> Void
   var body: some View {
     Button(action: action) {
-      Label(title, systemImage: isOn ? "checkmark.circle.fill" : "circle")
-        .font(.caption)
-        .foregroundStyle(isOn ? liveVoiceTint : Color.secondary)
-        .fixedSize(horizontal: false, vertical: true).frame(minHeight: 44)
-        .padding(.horizontal, 12).padding(.vertical, 7)
-        .background(Capsule().fill(isOn ? liveVoiceTint.opacity(0.2) : Color.clear))
-        .contentShape(Capsule())
+      HStack(spacing: 10) {
+        Text(title).font(.subheadline).foregroundStyle(liveInk)
+          .fixedSize(horizontal: false, vertical: true).multilineTextAlignment(.leading)
+        Spacer(minLength: 0)
+        Image(systemName: isOn ? "checkmark.circle.fill" : "circle")
+          .font(.body).foregroundStyle(isOn ? liveVoiceTint : liveReadingAnnotation)
+      }.frame(minHeight: 44).contentShape(.rect)
     }.buttonStyle(TormiePressStyle())
       .accessibilityLabel(title)
       .accessibilityHint(hint)
@@ -388,12 +395,12 @@ private struct VoiceOptionChip: View {
 private struct LiveCaptionControl: View {
   @Bindable var capture: VoiceCapture
   var body: some View {
-    VoiceOptionChip(title: "Live text · On device", isOn: capture.devicePreviewEnabled,
+    VoiceOptionRow(title: "Live text on device", isOn: capture.devicePreviewEnabled,
       hint: "Uses installed dictation languages for a local preview.", identifier: "voice-device-captions") {
         capture.setDevicePreview(!capture.devicePreviewEnabled)
       }
     if capture.liveCaptionsAvailable {
-      VoiceOptionChip(title: "Live text · Doubao", isOn: capture.liveCaptions,
+      VoiceOptionRow(title: "Live text with Doubao", isOn: capture.liveCaptions,
         hint: "Streams this recording to Doubao after the first five seconds. Language is recognized automatically.",
         identifier: "voice-live-captions") { capture.setLiveCaptions(!capture.liveCaptions) }
     }
@@ -417,7 +424,7 @@ struct VoiceTranscriptionChoice: View {
   }
   var body: some View {
     if isAvailable {
-      VoiceOptionChip(title: store.canTranscribeVoice ? "Transcribe · Doubao" : "Transcribe when available",
+      VoiceOptionRow(title: store.canTranscribeVoice ? "Transcribe with Doubao after saving" : "Transcribe when available",
         isOn: store.transcribeNewVoice, hint: hint, identifier: "voice-transcribe-choice") {
         store.transcribeNewVoice.toggle()
       }
