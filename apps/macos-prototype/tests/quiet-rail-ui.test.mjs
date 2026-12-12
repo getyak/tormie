@@ -135,6 +135,26 @@ test('Mac Notes uses one card frame in the feed, search, tags, editing and local
   assert.equal(measure.listGap,'12px');
   assert.deepEqual(await typography(card.locator('.voice-transcript')),text);
 
+  await page.emulateMedia({colorScheme:'dark',reducedMotion:'reduce'});
+  const tag=card.getByRole('button',{name:'Filter by #Layout',exact:true});
+  const contrast=locator=>locator.evaluate(node=>{
+    const style=getComputedStyle(node);
+    const luminance=value=>value.match(/\d+/g).slice(0,3).map(Number)
+      .map(v=>v/255).map(v=>v<=.04045?v/12.92:((v+.055)/1.055)**2.4)
+      .reduce((sum,v,i)=>sum+v*[.2126,.7152,.0722][i],0);
+    const foreground=luminance(style.color),background=luminance(style.backgroundColor);
+    return {dark:background<foreground,ratio:(foreground+.05)/(background+.05)};
+  });
+  await card.getByRole('button',{name:'Note actions',exact:true}).click();
+  const menu=page.getByRole('menu',{name:'Note actions',exact:true});
+  await menu.waitFor();
+  for(const element of [tag,menu,menu.locator('.card-menu-meta')]){
+    const {dark,ratio}=await contrast(element);
+    assert.ok(dark&&ratio>=4.5,'Dark Mac controls keep readable text on a dark surface');
+  }
+  await page.keyboard.press('Escape');
+  await menu.waitFor({state:'hidden'});
+
   const search=page.getByRole('searchbox',{name:'Search Notes',exact:true});
   await search.fill('synthetic shared card');
   await search.press('Enter');
@@ -162,6 +182,36 @@ test('Mac Notes uses one card frame in the feed, search, tags, editing and local
   await local.waitFor();
   assert.deepEqual(await frame(local),measure);
   assert.deepEqual(await typography(local.locator('.record-body > p')),text);
+  assert.deepEqual(errors,[]);
+});
+
+test('Mac sidebar destinations follow dark appearance and Spaces keeps its columns together',async t=>{
+  const {page,errors}=await fixture(t,webkit,{signedIn:true,desktop:true,native:true,openCapture:false,
+    capabilities:{shared_library:true,spaces_panel:true,note_places:true}});
+  await page.setViewportSize({width:1160,height:720});
+  await page.emulateMedia({colorScheme:'dark',reducedMotion:'reduce'});
+  const panel={title:'Synthetic field experiments',id:'field',kind:'board'};
+  const responses={
+    'library/search':{entities:[{name:'Synthetic field guide',id:'guide',type:'book'}],entries:[],next_cursor:null},
+    places:{places:[],unlocated:[]},
+    panels:{panels:[panel],settings:{enabled:false,supported:false}},
+    'panels/field':{panel,items:[{id:'first',title:'Record the footbridge',sources:[],history:[],status:'working'}]},
+  };
+  for(const [path,json] of Object.entries(responses))await page.route('**/api/shared/'+path,route=>route.fulfill({json}));
+  for(const [route,selector] of [['library','.library-entity'],['places','.places-query'],['spaces','.panel-item']]){
+    await page.locator('#sidebar-nav-'+route).click();
+    const surface=page.locator(selector).first();
+    await surface.waitFor();
+    assert.equal(await surface.evaluate(node=>getComputedStyle(node).colorScheme),'dark',route);
+    assert.equal(await surface.evaluate(node=>getComputedStyle(node).backgroundColor==='rgb(255, 255, 255)'),false,route);
+  }
+  for(const [width,rows] of [[1160,1],[700,2],[390,4]]){
+    await page.setViewportSize({width,height:720});
+    const tops=await page.locator('.panel-column').evaluateAll(nodes=>nodes.map(node=>node.offsetTop));
+    assert.equal(tops.length,4);
+    assert.equal(new Set(tops).size,rows);
+    assert.ok(await page.locator('.desktop-panels').evaluate(node=>node.scrollWidth<=node.clientWidth));
+  }
   assert.deepEqual(errors,[]);
 });
 

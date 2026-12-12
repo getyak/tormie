@@ -326,6 +326,65 @@ test('desktop search exposes its full query and suppresses empty results during 
  assert.equal(await search.evaluate(input=>document.activeElement===input),false);
 });
 
+test('touch Notes keeps quick actions, search feedback and inline Save reachable at 390px',async t=>{
+ const {page,records}=await current(t,{count:2,hasTouch:true,viewport:{width:390,height:780}});
+ const card=page.locator('[data-record="'+records[0].id+'"]');
+ const search=page.getByRole('searchbox',{name:'Search Notes'});
+ await page.locator('[data-capture-ready]').waitFor({state:'attached'});
+ await card.waitFor();
+ for(const name of ['Discuss with AI','Share card','Note actions']){
+  const button=card.getByRole('button',{name,exact:true});
+  const hit=await button.evaluate(node=>{
+   const rect=node.getBoundingClientRect();
+   return rect.width>=40&&rect.height>=40&&getComputedStyle(node).opacity==='1'
+    &&node.contains(document.elementFromPoint(rect.x+rect.width/2,rect.y+rect.height/2));
+  });
+  assert.ok(hit,name);
+ }
+ const query='x'.repeat(500);
+ await search.fill(query);await search.press('Enter');
+ const clear=page.getByRole('button',{name:'Clear this search'});
+ await clear.waitFor();
+ assert.equal(await search.inputValue(),query);
+ assert.equal(await page.locator('#saved-notes').evaluate(n=>n.scrollWidth<=n.clientWidth),true);
+ const {y,height}=await clear.boundingBox();
+ assert.ok(y+height<=780);
+ await clear.tap();
+ await card.getByRole('button',{name:'Note actions'}).tap();
+ await page.getByRole('menuitem',{name:'Edit',exact:true}).tap();
+ const cancel=card.getByRole('button',{name:'Cancel editing'});
+ const save=card.getByRole('button',{name:'Save changes'});
+ await save.waitFor();
+ const [left,right]=await Promise.all([cancel.boundingBox(),save.boundingBox()]);
+ assert.ok(Math.abs(left.y-right.y)<2&&left.x+left.width<=right.x);
+ await cancel.tap();
+ await card.locator('.record-body').waitFor();
+});
+
+test('keyboard search opens a saved original and restores focus to the draft on Escape',async t=>{
+ const {page,calls,records}=await current(t,{count:3});
+ const editor=page.getByRole('textbox',{name:'New record',exact:true});
+ const search=page.getByRole('searchbox',{name:'Search Notes'});
+ const note=page.locator('[data-record="'+records[1].id+'"]');
+ await editor.fill('Synthetic unsent note.');
+ await editor.press('Control+k');
+ await search.fill('note 2');await search.press('Enter');
+ await page.waitForFunction(()=>document.querySelectorAll('#saved-notes [data-record]').length===1);
+ await search.press('ArrowDown');
+ assert.equal(await note.evaluate(n=>n===document.activeElement),true);
+ await page.keyboard.press('Enter');
+ const reader=page.locator('[data-workspace-kind="records"]');
+ await reader.getByText(records[1].text,{exact:false}).first().waitFor();
+ await page.keyboard.press('Escape');
+ await reader.waitFor({state:'hidden'});
+ await page.waitForFunction(id=>document.activeElement?.dataset.record===id,records[1].id);
+ await page.keyboard.press('Escape');
+ assert.equal(await search.inputValue(),'');
+ assert.equal(await editor.evaluate(n=>n===document.activeElement),true);
+ assert.equal(await editor.evaluate(n=>n.value??n.textContent),'Synthetic unsent note.');
+ assert.equal(calls.some(c=>c.method==='POST'&&['/records','/messages'].includes(c.endpoint)),false);
+});
+
 test('returning from search restores the previous Notes reading position before revalidation',async t=>{
  const {page}=await current(t,{count:80});
  const search=page.getByRole('searchbox',{name:'Search Notes'});

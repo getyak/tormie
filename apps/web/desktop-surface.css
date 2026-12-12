@@ -94,7 +94,7 @@
   min-height: 32px;
 }
 @media (pointer:coarse) {
-  :is(#app,#application) .note-card .record-actions > button { min-height: 34px; }
+  :is(#app,#application) .note-card .record-actions > button { width: 40px; height: 40px; }
 }
 :is(#app,#application) .note-card :is(.record-body,[data-inline-writing]) {
   min-width: 0;
@@ -132,11 +132,13 @@
 :is(.desktop-surface,#application.desktop-surface) :not(.note-card).record .record-actions button { width:27px; height:27px; }
 :is(.desktop-surface,#application.desktop-surface) .record-actions button:hover { color:#455c34; background:#edf2e8; }
 :is(.desktop-surface,#application.desktop-surface) .record-actions > :is(.record-insight,.record-share,[data-desktop-menu],[data-action="record-menu"]) svg { width:16px; height:16px; }
-/* Keep action positions stable when quick actions appear. */
-:is(.desktop-surface,#application.desktop-surface) .record-actions > :is(.record-insight,.record-share) { opacity:0; pointer-events:none; }
-:is(.desktop-surface,#application.desktop-surface) .record:is(:focus-visible,:has(:focus-visible)) .record-actions > :is(.record-insight,.record-share) { opacity:1; pointer-events:auto; }
-@media (hover:hover) {
-  :is(.desktop-surface,#application.desktop-surface) .record:hover .record-actions > :is(.record-insight,.record-share) { opacity:1; pointer-events:auto; }
+/* Touch has no hover reveal. A mouse or trackpad keeps shortcuts quiet until
+   the pointer or keyboard enters the card, without shifting the timestamp. */
+@media (hover:hover) and (pointer:fine) {
+  :is(.desktop-surface,#application.desktop-surface) .record:not(:hover,:focus-visible,:has(:focus-visible)) .record-actions > :is(.record-insight,.record-share) {
+    opacity:0;
+    pointer-events:none;
+  }
 }
 /* Keep the focus indicator inside the clipped Notes viewport. */
 :is(.desktop-surface,#application.desktop-surface) :is(.record[data-record],.record-scroll,#recordScroller):focus:not(:focus-visible) { outline:none; }

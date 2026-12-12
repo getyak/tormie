@@ -250,10 +250,8 @@ export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraf
  const search=searchRoot.querySelector('input'),searchClear=searchRoot.querySelector('[data-clear-search]');
  let searchOpener;
  searchRoot.querySelector('.desktop-search-field').onclick=event=>{if(!event.target.closest('button'))search.focus({preventScroll:true});};
- if(mac){
-  searchRoot.addEventListener('pointerdown',()=>rememberSearchOpener(document.activeElement));
-  search.addEventListener('focus',event=>rememberSearchOpener(event.relatedTarget));
- }
+ searchRoot.addEventListener('pointerdown',()=>rememberSearchOpener(document.activeElement));
+ search.addEventListener('focus',event=>rememberSearchOpener(event.relatedTarget));
  const searchContext=root.querySelector('.desktop-search-context');
  const filters=heading.querySelector('.desktop-note-filters'),filterToggle=heading.querySelector('[data-note-filter-toggle]'),filterStatus=heading.querySelector('[data-note-filter-status]');
  const dateForm=filters.querySelector('form'),dateError=dateForm.querySelector('[data-date-error]'),allNotes=filters.querySelector('[data-all-notes]');
@@ -329,7 +327,7 @@ export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraf
   root.querySelector('.desktop-filter-bar').hidden=!value;
   if(heading.textContent!==label)heading.textContent=label;
   const terms=searchContext.querySelector('span');
-  if(terms.textContent!==value)terms.textContent=value;
+  if(terms.textContent!==value)terms.textContent=terms.title=value;
   scroller.toggleAttribute('data-search-pending',pending);
   scroller.setAttribute('aria-busy',String(searching));
  }
@@ -1043,12 +1041,12 @@ export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraf
   void refreshWork({reuseRange:true});
  },{passive:true});
  feedRegion.addEventListener('keydown',event=>{
-  if(mac&&current()&&!event.defaultPrevented&&!event.isComposing&&event.keyCode!==229&&!event.altKey&&!event.ctrlKey&&!event.metaKey&&!event.shiftKey){
+  if(current()&&!event.defaultPrevented&&!event.isComposing&&event.keyCode!==229&&!event.altKey&&!event.ctrlKey&&!event.metaKey&&!event.shiftKey){
    const target=event.target;
    if(event.key==='Escape'&&(search.value||searchOpener)&&!target.closest('input,textarea,select,[contenteditable]')){
     event.preventDefault();event.stopPropagation();dismissSearch();return;
    }
-   if(event.key==='Enter'&&target.matches('[data-record]:not(.is-editing)')){
+   if(event.key==='Enter'&&!event.repeat&&target.matches('[data-record]:not(.is-editing)')){
     const note=record(target.dataset.record);
     if(note?.version>0&&!note.pendingSync){event.preventDefault();event.stopPropagation();onOriginal(source(note),target);return;}
    }
@@ -1117,11 +1115,9 @@ export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraf
   }
   if(event.key==='Escape'){
    event.preventDefault();event.stopPropagation();
-   if(mac){dismissSearch();return;}
-   if(search.value)clearSearch();
-   search.blur();
+   dismissSearch();
   }
-  if(mac&&event.key==='ArrowDown'&&!event.altKey&&!event.ctrlKey&&!event.metaKey&&!event.shiftKey&&feed.summary().query===searchQuery){
+  if(event.key==='ArrowDown'&&!list.inert&&!event.defaultPrevented&&!event.altKey&&!event.ctrlKey&&!event.metaKey&&!event.shiftKey&&feed.summary().query===searchQuery){
    if(windowStart)reveal(windowRecords[0]?.id);
    const first=list.querySelector('[data-record]');
    if(first){event.preventDefault();first.focus();}
@@ -1130,7 +1126,7 @@ export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraf
  const focusSearch=opener=>{
   search.focus({preventScroll:true});
   if(mac&&document.activeElement!==search)search.focus();
-  if(mac)rememberSearchOpener(opener);
+  rememberSearchOpener(opener);
  };
  filters.querySelector('[aria-label="Note order"]').onchange=event=>{
   noteSort=event.target.value;updateDates();closeFilters(true);void openFilters();

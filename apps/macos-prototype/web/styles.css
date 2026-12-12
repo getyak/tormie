@@ -135,7 +135,31 @@ html.native #app.common-desktop-root .shell.quick-note .mac-composer-close { dis
   }
 }
 
-:root #app.common-desktop-root :is(.sidebar, .records-pane, .card-discussion-pane),
+/* Menus mount on body, outside the account pane's color inheritance. */
+:root body > .card-menu {
+  color-scheme: var(--mac-scheme);
+  background: var(--mac-paper);
+  color: var(--mac-ink);
+  border-color: var(--mac-line);
+  box-shadow: var(--mac-float);
+}
+:root .card-menu button:is(:hover, :focus-visible):enabled { background: var(--mac-hover); }
+:root .card-menu button:focus-visible {
+  outline: 2px solid var(--mac-focus);
+  outline-offset: -2px;
+}
+:root .card-menu :is(.card-menu-icon, .card-menu-arrow) { color: var(--mac-secondary); }
+:root .card-menu button.card-menu-danger { color: var(--mac-failed-send-action); }
+:root .card-menu button:disabled { color: var(--mac-secondary); background: transparent; opacity: .65; }
+:root .card-menu :is(.card-menu-danger, button:disabled) .card-menu-icon { color: inherit; }
+:root .card-menu [role=separator] { background: var(--mac-line); }
+:root .card-menu .card-menu-meta {
+  background: var(--mac-canvas);
+  color: var(--mac-secondary);
+  border-color: var(--mac-line);
+}
+
+:root #app.common-desktop-root :is(.desktop-app-titlebar, .sidebar, .records-pane, .desktop-library, .desktop-panels, .card-discussion-pane),
 :root [data-workspace-navigation="host"] [data-chat-page] {
   color-scheme: var(--mac-scheme);
   --paper: var(--mac-paper);
@@ -158,6 +182,39 @@ html.native #app.common-desktop-root .shell.quick-note .mac-composer-close { dis
   color: var(--mac-ink);
 }
 
+:root #app.common-desktop-root .desktop-library {
+  --library-accent: var(--mac-accent-ink);
+  --library-muted: var(--mac-secondary);
+  --library-rule: var(--mac-line);
+  --library-surface: var(--mac-control);
+  background: var(--mac-canvas);
+}
+:root #app.common-desktop-root .library-title h1 { font-size: 24px; letter-spacing: -.03em; }
+:root #app.common-desktop-root .library-content { padding-top: clamp(18px, 3vw, 34px); }
+:root #app.common-desktop-root .desktop-panels {
+  --panel-canvas: var(--mac-canvas);
+  --panel-column: var(--mac-control);
+}
+:root :is(.desktop-places, .places-editor) {
+  color-scheme: var(--mac-scheme);
+  --places-paper: var(--mac-paper);
+  --places-surface: var(--mac-control);
+  --places-muted: var(--mac-secondary);
+  --places-line: var(--mac-line);
+  --places-ink: var(--mac-ink);
+  --places-action: var(--mac-accent-ink);
+  --places-hover: var(--mac-hover);
+}
+:root .places-editor .places-primary { color: var(--mac-paper); }
+:root .places-editor .places-primary:not(:disabled):hover { background: var(--mac-accent); }
+:root #app.common-desktop-root :is(.library-search, .places-query, .tag-search) input::placeholder {
+  color: var(--mac-secondary);
+}
+
+:root #app.common-desktop-root .desktop-app-titlebar {
+  background: var(--mac-sidebar);
+  border-color: var(--mac-line);
+}
 :root #app.common-desktop-root .shell > .sidebar {
   padding: 12px 11px 10px;
   background: var(--mac-sidebar);
@@ -197,7 +254,7 @@ html.native #app.common-desktop-root .shell.quick-note .mac-composer-close { dis
   border-radius: 7px;
   background: var(--mac-control);
 }
-:root #app.common-desktop-root .agent-nav-avatar:has(img[src$="/pi.png"]) { background: var(--mac-pi-avatar); }
+:root #app.common-desktop-root :is(.agent-nav-avatar, .note-work-avatar):has(img[src$="/pi.png"]) { background: var(--mac-pi-avatar); }
 :root #app.common-desktop-root .sidebar .agent-nav-caption { color: var(--mac-secondary); }
 :root #app.common-desktop-root .sidebar-bottom { padding-top: 4px; border: 0; }
 :root #app.common-desktop-root .account-row { color: var(--mac-ink); }
