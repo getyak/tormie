@@ -82,10 +82,20 @@ test('the archive must carry executable, platform-matching regular native files'
   }
 });
 
-test('a prepared release requires byte-exact verification and all four platform entries', async t => {
-  const {tarball, sha256} = archive(t);
-  await verifyPublicCliArchive(tarball, manifest, sha256);
-  await assert.rejects(verifyPublicCliArchive(tarball, manifest, '0'.repeat(64)), /SHA-256/);
-  const incomplete = archive(t, files.slice(0, -1));
-  await assert.rejects(verifyPublicCliArchive(incomplete.tarball, manifest, incomplete.sha256), /public file list/);
+test('a prepared release trusts only a successful CLI candidate run from the exact main revision', () => {
+  const repository = 'getyak/tormie', sha = 'a'.repeat(40), runId = '7123', workflowId = '4012';
+  const expected = {repository, sha, runId, workflowId};
+  const run = {
+    id: 7123, workflow_id: 4012, path: '.github/workflows/cli-candidate.yml',
+    head_branch: 'main', head_sha: sha, event: 'workflow_dispatch', status: 'completed', conclusion: 'success',
+    repository: {full_name: repository}, head_repository: {full_name: repository},
+  };
+  assert.doesNotThrow(() => verifyPublicCliCandidateRun(run, expected));
+  for (const changes of [
+    {id: 7124}, {workflow_id: 4013}, {path: '.github/workflows/check.yml'}, {head_branch: 'draft'},
+    {head_sha: 'b'.repeat(40)}, {event: 'pull_request'}, {status: 'in_progress'}, {conclusion: 'failure'},
+    {repository: {full_name: 'elsewhere/tormie'}}, {head_repository: {full_name: 'elsewhere/tormie'}},
+  ]) {
+    assert.throws(() => verifyPublicCliCandidateRun({...run, ...changes}, expected), /CLI candidate run/);
+  }
 });
