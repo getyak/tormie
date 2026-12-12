@@ -75,7 +75,15 @@ export function createAccountSettings({ root, request, getIdentity, drafts, link
   if(source==='web')window.addEventListener('pagehide',clearPageSecret);
   function clearTransient(){privacyDraft=null;deleteOpen=false;deleteError='';developerConfirmation=null;clearDeveloperSecret();clearCliDevice();navigationObserver?.disconnect();navigationObserver=null;}
   function privacyDirty(){return !!privacy&&!!privacyDraft&&privacyDraft.version===privacy.disclosure.version&&(privacyDraft.ai!==privacy.ai_processing||privacyDraft.voice!==privacy.voice_transcription);}
-  function revealCategory(){const navigation=root.querySelector('.as-nav'),selected=root.querySelector('#as-nav-'+section);if(!navigation||!selected)return;const view=navigation.getBoundingClientRect(),item=selected.getBoundingClientRect();if(item.left<view.left+12)navigation.scrollLeft+=item.left-view.left-12;else if(item.right>view.right-12)navigation.scrollLeft+=item.right-view.right+12;}
+  function revealCategory(){
+    const navigation=root.querySelector('.as-nav'),selected=root.querySelector('#as-nav-'+section);
+    if(!navigation||!selected)return;
+    const view=navigation.getBoundingClientRect(),item=selected.getBoundingClientRect();
+    if(item.left<view.left+8)navigation.scrollLeft+=item.left-view.left-8;
+    else if(item.right>view.right-8)navigation.scrollLeft+=item.right-view.right+8;
+    if(item.top<view.top+6)navigation.scrollTop+=item.top-view.top-6;
+    else if(item.bottom>view.bottom-6)navigation.scrollTop+=item.bottom-view.bottom+6;
+  }
   function cancelDeletion(){if(busy)return;deleteOpen=false;deleteError='';render();root.querySelector('#as-delete-open')?.focus({preventScroll:true});}
   function valid(token = revision) {
     if (disposed || token !== revision) return false;
@@ -139,7 +147,8 @@ export function createAccountSettings({ root, request, getIdentity, drafts, link
     const focus=root.contains(document.activeElement)?document.activeElement.id:null;
     const sameSection=root.querySelector('#as-nav-'+section)?.getAttribute('aria-current')==='page';
     const panelScroll=sameSection?(root.querySelector('.as-panel')?.scrollTop||0):0;
-    const navScroll=sameSection?(root.querySelector('.as-nav')?.scrollLeft||0):null;
+    const priorNav=sameSection&&root.querySelector('.as-nav');
+    const navScroll=priorNav&&{left:priorNav.scrollLeft,top:priorNav.scrollTop};
     const historyOpen=sameSection&&root.querySelector('.ad-history details')?.open;
     const disclosureOpen=sameSection?[...root.querySelectorAll('details[data-settings-disclosure][open]')].map(node=>node.dataset.settingsDisclosure):[];
     const user=session?.user,device=deviceSettings?.read();
@@ -159,7 +168,7 @@ export function createAccountSettings({ root, request, getIdentity, drafts, link
     root.querySelector('.as-panel')?.scrollTo({top:panelScroll,behavior:'instant'});
     const navigation=root.querySelector('.as-nav'),selected=root.querySelector('#as-nav-'+section);
     navigationObserver?.disconnect();
-    if(navigation&&selected){if(navScroll!==null)navigation.scrollLeft=navScroll;else revealCategory();let width=navigation.clientWidth,height=navigation.clientHeight;navigationObserver=new ResizeObserver(()=>{if(width!==navigation.clientWidth||height!==navigation.clientHeight){width=navigation.clientWidth;height=navigation.clientHeight;revealCategory();}});navigationObserver.observe(navigation);}
+    if(navigation&&selected){if(navScroll)navigation.scrollTo(navScroll);else revealCategory();let width=navigation.clientWidth,height=navigation.clientHeight;navigationObserver=new ResizeObserver(()=>{if(width!==navigation.clientWidth||height!==navigation.clientHeight){width=navigation.clientWidth;height=navigation.clientHeight;revealCategory();}});navigationObserver.observe(navigation);}
     bind('[data-settings-section]','click',(_,node)=>{const next=node.dataset.settingsSection;if(busy||!settingsSections(device,libraryAvailable(),developerAvailable(),!!capturePreferences).some(([id])=>id===next))return;if(next!==section){clearDeveloperSecret();clearCliDevice();}section=next;passwordOpen=false;guideOpen=false;confirmation=null;developerConfirmation=null;deleteOpen=false;deleteError='';message='';render();root.querySelector('#as-nav-'+section)?.focus({preventScroll:true});if(section==='devices')void loadDevices();if(section==='privacy')void loadPrivacy();if(section==='library')void loadLibrary();if(section==='developer')void loadDeveloperTokens();});
     if(hasKeyboardShortcuts)bind('[data-keyboard-settings]','click',()=>window.dispatchEvent(new Event('tormie-open-keyboard-shortcuts')));
     bind('[data-capture-default]','change',(_,node)=>{
