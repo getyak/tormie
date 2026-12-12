@@ -493,6 +493,10 @@ test('a compact Notes workspace keeps Save, media and search reachable without c
  const writingAI=page.getByRole('button',{name:'Ask Tormie',exact:true});
  for(const width of [320,390,820,1440]){
   await page.setViewportSize({width,height:640});
+  await page.waitForFunction(mode=>{
+   const shell=document.querySelector('.shell');
+   return shell?.dataset.sidebarMode===mode && shell.getAnimations().every(animation=>animation.playState!=='running');
+  },width<700?'drawer':'desktop');
   const [title,searchField,writingTrigger,composer,headerTools]=await Promise.all([
    page.locator('.feed-heading .wordmark').boundingBox(),
    search.boundingBox(),

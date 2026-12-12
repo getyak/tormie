@@ -210,9 +210,10 @@ test('Web and Mac Notes place browsing and edits share an account and open its o
 
   const [web] = pages;
   await web.setViewportSize({ width: 390, height: 790 });
-  const placesNav = web.locator('#sidebar-nav-places');
-  if (!await placesNav.isVisible()) await web.getByRole('button', { name: 'Toggle sidebar' }).click();
-  await placesNav.click();
+  await web.locator('.shell[data-sidebar-mode="drawer"]').waitFor();
+  const sidebarToggle = web.getByRole('button', { name: 'Toggle sidebar' });
+  if (await sidebarToggle.getAttribute('aria-expanded') === 'false') await sidebarToggle.click();
+  await web.locator('#sidebar-nav-places').click();
   const place = web.locator('.places-panel').getByRole('button', { name: /Observation Deck/ });
   await place.click();
   await web.locator('.places-panel').getByRole('heading', { name: 'Observation Deck' }).waitFor();

@@ -77,7 +77,7 @@ for(const engine of [chromium,webkit])test(engine.name()+': an active local repl
  await page.route('**/api/threads/direct-one/messages',route=>{sent++;assert.equal(route.request().postDataJSON().text,'Please also show the latest note.');return route.fulfill({json:{threadId:thread.id,state}});});
  await input.press('Enter');await page.waitForFunction(()=>!document.querySelector('#reply').value);assert.equal(sent,1);
  assert.equal(await input.isEnabled(),true);await input.fill('A draft while waiting.');
- assert.equal(await page.locator('.message.assistant').count(),1);assert.equal(await page.locator('.reply-state').innerText(),'Working');
+ assert.equal(await page.locator('.message.assistant').count(),1);assert.equal(await page.locator('.reply-state').innerText(),'Thinking…');
  assert.doesNotMatch(await page.locator('.conversation').innerText(),/has this record|reply will appear|Completed|on My Mac/);
  assert.equal(await page.locator('.message-details[open]').count(),0);
  await page.locator('.message-details > summary').click();assert.equal(await page.locator('.message-details[open]').count(),1);await page.locator('.message-details > summary').click();
