@@ -63,6 +63,7 @@ const UNINFORMATIVE_FAILURES = new Set([
   'This action could not finish. Your original records are still saved.',
   'This action could not finish.',
   'The service could not complete this request.',
+  'The connection is taking longer than expected. Your saved records remain here.',
   'The request did not finish. Try again.',
   'This action did not finish. Your draft is retained.',
 ]);

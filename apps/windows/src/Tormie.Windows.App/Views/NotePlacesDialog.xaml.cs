@@ -11,6 +11,8 @@ public sealed partial class NotePlacesDialog : ContentDialog
     private readonly CancellationTokenSource _lifetime = new();
     private CancellationTokenSource? _search;
     private PlacesSnapshot? _assignments;
+    // These candidates carry session-bound tokens. Keep them only for this dialog.
+    private readonly Dictionary<string, PlaceCandidate> _known = new(StringComparer.Ordinal);
     private bool _discoverAvailable;
     private bool _loaded;
     private bool _saving;
@@ -108,8 +110,11 @@ public sealed partial class NotePlacesDialog : ContentDialog
         var ct = search.Token;
         var query = PlaceQuery.Text.Trim();
         var previousResults = Candidates.ItemsSource;
-        Candidates.ItemsSource = null;
-        SearchStatus.Text = query.Length == 0 ? "Finding suggestions…" : "Searching…";
+        var local = _known.Values.Where(candidate => query.Length > 0 &&
+            candidate.Place.Aliases.Prepend(candidate.Label).Append(candidate.Place.Detail)
+                .Any(name => name.Contains(query, StringComparison.CurrentCultureIgnoreCase))).Take(12).ToArray();
+        Candidates.ItemsSource = discover ? previousResults : local;
+        SearchStatus.Text = query.Length == 0 ? "Finding suggestions…" : local.Length > 0 ? "" : "Searching…";
         UpdateButtons();
         try
         {
@@ -118,7 +123,19 @@ public sealed partial class NotePlacesDialog : ContentDialog
             if (ct.IsCancellationRequested) return;
             var candidates = result.Places.Where(place => !string.IsNullOrWhiteSpace(place.SelectionToken))
                 .Select(place => new PlaceCandidate(place)).ToArray();
+            var selectedId = (Candidates.SelectedItem as PlaceCandidate)?.Place.Id;
+            if (!discover)
+            {
+                foreach (var candidate in candidates)
+                {
+                    if (_known.Count < 100 || _known.ContainsKey(candidate.Place.Id))
+                        _known[candidate.Place.Id] = candidate;
+                }
+                candidates = candidates.Concat(local).DistinctBy(candidate => candidate.Place.Id).ToArray();
+            }
             Candidates.ItemsSource = candidates;
+            if (selectedId is not null)
+                Candidates.SelectedItem = candidates.FirstOrDefault(candidate => candidate.Place.Id == selectedId);
             _discoverAvailable = result.DiscoveryAvailable;
             DiscoverButton.Visibility = _discoverAvailable ? Visibility.Visible : Visibility.Collapsed;
             SearchStatus.Text = result.DiscoveryUnavailable
@@ -132,8 +149,8 @@ public sealed partial class NotePlacesDialog : ContentDialog
         {
             if (!ct.IsCancellationRequested)
             {
-                if (discover) Candidates.ItemsSource = previousResults;
-                SearchStatus.Text = "Place search is unavailable. Try again when connected.";
+                SearchStatus.Text = local.Length > 0 && !discover
+                    ? "Showing places already loaded." : "Place search is unavailable. Try again when connected.";
             }
         }
         finally
