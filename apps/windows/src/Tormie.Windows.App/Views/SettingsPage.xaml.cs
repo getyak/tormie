@@ -9,11 +9,11 @@ public sealed partial class SettingsPage : Page, IWorkspacePage
 {
     private readonly SettingsViewModel _viewModel;
 
-    public SettingsPage(IWorkspaceController controller)
+    public SettingsPage(IWorkspaceController controller, Func<Task> signOut)
     {
         InitializeComponent();
 
-        _viewModel = new SettingsViewModel(controller);
+        _viewModel = new SettingsViewModel(controller, signOut);
         RootGrid.DataContext = _viewModel;
         _viewModel.SignedOut += (_, _) => SignedOut?.Invoke(this, EventArgs.Empty);
 

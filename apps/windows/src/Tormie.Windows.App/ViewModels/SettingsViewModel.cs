@@ -42,6 +42,7 @@ public sealed class OutboxItem
 public sealed class SettingsViewModel : ObservableObject
 {
     private readonly IWorkspaceController _controller;
+    private readonly Func<Task> _signOut;
     private readonly DispatcherQueue _dispatcher;
 
     private string _accountEmail = "Not signed in";
@@ -51,9 +52,10 @@ public sealed class SettingsViewModel : ObservableObject
     private string _statusText = string.Empty;
     private string _outboxSummary = string.Empty;
 
-    public SettingsViewModel(IWorkspaceController controller)
+    public SettingsViewModel(IWorkspaceController controller, Func<Task> signOut)
     {
         _controller = controller;
+        _signOut = signOut;
         _dispatcher = DispatcherQueue.GetForCurrentThread();
 
         RevokeDeviceCommand = new AsyncRelayCommand(RevokeDeviceAsync);
@@ -287,7 +289,7 @@ public sealed class SettingsViewModel : ObservableObject
     {
         try
         {
-            await _controller.SignOutAsync();
+            await _signOut();
             SignedOut?.Invoke(this, EventArgs.Empty);
         }
         catch (Exception ex)

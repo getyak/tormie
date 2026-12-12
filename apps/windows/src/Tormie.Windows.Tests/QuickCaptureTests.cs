@@ -7,6 +7,35 @@ namespace Tormie.Windows.Tests;
 public sealed class QuickCaptureTests
 {
     [Fact]
+    public async Task Keeping_the_draft_before_signout_restores_it_only_to_the_same_workspace()
+    {
+        var (controller, api, _, directory) = ControllerFactory.Create();
+        await using (controller)
+        using (directory)
+        {
+            await controller.SignInAsync("http://127.0.0.1:4173", "a@example.test", "correct-password");
+            var capture = new QuickCaptureViewModel(controller);
+            await capture.LoadAsync();
+            capture.Text = "Synthetic draft retained before sign-out";
+            Assert.True(await capture.KeepDraftAsync());
+            await controller.SignOutAsync();
+
+            await controller.SignInAsync("http://127.0.0.1:4199", "a@example.test", "correct-password");
+            var other = new QuickCaptureViewModel(controller);
+            await other.LoadAsync();
+            Assert.Empty(other.Text);
+            await controller.SignOutAsync();
+
+            await controller.SignInAsync("http://127.0.0.1:4173", "a@example.test", "correct-password");
+            var original = new QuickCaptureViewModel(controller);
+            await original.LoadAsync();
+            Assert.Equal(capture.Text, original.Text);
+            Assert.Equal(0, api.CreateCalls);
+            Assert.Equal(0, api.UploadCalls);
+        }
+    }
+
+    [Fact]
     public async Task An_unreadable_attachment_leaves_one_durable_note_and_retryable_upload()
     {
         var (controller, api, _, directory) = ControllerFactory.Create();

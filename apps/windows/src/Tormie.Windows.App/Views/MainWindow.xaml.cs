@@ -23,6 +23,7 @@ public sealed partial class MainWindow : Window
     private AppWindow? _appWindow;
     private string _currentKey = "notes";
     private QuickCaptureWindow? _quickCapture;
+    private bool _signingOut;
 
     public MainWindow(IWorkspaceController controller)
     {
@@ -147,8 +148,36 @@ public sealed partial class MainWindow : Window
         CurrentTarget()?.Dismiss();
     }
 
+    private async Task SignOutAsync()
+    {
+        if (_signingOut) return;
+        _signingOut = true;
+        var workspace = _controller.State;
+        try
+        {
+            if (_quickCapture is { } capture)
+            {
+                await capture.KeepAndCloseAsync();
+                if (_quickCapture is not null)
+                {
+                    _quickCapture.Activate();
+                    throw new InvalidOperationException("Finish saving your Quick capture draft before signing out.");
+                }
+            }
+
+            var current = _controller.State;
+            if (current.SignedIn && current.Origin == workspace.Origin && current.User?.Id == workspace.User?.Id)
+                await _controller.SignOutAsync();
+        }
+        finally
+        {
+            _signingOut = false;
+        }
+    }
+
     private void OpenQuickCapture()
     {
+        if (_signingOut || !_controller.State.SignedIn) return;
         if (_quickCapture is not null)
         {
             _quickCapture.Activate();
@@ -227,7 +256,7 @@ public sealed partial class MainWindow : Window
             "places" => new PlacesPage(_controller, OpenNoteFromPlaceAsync),
             "chat" => new ChatPage(_controller),
             "spaces" => new SpacesPage(_controller),
-            "settings" => new SettingsPage(_controller),
+            "settings" => new SettingsPage(_controller, SignOutAsync),
             _ => new NotesPage(_controller, WindowNative.GetWindowHandle(this)),
         };
 

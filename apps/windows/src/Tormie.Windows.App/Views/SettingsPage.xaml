@@ -184,7 +184,11 @@
         </StackPanel>
       </Border>
 
-      <StackPanel Orientation="Horizontal" Spacing="10">
+      <Grid ColumnSpacing="10">
+        <Grid.ColumnDefinitions>
+          <ColumnDefinition Width="Auto" />
+          <ColumnDefinition Width="*" />
+        </Grid.ColumnDefinitions>
         <Button
             Content="Sign out"
             Style="{StaticResource TormieDangerButton}"
@@ -192,11 +196,12 @@
             AutomationProperties.AutomationId="Tormie.Settings.SignOut"
             AutomationProperties.Name="Sign out" />
         <TextBlock
+            Grid.Column="1" AutomationProperties.LiveSetting="Polite"
             Text="{Binding StatusText}"
             Style="{StaticResource TormieMetaText}"
             VerticalAlignment="Center"
             AutomationProperties.AutomationId="Tormie.Settings.Status" />
-      </StackPanel>
+      </Grid>
     </StackPanel>
   </ScrollViewer>
 </Page>

@@ -36,7 +36,7 @@ public sealed partial class QuickCaptureWindow : Window
 
         AppWindow.Closing += (_, args) =>
         {
-            if (_closed || !_editingStarted || _viewModel.Retired) return;
+            if (_closed || !_editingStarted || _viewModel.Retired || !controller.State.SignedIn) return;
             args.Cancel = true;
             if (_viewModel.CanEdit) DispatcherQueue.TryEnqueue(async () => await KeepAndCloseAsync());
         };
