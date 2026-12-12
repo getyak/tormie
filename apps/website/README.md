@@ -4,14 +4,26 @@ An independent public marketing website for Tormie’s TestFlight stage. The pro
 
 ## Run and verify
 
+Run these commands from the repository root with Node 22 or later. The Web demo uses the shared assistant UI bundle.
+
 ```sh
 npm ci
-npm run dev
+npm run build:chat
+cd apps/website
+npm ci
 npm test
 npm run build
+npm run test:scroll  # requires Playwright Chromium
+npm run dev
 ```
 
-The Vite development server shows the experience; the built Cloudflare assets/Worker are authoritative for directory URLs, response headers and the application endpoint. `src/film-world.js` progressively loads the original Three.js paper companion behind the continuous DOM film. `src/memory-field.js` renders five edge cards: multilingual text, a static voice waveform, a photograph, a video poster and a place. `src/memory-motion.mjs` drives their position, angle, size and emphasis from the same reversible scroll position as the foreground. The writing/connection chapters show an exact preview of their synthetic original; the picture chapter highlights the same photograph as its foreground print. The focused card stays stable while other cards update every 1.55–1.95 seconds during idle, with a 160 ms exit and 240 ms entrance (280 ms spatial settling). Main-film scroll travel is 290svh; the platform relay travels 300svh. These authored synthetic examples reuse only the public generated Kyoto photographs; they play no media and request no location or account data. Hidden/offscreen work pauses and pending replacements are cancelled on teardown. Interrupted chapter selections resume when visible. The DOM cards and foreground story work without WebGL. The existing visible motion control and system reduced-motion preference select the static story layout. The audio sample is synthetic system speech; all note/conversation examples are fictional and local.
+The Vite development server shows the experience. The built Cloudflare assets/Worker are authoritative for directory URLs, response headers and the application endpoint.
+
+## Homepage and story
+
+The homepage pairs a fictional Kyoto chat with an illustrated riverbank. The original photos, the shorter plan, the explanation and the source dialog work independently of scroll position. A keyboard-accessible viewer, offline gallery export, device tabs, FAQ and the TestFlight form follow. The gallery always shows the complete three-frame essay. Newsreader and DM Sans are served locally with their OFL licenses. The public Web entry still uses the signed-in status bit.
+
+The longer scroll film is available at `/story/`. `src/film-world.js` progressively loads the original Three.js paper companion behind the continuous DOM film. `src/memory-field.js` renders five edge cards: multilingual text, a static voice waveform, a photograph, a video poster and a place. `src/memory-motion.mjs` drives their position, angle, size and emphasis from the same reversible scroll position as the foreground. The writing/connection chapters show an exact preview of their synthetic original; the picture chapter highlights the same photograph as its foreground print. The focused card stays stable while other cards update every 1.55–1.95 seconds during idle, with a 160 ms exit and 240 ms entrance (280 ms spatial settling). Main-film scroll travel is 290svh; the platform relay travels 300svh. These authored synthetic examples reuse only the public generated Kyoto photographs; they play no media and request no location or account data. Hidden/offscreen work pauses and pending replacements are cancelled on teardown. Interrupted chapter selections resume when visible. The DOM cards and foreground story work without WebGL. The existing visible motion control and system reduced-motion preference select the static story layout. The audio sample is synthetic system speech; all note/conversation examples are fictional and local.
 
 For a local workspace handoff, start the account service with `TORMIE_LOCAL_SERVICE=1 TORMIE_PORT=18481 TORMIE_WEBSITE_PREVIEW_URL=http://127.0.0.1:8374`, then start Vite with `TORMIE_WEB_PREVIEW_URL=http://127.0.0.1:18481`. This points the development site at the local Web session.
 
@@ -27,7 +39,7 @@ The app documents describe the production 1.0 privacy/account controls and owner
 
 ## Interactive case and sandbox
 
-The homepage is one continuous, reversible scroll film, starting with two imported notes and continuing through a new thought, source connections, selected context, Tormie’s reply, illustrative Claude captions and an illustrative Codex gallery. The same foreground objects move through the sequence. Scroll drives position, perspective, scale, writing, source threads and gallery assembly rather than switching complete static panels. Chapter buttons jump within the example, and the reply sources open their exact fictional originals. The story follows native scrolling in either direction.
+The optional story is one continuous, reversible scroll film, starting with two imported notes and continuing through a new thought, source connections, selected context, Tormie’s reply, illustrative Claude captions and an illustrative Codex gallery. The same foreground objects move through the sequence. Scroll drives position, perspective, scale, writing, source threads and gallery assembly rather than switching complete static panels. Chapter buttons jump within the example, and the reply sources open their exact fictional originals. The story follows native scrolling in either direction.
 
 `src/playground.js` exposes the controller in `src/scroll-story.js`. `src/film-motion.mjs` samples continuous numeric tracks independently of the renderer; its tests check continuity, reversibility and valid desktop/phone coordinates. `src/film-world.js` owns the progressive WebGL depth field and resource lifecycle. Desktop and phones animate with distinct compositions; phone sources take turns in the foreground. Short landscape windows, reduced motion and global pause show the full sequence inline. Returning to animation restores the nearest reading chapter. The rejected memory-companion footer and former hero mode controls are removed.
 
@@ -35,7 +47,9 @@ The homepage is one continuous, reversible scroll film, starting with two import
 
 The former timed four-chapter case remains at `/playground/?story=1`, independently of the homepage. The instruction footer, redundant record-list headings and duplicate static conversation remain removed. See [continuous-film acceptance](../../docs/website-continuous-film-2026-11-11.md).
 
-The independent `/playground/?platform=web` sandbox still builds `apps/web/workspace.mjs`; `vite.config.js` adapts only public-sample presentation, original asset references and the outbox namespace. `/playground/?platform=mac` is the labeled browser recreation of the local Mac prototype. Neither is an installable public Mac release. `sample-api.mjs` replaces fetch before any client loads, keeps bounded in-memory records/messages with immutable versions and idempotent mutations, and rejects unsupported/external requests. It reuses the service's pure tag parser. No service worker or real account is initialized. Session records reset on reload; transient outbox data uses a website-specific IndexedDB namespace.
+The homepage CTA opens `/playground/?platform=web&case=essay` with the three exact fictional notes and an editable, unsent question. The visitor must press Send. The other cases are `walk`, `read` and `make`. The Try a question action keeps existing drafts. The website uses local, authored replies only. A question can select a sample topic, request a shorter plan, ask for evidence or correct an interpretation. Inline links reopen the cited version. New and edited notes never receive a seed note’s interpretation. Reloading resets the example.
+
+The independent `/playground/?platform=web` sandbox still builds `apps/web/workspace.mjs`; `vite.config.js` adapts the sample presentation, polling, original asset references and outbox namespace. `/playground/?platform=mac` is the labeled browser recreation of the local Mac prototype. Neither is an installable public Mac release. `sample-api.mjs` replaces fetch before any client loads, keeps bounded in-memory records/messages with immutable versions and idempotent mutations, and rejects unsupported/external requests. It reuses the service's pure tag parser. No service worker or real account is initialized. Session records reset on reload; transient outbox data uses a website-specific IndexedDB namespace.
 
 Only `/playground/` and `/playground/index.html` allow same-origin framing. Their production CSP forbids network connections and form submissions. Other documents retain frame denial. The invitation form remains outside the case and submits only consented contact fields to the separate website intake.
 

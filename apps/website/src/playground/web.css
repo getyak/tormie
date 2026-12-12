@@ -15,9 +15,42 @@
 @import '../../../../design/workspace-feedback.css';
 @import '../../../../design/workspace-cards.css';
 @import '../../../../design/workspace-sharing.css';
+@import '../../../../design/workspace-onboarding.css';
+@import '../../../../design/workspace-record-work.css';
+@import '../../../../design/workspace-chat.css';
+@import '../../../web/card-citations.css';
 
-#sample-banner { position: relative; z-index: 30; padding: 9px 16px; background: #e9eee7; color: #375447; font: 11px/1.5 -apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif; text-align: center; }
+#sample-banner {
+  position: relative;
+  z-index: 30;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 4px 16px;
+  padding: 6px 16px;
+  background: #e9eee7;
+  color: #375447;
+  font: 14px/1.5 -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  text-align: center;
+}
+#sample-banner :is(a, button) {
+  border: 0;
+  padding: 5px 0;
+  color: #244638;
+  background: none;
+  font: inherit;
+  font-weight: 600;
+  text-underline-offset: 3px;
+  text-decoration: underline;
+  cursor: pointer;
+}
+#sample-banner a { margin-right: auto; }
+#sample-banner button { margin-left: auto; }
 body.connected-app { height: 100dvh; display: flex; flex-direction: column; }
 body.connected-app #application { position: relative; flex: 1; min-height: 0; height: auto; }
-.connected-app #voiceButton, .connected-app #addFiles, .connected-app #attachmentInput { display: none; }
-@media (max-width: 500px) { #sample-banner { font-size: 10px; padding: 7px 10px; } }
+.connected-app #application :is(#voiceButton, #addFiles, #attachmentInput, #chatAttach) { display: none !important; }
+@media (max-width: 660px) {
+  #sample-banner { gap: 0 8px; font-size: 13px; padding: 5px 12px 8px; }
+  #sample-banner span { flex-basis: 100%; order: 1; font-size: 12px; }
+}
