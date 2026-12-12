@@ -2,8 +2,108 @@ import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
 import { build, preview } from 'vite';
+import { creativeSources } from '../src/creative-package.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
+const viewports = [[1440, 900], [390, 844]];
+
+async function checkHomepage(page, base, width, height) {
+  await page.setViewportSize({ width, height });
+  await page.goto(base, { waitUntil: 'networkidle' });
+  for (const id of ['hero-title', 'how-it-works', 'why', 'principles', 'testflight']) {
+    assert.ok(await page.locator('#' + id).isVisible(), `Missing #${id} at ${width}px`);
+  }
+  for (const href of ['/playground/?platform=web', '/download/', '/story/']) {
+    assert.ok(await page.locator(`a[href="${href}"]:visible`).count(), `Missing link to ${href}`);
+  }
+  const chat = page.locator('#sample-chat');
+  const answer = chat.locator('[data-answer]');
+  const photos = chat.locator('[data-pictures] img:visible');
+  const followups = chat.locator('button[data-followup]:visible');
+  const originals = page.locator('dialog#originals');
+  const sources = chat.locator('button[data-sources]');
+  const initial = await answer.innerText();
+  assert.ok(initial.trim());
+  assert.equal(await followups.count(), 2);
+  assert.equal(await photos.count(), 3);
+  assert.ok(await photos.evaluateAll(images => images.every(image => image.naturalWidth > 0 && image.alt)));
+
+  async function checkSources() {
+    await sources.click();
+    await originals.waitFor({ state: 'visible' });
+    const text = await originals.innerText();
+    for (const source of creativeSources) assert.ok(text.includes(source.text), `Missing original: ${source.title}`);
+    await page.keyboard.press('Escape');
+    await originals.waitFor({ state: 'hidden' });
+    assert.ok(await sources.evaluate(el => document.activeElement === el), 'Return focus to the source button');
+  }
+
+  await checkSources();
+  await followups.first().click();
+  assert.equal(await photos.count(), 2);
+  const shorter = await answer.innerText();
+  assert.ok(shorter.trim() && shorter !== initial, 'The shorter plan should have a new reply');
+  await checkSources();
+  await chat.locator('button[data-reset]').click();
+  assert.equal(await answer.innerText(), initial);
+  assert.equal(await photos.count(), 3);
+  await followups.last().click();
+  assert.ok(![initial, shorter].includes(await answer.innerText()), 'Follow-ups should produce distinct replies');
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `Horizontal overflow at ${width}px`);
+  const gallery = page.locator('.essay-viewer');
+  await photos.first().click();
+  await gallery.waitFor({ state: 'visible' });
+  await page.keyboard.press('ArrowRight');
+  assert.equal(await gallery.locator('h3').innerText(), 'An ordinary beginning');
+  await page.keyboard.press('Escape');
+
+  for (const platform of ['iphone', 'watch', 'mac', 'web']) {
+    await page.locator('#tab-' + platform).click();
+    assert.ok(await page.locator('#tour-' + platform + ' img').isVisible());
+  }
+  await page.locator('#principles summary').first().click();
+  assert.ok(await page.locator('#principles details[open] p').isVisible());
+  assert.equal(await page.locator('#access-form').evaluate(form => form.checkValidity()), false);
+  console.log(JSON.stringify({ width, height, homepage: 'sources, follow-ups, reset, gallery, tabs and FAQ' }));
+
+  await page.locator('.try-demo').click();
+  const input = page.locator('#chatInput');
+  await input.waitFor({ state: 'visible' });
+  await page.waitForLoadState('networkidle');
+  assert.equal(await input.inputValue(), 'What could I photograph this weekend?');
+  assert.equal(await page.locator('.aui-message').count(), 0);
+  await page.locator('#sendButton').click();
+  const links = page.locator('.aui-message .card-citation');
+  await links.first().waitFor({ state: 'visible' });
+  assert.equal(await links.count(), 3);
+  if (width > 680) {
+    await links.first().hover();
+    await page.locator('.card-citation-preview-text').waitFor({ state: 'visible' });
+    assert.equal(await page.locator('.card-citation-preview-text').innerText(), creativeSources[1].text);
+  }
+  await links.first().click();
+  await page.locator('dialog[open]').waitFor({ state: 'visible' });
+  assert.ok((await page.locator('dialog[open]').innerText()).includes(creativeSources[1].text));
+  await page.keyboard.press('Escape');
+  await page.locator('dialog[open]').waitFor({ state: 'hidden' });
+  await input.focus();
+  await input.fill('Make it shorter');
+  assert.equal(await input.inputValue(), 'Make it shorter');
+  await page.locator('#sendButton').click();
+  await page.getByText(/Give it ten minutes/).first().waitFor({ state: 'attached' });
+  assert.ok(await page.evaluate(() => [...document.images].filter(img => img.offsetWidth).every(img => img.naturalWidth > 0)));
+
+  await page.goto(new URL('/playground/?platform=mac', base).href);
+  await page.locator('[data-mac-discuss]').first().click();
+  await page.locator('#mac-analyze').click();
+  const firstReply = await page.locator('#mac-answer p').innerText();
+  await page.locator('#mac-close-chat').click();
+  await page.locator('[data-mac-discuss]').nth(1).click();
+  await page.locator('#mac-analyze').click();
+  assert.notEqual(await page.locator('#mac-answer p').innerText(), firstReply);
+  console.log(JSON.stringify({ width, height, playground: 'Web draft, send, citations, follow-up and distinct Mac replies' }));
+}
+
 let server, browser;
 try {
   let base = process.env.TORMIE_WEBSITE_QA_URL;
@@ -14,6 +114,7 @@ try {
   }
   browser = await chromium.launch();
   const page = await browser.newPage();
+  page.setDefaultTimeout(8000);
   const errors = [], api = [];
   page.on('pageerror', error => errors.push(error.message));
   page.on('request', request => {
@@ -21,8 +122,10 @@ try {
     if (path === '/api/v1/auth/web-status' && request.method() === 'GET') return;
     if (path.startsWith('/api/')) api.push(request.method() + ' ' + path);
   });
-  await page.goto(base, { waitUntil: 'networkidle' });
-  for (const [width, height] of [[1440, 900], [390, 844]]) {
+  for (const [width, height] of viewports) await checkHomepage(page, base, width, height);
+
+  await page.goto(new URL('/story/', base).href, { waitUntil: 'networkidle' });
+  for (const [width, height] of viewports) {
     await page.setViewportSize({ width, height });
     await page.waitForTimeout(120);
     // Touching the viewport can already be "intersecting" with zero visible area.

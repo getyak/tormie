@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <meta name="theme-color" content="#f4f2eb" />
+    <meta name="theme-color" content="#fbf9f4" />
     <meta
       name="description"
       content="Tormie is a private space for voice notes, text, and photos. Keep the originals and ask AI about your notes with links back to what you saved."
@@ -35,272 +35,240 @@
         "url": "https://tormie.com/"
       }
     </script>
+    <link rel="preload" as="image" href="/assets/kamo.webp" />
+    <link rel="stylesheet" href="/src/home.css" />
   </head>
   <body>
     <a class="skip-link" href="#main">Skip to content</a>
-    <header class="header">
-      <a href="/" class="wordmark" aria-label="Tormie home"
-        ><svg viewBox="0 0 36 40" aria-hidden="true">
-          <path d="M5 9 26 3 32 29 16 37 4 29Z" fill="currentColor" />
-          <path
-            d="m26 3-1 11 7 15"
-            fill="none"
-            stroke="#f4f2eb"
-            stroke-width="1.5"
-          />
-          <circle cx="13" cy="21" r="1.5" fill="#f4f2eb" />
-          <circle cx="23" cy="19" r="1.5" fill="#f4f2eb" /></svg
-        ><span>tormie</span></a
-      >
-      <nav aria-label="Main navigation">
-        <a href="#playground">The story</a><a class="nav-download" href="/download/">Download</a><a href="#principles">Our approach</a>
+    <svg width="0" height="0" class="icons" aria-hidden="true">
+      <symbol id="chat-icon" viewBox="0 0 24 24">
+        <path d="M6 18c-2-1.3-3.5-3.4-3.5-6 0-4.6 4.2-8.5 9.5-8.5s9.5 3.9 9.5 8.5-4.2 8.5-9.5 8.5c-1.1 0-2.1-.2-3.1-.5L4 21.5Z"/>
+      </symbol>
+    </svg>
+    <header class="header wrap">
+      <a href="/" class="wordmark" aria-label="Tormie home">
+        <svg viewBox="0 0 36 40" aria-hidden="true">
+          <path d="M5 9 26 3 32 29 16 37 4 29Z" fill="currentColor"/>
+          <path d="m26 3-1 11 7 15" fill="none" stroke="#fbf9f4" stroke-width="1.5"/>
+          <circle cx="13" cy="21" r="1.65" fill="#fbf9f4"/>
+          <circle cx="23" cy="19" r="1.65" fill="#fbf9f4"/>
+        </svg>tormie
+      </a>
+      <nav id="main-nav" aria-label="Main navigation">
+        <a href="#how-it-works">How it works</a>
+        <a href="/download/">Download</a>
+        <a href="#principles">Our approach</a>
       </nav>
-      <div class="header-actions">
-        <button
-          class="motion-toggle"
-          type="button"
-          aria-label="Pause animations"
-          aria-pressed="false"
-        >
-          <svg viewBox="0 0 20 20" aria-hidden="true">
-            <path
-              d="M3 10c2-8 4 8 7 0s5 8 7 0"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="1.6"
-            />
-          </svg></button
-        ><a class="nav-cta web-entry" data-web-entry href="https://app.tormie.com/"
-          ><span class="web-entry-dot" hidden></span><span data-web-entry-label>Open Web</span><span aria-hidden="true">↗</span></a
-        >
-      </div>
+      <a class="web-entry" data-web-entry href="https://app.tormie.com/">
+        <span class="web-entry-dot" hidden></span><span data-web-entry-label>Open Web</span>
+      </a>
+      <button type="button" class="nav-toggle" aria-expanded="false" aria-controls="main-nav" aria-label="Menu" hidden>
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 8h20M2 16h20"/></svg>
+      </button>
     </header>
     <main id="main">
-      <section id="playground" class="film film-static" aria-labelledby="hero-title">
-        <span id="demo" aria-hidden="true"></span>
-        <div class="film-stage" hidden aria-hidden="true">
-          <div class="film-light"></div><div class="film-world"></div><div class="film-grain"></div>
-          <div class="film-headings"></div>
-          <svg class="film-threads" aria-hidden="true"><path data-thread="0"/><path data-thread="1"/><path data-thread="2"/></svg>
-          <div class="film-objects"></div>
-          <div class="film-meta"><span>Example · Kyoto</span></div>
-          <div class="film-guide">
-            <div class="film-guide-line" aria-hidden="true"><i></i></div>
-            <button class="film-guide-action" type="button" data-film-guide><span data-film-guide-label>See the connection</span> <span aria-hidden="true">↓</span></button>
-            <nav aria-label="Example chapters" class="film-chapters">
-              <button type="button" data-film-jump="0" aria-current="step">Capture</button>
-              <button type="button" data-film-jump="4.2">Connect</button>
-              <button type="button" data-film-jump="6.9">Make</button>
-            </nav>
+      <section id="playground" class="home-hero" aria-labelledby="hero-title">
+        <div class="wrap hero-layout">
+          <div class="hero-copy">
+            <h1 id="hero-title">Notes you can<br /><em>talk to.</em></h1>
+            <p>Keep voice notes, photos, and thoughts in one private place. Ask Tormie a question and go straight to the notes behind the answer.</p>
+            <div class="hero-actions">
+              <a class="try-demo" href="/playground/?platform=web&amp;case=essay">Try the demo</a>
+              <a class="get-app" href="/download/">
+                <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2v14m-6-6 6 6 6-6M3 16v4a1 1 0 0 0 1 1h16a1 1 0 0 0 1-1v-4"/></svg>
+                Download
+              </a>
+            </div>
+          </div>
+          <div id="demo">
+            <section id="sample-chat" aria-label="Sample chat with fictional notes">
+              <div class="chat-title">
+                <img src="/assets/companion-small.webp" alt="" width="48" height="48" />
+                <h2>Tormie</h2>
+                <span>Sample chat</span>
+                <button type="button" data-reset aria-label="Reset sample chat" title="Reset sample chat" hidden>
+                  <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10a8.5 8.5 0 1 0 3-5L3.7 8.2M3.7 3.5v5h5"/></svg>
+                </button>
+              </div>
+              <div class="exchange" aria-live="polite" aria-atomic="true">
+                <p data-question>What could I photograph this weekend?</p>
+                <p data-answer>Take a morning walk through Kyoto. Start with the light in the doorway, catch the café opening, and finish by the river.</p>
+              </div>
+              <div data-pictures>
+                <a href="/assets/photo-essay/light.webp" data-scene="light"><img src="/assets/photo-essay/light-sm.webp" alt="Morning light across a doorway" width="480" height="320" /></a>
+                <a href="/assets/photo-essay/cafe.webp" data-scene="cafe"><img src="/assets/photo-essay/cafe-sm.webp" alt="A café opening for the day" width="480" height="320" /></a>
+                <a href="/assets/photo-essay/river.webp" data-scene="river"><img src="/assets/photo-essay/river-sm.webp" alt="Stepping stones across the river" width="480" height="320" /></a>
+              </div>
+              <button type="button" data-sources aria-haspopup="dialog" aria-controls="originals" hidden>
+                <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m1 8 11-6 11 6-11 6ZM2 12l10 5.6L22 12M2 16.4 12 22l10-5.6"/></svg>
+                <span>3 notes</span>
+                <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg>
+              </button>
+              <div class="followups" hidden>
+                <button type="button" data-followup><svg class="icon" aria-hidden="true"><use href="#chat-icon"/></svg><span>Make it shorter</span></button>
+                <button type="button" data-followup><svg class="icon" aria-hidden="true"><use href="#chat-icon"/></svg><span>Why these places?</span></button>
+              </div>
+              <noscript><p>Fictional notes and scripted replies. <a href="/story/">See the full story</a></p></noscript>
+            </section>
           </div>
         </div>
-        <div class="film-transcript">
-          <article data-film-step="0"><h1 id="hero-title">Notes you can<br />talk to.</h1><p>Keep voice notes, text, and photos in one private place. Ask AI about them and open the originals behind each answer.</p></article>
-          <article data-film-step="1"><h2>Could this be<br />a photo essay?</h2><p>One new thought on a Saturday morning.</p></article>
-          <article data-film-step="2"><h2>Two old notes<br />come back.</h2><p>One remembers the walk. One says to keep the project small.</p></article>
-          <article data-film-step="3"><h2>The pieces<br />fit together.</h2><p>Three originals give Tormie the places to look and the limits you set.</p></article>
-          <article data-film-step="4"><h2>Three photos.<br />One morning.</h2><p>A weekend plan from the things you already noticed.</p></article>
-          <article data-film-step="5"><h2>Give each photo<br />a few words.</h2><p>Claude takes the outline and drafts three captions in this example.</p></article>
-          <article data-film-step="6"><h2>A little gallery<br />to take home.</h2><p>Codex assembles the photos and captions into a page you can keep.</p></article>
-        </div>
-        <dialog class="film-source-dialog" aria-labelledby="film-source-title">
-          <div class="film-source-header"><h2 id="film-source-title">The original notes</h2><form method="dialog"><button type="submit" autofocus>Close</button></form></div>
-          <div data-film-source-list></div>
+        <dialog id="originals" aria-labelledby="originals-title">
+          <div class="originals-bar">
+            <h2 id="originals-title">Original notes</h2>
+            <form method="dialog"><button type="submit" aria-label="Close notes" autofocus>×</button></form>
+          </div>
+          <p>Fictional notes used in this sample chat. Changing the plan leaves these originals intact.</p>
+          <div data-originals></div>
         </dialog>
-        <div class="film-artifact"><a class="gallery-download" download="slow-mornings.html">Keep the gallery <span aria-hidden="true">↓</span></a></div>
       </section>
-
-      <section id="why" class="device-relay" aria-labelledby="devices-title">
-        <div class="relay-stage" hidden aria-hidden="true">
-          <div class="relay-halo"></div>
-          <div class="relay-headings"></div>
-          <div class="relay-objects"></div>
-          <div class="relay-route"><span data-relay-platform="0">Watch</span><i></i><span data-relay-platform="1">iPhone</span><i></i><span data-relay-platform="3">Web</span><i></i><span data-relay-platform="4">Mac</span></div>
-          <div class="relay-place">Kyoto <span>京都</span><i>35.01° N · 135.77° E</i></div>
-        </div>
-        <div class="relay-transcript">
-          <article data-relay-step="0"><h2 id="devices-title">Catch it.<br />Right there.</h2><p>A few words by the river. Start with your voice.</p></article>
-          <article data-relay-step="1"><h2>Your voice.<br />Kept whole.</h2><p>The recording stays an original. Its words become a record you can return to.</p></article>
-          <article data-relay-step="2"><h2>The words<br />take shape.</h2><p>Audio becomes text, with the recording still attached.</p></article>
-          <article data-relay-step="3"><h2>A little more<br />room to see.</h2><p>Open the same thought on the web. Bring a few more alongside it.</p></article>
-          <article data-relay-step="4"><h2>Pick up<br />on your Mac.</h2><p>Your voice, your photographs, your words. A morning worth coming back to.</p></article>
-          <article data-relay-step="5"><h2>In your<br />own words.</h2><p>Some mornings are worth keeping. In every language you call your own.</p></article>
-        </div>
-      </section>
-
-      <section
-        id="principles" class="principles-section section-pad"
-        aria-labelledby="principles-title"
-      >
-        <div class="section-topline">
-          <span class="chapter">A COMPANION, WITH BOUNDARIES</span
-          ><span class="fold-mark" aria-hidden="true">⌑</span>
-        </div>
-        <div class="principles-grid">
+      <section id="how-it-works" class="essay" aria-labelledby="essay-title">
+        <div class="wrap essay-intro">
           <div>
-            <h2 id="principles-title">
-              Your words.<br /><em>Still yours.</em>
-            </h2>
-            <img
-              class="principles-companion"
-              src="/assets/companion-wave.webp"
-              alt="Tormie waving"
-              width="260"
-              height="260"
-              loading="lazy"
-            />
+            <h2 id="essay-title">One morning, <em>three frames.</em></h2>
+            <p>From a thought on the way home to a photo essay.</p>
           </div>
-          <div class="principles-list">
-            <details open>
-              <summary>
-                <span>01</span>Your originals come first.<span
-                  class="detail-toggle"
-                  aria-hidden="true"
-                  >+</span
-                >
-              </summary>
-              <p>
-                A record, a transcript, and a later interpretation have
-                different jobs. Tormie keeps them distinguishable, with the
-                original in reach. See how <a href="/voice-notes/">voice notes keep the recording and transcript together</a>.
-              </p>
-            </details>
-            <details>
-              <summary>
-                <span>02</span>You can change the interpretation.<span
-                  class="detail-toggle"
-                  aria-hidden="true"
-                  >+</span
-                >
-              </summary>
-              <p>
-                When you <a href="/chat-with-your-notes/">chat with your notes</a>,
-                open the sources behind a reply, correct what doesn’t fit,
-                and keep your own words intact.
-              </p>
-            </details>
-            <details>
-              <summary>
-                <span>03</span>Actions need your say.<span
-                  class="detail-toggle"
-                  aria-hidden="true"
-                  >+</span
-                >
-              </summary>
-              <p>
-                Connecting a tool doesn’t give it a free hand. Review the
-                service and exact request before a tool runs, or deliberately
-                grant a specific tool permission.
-              </p>
-            </details>
-            <details>
-              <summary>
-                <span>04</span>Come back on your terms.<span
-                  class="detail-toggle"
-                  aria-hidden="true"
-                  >+</span
-                >
-              </summary>
-              <p>
-                No streak to protect. No guilt for being away. Just a place for
-                the next thought, whenever it comes.
-              </p>
-            </details>
-          </div>
+          <button type="button" class="essay-save" hidden>
+            <span>Keep the gallery</span>
+            <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12 2v14m-6-6 6 6 6-6M3 16v4a1 1 0 0 0 1 1h16a1 1 0 0 0 1-1v-4"/>
+            </svg>
+          </button>
         </div>
-      </section>
-
-      <section
-        id="testflight"
-        class="access-section section-pad"
-        aria-labelledby="access-title"
-      >
-        <div class="access-orbit" aria-hidden="true"></div>
-        <div class="access-copy">
-          <p class="eyebrow">
-            <span class="status-dot"></span>Now testing on TestFlight
-          </p>
-          <h2 id="access-title">Try Tormie<br />on <em>iPhone.</em></h2>
-          <p>
-            Capture a thought when it comes to you. Pick it back up on the web.
-          </p>
+        <p class="wrap essay-status" role="status"></p>
+        <div class="essay-photos">
+          <figure>
+            <a href="/assets/photo-essay/light.webp" data-scene="light" aria-label="Enlarge The first light">
+              <img src="/assets/photo-essay/light.webp" alt="Morning light crossing a timber doorway and stone lane" width="1200" height="800" loading="lazy" decoding="async" />
+            </a>
+            <figcaption>The first light</figcaption>
+          </figure>
+          <figure>
+            <a href="/assets/photo-essay/cafe.webp" data-scene="cafe" aria-label="Enlarge An ordinary beginning">
+              <img src="/assets/photo-essay/cafe.webp" alt="A small green-door café opening in the morning light" width="1200" height="800" loading="lazy" decoding="async" />
+            </a>
+            <figcaption>An ordinary beginning</figcaption>
+          </figure>
+          <figure>
+            <a href="/assets/photo-essay/river.webp" data-scene="river" aria-label="Enlarge Room to linger">
+              <img src="/assets/photo-essay/river.webp" alt="A quiet river, stepping stones and green banks at dawn" width="1200" height="800" loading="lazy" decoding="async" />
+            </a>
+            <figcaption>Room to linger</figcaption>
+          </figure>
         </div>
-        <form
-          id="access-form"
-          class="access-form"
-          method="post"
-          action="/api/early-access"
-        >
-          <label for="email">Your email</label>
-          <div class="email-field">
-            <input
-              id="email"
-              name="email"
-              type="email"
-              autocomplete="email"
-              placeholder="you@example.com"
-              maxlength="254"
-              required
-            /><button
-              type="submit"
-              aria-label="Request TestFlight invitation"
-              disabled
-            >
-              <span>Request an invite</span><span aria-hidden="true">↗</span>
+        <p class="wrap essay-origin">Made with fictional notes. <a href="/story/">See the full story</a></p>
+        <dialog class="essay-viewer" aria-label="Kyoto photo essay">
+          <form method="dialog"><button type="submit" autofocus aria-label="Close photo">×</button></form>
+          <img width="1200" height="800" alt="" />
+          <div class="essay-controls">
+            <button type="button" aria-label="Previous photo" data-prev>
+              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="m15 4-8 8 8 8"/></svg>
+            </button>
+            <div aria-live="polite" aria-atomic="true"><h3></h3><p></p></div>
+            <button type="button" aria-label="Next photo" data-next>
+              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="m9 4 8 8-8 8"/></svg>
             </button>
           </div>
-          <div class="honeypot" aria-hidden="true">
-            <label for="website">Leave this field empty</label
-            ><input
-              id="website"
-              name="website"
-              type="text"
-              tabindex="-1"
-              autocomplete="off"
-            />
+        </dialog>
+      </section>
+
+      <section id="why" class="device-tour" aria-labelledby="devices-title">
+        <div class="wrap tour-layout">
+          <h2 id="devices-title">A note travels<br /> with you.</h2>
+          <div class="tour-tabs" role="tablist" aria-label="Preview Tormie on a device" hidden>
+            <button type="button" id="tab-watch" role="tab" aria-controls="tour-watch" aria-selected="false" tabindex="-1">Watch</button>
+            <button type="button" id="tab-iphone" role="tab" aria-controls="tour-iphone" aria-selected="false" tabindex="-1">iPhone</button>
+            <button type="button" id="tab-web" role="tab" aria-controls="tour-web" aria-selected="true">Web</button>
+            <button type="button" id="tab-mac" role="tab" aria-controls="tour-mac" aria-selected="false" tabindex="-1">Mac</button>
           </div>
-          <label class="consent-label"
-            ><input type="checkbox" name="consent" required /><span
-              >Use my email for TestFlight access and essential beta updates.
-              <a href="/privacy/">Privacy details</a></span
-            ></label
-          ><noscript
-            ><p class="form-note">
-              Please enable JavaScript to submit an application securely.
-            </p></noscript
-          >
-          <p class="form-note">
-            We’ll email you when a TestFlight spot opens.
-          </p>
-          <p
-            id="access-status"
-            class="access-status"
-            role="status"
-            aria-live="polite"
-          ></p>
-        </form>
-        <div class="access-bottom">
-          <span>Keep a thought. Find a thread. Come back to yourself.</span
-          ><svg viewBox="0 0 54 60" aria-hidden="true">
-            <path
-              d="m8 12 30-8 9 39-23 12L6 43Z"
-              fill="none"
-              stroke="currentColor"
-            />
-            <path d="m38 4-2 17 11 22" fill="none" stroke="currentColor" />
-          </svg>
+          <div role="tabpanel" id="tour-watch" aria-labelledby="tab-watch" hidden>
+            <p>Record a thought on Apple Watch. Play it back later on your paired iPhone.</p>
+            <a href="/download/#watch">Explore Apple Watch</a>
+            <div class="tour-preview">
+              <img src="/assets/platforms/watch.webp" width="416" height="496" alt="Apple Watch recording a fictional voice note by the river in Kyoto" loading="lazy" />
+            </div>
+          </div>
+          <div role="tabpanel" id="tour-iphone" aria-labelledby="tab-iphone" hidden>
+            <p>Open a source in an AI reply and listen to the recording behind it.</p>
+            <a href="#testflight">Join the iPhone beta</a>
+            <div class="tour-preview">
+              <img src="/assets/platforms/iphone.webp" width="804" height="1748" alt="The original recording and its transcript in a sample iPhone conversation" loading="lazy" />
+            </div>
+          </div>
+          <div role="tabpanel" id="tour-web" aria-labelledby="tab-web">
+            <p>A private notebook for voice, photos and text. Ask AI a question and follow the answer back to your notes.</p>
+            <a href="/playground/?platform=web">Try the Web demo</a>
+            <div class="tour-preview">
+              <div class="tour-browser">
+                <div aria-hidden="true"><i></i><i></i><i></i></div>
+                <img src="/assets/platforms/web.webp" width="1440" height="880" alt="A search for Kyoto in the Web demo, showing fictional notes and a recording" loading="lazy" />
+              </div>
+            </div>
+          </div>
+          <div role="tabpanel" id="tour-mac" aria-labelledby="tab-mac" hidden>
+            <p>Find the note on your Mac and replay the morning as you write. The Mac app is in private preview.</p>
+            <a href="/playground/?platform=mac">Try the Mac browser demo</a>
+            <div class="tour-preview">
+              <img src="/assets/platforms/mac.webp" width="1734" height="881" alt="Tormie for Mac with a sample Kyoto recording open for playback" loading="lazy" />
+            </div>
+          </div>
+          <noscript><a href="/download/">Explore all devices</a></noscript>
+        </div>
+      </section>
+
+      <section id="principles" class="home-faq" aria-labelledby="principles-title">
+        <div class="wrap">
+          <h2 id="principles-title">Your words.<br /><em>Still yours.</em></h2>
+          <div>
+            <details>
+              <summary>How does the AI use my notes?</summary>
+              <p>With your permission, Tormie can use relevant excerpts to answer a question. When you <a href="/chat-with-your-notes/">chat with your notes</a>, open a citation to check the exact version it used. You can correct the interpretation without changing what you saved.</p>
+            </details>
+            <details>
+              <summary>Are my notes private?</summary>
+              <p>Your notes stay in your account and sync through Tormie’s service. AI and voice transcription are optional. Each has its own permission for sending content to a provider. Read <a href="/app-privacy/">how Tormie handles your data</a>.</p>
+            </details>
+            <details>
+              <summary>What can I save in Tormie?</summary>
+              <p>Save text, photos, videos, files and <a href="/voice-notes/">voice notes</a>. If you transcribe a recording, you can still listen to the original.</p>
+            </details>
+            <details>
+              <summary>Can I use it across my devices?</summary>
+              <p>Sign in with the same account to sync your notes. You can use the Web app now, try the Windows preview or request an iPhone beta invitation. <a href="/download/">Check availability for your device</a>.</p>
+            </details>
+          </div>
+        </div>
+      </section>
+      <section id="testflight" aria-labelledby="access-title">
+        <div class="wrap">
+          <div>
+            <h2 id="access-title">Try Tormie on iPhone.</h2>
+            <p>Request an invitation to the TestFlight beta.</p>
+          </div>
+          <form id="access-form" method="post" action="/api/early-access">
+            <div class="email-field">
+              <input id="email" name="email" type="email" aria-label="Your email" autocomplete="email" placeholder="Your email" maxlength="254" required />
+              <button type="submit" disabled><span>Request invitation</span></button>
+            </div>
+            <label hidden>Leave this field empty<input name="website" type="text" tabindex="-1" autocomplete="off" /></label>
+            <div class="consent">
+              <input type="checkbox" id="consent" name="consent" required />
+              <div><label for="consent">Use my email for TestFlight access and essential beta updates.</label> <a href="/privacy/">Privacy details</a></div>
+            </div>
+            <noscript><p>Enable JavaScript to request an invitation.</p></noscript>
+            <p id="access-status" role="status"></p>
+          </form>
         </div>
       </section>
     </main>
-    <footer class="footer">
-      <a href="/" class="wordmark">tormie<span class="footer-period">.</span></a
-      ><span>Your notes. Your next idea.</span>
-      <div>
-        <a href="/download/">Download</a><a href="/support/">Support</a><a href="/privacy/">Privacy</a
-        ><a href="#testflight">TestFlight access ↗</a
-        ><span>© <span id="year">2026</span> Tormie</span>
-      </div>
+    <footer class="wrap home-footer">
+      <span>© <span id="year">2026</span> Tormie. All rights reserved.</span>
+      <nav aria-label="Footer">
+        <a href="/download/">Download</a>
+        <a href="#testflight">TestFlight</a>
+        <a href="/privacy/">Privacy</a>
+        <a href="/support/">Support</a>
+      </nav>
     </footer>
-    <script type="module" src="/src/main.js"></script>
+    <script type="module" src="/src/home.js"></script>
   </body>
 </html>

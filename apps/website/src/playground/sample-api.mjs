@@ -1,12 +1,17 @@
-import { exampleFor, seedRecords } from './examples.mjs';
+import { examples, seedRecords } from './examples.mjs';
+import { createSampleResponder, originalSource } from './sample-replies.mjs';
 import { extractTags, normalizeTag } from '../../../../server/tags.mjs';
 
 /** Transport for the public sample only. There is intentionally no network fallback. */
-export function createSampleAPI(key, { origin = 'https://tormie.com', userID = crypto.randomUUID() } = {}) {
+export function createSampleAPI(key, { origin = 'https://tormie.com', userID = crypto.randomUUID(), story = false } = {}) {
+  if (!Object.hasOwn(examples, key)) key = 'walk';
   const user = { id: userID, email: 'sample@example.invalid', providers: [] };
-  const records = seedRecords(key, userID), messages = [], history = new Map(), receipts = new Map();
-  const example = exampleFor(key);
+  const records = seedRecords(key, userID, { story }), messages = [], history = new Map(), receipts = new Map();
+  const respond = createSampleResponder(key, records);
+  const revision = (id, version) => records.find(r => r.id === id && r.version === version)
+    || history.get(id)?.find(r => r.version === version);
   const json = (data, status = 200) => new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' } });
+  const conflict = () => json({ error: { message: 'Reopen the exact note version and try again.' } }, 409);
   const denied = () => json({ error: { code: 'sample_only', message: 'This action is outside the interactive example. Your words have not been sent.', retryable: false } }, 403);
   return {
     async fetch(input, options = {}) {
@@ -15,6 +20,7 @@ export function createSampleAPI(key, { origin = 'https://tormie.com', userID = c
       const path = url.pathname.slice('/api/v1'.length), method = options.method || 'GET';
       let body = {};
       try { if (options.body) body = JSON.parse(options.body); } catch { return denied(); }
+      if (!body || typeof body !== 'object' || Array.isArray(body)) return denied();
       const receiptKey = new Headers(options.headers).get('Idempotency-Key');
       const receiptID = `${method}:${path}:${receiptKey}`;
       if (method !== 'GET' && receiptKey && receipts.has(receiptID)) {
@@ -31,6 +37,7 @@ export function createSampleAPI(key, { origin = 'https://tormie.com', userID = c
       }
       if (path === '/records' && method === 'POST') {
         if (typeof body.text !== 'string' || !body.text.trim() || body.text.length > 100000 || records.length >= 50) return denied();
+        if (body.id && records.some(r => r.id === body.id)) return conflict();
         const now = new Date().toISOString();
         const record = { id: body.id || crypto.randomUUID(), user_id: userID, text: body.text, kind: 'text', assets: [], meta: { source: 'website-synthetic-example' }, tags: extractTags(body.text), version: 1, captured_at: now, created_at: now };
         records.unshift(record);
@@ -48,23 +55,50 @@ export function createSampleAPI(key, { origin = 'https://tormie.com', userID = c
           return saved({ record, versions: history.get(record.id) });
         }
         if (method === 'GET') {
-          const requested = Number(url.searchParams.get('version'));
-          const selected = requested ? [record, ...(history.get(record.id) || [])].find(r => r.version === requested) : record;
+          const selected = url.searchParams.has('version') ? revision(record.id, Number(url.searchParams.get('version'))) : record;
           return selected ? json({ record: selected, versions: history.get(record.id) || [] }) : json({ error: { message: 'This example version was not found.' } }, 404);
         }
       }
+      // The shared citation popover requests a bounded preview of a single
+      // already-cited original. No other tool or account access is available.
+      if (path === '/card-tools/call' && method === 'POST') {
+        const { name, arguments: args, scope } = body;
+        if (name !== 'tormie_notes_read' || scope?.kind !== 'selected' || !Array.isArray(scope.refs) || scope.refs.length !== 1 ||
+            !args?.record_id || args.coordinate !== 'original_text' || args.offset !== 0 ||
+            !Number.isSafeInteger(args.length) || args.length < 1 || args.length > 3000) return denied();
+        const same = ref => ref?.record_id === args.record_id && ref.version === args.version;
+        if (!same(scope.refs[0]) || !messages.some(m => m.role === 'assistant' && m.sources.some(same))) return denied();
+        const record = revision(args.record_id, args.version);
+        if (!record) return conflict();
+        const ref = { record_id: record.id, version: record.version, coordinate: 'original_text' };
+        return json({ result: { ref, text: [...record.text].slice(0, args.length).join(''), captured_at: record.captured_at } });
+      }
       if (path === '/messages' && method === 'GET') return json({ messages, next_cursor: null });
       if (path === '/messages' && method === 'POST') {
-        if (typeof body.text !== 'string' || !body.text.trim() || body.text.length > 30000 || messages.length >= 60) return denied();
-        const message = { id: body.id || crypto.randomUUID(), role: 'user', text: body.text, sources: body.sources || [], created_at: new Date().toISOString() };
-        messages.push(message);
-        messages.push({ id: crypto.randomUUID(), role: 'assistant', text: `Scripted example\n\n${message.sources.length ? example.answer : 'In the app, this is where your conversation continues. Try referencing a sample note to see how its original stays attached.'}`, sources: message.sources, created_at: new Date().toISOString() });
-        return saved({ message, run: { id: crypto.randomUUID(), status: 'complete' } });
+        const requested = body.sources ?? [];
+        if (typeof body.text !== 'string' || !body.text.trim() || body.text.length > 30000 ||
+            !Array.isArray(requested) || requested.length > 20 || messages.length + (body.request_ai === false ? 1 : 2) > 60) return denied();
+        const sources = [];
+        for (const source of requested) {
+          const record = revision(source?.record_id, source?.version);
+          if (!record || (source.coordinate ?? 'original_text') !== 'original_text' ||
+              (source.quote !== undefined && source.quote !== record.text)) return conflict();
+          if (!sources.some(s => s.record_id === record.id && s.version === record.version)) sources.push(originalSource(record));
+        }
+        const message = { id: body.id || crypto.randomUUID(), role: 'user', text: body.text, sources, created_at: new Date().toISOString() };
+        if (body.request_ai === false) {
+          messages.push(message);
+          return saved({ message, run: { id: crypto.randomUUID(), status: 'not_requested' } });
+        }
+        const reply = { id: crypto.randomUUID(), role: 'assistant', ...respond(message, messages.at(-1), records), created_at: new Date().toISOString() };
+        messages.push(message, reply);
+        return saved({ message, run: { id: crypto.randomUUID(), status: 'complete', message_id: reply.id } });
       }
       if (/^\/records\/[^/]+\/feedback$/.test(path) && method === 'POST') {
         const record = records.find(item => item.id === path.split('/')[2]);
         if (!record || messages.length >= 60) return denied();
-        const message = { id: crypto.randomUUID(), role: 'assistant', text: 'Scripted example: your thought has a place here. Your original stays as you wrote it.', sources: [{ record_id: record.id, version: record.version, quote: record.text }], created_at: new Date().toISOString() };
+        if (body.expected_version !== undefined && body.expected_version !== record.version) return conflict();
+        const message = { id: crypto.randomUUID(), role: 'assistant', text: 'Scripted example · Saved in this session. Open Sources to revisit your exact words.', sources: [originalSource(record)], created_at: new Date().toISOString() };
         messages.push(message);
         return saved({ run: { id: crypto.randomUUID(), status: 'complete', message_id: message.id } });
       }
