@@ -7,12 +7,13 @@ struct ToolActivityGroup<Label: View, Content: View>: View {
  let label: Label
  let content: Content
  @State private var expanded = false
+ @Environment(\.accessibilityReduceMotion) private var reduceMotion
  init(@ViewBuilder label: () -> Label, @ViewBuilder content: () -> Content) {
   self.label = label(); self.content = content()
  }
  var body: some View {
   Button {
-   withAnimation(.snappy) { expanded.toggle() }
+   withAnimation(reduceMotion ? nil : .snappy) { expanded.toggle() }
   } label: {
    HStack(spacing: 8) {
     label
@@ -21,6 +22,7 @@ struct ToolActivityGroup<Label: View, Content: View>: View {
      .font(.subheadline.weight(.semibold))
      .foregroundStyle(.tertiary)
      .rotationEffect(.degrees(expanded ? 90 : 0))
+     .accessibilityHidden(true)
    }
    .frame(minHeight: 44)
    .contentShape(Rectangle())
@@ -153,12 +155,16 @@ struct ChatToolCard:View {
    TextEditor(text:Binding(get:{ retained ?? editedNote ?? proposal },set:{ editedNote=$0 }))
     .frame(minHeight:112,maxHeight:180).accessibilityLabel("Note text").accessibilityIdentifier("chat-note-review-text")
     .disabled(busy || retained != nil)
-   HStack {
+   let actions = Group {
     Button {Task{await store.decideTool(runID:runID,requestID:request.id,approved:true,noteText:text)}} label: {Text("Save note").inverseFilledLabel()}
      .buttonStyle(.borderedProminent).tint(liveGreen).accessibilityIdentifier("chat-note-save")
      .disabled(busy || text.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty || text.utf8.count>16384)
     Button("Cancel") {Task{await store.decideTool(runID:runID,requestID:request.id,approved:false)}}
      .buttonStyle(.bordered).accessibilityIdentifier("chat-note-cancel").disabled(busy || retained != nil)
+   }
+   ViewThatFits(in: .horizontal) {
+    HStack { actions }.fixedSize(horizontal: true, vertical: false)
+    VStack(alignment: .leading) { actions }
    }.controlSize(.large)
   } else if let saved=request.savedNote {
    Text("Saved to Notes").font(.headline)

@@ -44,6 +44,7 @@ struct LiveSearch: View {
   var onSearchQuestionSent: () -> Void = {}
   @Environment(\.dismiss) private var dismiss
   @Environment(\.calendar) private var calendar
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(\.timeZone) private var timeZone
   @FocusState private var searchFocused: Bool
   @State private var query = ""
@@ -151,80 +152,82 @@ struct LiveSearch: View {
   }
 
   private var searchBar: some View {
-    VStack(alignment: .leading, spacing: 10) {
-      HStack(spacing: 10) {
-        Image(systemName: "magnifyingglass").font(.body.weight(.medium))
-          .foregroundStyle(.secondary).accessibilityHidden(true)
-        TextField("Search notes", text: $query)
-          .focused($searchFocused).submitLabel(.search)
-          .textInputAutocapitalization(.never).autocorrectionDisabled()
-          .accessibilityIdentifier("record-search-query")
-          .onSubmit {
-            let term = request.query
-            searchFocused = false
-            submitCount += 1
-            Task { await store.rememberSearch(query: term, epoch: epoch) }
-          }
-        if !query.isEmpty {
-          Button {
-            query = ""
-            searchFocused = true
-          } label: {
-            Image(systemName: "xmark.circle.fill").font(.body)
-              .frame(width: 44, height: 44).contentShape(Rectangle())
-          }.buttonStyle(.plain).foregroundStyle(.secondary)
-            .accessibilityLabel("Clear search").accessibilityIdentifier("record-search-clear")
-        }
-      }.padding(.leading, 13).padding(.trailing, query.isEmpty ? 12 : 0)
-        .frame(minHeight: 48)
-        .background(liveSurface, in: RoundedRectangle(cornerRadius: 15))
-        .frame(maxWidth: .infinity)
-      HStack(spacing: 6) {
-        Button {
+    VStack(alignment: .leading, spacing: 6) {
+      TormieSearchField(prompt: "Search notes", query: $query, identifier: "record-search-query",
+        focused: $searchFocused, clearIdentifier: "record-search-clear")
+        .onSubmit {
+          let term = request.query
           searchFocused = false
-          showingFilters = true
-        } label: {
-          Label(optionsCount == 0 ? "Filters" : "Filters (\(optionsCount))", systemImage: "line.3.horizontal.decrease")
-            .font(.subheadline.weight(.medium)).frame(minHeight: 44).contentShape(Rectangle())
-        }.buttonStyle(.plain).foregroundStyle(filter.isActive ? liveGreen : .secondary)
-          .accessibilityIdentifier("record-search-filters")
-        if let tag = filter.tag {
-          Button {
-            filter.tag = nil
-          } label: {
-            HStack(spacing: 4) {
-              Text(tag).lineLimit(1)
-              Image(systemName: "xmark").font(.caption2.weight(.semibold))
-            }.frame(minHeight: 44).padding(.horizontal, 8).contentShape(Rectangle())
-          }.font(.caption).buttonStyle(.plain).foregroundStyle(liveGreen)
-            .accessibilityLabel("Remove tag filter \(tag)")
+          submitCount += 1
+          Task { await store.rememberSearch(query: term, epoch: epoch) }
         }
-        Spacer(minLength: 8)
-        if !choosingSource, !request.query.isEmpty, store.noteResearchAvailable {
-          Button {
-            searchFocused = false
-            let kind: String? = switch request.filter.kind {
-            case .all: nil
-            case .text: "text"
-            case .photo: "image"
-            case .audio: "audio"
-            case .video: "video"
-            }
-            questionSeed = NoteResearchScope(q: request.query, tag: request.filter.tag,
-              capturedFrom: request.filter.cutoff(in: searchCalendar).map { ISO8601DateFormatter().string(from: $0) }, kind: kind)
-          } label: {
-            Label("Ask AI", systemImage: "sparkles")
-              .font(.subheadline.weight(.semibold))
-              .frame(minHeight: 44).padding(.horizontal, 8)
-              .contentShape(Rectangle())
-          }.buttonStyle(.plain).foregroundStyle(liveGreen)
-            .accessibilityIdentifier("record-search-ask-ai")
+      ViewThatFits(in: .horizontal) {
+        searchActions(compact: false)
+        VStack(alignment: .leading, spacing: 0) {
+          searchActions(compact: true)
+          if let tag = filter.tag { activeTag(tag) }
         }
-        Button("Done") { dismiss() }.font(.subheadline.weight(.semibold))
-          .frame(minHeight: 44).foregroundStyle(liveGreen)
-          .accessibilityIdentifier("record-search-done")
       }
     }.padding(.horizontal, 20).padding(.top, 14)
+  }
+
+  private func activeTag(_ tag: String) -> some View {
+    Button { filter.tag = nil } label: {
+      HStack(spacing: 6) {
+        Text(tag).lineLimit(1).truncationMode(.middle)
+        Image(systemName: "xmark").font(.caption2.weight(.semibold))
+      }.padding(.horizontal, 10).padding(.vertical, 6)
+        .background(liveGreen.opacity(0.09), in: Capsule())
+        .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+    }.font(.caption).buttonStyle(.plain).foregroundStyle(liveGreen)
+      .accessibilityLabel("Remove tag filter \(tag)")
+      .accessibilityIdentifier("record-search-clear-tag")
+  }
+
+  private func searchActions(compact: Bool) -> some View {
+    HStack(spacing: 6) {
+      Button {
+        searchFocused = false
+        showingFilters = true
+      } label: {
+        HStack(spacing: 5) {
+          Image(systemName: "line.3.horizontal.decrease")
+          if !compact { Text("Filters") }
+          if optionsCount > 0 { Text("\(optionsCount)").monospacedDigit() }
+        }.font(.subheadline.weight(.medium))
+          .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+      }.buttonStyle(.plain).foregroundStyle(filter.isActive ? liveGreen : .secondary)
+        .accessibilityLabel("Filters")
+        .accessibilityValue(optionsCount == 0 ? "" : "\(optionsCount) active")
+        .accessibilityIdentifier("record-search-filters")
+      if !compact, let tag = filter.tag { activeTag(tag) }
+      Spacer(minLength: 0)
+      if !choosingSource, !request.query.isEmpty, store.noteResearchAvailable {
+        Button {
+          searchFocused = false
+          let kind: String? = switch request.filter.kind {
+          case .all: nil
+          case .text: "text"
+          case .photo: "image"
+          case .audio: "audio"
+          case .video: "video"
+          }
+          questionSeed = NoteResearchScope(q: request.query, tag: request.filter.tag,
+            capturedFrom: request.filter.cutoff(in: searchCalendar).map { ISO8601DateFormatter().string(from: $0) }, kind: kind)
+        } label: {
+          HStack(spacing: 5) {
+            if !compact { Image(systemName: "sparkles").accessibilityHidden(true) }
+            Text("Ask AI")
+          }.frame(minWidth: 44, minHeight: 44)
+            .padding(.horizontal, compact ? 0 : 8).contentShape(Rectangle())
+        }.buttonStyle(.plain).foregroundStyle(liveGreen)
+          .accessibilityIdentifier("record-search-ask-ai")
+      }
+      Button { dismiss() } label: {
+        Text("Done").frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+      }.buttonStyle(.plain).foregroundStyle(liveGreen)
+        .accessibilityIdentifier("record-search-done")
+    }.font(.subheadline.weight(.semibold))
   }
 
   private var content: some View {
@@ -246,7 +249,7 @@ struct LiveSearch: View {
       .id(request)
       .accessibilityIdentifier("record-search-results")
       .onChange(of: submitCount) { _, _ in
-        withAnimation(.smooth(duration: 0.25)) { proxy.scrollTo("search-top", anchor: .top) }
+        withAnimation(reduceMotion ? nil : .smooth(duration: 0.25)) { proxy.scrollTo("search-top", anchor: .top) }
       }
     }
   }
@@ -285,6 +288,7 @@ struct LiveSearch: View {
                 .padding(.horizontal, 12).frame(minHeight: 36)
                 .background(liveSurface, in: Capsule())
                 .overlay { Capsule().strokeBorder(liveGreen.opacity(0.24)) }
+                .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
             }.buttonStyle(.plain)
               .accessibilityLabel("Filter by " + tag)
               .accessibilityIdentifier("record-search-recent-tag-" + tag)
@@ -360,7 +364,8 @@ struct LiveSearch: View {
         requestMore()
       }.accessibilityIdentifier("record-search-more").padding(.vertical, 5)
     } else if matches.isEmpty {
-      searchState("No matching notes", symbol: "magnifyingglass")
+      searchState("No matching notes", symbol: "magnifyingglass",
+        detail: filter.isActive ? "Try a different search or clear the filters." : "Try a shorter phrase or a tag.")
       if filter.isActive {
         WorkspaceRetryControl(title: "Clear filters", symbol: "line.3.horizontal.decrease") { filter = .init() }
           .frame(maxWidth: .infinity)
@@ -417,11 +422,13 @@ struct LiveSearch: View {
       .padding(.vertical, 12).accessibilityAddTraits(.isHeader)
   }
 
-  private func searchState(_ title: String, symbol: String) -> some View {
-    VStack(spacing: 10) {
-      Image(systemName: symbol).font(.title2).foregroundStyle(.tertiary).accessibilityHidden(true)
-      Text(title).font(.subheadline).multilineTextAlignment(.center).foregroundStyle(.secondary)
-    }.frame(maxWidth: .infinity).padding(.vertical, 40)
+  private func searchState(_ title: String, symbol: String, detail: String? = nil) -> some View {
+    VStack(spacing: 8) {
+      Image(systemName: symbol).font(.title2).foregroundStyle(liveGreen).accessibilityHidden(true)
+      Text(title).font(.subheadline.weight(.medium)).foregroundStyle(liveInk)
+      if let detail { Text(detail).font(.footnote).foregroundStyle(.secondary) }
+    }.multilineTextAlignment(.center).frame(maxWidth: .infinity).padding(.top, 32).padding(.bottom, 8)
+      .accessibilityElement(children: .combine)
   }
 
   private var progress: some View {
@@ -751,11 +758,13 @@ private struct NoteSearchQuestion: View {
 private struct RecordSearchRow: View {
   let hit: RecordSearchHit
   let query: String
+  @Environment(\.dynamicTypeSize) private var typeSize
 
   var body: some View {
     HStack(alignment: .top, spacing: 12) {
       Image(systemName: RecordSearchFilter.kind(of: hit.record).symbol)
         .font(.body.weight(.medium)).foregroundStyle(liveGreen)
+        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
         .frame(width: 32, height: 34)
         .background(liveGreen.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
         .accessibilityHidden(true)
@@ -766,7 +775,8 @@ private struct RecordSearchRow: View {
           Text(highlight(excerpt)).font(.subheadline).foregroundStyle(.secondary)
             .lineLimit(2)
         }
-        Text(metadata).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+        Text(metadata).font(.caption).foregroundStyle(.secondary)
+          .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
       }.frame(maxWidth: .infinity, alignment: .leading)
       Image(systemName: "chevron.right").font(.caption2.weight(.semibold))
         .foregroundStyle(.tertiary).padding(.top, 7).accessibilityHidden(true)
@@ -789,7 +799,8 @@ private struct RecordSearchRow: View {
       let match = text.range(of: query, options: .caseInsensitive, range: start..<text.endIndex) {
       guard let range = Range(match, in: attributed) else { break }
       attributed[range].backgroundColor = liveGreen.opacity(0.16)
-      attributed[range].font = .body.weight(.semibold)
+      // Inherit the title or excerpt font so a match cannot reflow the line.
+      attributed[range].foregroundColor = liveInk
       start = match.upperBound
     }
     return attributed

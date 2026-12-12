@@ -63,6 +63,7 @@ import XCTest
     XCTAssertGreaterThanOrEqual(finish.frame.height, 44)
     XCTAssertLessThanOrEqual(finish.frame.maxY, app.frame.maxY + 1)
     XCTAssertTrue(retry.isHittable, "The paused transcript/retry must be visible above Finish")
+    XCTAssertGreaterThanOrEqual(retry.frame.height, 44)
     XCTAssertLessThanOrEqual(retry.frame.maxY, finish.frame.minY - 2)
     capture("watch-large-live-paused")
     finish.tap(); XCTAssertTrue(app.buttons["watch-record-again"].waitForExistence(timeout: 5))

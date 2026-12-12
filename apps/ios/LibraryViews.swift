@@ -137,11 +137,18 @@ private struct LibraryFeed: View {
           }
         }
         if result.entities.isEmpty && result.entries.isEmpty {
-          if query.isEmpty && filter == .all && entity == nil {
+          if entity != nil {
+            ContentUnavailableView("No entries for this object", systemImage: "books.vertical")
+          } else if scope.query.isEmpty && filter == .all {
             ContentUnavailableView("No Library entries yet", systemImage: "books.vertical",
               description: Text("When a new note has something to organize, its entries appear here."))
           } else {
-            ContentUnavailableView("No matching entries", systemImage: "magnifyingglass")
+            ContentUnavailableView {
+              Label("No matching entries", systemImage: "magnifyingglass")
+            } actions: {
+              Button("Show all entries") { query = ""; filter = .all }
+                .buttonStyle(.bordered).tint(liveGreen).controlSize(.large)
+            }
           }
         }
         if result.nextCursor != nil {

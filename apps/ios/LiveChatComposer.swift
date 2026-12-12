@@ -208,24 +208,50 @@ struct LiveMessageComposer: View {
     if await store.stageChatMedia(url, mime: mime), owner == store.identity, context == store.conversationPresentationKey { attachments = false }
   }
   @ViewBuilder private var referenceTray: some View {
-      ForEach(store.references, id: \.citationKey) { reference in
-        HStack(alignment: .center, spacing: 4) {
-          Button {
-            stopForPresentation()
-            source = SourcePresentation(reference: reference, originID: "draft:" + reference.contextKey,
-              noteEditEpoch: store.connectionOwnerEpoch)
-          } label: {
-            ReferencePreviewContent(store: store, reference: reference, draft: true, compact: true,
-              noteUpdate: store.noteEditTarget?.matches(reference) == true)
+    let references = store.references
+    if references.count > 1 {
+      // The draft can hold twenty sources. Only scroll their previews so that
+      // editing, Send and the conversation stay reachable as the list grows.
+      VStack(alignment: .leading, spacing: 4) {
+        Text("\(references.count) unsent references").font(.caption.weight(.medium))
+          .foregroundStyle(.secondary).padding(.horizontal, 8)
+        ScrollView {
+          LazyVStack(spacing: 6) {
+            ForEach(references, id: \.citationKey) { reference in
+              referenceCard(reference)
+            }
           }
-            .buttonStyle(.plain)
-            .matchedTransitionSource(id: "draft:" + reference.contextKey, in: sourceZoom)
-            .accessibilityLabel(store.noteEditTarget?.matches(reference) == true
-              ? "Open note update target, version \(reference.version)" : "Open unsent reference, version \(reference.version)")
-          Button { store.removeReference(reference) } label: { icon("xmark", size: 44) }
-            .buttonStyle(.plain).accessibilityLabel("Remove unsent reference")
-        }.padding(12).background(liveSurface, in: RoundedRectangle(cornerRadius: 14))
+        }.frame(maxHeight: typeSize.isAccessibilitySize ? 168 : 132)
+          .defaultScrollAnchor(.bottom).scrollDismissesKeyboard(.never)
+          .accessibilityIdentifier("chat-draft-references")
       }
+    } else if let reference = references.first {
+      referenceCard(reference)
+    }
+  }
+  private func referenceCard(_ reference: SourceReference) -> some View {
+    let preview = reference.quote.isEmpty
+      ? (store.referenceAssets(for: reference).first?.filename ?? "Original attachment")
+      : String(reference.quote.prefix(100))
+    return HStack(alignment: .center, spacing: 4) {
+      Button {
+        stopForPresentation()
+        source = SourcePresentation(reference: reference, originID: "draft:" + reference.citationKey,
+          noteEditEpoch: store.connectionOwnerEpoch)
+      } label: {
+        ReferencePreviewContent(store: store, reference: reference, draft: true, compact: true,
+          noteUpdate: store.noteEditTarget?.matches(reference) == true)
+      }
+      .buttonStyle(.plain)
+      .matchedTransitionSource(id: "draft:" + reference.citationKey, in: sourceZoom)
+      .accessibilityLabel(store.noteEditTarget?.matches(reference) == true
+        ? "Open note update target, version \(reference.version)" : "Open unsent reference, version \(reference.version)")
+      .accessibilityValue(preview)
+      Button { store.removeReference(reference) } label: { icon("xmark", size: 44) }
+        .buttonStyle(.plain).accessibilityLabel("Remove unsent reference")
+        .accessibilityValue(preview)
+    }.padding(.leading, 12).padding(.trailing, 4).padding(.vertical, 8)
+      .background(liveSurface, in: RoundedRectangle(cornerRadius: 14))
   }
   @ViewBuilder private var mediaTray: some View {
     if !store.chatMedia.isEmpty {

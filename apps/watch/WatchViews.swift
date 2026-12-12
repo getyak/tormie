@@ -77,7 +77,8 @@ struct WatchRecentsView: View {
           VStack(alignment: .leading, spacing: 4) {
             Text(item.createdAt, format: .dateTime.month(.abbreviated).day().hour().minute()).font(.headline)
             Text("\(WatchCaptureFace.time(item.duration)) · \(item.phase.label)").font(.caption2).foregroundStyle(WatchPalette.secondary)
-          }.padding(.vertical, 4)
+          }.padding(.vertical, 4).frame(minHeight: 44, alignment: .leading)
+            .accessibilityElement(children: .combine)
         }
       }
     }.navigationTitle("Recents").privacySensitive()
@@ -159,7 +160,7 @@ struct WatchReminderView: View {
   var body: some View {
     ScrollView {
       VStack(alignment: .leading, spacing: 12) {
-        if session.reminderBusy { ProgressView() }
+        if session.reminderBusy { ProgressView().accessibilityLabel("Updating reminder") }
         if let snapshot = session.reminder, let binding = session.binding,
           let selected = session.selectedReminder, snapshot.valid(for: selected, binding: binding) {
           Text("Saved version \(snapshot.version)").font(.caption).foregroundStyle(WatchPalette.secondary)

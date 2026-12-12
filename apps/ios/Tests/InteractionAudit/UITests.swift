@@ -211,7 +211,9 @@ import XCTest
     let search = app.textFields["connect-apps-search"]
     search.tap(); search.typeText("Notion")
     XCTAssertTrue(app.buttons["connect-app-notion"].waitForExistence(timeout: 5))
-    app.buttons["Clear search"].tap()
+    let clear = app.buttons["connect-apps-search-clear"]
+    XCTAssertGreaterThanOrEqual(clear.frame.height, 44)
+    clear.tap()
     app.buttons["connect-setup-assistant"].tap()
     let goal = app.textFields["setup-goal"]
     XCTAssertTrue(goal.waitForExistence(timeout: 10))
@@ -729,6 +731,7 @@ import XCTest
     app.buttons["record-search-done"].tap()
 
     let button = app.buttons["record-expand-" + firstID]
+    XCTAssertGreaterThanOrEqual(button.frame.height, 44)
     button.tap(); waitLabel(button, "Collapse")
     let path = root + "/events-" + runName + ".jsonl"
     let rows = (try! String(contentsOfFile: path, encoding: .utf8)).split(separator: "\n").compactMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any] }
@@ -737,6 +740,77 @@ import XCTest
     XCTAssertTrue(current.contains { $0["event"] as? String == "press-state" && $0["pressed"] as? Bool == true }, "Explicit expansion must use its Button press feedback")
     XCTAssertFalse(current.contains { $0["event"] as? String == "single-tap" }, "Explicit button must not wait for the card double-tap recognizer")
   }
+  func testNotesSearchControlsReflowAtAccessibilitySize() {
+    launch(reduced: true, dark: true, accessibility: true, requireFirstFixture: false)
+    let query = app.textFields["record-search-query"]
+    tapAndWait(app.buttons["workspace-search"], for: query)
+    query.tap()
+    query.typeText("SYNTHETIC")
+    let filters = app.buttons["record-search-filters"]
+    let tag = app.textFields["record-search-filter-tag"]
+    tapAndWait(filters, for: tag)
+    tag.tap()
+    tag.typeText("synthetic/travel/a-long-tag-for-reading")
+    let removeTag = app.buttons["record-search-clear-tag"]
+    tapAndWait(app.buttons["record-search-apply-filters"], for: removeTag)
+    let ask = app.buttons["record-search-ask-ai"]
+    let done = app.buttons["record-search-done"]
+    let clear = app.buttons["record-search-clear"]
+    for button in [filters, ask, done, removeTag, clear] {
+      XCTAssertTrue(button.isHittable)
+      XCTAssertGreaterThanOrEqual(button.frame.height, 44)
+      XCTAssertGreaterThanOrEqual(button.frame.width, 44)
+      XCTAssertTrue(app.frame.contains(button.frame))
+    }
+    XCTAssertFalse(removeTag.frame.intersects(ask.frame))
+    XCTAssertFalse(ask.frame.intersects(done.frame))
+    snapshot("notes-search-accessibility")
+    tapAndWait(clear, for: ask, toAppear: false)
+    XCTAssertTrue(removeTag.isHittable, "Clearing words must retain the tag")
+    query.typeText("SHORT")
+    XCTAssertTrue(ask.waitForExistence(timeout: 5), "Typing can resume immediately")
+    tapAndWait(removeTag, for: removeTag, toAppear: false)
+    XCTAssertEqual(query.value as? String, "SHORT")
+    done.tap()
+  }
+
+  func testMultipleUnsentReferencesKeepComposerReachable() async throws {
+    launch(requireFirstFixture: false)
+    let before = try await referenceStatus()
+    let fixtures = try XCTUnwrap(config["fixtures"] as? [[String: Any]])
+    let composer = app.textFields["Message Tormie"]
+    for (index, keyword) in [(2, "SHORT"), (1, "UNICODE"), (0, "LONG FIRST")] {
+      let id = try XCTUnwrap(fixtures.first { $0["index"] as? Int == index }?["id"] as? String)
+      let query = app.textFields["record-search-query"]
+      tapAndWait(app.buttons["workspace-search"], for: query)
+      query.tap()
+      query.typeText("SYNTHETIC GET-366 " + keyword)
+      let result = app.buttons["record-search-hit-" + id]
+      let reference = app.buttons["record-search-reference"]
+      tapAndWait(result, for: reference)
+      reference.tap()
+      waitPage("Conversation", target: composer)
+      if index != 0 {
+        pageButton("Records").tap()
+        waitPage("Records", target: app.buttons["workspace-search"])
+      }
+    }
+    let tray = app.scrollViews["chat-draft-references"]
+    XCTAssertTrue(tray.waitForExistence(timeout: 5))
+    XCTAssertLessThanOrEqual(tray.frame.maxY, composer.frame.minY)
+    XCTAssertLessThan(tray.frame.height, app.frame.height / 3)
+    XCTAssertTrue(composer.isHittable)
+    snapshot("chat-unsent-references")
+    for _ in 0..<3 {
+      let remove = app.buttons.matching(NSPredicate(format: "label == %@", "Remove unsent reference"))
+        .allElementsBoundByIndex.first { $0.isHittable }
+      try XCTUnwrap(remove).tap()
+    }
+    XCTAssertTrue(tray.waitForNonExistence(timeout: 5))
+    XCTAssertFalse(app.buttons["Remove unsent reference"].exists)
+    try await assertNoReferenceDispatch(since: before)
+  }
+
   func testNotesAskAISendsActiveSearch() async throws {
     launch(requireFirstFixture: false)
     conversation()

@@ -19,7 +19,6 @@ struct ConnectAppsView:View {
  @State private var managedPresetID:String?
  @Environment(\.openURL) private var openURL
  @Environment(\.dismiss) private var dismiss
- @Environment(\.dynamicTypeSize) private var typeSize
  private var bound:Bool{model.isBound(owner:store.identity)}
  private var presets:[MCPConnectionPreset] {
   if category == .forYou && query.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty{return ConnectAppsCatalog.recommendations(model.presets)}
@@ -118,10 +117,9 @@ struct ConnectAppsView:View {
   }
  }
  @ViewBuilder private var directoryHeader:some View {
-  if typeSize.isAccessibilitySize {
-   VStack(alignment:.leading,spacing:4){setupButton;connectedButton}
-  }else{
+  ViewThatFits(in:.horizontal) {
    HStack(spacing:12){setupButton;Spacer(minLength:0);connectedButton}
+   VStack(alignment:.leading,spacing:4){setupButton;connectedButton}
   }
  }
  private var setupButton:some View {
@@ -131,8 +129,11 @@ struct ConnectAppsView:View {
  }
  private var connectedButton:some View {
   Button{managedPresetID=nil;connectedApps=true}label:{
-   Text(model.hasConnectionSnapshot ? "\(ConnectAppsCatalog.connectedCount(model.connections)) connected":"Connections").font(.caption).monospacedDigit().lineLimit(1).padding(.horizontal,10).padding(.vertical,8).background(Color(uiColor:.secondarySystemBackground),in:Capsule())
-  }.buttonStyle(.plain).foregroundStyle(settingsTint).frame(minHeight:44).accessibilityIdentifier("connect-apps-connected")
+   Text(model.hasConnectionSnapshot ? "\(ConnectAppsCatalog.connectedCount(model.connections)) connected":"Connections").font(.caption).monospacedDigit()
+    .padding(.horizontal,10).padding(.vertical,8)
+    .background(Color(uiColor:.secondarySystemBackground),in:Capsule())
+    .frame(minHeight:44).contentShape(Rectangle())
+  }.buttonStyle(.plain).foregroundStyle(settingsTint).accessibilityIdentifier("connect-apps-connected")
  }
 }
 
