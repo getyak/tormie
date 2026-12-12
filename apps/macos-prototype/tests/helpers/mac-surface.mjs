@@ -80,7 +80,7 @@ export async function fixture(t, engine = chromium, options = {}) {
         try {await readFile(file);} catch {file=new URL('../../../web/'+path.slice(1),import.meta.url);}
       }
     }
-    try{const bytes=await readFile(file),extension=extname(file.pathname);return route.fulfill({body:bytes,contentType:['.js','.mjs'].includes(extension)?'text/javascript':extension==='.css'?'text/css':extension==='.png'?'image/png':'text/html'});}catch{return route.fulfill({status:404});}
+    try{const bytes=await readFile(file),extension=extname(file.pathname);return route.fulfill({body:bytes,contentType:['.js','.mjs'].includes(extension)?'text/javascript':extension==='.css'?'text/css':extension==='.webp'?'image/webp':extension==='.png'?'image/png':'text/html'});}catch{return route.fulfill({status:404});}
   });
   await page.goto('http://localhost:57963/'+(options.native?'?native=1':''));
   if(accountDesktop){
@@ -91,7 +91,9 @@ export async function fixture(t, engine = chromium, options = {}) {
       await page.locator('.mac-notes-heading').waitFor();
     }else if(options.openCapture!==false)await page.getByRole('button',{name:'New note',exact:true}).click();
   }
-  else await page.getByRole('textbox',{name:'New record',exact:true}).waitFor();await page.waitForFunction(()=>typeof window.emitSyntheticState==='function');
+  else if(account.status==='signed_out') await page.locator('.journal-login').waitFor();
+  else await page.getByRole('textbox',{name:'New record',exact:true}).waitFor();
+  await page.waitForFunction(()=>typeof window.emitSyntheticState==='function');
   return {page,errors,mutations,old,state,drafts,writes};
 }
 
