@@ -2,7 +2,7 @@ import Cocoa
 import Security
 
 enum InstallationPolicy {
- static let bundleID="com.cubxxw.tormie.pi-prototype"
+ static let bundleID="com.cubxxw.tormie.settings-loading-proof-a4ed76d1"
  static func isInstalled(_ app:URL,home:URL=FileManager.default.homeDirectoryForCurrentUser)->Bool {
   let parent=app.standardizedFileURL.deletingLastPathComponent().path
   return parent=="/Applications" || parent==home.appendingPathComponent("Applications").standardizedFileURL.path
