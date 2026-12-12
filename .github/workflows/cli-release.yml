@@ -7,6 +7,11 @@ on:
       - packages/public-cli/package.json
   workflow_dispatch:
     inputs:
+      candidate_run_id:
+        description: Successful CLI candidate workflow run for this main revision
+        required: false
+        default: ""
+        type: string
       candidate_sha256:
         description: SHA-256 of an already verified four-platform candidate
         required: false
@@ -26,7 +31,7 @@ jobs:
     if: >-
       github.repository == 'getyak/tormie' && github.ref == 'refs/heads/main' &&
       vars.NPM_CLI_BETA_AUTOMATION == 'enabled' &&
-      (github.event_name != 'workflow_dispatch' || inputs.candidate_sha256 == '')
+      (github.event_name != 'workflow_dispatch' || (inputs.candidate_run_id == '' && inputs.candidate_sha256 == ''))
     uses: ./.github/workflows/cli-candidate.yml
 
   publish:
@@ -35,12 +40,13 @@ jobs:
       ${{ !cancelled() && github.repository == 'getyak/tormie' && github.ref == 'refs/heads/main' &&
       vars.NPM_CLI_BETA_AUTOMATION == 'enabled' &&
       (needs.candidate.result == 'success' || (needs.candidate.result == 'skipped' &&
-      github.event_name == 'workflow_dispatch' && inputs.candidate_sha256 != '')) }}
+      github.event_name == 'workflow_dispatch' && (inputs.candidate_run_id != '' || inputs.candidate_sha256 != ''))) }}
     runs-on: ubuntu-latest
     timeout-minutes: 12
     environment: npm-cli-beta
     permissions:
       contents: read
+      actions: read
       id-token: write
     outputs:
       version: ${{ steps.release.outputs.version }}
@@ -59,8 +65,31 @@ jobs:
         with:
           name: tormie-cli-candidate-release
           path: ${{ runner.temp }}/cli-package
+      - name: Download the tested CLI candidate for this main revision
+        if: needs.candidate.result == 'skipped' && inputs.candidate_run_id != ''
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CANDIDATE_RUN_ID: ${{ inputs.candidate_run_id }}
+          VERIFIED_CANDIDATE_SHA256: ${{ inputs.candidate_sha256 }}
+        run: |
+          set -euo pipefail
+          [[ "$CANDIDATE_RUN_ID" =~ ^[1-9][0-9]{0,19}$ ]] || exit 1
+          [[ "$VERIFIED_CANDIDATE_SHA256" =~ ^[a-f0-9]{64}$ ]] || exit 1
+          export CANDIDATE_WORKFLOW_ID="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/cli-candidate.yml" --jq '.id')"
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$CANDIDATE_RUN_ID" > "$RUNNER_TEMP/cli-candidate-run.json"
+          node --input-type=module <<'JS'
+          import {readFileSync} from 'node:fs';
+          import {verifyPublicCliCandidateRun} from './scripts/verify-public-cli-archive.mjs';
+          const env = process.env;
+          const run = JSON.parse(readFileSync(`${env.RUNNER_TEMP}/cli-candidate-run.json`));
+          verifyPublicCliCandidateRun(run, {repository: env.GITHUB_REPOSITORY, sha: env.GITHUB_SHA,
+            runId: env.CANDIDATE_RUN_ID, workflowId: env.CANDIDATE_WORKFLOW_ID});
+          JS
+          gh run download "$CANDIDATE_RUN_ID" --repo "$GITHUB_REPOSITORY" \
+            --name tormie-cli-candidate-release --dir "$RUNNER_TEMP/cli-package"
       - name: Download the verified package for this main revision
-        if: needs.candidate.result == 'skipped'
+        if: needs.candidate.result == 'skipped' && inputs.candidate_run_id == ''
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -104,6 +133,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 12
     steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22
@@ -113,24 +145,4 @@ jobs:
           EXPECTED_VERSION: ${{ needs.publish.outputs.version }}
           EXPECTED_NATIVE_VERSION: ${{ needs.publish.outputs.native_version }}
           EXPECTED_INTEGRITY: ${{ needs.publish.outputs.integrity }}
-        run: |
-          spec='@getyak/tormie@beta'
-          prefix="$RUNNER_TEMP/cli-install"
-          registry='https://registry.npmjs.org/'
-          for attempt in 1 2 3 4 5 6; do
-            if [[ "$(npm view "$spec" dist.integrity --registry "$registry" --prefer-online --fetch-retries=0 --fetch-timeout=15000)" == "$EXPECTED_INTEGRITY" ]]; then
-              break
-            fi
-            if [[ "$attempt" == 6 ]]; then exit 1; fi
-            sleep 5
-          done
-          npm install --global --prefix "$prefix" --cache "$RUNNER_TEMP/cli-npm-cache" \
-            --ignore-scripts --registry "$registry" "$spec"
-          export PATH="$prefix/bin:$PATH"
-          installed_package="$(npm root --global --prefix "$prefix")/@getyak/tormie"
-          test "$(node -p 'require(process.argv[1]).version' "$installed_package/package.json")" = "$EXPECTED_VERSION"
-          test "$(type -P tormie)" = "$prefix/bin/tormie"
-          test "$(tormie --version)" = "tormie $EXPECTED_NATIVE_VERSION"
-          tormie doctor --json
-          test -x "$prefix/bin/tormie-mcp"
-          tormie mcp config | node -e 'const fs = require("node:fs"); const config = JSON.parse(fs.readFileSync(0, "utf8")); fs.accessSync(config.args[0]);'
+        run: bash scripts/verify-public-cli-registry.sh

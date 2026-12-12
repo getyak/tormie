@@ -5,7 +5,7 @@ import {mkdtempSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync
 import {tmpdir} from 'node:os';
 import {dirname, join} from 'node:path';
 import test from 'node:test';
-import {verifyPublicCliArchive} from '../../scripts/verify-public-cli-archive.mjs';
+import {verifyPublicCliArchive, verifyPublicCliCandidateRun} from '../../scripts/verify-public-cli-archive.mjs';
 
 const manifest = JSON.parse(readFileSync(new URL('../../packages/public-cli/package.json', import.meta.url)));
 const rootLicense = readFileSync(new URL('../../LICENSE', import.meta.url));
@@ -80,4 +80,12 @@ test('the archive must carry executable, platform-matching regular native files'
     const candidate = archive(t, files, manifest, {'linux-arm64': replacement});
     await assert.rejects(verifyPublicCliArchive(candidate.tarball, manifest, candidate.sha256), expected);
   }
+});
+
+test('a prepared release requires byte-exact verification and all four platform entries', async t => {
+  const {tarball, sha256} = archive(t);
+  await verifyPublicCliArchive(tarball, manifest, sha256);
+  await assert.rejects(verifyPublicCliArchive(tarball, manifest, '0'.repeat(64)), /SHA-256/);
+  const incomplete = archive(t, files.slice(0, -1));
+  await assert.rejects(verifyPublicCliArchive(incomplete.tarball, manifest, incomplete.sha256), /public file list/);
 });
