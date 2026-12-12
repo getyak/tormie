@@ -262,11 +262,26 @@ export function WorkspaceDelivery({ drafts, request, getIdentity, supportsTypedR
       }
     }
     if(item.kind==='message'){
-      for(const original of item.media.filter(m=>m.transcriptionRequested&&!m.transcriptionAdmitted)){
-        const admitted=await call(bound,controller,'/records/'+original.record.id+'/transcription',{method:'POST',body:{expected_version:original.record.version,asset_id:original.asset.id},idempotencyKey:original.transcriptionKey});
-        if(admitted.record?.id!==original.record.id||!admitted.job?.id)throw fail('delivery_transcription_ack','Original saved. Transcription admission was not confirmed.');
-        item=await update(bound,item.id,value=>({...value,media:value.media.map(m=>m.id===original.id?{...m,transcriptionAdmitted:true}:m)}));
-        notify(bound,{type:'transcription',item,receipt:admitted});
+      for(const original of item.media.filter(m=>m.transcriptionRequested&&!m.transcriptionAdmitted&&!m.transcriptionSkipped)){
+        let admitted;
+        try {
+          if (original.automaticTranscription && original.transcriptionConsentPending) {
+            const privacy = await call(bound, controller, '/privacy', {});
+            if (privacy?.user_id !== bound.userId)
+              throw fail('delivery_identity', 'The account could not be confirmed. Your message stays on this device.');
+            if (privacy.voice_transcription !== true)
+              throw fail('voice_consent_required','Enable transcription in Settings → Privacy.');
+          }
+          admitted=await call(bound,controller,'/records/'+original.record.id+'/transcription',{method:'POST',body:{expected_version:original.record.version,asset_id:original.asset.id},idempotencyKey:original.transcriptionKey});
+          if(admitted.record?.id!==original.record.id||!admitted.job?.id)throw fail('delivery_transcription_ack','Original saved. Transcription admission was not confirmed.');
+        } catch (error) {
+          // Revocation stops the optional job. The user's explicit Send still
+          // carries exactly the original and authored text, never live words.
+          if (!original.automaticTranscription || error.code !== 'voice_consent_required') throw error;
+          admitted = null;
+        }
+        item=await update(bound,item.id,value=>({...value,media:value.media.map(m=>m.id===original.id?{...m,...(admitted?{transcriptionAdmitted:true}:{transcriptionSkipped:true})}:m)}));
+        if (admitted) notify(bound,{type:'transcription',item,receipt:admitted});
       }
     }
     if (!item.deliveryBody) {

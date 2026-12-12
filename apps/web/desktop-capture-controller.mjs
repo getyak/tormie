@@ -49,7 +49,9 @@ export function createDesktopCapture({root,docked=false,draftRoot=root,outboxRoo
   documentBody.className='capture-document';
   const form=root.querySelector('.capture');
   form.prepend(documentBody);
-  for(const part of form.querySelectorAll(':scope > [data-capture-editor], :scope > [data-capture-link], :scope > [data-capture-place], :scope > [data-capture-media], :scope > [data-capture-live-words]')){
+  // Keep incoming words above the recorder even with a long scrollable draft.
+  form.querySelector('.capture-footer').before(form.querySelector('[data-capture-live-words]'));
+  for(const part of form.querySelectorAll(':scope > [data-capture-editor], :scope > [data-capture-link], :scope > [data-capture-place], :scope > [data-capture-media]')){
    documentBody.append(part);
   }
  }
@@ -244,7 +246,37 @@ export function createDesktopCapture({root,docked=false,draftRoot=root,outboxRoo
  slot.addEventListener('compositionstart',()=>{composing=true;});
  slot.addEventListener('compositionend',()=>{composing=false;queueMicrotask(()=>{commitComposition();if(current())updateSaveState();});});
  const {liveCaptions,captureVoice}=noteVoiceTools(host,root.querySelector('[data-capture-live-words]'));
- const media=createCaptureMedia({captureVoice,getIdentity:host.getIdentity,drafts:host.drafts,request:host.request,readPastedImage:host.readPastedImage,draftKey:key+':media',toolbar:{root:mediaTools,secondaryRoot:secondaryMedia,captionRoot:captionTools,mac,onSecondaryRecording,icon},deferTranscription:true,exportFile:host.exportFile,liveCaptions,onChange:(_items,state)=>{mediaState=state;attachmentCount=_items.length;updateSaveState();const signature=mediaIntent(_items);if(ready&&signature!==mediaSignature)revision++;mediaSignature=signature;},onError:error=>{announce(error.message);onError(error);}});
+ function onUseTranscript(words){
+  if(!updateReady()||!words||submission)return;
+  const original=editor.read()??text;
+  const next=original+(original.trim()?'\n\n':'')+words;
+  editor.setValue(next);
+  commitText(next);
+  editor.focus();
+  const input=editor.input();
+  if(input?.setSelectionRange)input.setSelectionRange(next.length,next.length);
+  else if(input)window.getSelection()?.collapse(input,input.childNodes.length);
+ }
+ function onMediaChange(items,state){
+  const addedRecording=mediaState.recording&&!state.recording&&items.length>attachmentCount;
+  mediaState=state;
+  attachmentCount=items.length;
+  updateSaveState();
+  const signature=mediaIntent(items);
+  if(ready&&signature!==mediaSignature)revision++;
+  mediaSignature=signature;
+  if(docked&&addedRecording){
+   const body=mediaRoot.closest('.capture-document');
+   if(body)requestAnimationFrame(()=>{if(body.isConnected)body.scrollTop=body.scrollHeight;});
+  }
+ }
+ const media=createCaptureMedia({
+  captureVoice,getIdentity:host.getIdentity,drafts:host.drafts,request:host.request,
+  readPastedImage:host.readPastedImage,draftKey:key+':media',
+  toolbar:{root:mediaTools,secondaryRoot:secondaryMedia,captionRoot:captionTools,mac,onSecondaryRecording,icon,onUseTranscript},
+  deferTranscription:true,exportFile:host.exportFile,liveCaptions,onChange:onMediaChange,
+  onError:error=>{announce(error.message);onError(error);}
+ });
  media.mount(mediaRoot);const unbind=media.bindInput(slot);
  function pendingNote(item){
   const audio=(item.media||[]).filter(original=>original.mime?.startsWith('audio/')&&original.blob instanceof Blob);

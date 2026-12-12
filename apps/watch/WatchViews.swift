@@ -5,15 +5,18 @@ import SwiftUI
 struct WatchRootView: View {
   @State private var session = WatchSession.shared
   @Environment(\.scenePhase) private var scenePhase
+  @Environment(\.isLuminanceReduced) private var dimmed
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
   var body: some View {
     @Bindable var session = self.session
     NavigationStack {
-      TimelineView(.animation(minimumInterval: 0.2, paused: session.recorder.policy.phase != .recording)) { _ in
+      TimelineView(.animation(minimumInterval: dimmed ? 1 : reduceMotion ? 0.25 : 0.12,
+        paused: session.recorder.policy.phase != .recording)) { _ in
         WatchCaptureFace(state: face, primary: {
           if [.recording, .recovery].contains(session.recorder.policy.phase) { session.primary() }
           else if session.binding == nil { Task { await session.refreshConnection() } }
           else { session.primary() }
-        }, recents: session.openRecents, retryText: session.retryPreview)
+        }, recents: session.openRecents, retryText: session.retryPreview, review: session.openSavedRecording)
       }
       .navigationTitle("").navigationBarTitleDisplayMode(.inline)
       .toolbar {
@@ -56,12 +59,13 @@ struct WatchRootView: View {
     case .saved: mode = recorder.interrupted ? .interrupted : .saved
     case .idle: mode = session.binding == nil ? .connect : .ready
     }
-    let latest = session.recordings.first { $0.id == recorder.saved?.id } ?? recorder.saved
+    let latest = recorder.saved.flatMap { saved in session.recordings.first { $0.id == saved.id } }
+    let live = session.binding.map { $0.expiresAt > Date() && $0.allowsLiveText(for: recorder.active) } ?? false
     return WatchFaceState(mode: mode, elapsed: recorder.elapsed, level: recorder.level,
-      liveText: session.binding?.allowsLiveText(for: recorder.active) == true,
-      canRetryText: session.binding?.allowsLiveText(for: recorder.active) == true,
+      liveText: live, canRetryText: live && session.reachable,
       caption: session.captionText, captionPhase: session.captionPhase,
       savedScope: latest.map { $0.phase == .onWatch ? "Saved on Watch" : $0.phase.label } ?? "Saved on Watch",
+      savedText: latest?.displayedTextPhase(binding: session.binding),
       note: recorder.error ?? session.error ?? (mode == .ready && !session.reachable ? "Works offline." : nil),
       checkingConnection: session.connectionCheck.isChecking)
   }
@@ -77,6 +81,9 @@ struct WatchRecentsView: View {
           VStack(alignment: .leading, spacing: 4) {
             Text(item.createdAt, format: .dateTime.month(.abbreviated).day().hour().minute()).font(.headline)
             Text("\(WatchCaptureFace.time(item.duration)) · \(item.phase.label)").font(.caption2).foregroundStyle(WatchPalette.secondary)
+            if let label = item.displayedTextPhase(binding: session.binding).statusLabel {
+              Text(label).font(.caption2).foregroundStyle(WatchPalette.sage)
+            }
           }.padding(.vertical, 4).frame(minHeight: 44, alignment: .leading)
             .accessibilityElement(children: .combine)
         }
@@ -87,33 +94,75 @@ struct WatchRecentsView: View {
 
 @MainActor @Observable private final class WatchPlayback {
   var playing = false
+  var position: TimeInterval = 0
   var error: String?
   private var player: AVAudioPlayer?
   private var completion: Task<Void, Never>?
+  private var ownsSession = false
+  var title: String { playing ? "Pause" : player == nil ? "Play original" : "Resume" }
   func toggle(_ item: WatchCaptureManifest) {
-    if playing { stop(); return }
+    if playing {
+      player?.pause()
+      position = player?.currentTime ?? position
+      releaseSession()
+      return
+    }
     do {
-      let url = WatchJournal.live().audioURL(item)
-      let actual = try WatchJournal.fingerprint(url)
-      guard actual.sha256 == item.sha256, actual.bytes == item.bytes else { throw WatchCaptureError.conflict }
+      if player == nil {
+        let url = WatchJournal.live().audioURL(item)
+        let actual = try WatchJournal.fingerprint(url)
+        guard actual.sha256 == item.sha256, actual.bytes == item.bytes else { throw WatchCaptureError.conflict }
+        player = try AVAudioPlayer(contentsOf: url)
+      }
       try AVAudioSession.sharedInstance().setCategory(.playback, mode: .default)
       try AVAudioSession.sharedInstance().setActive(true)
-      let next = try AVAudioPlayer(contentsOf: url)
-      guard next.play() else { throw WatchCaptureError.unavailable }
-      player = next; playing = true; error = nil
+      ownsSession = true
+      guard player?.play() == true else { throw WatchCaptureError.unavailable }
+      playing = true; error = nil
       completion = Task { [weak self] in
         while !Task.isCancelled {
-          try? await Task.sleep(for: .milliseconds(200))
-          guard let self, self.player?.isPlaying == true else { self?.stop(); return }
+          do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
+          guard !Task.isCancelled, let self else { return }
+          guard let player = self.player, player.isPlaying else { self.stop(); return }
+          self.position = player.currentTime
         }
       }
     } catch { stop(); self.error = "Playback is unavailable here. The saved original can be opened on iPhone after sync." }
   }
   func stop() {
-    completion?.cancel(); completion = nil; player?.stop(); player = nil; playing = false
+    player?.stop(); player = nil; position = 0
+    releaseSession()
+  }
+  private func releaseSession() {
+    completion?.cancel(); completion = nil; playing = false
+    guard ownsSession else { return }
+    ownsSession = false
     try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
   }
 }
+private struct WatchPlaybackControls: View {
+  let item: WatchCaptureManifest
+  let playback: WatchPlayback
+  var body: some View {
+    let elapsed = WatchCaptureFace.time(playback.position)
+    let duration = WatchCaptureFace.time(item.duration)
+    let fraction = min(1.0, playback.position / max(0.01, item.duration))
+    VStack(spacing: 5) {
+      ViewThatFits(in: .horizontal) {
+        HStack {
+          Text("Original")
+          Spacer(minLength: 4)
+          Text("\(elapsed) / \(duration)").monospacedDigit()
+        }
+        Text("\(elapsed) / \(duration)").monospacedDigit()
+      }.font(.caption2)
+      ProgressView(value: fraction)
+        .progressViewStyle(.linear).tint(WatchPalette.sage).accessibilityHidden(true)
+      WatchPill(playback.title, symbol: playback.playing ? "pause.fill" : "play.fill") { playback.toggle(item) }
+    }
+  }
+}
+
 struct WatchOriginalView: View {
   let session: WatchSession
   let id: UUID
@@ -125,11 +174,13 @@ struct WatchOriginalView: View {
         if let item {
           Text(item.createdAt, format: .dateTime.month(.abbreviated).day().hour().minute()).font(.headline)
           Text(item.phase.label).font(.caption).foregroundStyle(WatchPalette.sage)
-          Text("Original audio · \(WatchCaptureFace.time(item.duration))").font(.caption)
           if FileManager.default.fileExists(atPath: WatchJournal.live().audioURL(item).path) {
-            WatchPill(playback.playing ? "Stop playback" : "Play original", symbol: playback.playing ? "stop.fill" : "play.fill") { playback.toggle(item) }
-          } else { Text("Original available in Tormie on iPhone.").font(.caption).foregroundStyle(WatchPalette.secondary) }
-          if let text = item.transcript, item.textPhase == .ready {
+            WatchPlaybackControls(item: item, playback: playback)
+          } else {
+            Text("Original audio · \(WatchCaptureFace.time(item.duration))").font(.caption)
+            Text("Original available in Tormie on iPhone.").font(.caption).foregroundStyle(WatchPalette.secondary)
+          }
+          if let text = item.transcript, item.displayedTextPhase(binding: session.binding) == .ready {
             Divider()
             Text("Transcript · v\(item.recordVersion ?? 1)").font(.caption).foregroundStyle(WatchPalette.secondary)
             Text(text).font(.body)
@@ -146,7 +197,7 @@ struct WatchOriginalView: View {
   }
   private func textStatus(_ item: WatchCaptureManifest) -> String {
     if item.wasRecovered { return "Recovered original kept. Choose Transcribe on iPhone if you want text." }
-    switch item.textPhase {
+    switch item.displayedTextPhase(binding: session.binding) {
     case .off: return "Original audio kept. Text can be requested on iPhone."
     case .queued: return "Text will be prepared after the original syncs."
     case .transcribing: return "Preparing transcript. You can leave this screen."

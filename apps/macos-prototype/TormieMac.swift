@@ -122,6 +122,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
     var output = Data()
     var remoteService: URL?
     var workspaceKey = "signed-out"
+    private let deviceCaptions = MacDeviceCaptions()
     var nativeEpoch = 0
     var workspaceGeneration = 0
     var authentication: ASWebAuthenticationSession?
@@ -165,6 +166,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         buildMenu()
         let config = WKWebViewConfiguration()
         config.userContentController.add(self, name: "tormie")
+        if #available(macOS 26.0, *) {
+            config.userContentController.addUserScript(WKUserScript(source: "window.tormieDeviceCaptions = true",
+                injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        }
         webView = WKWebView(frame: .zero, configuration: config)
         webView.navigationDelegate = self
         webView.uiDelegate = self
@@ -811,6 +816,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
                     pendingRecordLinks.invalidate()
                     pendingCaptureLinks.removeAll()
                 }
+                deviceCaptions.reset()
                 workspaceServices.invalidate(workspace: workspaceKey); nativeEpoch += 1
                 activeShareSave?.cancel(nil); activeShare?.cancel(); activeShare = nil; activePicker?.cancel(nil)
                 authentication?.cancel(); authentication = nil; authenticationWindow = nil; authenticationID = nil
@@ -834,6 +840,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         let respond: ([String: Any]) -> Void = { values in
             guard isCurrent() else { return }
             self.reply(id, values: values, to: sender)
+        }
+        if kind == "deviceCaptions" {
+            guard sender === webView, owner.isReady else { respond(["ok": false]); return }
+            if body["operation"] as? String == "finish" {
+                deviceCaptions.finish(body, reply: respond)
+                return
+            }
+            respond(deviceCaptions.handle(body))
+            return
         }
         if kind == "pendingCaptureLink" {
             guard sender === webView, owner.isReady, let draft = pendingCaptureLinks.first else {

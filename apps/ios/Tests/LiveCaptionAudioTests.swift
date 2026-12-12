@@ -15,21 +15,28 @@ import Foundation
     let writer = VoiceAudioSink(file: original!); original = nil
     let queue = LivePCMQueue()
     check(writer.setCaptions(queue, format: format), "One resampler accepts the original microphone format")
+    let device = LivePCMQueue(capacitySeconds: 12)
+    check(writer.setDevicePreview(device, format: format), "A device preview shares the same tap and converter")
     let input = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 1024)!
     input.frameLength = 1024
     for index in 0..<1024 { input.floatChannelData![0][index] = Float(sin(Double(index) * 2 * .pi * 500 / 48000) * 0.25) }
     var packets = 0, nonzero = false
     for _ in 0..<48 {
       writer.append(input)
-      while let packet = queue.take() { packets += 1; nonzero = nonzero || packet.contains { $0 != 0 } }
+      while let packet = queue.take() {
+        check(device.take() == packet, "Independent queues receive identical microphone PCM")
+        packets += 1; nonzero = nonzero || packet.contains { $0 != 0 }
+      }
     }
     check(packets >= 4 && packets <= 6 && nonzero, "48 kHz audio becomes real signed 16 kHz PCM, with bounded 200 ms batching")
     check(writer.level > 0 && writer.level <= 1, "Input metering reflects the synthetic signal")
     // A slow preview must never stop writing the durable original.
     for _ in 0..<200 { writer.append(input) }
     check(queue.overflowed, "A stalled network reaches the preview's explicit memory bound")
+    check(!device.overflowed && device.take() != nil, "A slow cloud stream cannot starve device recognition")
     check(!writer.failed, "Preview overflow does not report an original-file failure")
     writer.endCaptions(); writer.close()
+    check(device.isClosed && device.take() == nil, "Sealing the original clears unsent device preview buffers")
     check(!writer.setCaptions(LivePCMQueue(), format: format), "A closed original writer cannot restart cloud preview")
     let duration = try await AVURLAsset(url: url).load(.duration).seconds
     check(duration > 5 && duration < 5.6, "The complete original survives after caption overflow")

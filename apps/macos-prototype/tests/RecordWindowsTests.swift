@@ -3,6 +3,19 @@ import WebKit
 
 @main struct RecordWindowsTests {
     static func main() {
+        let input = LivePCMQueue(capacitySeconds: 12)
+        let packet = Data(repeating: 1, count: LivePCMQueue.packetBytes)
+        for _ in 0..<20 { input.append(packet) }
+        let tail = Data([7, 0])
+        input.append(tail)
+        input.finishInput()
+        input.append(packet)
+        for _ in 0..<20 { precondition(input.take() == packet) }
+        precondition(input.take() == tail && input.isDrained)
+        let delayed = LivePCMQueue(initialDelaySeconds: 5)
+        delayed.append(packet)
+        delayed.finishInput()
+        precondition(delayed.take() == nil)
         try! checkWeChatImage()
         var capture = URLComponents(string: "tormie://capture")!
         capture.queryItems = [
@@ -149,6 +162,20 @@ import WebKit
         post(delegate.webView, "openRecordWindow", extra: ",recordID:'\(target.recordID)',version:2,floating:false")
         wait { (javascript(delegate.webView, "window.results.length") as? Int) == 2 }
         precondition((javascript(delegate.webView, "window.results[1].ok") as? Bool) == true && delegate.recordWindows.count == 1)
+        if #available(macOS 26.0, *) {
+            let stream = UUID().uuidString
+            func check(_ view: WKWebView, _ operation: String, _ expected: Bool, token: String? = nil) {
+                let id = UUID().uuidString
+                post(view, "deviceCaptions", extra: ",stream:'\(token ?? stream)',operation:'\(operation)',pcm:'AQ=='", id: id)
+                wait { (javascript(view, "window.results.find(r=>r.id==='\(id)')?.ok") as? Bool) == expected }
+            }
+            check(child, "start", false)
+            check(delegate.webView, "start", true)
+            check(delegate.webView, "audio", false) // Incomplete Int16
+            check(delegate.webView, "stop", false, token: UUID().uuidString)
+            check(delegate.webView, "stop", true)
+            check(delegate.webView, "finish", false)
+        }
         wait { (javascript(child, "window.recordWindowStates.at(-1)?.floating") as? Bool) == false }
         post(child, "workspaceChanged", extra: ",workspaceKey:'foreign-owner',generation:9")
         precondition(delegate.recordWindowOwner == owner && delegate.recordWindows.count == 1)

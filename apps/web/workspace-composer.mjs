@@ -124,8 +124,10 @@ export function mountComposerControls({ state, getVoiceBlob = () => null, getRec
     if (disposed) return;
     const hasText = !!capture?.value.trim();
     const hasOriginal = !!getVoiceBlob() || !!getSelectedMedia()?.length;
-    const recording = getRecorder()?.state === 'recording';
-    const captureBusy = !!state.saving || !!state.transcribing || recording;
+    const recorderState = getRecorder()?.state;
+    const recording = recorderState === 'recording' || recorderState === 'paused';
+    const pending = recorderState === 'pending';
+    const captureBusy = !!state.saving || !!state.transcribing || recording || pending;
     const captureFocused = document.activeElement === capture || (captureArea?.dataset.expanded === 'true' && captureArea.contains(document.activeElement));
     const captureExpanded = hasText || hasOriginal || captureBusy || captureFocused;
     const hasMessage = !!message?.value.trim() || !!state.chatAttachmentCount;
@@ -167,8 +169,8 @@ export function mountComposerControls({ state, getVoiceBlob = () => null, getRec
     }
     if (voiceButton) {
       voiceButton.disabled = mediaBusy && !recording;
-      voiceButton.setAttribute('aria-label', recording ? 'Stop recording' : 'Record voice');
-      voiceButton.title = recording ? 'Stop recording' : 'Record voice';
+      voiceButton.title = pending ? 'Cancel microphone request' : recording ? 'Stop recording' : 'Record voice';
+      voiceButton.setAttribute('aria-label', voiceButton.title);
       voiceButton.dataset.recording = String(recording);
     }
     const discard = document.getElementById('discardVoice');

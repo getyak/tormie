@@ -117,7 +117,7 @@ function normalizedSource(value) {
  * transport, Blob-capable WorkspaceDrafts and sharing. onOriginal receives
  * an exact source object {record_id,version,quote,...}. Opening/referencing never sends a message.
  */
-export function createAccountConversation({ root, request, readLocalChat, getIdentity, drafts, sharing = {}, onOriginal = () => {}, onSaved = () => {}, onAgentSpace = () => {}, media: suppliedMedia, readPastedImage, target=null, onResolved=()=>{}, onInspect=null, onReviewContext=null, onReviewNoteEdit=null, onReviewNoteTarget=null, headerActions=null, contextBar=null, chatPage=false, source, onBack=null, onBackToMain=null, prepareContext=null, capabilities = {} } = {}) {
+export function createAccountConversation({ root, request, readLocalChat, getIdentity, drafts, sharing = {}, onOriginal = () => {}, onSaved = () => {}, onAgentSpace = () => {}, media: suppliedMedia, readPastedImage, liveCaptions, target=null, onResolved=()=>{}, onInspect=null, onReviewContext=null, onReviewNoteEdit=null, onReviewNoteTarget=null, headerActions=null, contextBar=null, chatPage=false, source, onBack=null, onBackToMain=null, prepareContext=null, capabilities = {} } = {}) {
   const macDiscussion=source==='macos'&&contextBar&&target?.kind==='card';
   const inlineTurns=chatPage||macDiscussion;
   const restoreBeforeHistory=!!prepareContext||macDiscussion&&!!target?.conversationID;
@@ -369,20 +369,80 @@ export function createAccountConversation({ root, request, readLocalChat, getIde
     if (ui.input) { updateAgentIdentity();renderDraftRecovery();if(ui.vision)ui.vision.checked=false;if(ui.cardVision)ui.cardVision.checked=false;if(ui.cardTextLayers)ui.cardTextLayers.checked=false;setEmojiOpen(false);ui.fields.disabled=false;ui.input.value = '';ui.attachments.open=false;resizeInput(); ui.input.disabled = false; renderMessages(); renderContexts(); announce(next ? 'Open this account’s conversation.' : 'Sign in to open your conversation.'); }
     return true;
   }
+  const directVoice = !suppliedMedia && !!(chatPage || contextBar);
   function captureChanged(items, details = {}) {
+    const wasBusy = captureBusy;
     captureBusy = !!(details.recording || details.pendingPermission || details.pendingPaste); updateSendAvailability(); if(ui.attachmentsLabel){
       const label=details.pendingPaste?'Reading image…':captureBusy?'Recording…':items.length?'Attachments ('+items.length+')':toolsLabel();
       // Keep the icon mounted in every host. A text label would overflow the tool column.
       ui.attachmentsLabel.setAttribute('aria-label',label);
       ui.attachmentsLabel.title=label;
       ui.attachmentsLabel.toggleAttribute('data-active',captureBusy||items.length>0);
-    }if(ui.attachments&&(captureBusy||items.length))ui.attachments.open=true;
+    }
+    if (ui.attachments) {
+      if (directVoice && (details.recording || details.pendingPermission)) {
+        ui.attachments.open = false;
+        if (!ui.emoji.hidden) setEmojiOpen(false);
+      }
+      else if (!directVoice && (captureBusy || items.length)) ui.attachments.open = true;
+      // The stacked note discussion only has the lower part of a phone screen.
+      // Follow the controls at start and stop, never during live revisions.
+      if (directVoice && wasBusy !== captureBusy && !details.pendingPaste)
+        requestAnimationFrame(() => { if (ui.form.isConnected) ui.form.scrollTop = ui.form.scrollHeight; });
+    }
   }
-  const makeCapture = (key = activeMediaKey(), isActive = () => true) => createCaptureMedia({ request, getIdentity, drafts, readPastedImage,
-    draftKey: key, deferTranscription: capability('voice_jobs') === true, exportFile: sharing?.exportFile, liveCaptions: capability('liveCaptions') || null,
-    onChange: (items, details) => { if (isActive()) captureChanged(items, details); }, onError: error => { if (isActive()) announce(error.message, true); } });
+  function useTranscript(words) {
+    if (!current() || sending || ui.input.readOnly || ui.fields.disabled || !words?.trim()) return;
+    // Only a deliberate edit may put a preview into the outgoing question.
+    // Preserve even a selected range; select the inserted text for correction.
+    const input = ui.input, offset = input.selectionEnd;
+    const before = input.value.slice(0, offset), after = input.value.slice(offset);
+    const prefix = before && !before.endsWith('\n') ? '\n' : '';
+    const suffix = after && !after.startsWith('\n') ? '\n' : '';
+    input.setRangeText(prefix + words + suffix, offset, offset, 'end');
+    composer.text = input.value;
+    edited();
+    input.focus();
+    input.setSelectionRange(offset + prefix.length, offset + prefix.length + words.length);
+  }
+  function makeCapture(key = activeMediaKey(), isActive = () => true) {
+    // A replacement draft can load before the current one is retired. Give
+    // each its own nodes so an abandoned load cannot clear an active recorder.
+    const live = node('div', undefined, 'capture-live-words');
+    live.setAttribute('role', 'region');
+    live.setAttribute('aria-label', 'Live transcript');
+    live.dataset.captureLiveWords = '';
+    live.tabIndex = 0;
+    live.hidden = true;
+    const toolbar = directVoice ? {
+      root: node('div', undefined, 'capture-media-tools'),
+      secondaryRoot: node('div', undefined, 'conversation-media-tools'),
+      voiceOnly: true, mac: source === 'macos', icon,
+      onUseTranscript: useTranscript,
+      onSecondaryRecording: () => { ui.attachments.open = false; },
+    } : null;
+    const bridge = liveCaptions || capability('liveCaptions');
+    const available = () => capability('voice_jobs') === true &&
+      (capability('voice') === true || (typeof bridge === 'function' ? bridge() : bridge)?.enabled === true);
+    const media = createCaptureMedia({ request, getIdentity, drafts, readPastedImage, toolbar,
+      draftKey: key, deferTranscription: capability('voice_jobs') === true, exportFile: sharing?.exportFile,
+      liveCaptions: bridge, captureVoice: { root: live, available },
+      onChange: (items, details) => { if (isActive()) captureChanged(items, details); },
+      onError: error => { if (isActive()) announce(error.message, true); },
+    });
+    return { ...media, live, toolbar };
+  }
   let capture = suppliedMedia || makeCapture();
-  function mountCapture() { unbindCaptureInput?.(); capture.mount(ui.media); unbindCaptureInput = capture.bindInput?.(ui.form); }
+  function mountCapture() {
+    unbindCaptureInput?.();
+    if (!suppliedMedia) ui.live.replaceChildren(capture.live);
+    if (directVoice) {
+      ui.voice.replaceChildren(capture.toolbar.root);
+      ui.mediaOptions.replaceChildren(capture.toolbar.secondaryRoot);
+    }
+    capture.mount(ui.media);
+    unbindCaptureInput = capture.bindInput?.(ui.form);
+  }
   function switchNoteDraft(key) {
     if (key === noteDraftKey) return;
     noteDraftKey = key;
@@ -566,7 +626,7 @@ export function createAccountConversation({ root, request, readLocalChat, getIde
     const host=node('section',undefined,'conversation-previous-draft');host.dataset.previousDraft='';
     const back=button('Back to shared conversation',runAction(async()=>{await previousEditor?.controller.prepareClose();closePreviousDraft();}));host.append(back,node('p','Previous '+item.name+' draft · kept separately','conversation-previous-draft-label'));
     const mount=node('section');host.append(mount);root.append(host);
-    const controller=createAccountConversation({root:mount,request,getIdentity,drafts,readPastedImage,sharing,onOriginal,onSaved,onAgentSpace:()=>announce('Return to the shared conversation to open Agent settings.'),capabilities:{...(typeof capabilities==='function'?capabilities():capabilities),shared_agent_conversation:false}});
+    const controller=createAccountConversation({root:mount,request,getIdentity,drafts,readPastedImage,liveCaptions,source,sharing,onOriginal,onSaved,onAgentSpace:()=>announce('Return to the shared conversation to open Agent settings.'),capabilities:{...(typeof capabilities==='function'?capabilities():capabilities),shared_agent_conversation:false}});
     previousEditor={controller,host,hidden};await controller.open({agentID:item.id,agentName:item.name});back.focus();
   }
   function updateJumpToLatest(){
@@ -682,13 +742,24 @@ export function createAccountConversation({ root, request, readLocalChat, getIde
     ui.attachments=node('details',undefined,'conversation-attachments');ui.attachmentsLabel=node('summary','Attachments');
     iconControl(ui.attachmentsLabel,'plus',toolsLabel());
     const attachmentPanel=node('div',undefined,'conversation-attachment-panel');
-    ui.media = node('div',undefined,'conversation-media');attachmentPanel.append(ui.media);ui.attachments.append(ui.attachmentsLabel,attachmentPanel);mountCapture();
+    ui.media = node('div',undefined,'conversation-media');
+    ui.live = node('div',undefined,'conversation-live-transcript');
+    if (directVoice) {
+      ui.voice = node('div',undefined,'conversation-voice');
+      ui.mediaOptions = node('div',undefined,'conversation-media-options');
+      attachmentPanel.append(ui.mediaOptions);
+    } else attachmentPanel.append(ui.live, ui.media);
+    ui.attachments.append(ui.attachmentsLabel,attachmentPanel);
+    if (directVoice) ui.attachments.addEventListener('toggle', () => {
+      if (ui.attachments.open) attachmentPanel.scrollIntoView({block:'nearest'});
+    });
+    mountCapture();
     const options = node('div',undefined,'conversation-send-options');
     ui.replyAvailability=node('small',undefined,contextBar?'discussion-reply-availability':undefined);
     ui.replyAvailability.id=inputID+'-reply-status';
     ui.input.setAttribute('aria-describedby',ui.replyAvailability.id);
     if(!contextBar){options.append(ui.replyAvailability);ui.replyOptions=options;}
-    if(capability('vision')){const visionLabel=node('label',undefined,'conversation-vision-option');ui.vision=node('input');ui.vision.type='checkbox';visionLabel.append(ui.vision,document.createTextNode('Let Tormie inspect these attached images'));ui.media.after(visionLabel);}
+    if(capability('vision')){const visionLabel=node('label',undefined,'conversation-vision-option');ui.vision=node('input');ui.vision.type='checkbox';visionLabel.append(ui.vision,document.createTextNode('Let Tormie inspect these attached images'));attachmentPanel.append(visionLabel);}
     const cardOptions=node('div');
     if(capability('card_vision') && target?.anchorImageCount){
       if(target.anchorImageCount>4)cardOptions.append(node('small','Attach up to four photos to include them in this request.','conversation-vision-option'));
@@ -763,10 +834,11 @@ export function createAccountConversation({ root, request, readLocalChat, getIde
       responderControl.innerHTML=icon('down',12);
       responderControl.prepend(ui.responderMark,ui.responderPicker);
     }
-    actions.append(ui.attachments,ui.emojiToggle,...(responderControl?[responderControl]:[]),
+    actions.append(ui.attachments,ui.emojiToggle,...(directVoice?[ui.voice]:[]),...(responderControl?[responderControl]:[]),
       ...(contextBar?[]:[options]),ui.send);
     ui.status=node('p','', 'conversation-status');ui.status.setAttribute('role','status');
     ui.fields=node('fieldset',undefined,'conversation-fields');ui.fields.append(ui.contexts,label,ui.input,...(ui.cardOptions?[ui.cardOptions]:[]),actions,ui.emoji);ui.form.append(ui.fields,...(contextBar?[ui.replyAvailability]:[]),ui.status);
+    if (directVoice) actions.before(ui.media, ui.live);
     ui.form.addEventListener('submit',event=>{event.preventDefault();runAction(send)();});
     if(chatPage){
       let editorWidth=0,viewportHeight=0;

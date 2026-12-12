@@ -106,6 +106,14 @@ struct WatchCaptureManifest: Codable, Equatable, Identifiable, Sendable {
   var recordVersion: Int?
   var wasRecovered = false
   var hasOriginal: Bool { sha256 != nil && bytes > 0 }
+  /// A pending intent belongs only to the grant that created the recording.
+  /// Show actual completed text even if the owner later turns live text off.
+  func displayedTextPhase(binding current: WatchBinding?) -> WatchTextPhase {
+    guard !wasRecovered, liveText, let current, current.isValid(), current.account == binding.account else { return .off }
+    if textPhase == .ready, transcript != nil { return .ready }
+    guard current.allowsLiveText(for: self), textPhase != .ready else { return .off }
+    return textPhase
+  }
   func validate() throws {
     guard binding.isValid(at: createdAt), TimeZone(identifier: timezone) != nil,
       duration.isFinite, duration >= 0, duration <= 305, bytes >= 0, bytes <= WatchWire.maximumAudioBytes,
@@ -113,6 +121,21 @@ struct WatchCaptureManifest: Codable, Equatable, Identifiable, Sendable {
       (transcript?.utf8.count ?? 0) <= WatchWire.maximumTextBytes,
       transcript == nil || liveText, recordVersion == nil || recordVersion! > 0
     else { throw WatchCaptureError.damaged }
+  }
+}
+
+/// Most recent microphone readings, ordered from oldest to newest. Discard
+/// stale samples after the display wakes instead of implying uninterrupted UI.
+struct WatchInputHistory {
+  private(set) var samples: [Double] = []
+  private var lastTime: Double?
+  mutating func sample(_ level: Double, at elapsed: Double, count: Int) {
+    guard elapsed.isFinite, count > 0 else { return }
+    if let lastTime, elapsed < lastTime || elapsed - lastTime > 0.6 { samples.removeAll(keepingCapacity: true) }
+    if lastTime == elapsed { return }
+    lastTime = elapsed
+    samples.append(level.isFinite ? max(0, min(level, 1)) : 0)
+    if samples.count > count { samples.removeFirst(samples.count - count) }
   }
 }
 struct WatchAudioEnvelope: Codable, Sendable {

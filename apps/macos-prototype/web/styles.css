@@ -1134,3 +1134,27 @@ html.native #app.common-desktop-root .shell.quick-note .mac-composer-close { dis
     }
   }
 }
+
+/* Keep the Mac writer available, with a steady lower edge for the recorder. */
+:root #app.common-desktop-root .capture-tools:has(.capture-voice-slot[data-active]) .capture-media-tools {
+  flex-wrap: nowrap;
+}
+:root #app.common-desktop-root .capture-tools:has(.capture-voice-slot[data-active]) :is(.capture-location-tool,[data-media-action=photo],[data-media-action=video]) {
+  display: none;
+}
+:root #app.common-desktop-root .mac-note-composer .capture:has(.capture-live-words:not([hidden])) {
+  --editor-min-height: 1.75rem;
+}
+:root #app.common-desktop-root .mac-note-composer .capture-live-words { flex: none; margin-block: 7px 6px; }
+@container (max-width: 530px) {
+  :root #app.common-desktop-root .capture-tools:has(.capture-voice-slot[data-active]) :is(.capture-format-tools,[data-media-action=files]) { display: none; }
+  :root #app.common-desktop-root .capture-tools:has(.capture-voice-slot[data-active]) .capture-media-tools { padding-inline-start: 0; }
+  :root #app.common-desktop-root .capture-tools:has(.capture-voice-slot[data-active]) .capture-media-tools::before { content: none; }
+}
+:root #app.common-desktop-root .shell:not(.quick-note) [data-mac-notes-capture] .capture:has(.capture-audio-draft) {
+  --editor-min-height: 1.85rem;
+  max-block-size: clamp(184px, 53dvh, 360px);
+}
+:root #app.common-desktop-root .mac-note-composer .capture:has(.capture-audio-draft) .capture-media-originals {
+  margin-block-end: 6px;
+}

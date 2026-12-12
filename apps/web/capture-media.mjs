@@ -1,5 +1,5 @@
 import { WorkspaceDrafts, workspaceIdentity, identityKey } from './workspace-drafts.mjs';
-import { createVoicePlayer } from './voice-player.mjs';
+import { createVoicePlayer, pauseVoicePlayback } from './voice-player.mjs';
 
 const draftKept = 'Draft kept on this device · not sent.';
 const draftRecovered = 'Recovered original draft on this device · not sent.';
@@ -78,13 +78,13 @@ export function createCaptureMedia({ request, getIdentity, onChange = () => {}, 
   let identity = workspaceIdentity(getIdentity()), epoch = 0, disposed = false;
   let items = [], root = null, unbindRoot = null, status = '', recording = null, permission = null;
   let persistQueue = Promise.resolve(), caption = '';
-  const liveCaptionDescription = toolbar ? 'capture-live-caption-' + id() : null;
+  const liveCaptionDescription = 'capture-live-caption-' + id();
   const jobs = new Map(), urls = new Map(), savedTranscriptKeys = new Map(), audioRows = new Map();
   let originalList = null;
   const handledTransfers = new WeakSet(), inputBindings = new Set();
   const owner = () => workspaceIdentity(getIdentity());
   const current = (bound, generation = epoch) => !disposed && generation === epoch && identityKey(bound) === identityKey(owner());
-  function emit() { render(); onChange(attachments(), { status, recording: !!recording, pendingPermission: !!permission, pendingPaste: pendingPastes.size > 0, caption, identity }); }
+  function emit() { render(); onChange(attachments(), { status, recording: !!recording, paused: !!recording?.pausedAt, pendingPermission: !!permission, pendingPaste: pendingPastes.size > 0, caption, identity }); }
   function fail(error) { if (disposed) return; status = error.message || 'This action did not complete. Original files are retained.'; onError(error); emit(); }
   function releaseOriginal(id) {
     audioRows.get(id)?.player.dispose();
@@ -325,15 +325,13 @@ export function createCaptureMedia({ request, getIdentity, onChange = () => {}, 
     finally { if (jobs.get(slot) === controller) jobs.delete(slot); }
   }
   let recordAction='voice';
-  async function startRecording({ video = false, live = false, held = false, audioOnly = false } = {}) {
+  async function startRecording({ video = false, live = false, held = false, audioOnly = false, device = false } = {}) {
     if (!refreshIdentity() || recording || permission || disposed || toolbar?.canCapture?.()===false) return;
     if (items.length >= 20) return fail(problem('capture_limit', 'Remove an attachment before recording another original.'));
     const bound = identity, generation = epoch, token = { held };
-    const automatic = !video && !audioOnly && captureVoice?.available();
+    const automatic = !video && !audioOnly && !device && captureVoice?.available();
     // Resolve account consent alongside OS permission so recording stays responsive.
-    const consent = automatic ? Promise.resolve().then(() => request('/privacy', {
-      expectedUserID: bound.userId, expectedOrigin: bound.origin, expectedGeneration: bound.generation,
-    })).then(value => value?.user_id !== bound.userId ? null : value.voice_transcription === true, () => null) : null;
+    const consent = automatic ? checkConsent(bound) : null;
     recordAction=video?'video':'voice';
     permission = token; status = video ? 'Requesting camera and microphone access…' : 'Requesting microphone access…'; emit();
     let stream;
@@ -349,14 +347,17 @@ export function createCaptureMedia({ request, getIdentity, onChange = () => {}, 
       if (typeof MediaRecorder !== 'function') throw problem('capture_unavailable', 'Recording is unavailable here. Choose an original file instead.');
       const mimeType = recordingMimeType({video});
       const recorder = new MediaRecorder(stream, mimeType ? { mimeType } : undefined);
-      const session = { recorder, stream, bound, generation, chunks: [], cancelled: false, stopped: false, done: null, captionController: new AbortController(), bridge: null, startedAt: performance.now(), clock: null };
+      const offerDevice = !video && !audioOnly && !device && !automatic && !live && !!provider(true);
+      const session = { recorder, stream, bound, generation, automatic, consent, device, offerDevice, wantsLive: !!(automatic || live || device),
+        clipID: id(), attempt: 0, pausedAt: 0, pausedDuration: 0, chunks: [], cancelled: false, stopped: false, done: null, captionController: new AbortController(), bridge: null, startedAt: performance.now(), clock: null };
       session.done = new Promise(resolve => {
         recorder.ondataavailable = event => { if (event.data?.size) session.chunks.push(event.data); };
         recorder.onerror = () => { status = 'Recording was interrupted. Finish to keep the available original.'; emit(); };
         recorder.onstop = async () => {
-          session.stopped = true; stopRecordingFeedback(session); stopTracks(stream);
+          session.stopped = true;
           if (!session.cancelled) session.bridge?.finish?.();
-          session.captionController.abort();
+          if (!session.bridge?.drainsFinal) session.captionController.abort();
+          stopRecordingFeedback(session); stopTracks(stream);
           if (recording === session) recording = null;
           const blob = new Blob(session.chunks, { type: recorder.mimeType || (video ? 'video/webm' : 'audio/webm') });
           if (!session.cancelled && !blob.size && current(bound, generation)) fail(problem('capture_empty', 'No recording bytes were captured. Try recording again or choose an original file.'));
@@ -365,10 +366,14 @@ export function createCaptureMedia({ request, getIdentity, onChange = () => {}, 
           if (!session.cancelled && blob.size) {
             const extension = blob.type.includes('mp4') ? (video ? 'mp4' : 'm4a') : 'webm';
             if (current(bound, generation)) {
-              const voice = automatic && session.voiceConsent !== false ? {
-                transcriptionRequested: true, automaticTranscription: true, liveCaption,
-                transcriptionConsentPending: session.voiceConsent !== true,
-              } : null;
+              const voice = { id: session.clipID, duration: elapsed(session), peaks: session.history,
+                ...(liveCaption ? { liveCaption } : {}),
+                ...(session.device ? { devicePreview: true } : {}),
+                ...(session.automatic && session.voiceConsent !== false ? {
+                  transcriptionRequested: true, automaticTranscription: true,
+                  transcriptionConsentPending: session.voiceConsent !== true,
+                } : {}),
+              };
               await selectFiles([new File([blob], (video ? 'video-' : 'voice-') + id() + '.' + extension, { type: blob.type })], voice);
             } else {
               // An already started recording belongs to its original owner even
@@ -386,27 +391,14 @@ export function createCaptureMedia({ request, getIdentity, onChange = () => {}, 
           resolve();
         };
       });
+      pauseVoicePlayback();
       recorder.start(250);
       session.held = held;
       recording = session; permission = null; caption = '';
-      if (toolbar) startRecordingFeedback(session);
+      if (toolbar || captureVoice?.root) startRecordingFeedback(session);
       status = toolbar ? '' : video ? 'Recording video · Finish keeps the original draft.' : 'Recording voice · Finish keeps the original draft.';
       emit();
-      if (consent) {
-        void consent.then(allowed => {
-          session.voiceConsent = allowed;
-          if (!isRecording(session)) return;
-          if (allowed && canUseLiveText) {
-            void beginLiveText(session);
-          } else {
-            session.liveTextStatus = allowed ? 'Transcription after saving.' : allowed === false
-              ? 'Enable transcription in Settings → Privacy.' : 'Transcription is unavailable.';
-            renderLiveCaption();
-          }
-        });
-      } else if (live && canUseLiveText) {
-        void beginLiveText(session);
-      }
+      if (session.wantsLive) void requestLiveText(session);
     } catch (error) {
       stopTracks(stream);
       if (current(bound, generation) && permission === token) {
@@ -417,45 +409,170 @@ export function createCaptureMedia({ request, getIdentity, onChange = () => {}, 
   }
   function isRecording(session) {
     return current(session.bound, session.generation) && recording === session &&
-      !session.stopped && !session.captionController.signal.aborted;
+      !session.stopped && !session.cancelled;
+  }
+  function provider(device = false) {
+    const choices = typeof liveCaptions === 'function' ? liveCaptions() : liveCaptions;
+    const bridge = device ? choices?.device : choices;
+    return bridge?.enabled && typeof bridge.start === 'function' ? bridge : null;
+  }
+  async function requestLiveText(session) {
+    if (!isRecording(session) || session.pausedAt) return;
+    const { bound } = session;
+    const attempt = ++session.attempt;
+    session.retry = false;
+    session.offerDevice = false;
+    session.liveTextStatus = session.device ? 'Starting on-device dictation…' : 'Connecting…';
+    renderLiveCaption();
+    if (session.automatic) {
+      const consent = session.consent || checkConsent(bound);
+      session.consent = null;
+      const allowed = await consent;
+      if (attempt !== session.attempt || !isRecording(session)) return;
+      session.voiceConsent = allowed;
+      if (!session.voiceConsent || !provider()) {
+        session.feed?.discard();
+        session.retry = session.voiceConsent === null;
+        session.offerDevice = !!provider(true);
+        session.liveTextStatus = session.voiceConsent ? 'Transcription after saving.' : session.voiceConsent === false
+          ? 'Enable transcription in Settings → Privacy.' : 'Couldn’t check transcription permission.';
+        renderLiveCaption();
+        return;
+      }
+    }
+    void beginLiveText(session);
+  }
+  function checkConsent(bound) {
+    return Promise.resolve().then(() => request('/privacy', {
+      expectedUserID: bound.userId, expectedOrigin: bound.origin, expectedGeneration: bound.generation,
+      signal: AbortSignal.timeout(6000),
+    })).then(value => value?.user_id !== bound.userId ? null : value.voice_transcription === true, () => null);
   }
   async function beginLiveText(session) {
-    if (!canUseLiveText || !isRecording(session) || session.liveTextRequested || session.recorder.state !== 'recording') return;
+    const bridge = provider(session.device);
+    if (!bridge || !isRecording(session) || session.pausedAt || session.liveTextRequested) return;
     session.liveTextRequested = true;
+    session.wantsLive = true;
+    session.liveTextStatus = session.device ? 'Starting on-device dictation…' : 'Connecting…';
+    const prefix = caption.trim(), attempt = session.attempt;
+    const controller = session.captionController = new AbortController();
     if (!toolbar) render();
-    const { stream, bound, captionController } = session;
+    const active = () => !controller.signal.aborted && attempt === session.attempt && isRecording(session);
     const failed = () => {
-      if (!isRecording(session)) return;
-      if (captureVoice?.root) {
-        session.liveTextStatus = 'Live transcription unavailable.';
-        renderLiveCaption();
-      } else {
-        status = 'Live text is unavailable. Original recording continues.';
-        emit();
-      }
+      if (!active()) return;
+      controller.abort();
+      session.feed?.discard();
+      session.liveTextRequested = false;
+      session.retry = true;
+      session.offerDevice = !session.device && recordAction === 'voice' && !!provider(true);
+      session.liveTextStatus = session.device ? 'On-device dictation unavailable. Still recording.' : 'Live text unavailable. Still recording.';
+      if (captureVoice?.root) renderLiveCaption();
+      else { status = 'Live text is unavailable. Original recording continues.'; emit(); }
     };
     try {
-      const bridge = await liveCaptions.start({ stream, identity: bound, signal: captionController.signal,
+      const connection = await bridge.start({ stream: session.stream, feed: session.feed, identity: session.bound, signal: controller.signal,
+        onReady: () => {
+          if (!active()) return;
+          session.liveTextStatus = 'Listening…';
+          renderLiveCaption();
+        },
         onCaption: text => {
-          if (!isRecording(session)) return;
-          caption = String(text?.text ?? text ?? '').slice(0, 12000);
+          if (controller.signal.aborted || attempt !== session.attempt || !current(session.bound, session.generation)) return;
+          const words = String(text?.text ?? text ?? '').trim();
+          if (!words) return;
+          const preview = (prefix ? prefix + '\n' + words : words).slice(0, 12000);
+          if (session.stopped) {
+            // A finishing connection can only refine its own unsubmitted clip.
+            const clip = items.find(item => item.id === session.clipID);
+            if (!clip || clip.transcript || clip.liveCaption === preview) return;
+            clip.liveCaption = preview;
+            emit();
+            void persist().catch(() => {});
+            return;
+          }
+          if (!active()) return;
+          session.liveTextStatus = '';
+          caption = preview;
           if (captureVoice?.root) renderLiveCaption();
           else emit();
         },
         onError: failed,
       });
-      if (isRecording(session)) session.bridge = bridge;
-      else bridge?.cancel?.();
+      if (active()) session.bridge = connection;
+      else connection?.cancel?.();
     } catch { failed(); }
+  }
+  function togglePause() {
+    const session = recording;
+    if (!session || !isRecording(session) || session.held || session.recorder.state === 'inactive') return;
+    if (session.pausedAt) {
+      session.recorder.resume();
+      session.pausedDuration += performance.now() - session.pausedAt;
+      session.pausedAt = 0;
+      session.feed?.pause(false);
+      if (session.wantsLive) void requestLiveText(session);
+    } else {
+      session.recorder.pause();
+      session.pausedAt = performance.now();
+      session.attempt++;
+      session.captionController.abort();
+      session.bridge?.cancel?.();
+      session.bridge = null;
+      session.feed?.pause(true);
+      session.liveTextRequested = false;
+    }
+    emit();
   }
   function renderLiveCaption() {
     const preview = captureVoice?.root;
     if (!preview) return;
-    const text = caption.trim() || recording?.liveTextStatus || '';
-    const follow = preview.scrollHeight - preview.clientHeight - preview.scrollTop < 12;
-    if (preview.textContent !== text) preview.textContent = text;
-    preview.hidden = !text;
-    if (follow && text) preview.scrollTop = preview.scrollHeight;
+    const session = recording;
+    if (!session || session.cancelled || !(session.wantsLive || session.offerDevice)) {
+      preview.hidden = true;
+      preview.replaceChildren();
+      return;
+    }
+    if (!session.words) {
+      const heading = element('div', '', { className: 'capture-speech-heading' });
+      session.label = element('span');
+      session.label.setAttribute('role', 'status');
+      session.retryButton = button('Retry', () => void requestLiveText(session));
+      session.retryButton.className = 'capture-speech-retry';
+      session.retryButton.setAttribute('aria-label', 'Retry live transcription');
+      session.localButton = button('On this Mac', () => {
+        if (!isRecording(session) || session.pausedAt || !session.offerDevice || !provider(true)) return;
+        session.captionController.abort();
+        session.bridge?.cancel?.();
+        session.bridge = null;
+        session.device = session.wantsLive = true;
+        session.automatic = session.liveTextRequested = false;
+        session.voiceConsent = undefined;
+        void requestLiveText(session);
+      });
+      session.localButton.className = 'capture-speech-retry';
+      session.localButton.title = 'Continue with on-device dictation. Skip cloud transcription on save.';
+      session.words = element('div', '', { className: 'capture-speech-words' });
+      session.words.dir = 'auto';
+      session.words.tabIndex = 0;
+      session.notice = element('span', '', { className: 'capture-speech-notice' });
+      heading.append(session.label, session.notice, session.retryButton, session.localButton);
+      preview.replaceChildren(heading, session.words);
+    }
+    preview.hidden = false;
+    preview.toggleAttribute('data-paused', !!session.pausedAt);
+    const paused = !!session.pausedAt;
+    const label = paused ? 'Paused' : session.retry || session.voiceConsent === false ? 'Recording' :
+      session.liveTextRequested ? (session.device ? 'Live · On this Mac' : 'Live · Doubao') : 'Recording';
+    if (session.label.textContent !== label) session.label.textContent = label;
+    const notice = paused ? '' : session.liveTextStatus || (session.offerDevice ? 'Live text is available on this Mac.' : '');
+    session.notice.textContent = caption ? notice : '';
+    session.retryButton.hidden = !session.retry || paused;
+    session.localButton.hidden = !session.offerDevice || paused;
+    const words = session.words, text = caption || notice || (paused ? 'Resume when you’re ready.' : 'Listening…');
+    const follow = words.scrollHeight - words.clientHeight - words.scrollTop < 16;
+    words.toggleAttribute('data-placeholder', !caption);
+    if (words.textContent !== text) words.textContent = text;
+    if (follow) words.scrollTop = words.scrollHeight;
   }
   async function stopRecording() {
     endVoiceHold();
@@ -485,7 +602,6 @@ export function createCaptureMedia({ request, getIdentity, onChange = () => {}, 
   function element(tag, text, properties = {}) { const node = document.createElement(tag); if (text) node.textContent = text; Object.assign(node, properties); return node; }
   function button(text, action, disabled = false) { const node = element('button', text, { type: 'button', disabled, className: 'quiet-button' }); node.onclick = action; return node; }
   const toolStrip=toolbar?.root, moreTools=toolbar?.secondaryRoot, captionTools=toolbar?.captionRoot;
-  const canUseLiveText=liveCaptions?.enabled && typeof liveCaptions.start==='function';
   const voiceDock = toolStrip ? createRecordingDock() : null;
   const reducedMotion = voiceDock ? matchMedia('(prefers-reduced-motion: reduce)') : null;
   let voiceHold = null, ignoreVoiceClick = false;
@@ -541,40 +657,46 @@ export function createCaptureMedia({ request, getIdentity, onChange = () => {}, 
       if (gesture.started) cancelRecording();
     }, listener);
   }
+  function elapsed(session) {
+    return ((session.pausedAt || performance.now()) - session.startedAt - session.pausedDuration) / 1000;
+  }
   function startRecordingFeedback(session) {
-    for (const bar of voiceDock.bars) bar.style.removeProperty('--input-level');
-    if (!reducedMotion.matches && globalThis.AudioContext) {
-      try {
-        const context = new AudioContext();
-        session.meter = { context };
-        const analyser = context.createAnalyser();
-        analyser.fftSize = 512;
-        context.createMediaStreamSource(session.stream).connect(analyser);
-        Object.assign(session.meter, { analyser, samples: new Float32Array(analyser.fftSize), levels: Array(voiceDock.bars.length).fill(0) });
-        void context.resume().catch(() => {});
-      } catch { /* Recording remains available without input-level feedback. */ }
-    }
-    session.clock = setInterval(() => updateRecordingFeedback(session), 100);
+    const levels = session.levels = [];
+    session.history = [];
+    session.bucket = .06;
+    try {
+      session.feed = microphoneFeed(session.stream, rms => {
+        if (session.pausedAt || session.stopped) return;
+        // Logarithmic response keeps soft words legible and real silence flat.
+        const level = Math.min(1, Math.max(0, (20 * Math.log10(Math.max(.0001, rms)) + 56) / 46));
+        levels.push(level);
+        if (levels.length > 48) levels.shift();
+        const bin = Math.floor(elapsed(session) / session.bucket);
+        while (session.history.length <= bin) session.history.push(0);
+        session.history[bin] = Math.max(session.history[bin], level);
+        if (session.history.length >= 512) {
+          session.history = session.history.filter((_, i) => i % 2 === 0).map((n, i) => Math.max(n, session.history[i*2 + 1] || 0));
+          session.bucket *= 2;
+        }
+      }, session.wantsLive);
+    } catch { /* Recording remains available without Web Audio. */ }
+    session.clock = setInterval(() => updateRecordingFeedback(session), 60);
   }
   function stopRecordingFeedback(session) {
     clearInterval(session.clock);
-    if (session.meter) void session.meter.context.close().catch(() => {});
-    session.meter = null;
+    session.feed?.release();
   }
   function updateRecordingFeedback(session) {
-    if (session !== recording || !root) return;
+    if (session !== recording || !root || !voiceDock || document.hidden) return;
     const { clock, bars } = voiceDock;
-    const seconds = Math.floor((performance.now() - session.startedAt) / 1000);
+    const seconds = Math.floor(elapsed(session));
     const time = Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0');
     if (clock.textContent !== time) clock.textContent = time;
-    const meter = session.meter;
-    if (!meter?.analyser || meter.context.state !== 'running' || reducedMotion.matches || document.hidden) return;
-    meter.analyser.getFloatTimeDomainData(meter.samples);
-    const rms = Math.sqrt(meter.samples.reduce((sum, sample) => sum + sample * sample, 0) / meter.samples.length);
-    meter.levels.shift();
-    meter.levels.push(Math.min(1, rms * 6));
-    bars.forEach((bar, index) => {
-      bar.style.setProperty('--input-level', meter.levels[index]);
+    if (session.pausedAt || reducedMotion.matches) return;
+    const levels = session.levels || [];
+    bars.forEach((bar, i) => {
+      const value = levels[levels.length - bars.length + i] || 0;
+      bar.style.setProperty('--input-level', value.toFixed(2));
     });
   }
   function iconControl(control, label, symbol) {
@@ -593,17 +715,20 @@ export function createCaptureMedia({ request, getIdentity, onChange = () => {}, 
     const cancel = iconControl(button('', cancelRecording), 'Cancel recording', 'close');
     cancel.className = 'capture-cancel-recording';
     cancel.dataset.focusKey = 'cancel-recording';
+    const pause = button('', togglePause);
+    pause.className = 'capture-pause-recording';
+    pause.dataset.focusKey = 'pause-recording';
     const pending = element('span', 'Mic access…', { className: 'capture-mic-access' });
     pending.setAttribute('aria-hidden', 'true');
     const clock = element('time', '', { className: 'capture-recording-clock' });
     clock.dataset.recordingClock = '';
     const meter = element('span', '', { className: 'capture-input-meter' });
     meter.setAttribute('aria-hidden', 'true');
-    const bars = Array.from({ length: 9 }, () => element('i'));
+    const bars = Array.from({ length: 32 }, () => element('i'));
     meter.append(...bars);
     const status = element('span', '', { className: 'capture-status-sr' });
     status.setAttribute('role', 'status');
-    panel.append(finish, pending, clock, meter, cancel);
+    panel.append(finish, pending, clock, meter, pause, cancel);
     slot.append(mic, panel, status);
     panel.onkeydown = event => {
       if (event.key !== 'Escape') return;
@@ -611,12 +736,19 @@ export function createCaptureMedia({ request, getIdentity, onChange = () => {}, 
       event.stopPropagation();
       cancelRecording();
     };
-    return { slot, mic, panel, finish, cancel, pending, clock, meter, bars, status };
+    return { slot, mic, panel, finish, cancel, pause, pending, clock, meter, bars, status };
   }
   function updateRecordingDock() {
-    const { slot, panel, finish, cancel, pending, clock, meter, status } = voiceDock;
+    const { slot, panel, finish, cancel, pause, pending, clock, meter, status } = voiceDock;
     const state = recording && !recording.cancelled ? (recording.held ? 'held' : 'recording') : permission ? 'pending' : 'idle';
-    if (slot.dataset.state === state) return;
+    const paused = !!recording?.pausedAt;
+    slot.toggleAttribute('data-paused', paused);
+    pause.hidden = state !== 'recording' || typeof recording?.recorder.pause !== 'function';
+    const label = paused ? 'Resume recording' : 'Pause recording';
+    pause.setAttribute('aria-label', label);
+    pause.title = label;
+    if (slot.dataset.state === state && slot.dataset.pausedState === String(paused)) return;
+    slot.dataset.pausedState = String(paused);
     const active = state === 'held' || state === 'recording';
     const busy = state !== 'idle';
     slot.dataset.state = state;
@@ -628,7 +760,7 @@ export function createCaptureMedia({ request, getIdentity, onChange = () => {}, 
     pending.textContent = recordAction === 'video' ? 'Camera access…' : 'Mic access…';
     if (!busy) cancel.removeAttribute('data-armed');
     finish.title = state === 'held' ? 'Release to keep' : 'Finish recording';
-    status.textContent = active ? (state === 'held' ? 'Recording. Release to keep.' : 'Recording.') :
+    status.textContent = paused ? 'Recording paused.' : active ? (state === 'held' ? 'Recording. Release to keep.' : 'Recording.') :
       permission ? (recordAction === 'video' ? 'Waiting for camera and microphone access.' : 'Waiting for microphone access.') : '';
   }
   function updatePrimaryTools(buttons) {
@@ -656,7 +788,7 @@ export function createCaptureMedia({ request, getIdentity, onChange = () => {}, 
       row.setAttribute('aria-label', item.filename);
       if (!item.durable) row.dataset.entering = '';
       const bound = identity, generation = epoch;
-      const player = createVoicePlayer({ localURL: url, observe: false, waveformEnabled: false, isCurrent: () => current(bound, generation) });
+      const player = createVoicePlayer({ localURL: url, localPeaks: item.peaks, durationHint: item.duration, observe: false, waveformEnabled: false, isCurrent: () => current(bound, generation) });
       player.audio.setAttribute('aria-label', 'Original audio: ' + item.filename);
       const actions = element('div', '', { className: 'capture-audio-actions', hidden: true, id: 'audio-actions-' + item.id });
       function showActions(show) {
@@ -686,17 +818,36 @@ export function createCaptureMedia({ request, getIdentity, onChange = () => {}, 
       discard.classList.add('capture-remove-audio');
       discard.dataset.focusKey = item.id + '-remove';
       const transcript = element('p', '', { className: 'capture-media-transcript' });
+      const heading = element('div', '', { className: 'capture-audio-heading' });
+      const detail = element('span');
+      const use = button('Use text', () => {
+        if (current(bound, generation) && items.includes(item)) toolbar.onUseTranscript?.(transcript.textContent);
+      });
+      use.className = 'capture-use-text';
+      use.title = 'Add a copy to your draft for editing';
+      heading.append(detail, use);
+      transcript.dir = 'auto';
       actions.append(transcribe, downloadOriginal(item, url));
-      row.append(transcript, player.element, more, discard, actions);
-      entry = { row, player, transcribe, transcript };
+      row.append(heading, transcript, player.element, more, discard, actions);
+      entry = { row, player, transcribe, transcript, heading, use, detail };
       audioRows.set(item.id, entry);
     }
-    const label = item.transcriptionRequested ? 'Transcription selected for Save' : item.transcript ? 'Transcribe again' : 'Transcribe after saving';
+    const label = item.transcriptionRequested ? (toolbar.voiceOnly ? 'Transcription selected for Send' : 'Transcription selected for Save') :
+      item.transcript ? 'Transcribe again' : toolbar.voiceOnly ? 'Transcribe after sending' : 'Transcribe after saving';
     entry.transcribe.textContent = label;
     entry.transcribe.setAttribute('aria-disabled', String(!!item.transcriptionRequested || jobs.has(item.id)));
     entry.row.toggleAttribute('data-transcription-requested', !!item.transcriptionRequested);
     const text = item.transcript?.text || item.liveCaption || '';
-    entry.transcript.textContent = text;
+    const when = toolbar.voiceOnly ? 'send' : 'save';
+    entry.detail.textContent = item.transcript ? 'Transcript' :
+      item.devicePreview && !item.transcriptionRequested ? (text ? 'On this Mac · Use text to keep' : 'No on-device text') :
+      item.transcriptionConsentPending
+      ? 'Transcription permission unconfirmed' : item.transcriptionRequested
+      ? (text ? 'Preview · ' : '') + 'Full transcript on ' + when : text ? 'Live preview' : 'Audio only';
+    entry.use.hidden = !text || !toolbar.onUseTranscript;
+    entry.heading.hidden = !text && !item.automaticTranscription && !toolbar.mac && !toolbar.voiceOnly;
+    entry.transcribe.hidden = !!item.transcriptionRequested && !entry.heading.hidden;
+    if (entry.transcript.textContent !== text) entry.transcript.textContent = text;
     entry.transcript.hidden = !text;
     entry.transcript.setAttribute('aria-label', item.transcript ? 'Derived transcript' : 'Live transcript preview');
     return entry.row;
@@ -704,7 +855,8 @@ export function createCaptureMedia({ request, getIdentity, onChange = () => {}, 
   function render() {
     if (!root || disposed) return;
     const activeElement=document.activeElement;
-    const focused = root.contains(activeElement) || voiceDock?.panel.contains(activeElement) ? activeElement.dataset.focusKey : null;
+    const focusFinish = recording && voiceDock?.slot.dataset.state === 'pending' && activeElement === voiceDock.cancel;
+    const focused = focusFinish ? 'finish-recording' : root.contains(activeElement) || voiceDock?.panel.contains(activeElement) ? activeElement.dataset.focusKey : null;
     const toolbarFocus=toolStrip?.contains(activeElement)||moreTools?.contains(activeElement)||captionTools?.contains(activeElement)?activeElement.dataset.mediaAction:null;
     const list = originalList;
     for (const child of [...root.children]) if (child !== list) child.remove();
@@ -715,6 +867,7 @@ export function createCaptureMedia({ request, getIdentity, onChange = () => {}, 
     picker.setAttribute('aria-label', 'Choose original files'); picker.onchange = () => { const files = [...picker.files]; picker.value = ''; selectFiles(files); };
     const camera = element('input', '', { type: 'file', accept: 'image/*', hidden: true }); camera.setAttribute('capture', 'environment'); camera.setAttribute('aria-label', 'Take or choose a photo'); camera.onchange = () => { const files = [...camera.files]; camera.value = ''; selectFiles(files); };
     const idle = !recording && !permission;
+    const canUseLiveText = !!provider();
     const cannotCapture = !identity || toolbar?.canCapture?.()===false;
     const actions = [
       ['files',moreTools&&!toolbar?.mac?'Attach file':'Add files','paperclip',() => picker.click(),cannotCapture],
@@ -749,15 +902,20 @@ export function createCaptureMedia({ request, getIdentity, onChange = () => {}, 
     const [files,photo,voice,video]=buttons;
     if(toolbar?.inline)files.dataset.inlineAttach='';
     if(moreTools){
-      updatePrimaryTools([files,voice]);
-      moreTools.replaceChildren(photo,video);
+      updatePrimaryTools(toolbar.voiceOnly ? [voice] : [files, voice]);
+      moreTools.replaceChildren(...(toolbar.voiceOnly ? [files, photo, video] : [photo, video]));
     }else if(toolStrip)updatePrimaryTools(toolbar.mac?[files,voice,photo,video]:buttons);
-    else controls.append(...buttons);
+    else {
+      controls.append(...buttons);
+      if (captureVoice?.available()) {
+        controls.append(button('Record audio only', () => void startRecording({audioOnly:true}), !idle || cannotCapture));
+      }
+    }
     captionTools?.replaceChildren();
     const captionTarget=captionTools||moreTools;
     if(captionTarget){
       const automatic = captureVoice?.available();
-      if (automatic || canUseLiveText) {
+      if (automatic || canUseLiveText || provider(true)) {
         const option = element('div', '', { className: 'capture-live-caption-option' });
         if (automatic) {
           const audioOnly = button('Record audio only', () => {
@@ -766,6 +924,15 @@ export function createCaptureMedia({ request, getIdentity, onChange = () => {}, 
           }, !idle || cannotCapture);
           audioOnly.dataset.mediaAction = 'voice';
           option.append(audioOnly);
+        }
+        if (provider(true)) {
+          const local = button('Live text on this Mac', () => {
+            void startRecording({ device: true });
+            toolbar.onSecondaryRecording?.();
+          }, !idle || cannotCapture);
+          local.dataset.mediaAction = 'voice-device';
+          local.title = 'Preview using an installed dictation language. Choose Use text to keep a copy.';
+          option.append(local, element('span', 'Uses an installed dictation language. No audio is sent for this preview.'));
         }
         if (canUseLiveText) {
           const description = element('span', 'Sends recording audio to Doubao for a live preview.', { id: liveCaptionDescription });
@@ -788,9 +955,14 @@ export function createCaptureMedia({ request, getIdentity, onChange = () => {}, 
     if (!idle && !toolbar) {
       const finish=button('Finish recording',() => stopRecording()),cancel=button('Cancel recording',cancelRecording);
       finish.dataset.focusKey='finish-recording';cancel.dataset.focusKey='cancel-recording';
+      if (recording && !recording.held && typeof recording.recorder.pause === 'function') {
+        const pause = button(recording.pausedAt ? 'Resume recording' : 'Pause recording', togglePause);
+        pause.dataset.focusKey = 'pause-recording';
+        controls.append(pause);
+      }
       controls.append(finish, cancel);
     }
-    if (canUseLiveText && !toolbar && recording && !recording.liveTextRequested && recording.recorder.state === 'recording') {
+    if (canUseLiveText && !toolbar && recording && !recording.automatic && !recording.device && !recording.liveTextRequested && recording.recorder.state === 'recording') {
       const session = recording;
       const group = element('div', '', { className: 'capture-media-live-text' });
       const enable = button('Enable live text', () => beginLiveText(session));
@@ -844,7 +1016,7 @@ export function createCaptureMedia({ request, getIdentity, onChange = () => {}, 
         discard.textContent = 'Remove';
         discard.setAttribute('aria-label', 'Remove ' + item.filename);
       }
-      if (item.transcript) row.append(element('p', item.transcript.text, { className: 'capture-media-transcript' }));
+      if (item.transcript || item.liveCaption) row.append(element('p', item.transcript?.text || item.liveCaption, { className: 'capture-media-transcript' }));
       if (item.transcript) row.append(element('small', 'Derived transcript · original file retained.'));
       rows.push(row);
     }
@@ -859,9 +1031,9 @@ export function createCaptureMedia({ request, getIdentity, onChange = () => {}, 
     // Keep keyboard focus on the same original action across progress updates.
     if (focused) {
       const focusable = [...root.querySelectorAll('[data-focus-key]')];
-      if (voiceDock && !idle) focusable.push(voiceDock.finish, voiceDock.cancel);
+      if (voiceDock && !idle) focusable.push(voiceDock.finish, voiceDock.cancel, voiceDock.pause);
       const matching = focusable.find(node => node.dataset.focusKey === focused && !node.hidden);
-      const recordingEnded=idle&&['finish-recording','cancel-recording','enable-live-text'].includes(focused);
+      const recordingEnded=idle&&['finish-recording','cancel-recording','pause-recording','enable-live-text'].includes(focused);
       const originalButton=recordingEnded?buttons.find(node=>node.dataset.mediaAction===recordAction&&!node.disabled):null;
       const opener=originalButton&&recordAction==='video'?(moreTools?.closest('details')?.querySelector('summary')||originalButton):originalButton;
       const afterRemoval = focused.endsWith('-remove') ? toolStrip?.querySelector('[data-media-action="voice"]:enabled') : null;
@@ -869,7 +1041,7 @@ export function createCaptureMedia({ request, getIdentity, onChange = () => {}, 
       (matching || opener || afterLiveText || afterRemoval)?.focus({preventScroll:true});
     }
     if (toolbarFocus && !focused) {
-      const replacement=buttons.find(node=>node.dataset.mediaAction===toolbarFocus.replace(/-live$/,''));
+      const replacement=buttons.find(node=>node.dataset.mediaAction===toolbarFocus.replace(/-(live|device)$/,''));
       const target=replacement?.disabled
         ? voiceDock.cancel : replacement;
       target?.focus({preventScroll:true});
@@ -884,78 +1056,151 @@ export function createCaptureMedia({ request, getIdentity, onChange = () => {}, 
     refreshIdentity(); render(); return api;
   }
   function dispose() { if (disposed) return; epoch++; endVoiceHold(); pendingPastes.clear(); permission = null; abortJobs(); cancelActiveRecording(true); revokeURLs(); for (const unbind of inputBindings) unbind(); disposed = true; root?.replaceChildren(); if(captureVoice?.root)captureVoice.root.replaceChildren(); toolStrip?.replaceChildren(); moreTools?.replaceChildren(); captionTools?.replaceChildren(); root = null; items = []; }
-  const api = { mount, settle, attachments, selectFiles, handlePaste, handleDrop, handleDragOver, bindInput, startRecording, stopRecording, clear, restore, dispose, remove, removeMany, cancelRecording, refreshIdentity,
+  const api = { mount, settle, attachments, selectFiles, handlePaste, handleDrop, handleDragOver, bindInput, startRecording, stopRecording, togglePause, clear, restore, dispose, remove, removeMany, cancelRecording, refreshIdentity,
     chooseFiles: () => { if (refreshIdentity()) root?.querySelector('input[type="file"]')?.click(); },
     upload: itemId => processOriginal(itemId, 'upload'),
     transcribe: (itemId, options) => processOriginal(itemId, 'transcribe', options), transcribeSaved };
   return api;
 }
 
-/** Browser PCM adapter for an authenticated transport supplied by the host.
- * connect({identity,signal,onEvent}) -> {sendPCM(ArrayBuffer),finish(),cancel()}.
- * onEvent takes service ready/caption/error JSON events. Credentials stay in the
- * host; this factory neither opens a URL nor enables itself without user input.
- */
+// Tap the same microphone as MediaRecorder. A short, memory-only lead-in
+// covers privacy lookup and socket setup. Only an approved, ready connection
+// may consume samples. This tap never owns or changes the original recording.
+function microphoneFeed(stream, onLevel = () => {}, bufferSpeech = true) {
+  const audio = new AudioContext();
+  const pending = [];
+  let source, processor, silent, sink, closed = false, paused = false;
+  let frame = new Int16Array(3200), length = 0, phase = 0;
+  const release = () => {
+    if (closed) return;
+    closed = true;
+    if (processor) { processor.onaudioprocess = null; processor.disconnect(); }
+    source?.disconnect(); silent?.disconnect();
+    pending.length = 0; sink = null;
+    if (audio.state !== 'closed') void audio.close().catch(() => {});
+  };
+  function deliver() {
+    if (!length) return;
+    const bytes = frame.buffer.slice(0, length * 2);
+    length = 0;
+    if (sink) sink(bytes);
+    else if (bufferSpeech) {
+      // 1.6 s fits both the transport's 64 KB ceiling and the service's
+      // three-second startup allowance, even on a slow connection.
+      if (pending.length === 8) pending.shift();
+      pending.push(bytes);
+    }
+  }
+  try {
+    source = audio.createMediaStreamSource(stream);
+    processor = audio.createScriptProcessor(2048, 1, 1);
+    silent = audio.createGain(); silent.gain.value = 0;
+    const ratio = audio.sampleRate / 16000;
+    processor.onaudioprocess = event => {
+      if (closed || paused) return;
+      const samples = event.inputBuffer.getChannelData(0);
+      let squares = 0;
+      for (const sample of samples) squares += sample * sample;
+      onLevel(Math.sqrt(squares / samples.length));
+      if (!bufferSpeech && !sink) return;
+      // Carry fractional phase between 44.1 or 48 kHz audio blocks.
+      for (; phase < samples.length; phase += ratio) {
+        const i = Math.floor(phase);
+        const sample = Math.max(-1, Math.min(1, samples[i] + (samples[Math.min(i + 1, samples.length - 1)] - samples[i]) * (phase - i)));
+        frame[length++] = Math.round(sample * (sample < 0 ? 32768 : 32767));
+        if (length === frame.length) deliver();
+      }
+      phase -= samples.length;
+    };
+    source.connect(processor); processor.connect(silent); silent.connect(audio.destination);
+    void audio.resume().catch(() => {});
+  } catch (error) { release(); throw error; }
+
+  return {
+    get running() { return !closed && audio.state === 'running'; },
+    attach(send) {
+      if (closed) return;
+      sink = send;
+      while (pending.length && sink) sink(pending.shift());
+    },
+    detach(send, flush) {
+      if (sink !== send) return;
+      if (flush) deliver();
+      sink = null;
+    },
+    pause(value) {
+      paused = value;
+      pending.length = length = phase = 0;
+      if (!value && !closed) void audio.resume().catch(() => {});
+    },
+    discard() { bufferSpeech = false; pending.length = length = phase = 0; },
+    release,
+  };
+}
+
+/** Supply an authenticated host transport. Requests stay account-bound and
+ * the live text is a preview only; the file transcript has its own receipt. */
 export function createLiveCaptionBridge({ connect } = {}) {
   if (typeof connect !== 'function') throw new TypeError('Live text requires an authenticated host connection.');
   return {
     enabled: true,
-    async start({ stream, identity, signal, onCaption = () => {}, onError = () => {} }) {
-      let closed = false, ready = false, channel, audio, source, processor, silent;
-      let frame = new Int16Array(3200), length = 0, phase = 0;
+    async start({ stream, feed, identity, signal, onReady = () => {}, onCaption = () => {}, onError = () => {} }) {
+      let closed = false, ready = false, finishing = false, channel, timeout;
+      const owned = !feed;
       const cleanup = () => {
-        if (closed) return false;
-        closed = true; ready = false; signal?.removeEventListener('abort', cancel);
-        if (processor) { processor.onaudioprocess = null; processor.disconnect(); }
-        source?.disconnect(); silent?.disconnect();
-        if (audio && audio.state !== 'closed') audio.close().catch(() => {});
-        return true;
+        if (closed) return;
+        closed = true;
+        clearTimeout(timeout);
+        signal?.removeEventListener('abort', cancel);
+        feed?.detach(send, false);
+        if (owned) feed?.release();
+        channel?.cancel?.();
       };
-      const cancel = () => { if (cleanup()) channel?.cancel?.(); };
-      const finish = () => { if (cleanup()) channel?.finish?.(); };
+      const cancel = () => cleanup();
+      const fail = () => {
+        if (!closed && !finishing && !signal?.aborted) onError(problem('caption_unavailable', 'Live text is unavailable. Original recording continues.'));
+        cleanup();
+      };
+      const send = bytes => {
+        if (closed || signal?.aborted) return;
+        try { channel.sendPCM(bytes); } catch { fail(); }
+      };
+      const startSending = () => {
+        if (!ready || !channel || closed) return;
+        clearTimeout(timeout);
+        feed.attach(send);
+        if (!closed) onReady();
+      };
+      function finish() {
+        if (closed || finishing) return;
+        finishing = true;
+        if (!ready) return cleanup();
+        // The real transport accepts a partial packet at the end. Retain
+        // late final words briefly, without delaying local retention or Save.
+        feed.detach(send, channel.drainsFinal === true);
+        if (owned) feed.release();
+        try { channel.finish(); } catch { return cleanup(); }
+        if (channel.drainsFinal && !closed) timeout = setTimeout(cleanup, 1800);
+        else cleanup();
+      }
       try {
         if (signal?.aborted) throw problem('caption_cancelled', 'Live text was cancelled.');
+        feed ||= microphoneFeed(stream);
         signal?.addEventListener('abort', cancel, { once: true });
+        timeout = setTimeout(fail, 8500);
         channel = await connect({ identity, signal, onEvent: event => {
           if (closed || signal?.aborted) return;
-          if (event?.type === 'ready') ready = true;
-          else if (event?.type === 'caption') onCaption(String(event.text || ''));
-          else if (event?.type === 'error') { onError(problem('caption_unavailable', 'Live text is unavailable. Original recording continues.')); cancel(); }
+          if (event?.type === 'ready') { ready = true; startSending(); }
+          else if (event?.type === 'caption') {
+            if (event.text) onCaption(String(event.text));
+            if (finishing && event.final) cleanup();
+          } else if (event?.type === 'error') fail();
         } });
         if (closed || signal?.aborted) { channel?.cancel?.(); return { finish, cancel }; }
         if (typeof channel?.sendPCM !== 'function') throw problem('caption_transport', 'The live-text connection is unavailable.');
-        audio = new AudioContext();
-        source = audio.createMediaStreamSource(stream);
-        // The universally available WebAudio processor is scoped to explicit
-        // active capture; output is silence, never microphone playback.
-        processor = audio.createScriptProcessor(4096, 1, 1);
-        silent = audio.createGain(); silent.gain.value = 0;
-        const ratio = audio.sampleRate / 16000;
-        processor.onaudioprocess = event => {
-          if (closed || !ready || signal?.aborted) return;
-          const samples = event.inputBuffer.getChannelData(0);
-          // Carry fractional sampling phase between blocks. Both 44.1kHz and
-          // 48kHz sources become the service's signed mono 16kHz PCM contract.
-          for (; phase < samples.length; phase += ratio) {
-            const index = Math.floor(phase), fraction = phase - index;
-            const sample = Math.max(-1, Math.min(1, samples[index] + (samples[Math.min(index + 1, samples.length - 1)] - samples[index]) * fraction));
-            frame[length++] = Math.round(sample * (sample < 0 ? 32768 : 32767));
-            if (length === frame.length) {
-              try {
-                const bytes = new ArrayBuffer(6400), view = new DataView(bytes);
-                for (let i = 0; i < frame.length; i++) view.setInt16(i * 2, frame[i], true);
-                channel.sendPCM(bytes);
-              } catch { onError(problem('caption_transport', 'Live text disconnected. Original recording continues.')); cancel(); return; }
-              frame = new Int16Array(3200); length = 0;
-            }
-          }
-          phase -= samples.length;
-        };
-        source.connect(processor); processor.connect(silent); silent.connect(audio.destination);
-        await audio.resume();
-        if (closed || signal?.aborted) cancel();
-        return { finish, cancel };
-      } catch (error) { cancel(); throw error; }
+        startSending();
+        return { finish, cancel, drainsFinal: channel.drainsFinal === true };
+      } catch (error) { cleanup(); throw error; }
     },
   };
 }

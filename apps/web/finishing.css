@@ -56,3 +56,30 @@ button:active{transform:translateY(.4px)}
   .toolbar-right{gap:5px}
   .toolbar .storage-button{font-size:10px;white-space:nowrap}
 }
+
+.connected-app #liveVoiceChoice {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--tormie-muted, #526057);
+}
+.connected-app #liveVoiceChoice[hidden] { display: none; }
+.connected-app #liveVoiceEnabled { accent-color: var(--action, #375a4b); }
+.connected-app #voiceWords {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  line-height: 1.6;
+  margin: 4px 0 8px;
+}
+.connected-app .legacy-voice-time {
+  margin-inline: 5px 10px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 550;
+}
+#application.desktop-surface .capture-tools #voiceButton[data-recording=true] {
+  color: #ac3932;
+  border-radius: 50%;
+  background: #fbecea;
+}
+#voiceButton[data-recording=true] svg rect { fill: currentColor; stroke: none; }

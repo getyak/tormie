@@ -11,6 +11,46 @@ import { createMacSharing } from './sharing.mjs';
 import { createInlineNoteMedia } from '/inline-note-media.mjs';
 
 const stamp=value=>value?JSON.stringify([value.origin,value.userId,value.generation,value.workspaceKey]):'';
+// The native preview uses installed dictation assets. It has no network
+// fallback and the raw PCM never enters the service or draft transports.
+export function deviceCaptionTransport({getIdentity, nativeRequest}) {
+  return async ({identity,signal,onEvent}) => {
+    const stream=crypto.randomUUID();
+    const current=()=>!signal.aborted && stamp(identity)===stamp(getIdentity());
+    let ended=false, inflight=0;
+    const request=(operation,extra={})=>nativeRequest('deviceCaptions',{operation,stream,...extra});
+    const stop=()=>{
+      if(ended)return;
+      ended=true;
+      if(stamp(identity)===stamp(getIdentity()))void request('stop').catch(()=>{});
+    };
+    const reply=await request('start');
+    if(!reply?.ok||!current()){stop();throw Error('On-device transcription is unavailable.');}
+    onEvent({type:'ready'});
+    return {
+      sendPCM(bytes){
+        if(!current()||ended||inflight>=12)throw Error('On-device transcription paused.');
+        inflight++;
+        void request('audio',{pcm:btoa(String.fromCharCode(...new Uint8Array(bytes)))}).then(value=>{
+          if(ended||!current())return;
+          if(!value?.ok)onEvent({type:'error'});
+          else if(value.text)onEvent({type:'caption',text:value.text});
+        }).catch(()=>{if(!ended&&current())onEvent({type:'error'});}).finally(()=>{inflight--;});
+      },
+      drainsFinal:true,
+      finish(){
+        if(!current()||ended)return;
+        void request('finish').then(value=>{
+          if(ended||!current())return;
+          ended=true;
+          onEvent({type:'caption',text:value?.text,final:true});
+        }).catch(stop);
+      },
+      cancel:stop,
+    };
+  };
+}
+
 export function createMacWorkspaceHost({getState,nativeRequest,hasConversationDirectory,getCardMount,onCapture,onLocalWork,onSaved=()=>{},onQueued=()=>{},onMediaChange=()=>{},onSignOut,onMoreSettings,onBrowseTags,onDeviceState=()=>{},onDeviceReview=()=>{},onError=()=>{}}) {
   const getIdentity=()=>{const account=getState()?.account;return account?.status==='signed_in'&&account.userId?{origin:account.origin,userId:account.userId,generation:account.generation,workspaceKey:account.workspaceKey}:null;};
   const request=createMacRequest({getIdentity});
@@ -63,7 +103,10 @@ export function createMacWorkspaceHost({getState,nativeRequest,hasConversationDi
     const result=await nativeRequest(kind,nativePayload);if(result?.error)throw new Error(result.error);if(result?.cancelled)throw new Error('The account changed before this action finished.');return result;
   };
   const liveCaptions=createLiveCaptionBridge({connect:createCaptionTransport({getIdentity,path:'/api/live-captions'})});
-  const availableCaptions=()=>getState()?.account?.configuration?.voice?.live_captions===true?{...liveCaptions,enabled:true}:null;
+  const device=window.tormieDeviceCaptions&&nativeRequest
+    ? createLiveCaptionBridge({connect:deviceCaptionTransport({getIdentity,nativeRequest})}) : null;
+  const availableCaptions=()=>getState()?.account?.configuration?.voice?.live_captions===true
+    ? {...liveCaptions,device} : device ? {enabled:false,device} : null;
   const deviceSettings=createMacDeviceSettings({getState,getIdentity,request:createMacDeviceRequest({getIdentity}),onState:onDeviceState,onReview:async(result,identity)=>{await desktop.close();if(stamp(identity)===stamp(getIdentity()))onDeviceReview(result);}});
   const assetURL = (asset, record) => {
     const identity = getIdentity();
@@ -92,7 +135,7 @@ export function createMacWorkspaceHost({getState,nativeRequest,hasConversationDi
   const editAction=(key,operation)=>{const identity=stamp(getIdentity());const pending=(editQueues.get(key)||Promise.resolve()).catch(()=>{}).then(()=>{if(!identity||identity!==stamp(getIdentity()))throw new Error('The account changed. Reopen this edit.');return operation();});editQueues.set(key,pending);return pending;};
   const cardEdits={read:key=>editAction(key,()=>drafts.read(key)),save:(key,value)=>editAction(key,()=>drafts.save(key,value)),remove:(key,options)=>editAction(key,()=>draftAdapter.remove(drafts.context(key).key,options))};
   return {
-    desktopHost(){return {source:'macos',prefetchNotes:true,getIdentity,request,readPastedImage,editMedia,readNotes:createMacNoteReader({getIdentity,request,readLocal:readLocalNotes}),readLocalNotes,readLocalOriginal,saveLocalEdit,readLocalChat,pendingEdit:id=>getState()?.pendingNoteEdits?.[id],readLocalLibrary:createMacLibraryReader({getIdentity}),drafts,user:{email:getState()?.account?.email},capabilities:()=>getState()?.account?.capabilities||{},captureDraftKeys:['mac-inline-record'],receivingRules:true,captureSubmit:onCapture,
+    desktopHost(){return {source:'macos',prefetchNotes:true,getIdentity,request,readPastedImage,editMedia,readNotes:createMacNoteReader({getIdentity,request,readLocal:readLocalNotes}),readLocalNotes,readLocalOriginal,saveLocalEdit,readLocalChat,pendingEdit:id=>getState()?.pendingNoteEdits?.[id],readLocalLibrary:createMacLibraryReader({getIdentity}),drafts,user:{email:getState()?.account?.email},capabilities:()=>({...getState()?.account?.capabilities,liveCaptions:availableCaptions()}),captureDraftKeys:['mac-inline-record'],receivingRules:true,captureSubmit:onCapture,
       syncNotes:()=>createMacDeviceRequest({getIdentity})('account/sync',{method:'POST',body:{wait:true},signal:AbortSignal.timeout(20_000)}),
       localAgentShortcuts:()=>{
         const state=getState();

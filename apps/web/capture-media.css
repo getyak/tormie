@@ -51,14 +51,14 @@
   min-inline-size: 0;
 }
 .capture-tools:has(.capture-voice-slot[data-active]) .capture-more-tools { display: none; }
-.capture-voice-slot[data-active] { flex: 1 1 172px; max-inline-size: 172px; }
+.capture-voice-slot[data-active] { flex: 1 1 172px; max-inline-size: 328px; }
 
 .capture-recording-panel {
   position: absolute;
   inset: 0;
   z-index: 1;
   display: grid;
-  grid-template-columns: var(--voice-control) auto minmax(0, 1fr) var(--voice-control);
+  grid-template-columns: var(--voice-control) auto minmax(0, 1fr) auto var(--voice-control);
   align-items: center;
   box-sizing: border-box;
   min-width: 0;
@@ -99,25 +99,28 @@
 }
 .capture-input-meter {
   display: flex;
-  justify-content: center;
   align-items: center;
-  gap: clamp(1px, 4%, 3px);
+  gap: 2px;
+  padding-inline: 2px 6px;
   min-width: 0;
-  height: 18px;
+  height: 24px;
   overflow: hidden;
-  color: var(--voice-record-red, #ad3c34);
+  color: var(--mac-accent-ink, var(--accent, #375a4b));
+  justify-content: flex-end;
+  mask-image: linear-gradient(to right, transparent, black 14%, black);
 }
 .capture-input-meter i {
-  flex: 0 1 2px;
+  flex: 1 0 2px;
+  max-width: 3px;
   min-width: 1px;
-  height: 16px;
+  height: 22px;
   border-radius: 2px;
   background: currentColor;
   opacity: calc(.3 + .7 * var(--input-level, 0));
-  transform: scaleY(calc(.16 + .84 * var(--input-level, 0)));
-  transition: transform 120ms linear, opacity 120ms linear;
+  transform: scaleY(calc(.098 + .902 * var(--input-level, 0)));
+  transition: transform 85ms ease-out, opacity 100ms linear;
 }
-:is(#app,#application).common-desktop-root .capture-recording-panel :is(.capture-finish-recording,.capture-cancel-recording) {
+:is(#app,#application,#mac-shortcut-capture,body) .capture-voice-slot .capture-recording-panel :is(.capture-finish-recording,.capture-cancel-recording,.capture-pause-recording) {
   display: grid;
   place-items: center;
   width: var(--voice-control);
@@ -129,13 +132,31 @@
   background: transparent;
   flex: none;
 }
-:is(#app,#application).common-desktop-root .capture-recording-panel .capture-finish-recording { color: var(--voice-record-red, #ad3c34); }
+:is(#app,#application,#mac-shortcut-capture,body) .capture-voice-slot .capture-recording-panel .capture-finish-recording { color: var(--voice-record-red, #ad3c34); }
 .capture-finish-recording svg rect { fill: currentColor; stroke: none; }
-:is(#app,#application).common-desktop-root .capture-recording-panel .capture-cancel-recording { color: var(--secondary, #526057); }
-:is(#app,#application).common-desktop-root .capture-recording-panel .capture-finish-recording:hover,
-:is(#app,#application).common-desktop-root .capture-recording-panel .capture-cancel-recording:is(:hover,[data-armed]) {
+:is(#app,#application,#mac-shortcut-capture,body) .capture-voice-slot .capture-recording-panel .capture-cancel-recording { color: var(--secondary, #526057); }
+:is(#app,#application,#mac-shortcut-capture,body) .capture-voice-slot .capture-recording-panel .capture-finish-recording:hover,
+:is(#app,#application,#mac-shortcut-capture,body) .capture-voice-slot .capture-recording-panel .capture-cancel-recording:is(:hover,[data-armed]) {
   background: color-mix(in srgb, var(--voice-record-red, #ad3c34) 12%, transparent);
   color: var(--voice-record-red, #ad3c34);
+}
+.capture-recording-panel button { cursor: pointer; transition: transform 120ms var(--voice-ease), background-color 140ms; }
+.capture-recording-panel button:active { transform: scale(.9); }
+.capture-recording-panel .capture-pause-recording::before {
+  content: '';
+  width: 9px;
+  height: 11px;
+  background: linear-gradient(90deg, currentColor 0 33%, transparent 33% 67%, currentColor 67%);
+}
+.capture-recording-panel .capture-pause-recording { color: var(--mac-ink,var(--ink,#28312a)); }
+.capture-voice-slot[data-paused] .capture-pause-recording::before {
+  background: currentColor;
+  clip-path: polygon(0 0, 100% 50%, 0 100%);
+}
+.capture-voice-slot[data-paused] .capture-input-meter { opacity: .45; }
+.capture-voice-slot[data-state=held] .capture-recording-panel,
+.capture-voice-slot[data-state=recording] .capture-recording-panel:has(.capture-pause-recording[hidden]) {
+  grid-template-columns: var(--voice-control) auto minmax(0, 1fr) var(--voice-control);
 }
 .capture-recording-panel button:focus-visible { outline-offset: -3px; }
 .capture-status-sr {
@@ -165,11 +186,12 @@
   from { opacity: .45; transform: translateY(3px); }
 }
 .capture-audio-draft .voice-player { margin: 0; color: var(--secondary, #526057); }
-.capture-audio-draft .voice-controls { gap: 6px; }
+.capture-audio-draft .voice-controls { gap: 10px; }
 .capture-audio-draft .voice-play {
-  display: grid;
-  place-items: center;
-  color: var(--ink, #28312a);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--mac-accent-ink, var(--accent, #375a4b));
   background: transparent;
   min-width: 34px;
   min-height: 40px;
@@ -220,19 +242,9 @@
   background: var(--desktop-hover, #ebeeeb);
 }
 .capture-audio-draft .capture-audio-options { position: relative; }
-.capture-audio-draft[data-transcription-requested] .capture-audio-options::after {
-  position: absolute;
-  inset: 9px 8px auto auto;
-  content: "";
-  width: 5px;
-  height: 5px;
-  border-radius: 50%;
-  background: var(--accent, #375a4b);
-}
 .capture-audio-actions[hidden] { display: none; }
 .capture-audio-actions {
   grid-column: 1 / -1;
-  grid-row: 2;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -260,33 +272,116 @@
 }
 @media (prefers-reduced-motion: reduce) {
   .capture-audio-draft[data-entering] { animation: none; }
-  .capture-recording-panel,
+  .capture-recording-panel, .capture-recording-panel button,
   :is(#app,#application).common-desktop-root .capture-tools .capture-voice-slot .capture-mic,
   .capture-input-meter i { transition: none; }
-  .capture-input-meter i { opacity: .3; transform: scaleY(.16); }
+  .capture-input-meter i { opacity: .3; transform: scaleY(.12); }
 }
 
+/* A dedicated, bounded caption area. Revisions never move the controls or
+   steal scroll position from someone reading an earlier line. */
 .capture-live-words {
-  margin: 7px 0 2px;
-  max-width: 40rem;
-  max-block-size: 3.2em;
-  overflow-y: auto;
-  padding-inline: 5px;
+  min-width: 0;
+  margin: 4px 0 9px;
+  padding: 0 5px;
+  color: var(--ink, #242a26);
+  animation: capture-audio-arrive 160ms cubic-bezier(.2,.7,.2,1);
+}
+.capture-live-words[hidden], .capture-live-words [hidden],
+.capture-audio-draft [hidden], .capture-recording-panel [hidden] { display: none !important; }
+.capture-speech-heading, .capture-audio-heading {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  color: var(--secondary, #536259);
+  font: 500 12px/1.4 -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+}
+.capture-speech-heading { min-height: 22px; margin-bottom: 3px; }
+.capture-speech-heading [role=status] {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-weight: 600;
+  white-space: nowrap;
+  color: var(--mac-accent-ink, var(--accent, #375a4b));
+}
+.capture-speech-heading [role=status]::before {
+  content: '';
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: light-dark(#c64336, #ff9686);
+}
+.capture-live-words[data-paused] [role=status]::before { background: currentColor; }
+.capture-speech-words {
+  height: 3.1em;
+  overflow: auto;
+  scrollbar-width: thin;
   overscroll-behavior: contain;
-  color: var(--secondary, #526057);
-  font-size: .875rem;
+  color: var(--mac-ink, var(--ink, #242a26));
+  font-size: 16px;
   line-height: 1.55;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+.capture-speech-words[data-placeholder] { color: var(--mac-secondary,var(--secondary, #536259)); }
+.capture-live-words:not([data-paused]) .capture-speech-words:not([data-placeholder])::after {
+  content: '';
+  display: inline-block;
+  width: 2px;
+  height: 1em;
+  margin-inline-start: 3px;
+  vertical-align: -.12em;
+  background: var(--mac-accent-ink, var(--accent, #375a4b));
+}
+.capture-audio-heading { grid-column: 1 / -1; padding: 7px 10px 0; min-height: 20px; }
+.capture-audio-heading .capture-use-text, .capture-speech-heading .capture-speech-retry {
+  flex: none;
+  margin-inline-start: auto;
+  font: inherit;
+  font-weight: 600;
+  color: var(--mac-accent-ink, var(--accent, #375a4b));
+  background: transparent;
+  padding: 3px 6px;
+  min-height: 24px;
+  border: none;
+  border-radius: 6px;
+  cursor: pointer;
+}
+.capture-speech-heading .capture-speech-retry:not([hidden]) + .capture-speech-retry { margin-inline-start: 0; }
+.capture-speech-notice { min-width: 0; overflow-wrap: anywhere; }
+.capture-audio-heading .capture-use-text:hover, .capture-speech-heading .capture-speech-retry:hover {
+  background: var(--desktop-hover, #ebeeeb);
+}
 .capture-audio-draft .capture-media-transcript {
-  grid-row: 1;
-  padding: 7px 10px 3px;
-  font-size: 13px;
+  grid-column: 1 / -1;
+  padding: 3px 10px 4px;
+  font-size: 15px;
   line-height: 1.55;
-  max-block-size: 6.3rem;
+  max-block-size: clamp(3.1em, 11vh, 6.2em);
   overflow-y: auto;
+  scrollbar-width: thin;
   overscroll-behavior: contain;
 }
-.capture-audio-draft:has(.capture-media-transcript:not([hidden])) > :is(.voice-player, button) { grid-row: 2; }
-.capture-audio-draft:has(.capture-media-transcript:not([hidden])) > .capture-audio-actions { grid-row: 3; }
+.capture-media-originals .capture-audio-draft:has(.capture-audio-heading:not([hidden])) {
+  max-width: 100%;
+  border-radius: 12px;
+  padding: 2px 5px 3px;
+}
+.capture-audio-draft .voice-player {
+  max-width: none;
+  --voice-wave-muted: #8b9e91;
+  --voice-wave-played: #346348;
+}
+.capture-audio-draft .voice-timeline[data-waveform=local] canvas { display: block; top: calc(50% - 12px); }
+.capture-audio-draft .voice-timeline[data-waveform=local] .voice-hoverhead { display: block; }
+.capture-audio-draft .voice-timeline[data-waveform=local]::before,
+.capture-audio-draft .voice-timeline[data-waveform=local]::after { display: none; }
+@media (prefers-color-scheme: dark) {
+  .capture-audio-draft .voice-player { --voice-wave-muted: #8c9e94; --voice-wave-played: #bce4cd; }
+}
+.capture-audio-draft .voice-time { font-size: 12px; }
+.capture-audio-draft .voice-preview { bottom: 33px; }
+@media (prefers-reduced-motion: reduce) {
+  .capture-live-words { animation: none; }
+}

@@ -63,9 +63,15 @@ struct WatchCaptionQAScene: View {
         .task(id: state.mode == .recording) {
           guard state.mode == .recording else { return }
           do {
-            try await Task.sleep(for: .milliseconds(400))
+            for amplitude in [0.12, 0.32, 0.59, 0.83] {
+              try await Task.sleep(for: .milliseconds(100))
+              state.elapsed += 0.1; state.level = amplitude
+            }
             state.caption = "Keep the original audio."; state.captionPhase = .live
-            try await Task.sleep(for: .milliseconds(500))
+            for amplitude in [0.47, 0.34, 0.05, 0.24, 0.38] {
+              try await Task.sleep(for: .milliseconds(100))
+              state.elapsed += 0.1; state.level = amplitude
+            }
             state.caption = "今天路过公园，想起周末和家人一起散步。Keep the original audio. 👨‍👩‍👧‍👦"
             if ProcessInfo.processInfo.arguments.contains("--paused") { state.captionPhase = .paused }
           } catch { }
@@ -73,7 +79,7 @@ struct WatchCaptionQAScene: View {
     }.environment(\.dynamicTypeSize, ProcessInfo.processInfo.arguments.contains("--large") ? .accessibility2 : .large)
   }
   private func primary() {
-    if state.mode == .recording { state.mode = .saved; state.elapsed = 42 }
+    if state.mode == .recording { state.mode = .saved; state.elapsed = 42; state.savedText = .queued }
     else { state.mode = .recording; state.elapsed = 42; state.level = 0.5; state.caption = ""; state.captionPhase = .connecting }
   }
 }
