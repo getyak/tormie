@@ -793,7 +793,8 @@ export function createConversationWorkspace(options) {
       }
       contextButton.className='chat-header-icon';contextButton.innerHTML=icon('book',17);contextButton.setAttribute('aria-label','Context');contextButton.title='Context';
       drawerButton=button('Side chats',()=>shelf.open?setDrawer(false,{restoreFocus:true}):openDrawer());
-      drawerButton.className='side-chats-toggle';drawerButton.innerHTML=icon('floating',17);drawerButton.append('Side chats');
+      drawerButton.className='side-chats-toggle';drawerButton.innerHTML=icon('floating',17);drawerButton.append(element('span','Side chats'));
+      drawerButton.setAttribute('aria-label','Side chats');drawerButton.title='Side chats';
       drawerButton.setAttribute('aria-controls',shelf.id);drawerButton.setAttribute('aria-expanded',String(shelf.open));
       group.append(drawerButton);
     }

@@ -368,7 +368,7 @@ test('Conversation stays contained in both desktop hosts with compact input and 
   }
   const last=page.locator('.message').last();await last.locator('.conversation-message-menu summary').click();await last.getByRole('button',{name:'Reply',exact:true}).click();await page.getByText(/Reply to Tormie/).waitFor();
   assert.equal(await page.getByRole('textbox',{name:'Message',exact:true}).inputValue(),'');assert.equal(await page.evaluate(()=>calls.some(call=>call.path==='/messages')),false);
-  await page.getByText('Attachments',{exact:true}).click();assert.equal(await page.getByRole('button',{name:'Record voice',exact:true}).isVisible(),true);
+  await page.getByLabel('Attachments',{exact:true}).click();assert.equal(await page.getByRole('button',{name:'Record voice',exact:true}).isVisible(),true);
   await style.evaluate(element=>element.remove());
  }
 });
@@ -1073,7 +1073,7 @@ test('pending recording blocks Send and keyboard submission without dropping the
   document.addEventListener('click',()=>{void audio.resume();},{capture:true,once:true});
   Object.defineProperty(navigator,'mediaDevices',{configurable:true,value:{getUserMedia:async()=>destination.stream}});
  });
- await page.getByText('Attachments',{exact:true}).click();await page.getByRole('button',{name:'Record voice',exact:true}).click();await page.getByRole('button',{name:'Finish recording',exact:true}).waitFor();
+ await page.getByLabel('Attachments',{exact:true}).click();await page.getByRole('button',{name:'Record voice',exact:true}).click();await page.getByRole('button',{name:'Finish recording',exact:true}).waitFor();
  await page.getByRole('textbox',{name:'Message',exact:true}).fill('Synthetic words while recording');assert.equal(await page.getByRole('button',{name:'Send',exact:true}).isDisabled(),true);
  await page.getByRole('textbox',{name:'Message',exact:true}).press('Enter');await page.getByRole('textbox',{name:'Message',exact:true}).press('Control+Enter');assert.equal(await page.evaluate(()=>calls.filter(call=>call.path==='/messages').length),0);
  try{await page.waitForFunction(()=>syntheticRecordedChunks.some(chunk=>chunk.size>0),null,{timeout:8000});}
@@ -1095,6 +1095,33 @@ test('reaction retry after a lost acknowledgement and restart keeps its original
  const key=await page.evaluate(()=>calls.find(call=>call.path.endsWith('/reaction')).key);
  await page.reload();await setup();await page.evaluate(()=>makeChat().open());await page.locator('.conversation-message-menu summary').first().click();await page.getByRole('button',{name:'React',exact:true}).click();await page.getByRole('button',{name:'React 👍',exact:true}).click();await page.getByText('You reacted 👍',{exact:true}).waitFor();
  assert.equal(await page.evaluate(()=>calls.find(call=>call.path.endsWith('/reaction')).key),key);assert.equal(await page.evaluate(()=>calls.filter(call=>call.path==='/messages').length),0);
+});
+
+test('compact composer tools keep their icons, keyboard focus and unsent draft',async t=>{
+ const {page}=await fixture(t);
+ await page.setViewportSize({width:320,height:580});
+ await page.evaluate(async()=>{await makeChat().open();});
+ const editor=page.getByRole('textbox',{name:'Message',exact:true});
+ const attachments=page.getByLabel('Attachments',{exact:true});
+ const toggle=page.getByRole('button',{name:'Emoji',exact:true});
+ const palette=page.getByRole('group',{name:'Insert emoji'});
+ await editor.fill('Synthetic unsent words');
+ await attachments.locator('svg').waitFor();
+ const a=await attachments.boundingBox(),b=await toggle.boundingBox();
+ assert.ok(a.x+a.width<=b.x && Math.abs(a.y-b.y)<2);
+ await toggle.press('Enter');
+ assert.equal(await toggle.getAttribute('aria-expanded'),'true');
+ assert.equal(await palette.getByRole('button').first().evaluate(button=>button===document.activeElement),true);
+ await page.keyboard.press('Escape');
+ assert.equal(await toggle.getAttribute('aria-expanded'),'false');
+ assert.equal(await toggle.evaluate(button=>button===document.activeElement),true);
+ assert.equal(await palette.isVisible(),false);
+ await attachments.press('Enter');
+ await page.getByRole('button',{name:'Record voice',exact:true}).waitFor();
+ await page.keyboard.press('Escape');
+ assert.equal(await attachments.evaluate(button=>button===document.activeElement&&!button.parentElement.open),true);
+ assert.equal(await editor.inputValue(),'Synthetic unsent words');
+ assert.equal(await page.evaluate(()=>calls.some(c=>c.path==='/messages')),false);
 });
 
 test('emoji entry edits the selected body range while preserving an unsent reply quote',async t=>{

@@ -366,14 +366,16 @@ export function createAccountConversation({ root, request, readLocalChat, getIde
     epoch++; clearWork(); retryLocalContext=checkingLocalContext=false; initialChatReady=readingRestored=!restoreBeforeHistory; bound = next; agentID='tormie';agentName='Tormie';contacts=[];previousDrafts=[];recoveryNotice=''; messages = []; selected.clear(); composer = emptyComposer(); retainedNoteDraft = null; conversationID = null; nextCursor = cursor = null; sending = false; chatKeyboard.reset(); loading = 0; restoration = null;
     if (noteDraftKey) switchNoteDraft(null);
     else capture.refreshIdentity?.();
-    if (ui.input) { updateAgentIdentity();renderDraftRecovery();if(ui.vision)ui.vision.checked=false;if(ui.cardVision)ui.cardVision.checked=false;if(ui.cardTextLayers)ui.cardTextLayers.checked=false;ui.emoji.hidden=true;ui.fields.disabled=false;ui.input.value = '';ui.attachments.open=false;resizeInput(); ui.input.disabled = false; renderMessages(); renderContexts(); announce(next ? 'Open this account’s conversation.' : 'Sign in to open your conversation.'); }
+    if (ui.input) { updateAgentIdentity();renderDraftRecovery();if(ui.vision)ui.vision.checked=false;if(ui.cardVision)ui.cardVision.checked=false;if(ui.cardTextLayers)ui.cardTextLayers.checked=false;setEmojiOpen(false);ui.fields.disabled=false;ui.input.value = '';ui.attachments.open=false;resizeInput(); ui.input.disabled = false; renderMessages(); renderContexts(); announce(next ? 'Open this account’s conversation.' : 'Sign in to open your conversation.'); }
     return true;
   }
   function captureChanged(items, details = {}) {
     captureBusy = !!(details.recording || details.pendingPermission || details.pendingPaste); updateSendAvailability(); if(ui.attachmentsLabel){
       const label=details.pendingPaste?'Reading image…':captureBusy?'Recording…':items.length?'Attachments ('+items.length+')':toolsLabel();
-      if(contextBar||chatPage){ui.attachmentsLabel.setAttribute('aria-label',label);ui.attachmentsLabel.title=label;ui.attachmentsLabel.toggleAttribute('data-active',captureBusy||items.length>0);}
-      else ui.attachmentsLabel.textContent=label;
+      // Keep the icon mounted in every host. A text label would overflow the tool column.
+      ui.attachmentsLabel.setAttribute('aria-label',label);
+      ui.attachmentsLabel.title=label;
+      ui.attachmentsLabel.toggleAttribute('data-active',captureBusy||items.length>0);
     }if(ui.attachments&&(captureBusy||items.length))ui.attachments.open=true;
   }
   const makeCapture = (key = activeMediaKey(), isActive = () => true) => createCaptureMedia({ request, getIdentity, drafts, readPastedImage,
@@ -666,6 +668,7 @@ export function createAccountConversation({ root, request, readLocalChat, getIde
     ui.contexts = node('div',undefined,'conversation-contexts');
     const label = node('label','Message','conversation-input-label'); const inputID = 'conversation-'+crypto.randomUUID(); label.htmlFor = inputID;
     ui.input = node('textarea'); ui.input.id = inputID; ui.input.rows = 1; ui.input.name = 'message';
+    if(!contextBar)ui.input.placeholder='Write a message…';
     ui.input.setAttribute('aria-keyshortcuts','Enter Meta+Enter Control+Enter');
     ui.input.addEventListener('input',()=>{
       if(!current()){resetForIdentity();return;}
@@ -704,10 +707,33 @@ export function createAccountConversation({ root, request, readLocalChat, getIde
     }
     if(cardOptions.childElementCount)ui.cardOptions=cardOptions;
     const actions = node('div',undefined,'conversation-composer-actions');
-    ui.emojiToggle=button('Emoji',()=>{if(current())ui.emoji.hidden=!ui.emoji.hidden;});
+    ui.emojiToggle=button('Emoji',event=>{
+      if(!current())return;
+      setEmojiOpen(ui.emoji.hidden);
+      if(!ui.emoji.hidden && event.detail===0)ui.emoji.firstElementChild?.focus();
+    });
     iconControl(ui.emojiToggle,'smile','Emoji');
     ui.emoji = node('div',undefined,'conversation-emoji');ui.emoji.hidden=true;ui.emoji.setAttribute('aria-label','Insert emoji');
+    ui.emoji.id=inputID+'-emoji';
+    ui.emoji.setAttribute('role','group');
+    ui.emojiToggle.setAttribute('aria-controls',ui.emoji.id);
+    ui.emojiToggle.setAttribute('aria-expanded','false');
     for(const emoji of EMOJI)ui.emoji.append(button(emoji,()=>insertEmoji(emoji)));
+    ui.form.addEventListener('keydown',event=>{
+      if(event.key!=='Escape'||event.defaultPrevented||event.isComposing||event.keyCode===229||chatKeyboard.composing)return;
+      if(!ui.emoji.hidden){
+        event.preventDefault();event.stopPropagation();
+        setEmojiOpen(false);
+        ui.emojiToggle.focus();
+      }else if(ui.attachments.open && !captureBusy){
+        event.preventDefault();event.stopPropagation();
+        ui.attachments.open=false;
+        ui.attachmentsLabel.focus();
+      }
+    });
+    ui.attachments.addEventListener('toggle',()=>{
+      if(ui.attachments.open)setEmojiOpen(false);
+    });
     ui.send = node('button','Send','solid-button');ui.send.type='submit';ui.send.disabled=true;
     iconControl(ui.send,'upArrow','Send');
     ui.sendWithoutNotes=button('Send without Notes',runAction(async()=>{
@@ -999,8 +1025,17 @@ export function createAccountConversation({ root, request, readLocalChat, getIde
       else if(!inlineTurns&&row.parentNode!==ui.tools)ui.tools.append(row);
     }
     if(!messages.length && !pending.length && !ordered.length){
-      const label=loading?'Loading conversation…':!chatPage&&!contextBar?'Leave a message when you want to talk.':'';
-      if(label)ordered.push(node('p',label,'conversation-empty'));
+      if(loading)ordered.push(node('p','Loading conversation…','conversation-empty'));
+      else if(!failedPage && !contextBar && !target?.researchHistory && !cursor && !nextCursor){
+        if(chatPage && conversationID && !target?.cardContext){
+          const welcome=node('div',undefined,'conversation-empty chat-welcome');
+          const portrait=node('img');
+          portrait.src='/design/assets/tormie/wave.png';
+          portrait.alt='';portrait.width=64;portrait.height=64;
+          welcome.append(portrait,node('p','What’s on your mind?'));
+          ordered.push(welcome);
+        }else if(!chatPage)ordered.push(node('p','Leave a message when you want to talk.','conversation-empty'));
+      }
     }
     selected=new Set([...selected].filter(id=>visible.has(id)));
     for(const id of messageRows.keys())if(!visible.has(id))messageRows.delete(id);
@@ -1157,7 +1192,19 @@ export function createAccountConversation({ root, request, readLocalChat, getIde
       if(composer.reactionIntents[id]?.key===intent.key)delete composer.reactionIntents[id];await saveDraft();if(current(owner,token))renderMessages();
     }
   }
-  function insertEmoji(emoji){if(!current()||sending)return;const input=ui.input;const start=input.selectionStart,end=input.selectionEnd;input.setRangeText(emoji,start,end,'end');composer.text=input.value;edited();input.focus();ui.emoji.hidden=true;}
+  function setEmojiOpen(open){
+    ui.emoji.hidden=!open;
+    ui.emojiToggle.setAttribute('aria-expanded',String(open));
+  }
+  function insertEmoji(emoji){
+    if(!current()||sending||ui.input.readOnly||ui.fields.disabled)return;
+    const input=ui.input;
+    input.setRangeText(emoji,input.selectionStart,input.selectionEnd,'end');
+    composer.text=input.value;
+    setEmojiOpen(false);
+    edited();
+    input.focus();
+  }
   function invalidateMessageRefresh() {
     if (foregroundPageSerial !== null) refreshAfterPage = true;
     else requestSerial++;
@@ -1643,7 +1690,7 @@ export function createAccountConversation({ root, request, readLocalChat, getIde
     if(shared() && conversationID && agentID!==nextAgent){await selectAgent({id:nextAgent,name:nextAgentName,location:nextAgentLocation});return;}
     if(agentID!==nextAgent && !shared()){
       epoch++;clearWork();agentID=nextAgent;agentName=nextAgentName||(nextAgent==='tormie'?'Tormie':'Agent');conversationID=null;messages=[];selected.clear();composer=emptyComposer();noteDraftKey=retainedNoteDraft=null;restoration=null;sending=false;chatKeyboard.reset();captureBusy=false;loading=0;cursor=nextCursor=null;
-      ui.input.value='';ui.input.disabled=false;ui.fields.disabled=false;ui.send.disabled=true;ui.emoji.hidden=true;ui.attachments.open=false;resizeInput();if(ui.vision)ui.vision.checked=false;if(ui.cardVision)ui.cardVision.checked=false;if(ui.cardTextLayers)ui.cardTextLayers.checked=false;
+      ui.input.value='';ui.input.disabled=false;ui.fields.disabled=false;ui.send.disabled=true;setEmojiOpen(false);ui.attachments.open=false;resizeInput();if(ui.vision)ui.vision.checked=false;if(ui.cardVision)ui.cardVision.checked=false;if(ui.cardTextLayers)ui.cardTextLayers.checked=false;
       if(!suppliedMedia){capture.dispose();capture=makeCapture();mountCapture();}
       renderMessages();renderContexts();announce('Opening Agent conversation…');
     }
