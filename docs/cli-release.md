@@ -19,6 +19,10 @@ Trusted publishing requires GitHub-hosted runners and a production API that repo
 
 A candidate verified for the exact main revision can be sent to the existing trusted publisher. Both the publisher and its separate registry verification run on GitHub-hosted workers.
 
+To reuse a successful **CLI candidate** workflow dispatched on the current `main`, supply both `candidate_run_id` and the verified tarball's `candidate_sha256` to **Release CLI beta**. The publisher checks the workflow, repository, branch, commit and result before downloading the artifact. A run ID without a digest fails validation.
+
+To use a prerelease instead, leave the run ID blank.
+
 1. Resolve the exact `main` commit. Confirm the candidate was built from that commit or from an identical set of CLI release inputs. Confirm the archive checksum against the verification receipt.
 2. In the canonical repository, create a published GitHub **prerelease** on `cli-candidate-v<VERSION>-<FULL_MAIN_SHA>` using a lightweight tag at that exact commit. Upload only the verified `getyak-tormie-<VERSION>.tgz` and `pack.json` from the aggregate. A read-only runner token needs a published release to retrieve the assets.
 3. Dispatch **Release CLI beta** on `main` with `candidate_sha256` set to the tarball SHA-256. The job checks the tag commit, package manifest, platform file list, SHA-256 and npm integrity before publishing. It checks production API support and confirms the published integrity afterwards. Clean-install the beta and run production CLI acceptance separately from the credentialed publish job.
