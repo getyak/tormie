@@ -1,18 +1,37 @@
 export async function validateInvocationContext(validate,timeoutMs=1000) {
  let timer;
  try {
-  const result=await Promise.race([Promise.resolve().then(validate),new Promise((_,reject)=>{timer=setTimeout(()=>reject(new Error('The invocation lease could not be validated in time.')),Math.max(10,Math.min(timeoutMs,1000)));timer.unref?.();})]);
+  const timeout=new Promise((_,reject)=>{
+   timer=setTimeout(()=>reject(Object.assign(new Error('The invocation lease could not be validated in time.'),
+    {code:'lease_timeout'})),Math.max(10,Math.min(timeoutMs,2500)));
+   timer.unref?.();
+  });
+  const result=await Promise.race([Promise.resolve().then(validate),timeout]);
   if(result?.valid!==true)throw new Error('This invocation lease is no longer valid.');
   return result;
  }finally{clearTimeout(timer);}
 }
-/** A vendor-controlled loop has no per-turn interception point. Bound the live
- * authority observation to 4s + a 1s validation deadline and cancel on failure. */
+/** Keep every renewal inside the five-second revocation window. Local
+ * checks use 4+1 seconds, network checks use 2.5+2.5. Never retry a turn. */
 export function startInvocationLease({validate,onFailure,intervalMs=4000,timeoutMs=1000}) {
- const interval=Math.max(10,Math.min(intervalMs,4000)),timeout=Math.max(10,Math.min(timeoutMs,1000));
- let stopped=false,pending=false;
+ const timeout=Math.max(10,Math.min(timeoutMs,2500));
+ const interval=Math.max(10,Math.min(intervalMs,4000,5000-timeout));
+ let stopped=false,timer,pending;
  const bounded=()=>validateInvocationContext(validate,timeout);
- const timer=setInterval(async()=>{if(stopped||pending)return;pending=true;try{await bounded();}catch(error){if(!stopped){stop();void Promise.resolve(onFailure(error)).catch(()=>{});}}finally{pending=false;}},interval);timer.unref?.();
- function stop(){stopped=true;clearInterval(timer);}
- return {stop,validate:bounded};
+ function schedule(){
+  timer=setTimeout(()=>{
+   pending=bounded().then(()=>{
+    if(!stopped)schedule();
+   },error=>{
+    if(stopped)return;
+    stop();
+    return onFailure(error);
+   });
+   pending.catch(()=>{});
+  },interval);
+  timer.unref?.();
+ }
+ function stop(){stopped=true;clearTimeout(timer);}
+ schedule();
+ return {stop,validate:bounded,async settle(){await pending;stop();}};
 }

@@ -83,7 +83,7 @@ async function fixture(t,engine,{enableAI=false,provider,providerTimeout=5000,ma
   await page.locator('[data-capture-ready][data-editor-ready=true]').waitFor().catch(async error=>{throw Error(error.message+'\nSynthetic page: '+await page.locator('body').innerText());});
   await capture.waitFor();
  }
- return {page,context,app,user,capture,origin};
+ return {page,context,app,user,capture,origin,serviceOrigin};
 }
 async function openAgent(page,heading='With Tormie'){
  await page.locator('#sidebar-nav-conversation').click();
@@ -334,49 +334,66 @@ for(const [engine,mac] of [[chromium,false],[webkit,true]]){
   assert.equal(providerCalls,1);
  });
 }
-for(const engine of [chromium,webkit]){
- test(`${engine.name()}: PRODUCT-14 photo insight sends the exact saved image only with opt-in`,async t=>{
+for(const [engine,mac] of [[chromium,false],[webkit,false],[webkit,true]]){
+ test(`${mac?'Mac host in WebKit':engine.name()}: PRODUCT-14 photo insight supplies paths and reads the saved image only on tool demand`,async t=>{
   const bodies=[];
   const provider=async(_url,{body})=>{
    const input=JSON.parse(body);bodies.push(input);
    const hasPhoto=input.messages.some(message=>Array.isArray(message.content)&&message.content.some(part=>part.type==='image_url'));
+   if(bodies.length===2)return Response.json({choices:[{finish_reason:'tool_calls',message:{content:null,tool_calls:[
+    {id:randomUUID(),type:'function',function:{name:'tormie_read_images',arguments:JSON.stringify({paths:['/note/'+note.id+'/v1/images/1']})}}
+   ]}}]});
    return Response.json({choices:[{message:{content:hasPhoto?'Synthetic reply with inspected photo.':'Synthetic reply using the caption.'}}]});
   };
-  const {page,app,user,origin}=await fixture(t,engine,{provider});
+  const {page,app,user,serviceOrigin}=await fixture(t,engine,{provider,mac,needCapture:!mac});
   const {default:sharp}=await import('sharp');
   const png=await sharp({create:{width:16,height:16,channels:3,background:'#d83218'}}).png().toBuffer();
-  const upload=await page.request.post(origin+'/api/v1/assets',{data:png,
-   headers:{'Content-Type':'image/png','X-Filename':'synthetic-photo.png','X-Tormie-User-ID':user.id}});
+  const upload=await page.request.post(serviceOrigin+'/api/v1/assets',{data:png,
+   headers:{...(mac?{Authorization:'Bearer '+app.store.issueSession(user.id).token}:{}),'Content-Type':'image/png','X-Filename':'synthetic-photo.png','X-Tormie-User-ID':user.id}});
   assert.equal(upload.status(),201,await upload.text());
   const {asset}=await upload.json();
   const note=app.store.createRecord(user.id,{kind:'image',text:'Synthetic photo experiment.',
    assets:[{id:asset.id}]},randomUUID());
+  if(mac){
+   await page.waitForLoadState('networkidle');
+   await page.reload();
+  }
   await page.locator('[data-record="'+note.id+'"]').hover();
   await page.locator('[data-desktop-discuss="'+note.id+'"]').click();
   const pane=page.getByRole('dialog',{name:'Note discussion',exact:true});
-  await pane.getByRole('heading',{name:'Discuss note',exact:true}).waitFor();
+  if(!mac)await pane.getByRole('heading',{name:'Discuss note',exact:true}).waitFor();
   const consent=pane.getByRole('checkbox',{name:'Include images from this note',exact:true});
   const message=pane.getByRole('textbox',{name:'Message',exact:true});
   const send=pane.getByRole('button',{name:'Send',exact:true});
-  assert.equal(await consent.isChecked(),false);
+  assert.equal(await consent.count(),0);
   await message.fill('Review this experiment from the caption.');
   await send.click();
   await pane.getByText('Synthetic reply using the caption.',{exact:true}).waitFor();
   await message.fill('Analyze the selected photo.');
-  await consent.check();
-  const sent=page.waitForRequest(request=>request.method()==='POST'&&new URL(request.url()).pathname==='/api/v1/messages');
+  const sent=page.waitForRequest(request=>request.method()==='POST'&&new URL(request.url()).pathname===(mac?'/api/shared/messages':'/api/v1/messages'));
   await send.click();
   const wire=(await sent).postDataJSON();
-  assert.equal(wire.analyze_card_images,true);
+  assert.equal(wire.analyze_card_images,undefined);
+  assert.equal(wire.image_tools,true);
   assert.equal(wire.analyze_images,false);
   await pane.getByText('Synthetic reply with inspected photo.',{exact:true}).waitFor();
-  assert.equal(await consent.isChecked(),false);
-  assert.equal(bodies.length,2);
-  const photoParts=bodies[1].messages.flatMap(message=>Array.isArray(message.content)?message.content:[]);
+  assert.equal(await consent.count(),0);
+  await pane.getByText('Inspected images',{exact:true}).waitFor();
+  if(mac)await page.waitForLoadState('networkidle');
+  if(mac&&process.env.TORMIE_IMAGE_PROOF)await page.screenshot({path:process.env.TORMIE_IMAGE_PROOF});
+  assert.equal(bodies.length,3);
+  for(const initial of bodies.slice(0,2)){
+   assert.ok(initial.tools.some(tool=>tool.function.name==='tormie_read_images'));
+   assert.ok(JSON.stringify(initial.messages).includes('/note/'+note.id+'/v1/images/1'));
+   assert.ok(!JSON.stringify(initial).includes('data:image/'));
+  }
+  const photoParts=bodies[2].messages.flatMap(message=>Array.isArray(message.content)?message.content:[]);
   assert.deepEqual(photoParts.filter(part=>part.type==='image_url').map(part=>part.image_url.url),
    ['data:image/png;base64,'+png.toString('base64')]);
   assert.ok(JSON.stringify(bodies[1]).includes(note.id));
  });
+}
+for(const engine of [chromium,webkit]){
  test(`${engine.name()}: PRODUCT-14 the saved caption and transcript are distinct opt-in sources`,async t=>{
   const bodies=[];
   const provider=async(_url,{body})=>{

@@ -50,7 +50,7 @@ function accountErasurePlan(db) {
 const admittedOriginals = `SELECT f.id FROM main.account_deletion_files f
   JOIN main.account_deletions d ON d.id=f.id WHERE NOT EXISTS (SELECT 1 FROM main.users u WHERE u.id=f.id)`;
 
-// Consent belongs to the account and the exact configured disclosure, never to
+// Consent belongs to the account and the disclosed processing scope, never to
 // a device preference or a scoped agent token. Reading/updating it dispatches no work.
 export class AccountPrivacy {
  #originalCleanupAfter = '';
@@ -59,24 +59,50 @@ export class AccountPrivacy {
   store.db.exec(`CREATE TABLE IF NOT EXISTS account_privacy(user_id TEXT PRIMARY KEY REFERENCES users(id),ai_processing INTEGER NOT NULL DEFAULT 0,voice_transcription INTEGER NOT NULL DEFAULT 0,disclosure_version TEXT NOT NULL,updated_at TEXT NOT NULL);
    CREATE TABLE IF NOT EXISTS account_deletions(id TEXT PRIMARY KEY,deleted_at TEXT NOT NULL);
    CREATE TABLE IF NOT EXISTS account_deletion_files(id TEXT PRIMARY KEY);`);
+  // Upgrade only verified legacy choices. Unknown old terms cannot be reconstructed.
+  const current=this.disclosure();
+  store.db.prepare('UPDATE account_privacy SET disclosure_version=? WHERE disclosure_version=?')
+    .run(this.consentScope(current),current.version);
   for (const {id} of store.db.prepare('SELECT d.id FROM main.account_deletions d JOIN main.users u ON u.id=d.id').all()) this.#eraseRows(id);
   this.cleanupDeletedOriginals();
  }
- disclosure(){
+ disclosure({legacyImages=false}={}){
   const ai=this.config.ai,voice=this.config.voice;
   const aiHost=ai.base_url?new URL(ai.base_url).hostname:null;
   const voiceHost=voice.base_url?new URL(voice.base_url).hostname:null;
   const aiName=ai.provider==='deepseek'&&aiHost==='api.deepseek.com'?'DeepSeek':ai.provider==='openrouter'&&aiHost==='openrouter.ai'?'OpenRouter and the selected model provider':aiHost?`${ai.provider} (${aiHost})`:'No AI provider configured';
   const voiceName=voice.provider==='doubao'?'ByteDance / Volcengine Doubao':voiceHost==='api.openai.com'?'OpenAI Whisper':`${voice.provider} (${voiceHost||'not configured'})`;
   const value={ai:{provider:aiName,model:ai.model||null,description:'When you request an AI reply, Tormie sends your message, bounded conversation context, selected source text, and any images you explicitly choose to analyze to this provider. Agent tools can retrieve additional sources only within their separate grants. Mac Agents use the provider configured on that Mac.'},voice:{provider:voiceName,model:voice.provider==='doubao'?'Doubao ASR':voice.model,description:'When you request transcription or enable live captions, Tormie sends the selected audio to this provider. The original audio is preserved. This permission is separate from AI replies.'},terms:'Provider processing and retention are governed by the provider’s terms. Tormie does not promise zero retention or that providers never use data for improvement. Permissions can be turned off here. Turning them on does not send existing records or start processing.',policy_url:'https://tormie.com/app-privacy/'};
+  if (ai.vision && !legacyImages) {
+   value.ai.image_tools = true;
+   value.ai.description = 'For a requested reply, the provider receives your message, bounded context and selected text. The Agent may inspect up to four original images or viewing copies from the note being discussed and current attachments when needed. Saving alone never triggers this tool. Other tools require their own grants. Mac Agents use their configured provider.';
+  }
   return {...value,version:sha(JSON.stringify(value)).slice(0,24)};
  }
- read(user){this.store.publicUser(user);const disclosure=this.disclosure(),row=this.store.db.prepare('SELECT * FROM account_privacy WHERE user_id=?').get(user);const current=row?.disclosure_version===disclosure.version;return {user_id:user,ai_processing:current&&!!row.ai_processing,voice_transcription:current&&!!row.voice_transcription,updated_at:row?.updated_at||null,disclosure};}
+ consentScope(disclosure){
+  // Exact disclosure versions still fence in-flight requests and stale permission forms.
+  // Hosted model routers can change the recipient when the model changes.
+  const {version,ai,...rest}=disclosure;
+  const model=this.config.ai.provider==='openrouter' ? ai.model : null;
+  return 'scope:'+sha(JSON.stringify({...rest,ai:{...ai,model},provider:this.config.ai.provider,
+    host:this.config.ai.base_url ? new URL(this.config.ai.base_url).hostname : null})).slice(0,24);
+ }
+ read(user){
+  this.store.publicUser(user);
+  const disclosure=this.disclosure(),row=this.store.db.prepare('SELECT * FROM account_privacy WHERE user_id=?').get(user);
+  const matches=value=>row?.disclosure_version===value.version || row?.disclosure_version===this.consentScope(value);
+  const current=matches(disclosure);
+  // Only the AI terms changed. Honor an unchanged, previously approved voice disclosure.
+  const voiceCurrent=current || (disclosure.ai.image_tools && matches(this.disclosure({legacyImages:true})));
+  return {user_id:user,ai_processing:current&&!!row.ai_processing,voice_transcription:!!voiceCurrent&&!!row?.voice_transcription,updated_at:row?.updated_at||null,disclosure};
+ }
  update(user,input){
   this.assertOpen(user);
   if(typeof input.ai_processing!=='boolean'||typeof input.voice_transcription!=='boolean')fail(400,'invalid_privacy','Choose both processing permissions explicitly.');
   const previous=this.read(user);const disclosure=this.disclosure();if((input.ai_processing||input.voice_transcription)&&input.disclosure_version!==disclosure.version)fail(409,'privacy_disclosure_changed','Review the current processing disclosure before allowing access.');
-  this.store.db.prepare('INSERT INTO account_privacy VALUES(?,?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET ai_processing=excluded.ai_processing,voice_transcription=excluded.voice_transcription,disclosure_version=excluded.disclosure_version,updated_at=excluded.updated_at').run(user,input.ai_processing?1:0,input.voice_transcription?1:0,disclosure.version,new Date().toISOString());this.onRevoke?.(user,{ai:previous.ai_processing&&!input.ai_processing,voice:previous.voice_transcription&&!input.voice_transcription});return this.read(user);
+  if(input.ai_only===true && input.voice_transcription!==previous.voice_transcription)
+   fail(409,'privacy_disclosure_changed','Your audio permission changed. Review the current permissions.');
+  this.store.db.prepare('INSERT INTO account_privacy VALUES(?,?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET ai_processing=excluded.ai_processing,voice_transcription=excluded.voice_transcription,disclosure_version=excluded.disclosure_version,updated_at=excluded.updated_at').run(user,input.ai_processing?1:0,input.voice_transcription?1:0,this.consentScope(disclosure),new Date().toISOString());this.onRevoke?.(user,{ai:previous.ai_processing&&!input.ai_processing,voice:previous.voice_transcription&&!input.voice_transcription});return this.read(user);
  }
  assertOpen(user){this.store.publicUser(user);if(this.deleting.has(user))fail(409,'account_deleting','Account deletion is in progress. Try again shortly.');}
  require(user,kind){this.assertOpen(user);const value=this.read(user);if(!value[kind])fail(403,kind==='ai_processing'?'ai_consent_required':'voice_consent_required',kind==='ai_processing'?'Review AI processing in Settings > Privacy before requesting a reply.':'Review audio transcription in Settings > Privacy before transcribing or using live captions.');}

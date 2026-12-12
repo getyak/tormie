@@ -11,10 +11,11 @@ export async function collaborationRoute(tools,request,response,{path,method,ses
     validateID(settings[1]);const input=await data(request);
     json(response,200,settings[2]==='claim'?tools.remoteSettings.claim(user,hash,settings[1]):tools.remoteSettings.complete(user,hash,settings[1],validateID(settings[3]),input));return true;
   }
-  const toolPath=path.match(/^\/agent-hosts\/([^/]+)\/chats\/([^/]+)\/tools\/(discover|call)$/);
+  const toolPath=path.match(/^\/agent-hosts\/([^/]+)\/chats\/([^/]+)\/tools\/(discover|check|call)$/);
   if(toolPath&&method==='POST'&&remoteChat?.tools){
     validateID(toolPath[1]);validateID(toolPath[2]);const input=await data(request);
-    const result=toolPath[3]==='discover'?remoteChat.tools.discover(user,hash,toolPath[1],toolPath[2],input):await remoteChat.tools.invoke(user,hash,toolPath[1],toolPath[2],input);
+    const operation=toolPath[3]==='call'?'invoke':toolPath[3];
+    const result=await remoteChat.tools[operation](user,hash,toolPath[1],toolPath[2],input);
     json(response,200,result);return true;
   }
   const chat=path.match(/^\/agent-hosts\/([^/]+)\/chats\/(claim|([^/]+)\/result)$/);

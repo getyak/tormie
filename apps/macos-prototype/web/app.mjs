@@ -9,12 +9,12 @@ import {createRecordTrash} from '/record-trash.mjs';
 import {workTarget} from './workspace-conversations.mjs';
 import { isNoteDiscussion, localRows, rowKey } from './conversation-directory.mjs';
 import {createVoiceRecords,voiceRecordMarkup,reconcileVoiceDOM} from './voice-player.mjs';
-import {desktopNavItem,desktopSidebar,desktopCard,desktopCaptureFooter,desktopMarkdown,desktopInsightButton,desktopShareButton,desktopTimestamp} from './desktop-view.mjs';
+import {desktopNavItem,desktopSidebar,desktopCard,desktopMarkdown,desktopInsightButton,desktopShareButton,desktopTimestamp} from './desktop-view.mjs';
 import { createTagNavigation } from './tag-navigation.mjs';
 import { createDiscussionLayout } from './discussion-layout.mjs';
 import { createInlineCardEditor } from './inline-card-editor.mjs';
 import { createMacWorkspaceHost } from './shared-workspace-host.mjs';
-import { loginView, accountRow, accountDetails, syncLabel } from './account-ui.mjs';
+import { loginView, accountRow, accountDetails } from './account-ui.mjs';
 import { markdown } from './markdown.mjs';
 import { createCardCitations } from '/card-citations.mjs';
 import { collectInsightSources, collectInspectedSources, resolveInsightCitation, validateInsightRead } from '/insight-sources.mjs';
@@ -27,7 +27,7 @@ import { validateMentionEnvelope, findMentionQuery, selectMention, reconcileMent
 import { agentReadiness, harnessPresentation, localConnection, capabilityReadiness } from './agent-readiness.mjs';
 import { libraryPage, abilitiesPage, capabilityModal } from './capabilities-ui.mjs';
 import { tormieProfile, agentIdentity } from './tormie-agent-ui.mjs';
-import { workCard, workIdentity, sourceSnapshot, workSources, requestErrorDetails, requestRecovery } from './work-card.mjs';
+import { workCard, sourceSnapshot, workSources, requestErrorDetails, requestRecovery } from './work-card.mjs';
 import { cardInsightTarget } from './card-insight.mjs';
 import { createChatKeyboard } from '/chat-keyboard.mjs';
 import { replyActivityCharacter, replyActivityThoughts } from '/account-conversation.mjs';
@@ -1273,7 +1273,11 @@ function render() {
   if(!workspaceGate&&hasAccountDesktop()){
     const owner=cardOwner();
     if(commonDesktopOwner!==owner){disposeCommonDesktop();commonDesktopOwner=owner;}
-    if(!commonDesktop){commonDesktop=mountMacDesktop({root:$('#app'),workspaceHost:accountWorkspace(),nativeShortcuts:!!macKeyboard,onError:error=>toast(error.message),
+    if(!commonDesktop){commonDesktop=mountMacDesktop({root:$('#app'),workspaceHost:accountWorkspace(),
+      agentBridge:native?{
+        request:(operation,input={})=>api('acp/'+operation,input),
+        authorize:(operation,adapter)=>nativeRequest('acpAdapter',{operation,adapter}),
+      }:undefined,nativeShortcuts:!!macKeyboard,onError:error=>toast(error.message),
       onImportedDraftClosed:()=>checkCaptureLinks(commonDesktop),
       onDeviceTools:()=>openDeviceCapabilities(()=>{}),
       onPluginsChanged:()=>void api('state').then(updateState).catch(()=>{}),

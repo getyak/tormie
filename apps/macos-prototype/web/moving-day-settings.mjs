@@ -1,4 +1,3 @@
-const esc=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 export function createReinstallPanel({request,nativeRequest,getState,isNative=false,prepareDraft=async()=>null}){
  let root=null,owner=null,summary=null,receipt=null,busy=false,returnFocus=null;
  const identity=()=>JSON.stringify([getState()?.workspaceKey,getState()?.account?.generation]);

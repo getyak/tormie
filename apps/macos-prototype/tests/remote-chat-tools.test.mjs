@@ -120,3 +120,16 @@ test('four bounded readonly calls execute sequentially within one model round an
 test('revocation in a readonly batch prevents the next call and every later model handoff',async()=>{
  let calls=0;const broker={async discover(){if(calls)throw Error('Synthetic revoked batch context');return catalog;},async call(){calls++;return {result:{text:'Synthetic revoked content must stay out of the model'}};}};const {events,rpc}=await execute([batch([batchRead('first'),batchRead('second')]),final()],broker);assert.equal(calls,1);assert.equal(rpc.messages.length,1);assert.equal(events.find(event=>event.type==='message_end').message.stopReason,'error');assert.equal(JSON.stringify(events).includes('Synthetic revoked content'),false);
 });
+
+test('ACP renewals use discovery on older services and never bypass a rejected lightweight check',async()=>{
+ const {createRemoteChatBroker}=await moduleUnderTest(),store={data:{agentHostID:'host'}},calls=[];
+ const account={status:'signed_in',store,session:{},current:()=>true,async signedInRequest(path,{body}){
+  calls.push(path.split('/').at(-1));assert.equal(body.runtime_id,'test');
+  if(path.endsWith('/check'))throw Error('revoked');
+  return {tools:[],lease_check:calls.length>=2};
+ }};
+ const broker=createRemoteChatBroker({account,store,task:{id:'task',lease_id:'lease'},runtimeId:'test'});
+ await broker.discover();assert.deepEqual(await broker.validateLease(),{valid:true});
+ await assert.rejects(broker.validateLease(),/revoked/);
+ assert.deepEqual(calls,['discover','discover','check']);
+});

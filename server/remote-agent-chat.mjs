@@ -320,7 +320,7 @@ export class RemoteAgentChat {
     payload.history.push({role:'user',kind:'writing_draft',text:excerpt});
     while(payload.history.length>20||Buffer.byteLength(JSON.stringify(payload.history))>32000)payload.history.shift();
    }
-   return {task:{id:row.id,...(frozen.remote_tool_grant?{agent_id:row.agent_id}:{}),...(frozen.workspace_selection?{workspace_required:true}:{}),local_agent_id:row.local_agent_id,agent_revision:row.revision,lease_id:lease,deadline_at:row.deadline_at,...payload}};
+   return {task:{id:row.id,...(frozen.remote_tool_grant?{agent_id:row.agent_id}:{}),...(frozen.workspace_selection?{workspace_required:true}:{}),local_agent_id:row.local_agent_id,agent_revision:row.revision,lease_id:lease,deadline_at:row.deadline_at,...payload,conversation_id:run.conversation_id}};
   });
  }
  complete(user,session,host,id,payload){

@@ -41,7 +41,7 @@ The app documents describe the production 1.0 privacy/account controls and owner
 
 The optional story is one continuous, reversible scroll film, starting with two imported notes and continuing through a new thought, source connections, selected context, Tormie’s reply, illustrative Claude captions and an illustrative Codex gallery. The same foreground objects move through the sequence. Scroll drives position, perspective, scale, writing, source threads and gallery assembly rather than switching complete static panels. Chapter buttons jump within the example, and the reply sources open their exact fictional originals. The story follows native scrolling in either direction.
 
-`src/playground.js` exposes the controller in `src/scroll-story.js`. `src/film-motion.mjs` samples continuous numeric tracks independently of the renderer; its tests check continuity, reversibility and valid desktop/phone coordinates. `src/film-world.js` owns the progressive WebGL depth field and resource lifecycle. Desktop and phones animate with distinct compositions; phone sources take turns in the foreground. Short landscape windows, reduced motion and global pause show the full sequence inline. Returning to animation restores the nearest reading chapter. The rejected memory-companion footer and former hero mode controls are removed.
+`src/main.js` mounts the controller from `src/scroll-story.js`. `src/film-motion.mjs` samples continuous numeric tracks independently of the renderer; its tests check continuity, reversibility and valid desktop/phone coordinates. `src/film-world.js` owns the progressive WebGL depth field and resource lifecycle. Desktop and phones animate with distinct compositions; phone sources take turns in the foreground. Short landscape windows, reduced motion and global pause show the full sequence inline. Returning to animation restores the nearest reading chapter. The rejected memory-companion footer and former hero mode controls are removed.
 
 `src/creative-package.mjs` owns the source/context/caption/gallery package and standalone HTML export. Exact fictional originals still come from `src/playground/story-data.mjs`. Desktop and phone visuals are decorative; complete source/reply/caption text remains in semantic order. The artifact link is outside hidden decorative content and keyboard focus reveals the final gallery. Claude and Codex remain authored handoff examples, with no real provider execution or automatic integration claim.
 
@@ -75,7 +75,6 @@ The owner can review applications or honor a privately verified removal request 
 - [Custom Domains](https://developers.cloudflare.com/workers/configuration/routing/custom-domains/)
 - [D1 transactional batch](https://developers.cloudflare.com/d1/worker-api/d1-database/#batch)
 - [Three.js](https://threejs.org/)
-- [GSAP](https://gsap.com/)
 - [Product-template reference](https://www.framer.com/marketplace/templates/cofounder/)
 
 A source build, local synthetic API result, public domain/TLS result, actual applicant use and TestFlight invitation are distinct evidence.

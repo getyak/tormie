@@ -1,6 +1,15 @@
 import {randomUUID} from 'node:crypto';
 import {hostCapabilityPublication} from './host-capability-publication.mjs';
 
+// Only public, fixed diagnostics cross the device boundary.
+const chatFailures=new Map([
+  ['lease_timeout','The Mac could not verify access in time. Check its connection.'],
+  ['lease_invalid','The Mac could not confirm access. Check Agent permissions.'],
+  ['access_failed','The Mac could not reach the access service.'],
+  ['session_failed','The Mac could not start the Agent session. Check its setup.'],
+  ['protocol_invalid','The Agent returned an unreadable reply.'],
+  ['agent_failed','The Mac Agent stopped before completing its reply.'],
+]);
 const active=new Set(['queued','starting','running','cancel_requested','awaiting_approval','waiting_for_agent']);
 const suspended=run=>run?.executionSuspended===true&&run.status==='awaiting_approval';
 const terminal=new Set(['completed','failed','cancelled','interrupted']);
@@ -102,7 +111,7 @@ export class AgentHost {
         if(!receipt.result&&run&&terminal.has(run.status)){
           const artifacts=(run.artifacts||[]).filter(x=>typeof x.name==='string'&&Buffer.byteLength(x.name)<=160&&!/[\\/\0]/.test(x.name)).slice(0,8).map(({id,name,size,sha256})=>({id,name,size,sha256}));
           const status=run.status==='completed'?(run.text?.trim()||artifacts.length?'complete':'failed'):run.status==='interrupted'?'uncertain':run.status;
-          receipt.result={lease_id:receipt.lease_id,status,...(status==='complete'?{text:boundedText(run.text?.trim()?run.text:'The Agent completed and produced the listed local artifacts.',12000)}:{}),...(status==='failed'||status==='uncertain'?{error:status==='uncertain'?'Local execution was interrupted; review its outcome before trying again.':'The delegated Agent could not finish this task.'}:{}),artifacts};
+          receipt.result={lease_id:receipt.lease_id,status,...(status==='complete'?{text:boundedText(run.text?.trim()?run.text:'The Agent completed and produced the listed local artifacts.',12000)}:{}),...(status==='failed'||status==='uncertain'?{error:status==='uncertain'?'Local execution was interrupted; review its outcome before trying again.':(run.remoteChat&&chatFailures.get(run.failureCode))||'The delegated Agent could not finish this task.'}:{}),artifacts};
           store.save();
         }
         if(!receipt.result)continue;

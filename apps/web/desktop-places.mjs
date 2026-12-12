@@ -10,9 +10,32 @@ const noteKind = { audio: 'Voice', photo: 'Photo', image: 'Photo', video: 'Video
 const noteRole = { captured: 'Captured here', mentioned: 'Mentioned' };
 const countLabel = (value, singular, plural) => value + ' ' + (value === 1 ? singular : plural);
 const noteCount = value => countLabel(value, 'note', 'notes');
+// The desktop snapshot returns at most the latest 60 unlocated notes.
+const unlocatedCount = size => size === 60 ? 'Latest 60 notes' : noteCount(size);
 const placeCount = value => countLabel(value, 'place', 'places');
 const savedSearch = q => new URLSearchParams({ q, saved: '1' });
 const emptySnapshot = { places: [], unlocated: [] };
+
+// Coordinate-free captures have per-record IDs. Group them only for browsing,
+// using the same key for search hits and refreshed details after an edit.
+function browseID(place) {
+  if (place.id.startsWith('capture:') && place.category === 'Recorded area'
+      && place.latitude == null && place.longitude == null && place.label.trim()) {
+    return 'area:' + JSON.stringify([place.label.trim().normalize().toLowerCase(), place.detail || '']);
+  }
+  return place.id;
+}
+
+function browsePlaces(places) {
+  const groups = new Map();
+  for (const place of places) {
+    const id = browseID(place);
+    if (!groups.has(id)) groups.set(id, { ...place, id, notes: [] });
+    const group = groups.get(id);
+    for (const note of place.notes) group.notes.push(note);
+  }
+  return [...groups.values()];
+}
 
 export function createDesktopPlaces({ root, dialogRoot, request, getIdentity, onOriginal, onSaved, onNotes, openExternal }) {
   const owner = identityKey(workspaceIdentity(getIdentity()));
@@ -25,7 +48,7 @@ export function createDesktopPlaces({ root, dialogRoot, request, getIdentity, on
     <header class="places-header">
       <h1 tabindex="-1">Places</h1>
       <label class="places-query">${icon('search', 17)}<span class="sr-only">Search saved places</span><input type="search" maxlength="120" placeholder="Search saved places" autocomplete="off" spellcheck="false"></label>
-      <div class="places-style" role="group" aria-label="Map style">
+      <div class="places-style" hidden role="group" aria-label="Map style">
         <button type="button" data-map-style="paper" aria-pressed="true">Paper</button>
         <button type="button" data-map-style="night" aria-pressed="false">Night</button>
       </div>
@@ -81,6 +104,7 @@ export function createDesktopPlaces({ root, dialogRoot, request, getIdentity, on
   function updateMap({ reframe = false } = {}) {
     const display = displayedPlaces();
     const hasMap = display.some(mappedPlace);
+    find('.places-style').hidden = !hasMap;
     mapRegion.hidden = !hasMap;
     mapLayout.dataset.mapVisible = String(hasMap);
     styleButtons.forEach(button => { button.disabled = !hasMap; });
@@ -96,7 +120,12 @@ export function createDesktopPlaces({ root, dialogRoot, request, getIdentity, on
   function locationRow(place) {
     const row = placeNode('li');
     const button = placeButton(undefined, 'places-row');
-    button.append(placeNode('strong', place.label), placeNode('small', placeContext(place)), placeNode('span', noteCount(notesAtPlace(place).length), 'places-count'));
+    const notes = notesAtPlace(place);
+    const latest = new Date(notes[0]?.captured_at);
+    const context = place.id.startsWith('area:') && Number.isFinite(latest.valueOf())
+      ? 'Area · Last note ' + dateFormat.format(latest) : placeContext(place);
+    button.append(placeNode('strong', place.label), placeNode('small', context), placeNode('span', noteCount(notes.length), 'places-count'));
+    button.insertAdjacentHTML('beforeend', icon('right', 14));
     button.addEventListener('click', () => openPlace(place.id));
     row.append(button);
     return row;
@@ -137,7 +166,8 @@ export function createDesktopPlaces({ root, dialogRoot, request, getIdentity, on
     }
     if (!filtering && snapshot.unlocated.length) {
       const browse = placeButton(undefined, 'places-row places-unlocated');
-      browse.append(placeNode('strong', 'Notes without a place'), placeNode('span', noteCount(snapshot.unlocated.length), 'places-count'));
+      browse.append(placeNode('strong', 'Notes without a place'), placeNode('span', unlocatedCount(snapshot.unlocated.length), 'places-count'));
+      browse.insertAdjacentHTML('beforeend', icon('right', 14));
       browse.addEventListener('click', () => openPlace(unlocated));
       nodes.push(browse);
     }
@@ -155,7 +185,7 @@ export function createDesktopPlaces({ root, dialogRoot, request, getIdentity, on
       input.focus();
     });
     const title = placeNode('h2', place?.label || 'Notes without a place');
-    const context = [place && placeContext(place), noteCount(notes.length)].filter(Boolean).join(' · ');
+    const context = [place && placeContext(place), place ? noteCount(notes.length) : unlocatedCount(notes.length)].filter(Boolean).join(' · ');
     const list = placeNode('ul', undefined, 'places-rows');
     list.setAttribute('aria-label', place ? 'Notes at this place' : 'Notes without a place');
     list.replaceChildren(...notes.slice(0, noteLimit).map(noteRow));
@@ -195,7 +225,7 @@ export function createDesktopPlaces({ root, dialogRoot, request, getIdentity, on
   const search = createPlaceSearch({
     request, isCurrent: current,
     onResult(result) {
-      matches = result.places.map(place => place.id);
+      matches = [...new Set(result.places.map(browseID))];
       filterPending = false;
       setStatus();
       draw();
@@ -220,7 +250,7 @@ export function createDesktopPlaces({ root, dialogRoot, request, getIdentity, on
 
   function accept(result) {
     load?.abort();
-    snapshot = result;
+    snapshot = { ...result, places: browsePlaces(result.places) };
     if (!current()) return;
     input.disabled = false;
     // A new link can add a previously unsaved place to the active search.
@@ -298,8 +328,10 @@ export function createDesktopPlaces({ root, dialogRoot, request, getIdentity, on
     selected = null;
     snapshot = emptySnapshot;
     matches = null;
+    filterPending = false;
     input.value = '';
     panel.replaceChildren();
+    find('.places-style').hidden = true;
     mapRegion.hidden = true;
     mapLayout.dataset.mapVisible = 'false';
     styleButtons.forEach(button => { button.disabled = true; });

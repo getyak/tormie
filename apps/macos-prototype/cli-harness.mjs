@@ -15,9 +15,9 @@ export const harnessName=kind=>({pi:'Pi',codex:'Codex',claude:'Claude Code'})[ki
 // CLI session. Authentication remains with the installed client; global tools,
 // hooks, MCP servers and memories are not inherited by this chat adapter.
 export class CLIHarness {
- constructor({kind,executable,workspace,instructions='',messages=[],runId,cardTools=[],connections=[],skills=[],broker,endTools=()=>{},leaseIntervalMs=4000,deliveryTimeoutMs=12000,retrievalGuidance=true}) {
+ constructor({kind,executable,workspace,grouped=false,instructions='',messages=[],runId,cardTools=[],connections=[],skills=[],broker,endTools=()=>{},leaseIntervalMs=4000,deliveryTimeoutMs=12000,retrievalGuidance=true}) {
   if(!['codex','claude'].includes(kind))throw new Error('Unsupported local Agent.');
-  Object.assign(this,{kind,executable,workspace,instructions,runId,broker,endTools,retrievalGuidance});this.connections=structuredClone(connections);this.skills=structuredClone(skills);this.leaseIntervalMs=Math.min(leaseIntervalMs,4000);this.deliveryTimeoutMs=Math.max(20,Math.min(deliveryTimeoutMs,12000));this.cardTools=cardTools.filter(tool=>CODEX_CARD_TOOL_NAMES.includes(tool.name));if(this.cardTools.length&&!this.connections.some(item=>item.id==='tormie-cards'))this.connections.push({id:'tormie-cards',tools:this.cardTools});if((this.connections.length||this.skills.length)&&typeof broker!=='function')throw new Error('Selected capabilities need an active Tormie tool broker.');this.messages=messages.filter(m=>m.text?.trim()).map(({role,text})=>({role,text}));
+  Object.assign(this,{kind,executable,workspace,grouped,instructions,runId,broker,endTools,retrievalGuidance});this.connections=structuredClone(connections);this.skills=structuredClone(skills);this.leaseIntervalMs=Math.min(leaseIntervalMs,4000);this.deliveryTimeoutMs=Math.max(20,Math.min(deliveryTimeoutMs,12000));this.cardTools=cardTools.filter(tool=>CODEX_CARD_TOOL_NAMES.includes(tool.name));if(this.cardTools.length&&!this.connections.some(item=>item.id==='tormie-cards'))this.connections.push({id:'tormie-cards',tools:this.cardTools});if((this.connections.length||this.skills.length)&&typeof broker!=='function')throw new Error('Selected capabilities need an active Tormie tool broker.');this.messages=messages.filter(m=>m.text?.trim()).map(({role,text})=>({role,text}));
   this.listeners=new Set();this.initialized=true;this.closed=false;this.child=null;
  }
  on(listener){this.listeners.add(listener);return()=>this.listeners.delete(listener);}
@@ -80,7 +80,7 @@ export class CLIHarness {
   const prompt=promptFor(this.bridge?.toolNames);
   let buffer='',size=0,text='',confirmed=false,failure=false,protocolError=false,finished=false,timer,deliveryTimer,deliveryFailed=false;
   let resolveSettled;this.settled=new Promise(resolve=>resolveSettled=resolve);
-  const child=this.child=spawn(this.executable,args,{cwd:this.runtime,env,shell:false,detached:process.platform!=='win32',stdio:['pipe','pipe','pipe']});
+  const child=this.child=spawn(this.executable,args,{cwd:this.runtime,env,shell:false,detached:!this.grouped&&process.platform!=='win32',stdio:['pipe','pipe','pipe']});
   const finish=async code=>{
    if(finished)return;finished=true;clearTimeout(timer);clearTimeout(deliveryTimer);
    if(this.bridge&&!this.bridge.deliveryAcknowledged){failure=true;deliveryFailed=true;text='';}
@@ -116,7 +116,7 @@ export class CLIHarness {
   deliveryTimer?.unref();
   timer=setTimeout(()=>{failure=true;this.endTools();void this.bridge?.close();this.kill('SIGTERM');},170000);timer.unref();return {};
  }
- kill(signal){if(!this.child?.pid)return;try{process.platform==='win32'?this.child.kill(signal):process.kill(-this.child.pid,signal);}catch{/* Already stopped. */}if(signal==='SIGTERM'){const child=this.child;const timer=setTimeout(()=>{if(this.child===child)this.kill('SIGKILL');},1500);timer.unref();}}
+ kill(signal){if(!this.child?.pid)return;try{this.grouped||process.platform==='win32'?this.child.kill(signal):process.kill(-this.child.pid,signal);}catch{/* Already stopped. */}if(signal==='SIGTERM'){const child=this.child;const timer=setTimeout(()=>{if(this.child===child)this.kill('SIGKILL');},1500);timer.unref();}}
  async cleanup(){this.lease?.stop();this.lease=null;await this.bridge?.close();this.bridge=null;if(this.runtime){rmSync(this.runtime,{recursive:true,force:true});this.runtime=null;}}
  close(){void this.terminate();}
  async terminate(){this.closed=true;this.stopping=true;this.lease?.stop();this.endTools();await this.bridge?.close();if(this.child){this.kill('SIGTERM');await this.settled;}else if(!this.starting)await this.cleanup();}

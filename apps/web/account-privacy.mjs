@@ -15,7 +15,7 @@ export function privacyMarkup({data,draft,loading=false,error='',busy=false,dirt
   ${reviewRequired?'<p class="as-review-notice" role="status">Privacy information changed. Review the updated details before saving.</p>':''}
   <form data-privacy-form data-disclosure-version="${esc(disclosure.version)}">
    <section class="as-group as-permissions" aria-label="Processing permissions">
-    ${permission({name:'ai',label:'Allow AI processing',title:'AI replies',provider:disclosure.ai.provider,description:'Your message, conversation context, selected sources and chosen images.',checked:draft?.ai??data.ai_processing,busy:busy||loading})}
+    ${permission({name:'ai',label:'Allow AI processing',title:'AI replies',provider:disclosure.ai.provider,description:disclosure.ai.image_tools?'Your message and selected sources. The Agent can inspect photos in this note and current attachments as needed.':'Your message, conversation context, selected sources and chosen images.',checked:draft?.ai??data.ai_processing,busy:busy||loading})}
     ${permission({name:'voice',label:'Allow audio transcription',title:'Audio transcription',provider:disclosure.voice.provider,description:'Selected audio for transcription or live captions. Your original audio is kept.',checked:draft?.voice??data.voice_transcription,busy:busy||loading})}
    </section>
    <p class="as-scope-note">Runs only when requested. Mac Agents use their own provider. Provider retention terms apply.</p>

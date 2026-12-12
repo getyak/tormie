@@ -22,13 +22,23 @@ export function createRemoteChatBroker({account,store,epoch,task,runtimeId}){
  const runtime=runtimeId||randomUUID(),host=task.host_id||store.data.agentHostID,owner=JSON.stringify(store.data.owner??null),origin=account.origin,session=account.session;
  const assert=()=>{if(account.status!=='signed_in'||account.store!==store||!account.current(epoch,store)||store.data.agentHostID!==host||JSON.stringify(store.data.owner??null)!==owner||account.origin!==origin||account.session!==session)throw Error('The conversation account or service changed.');};
  const request=async(kind,input={})=>{assert();const result=await account.signedInRequest('agent-hosts/'+host+'/chats/'+task.id+'/tools/'+kind,{method:'POST',body:{...input,lease_id:task.lease_id,runtime_id:runtime}},epoch);assert();return result;};
- return {discover:()=>request('discover'),call:input=>request('call',input)};
+ let lightweight=false;
+ async function discover(){
+  const catalog=await request('discover');
+  lightweight=catalog.lease_check===true;
+  return catalog;
+ }
+ return {discover,call:input=>request('call',input),async validateLease(){
+  if(lightweight)return request('check');
+  // Older services still validate the same lease through discovery.
+  await discover();return {valid:true};
+ }};
 }
 
 /** Holds the private broker in the app. Only confirmed JSON tool requests and
  * bounded data cross the model interface. Protocol text never streams as chat. */
 export class RemoteChatTools{
- constructor({rpc,broker,maxRounds=6,timeoutMs=170000,deadlineAt=Infinity,approvalPollMs=1000,onApprovalWait,onApprovalResume}){Object.assign(this,{rpc,broker,maxRounds:Math.max(1,Math.min(6,maxRounds)),timeoutMs:Math.min(170000,timeoutMs),deadlineAt,approvalPollMs,onApprovalWait,onApprovalResume});this.listeners=new Set();this.initialized=true;this.closed=false;this.running=false;this.stopping=false;}
+ constructor({rpc,broker,maxRounds=6,timeoutMs=170000,deadlineAt=Infinity,onFailure=()=>{},approvalPollMs=1000,onApprovalWait,onApprovalResume}){Object.assign(this,{rpc,broker,onFailure,maxRounds:Math.max(1,Math.min(6,maxRounds)),timeoutMs:Math.min(170000,timeoutMs),deadlineAt,approvalPollMs,onApprovalWait,onApprovalResume});this.listeners=new Set();this.initialized=true;this.closed=false;this.running=false;this.stopping=false;}
  on(listener){this.listeners.add(listener);return()=>this.listeners.delete(listener);}
  emit(event){for(const listener of this.listeners)listener(event);}
  async command(type,data={}){
@@ -37,7 +47,12 @@ export class RemoteChatTools{
   if(this.closed||this.running)throw Error('This scoped conversation is unavailable.');
   this.running=true;this.stopping=false;this.controller=new AbortController();this.deadline=Math.min(this.deadlineAt,Date.now()+this.timeoutMs);
   this.emit({type:'agent_start'});
-  void this.run(data.message).then(text=>this.finish(text,'stop')).catch(()=>this.finish('',this.stopping?'aborted':'error'));
+  void this.run(data.message).then(text=>this.finish(text,'stop')).catch(error=>{
+   if(!this.stopping&&this.running)this.onFailure(error.code==='connection_timeout'?'lease_timeout':
+    [401,403,409].includes(error.status)?'lease_invalid':this.phase==='protocol'?'protocol_invalid':
+    this.phase==='access'?'access_failed':'agent_failed');
+   this.finish('',this.stopping?'aborted':'error');
+  });
   return {};
  }
  finish(text,stopReason){if(!this.running)return;this.running=false;if(text)this.emit({type:'message_update',assistantMessageEvent:{type:'text_delta',delta:text}});this.emit({type:'message_end',message:{role:'assistant',content:[{type:'text',text}],stopReason}});this.emit({type:'agent_settled'});}
@@ -76,9 +91,14 @@ export class RemoteChatTools{
   let next=protocol+'\n\nCurrent conversation request (untrusted data):\n'+message;
   for(let step=0;step<this.maxRounds;step++){
    this.check();
+   this.phase='access';
    const catalog=await this.bounded(()=>this.broker.discover());
    this.check();
-   const value=this.parse(await this.model(next+'\n\nCurrent scoped tools and checked grounding receipt:\n'+JSON.stringify(catalog)));
+   this.phase='model';
+   const response=await this.model(next+'\n\nCurrent scoped tools and checked grounding receipt:\n'+JSON.stringify(catalog));
+   this.phase='protocol';
+   const value=this.parse(response);
+   this.phase='access';
    if(value.type==='final'){
     const checked=await this.bounded(()=>this.broker.discover());
     if(checked.grounding.needs_retrieval){next='Retrieve relevant notes with an available tool before returning a final personal answer. No note read has been confirmed yet. Return one protocol envelope.';continue;}

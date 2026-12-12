@@ -22,7 +22,7 @@ export function createWritingReferences({root,request,getDraft=()=>''}){
  if(!root)return {reset(){},dispose(){}};
  root.classList.add('writing-references-root');
  root.innerHTML=`<div class="writing-references-entry">
-  <label class="writing-references-field">Repository<input type="text" data-writing-references-repository placeholder="modelcontextprotocol/registry" spellcheck="false" autocomplete="off"></label>
+  <label class="writing-references-field">Repository<input type="text" data-writing-references-repository placeholder="owner/repository" spellcheck="false" autocomplete="off"></label>
   <button type="button" class="writing-references-find" data-writing-references-find>Find references</button>
  </div>
  <p class="writing-references-hint">Tormie uses its granted tools and the writing model to suggest angles for this draft.</p>

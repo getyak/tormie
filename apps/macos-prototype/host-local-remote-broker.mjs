@@ -22,6 +22,11 @@ export class HostLocalRemoteBroker{
   if(connection?.status!=='connected'||this.localIdentities.get(id)!==connectionIdentity(connection)||!frozen?.tools.includes(name)||!live?.tools.includes(name)||frozen.schemaHashes?.[name]!==tool.schemaHash||live.schemaHashes?.[name]!==tool.schemaHash||!schema||schema.schemaHash!==tool.schemaHash)throw blocked();
   return {connection,schema,name};
  }
+ async validateLease(){
+  const receipt=await this.broker.validateLease();
+  for(const tool of this.selected.values())this.local(tool);
+  return receipt;
+ }
  async discover(){
   const catalog=await this.broker.discover();
   const selected=new Map();

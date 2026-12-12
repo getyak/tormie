@@ -577,9 +577,6 @@ html.native #app.common-desktop-root .shell.quick-note .mac-composer-close { dis
   position: relative;
   padding-inline-start: 7px;
 }
-:root #app.common-desktop-root .capture-tools:has(.capture-voice-slot[data-active]) .capture-media-tools {
-  flex-wrap: wrap;
-}
 :root #app.common-desktop-root .capture-tools .capture-media-tools::before {
   content: '';
   position: absolute;
@@ -992,6 +989,59 @@ html.native #app.common-desktop-root .shell.quick-note .mac-composer-close { dis
   :root #app.common-desktop-root .capture-tools:has(.capture-voice-slot[data-active]) :is(.capture-format-tools,[data-media-action=files]) { display: none; }
   :root #app.common-desktop-root .capture-tools:has(.capture-voice-slot[data-active]) .capture-media-tools { padding-inline-start: 0; }
   :root #app.common-desktop-root .capture-tools:has(.capture-voice-slot[data-active]) .capture-media-tools::before { content: none; }
+}
+/* Use the footer itself for click-to-record. A hold keeps its original pointer target. */
+:root #app.common-desktop-root .mac-note-composer {
+  & .capture-recording-panel button span { display: none; }
+  & [data-state=held] .capture-finish-recording { order: -1; }
+  & .capture-footer:has(.capture-voice-slot:is([data-state=recording],[data-state=pending])) {
+    & :is(.capture-format-tools, [data-media-action=files], .desktop-capture-submit) { display: none; }
+    & .capture-media-tools { padding: 0; }
+    & .capture-media-tools::before { content: none; }
+    & .capture-voice-slot { max-inline-size: none; }
+    & .capture-recording-panel {
+      display: flex;
+      gap: 6px;
+      background: transparent;
+      box-shadow: none;
+      clip-path: none;
+      transition-property: opacity;
+    }
+    & .capture-mic-access { flex: 1; font-size: 13px; }
+    & .capture-recording-clock {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      color: var(--mac-ink);
+      font-size: 14px;
+    }
+    & .capture-recording-clock::before {
+      content: '';
+      width: 8px;
+      height: 8px;
+      background: var(--voice-record-red);
+      border-radius: 50%;
+    }
+    & [data-paused] .capture-recording-clock::before { background: var(--mac-secondary); }
+    & .capture-input-meter { flex: 1; mask-image: none; }
+    & .capture-input-meter i { max-width: none; border-radius: 4px; }
+    & .capture-recording-panel button {
+      border-radius: 8px;
+      font: 550 13px/1 system-ui;
+      color: var(--mac-ink);
+    }
+    & .capture-recording-panel button:hover { background: var(--mac-accent-wash); }
+    & .capture-recording-panel button:not(.capture-pause-recording) { width: auto; padding: 0 10px; }
+    & .capture-recording-panel button span { display: inline; }
+    & .capture-recording-panel button svg { display: none; }
+    & .capture-recording-panel .capture-finish-recording {
+      background: var(--mac-accent-ink);
+      color: var(--mac-paper);
+    }
+    & .capture-recording-panel .capture-finish-recording:hover { filter: brightness(1.12); background: var(--mac-accent-ink); }
+  }
+  & .capture-speech-heading [role=status]::before { content: none; }
+  & .capture-speech-words { height: auto; max-height: 3.1em; }
 }
 :root #app.common-desktop-root .shell:not(.quick-note) [data-mac-notes-capture] .capture:has(.capture-audio-draft) {
   --editor-min-height: 1.85rem;

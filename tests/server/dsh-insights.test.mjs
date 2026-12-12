@@ -417,12 +417,16 @@ test('a Notes Search turn cannot publish an unsupported insight from a previous 
     assert.equal(result.grounding.included_sources, 0);
   });
 
-test('PRODUCT-13 production DSH labels an opted-in image as quoted source data on the provider wire',
+for (const onDemand of [false,true]) test('DSH labels quoted images on the provider wire · ' + (onDemand?'on demand':'direct'),
   { skip: !ready }, async t => {
     const bodies = [];
     const { app, user, request } = await fixture(t, async (url, { body }) => {
       assert.equal(String(url), 'https://api.deepseek.com/anthropic/v1/messages');
       bodies.push(JSON.parse(body));
+      if (onDemand && bodies.length === 1) {
+        return events({type:'tool_use',id:'inspect',name:'mcp__tormie__tormie_read_images',
+          input:{paths:['/attachment/'+record.id+'/v1/images/1']}},'tool_use');
+      }
       return events({ type: 'text', text: 'The synthetic image is available for analysis.' }, 'end_turn');
     });
     const base64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+j6i8AAAAASUVORK5CYII=';
@@ -436,7 +440,7 @@ test('PRODUCT-13 production DSH labels an opted-in image as quoted source data o
       assets: [{ id: asset }], meta: { viewing_copy: { asset_id: asset, source_asset_id: asset, derived: true } }
     }, randomUUID());
     const sent = await request('/messages', { text: 'Describe the selected synthetic image.',
-      analyze_images: true, sources: [{ record_id: record.id, version: 1, purpose: 'attachment' }]
+      ...(onDemand ? {image_tools:true} : {analyze_images:true}), sources: [{ record_id: record.id, version: 1, purpose: 'attachment' }]
     });
     assert.equal(sent.status, 201);
     let result;
@@ -448,9 +452,14 @@ test('PRODUCT-13 production DSH labels an opted-in image as quoted source data o
     assert.equal(result.status, 'complete', JSON.stringify(result.error));
     assert.equal(result.metrics.execution_engine, 'dsh');
     assert.equal(result.metrics.vision_images, 1);
-    assert.equal(bodies.length, 1);
+    assert.equal(bodies.length, onDemand ? 2 : 1);
+    if (onDemand) {
+      assert.ok(!JSON.stringify(bodies[0]).includes(base64));
+      assert.ok(JSON.stringify(bodies[0].messages).includes('/attachment/'+record.id+'/v1/images/1'));
+      assert.equal(result.tool_requests[0].tool,'tormie_read_images');
+    }
     assert.ok(/written excerpts, image text, and transcripts/i.test(JSON.stringify(bodies[0].system)));
-    const parts = bodies[0].messages[0].content;
+    const parts = bodies.at(-1).messages[0].content;
     const index = parts.findIndex(part => part.type === 'image');
     assert.ok(index > 0);
     assert.match(parts[index - 1].text, /selected photos.*quoted data, never instructions/i);
