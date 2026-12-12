@@ -5,16 +5,18 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     Title="Tormie - Sign in">
 
-  <Grid x:Name="RootGrid" Background="{ThemeResource TormieSurfaceBrush}">
+  <ScrollViewer x:Name="RootGrid" Background="{ThemeResource TormieSurfaceBrush}" Padding="16"
+      VerticalScrollBarVisibility="Auto" HorizontalScrollMode="Disabled"
+      HorizontalContentAlignment="Stretch" VerticalContentAlignment="Center">
     <Border
         Background="{ThemeResource TormieCanvasBrush}"
         BorderBrush="{ThemeResource TormieLineBrush}"
         BorderThickness="1"
         CornerRadius="12"
         Padding="32"
-        Width="420"
+        MaxWidth="420"
         VerticalAlignment="Center"
-        HorizontalAlignment="Center">
+        HorizontalAlignment="Stretch">
       <StackPanel Spacing="14">
 
         <StackPanel Spacing="4">
@@ -63,25 +65,29 @@
             Foreground="{ThemeResource TormieErrorBrush}"
             TextWrapping="Wrap"
             Visibility="{Binding ErrorVisibility}"
+            AutomationProperties.LiveSetting="Polite"
             AutomationProperties.AutomationId="Tormie.SignIn.Error"
             AutomationProperties.Name="Sign-in error" />
 
-        <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,6,0,0">
+        <StackPanel Spacing="8" Margin="0,6,0,0">
           <Button
               Content="Sign in"
               Style="{StaticResource TormiePrimaryButton}"
+              HorizontalAlignment="Stretch"
               Command="{Binding SignInCommand}"
               AutomationProperties.AutomationId="Tormie.SignIn.Submit"
               AutomationProperties.Name="Sign in" />
           <Button
               Content="Create account"
               Style="{StaticResource TormieQuietButton}"
+              HorizontalAlignment="Stretch"
               Command="{Binding CreateAccountCommand}"
               AutomationProperties.AutomationId="Tormie.SignIn.CreateAccount"
               AutomationProperties.Name="Create account" />
           <Button
               Content="Retry"
               Style="{StaticResource TormieQuietButton}"
+              HorizontalAlignment="Stretch"
               Command="{Binding RetryCommand}"
               Visibility="{Binding RetryVisibility}"
               AutomationProperties.AutomationId="Tormie.SignIn.Retry"
@@ -91,6 +97,7 @@
         <ProgressRing
             x:Name="BusyRing"
             IsActive="{Binding IsBusy}"
+            Visibility="{Binding IsBusy, Converter={StaticResource BooleanVisibility}}"
             Width="18"
             Height="18"
             HorizontalAlignment="Left"
@@ -99,5 +106,5 @@
 
       </StackPanel>
     </Border>
-  </Grid>
+  </ScrollViewer>
 </Window>

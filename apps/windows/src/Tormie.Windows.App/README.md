@@ -65,7 +65,7 @@ Ids are stable and never depend on localized text. Value TextBlocks deliberately
 `Outbox`, `OutboxSummary`, `OutboxRetry`, `OutboxDiscard`, `SyncNow`, `SignOut`, `Status`
 
 ### Quick capture (`Tormie.QuickCapture.*`)
-`Title`, `Editor`, `Attach`, `Attachments`, `Voice`, `VoiceReason`, `Save`, `Cancel`, `Status`
+`Title`, `Editor`, `Attach`, `Attachments`, `Remove`, `VoiceReason`, `Save`, `Cancel`, `Status`
 
 ## Keyboard
 

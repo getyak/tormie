@@ -13,35 +13,51 @@
       <Border Style="{StaticResource TormiePaperCard}">
         <StackPanel Spacing="8">
           <TextBlock Text="Account" Style="{StaticResource TormieSectionText}" />
-          <StackPanel Orientation="Horizontal" Spacing="10">
-            <TextBlock Text="Email" Style="{StaticResource TormieMetaText}" VerticalAlignment="Center" Width="120" />
-            <TextBlock
+          <Grid ColumnSpacing="10">
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="120" />
+              <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+            <TextBlock Text="Email" Style="{StaticResource TormieMetaText}" VerticalAlignment="Center" />
+            <TextBlock Grid.Column="1" IsTextSelectionEnabled="True"
                 Text="{Binding AccountEmail}"
                 Style="{StaticResource TormieBodyText}"
                 AutomationProperties.AutomationId="Tormie.Settings.Email" />
-          </StackPanel>
-          <StackPanel Orientation="Horizontal" Spacing="10">
-            <TextBlock Text="Verified UUID" Style="{StaticResource TormieMetaText}" VerticalAlignment="Center" Width="120" />
-            <TextBlock
+          </Grid>
+          <Grid ColumnSpacing="10">
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="120" />
+              <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+            <TextBlock Text="Verified UUID" Style="{StaticResource TormieMetaText}" VerticalAlignment="Center" />
+            <TextBlock Grid.Column="1" IsTextSelectionEnabled="True"
                 Text="{Binding AccountId}"
                 Style="{StaticResource TormieBodyText}"
                 FontFamily="Consolas"
                 AutomationProperties.AutomationId="Tormie.Settings.UserId" />
-          </StackPanel>
-          <StackPanel Orientation="Horizontal" Spacing="10">
-            <TextBlock Text="Service origin" Style="{StaticResource TormieMetaText}" VerticalAlignment="Center" Width="120" />
-            <TextBlock
+          </Grid>
+          <Grid ColumnSpacing="10">
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="120" />
+              <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+            <TextBlock Text="Service origin" Style="{StaticResource TormieMetaText}" VerticalAlignment="Center" />
+            <TextBlock Grid.Column="1" IsTextSelectionEnabled="True"
                 Text="{Binding Origin}"
                 Style="{StaticResource TormieBodyText}"
                 AutomationProperties.AutomationId="Tormie.Settings.Origin" />
-          </StackPanel>
-          <StackPanel Orientation="Horizontal" Spacing="10">
-            <TextBlock Text="Capabilities" Style="{StaticResource TormieMetaText}" VerticalAlignment="Top" Width="120" />
-            <TextBlock
+          </Grid>
+          <Grid ColumnSpacing="10">
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="120" />
+              <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+            <TextBlock Text="Capabilities" Style="{StaticResource TormieMetaText}" VerticalAlignment="Top" />
+            <TextBlock Grid.Column="1" IsTextSelectionEnabled="True"
                 Text="{Binding CapabilitiesText}"
                 Style="{StaticResource TormieBodyText}"
                 AutomationProperties.AutomationId="Tormie.Settings.Capabilities" />
-          </StackPanel>
+          </Grid>
         </StackPanel>
       </Border>
 

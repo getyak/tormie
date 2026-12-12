@@ -640,6 +640,20 @@ public sealed partial class WorkspaceController
         return _clock.UtcNow - operation.UpdatedAt >= delay;
     }
 
+    private static FileStream OpenStagedOriginal(string path)
+    {
+        try
+        {
+            return File.OpenRead(path);
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            // The note is already durable. Keep the original upload in the journal
+            // so that delivery can resume without creating a second note.
+            throw new ApiException(0, "asset_unreadable", "The staged file could not be opened. Check file access and retry sync.", true, null);
+        }
+    }
+
     private async Task<string> DeliverAsync(ILocalStore store, ITormieApiClient api, OutboxOperation operation, CancellationToken ct)
     {
         switch (operation.Kind)
@@ -651,7 +665,7 @@ public sealed partial class WorkspaceController
                            ?? throw new ApiException(0, "asset_missing", "The staged original is no longer available.", false, null);
                 var existing = await store.GetUploadedAssetIdAsync(payload.LocalId, ct).ConfigureAwait(false);
                 if (!string.IsNullOrEmpty(existing)) return "{\"asset\":{\"id\":\"" + existing + "\"}}";
-                await using var stream = File.OpenRead(path);
+                await using var stream = OpenStagedOriginal(path);
                 var asset = await api.UploadAssetAsync(new AssetUpload(payload.FileName, payload.MimeType, stream, payload.Sha256, operation.RecordId), ct).ConfigureAwait(false);
                 await store.SetUploadedAssetIdAsync(payload.LocalId, asset.Id, ct).ConfigureAwait(false);
                 return "{\"asset\":{\"id\":\"" + asset.Id + "\",\"sha256\":\"" + asset.Sha256 + "\"}}";

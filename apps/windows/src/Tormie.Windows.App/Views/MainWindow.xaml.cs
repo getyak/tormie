@@ -40,6 +40,20 @@ public sealed partial class MainWindow : Window
         Nav.SelectedItem = NotesItem;
         ShowPage("notes");
 
+        // Finish the local draft before user-initiated shutdown. A failed draft
+        // write leaves the editor open. Sign-out already retired this workspace.
+        AppWindow.Closing += (_, args) =>
+        {
+            if (_quickCapture is not { } capture || !_controller.State.SignedIn) return;
+            args.Cancel = true;
+            DispatcherQueue.TryEnqueue(async () =>
+            {
+                if (_quickCapture != capture) return;
+                await capture.KeepAndCloseAsync();
+                if (_quickCapture is null && _controller.State.SignedIn) Close();
+            });
+        };
+
         // A floating capture window belongs to this workspace, so it closes with it.
         Closed += (_, _) =>
         {
@@ -126,9 +140,7 @@ public sealed partial class MainWindow : Window
     {
         if (_quickCapture is not null)
         {
-            var capture = _quickCapture;
-            _quickCapture = null;
-            capture.Close();
+            _ = _quickCapture.KeepAndCloseAsync();
             return;
         }
 

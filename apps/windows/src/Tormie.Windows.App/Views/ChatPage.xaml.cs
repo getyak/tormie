@@ -62,6 +62,7 @@ public sealed partial class ChatPage : Page, IWorkspacePage
     {
         ConversationPane.Visibility = _narrow && _showingThread ? Visibility.Collapsed : Visibility.Visible;
         ThreadPane.Visibility = _narrow && !_showingThread ? Visibility.Collapsed : Visibility.Visible;
+        ThreadStatus.Visibility = _narrow && _showingThread ? Visibility.Visible : Visibility.Collapsed;
         if (_narrow)
         {
             ListColumn.Width = _showingThread ? new GridLength(0) : new GridLength(1, GridUnitType.Star);

@@ -5,94 +5,81 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     Title="Tormie - Quick capture">
 
-  <Grid x:Name="RootGrid" Background="{ThemeResource TormieCanvasBrush}" Padding="18">
+  <Grid x:Name="RootGrid" Background="{ThemeResource TormieCanvasBrush}" Padding="20" RowSpacing="12">
     <Grid.RowDefinitions>
       <RowDefinition Height="Auto" />
       <RowDefinition Height="*" />
       <RowDefinition Height="Auto" />
       <RowDefinition Height="Auto" />
-      <RowDefinition Height="Auto" />
     </Grid.RowDefinitions>
 
-    <TextBlock
-        Grid.Row="0"
-        Text="Quick capture"
-        Style="{StaticResource TormieTitleText}"
-        AutomationProperties.AutomationId="Tormie.QuickCapture.Title"
-        AutomationProperties.Name="Quick capture" />
+    <TextBlock Text="Quick capture" Style="{StaticResource TormieTitleText}"
+        AutomationProperties.AutomationId="Tormie.QuickCapture.Title" />
 
-    <TextBox
-        x:Name="Editor"
-        Grid.Row="1"
-        AcceptsReturn="True"
-        TextWrapping="Wrap"
-        MinHeight="120"
-        Style="{StaticResource TormieField}"
-        PlaceholderText="Capture a note"
-        TextChanged="OnTextChanged"
-        AutomationProperties.AutomationId="Tormie.QuickCapture.Editor"
-        AutomationProperties.Name="Quick capture text" />
+    <ScrollViewer Grid.Row="1" HorizontalScrollMode="Disabled" VerticalScrollBarVisibility="Auto"
+        IsEnabled="{Binding CanEdit}">
+      <StackPanel Spacing="10">
+        <TextBox
+            x:Name="Editor"
+            AcceptsReturn="True"
+            TextWrapping="Wrap"
+            MinHeight="130"
+            FontSize="16"
+            Padding="12"
+            Style="{StaticResource TormieField}"
+            PlaceholderText="Write a note"
+            Text="{Binding Text, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+            AutomationProperties.AutomationId="Tormie.QuickCapture.Editor"
+            AutomationProperties.Name="Quick capture text" />
 
-    <StackPanel Grid.Row="2" Spacing="6" Margin="0,10,0,0">
-      <StackPanel Orientation="Horizontal" Spacing="10">
-        <Button
-            Content="Attach file"
-            Style="{StaticResource TormieQuietButton}"
-            Click="OnAttachClick"
-            AutomationProperties.AutomationId="Tormie.QuickCapture.Attach"
-            AutomationProperties.Name="Attach a file to the capture" />
-        <Button
-            x:Name="VoiceButton"
-            Content="Record voice"
-            Style="{StaticResource TormieQuietButton}"
-            Click="OnVoiceClick"
-            AutomationProperties.AutomationId="Tormie.QuickCapture.Voice"
-            AutomationProperties.Name="Record voice" />
+        <ItemsControl ItemsSource="{Binding Attachments}" AutomationProperties.AutomationId="Tormie.QuickCapture.Attachments">
+          <ItemsControl.ItemTemplate>
+            <DataTemplate>
+              <Grid Margin="0,3" ColumnSpacing="10">
+                <Grid.ColumnDefinitions>
+                  <ColumnDefinition Width="*" />
+                  <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <StackPanel VerticalAlignment="Center">
+                  <TextBlock Text="{Binding FileName}" TextWrapping="Wrap" />
+                  <TextBlock Text="{Binding SizeText}" Style="{StaticResource TormieMetaText}" />
+                </StackPanel>
+                <Button Grid.Column="1" Content="Remove" Tag="{Binding}" Click="OnRemoveClick"
+                    Style="{StaticResource TormieQuietButton}"
+                    AutomationProperties.AutomationId="Tormie.QuickCapture.Remove"
+                    AutomationProperties.Name="{Binding RemoveLabel}" />
+              </Grid>
+            </DataTemplate>
+          </ItemsControl.ItemTemplate>
+        </ItemsControl>
+
+        <Grid ColumnSpacing="12">
+          <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="Auto" />
+            <ColumnDefinition Width="*" />
+          </Grid.ColumnDefinitions>
+          <Button Content="Attach file" Style="{StaticResource TormieQuietButton}"
+              Click="OnAttachClick" AutomationProperties.AutomationId="Tormie.QuickCapture.Attach" />
+          <TextBlock Grid.Column="1" VerticalAlignment="Center"
+              Text="To add voice, attach an audio file."
+              Style="{StaticResource TormieMetaText}"
+              AutomationProperties.AutomationId="Tormie.QuickCapture.VoiceReason" />
+        </Grid>
       </StackPanel>
-      <TextBlock
-          Text="{Binding VoiceReason}"
-          Style="{StaticResource TormieMetaText}"
-          AutomationProperties.AutomationId="Tormie.QuickCapture.VoiceReason"
-          AutomationProperties.Name="Voice capture availability" />
-      <ItemsControl ItemsSource="{Binding Attachments}" AutomationProperties.AutomationId="Tormie.QuickCapture.Attachments">
-        <ItemsControl.ItemTemplate>
-          <DataTemplate>
-            <TextBlock Style="{StaticResource TormieMetaText}">
-              <Run Text="{Binding FileName}" />
-              <Run Text=" - " />
-              <Run Text="{Binding SizeText}" />
-            </TextBlock>
-          </DataTemplate>
-        </ItemsControl.ItemTemplate>
-      </ItemsControl>
-    </StackPanel>
+    </ScrollViewer>
 
-    <StackPanel Grid.Row="3" Orientation="Horizontal" Spacing="10" Margin="0,12,0,0">
-      <Button
-          Content="Save"
-          Style="{StaticResource TormiePrimaryButton}"
-          Click="OnSaveClick"
+    <TextBlock Grid.Row="2" Text="{Binding StatusText}" Style="{StaticResource TormieMetaText}"
+        AutomationProperties.LiveSetting="Polite"
+        AutomationProperties.AutomationId="Tormie.QuickCapture.Status" />
+
+    <StackPanel Grid.Row="3" Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8">
+      <Button Content="Keep draft" Style="{StaticResource TormieQuietButton}"
+          IsEnabled="{Binding CanEdit}" Click="OnCancelClick"
+          AutomationProperties.AutomationId="Tormie.QuickCapture.Cancel" />
+      <Button Content="Save" Style="{StaticResource TormiePrimaryButton}"
+          Command="{Binding SaveCommand}"
           AutomationProperties.AutomationId="Tormie.QuickCapture.Save"
           AutomationProperties.Name="Save the capture" />
-      <Button
-          Content="Cancel"
-          Style="{StaticResource TormieQuietButton}"
-          Click="OnCancelClick"
-          AutomationProperties.AutomationId="Tormie.QuickCapture.Cancel"
-          AutomationProperties.Name="Cancel the capture" />
-      <TextBlock
-          Text="{Binding StatusText}"
-          Style="{StaticResource TormieMetaText}"
-          VerticalAlignment="Center"
-          TextWrapping="Wrap"
-          AutomationProperties.AutomationId="Tormie.QuickCapture.Status"
-          AutomationProperties.Name="Quick capture status" />
     </StackPanel>
-
-    <TextBlock
-        Grid.Row="4"
-        Text="Esc closes this window. Ctrl+K opens it from the workspace."
-        Style="{StaticResource TormieMetaText}"
-        Margin="0,10,0,0" />
   </Grid>
 </Window>

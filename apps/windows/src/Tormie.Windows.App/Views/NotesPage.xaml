@@ -76,16 +76,21 @@
           <DataTemplate>
             <Border Style="{StaticResource TormiePaperCard}" Padding="12,9">
               <StackPanel Spacing="4">
-              <TextBlock
-                  Text="{Binding Preview}"
-                  Style="{StaticResource TormieBodyText}"
-                  MaxLines="2"
-                  TextTrimming="CharacterEllipsis"
-                  AutomationProperties.AutomationId="Tormie.Notes.Item" />
-              <StackPanel Orientation="Horizontal" Spacing="10">
-                <TextBlock Text="{Binding DateText}" Style="{StaticResource TormieMetaText}" />
-                <TextBlock Text="{Binding MetaText}" Style="{StaticResource TormieMetaText}" />
-              </StackPanel>
+                <TextBlock
+                    Text="{Binding Preview}"
+                    Style="{StaticResource TormieBodyText}"
+                    MaxLines="2"
+                    TextTrimming="CharacterEllipsis"
+                    AutomationProperties.AutomationId="Tormie.Notes.Item" />
+                <Grid ColumnSpacing="10">
+                  <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                  </Grid.ColumnDefinitions>
+                  <TextBlock Text="{Binding DateText}" Style="{StaticResource TormieMetaText}" />
+                  <TextBlock Grid.Column="1" Text="{Binding MetaText}" Style="{StaticResource TormieMetaText}"
+                      MaxLines="2" TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="{Binding MetaText}" />
+                </Grid>
               </StackPanel>
             </Border>
           </DataTemplate>
@@ -96,6 +101,7 @@
         <Button
             x:Name="LoadMoreButton"
             Content="Load more"
+            Visibility="{Binding HasMore, Converter={StaticResource BooleanVisibility}}"
             Style="{StaticResource TormieQuietButton}"
             HorizontalAlignment="Stretch"
             Click="OnLoadMoreClick"
@@ -165,6 +171,7 @@
                 Style="{StaticResource TormieMetaText}"
                 VerticalAlignment="Center"
                 TextTrimming="CharacterEllipsis"
+                AutomationProperties.LiveSetting="Polite"
                 AutomationProperties.AutomationId="Tormie.Notes.Status" />
           </StackPanel>
         </StackPanel>
