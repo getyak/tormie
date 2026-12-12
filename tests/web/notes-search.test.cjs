@@ -6,7 +6,7 @@ const { join } = require('node:path');
 const sharp = require('sharp');
 const { workspace } = require('./helpers/workspace.cjs');
 
-for (const width of [1440, 390]) {
+for (const width of [1440, 390, 375]) {
   test(`Notes filtering preserves the editor, cards and Ask AI at ${width}px`, async t => {
     const { page, context, records, calls } = await workspace(t, { count: 4, viewport: { width, height: 860 } });
     const { noteFilterTerms } = await import('../../apps/web/note-filter-terms.mjs');
