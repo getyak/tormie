@@ -18,7 +18,7 @@ import { connectionManagementNames } from '../packages/capabilities/connection-m
 import { LIBRARY_CONNECTION_ID } from '../packages/knowledge/library-tools.mjs';
 import {observeDshResponse, runDsh} from './dsh-runtime.mjs';
 import {dshContextWireBytes} from './dsh-prompt.mjs';
-import {extractScopedPassages, prepareScopedNotes, readCalendarNotePages, withCalendarCoverage} from './scoped-notes-analysis.mjs';
+import {calendarCoverageNotice, calendarPartialAnswer, extractScopedPassages, prepareScopedNotes, readCalendarNotePages} from './scoped-notes-analysis.mjs';
 import {RunWorkspaceTools} from './run-workspace-tools.mjs';
 import { RunFailure, failure } from './run-failure.mjs';
 import { encodeModelRequest, requestModel, usesEventStream, readJson, readSse, readReactionJson, readReactionSse } from './model-transport.mjs';
@@ -813,7 +813,7 @@ export class RunService {
       if((input.note_grounding||usedLibrary(input))&&!['verified_sources','verified_metadata'].includes(prepareGroundedReply({store:this.store,user:row.user_id,input:{...input,note_grounding:true},text,cardTools:this.cardTools,connectionManagement:this.connectionManagement}).receipt.state))return;
       // Live readers poll the latest snapshot. Sync carries durable state
       // changes, so it does not accumulate a copy of every streamed prefix.
-      this.store.db.prepare("UPDATE runs SET partial_text=?,metrics=?,updated_at=? WHERE id=? AND status='running' AND lease=?").run(withCalendarCoverage(input.scoped_analysis,text), json(metrics), now(), row.id, row.lease);
+      this.store.db.prepare("UPDATE runs SET partial_text=?,metrics=?,updated_at=? WHERE id=? AND status='running' AND lease=?").run(calendarCoverageNotice(input.scoped_analysis)??text, json(metrics), now(), row.id, row.lease);
     });
   }
   complete(row, input, text, metrics) {
@@ -822,7 +822,11 @@ export class RunService {
       if (!this.current(row)) return;
       let sources = this.sources(row, input);
       if(input.note_grounding||usedLibrary(input)){const grounded=prepareGroundedReply({store:this.store,user:row.user_id,input:{...input,note_grounding:true},text,cardTools:this.cardTools,connectionManagement:this.connectionManagement});sources=grounded.sources;text=grounded.text;input.note_grounding_receipt=grounded.receipt;}
-      text=withCalendarCoverage(input.scoped_analysis,text);
+      const partial=calendarPartialAnswer({store:this.store,user:row.user_id,analysis:input.scoped_analysis,cited:sources});
+      if(partial){
+        ({text,sources}=partial);
+        input.note_grounding_receipt=partial.receipt;
+      }
       if(input.context_mode==='message_only')input.note_grounding_receipt={state:'not_required',response_basis:'message_only'};
       const output = ['scheduled','delegation'].includes(row.kind) ? (row.kind === 'delegation' ? 'Delegated task · ' : 'Scheduled task · ') + input.task_title + '\n\n' + text : text;
       if (input.reaction_action) this.store.setMessageReaction(row.user_id,input.message_id,input.reaction_action.emoji,'assistant');

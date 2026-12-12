@@ -65,7 +65,7 @@ export async function readCalendarNotePages({store,user,plan,calendar,budget,mea
     await yieldToService(undefined,{signal});
     authorize();
     const page=selection.refs.slice(offset,offset+PAGE_SIZE);
-    const pageRows=[],pageSources=[];
+    const admitted=[];
     batches++;
     for(const ref of page){
       let card;
@@ -75,19 +75,18 @@ export async function readCalendarNotePages({store,user,plan,calendar,budget,mea
         failedBatches++;
         break pages;
       }
-      for(const layer of card.layers){
-        const row=[ref.record_id,ref.version,layer.coordinate,card.capturedAt,layer.text];
-        rowBytes+=Buffer.byteLength(JSON.stringify(row))+1;
-        if(rowBytes>budget)break pages;
-        pageRows.push(row);
-        pageSources.push({...ref,coordinate:layer.coordinate,
-          ...(layer.text.trim()?{range_codepoints:[0,[...layer.text].length]}:{})});
-      }
+      const sourceRows=card.layers.map(layer=>[ref.record_id,ref.version,layer.coordinate,card.capturedAt,layer.text]);
+      rowBytes+=Buffer.byteLength(JSON.stringify(sourceRows));
+      if(rowBytes>budget)break;
+      admitted.push({rows:sourceRows,sources:card.layers.map(layer=>({...ref,coordinate:layer.coordinate,
+        ...(layer.text.trim()?{range_codepoints:[0,[...layer.text].length]}:{})}))});
     }
-    if(measure(envelope+JSON.stringify([...rows,...pageRows]))>budget)break;
-    rows.push(...pageRows);
-    inspected.push(...pageSources);
-    records+=page.length;
+    while(admitted.length&&measure(envelope+JSON.stringify([...rows,...admitted.flatMap(item=>item.rows)]))>budget)
+      admitted.pop();
+    records+=admitted.length;
+    rows.push(...admitted.flatMap(item=>item.rows));
+    inspected.push(...admitted.flatMap(item=>item.sources));
+    if(admitted.length<page.length)break;
   }
   authorize();
   return {message:envelope+JSON.stringify(rows),tools,receipt:{calendar,manifest:selection.refs,inspected,
@@ -95,14 +94,33 @@ export async function readCalendarNotePages({store,user,plan,calendar,budget,mea
       ...(failedBatches?{failed_batches:failedBatches}:{})}}};
 }
 
-export function withCalendarCoverage(analysis,text){
+export function calendarCoverageNotice(analysis){
   const {calendar,coverage}=analysis??{};
-  if(!calendar||coverage.complete)return text;
+  if(!calendar||coverage.complete)return null;
   const {inspected_records:read,matched_records:total}=coverage;
-  const label=calendar.language==='zh'
+  return calendar.language==='zh'
     ? `已读取 ${read} / ${total} 条匹配记录。其余记录未处理。`
     : `Reviewed ${read} of ${total} matching notes. The remaining notes were not processed.`;
-  return label+'\n\n'+text;
+}
+
+export function calendarPartialAnswer({store,user,analysis,cited}){
+  const notice=calendarCoverageNotice(analysis);
+  if(!notice)return null;
+  const chinese=analysis.calendar.language==='zh';
+  const available=new Map(analysis.inspected.filter(ref=>ref.range_codepoints).map(ref=>[citationKey(ref),ref]));
+  const selected=cited.map(ref=>available.get(citationKey(ref))).filter(Boolean);
+  const refs=selected.length?selected:[...available.values()];
+  const originals=[...new Map(refs.map(ref=>[ref.record_id,ref])).values()];
+  const sources=originals.slice(0,4).map(ref=>scopedQuote(store,user,ref,200));
+  const receipt={state:sources.length?'verified_sources':'empty',retrieved:true,
+    checked_sources:sources.length,included_sources:sources.length,omitted_sources:0,
+    truncated_quotes:sources.filter((ref,i)=>ref.range_codepoints[1]<originals[i].range_codepoints[1]).length};
+  const entries=sources.map(ref=>{
+    const quote=ref.quote.split(/\r\n|[\r\n]/u).map(line=>'> '+line.replace(/[\\`*_{}\[\]<>()#+.!|~-]/gu,'\\$&')).join('\n');
+    const link=`[${chinese?'原文':'Original note'}](#tormie-source/${ref.record_id}/${ref.version}/${ref.coordinate})`;
+    return quote+'\n\n'+link;
+  });
+  return {sources,receipt,text:[notice,...entries].join('\n\n')};
 }
 
 async function bestPassage(text, terms, checkpoint) {
@@ -181,6 +199,14 @@ export async function extractScopedPassages({store,user,plan,question,query,budg
       ...(failedBatches?{failed_batches:failedBatches}:{})}}};
 }
 
+function scopedQuote(store,user,ref,limit=Infinity){
+  const {original}=store.readAgentSourceRevision(user,ref.record_id,ref.version);
+  const layer=recordTextLayer(original,ref.coordinate);
+  const [start,end]=ref.range_codepoints;
+  const rangeEnd=Math.min(end,start+limit);
+  return {...ref,range_codepoints:[start,rangeEnd],quote:[...layer.text].slice(start,rangeEnd).join('')};
+}
+
 export function scopedCitedSources(store, user, text, inspected){
   const available = new Map(inspected.map(source=>[citationKey(source),source]));
   const selected = new Map();
@@ -188,10 +214,7 @@ export function scopedCitedSources(store, user, text, inspected){
     const key = citationKey({record_id:match[1],version:Number(match[2]),coordinate:match[3]});
     const ref = available.get(key);
     if(!ref?.range_codepoints || selected.has(key)) continue;
-    const {original} = store.readAgentSourceRevision(user,ref.record_id,ref.version);
-    const layer = recordTextLayer(original,ref.coordinate);
-    const [start,end] = ref.range_codepoints;
-    selected.set(key,{...ref,quote:[...layer.text].slice(start,end).join('')});
+    selected.set(key,scopedQuote(store,user,ref));
     if(selected.size >= 20)break;
   }
   return [...selected.values()];
