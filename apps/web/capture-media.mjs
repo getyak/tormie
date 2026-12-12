@@ -671,8 +671,10 @@ export function createCaptureMedia({ request, getIdentity, onChange = () => {}, 
     try {
       session.feed = microphoneFeed(session.stream, rms => {
         if (session.pausedAt || session.stopped) return;
-        // Logarithmic response keeps soft words legible and real silence flat.
-        const level = Math.min(1, Math.max(0, (20 * Math.log10(Math.max(.0001, rms)) + 56) / 46));
+        // Leave headroom for stressed syllables. A linear dB scale makes
+        // ordinary speech look nearly as tall as a peak on a 22px meter.
+        const decibels = 20 * Math.log10(Math.max(.0001, rms));
+        const level = Math.min(1, Math.max(0, (decibels + 56) / 50)) ** 2;
         levels.push(level);
         if (levels.length > 48) levels.shift();
         const bin = Math.floor(elapsed(session) / session.bucket);

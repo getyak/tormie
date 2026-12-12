@@ -90,6 +90,7 @@
   --paper: var(--quick-paper);
   --ink: var(--quick-ink);
   --secondary: var(--quick-muted);
+  --writing-muted: var(--quick-muted);
   --desktop-hover: var(--quick-hover);
   --quick-paper: light-dark(#fbfbf9,#242a26);
   --quick-ink: light-dark(#252f27,#eef2ee);
@@ -265,9 +266,13 @@
 #mac-shortcut-capture .keyboard-capture-status .keyboard-button { margin-left: 4px; }
 #mac-shortcut-capture .capture-live-words { order: 0; flex: none; }
 #mac-shortcut-capture .capture-footer { order: 1; }
-#mac-shortcut-capture .capture:has(.capture-live-words:not([hidden])) :is(.capture-editor > textarea,.capture-live .vditor-ir .vditor-reset) {
+#mac-shortcut-capture .capture:has(.capture-live-words:not([hidden]),.capture-audio-draft) :is(.capture-editor > textarea,.capture-live .vditor-ir .vditor-reset) {
   min-height: 28px !important;
   max-height: 22dvh;
 }
+#mac-shortcut-capture :is(.capture-editor > textarea,.capture-live .vditor-reset) { color: var(--quick-ink); }
+#mac-shortcut-capture [data-capture-media]:has(.capture-audio-draft) { max-height: calc(100dvh - 118px); }
+#mac-shortcut-capture .capture-media-originals:has(.capture-audio-draft) { margin: 4px 0; }
+#mac-shortcut-capture .capture-audio-draft .capture-media-transcript { max-height: 3.1em; }
 #mac-shortcut-capture:has(.capture-voice-slot[data-active]) .capture-media-tools { flex-wrap: nowrap; }
 #mac-shortcut-capture .capture-recording-panel button:focus-visible { outline-offset: -3px; }
