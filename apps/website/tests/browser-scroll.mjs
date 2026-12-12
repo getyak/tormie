@@ -64,6 +64,36 @@ async function checkHomepage(page, base, width, height) {
   await page.locator('#principles summary').first().click();
   assert.ok(await page.locator('#principles details[open] p').isVisible());
   assert.equal(await page.locator('#access-form').evaluate(form => form.checkValidity()), false);
+  const invitation = await page.locator('#access-form').evaluate(async form => {
+    const { email, consent } = form.elements;
+    email.value = 'synthetic@example.invalid';
+    consent.checked = true;
+    const originalFetch = window.fetch;
+    const results = [];
+    try {
+      for (const ok of [false, true]) {
+        let finish;
+        window.fetch = () => new Promise(resolve => { finish = resolve; });
+        form.requestSubmit();
+        results.push(email.disabled && consent.disabled);
+        finish(Response.json({ ok }, { status: ok ? 200 : 400 }));
+        await new Promise(resolve => {
+          const observer = new MutationObserver(() => {
+            if (!email.disabled) {
+              observer.disconnect();
+              resolve();
+            }
+          });
+          observer.observe(email, { attributes: true, attributeFilter: ['disabled'] });
+        });
+        results.push(!email.disabled && !consent.disabled, email.value, consent.checked);
+      }
+    } finally {
+      window.fetch = originalFetch;
+    }
+    return results;
+  });
+  assert.deepEqual(invitation, [true, true, 'synthetic@example.invalid', true, true, true, '', false]);
   console.log(JSON.stringify({ width, height, homepage: 'sources, follow-ups, reset, gallery, tabs and FAQ' }));
 
   await page.locator('.try-demo').click();

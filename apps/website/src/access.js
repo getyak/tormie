@@ -12,6 +12,8 @@ form.addEventListener("submit", async (event) => {
   const email = String(data.get("email") || "").trim();
   const consent = data.get("consent") === "on";
   const status = $("#access-status");
+  const fields = [form.elements.email, form.elements.consent];
+  for (const field of fields) field.disabled = true;
   applicationInFlight = true;
   submitButton.disabled = true;
   status.classList.remove("is-error");
@@ -55,6 +57,7 @@ form.addEventListener("submit", async (event) => {
       status.textContent = error instanceof TypeError ? unavailable : error.message || unavailable;
     }
   } finally {
+    for (const field of fields) field.disabled = false;
     applicationInFlight = false;
     submitButton.disabled = false;
   }
