@@ -1,0 +1,102 @@
+import { foldCardText, noteFilterTerms } from '../apps/web/note-filter-terms.mjs';
+
+const quoted = term => '"' + term.replaceAll('"', '""') + '"';
+const hanPair = /^\p{Script=Han}{2}$/u;
+
+function indexedTerm(term) {
+  if (term.includes('\0')) return null;
+  if (hanPair.test(term)) return 'han_pairs : ' + quoted('|' + term + '|');
+  return [...term].length >= 3 ? '{body transcript tags} : ' + quoted(term) : null;
+}
+
+function hanPairs(text) {
+  const pairs = new Set();
+  for (const { 0: run } of text.matchAll(/\p{Script=Han}+/gu)) {
+    const characters = [...run];
+    for (let i = 1; i < characters.length; i++) pairs.add(characters[i - 1] + characters[i]);
+  }
+  return pairs.size ? '|' + [...pairs].join('|') + '|' : '';
+}
+
+export function installNoteIndex(store) {
+  const { db } = store;
+  db.function('tormie_search_fold', { deterministic: true }, value => foldCardText(value ?? '').replaceAll('\0', ' '));
+  db.function('tormie_search_han', { deterministic: true }, hanPairs);
+  store.transaction(() => {
+    if (db.prepare("SELECT 1 FROM sqlite_master WHERE name='note_fulltext'").get()) return;
+    db.exec(`
+      CREATE VIRTUAL TABLE note_fulltext USING fts5(
+        record_id, user_id, body, transcript, tags, han_pairs, tokenize='trigram case_sensitive 1',
+        detail=full, columnsize=0
+      );
+      INSERT INTO note_fulltext(note_fulltext,rank) VALUES('secure-delete',1);
+      CREATE TABLE note_fulltext_pending(record_id TEXT PRIMARY KEY,user_id TEXT NOT NULL);
+      CREATE INDEX note_fulltext_pending_owner ON note_fulltext_pending(user_id);
+      INSERT INTO note_fulltext_pending SELECT id,user_id FROM records WHERE deleted_at IS NULL;
+      CREATE TRIGGER note_fulltext_insert AFTER INSERT ON records WHEN new.deleted_at IS NULL
+        BEGIN INSERT INTO note_fulltext_pending VALUES(new.id,new.user_id); END;
+      CREATE TRIGGER note_fulltext_update AFTER UPDATE OF text,tags,meta,deleted_at ON records
+        WHEN old.text IS NOT new.text OR old.tags IS NOT new.tags OR old.meta IS NOT new.meta OR old.deleted_at IS NOT new.deleted_at
+        BEGIN
+          DELETE FROM note_fulltext WHERE note_fulltext MATCH 'record_id : "'||old.id||'"'
+            AND record_id=old.id AND user_id=old.user_id;
+          DELETE FROM note_fulltext_pending WHERE record_id=old.id;
+          INSERT INTO note_fulltext_pending SELECT new.id,new.user_id WHERE new.deleted_at IS NULL;
+        END;
+      CREATE TRIGGER note_fulltext_delete AFTER DELETE ON records
+        BEGIN
+          DELETE FROM note_fulltext WHERE note_fulltext MATCH 'record_id : "'||old.id||'"'
+            AND record_id=old.id AND user_id=old.user_id;
+          DELETE FROM note_fulltext_pending WHERE record_id=old.id;
+        END;
+    `);
+  });
+  flushNoteIndex(store);
+}
+
+// Triggers use built-in SQL only, so prior builds can still write during a
+// rollback. Changes stay queued until the normalized index can be rebuilt.
+export function flushNoteIndex(store, user) {
+  const { db } = store;
+  const where = user ? 'WHERE p.user_id=?' : '';
+  const params = user ? [user] : [];
+  if (!db.prepare('SELECT 1 FROM note_fulltext_pending p ' + where + ' LIMIT 1').get(...params)) return;
+  const rebuild = () => {
+    const body = 'tormie_search_fold(r.text)';
+    const transcript = "tormie_search_fold(json_extract(r.meta,'$.transcript.text'))";
+    const tags = "tormie_search_fold(COALESCE((SELECT group_concat(value,char(10)) FROM json_each(r.tags)),''))";
+    db.prepare(`INSERT INTO note_fulltext(record_id,user_id,body,transcript,tags,han_pairs)
+      SELECT r.id,r.user_id,${body},${transcript},${tags},tormie_search_han(${body}||char(10)||${transcript}||char(10)||${tags})
+      FROM note_fulltext_pending p JOIN records r ON r.id=p.record_id AND r.user_id=p.user_id ${where}`).run(...params);
+    db.prepare('DELETE FROM note_fulltext_pending' + (user ? ' WHERE user_id=?' : '')).run(...params);
+  };
+  if (db.isTransaction) rebuild();
+  else store.transaction(rebuild);
+}
+
+export function noteIndexMatch(user, branches) {
+  const usable = branches.map(branch => branch.map(indexedTerm).filter(Boolean));
+  if (!usable.length || usable.some(branch => !branch.length)) return null;
+  return 'user_id : ' + quoted(user) + ' AND (' + usable.map(terms => '(' + terms.join(' AND ') + ')').join(' OR ') + ')';
+}
+
+// Trigram candidates are verified against the owned note; terms may span fields.
+export function noteFeedTextFilter(store, user, query) {
+  const terms = noteFilterTerms(query);
+  const match = noteIndexMatch(user, [terms]);
+  const where = [], parameters = [];
+  if (match) {
+    flushNoteIndex(store, user);
+    // Include a record dirtied by another service process after the flush.
+    where.push(`(id IN (SELECT record_id FROM note_fulltext WHERE note_fulltext MATCH ? AND user_id=?)
+      OR id IN (SELECT record_id FROM note_fulltext_pending WHERE user_id=?))`);
+    parameters.push(match, user, user);
+  }
+  for (const term of terms) {
+    where.push(`(instr(tormie_search_fold(records.text),?)>0
+      OR instr(tormie_search_fold(json_extract(records.meta,'$.transcript.text')),?)>0
+      OR EXISTS(SELECT 1 FROM json_each(records.tags) WHERE instr(tormie_search_fold(value),?)>0))`);
+    parameters.push(term, term, term);
+  }
+  return { where, parameters };
+}

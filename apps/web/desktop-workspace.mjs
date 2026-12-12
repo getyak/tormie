@@ -135,7 +135,7 @@ export function createDesktopWorkspace(options) {
       if(!selected || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(selected.record_id) || !Number.isSafeInteger(selected.version) || selected.version<1 || typeof selected.quote!=='string')throw new Error('Choose an exact saved source for this annotation.');
       annotationSource=Object.freeze({record_id:selected.record_id,version:selected.version,quote:selected.quote,purpose:'annotation'});
     }
-    const nextKey=annotationSource?'note-annotation:'+annotationSource.record_id+':'+annotationSource.version:next==='conversation'?'conversation:'+(detail.card?'card':'page'):next;
+    const nextKey=annotationSource?'note-annotation:'+annotationSource.record_id+':'+annotationSource.version:next==='conversation'?'conversation:'+(detail.card?'card':detail.askNotes?'ask-notes':'page'):next;
     const token=++generation;
     try{
     if(controllerKey!==nextKey){
@@ -170,7 +170,8 @@ export function createDesktopWorkspace(options) {
       dialog.addEventListener('keydown',event=>{if(event.key==='Escape' && !event.isComposing && event.keyCode!==229 && !event.defaultPrevented && !dialog.matches(':modal')){event.preventDefault();void close().catch(()=>{});}});
       monitor=setInterval(()=>{if(owner!==fingerprint(getIdentity()))void close().catch(()=>{});},100);
     }
-    const side=next==='conversation' && !!detail.card;dialog.classList.toggle('card-discussion-pane',side);
+    const asking=next==='conversation'&&!!detail.askNotes;
+    const side=next==='conversation' && (!!detail.card||asking);dialog.classList.toggle('card-discussion-pane',side);
     const available=typeof options.capabilities==='function'?options.capabilities():options.capabilities;
     const workspacePage=next==='conversation' && !side && (source==='web'||options.presentation==='desktop') && available?.conversation_context_management;dialog.classList.toggle('web-conversations-page',!!workspacePage);
     dialog.querySelector('[data-workspace-close]').hidden=!!workspacePage&&options.hostNavigation!==true;
@@ -185,10 +186,10 @@ export function createDesktopWorkspace(options) {
       if(nonmodal)dialog.show();else dialog.showModal();
     }
     const back=dialog.querySelector('[data-workspace-close]');
-    if(side){back.innerHTML=icon('left',16);back.append('Back to note');}else back.textContent='Close';
-    back.setAttribute('aria-label',side?'Back to note':'Close workspace');
+    if(side){back.innerHTML=icon('left',16);back.append(asking?'Back to Notes':'Back to note');}else back.textContent='Close';
+    back.setAttribute('aria-label',side?(asking?'Back to Notes':'Back to note'):'Close workspace');
     if(owner!==expected){close();throw new Error('The account changed. Reopen your workspace.');}
-    dialog.setAttribute('aria-busy','true');dialog.dataset.workspaceKind=next;dialog.setAttribute('aria-label',next==='settings'?'Settings':side?'Note discussion':'Tormie workspace');dialog.querySelector('[data-workspace-title]').textContent=next==='settings'?'Settings':workspacePage?'Conversations':'Tormie';dialog.querySelector('nav').hidden=options.hostNavigation===true||next==='settings'||side||workspacePage&&innerWidth>=700;
+    dialog.setAttribute('aria-busy','true');dialog.dataset.workspaceKind=next;dialog.setAttribute('aria-label',next==='settings'?'Settings':side?(asking?'Ask AI':'Note discussion'):'Tormie workspace');dialog.querySelector('[data-workspace-title]').textContent=next==='settings'?'Settings':workspacePage?'Conversations':'Tormie';dialog.querySelector('nav').hidden=options.hostNavigation===true||next==='settings'||side||workspacePage&&innerWidth>=700;
     if(controllerKey!==nextKey){disposeController();controllerKey=nextKey;content.innerHTML='<p role="status">Opening…</p>';}
     dialog.querySelectorAll('[data-workspace-page]').forEach(button=>button.setAttribute('aria-current',button.dataset.workspacePage===next?'page':'false'));
     dialog.querySelector('[data-workspace-signout]').hidden=true;

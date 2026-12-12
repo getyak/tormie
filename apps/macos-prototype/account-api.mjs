@@ -70,7 +70,7 @@ export async function handleAccountAPI({ account, store, epoch, path, method = '
   const params = new URLSearchParams(query), seen = new Set();
   const imagePreview=new RegExp(`^assets/${uuid}/preview$`,'i').test(pathname);
   const exactSkill=new RegExp(`^skills/${uuid}$`,'i').test(pathname);
-  const contextParams=imagePreview?['size']:pathname==='conversations/card-context'?['record_id','version','coordinate','space_version']:pathname==='conversations'?['view','archived','activity']:pathname==='record-work'?['record_ids']:exactSkill?['version']:[];
+  const contextParams=imagePreview?['size']:pathname==='conversations/card-context'?['record_id','version','coordinate','space_version']:pathname==='conversations'?['view','archived','activity']:pathname==='record-work'?['record_ids']:pathname==='records'&&method==='GET'?['match','captured_from','captured_before']:exactSkill?['version']:[];
   for (const [name] of params) {
     if(imagePreview&&name!=='size')throw fail('This image preview query is unavailable.');
     if (![...contextParams,'limit','cursor','q','tag','conversation_id','agent_id','before','after','unattached','start','end'].includes(name) || seen.has(name)) throw fail('This account query is unavailable.');

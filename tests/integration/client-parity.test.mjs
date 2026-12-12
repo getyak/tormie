@@ -101,7 +101,7 @@ test('synthetic integrated Web ↔ Mac account workspace acceptance ('+engineNam
       })));
       assert.deepEqual(await ownership(web),await ownership(mac),width+'px shared Notes appearance');
       await web.locator('.feed-heading .desktop-search-field').waitFor();
-      await mac.locator('.feed-heading').getByRole('button',{name:'Search notes',exact:true}).waitFor();
+      await mac.locator('.feed-heading').getByRole('searchbox',{name:'Search your records',exact:true}).waitFor();
     }
     for(const page of [web,mac])await page.setViewportSize({width:1440,height:1000});
   });
@@ -284,7 +284,22 @@ test('synthetic integrated Web ↔ Mac account workspace acceptance ('+engineNam
     await close(mac);const reject=route=>route.fulfill({status:503,json:{error:{message:'Synthetic service interruption'}}});await mac.route('**/api/shared/records?*',reject);await mac.reload();await mac.getByText('On this Mac · cached notes only',{exact:true}).waitFor();await mac.locator('[data-record="'+note.id+'"] .record-body').waitFor();assert.match(await mac.locator('[data-record="'+note.id+'"] .record-body').innerText(),/Mac v2/);await mac.unroute('**/api/shared/records?*',reject);await mac.evaluate(()=>window.dispatchEvent(new Event('online')));await mac.getByText('On this Mac · cached notes only',{exact:true}).waitFor({state:'hidden'});
     const menu=mac.locator('.desktop-more');if(await menu.getAttribute('open')===null)await menu.locator('summary').click();await menu.locator('[data-desktop-route="local"]').click();await mac.getByRole('button',{name:'Account workspace',exact:true}).waitFor();assert.equal(await mac.locator('[data-desktop-application]').count(),0);assert.equal(await mac.locator('#app.common-desktop-root').count(),0);await mac.getByRole('button',{name:'Account workspace',exact:true}).click();await mac.locator('[data-desktop-application]').waitFor();
   });
-  await step('Mac search opens the same original from both Notes headers',async()=>{
+  await step('Account Notes filter in place on both hosts and the local Mac search still opens originals',async()=>{
+    for(const page of [web,mac]){
+      await close(page);
+      await page.locator('#sidebar-nav-records').click();
+      const input=page.getByRole('searchbox',{name:'Search your records',exact:true});
+      const feed=page.getByRole('region',{name:'Saved notes'});
+      const searchRequest=page.waitForRequest(request=>new URL(request.url()).searchParams.get('match')==='keywords');
+      await input.fill('帮我找一下关于Mac v2的笔记');
+      await input.press('Enter');
+      const response=await (await searchRequest).response();
+      assert.equal(response.ok(),true);
+      assert.ok((await response.json()).records.some(record=>record.id===note.id));
+      await feed.locator('[data-record="'+note.id+'"]').getByText(/Mac v2/).first().waitFor();
+      await input.press('Escape');
+      assert.equal(await input.inputValue(),'');
+    }
     const find = async heading=>{
       await mac.locator(heading).getByRole('button',{name:'Search notes',exact:true}).click();
       const search = mac.getByRole('region',{name:'Search notes',exact:true});
@@ -298,7 +313,6 @@ test('synthetic integrated Web ↔ Mac account workspace acceptance ('+engineNam
       await query.press('Escape');
       await search.waitFor({state:'detached'});
     };
-    await find('.feed-heading');
     const menu=mac.locator('.desktop-more');
     if(await menu.getAttribute('open')===null)await menu.locator('summary').click();
     await menu.locator('[data-desktop-route="local"]').click();
