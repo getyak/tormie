@@ -127,9 +127,9 @@ export function mountNoteFormatting(formatting,onFormat,{inline=false,iconButton
 }
 
 export function noteVoiceTools(host,root){
- const liveCaptions=typeof host.liveCaptions==='function'?host.liveCaptions():host.liveCaptions;
+ const liveCaptions=()=>typeof host.liveCaptions==='function'?host.liveCaptions():host.liveCaptions;
  return {liveCaptions,captureVoice:{root,available:()=>{
   const values=host.capabilities?.();
-  return values?.voice_jobs===true&&(values.voice===true||liveCaptions?.enabled===true);
+  return values?.voice_jobs===true&&(values.voice===true||liveCaptions()?.enabled===true);
  }}};
 }

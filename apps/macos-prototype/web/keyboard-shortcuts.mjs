@@ -337,7 +337,7 @@ export function mountMacKeyboard({request,getHost,getDesktop,flushCaptures,onErr
   dialog.dataset.shortcutCapture=action;
   dialog.append(root,drafts,outbox,status);
   const host={...original,composerID:action==='voice'?'quick-voice':'quick-note',shortcutCapture:true,
-   captureDraftKeys:[],receivingRules:false,liveCaptions:null,captureAgents:()=>[]};
+   captureDraftKeys:[],receivingRules:false,captureAgents:()=>[]};
   const capture=createDesktopCapture({host,root,draftRoot:drafts,outboxRoot:outbox,
    onSaved:(record,receipt)=>{if(receipt?.scope!=='device')original.onSaved?.({record});void getDesktop()?.refresh();},
    onDurableSave:({queued})=>{

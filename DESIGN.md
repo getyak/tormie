@@ -93,6 +93,14 @@ Status: agent-selected working defaults, October 30, 2026. These rules guide the
 
 Read [the product baseline](docs/product.md) and [decisions](docs/decisions.md) alongside this document. Shared CSS values live in [design/tokens.css](design/tokens.css).
 
+## Live voice input
+
+Keep the microphone in place as it opens into Stop, elapsed time, a meter, Pause and Cancel. Drive the meter from input samples. Silence should look quiet. The caption area follows the newest words until someone scrolls back. Revisions replace the current phrase. Pause freezes elapsed time and closes the live connection.
+
+Mac Notes, Voice Note and Chat share the same recording controls. Show which recognizer is active. The cloud preview follows the account's transcription permission. On supported Macs, users can choose installed dictation and continue locally if cloud text fails. The local option never requests cloud transcription on save. “Use text” explicitly inserts a copy for editing. Retain the original audio separately.
+
+On iPhone, installed dictation can show the opening words before the bilingual stream is eligible. On Watch, the recording status and Finish stay visible if live text pauses. A retry resumes the preview from that point, keeping the earlier words.
+
 ## Photo notes and recording drafts
 
 The iPhone writing surface keeps the Markdown editor above a short horizontal attachment rail. New notes, edits from the feed and edits from the original reader put the same attachment tools below it. Existing images can be removed and new originals can be staged before saving an acknowledged note. The save checks the original version and commits text and attachment references together. Prior versions retain their original files. A note waiting for its first sync can still edit text and remove images. Adding attachments to that note becomes available after its acknowledgement.

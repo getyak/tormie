@@ -56,6 +56,14 @@ import Foundation
     try bytes.write(to: journal.audioURL(first))
     let ready = try journal.finish(id: first.id, duration: 12.25)
     check(ready.phase == .onWatch && ready.duration == 12.25)
+    check(ready.displayedTextPhase(binding: binding) == .queued)
+    let replacement = WatchBinding(id: UUID(), account: account, generation: binding.generation, liveTextAllowed: true)
+    check(ready.displayedTextPhase(binding: replacement) == .off, "A fresh grant cannot promise an older queued transcript")
+    var processing = ready; processing.textPhase = .transcribing
+    check(processing.displayedTextPhase(binding: binding) == .transcribing)
+    check(processing.displayedTextPhase(binding: nil) == .off, "A missing account cannot show pending text")
+    processing.textPhase = .failed
+    check(processing.displayedTextPhase(binding: binding) == .failed)
     check(ready.bytes == 6 && ready.sha256 == "7ea646958715ed687aa9ac2f5d785feb1a93411f4f25fdd6c7fcc6ab07fdf0e3")
     // Independent expected bytes are checked again after process-style reopening.
     let reopened = WatchJournal(root: root)
@@ -76,6 +84,8 @@ import Foundation
     try reopened.apply(lateText)
     check(try reopened.records(binding: binding).first?.textPhase == .ready)
     check(try reopened.records(binding: binding).first?.transcript == "Exact derived text")
+    let completed = try reopened.records(binding: binding).first!
+    check(completed.displayedTextPhase(binding: replacement) == .ready, "Existing words remain accessible to their owner")
     try reopened.cleanup(at: now.addingTimeInterval(86401))
     check(!FileManager.default.fileExists(atPath: reopened.audioURL(ready).path))
     check(try reopened.records(binding: binding).first?.phase == .synced)
@@ -91,6 +101,7 @@ import Foundation
     rejects { _ = try reopened.begin(liveText: false) }
     let other = WatchBinding(id: UUID(), account: try SystemCaptureAccount(origin: "https://example.com", userID: UUID()), generation: UUID(), approvedAt: now)
     try reopened.activate(other)
+    check(completed.displayedTextPhase(binding: other) == .off, "A saved transcript cannot move between accounts")
     check(try reopened.records(binding: other).isEmpty)
     rejects { _ = try reopened.begin(id: first.id, liveText: false) }
     rejects { try reopened.apply(WatchReceipt(captureID: next.id, bindingID: other.id, accountKey: other.account.key, sha256: partial!.sha256!, scope: .service)) }
@@ -117,6 +128,18 @@ import Foundation
     policy.saved(first.id, success: true)
     check(policy.phase == .saved && policy.canNavigate)
     check(policy.begin(next.id))
+    var history = WatchInputHistory()
+    history.sample(0.2, at: 0, count: 3)
+    history.sample(0.8, at: 0.1, count: 3)
+    history.sample(0.5, at: 0.1, count: 3)
+    check(history.samples == [0.2, 0.8], "Re-rendering a sample must not invent a new level")
+    history.sample(.nan, at: 0.2, count: 3)
+    history.sample(1.5, at: 0.3, count: 3)
+    check(history.samples == [0.8, 0, 1], "The meter retains a bounded, normalized input history")
+    history.sample(0.4, at: 4, count: 3)
+    check(history.samples == [0.4], "Discard waveform history after display sleep")
+    history.sample(0.3, at: 0.1, count: 3)
+    check(history.samples == [0.3], "New recordings start a fresh waveform")
     var preview = WatchCaptionPreview(captureID: first.id, attempt: UUID())
     let attempt = preview.attempt
     check(!preview.accept(captureID: UUID(), attempt: attempt, sequence: 1, text: "Wrong recording"))
@@ -142,6 +165,7 @@ import Foundation
     try bytes.write(to: interruptedJournal.audioURL(interrupted))
     let stopped = try interruptedJournal.finish(id: interrupted.id, duration: 3, recovered: true)
     check(stopped.wasRecovered && stopped.textPhase == .off, "Interrupted audio must not grant later provider dispatch")
+    check(stopped.displayedTextPhase(binding: binding) == .off)
     try interruptedJournal.needsRecovery(stopped.id)
     let retriedSave = try interruptedJournal.finish(id: stopped.id, duration: 3)
     check(retriedSave.phase == .recovered && retriedSave.wasRecovered && retriedSave.textPhase == .off,

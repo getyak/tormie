@@ -24,6 +24,16 @@ import Foundation
     let abandoned = LivePCMQueue(initialDelaySeconds: 5)
     abandoned.append(audio); abandoned.close()
     check(abandoned.take() == nil, "Stopping before five seconds drops every unsent live frame")
+    let local = LivePCMQueue(capacitySeconds: 12)
+    for _ in 0..<35 { local.append(audio) }
+    let tail = Data(repeating: 8, count: 980)
+    local.append(tail); local.finishInput(); local.append(audio)
+    check(!local.overflowed && !local.isDrained, "Cold model startup can hold a bounded local backlog")
+    for _ in 0..<35 { _ = local.take() }
+    check(local.take() == tail && local.isDrained, "Finishing seals input and drains the short last phrase exactly once")
+    let privateStart = LivePCMQueue(initialDelaySeconds: 5)
+    privateStart.append(audio); privateStart.finishInput()
+    check(privateStart.take() == nil, "Finishing cannot bypass the cloud delay")
     let text = try LiveCaptionMessage.read(Data(#"{"type":"caption","provider":"doubao","text":"明天 review the PR。"}"#.utf8))
     check(text.text == "明天 review the PR。", "Mixed language belongs to one model result without locale selection")
     let longPreview = LiveCaptionWindow.preview(String(repeating: "早先的话。", count: 100) + "最后一句 review 👨‍👩‍👧‍👦")
@@ -33,6 +43,11 @@ import Foundation
     check(LiveCaptionWindow.continued(prefix: "先前说过的话。", stream: "Then review the design.") == "先前说过的话。\nThen review the design.", "A revised partial replaces its own stream without duplicating earlier words")
     check(LiveCaptionWindow.continued(prefix: "", stream: "中文 English 👨‍👩‍👧‍👦") == "中文 English 👨‍👩‍👧‍👦", "The first stream keeps its exact recognized text")
     check(LiveCaptionWindow.continued(prefix: "原话", stream: "") == "原话", "Empty restart updates cannot erase prior speech")
+    var phrases = LiveCaptionWindow.Dictation()
+    check(phrases.update("今天下", final: false) == "今天下", "On-device partials appear before finalization")
+    check(phrases.update("今天下午。", final: true) == "今天下午。", "Final words replace the current partial")
+    check(phrases.update(" A short", final: false) == "今天下午。 A short", "The next phrase retains the recognized separator")
+    check(phrases.update(" A small note.", final: true) == "今天下午。 A small note.", "Revisions never duplicate the partial")
     for input in [#"{"type":"caption","provider":"apple","text":"incorrect fallback"}"#, #"{"type":"caption","provider":"doubao"}"#, #"{"type":"unknown","provider":"doubao"}"#] {
       do { _ = try LiveCaptionMessage.read(Data(input.utf8)); check(false, "Invalid captions cannot masquerade as Doubao") }
       catch { check(true, "Invalid captions are rejected") }

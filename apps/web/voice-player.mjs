@@ -4,6 +4,7 @@ const clamp=(value,min,max)=>Math.min(max,Math.max(min,value));
 const clock=value=>{const seconds=Math.max(0,Math.floor(value||0));return Math.floor(seconds/60)+':'+String(seconds%60).padStart(2,'0');};
 const owner=value=>JSON.stringify(value||null);
 let activeAudio=null;
+export function pauseVoicePlayback(){activeAudio?.pause();}
 const audioAssets=record=>[...new Map((record.assets||[]).filter(asset=>asset&&typeof asset==='object'&&/^(audio|video)\//.test(String(asset.mime_type||asset.mimeType||''))).map(asset=>[asset.id,asset])).values()];
 export function voiceRecordMarkup(record,{matchLocalOriginals=false}={}){
  const transcript=record.meta?.text_layer!=='derived_transcript'&&!record.derivedTranscript&&typeof record.meta?.transcript?.text==='string'?record.meta.transcript.text:'';
@@ -53,7 +54,7 @@ export function reconcileVoiceNode(node,markup){
  return {node};
 }
 
-export function createVoicePlayer({asset,request,loadAudio,localURL,audio=document.createElement('audio'),isCurrent=()=>true,observe=true,waveformEnabled=true,durationHint=0}={}){
+export function createVoicePlayer({asset,request,loadAudio,localURL,localPeaks,audio=document.createElement('audio'),isCurrent=()=>true,observe=true,waveformEnabled=true,durationHint=0}={}){
  const element=document.createElement('div');element.className='voice-player';
  element.innerHTML='<div class="voice-controls"><button type="button" class="voice-play" aria-label="Play original audio">▶</button><div class="voice-timeline" role="slider" aria-label="Audio position" aria-valuemin="0" aria-valuemax="0" aria-valuenow="0" aria-disabled="true" tabindex="-1"><canvas class="voice-wave-unplayed" aria-hidden="true"></canvas><canvas class="voice-wave-played" aria-hidden="true"></canvas><span class="voice-hoverhead" aria-hidden="true" hidden></span><span class="voice-playhead" aria-hidden="true"></span><output class="voice-preview" hidden></output></div><span class="voice-time'+(localURL?'':' voice-time-full')+'">—:—</span></div><p class="voice-media-status" role="status"></p><button type="button" class="voice-wave-retry" hidden>Retry waveform</button>';
  audio.preload='none';audio.setAttribute('aria-label','Original audio');element.append(audio);audio.hidden=true;
@@ -84,6 +85,15 @@ export function createVoicePlayer({asset,request,loadAudio,localURL,audio=docume
   if(!waveform||!valid()||document.hidden)return;const width=Math.max(1,Math.floor(slider.clientWidth)),scale=Math.min(devicePixelRatio||1,2),style=getComputedStyle(element);
   for(const [layer,color] of [[canvas,style.getPropertyValue('--voice-wave-muted').trim()||'#a1aaa1'],[element.querySelector('.voice-wave-played'),style.getPropertyValue('--voice-wave-played').trim()||'#375a4b']]){
    layer.width=width*scale;layer.height=24*scale;const ctx=layer.getContext('2d');if(!ctx)continue;ctx.scale(scale,scale);ctx.clearRect(0,0,width,24);ctx.fillStyle=color;const bins=waveform.peaks;
+   if(slider.dataset.waveform==='local'){
+    const count=Math.min(bins.length,Math.max(1,Math.floor(width/4))),step=width/count;
+    for(let i=0;i<count;i++){
+     const from=Math.floor(i*bins.length/count),to=Math.floor((i+1)*bins.length/count);
+     const h=Math.max(2,Math.max(...bins.slice(from,to))*23);
+     ctx.beginPath();ctx.roundRect((i+.5)*step-1.2,12-h/2,2.4,h,1.2);ctx.fill();
+    }
+    continue;
+   }
    for(let i=0;i<bins.length;i++){const h=clamp(bins[i],0,1)*22;ctx.fillRect(i*width/bins.length,12-h/2,Math.max(1,width/bins.length-1),Math.max(1,h));}
   }update();
  }
@@ -143,8 +153,14 @@ export function createVoicePlayer({asset,request,loadAudio,localURL,audio=docume
  const resize=new ResizeObserver(draw);resize.observe(slider);const theme=new MutationObserver(draw);theme.observe(document.documentElement,{attributes:true,attributeFilter:['class','style','data-theme']});
  const observer=observe&&globalThis.IntersectionObserver?new IntersectionObserver(entries=>{visible=entries[0].isIntersecting;if(visible&&!document.hidden&&!waveform&&!timer)void loadWave();if(visible)animate();else{cancelAnimationFrame(frame);frame=null;clearTimeout(timer);timer=null;}},{rootMargin:'160px'}):null;
  if(observer)observer.observe(element);else{visible=true;void loadWave();}
- const visibility=()=>{if(document.hidden){cancelAnimationFrame(frame);frame=null;clearTimeout(timer);timer=null;}else if(visible){if(!waveform)void loadWave();animate();}};document.addEventListener('visibilitychange',visibility);
- if(localURL){audio.preload='metadata';audio.src=localURL;}
+ const visibility=()=>{if(document.hidden){cancelAnimationFrame(frame);frame=null;clearTimeout(timer);timer=null;}else if(visible){if(waveform)draw();else void loadWave();update();animate();}};document.addEventListener('visibilitychange',visibility);
+ if(localURL){
+  audio.preload='metadata';audio.src=localURL;
+  if(Array.isArray(localPeaks)&&localPeaks.length&&localPeaks.length<=512&&localPeaks.every(n=>Number.isFinite(n)&&n>=0&&n<=1)){
+   waveform={peaks:localPeaks};
+   slider.dataset.waveform='local';
+  }
+ }
  update();
  return {element,audio,update,setAsset(value){asset=value;},enableWaveform(){if(waveformEnabled)return;waveformEnabled=true;slider.hidden=false;audio.hidden=true;if(visible&&!document.hidden&&!waveform)void loadWave();},dispose(){if(disposed)return;disposed=true;requestController.abort();observer?.disconnect();resize.disconnect();theme.disconnect();clearTimeout(timer);cancelAnimationFrame(frame);audio.pause();if(!localURL&&audio.src?.startsWith('blob:'))URL.revokeObjectURL(audio.src);audio.removeAttribute('src');document.removeEventListener('visibilitychange',visibility);},fallback(){fallback();},setDuration(value){if(!Number.isFinite(value)||value<=0)return;duration=value;update();}};
 }

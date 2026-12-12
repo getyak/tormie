@@ -9,6 +9,7 @@ struct SystemRecordingView: View {
   var store: WorkspaceStore?
   @State private var entry: SystemRecordingEntry
   @State private var sessionID: UUID?
+  @State private var finishedHere: UUID?
   @State private var startTask: Task<Void, Never>?
   @State private var startRequestID: UUID?
   @State private var discardID: UUID?
@@ -49,7 +50,10 @@ struct SystemRecordingView: View {
             Spacer(minLength: 20)
             if let review {
               if review.isSaved { RecordingReview(result: review, store: store) }
-              else { RecordingDraftReview(result: review, editing: $editingTranscript, transcribing: $transcribingDraft).id(review.id) }
+              else {
+                RecordingDraftReview(result: review, store: review.id == finishedHere ? store : nil,
+                  editing: $editingTranscript, transcribing: $transcribingDraft).id(review.id)
+              }
             }
             else if inSession { activeFace }
             else if recording.state.phase == .finishing || recording.savingDraft { pending(recording.savingDraft ? "Saving recording…" : "Preparing recording…") }
@@ -122,7 +126,25 @@ struct SystemRecordingView: View {
         .foregroundStyle(liveInk)
         .accessibilityIdentifier("system-recording-elapsed")
       RecordingTrace(isSampling: recording.isRecording && scenePhase == .active, readLevel: recording.microphoneLevel)
-        .frame(height: 114).id(recording.state.id)
+        .frame(height: 84).id(recording.state.id)
+      Button {
+        withAnimation(reduceMotion ? nil : .smooth(duration: 0.2)) {
+          recording.setDevicePreview(!recording.devicePreviewEnabled)
+        }
+      } label: {
+        Label(recording.devicePreviewEnabled ? "Live text · On device" : "Show live text",
+          systemImage: recording.devicePreviewEnabled ? "captions.bubble.fill" : "captions.bubble")
+          .font(.subheadline.weight(.medium))
+          .foregroundStyle(recording.devicePreviewEnabled ? liveVoiceTint : liveReadingAnnotation)
+          .frame(minHeight: 44)
+      }.buttonStyle(TormiePressStyle())
+        .accessibilityIdentifier("system-recording-live-text")
+        .accessibilityValue(recording.devicePreviewEnabled ? "On" : "Off")
+      if recording.devicePreviewEnabled {
+        VoiceCaptionViewport(text: recording.devicePreview.text,
+          placeholder: recording.isPaused ? "Paused" : recording.devicePreview.unavailable
+            ? "Live text unavailable. You can still save the audio." : "Listening…", expanded: true)
+      }
     }.frame(maxWidth: .infinity, alignment: .leading)
   }
 
@@ -164,7 +186,7 @@ struct SystemRecordingView: View {
           } label: {
             Image(systemName: paused ? "play.fill" : "pause.fill")
               .font(.body.weight(.semibold)).foregroundStyle(liveInk)
-              .contentTransition(.symbolEffect(.replace))
+              .contentTransition(reduceMotion ? .identity : .symbolEffect(.replace))
               .frame(width: 48, height: 48).background(liveInk.opacity(0.07), in: .circle)
           }.buttonStyle(TormiePressStyle()).accessibilityLabel(paused ? "Resume recording" : "Pause recording")
             .accessibilityIdentifier("system-recording-pause")
@@ -184,7 +206,10 @@ struct SystemRecordingView: View {
           primaryButton("Done", identifier: "system-recording-done") { dismiss() }
         } else {
           primaryButton(recording.savingDraft ? "Saving…" : review.destination == .notes ? "Save to Notes" : "Add to Chat draft",
-            identifier: "system-recording-save") { Task { await recording.saveReview(id: review.id) } }
+            identifier: "system-recording-save") {
+              let transcribe = finishedHere == review.id && store?.shouldTranscribeNewVoice == true
+              Task { await recording.saveReview(id: review.id, transcribe: transcribe) }
+            }
             .disabled(recording.savingDraft || editingTranscript || transcribingDraft)
           Button("Discard recording", role: .destructive) { askToDiscard(review.id) }
             .font(.footnote.weight(.medium)).frame(minHeight: 44)
@@ -263,6 +288,7 @@ struct SystemRecordingView: View {
   }
   private func finish() {
     guard let id = recording.state.id else { return }
+    finishedHere = id
     Task {
       do { try await recording.finish(id: id, forReview: true) }
       catch { if recording.error == nil { recording.error = error.localizedDescription } }
@@ -288,36 +314,39 @@ struct RecordingTrace: View {
   var isSampling: Bool
   var readLevel: () -> Double
   @State private var samples: [Double] = []
+  @State private var lastTick = Date.distantPast
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   var body: some View {
-    Canvas { context, size in
-      let head = (size.width * 0.76).rounded()
-      let center = size.height * 0.5
-      let stride: CGFloat = 4
-      var baseline = Path()
-      baseline.move(to: CGPoint(x: 0, y: center))
-      baseline.addLine(to: CGPoint(x: size.width, y: center))
-      context.stroke(baseline, with: .color(liveInk.opacity(0.14)), lineWidth: 1)
-
-      var trace = Path()
-      for (offset, value) in samples.reversed().prefix(Int(head / stride)).enumerated() {
-        let x = head - stride * CGFloat(offset + 1)
-        let height = max(1, CGFloat(value) * size.height * 0.43)
-        trace.move(to: CGPoint(x: x, y: center - height))
-        trace.addLine(to: CGPoint(x: x, y: center + height))
+    TimelineView(.animation(minimumInterval: 1 / 45, paused: !isSampling || reduceMotion)) { time in
+      Canvas { context, size in
+        let center = size.height * 0.5
+        let spacing: CGFloat = 4
+        let phase = reduceMotion || !isSampling ? 0 : min(1, max(0, time.date.timeIntervalSince(lastTick) / 0.06))
+        let head = size.width - 4
+        var trace = Path()
+        for (offset, value) in samples.reversed().prefix(max(0, Int(head / spacing))).enumerated() {
+          let x = head - spacing * (CGFloat(offset) + phase)
+          let height = max(0.5, CGFloat(value) * size.height * 0.44)
+          trace.move(to: CGPoint(x: x, y: center - height))
+          trace.addLine(to: CGPoint(x: x, y: center + height))
+        }
+        var baseline = Path()
+        baseline.move(to: CGPoint(x: 0, y: center))
+        baseline.addLine(to: CGPoint(x: head, y: center))
+        context.stroke(baseline, with: .color(liveInk.opacity(0.12)), lineWidth: 1)
+        let tint = isSampling ? liveVoiceTint : liveReadingAnnotation
+        let gradient = Gradient(colors: [tint.opacity(0.24), tint.opacity(0.75), tint])
+        context.stroke(trace, with: .linearGradient(gradient, startPoint: .zero, endPoint: CGPoint(x: head, y: 0)),
+          style: StrokeStyle(lineWidth: 2.25, lineCap: .round))
       }
-      context.stroke(trace, with: .color(liveGreen.opacity(0.77)), style: StrokeStyle(lineWidth: 2, lineCap: .round))
-      var playhead = Path()
-      playhead.move(to: CGPoint(x: head, y: 0))
-      playhead.addLine(to: CGPoint(x: head, y: size.height))
-      context.stroke(playhead, with: .color(recordingRed), lineWidth: 1)
     }
     .accessibilityHidden(true)
     .task(id: isSampling) {
       while isSampling && !Task.isCancelled {
+        lastTick = .now
         samples.append(readLevel())
         if samples.count > 120 { samples.removeFirst() }
-        do { try await Task.sleep(for: .milliseconds(reduceMotion ? 160 : 40)) } catch { return }
+        do { try await Task.sleep(for: .milliseconds(reduceMotion ? 200 : 60)) } catch { return }
       }
     }
   }
@@ -325,6 +354,7 @@ struct RecordingTrace: View {
 
 private struct RecordingDraftReview: View {
   let result: SystemRecordingResult
+  let store: WorkspaceStore?
   @Binding var editing: Bool
   @Binding var transcribing: Bool
   private var recording: SystemRecordingCoordinator { .shared }
@@ -339,10 +369,13 @@ private struct RecordingDraftReview: View {
         ChatAudioPlayer(localURL: url, title: "Original recording", durationHint: result.duration > 0 ? result.duration : nil,
           showLocalWaveform: true)
           .fixedSize(horizontal: false, vertical: true)
-        RecordingDraftTranscript(url: url, transcript: result.transcript, saving: recording.savingDraft,
+        RecordingDraftTranscript(url: url, transcript: result.transcript, preview: result.preview, saving: recording.savingDraft,
           editing: $editing, transcribing: $transcribing) {
             try recording.updateDraftTranscript($0, id: result.id)
           }
+        if result.allowsTranscriptionOnSave, result.transcript == nil, let store {
+          VoiceTranscriptionChoice(store: store, allowAuthorizedOffline: true)
+        }
       }
     }.frame(maxWidth: .infinity, alignment: .leading)
   }
@@ -351,6 +384,7 @@ private struct RecordingDraftReview: View {
 struct RecordingDraftTranscript: View {
   let url: URL
   let transcript: String?
+  var preview: String? = nil
   let saving: Bool
   @Binding var editing: Bool
   @Binding var transcribing: Bool
@@ -363,7 +397,8 @@ struct RecordingDraftTranscript: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 8) {
       HStack {
-        Text("Transcript").font(.headline).accessibilityAddTraits(.isHeader)
+        Text(transcript == nil && preview != nil && !transcribing ? "Live preview" : "Transcript")
+          .font(.headline).accessibilityAddTraits(.isHeader)
         Spacer()
         if let transcript, !editing {
           Button("Edit") { words = transcript; editing = true; transcriptFocused = true; error = nil }
@@ -389,6 +424,16 @@ struct RecordingDraftTranscript: View {
         Button("Cancel transcription") { transcription?.cancel(); transcription = nil; transcribing = false }
           .frame(minHeight: 44)
       } else {
+        if let preview, !preview.isEmpty {
+          ScrollView {
+            Text(preview).font(.body).lineSpacing(5).textSelection(.enabled)
+              .fixedSize(horizontal: false, vertical: true)
+              .frame(maxWidth: .infinity, alignment: .leading)
+              .accessibilityIdentifier("recording-draft-live-preview")
+          }.scrollBounceBehavior(.basedOnSize).frame(maxHeight: 200)
+          Text("Preview only. Transcribe the full recording for editable text.")
+            .font(.footnote).foregroundStyle(liveReadingAnnotation)
+        }
         Button("Transcribe on device", systemImage: "quote.bubble", action: transcribe)
           .frame(minHeight: 44).disabled(saving)
           .accessibilityIdentifier("recording-draft-transcribe")

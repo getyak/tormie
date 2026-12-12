@@ -22,6 +22,8 @@ export async function mountBrowserDesktop({root,getIdentity,request,user,getConf
  const drafts=new WorkspaceDrafts({getIdentity});let studio;
  const share=document=>{if(!current())return;studio?.dispose();studio=openShareStudio({document,ownerID:getIdentity().userId,isCurrent:current});};
  const capabilities=()=>getConfig().capabilities||{};
+ // Retries and resumes need an increasing attempt on this bound desktop.
+ const captionBridge=createLiveCaptionBridge({connect:createCaptionTransport({getIdentity})});
  const lease=await acquireComposer();if(!current()){lease.release();void drafts.close();throw Error('The account changed.');}
  if(!beforeMount()){lease.release();void drafts.close();return null;}
  const app=createDesktopApplication({root,host:{source:'web',composerID:lease.id,getIdentity,request:ownedRequest,user,drafts,capabilities,onSignOut,onRecovery,onResume,onSaved:(receipt,item)=>{if(receipt?.record)void acknowledgeFirstRecord({request:ownedRequest,drafts,getIdentity},receipt,item||{kind:'record'}).catch(onError);},onError,captureDraftKeys:['desktop-inline-record'],
@@ -33,7 +35,7 @@ export async function mountBrowserDesktop({root,getIdentity,request,user,getConf
   exportFile({blob,filename,isCurrent=()=>true}){if(!current()||!isCurrent())return;const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=filename;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);},
   openExternal:url=>window.open(url,'_blank','noopener,noreferrer'),
   linkProvider(provider){if(!current()||!['apple','google'].includes(provider))return;const url=new URL('/api/v1/auth/'+provider+'/start',location.origin);url.searchParams.set('link','true');url.searchParams.set('owner',getIdentity().userId);location.assign(url);},
-  liveCaptions:()=>getConfig().voice?.live_captions?{...createLiveCaptionBridge({connect:createCaptionTransport({getIdentity})}),enabled:true}:null,
+  liveCaptions:()=>getConfig().voice?.live_captions===true?captionBridge:null,
  }});
  return {...app,dispose(){const retained=app.prepareClose().catch(()=>{});studio?.dispose();app.dispose();lease.release();void retained.finally(()=>drafts.close());}};
 }

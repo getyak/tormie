@@ -2,7 +2,9 @@ import {createRecordTrash} from './record-trash.mjs';
 import {openingScreen} from './opening-screen.mjs';
 import {workTarget} from './workspace-conversations.mjs';
 import {createVoiceRecords,voiceRecordMarkup,reconcileVoiceDOM} from './voice-player.mjs';
-import { recordingMimeType } from './capture-media.mjs';
+import { createCaptureMedia, createLiveCaptionBridge } from './capture-media.mjs';
+import { createCaptionTransport } from './live-caption-host.mjs';
+import { loadWorkspaceStyles } from './desktop-workspace.mjs';
 import {desktopCard,desktopMarkdown,desktopShareButton} from './desktop-view.mjs';
 import {createInlineCardEditor} from './desktop-inline-editor.mjs';
 import {icon as desktopIcon} from './desktop-icons.mjs';
@@ -49,7 +51,7 @@ let onboardingGuide, connections, chatTools, assistantChat, chatAttachments, cap
 let accountDeletionEpoch, signOutConfirmation;
 const $ = selector => document.querySelector(selector);
 const state = { conversationID: null, primaryConversationID: null, conversationAgentID: 'tormie', conversationName: 'Tormie', messageAnchor: null, user: null, epoch: 0, config: {}, records: [], messages: [], contexts: [], cursor: null, nextCursor: null, previous: [], total: 0, query: '', tag: '', tagReturn: null, messageCursor: null, messageNextCursor: null, messageRequest: 0, request: 0, busy: false, saving: false, sending: false, status: '', captureMutation: null, messageMutation: null, importResult: null, runTimers: new Set() };
-let searchTimer, refreshTimer, mediaRecorder, mediaStream, voiceChunks = [], voiceBlob, voiceURL, voiceDerived, dialogRevision = 0, selectedMedia = [], dialogURLs = [];
+let searchTimer, refreshTimer, legacyVoice, voiceBlob, voiceURL, voiceDerived, dialogRevision = 0, selectedMedia = [], dialogURLs = [];
 const recordTrash=createRecordTrash({request,getOwner:()=>JSON.stringify([location.origin,state.user?.id,state.epoch]),onDeleted:async id=>{
   // Retire list responses captured before the acknowledged deletion, including
   // ordinary, searched and tagged pages. A later restore starts a fresh read.
@@ -529,7 +531,7 @@ async function boot() {
   } finally { clearTimeout(slowTimer); attempt.finish(); }
 }
 const keepLegacyWriting = () => $('#workspace') && (capabilitySession?.touched || $('#captureInput')?.value ||
-  $('#chatInput')?.value || state.contexts.length || selectedMedia.length || voiceBlob || mediaRecorder);
+  $('#chatInput')?.value || state.contexts.length || selectedMedia.length || voiceBlob || legacyVoice);
 async function activateDesktopApplication() {
   if (desktopApplication || !state.user || state.config.capabilities?.desktop_application !== true) return;
   const owner = state.epoch;
@@ -793,6 +795,7 @@ async function attachWorkspaceCapabilities(epoch) {
   if (!currentCapabilities(session) || session.epoch !== epoch || !$('#workspace')) return;
   const isCurrent = () => currentCapabilities(session);
   attachSharedEntrances();
+  updateVoiceChoice();
   voiceRecords.sync($('#recordList'),state.records);
   if (state.config.capabilities?.chat_tools && !chatTools) {
     chatTools = createChatTools({ root: $('#chatToolEvents'), request, isCurrent, onRun: run => watchRun(run), onChange:(runs,toolState,authoritative)=>assistantChat?.tools(runs,toolState,authoritative) });
@@ -832,6 +835,7 @@ async function attachWorkspaceCapabilities(epoch) {
 }
 function enhanceWorkspace() {
   attachSharedEntrances();
+  updateVoiceChoice();
   voiceRecords.sync($('#recordList'),state.records);
   composerControls?.dispose();
   cardWorkspace = mountCardWorkspace({
@@ -863,7 +867,12 @@ function enhanceWorkspace() {
     onConversation: openWorkConversation,
     onPrepareReview: prepareReview,
   });
-  composerControls = mountComposerControls({ state, getVoiceBlob: () => voiceBlob, getRecorder: () => mediaRecorder, getSelectedMedia: () => selectedMedia });
+  $('#voiceButton').after(Object.assign(document.createElement('label'), {
+    id:'liveVoiceChoice', hidden:true, innerHTML:'<input id="liveVoiceEnabled" type="checkbox" checked> Live text · Doubao',
+    title:'When allowed in Privacy, microphone audio is sent to Doubao for a live preview.',
+  }));
+  updateVoiceChoice();
+  composerControls = mountComposerControls({ state, getVoiceBlob: () => voiceBlob, getRecorder: () => legacyVoice, getSelectedMedia: () => selectedMedia });
   $('#captureStatus').textContent = '';
   const captureOwner=state.epoch,captureInput=$('#captureInput'),captureHost=commonWorkspace();let captureRevision=0;
   captureInput.addEventListener('input',()=>{if(captureOwner!==state.epoch||!captureInput.isConnected||sharedBrowserWorkspace!==captureHost)return;captureRevision++;clearPreviousCaptureStatus();void captureHost.keepWritingDraft(captureInput.value);});
@@ -1449,7 +1458,7 @@ function clearPreviousCaptureStatus(){
   if($('#captureStatus'))$('#captureStatus').replaceChildren();
 }
 async function saveCapture() {
-  if (state.saving || state.transcribing || !state.user || mediaRecorder?.state === 'recording') return;
+  if (state.saving || state.transcribing || !state.user || (legacyVoice && !voiceBlob)) return;
   const original = $('#captureInput').value;
   if (!original.trim() && !voiceBlob && !selectedMedia.length) return;
   const owner = state.user.id, epoch = state.epoch,captureHost=commonWorkspace(),draftLease=captureHost.writingDraftLease(original);
@@ -1850,42 +1859,124 @@ function importDialog() {
   dialog('Import instructions', `<p>Import a flomo ZIP archive with the Tormie command-line tool. It preserves original text, dates and media.</p><p class="dialog-note">Browser archive upload is not available yet. Imports never request AI feedback. Reimporting the same archive skips existing records.</p><details><summary>Local import steps</summary><p>Sign in to the same service and account with the Tormie command-line tool, then check the archive before applying it.</p><pre class="original-content">tormie import flomo --input /path/to/archive.zip --dry-run\ntormie import flomo --input /path/to/archive.zip --apply</pre><p class="dialog-note">The export timezone defaults to Asia/Shanghai. Set --timezone if the archive uses a different timezone.</p><p class="muted">Account ID: ${esc(state.user.id)}</p></details><div class="dialog-actions"><button id="refreshImported" class="solid-button">Refresh records</button></div>`);
   $('#refreshImported').onclick = async () => { state.cursor = null; state.previous = []; await loadRecords(null); $('#accountDialog').close(); };
 }
-async function recordVoice() {
-  if (mediaRecorder?.state === 'recording') { mediaRecorder.stop(); return; }
-  if (voiceBlob) { notice('Save or discard the current recording before starting another.'); return; }
-  if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) { notice('Voice recording is unavailable in this browser. Use text or a supported browser over HTTPS.'); return; }
-  try {
-    mediaStream = await navigator.mediaDevices.getUserMedia({ audio: true });
-    const mimeType = recordingMimeType();
-    mediaRecorder = new MediaRecorder(mediaStream, mimeType ? { mimeType } : undefined);
-    voiceChunks = [];
-    mediaRecorder.ondataavailable = event => { if (event.data.size) voiceChunks.push(event.data); };
-    mediaRecorder.onstop = () => { companionPose('liveCaptureCompanion', 'idle');
-      mediaStream.getTracks().forEach(track => track.stop());
-      voiceBlob = new Blob(voiceChunks, { type: mediaRecorder.mimeType });
-      voiceURL = URL.createObjectURL(voiceBlob);
-      $('#voicePreview').hidden = false; $('#voicePreview').innerHTML = '<audio controls aria-label="Recorded original audio"></audio><a id="downloadVoice" download="voice-note.webm">Download original audio</a><button type="button" id="discardVoice" class="quiet-button">Discard recording</button><button type="button" id="transcribeVoice" class="quiet-button" aria-describedby="transcriptionScope">Create transcript</button><p id="transcriptionScope" class="muted">Create transcript uploads this audio for transcription. The original is retained.</p><p id="transcriptStatus" class="muted" role="status"></p>';
-      $('#voicePreview audio').src = voiceURL; $('#discardVoice').onclick = discardVoice;
-      $('#downloadVoice').href = voiceURL; $('#downloadVoice').download = 'voice-note.' + (voiceBlob.type.includes('mp4') ? 'm4a' : 'webm');
-      if(state.config?.capabilities?.voice_jobs===true)$('#transcriptionScope').textContent='Transcription starts after this recording is saved as a note. The original audio is retained.';
-      $('#transcribeVoice').onclick = transcribeVoice;
-      $('#voiceButton').textContent = 'Record voice'; $('#saveCapture').disabled = false;
-      $('#captureStatus').textContent = 'Original audio · not saved. Save keeps its original bytes on this device before upload.';
+// The compatibility form still owns its tab-only preview and explicit upload.
+// Share microphone, privacy, pause and caption handling with the full composer.
+const voiceIdentity = () => state.user ? { origin: location.origin, userId: state.user.id, generation: state.epoch } : null;
+const liveAvailable = () => state.config?.voice?.live_captions === true;
+function updateVoiceChoice() {
+  const choice = $('#liveVoiceChoice');
+  if (choice) choice.hidden = !liveAvailable() || !!legacyVoice;
+}
+function recordVoice() {
+  if (legacyVoice) {
+    if (voiceBlob) notice('Save or discard the current recording before starting another.');
+    else void legacyVoice.capture.stopRecording();
+    return;
+  }
+  if (!state.user || state.saving || state.transcribing) return;
+  const preview = $('#voicePreview'), live = document.createElement('div');
+  live.className = 'capture-live-words';
+  live.tabIndex = 0;
+  live.hidden = true;
+  live.setAttribute('role','region');
+  live.setAttribute('aria-label','Live transcript');
+  const pause = document.createElement('button');
+  pause.className = 'quiet-button';
+  pause.type = 'button';
+  pause.hidden = true;
+  const cancel = document.createElement('button');
+  cancel.className = 'quiet-button';
+  cancel.type = 'button';
+  cancel.textContent = 'Cancel recording';
+  const timer = document.createElement('time');
+  timer.className = 'legacy-voice-time';
+  preview.replaceChildren(live, timer, pause, cancel);
+  preview.hidden = false;
+  const session = legacyVoice = { state: 'pending', elapsed: 0 };
+  updateVoiceChoice();
+  clearPreviousCaptureStatus();
+  void loadWorkspaceStyles(['capture-media.css']);
+  const withLive = liveAvailable() && $('#liveVoiceEnabled').checked;
+  const bridge = withLive ? createLiveCaptionBridge({ connect:createCaptionTransport({getIdentity: voiceIdentity}) }) : null;
+  const tick = () => {
+    const elapsed = session.elapsed + (session.started ? performance.now() - session.started : 0);
+    const seconds = Math.floor(elapsed / 1000);
+    timer.textContent = Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2,'0');
+  };
+  // Old servers have no workspace media drafts. Do not silently persist this
+  // tab's recording or opt it in to a file transcription when it is saved.
+  let scratch;
+  const drafts = { read: async () => scratch, save: async (_, value) => { scratch = value; } };
+  session.capture = createCaptureMedia({
+    getIdentity: voiceIdentity, request, drafts, liveCaptions: bridge, captureVoice: { root: live, available: () => withLive },
+    onChange: (items, details) => {
+      if (legacyVoice !== session) return;
+      if (details.pendingPermission) {
+        $('#captureStatus').textContent = 'Waiting for microphone access…';
+      } else if (details.recording) {
+        if (!session.clock) {
+          session.clock = setInterval(tick, 300);
+          companionPose('liveCaptureCompanion', 'listening', { motion:'once' });
+          $('#voiceButton').innerHTML = desktopIcon('stop',18);
+        }
+        if (details.paused && session.started) {
+          session.elapsed += performance.now() - session.started;
+          session.started = null;
+        }
+        if (!details.paused) session.started ??= performance.now();
+        session.state = details.paused ? 'paused' : 'recording';
+        tick();
+        pause.hidden = !window.MediaRecorder?.prototype?.pause;
+        pause.textContent = details.paused ? 'Resume recording' : 'Pause recording';
+        $('#captureStatus').textContent = details.paused ? 'Paused · Stop to review.' : 'Recording · microphone active. Stop to review before saving.';
+      } else if (items.length) {
+        if (!voiceBlob) {
+          session.state = 'inactive';
+          clearInterval(session.clock);
+          companionPose('liveCaptureCompanion', 'idle');
+          $('#voiceButton').innerHTML = desktopIcon('mic',18);
+          reviewVoice(items[0].blob);
+        }
+        const words = $('#voiceWords');
+        words.textContent = items[0].liveCaption || '';
+        words.hidden = !words.textContent;
+      } else {
+        discardVoice();
+        $('#captureStatus').textContent = details.status;
+      }
       composerControls?.update();
-    };
-    mediaRecorder.onerror = () => { companionPose('liveCaptureCompanion', 'idle'); mediaStream.getTracks().forEach(track => track.stop()); notice('Recording stopped unexpectedly. Check the preview before saving.'); };
-    mediaRecorder.start(1000); clearPreviousCaptureStatus(); companionPose('liveCaptureCompanion', 'listening', { motion: 'once' }); $('#voiceButton').textContent = 'Stop recording'; $('#saveCapture').disabled = true;
-    $('#captureStatus').textContent = 'Recording · microphone active. Stop to review before saving.';
-    composerControls?.update();
-  } catch { notice('Microphone access did not start. You can write a note instead.'); }
+    },
+  });
+  pause.onclick = () => session.capture.togglePause();
+  cancel.onclick = () => session.capture.cancelRecording();
+  void session.capture.startRecording({audioOnly:!withLive});
+}
+function reviewVoice(blob) {
+  voiceBlob = blob;
+  voiceURL = URL.createObjectURL(voiceBlob);
+  $('#voicePreview').innerHTML = '<div id="voiceWords" aria-label="Live transcript preview" dir="auto" hidden></div><audio controls aria-label="Recorded original audio"></audio><a id="downloadVoice" download="voice-note.webm">Download original audio</a><button type="button" id="discardVoice" class="quiet-button">Discard recording</button><button type="button" id="transcribeVoice" class="quiet-button" aria-describedby="transcriptionScope">Create transcript</button><p id="transcriptionScope" class="muted">Create transcript uploads this audio for transcription. The original is retained.</p><p id="transcriptStatus" class="muted" role="status"></p>';
+  $('#voicePreview audio').src = voiceURL;
+  $('#discardVoice').onclick = discardVoice;
+  $('#downloadVoice').href = voiceURL;
+  $('#downloadVoice').download = 'voice-note.' + (voiceBlob.type.includes('mp4') ? 'm4a' : 'webm');
+  if(state.config?.capabilities?.voice_jobs===true)$('#transcriptionScope').textContent='Transcription starts after this recording is saved as a note. The original audio is retained.';
+  $('#transcribeVoice').onclick = transcribeVoice;
+  $('#captureStatus').textContent = 'Original audio · not saved. Save keeps its original bytes on this device before upload.';
 }
 function discardVoice() {
   companionPose('liveCaptureCompanion', 'idle');
-  if (mediaRecorder?.state === 'recording') { mediaRecorder.onstop = null; mediaRecorder.stop(); }
-  mediaStream?.getTracks().forEach(track => track.stop());
+  const session = legacyVoice;
+  legacyVoice = null;
+  if (session) {
+    clearInterval(session.clock);
+    session.capture.dispose();
+    if ($('#captureStatus') && !state.saving) $('#captureStatus').textContent = '';
+    if ($('#voiceButton')) $('#voiceButton').innerHTML = desktopIcon('mic',18);
+  }
   if (voiceURL) URL.revokeObjectURL(voiceURL);
-  voiceBlob = null; voiceURL = null; voiceChunks = []; voiceDerived = null;
+  voiceBlob = null; voiceURL = null; voiceDerived = null;
   if ($('#voicePreview')) { $('#voicePreview').replaceChildren(); $('#voicePreview').hidden = true; }
+  updateVoiceChoice();
   composerControls?.update();
 }
 async function transcribeVoice() {
@@ -1916,6 +2007,6 @@ window.addEventListener('offline', () => { updateOutboxConnectivity(); startPoll
 window.addEventListener('online', () => { updateOutboxConnectivity(); if (bootNeedsRetry && !pendingAuthAttempt) { boot(); return; } retryWorkspaceConfiguration(); startPolling(); setStatus(); refresh({ silent: true }); });
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && bootNeedsRetry && !pendingAuthAttempt) { boot(); return; } startPolling(); if (document.visibilityState === 'visible') refresh({ silent: true }); });
 window.addEventListener('beforeunload', event => {
-  if ($('#captureInput')?.value || $('#chatInput')?.value || selectedMedia.length || voiceBlob || mediaRecorder?.state === 'recording' || state.saving || state.sending) { event.preventDefault(); event.returnValue = ''; }
+  if ($('#captureInput')?.value || $('#chatInput')?.value || selectedMedia.length || voiceBlob || legacyVoice || state.saving || state.sending) { event.preventDefault(); event.returnValue = ''; }
 });
 await boot();

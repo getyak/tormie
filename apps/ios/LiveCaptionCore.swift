@@ -3,6 +3,17 @@ import Foundation
 enum LiveCaptionError: Error { case unavailable, invalidResponse, backlog }
 
 enum LiveCaptionWindow {
+  /// A partial is a replacement for the current phrase. Only a final phrase
+  /// advances the stable prefix (including the recognizer's own spacing).
+  struct Dictation {
+    private(set) var confirmed = ""
+    mutating func update(_ words: String, final: Bool) -> String {
+      let result = confirmed + words
+      if final { confirmed = result }
+      return result
+    }
+  }
+
   static func continued(prefix: String, stream: String) -> String {
     if prefix.isEmpty { return stream }
     if stream.isEmpty { return prefix }
@@ -23,17 +34,19 @@ final class LivePCMQueue: @unchecked Sendable {
   private let capacity: Int
   private var bytesBeforeSending: Int
   private var ended = false
+  private var sealed = false
   private var overflow = false
   var isClosed: Bool { lock.withLock { ended } }
+  var isDrained: Bool { lock.withLock { sealed && bytes.isEmpty } }
   var overflowed: Bool { lock.withLock { overflow } }
   var catchingUp: Bool { lock.withLock { capacity > 96000 && bytesBeforeSending == 0 && bytes.count >= Self.packetBytes * 2 } }
-  init(initialDelaySeconds: Int = 0) {
+  init(initialDelaySeconds: Int = 0, capacitySeconds: Int = 3) {
     bytesBeforeSending = initialDelaySeconds * 32000
-    capacity = 96000 + bytesBeforeSending
+    capacity = max(1, min(12, capacitySeconds)) * 32000 + bytesBeforeSending
   }
   func append(_ data: Data) {
     lock.withLock {
-      guard !ended else { return }
+      guard !ended, !sealed else { return }
       guard data.count % 2 == 0, bytes.count + data.count <= capacity else {
         overflow = true; ended = true; bytes.removeAll(); return
       }
@@ -43,10 +56,13 @@ final class LivePCMQueue: @unchecked Sendable {
   }
   func take() -> Data? {
     lock.withLock {
-      guard !ended, bytesBeforeSending == 0, bytes.count >= Self.packetBytes else { return nil }
-      let packet = Data(bytes.prefix(Self.packetBytes)); bytes.removeFirst(Self.packetBytes); return packet
+      guard !ended, bytesBeforeSending == 0, bytes.count >= Self.packetBytes || (sealed && !bytes.isEmpty) else { return nil }
+      let packet = Data(bytes.prefix(Self.packetBytes)); bytes.removeFirst(packet.count); return packet
     }
   }
+  /// Local dictation may finish reading a short last packet. Never bypass the
+  /// initial delay of a network queue or change the immediate cancel path.
+  func finishInput() { lock.withLock { sealed = true } }
   func close() { lock.withLock { ended = true; bytes.removeAll() } }
 }
 

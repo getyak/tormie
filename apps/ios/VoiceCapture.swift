@@ -13,6 +13,9 @@ import Observation
   var error: String?
   var startedAt: Date?
   var liveTranscript = ""
+  let devicePreview = DeviceCaptionPreview()
+  private(set) var devicePreviewEnabled = DeviceCaptionPreview.enabled
+  var visiblePreview: String { LiveCaptionWindow.continued(prefix: liveTranscript, stream: devicePreview.text) }
   var duration = 0.0
   var speechNotice: String?
   var liveCaptions = UserDefaults.standard.object(forKey: "tormie.voice.live-captions.doubao") as? Bool ?? true
@@ -53,9 +56,12 @@ import Observation
       liveTranscript = ""; speechNotice = nil
     }
     captionClient = client; liveCaptionsAvailable = available
-    if !available { stopLiveCaptions() }
+    if !available {
+      stopLiveCaptions()
+      if wasAvailable { resumeDevicePreviewIfNeeded() }
+    }
     else if !wasAvailable, liveCaptions, recording { startLiveCaptions() }
-    reload()
+    if !recording { reload() }
   }
   func reload() {
     guard let identity else {
@@ -113,25 +119,17 @@ import Observation
       NotificationCenter.default.post(name: .tormiePauseChatAudio, object: nil)
       try AVAudioSession.sharedInstance().setCategory(.record, mode: .measurement)
       try AVAudioSession.sharedInstance().setActive(true)
-      let next = AVAudioEngine()
-      let input = next.inputNode
-      let format = input.outputFormat(forBus: 0)
-      guard format.sampleRate > 0, format.channelCount > 0 else { throw WorkspaceError.storage }
-      let file = try AVAudioFile(forWriting: url, settings: [
-        AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: format.sampleRate,
-        AVNumberOfChannelsKey: format.channelCount, AVEncoderAudioQualityKey: AVAudioQuality.high.rawValue
-      ], commonFormat: format.commonFormat, interleaved: format.isInterleaved)
-      let writer = VoiceAudioSink(file: file)
-      input.installTap(onBus: 0, bufferSize: 1024, format: format) { buffer, _ in writer.append(buffer) }
-      next.prepare()
-      do { try next.start() } catch { input.removeTap(onBus: 0); throw error }
+      let (next, writer) = try VoiceAudioSink.start(at: url)
       engine = next; sink = writer
       selectedID = draft.id
       startedAt = Date()
       recording = true
       drafts.insert(draft, at: 0)
       FinishedVoiceRecording.prepareOnDeviceModel()
-      if liveCaptions, liveCaptionsAvailable { startLiveCaptions() }
+      devicePreviewEnabled = DeviceCaptionPreview.enabled
+      liveCaptions = UserDefaults.standard.object(forKey: "tormie.voice.live-captions.doubao") as? Bool ?? true
+      if devicePreviewEnabled { devicePreview.start(sink: writer, format: next.inputNode.outputFormat(forBus: 0)) }
+      if liveCaptions, liveCaptionsAvailable { startLiveCaptions(atBeginning: true) }
     } catch {
       try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
       self.error = "Recording did not start. Existing originals remain available below."
@@ -143,6 +141,8 @@ import Observation
     if let lease = microphoneLease { CaptureMicrophoneGate.release(lease); microphoneLease = nil }
     startAttempt.invalidate()
     starting = false
+    liveTranscript = visiblePreview
+    devicePreview.stop()
     stopLiveCaptions()
     guard let engine else { return }
     engine.stop(); engine.inputNode.removeTap(onBus: 0)
@@ -203,12 +203,27 @@ import Observation
       self.error = "The empty recording couldn’t be cleared. It remains on this device."
     }
   }
+  func setDevicePreview(_ enabled: Bool) {
+    devicePreviewEnabled = enabled
+    UserDefaults.standard.set(enabled, forKey: "tormie.voice.device-preview")
+    if enabled, recording, let engine, let sink {
+      devicePreview.start(sink: sink, format: engine.inputNode.outputFormat(forBus: 0))
+    } else { devicePreview.stop() }
+  }
   func setLiveCaptions(_ enabled: Bool) {
     liveCaptions = enabled
     // Previous device-only caption consent does not authorize cloud streaming.
+    UserDefaults.standard.set(devicePreviewEnabled, forKey: "tormie.voice.device-preview")
     UserDefaults.standard.set(enabled, forKey: "tormie.voice.live-captions.doubao")
     if enabled, recording, liveCaptionsAvailable { startLiveCaptions() }
-    else { stopLiveCaptions(); speechNotice = nil }
+    else {
+      stopLiveCaptions(); speechNotice = nil
+      resumeDevicePreviewIfNeeded()
+    }
+  }
+  private func resumeDevicePreviewIfNeeded() {
+    guard devicePreviewEnabled, devicePreview.text.isEmpty, recording, let engine, let sink else { return }
+    devicePreview.start(sink: sink, format: engine.inputNode.outputFormat(forBus: 0))
   }
   func retryLiveCaptions() {
     guard recording, liveCaptions, liveCaptionsAvailable else { return }
@@ -218,12 +233,18 @@ import Observation
     captionAttempt = nil; captionTask?.cancel(); captionTask = nil
     captionSession?.cancel(); captionSession = nil; sink?.endCaptions()
   }
-  private func startLiveCaptions() {
+  private func startLiveCaptions(atBeginning: Bool = false) {
     stopLiveCaptions()
     guard liveCaptionsAvailable, let client = captionClient, let owner = identity,
       let engine, let sink, let recordingID = selectedID else { return }
     let attempt = UUID()
     let buffer = LivePCMQueue(initialDelaySeconds: FinishedVoiceRecording.minimumDurationWithoutText)
+    // A retry begins at the current microphone position. Preserve prior
+    // phrases, but let the first full cloud result replace its local preview.
+    if !atBeginning, devicePreviewEnabled {
+      liveTranscript = visiblePreview
+      devicePreview.start(sink: sink, format: engine.inputNode.outputFormat(forBus: 0))
+    }
     let prefix = liveTranscript
     captionSequence += 1
     captionAttempt = attempt; speechNotice = nil
@@ -239,6 +260,8 @@ import Observation
             Task { @MainActor in
               guard let self, self.captionAttempt == attempt, self.identity == owner,
                 self.selectedID == recordingID, self.recording else { return }
+              guard !words.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+              self.devicePreview.stop()
               self.liveTranscript = LiveCaptionWindow.continued(prefix: prefix, stream: words)
             }
           }
@@ -248,7 +271,10 @@ import Observation
           if self.sink?.failed == true {
             self.error = "Recording couldn’t be saved fully. Stop to review the audio kept on this device."
             self.speechNotice = self.error
-          } else { self.speechNotice = "Live captions paused. Audio is still recording." }
+          } else {
+            self.speechNotice = "Doubao paused. Audio is still recording."
+            self.resumeDevicePreviewIfNeeded()
+          }
           self.sink?.endCaptions(); session.cancel()
         }
       }
