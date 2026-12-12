@@ -5,6 +5,11 @@
 @import url('/desktop-tags.css');
 @import url('/desktop-surface.css');
 @import url('/writing-editor.css');
+:is(#app,#application).common-desktop-root .record-work{margin-top:16px;padding:10px 0 2px 14px;border-left:2px solid #dce4d8}
+:is(#app,#application).common-desktop-root .record-work>button{display:block;width:100%;padding:0;border:0;background:transparent;text-align:left;color:var(--desktop-ink);font:inherit;line-height:1.5;cursor:pointer}
+:is(#app,#application).common-desktop-root .record-work small{color:var(--desktop-muted);font-size:12px}
+:is(#app,#application).common-desktop-root .record-work p{margin:6px 0;overflow-wrap:anywhere}
+:is(#app,#application).common-desktop-root .record-work button>span{color:#455e40;font-size:12px}
 .shell[data-sidebar-state=rail] #sidebar-nav-conversation{display:none}
 :is(#app,#application).common-desktop-root .shell[data-sidebar-mode=drawer][data-sidebar-state=open]>.sidebar,
 :is(#app,#application).common-desktop-root .shell[data-sidebar-state=peek]>.sidebar{z-index:50}
@@ -30,3 +35,16 @@
 :is(#app,#application).common-desktop-root .desktop-capture-recipient{display:flex;align-items:center;gap:4px}
 :is(#app,#application).common-desktop-root .desktop-capture-recipient select{width:140px;min-width:0}
 @media(max-width:700px){:is(#app,#application).common-desktop-root .desktop-capture-recipient>span{display:none}}
+
+/* Keep the shared Mac/Web rail contained after all surface styles load. */
+:is(#app,#application).common-desktop-root .shell[data-sidebar-state=rail] .account-row-copy,
+:is(#app,#application).common-desktop-root .shell[data-sidebar-state=rail] .account-caret,
+:is(#app,#application).common-desktop-root .shell[data-sidebar-state=rail] .desktop-more>summary>span{display:none}
+:is(#app,#application).common-desktop-root .shell[data-sidebar-state=rail] .sidebar-bottom{padding:3px;background:transparent}
+:is(#app,#application).common-desktop-root .shell[data-sidebar-state=rail] .account-row{justify-content:center;padding:6px 0;gap:0;overflow:hidden}
+:is(#app,#application).common-desktop-root .shell[data-sidebar-state=rail] .desktop-more>summary{justify-content:center;padding:10px 4px;gap:0}
+:is(#app,#application).common-desktop-root .desktop-more>div{position:fixed;z-index:70;display:grid;gap:2px;padding:6px;overflow:auto;overscroll-behavior:contain;background:#fff;border:1px solid #e3e8e3;border-radius:10px;box-shadow:0 8px 28px #17251a1a}
+:is(#app,#application).common-desktop-root .desktop-more:not([open])>div{display:none}
+:is(#app,#application).common-desktop-root .desktop-more [role=menuitem]{min-height:36px;border-radius:6px;font-size:13px;white-space:nowrap}
+:is(#app,#application).common-desktop-root .desktop-more [role=menuitem]:is(:hover,:focus-visible){background:#eef3ef}
+:is(#app,#application).common-desktop-root .shell>.sidebar:has(.desktop-more[open]){z-index:60}

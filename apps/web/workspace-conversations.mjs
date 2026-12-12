@@ -84,10 +84,10 @@ export function createConversationWorkspace(options) {
       select.value=filter;select.onchange=()=>{filter=select.value;list().catch(error=>{if(live(serial))status.textContent=error.message;});};
       for(const child of [...directory.children])if(child!==retainedForm&&child!==retainedSelect)child.remove();
       if(!retainedForm)directory.append(form);if(!retainedSelect)directory.append(select);directory.append(button('New topic',()=>pickSources(true)));
-      if(!search && filter==='All')directory.append(button('With Tormie',()=>choose(null)));
+      if(!search && filter==='All'){const daily=button('With Tormie',()=>choose(null));daily.setAttribute('aria-current',target?.kind==='daily'?'page':'false');directory.append(daily);}
     }
     directory.querySelector('[data-more]')?.remove();
-    for(const row of result.conversations.filter(row=>!row.is_primary || search || filter!=='All'))directory.append(button(row.is_primary?'With Tormie':row.title,()=>choose(row)));
+    for(const row of result.conversations.filter(row=>!row.is_primary || search || filter!=='All')){const item=button(row.is_primary?'With Tormie':row.title,()=>choose(row));item.title=row.title;item.setAttribute('aria-current',row.id===target?.conversationID?'page':'false');directory.append(item);}
     const workRows=result.note_work.filter(row=>filter==='Active'?row.status!=='failed':['failed','awaiting_approval'].includes(row.status));
     if(!more && ['Needs attention','Active'].includes(filter) && workRows.length){
       directory.append(element('h3','Note work'));
@@ -161,10 +161,13 @@ export function createConversationWorkspace(options) {
       }
       pages.replaceChildren();if(next_cursor)pages.append(button('More notes',()=>load(next_cursor)));
     }
-    form.append(query,button('Find notes',()=>{queryText=query.value;return load();}),choices,pages);
+    const searchNotes=()=>{queryText=query.value;return load();};
+    const noteFields=element(topic?'details':'div');
+    if(topic){noteFields.className='topic-optional-notes';noteFields.append(element('summary','Add notes (optional)'));noteFields.addEventListener('toggle',()=>{if(noteFields.open&&!noteFields.dataset.loaded){noteFields.dataset.loaded='true';void load().catch(error=>{delete noteFields.dataset.loaded;if(live(token))status.textContent=error.message;});}});}
+    noteFields.append(query,button('Find notes',searchNotes),choices,pages);form.append(noteFields);
     const key=crypto.randomUUID();
-    form.onsubmit=e=>e.preventDefault();
-    form.append(button(topic?'Discuss together':'Add selected',async()=>{
+    form.onsubmit=e=>{e.preventDefault();if(document.activeElement===query)void searchNotes().catch(error=>{if(live(token))status.textContent=error.message;});else start.click();};
+    const start=button(topic?'Start topic':'Add selected',async()=>{
       const refs=[...picked.values()];
       if(topic){
         if(!name.value.trim())throw new Error('Enter a topic title.');
@@ -173,8 +176,9 @@ export function createConversationWorkspace(options) {
       }
       else if(target.conversationID || selection.topic)await editSelection([...(context?.sources||[]),...refs]);
       else {for(const ref of refs)await chat.reference(ref,{identity:owner});panel.replaceChildren();}
-    }));
-    shelf.open=false;showPanel(element('h3',topic?'New topic':'Select notes'),form);await load();
+    });form.append(start);
+    form.addEventListener('keydown',event=>{if(event.key!=='Enter'||event.isComposing||event.keyCode===229||![name,query].includes(event.target))return;event.preventDefault();if(event.target===name)start.click();else void searchNotes().catch(error=>{if(live(token))status.textContent=error.message;});});
+    shelf.open=false;showPanel(element('h3',topic?'New topic':'Select notes'),form);(topic?name:query).focus();if(!topic)await load();
   }
   async function inspectResult(message) {
     const cid=message.conversation_id || target?.conversationID;
