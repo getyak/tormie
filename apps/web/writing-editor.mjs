@@ -58,7 +58,7 @@ function returnAtListEnd(root, vditor, event) {
 }
 
 // One editor per account epoch. Application renders move this node, not its document.
-export function createCaptureEditor({ owner, change, save, modeChanged, authored = () => {}, inputID = 'capture', accessibilityName = 'New record', highlightTags = false }) {
+export function createCaptureEditor({ owner, change, save, modeChanged, authored = () => {}, inputID = 'capture', accessibilityName = 'New record', highlightTags = false, placeholder = capturePlaceholder }) {
   let session, tagCatalog = [];
   const owned = current => session === current && current.key === owner()?.key && current.generation === owner()?.generation;
   const editable = current => current?.live?.vditor?.ir?.element;
@@ -165,7 +165,7 @@ export function createCaptureEditor({ owner, change, save, modeChanged, authored
     const hadFocus = document.activeElement === current.raw;
     current.raw.hidden = true; current.surface.hidden = false;
     const input = editable(current); input.setAttribute('aria-label', accessibilityName); input.setAttribute('role', 'textbox'); input.setAttribute('aria-multiline', 'true');
-    input.setAttribute('aria-placeholder', capturePlaceholder);
+    input.setAttribute('aria-placeholder', placeholder);
     syncEmptyLine(current);
     // Vditor can clear the editor root after its input callback on last-character
     // deletion. Observe direct children to catch that transition without watching
@@ -191,7 +191,7 @@ export function createCaptureEditor({ owner, change, save, modeChanged, authored
     if (!session) {
       const host = document.createElement('div'); host.className = 'capture-editor';
       const raw = document.createElement('textarea'); raw.id = inputID; raw.setAttribute('aria-label', accessibilityName + ' Markdown source');
-      raw.placeholder = capturePlaceholder; raw.spellcheck = true; raw.value = value;
+      raw.placeholder = placeholder; raw.spellcheck = true; raw.value = value;
       const surface = document.createElement('div'); surface.className = 'capture-live';
       host.append(raw, surface);
       const current = session = { ...identity, host, raw, surface, value, source: true, ready: false, updating: false };
