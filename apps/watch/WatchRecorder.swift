@@ -119,10 +119,10 @@ import WatchKit
   }
   func accountWillChange() {
     saved = nil; error = nil; onStopping?()
-    if policy.phase == .preparing { policy.reset(); return }
+    if policy.phase == .preparing || policy.phase == .saved { policy.reset(); return }
     if policy.phase == .recording { Task { await finish(interrupted: true) } }
   }
-  func backgrounded() {
+  func cancelPreparation() {
     // Leaving during the permission prompt cancels preparation. An explicit,
     // already-running audio session retains its original recording lifecycle.
     if policy.phase == .preparing { policy.reset() }

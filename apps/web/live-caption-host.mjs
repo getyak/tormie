@@ -17,6 +17,7 @@ export function createCaptionTransport({getIdentity,path='/api/v1/voice/live'}={
     socket.addEventListener('close',()=>{if(current()&&!finished)onEvent({type:'error',message:'Live text stopped. Your original recording is kept.'});signal?.removeEventListener('abort',cancel);});
     await new Promise((resolve,reject)=>{socket.addEventListener('open',()=>{if(current())resolve();else{cancel();reject(new Error('The account changed.'));}},{once:true});socket.addEventListener('error',()=>{cancel();reject(new Error('Live text could not connect. Your original recording is kept.'));},{once:true});});
     return {
+      drainsFinal:true,
       sendPCM(bytes){if(!current()||socket.readyState!==WebSocket.OPEN||socket.bufferedAmount>64000){cancel();throw new Error('Live text paused. Your original recording is kept.');}socket.send(bytes);},
       finish(){if(current()&&socket.readyState===WebSocket.OPEN){finished=true;socket.send(JSON.stringify({type:'finish'}));}},
       cancel,

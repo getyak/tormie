@@ -51,6 +51,12 @@ import XCTest
     finish.tap()
     XCTAssertTrue(app.staticTexts["Saved on Watch"].waitForExistence(timeout: 5))
     XCTAssertTrue(app.buttons["watch-record-again"].exists)
+    let review = app.buttons["watch-review-saved"]
+    XCTAssertTrue(review.waitForExistence(timeout: 5) && review.isHittable)
+    XCTAssertTrue(review.label.contains("Text queued"))
+    XCTAssertGreaterThanOrEqual(review.frame.height, 44)
+    XCTAssertLessThanOrEqual(review.frame.maxY, app.buttons["watch-record-again"].frame.minY - 2)
+    capture("watch-saved-text-queued")
   }
   func test04PausedLargeTextKeepsFinishAvailable() {
     app.launchArguments = ["--fixture", "--paused", "--large"]; app.launch()
@@ -66,6 +72,10 @@ import XCTest
     XCTAssertGreaterThanOrEqual(retry.frame.height, 44)
     XCTAssertLessThanOrEqual(retry.frame.maxY, finish.frame.minY - 2)
     capture("watch-large-live-paused")
+    let before = finish.frame
+    retry.tap()
+    XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS '今天路过公园'")).firstMatch.waitForExistence(timeout: 5))
+    XCTAssertEqual(before.midY, finish.frame.midY, accuracy: 2)
     finish.tap(); XCTAssertTrue(app.buttons["watch-record-again"].waitForExistence(timeout: 5))
   }
 }

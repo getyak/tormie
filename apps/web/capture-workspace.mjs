@@ -58,6 +58,10 @@ export function createCaptureWorkspace({ root, request, getIdentity, drafts, sha
   for (const [label, kind] of [['Bold','bold'],['Heading','heading'],['List','list'],['Task','task'],['Quote','quote'],['Code','code'],['Table','table'],['Tag','tag']]) tools.append(button(label, () => { if (!identity) return; editor.insert(kind); authored(); }));
   tools.append(toggle);
   const mediaRoot = node('div'), actions = node('div','',{className:'capture-workspace-actions'});
+  const live = node('div', '', { className: 'capture-live-words', tabIndex: 0, hidden: true });
+  live.dataset.captureLiveWords = '';
+  live.setAttribute('role', 'region');
+  live.setAttribute('aria-label', 'Live transcript');
   const location = button('Location', addLocation, 'Add current location');
   const held = button('Hold to record', () => {}, 'Hold to record voice'); held.style.touchAction = 'none';
   let holding = false;
@@ -72,7 +76,7 @@ export function createCaptureWorkspace({ root, request, getIdentity, drafts, sha
   actions.append(location,held,feedbackLabel,save);
   const status = node('p','',{className:'capture-workspace-status'}); status.setAttribute('role','status');
   const queueRoot = node('div','',{className:'capture-workspace-pending'});
-  panel.append(header,tools,slot,mediaRoot,actions,status,queueRoot); root.replaceChildren(panel);
+  panel.append(header,tools,slot,live,mediaRoot,actions,status,queueRoot); root.replaceChildren(panel);
 
   function announce(value) { if (!disposed) status.textContent=value; }
   function controls() {
@@ -123,7 +127,9 @@ export function createCaptureWorkspace({ root, request, getIdentity, drafts, sha
     if(!bound){announce('Sign in before writing a note.');controls();return;}
     const generation=epoch;
     const bridge=liveCaptions?.connect ? createLiveCaptionBridge(liveCaptions) : liveCaptions;
-    media=createCaptureMedia({request,getIdentity,drafts,draftKey:MEDIA_DRAFT,deferTranscription:capabilities.voice_jobs===true,liveCaptions:bridge,exportFile:sharing?.exportFile,onChange:(_items,state)=>{if(owns(bound,generation)){mediaState=state;controls();}},onError:error=>{if(owns(bound,generation))announce(error.message);}});media.mount(mediaRoot);
+    const captureVoice = { root: live, available: () => capabilities.voice_jobs === true &&
+      (capabilities.voice === true || (typeof bridge === 'function' ? bridge() : bridge)?.enabled === true) };
+    media=createCaptureMedia({request,getIdentity,drafts,draftKey:MEDIA_DRAFT,deferTranscription:capabilities.voice_jobs===true,liveCaptions:bridge,captureVoice,exportFile:sharing?.exportFile,onChange:(_items,state)=>{if(owns(bound,generation)){mediaState=state;controls();}},onError:error=>{if(owns(bound,generation))announce(error.message);}});media.mount(mediaRoot);
     delivery=WorkspaceDelivery({request,getIdentity,drafts,onChange:event=>{
       if(!owns(bound,generation))return;
       if(event.type==='saved' && event.item?.kind==='record'){announce('Saved to your account.');onSaved(event.receipt,event.item);}

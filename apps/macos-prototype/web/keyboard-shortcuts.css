@@ -257,3 +257,10 @@
   .desktop-capture-submit:is(:hover, :has(button:focus-visible)) .capture-save-hint { transition-duration: 0s; }
 }
 #mac-shortcut-capture .keyboard-capture-status .keyboard-button { margin-left: 4px; }
+#mac-shortcut-capture .capture-live-words { order: 0; flex: none; }
+#mac-shortcut-capture .capture-footer { order: 1; }
+#mac-shortcut-capture .capture:has(.capture-live-words:not([hidden])) :is(.capture-editor > textarea,.capture-live .vditor-ir .vditor-reset) {
+  min-height: 28px !important;
+  max-height: 22dvh;
+}
+#mac-shortcut-capture:has(.capture-voice-slot[data-active]) .capture-media-tools { flex-wrap: nowrap; }
