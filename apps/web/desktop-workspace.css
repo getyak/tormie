@@ -240,6 +240,11 @@
   grid-template-rows:minmax(var(--discussion-notes-min-height,240px),1fr) minmax(240px,43%);
   overflow-y:auto;
 }
+/* Let a short phone fit the transcript, original audio and send row together.
+   Keep the usual split when the recording is removed or sent. */
+.workspace:not(.quick-note .workspace):has(> .records-pane:not([hidden])):has(> [data-card-discussion-slot] > [data-card-discussion-layout=stacked][open] :is(.capture-voice-slot[data-active], .capture-audio-draft)) {
+  grid-template-rows:minmax(0,1fr) max(43%,clamp(240px,65%,350px));
+}
 [data-card-discussion-slot]:has(> [data-card-discussion-layout=stacked][open]) {
   grid-area:2 / 1;
   border-inline-start:0;
