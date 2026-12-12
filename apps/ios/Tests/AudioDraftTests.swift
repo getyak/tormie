@@ -31,8 +31,17 @@ import Foundation
       "Recording manifest is durable and owner-bound before audio starts")
     let bytes = Data(repeating: 0x61, count: 256)
     try bytes.write(to: firstURL)
+    check(!first.allowsAutomaticTranscription(freshRecordingID: first.id),
+      "An unfinished original cannot use automatic transcription")
     try drafts.finish(identity: owner, id: first.id)
+    let ready = try drafts.load(identity: owner, id: first.id)
+    check(ready.allowsAutomaticTranscription(freshRecordingID: first.id),
+      "A just-finished recording can use the visible automatic transcription choice")
     let reopened = AudioDraftStore(root: root)
+    let recovered = try reopened.load(identity: owner, id: first.id)
+    check(!recovered.allowsAutomaticTranscription(freshRecordingID: nil)
+      && !recovered.allowsAutomaticTranscription(freshRecordingID: UUID()),
+      "Reopening an original does not use the automatic choice for new recordings")
     check(
       try reopened.recoverable(identity: owner).first?.id == first.id,
       "Reopening the same account finds the retained original")
@@ -61,6 +70,8 @@ import Foundation
       transcriptProvider: "synthetic-ASR")
     try drafts.keepPending(identity: owner, id: first.id, capture: pending)
     let retry = try reopened.load(identity: owner, id: first.id)
+    check(!retry.allowsAutomaticTranscription(freshRecordingID: first.id),
+      "A pending save keeps its frozen transcription choice")
     check(
       retry.pendingCapture?.id == first.id && retry.pendingCapture?.text == pending.text
         && retry.linkedRecordID == nil,

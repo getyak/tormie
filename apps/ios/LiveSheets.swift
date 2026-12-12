@@ -377,8 +377,9 @@ struct LiveCaptureSheet: View {
 }
 struct LiveVoiceSheet: View {
   @Bindable var store: WorkspaceStore
-  @State var capture = VoiceCapture()
-  var compactReview = false
+  @State private var capture: VoiceCapture
+  private let compactReview: Bool
+  @State private var freshRecordingID: UUID?
   @State private var recordingTask: Task<Void, Never>?
   @State private var showAllRecordings = false
   @State private var finishedInSheet = false
@@ -391,6 +392,14 @@ struct LiveVoiceSheet: View {
   @Environment(\.dismiss) private var dismiss
   @Environment(\.dynamicTypeSize) private var typeSize
   private var showingReview: Bool { (compactReview || finishedInSheet) && !showAllRecordings }
+
+  init(store: WorkspaceStore, capture: VoiceCapture? = nil, compactReview: Bool = false) {
+    let capture = capture ?? VoiceCapture()
+    self.store = store
+    self.compactReview = compactReview
+    _capture = State(initialValue: capture)
+    _freshRecordingID = State(initialValue: compactReview ? capture.selectedID : nil)
+  }
   var body: some View {
     NavigationStack {
       ScrollView {
@@ -484,7 +493,7 @@ struct LiveVoiceSheet: View {
         if showingReview {
           ToolbarItem(placement: .topBarLeading) {
             Menu {
-              Button("Recordings on this device", systemImage: "tray") { showAllRecordings = true }
+              Button("Recordings on this device", systemImage: "tray", action: openSavedRecordings)
               if let url = capture.savedURL {
                 ShareLink(item: url) { Label("Share original", systemImage: "square.and.arrow.up") }
               }
@@ -520,12 +529,20 @@ struct LiveVoiceSheet: View {
   private func finishRecording() {
     recordingTask?.cancel()
     recordingTask = Task {
+      guard capture.recording, let id = capture.selectedID else { return }
       saving = true
-      let id = capture.selectedID
       await capture.finish()
       saving = false
-      if capture.selectedID == id, capture.savedURL != nil { showAllRecordings = false; finishedInSheet = true }
+      if capture.selectedID == id, capture.savedURL != nil {
+        freshRecordingID = id
+        showAllRecordings = false
+        finishedInSheet = true
+      }
     }
+  }
+  private func openSavedRecordings() {
+    freshRecordingID = nil
+    showAllRecordings = true
   }
   private var completedRecording: some View {
     VStack(alignment: .leading, spacing: 16) {
@@ -539,12 +556,12 @@ struct LiveVoiceSheet: View {
             editing: $editingTranscript, transcribing: $transcribingDraft) {
               try capture.keepReviewedTranscript($0, draft: draft)
             }.id(draft.id)
-          if draft.reviewedTranscript == nil {
+          if draft.allowsAutomaticTranscription(freshRecordingID: freshRecordingID) {
             VoiceTranscriptionChoice(store: store, allowAuthorizedOffline: true)
           }
         }
         Button {
-          Task { await saveOriginal(draft, url: url) }
+          Task { await saveOriginal(draft.id) }
         } label: {
           HStack(spacing: 8) {
             if saving { ProgressView().tint(Color(.systemBackground)) }
@@ -561,7 +578,7 @@ struct LiveVoiceSheet: View {
       } else {
         WorkspaceStateView(kind: .error, title: "Recording couldn’t be opened",
           message: "Check the recordings saved on this device.", compact: true,
-          actionTitle: "Saved recordings", action: { showAllRecordings = true })
+          actionTitle: "Saved recordings", action: openSavedRecordings)
       }
       if let error = error ?? capture.error {
         Text(error).font(.footnote).foregroundStyle(.red)
@@ -587,9 +604,11 @@ struct LiveVoiceSheet: View {
     // Reopening it never grants permission to invoke ASR again.
     await queueCompleted(transcribe: draft.pendingCapture == nil)
   }
-  private func saveOriginal(_ draft: AudioDraft, url _: URL) async {
-    guard capture.selected?.id == draft.id else { return }
-    await queueCompleted(transcribe: store.shouldTranscribeNewVoice)
+  private func saveOriginal(_ id: UUID) async {
+    guard let draft = capture.selected, draft.id == id else { return }
+    let transcribe = draft.allowsAutomaticTranscription(freshRecordingID: freshRecordingID)
+      && store.shouldTranscribeNewVoice
+    await queueCompleted(transcribe: transcribe)
   }
 
 }

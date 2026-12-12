@@ -10,6 +10,10 @@ struct AudioDraft: Codable, Identifiable, Sendable {
   var linkedRecordID: String?
   var transcript: String? = nil
   var reviewedTranscript: String? = nil
+
+  func allowsAutomaticTranscription(freshRecordingID: UUID?) -> Bool {
+    id == freshRecordingID && phase == "ready" && pendingCapture == nil && reviewedTranscript == nil
+  }
 }
 enum AudioDraftError: LocalizedError {
   case wrongOwner, invalidManifest, pendingMismatch, missingAudio
