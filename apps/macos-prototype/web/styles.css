@@ -1055,3 +1055,82 @@ html.native #app.common-desktop-root .shell.quick-note .mac-composer-close { dis
   padding: 11px;
   box-shadow: none;
 }
+
+/* The host owns appearance for the shared dialogs appended to the document. */
+@media (prefers-color-scheme: dark) {
+  :root [data-workspace-navigation="host"] {
+    &[data-workspace-kind="settings"], & .conversation-directory {
+      color-scheme: dark;
+      border-color: var(--mac-line);
+      background: var(--mac-paper);
+      color: var(--mac-ink);
+    }
+
+    & .account-conversation.desktop-chat :is(.conversation-draft-recovery, .conversation-attachment-panel) {
+      --surface: var(--mac-paper);
+      --muted: var(--mac-secondary);
+      --action: var(--mac-accent-ink);
+      --action-surface: var(--mac-control);
+      color: var(--conversation-ink);
+      background: var(--conversation-incoming);
+    }
+    & .account-conversation.desktop-chat :is(.conversation-vision-option, .conversation-send-options small, .conversation-status:not([data-error="true"])) { color: var(--mac-secondary); }
+    & .account-conversation.desktop-chat .conversation-status[data-error="true"] { color: var(--mac-failed-send-action); }
+    & [data-chat-page] .account-conversation-heading :is(button, summary),
+    & [data-chat-page] .conversation-directory :is(button, summary) {
+      background: transparent;
+      color: var(--mac-ink);
+    }
+    & [data-chat-page] .conversation-directory :is(select, input),
+    & [data-chat-page] .conversation-directory button:hover,
+    & [data-chat-page] .account-conversation-heading button:hover {
+      background: var(--mac-control);
+      border-color: var(--mac-line);
+      color: var(--mac-ink);
+    }
+    & [data-chat-page] .conversation-directory :is(.side-chats-create, [aria-current="page"], [aria-pressed="true"]) {
+      color: var(--mac-accent-ink);
+      background: var(--mac-accent-wash);
+    }
+    & [data-chat-page] .conversation-directory input::placeholder { color: var(--mac-secondary); opacity: 1; }
+    & [data-chat-page] .conversation-directory :focus-visible { outline-color: var(--mac-focus); }
+
+    &[data-workspace-kind="settings"] {
+      & :is(.desktop-workspace-heading, .as-nav) { background: var(--mac-sidebar); }
+      & :is([data-workspace-close], .as-nav button) { color: var(--mac-secondary); }
+      & .as-nav button[aria-current="page"] { color: var(--mac-ink); background: var(--mac-selected); }
+      & :focus-visible { outline-color: var(--mac-focus); }
+      & .account-settings {
+        --as-ink: var(--mac-ink);
+        --as-muted: var(--mac-secondary);
+        --as-line: var(--mac-line);
+        --as-field: var(--mac-canvas);
+        --as-danger: var(--mac-failed-send-action);
+        background: var(--mac-paper);
+        color: var(--as-ink);
+        & :is(.as-field, .as-password-form label, .as-disclosure h3, .as-disclosure summary, .ad-history h3, .ad-toolbar strong) { color: var(--as-ink); }
+        & :is(.as-group h3, .as-value, .as-disclosure p, .as-help-links span, .ad-activity, .ad-explanation, .ad-login-time, .ad-empty, .ad-history-description, .ad-toolbar p, .ad-updated, .ad-identity p, .ad-current-action, .ad-history header > span, .ad-history-row p, .ad-history-row > time, .ad-history details) { color: var(--as-muted); }
+        & :is(.as-avatar, .ad-icon, .ad-current-label, .as-profile .as-verified, .as-provider, .as-status:not(.as-error), a, .ad-online) { color: var(--mac-accent-ink); }
+        & :is(.as-avatar, .ad-icon, .ad-current-label) { background: var(--mac-accent-wash); }
+        & :is(.as-disclosure > div, .as-loading span, .as-password-form input, .as-field input, select) {
+          background: var(--mac-control);
+          color: var(--as-ink);
+          border-color: var(--as-line);
+        }
+        & button:not(.as-nav button, .as-primary, .as-destructive, .as-text-danger, .ad-confirm-action) {
+          color: var(--as-ink);
+          border-color: var(--as-line);
+          background: var(--mac-control);
+          box-shadow: none;
+        }
+        & button:enabled:hover:not(.as-primary, .as-destructive, .as-text-danger) { background: var(--mac-press); }
+        & button:disabled { opacity: .64; }
+        & :is(.as-destructive:enabled, .ad-confirm-action) { background: #993e38; color: white; border-color: transparent; }
+        & :is(.as-error, .as-inline-error, .as-delete-mark, .ad-error, .as-text-danger) { color: var(--as-danger); }
+        & :is(.as-inline-error, .as-delete-mark, .as-text-danger:hover) { background: var(--mac-failed-send-bg); }
+        & :is(.ad-devices, .ad-device, .ad-history-row, .ad-other-sessions) { border-color: var(--as-line); }
+        & :is(.as-delete-dialog, .ad-confirm) { background: var(--mac-paper); color: var(--mac-ink); border-color: var(--mac-line); }
+      }
+    }
+  }
+}

@@ -954,7 +954,7 @@
   background: var(--conversation-incoming);
   box-shadow: none;
 }
-.account-conversation.desktop-chat :focus-visible { outline-color: var(--conversation-action); }
+.account-conversation.desktop-chat :focus-visible { outline-color: var(--mac-focus, var(--conversation-action)); }
 .account-conversation.desktop-chat .chat-date::before,
 .account-conversation.desktop-chat .chat-date::after { display: none; }
 .account-conversation.desktop-chat .conversation-messages { gap: 16px; }
@@ -1002,7 +1002,7 @@
   box-shadow: none;
 }
 .account-conversation.desktop-chat .conversation-fields:focus-within {
-  border-color: color-mix(in srgb, var(--conversation-action) 52%, var(--conversation-line));
+  border-color: var(--mac-focus, #668971);
   box-shadow: none;
 }
 .account-conversation.desktop-chat .conversation-composer textarea {

@@ -710,7 +710,9 @@ export function createAccountConversation({ root, request, readLocalChat, getIde
     ui.emojiToggle=button('Emoji',event=>{
       if(!current())return;
       setEmojiOpen(ui.emoji.hidden);
-      if(!ui.emoji.hidden && event.detail===0)ui.emoji.firstElementChild?.focus();
+      if(ui.emoji.hidden)return;
+      if(event.detail===0)ui.emoji.firstElementChild?.focus();
+      else if(!ui.form.contains(document.activeElement))ui.emojiToggle.focus({preventScroll:true});
     });
     iconControl(ui.emojiToggle,'smile','Emoji');
     ui.emoji = node('div',undefined,'conversation-emoji');ui.emoji.hidden=true;ui.emoji.setAttribute('aria-label','Insert emoji');
@@ -725,8 +727,10 @@ export function createAccountConversation({ root, request, readLocalChat, getIde
         event.preventDefault();event.stopPropagation();
         setEmojiOpen(false);
         ui.emojiToggle.focus();
-      }else if(ui.attachments.open && !captureBusy){
+      }else if(ui.attachments.open){
         event.preventDefault();event.stopPropagation();
+        // Dismissing a tool must not navigate away or interrupt a recording.
+        if(captureBusy)return;
         ui.attachments.open=false;
         ui.attachmentsLabel.focus();
       }

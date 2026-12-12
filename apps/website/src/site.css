@@ -1409,9 +1409,6 @@ em {
     padding: 13px 17px;
     gap: 12px;
   }
-  .email-field button > span:first-child {
-    font-size: 10px;
-  }
   .footer > div {
     gap: 18px;
   }

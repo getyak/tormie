@@ -1074,6 +1074,17 @@ test('pending recording blocks Send and keyboard submission without dropping the
   Object.defineProperty(navigator,'mediaDevices',{configurable:true,value:{getUserMedia:async()=>destination.stream}});
  });
  await page.getByLabel('Attachments',{exact:true}).click();await page.getByRole('button',{name:'Record voice',exact:true}).click();await page.getByRole('button',{name:'Finish recording',exact:true}).waitFor();
+ const recordControl=page.getByRole('button',{name:'Finish recording',exact:true});
+ const escaped=await recordControl.evaluate(button=>{
+   let bubbled=false;
+   const onKey=()=>{bubbled=true;};
+   document.addEventListener('keydown',onKey);
+   const prevented=!button.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));
+   document.removeEventListener('keydown',onKey);
+   return {bubbled,prevented};
+ });
+ assert.deepEqual(escaped,{bubbled:false,prevented:true},'Escape cannot reach the outer dialog while recording');
+ assert.equal(await recordControl.isVisible(),true);
  await page.getByRole('textbox',{name:'Message',exact:true}).fill('Synthetic words while recording');assert.equal(await page.getByRole('button',{name:'Send',exact:true}).isDisabled(),true);
  await page.getByRole('textbox',{name:'Message',exact:true}).press('Enter');await page.getByRole('textbox',{name:'Message',exact:true}).press('Control+Enter');assert.equal(await page.evaluate(()=>calls.filter(call=>call.path==='/messages').length),0);
  try{await page.waitForFunction(()=>syntheticRecordedChunks.some(chunk=>chunk.size>0),null,{timeout:8000});}
