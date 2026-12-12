@@ -23,6 +23,7 @@
     "test:ios": "bash apps/ios/test.sh",
     "build:ios": "bash apps/ios/build.sh",
     "test:contracts": "python3 contracts/verify.py",
+    "i18n:inventory": "node scripts/i18n-inventory.mjs",
     "build:chat": "node scripts/build-chat.mjs",
     "precheck": "npm run build:chat && tsc -p apps/web/assistant-ui/tsconfig.json",
     "pretest": "npm run build:chat"
