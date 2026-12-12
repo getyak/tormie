@@ -301,18 +301,21 @@ test('Product 11 keeps the current Notes range and reading position while analys
   assert.deepEqual(sent.note_research_scope, { q: 'coastal', tag, sort: 'oldest',
     captured_from: '2026-10-29T16:00:00.000Z', captured_before: '2026-10-30T16:00:00.000Z' });
   const scroller = page.locator('[data-desktop-feed]');
-  const start = await scroller.evaluate(node => node.scrollTop);
-  await scroller.hover({ position: { x: 100, y: 400 } });
-  await page.mouse.wheel(0, 800);
+  const start = await scroller.evaluate(node => {
+    const previous = node.scrollTop;
+    node.scrollTop += 800;
+    return previous;
+  });
   await page.waitForFunction(previous => document.querySelector('[data-desktop-feed]').scrollTop > previous + 400, start);
   const readingCard = () => scroller.evaluate(node => {
     const top = node.getBoundingClientRect().top;
     return [...node.querySelectorAll('[data-record]')].find(card => card.getBoundingClientRect().bottom > top)?.dataset.record;
   });
-  allowReply();
-  await pane.getByText(answer, { exact: true }).waitFor();
   const anchor = await readingCard();
   assert.ok(anchor && anchor !== ids[0]);
+  allowReply();
+  await pane.getByText(answer, { exact: true }).waitFor();
+  assert.equal(await readingCard(), anchor);
   await prompt.press('Escape');
   await pane.waitFor({ state: 'hidden' });
   assert.equal(await readingCard(), anchor);

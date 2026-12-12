@@ -1367,6 +1367,14 @@
   font-weight:600;
 }
 :is(#app,#application).common-desktop-root :is(.desktop-writing-ai[hidden],.desktop-notes-search[data-search-active] + .desktop-writing-ai) { display:none; }
+@container note-column (max-width:360px) {
+  :is(#app,#application).common-desktop-root .desktop-writing-ai {
+    min-width:40px;
+    min-height:40px;
+    padding-inline:0;
+  }
+  :is(#app,#application).common-desktop-root .desktop-writing-ai > span { display:none; }
+}
 :is(#app,#application).common-desktop-root .desktop-writing-ai[aria-expanded="true"] { background:var(--desktop-hover); }
 :is(#app,#application).common-desktop-root .desktop-notes-tools > [data-desktop-drafts] { display:contents; }
 :is(#app,#application).common-desktop-root [data-desktop-drafts] .desktop-other-drafts > summary { display:none; }

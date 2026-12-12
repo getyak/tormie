@@ -149,10 +149,14 @@ export function createDesktopWorkspace(options) {
     finally{if(closingDiscussion?.dataset.discussionClosing===String(token))delete closingDiscussion.dataset.discussionClosing;}
     if(token!==generation)return false;
     const restoreFocus = dialog?.contains(document.activeElement) || document.activeElement===document.body;
+    // Closing the side panel reflows Notes at a wider width.
+    const restoreNotes = controllerKey === 'conversation:ask-notes' ? options.rememberNotesPosition?.() : null;
     const pending=disposeController();
     clearInterval(monitor);monitor=null;frameObserver?.disconnect();frameObserver=null;
     dialog?.remove();dialog=null;content=null;controllerKey=null;owner='';restoreView=null;
-    options.onViewChange?.(null);await pending;
+    options.onViewChange?.(null);
+    restoreNotes?.();
+    await pending;
     const committed=token===generation&&!dialog&&closingOwner===fingerprint(getIdentity());
     if(committed)returnToView?.();
     if(committed&&restoreFocus&&document.activeElement===document.body){
