@@ -180,7 +180,7 @@ impl AgentCommand {
                 conversation_id,
                 key,
             } => with_workspace(connection, |api| {
-                send_agent_message(api, text, conversation_id, &key.into_key(), None)
+                send_agent_message(api, text, conversation_id, &key.into_key(), None, None)
             }),
         }
     }
@@ -192,11 +192,15 @@ pub(crate) fn send_agent_message(
     conversation_id: Option<Uuid>,
     key: &str,
     tools: Option<&str>,
+    message_id: Option<Uuid>,
 ) -> Result<Value, Failure> {
     api.check_scope("messages:write")?;
     api.check_scope("agent:run")?;
     api.check_scope("messages:read")?;
     let mut body = message_body(text, conversation_id);
+    if let Some(id) = message_id {
+        body["id"] = json!(id);
+    }
     body["sources"] = json!([]);
     api.post_agent_message(&body, key, tools)
 }

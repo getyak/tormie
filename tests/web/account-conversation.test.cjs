@@ -782,16 +782,25 @@ test('direct chat accepts the next message while an earlier acknowledgement and 
   await page.getByRole('button', { name: 'Send', exact: true }).click();
   const bubble = page.locator('.conversation-messages .message.user').getByText('Synthetic immediate message', { exact: true });
   await bubble.waitFor({ timeout: 2500 });
-  await page.waitForFunction(() => window.messageReachedService === true, null, { timeout: 2500 });
+  await page.waitForFunction(() => window.messageReachedService === true, null, { timeout: 8000 });
+  const sendingBubble = page.locator('.conversation-messages .conversation-pending').filter({
+    has: page.getByText('Synthetic immediate message', { exact: true }),
+  });
+  const deliveryStatus = /^(Sending…|Queued…)$/;
+  await sendingBubble.getByText(deliveryStatus).waitFor({ timeout: 2500 });
+  assert.equal(await sendingBubble.getAttribute('aria-busy'), 'true');
   await input.fill('Synthetic follow-up before acknowledgement', { timeout: 2500 });
   await page.getByRole('button', { name: 'Send', exact: true }).click({ timeout: 2500 });
   const second = page.locator('.conversation-messages .message.user').getByText('Synthetic follow-up before acknowledgement', { exact: true });
   await second.waitFor({ timeout: 2500 });
-  assert.equal(await page.getByText(/queued on this device|waiting for account delivery/i).count(), 0);
+  assert.equal(await page.locator('.conversation-pending').getByText(deliveryStatus).count(), 2);
   await page.evaluate(() => window.releaseMessage());
-  await page.getByText('Message saved to your account.', { exact: true }).waitFor({ timeout: 2500 });
-  await page.locator('[data-account-messages]').getByText('Synthetic follow-up before acknowledgement', { exact: true }).waitFor({ timeout: 2500 });
+  const saved = page.locator('[data-account-messages] .message.user:not(.conversation-pending)');
+  await saved.getByText('Synthetic immediate message', { exact: true }).waitFor({ timeout: 8000 });
+  await saved.getByText('Synthetic follow-up before acknowledgement', { exact: true }).waitFor({ timeout: 8000 });
+  await sendingBubble.waitFor({ state: 'detached', timeout: 2500 });
   assert.equal(await bubble.count(), 1);
+  assert.equal(await second.count(), 1);
   assert.deepEqual(await page.evaluate(() => calls.filter(call => call.path === '/messages').map(call => [call.body.text,call.body.request_ai])), [
    ['Synthetic immediate message',true], ['Synthetic follow-up before acknowledgement',true],
   ]);

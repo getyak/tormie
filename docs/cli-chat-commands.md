@@ -15,7 +15,7 @@ OpenClaw and Pi expose session and run controls next to the conversation compose
 | Pi and OpenClaw session names | `/rename <title>`, `/name <title>` | Update the saved title or choose the title for a new draft. |
 | OpenClaw status and Pi session details | `/status`, `/session` | Inspect the current account, conversation ID, loaded message count, and observed run. |
 | OpenClaw active-run abort | `/stop`, `/abort`, Esc with an empty draft | Cancel the active run currently tracked by the terminal, using its exact ID. |
-| Tormie shared history | `/refresh`, F5 | Reload saved history. |
+| Tormie shared history | `/refresh`, F5 | Reload saved history immediately. Open saved conversations also update in the background while you type. |
 | Tormie send receipts | `/retry`, F6 | Retry an unconfirmed send with its original text and idempotency key. |
 | Pi reply copy | `/copy` | Send the newest saved Agent reply to the terminal's OSC 52 clipboard handler. The terminal controls clipboard support. |
 
