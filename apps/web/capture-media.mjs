@@ -422,6 +422,7 @@ export function createCaptureMedia({ request, getIdentity, onChange = () => {}, 
     const attempt = ++session.attempt;
     session.retry = false;
     session.offerDevice = false;
+    session.listeningSince = null;
     session.liveTextStatus = session.device ? 'Starting on-device dictation…' : 'Connecting…';
     renderLiveCaption();
     if (session.automatic) {
@@ -473,6 +474,7 @@ export function createCaptureMedia({ request, getIdentity, onChange = () => {}, 
       const connection = await bridge.start({ stream: session.stream, feed: session.feed, identity: session.bound, signal: controller.signal,
         onReady: () => {
           if (!active()) return;
+          session.listeningSince = performance.now();
           session.liveTextStatus = 'Listening…';
           renderLiveCaption();
         },
@@ -491,6 +493,8 @@ export function createCaptureMedia({ request, getIdentity, onChange = () => {}, 
             return;
           }
           if (!active()) return;
+          session.listeningSince = null;
+          session.offerDevice = false;
           session.liveTextStatus = '';
           caption = preview;
           if (captureVoice?.root) renderLiveCaption();
@@ -692,6 +696,13 @@ export function createCaptureMedia({ request, getIdentity, onChange = () => {}, 
     const seconds = Math.floor(elapsed(session));
     const time = Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0');
     if (clock.textContent !== time) clock.textContent = time;
+    if (!session.pausedAt && !session.retry && session.listeningSince != null &&
+        performance.now() - session.listeningSince > 8000) {
+      session.listeningSince = null;
+      session.liveTextStatus = 'No words yet. Check the microphone input.';
+      session.offerDevice = !session.device && recordAction === 'voice' && !!provider(true);
+      renderLiveCaption();
+    }
     if (session.pausedAt || reducedMotion.matches) return;
     const levels = session.levels || [];
     bars.forEach((bar, i) => {

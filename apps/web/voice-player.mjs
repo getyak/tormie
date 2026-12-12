@@ -153,7 +153,7 @@ export function createVoicePlayer({asset,request,loadAudio,localURL,localPeaks,a
  const resize=new ResizeObserver(draw);resize.observe(slider);const theme=new MutationObserver(draw);theme.observe(document.documentElement,{attributes:true,attributeFilter:['class','style','data-theme']});
  const observer=observe&&globalThis.IntersectionObserver?new IntersectionObserver(entries=>{visible=entries[0].isIntersecting;if(visible&&!document.hidden&&!waveform&&!timer)void loadWave();if(visible)animate();else{cancelAnimationFrame(frame);frame=null;clearTimeout(timer);timer=null;}},{rootMargin:'160px'}):null;
  if(observer)observer.observe(element);else{visible=true;void loadWave();}
- const visibility=()=>{if(document.hidden){cancelAnimationFrame(frame);frame=null;clearTimeout(timer);timer=null;}else if(visible){if(!waveform)void loadWave();animate();}};document.addEventListener('visibilitychange',visibility);
+ const visibility=()=>{if(document.hidden){cancelAnimationFrame(frame);frame=null;clearTimeout(timer);timer=null;}else if(visible){if(waveform)draw();else void loadWave();update();animate();}};document.addEventListener('visibilitychange',visibility);
  if(localURL){
   audio.preload='metadata';audio.src=localURL;
   if(Array.isArray(localPeaks)&&localPeaks.length&&localPeaks.length<=512&&localPeaks.every(n=>Number.isFinite(n)&&n>=0&&n<=1)){

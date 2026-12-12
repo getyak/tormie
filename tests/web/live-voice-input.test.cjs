@@ -19,7 +19,7 @@ async function capture(page, name) {
 
 // Only the provider is simulated. A synthetic Chromium microphone exercises
 // MediaRecorder and Web Audio, the actual cookie-bound socket and PCM framing.
-async function fixture(t) {
+async function fixture(t, {touch = false} = {}) {
   const [{createApplication}, {configuration}, {createPreviewServer,closePreviewServer}, {grantSyntheticProcessing}] = await Promise.all([
     import('../../server/http.mjs'), import('../../server/config.mjs'), import('../../scripts/serve.mjs'), import('../helpers/privacy.mjs'),
   ]);
@@ -51,6 +51,7 @@ async function fixture(t) {
   const app = createApplication({config, voiceProvider:Provider, fetchImpl:async()=>{ throw Error('No external service'); }});
   const user = app.store.createUser('voice-qa@example.invalid','synthetic-password');
   grantSyntheticProcessing(app, user);
+  if (touch) app.store.createRecord(user.id,{text:'Synthetic discussion note.'},randomUUID());
   const guide = app.onboarding.get(user.id);
   app.onboarding.save(user.id,{expected_version:guide.version,status:'skipped',step:'finish'},randomUUID());
   const server = createPreviewServer({application:app});
@@ -65,7 +66,8 @@ async function fixture(t) {
     assert.deepEqual(errors,[]);
   });
   browser = await chromium.launch({args:['--use-fake-ui-for-media-stream','--use-fake-device-for-media-stream']});
-  const context = await browser.newContext({viewport:{width:1160,height:800}, serviceWorkers:'block',permissions:['microphone']});
+  const viewport = touch ? {width:360,height:740} : {width:1160,height:800};
+  const context = await browser.newContext({viewport, hasTouch:touch, isMobile:touch, serviceWorkers:'block',permissions:['microphone']});
   await context.addCookies([{name:'tormie_session', value:app.store.issueSession(user.id).token, url:origin}]);
   const page = await context.newPage();
   page.setDefaultTimeout(20000);
@@ -140,6 +142,33 @@ test('Web Notes and Chat show real streaming revisions, keep the original, and n
   await action('Cancel recording').click();
   assert.equal(await draft.count(),1);
   assert.equal(calls.length,3);
+});
+
+test('Touch note discussion keeps recording and send controls in view on short screens', async t=>{
+  const {page,origin} = await fixture(t,{touch:true});
+  await page.goto(origin);
+  await page.getByRole('button',{name:'Note actions',exact:true}).tap();
+  await page.getByRole('menuitem',{name:'Discuss',exact:true}).tap();
+  const pane = page.getByRole('dialog',{name:'Note discussion'});
+  const action = name => pane.getByRole('button',{name,exact:true});
+  const inView = async name => {
+    const box = await action(name).boundingBox();
+    assert.ok(box && box.y >= 0 && box.y + box.height <= page.viewportSize().height, name+' must be in view');
+  };
+  await pane.locator('.conversation-voice .capture-mic').tap();
+  await pane.locator('[data-capture-live-words]:visible').filter({hasText:words}).waitFor();
+  await inView('Finish recording');
+  await capture(page,'discussion-live-touch');
+  await action('Finish recording').tap();
+  await pane.locator('.capture-audio-draft').filter({hasText:finalWords}).waitFor();
+  await inView('Send');
+  await capture(page,'discussion-review-touch');
+  await page.setViewportSize({width:320,height:580});
+  await inView('Use text');
+  await inView('Send');
+  await capture(page,'discussion-review-320');
+  await action('Use text').tap();
+  assert.equal(await pane.locator('textarea').inputValue(),finalWords);
 });
 
 test('Compatibility capture checks current permission, pauses without saving, and keeps the final preview separate', async t=>{

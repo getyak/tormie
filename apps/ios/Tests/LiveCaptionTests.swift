@@ -24,6 +24,16 @@ import Foundation
     let abandoned = LivePCMQueue(initialDelaySeconds: 5)
     abandoned.append(audio); abandoned.close()
     check(abandoned.take() == nil, "Stopping before five seconds drops every unsent live frame")
+    let local = LivePCMQueue(capacitySeconds: 12)
+    for _ in 0..<35 { local.append(audio) }
+    let tail = Data(repeating: 8, count: 980)
+    local.append(tail); local.finishInput(); local.append(audio)
+    check(!local.overflowed && !local.isDrained, "Cold model startup can hold a bounded local backlog")
+    for _ in 0..<35 { _ = local.take() }
+    check(local.take() == tail && local.isDrained, "Finishing seals input and drains the short last phrase exactly once")
+    let privateStart = LivePCMQueue(initialDelaySeconds: 5)
+    privateStart.append(audio); privateStart.finishInput()
+    check(privateStart.take() == nil, "Finishing cannot bypass the cloud delay")
     let text = try LiveCaptionMessage.read(Data(#"{"type":"caption","provider":"doubao","text":"明天 review the PR。"}"#.utf8))
     check(text.text == "明天 review the PR。", "Mixed language belongs to one model result without locale selection")
     let longPreview = LiveCaptionWindow.preview(String(repeating: "早先的话。", count: 100) + "最后一句 review 👨‍👩‍👧‍👦")

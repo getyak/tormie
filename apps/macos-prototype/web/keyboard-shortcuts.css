@@ -85,6 +85,12 @@
 #mac-chord-recorder footer { justify-content: flex-end; }
 .keyboard-record-target { margin: 12px 0 8px; text-align: center; padding: 16px 6px; border: 1px dashed light-dark(#9eb19d,#5f7a67); border-radius: 8px; }
 #mac-shortcut-capture {
+  /* This dialog lives outside the workspace's appearance scope. */
+  color-scheme: var(--mac-scheme, light dark);
+  --paper: var(--quick-paper);
+  --ink: var(--quick-ink);
+  --secondary: var(--quick-muted);
+  --desktop-hover: var(--quick-hover);
   --quick-paper: light-dark(#fbfbf9,#242a26);
   --quick-ink: light-dark(#252f27,#eef2ee);
   --quick-muted: light-dark(#58645a,#a9b5ac);
@@ -264,3 +270,4 @@
   max-height: 22dvh;
 }
 #mac-shortcut-capture:has(.capture-voice-slot[data-active]) .capture-media-tools { flex-wrap: nowrap; }
+#mac-shortcut-capture .capture-recording-panel button:focus-visible { outline-offset: -3px; }

@@ -233,10 +233,15 @@ final class VoiceAudioSink: @unchecked Sendable {
     let engine = AVAudioEngine()
     let input = engine.inputNode, format = input.outputFormat(forBus: 0)
     guard format.sampleRate > 0, format.channelCount > 0 else { throw WorkspaceError.storage }
-    let file = try AVAudioFile(forWriting: url, settings: [
+    var settings: [String: Any] = [
       AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: format.sampleRate,
       AVNumberOfChannelsKey: format.channelCount, AVEncoderAudioQualityKey: AVAudioQuality.high.rawValue
-    ], commonFormat: format.commonFormat, interleaved: format.isInterleaved)
+    ]
+    // One hour at the system recorder's original 48 kb/s fits the 25 MiB
+    // background capture journal, even on a 48 kHz microphone route.
+    if whileLocked { settings[AVEncoderBitRateKey] = 48000 }
+    let file = try AVAudioFile(forWriting: url, settings: settings,
+      commonFormat: format.commonFormat, interleaved: format.isInterleaved)
     if whileLocked {
       try FileManager.default.setAttributes([.protectionKey: FileProtectionType.completeUnlessOpen], ofItemAtPath: url.path)
     }

@@ -170,5 +170,22 @@ test('Mac WebKit keeps words across a pause, accepts the final revision and can 
   const operations = await page.evaluate(() => window.dictationCalls);
   assert.equal(operations[0],'start');
   assert.equal(operations.at(-1),'finish');
+  await page.unroute('**/api/shared/privacy');
+  await page.setViewportSize({width:420,height:270});
+  await page.evaluate(() => dispatchEvent(new CustomEvent('tormie-open-shortcut-capture',
+    {detail:{action:'voice'},cancelable:true})));
+  const quick = page.locator('#mac-shortcut-capture');
+  await quick.locator('.capture-speech-words').filter({hasText:'Meet at'}).waitFor();
+  const finish = quick.getByRole('button',{name:'Finish recording'});
+  const box = await finish.boundingBox();
+  assert.ok(box && box.y >= 0 && box.y + box.height <= 270);
+  assert.equal(await quick.evaluate(dialog=>getComputedStyle(dialog).colorScheme),'dark');
+  if (process.env.TORMIE_VOICE_EVIDENCE)
+    await quick.screenshot({path:join(process.env.TORMIE_VOICE_EVIDENCE,'mac-shortcut.png')});
+  await finish.click();
+  await quick.locator('.capture-media-transcript').filter({hasText:second}).waitFor();
+  if (process.env.TORMIE_VOICE_EVIDENCE)
+    await quick.screenshot({path:join(process.env.TORMIE_VOICE_EVIDENCE,'mac-shortcut-review.png')});
+  assert.equal(streams.length,3);
   assert.equal(await page.locator('[data-desktop-feed] [data-record]').count(),0);
 });
