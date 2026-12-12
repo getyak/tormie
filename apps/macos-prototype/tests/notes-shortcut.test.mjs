@@ -175,14 +175,22 @@ test('shipping Mac account entry supports the compact Notes shortcut without ste
  await capture.fill('Synthetic Mac note draft.');
  assert.equal(await search.getAttribute('placeholder'),'Search');
  await search.click();assert.equal(await search.evaluate(node=>node===document.activeElement),true);
- await capture.click();await page.keyboard.press('Meta+f');
+ await capture.click();
+ // The native title bar replaces the search affordance. A focused but clipped input would be unusable.
+ await page.evaluate(()=>document.documentElement.setAttribute('data-native-note-actions',''));
+ const searchClip=()=>search.evaluate(input=>getComputedStyle(input.closest('.desktop-notes-search')).clipPath);
+ assert.equal(await searchClip(),'inset(50%)');
+ await page.keyboard.press('Meta+f');
  assert.equal(await search.evaluate(node=>node===document.activeElement),true);
+ assert.equal(await searchClip(),'none');
  await search.evaluate(node=>node.blur());await page.keyboard.press('Meta+k');
  assert.equal(await search.evaluate(node=>node===document.activeElement),true,'A Notes window with body focus accepts the shortcut');
  await search.fill('Synthetic');await page.keyboard.press('Meta+k');
  assert.equal(await search.inputValue(),'Synthetic');
  await search.press('Escape');
  assert.equal(await search.inputValue(),'');
+ assert.equal(await capture.evaluate(node=>node===document.activeElement),true);
+ assert.equal(await searchClip(),'inset(50%)');
  for(const detail of [{isComposing:true},{keyCode:229},{shiftKey:true},{altKey:true},{ctrlKey:true},{repeat:true},{handled:true}]){
   await capture.click();
   assert.equal(await capture.evaluate((node,detail)=>{const {handled,...init}=detail,event=new KeyboardEvent('keydown',{key:'k',metaKey:true,bubbles:true,cancelable:true,...init});if(handled)event.preventDefault();node.dispatchEvent(event);return document.activeElement===node;},detail),true,JSON.stringify(detail));
