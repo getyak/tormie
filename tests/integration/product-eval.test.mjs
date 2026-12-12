@@ -367,7 +367,8 @@ for(const latePageFailure of [false,true]){
   let cited, providerInput;
   const f=await fixture(t,{fetchImpl:async(_url,init)=>{
    providerInput=JSON.parse(init.body);
-   return say(cited.map(({id,text})=>text+' [原文](#tormie-source/'+id+'/1/original_text)').join('\n'));
+   const summary=cited.map(({id,text})=>text+' [原文](#tormie-source/'+id+'/1/original_text)').join('\n');
+   return say(latePageFailure?'我已总结上个月全部 61 条旅行记录。\n'+summary:summary);
   }});
   const expected=Array.from({length:61},(_,index)=>f.app.store.createRecord(f.owner,{
    text:'旅行记录 '+index+'。'+(facts[index/20]??'核对行程保存时间。'),
@@ -409,6 +410,8 @@ for(const latePageFailure of [false,true]){
    assert.ok(expected.slice(20).every(record=>!input.includes(record.id)));
    assert.match(run.partial_text,/20.{0,12}61/u);
    assert.match(run.partial_text,/未处理|未读取/u);
+   assert.ok(run.partial_text.includes(facts[0]));
+   assert.doesNotMatch(run.partial_text,/我已总结上个月全部/u);
   }
   const history=await f.request('/messages?conversation_id='+sent.conversation.id);
   const answer=history.messages.find(message=>message.id===run.message_id);
