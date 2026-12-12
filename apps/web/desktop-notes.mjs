@@ -1354,6 +1354,7 @@ export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraf
   })(),
  ]).catch(onError);
  return {
+  placeRecords:()=>current()?feed.snapshot().records:[],
   ready,selectTag,clearScope,closeFilters,prepareClose:inline.prepareClose,refresh:options=>feed.refresh(options),focusSearch,dismissSearch,saved,rememberReadingPosition,
   editFocusedNote(){
    const card=document.activeElement?.closest('[data-record]');

@@ -4478,7 +4478,7 @@ private struct SavedVoiceTextKey: Hashable {
   }
   var writingSessionID: UUID { generation }
   private var currentWritingDraft: RecordWritingDraft? {
-    guard !recordDraft.isEmpty || recordContext.location != nil || recordContext.place != nil
+    guard !recordDraft.isEmpty || recordContext.savedLocationLabel != nil
       || recordAttachmentID != nil else { return nil }
     return RecordWritingDraft(text: recordDraft, context: recordContext, attachmentID: recordAttachmentID)
   }

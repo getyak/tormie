@@ -53,7 +53,12 @@ function mountDesktopApplication({root,host}){
  const previousClass=root.className,owner=identityKey(workspaceIdentity(host.getIdentity()));let disposed=false,page='notes',workspacePage=null,navigationSerial=0,workspace,agents=[],readSerial=0,tagComposing=false,tagMarkup='',contactMarkup='',hostTimer,shortcutCompositionTarget=null;const events=new AbortController(),recentConversation={};
  const eventOptions={signal:events.signal};
  const current=()=>!disposed&&owner===identityKey(workspaceIdentity(host.getIdentity()));
- const report=error=>{if(!current())return;root.querySelector('[data-desktop-status]').textContent=error.message||String(error);host.onError?.(error);};
+ const report=error=>{
+  if(!current())return;
+  if(error?.code==='connection_timeout'||error?.message==='The connection is taking longer than expected. Your saved records remain here.')return;
+  root.querySelector('[data-desktop-status]').textContent=error.message||String(error);
+  host.onError?.(error);
+ };
 
  const mac=host.source==='macos',hasNotesSync=mac&&typeof host.syncNotes==='function';
  const unifiedMacChat=()=>mac&&host.capabilities?.()?.shared_agent_conversation===true;
@@ -101,7 +106,8 @@ function mountDesktopApplication({root,host}){
  const notesScroll=notesPane.querySelector('[data-mac-notes-scroll]');
  const layout=createSidebarLayout({getIdentity:()=>owner,defaultWidth:mac?220:252});layout.attach(shell);
  const trash=createRecordTrash({request:host.request,getOwner:host.getIdentity,onDeleted:id=>notes.remove(id),onRestored:()=>notes.restored(),onError:report});
- const notesHost={...host,trash};
+ const placeRecords=()=>notes.placeRecords();
+ const notesHost={...host,trash,placeRecords};
  const notes=createDesktopNotes({scrollPort:notesScroll,root:root.querySelector('[data-desktop-notes]'),titleRoot:root.querySelector('[data-desktop-note-heading]'),searchRoot:root.querySelector('.desktop-notes-search'),getDraftRoot:()=>root.querySelector('[data-inline-edit-drafts]'),host:notesHost,onDiscuss:source=>void open('conversation',{card:source}),onAskAI:query=>open('conversation',{askNotes:query}),onReference:source=>workspace.reference(source),onDismissSearch:()=>leaveChatNotesSearch(true),onOriginal:(source,opener)=>{
   if(!mac)return void open('records',{source});
   const id=CSS.escape(source.record_id);
@@ -141,7 +147,7 @@ function mountDesktopApplication({root,host}){
   void notes.saved(record,receipt);
   if(receipt?.scope!=='device')host.onSaved?.({record});
  };
- const capture=createDesktopCapture({capturePreferences,docked:mac,root:root.querySelector('[data-desktop-capture]'),draftRoot:root.querySelector('[data-desktop-drafts]'),outboxRoot:root.querySelector('[data-mac-outbox]')||undefined,host,onEmptySave:mac?()=>{if(!quickNote)return closeComposer();}:undefined,onRecovered:mac?()=>void focusCapture().catch(report):undefined,onPending:records=>notes.pending(records),onSaved:onCaptureSaved,onDraftReplaced:()=>{
+ const capture=createDesktopCapture({capturePreferences,docked:mac,root:root.querySelector('[data-desktop-capture]'),draftRoot:root.querySelector('[data-desktop-drafts]'),outboxRoot:root.querySelector('[data-mac-outbox]')||undefined,host:{...host,placeRecords},onEmptySave:mac?()=>{if(!quickNote)return closeComposer();}:undefined,onRecovered:mac?()=>void focusCapture().catch(report):undefined,onPending:records=>notes.pending(records),onSaved:onCaptureSaved,onDraftReplaced:()=>{
   writingSession=null;
   if(writingButton.getAttribute('aria-expanded')==='true')void workspace.close().catch(report);
  },onCommitted:()=>{
@@ -247,7 +253,7 @@ function mountDesktopApplication({root,host}){
   const close=dialog.querySelector('header button');
   const writer=createDesktopCapture({
    root:slot,draftRoot:dialog.querySelector('[data-imported-drafts]'),
-   host:{...host,composerID:'incoming-'+draft.id,captureDraftKeys:[]},
+   host:{...host,placeRecords,composerID:'incoming-'+draft.id,captureDraftKeys:[]},
    importedDraft:{id:draft.id,text},capturePreferences,onPending:records=>notes.pending(records),
    onSaved:onCaptureSaved,
    onCommitted:()=>{if(writer.canCollapse())void closeDraft().catch(report);},

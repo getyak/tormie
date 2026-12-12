@@ -134,9 +134,22 @@ struct RecordMetadata: Codable, Equatable, Sendable {
 // Arbitrary metadata from another client must not make an original record
 // unreadable merely because its optional capture context is a future schema.
 extension RecordMetadata {
+  // Desktop captures can contain a place without any writing-session metadata.
+  private struct PlaceOnly: Decodable {
+    let place: CapturePlace?
+    let selectedPlace: SelectedCapturePlace?
+    let placeText: String?
+  }
+
   init(from decoder: Decoder) throws {
     let values = try decoder.container(keyedBy: CodingKeys.self)
-    self.init(captureContext: try? values.decodeIfPresent(RecordCaptureContext.self, forKey: .captureContext),
+    var context = try? values.decodeIfPresent(RecordCaptureContext.self, forKey: .captureContext)
+    if context == nil, let fields = try? values.decode(PlaceOnly.self, forKey: .captureContext),
+      fields.selectedPlace != nil || fields.place != nil || fields.placeText != nil {
+      context = RecordCaptureContext(format: "", writingStartedAt: "", timezone: "", locale: "",
+        place: fields.place, selectedPlace: fields.selectedPlace, placeText: fields.placeText)
+    }
+    self.init(captureContext: context,
       systemCapture: try values.decodeIfPresent(SystemCaptureProvenance.self, forKey: .systemCapture),
       source: try values.decodeIfPresent(String.self, forKey: .source),
       sourceID: try values.decodeIfPresent(String.self, forKey: .sourceID),
@@ -308,6 +321,8 @@ struct NotePlace: Decodable, Equatable, Identifiable, Sendable {
   let latitude: Double?
   let longitude: Double?
   let precision: Precision
+  var aliases: [String]? = nil
+  var category: String? = nil
   let selectionToken: String?
 }
 

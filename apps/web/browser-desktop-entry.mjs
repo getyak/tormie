@@ -26,7 +26,13 @@ export async function mountBrowserDesktop({root,getIdentity,request,user,getConf
  const captionBridge=createLiveCaptionBridge({connect:createCaptionTransport({getIdentity})});
  const lease=await acquireComposer();if(!current()){lease.release();void drafts.close();throw Error('The account changed.');}
  if(!beforeMount()){lease.release();void drafts.close();return null;}
- const app=createDesktopApplication({root,host:{source:'web',composerID:lease.id,getIdentity,request:ownedRequest,user,drafts,capabilities,onSignOut,onRecovery,onResume,onSaved:(receipt,item)=>{if(receipt?.record)void acknowledgeFirstRecord({request:ownedRequest,drafts,getIdentity},receipt,item||{kind:'record'}).catch(onError);},onError,captureDraftKeys:['desktop-inline-record'],
+ const app=createDesktopApplication({root,host:{source:'web',
+  platformActions:navigator.geolocation?{getLocation:()=>new Promise((resolve,reject)=>{
+   navigator.geolocation.getCurrentPosition(({coords,timestamp})=>resolve({
+    latitude:coords.latitude,longitude:coords.longitude,accuracy:coords.accuracy,timestamp,precision:'full',
+   }),reject,{timeout:10000,maximumAge:0});
+  })}:undefined,
+  composerID:lease.id,getIdentity,request:ownedRequest,user,drafts,capabilities,onSignOut,onRecovery,onResume,onSaved:(receipt,item)=>{if(receipt?.record)void acknowledgeFirstRecord({request:ownedRequest,drafts,getIdentity},receipt,item||{kind:'record'}).catch(onError);},onError,captureDraftKeys:['desktop-inline-record'],
   isComposerActive:async id=>navigator.locks?.query?(await navigator.locks.query()).held.some(lock=>lock.name==='tormie.desktop.composer:'+id):false,
   assetURL:asset=>new URL('/api/v1/assets/'+encodeURIComponent(asset.id)+'?owner='+encodeURIComponent(getIdentity()?.userId||''),location.origin).href,
   recordURL:note=>{const url=new URL(location.pathname,location.origin);url.searchParams.set('record',note.id);url.searchParams.set('version',String(note.version));return url.href;},

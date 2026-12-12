@@ -229,3 +229,16 @@ test('Web and Mac Notes place browsing and edits share an account and open its o
     if (evidence) await web.screenshot({ path: join(evidence, 'web-narrow.png') });
   }
 });
+
+test('recent capture places match across scripts without copying fixes, tokens or cleared places', async () => {
+  const {recentPlaces} = await import('../../apps/web/place-search.mjs');
+  const place = {id:'osm:N12',label:'上海站',detail:'Railway',latitude:31,longitude:121,
+    precision:'place',aliases:['Shanghai'],selection_token:'discard'};
+  const records = [{meta:{capture_context:{place_text:'Café',location:{latitude:1,longitude:2}}}},
+    {meta:{capture_context:{selected_place:place}}}, {meta:{capture_context:{selected_place:place}}},
+    {meta:{capture_context:{place_text:'Cleared'}},pendingEdit:{capturePlace:null}}];
+  assert.deepEqual(recentPlaces(records,'cafe')[0].value,{place_text:'Café'});
+  assert.deepEqual(recentPlaces(records,'shang').map(p=>p.id),['osm:N12']);
+  assert.equal(recentPlaces(records,'上')[0].value.selected_place.selection_token,undefined);
+  assert.equal(recentPlaces(records,'').length,2);
+});

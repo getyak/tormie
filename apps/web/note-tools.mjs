@@ -97,9 +97,9 @@ export function mountNoteTools({tools,locationRow,inputID,host,identity,canChang
   moreObserver=new ResizeObserver(positionTools);
   moreObserver.observe(panel);moreObserver.observe(summary);
  }
- if(mac){
+ if(mac||host.source==='web'){
   placePicker=createCapturePlace({tools:locationTools,row:locationRow,id:inputID+'-place',platform:host.platformActions,
-   searchPlaces:()=>host.capabilities?.()?.note_places===true,
+   placeRecords:host.placeRecords,searchPlaces:()=>host.capabilities?.()?.note_places===true,
    request:(path,options)=>host.request(path,{...options,identity}),
    openExternal:host.openExternal,canChange:canChangePlace,onChange:onPlaceChange});
  }

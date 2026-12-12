@@ -176,6 +176,22 @@ struct CapturePlace: Codable, Equatable, Sendable {
     name.hasSuffix("市") || name.lowercased().hasSuffix(" city")
   }
 }
+// A selected public place is portable. Never copy a session token or a device fix.
+struct SelectedCapturePlace: Codable, Equatable, Sendable, Identifiable {
+  let id: String
+  let label: String
+  let detail: String
+  let latitude: Double?
+  let longitude: Double?
+  let precision: String
+  var aliases: [String]? = nil
+  var category: String? = nil
+
+  func matches(_ query: String) -> Bool {
+    query.isEmpty || ([label, detail] + (aliases ?? [])).contains { $0.localizedStandardContains(query) }
+  }
+}
+
 struct RecordCaptureContext: Codable, Equatable, Sendable {
   var format = "markdown"
   var writingStartedAt = ISO8601DateFormatter().string(from: Date())
@@ -184,7 +200,19 @@ struct RecordCaptureContext: Codable, Equatable, Sendable {
   var location: CaptureLocationSnapshot? = nil
   var place: CapturePlace? = nil
 
+  var selectedPlace: SelectedCapturePlace?
+  var placeText: String?
+
+  mutating func replacePlace(_ selection: SelectedCapturePlace? = nil, text: String? = nil, city: CapturePlace? = nil) {
+    selectedPlace = selection
+    placeText = text
+    place = city
+    location = nil
+  }
+
   var savedLocationLabel: String? {
+    if let selectedPlace { return selectedPlace.label }
+    if let placeText, !placeText.isEmpty { return placeText }
     if let label = place?.label.trimmingCharacters(in: .whitespacesAndNewlines), !label.isEmpty { return label }
     guard let location, (-90...90).contains(location.latitude), (-180...180).contains(location.longitude)
     else { return nil }
