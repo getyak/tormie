@@ -1330,7 +1330,18 @@ function render() {
     const password = document.querySelector('#auth-password')?.value || '';
     const focusedAuth = document.activeElement?.id;
     tagNavigation.reset();app.tagReturn=null;sidebarLayout.reset();discussionLayout.reset();captureLayout.reset();inlineEditor.reset();
+    const previousLogin = $('.journal-login');
+    const loginScroll = previousLogin?.scrollTop;
+    const panelScroll = previousLogin?.querySelector('.login-panel').scrollTop;
+    const disclosure = previousLogin?.querySelector('.auth-email-disclosure');
+    if (disclosure) auth.showEmail = disclosure.open;
     $('#app').innerHTML = topbar(false) + loginView(app.state.account, auth, native, workspaceGate);
+    const login = $('.journal-login');
+    if (login && !previousLogin) login.classList.add('arriving');
+    if (login && previousLogin) {
+      login.scrollTop = loginScroll;
+      login.querySelector('.login-panel').scrollTop = panelScroll;
+    }
     const passwordField = document.querySelector('#auth-password'); if (passwordField && !auth.busy && app.state.account.status !== 'signing_in') passwordField.value = password;
     if (focusedAuth) document.getElementById(focusedAuth)?.focus({preventScroll:true});
     $('#overlay').innerHTML = ''; return;
@@ -1797,6 +1808,23 @@ document.addEventListener('submit', async event => {
 
 document.addEventListener('click', async event => {
   if (!event.target.isConnected||event.target.closest?.('[data-inline-editor]')?.dataset?.inlineEditor) return;
+  const summary = event.target.closest('.journal-login summary');
+  if (summary) {
+    // Follow the native disclosure as the centered column changes height.
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    const column = summary.closest('.sign-in-content');
+    const start = summary.getBoundingClientRect().top;
+    requestAnimationFrame(() => {
+      if (!column.isConnected || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+      for (const animation of column.getAnimations()) animation.cancel();
+      const distance = start - summary.getBoundingClientRect().top;
+      if (distance) column.animate(
+        [{ transform: `translateY(${distance}px)` }, { transform: 'none' }],
+        { duration: 280, easing: 'cubic-bezier(.2,.78,.24,1)' }
+      );
+    });
+    return;
+  }
   const capControl = event.target.closest('[data-cap-action]');
   if (capControl?.dataset.capAction) { await handleCapabilityAction(capControl); return; }
   if (usesHeaderSearch() && event.target.closest('.mac-notes-heading [data-mac-note-search]')) { openLocalSearch(true); return; }

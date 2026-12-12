@@ -1158,3 +1158,142 @@ html.native #app.common-desktop-root .shell.quick-note .mac-composer-close { dis
 :root #app.common-desktop-root .mac-note-composer .capture:has(.capture-audio-draft) .capture-media-originals {
   margin-block-end: 6px;
 }
+
+/* Signed-out Mac window. Only the controls scroll on short screens. */
+#app:has(.journal-login) .topbar { background: #fff; }
+.journal-login {
+  display: grid;
+  grid-template-columns: min(50%, 80dvh - 50px) minmax(0, 1fr);
+  grid-template-rows: 100%;
+  overflow: hidden;
+  padding: 0 18px 18px;
+}
+.login-scene {
+  position: relative;
+  overflow: hidden;
+  border-radius: 22px;
+  background: #dce9e3 url('/journal-lake.webp') center / cover;
+}
+.login-panel {
+  display: flex;
+  overflow: auto;
+  padding: 28px;
+}
+.journal-login .sign-in-content {
+  width: 354px;
+  max-width: 100%;
+  padding: 0;
+  text-align: center;
+  min-width: 0;
+}
+.journal-login h1 {
+  font: 400 clamp(32px, 3.3vw, 39px)/1.16 Georgia, serif;
+  letter-spacing: -.05em;
+  color: #213b30;
+}
+.journal-login .sign-in-message {
+  max-width: 320px;
+  margin: 14px auto 32px;
+  font-size: 15px;
+  line-height: 1.5;
+  color: #626c65;
+}
+.journal-login .auth-entrances { gap: 12px; overflow-wrap: anywhere; }
+.journal-login :is(.auth-provider, summary, .auth-button) {
+  min-height: 48px;
+  border-radius: 13px;
+  font-size: 15px;
+  font-weight: 500;
+  justify-content: center;
+  gap: 10px;
+}
+.journal-login .apple { background: #1c231f; }
+.journal-login :is(.google, summary) {
+  position: relative;
+  background: white;
+  border: 1px solid #d8dfd9;
+  color: #242e28;
+  box-shadow: 0 2px 3px #17352306;
+}
+.journal-login summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+.journal-login summary svg:last-child { position: absolute; right: 16px; color: #627168; }
+.journal-login .auth-email-disclosure[open] summary svg:first-child { transform: none; }
+.journal-login .auth-email-disclosure[open] summary svg:last-child { transform: rotate(180deg); }
+.journal-login .auth-field { min-width: 0; }
+.journal-login .auth-switch { font-size: 14px; }
+.journal-login .demo-entry {
+  margin: 30px auto 0;
+  min-height: 36px;
+  font-size: 13px;
+  font-weight: 500;
+  color: #456a56;
+}
+.journal-login .demo-entry:hover { text-decoration: underline; text-underline-offset: 4px; }
+.journal-login :is(.auth-provider, summary):hover:not(:disabled) { filter: brightness(.96); }
+.journal-login .apple:hover:not(:disabled) { background: #304338; }
+
+/* Folded wings share a hinge along the paper plane's center line. */
+.paper-flight {
+  position: absolute;
+  left: 41%;
+  top: 5%;
+  width: 12%;
+  aspect-ratio: 1.5;
+  perspective: 360px;
+  filter: drop-shadow(1px 3px 3px #3049413d);
+  transform: rotate(-18deg);
+}
+.paper-plane { height: 100%; transform-style: preserve-3d; transform: rotateX(-26deg) rotateY(12deg); }
+.paper-plane i {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(150deg, #fff, #ffe9bc);
+  clip-path: polygon(0 0, 100% 50%, 18% 50%);
+  transform: rotateX(-22deg);
+}
+.paper-plane i:nth-child(2) {
+  background: #b99561;
+  clip-path: polygon(18% 50%, 100% 50%, 18% 86%);
+  transform: rotateX(-40deg);
+}
+.paper-plane i:last-child {
+  background: linear-gradient(20deg, #ffefc8, white);
+  clip-path: polygon(18% 50%, 100% 50%, 30% 100%);
+  transform: rotateX(30deg);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .journal-login.arriving .paper-flight { animation: paper-arrival 850ms cubic-bezier(.15,.72,.28,1) both; }
+  .journal-login.arriving .sign-in-content { animation: journal-entry 310ms ease-out; }
+  .paper-plane { transition: transform 330ms ease-out; }
+  .login-scene:hover .paper-plane { transform: translate3d(16%, -10%, 30px) rotateX(22deg) rotateY(-15deg); }
+  .journal-login :is(.auth-provider, summary, .auth-button) { transition: transform .16s, background .16s; }
+  .journal-login :is(.auth-provider, summary, .auth-button):active:not(:disabled) { transform: scale(.985); }
+  .journal-login details[open] form { animation: journal-entry 240ms ease-out; }
+}
+@keyframes paper-arrival {
+  from { transform: translate(-280%, 150%) rotate(6deg); opacity: 0; }
+  40% { opacity: 1; }
+  65% { transform: translate(-75%, 80%) rotate(-30deg); }
+}
+@keyframes journal-entry {
+  from { opacity: .4; transform: translateY(8px); }
+}
+@media (max-width: 800px) {
+  .journal-login { grid-template-columns: minmax(0, 1fr) min(400px, 55%); }
+  .login-panel { padding-inline: 22px; }
+  .journal-login h1 { font-size: 30px; }
+}
+@media (max-height: 690px) {
+  .login-panel:has(details[open]) { padding-block: 14px; }
+  .journal-login:has(details[open]) .sign-in-message { display: none; }
+  .journal-login:has(details[open]) :is(.auth-entrances, #sign-in-form) { gap: 8px; }
+  .journal-login:has(details[open]) .demo-entry { margin-top: 6px; }
+}
+@media (max-width: 680px), (max-aspect-ratio: 1/1) {
+  .journal-login { display: block; overflow: auto; padding-inline: 12px; }
+  .login-scene { width: clamp(112px, 26dvh, 240px); height: clamp(112px, 26dvh, 240px); margin: 18px auto 0; border-radius: 50%; }
+  .paper-flight { display: none; }
+  .login-panel { padding: 20px 8px; overflow: visible; }
+  .journal-login .sign-in-message { margin-bottom: 22px; }
+  .journal-login .demo-entry { margin-top: 18px; }
+}
