@@ -33,11 +33,11 @@ async function fixture(t, fetchImpl, loopback=false) {
   const peer = app.store.createUser('dsh-peer@example.invalid', 'synthetic-password').id;
   grantSyntheticProcessing(app, user);
   const token = app.store.issueSession(user).token;
-  const request = async (path, body, method = body ? 'POST' : 'GET') => {
+  const request = async (path, body, method = body ? 'POST' : 'GET', terminalToken) => {
     const response = await fetch('http://127.0.0.1:' + host.address().port + '/api/v1' + path, {
       method,
-      headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json',
-        'Idempotency-Key': randomUUID(), 'X-Tormie-Chat-Tools': '1' },
+      headers: { Authorization: 'Bearer ' + (terminalToken || token), 'Content-Type': 'application/json',
+        'Idempotency-Key': randomUUID(), 'X-Tormie-Chat-Tools': terminalToken ? 'read' : '1' },
       body: body && JSON.stringify(body)
     });
     return { status: response.status, ...await response.json() };
@@ -825,4 +825,32 @@ test('DSH lists ungranted account MCP, proposes review and exposes only granted 
  assert.equal(after.status,'complete',JSON.stringify(after.error));
  assert.equal(after.metrics.dsh_resumed,false);
  assert.ok(!wires.at(-1).some(n=>n.endsWith('__echo')||n==='read_mcp_resource'));
+});
+
+test('terminal DSH keeps scoped reads separate from interactive sessions', {skip:!ready}, async t=>{
+  let calls=0;
+  const {app,user,request}=await fixture(t,async (_url,{body})=>{
+    const tools=JSON.parse(body).tools.map(tool=>tool.name);
+    assert.ok(!tools.some(name=>/ask_user|collection_save|web_fetch|create_note/.test(name)));
+    if(++calls%2) return events({type:'tool_use',id:'stats'+calls,name:'mcp__tormie__tormie_notes_stats',input:{}},'tool_use');
+    return events({type:'text',text:'Synthetic count confirmed.'},'end_turn');
+  });
+  const issue=()=>app.store.issueSession(user,{kind:'api',scopes:['messages:read','messages:write','agent:run','records:read','space:read']}).token;
+  const token=issue(), conversation_id=app.agents.sharedConversation(user).id;
+  for(const credential of [token,token,issue()]){
+    const sent=await request('/agent/run',{text:'Count synthetic notes.',conversation_id,dsh_interactive:true},'POST',credential);
+    assert.equal(sent.status,201,JSON.stringify(sent.error));
+    let run;
+    for(let i=0;i<400;i++){
+      ({run}=await request('/runs/'+sent.run.id,null,'GET',credential));
+      if(['complete','failed'].includes(run?.status))break;
+      await new Promise(resolve=>setTimeout(resolve,40));
+    }
+    assert.equal(run?.status,'complete',JSON.stringify(run?.error));
+    assert.equal(run.metrics.execution_engine,'dsh');
+    assert.equal(run.metrics.dsh_resumed,calls===4);
+    assert.deepEqual(run.tool_requests.map(item=>item.tool),['tormie_notes_stats']);
+    assert.equal((await request('/runs/'+run.id+'/answer',{skip:true},'POST',credential)).status,403);
+  }
+  assert.equal(calls,6);
 });

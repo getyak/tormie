@@ -174,7 +174,7 @@ export class RunService {
     if (agentroom_connector) input.agentroom_connector = agentroom_connector;
     input.agent_id = agent_id;
     input.agent_name = responder.name;
-    if (this.config.ai?.dsh && agent_id === 'tormie' && !terminal_read_tools &&
+    if (this.config.ai?.dsh && agent_id === 'tormie' &&
       ['conversation', 'feedback'].includes(kind)) input.execution_engine = 'dsh';
     if(input.execution_engine==='dsh' && dshClient && !messageOnly){
       input.dsh_interactive=dshClient.interactive===true && tools_authorized && !!tool_session_hash;
@@ -936,6 +936,7 @@ export class RunService {
         toolRuntime.imageParts = await readTurnImages(this, row, input, toolRuntime.imageRead.arguments);
       }
       const productionDsh = input.execution_engine === 'dsh';
+      metrics.execution_engine = productionDsh ? 'dsh' : 'legacy';
       if (productionDsh && !this.config.ai.dsh)
         throw failure('dsh_unavailable', 'The configured conversation engine is unavailable. Your original is saved.', true);
       await toolRuntime?.prefetchReferenceDay(budget,controller.signal);
@@ -1030,7 +1031,6 @@ export class RunService {
       };
       let text;
       if (productionDsh) {
-        metrics.execution_engine = 'dsh';
         const session=context.session;
         metrics.dsh_resumed=!!session?.checkpoint;
         metrics.dsh_context_window=DSH_CONTEXT_WINDOW;
