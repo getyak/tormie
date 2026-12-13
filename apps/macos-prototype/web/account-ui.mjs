@@ -1,3 +1,4 @@
+import {presentation} from './interface-language.mjs';
 import { icon } from './icons.mjs';
 import { desktopAccountContents } from './desktop-view.mjs';
 import { readPreferences, replyLanguages } from './preferences.mjs';
@@ -29,7 +30,8 @@ export function loginView(account, auth, native, gate = false) {
   if (gate) return '<section class="sign-in-shell"><div class="sign-in-content"><img class="sign-in-companion" src="/wave.png" alt="Tormie"><h1>Your workspace changed</h1><p class="sign-in-message">Open the current workspace to continue.</p><button class="button primary auth-button" data-action="adopt-workspace">Continue' + (account.email ? ' as ' + esc(account.email) : '') + '</button></div></section>';
   if (restoring) return '<section class="sign-in-shell"><div class="sign-in-content"><img class="sign-in-companion" src="/wave.png" alt="Tormie"><h1>Tormie</h1><p class="sign-in-message"><span class="spinner"></span> Opening your workspace…</p></div></section>';
   const providers = account.providers || {};
-  const emailForm = '<form id="sign-in-form"><label class="sr-only" for="auth-email">Email</label><input id="auth-email" name="email" type="email" autocomplete="username" class="auth-field" placeholder="Email" value="' + esc(auth.email || account.lastEmail || '') + '" required><label class="sr-only" for="auth-password">Password</label><input id="auth-password" name="password" type="password" autocomplete="' + (auth.register ? 'new-password' : 'current-password') + '" class="auth-field" placeholder="Password" required><button class="button primary auth-button" type="submit" ' + (busy ? 'disabled' : '') + '>' + (busy ? '<span class="spinner"></span> Signing in…' : auth.register ? 'Create account' : 'Sign in') + '</button><button type="button" class="auth-switch" data-action="toggle-register">' + (auth.register ? 'Already have an account? Sign in' : 'Create an account') + '</button></form>';
+  const {lang,t}=presentation(null);
+  const emailForm = '<form id="sign-in-form"><label class="sr-only" for="auth-email">' + esc(t('auth.email')) + '</label><input id="auth-email" name="email" type="email" autocomplete="username" class="auth-field" placeholder="' + esc(t('auth.email')) + '" value="' + esc(auth.email || account.lastEmail || '') + '" required><label class="sr-only" for="auth-password">' + esc(t('auth.password')) + '</label><input id="auth-password" name="password" type="password" autocomplete="' + (auth.register ? 'new-password' : 'current-password') + '" class="auth-field" placeholder="' + esc(t('auth.password')) + '" required><button class="button primary auth-button" type="submit" ' + (busy ? 'disabled' : '') + '>' + (busy ? '<span class="spinner"></span> ' + esc(t('auth.wait')) : auth.register ? esc(t('auth.register')) : esc(t('auth.login'))) + '</button><button type="button" class="auth-switch" data-action="toggle-register">' + (auth.register ? esc(t('auth.returnMobile')) : esc(t('auth.create'))) + '</button></form>';
   const social = providers.apple || providers.google;
   const disabled = busy || !native ? 'disabled' : '';
   const googleMark = `<svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24">
@@ -39,27 +41,27 @@ export function loginView(account, auth, native, gate = false) {
     <path fill="#EA4335" d="M12 5.36c1.62 0 3.06.56 4.2 1.64l3.15-3.15A10.55 10.55 0 0 0 12 1a11 11 0 0 0-9.82 6.05l3.66 2.84C6.71 7.29 9.14 5.36 12 5.36Z"/>
   </svg>`;
   const email = social ? `<details class="auth-email-disclosure" data-keep="auth-email" ${auth.showEmail ? 'open' : ''}>
-    <summary>${icon('mail', 19)}Continue with email${icon('down', 16)}</summary>${emailForm}
+    <summary>${icon('mail', 19)}${esc(t('auth.continue'))}${icon('down', 16)}</summary>${emailForm}
   </details>` : emailForm;
-  return `<main class="sign-in-shell journal-login">
+  return `<main class="sign-in-shell journal-login" lang="${lang}">
     <div class="login-scene" aria-hidden="true">
       <div class="paper-flight"><div class="paper-plane"><i></i><i></i><i></i></div></div>
     </div>
     <div class="login-panel">
       <div class="sign-in-content">
-        <h1>Welcome to Tormie</h1>
-        <p class="sign-in-message">Sign in to keep your notes, photos, and voice memos together across devices.</p>
+        <h1>${esc(t('auth.welcome'))}</h1>
+        <p class="sign-in-message">${esc(t('auth.description'))}</p>
         <div class="auth-entrances">
           ${account.configurationLoading ? '<p class="small muted" role="status">Getting ready…</p>' : ''}
-          ${providers.apple ? `<button class="auth-provider apple" data-action="oauth" data-provider="apple" ${disabled}><span class="apple-symbol" aria-hidden="true"></span>Continue with Apple</button>` : ''}
-          ${providers.google ? `<button class="auth-provider google" data-action="oauth" data-provider="google" ${disabled}>${googleMark}Continue with Google</button>` : ''}
+          ${providers.apple ? `<button class="auth-provider apple" data-action="oauth" data-provider="apple" ${disabled}><span class="apple-symbol" aria-hidden="true"></span>${esc(t('auth.apple'))}</button>` : ''}
+          ${providers.google ? `<button class="auth-provider google" data-action="oauth" data-provider="google" ${disabled}>${googleMark}${esc(t('auth.google'))}</button>` : ''}
           ${providers.email ? email : ''}
           ${account.restoreBlocked ? '<button class="button" data-action="retry-restore">Retry saved account</button>' : ''}
           ${!native && social ? '<p class="helper">Apple and Google sign-in open in the Mac app.</p>' : ''}
           ${account.error || auth.error ? `<p class="auth-error" role="alert">${esc(auth.error || account.error)}</p>` : ''}
           ${!account.configurationLoading && !Object.values(providers).some(Boolean) ? '<button class="text-button" data-action="retry-account">Try again</button>' : ''}
         </div>
-        <button class="demo-entry" data-action="open-demo">Explore an example workspace ${icon('right', 14)}</button>
+        <button class="demo-entry" data-action="open-demo">${esc(t('auth.demo'))} ${icon('right', 14)}</button>
       </div>
     </div>
   </main>`;

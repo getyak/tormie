@@ -1,3 +1,4 @@
+import {languages,presentation,resolveLanguage,translator} from './interface-language.mjs';
 import {icon} from './desktop-icons.mjs';
 import {privacyMarkup,accountDeletionMarkup} from './account-privacy.mjs';
 import {escapeHTML as esc} from './api.mjs';
@@ -16,7 +17,7 @@ const sectionIcons={
 };
 
 export function settingsSections(device,libraryAvailable=false,developerAvailable=false,captureAvailable=false){
- return [...(device?[['general','General']]:[]),['account','Account'],['security','Security'],...(captureAvailable?[['capture','Capture']]:[]),['devices','Devices'],['privacy','Privacy'],...(libraryAvailable?[['library','Library']]:[]),...(developerAvailable?[['developer','Developer access']]:[]),['advanced','Advanced']];
+ return [['general','General'],['account','Account'],['security','Security'],...(captureAvailable?[['capture','Capture']]:[]),['devices','Devices'],['privacy','Privacy'],...(libraryAvailable?[['library','Library']]:[]),...(developerAvailable?[['developer','Developer access']]:[]),['advanced','Advanced']];
 }
 
 function developerWorkspace(user,canCopy){
@@ -79,13 +80,21 @@ function developerMarkup(user,{available,knowledgeAvailable,agentRoomAvailable,t
  ${confirming?`<dialog class="as-delete-dialog" data-developer-confirm aria-labelledby="as-developer-confirm-title"><h3 id="as-developer-confirm-title">Revoke this credential?</h3><p>${esc(confirming.name)} will lose its access to this workspace.</p><div class="as-form-actions">${button('Cancel','id="as-developer-cancel" data-developer-cancel')}${button('Revoke credential','data-developer-confirm-revoke','as-text-danger')}</div></dialog>`:''}`;
 }
 
-export function accountSettingsMarkup({hasPluginsPage,section,user,session,config,onboarding,busy,message,messageKind,canLink,embedded,hasSignOut,device,passwordOpen,guideOpen,hasDeviceTools,identity,loading,loadError,guideReady,devicesState,privacyState,deletionState,libraryAvailable,libraryState,developerAvailable=false,developerState,captureState,hasKeyboardShortcuts=false}){
- const sections=settingsSections(device,libraryAvailable,developerAvailable,!!captureState),title=sections.find(([id])=>id===section)?.[1]||(section==='developer'?'Developer access':'Account'),providers=user?.providers||[];
+export function accountSettingsMarkup({previousLanguage,hasPluginsPage,section,user,session,config,onboarding,busy,message,messageKind,canLink,embedded,hasSignOut,device,passwordOpen,guideOpen,hasDeviceTools,identity,loading,loadError,guideReady,devicesState,privacyState,deletionState,libraryAvailable,libraryState,developerAvailable=false,developerState,captureState,hasKeyboardShortcuts=false}){
+ const {lang,choice,t}=presentation(identity);
+ const sections=settingsSections(device,libraryAvailable,developerAvailable,!!captureState).map(([id])=>[id,t('settings.'+id)]),title=sections.find(([id])=>id===section)?.[1]||(section==='developer'?'Developer access':'Account'),providers=user?.providers||[];
  let body='';
  if(!user&&section!=='general'&&section!=='advanced'){
   body=`<div class="as-empty">${loading?'<div class="as-loading" aria-hidden="true"><span></span><span></span></div>':''}<p>${loading?'Opening your settings…':'Account details are unavailable right now.'}</p></div>${device?syncMarkup(device):''}${hasSignOut?`<div class="as-account-footer">${button('Sign out','data-settings-signout')}</div>`:''}`;
  }else if(section==='general'){
-  body=`<section class="as-group" aria-label="Language"><h3>Language</h3>${row('Interface language','<span>English</span>')}${row('Agent reply language',`<select id="reply-language" data-device-language aria-label="Agent reply language">${(device.languages||[]).map(v=>`<option value="${esc(v.code)}" ${v.code===device.replyLanguage?'selected':''}>${esc(v.label)}</option>`).join('')}</select>`,'For new replies on this Mac.')}<p class="as-note">Automatic follows the note or your current request. A language you ask for directly takes priority.</p></section>${hasKeyboardShortcuts?`<section class="as-group" aria-label="Keyboard"><h3>Keyboard</h3>${row('Keyboard Shortcuts','','Set the keys for capture, search and save.',button('Open','data-keyboard-settings aria-label="Open Keyboard Shortcuts"'))}</section>`:''}`;
+  const options={system:t('language.system')+' · '+languages[resolveLanguage('system')],...languages};
+  const picker=`<select id="as-interface-language" aria-label="${esc(t('language.ui'))}" aria-describedby="as-language-scope" ${busy?'disabled':''}>
+    ${Object.entries(options).map(([id,label])=>`<option value="${id}" lang="${id==='system'?lang:id}" ${id===choice?'selected':''}>${esc(label)}</option>`).join('')}
+   </select>`;
+  const undo=previousLanguage?button(esc(translator(previousLanguage.lang)('language.back')),`data-language-undo lang="${previousLanguage.lang}"`):'';
+  const replies=device?`${row(t('language.reply'),`<select id="reply-language" data-device-language aria-label="${esc(t('language.reply'))}">${(device.languages||[]).map(v=>`<option value="${esc(v.code)}" ${v.code===device.replyLanguage?'selected':''}>${esc(v.code==='auto'?t('language.auto'):v.label)}</option>`).join('')}</select>`,t('language.scope'))}<p class="as-note">${esc(t('language.hint'))}</p>`:'';
+  body=`<section class="as-group" lang="${lang}" aria-label="${esc(t('language.title'))}"><h3>${esc(t('language.title'))}</h3>
+   ${row(t('language.ui'),picker,t('language.preview'),undo,'id="as-language-scope"')}${replies}</section>${hasKeyboardShortcuts?`<section class="as-group" aria-label="${esc(t('settings.keyboard'))}"><h3>${esc(t('settings.keyboard'))}</h3>${row(t('settings.shortcuts'),'',t('settings.shortcutHint'),button(esc(t('settings.open')),`data-keyboard-settings aria-label="${esc(t('settings.openShortcuts'))}"`))}</section>`:''}`;
  }else if(section==='account'){
   body=`<div class="as-profile"><span class="as-avatar" aria-hidden="true">${esc((user.email||'T')[0].toUpperCase())}</span><div><h3>${esc(user.email)}</h3><p class="${user.email_verified===true?'as-verified':''}">${user.email_verified===true?'Verified email':'Signed in'}</p></div></div>
    <section class="as-group" aria-label="Account overview"><h3>Your account</h3>${row('Sign-in methods',`<span>${esc(providers.map(providerName).join(', ')||'Not reported')}</span>`,'',button('Manage','data-settings-section="security"'))}${device?syncMarkup(device):''}</section>
@@ -124,5 +133,5 @@ export function accountSettingsMarkup({hasPluginsPage,section,user,session,confi
    <section class="as-group" aria-label="Guide details"><h3>Guide details</h3>${row('Guide status',`<span>${esc(onboarding?.status||'Unavailable')}</span>`)}${onboarding?row('Progress',`<span>${esc(onboarding.step)} · version ${esc(onboarding.version)}</span>`):''}</section>
    ${hasDeviceTools?`<section class="as-group"><h3>Data and support</h3>${row('Data on this device','','Queued notes, uploaded originals and recovery tools.',button('Open','data-device-tools aria-label="Data and recovery"'))}</section>`:''}`;
  }
- return `${embedded?'':`<header class="as-titlebar"><strong>Settings</strong>${button('Close','data-close-settings aria-label="Close settings"')}</header>`}<div class="as-layout"><nav class="as-nav" aria-label="Settings sections">${sections.map(([id,label])=>button(icon(sectionIcons[id],17)+esc(label),`id="as-nav-${id}" data-settings-section="${id}" aria-current="${id===section?'page':'false'}"`)).join('')}</nav><div class="as-panel"><header class="as-header"><h2 id="as-section-title" tabindex="-1">${esc(title)}</h2>${description[section]?`<p>${description[section]}</p>`:''}</header>${body}<p class="as-status ${messageKind==='error'?'as-error':''}" role="status" aria-live="polite" data-settings-status>${esc(message)}</p>${!loading&&loadError?button('Retry account details','data-settings-retry'):''}${deletionState?accountDeletionMarkup(deletionState):''}</div></div>`;
+ return `${embedded?'':`<header class="as-titlebar"><strong>${esc(t('nav.settings'))}</strong>${button(esc(t('settings.close')),`data-close-settings aria-label="${lang==='en'?'Close settings':esc(t('settings.close'))}"`)}</header>`}<div class="as-layout"><nav class="as-nav" aria-label="${esc(t('settings.sections'))}">${sections.map(([id,label])=>button(icon(sectionIcons[id],17)+esc(label),`id="as-nav-${id}" data-settings-section="${id}" aria-current="${id===section?'page':'false'}"`)).join('')}</nav><div class="as-panel"><header class="as-header"><h2 id="as-section-title" tabindex="-1">${esc(title)}</h2>${description[section]?`<p>${description[section]}</p>`:''}</header>${body}<p class="as-status ${messageKind==='error'?'as-error':''}" role="status" aria-live="polite" data-settings-status>${esc(message)}</p>${!loading&&loadError?button('Retry account details','data-settings-retry'):''}${deletionState?accountDeletionMarkup(deletionState):''}</div></div>`;
 }

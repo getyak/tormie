@@ -1,3 +1,4 @@
+import {presentation} from './interface-language.mjs';
 import {openMcpReview} from './chat-mcp.mjs';
 import {agentSwitcher} from './agent-switcher.mjs';
 import {validatePrivacy} from './account-privacy.mjs';
@@ -155,6 +156,7 @@ export function createAccountConversation({ root, request, openExternal, agentBr
   window.addEventListener('online',reconnect);
   document.addEventListener('visibilitychange',reconnect);
   const ui = {};
+  let translateUI=presentation(getIdentity()).t;
   let permissionCard=null, aiAllowed=false;
   const messageMenuEvents = new AbortController();
   const chatKeyboard = createChatKeyboard({ onSend: () => runAction(send)(), canSend: () => !!ui.send && !ui.send.disabled });
@@ -249,7 +251,7 @@ export function createAccountConversation({ root, request, openExternal, agentBr
       ui.replyAvailability.hidden=!hasContent()||!ui.replyAvailability.textContent;
       if(ui.replyOptions)ui.replyOptions.hidden=ui.replyAvailability.hidden;
     }
-    const sendLabel = retainedMode ? 'Send without Notes' : 'Send';
+    const sendLabel = translateUI(retainedMode?'chat.only':'chat.send');
     ui.send.setAttribute('aria-label',sendLabel);
     ui.send.title=sendLabel;
     if(ui.addMcp)ui.addMcp.hidden=agentID!=='tormie'||remoteSelected();
@@ -697,9 +699,23 @@ export function createAccountConversation({ root, request, openExternal, agentBr
     ui.scroller.scrollTop=ui.scroller.scrollHeight;
     ui.scroller.focus({preventScroll:true});updateJumpToLatest();
   }
+  function translateComposer(){
+    if(!current()||!ui.input||chatKeyboard.composing)return;
+    translateUI=presentation(getIdentity()).t;
+    root.setAttribute('aria-label',translateUI('chat.title'));
+    ui.messageLabel.textContent=translateUI('chat.input');
+    if(!contextBar)ui.input.placeholder=translateUI('chat.placeholder');
+    ui.sendWithoutNotes.textContent=translateUI('chat.only');
+    ui.sendWithoutNotes.title=translateUI('chat.scope');
+    ui.sendWithoutNotes.setAttribute('aria-description',ui.sendWithoutNotes.title);
+    updateSendAvailability();
+  }
+  for(const event of ['tormie-interface-change','languagechange','storage'])
+    window.addEventListener(event,translateComposer,{signal:messageMenuEvents.signal});
   function mount() {
+    translateUI=presentation(getIdentity()).t;
     ui.switcher?.dispose();
-    root.replaceChildren(); root.classList.add('account-conversation'); root.setAttribute('aria-label','Account conversation');
+    root.replaceChildren(); root.classList.add('account-conversation'); root.setAttribute('aria-label',translateUI('chat.title'));
     root.toggleAttribute('data-mac-note-discussion',!!macDiscussion);
     root.classList.add('desktop-chat');
     root.toggleAttribute('data-mac-composer',macComposer);
@@ -772,9 +788,9 @@ export function createAccountConversation({ root, request, openExternal, agentBr
     ui.recovery = node('section',undefined,'conversation-draft-recovery');ui.recovery.hidden=true;
     ui.form = node('form',undefined,'conversation-composer');
     ui.contexts = node('div',undefined,'conversation-contexts');
-    const label = node('label','Message','conversation-input-label'); const inputID = 'conversation-'+crypto.randomUUID(); label.htmlFor = inputID;
+    const label = ui.messageLabel = node('label',translateUI('chat.input'),'conversation-input-label'); const inputID = 'conversation-'+crypto.randomUUID(); label.htmlFor = inputID;
     ui.input = node('textarea'); ui.input.id = inputID; ui.input.rows = 1; ui.input.name = 'message';
-    if(!contextBar)ui.input.placeholder='Write a message…';
+    if(!contextBar)ui.input.placeholder=translateUI('chat.placeholder');
     ui.input.setAttribute('aria-keyshortcuts','Enter Meta+Enter Control+Enter');
     ui.input.addEventListener('input',()=>{
       if(!current()){resetForIdentity();return;}
@@ -783,7 +799,7 @@ export function createAccountConversation({ root, request, openExternal, agentBr
       edited();
     });
     ui.input.addEventListener('compositionstart',()=>{chatKeyboard.compositionStart();updateSend();});
-    ui.input.addEventListener('compositionend',event=>{chatKeyboard.compositionEnd(event);updateSend();});
+    ui.input.addEventListener('compositionend',event=>{chatKeyboard.compositionEnd(event);translateComposer();updateSend();});
     ui.input.addEventListener('keydown',chatKeyboard.keyDown);
     ui.attachments=node('details',undefined,'conversation-attachments');ui.attachmentsLabel=node('summary','Attachments');
     iconControl(ui.attachmentsLabel,'plus',toolsLabel());
@@ -891,13 +907,13 @@ export function createAccountConversation({ root, request, openExternal, agentBr
     ui.attachments.addEventListener('toggle',()=>{
       if(ui.attachments.open)setEmojiOpen(false);
     });
-    ui.send = node('button','Send','solid-button');ui.send.type='submit';ui.send.disabled=true;
-    iconControl(ui.send,'upArrow','Send');
-    ui.sendWithoutNotes=button('Send without Notes',runAction(async()=>{
+    ui.send = node('button',translateUI('chat.send'),'solid-button');ui.send.type='submit';ui.send.disabled=true;
+    iconControl(ui.send,'upArrow',translateUI('chat.send'));
+    ui.sendWithoutNotes=button(translateUI('chat.only'),runAction(async()=>{
       ui.attachments.open=false;
       await send(true);
     }),'quiet-button conversation-send-without-notes');
-    ui.sendWithoutNotes.title='Tormie uses this message only. Earlier messages, Notes and tools are excluded.';
+    ui.sendWithoutNotes.title=translateUI('chat.scope');
     ui.sendWithoutNotes.setAttribute('aria-description',ui.sendWithoutNotes.title);
     ui.sendWithoutNotes.hidden=true;
     if(chatPage&&capability('connection_management')){
@@ -2359,7 +2375,9 @@ export function createAccountConversation({ root, request, openExternal, agentBr
     const scope=typeof search==='string'?null:search;
     const query=scope?.q??search;
     const question=/[?？]$/u.test(query)||/^(?:请|帮我|我想|找一下|查找|总结|回顾|what\b|where\b|when\b|how\b|find\b|show\b|please\b)/iu.test(query);
-    const text=question?query:/\p{Script=Han}/u.test(query)?'我的笔记里有哪些内容和「'+query+'」相关？':'What do my notes say about “'+query+'”?';
+    // A compatible first-party service supplies the research instruction separately.
+    const verbatim=scope&&agentID==='tormie'&&capability('note_research_scope')===true&&capability('verbatim_note_research')===true;
+    const text=verbatim||question?query:/\p{Script=Han}/u.test(query)?'我的笔记里有哪些内容和「'+query+'」相关？':'What do my notes say about “'+query+'”?';
     composer.noteResearch=true;
     if(scope)composer.noteResearchScope=copy(scope);
     else delete composer.noteResearchScope;

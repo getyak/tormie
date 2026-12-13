@@ -1,6 +1,6 @@
 import test from 'node:test';import assert from 'node:assert/strict';import {chromium,webkit} from 'playwright';import {fixture} from './helpers/mac-surface.mjs';
-async function settingsFixture(t,engine){const f=await fixture(t,engine,{signedIn:true});const {page,state}=f;const writes=[];let fail=false,gate,entered;state.account.total=42;
- await page.route('**/api/shared/**',async route=>{const path=new URL(route.request().url()).pathname.slice('/api/shared'.length);if(path==='/config')return route.fulfill({json:{auth:{providers:{email:true},native_identity_linking:false}}});if(path==='/auth/session')return route.fulfill({json:{user:{id:state.account.userId,email:state.account.email,providers:['email'],email_verified:true},session:{realm:state.account.origin,expires_at:'2027-12-10T00:00:00Z'}}});if(path==='/onboarding')return route.fulfill({json:{onboarding:{status:'active',step:'welcome',version:1}}});return route.fulfill({status:404,json:{error:'No synthetic route'}});});
+async function settingsFixture(t,engine,desktop=false){const f=await fixture(t,engine,{signedIn:true,desktop});const {page,state}=f;const writes=[];let fail=false,gate,entered;state.account.total=42;
+ await page.route('**/api/shared/**',async route=>{const path=new URL(route.request().url()).pathname.slice('/api/shared'.length);if(path==='/config')return route.fulfill({json:{auth:{providers:{email:true},native_identity_linking:false}}});if(path==='/auth/session')return route.fulfill({json:{user:{id:state.account.userId,email:state.account.email,providers:['email'],email_verified:true},session:{realm:state.account.origin,expires_at:'2027-12-10T00:00:00Z'}}});if(path==='/onboarding')return route.fulfill({json:{onboarding:{status:'active',step:'welcome',version:1}}});if(desktop)return route.fallback();return route.fulfill({status:404,json:{error:'No synthetic route'}});});
  await page.route('**/api/preferences',async route=>{const body=route.request().postDataJSON();writes.push({path:'preferences',body,headers:route.request().headers()});entered?.();if(gate)await gate;if(fail){fail=false;return route.fulfill({status:503,json:{error:'Synthetic preference save failed.'}});}state.preferences=body;await route.fulfill({json:state});});
  await page.route('**/api/account/sync',async route=>{writes.push({path:'sync'});return route.fulfill({json:state});});await page.route('**/api/records/review',route=>route.fulfill({json:{records:[state.records[1]]}}));
  return {...f,writes,failNext:()=>fail=true,hold:()=>new Promise(r=>{entered=r;gate=new Promise(done=>f.release=done);}),release:()=>f.release()};}
@@ -18,3 +18,34 @@ test('a late sign-out acknowledgement cannot restore the departed account over a
 test('the matching logout event may arrive before its acknowledgement and still opens sign-in',async t=>{
  const {page,state}=await settingsFixture(t,chromium);await page.getByRole('button',{name:'Open Settings',exact:true}).click();await page.locator('.account-settings').getByText('qa@example.invalid',{exact:true}).waitFor();await page.route('**/api/account/logout',async route=>{const account={...state.account,status:'signed_out',workspaceKey:'synthetic:signed-out',generation:2,userId:null,providers:{email:true}};state.account=account;state.workspaceKey=account.workspaceKey;state.records=[];state.threads=[];state.runs=[];await page.evaluate(account=>window.emitSyntheticBoundary({account}),account);await route.fulfill({json:{account}});});await page.getByRole('button',{name:'Sign out',exact:true}).click();await page.locator('#auth-email').waitFor();assert.equal(await page.locator('[data-record]').count(),0);
 });
+
+for(const engine of [chromium,webkit]){
+ test(engine.name()+': signed-in legacy navigation follows the interface preference',async t=>{
+  const {page,errors}=await settingsFixture(t,engine);
+  await page.keyboard.press('Meta+,');
+  await page.locator('#as-interface-language').selectOption('zh-Hans');
+  assert.equal(await page.locator('#sidebar-nav-records span').first().textContent(),'笔记');
+  assert.deepEqual(errors,[]);
+ });
+ test(engine.name()+': interface preview preserves the mounted writer and never patches reply language',async t=>{
+  const {page,writes,errors}=await settingsFixture(t,engine,true);
+  const note=page.locator('[data-capture-editor] [contenteditable=true]:visible').first();
+  await note.fill('Synthetic 東京 案内');
+  await note.evaluate(n=>window.originalWriter=n);
+  await page.keyboard.press('Meta+,');
+  const picker=page.locator('#as-interface-language');
+  await picker.selectOption('zh-Hans',{timeout:7000});
+  assert.equal(await page.locator('#sidebar-nav-records span').first().textContent(),'笔记');
+  await picker.selectOption('ja');
+  await page.getByRole('button',{name:'切回简体中文'}).click({timeout:3000});
+  assert.equal(await picker.inputValue(),'zh-Hans');
+  await page.keyboard.press('Escape');
+  assert.equal(await note.evaluate(n=>n===window.originalWriter),true);
+  assert.equal(await note.innerText(),'Synthetic 東京 案内');
+  await page.keyboard.press('Meta+,');
+  await picker.waitFor({timeout:5000});
+  assert.equal(await picker.inputValue(),'zh-Hans');
+  assert.deepEqual(writes,[]);
+  assert.deepEqual(errors,[]);
+ });
+}

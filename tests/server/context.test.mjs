@@ -142,3 +142,14 @@ test('a long writing draft retains its latest lines as quoted context within the
  assert.match(context.messages.at(-2).content,/Synthetic final line\. 中文/);
  assert.doesNotMatch(context.messages.at(-2).content,/distant beginning/);
 });
+
+test('scoped research keeps the actual keyword out of system policy',()=>{
+ for(const text of ['東京','カフェ','京都へ行くのはいつ','臺北']){
+  const messages=[{id:'search',role:'user',text}];
+  const input=compileContext({messages,verbatimNoteSearch:true,budget:12000});
+  assert.match(input.messages[0].content,/original query/);
+  assert.equal(input.messages[0].content.includes(text),false);
+  assert.equal(input.messages.at(-1).content,text);
+  assert.doesNotMatch(compileContext({messages}).messages[0].content,/original query/);
+ }
+});

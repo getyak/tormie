@@ -33,6 +33,7 @@ private struct NoteSearchSelection: Hashable {
 }
 
 struct LiveSearch: View {
+  @Environment(\.interfaceLanguage) private var language
   let store: WorkspaceStore
   let epoch: UUID?
   enum Destination {
@@ -217,7 +218,7 @@ struct LiveSearch: View {
         } label: {
           HStack(spacing: 5) {
             if !compact { Image(systemName: "sparkles").accessibilityHidden(true) }
-            Text("Ask AI")
+            Text(language.text(.notesAskAI))
           }.frame(minWidth: 44, minHeight: 44)
             .padding(.horizontal, compact ? 0 : 8).contentShape(Rectangle())
         }.buttonStyle(.plain).foregroundStyle(liveGreen)
@@ -518,13 +519,18 @@ private struct NoteResearchConversation: View {
   @State private var updateRevision = 0
   @State private var submitOnEntry: Bool
   let scope: NoteResearchScope
+  let initialQuery: String
 
   init(store: WorkspaceStore, epoch: UUID, scope: NoteResearchScope, restored: NoteResearchSession?) {
     self.store = store
     self.epoch = epoch
     self.scope = scope
+    let capabilities = store.config?.capabilities
+    let query = scope.researchText(verbatim: capabilities?.scopedNoteResearchSessions == true &&
+      capabilities?.verbatimNoteResearch == true)
+    self.initialQuery = query
     self._research = State(initialValue: restored ?? NoteResearchSession(id: UUID(), keyword: scope.q, scope: scope))
-    self._draft = State(initialValue: restored?.pending?.text ?? (restored == nil ? scope.question : ""))
+    self._draft = State(initialValue: restored?.pending?.text ?? (restored == nil ? query : ""))
     self._submitOnEntry = State(initialValue: restored == nil)
   }
 
@@ -600,7 +606,7 @@ private struct NoteResearchConversation: View {
             Section {
               Button("Start a new research session") {
                 research = NoteResearchSession(id: UUID(), keyword: scope.q, scope: scope)
-                draft = scope.question
+                draft = initialQuery
                 messages = []
                 run = nil
                 readIssue = nil

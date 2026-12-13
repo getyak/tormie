@@ -1,3 +1,4 @@
+import {translator} from './interface-language.mjs';
 import {noteCopyLength} from './record-text-layer.mjs';
 import {noteLocation} from './note-location.mjs';
 import { normalizeTag } from './record-tags.mjs';
@@ -45,17 +46,21 @@ export function defaultShareStyle(document) {
 export function documentText(document) {
   return document.blocks.map(block => (block.author ? block.author + '\n' : '') + block.text).join('\n\n');
 }
+function shareCount(kind,value,lang='en'){
+  const form=new Intl.PluralRules(lang).select(value)==='one'?'One':'Other';
+  return translator(lang)('share.'+kind+form,{count:value.toLocaleString(lang)});
+}
 export function shareMetadata(document, options = {}) {
   const date = document.date ? new Date(document.date) : null, parts = [];
   if (date && Number.isFinite(date.valueOf())) {
-    if (options.showsDate) parts.push(date.toLocaleDateString('en', { month: 'short', day: 'numeric', year: 'numeric' }));
-    if (options.showsTime) parts.push(date.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', hour12: false }));
+    if (options.showsDate) parts.push(date.toLocaleDateString(options.language||'en', { month: 'short', day: 'numeric', year: 'numeric' }));
+    if (options.showsTime) parts.push(date.toLocaleTimeString(options.language||'en-GB', { hour: '2-digit', minute: '2-digit', hourCycle:'h23' }));
   }
   if (options.showsLocation && document.location) parts.push(document.location);
   if (options.showsCount) {
     const count = document.kind === 'conversation' ? document.blocks.length : 1;
     const noun = document.kind === 'conversation' ? 'message' : 'record';
-    parts.push(`${count} ${noun}${count === 1 ? '' : 's'}`);
+    parts.push(shareCount(noun,count,options.language));
   }
   return parts.join('   ');
 }
@@ -299,15 +304,15 @@ export function layoutCards(document, options = {}, measure, measureTag) {
 // Calendar dates, not elapsed 24-hour periods: DST must not change the count.
 export function shareJourney(stats, options = {}, timeZone) {
   if (!stats || !Number.isSafeInteger(stats.total) || stats.total < 0) return '';
-  const parts = [], number = value => value.toLocaleString('en-US');
-  if (options.showsNotes) parts.push(`${number(stats.total)} ${stats.total === 1 ? 'NOTE' : 'NOTES'}`);
+  const parts = [];
+  if (options.showsNotes) parts.push(shareCount('note',stats.total,options.language));
   const first = stats.first_captured_at ? new Date(stats.first_captured_at) : null;
   const end = stats.as_of ? new Date(stats.as_of) : null;
   if (options.showsDays && stats.total > 0 && first && end && Number.isFinite(first.valueOf()) && Number.isFinite(end.valueOf()) && first <= end) {
     const formatter = new Intl.DateTimeFormat('en-US', { timeZone, year: 'numeric', month: 'numeric', day: 'numeric' });
     const day = date => { const values = Object.fromEntries(formatter.formatToParts(date).map(p => [p.type, p.value])); return Date.UTC(+values.year, +values.month - 1, +values.day); };
     const days = Math.round((day(end) - day(first)) / 86400000) + 1;
-    parts.push(`${number(days)} ${days === 1 ? 'DAY' : 'DAYS'}`);
+    parts.push(shareCount('day',days,options.language));
   }
   return parts.join(' · ');
 }

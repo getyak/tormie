@@ -1,3 +1,4 @@
+import {presentation} from './interface-language.mjs';
 import {compareRecordOrder} from './record-order.mjs';
 import {noteLocation} from './note-location.mjs';
 import {imagePreviewURL,supportsImagePreview} from './api.mjs';
@@ -203,6 +204,7 @@ function createPhotoViewer({root,host,current,onInspect,onPreviewReady}){
 }
 
 export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraftRoot=()=>null,host,onDiscuss=()=>{},onAskAI=()=>{},onReference=onDiscuss,onOriginal=()=>{},onDismissSearch=()=>false,onRelated=()=>{},onShare=()=>{},onLibrary=()=>{},onEditPlaces=()=>{},onAnnotate=()=>{},onReminder=()=>{},onWork=()=>{},onTagScope=()=>{},onError=()=>{}}){
+ let {t}=presentation(host.getIdentity());
  const voicePreviews = new Map();
  function rememberVoicePreview(id,text){
   if(!text)return;
@@ -321,7 +323,7 @@ export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraf
   const checkingSpelling=!error&&searchStage==='exact'&&nextSearchStage==='spelling'&&total===0;
   const searching=pending||!!value&&loading&&!pages||checkingSpelling;
   const heading=searchContext.querySelector('strong');
-  const label=checkingSpelling&&!pending?'Checking similar spellings…':searching?'Searching notes…':error&&!pages?'Search unavailable':'Search results';
+  const label=checkingSpelling&&!pending?t('notes.checking'):searching?t('notes.searching'):error&&!pages?t('notes.unavailable'):t('notes.results');
   searchContext.hidden=!value;
   ask.hidden=!value;
   root.querySelector('.desktop-filter-bar').hidden=!value;
@@ -878,7 +880,7 @@ export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraf
    clear.hidden=!state.tag;
    if(!wasAwaiting){clearTimeout(loadingTimer);loadingTimer=null;showInitialLoading=false;}
    if(!showInitialLoading&&!loadingTimer)loadingTimer=setTimeout(()=>{loadingTimer=null;showInitialLoading=true;render();},180);
-   const label=showInitialLoading?'Loading notes…':'';
+   const label=showInitialLoading?t('notes.loading'):'';
    if(continuation.textContent!==label)continuation.textContent=label;
    return;
   }
@@ -899,11 +901,11 @@ export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraf
   const records=[...pending,...state.records].sort((a,b)=>
    (state.sort==='newest'?Number(b.id===newNoteID)-Number(a.id===newNoteID):0)||Number(a.search_match==='spelling')-Number(b.search_match==='spelling')||Number(!!pins[b.id])-Number(!!pins[a.id])||compareRecordOrder(a,b,state.sort));
 
-  const emptyTag=state.tag&&!state.query&&!state.from&&!state.before?'No notes are tagged '+state.tag+'.':null;
+  const emptyTag=state.tag&&!state.query&&!state.from&&!state.before?t('notes.noTag',{tag:state.tag}):null;
   const drafts=edits(),editing=id=>recoveryOpen!==id&&inline.isEditing(id);
   const emptyMarkup=state.loading||state.error||state.nextSearchStage==='spelling'?'':state.query.trim()
-   ?`<div class="no-records"><p role="status">No notes match “${esc(state.query.trim())}”.</p><p>Try another word or clear your search.</p><button type="button" data-empty-clear aria-label="Clear this search">Clear search</button></div>`
-   :'<p class="no-records">'+esc(emptyTag||(!isUnfilteredDesktopScope(state)?'No matching notes.':'A place for your first note.'))+'</p>';
+   ?`<div class="no-records"><p role="status">${esc(t('notes.noMatch',{query:state.query.trim()}))}</p><p>${esc(t('notes.retry'))}</p><button type="button" data-empty-clear aria-label="${esc(t('notes.clearThis'))}">${esc(t('notes.clear'))}</button></div>`
+   :'<p class="no-records">'+esc(emptyTag||(!isUnfilteredDesktopScope(state)?t('notes.empty'):t('notes.first')))+'</p>';
   // A reveal request wins, then a new note that belongs at the very top, then the
   // position this scope had before its cards were rebuilt.
   const anchorId=revealId||(showAtTop?records[0]?.id:restore.id);
@@ -947,7 +949,7 @@ export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraf
    retry.onclick=()=>state.failedAppend?feed.next({retry:true}):feed.refresh();
    if(continuation.firstChild?.textContent!==text.textContent||!continuation.querySelector('button'))continuation.replaceChildren(text,retry);
   }else{
-   const label=state.requestKind==='initial'&&showInitialLoading?'Loading notes…':state.requestKind==='append'?'Loading more notes…':'';
+   const label=state.requestKind==='initial'&&showInitialLoading?t('notes.loading'):state.requestKind==='append'?t('notes.loadingMore'):'';
    if(continuation.textContent!==label)continuation.textContent=label;
   }
  }
@@ -1355,6 +1357,11 @@ export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraf
  ]).catch(onError);
  return {
   placeRecords:()=>current()?feed.snapshot().records:[],
+  setLanguage(translate){
+   t=translate;
+   updateSearchContext(feed.summary());
+   if(list.querySelector('.no-records'))render();
+  },
   ready,selectTag,clearScope,closeFilters,prepareClose:inline.prepareClose,refresh:options=>feed.refresh(options),focusSearch,dismissSearch,saved,rememberReadingPosition,
   editFocusedNote(){
    const card=document.activeElement?.closest('[data-record]');

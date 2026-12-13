@@ -21,45 +21,49 @@ struct LiveSettings: View {
 }
 
 private struct SettingsHome: View {
+  @Environment(\.interfaceLanguage) private var language
   @Bindable var store: WorkspaceStore
   var close: () -> Void
   var body: some View {
     List {
       Section {
         NavigationLink { AccountSettings(store: store, close: close) } label: {
-          SettingsRow("Your account", detail: store.session?.user.email ?? "Sign-in and security", symbol: "person.crop.circle")
+          SettingsRow(language.text(.iosAccount), detail: store.session?.user.email ?? language.text(.iosSecurity), symbol: "person.crop.circle")
         }.accessibilityIdentifier("settings-account")
       }
-      Section("Your Tormie") {
+      Section(language.text(.iosPersonal)) {
+        NavigationLink { InterfaceLanguagePicker() } label: {
+          SettingsRow(language.text(.languageUi), detail: language.name, symbol: "globe")
+        }.accessibilityIdentifier("settings-interface-language")
         NavigationLink { AISettings(store: store) } label: {
-          SettingsRow("AI & permissions", detail: "Replies, note access and tool approvals", symbol: "sparkles")
+          SettingsRow(language.text(.iosAi), detail: language.text(.iosAiDetail), symbol: "sparkles")
         }.accessibilityIdentifier("settings-ai")
         if store.config?.capabilities.unifiedCapabilities == true {
           NavigationLink { AccountConnectionsLibraryView(store: store) } label: {
-            SettingsRow("Connected apps", detail: "Services and custom MCP connections", symbol: "link")
+            SettingsRow(language.text(.iosConnected), detail: language.text(.iosServiceDetail), symbol: "link")
           }.accessibilityIdentifier("settings-connect-apps")
         } else if store.config?.capabilities.mcpConnections == true {
           NavigationLink { AgentConnectionsView(store: store) } label: {
-            SettingsRow("Connected services", detail: "MCP connections for Tormie", symbol: "link")
+            SettingsRow(language.text(.iosServices), detail: language.text(.iosMcp), symbol: "link")
           }.accessibilityIdentifier("settings-connect-apps")
         }
         NavigationLink { CaptureSettings(store: store) } label: {
-          SettingsRow("Capture & voice", detail: "Shortcuts, audio and reminders", symbol: "mic")
+          SettingsRow(language.text(.iosCapture), detail: language.text(.iosCaptureDetail), symbol: "mic")
         }.accessibilityIdentifier("settings-capture")
       }
-      Section("App & account") {
+      Section(language.text(.iosApp)) {
         NavigationLink { DevicesSyncSettings(store: store) } label: {
-          SettingsRow("Devices & sync", detail: "Signed-in devices and Apple Watch", symbol: "iphone.and.arrow.forward")
+          SettingsRow(language.text(.iosDevices), detail: language.text(.iosDeviceDetail), symbol: "iphone.and.arrow.forward")
         }.accessibilityIdentifier("settings-devices")
         NavigationLink { PrivacyAccountSettings(store: store, showsDone: false) } label: {
-          SettingsRow("Privacy & data", detail: "Processing choices and account data", symbol: "hand.raised")
+          SettingsRow(language.text(.iosPrivacy), detail: language.text(.iosPrivacyDetail), symbol: "hand.raised")
         }.accessibilityIdentifier("settings-privacy")
         NavigationLink { HelpSettings(store: store, close: close) } label: {
-          SettingsRow("Help & about", detail: "Getting started, support and app details", symbol: "questionmark.circle")
+          SettingsRow(language.text(.iosHelp), detail: language.text(.iosHelpDetail), symbol: "questionmark.circle")
         }.accessibilityIdentifier("settings-help")
       }
     }.listStyle(.insetGrouped)
-      .navigationTitle("Settings").navigationBarTitleDisplayMode(.large)
+      .navigationTitle(language.text(.navSettings)).navigationBarTitleDisplayMode(.large)
       .accessibilityIdentifier("settings-home")
       .settingsDone()
   }
@@ -278,5 +282,62 @@ struct HelpSettings: View {
     let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "Not available"
     guard let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String else { return version }
     return version + " (" + build + ")"
+  }
+}
+
+extension EnvironmentValues {
+  @Entry var interfaceLanguage = InterfaceLanguage.resolve("system")
+  @Entry var interfacePreference: Binding<String> = .constant("system")
+}
+
+struct WorkspaceLanguage: ViewModifier {
+  @AppStorage private var choice: String
+  @Environment(\.locale) private var systemLocale
+  init(owner: String) {
+    _choice = AppStorage(wrappedValue: "system", "tormie.interface.v1." + owner)
+  }
+  func body(content: Content) -> some View {
+    let _ = systemLocale
+    content.environment(\.interfaceLanguage, .resolve(choice))
+      .environment(\.interfacePreference, $choice)
+  }
+}
+
+private struct InterfaceLanguagePicker: View {
+  @Environment(\.interfaceLanguage) private var language
+  @Environment(\.interfacePreference) private var preference
+  @State private var previous: String?
+
+  var body: some View {
+    List {
+      Section {
+        option("system", language.text(.languageSystem) + " · " + InterfaceLanguage.resolve("system").name)
+        ForEach(InterfaceLanguage.allCases, id: \.rawValue) { item in
+          option(item.rawValue, item.name)
+        }
+      } footer: { Text(language.text(.languagePreview)) }
+      if let previous {
+        Button(InterfaceLanguage.resolve(previous).text(.languageBack)) {
+          preference.wrappedValue = previous
+          self.previous = nil
+        }
+      }
+    }.navigationTitle(language.text(.languageUi)).navigationBarTitleDisplayMode(.inline)
+  }
+
+  private func option(_ code: String, _ label: String) -> some View {
+    let selected = preference.wrappedValue == code
+    return Button {
+      guard !selected else { return }
+      previous = preference.wrappedValue
+      preference.wrappedValue = code
+    } label: {
+      HStack {
+        Text(label).foregroundStyle(.primary)
+        Spacer()
+        if selected { Image(systemName: "checkmark") }
+      }.contentShape(Rectangle())
+    }.accessibilityAddTraits(selected ? .isSelected : [])
+      .accessibilityIdentifier("interface-language-" + code)
   }
 }

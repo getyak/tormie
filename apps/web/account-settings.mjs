@@ -1,3 +1,4 @@
+import {presentation,saveLanguage} from './interface-language.mjs';
 import {validatePrivacy} from './account-privacy.mjs';
 import {accountSettingsMarkup,settingsSections} from './account-settings-view.mjs';
 import { workspaceIdentity, identityKey } from './workspace-drafts.mjs';
@@ -39,6 +40,7 @@ function developerTokenList(result) {
 /** Passwords exist only in the submitted form/request. Provider authorization
  * and native completion are host-owned. */
 export function createAccountSettings({ root, request, getIdentity, drafts, linkProvider, onNavigate = () => {}, onClose, openExternal, embedded=false, onSignOut, deviceSettings, onDeviceTools, onPlugins, capabilities, source, capturePreferences }) {
+  let previousLanguage=null;
   let identity = null, disposed = false, revision = 0, config = null, session = null, onboarding = null, busy = false, message = '', messageKind = '', mutation = null, storage = drafts;
   let privacy=null,privacyDraft=null,privacyLoading=false,privacyError='',privacyReviewRequired=false,deleteOpen=false,deleteError='',navigationObserver=null;
   let section='account',passwordOpen=false,guideOpen=false,loading=false,loadError='',guideReady=false;
@@ -72,7 +74,7 @@ export function createAccountSettings({ root, request, getIdentity, drafts, link
     if(visible&&!root.hidden&&section==='developer')render();
   };
   if(source==='web')window.addEventListener('pagehide',clearPageSecret);
-  function clearTransient(){privacyDraft=null;deleteOpen=false;deleteError='';developerConfirmation=null;clearDeveloperSecret();clearCliDevice();navigationObserver?.disconnect();navigationObserver=null;}
+  function clearTransient(){previousLanguage=null;privacyDraft=null;deleteOpen=false;deleteError='';developerConfirmation=null;clearDeveloperSecret();clearCliDevice();navigationObserver?.disconnect();navigationObserver=null;}
   function privacyDirty(){return !!privacy&&!!privacyDraft&&privacyDraft.version===privacy.disclosure.version&&(privacyDraft.ai!==privacy.ai_processing||privacyDraft.voice!==privacy.voice_transcription);}
   function revealCategory(){
     const navigation=root.querySelector('.as-nav'),selected=root.querySelector('#as-nav-'+section);
@@ -156,7 +158,22 @@ export function createAccountSettings({ root, request, getIdentity, drafts, link
     if(previousCredential)previousCredential.value='';
     clearCliCodeField();clearSecrets();
     const {review,pending,message:cliMessage,error,approved}=cliDevice;
-    root.innerHTML=accountSettingsMarkup({hasPluginsPage:!!onPlugins,hasKeyboardShortcuts,captureState:capturePreferences?{value:capturePreferences.read(),options:capturePreferences.choices(),error:captureError}:null,libraryAvailable:libraryAvailable(),libraryState,developerAvailable:developerAvailable(),developerState:{available:developerTokenAvailable(),knowledgeAvailable:knowledgeCredentialAvailable(),agentRoomAvailable:agentRoomCredentialAvailable(),tokens:developerTokens,loading:developerLoading,pending:developerPending,issued:!!developerSecret,confirming:developerConfirmation,cliDevice:cliDeviceAvailable()?{review,pending,message:cliMessage,error,approved}:null},section,user,session,config,onboarding,busy,message,messageKind,canLink:canLink(),embedded,hasSignOut:typeof onSignOut==='function',device,passwordOpen,guideOpen,hasDeviceTools:typeof onDeviceTools==='function',identity,loading,loadError,guideReady,devicesState:{data:devices,loading:devicesLoading,error:devicesError,confirmation,busy},privacyState:{data:privacy,draft:privacyDraft,loading:privacyLoading,error:privacyError,busy,dirty:privacyDirty(),reviewRequired:privacyReviewRequired},deletionState:deleteOpen?{busy,error:deleteError}:null});
+    if(section!=='general')previousLanguage=null;
+    const {lang,t}=presentation(identity);
+    root.lang=lang;
+    const dialog=root.closest('[data-workspace-kind="settings"]');
+    if(dialog){
+      dialog.lang=lang;
+      dialog.setAttribute('aria-label',t('nav.settings'));
+      const title=dialog.querySelector('[data-workspace-title]');
+      const closeButton=dialog.querySelector('[data-workspace-close]');
+      if(title)title.textContent=t('nav.settings');
+      if(closeButton){
+        closeButton.textContent=t('settings.close');
+        closeButton.setAttribute('aria-label',t('settings.closeWindow'));
+      }
+    }
+    root.innerHTML=accountSettingsMarkup({previousLanguage,hasPluginsPage:!!onPlugins,hasKeyboardShortcuts,captureState:capturePreferences?{value:capturePreferences.read(),options:capturePreferences.choices(),error:captureError}:null,libraryAvailable:libraryAvailable(),libraryState,developerAvailable:developerAvailable(),developerState:{available:developerTokenAvailable(),knowledgeAvailable:knowledgeCredentialAvailable(),agentRoomAvailable:agentRoomCredentialAvailable(),tokens:developerTokens,loading:developerLoading,pending:developerPending,issued:!!developerSecret,confirming:developerConfirmation,cliDevice:cliDeviceAvailable()?{review,pending,message:cliMessage,error,approved}:null},section,user,session,config,onboarding,busy,message,messageKind,canLink:canLink(),embedded,hasSignOut:typeof onSignOut==='function',device,passwordOpen,guideOpen,hasDeviceTools:typeof onDeviceTools==='function',identity,loading,loadError,guideReady,devicesState:{data:devices,loading:devicesLoading,error:devicesError,confirmation,busy},privacyState:{data:privacy,draft:privacyDraft,loading:privacyLoading,error:privacyError,busy,dirty:privacyDirty(),reviewRequired:privacyReviewRequired},deletionState:deleteOpen?{busy,error:deleteError}:null});
     const credentialField=root.querySelector('[data-developer-token]');
     if(credentialField)credentialField.value=developerSecret;
     const cliCodeField=root.querySelector('#as-cli-code');
@@ -262,6 +279,21 @@ export function createAccountSettings({ root, request, getIdentity, drafts, link
     bind('[data-capability-settings]','click',()=>capabilitySettings.open());
     bind('[data-settings-signout]','click',()=>onSignOut?.());
     const deviceContext=()=>({identity:structuredClone(identity),isCurrent:()=>valid()});
+    function switchLanguage(choice,undo=false){
+      const prior=presentation(identity);
+      try{saveLanguage(identity,choice);}
+      catch{
+        root.querySelector('#as-interface-language').value=prior.choice;
+        status(prior.t('language.failed'),'error');
+        return;
+      }
+      previousLanguage=undo?null:prior;
+      message=messageKind='';
+      render();
+      root.querySelector('#as-interface-language')?.focus({preventScroll:true});
+    }
+    bind('#as-interface-language','change',(_,node)=>switchLanguage(node.value));
+    bind('[data-language-undo]','click',()=>{if(previousLanguage)switchLanguage(previousLanguage.choice,true);});
     bind('[data-device-language]','change',(_,node)=>act(async token=>{await deviceSettings.saveReplyLanguage(node.value,deviceContext());if(valid(token))status('Saved.');}));
     bind('[data-device-sync-now]','click',()=>act(async token=>{await deviceSettings.synchronize(deviceContext());if(valid(token))updateDevice();}));
     bind('[data-device-review]','click',()=>deviceSettings.review?.(deviceContext()));

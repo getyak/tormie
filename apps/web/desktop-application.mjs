@@ -1,3 +1,4 @@
+import {mountLanguage} from './interface-language.mjs';
 import {createCapturePreferences} from './capture-preferences.mjs';
 import {desktopSidebar,desktopNavItem,desktopAccountContents,desktopMoreMenu,standaloneNoteURL} from './desktop-view.mjs';
 import {createSidebarLayout} from './desktop-sidebar.mjs';
@@ -796,6 +797,7 @@ function mountDesktopApplication({root,host}){
  const poll=setInterval(()=>{if(current()&&!document.hidden){if(!notesPane.hidden)void notes.refresh({background:true,maxAge:pollAge()});void host.onResume?.().catch(report);}},1500);const agentPoll=setInterval(()=>{if(current()&&!document.hidden&&Date.now()-lastAgentsAt>=pollAge()){lastAgentsAt=Date.now();void refreshAgents();if(mac)library.refresh();}},15000);
  renderWritingAvailability();
  renderNavigation();
+ mountLanguage(root,host,current,events.signal,t=>{capture.setLanguage(t);notes.setLanguage(t);});
  const ready=Promise.all([notes.ready,capture.ready,refreshAgents()]);
  const params=new URLSearchParams(location.search),recordID=params.get('record'),version=Number(params.get('version'));
  const libraryLink=libraryRoute(location.search);

@@ -187,6 +187,22 @@ final class WorkspaceInteractionUITests: XCTestCase {
     app.navigationBars["Settings"].buttons["Done"].tap()
     expectPage(app, "Records")
   }
+  func testInterfaceLanguageSwitchAndUndo() {
+    let app = workspace()
+    app.buttons["workspace-menu"].tap()
+    app.buttons["App settings"].tap()
+    let picker = app.descendants(matching: .any)["settings-interface-language"]
+    XCTAssertTrue(picker.waitForExistence(timeout: 5))
+    picker.tap()
+    let japanese = app.buttons["interface-language-ja"]
+    XCTAssertTrue(japanese.waitForExistence(timeout: 5))
+    japanese.tap()
+    XCTAssertTrue(app.navigationBars["表示言語"].waitForExistence(timeout: 5))
+    app.buttons["Switch back to English"].tap()
+    XCTAssertTrue(app.navigationBars["Interface language"].waitForExistence(timeout: 5))
+    XCTAssertTrue(app.buttons["interface-language-system"].isSelected)
+  }
+
   func testScrollingPerformance() {
     let app = workspace()
     let options = XCTMeasureOptions()
