@@ -311,7 +311,9 @@ function mountDesktopApplication({root,host}){
 
  capture.setAgents(host.captureAgents?.(agents)||[]);
  const tags=createTagNavigation({getOwner:()=>owner,getQuery:()=>notes.snapshot().query,icon,escape:esc,request:path=>{if(path!=='records/tags')throw Error('Choose a tag operation.');return host.request('/tags');},onSelect:async path=>{await navigate('notes');await notes.selectTag(path);layout.dismiss();},onChange:()=>renderNavigation()});
- const workspaceOptions={agentBridge:host.agentBridge,capturePreferences,request:host.request,assetURL:host.assetURL,readLocalOriginal:host.readLocalOriginal,saveLocalEdit:host.saveLocalEdit,readLocalChat:host.readLocalChat,getIdentity:host.getIdentity,drafts:host.drafts,readPastedImage:host.readPastedImage,sharing:{shareNote:host.shareNote,shareMessages:host.shareMessages,copyText:host.copyText,exportFile:host.exportFile},onSaved:(receipt,item)=>{void notes.refresh();void host.onSaved?.(receipt,item);},onQueued:()=>{},onSignOut:host.onSignOut,onMoreSettings:host.onRecovery,onManageLocalAgents:mac&&host.onLocalWorkspace?()=>navigate('local'):undefined,onBrowseTags:path=>path?tags.select(path):tags.toggle(),onNotes:()=>navigate('notes'),onContinueInConversation:detail=>open('conversation',detail),openExternal:host.openExternal,deviceSettings:host.deviceSettings,linkProvider:host.linkProvider,scheduleReminder:host.platformActions?.scheduleReminder,cancelReminder:host.platformActions?.cancelReminder,getLocation:host.platformActions?.getLocation,liveCaptions:host.liveCaptions,capabilities:host.capabilities,source:host.source,presentation:'desktop',hostNavigation:true,rememberNotesPosition:notes.rememberReadingPosition,getCardMount:()=>shell.querySelector('[data-card-discussion-slot]'),getPageMount:()=>workspaceMount,onPlugins:mac?detail=>navigate('plugins',detail):undefined,onDeviceTools:host.onDeviceTools,onPluginsChanged:host.onPluginsChanged,onViewChange:view=>{if(!current())return;writingButton.setAttribute('aria-expanded',String(view?.mode==='writing'));workspacePage=view?.mode==='page'?view.kind:null;renderPage();renderNavigation();}};
+ const workspaceOptions={agentBridge:host.agentBridge,capturePreferences,request:host.request,assetURL:host.assetURL,readLocalOriginal:host.readLocalOriginal,saveLocalEdit:host.saveLocalEdit,readLocalChat:host.readLocalChat,getIdentity:host.getIdentity,drafts:host.drafts,readPastedImage:host.readPastedImage,sharing:{shareNote:host.shareNote,shareMessages:host.shareMessages,copyText:host.copyText,exportFile:host.exportFile},onSaved:(receipt,item)=>{void notes.refresh();void host.onSaved?.(receipt,item);},onQueued:()=>{},onSignOut:host.onSignOut,onMoreSettings:host.onRecovery,onManageLocalAgents:mac&&host.onLocalWorkspace?()=>navigate('local'):undefined,onBrowseTags:path=>path?tags.select(path):tags.toggle(),onNotes:()=>navigate('notes'),onContinueInConversation:detail=>open('conversation',detail),openExternal:host.openExternal,deviceSettings:host.deviceSettings,linkProvider:host.linkProvider,scheduleReminder:host.platformActions?.scheduleReminder,cancelReminder:host.platformActions?.cancelReminder,getLocation:host.platformActions?.getLocation,liveCaptions:host.liveCaptions,capabilities:host.capabilities,source:host.source,presentation:'desktop',hostNavigation:true,
+  discussionWindow:host.discussionWindow,holdSidebarDrawer:layout.holdDrawer,
+  rememberNotesPosition:notes.rememberReadingPosition,getCardMount:()=>shell.querySelector('[data-card-discussion-slot]'),getPageMount:()=>workspaceMount,onPlugins:mac?detail=>navigate('plugins',detail):undefined,onDeviceTools:host.onDeviceTools,onPluginsChanged:host.onPluginsChanged,onViewChange:view=>{if(!current())return;writingButton.setAttribute('aria-expanded',String(view?.mode==='writing'));workspacePage=view?.mode==='page'?view.kind:null;renderPage();renderNavigation();}};
  workspace=createDesktopWorkspace(workspaceOptions);
  writingButton.addEventListener('pointerdown',event=>{
   if(event.button===0&&notesPane.querySelector('[data-capture-editor]')?.contains(document.activeElement))event.preventDefault();
@@ -325,15 +327,28 @@ function mountDesktopApplication({root,host}){
    }else{
     const active=document.activeElement;
     const editor=notesPane.querySelector('[data-capture-editor]')?.contains(active)?active:null;
+    const selection=editor&&window.getSelection();
+    let range=selection?.rangeCount&&editor.contains(selection.getRangeAt(0).commonAncestorContainer)
+     ?selection.getRangeAt(0).cloneRange():null;
     const session=writingSession??={id:crypto.randomUUID()};
+    const resumeEditor=()=>{
+     if(writingSession!==session||!editor?.isConnected||editor.closest('[inert]')||!editor.getClientRects().length)return writingButton;
+     editor.focus({preventScroll:true});
+     if(range&&editor.contains(range.commonAncestorContainer)){
+      selection.removeAllRanges();
+      selection.addRange(range);
+      range=null;
+     }
+     return editor;
+    };
     await open('conversation',{
      writingSession:session,
      readWritingDraft:()=>current()&&writingSession===session?capture.writingText():'',
-     resolveOpener:()=>writingButton,
+     resolveOpener:resumeEditor,
     });
     if(writingButton.getAttribute('aria-expanded')==='true'){
      if(writingSession!==session)await workspace.close();
-     else if(editor?.isConnected&&editor.getClientRects().length)editor.focus({preventScroll:true});
+     else if(editor)resumeEditor();
     }
    }
   }catch(error){report(error);}

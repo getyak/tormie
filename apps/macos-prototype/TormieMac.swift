@@ -1,4 +1,5 @@
 import Cocoa
+import QuartzCore
 import WebKit
 import AuthenticationServices
 import ImageIO
@@ -155,6 +156,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
     private var keyboardWorkspaceReady = false
 
     private var quickNoteActive = false
+    private var companionFrame: (session: String, original: NSRect, expanded: NSRect)?
+    private var companionManuallyResized = false
     private var resolvingCommandW = false
     var isCompact: Bool { window != nil && window.frame.width <= 600 && window.frame.height <= 480 }
 
@@ -606,7 +609,68 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
     @objc func mediumWindow() { setWindowMode("medium", focus: true) }
     @objc func toggleOnTop() { setWindowMode("pin", focus: false) }
 
+    // Only borrow space on the current display, leaving other windows untouched.
+    private func freeCompanionSpace(_ strip: NSRect) -> Bool {
+        guard let top = NSScreen.screens.first?.frame.maxY,
+              let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else { return false }
+        let area = CGRect(x: strip.minX, y: top - strip.maxY, width: strip.width, height: strip.height)
+        for item in windows where item[kCGWindowLayer as String] as? Int == 0 {
+            guard item[kCGWindowNumber as String] as? Int != window.windowNumber,
+                  (item[kCGWindowAlpha as String] as? Double ?? 1) > 0,
+                  let bounds = item[kCGWindowBounds as String] as? [String: Any],
+                  let rect = CGRect(dictionaryRepresentation: bounds as CFDictionary) else { continue }
+            // Ignore background windows already substantially underneath Notes.
+            // Allow for a small overlap between two windows placed side by side.
+            if rect.minX >= area.minX - 32 && area.intersects(rect) { return false }
+        }
+        return true
+    }
+
+    private func setCompanionWindow(session: String, opening: Bool, width: CGFloat, done: @escaping (Bool) -> Void) {
+        let frame = window.frame
+        let target: NSRect
+        if opening {
+            guard companionFrame == nil, !companionManuallyResized, !quickNoteActive,
+                  window.isKeyWindow, !window.inLiveResize, !window.isZoomed, !window.styleMask.contains(.fullScreen),
+                  let screen = window.screen, (320...520).contains(width) else { done(false); return }
+            let visible = screen.visibleFrame
+            // Leave tiled, snapped and edge-aligned windows where the user put them.
+            let strip = NSRect(x: frame.maxX, y: frame.minY, width: width, height: frame.height)
+            guard visible.contains(strip), visible.maxX - strip.maxX >= 8,
+                  visible.height - frame.height > 24,
+                  !(frame.minX - visible.minX <= 16 && (frame.maxY >= visible.maxY - 16 || frame.minY <= visible.minY + 16)),
+                  freeCompanionSpace(strip) else { done(false); return }
+            target = frame.union(strip)
+            companionFrame = (session, frame, target)
+        } else {
+            guard let saved = companionFrame, saved.session == session else { done(false); return }
+            companionFrame = nil
+            guard !window.inLiveResize, !window.styleMask.contains(.fullScreen), frame == saved.expanded else { done(false); return }
+            target = saved.original
+        }
+        if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            window.setFrame(target, display: true)
+            done(true)
+        } else {
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = opening ? 0.22 : 0.18
+                context.timingFunction = CAMediaTimingFunction(name: .easeOut)
+                window.animator().setFrame(target, display: true)
+            } completionHandler: { done(true) }
+        }
+    }
+
+    // AppKit also sends live resize notifications for our own frame animation.
+    // A different final frame means the user took control of the window.
+    func windowDidEndLiveResize(_ notification: Notification) {
+        guard notification.object as? NSWindow === window,
+              let saved = companionFrame, window.frame != saved.expanded else { return }
+        companionFrame = nil
+        companionManuallyResized = true
+    }
+
     func setWindowMode(_ action: String, focus: Bool) {
+        if action != "pin" { companionFrame = nil }
         if action == "pin" { window.level = window.level == .floating ? .normal : .floating }
         else {
             let screen = window.screen?.visibleFrame ?? NSScreen.main!.visibleFrame
@@ -656,7 +720,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
     }
     func windowDidResignKey(_ notification: Notification) { workspaceSidebarMenuItem?.isEnabled = false; refreshNotesMenuItem?.isEnabled = false }
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
-        if webView === self.webView { keyboardWorkspaceReady = false; setWorkspaceToolbar(enabled: false) }
+        if webView === self.webView {
+            if let saved = companionFrame, window.frame == saved.expanded {
+                window.setFrame(saved.original, display: true)
+            }
+            companionFrame = nil
+            keyboardWorkspaceReady = false
+            setWorkspaceToolbar(enabled: false)
+        }
     }
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         if webView === self.webView {
@@ -840,6 +911,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         let respond: ([String: Any]) -> Void = { values in
             guard isCurrent() else { return }
             self.reply(id, values: values, to: sender)
+        }
+        if kind == "discussionWindow" {
+            guard sender === webView, owner.isReady,
+                  let session = body["session"] as? String, UUID(uuidString: session) != nil,
+                  let opening = body["opening"] as? Bool,
+                  let width = body["width"] as? Double else { respond(["ok": false]); return }
+            setCompanionWindow(session: session, opening: opening, width: width) { changed in
+                respond(["ok": changed])
+            }
+            return
         }
         if kind == "acpAdapter" {
             guard sender === webView, owner.isReady, NSApp.isActive, sender.window?.isKeyWindow == true,

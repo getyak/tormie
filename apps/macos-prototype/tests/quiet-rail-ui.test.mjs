@@ -226,7 +226,7 @@ test('native account capture keeps the full toolbar reachable in a compact windo
   assert.equal(await editor.evaluate(node=>node===document.activeElement),true);
   await editor.fill('A synthetic draft that stays in place.');
   const toolbar=capture.getByRole('group',{name:'Note tools'});
-  const names=['Add a tag','Bold','Bulleted list','Numbered list','Markdown source','Add files','Record voice','Photo','Record video','Add location'];
+  const names=['Add a tag','Bold','Bulleted list','Numbered list','Code block','Add files','Record voice','Photo','Record video','Add location'];
   for(const name of names){
     const tool=toolbar.getByRole('button',{name,exact:true});
     assert.equal(await tool.isVisible(),true,name);

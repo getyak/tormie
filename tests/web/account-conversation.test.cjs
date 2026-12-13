@@ -247,6 +247,31 @@ test('shared chat Enter sends while Shift Enter, IME and held Enter preserve the
  assert.equal(await input.inputValue(),'');
 });
 
+test('DSH questions retain input across polling and post a choice without granting a tool',async t=>{
+ const {page}=await fixture(t);
+ await page.evaluate(async()=>{
+  const transport=request;
+  window.request=async(path,options)=>{
+   if(path.endsWith('/answer')){window.answer=options.body;return {accepted:true};}
+   if(path.startsWith('/runs/'))return {run:{id:ids.run,status:'running',tool_requests:[],
+     todos:[{content:'Review month',status:'in_progress'}],
+     question:{id:'batch',questions:[{id:'month',question:'Which month?',options:['May','June'],multiple:false}]}}};
+   return transport(path,options);
+  };
+  await makeChat({chatPage:true,capabilities:{ai:true,dsh_interactions:true}}).open();
+ });
+ const input=page.getByRole('textbox',{name:'Message',exact:true});
+ await input.fill('Synthetic review');
+ await input.press('Enter');
+ await page.getByText('Plan · 0 of 1 complete').click();
+ await page.getByRole('radio',{name:'June'}).check();
+ await page.waitForTimeout(700);
+ await page.getByRole('button',{name:'Answer',exact:true}).click();
+ await page.waitForFunction(()=>window.answer);
+ assert.deepEqual(await page.evaluate(()=>window.answer),{id:'batch',answers:[{id:'month',selected:['June']}]});
+ assert.equal(await page.evaluate(()=>calls.find(call=>call.path==='/messages').body.dsh_interactive),true);
+});
+
 test('Tormie responds to delivery and reply states with one motion-aware character',async t=>{
  const {page}=await fixture(t);
  await page.evaluate(async()=>{
@@ -262,7 +287,7 @@ test('Tormie responds to delivery and reply states with one motion-aware charact
    if(path.startsWith('/runs/'))return {run:{id:ids.run,status:window.replyPhase||'running',partial_text:window.replyWords||'',message_id:ids.message}};
    return response;
   };
-  await makeChat({chatPage:true}).open();
+  await makeChat({chatPage:true,capabilities:{ai:true,conversation_run_retry:true}}).open();
  });
  const activity=page.locator('.conversation-reply-activity');
  await activity.waitFor({state:'hidden'});
@@ -273,12 +298,16 @@ test('Tormie responds to delivery and reply states with one motion-aware charact
  await page.waitForFunction(()=>typeof window.acknowledge==='function');
  await page.evaluate(()=>window.acknowledge());
  await activity.getByText('Thinking…',{exact:true}).waitFor();
- const pose=activity.locator('.reply-activity-thinking');
- await page.waitForFunction(()=>document.querySelector('.reply-activity-thinking').naturalWidth>0);
+ const pose=activity.locator('.spirit-head');
  assert.equal(await pose.evaluate(node=>getComputedStyle(node).animationName),'reply-activity-ponder');
  await page.emulateMedia({reducedMotion:'reduce'});
  assert.equal(await pose.evaluate(node=>getComputedStyle(node).animationName),'none');
- await page.evaluate(()=>{window.replyWords='Synthetic first words';});
+ await page.setViewportSize({width:350,height:640});
+ await page.evaluate(()=>{window.replyPhase='waiting_for_agent';});
+ await activity.getByText('Waiting for agent…',{exact:true}).waitFor();
+ assert.equal(await activity.getByRole('button').count(),0);
+ if(process.env.TORMIE_UI_EVIDENCE_DIR)await activity.screenshot({path:join(process.env.TORMIE_UI_EVIDENCE_DIR,'waiting-'+(process.env.TORMIE_TEST_BROWSER||'chromium')+'.png')});
+ await page.evaluate(()=>{window.replyPhase='running';window.replyWords='Synthetic first words';});
  await activity.getByText('Replying…',{exact:true}).waitFor();
  await page.evaluate(()=>{window.replyPhase='awaiting_approval';});
  await page.getByText('Waiting for explicit tool approval',{exact:true}).waitFor();
@@ -289,6 +318,41 @@ test('Tormie responds to delivery and reply states with one motion-aware charact
  });
  await page.getByText('Synthetic finished reply',{exact:true}).waitFor();
  await activity.waitFor({state:'hidden'});
+});
+
+test('stop command bypasses a busy conversation and cancels only the live run',async t=>{
+ const {isStopReplyCommand}=await import('../../apps/web/workspace-chat-tools.mjs');
+ for(const text of ['停止','请停下！','停止当前任务','stop','/stop','Please stop.'])assert.ok(isStopReplyCommand(text));
+ for(const text of ['不要停止','“停止”','stop the music','please do not stop','解释停止这个词'])assert.ok(!isStopReplyCommand(text));
+ const {page}=await fixture(t);
+ page.setDefaultTimeout(5000);
+ await page.evaluate(async()=>{
+  const run={id:ids.run,conversation_id:ids.conversation,kind:'conversation',status:'waiting_for_agent'};
+  syntheticRuns=[run];
+  const transport=request;
+  window.request=async(path,options)=>{
+   if(path==='/conversation')return {conversation:{id:ids.conversation}};
+   if(path==='/runs/'+ids.run)return {run};
+   if(path.endsWith('/cancel')){
+    window.cancelPath=path;
+    await new Promise(resolve=>window.confirmStop=resolve);
+    return {run:{...run,status:'cancelled'}};
+   }
+   return transport(path,options);
+  };
+  await makeChat({chatPage:true,capabilities:{ai:true,shared_agent_conversation:true,conversation_run_retry:true}}).open();
+ });
+ const input=page.getByRole('textbox',{name:'Message',exact:true});
+ await page.getByText('Waiting for agent…',{exact:true}).first().waitFor();
+ await input.fill('不要停止');
+ assert.ok(await page.getByRole('button',{name:'Send',exact:true}).isDisabled());
+ await input.fill('停止');await input.press('Enter');
+ await page.waitForFunction(()=>window.cancelPath==='/runs/'+ids.run+'/cancel');
+ await input.fill('A newer draft');
+ await page.evaluate(()=>confirmStop());
+ await page.locator('.conversation-reply-activity').waitFor({state:'hidden'});
+ assert.equal(await input.inputValue(),'A newer draft');
+ assert.equal(await page.evaluate(()=>calls.filter(c=>c.path==='/messages').length),0);
 });
 
 test('shared chat keyboard cannot bypass loading or disabled input gates',async t=>{
@@ -481,10 +545,10 @@ test('a fixed source preview closes when its trigger scrolls behind the message 
   scroller.style.flex='none';
   scroller.scrollTop=0;
  });
- const trigger=page.getByRole('button',{name:'1 source',exact:true});
+ const trigger=page.getByRole('button',{name:'Memory evidence',exact:true});
  await trigger.scrollIntoViewIfNeeded();
  await trigger.click();
- const panel=page.getByRole('dialog',{name:'Sources',exact:true});
+ const panel=page.getByRole('dialog',{name:'Memory evidence',exact:true});
  await panel.waitFor();
  const clipped=await trigger.evaluate(button=>{
   const scroller=button.closest('.message-scroller');
@@ -654,7 +718,7 @@ test('desktop tool activity and a late reply stay with their earlier turn when s
     [...list.querySelectorAll(':scope > [data-message-id]')].map(row => row.querySelector('.message-body').textContent.trim()));
   assert.deepEqual(await order(), ['Find my synthetic notes', 'Here are the matching notes.', 'Which one should I read first?'],
     await page.locator('.conversation-status').textContent());
-  assert.equal(await page.locator('.message.assistant > .conversation-turn-tools + .message-body').count(), 1);
+  assert.equal(await page.locator('.message.assistant > .message-body + .conversation-turn-tools').count(), 1);
   assert.equal(await page.locator('[data-account-messages] > .conversation-turn-tools').count(), 0);
   assert.equal(await card.evaluate(tool => tool.closest('.message.assistant')?.querySelector('.message-body')?.textContent.trim()), 'Here are the matching notes.');
   assert.match(await card.innerText(), /Searched notes/);
@@ -695,6 +759,85 @@ test('desktop tool activity and a late reply stay with their earlier turn when s
   ]);
 });
 
+test('consecutive desktop tools share a live summary and keep independent reviews and warnings visible', async t => {
+  const { page } = await fixture(t);
+  await page.evaluate(async () => {
+    const trigger = crypto.randomUUID();
+    syntheticMessages = [{ id: trigger, role: 'user', text: 'Review my synthetic material' }];
+    window.syntheticRuns = [{
+      id: ids.run, trigger_message_id: trigger, status: 'running',
+      tool_requests: ['tormie_notes_search', 'tormie_notes_read'].map((tool, index) => ({
+        id: crypto.randomUUID(), connection_id: 'tormie_cards', service: 'Notes', tool,
+        status: index ? 'running' : 'complete', result: index ? undefined : { items: [{ text: 'Synthetic result' }] }
+      }))
+    }];
+    await makeChat({ chatPage: true, request: (path, options) =>
+      path.startsWith('/runs/') ? { run: syntheticRuns[0] } : request(path, options)
+    }).open();
+  });
+  const section = page.locator('[data-account-messages] .conversation-turn-tools');
+  const group = section.locator('.chat-tool-group');
+  const summary = group.locator(':scope > summary');
+  await summary.waitFor();
+  assert.match(await summary.innerText(), /Reading notes…/);
+  assert.equal(await page.locator('.conversation-reply-activity').isVisible(), false);
+  assert.equal(await section.locator('[data-chat-tool]:visible').count(), 0);
+  await page.evaluate(async () => {
+    syntheticRuns[0].tool_requests[1].status = 'complete';
+    await chat.refresh();
+  });
+  assert.match(await summary.innerText(), /Reviewing results…/);
+  assert.equal(await page.locator('.conversation-reply-activity').isVisible(), false);
+  await page.evaluate(async () => {
+    syntheticRuns[0].partial_text = 'I found one possible match.';
+    await chat.refresh();
+  });
+  assert.equal(await page.locator('.chat-turn-status:has(.message-body) + .conversation-turn-tools').count(), 1);
+  assert.equal(await page.locator('.conversation-reply-activity').isVisible(), false);
+  await page.evaluate(async () => {
+    const run = syntheticRuns[0];
+    run.tool_requests.push({ id: crypto.randomUUID(), service: 'Synthetic calendar', tool: 'create_event',
+      arguments: { guests: ['review@example.invalid'] }, status: 'awaiting_approval', permission_choices: ['once','task','always'] });
+    run.status = 'awaiting_approval';
+    await chat.refresh();
+  });
+  assert.match(await summary.innerText(), /2 steps/);
+  assert.equal(await group.getAttribute('open'), null);
+  const review = section.locator('[data-chat-tool]:visible');
+  assert.equal(await review.count(), 1);
+  assert.equal(await review.locator('pre').isVisible(), true);
+  assert.match(await review.innerText(), /review@example.invalid/);
+  const permission = review.getByRole('button', { name: 'Always allow', exact: true });
+  assert.equal(await permission.isVisible(), true);
+  assert.equal(await review.getByRole('button', { name: 'Allow once', exact: true }).isVisible(), true);
+  assert.equal(await review.getByRole('combobox').count(), 0);
+  await permission.focus();
+  await page.evaluate(() => chat.refresh());
+  assert.equal(await permission.evaluate(element => element === document.activeElement), true);
+  assert.equal(await review.getByRole('button', { name: 'Allow for task' }).isVisible(), true);
+  assert.equal(await page.evaluate(() => calls.some(call => call.path.endsWith('/decision'))), false);
+  await summary.focus();
+  await page.keyboard.press('Enter');
+  assert.equal(await group.locator('[data-chat-tool]:visible').count(), 2);
+  await page.evaluate(() => chat.refresh());
+  assert.equal(await summary.evaluate(element => element === document.activeElement), true);
+  await summary.click();
+  await page.evaluate(async () => {
+    const run = syntheticRuns[0];
+    run.tool_requests[2].status = 'uncertain';
+    run.tool_requests.push({ ...run.tool_requests[0], id: crypto.randomUUID(), result: { isError: true } });
+    run.status = 'complete';
+    run.message_id = ids.message;
+    syntheticMessages.push({ id: ids.message, role: 'assistant', text: 'Partial results.' });
+    await chat.refresh();
+  });
+  assert.equal(await page.locator('.message-body + .conversation-turn-tools .chat-tool-group:not([open])').count(), 1);
+  assert.equal(await section.getByText('Outcome unconfirmed', { exact: true }).isVisible(), true);
+  assert.match(await section.innerText(), /Check the connected service/);
+  assert.match(await section.innerText(), /Couldn’t search notes/);
+  assert.equal(await section.locator('[data-decision]').count(), 0);
+});
+
 test('desktop tool approval shows the exact arguments at its turn before allowing the call', async t => {
   const { page } = await fixture(t);
   await page.evaluate(async () => {
@@ -719,13 +862,26 @@ test('desktop tool approval shows the exact arguments at its turn before allowin
     }}).open();
   });
   const activity = page.locator('[data-account-messages] [data-chat-tool]');
-  assert.equal(await activity.getByText('Approval needed', { exact: true }).isVisible(), true);
+  assert.equal(await activity.locator('[aria-label="Approval needed"]').isVisible(), true);
+  assert.equal(await activity.getByText('Synthetic calendar', { exact: true }).isVisible(), true);
+  assert.equal(await activity.locator('pre').isVisible(), false);
+  await activity.locator('.chat-argument-preview').click();
+  assert.deepEqual(JSON.parse(await activity.locator('pre').innerText()), { title: 'Exact event title' });
   assert.match(await activity.innerText(), /Exact event title/);
   assert.deepEqual(await page.evaluate(() => approvalRequests), []);
   await activity.getByRole('button', { name: 'Allow once' }).click();
-  await activity.getByText('Completed', { exact: true }).waitFor();
+  await activity.locator('[data-state="complete"]').waitFor();
+  assert.equal(await activity.locator('details[open]').count(), 0);
+  assert.doesNotMatch(await activity.innerText(), /Completed|Exact arguments|Raw result/);
   assert.deepEqual(await page.evaluate(() => approvalRequests), [{ approved: true }]);
-  assert.equal(await activity.getByText('Event created', { exact: false }).isVisible(), false);
+  const result = activity.getByText('Event created', { exact: true });
+  assert.equal(await result.isVisible(), false);
+  await activity.locator('.chat-trace-disclosure > summary').click();
+  assert.equal(await result.isVisible(), true);
+  assert.match(await activity.innerText(), /Exact event title/);
+  assert.equal(await activity.locator('pre:visible').count(), 0);
+  await result.click();
+  assert.deepEqual(JSON.parse(await activity.locator('.chat-tool-result pre').innerText()), { text: 'Event created' });
 });
 
 test('desktop chat shows offline sends immediately and retries the same message on click', async t => {
@@ -1693,6 +1849,46 @@ test('a queued typed reply rechecks the service before uploading an original and
  assert.equal(result.remaining,0);assert.deepEqual(result.sent,[{key:result.key,id:result.original,reply:result.frozen}]);
 });
 
+test('Mac chat fits bubbles to text and keeps the tool disclosure outside the reply', async t => {
+  const {page}=await fixture(t);
+  await page.setViewportSize({width:420,height:800});
+  await page.addStyleTag({content:'*{box-sizing:border-box} body{margin:0;font:15px system-ui} #chat{height:100vh}'});
+  await page.evaluate(async()=>{
+    document.body.dataset.chatPage='';
+    const first={id:crypto.randomUUID(),role:'user',text:'找到了吗？'};
+    const reply={id:ids.message,role:'assistant',text:'找到了。'};
+    syntheticMessages=[first,reply,
+      {id:crypto.randomUUID(),role:'user',text:'有哪些？'},
+      {id:crypto.randomUUID(),role:'assistant',text:'两条笔记。\n\n- **散步**，写在上周五。\n- **阅读**，写在今天。'}];
+    window.syntheticRuns=[{id:ids.run,kind:'conversation',status:'complete',trigger_message_id:first.id,message_id:reply.id,
+      tool_requests:[{id:crypto.randomUUID(),connection_id:'tormie_cards',service:'Notes',tool:'tormie_notes_search',
+        status:'complete',arguments:{query:'synthetic walk'},result:{items:[{preview:'Synthetic result'}]}}]}];
+    await makeChat({source:'macos',chatPage:true}).open();
+  });
+  const user=page.locator('.message.user').first();
+  const answer=page.locator('.message.assistant').first();
+  const bubble=answer.locator(':scope > .message-body');
+  const trace=answer.locator(':scope > .conversation-turn-tools');
+  const background=node=>node.evaluate(n=>getComputedStyle(n).backgroundColor);
+  const width=async()=>Math.round((await bubble.boundingBox()).width);
+  const before=await width();
+  assert.ok(before<130);
+  assert.notEqual(await background(user),await background(bubble));
+  assert.equal(await background(answer),'rgba(0, 0, 0, 0)');
+  assert.equal(await bubble.evaluate(n=>getComputedStyle(n).padding),'6px 11px');
+  assert.ok(await page.locator('.message-body ul').evaluate(n=>parseFloat(getComputedStyle(n).paddingInlineStart)<22));
+  await trace.locator('summary').first().click();
+  assert.equal(await width(),before);
+  const box=await bubble.boundingBox();
+  assert.ok((await trace.boundingBox()).y>=box.y+box.height);
+  const light=await background(bubble);
+  await page.emulateMedia({colorScheme:'dark'});
+  assert.notEqual(await background(bubble),light);
+  assert.notEqual(await background(user),await background(bubble));
+  await page.setViewportSize({width:340,height:740});
+  assert.ok(await page.locator('[data-account-messages]').evaluate(n=>n.scrollWidth<=n.clientWidth+1));
+});
+
 test('Mac chat swaps voice and send in place and floats draft tools above the editor', async t => {
   const {page}=await fixture(t);
   await page.setViewportSize({width:420,height:660});
@@ -1919,4 +2115,74 @@ test('Mac Agent picker separates unavailable contacts and never forwards drafts 
   await dialog.waitFor({state:'hidden'});
   assert.equal(await page.evaluate(()=>external.at(-1).operation),'close');
   assert.equal(await input.inputValue(),'Private synthetic draft');
+});
+
+test('chat retries transient run reads silently and never submits the message again',async t=>{
+ const {page}=await fixture(t);
+ await page.evaluate(async()=>{
+  const transport=request;
+  window.polls=0;
+  window.request=async(path,options)=>{
+   if(path.startsWith('/runs/')){
+    if(++polls<3)throw Error('Transient network failure');
+    syntheticMessages=[{id:ids.message,role:'assistant',text:'Recovered answer',status:'complete'}];
+    return {run:{id:ids.run,status:'complete',message_id:ids.message}};
+   }
+   return transport(path,options);
+  };
+  await makeChat({chatPage:true}).open();
+ });
+ const input=page.getByRole('textbox',{name:'Message',exact:true});
+ await input.fill('Synthetic recovery');await input.press('Enter');
+ await page.waitForFunction(()=>window.polls>=1);
+ assert.equal(await page.getByText(/updates paused/i).count(),0);
+ await page.getByText('Recovered answer').waitFor({timeout:12000});
+ assert.equal(await page.evaluate(()=>calls.filter(c=>c.path==='/messages').length),1);
+});
+
+test('chat opens private MCP installation locally and requires explicit review',async t=>{
+ const {page}=await fixture(t);
+ await page.evaluate(async()=>{
+  const transport=request;
+  window.request=async(path,options)=>{
+   if(path==='/connection-requests'){window.proposal=options.body;return {request:{id:ids.run}};}
+   if(path==='/connection-requests/'+ids.run)return {request:{id:ids.run,kind:'setup',agent_id:'tormie',service_name:'Synthetic Docs',proposal,status:'awaiting_review',requires_credential:true}};
+   return transport(path,options);
+  };
+  await makeChat({chatPage:true,capabilities:{ai:true,connection_management:true}}).open();
+ });
+ const input=page.getByRole('textbox',{name:'Message',exact:true});
+ await input.fill('/mcp');await input.press('Enter');
+ const dialog=page.getByRole('dialog');
+ await dialog.getByLabel('Name',{exact:true}).fill('Synthetic Docs',{timeout:5000});
+ await dialog.getByLabel('Public HTTPS endpoint').fill('https://example.invalid/mcp');
+ await dialog.getByLabel('Authentication').selectOption('bearer');
+ await dialog.getByText('Review connection').click();
+ assert.equal(await dialog.getByLabel('Service token').getAttribute('type'),'password');
+ await dialog.getByLabel('Service token').fill('synthetic-not-in-chat',{timeout:5000});
+ await dialog.getByText('Close',{exact:true}).click();
+ assert.equal(await page.evaluate(()=>calls.filter(c=>c.path==='/messages').length),0);
+ assert.equal(await page.evaluate(()=>JSON.stringify(proposal).includes('synthetic-not-in-chat')),false);
+});
+
+test('chat review button uses a service receipt and grants only explicitly checked tools',async t=>{
+ const {page}=await fixture(t);
+ await page.evaluate(async()=>{
+  const transport=request;
+  window.syntheticRuns=[{id:ids.run,message_id:ids.message,status:'complete',kind:'conversation',connection_reviews:[ids.record]}];
+  window.request=async(path,options)=>{
+   const base='/connection-requests/'+ids.record;
+   const review={id:ids.record,kind:'setup',agent_id:'tormie',agent_name:'Tormie',proposal:{},service_name:'Synthetic Docs',
+     revision:1,agent_revision:2,status:'connection_created',connection:{generation:4,status:'connected',tools:[{name:'read',schemaHash:'a'},{name:'delete',schemaHash:'b'}]}};
+   if(path===base)return {request:review};
+   if(path===base+'/grant'){window.grant=options.body;return {request:{...review,status:'complete'}};}
+   return transport(path,options);
+  };
+  await makeChat({chatPage:true,capabilities:{ai:true,connection_management:true}}).open();
+ });
+ await page.getByRole('button',{name:'Review connection',exact:true}).click({timeout:4000});
+ await page.getByLabel('read',{exact:true}).check({timeout:4000});
+ await page.getByRole('button',{name:'Grant selected tools'}).click();
+ await page.getByText('Access saved.',{exact:false}).waitFor({timeout:4000});
+ assert.deepEqual(await page.evaluate(()=>window.grant),{expected_revision:1,expected_generation:4,expected_agent_revision:2,tools:['read'],schema_hashes:{read:'a'}});
 });

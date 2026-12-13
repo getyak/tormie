@@ -306,8 +306,8 @@ test('an initial note-grounded run receives exact citation rules before any sour
   const compiled=f.service.context(row,input),rules=compiled.messages[0].content;
   assert.match(rules,/\[short label\]\(#tormie-source\/UUID\/VERSION\/COORDINATE\)/);
   assert.match(rules,/Search and group candidates are not inspected evidence/);
-  assert.match(rules,/requires note-grounded answers/);
-  assert.match(rules,/A brief greeting needs no note lookup or citation/);
+  assert.match(rules,/For note research/);
+  assert.doesNotMatch(rules,/answer a simple greeting with/);
 });
 
 test('reaction context obeys causal ordering and binds inherited source deletion checks',t=>{

@@ -97,18 +97,115 @@ test('the Linux worker reaches only its Unix broker and its own scratch tree',
   }
 });
 
-function anthropic(content,stop_reason){
+function anthropic(content,stop_reason,inputTokens=1){
  const block=content.type==='text'?{type:'text',text:''}:{...content,input:{}};
  const delta=content.type==='text'
   ?{type:'text_delta',text:content.text}
   :{type:'input_json_delta',partial_json:JSON.stringify(content.input)};
  const events=[
-  ['message_start',{message:{id:'synthetic-reply',type:'message',role:'assistant',model:'deepseek-v4-flash',content:[],stop_reason:null,usage:{input_tokens:1,output_tokens:0}}}],
+  ['message_start',{message:{id:'synthetic-reply',type:'message',role:'assistant',model:'deepseek-v4-flash',content:[],stop_reason:null,usage:{input_tokens:inputTokens,output_tokens:0}}}],
   ['content_block_start',{index:0,content_block:block}],['content_block_delta',{index:0,delta}],
   ['content_block_stop',{index:0}],['message_delta',{delta:{stop_reason,stop_sequence:null},usage:{output_tokens:1}}],['message_stop',{}]
  ];
  return new Response(events.map(([type,payload])=>'event: '+type+'\ndata: '+JSON.stringify({type,...payload})+'\n\n').join(''),{headers:{'content-type':'text/event-stream'}});
 }
+
+test('Tormie profile uses native skills, time, todos and questions without coding tools',{skip:!(node&&bin&&artifact)},async()=>{
+ const {runDsh}=await import('../../server/dsh-runtime.mjs');
+ const bodies=[],plans=[];
+ let loads=0;
+ const result=await runDsh({
+  runtime:{node,bin,artifact},model:'deepseek-flash',tools:[],authorize:()=>{},
+  context:[{role:'system',content:'Synthetic.'},{role:'user',content:'Plan a trip.'}],
+  signal:AbortSignal.timeout(30000),maxTokens:4096,
+  profile:{timeZone:'Asia/Singapore',plans:true,onTodos:todos=>plans.push(todos),
+   skills:[{name:'trip',description:'Plan synthetic trips',load:()=>{loads++;return 'SYNTHETIC_TRIP_INSTRUCTIONS';}}],
+   ask:async questions=>({answers:[{id:questions[0].id,selected:['December']}]})},
+  dispatch:async body=>{
+   bodies.push(body);
+   const tool=(name,input)=>anthropic({type:'tool_use',id:'call_'+bodies.length,name,input},'tool_use');
+   if(bodies.length===1)return tool('skill',{name:'trip'});
+   if(bodies.length===2)return tool('todo_write',{todos:[{content:'Gather notes',status:'in_progress'}]});
+   if(bodies.length===3)return tool('ask_user_question',{questions:[{id:'month',question:'Which month?',options:[{label:'December'},{label:'May'}]}]});
+   return anthropic({type:'text',text:'Trip planned.'},'end_turn');
+  }
+ });
+ assert.deepEqual(bodies[0].tools.map(tool=>tool.name).sort(),['ask_user_question','skill','todo_write']);
+ assert.match(JSON.stringify(bodies[0]),/Asia\/Singapore/);
+ assert.doesNotMatch(JSON.stringify(bodies[0]),/SYNTHETIC_TRIP_INSTRUCTIONS/);
+ assert.equal(loads,1,JSON.stringify(bodies[1].messages.at(-1)));
+ assert.match(JSON.stringify(bodies[1]),/SYNTHETIC_TRIP_INSTRUCTIONS/);
+ assert.equal(plans[0][0].content,'Gather notes');
+ assert.match(JSON.stringify(bodies[3].messages.at(-1)),/December/);
+ assert.equal(result.text,'Trip planned.');
+});
+
+test('native result pruning covers the old tool middle only under pressure',{skip:!(node&&bin&&artifact)},async()=>{
+ const {runDsh}=await import('../../server/dsh-runtime.mjs');
+ const calls=[];
+ const run=(prompt,checkpoint)=>runDsh({
+  runtime:{node,bin,artifact},model:'deepseek-flash',checkpoint,persist:true,authorize:()=>{},
+  context:[{role:'system',content:'Synthetic test.'},{role:'user',content:prompt}],
+  tools:[{name:'lookup',description:'Synthetic lookup',inputSchema:{type:'object',properties:{}}}],
+  invoke:async()=>({text:'KEPT_HEAD'+'x'.repeat(6000)+'PRIVATE_MIDDLE'+'y'.repeat(6000)+'KEPT_TAIL'}),
+  signal:AbortSignal.timeout(60000),maxTokens:4096,
+  dispatch:async(body,signal,compacting)=>{
+   calls.push({messages:JSON.stringify(body.messages),compacting});
+   if(calls.length===1)return anthropic({type:'tool_use',id:'lookup_id',name:body.tools[0].name,input:{}},'tool_use');
+   if(calls.length===3)return Response.json({error:{message:'maximum context length exceeded'}},{status:400});
+   return anthropic({type:'text',text:compacting?'Synthetic summary':'Synthetic answer'},'end_turn');
+  }
+ });
+ const initial=await run('Look up the synthetic example.');
+ await run('Continue.',initial.checkpoint);
+ assert.match(calls[1].messages,/PRIVATE_MIDDLE/);
+ const summary=calls.find(call=>call.compacting);
+ assert.match(summary.messages,/KEPT_HEAD.*tool result middle pruned.*KEPT_TAIL/);
+ assert.doesNotMatch(summary.messages,/PRIVATE_MIDDLE/);
+});
+
+test('the pinned plugin compacts on token pressure without a provider error', {skip:!(node&&bin&&artifact)},async()=>{
+ const {runDsh}=await import('../../server/dsh-runtime.mjs');
+ const turns=[];
+ const run=(prompt,checkpoint)=>runDsh({
+  runtime:{node,bin,artifact},model:'deepseek-flash',persist:true,checkpoint,
+  context:[{role:'system',content:'Synthetic.'},{role:'user',content:prompt}],
+  tools:[],authorize:()=>{},signal:AbortSignal.timeout(30000),maxTokens:4096,
+  dispatch:async(body,signal,compacting)=>{
+   turns.push({compacting,summary:JSON.stringify(body.messages).includes('PRESSURE_SUMMARY')});
+   return anthropic({type:'text',text:compacting?'PRESSURE_SUMMARY':'SYNTHETIC_ANSWER'},'end_turn',turns.length===1?850000:1);
+  }
+ });
+ const first=await run('SYNTHETIC_FIRST '+'word '.repeat(520000));
+ const second=await run('SYNTHETIC_NEXT '+'word '.repeat(220000),first.checkpoint);
+ const next=await run('Continue.',second.checkpoint);
+ assert.equal(next.text,'SYNTHETIC_ANSWER');
+ assert.ok(turns.some(turn=>turn.compacting));
+ assert.equal(turns.at(-1).summary,true);
+});
+
+test('native DSH resumes across workers and compacts on provider overflow', {skip:!(node&&bin&&artifact)},async()=>{
+ const {runDsh}=await import('../../server/dsh-runtime.mjs');
+ const turns=[];
+ const run=(prompt,checkpoint)=>runDsh({
+  runtime:{node,bin,artifact},model:'deepseek-flash',persist:true,checkpoint,
+  context:[{role:'system',content:'Use synthetic data.'},{role:'user',content:prompt}],
+  tools:[],authorize:()=>{},signal:AbortSignal.timeout(30000),maxTokens:4096,
+  dispatch:async(body,signal,compacting)=>{
+   turns.push({messages:JSON.stringify(body.messages),compacting});
+   if(turns.length===2)return Response.json({type:'error',error:{type:'invalid_request_error',message:'maximum context length exceeded'}},{status:400});
+   return anthropic({type:'text',text:compacting?'SYNTHETIC_CHECKPOINT':'SYNTHETIC_ANSWER'},'end_turn');
+  }
+ });
+ const first=await run('SYNTHETIC_FIRST '+'word '.repeat(9000));
+ const next=await run('SYNTHETIC_NEXT',first.checkpoint);
+ assert.equal(next.checkpoint.id,first.checkpoint.id);
+ assert.equal(turns[1].messages.split('SYNTHETIC_FIRST').length,2);
+ assert.match(turns[1].messages,/SYNTHETIC_ANSWER/);
+ assert.ok(turns.some(turn=>turn.compacting));
+ assert.match(turns.at(-1).messages,/SYNTHETIC_CHECKPOINT/);
+ assert.equal(next.text,'SYNTHETIC_ANSWER');
+});
 
 test('the pinned DSH runner gives a synthetic provider exactly one permitted MCP read', {skip:!(node&&bin&&artifact)},async()=>{
  const {runDsh}=await import('../../server/dsh-runtime.mjs');
@@ -207,4 +304,35 @@ for(const mode of ['complete','cancel','revoke','baseline']) test(`the configure
   assert.equal(result.partial_text,'');
   if(mode==='revoke')assert.equal(result.error.code,'tool_permission_changed');
  }
+});
+
+test('native connection namespaces and official MCP resource tools route through the broker',{skip:!(node&&bin&&artifact)},async()=>{
+ const {runDsh}=await import('../../server/dsh-runtime.mjs');
+ const {resourceOperations}=await import('../../server/dsh-mcp.mjs');
+ const serverName='docs_1234567890',calls=[];
+ const reply=await runDsh({
+  runtime:{node,bin,artifact},model:'deepseek-flash',
+  context:[{role:'system',content:'Synthetic'},{role:'user',content:'Read docs'}],
+  tools:[{serverName,name:'lookup',target:'internal_lookup',description:'lookup',inputSchema:{type:'object',properties:{}}},
+   ...resourceOperations.map(operation=>({serverName,operation,target:operation.method,...operation.tool}))],
+  authorize:()=>{},signal:AbortSignal.timeout(40000),maxTokens:512,maxRequests:6,
+  invoke:async(name,args)=>{
+   calls.push(name);
+   if(name==='readResource')return {status:'complete',result:{contents:[{uri:args.uri,text:'SYNTHETIC_RESOURCE_531'}]}};
+   if(name==='listResources')return {status:'complete',result:{resources:[{uri:'docs://intro',name:'Intro'}]}};
+   return {status:'complete',result:{ok:true}};
+  },
+  dispatch:async body=>{
+   const action=['mcp__'+serverName+'__lookup','list_mcp_resources','read_mcp_resource'][calls.length];
+   if(!action){
+    assert.match(JSON.stringify(body.messages),/SYNTHETIC_RESOURCE_531/);
+    return anthropic({type:'text',text:'Done'},'end_turn');
+   }
+   assert.ok(body.tools.some(t=>t.name===action),body.tools.map(t=>t.name).join(','));
+   const input=[{},{server:serverName},{server:serverName,uri:'docs://intro'}][calls.length];
+   return anthropic({type:'tool_use',name:action,id:'case_'+calls.length,input},'tool_use');
+  }
+ });
+ assert.deepEqual(calls,['internal_lookup','listResources','readResource']);
+ assert.equal(reply.text,'Done');
 });

@@ -191,7 +191,7 @@ test('bilingual Chat discovery selects the intended eligible tool without dispat
   assert.equal(result.discovery_only,true);
   assert.deepEqual(completed.tool_requests,[]);
  }
- await discover('读取对话',null);
+ await discover('读取对话',read);
  app.conversationTools.save(owner,'tormie',{enabled:true,expected_generation:0,tools:[read,search]},'discovery-grant');
  for(const [query,expected] of [
   ['取消任务','tormie_agent_task_cancel'],['委派给智能体','tormie_agent_delegate'],

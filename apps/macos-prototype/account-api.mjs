@@ -101,13 +101,17 @@ const routes = [
   ['DELETE', new RegExp(`^agents/${id}/workspace/grants/${uuid}$`, 'i')],
   ['PATCH', new RegExp(`^agents/${id}/workspace/settings$`, 'i')],
   ['POST', new RegExp(`^agents/${id}/workspace/(?:import(?:/preview)?|bootstrap|restore|enroll|proposals/${uuid}/review|heartbeat/[a-z0-9_-]{1,80})$`, 'i')],
+  ['GET', new RegExp(`^agents/${id}/space/memory/${uuid}$`, 'i'), ['before'], { values: {before: skillVersion.version} }],
+  ['PATCH', new RegExp(`^agents/${id}/space/memory/${uuid}$`, 'i')],
   ['GET', new RegExp(`^(?:agent-space|agents/${id}/space)/versions/[0-9]+$`, 'i')],
   ['GET|POST', new RegExp(`^(?:agent-space|agents/${id})/tasks$`, 'i')],
   ['GET|PUT|DELETE', new RegExp(`^(?:agent-space|agents/${id})/tasks/${uuid}$`, 'i')],
   ['GET', new RegExp(`^(?:agent-space|agents/${id})/tasks/${uuid}/runs$`, 'i')],
   ['POST', new RegExp(`^(?:agent-space|agents/${id})/tasks/${uuid}/run$`, 'i')],
+  ['GET', /^agent-permissions$/],
+  ['DELETE', new RegExp(`^agent-permissions/${uuid}$`, 'i')],
   ['GET|DELETE', new RegExp(`^runs/${uuid}$`, 'i')],
-  ['POST', new RegExp(`^runs/${uuid}/(?:cancel|retry|tools/${uuid}/decision)$`, 'i')],
+  ['POST', new RegExp(`^runs/${uuid}/(?:cancel|retry|answer|tools/${uuid}/decision)$`, 'i')],
 ];
 const fail = (message, status = 400) => Object.assign(new Error(message), { status });
 export const MAX_ACCOUNT_ASSET_BYTES = 32 * 1024 * 1024;

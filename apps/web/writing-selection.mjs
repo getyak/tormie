@@ -249,6 +249,7 @@ export function createWritingSelection({host, input: getInput, source: isSource,
 
   function clear() {
     ranges = [];
+    if(mirror){mirror.remove();mirror=null;mirrorValue=undefined;}
     // Several editors share one highlight name; only the one that registered
     // the current highlight may remove it.
     if (supported && own && globalThis.CSS.highlights.get(HIGHLIGHT) === own) globalThis.CSS.highlights.delete(HIGHLIGHT);

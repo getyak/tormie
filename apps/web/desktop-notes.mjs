@@ -420,7 +420,7 @@ export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraf
   }
  }
  const editIntents=new Map();
- const inline=createInlineCardEditor({getIdentity:identity,getRecord:record,storage:()=>storage,editMedia:()=>host.editMedia,noteToolsHost:mac&&host.editMedia?host:null,liveFormatting:true,iconSave:mac,multiple:mac,icon,escape:esc,onChange:()=>render(),onDiscard:forgetEdit,onSaved:applyEdit,saveRecord:async(id,{text,expectedVersion})=>{
+ const inline=createInlineCardEditor({getIdentity:identity,getRecord:record,storage:()=>storage,editMedia:()=>host.editMedia,noteToolsHost:mac&&host.editMedia?host:null,liveFormatting:true,sourceToggle:!mac,iconSave:mac,multiple:mac,icon,escape:esc,onChange:()=>render(),onDiscard:forgetEdit,onSaved:applyEdit,saveRecord:async(id,{text,expectedVersion})=>{
   const signature=JSON.stringify([id,text,expectedVersion]);if(!editIntents.has(signature))editIntents.set(signature,crypto.randomUUID());
   if(host.saveLocalEdit){
    const value=await host.saveLocalEdit(id,{text,expectedVersion,receipt:editIntents.get(signature)});

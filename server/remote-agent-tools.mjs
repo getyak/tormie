@@ -1,3 +1,5 @@
+import {operation} from './action-permissions.mjs';
+import {evidencePolicy} from '../packages/capabilities/agent-harness.mjs';
 import {fail,sha} from './store.mjs';
 import {cardToolDefinitions} from './card-tools.mjs';
 import {agentToolDefinitions} from './agent-collaboration.mjs';
@@ -115,7 +117,7 @@ export class RemoteAgentTools{
   if(selected.skills.length)this.recordCapabilityEvidence(context,{skills:selected.skills.map(({id,version,hash})=>({id,version,hash}))});
   if(selected.skills.length)tools.push(...skillTools);
   const evidence=this.evidence(context);
-  return {lease_check:true,tools,skills:selected.skills,links:context.input.note_research_scope?[]:context.grant.capability_manifest?.links||[],protocol:'tormie_tool_round_v1',limits:{max_calls:12,max_rounds:6,reply_sources:20},grounding:{tool_errors:evidence.tool_errors,history_results:evidence.history_results,conversation_only:grant.capability_manifest?.mode==='none',metadata_results:evidence.metadata_results,setup_metadata:evidence.setup_metadata,external_results:evidence.external_results,checked_sources:evidence.refs.length,retrieved:evidence.retrieved,needs_retrieval:evidence.refs.length===0&&!evidence.retrieved&&!evidence.external_results&&!evidence.setup_metadata&&!evidence.tool_errors&&tools.some(tool=>readNames.has(tool.name)),no_evidence:evidence.refs.length===0&&!evidence.metadata_results&&!evidence.history_results,reply_omitted_sources:Math.max(0,evidence.refs.length-20)},unavailable_actions:[{name:'tormie_agent_delegate',reason:'Remote delegation requires explicit target/action approval; same-Mac delegation would also wait on its own execution slot.'}],evidence_refs:evidence.refs.slice(0,20).map(({quote,...ref})=>ref)};
+  return {lease_check:true,tools,skills:selected.skills,links:context.input.note_research_scope?[]:context.grant.capability_manifest?.links||[],protocol:'tormie_tool_round_v1',limits:{max_calls:12,max_rounds:6,reply_sources:20},grounding:{policy:evidencePolicy(context.input),tool_errors:evidence.tool_errors,history_results:evidence.history_results,conversation_only:grant.capability_manifest?.mode==='none',metadata_results:evidence.metadata_results,setup_metadata:evidence.setup_metadata,external_results:evidence.external_results,checked_sources:evidence.refs.length,retrieved:evidence.retrieved,needs_retrieval:evidencePolicy(context.input)==='research'&&evidence.refs.length===0&&!evidence.retrieved&&!evidence.external_results&&!evidence.setup_metadata&&!evidence.tool_errors&&tools.some(tool=>readNames.has(tool.name)),no_evidence:evidencePolicy(context.input)==='research'&&evidence.refs.length===0&&!evidence.metadata_results&&!evidence.history_results,reply_omitted_sources:Math.max(0,evidence.refs.length-20)},unavailable_actions:[{name:'tormie_agent_delegate',reason:'Remote delegation requires explicit target/action approval; same-Mac delegation would also wait on its own execution slot.'}],evidence_refs:evidence.refs.slice(0,20).map(({quote,...ref})=>ref)};
  }
  async invoke(user,session,hostID,id,payload){
   if(payload?.phase==='dispatch-check')return this.hostDispatchCheck(user,session,hostID,id,payload);
@@ -218,7 +220,19 @@ export class RemoteAgentTools{
   if(call.status==='interrupted')fail(409,'remote_approval_interrupted','The runtime ended before this action could be sent. Inspect the review and send a new request.');
   if(this.remoteChat.now()>=call.approval_deadline)fail(409,'remote_approval_expired','This review expired before the action was dispatched.');
  }
- decide(user,runID,requestID,approved,key,sessionHash,confirmation){
+ operation(context,tool,args){
+  const policy=this.policy(context,tool);
+  return operation(context.input,{connection_id:tool.connection_id,tool:tool.original_name,service:tool.service,arguments:args,
+    generation:policy.generation,schema_hash:policy.schema_hash,grant_revision:policy.grant_revision},
+    {external:!tool.builtin,host:tool.location==='host'?context.row.host_id:null});
+ }
+ checkPermission(context,tool,payload,call){
+  const op=this.operation(context,tool,payload.arguments);
+  const request=context.input.tool_state?.requests?.find(item=>item.id===call.approval_id);
+  if(request?.permission==='always'&&this.runs.permissions.resolve(context.run,context.input,op)!=='always')
+    fail(409,'tool_permission_changed','The saved permission was revoked.');
+ }
+ decide(user,runID,requestID,approved,key,sessionHash,confirmation,permission='once'){
   if(typeof approved!=='boolean')fail(400,'invalid_tool_decision','Choose approve or decline.');
   this.remoteChat.hosts.session(user,sessionHash);
   const run=this.runs.owned(user,runID),input=JSON.parse(run.input),context=this.task(user,input.remote_task_id);
@@ -230,14 +244,22 @@ export class RemoteAgentTools{
   const review=call.review&&JSON.parse(call.review);
   if(approved&&review?.name==='gmail_send_message'&&review.call.review?.type==='email')confirmEmailReview(review.call.review,confirmation);
   const decision={approved,...(confirmation?{confirmation}:{})};
-  return this.store.receipt(user,'remote-review:'+runID+':'+requestID,key,decision,()=>{
+  const scope=approved&&permission!=='once'?{permission}:{};
+  return this.store.receipt(user,'remote-review:'+runID+':'+requestID,key,{...decision,...scope},()=>{
    if(call.status!=='awaiting_approval'){
-    if(call.decision===JSON.stringify(decision))return this.runs.get(user,runID);
+    const prior=input.tool_state?.requests?.find(r=>r.id===requestID);
+    if(call.decision===JSON.stringify(decision)&&(!approved||(prior?.permission||'once')===permission))return this.runs.get(user,runID);
     fail(409,'tool_already_decided','This exact action was already decided.');
+   }
+   if(approved){
+    const tool=this.selected(context).tools.find(tool=>tool.name===call.name);
+    const request=input.tool_state?.requests?.find(r=>r.id===requestID);
+    if(!request)fail(409,'remote_approval_interrupted','The review is unavailable.');
+    this.runs.permissions.remember(run,request,this.operation(context,tool,request.arguments),permission);
    }
    this.store.db.prepare('UPDATE remote_agent_tool_calls SET status=?,decision=? WHERE user_id=? AND task_id=? AND call_id=?').run(approved?'approved':'denied',JSON.stringify(decision),user,context.row.id,call.call_id);
    if(!approved&&call.prepared_id)this.connections?.cancelRemoteToolCall?.({user,agent:context.row.agent_id,connection_id:call.connection_id,call_id:call.prepared_id,remote_binding:this.binding(context)});
-   this.publishRequest(context,call,approved?'approved':'denied');return this.runs.get(user,runID);
+   this.publishRequest(context,call,approved?'approved':'denied',scope);return this.runs.get(user,runID);
   });
  }
  async invokeAccount(user,session,hostID,id,payload,context){
@@ -255,12 +277,12 @@ export class RemoteAgentTools{
     if(prior.status==='awaiting_approval'||payload.defer_dispatch===true)return {status:prior.status,approval_id:prior.approval_id,deadline_at:prior.approval_deadline};
     // Only the original live runtime may dispatch. UI decisions never execute.
     if(!payload.runtime_id||payload.runtime_id!==context.row.runtime_id)fail(409,'remote_runtime_mismatch','This review belongs to another live runtime.');
-    const decision=JSON.parse(prior.decision);this.policy(context,tool);
+    const decision=JSON.parse(prior.decision);this.checkPermission(context,tool,payload,prior);
     this.store.db.prepare("UPDATE remote_agent_tool_calls SET status='executing' WHERE user_id=? AND task_id=? AND call_id=? AND status='approved'").run(user,id,payload.call_id);
     this.publishRequest(context,prior,'dispatching');
     if(tool.location==='host'){const nonce=randomUUID();this.store.db.prepare("UPDATE remote_agent_tool_calls SET dispatch_nonce=? WHERE user_id=? AND task_id=? AND call_id=? AND status='executing'").run(nonce,user,id,payload.call_id);return {status:'host_dispatch',dispatch_nonce:nonce,connection_id:tool.connection_id,localConnectionId:tool.localConnectionId,name:tool.original_name,schemaHash:tool.schemaHash,catalogHash:tool.catalogHash,hostCatalogHash:tool.hostCatalogHash,hostCatalogRevision:tool.hostCatalogRevision,arguments:structuredClone(payload.arguments)};}
     try{
-     const result=tool.builtin?{result:await this.dispatchBuiltin(context,tool,payload.arguments,'remote:'+id+':'+payload.call_id,true,value=>this.recordAccountReceipt(context,payload,value))}:await this.connections.decideRemoteToolCall({remote_binding:this.binding(context),user,agent:context.row.agent_id,connection_id:prior.connection_id,call_id:prior.prepared_id,key:'remote:'+id+':'+payload.call_id,session_hash:session,origin:context.input.tool_origin,decision,on_confirmed:value=>this.recordAccountReceipt(context,payload,value),check_context:()=>{checked();this.approvalCurrent(prior);}});
+     const result=tool.builtin?{result:await this.dispatchBuiltin(context,tool,payload.arguments,'remote:'+id+':'+payload.call_id,true,value=>this.recordAccountReceipt(context,payload,value))}:await this.connections.decideRemoteToolCall({remote_binding:this.binding(context),user,agent:context.row.agent_id,connection_id:prior.connection_id,call_id:prior.prepared_id,key:'remote:'+id+':'+payload.call_id,session_hash:session,origin:context.input.tool_origin,decision,on_confirmed:value=>this.recordAccountReceipt(context,payload,value),check_context:()=>{this.checkPermission(checked(),tool,payload,prior);this.approvalCurrent(prior);}});
      const value=result.result;this.confirmAccountResult(context,payload,value,checked);return response(value);
     }catch(error){this.store.db.prepare("UPDATE remote_agent_tool_calls SET status='uncertain' WHERE user_id=? AND task_id=? AND call_id=? AND status='executing'").run(user,id,payload.call_id);const saved=this.store.db.prepare('SELECT * FROM remote_agent_tool_calls WHERE user_id=? AND task_id=? AND call_id=?').get(user,id,payload.call_id);if(!confirmed.has(saved.status))this.publishRequest(context,saved,'uncertain',{error:'The external outcome was not confirmed. Inspect the service before another action.'});throw error;}
    }
@@ -279,6 +301,12 @@ export class RemoteAgentTools{
     }else result=await this.capabilities.readSkill(user,context.row.agent_id,payload.arguments,{manifest:context.grant.capability_manifest});
    }else{
     const policy=this.policy(context,tool);
+    const op=this.operation(context,tool,payload.arguments);
+    const permission=this.runs.permissions.resolve(context.run,context.input,op);
+    if(permission==='declined'){
+     this.store.db.prepare("UPDATE remote_agent_tool_calls SET status='denied' WHERE user_id=? AND task_id=? AND call_id=?").run(user,id,payload.call_id);
+     return {status:'complete',result:{denied:true,dispatched:false},evidence_refs:[]};
+    }
     if(!policy.auto_approved||!tool.autoApprovedTools.includes(tool.original_name)||policy.requires_confirmation||tool.builtin==='cards'){
      if(!payload.runtime_id)fail(409,'remote_runtime_required','Update the Mac before reviewing account actions.');
      const suspended=this.store.db.prepare("SELECT 1 FROM remote_agent_tool_calls c JOIN remote_chat_tasks t ON t.id=c.task_id WHERE c.user_id=? AND t.host_id=? AND c.status IN ('preparing_review','awaiting_approval','approved')").get(user,hostID);
@@ -286,9 +314,12 @@ export class RemoteAgentTools{
      this.store.db.prepare("UPDATE remote_agent_tool_calls SET status='preparing_review' WHERE user_id=? AND task_id=? AND call_id=? AND status='executing'").run(user,id,payload.call_id);
      const deadline=Math.min(context.row.deadline_at,this.remoteChat.now()+90000),approvalID=randomUUID();
      const prepared=tool.builtin||tool.location==='host'?{call:{id:null,review:{type:tool.location==='host'?'host_local':tool.builtin==='cards'?'collection':'history',name:tool.original_name,arguments:structuredClone(payload.arguments)}}}:await this.connections.prepareRemoteToolCall({remote_binding:this.binding(context),user,agent:context.row.agent_id,connection_id:tool.connection_id,name:tool.original_name,arguments:payload.arguments,key:'remote:'+id+':'+payload.call_id,session_hash:session,origin:context.input.tool_origin,sources:this.evidence(context).refs.map(({record_id,version})=>({record_id,version})),expires_at:deadline,check_context:checked});
-     checked();
+     const current=checked();
+     const reuse=permission!=='ask'&&this.runs.permissions.resolve(current.run,current.input,op)===permission;
      this.store.db.prepare("UPDATE remote_agent_tool_calls SET status='awaiting_approval',prepared_id=?,review=?,approval_deadline=?,approval_id=? WHERE user_id=? AND task_id=? AND call_id=?").run(prepared.call.id,JSON.stringify({name:tool.original_name,call:prepared.call}),deadline,approvalID,user,id,payload.call_id);
-     this.publishRequest(context,{...payload,approval_id:approvalID,connection_id:tool.connection_id},'awaiting_approval',{prepared_call_id:prepared.call.id,service:tool.service,tool:tool.original_name,arguments:payload.arguments,...(prepared.call.review?{review:prepared.call.review}:{}),generation:policy.generation,schema_hash:policy.schema_hash,grant_revision:policy.grant_revision});
+     if(reuse)this.store.db.prepare("UPDATE remote_agent_tool_calls SET status='approved',decision=? WHERE user_id=? AND task_id=? AND call_id=?").run(JSON.stringify({approved:true}),user,id,payload.call_id);
+     this.publishRequest(context,{...payload,approval_id:approvalID,connection_id:tool.connection_id},reuse?'approved':'awaiting_approval',{action_digest:op.exact,permission_choices:op.choices,...(reuse?{permission}:{}),prepared_call_id:prepared.call.id,service:tool.service,tool:tool.original_name,arguments:payload.arguments,...(prepared.call.review?{review:prepared.call.review}:{}),generation:policy.generation,schema_hash:policy.schema_hash,grant_revision:policy.grant_revision});
+     if(reuse)return this.invokeAccount(user,session,hostID,id,payload,checked());
      return {status:'awaiting_approval',approval_id:approvalID,deadline_at:deadline};
     }
     const requestID=randomUUID();this.store.db.prepare('UPDATE remote_agent_tool_calls SET approval_id=? WHERE user_id=? AND task_id=? AND call_id=?').run(requestID,user,id,payload.call_id);
@@ -307,7 +338,7 @@ export class RemoteAgentTools{
   this.remoteChat.hosts.host(user,session,hostID);const row=this.remoteChat.task(user,id),run=this.runs.owned(user,row.run_id),input=JSON.parse(run.input),context={row,run,input,grant:input.remote_tool_grant};
   const call=this.store.db.prepare('SELECT * FROM remote_agent_tool_calls WHERE user_id=? AND task_id=? AND call_id=?').get(user,id,payload.call_id);
   if(row.host_id!==hostID||row.lease_id!==payload.lease_id||row.runtime_id!==payload.runtime_id||!call||call.status!=='executing'||!call.dispatch_nonce||call.dispatch_nonce!==payload.dispatch_nonce||call.name!==payload.name||call.input_hash!==sha(JSON.stringify(canonical({name:payload.name,arguments:payload.arguments}))))fail(409,'remote_dispatch_mismatch','This check belongs to another dispatched host action.');
-  try{this.authorize(user,session,hostID,id,{lease_id:payload.lease_id,runtime_id:payload.runtime_id},['lease_id']);const tool=this.selected(context).tools.find(tool=>tool.name===payload.name&&tool.location==='host'&&tool.connection_id===call.connection_id);if(!tool)fail(403,'host_tool_denied','This exact host capability is no longer selected.');this.policy(context,tool);this.approvalCurrent(call);}
+  try{this.authorize(user,session,hostID,id,{lease_id:payload.lease_id,runtime_id:payload.runtime_id},['lease_id']);const tool=this.selected(context).tools.find(tool=>tool.name===payload.name&&tool.location==='host'&&tool.connection_id===call.connection_id);if(!tool)fail(403,'host_tool_denied','This exact host capability is no longer selected.');this.checkPermission(context,tool,payload,call);this.approvalCurrent(call);}
   catch(error){if(!call.dispatch_checked_at){this.store.db.prepare("UPDATE remote_agent_tool_calls SET status='not_dispatched',outcome_hash=? WHERE user_id=? AND task_id=? AND call_id=? AND dispatch_checked_at IS NULL").run(sha(JSON.stringify(canonical({status:'not_dispatched'}))),user,id,payload.call_id);this.publishRequest(context,call,'failed',{error:'Current permission or task validation stopped this action before dispatch.'});}throw error;}
   this.store.db.prepare('UPDATE remote_agent_tool_calls SET dispatch_checked_at=COALESCE(dispatch_checked_at,?) WHERE user_id=? AND task_id=? AND call_id=?').run(this.remoteChat.now(),user,id,payload.call_id);return {valid:true};
  }
@@ -371,6 +402,6 @@ export class RemoteAgentTools{
   catch(error){this.publishRequest(context,saved,result?.isError===true?'failed':'complete',{evidence_withheld:true,error:'The service confirmed this action. Its result is withheld because the conversation context changed or the result exceeded its budget.'});throw error;}
   this.publishRequest(context,saved,result?.isError===true?'failed':'complete',{result,...(result?.isError===true?{error:'The service reported a confirmed tool error.'}:{})});
  }
- finalSources(user,id){const context=this.task(user,id),evidence=this.evidence(context);if(!evidence.refs.length&&!evidence.retrieved&&!evidence.external_results&&!evidence.setup_metadata&&!evidence.tool_errors&&!evidence.history_results&&context.grant.enabled&&context.grant.tools.some(name=>readNames.has(name)&&this.builtinAllowed(context,'tormie-cards',name)))fail(409,'remote_grounding_required','Retrieve relevant notes or confirm an empty result before returning this answer.');return evidence.refs.slice(0,20);}
- finalGrounding(user,id){const context=this.task(user,id),evidence=this.evidence(context),enabled=context.grant.enabled&&context.grant.tools.some(name=>readNames.has(name)&&this.builtinAllowed(context,'tormie-cards',name));return {tool_errors:evidence.tool_errors,history_results:evidence.history_results,metadata_results:evidence.metadata_results,setup_metadata:evidence.setup_metadata,...(evidence.setup_metadata?{response_basis:'connection_setup'}:{}),external_results:evidence.external_results,state:evidence.refs.length?'verified_sources':evidence.metadata_results?'verified_metadata':evidence.setup_metadata?'connection_metadata':evidence.external_results?'external_evidence':evidence.history_results?'verified_history':evidence.tool_errors?'tool_error':context.grant.capability_manifest?.mode==='none'?'conversation_only':evidence.retrieved?'empty':enabled?'required':'unavailable',checked_sources:evidence.refs.length,retrieved:evidence.retrieved,reply_omitted_sources:Math.max(0,evidence.refs.length-20)};}
+ finalSources(user,id){const context=this.task(user,id),evidence=this.evidence(context);if(evidencePolicy(context.input)==='research'&&!evidence.refs.length&&!evidence.retrieved&&!evidence.external_results&&!evidence.setup_metadata&&!evidence.tool_errors&&!evidence.history_results&&context.grant.enabled&&context.grant.tools.some(name=>readNames.has(name)&&this.builtinAllowed(context,'tormie-cards',name)))fail(409,'remote_grounding_required','Retrieve relevant notes or confirm an empty result before returning this answer.');return evidence.refs.slice(0,20);}
+ finalGrounding(user,id){const context=this.task(user,id),evidence=this.evidence(context),enabled=context.grant.enabled&&context.grant.tools.some(name=>readNames.has(name)&&this.builtinAllowed(context,'tormie-cards',name));return {tool_errors:evidence.tool_errors,history_results:evidence.history_results,metadata_results:evidence.metadata_results,setup_metadata:evidence.setup_metadata,...(evidence.setup_metadata?{response_basis:'connection_setup'}:{}),external_results:evidence.external_results,state:evidence.refs.length?'verified_sources':evidence.metadata_results?'verified_metadata':evidence.setup_metadata?'connection_metadata':evidence.external_results?'external_evidence':evidence.history_results?'verified_history':evidence.tool_errors?'tool_error':context.grant.capability_manifest?.mode==='none'?'conversation_only':evidence.retrieved?'empty':evidencePolicy(context.input)==='optional'?'conversation_only':enabled?'required':'unavailable',checked_sources:evidence.refs.length,retrieved:evidence.retrieved,reply_omitted_sources:Math.max(0,evidence.refs.length-20)};}
 }

@@ -30,7 +30,8 @@ import { tormieProfile, agentIdentity } from './tormie-agent-ui.mjs';
 import { workCard, sourceSnapshot, workSources, requestErrorDetails, requestRecovery } from './work-card.mjs';
 import { cardInsightTarget } from './card-insight.mjs';
 import { createChatKeyboard } from '/chat-keyboard.mjs';
-import { replyActivityCharacter, replyActivityThoughts } from '/account-conversation.mjs';
+import { isStopReplyCommand } from '/workspace-chat-tools.mjs';
+import { replyActivityCharacter } from '/account-conversation.mjs';
 import { loadWorkspaceStyles } from '/desktop-workspace.mjs';
 import {createCapabilitySettings} from '/capability-settings.mjs';
 import {createDeviceCapabilities} from './device-capabilities.mjs';
@@ -339,6 +340,11 @@ async function sendInsightDraft(thread){
   if(app.replySend?.key===key)app.replySend=null;
  }finally{if(owner===cardOwner()){app.insightSending=null;app.busy=false;render();}}
 }
+function localStopTarget(thread) {
+  if(!thread || !isStopReplyCommand(app.reply) || app.replyEnvelope.researchRefs?.length || app.replyEnvelope.mentions?.length)return;
+  const live=app.state.runs.filter(run=>run.threadId===thread.id && active(run));
+  return live.find(run=>run.status!=='queued') || live[0];
+}
 function runForThread(id) { return app.state.runs.filter(run => run.threadId === id).at(-1); }
 function dot(run, sage = false) { return '<span class="dot ' + (run?.status === 'failed' ? 'failed' : active(run) ? 'running' : sage ? 'sage' : '') + '"></span>'; }
 function button(action, text, cls = '', extra = '') { return '<button class="button ' + cls + '" data-action="' + action + '" ' + extra + '>' + text + '</button>'; }
@@ -616,7 +622,7 @@ function refreshRouting() {
   const saving=!!(app.captureSaving||app.mediaSaving);
   const save=document.querySelector('[data-action="save-record"]');if(save){save.setAttribute?.('aria-busy',String(saving));save.innerHTML=saving?'Saving…':hasMedia?'<span>Save</span>':captureSaveMarkup();save.setAttribute?.('aria-label',saving?'Saving original note':hasMedia?'Save original note':captureSaveLabel());save.title=(hasMedia?'Save original note':captureSaveLabel())+' (⌘ Return)';save.disabled=(!app.capture.trim()&&!hasMedia)||app.busy||saving;}
   const picker=document.querySelector('#capture-recipient');if(picker?.tagName==='SELECT'){if(app.recipient==='mentions'&&![...picker.options].some(option=>option.value==='mentions')){const option=document.createElement('option');option.value='mentions';option.textContent='Selected Agents';picker.append(option);}picker.value=app.recipient;}
-  const reply=document.querySelector('[data-action="send-reply"]');if(reply){reply.setAttribute?.('aria-busy',String(!!app.renderedThread&&(app.replySending===app.renderedThread||app.insightSending===app.renderedThread)));reply.title='Send (Enter; Shift+Enter for a new line)';reply.setAttribute?.('aria-label',app.replyEnvelope.recipient_agent_ids.length>1?'Ask separately':'Send follow-up');reply.disabled=(currentThread()?.direct&&!canChatAgent(agent(currentThread().agentId)))||!app.reply.trim()||!app.replyEnvelope.recipient_agent_ids.length||app.busy||app.insightLoading||!!active(runForThread(currentThread()?.id))&&!canQueueReply(currentThread())||!!currentThread()?.requiresNewConversation||!!replyDraftWrites.get(writerKey(app.renderedThread,app.renderedGeneration||0))?.conflict;}
+  const reply=document.querySelector('[data-action="send-reply"]');if(reply){reply.setAttribute?.('aria-busy',String(!!app.renderedThread&&(app.replySending===app.renderedThread||app.insightSending===app.renderedThread)));reply.title='Send (Enter; Shift+Enter for a new line)';reply.setAttribute?.('aria-label',app.replyEnvelope.recipient_agent_ids.length>1?'Ask separately':'Send follow-up');reply.disabled=(currentThread()?.direct&&!canChatAgent(agent(currentThread().agentId)))||!app.reply.trim()||!app.replyEnvelope.recipient_agent_ids.length||app.busy||app.insightLoading||!!active(runForThread(currentThread()?.id))&&!canQueueReply(currentThread())&&!localStopTarget(currentThread())||!!currentThread()?.requiresNewConversation||!!replyDraftWrites.get(writerKey(app.renderedThread,app.renderedGeneration||0))?.conflict;}
   const replyInput=document.querySelector('#reply');replyInput?.setAttribute?.('aria-label',app.replyEnvelope.recipient_agent_ids.length?'Reply to '+composerRecipients('reply').map(item=>item.name).join(', '):'Choose an Agent with @');
   document.querySelector('.capture')?.classList?.toggle('has-recipients',!!app.captureEnvelope.recipient_agent_ids.length);
   if(picker?.tagName==='SELECT')picker.hidden=!!app.captureEnvelope.recipient_agent_ids.length;
@@ -999,9 +1005,9 @@ function messageMarkup(message, thread) {
     const progress = run.status==='running' ? (message.text ? 'Replying…' : 'Thinking…') : label(run.status);
     if(animated)void loadWorkspaceStyles(['account-conversation.css']).catch(()=>{});
     const activity = animated
-      ? '<span class="conversation-reply-activity" data-motion="'+(run.status==='starting'?'sending':'thinking')+'">'+replyActivityCharacter+esc(progress)+replyActivityThoughts+'</span>'
+      ? '<span class="conversation-reply-activity" data-motion="'+(run.status==='starting'?'sending':'thinking')+'">'+replyActivityCharacter+esc(progress)+'</span>'
       : esc(run.status==='queued'?'Queued':progress);
-    status='<span class="reply-state" role="status">'+activity+'</span>'+iconButton('stop','stop',run.status==='queued'?'Cancel queued reply':'Stop this run','data-id="'+run.id+'"');
+    status='<span class="reply-state" role="status">'+activity+'</span>'+(animated && !hasSharedChat() && !thread.requiresNewConversation ? '' : iconButton('stop','stop',run.status==='queued'?'Cancel queued reply':'Stop this run','data-id="'+run.id+'"'));
   }
   const approval = run?.toolRequests?.find(item => item.status === 'awaiting_approval');
   const approvalMarkup = approval ? '<div class="cap-pending-call"><p><strong>' + esc(approval.connectionName) + '</strong> · ' + esc(approval.name) + '</p><button class="button primary" data-cap-action="review-tool" data-run-id="' + run.id + '" data-request-id="' + approval.id + '">Review tool call</button><p class="small muted">Waiting for your decision. This tool call has not been sent.</p></div>' : '';
@@ -1064,7 +1070,7 @@ function inspector() {
   const sharedContinuation=!thread?.provisional&&recipient?.kind==='tormie'&&app.state.account.capabilities?.conversation_context_management;
   const conflict=thread&&replyDraftWrites.get(writerKey(thread.id,thread.runtimeGeneration||0))?.conflict;
   const draftReview=conflict?button('review-draft-conflict','Review draft conflict','subtle'):previousReplyDraft(thread)?button('review-earlier-draft','Review earlier draft','subtle'):'';
-  const composer=sharedContinuation?'<div class="reply-wrap">'+button('continue-shared','Discuss','primary')+'</div>':thread?'<div class="reply-wrap">'+draftReview+'<div class="reply-composer">'+(thread.requiresNewConversation?'<div class="notice">This earlier conversation predates versioned Skills. Start with the current setup to continue.</div>'+button('ask-again','Start with current setup','primary'):'')+'<textarea id="reply" aria-label="'+esc(app.replyEnvelope.recipient_agent_ids.length?'Reply to '+composerRecipients('reply').map(item=>item.name).join(', '):'Choose an Agent with @')+'" placeholder="Ask a follow-up…" '+(thread.requiresNewConversation||app.insightLoading||(thread.provisional&&app.insightSending===thread.id)?'disabled':'')+'>'+esc(app.reply)+'</textarea><div id="reply-mention-picker" class="mention-anchor"></div><div class="reply-actions"><div class="reply-recipient-area"><div id="reply-routing">'+routingMarkup('reply')+'</div>'+(active(latest)?'<span class="reply-hint">'+(canQueueReply(thread)?'Next message will wait its turn.':'You can keep writing while the Agent replies.')+'</span>':'')+'</div><button class="send" data-action="send-reply" aria-label="Send follow-up" title="Send follow-up (⌘ Return)" '+(!app.reply.trim()||active(latest)&&!canQueueReply(thread)||thread.requiresNewConversation||app.busy||app.insightLoading||!recipient?.enabled?'disabled':'')+'>'+icon('send',18)+'</button></div></div></div>':'';
+  const composer=sharedContinuation?'<div class="reply-wrap">'+button('continue-shared','Discuss','primary')+'</div>':thread?'<div class="reply-wrap">'+draftReview+'<div class="reply-composer">'+(thread.requiresNewConversation?'<div class="notice">This earlier conversation predates versioned Skills. Start with the current setup to continue.</div>'+button('ask-again','Start with current setup','primary'):'')+'<textarea id="reply" aria-label="'+esc(app.replyEnvelope.recipient_agent_ids.length?'Reply to '+composerRecipients('reply').map(item=>item.name).join(', '):'Choose an Agent with @')+'" placeholder="Ask a follow-up…" '+(thread.requiresNewConversation||app.insightLoading||(thread.provisional&&app.insightSending===thread.id)?'disabled':'')+'>'+esc(app.reply)+'</textarea><div id="reply-mention-picker" class="mention-anchor"></div><div class="reply-actions"><div class="reply-recipient-area"><div id="reply-routing">'+routingMarkup('reply')+'</div>'+(active(latest)?'<span class="reply-hint">'+(canQueueReply(thread)?'Type “stop” to interrupt, or queue a message.':'Type “stop” to interrupt the reply.')+'</span>':'')+'</div><button class="send" data-action="send-reply" aria-label="Send follow-up" title="Send follow-up (⌘ Return)" '+(!app.reply.trim()||active(latest)&&!canQueueReply(thread)&&!localStopTarget(thread)||thread.requiresNewConversation||app.busy||app.insightLoading||!recipient?.enabled?'disabled':'')+'>'+icon('send',18)+'</button></div></div></div>':'';
   return '<aside class="inspector local-chat-surface"><div class="inspector-heading">'+header+source+threadSelect+'</div><div class="conversation" id="conversation">'+content+'</div>'+composer+'</aside>';
 }
 
@@ -1138,7 +1144,7 @@ function directChatPage(){
     }).join('')+'</select></label>';
   const selectedNotes=app.replyEnvelope.researchRefs?.length;
   const noteContext=selectedNotes?'<div class="local-chat-research">'+selectedNotes+' exact note versions selected <button type="button" class="text-button" data-action="clear-local-chat-notes">Remove</button></div>':'';
-  return '<section class="inspector agent-chat local-chat-surface" aria-label="Chat with '+esc(item.name)+'"><div class="inspector-heading"><div class="discussion-header"><div class="discussion-identity"><span class="discussion-avatar">'+localAgentPortrait(item)+'</span><div><h2>'+esc(item.name)+'</h2><p>'+esc(agentIdentity(item))+(capabilityReadiness(item)?' · '+esc(capabilityReadiness(item)):'')+'</p></div></div>'+notesActions+button('profile','Agent details','subtle','data-id="'+esc(item.id)+'"')+'</div></div><div class="conversation" id="conversation">'+history+'</div><div class="reply-wrap">'+noteContext+(!ready?'<p class="notice">'+esc(!item.enabled?'This Agent is paused. Open Agent details to resume.':'Check this Agent’s connection before sending.')+'</p>':'')+'<div class="reply-composer"><textarea id="reply" aria-label="Reply to '+esc(item.name)+'">'+esc(app.reply)+'</textarea><div class="reply-actions">'+(active(latest)&&canQueueReply(thread)?'<span class="small muted">Next message will wait its turn.</span>':'')+chooser+'<button class="send" data-action="send-reply" aria-label="Send follow-up" title="Send (⌘ Return)" '+(!app.reply.trim()||!ready||active(latest)&&!canQueueReply(thread)||app.busy?'disabled':'')+'>'+icon('send',18)+'</button></div></div></div></section>';
+  return '<section class="inspector agent-chat local-chat-surface" aria-label="Chat with '+esc(item.name)+'"><div class="inspector-heading"><div class="discussion-header"><div class="discussion-identity"><span class="discussion-avatar">'+localAgentPortrait(item)+'</span><div><h2>'+esc(item.name)+'</h2><p>'+esc(agentIdentity(item))+(capabilityReadiness(item)?' · '+esc(capabilityReadiness(item)):'')+'</p></div></div>'+notesActions+button('profile','Agent details','subtle','data-id="'+esc(item.id)+'"')+'</div></div><div class="conversation" id="conversation">'+history+'</div><div class="reply-wrap">'+noteContext+(!ready?'<p class="notice">'+esc(!item.enabled?'This Agent is paused. Open Agent details to resume.':'Check this Agent’s connection before sending.')+'</p>':'')+'<div class="reply-composer"><textarea id="reply" aria-label="Reply to '+esc(item.name)+'">'+esc(app.reply)+'</textarea><div class="reply-actions">'+(active(latest)&&canQueueReply(thread)?'<span class="small muted">Type “stop” to interrupt, or queue a message.</span>':'')+chooser+'<button class="send" data-action="send-reply" aria-label="Send follow-up" title="Send (⌘ Return)" '+(!app.reply.trim()||!ready||active(latest)&&!canQueueReply(thread)&&!localStopTarget(thread)||app.busy?'disabled':'')+'>'+icon('send',18)+'</button></div></div></div></section>';
 }
 function cliSetupPage(draft,editing){
  const name=harnessTitle(draft.kind);
@@ -1628,7 +1634,12 @@ async function handleCapabilityAction(control) {
     }
     if(action==='review-tool'){const run=app.state.runs.find(item=>item.id===control.dataset.runId),request=run?.toolRequests.find(item=>item.id===control.dataset.requestId);if(request)openCapabilityModal({type:'cap-approval',runId:run.id,request,returnFocus:control.id});}
     if(action==='send-email')await capabilityMutation(()=>api('runs/'+control.dataset.runId+'/tools/'+control.dataset.requestId+'/decision',{approved:true,confirmation:{type:'email_send',review_digest:control.dataset.reviewDigest}}),()=>toast('Email send confirmed.'));
-    if(action==='allow-tool'||action==='deny-tool')await capabilityMutation(()=>api('runs/'+control.dataset.runId+'/tools/'+control.dataset.requestId+'/decision',{approved:action==='allow-tool'}),()=>toast(action==='allow-tool'?'This exact tool call was approved.':'Tool call declined.'));
+    if(['allow-tool','allow-task','deny-tool'].includes(action)){
+      const approved=action!=='deny-tool';
+      await capabilityMutation(()=>api('runs/'+control.dataset.runId+'/tools/'+control.dataset.requestId+'/decision',
+        {approved,...(action==='allow-task'?{permission:'task'}:{})}),()=>toast(!approved?'Tool call declined.':
+          action==='allow-task'?'Identical calls allowed for this task.':'This exact tool call was approved.'));
+    }
   } catch(error){toast(error.message);}
 }
 
@@ -1996,14 +2007,17 @@ document.addEventListener('click', async event => {
     if(action==='review-local-chat-duplicates'){await commonDesktop?.reviewDuplicates();return;}
     if(action==='clear-local-chat-notes'){delete app.replyEnvelope.researchRefs;retainReply(currentThread(),app.reply,app.replyEnvelope);render();return;}
     if (action === 'send-reply') {
-      const thread=currentThread();if(!thread||thread.requiresNewConversation||!app.reply.trim()||app.busy||active(runForThread(thread.id))&&!canQueueReply(thread))return;if(thread.provisional){await sendInsightDraft(thread);return;}
+      const thread=currentThread();if(!thread||thread.requiresNewConversation||!app.reply.trim()||app.busy||active(runForThread(thread.id))&&!canQueueReply(thread)&&!localStopTarget(thread))return;if(thread.provisional){await sendInsightDraft(thread);return;}
+      const stop=localStopTarget(thread);
       const envelope=thread.direct?{recipient_agent_ids:[thread.agentId],mentions:[],dispatch_mode:'single'}:composerEnvelope('reply');if(!envelope.recipient_agent_ids.length)throw new Error('Choose an Agent with @ before sending.');
       const generation=app.renderedGeneration||0,scope=draftKey(thread.id,generation),owner=cardOwner();
       if(thread.id!==app.renderedThread||replyDraftWrites.get(writerKey(thread.id,generation))?.conflict)throw new Error('Review this draft before sending.');
       const submitted=app.reply,signature=JSON.stringify(app.replyEnvelope),researchRefs=thread.direct?app.replyEnvelope.researchRefs:undefined,key=JSON.stringify([app.state.workspaceKey,scope,submitted,envelope,researchRefs]);
       if(app.replySend?.key!==key)app.replySend={key,receipt:crypto.randomUUID()};app.replySending=thread.id;app.busy=true;refreshRouting();
       try {
-        const result=await api('threads/'+thread.id+'/messages',{text:submitted,receipt:app.replySend.receipt,idempotency_key:app.replySend.receipt,record_version:thread.recordVersion,runtime_generation:generation,...envelope,...(researchRefs?{research_refs:researchRefs}:{})});
+        const result=stop ? {state:await api('runs/'+stop.id+'/cancel',{})}
+          : await api('threads/'+thread.id+'/messages',{text:submitted,receipt:app.replySend.receipt,idempotency_key:app.replySend.receipt,record_version:thread.recordVersion,runtime_generation:generation,...envelope,...(researchRefs?{research_refs:researchRefs}:{})});
+        if(owner!==cardOwner())return;
         const ownsVisibleDraft=app.renderedThread===thread.id&&app.renderedGeneration===generation;
         const submittedDraft=ownsVisibleDraft?{text:app.reply,envelope:app.replyEnvelope}:replyDrafts.get(scope);
         if(submittedDraft?.text===submitted&&JSON.stringify(submittedDraft.envelope)===signature){

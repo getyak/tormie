@@ -122,7 +122,7 @@ export function mountMacKeyboard({request,getHost,getDesktop,flushCaptures,onErr
    </section>
    <section class="notes-guide-page" id="notes-guide-formatting" hidden>
     <h2>Format a note</h2>
-    <p>Use the writing toolbar for bold and lists, or switch to Markdown source to type the syntax directly.</p>
+    <p>Type Markdown directly or use the toolbar for bold, lists and code blocks.</p>
     <dl class="notes-guide-examples">
      <div><dt><code># Heading</code></dt><dd>Heading</dd></div>
      <div><dt><code>**Bold**</code></dt><dd><strong>Bold</strong></dd></div>

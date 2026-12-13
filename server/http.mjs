@@ -372,7 +372,8 @@ function assembleApplication({
         calendar_note_search: true, spaces_panel: true, conversation_directory_scopes: true, remote_note_research_scope: true,
         note_capture_place_edits: true,
         // Appended, never inserted: existing capability keys keep their order.
-        link_import: true, writing_references: true,
+        link_import: true, writing_references: true, agent_harness: 1, action_permissions: true,
+        dsh_interactions:!!config.ai.dsh, memory_history:true,
       },
     };
   }
@@ -729,6 +730,18 @@ function assembleApplication({
       agents.resolve(user,agentID);
       if(!agentPath[2]&&method==='GET') {scope(session,'space:read');return json(response,200,{agent:agents.resolve(user,agentID)});}
       if(agentPath[2]==='conversation'&&method==='GET') {scope(session,'messages:read');return json(response,200,{conversation:agents.conversation(user,agentID)});}
+    }
+    const memoryPath=path.match(/^\/agent-space\/memory\/([0-9a-f-]+)$/i);
+    if(memoryPath&&['GET','PATCH'].includes(method)){
+      sessionOnly(session);
+      agents.serviceAgent(user,agentID);
+      const itemID=validateID(memoryPath[1]);
+      if(method==='GET'){
+        const before=Number(url.searchParams.get('before')??Number.MAX_SAFE_INTEGER);
+        return json(response,200,spaces.memoryHistory(user,agentID,itemID,before));
+      }
+      const input=await data(request,16000);
+      return json(response,200,spaces.changeMemory(user,agentID,itemID,input,key(request)));
     }
     if (path === '/agent-space' && method === 'GET') {
       scope(session, 'space:read');
@@ -1346,6 +1359,7 @@ function assembleApplication({
         const signedIn=session.kind==='session';
         const canReadSources=signedIn||session.scopes.includes('records:read');
         const run=useAI?runs.insert(user,{
+          dshClient:{timeZone:input.context_timezone,interactive:signedIn&&!agentRoomBinding&&input.dsh_interactive===true},
           kind:'conversation',agent_id:agent.id,conversation_id:conversation.id,message_id:message.id,accept_while_replying:acceptWhileReplying,
           ...(messageOnly?{context_mode:'message_only'}:{}),
           writing_draft:input.writing_draft,
@@ -1365,11 +1379,20 @@ function assembleApplication({
       runs.wake(); return json(response, 201, {...result,conversation:contextView(session,result.conversation),
         message:provenanceView(session,result.message),run:provenanceView(session,result.run)});
     }
+    if(path==='/agent-permissions'&&method==='GET'){
+      sessionOnly(session);
+      return json(response,200,{permissions:runs.permissions.list(user)});
+    }
+    const revokePermission=path.match(/^\/agent-permissions\/([0-9a-f-]+)$/i);
+    if(revokePermission&&method==='DELETE'){
+      sessionOnly(session);
+      return json(response,200,runs.permissions.revoke(user,validateID(revokePermission[1])));
+    }
     const toolDecision=path.match(/^\/runs\/([0-9a-f-]+)\/tools\/([0-9a-f-]+)\/decision$/i);
     if(toolDecision&&method==='POST') {
       sessionOnly(session);
       const input=await data(request);if(typeof input.approved!=='boolean')fail(400,'tool_decision_required','Allow or decline this exact tool request.');
-      const run=runs.decideTool(user,validateID(toolDecision[1]),validateID(toolDecision[2]),input.approved,key(request),session.hash,input.confirmation);
+      const run=runs.decideTool(user,validateID(toolDecision[1]),validateID(toolDecision[2]),input.approved,key(request),session.hash,input.confirmation,input.permission);
       runs.wake();return json(response,200,{run});
     }
     if (path.startsWith('/runs/')) {
@@ -1384,7 +1407,19 @@ function assembleApplication({
         const run=runs.retry(user,id);runs.wake();
         return json(response,202,{run:provenanceView(session,run)});
       }
-      if (method === 'GET' && path === '/runs/'+id) return json(response, 200, { run: provenanceView(session,runs.get(user, id)) });
+      if(method==='POST' && path==='/runs/'+id+'/answer'){
+        sessionOnly(session);
+        const answer=await data(request);
+        privacy.requireRun(user,runInput);
+        runs.interactions.answer(runs.owned(user,id),session.hash,answer);
+        return json(response,200,{accepted:true});
+      }
+      if (method === 'GET' && path === '/runs/'+id) {
+        const run=provenanceView(session,runs.get(user,id));
+        if(session.kind==='session' && runInput.dsh_interactive && runInput.tool_session_hash===session.hash)
+          Object.assign(run,runs.interactions.view(row,session.hash));
+        return json(response,200,{run});
+      }
       if ((method==='DELETE' && path==='/runs/'+id) || (method==='POST' && path==='/runs/'+id+'/cancel')) {
         const run=runs.cancel(user,id);if(runInput.remote_chat)remoteChat.reconcile();
         return json(response,200,{run:provenanceView(session,run)});

@@ -447,10 +447,17 @@ for(const engine of [chromium,webkit]){
   let noteBounds=await notes.boundingBox(),paneBounds=await pane.boundingBox();
   assert.ok(noteBounds.x+noteBounds.width<=paneBounds.x+1);
   await page.setViewportSize({width:650,height:700});
-  await page.locator('.card-discussion-pane[data-card-discussion-layout=stacked]').waitFor();
+  await page.locator('.card-discussion-pane[data-card-discussion-layout=drawer]').waitFor();
+  await pane.evaluate(el=>Promise.all(el.getAnimations().map(animation=>animation.finished)));
   noteBounds=await notes.boundingBox();paneBounds=await pane.boundingBox();
-  assert.ok(noteBounds.y+noteBounds.height<=paneBounds.y+1);
+  assert.ok(Math.abs(noteBounds.y-paneBounds.y)<=1);
+  assert.ok(Math.abs(noteBounds.x+noteBounds.width-paneBounds.x-paneBounds.width)<=1);
+  assert.ok(paneBounds.x>noteBounds.x && paneBounds.x<noteBounds.x+noteBounds.width);
+  assert.equal(await notes.evaluate(n=>n.inert), true);
   assert.equal(await capture.innerText(),'Synthetic note before card discussion');
+  await page.setViewportSize({width:1150,height:700});
+  await pane.and(page.locator('[data-card-discussion-layout=split]')).waitFor();
+  assert.equal(await notes.evaluate(n=>n.inert), false);
   await capture.fill('Synthetic note edited with discussion visible');
   assert.equal(await pane.isVisible(),true);
   await page.getByRole('button',{name:'Back to note',exact:true}).click();await capture.waitFor();
@@ -479,6 +486,11 @@ for(const engine of [chromium,webkit]){
   await exactRead;
   await pane.getByRole('heading',{name:'Source · version 1',exact:true}).waitFor();
   assert.equal(await message.isVisible(),false);
+  const meta=pane.locator('.discussion-source-heading');
+  assert.equal(await meta.locator('h3').innerText(),'Original text');
+  assert.equal(await meta.locator('small').innerText(),'Version 1');
+  const titleBox=await meta.locator('h3').boundingBox(),textBox=await pane.locator('.discussion-source-text').boundingBox();
+  assert.ok(Math.abs(titleBox.x-textBox.x)<1 && titleBox.x-(await pane.boundingBox()).x>=16);
   if(evidence)await pane.screenshot({path:join(evidence,engine.name()+'-source.png')});
   assert.equal(await pane.locator('.discussion-inspection-body p').innerText(),'Synthetic note for a separate discussion');
   await page.keyboard.press('Escape');
@@ -489,7 +501,7 @@ for(const engine of [chromium,webkit]){
   const inspector=pane.getByRole('complementary',{name:'Agent space',exact:true});
   await inspector.getByRole('heading',{name:'Agent space',exact:true}).waitFor();
   assert.equal(await message.isVisible(),false);
-  for(const [width,layout] of [[1150,'split'],[390,'stacked']]){
+  for(const [width,layout] of [[1150,'split'],[390,'drawer']]){
    await page.setViewportSize({width,height:740});
    await pane.and(page.locator('[data-card-discussion-layout="'+layout+'"]')).waitFor();
    const [frame,view]=await Promise.all([pane.boundingBox(),inspector.boundingBox()]);
@@ -508,7 +520,7 @@ for(const engine of [chromium,webkit]){
   const fits=await composer.evaluate(form=>{
    const bounds=form.getBoundingClientRect();
    const controls=form.querySelectorAll('.conversation-composer-actions summary,.conversation-composer-actions button');
-   return Array.from(controls).every(control=>{
+   return Array.from(controls).filter(control=>control.getClientRects().length).every(control=>{
     const {left,right}=control.getBoundingClientRect();
     return left>=bounds.left&&right<=bounds.right&&control.scrollWidth<=control.clientWidth;
    });

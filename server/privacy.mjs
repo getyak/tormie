@@ -66,7 +66,7 @@ export class AccountPrivacy {
   for (const {id} of store.db.prepare('SELECT d.id FROM main.account_deletions d JOIN main.users u ON u.id=d.id').all()) this.#eraseRows(id);
   this.cleanupDeletedOriginals();
  }
- disclosure({legacyImages=false}={}){
+ disclosure({legacyImages=false,legacySessions=false}={}){
   const ai=this.config.ai,voice=this.config.voice;
   const aiHost=ai.base_url?new URL(ai.base_url).hostname:null;
   const voiceHost=voice.base_url?new URL(voice.base_url).hostname:null;
@@ -77,6 +77,8 @@ export class AccountPrivacy {
    value.ai.image_tools = true;
    value.ai.description = 'For a requested reply, the provider receives your message, bounded context and selected text. The Agent may inspect up to four original images or viewing copies from the note being discussed and current attachments when needed. Saving alone never triggers this tool. Other tools require their own grants. Mac Agents use their configured provider.';
   }
+  if(ai.dsh && !legacySessions)
+   value.ai.description+=' For follow-up replies, Tormie saves a private session with conversation history and tool results. DeepSeek may summarize earlier turns to keep the conversation going. Revoking AI access clears saved sessions.';
   return {...value,version:sha(JSON.stringify(value)).slice(0,24)};
  }
  consentScope(disclosure){
@@ -93,7 +95,9 @@ export class AccountPrivacy {
   const matches=value=>row?.disclosure_version===value.version || row?.disclosure_version===this.consentScope(value);
   const current=matches(disclosure);
   // Only the AI terms changed. Honor an unchanged, previously approved voice disclosure.
-  const voiceCurrent=current || (disclosure.ai.image_tools && matches(this.disclosure({legacyImages:true})));
+  const voiceCurrent=current || (disclosure.ai.image_tools && matches(this.disclosure({legacyImages:true}))) ||
+    (this.config.ai.dsh && (matches(this.disclosure({legacySessions:true})) ||
+      matches(this.disclosure({legacyImages:true,legacySessions:true}))));
   return {user_id:user,ai_processing:current&&!!row.ai_processing,voice_transcription:!!voiceCurrent&&!!row?.voice_transcription,updated_at:row?.updated_at||null,disclosure};
  }
  update(user,input){

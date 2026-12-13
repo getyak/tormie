@@ -178,6 +178,25 @@
   border-top: 1px solid var(--writing-rule);
   margin: 1.2em 0;
 }
+.capture-live .vditor-reset ul > li:not(.vditor-task)::marker { content: "- "; color: var(--writing-ink, #34483c); }
+.capture-live .vditor-reset ol > li::marker { color: var(--writing-ink, #34483c); font-variant-numeric: tabular-nums; }
+/* WebKit can skip the native marker until a list item has text. Keep
+   the first prefix outside the editable contents and the saved Markdown. */
+.capture-live .vditor-reset > :is(ul,ol):only-child > li[data-marker]:only-child:has(> br:only-child) {
+  position: relative;
+  list-style: none;
+}
+.capture-live .vditor-reset > :is(ul,ol):only-child > li[data-marker]:only-child:has(> br:only-child)::before {
+  content: attr(data-marker);
+  position: absolute;
+  inset-inline-end: calc(100% + .35em);
+  inline-size: max-content;
+  white-space: nowrap;
+  color: currentColor;
+  font-weight: 600;
+  pointer-events: none;
+  user-select: none;
+}
 .capture-live .vditor-ir__marker { color: #929b89; }
 
 @media(max-width:600px) {
@@ -267,6 +286,9 @@
 .capture-editor textarea::selection,
 .capture-live .vditor-reset::selection,
 .capture-live .vditor-reset *::selection { background: var(--writing-selection); }
+/* Empty lines have no glyphs to select. WebKit otherwise paints a solid band. */
+.capture-editor .capture-live .vditor-reset :is(p:empty, p:has(> br:only-child), br)::selection,
+.capture-editor .capture-live .vditor-reset[data-writing-empty]::selection { background: transparent; }
 .capture-live .vditor-toolbar { display: none; }
 
 /* The source mirror repeats the textarea's metrics so the same highlight can

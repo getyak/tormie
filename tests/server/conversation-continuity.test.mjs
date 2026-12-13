@@ -70,23 +70,23 @@ test('a confirmed remote answer enters the next cloud responders causal context'
  assert.match(JSON.stringify(context.messages),/Pi/);
 });
 
-test('shared greetings publish only after the complete reply passes grounding',t=>{
+test('ordinary conversation streams without a phrase allowlist',t=>{
  const f=fixture(t),conversation=f.agents.sharedConversation(f.user);
- for(const [index,text,allowed]of [[1,'Hi! I’m here.',true],[2,'Hi! You always work best late at night.',false]]){
+ for(const [index,text] of [[1,'Hi! I’m here.'],[2,'你好呀，今天想从哪句开始写？']]){
   const message=f.store.createMessage(f.user,{conversation_id:conversation.id,text:'hi'},'greeting-'+index);
   const run=f.runs.insert(f.user,{kind:'conversation',message_id:message.id,conversation_id:conversation.id});
   f.store.db.prepare("UPDATE runs SET status='running',lease=? WHERE id=?").run(randomUUID(),run.id);
   const row=f.runs.owned(f.user,run.id),input=JSON.parse(row.input);
   f.runs.progress(row,input,'Hi!',{});
-  assert.equal(f.runs.get(f.user,run.id).partial_text,'');
+  assert.equal(f.runs.get(f.user,run.id).partial_text,'Hi!');
   f.runs.progress(row,input,text,{});
-  assert.equal(f.runs.get(f.user,run.id).partial_text,'');
+  assert.equal(f.runs.get(f.user,run.id).partial_text,text);
   f.runs.complete(row,input,text,{});
   const completed=f.runs.get(f.user,run.id);
   assert.equal(completed.status,'complete');
-  assert.equal(completed.grounding.state,'unavailable');
-  assert.equal(completed.partial_text===text,allowed);
-  assert.equal(completed.grounding.response_basis==='brief_acknowledgement',allowed);
+  assert.equal(completed.grounding.state,'not_required');
+  assert.equal(completed.partial_text,text);
+  assert.equal(completed.grounding.response_basis,'conversation');
   const answer=f.store.listMessages(f.user,{conversation_id:conversation.id}).messages.find(item=>item.id===completed.message_id);
   assert.deepEqual(answer.sources,[]);
  }
@@ -209,12 +209,12 @@ test('shared conversation HTTP endpoint is authenticated and advertises compatib
  assert.equal((await (await request('/conversation')).json()).conversation.id,conversation.id);
 });
 
-test('shared replies with no note evidence publish an explicit source-access outcome',t=>{
+test('explicit research with no note evidence publishes the lookup outcome',t=>{
  const f=fixture(t),conversation=f.agents.sharedConversation(f.user);
  const message=f.store.createMessage(f.user,{conversation_id:conversation.id,text:'What do my notes say about focus?'},'question');
  const run=f.runs.insert(f.user,{kind:'conversation',message_id:message.id,conversation_id:conversation.id});
  f.store.db.prepare("UPDATE runs SET status='running',lease=? WHERE id=?").run(randomUUID(),run.id);
- const row=f.runs.owned(f.user,run.id);f.runs.complete(row,JSON.parse(row.input),'Your notes say you always focus at midnight.',{});
+ const row=f.runs.owned(f.user,run.id);f.runs.complete(row,{...JSON.parse(row.input),note_research:true,note_grounding:true},'Your notes say you always focus at midnight.',{});
  const answer=f.store.listMessages(f.user,{conversation_id:conversation.id}).messages.find(x=>x.role==='assistant');
  assert.equal(answer.text.includes('always focus at midnight'),false);
  assert.equal(f.runs.get(f.user,run.id).grounding.state,'unavailable');

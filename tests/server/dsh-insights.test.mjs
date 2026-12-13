@@ -14,12 +14,13 @@ import { grantSyntheticProcessing } from '../helpers/privacy.mjs';
 const { TORMIE_EVAL_DSH_NODE: node, TORMIE_EVAL_DSH_BIN: bin, TORMIE_EVAL_DSH_ARTIFACT: artifact } = process.env;
 const ready = !!(node && bin && artifact);
 
-async function fixture(t, fetchImpl) {
+async function fixture(t, fetchImpl, loopback=false) {
   const directory = await mkdtemp(join(tmpdir(), 'tormie-dsh-insights-'));
   const config = configuration({ TORMIE_DATA_DIR: directory, ...(fetchImpl ? {
     TORMIE_AI_PROVIDER: 'deepseek', DEEPSEEK_API_KEY: 'synthetic-provider-key', TORMIE_AI_TIMEOUT_MS: '10000',
     TORMIE_DSH_NODE: node, TORMIE_DSH_BIN: bin, TORMIE_DSH_SCRATCH: artifact
   } : {}) });
+  if(loopback)config.connections={...config.connections,test_network:{allow_loopback:true}};
   const app = createApplication({ config, fetchImpl });
   const host = createServer(app.handle);
   await new Promise(resolve => host.listen(0, '127.0.0.1', resolve));
@@ -65,7 +66,7 @@ test('the built-in Tormie Agent defaults to the whole library and honors saved c
   assert.equal(saved.status, 200);
   assert.equal((await request(route)).grant.enabled, false);
   const custom = app.agents.create(user, { name: 'Synthetic custom Agent' }, randomUUID());
-  assert.equal((await request('/agents/' + custom.id + '/card-tools')).grant.enabled, false);
+  assert.equal((await request('/agents/' + custom.id + '/card-tools')).grant.enabled, true);
 });
 
 test('existing Tormie accounts without a saved grant inherit the full library', async t => {
@@ -173,6 +174,107 @@ function events(content, stop) {
   return new Response(blocks.map(([type, value]) => 'event: ' + type + '\ndata: ' + JSON.stringify({ type, ...value }) + '\n\n').join(''),
     { headers: { 'content-type': 'text/event-stream' } });
 }
+
+test('native DSH profile loads selected portable Skills and accepts a scoped answer', {skip:!ready},async t=>{
+  const bodies=[];
+  const {app,user,request}=await fixture(t,async(_url,{body})=>{
+    bodies.push(JSON.parse(body));
+    const call=(name,input)=>events({type:'tool_use',name,id:'call_'+bodies.length,input},'tool_use');
+    if(bodies.length===1)return call('skill',{name:'travel-guide'});
+    if(bodies.length===2)return call('mcp__tormie__tormie_skill_resource',{name:'travel-guide',path:'references/example.md'});
+    if(bodies.length===3)return call('todo_write',{todos:[{content:'Choose month',status:'in_progress'}]});
+    if(bodies.length===4)return call('ask_user_question',{questions:[{id:'month',question:'Choose month',options:[{label:'June'},{label:'July'}]}]});
+    return events({type:'text',text:'Synthetic review ready.'},'end_turn');
+  });
+  app.config.ai.timeout_ms=90000;
+  const library=app.capabilities;
+  const skill=library.skills.create(user,{name:'Travel guide',instructions:'SYNTHETIC_GUIDE read references/example.md',
+    resources:[{path:'references/example.md',text:'SYNTHETIC_EXAMPLE'}]},randomUUID());
+  const previous=library.getAgent(user,'tormie');
+  library.saveAgent(user,'tormie',{mode:'custom',expected_revision:previous.revision,
+    setup:{...previous.setup,skills:[{id:skill.id,version:skill.version}]}},randomUUID());
+  const sent=await request('/messages',{conversation_id:app.agents.sharedConversation(user).id,text:'Help with my trip',
+    dsh_interactive:true,context_timezone:'Asia/Singapore'});
+  assert.equal(sent.status,201,JSON.stringify(sent.error));
+  const path='/runs/'+sent.run.id;
+  let run,answered=false;
+  const until=Date.now()+100000;
+  while(Date.now()<until){
+    ({run}=await request(path));
+    if(['complete','failed'].includes(run.status))break;
+    if(run.question && !answered){
+      assert.equal(run.todos[0].content,'Choose month');
+      const id=run.question.id;
+      assert.equal((await request(path+'/answer',{id,answers:[{id:'month',selected:['May']}]})).status,400);
+      const reply={id,answers:[{id:'month',selected:['June']}]};
+      assert.equal((await request(path+'/answer',reply)).status,200);
+      assert.equal((await request(path+'/answer',reply)).status,409);
+      answered=true;
+    }
+    await new Promise(resolve=>setTimeout(resolve,80));
+  }
+  assert.equal(run.status,'complete',JSON.stringify(run.error));
+  assert.ok(answered);
+  assert.match(JSON.stringify(bodies[0]),/Asia\/Singapore/);
+  assert.match(JSON.stringify(bodies[0]),/travel-guide/);
+  assert.doesNotMatch(JSON.stringify(bodies[0]),/SYNTHETIC_GUIDE|SYNTHETIC_EXAMPLE|tormie_skill_read|tormie_skills_list/);
+  assert.match(JSON.stringify(bodies[1].messages),/SYNTHETIC_GUIDE/);
+  assert.match(JSON.stringify(bodies[2].messages),/SYNTHETIC_EXAMPLE/);
+  assert.match(JSON.stringify(bodies[4].messages.at(-1)),/June/);
+  const saved=JSON.parse(app.runs.owned(user,run.id).input);
+  assert.equal(saved.capability_evidence.skills[0].hash,skill.hash);
+});
+
+test('DSH checkpoints resume once, compact privately and reset on revocation', {skip:!ready},async t=>{
+  const bodies=[];
+  const {app,user,request}=await fixture(t,async(_url,{body})=>{
+    bodies.push(JSON.parse(body));
+    if(bodies.length===2)return Response.json({error:{type:'invalid_request_error',message:'maximum context length exceeded'}},{status:400});
+    return events({type:'text',text:bodies.length===3?'PRIVATE_SYNTHETIC_SUMMARY':'Synthetic answer.'},'end_turn');
+  });
+  const conversation_id=app.agents.sharedConversation(user).id;
+  async function send(text){
+    const sent=await request('/messages',{conversation_id,text});
+    assert.equal(sent.status,201);
+    for(let attempt=0;attempt<500;attempt++){
+      const {run}=await request('/runs/'+sent.run.id);
+      if(run.status==='complete')return run;
+      assert.notEqual(run.status,'failed',JSON.stringify(run.error));
+      await new Promise(resolve=>setTimeout(resolve,35));
+    }
+    assert.fail('DSH did not finish');
+  }
+  for(let index=0;index<22;index++)
+    app.store.createMessage(user,{conversation_id,text:'SYNTHETIC_HISTORY_'+index},randomUUID());
+  const first=await send('FIRST_SYNTHETIC_MESSAGE');
+  assert.equal(first.metrics.summarized_messages,0);
+  assert.match(JSON.stringify(bodies[0].messages),/SYNTHETIC_HISTORY_0/);
+  assert.equal(first.metrics.dsh_resumed,false);
+  const second=await send('SECOND_SYNTHETIC_MESSAGE');
+  assert.equal(second.metrics.dsh_resumed,true);
+  assert.equal(second.metrics.dsh_compactions,1);
+  assert.equal(second.metrics.history_messages,1);
+  assert.doesNotMatch(JSON.stringify(second),/PRIVATE_SYNTHETIC_SUMMARY/);
+  assert.match(JSON.stringify(bodies.at(-1).messages),/PRIVATE_SYNTHETIC_SUMMARY/);
+  const count=()=>app.store.db.prepare('SELECT count(*) AS total FROM dsh_checkpoints WHERE user_id=? AND snapshot IS NOT NULL').get(user).total;
+  assert.equal(count(),1);
+  const route='/agents/tormie/card-tools';
+  const {grant}=await request(route);
+  const saved=await request(route,{expected_generation:grant.generation,enabled:false,
+    scope:{kind:'selected',refs:[]},tools:[],allow_collection_save:false},'PATCH');
+  assert.equal(saved.status,200);
+  assert.equal(count(),0);
+  const third=await send('THIRD_SYNTHETIC_MESSAGE');
+  assert.equal(third.metrics.dsh_resumed,false);
+  assert.doesNotMatch(JSON.stringify(bodies.at(-1)),/PRIVATE_SYNTHETIC_SUMMARY/);
+  app.store.db.prepare("UPDATE dsh_checkpoints SET snapshot=X'00' WHERE user_id=?").run(user);
+  const recovered=await send('SYNTHETIC_RECOVERY');
+  assert.equal(recovered.metrics.dsh_resumed,false);
+  assert.equal(count(),1);
+  const privacy=app.store.privacy;
+  privacy.update(user,{ai_processing:false,voice_transcription:true,disclosure_version:privacy.disclosure().version});
+  assert.equal(count(),0);
+});
 
 test('saved Soul and Memory reach consecutive DSH chat turns from the same workspace', { skip: !ready }, async t => {
   const bodies = [];
@@ -623,4 +725,104 @@ test('PRODUCT-20 a DSH empty search resumes from one reviewed public query', {sk
  assert.ok(complete.partial_text.includes(url));
  assert.doesNotMatch(complete.partial_text,/UNSUPPORTED PERSONAL CLAIM/);
  assert.deepEqual(external,[{query:'quantum computing',count:5,need_content:false}]);
+});
+
+test('DSH lists ungranted account MCP, proposes review and exposes only granted native tools',{skip:!ready},async t=>{
+ const {McpServer}=await import('@modelcontextprotocol/sdk/server/mcp.js');
+ const {StreamableHTTPServerTransport}=await import('@modelcontextprotocol/sdk/server/streamableHttp.js');
+ let invoked=0,step=0,id,read=false;
+ const remote=createServer(async(req,res)=>{
+  const mcp=new McpServer({name:'test',version:'1'});
+  mcp.registerTool('echo',{description:'Synthetic echo',inputSchema:{}},async()=>{
+   invoked++;return {content:[{type:'text',text:'Hello from synthetic echo'}]};
+  });
+  mcp.registerResource('intro','docs://intro',{},async()=>({contents:[{uri:'docs://intro',text:'Body'}]}));
+  const transport=new StreamableHTTPServerTransport({sessionIdGenerator:undefined,enableJsonResponse:true});
+  res.on('close',()=>{transport.close();mcp.close();});
+  await mcp.connect(transport);await transport.handleRequest(req,res);
+ });
+ await new Promise(resolve=>remote.listen(0,'127.0.0.1',resolve));
+ t.after(()=>{remote.closeAllConnections();remote.close();});
+ const wires=[];
+ const {app,user,request}=await fixture(t,async(url,options)=>{
+  if(new URL(url).hostname==='127.0.0.1')return fetch(url,options);
+  const body=JSON.parse(options.body);
+  const names=body.tools.map(t=>t.name);wires.push(names);
+  const use=(name,input)=>events({type:'tool_use',id:'step_'+step,name,input},'tool_use');
+  step++;
+  if(step===1)return use('mcp__tormie__tormie_connections_list',{});
+  if(step===2)return use('mcp__tormie__tormie_connection_propose',{connection_id:id});
+  if(step===4)return use(names.find(n=>n.endsWith('__echo')),{});
+  if(read){
+    read=false;
+    const server=names.find(n=>n.endsWith('__echo')).split('__')[1];
+    return use('read_mcp_resource',{server,uri:'docs://intro'});
+  }
+  return events({type:'text',text:'Synthetic response '+step},'end_turn');
+ },true);
+ app.config.ai.timeout_ms=45000;
+ const result=await request('/connections',{name:'Example',url:'http://127.0.0.1:'+remote.address().port+'/mcp',auth:{type:'none'}});
+ assert.equal(result.status,201,JSON.stringify(result));id=result.connection.id;assert.equal(result.connection.status,'connected',JSON.stringify(result.connection));
+ const conversation_id=app.agents.sharedConversation(user).id;
+ async function send(text){
+  const sent=await request('/messages',{conversation_id,text,dsh_interactive:true});
+  assert.equal(sent.status,201);
+  for(let n=0;n<500;n++){
+   const {run}=await request('/runs/'+sent.run.id);
+   if(['failed','complete','awaiting_approval'].includes(run.status))return run;
+   await new Promise(r=>setTimeout(r,100));
+  }
+  throw Error('No result');
+ }
+ const first=await send('Which MCP is connected? Request access to Example.');
+ assert.equal(first.status,'complete',JSON.stringify(first.error));
+ assert.equal(wires[0].some(n=>n.endsWith('__echo')),false);
+ assert.equal(first.connection_reviews.length,1);
+ const path='/connection-requests/'+first.connection_reviews[0];
+ const {request:review}=await request(path);
+ const tools=review.connection.tools;
+ assert.ok(tools.some(t=>t.name==='tormie_resource_readResource'));
+ const granted=await request(path+'/grant',{expected_revision:review.revision,expected_generation:review.connection.generation,
+  expected_agent_revision:review.agent_revision,tools:['echo'],schema_hashes:{echo:tools.find(t=>t.name==='echo').schemaHash}});
+ assert.equal(granted.status,200,JSON.stringify(granted));
+ const second=await send('Call echo');
+ assert.ok(wires[3]?.some(n=>n.endsWith('__echo')),JSON.stringify(second.error||wires[3]));
+ assert.ok(!wires[3].includes('read_mcp_resource'));
+ assert.equal(second.status,'awaiting_approval',JSON.stringify(second.error));
+ assert.equal(invoked,0);
+ const approved=await request('/runs/'+second.id+'/tools/'+second.tool_requests[0].id+'/decision',{approved:true});
+ assert.ok([200,202].includes(approved.status));
+ for(let n=0;n<300&&invoked===0;n++)await new Promise(r=>setTimeout(r,100));
+ assert.equal(invoked,1);
+ async function settled(id){
+  for(let n=0;n<500;n++){
+   const {run}=await request('/runs/'+id);
+   if(['complete','failed'].includes(run.status)){
+    assert.equal(run.status,'complete',JSON.stringify(run.error));
+    return run;
+   }
+   await new Promise(r=>setTimeout(r,100));
+  }
+  throw Error('Run did not finish');
+ }
+ await settled(second.id);
+ const selected=app.capabilities.getAgent(user,'tormie');
+ const setup=structuredClone(selected.setup);
+ const binding=setup.connections.find(c=>c.id===id);
+ binding.tools.push('tormie_resource_readResource');
+ binding.schemaHashes.tormie_resource_readResource=tools.find(t=>t.name==='tormie_resource_readResource').schemaHash;
+ app.capabilities.saveAgent(user,'tormie',{mode:'custom',expected_revision:selected.revision,setup},randomUUID());
+ read=true;
+ const third=await send('Read docs://intro');
+ assert.equal(third.status,'awaiting_approval',JSON.stringify(third.error));
+ assert.equal(third.tool_requests[0].tool,'tormie_resource_readResource');
+ await request('/runs/'+third.id+'/tools/'+third.tool_requests[0].id+'/decision',{approved:true});
+ await settled(third.id);
+ const evidence=JSON.parse(app.runs.owned(user,third.id).input).tool_state.requests[0];
+ assert.equal(evidence.result.contents[0].text,'Body');
+ await request('/connections/'+id,undefined,'DELETE');
+ const after=await send('What tools remain?');
+ assert.equal(after.status,'complete',JSON.stringify(after.error));
+ assert.equal(after.metrics.dsh_resumed,false);
+ assert.ok(!wires.at(-1).some(n=>n.endsWith('__echo')||n==='read_mcp_resource'));
 });

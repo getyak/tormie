@@ -39,7 +39,7 @@ export class CardToolRoutes {
     const row = this.store.db.prepare('SELECT generation,policy FROM agent_card_tool_policies WHERE user_id=? AND agent_id=?').get(user, agent);
     // Historical policies share the same shape whether saved directly or
     // projected from capability settings. Any stored row takes precedence.
-    const usesBuiltInDefault = agent === 'tormie' && this.defaultTormieAccess && !row
+    const usesBuiltInDefault = this.defaultTormieAccess && !row && (agent==='tormie'||!this.capabilities?.hasSelection?.(user,agent))
       && !this.capabilities?.isConversationOnly(user, agent);
     const generation = row?.generation ?? 0;
     const policy = row ? JSON.parse(row.policy) : defaultCardPolicy(usesBuiltInDefault);

@@ -224,3 +224,15 @@ test('note update review and confirmation cross the pinned Mac account with a st
   await assert.rejects(handleAccountAPI({ ...f, path: apply, method: 'PATCH', body }), { status: 404 });
   await assert.rejects(handleAccountAPI({ ...f, path: apply, method: 'POST', body, epoch: 8 }), { status: 409 });
 });
+
+test('memory history and item corrections stay pinned to the signed-in Mac account',async()=>{
+ const f=fixture(),path='/agents/tormie/space/memory/'+id;
+ await handleAccountAPI({...f,path:path+'?before=2',method:'GET'});
+ const body={action:'correct',expected_version:2,expected_revision:'a'.repeat(64),text:'Synthetic correction'};
+ await handleAccountAPI({...f,path,method:'PATCH',body,headers:{'idempotency-key':'memory-edit'}});
+ assert.equal(f.calls[0].path,path.slice(1)+'?before=2');
+ assert.deepEqual(f.calls[1],{path:path.slice(1),options:{method:'PATCH',body,receipt:'memory-edit',chatTools:false},epoch:7});
+ await assert.rejects(handleAccountAPI({...f,path:path+'?before=-1',method:'GET'}));
+ await assert.rejects(handleAccountAPI({...f,path,method:'PATCH',body:{...body,user_id:id}}));
+ assert.equal(f.calls.length,2);
+});

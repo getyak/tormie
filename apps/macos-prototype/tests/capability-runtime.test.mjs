@@ -96,3 +96,25 @@ for(const change of ['owner','source','schema','grant revision'])test('account p
 });
 test('a service prepare receipt with a different schema cannot substitute a newer tool under an older run grant',async()=>{const f=fixture({prepare:async()=>({callId:'durable',generation:1,schemaHash:'different-schema'})});f.connection.accountOwned=true;await assert.rejects(f.runtime.invoke(f.token,f.input),/schema|changed/);assert.equal(f.calls,0);assert.equal(f.runtime.pending.size,0);f.runtime.close();});
 test('an older conversation cannot reuse a service grant after its independent revision changes',async()=>{const f=fixture({auto:true});f.run.profile.capabilitySnapshot.connections[0].grantRevision=1;f.agent.capabilities.connections[0].grantRevision=2;await assert.rejects(f.runtime.invoke(f.token,f.input),/grant|changed/);assert.equal(f.calls,0);f.runtime.close();});
+
+test('task approval matches canonical MCP arguments and the current grant only',async()=>{
+ const f=fixture();
+ const invoke=(callId,args)=>f.runtime.invoke(f.token,{...f.input,callId,arguments:args});
+ const first=invoke('1',{a:1,b:2});
+ const decide=(permission)=>f.runtime.decide(f.store,'run',f.run.toolRequests.at(-1).id,true,undefined,permission);
+ assert.throws(()=>decide('always'),/available permission/);
+ decide('task');await first;
+ await invoke('2',{b:2,a:1});
+ assert.equal(f.calls,2);
+ const next=invoke('3',{a:2,b:1});
+ assert.equal(f.run.status,'awaiting_approval');
+ decide('once');await next;
+ f.agent.revision=23;
+ const changed=invoke('4',{a:1,b:2});
+ assert.equal(f.run.status,'awaiting_approval');
+ f.runtime.decide(f.store,'run',f.run.toolRequests.at(-1).id,false);
+ await changed;
+ assert.equal((await invoke('5',{a:1,b:2})).isError,true);
+ assert.equal(f.calls,3);
+ assert.deepEqual(f.agent.capabilities.connections[0].autoApprovedTools,[]);
+});

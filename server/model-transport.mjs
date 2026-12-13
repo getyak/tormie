@@ -2,7 +2,7 @@ import { ReactionToolError } from './reaction-tool.mjs';
 import { RunFailure, failure } from './run-failure.mjs';
 
 const MAX_WIRE_BYTES = 2 * 1024 * 1024;
-const MAX_REQUEST_BYTES = 48 * 1024 * 1024;
+export const MAX_REQUEST_BYTES = 48 * 1024 * 1024;
 const deepSeekMessages = 'https://api.deepseek.com/anthropic/v1/messages';
 
 export function encodeModelRequest(value) {
@@ -22,7 +22,7 @@ export async function requestModel({ fetchImpl, endpoint, key, body, idempotency
     body, redirect: 'error', signal
   }), signal);
   onStatus(response.status);
-  if (response.ok) return response;
+  if (response.ok || (anthropic && [400,413].includes(response.status))) return response;
   const cleanup = response.body?.cancel().catch(() => {});
   if (anthropic) await cleanup;
   const retryable = response.status === 429 || response.status >= 500;

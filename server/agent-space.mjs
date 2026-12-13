@@ -100,10 +100,61 @@ export class AgentSpaceStore {
           if(url.protocol!=='https:'||url.username||url.password||url.href.length>2000||[...url.searchParams.keys(),...new URLSearchParams(url.hash.slice(1).replaceAll('?','&')).keys()].some(key=>['token','access_token','api_key','secret','password','authorization'].includes(key.toLowerCase()))) fail(400,'invalid_link','Use an HTTPS link without credentials or access tokens.');
           return {id:item.id,label:text(item.label||'',240,'Link label'),url:url.href};
         })};
-      const encoded=JSON.stringify(value);
-      this.store.db.prepare('INSERT INTO agent_module_spaces VALUES(?,?,?,?,?) ON CONFLICT(user_id,agent_id) DO UPDATE SET version=excluded.version,body=excluded.body,updated_at=excluded.updated_at').run(user,agentID,value.version,encoded,value.updated_at);
-      this.store.db.prepare('INSERT INTO agent_module_space_versions VALUES(?,?,?,?,?)').run(user,agentID,value.version,encoded,value.updated_at);
+      this.persist(user,agentID,value);
       return value;
+    });
+  }
+  // Called inside the same receipt transaction for full Space edits and
+  // single-item edits. Workspace projections and DSH observe the same head.
+  persist(user,agentID,value) {
+    const encoded=JSON.stringify(value);
+    this.store.db.prepare('INSERT INTO agent_module_spaces VALUES(?,?,?,?,?) ON CONFLICT(user_id,agent_id) DO UPDATE SET version=excluded.version,body=excluded.body,updated_at=excluded.updated_at').run(user,agentID,value.version,encoded,value.updated_at);
+    this.store.db.prepare('INSERT INTO agent_module_space_versions VALUES(?,?,?,?,?)').run(user,agentID,value.version,encoded,value.updated_at);
+  }
+  memoryHistory(user,agentID,itemID,before) {
+    validateID(itemID);
+    const space=this.get(user,agentID);
+    if(!Number.isSafeInteger(before)||before<1)fail(400,'invalid_cursor','Choose a valid Memory version.');
+    // Project one item only. Changes to unrelated Space documents are not
+    // Memory revisions. Keep a removal in the history, including after restore.
+    const rows=this.store.db.prepare(`
+      WITH items AS (
+        SELECT v.version,v.updated_at,
+          (SELECT entry.value FROM json_each(v.body,'$.memory') entry
+           WHERE json_extract(entry.value,'$.id')=?) AS item
+        FROM agent_module_space_versions v
+        WHERE v.user_id=? AND v.agent_id=? AND v.version<?
+      ), revisions AS (
+        SELECT *,lag(item) OVER (ORDER BY version) AS previous FROM items
+      )
+      SELECT version,updated_at,item FROM revisions
+      WHERE item IS NOT previous ORDER BY version DESC LIMIT 21
+    `).all(itemID,user,agentID,before);
+    if(!rows.length)fail(404,'not_found','Memory item not found.');
+    const describe=item=>({...item,revision:memoryRevision(item),source_available:this.sourcesAvailable(user,item)});
+    const current=space.memory.find(item=>item.id===itemID);
+    const history=rows.slice(0,20).map(({version,updated_at,item})=>({version,updated_at,item:item?describe(JSON.parse(item)):null}));
+    return {version:space.version,current:current?describe(current):null,history,
+      ...(rows.length>20?{next_before:history.at(-1).version}:{})};
+  }
+  changeMemory(user,agentID,itemID,input,key) {
+    validateID(itemID);
+    const correct=input?.action==='correct';
+    if((!correct&&input?.action!=='forget')||Object.keys(input).some(k=>
+      !['action','expected_version','expected_revision'].includes(k)&&!(correct&&k==='text')))
+      fail(400,'invalid_memory_edit','Choose a correction or forget this Memory.');
+    return this.store.receipt(user,'agent-memory:'+agentID+':'+itemID,key,input,()=>{
+      const previous=this.get(user,agentID);
+      const item=previous.memory.find(m=>m.id===itemID);
+      if(!item||previous.version!==input.expected_version||memoryRevision(item)!==input.expected_revision)
+        fail(409,'version_conflict','Memory changed. Reopen this item before saving.');
+      const replacement=correct?text(input.text,6000,'Memory').trim():null;
+      if(correct&&!replacement)fail(400,'invalid_memory_edit','Enter a correction.');
+      const memory=correct?previous.memory.map(m=>m===item?{...m,text:replacement}:m):previous.memory.filter(m=>m!==item);
+      const next={...previous,memory,version:previous.version+1,updated_at:new Date().toISOString()};
+      if(correct&&Buffer.byteLength(JSON.stringify(next))>120000)fail(413,'space_limit','This space is too large.');
+      this.persist(user,agentID,next);
+      return {version:next.version,action:input.action,item_id:itemID};
     });
   }
   summary(user,agentID='tormie') {

@@ -1639,7 +1639,7 @@ test('the common application resumes the previous Web outbox without losing its 
 test('receiving intent survives roster refresh and delayed recipient recovery',async t=>{
  const {page}=await current(t,{count:0});await sourceInput(page);await page.evaluate(async()=>{const {createDesktopCapture}=await import('/desktop-capture-controller.mjs'),{createCapturePreferences}=await import('/capture-preferences.mjs'),{WorkspaceDrafts}=await import('/workspace-drafts.mjs');const identity={origin:location.origin,userId:crypto.randomUUID(),generation:1},drafts=new WorkspaceDrafts({getIdentity:()=>identity});const root=document.createElement('section');root.id='rules-fixture';root.style='position:fixed;inset:20px;background:white;z-index:10000';document.body.append(root);window.ruleSaves=[];window.ruleAgents=[{id:'tormie',name:'Tormie',enabled:true}];window.rulePreferences=createCapturePreferences({drafts,getIdentity:()=>identity,receivingRules:true});await rulePreferences.save('rules');window.rulesCapture=createDesktopCapture({root,capturePreferences:rulePreferences,host:{source:'macos',drafts,getIdentity:()=>identity,request:async()=>({}),receivingRules:true,captureSubmit:async frozen=>{ruleSaves.push(frozen);return {record:{...frozen.body,version:1}};}}});await rulesCapture.ready;rulesCapture.setAgents(ruleAgents);});
  const root=page.locator('#rules-fixture');
- await root.getByRole('button',{name:'Markdown source',exact:true}).click();await root.getByRole('textbox',{name:'New record Markdown source',exact:true}).fill('Synthetic rule-routed original');await page.evaluate(()=>rulesCapture.setAgents(ruleAgents));assert.equal(await root.getByRole('combobox').count(),0);await root.locator('[data-capture-save]').click();await page.waitForFunction(()=>ruleSaves.length===1);assert.equal(await page.evaluate(()=>ruleSaves[0].intent.reception),'rules');await page.evaluate(()=>rulesCapture.dispose());
+ await root.getByRole('textbox',{name:/^New record( Markdown source)?$/}).fill('Synthetic rule-routed original');await page.evaluate(()=>rulesCapture.setAgents(ruleAgents));assert.equal(await root.getByRole('combobox').count(),0);await root.locator('[data-capture-save]').click();await page.waitForFunction(()=>ruleSaves.length===1);assert.equal(await page.evaluate(()=>ruleSaves[0].intent.reception),'rules');await page.evaluate(()=>rulesCapture.dispose());
 });
 test('writing begun during late application loading keeps its mounted editor',async t=>{
  const {page,context}=await workspace(t,{count:0});let releaseConfig,releaseEntry,entryArrived;const configGate=new Promise(resolve=>releaseConfig=resolve),entryGate=new Promise(resolve=>releaseEntry=resolve),entryReady=new Promise(resolve=>entryArrived=resolve);t.after(()=>{releaseConfig();releaseEntry();});
@@ -1883,6 +1883,26 @@ for(const draftContext of [true,false])test(draftContext
  assert.equal(await note.isVisible(),true);
  await note.fill(latest);
  await question.fill('How could I open this?');
+ if(draftContext){
+  const divider=page.getByRole('separator',{name:'Discussion width'});
+  assert.equal(await pane.locator('.discussion-identity > span').innerText(),'Tormie');
+  assert.equal(await divider.getAttribute('aria-valuenow'),'360');
+  await divider.press('ArrowLeft');
+  assert.equal(await divider.getAttribute('aria-valuenow'),'376');
+  const box=await divider.boundingBox();
+  await page.mouse.move(box.x+5,box.y+50);
+  await page.mouse.down();await page.mouse.move(box.x-19,box.y+50);await page.mouse.up();
+  assert.equal(await divider.getAttribute('aria-valuenow'),'400');
+  await page.setViewportSize({width:667,height:740});
+  await pane.and(page.locator('[data-card-discussion-layout=drawer]')).waitFor();
+  assert.equal(await question.inputValue(),'How could I open this?');
+  assert.equal(await note.innerText(),latest);
+  assert.equal(await page.evaluate(()=>innerWidth),667);
+  await page.setViewportSize({width:1440,height:920});
+  await divider.waitFor();
+  assert.equal(await divider.getAttribute('aria-valuenow'),'400');
+  assert.equal(await question.inputValue(),'How could I open this?');
+ }
  const responder=pane.getByRole('combobox',{name:'Choose responder'});
  await responder.selectOption(codex.id);
  assert.equal(await question.inputValue(),'How could I open this?');
@@ -1924,6 +1944,32 @@ for(const draftContext of [true,false])test(draftContext
  assert.equal(withoutDraft.text,'A question with no draft.');
  assert.equal(Object.hasOwn(withoutDraft,'writing_draft'),false);
  await page.waitForFunction(()=>!document.querySelector('.conversation-pending'));
+ if(draftContext){
+  await ask.click();
+  await pane.waitFor({state:'detached'});
+  await page.setViewportSize({width:667,height:740});
+  await note.fill(first);
+  await note.evaluate(el=>{
+   const text=document.createTreeWalker(el,NodeFilter.SHOW_TEXT).nextNode();
+   getSelection().setBaseAndExtent(text,0,text,9);
+  });
+  await ask.click();
+  await question.waitFor();
+  await page.mouse.click(90,260);
+  await pane.waitFor({state:'detached'});
+  assert.equal(await note.innerText(),first);
+  assert.equal(await page.evaluate(()=>getSelection().toString()),'Synthetic');
+  await page.setViewportSize({width:390,height:740});
+  await ask.click();
+  await pane.and(page.locator('[data-companion-full]')).waitFor();
+  assert.equal(await page.locator('.desktop-app-titlebar').isVisible(),false);
+  await question.press('Escape');
+  await pane.waitFor({state:'detached'});
+  assert.equal(await page.locator('.desktop-app-titlebar').isVisible(),true);
+  assert.equal(await note.innerText(),first);
+  await note.fill('');
+  await page.setViewportSize({width:1440,height:920});
+ }
  await openOtherDrafts(page);
  await page.getByRole('button',{name:'Find other drafts',exact:true}).waitFor();
  assert.equal(await page.getByRole('button',{name:'Find other drafts',exact:true}).evaluate(node=>node===document.activeElement),true);

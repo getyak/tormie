@@ -470,12 +470,20 @@ export function createConversationWorkspace(options) {
     const heading = element('div');
     heading.className = 'discussion-source-heading';
     const label = element('small',layer==='derived_transcript'?'Derived transcript':'Original text');
+    const title = element('h3','Source · version '+ref.version);
+    if (cardPane) {
+      title.setAttribute('aria-label',title.textContent);
+      title.setAttribute('aria-description',label.textContent);
+      title.textContent = label.textContent;
+      label.textContent = 'Version '+ref.version;
+    }
+    heading.append(title,label);
     if (Number.isFinite(Date.parse(old?.captured_at))) {
       const time = element('time',new Date(old.captured_at).toLocaleDateString([], {year:'numeric',month:'short',day:'numeric'}));
       time.dateTime = old.captured_at;
-      label.append(' · ',time);
+      if (cardPane) heading.append(time);
+      else label.append(' · ',time);
     }
-    heading.append(element('h3','Source · version '+ref.version),label);
     const body = element('p');
     body.className = 'discussion-source-text';
     const offset = typeof text === 'string' ? citationPassageOffset(text,ref) : -1;
@@ -575,16 +583,46 @@ export function createConversationWorkspace(options) {
     try{context=(await write('/conversations/'+id+'/context','PATCH',body)).context;target.revision=context.revision;inspectContext();}
     catch(error){if(error.status===409 && live(serial) && target.conversationID===id){showPanel(element('p','Context changed on another device.'),button('Review latest context',async()=>{context=(await call('/conversations/'+id+'/context')).context;target.revision=context.revision;inspectContext();}));}else throw error;}
   }
+  async function inspectPermissions(){
+    const token=serial;
+    const pending=element('p','Loading permissions…');
+    showPanel(pending);
+    const {permissions}=await call('/agent-permissions',{},token);
+    if(!live(token)||!panel.contains(pending))return;
+    const list=element('section');
+    list.className='chat-permissions';
+    const title=element('header');
+    title.append(element('h3','Saved permissions'),button('Back to context',inspectContext));
+    list.append(title);
+    for(const rule of permissions){
+      const row=element('article'),description=element('div');
+      const label=rule.effect==='create_note'?'Create new notes':rule.tool.replaceAll('_',' ');
+      description.append(element('strong',label),element('small',rule.agent+' · '+rule.service));
+      if(rule.arguments){
+        const details=element('details');
+        details.append(element('summary','Exact arguments'),element('pre',JSON.stringify(rule.arguments,null,2)));
+        description.append(details);
+      }
+      row.append(description,button('Ask every time',async()=>{
+        await call('/agent-permissions/'+encodeURIComponent(rule.id),{method:'DELETE'},token);
+        if(live(token)&&panel.contains(list))await inspectPermissions();
+      }));
+      list.append(row);
+    }
+    if(!permissions.length)list.append(element('p','No saved permissions. You can remember a choice when you review an action.'));
+    showPanel(list);
+  }
   function inspectContext(){
     const anchor=context?.anchor||target.cardContext,sources=context?.sources||[];
     const nodes=[element('h3','Selected notes')];
     if(anchor)nodes.push(element('small','Discussion anchor'),sourceButton(anchor,inspectContext));
     for(const ref of sources)nodes.push(sourceButton(ref,inspectContext),button('Remove source',()=>editSelection(sources.filter(item=>item!==ref))));
     nodes.push(button('Add notes',()=>pickSources(false)));
+    if(options.capabilities?.action_permissions)nodes.push(button('Saved permissions',inspectPermissions));
     const reply=chat?.visibleReply();
     if(reply?.history_sources?.length)nodes.push(element('h4','Retrieved notes · last visible reply'),...reply.history_sources.map(source=>sourceButton(source,inspectContext)));
     if(reply?.conversation_sources?.length)nodes.push(element('h4','Conversation evidence'),...reply.conversation_sources.map(ref=>button('Inspect reference',()=>onEvidence(ref))));
-    if(reply?.memory_manifest?.length)nodes.push(button('Memory used for the last visible reply',()=>inspectResult(reply)));
+    if(reply?.memory_manifest?.length)nodes.push(button('Memory used for the last visible reply',()=>inspectResult({...reply,id:reply.message_id||reply.id,text:reply.partial_text||reply.text})));
     showPanel(...nodes);
   }
   async function pickSources(topic) {
@@ -632,6 +670,109 @@ export function createConversationWorkspace(options) {
     source.append(element('h4','Based on this note'),element('p',preview||'Saved note · version '+version));
     return source;
   }
+  async function inspectMemory(ref,cited,back,before){
+    const path='/agents/'+encodeURIComponent(ref.agent_id)+'/space/memory/'+encodeURIComponent(ref.item_id);
+    const ticket=++panelRequest;
+    const {current,history,version,next_before}=await call(path+(before?'?before='+before:''));
+    if(ticket!==panelRequest)return;
+    const refresh=()=>inspectMemory(ref,cited,back);
+    const view=element('section');
+    view.className='discussion-memory';
+    const mark=(name,size=16)=>{
+      const node=element('span');
+      node.setAttribute('aria-hidden','true');node.innerHTML=icon(name,size);return node;
+    };
+    const heading=element('div');
+    heading.className='memory-heading';
+    const title=current?.title||cited.title;
+    const name=element('div');
+    if(title)name.append(element('small','Memory'));
+    name.append(element('h3',title||'Memory'));
+    heading.append(mark('book',21),name);
+    view.append(heading);
+    const note=element('p');
+    note.setAttribute('role','status');
+    const same=current?.revision===ref.revision;
+    const sources=(parent,item,returnTo)=>{
+      for(const source of item.sources||[])parent.append(sourceButton(source,returnTo));
+    };
+    if(current&&!before){
+      const editor=element('div'),actions=element('div');
+      actions.className='memory-actions';
+      const wording=element('div');
+      wording.className='memory-current';
+      wording.append(element('small',same?'Saved now and used in this reply':'Saved now'),element('p',current.text));
+      if(!current.enabled||!current.source_available)
+        wording.append(element('small',!current.enabled?'Disabled for future replies':'Source unavailable. This memory is inactive.'));
+      sources(wording,current,refresh);
+      const commit=async(action,text)=>{
+        if(!view.isConnected||editor.inert)return;
+        editor.inert=true;
+        try{
+          await write(path,'PATCH',{action,text,expected_version:version,expected_revision:current.revision});
+          if(view.isConnected)await refresh();
+        }catch(error){
+          editor.inert=false;
+          note.textContent=error.message;
+          if(error.status===409)note.append(button('Reload Memory',refresh));
+        }
+      };
+      const reset=()=>{editor.replaceChildren(wording,actions);note.textContent='';};
+      const edit=button('Edit',()=>{
+        const field=element('textarea');
+        field.value=current.text;field.rows=3;field.setAttribute('aria-label','Edit saved memory');
+        const save=button('Save changes',()=>commit('correct',field.value.trim()));
+        save.className='memory-save';
+        field.oninput=()=>{save.disabled=!field.value.trim()||field.value.trim()===current.text;};
+        field.oninput();
+        editor.replaceChildren(field,save,button('Cancel',reset));field.focus();
+      });
+      const forget=button('Forget',()=>{
+        const confirm=button('Forget memory',()=>commit('forget'));
+        confirm.className='memory-remove';
+        editor.replaceChildren(wording,element('p','Forget this memory for future replies? Your notes, past replies and change history will stay.'),
+          confirm,button('Cancel',reset));
+      });
+      edit.prepend(mark('edit'));forget.prepend(mark('trash'));
+      actions.append(edit,forget);
+      reset();
+      view.append(editor,note);
+    }else if(!current&&!before)view.append(element('p','Forgotten. This memory won’t be used in future replies.'));
+    if(!same&&!before){
+      const past=element('div');
+      past.className='memory-cited';
+      past.append(element('small','Used in this reply'));
+      if(cited.title&&cited.title!==title)past.append(element('strong',cited.title));
+      past.append(element('p',cited.text||'Original wording unavailable.'));
+      sources(past,cited,refresh);
+      view.append(past);
+    }
+    // Show only additional changes. The reply can cite an item older than the first page.
+    const versions=element('details');
+    versions.open=!!before;
+    versions.append(element('summary','Other changes'));
+    const rows=before?history:history.slice(1);
+    for(const row of rows){
+      if(!before&&row.item?.revision===ref.revision&&row.item.enabled)continue;
+      const entry=element('section');
+      const date=new Date(row.updated_at).toLocaleString(undefined,{dateStyle:'medium',timeStyle:'short'});
+      entry.append(element('small',date));
+      if(row.item){
+        if(row.item.title&&row.item.title!==title)entry.append(element('strong',row.item.title));
+        entry.append(element('p',row.item.text));
+        if(!row.item.enabled)entry.append(element('small','Disabled'));
+        sources(entry,row.item,()=>inspectMemory(ref,cited,back,before));
+      }else entry.append(element('p','Removed'));
+      versions.append(entry);
+    }
+    if(next_before)versions.append(button('Earlier changes',()=>inspectMemory(ref,cited,back,next_before)));
+    if(before)versions.append(button('Back to current memory',refresh));
+    if(versions.childElementCount>1)view.append(versions);
+    const returnButton=button('Back to reply',back);
+    returnButton.className='memory-back';
+    returnButton.prepend(mark('left'));
+    showPanel(returnButton,view);
+  }
   async function inspectResult(message,{feedback=false,result}={}) {
     const cid=message.conversation_id || target?.conversationID;
     const name=message.agent_name||result?.row.agent_name||(message.agent_id==='tormie'?'Tormie':'');
@@ -642,10 +783,15 @@ export function createConversationWorkspace(options) {
     for(const ref of message.conversation_sources||[])nodes.push(button('Inspect conversation evidence',()=>onEvidence(ref)));
     if(message.memory_manifest?.length){
       const {items}=await call('/messages/'+message.id+'/memory');
-      if(result&&panelRequest!==responsePanel)return;
+      if(panelRequest!==responsePanel)return;
       nodes.push(element('h4','Memory used for this reply'));
-      for(const item of items)nodes.push(element('p',item.text||'Historical wording unavailable.'));
-      nodes.push(button('Review current Memory',()=>onNavigate('agent',{agentID:message.agent_id})));
+      for(const [index,item] of items.entries()){
+        const ref=message.memory_manifest[index];
+        nodes.push(element('p',item.text||'Historical wording unavailable.'));
+        if(options.capabilities?.memory_history&&ref?.item_id&&ref.agent_id)
+          nodes.push(button('Review Memory',()=>inspectMemory(ref,item,back)));
+      }
+      if(!options.capabilities?.memory_history)nodes.push(button('Review current Memory',()=>onNavigate('agent',{agentID:message.agent_id})));
     }
     if(result && (!feedback || options.capabilities?.feedback_quotation===true)){
       const action=button('Continue in conversation',()=>onNavigate('conversation',{

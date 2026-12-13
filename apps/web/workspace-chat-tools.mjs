@@ -1,5 +1,11 @@
 import { icon } from './desktop-icons.mjs';
 
+// Only an explicit, standalone user command may interrupt a live reply.
+// Route it before dispatch so it never waits behind the work it cancels.
+export function isStopReplyCommand(text) {
+  return /^(?:\/?(?:stop|cancel)|(?:please\s+)?(?:stop|cancel)(?:\s+(?:now|the (?:current )?(?:task|reply|run)))?|(?:请|麻烦)?(?:先)?(?:停止|停下|停一下|停下来|取消)(?:当前)?(?:任务|回复|生成|执行|运行)?)[。.!！]*$/iu.test(text.trim());
+}
+
 const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const imageRead=item=>item.connection_id==='tormie-images'&&item.tool==='tormie_read_images';
@@ -20,57 +26,132 @@ function resultSources(value) {
 }
 
 const noteTools = {
-  tormie_notes_search: ['search notes', 'Searched notes', 'search'],
-  tormie_notes_read: ['read notes', 'Read notes', 'book'],
-  tormie_notes_list: ['browse notes', 'Browsed notes', 'records'],
-  tormie_notes_on_date: ['find notes by date', 'Looked up notes by date', 'search'],
-  tormie_notes_stats: ['count notes', 'Counted notes', 'hash'],
-  tormie_notes_related: ['find related notes', 'Looked up related notes', 'link'],
-  tormie_context_build: ['gather note context', 'Gathered note context', 'book']
+  tormie_notes_search: ['search notes', 'Searched notes', 'search', 'Searching notes'],
+  tormie_notes_read: ['read notes', 'Read notes', 'book', 'Reading notes'],
+  tormie_notes_list: ['browse notes', 'Browsed notes', 'records', 'Browsing notes'],
+  tormie_notes_on_date: ['find notes by date', 'Looked up notes by date', 'search', 'Looking up notes by date'],
+  tormie_notes_stats: ['count notes', 'Counted notes', 'hash', 'Counting notes'],
+  tormie_notes_related: ['find related notes', 'Looked up related notes', 'link', 'Finding related notes'],
+  tormie_context_build: ['gather note context', 'Gathered note context', 'book', 'Gathering note context']
 };
 
-function toolTrace(item, { pending, mail, argumentsMarkup, actions, sources, error }) {
+function externalAction(tool) {
+  const name = String(tool || 'tool').replace(/[_-]+/g, ' ');
+  const suffix = name.match(/^(.+) (add|create|search|update|list|read|delete)$/);
+  if (!suffix) return name;
+  const [, subject, verb] = suffix;
+  return (verb === 'add' ? 'add to' : verb) + ' ' + subject;
+}
+
+function describeTool(item) {
   const result = item.result?.structuredContent?.data ?? item.result?.structuredContent ?? item.result;
   const failed = item.status === 'failed' || (item.status === 'complete' && Boolean(item.error || item.result?.isError || result?.error));
   const complete = item.status === 'complete' && !failed;
   const active = ['waiting_for_agent', 'approved', 'running', 'dispatching'].includes(item.status);
-  const [action, past, symbol] = imageRead(item)
-    ? ['inspect images', 'Inspected images', 'image']
-    : item.connection_id === 'tormie_cards' && Object.hasOwn(noteTools, item.tool)
-    ? noteTools[item.tool]
-    : [String(item.tool || 'tool').replace(/[_-]+/g, ' '), null, mail ? 'file' : 'code'];
+  const pending = ['pending', 'awaiting_approval'].includes(item.status);
+  const notes = item.connection_id === 'tormie_cards' && Object.hasOwn(noteTools, item.tool);
+  const [action, past, symbol, present] = imageRead(item)
+    ? ['inspect images', 'Inspected images', 'image', 'Inspecting images']
+    : notes ? noteTools[item.tool]
+    : item.tool === 'gmail_send_message' ? ['review email', 'Sent email', 'file', 'Sending email']
+    : [externalAction(item.tool), null, complete ? 'check' : 'link'];
   const actionTitle = action.charAt(0).toUpperCase() + action.slice(1);
-  const title = mail && pending ? 'Review email' : past
-    ? failed ? 'Couldn’t ' + action : complete ? past : actionTitle
-    : actionTitle;
+  const title = complete && !past && item.service ? 'Used ' + item.service
+    : item.status === 'waiting_for_agent' ? 'Waiting for agent…'
+    : item.status === 'approved' ? 'Waiting for ' + (item.service || 'service') + '…'
+    : active ? (present || actionTitle) + '…'
+    : failed && notes ? 'Couldn’t ' + action : complete && past ? past : actionTitle;
   const state = pending ? 'approval' : failed ? 'error' : complete ? 'complete' : active ? 'active' : item.status;
   const matches = item.connection_id === 'tormie_cards' && item.tool === 'tormie_notes_search' && Array.isArray(result?.items)
     ? result.items.length : null;
-  const labels = { approval: 'Approval needed', error: past ? '' : 'Failed', complete: past ? '' : 'Completed',
-    active: { waiting_for_agent: 'Waiting for Agent', approved: 'Allowed', running: 'Running', dispatching: 'Running' }[item.status],
+  const labels = { approval: item.service, error: notes ? '' : 'Failed', complete: '',
+    active: present || item.status === 'approved' ? '' : item.service,
     cancelled: 'Cancelled', denied: 'Declined', uncertain: 'Outcome unconfirmed' };
   const partialResults = result?.next_cursor || result?.truncated || result?.coverage?.exhaustive === false;
   const caption = complete && matches !== null
     ? partialResults ? matches + ' returned' : matches === 1 ? '1 match' : matches + ' matches'
     : labels[state] ?? 'Status unavailable';
-  const identity = '<span class="chat-trace-icon">' + icon(failed || state === 'uncertain' ? 'warning' : symbol, 15) +
+  const query = notes && item.tool === 'tormie_notes_search' ? item.arguments?.query
+    : complete && !past && item.service ? actionTitle : null;
+  return { title, caption, state, notes, hint: typeof query === 'string' ? query : '',
+    symbol: failed || state === 'uncertain' ? 'warning' : symbol };
+}
+
+// Group neighbours within one reply. A review, receipt or unresolved outcome
+// always breaks the group and keeps its own controls in chronological order.
+function activityGroups(items) {
+  const groups = [];
+  for (const item of items) {
+    const step = describeTool(item);
+    const compact = !editableReview(item) && ['active', 'complete'].includes(step.state);
+    if (!compact || !groups.at(-1)?.compact) groups.push({ compact, steps: [] });
+    groups.at(-1).steps.push({ item, step });
+  }
+  return groups;
+}
+
+function groupSummary(steps, run) {
+  // Keep the same line while the model reads the results, before the first words.
+  const reviewing = run.status === 'running' && !run.partial_text &&
+    steps.at(-1).item === run.tool_requests.at(-1) && steps.every(({ step }) => step.state === 'complete');
+  if (reviewing) return { state: 'active', title: 'Reviewing results…', symbol: 'book',
+    caption: steps.length > 1 ? steps.length + ' steps' : '' };
+  if (steps.length === 1) return steps[0].step;
+  const active = steps.findLast(({ step }) => step.state === 'active');
+  const notes = steps.every(({ step }) => step.notes);
+  const service = steps.every(({ item }) => item.service === steps[0].item.service) && steps[0].item.service;
+  const searchedAndRead = notes && steps.some(({item}) => item.tool === 'tormie_notes_search') &&
+    steps.some(({item}) => item.tool === 'tormie_notes_read');
+  const title = active?.step.title || (searchedAndRead ? 'Searched and read notes' : notes ? 'Checked notes' : service || 'Activity');
+  const symbol = active?.step.symbol || (notes ? 'book' : 'check');
+  return { title, symbol, state: active ? 'active' : 'complete', caption: steps.length + ' steps' };
+}
+
+function traceHeading({ symbol, title, caption, hint }) {
+  return '<span class="chat-trace-icon">' + icon(symbol, 15) +
     '</span><span class="chat-trace-title">' + esc(title) + '</span>' +
-    (caption ? '<span class="chat-trace-status" role="status">' + esc(caption) + '</span>' : '');
-  const service = '<p class="chat-trace-service">' + esc(item.service) + (past || mail ? ' · ' + esc(item.tool) : '') + '</p>';
-  if (pending) return '<header class="chat-trace-heading" data-state="approval">' + identity + '</header>' +
+    (hint ? '<bdi class="chat-trace-hint">' + esc(hint) + '</bdi>' : '') +
+    (caption ? '<span class="chat-trace-status">' + esc(caption) + '</span>' : '') +
+    '<span class="chat-trace-chevron">' + icon('right', 13) + '</span>';
+}
+
+function reviewArguments(args, pending) {
+  const fields = Object.entries(args || {});
+  // Only replace JSON if the entire payload fits in a lossless preview.
+  const simple = args && !Array.isArray(args) && fields.length > 0 && fields.length <= 4 &&
+    fields.every(([key, value]) => /^[a-zA-Z][\w-]*$/.test(key) &&
+      (typeof value === 'boolean' || typeof value === 'number' ||
+        (typeof value === 'string' && value.length && value.trim() === value && !/[\r\n]/.test(value)))) &&
+    JSON.stringify(args).length <= 240;
+  if (!simple) return '';
+  const label = pending ? '' : '<span class="chat-detail-label">Request</span>';
+  return '<summary class="chat-argument-preview" title="Exact arguments">' + label + fields.map(([key,value]) =>
+    '<span><span class="chat-field-name">' + esc(key.replace(/_/g,' ')) + '</span> <bdi>' + esc(value) + '</bdi></span>'
+  ).join('') + '<span class="chat-trace-chevron">' + icon('right', 13) + '</span></summary>';
+}
+
+function toolTrace(item, { pending, argumentsMarkup, actions, sources, error, step }) {
+  const { state, title, caption } = step;
+  if (pending) return '<header class="chat-trace-heading" data-state="approval" aria-label="Approval needed">' +
+    '<span class="chat-trace-icon">' + icon('shield', 16) + '</span><strong>' + esc(title) + '</strong>' +
+    '<span class="chat-trace-service">' + esc(caption) + '</span></header>' +
     '<div class="chat-trace-body">' + argumentsMarkup + actions + error + '</div>';
 
-  const rawResult = item.result === undefined ? '' : '<details class="chat-tool-result"><summary>Raw result</summary><pre tabindex="0">' +
+  const text = item.result?.structuredContent?.summary ?? item.result?.summary ?? item.result?.content?.[0]?.text ?? item.result?.text;
+  const concise = state === 'complete' && typeof text === 'string' && text.trim() && text.length <= 180 && !/^(?:\{|\[)/.test(text.trim());
+  const outcome = concise ? '<span class="chat-detail-label">Result</span><span class="chat-trace-result">' +
+    esc(text) + '</span><span class="chat-trace-chevron">' + icon('right', 13) + '</span>' : 'Raw result';
+  const rawResult = item.result === undefined ? '' : '<details class="chat-tool-result"><summary>' + outcome + '</summary><pre tabindex="0">' +
     esc(JSON.stringify(item.result, null, 2)) + '</pre></details>';
   return '<details class="chat-trace-disclosure" data-state="' + esc(state) + '"><summary class="chat-trace-heading">' +
-    identity + '<span class="chat-trace-chevron">' + icon('right', 13) + '</span></summary><div class="chat-trace-body">' +
-    service + (state === 'uncertain' ? '<p>Check the connected service before trying again.</p>' : '') +
-    error + sources + argumentsMarkup + rawResult + '</div></details>';
+    traceHeading(step) + '</summary><div class="chat-trace-body">' + error + sources +
+    '<div class="chat-trace-inspect">' + argumentsMarkup + rawResult + '</div></div></details>' +
+    (state === 'uncertain' ? '<p class="chat-outcome-warning">Check the connected service before trying again.</p>' : '');
 }
 
 // External events are separate from messages and record sources. No secrets or
 // draft data are added to a decision; the service retains the frozen arguments.
-export function createChatTools({ root, request, isCurrent, onRun = () => {}, getDecisionKey, getRetainedNote, onOriginal, onChange, compactNoteReads = false, inlineActivity = false, readOnly = false }) {
+export function createChatTools({ root, request, isCurrent, onRun = () => {}, getDecisionKey, getRetainedNote, getRetainedScope, onOriginal, onChange, compactNoteReads = false, inlineActivity = false, readOnly = false }) {
   const noteActivity = root.ownerDocument.createElement('details');
   noteActivity.className = 'chat-note-activity';
   const noteSummary = root.ownerDocument.createElement('summary');
@@ -80,7 +161,38 @@ export function createChatTools({ root, request, isCurrent, onRun = () => {}, ge
   const noteDrafts=new Map(), submittedNotes=new Map();
   let disposed = false;
   const labels = { waiting_for_agent:'Waiting for delegated Agent…', pending: 'Permission needed', awaiting_approval: 'Permission needed', dispatching: 'Running on connected service…', approved: 'Allowed · waiting for service', running: 'Running on connected service…', complete: 'External result', cancelled: 'Cancelled · no further tool will run', denied: 'Declined · no tool was run', failed: 'Tool failed', uncertain: 'Outcome unconfirmed · check the external service before trying again' };
-  async function decide(id, approved) {
+  const scopes=new Map();
+  // Each button commits one explicit scope, never a previously selected default.
+  function allowButton(run, item, id, scope, valid = true) {
+    const note = noteReview(item), mail = item.tool === 'gmail_send_message';
+    if (scope !== 'once' && (mail || !item.permission_choices?.includes(scope))) return '';
+    const retained = scopes.get(id) || getRetainedScope?.(run, item);
+    const disabled = busy.has(id) || !valid || (retained && scope !== retained);
+    const once = scope === 'once';
+    const label = once ? note ? 'Save note' : mail ? 'Send email' : 'Allow once'
+      : scope === 'task' ? 'Allow for task' : 'Always allow';
+    const hint = once ? '' : note ? 'Save this note and allow this agent to create future notes'
+      : scope === 'task' ? 'Allow the same arguments for this task' : 'Always allow this agent to use these exact arguments';
+    return `<button type="button" data-decision="allow" data-scope="${scope}" class="${once ? 'solid-button' : 'quiet-button'}"
+      ${note && once ? 'data-note-save' : ''} ${hint ? `title="${hint}" aria-description="${hint}"` : ''}
+      ${disabled ? 'disabled' : ''} ${retained && retained !== scope ? 'data-locked' : ''}>${label}</button>`;
+  }
+  function reviewActions(run, item, id, { preview, valid = true, locked = false } = {}) {
+    const note = noteReview(item), mail = item.tool === 'gmail_send_message';
+    const help = mail ? '<p>Send this exact email once. Changing its content requires a new review.</p>'
+      : inlineActivity || note ? '' : `<p>Allow ${esc(run.agent_name || 'this agent')} to run this action on ${esc(item.service)}?</p>`;
+    return `${help}<div class="chat-tool-actions">
+      ${mail && !preview ? '' : allowButton(run,item,id,'once',valid)}
+      ${allowButton(run,item,id,'always',valid)}
+      <button type="button" class="quiet-button" data-decision="decline" ${note ? 'data-note-cancel' : ''}
+        ${busy.has(id) || locked ? 'disabled' : ''}>${note ? 'Cancel' : mail ? 'Cancel send' : 'Decline'}</button></div>`;
+  }
+  function bindDecisions(card, id) {
+    for (const button of card.querySelectorAll('[data-decision]')) {
+      button.onclick = () => decide(id, button.dataset.decision === 'allow', button.dataset.scope);
+    }
+  }
+  async function decide(id, approved, scope = 'once') {
     if (readOnly || disposed || busy.has(id) || !isCurrent()) return;
     const run = [...runs.values()].find(run => run.tool_requests?.some(item => run.id + ':' + item.id === id));
     const item = run?.tool_requests?.find(item => run.id + ':' + item.id === id);
@@ -95,13 +207,18 @@ export function createChatTools({ root, request, isCurrent, onRun = () => {}, ge
       submittedNotes.set(id,text);
       confirmation={type:'note_create',text};
     }else if(approved&&mail&&preview)confirmation={type:'email_send',review_digest:item.review_digest};
+    const retained = scopes.get(id) || getRetainedScope?.(run,item);
+    if (approved && retained && scope !== retained) return;
+    if (approved && scope !== 'once' && (mail || !['task','always'].includes(scope) || !item.permission_choices?.includes(scope))) return;
+    if (approved) scopes.set(id,scope);
+    const permission=approved && scope!=='once' ? scope : undefined;
     decisions.set(id,approved);
     const identity=id+':'+approved;
     busy.add(id); errors.delete(id); render();
     try {
-      if(getDecisionKey)keys.set(identity,await getDecisionKey(run,item,approved,note?confirmation:undefined));else if(!keys.has(identity))keys.set(identity,crypto.randomUUID());
+      if(getDecisionKey)keys.set(identity,await getDecisionKey(run,item,approved,note?confirmation:undefined,permission));else if(!keys.has(identity))keys.set(identity,crypto.randomUUID());
       if(disposed||!isCurrent())return;
-      const result=await request('/runs/'+encodeURIComponent(run.id)+'/tools/'+encodeURIComponent(item.id)+'/decision',{method:'POST',body:{approved,...(confirmation?{confirmation}:{})},idempotencyKey:keys.get(identity)});
+      const result=await request('/runs/'+encodeURIComponent(run.id)+'/tools/'+encodeURIComponent(item.id)+'/decision',{method:'POST',body:{approved,...(permission?{permission}:{}),...(confirmation?{confirmation}:{})},idempotencyKey:keys.get(identity)});
       if(!disposed&&isCurrent()) { if(result.run?.id!==run.id)throw new Error('The service returned a different tool run. Refresh before deciding again.');accept(result.run);await onRun(result.run); }
     } catch(error) {
       if(!disposed&&isCurrent())errors.set(id,error.message+' Refresh to check the current decision. Retrying reuses this decision.');
@@ -123,11 +240,59 @@ export function createChatTools({ root, request, isCurrent, onRun = () => {}, ge
       return section;
     };
     const parents = [...sections.values(), root, noteActivity];
-    const cards = new Map(parents.flatMap(parent => [...parent.children]).filter(node => node.dataset.chatTool).map(node => [node.dataset.chatTool, node]));
+    const cards = new Map(parents.flatMap(parent => [...parent.querySelectorAll('[data-chat-tool]')]).map(node => [node.dataset.chatTool, node]));
     let changed = false;
     let hasNoteActivity = false;
-    for (const run of runs.values()) for (const item of run.tool_requests || []) {
-      if(onChange && !editableReview(item))continue;
+    // Reconcile in place so open details, focus and edited drafts survive polling.
+    const positions = new Map();
+    function place(parent, child) {
+      const index = positions.get(parent) || 0;
+      if (parent.children[index] !== child) {
+        parent.insertBefore(child, parent.children[index] || null);
+        changed = true;
+      }
+      positions.set(parent, index + 1);
+    }
+    function* stepsFor(run) {
+      const items = (run.tool_requests || []).filter(item => !onChange || editableReview(item));
+      if (!inlineActivity || !items.length) {
+        for (const item of items) yield { item };
+        return;
+      }
+      const section = sectionFor(run);
+      const groups = new Map([...section.querySelectorAll('[data-tool-group]')].map(node => [node.dataset.toolGroup, node]));
+      for (const { steps } of activityGroups(items)) {
+        const summary = groupSummary(steps, run);
+        if (steps.length === 1) {
+          yield { item: steps[0].item, step: summary, container: section };
+          continue;
+        }
+        const key = steps[0].item.id;
+        let container = groups.get(key);
+        if (!container) {
+          container = root.ownerDocument.createElement('details');
+          container.className = 'chat-tool-group chat-trace-disclosure';
+          container.dataset.toolGroup = key;
+          const heading = root.ownerDocument.createElement('summary');
+          heading.className = 'chat-trace-heading';
+          container.append(heading);
+          container.open = steps.some(({ item }) => cards.get(run.id + ':' + item.id)?.querySelector('.chat-trace-disclosure[open]'));
+        }
+        groups.delete(key);
+        const heading = traceHeading(summary);
+        if (container._heading !== heading) {
+          container.firstElementChild.innerHTML = heading;
+          container._heading = heading;
+          changed = true;
+        }
+        if (container.dataset.state !== summary.state) container.dataset.state = summary.state;
+        place(section, container);
+        positions.set(container, 1); // summary
+        for (const step of steps) yield { ...step, container };
+      }
+      for (const group of groups.values()) group.remove();
+    }
+    for (const run of runs.values()) for (const { item, step, container } of stepsFor(run)) {
       const id = run.id + ':' + item.id; ids.add(id);const sources=resultSources(item.result);
       const mail=item.tool==='gmail_send_message',preview=mail&&/^[a-f0-9]{64}$/.test(item.review_digest)?emailReview(item.review):null,pending=['pending','awaiting_approval'].includes(item.status);
       const useTrace = inlineActivity || imageRead(item);
@@ -136,45 +301,61 @@ export function createChatTools({ root, request, isCurrent, onRun = () => {}, ge
         !item.error && !item.result?.error && !item.result?.isError && !errors.has(id);
       // Every run that shows a card owns one row. The host places that row in its
       // own turn; a row no host placed stays in the activity container.
-      const parent = quietRead ? noteActivity : sectionFor(run);
+      const parent = container || (quietRead ? noteActivity : sectionFor(run));
       if (quietRead) hasNoteActivity = true;
       let card = cards.get(id);
       if (!card) { card = root.ownerDocument.createElement('article'); card.className = useTrace ? 'chat-tool-trace' : 'chat-tool-event'; card.dataset.chatTool = id; }
       const resultOpen = card.parentElement === parent ? card.querySelector('.chat-tool-result')?.open : undefined;
-      if (card.parentElement !== parent) parent.append(card);
+      if (container) place(parent, card);
+      else if (card.parentElement !== parent) parent.append(card);
       if(noteReview(item)){
         const retained=submittedNotes.get(id)??getRetainedNote?.(run,item),locked=retained!==undefined;
         const value=retained??noteDrafts.get(id)??item.arguments?.text??'';
         const status=item.status==='complete'?'Saved to Notes':item.status==='denied'?'Note cancelled':labels[item.status];
-        const markup=`<h3>${pending?'Review new note':'New note'}</h3><p class="chat-tool-state" role="status">${esc(status||'Status unavailable')}</p>`+
-          (pending&&!readOnly?`<label>Note text<textarea class="chat-note-review-text" rows="5" data-note-review ${locked?'readonly':''}></textarea></label><div class="chat-tool-actions"><button type="button" class="solid-button" data-note-save ${busy.has(id)||!validNote(value)?'disabled':''}>Save note</button><button type="button" class="quiet-button" data-note-cancel ${busy.has(id)||locked?'disabled':''}>Cancel</button></div>`:'')+
+        const markup=(pending ? '<h3>Review new note</h3>' : '') +
+          (!pending || readOnly ? `<p class="chat-tool-state" role="status">${esc(status||'Status unavailable')}</p>` : '')+
+          (pending&&!readOnly?`<label>Note text<textarea class="chat-note-review-text" rows="5" data-note-review ${locked?'readonly':''}></textarea></label>${reviewActions(run,item,id,{valid:validNote(value),locked})}`:'')+
           (item.status==='complete'&&onOriginal&&sources.length?'<button type="button" class="quiet-button" data-open-saved-note>Open saved note</button>':'')+
           (errors.has(id)?`<p class="inline-error" role="alert">${esc(errors.get(id))}</p>`:'');
         if(card._markup===markup)continue;
         changed = true;
         card.innerHTML=markup;card._markup=markup;
-        const editor=card.querySelector('[data-note-review]'),save=card.querySelector('[data-note-save]');
-        if(editor){editor.value=value;editor.oninput=()=>{noteDrafts.set(id,editor.value);save.disabled=!validNote(editor.value);};}
-        if(save)save.onclick=()=>decide(id,true);
-        const cancel=card.querySelector('[data-note-cancel]');if(cancel)cancel.onclick=()=>decide(id,false);
+        bindDecisions(card,id);
+        const editor=card.querySelector('[data-note-review]');
+        if (editor) {
+          editor.value=value;
+          editor.oninput=()=>{
+            noteDrafts.set(id,editor.value);
+            for (const button of card.querySelectorAll('[data-decision="allow"]:not([data-locked])')) {
+              button.disabled=busy.has(id)||!validNote(editor.value);
+            }
+          };
+        }
         const open=card.querySelector('[data-open-saved-note]');if(open)open.onclick=async()=>{
           if(disposed||!isCurrent())return;
           try{await onOriginal(structuredClone(sources[0]));}catch(error){if(!disposed&&isCurrent()){errors.set(id,error.message||'The saved note did not open.');render();}}
         };
         continue;
       }
-      const argumentsMarkup=mail?(preview||'<p class="inline-error">The email preview is unavailable. Refresh this request before sending.</p>'):`<details class="chat-tool-arguments" ${pending ? 'open' : ''}><summary>${useTrace?'Exact arguments':'Arguments'}</summary><pre${useTrace?' tabindex="0"':''}>${esc(JSON.stringify(item.arguments, null, 2))}</pre></details>`;
+      const fields = useTrace && !mail ? reviewArguments(item.arguments, pending) : '';
+      const argumentsMarkup = mail ? (preview || '<p class="inline-error">The email preview is unavailable. Refresh this request before sending.</p>')
+        : `<details class="chat-tool-arguments" ${pending && !fields ? 'open' : ''}>
+          ${fields || (useTrace ? '<summary>Exact arguments</summary>' : '<summary>Arguments</summary>')}
+          ${useTrace ? `<p class="chat-trace-service">${esc(item.service)} · ${esc(item.tool)}</p>` : ''}
+          <pre${useTrace ? ' tabindex="0"' : ''}>${esc(JSON.stringify(item.arguments, null, 2))}</pre>
+          ${pending && !readOnly ? allowButton(run,item,id,'task') : ''}</details>`;
       const resultMarkup = useTrace || item.result === undefined ? '' : `<details${quietRead ? '' : ' open'} class="chat-tool-result"><summary>Result from ${esc(item.service)}</summary><pre>${esc(JSON.stringify(item.result, null, 2))}</pre></details>`;
-      const actions = pending && !readOnly ? `<p>${mail?'Send this exact email once. Changing its content requires a new review.':`Send these exact arguments to ${esc(item.service)} and run this tool once.`}</p><div class="chat-tool-actions">${!mail||preview?`<button type="button" class="solid-button" data-decision="allow" ${busy.has(id) ? 'disabled' : ''}>${mail?'Send email':'Allow once'}</button>`:''}<button type="button" class="quiet-button" data-decision="decline" ${busy.has(id) ? 'disabled' : ''}>${mail?'Cancel send':'Decline'}</button></div>` : '';
+      const actions = pending && !readOnly ? reviewActions(run,item,id,{preview}) : '';
       const sourceMarkup = onOriginal&&sources.length?`<div class="chat-tool-sources" aria-label="Tool result sources">${sources.map((source,index)=>`<button type="button" class="quiet-button" data-tool-source="${index}">Inspect source · version ${source.version}</button>`).join('')}</div>`:'';
       const error = (item.error ? `<p class="inline-error">${esc(typeof item.error === 'string' ? item.error : item.error.message || 'The service could not confirm this tool result.')}</p>` : '') +
         (errors.has(id) ? `<p class="inline-error" role="alert">${esc(errors.get(id))}</p>` : '');
-      const markup = useTrace ? toolTrace(item, { pending, mail, argumentsMarkup, actions, sources: sourceMarkup, error }) :
+      const markup = useTrace ? toolTrace(item, { pending, step: step || describeTool(item), argumentsMarkup, actions, sources: sourceMarkup, error }) :
         `<p class="chat-tool-eyebrow">Connected service · ${esc(item.service)}</p><h3>${esc(mail?'Review email':item.tool)}</h3><p class="chat-tool-state" role="status">${esc(labels[item.status] || 'Status unavailable')}</p>${argumentsMarkup}${actions}${resultMarkup}${sourceMarkup}${error}`;
       if (card._markup === markup && card._reviewDigest === item.review_digest) continue;
       changed = true;
       card._reviewDigest = item.review_digest;
-      const opened = card.querySelector('.chat-tool-arguments')?.open;
+      const opened = !pending && card.querySelector('[data-state="approval"]')
+        ? false : card.querySelector('.chat-tool-arguments')?.open;
       const traceOpen = card.querySelector('.chat-trace-disclosure')?.open;
       const summaryControls = ['.chat-trace-disclosure>summary','.chat-tool-arguments>summary','.chat-tool-result>summary'];
       const active = root.ownerDocument.activeElement;
@@ -184,7 +365,7 @@ export function createChatTools({ root, request, isCurrent, onRun = () => {}, ge
       if (opened !== undefined && card.querySelector('.chat-tool-arguments')) card.querySelector('.chat-tool-arguments').open = opened;
       if (resultOpen !== undefined && card.querySelector('.chat-tool-result')) card.querySelector('.chat-tool-result').open = resultOpen;
       if (focusedSummary) card.querySelector(focusedSummary)?.focus({preventScroll:true});
-      card.querySelectorAll('[data-decision]').forEach(button => button.onclick = () => decide(id, button.dataset.decision === 'allow'));
+      bindDecisions(card,id);
       card.querySelectorAll('[data-tool-source]').forEach(button=>button.onclick=async()=>{if(disposed||!isCurrent())return;try{await onOriginal(structuredClone(sources[Number(button.dataset.toolSource)]));}catch(error){if(!disposed&&isCurrent()){errors.set(id,error.message||'The source did not open.');render();}}});
     }
     for (const [id, card] of cards) if (!ids.has(id)) { card.remove(); noteDrafts.delete(id); submittedNotes.delete(id); changed = true; }
@@ -207,7 +388,14 @@ export function createChatTools({ root, request, isCurrent, onRun = () => {}, ge
     decide,
     update(run) { if (run?.id) { accept(run); return render(); } },
     replace(values) {const keep=new Set();for (const run of values || []) if (run.id){keep.add(run.id);accept(run);}for(const id of runs.keys())if(!keep.has(id))runs.delete(id);render(true);},
+    progressLabel(id) {
+      const section = sections.get(id);
+      if (!inlineActivity || !section?.isConnected) return '';
+      if (section.querySelector('[data-state="approval"], [data-note-review]')) return 'Approval needed';
+      return section.querySelector('[data-state="active"] > summary .chat-trace-title')?.textContent ||
+        (runs.get(id)?.partial_text ? 'Replying…' : '');
+    },
     activity() { return [...sections].map(([id, row]) => ({ run: runs.get(id), row })); },
-    dispose() { disposed = true; runs.clear(); keys.clear(); errors.clear(); decisions.clear(); noteDrafts.clear(); submittedNotes.clear(); for (const section of sections.values()) section.remove(); sections.clear(); root.replaceChildren(); }
+    dispose() { disposed = true; runs.clear(); keys.clear(); errors.clear(); decisions.clear(); scopes.clear(); noteDrafts.clear(); submittedNotes.clear(); for (const section of sections.values()) section.remove(); sections.clear(); root.replaceChildren(); }
   };
 }

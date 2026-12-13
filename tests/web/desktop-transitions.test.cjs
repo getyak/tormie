@@ -511,3 +511,54 @@ for(const engine of [chromium,webkit]){
   await page.getByRole('status').filter({hasText:'Account deleted. All Tormie sessions and API tokens are revoked.'}).waitFor();
  });
 }
+
+test('Mac Chat can inspect, correct and forget the Memory cited by a reply without changing the reply',async t=>{
+ const {page,app,user}=await fixture(t,webkit,{entry:'/memory-review',before:async(page,identity)=>{
+   await page.route('**/memory-review',route=>route.fulfill({contentType:'text/html; charset=utf-8',
+    body:harnessHTML(identity,{initial:null,source:'macos',hostNavigation:true})}));
+ }});
+ const {memoryRevision}=await import('../../server/conversation-evidence.mjs');
+ const item={id:randomUUID(),title:'Writing style',text:'Use long paragraphs.',enabled:true,sources:[]};
+ const saved=app.agents.spaces.save(user.id,{expected_version:0,profile:{name:'Tormie'},memory:[item]},randomUUID());
+ const conversation_id=app.agents.sharedConversation(user.id).id;
+ const reply=app.store.insertMessage(user.id,{conversation_id,text:'Synthetic reply about writing.'},'assistant');
+ const input={agent_id:'tormie',memory_space_version:saved.version,memory_manifest:[
+   {agent_id:'tormie',item_id:item.id,revision:memoryRevision(item)}]};
+ const stamp=new Date().toISOString();
+ app.store.db.prepare("INSERT INTO runs(id,user_id,conversation_id,kind,input,status,message_id,created_at,updated_at) VALUES(?,?,?,'conversation',?,'complete',?,?,?)")
+   .run(randomUUID(),user.id,conversation_id,JSON.stringify(input),reply.id,stamp,stamp);
+ await page.locator('body[data-harness-ready]').waitFor({state:'attached'});
+ await page.evaluate(()=>window.workspace.open('conversation'));
+ const click=name=>page.getByRole('button',{name,exact:true}).click();
+ await page.getByText('Synthetic reply about writing.',{exact:true}).first().waitFor();
+ await click('Context');
+ await click('Memory used for the last visible reply');
+ await click('Review Memory');
+ const memory=page.locator('.discussion-memory');
+ await memory.getByText('Saved now and used in this reply').waitFor();
+ assert.equal(await memory.getByText(item.text,{exact:true}).count(),1);
+ assert.equal(await memory.locator('details').count(),0);
+ await click('Edit');
+ await page.getByRole('textbox',{name:'Edit saved memory'}).fill('Use short paragraphs.');
+ await click('Save changes');
+ const view=page.locator('.discussion-memory');
+ await view.getByText('Used in this reply',{exact:true}).waitFor();
+ assert.equal(await view.getByText('Use short paragraphs.',{exact:true}).count(),1);
+ assert.equal(await view.locator('summary').count(),0);
+ await view.getByText(item.text,{exact:true}).waitFor();
+ assert.equal(app.agents.spaces.get(user.id).memory[0].text,'Use short paragraphs.');
+ await click('Forget');
+ await click('Cancel');
+ assert.equal(app.agents.spaces.get(user.id).memory.length,1);
+ await click('Forget');
+ await click('Forget memory');
+ await view.getByText(/Forgotten[.]/).waitFor();
+ await view.getByText('Other changes').click();
+ await view.getByText('Use short paragraphs.',{exact:true}).waitFor();
+ assert.equal(await view.getByText(item.text,{exact:true}).count(),1);
+ assert.deepEqual(app.agents.spaces.get(user.id).memory,[]);
+ await click('Back to reply');
+ const panel=page.locator('.discussion-inspection');
+ await panel.getByText(item.text,{exact:true}).waitFor();
+ await panel.getByText('Synthetic reply about writing.',{exact:true}).waitFor();
+});

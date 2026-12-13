@@ -19,7 +19,13 @@ export function createSidebarLayout({ getIdentity = () => null, defaultWidth = D
   const identity = () => JSON.stringify(getIdentity());
   const persist = () => { try { localStorage.setItem(STORAGE_KEY, JSON.stringify({ width, collapsed })); } catch { /* Device preference is optional. */ } };
   const clearTimers = () => { clearTimeout(enterTimer); clearTimeout(leaveTimer); enterTimer = leaveTimer = leaveDeadline = undefined; };
-  const getMode = () => shell.classList.contains('quick-note') ? 'hidden' : win.innerWidth < 700 ? 'drawer' : 'desktop';
+  // Temporarily growing the window for a discussion must not also open navigation.
+  let drawerHeld = false;
+  function holdDrawer(value) {
+    drawerHeld = value && mode === 'drawer';
+    syncMode();
+  }
+  const getMode = () => shell.classList.contains('quick-note') ? 'hidden' : drawerHeld || win.innerWidth < 700 ? 'drawer' : 'desktop';
   const geometry = () => drag ? drag.geometry : { width, collapsed };
   const toggleControl = () => shell.querySelector('#sidebar-toggle') || shell.parentElement?.querySelector('#sidebar-toggle');
   function restoreCovered(nextShell) {
@@ -228,5 +234,5 @@ export function createSidebarLayout({ getIdentity = () => null, defaultWidth = D
     }
   }
   function dispose() { detach(); restoreCovered(); peek = open = false; attachedOwner = mode = trigger = triggerOwner = undefined; shell = sidebar = separator = scrim = win = undefined; }
-  return { attach, toggle, dismiss, reset, dispose };
+  return { attach, toggle, dismiss, reset, dispose, holdDrawer };
 }

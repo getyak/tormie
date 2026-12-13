@@ -110,17 +110,20 @@ export function mountNoteTools({tools,locationRow,inputID,host,identity,canChang
  };
 }
 
-export function mountNoteFormatting(formatting,onFormat,{inline=false,iconButton=false}={}){
- for(const [label,symbol,kind] of noteFormattingTools){
+export function mountNoteFormatting(formatting,getEditor,{inline=false,iconButton=false,sourceToggle=false}={}){
+ const tools=sourceToggle?[...noteFormattingTools,['Markdown source','markdown','source']]:noteFormattingTools;
+ for(const [label,symbol,kind] of tools){
   const button=document.createElement('button');
   button.type='button';
   if(iconButton)button.className='icon-button';
   button.setAttribute('aria-label',label);
   button.title=label;
   button.innerHTML=icon(symbol,18);
+  // Keep the editor's selection until the formatting command consumes it.
+  button.onmousedown=event=>{if(event.button===0)event.preventDefault();};
   if(inline)button.dataset.inlineFormat=kind;
   if(kind==='source')button.dataset.source='';
-  button.onclick=()=>onFormat(kind);
+  button.onclick=()=>kind==='source'?getEditor().toggleSource():getEditor().insert(kind);
   formatting.append(button);
  }
  return formatting.querySelector('[data-source]');
