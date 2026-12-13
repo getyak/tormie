@@ -585,3 +585,38 @@ test('terminal refresh reconciles a run that ended while status polling was unav
   assert.ok(finished.message_id);
   await session.exit();
 });
+
+test('interactive CLI sends a batch answer to its run without creating another message',{skip:!cli,timeout:30000},async t=>{
+ const id=randomUUID(),batch=randomUUID();
+ let sent,answered;
+ const f=await fixture(t,()=>assert.fail('unexpected provider'),(req,res)=>{
+  const reply=value=>{res.writeHead(200,{'Content-Type':'application/json'});res.end(JSON.stringify(value));};
+  const read=done=>{let raw='';req.on('data',chunk=>raw+=chunk);req.on('end',()=>done(JSON.parse(raw)));};
+  if(req.url==='/api/v1/agent/run'){
+   read(body=>{
+    sent=body;
+    reply({message:{...body,role:'user'},run:{id,status:'running'}});
+   });
+  }else if(req.url==='/api/v1/runs/'+id){
+   reply({run:{id,status:'running',todos:[{status:'in_progress',content:'Synthetic plan'}],
+    question:answered?undefined:{id:batch,questions:[
+     {id:'color',question:'Choose colors',multiple:true,options:['Red','Blue']},
+     {id:'name',question:'Choose name',multiple:false,options:[]}]}}});
+  }else if(req.url==='/api/v1/runs/'+id+'/answer'){
+   read(body=>{answered=body;reply({accepted:true});});
+  }else return false;
+  return true;
+ });
+ f.app.config.ai.dsh={};
+ const session=terminal(t,{...f,token:f.issue(undefined,'session')},['--tools']);
+ await session.visible('Ready');
+ session.send('Synthetic question');
+ await session.visible('Choose colors');
+ assert.equal(sent.dsh_interactive,true);
+ assert.ok(sent.context_timezone);
+ await session.visible('Synthetic plan');
+ session.send('/answer #1,2 | Sky');
+ await until(()=>answered,'batch answer');
+ assert.deepEqual(answered,{id:batch,answers:[{id:'color',selected:['Red','Blue']},{id:'name',selected:[],custom:'Sky'}]});
+ await session.exit();
+});

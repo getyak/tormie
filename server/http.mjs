@@ -373,7 +373,7 @@ function assembleApplication({
         note_capture_place_edits: true,
         // Appended, never inserted: existing capability keys keep their order.
         link_import: true, writing_references: true, agent_harness: 1, action_permissions: true,
-        dsh_interactions:!!config.ai.dsh, memory_history:true,
+        dsh_interactions:!!config.ai.dsh, memory_history:true, terminal_dsh:!!config.ai.dsh,
       },
     };
   }

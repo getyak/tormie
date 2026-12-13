@@ -43,7 +43,7 @@ export class DshSessions {
 
   open(row,input,model,previous,eligible) {
     const key=[row.user_id,row.conversation_id];
-    const policy=sha(JSON.stringify([DSH_VERSION,model,...policyFields.map(field=>input[field])]));
+    const policy=sha(JSON.stringify([DSH_VERSION,model,...(input.terminal_read_tools ? ['terminal-read',input.tool_session_hash] : []),...policyFields.map(field=>input[field])]));
     const saved=this.db.prepare('SELECT * FROM dsh_checkpoints WHERE user_id=? AND conversation_id=?').get(...key);
     if(saved?.snapshot && saved.policy===policy && previous?.role==='assistant' && saved.message_id===previous.id){
       const evidence=eligible(previous);
