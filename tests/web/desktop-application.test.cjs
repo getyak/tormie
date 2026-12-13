@@ -1840,6 +1840,8 @@ test('clicking the writing assistant X releases the entire right column while th
  const width=await notes.evaluate(el=>el.clientWidth);
  for(let turn=0;turn<2;turn++){
   await ask.click();
+  // The loading header yields its close button to the conversation after mount.
+  await pane.and(page.locator('[aria-busy="false"]')).waitFor();
   const close=pane.getByRole('button',{name:'Close writing assistant',exact:true});
   await close.waitFor();
   assert.equal(await notes.evaluate(el=>el.clientWidth),width-360);
