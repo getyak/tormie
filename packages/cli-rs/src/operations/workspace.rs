@@ -199,7 +199,7 @@ pub(crate) fn send_agent_message(
     text: String,
     conversation_id: Option<Uuid>,
     key: &str,
-    tools: Option<&str>,
+    tools: Option<(&str, bool)>,
     message_id: Option<Uuid>,
     message_only: bool,
 ) -> Result<Value, Failure> {
@@ -214,7 +214,17 @@ pub(crate) fn send_agent_message(
         api.post("/messages/message-only", &body, Some(key))
     } else {
         body["sources"] = json!([]);
-        api.post_agent_message(&body, key, tools)
+        if let Some(zone) = std::env::var("TZ")
+            .ok()
+            .or_else(|| iana_time_zone::get_timezone().ok())
+            .filter(|z| z.parse::<chrono_tz::Tz>().is_ok())
+        {
+            body["context_timezone"] = json!(zone);
+        }
+        if matches!(tools, Some(("1", true))) {
+            body["dsh_interactive"] = json!(true);
+        }
+        api.post_agent_message(&body, key, tools.map(|(mode, _)| mode))
     }
 }
 
@@ -321,7 +331,10 @@ fn workspace_status(session: &Value, config: &Value) -> Value {
         "capabilities_truncated": entries.next().is_some(),
         "observed_at": now.to_rfc3339_opts(SecondsFormat::Millis, true),
         "interface_priority": ["api_mcp_cli", "accessibility_dom", "vision"],
-        "execution": {"route":"api","requires_foreground":false},
+        "execution": {"route":"api","requires_foreground":false,
+        "builtin_dsh":config["capabilities"]["deepseek_harness"]==true,
+        "terminal_read_dsh":config["capabilities"]["terminal_dsh"]==true,
+        "interactive_questions":!is_api && config["capabilities"]["dsh_interactions"]==true},
         "writes": {"require_idempotency_key":true,"retry":"same_input_and_key","verify":"read_saved_id_and_version","ai_requires_explicit_request":true},
     })
 }

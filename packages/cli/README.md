@@ -194,3 +194,17 @@ provider result. Synthetic harness data is retained for inspection.
 Run `node --test tests/importer.test.mjs tests/integration/agent-harness.test.mjs`
 for synthetic ZIP, API-client, idempotent-import, export and MCP stdio contract
 tests. Real gateway, provider and production acceptance are separate checks.
+
+## Hosted Harness in the terminal
+
+Use `tormie agent status` to check advertised DSH support for built-in chat,
+scoped terminal reads and interactive questions. Check `tormie runs read`
+for actual run metrics, including the execution engine and DSH resume flag.
+Normal chat and agent runs send the local IANA time zone when available.
+
+With `chat --tools`, an API grant still allows only scoped reads. A signed-in
+interactive session on a compatible service also shows live tasks and questions.
+Enter `/answer #1` to select the first choice, `/answer #1,3` for a multi-select,
+or `/answer Tuesday` for free text. Separate consecutive answers with `|`,
+as in `/answer #2 | Tuesday`. Use `/skip` to skip the batch. Questions expire
+after 60 seconds. Answers never approve a tool action.
