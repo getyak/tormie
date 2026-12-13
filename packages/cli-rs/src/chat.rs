@@ -696,6 +696,9 @@ mod tests {
             message_id: None,
             agent_name: None,
             partial_text: String::new(),
+            question: None,
+            todos: vec![],
+            metrics: serde_json::Value::Null,
             error: None,
         };
         let mut app = App {

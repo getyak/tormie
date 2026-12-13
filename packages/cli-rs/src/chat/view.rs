@@ -333,6 +333,48 @@ impl Transcript {
                         lines.push(Line::default());
                     }
                 }
+                if let Some(run) = &state.run {
+                    if let Some(engine) = run.metrics["execution_engine"].as_str() {
+                        let suffix = if run.metrics["dsh_resumed"] == true {
+                            " · resumed"
+                        } else {
+                            ""
+                        };
+                        lines.push(Line::styled(
+                            format!("Engine · {}{suffix}", clean_inline(engine)),
+                            muted(),
+                        ));
+                    }
+                    for todo in &run.todos {
+                        append_text(
+                            &mut lines,
+                            &format!(
+                                "{} · {}",
+                                clean_inline(&todo.status),
+                                clean_inline(&todo.content)
+                            ),
+                        );
+                    }
+                    if let Some(batch) = &run.question {
+                        for q in &batch.questions {
+                            lines.push(Line::styled(clean_inline(&q.question), title_style()));
+                            for (i, option) in q.options.iter().enumerate() {
+                                append_text(
+                                    &mut lines,
+                                    &format!("#{} {}", i + 1, clean_inline(option)),
+                                );
+                            }
+                            if q.multiple {
+                                lines
+                                    .push(Line::styled("Multiple choices allowed (#1,2)", muted()));
+                            }
+                        }
+                        lines.push(Line::styled(
+                            "/answer text or #1 · separate replies with | · /skip",
+                            muted(),
+                        ));
+                    }
+                }
             }
             match send {
                 SendState::Sending(submission) | SendState::Retry(submission) => {
