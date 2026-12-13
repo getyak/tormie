@@ -462,7 +462,14 @@ for(const engine of [chromium,webkit]){
   assert.equal(await pane.isVisible(),true);
   await page.getByRole('button',{name:'Back to note',exact:true}).click();await capture.waitFor();
   await pane.waitFor({state:'detached'});
-  await page.waitForFunction(el=>el.clientWidth>0 && el.clientWidth===el.parentElement.clientWidth,await notes.elementHandle());
+  // Chromium on Linux reserves a scrollbar gutter inside the Notes border box.
+  // The outer edges must align even when the two client widths differ.
+  const [restored,frame]=await notes.evaluate(el=>[el,el.parentElement].map(node=>{
+   const {left,right}=node.getBoundingClientRect();
+   return {left,right};
+  }));
+  assert.ok(frame.right>frame.left);
+  assert.deepEqual(restored,frame);
   assert.equal(await capture.innerText(),'Synthetic note edited with discussion visible');
  });
  test(`${engine.name()}: a note discussion gives source and Agent views the whole pane and restores the draft`,async t=>{
