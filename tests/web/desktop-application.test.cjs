@@ -1984,6 +1984,8 @@ for(const draftContext of [true,false])test(draftContext
   await ask.click();
   await page.locator('.workspace[data-companion-full] .card-discussion-pane').waitFor();
   assert.equal(await page.locator('.desktop-app-titlebar').isVisible(),false);
+  // The restored conversation disables the input until its draft is ready.
+  await question.and(page.locator(':enabled')).waitFor();
   await question.press('Escape');
   await pane.waitFor({state:'detached'});
   assert.equal(await page.locator('.desktop-app-titlebar').isVisible(),true);
