@@ -44,6 +44,13 @@ final class WorkspaceInteractionUITests: XCTestCase {
       let later = credentials.buttons["Not Now"]
       if later.waitForExistence(timeout: 5), credentials.staticTexts["Save Password?"].exists {
         later.tap()
+      } else {
+        // iOS 26 can expose this offer inside the app after sign-in.
+        // Only dismiss the paired actions immediately following fixture login.
+        let decline = app.buttons["Not Now"]
+        if decline.waitForExistence(timeout: 3), app.buttons["Save"].exists {
+          decline.tap()
+        }
       }
     }
     XCTAssertTrue(pageButton(app, "Records").waitForExistence(timeout: 15))
@@ -53,6 +60,7 @@ final class WorkspaceInteractionUITests: XCTestCase {
     app.buttons[page == "Records" ? "workspace-page-notes" : "workspace-page-chat"]
   }
   private func openAgentSpace(_ app: XCUIApplication) {
+    XCTAssertTrue(app.buttons["workspace-menu"].wait(for: \.isHittable, toEqual: true, timeout: 10))
     app.buttons["workspace-menu"].tap()
     app.buttons["Agent Space"].tap()
   }
@@ -91,9 +99,13 @@ final class WorkspaceInteractionUITests: XCTestCase {
     expectPage(app, "Records")
     // Native touch gestures exercise the scroll phase callback as well as offset.
     drag(app, CGVector(dx: 0.5, dy: 0.8), CGVector(dx: 0.5, dy: 0.3))
-    XCTAssertTrue(pageButton(app, "Conversation").isHittable, "The switch remains reachable while reading")
+    // ReadingChromeState collapses the header while moving into older Notes.
+    let switcher = pageButton(app, "Conversation")
+    XCTAssertTrue(switcher.wait(for: \.isHittable, toEqual: false, timeout: 4), "Reading older notes hides the switch")
     drag(app, CGVector(dx: 0.5, dy: 0.3), CGVector(dx: 0.5, dy: 0.7))
     XCTAssertTrue(pageButton(app, "Records").waitForExistence(timeout: 4))
+    XCTAssertTrue(switcher.wait(for: \.isHittable, toEqual: true, timeout: 4),
+      "Reversing the scroll restores the interactive switch")
     // Cancel a slow, short adjustment. A short fast flick is deliberately left
     // to UIKit's velocity-based page settling, rather than a pixel threshold.
     app.coordinate(withNormalizedOffset: CGVector(dx: 0.55, dy: 0.55)).press(forDuration: 0.05,
@@ -113,7 +125,7 @@ final class WorkspaceInteractionUITests: XCTestCase {
   func testAgentSpaceAndAccountSettingsRemainDistinct() {
     let app = workspace()
     openAgentSpace(app)
-    let space = app.navigationBars["Agent space"]
+    let space = app.navigationBars["Agent Space"]
     guard space.waitForExistence(timeout: 5) else {
       XCTFail("The Tormie title must present its Agent space before testing its controls")
       return
@@ -121,9 +133,33 @@ final class WorkspaceInteractionUITests: XCTestCase {
     XCTAssertTrue(app.buttons["agent-soul"].exists)
     XCTAssertTrue(app.descendants(matching: .any).matching(
       NSPredicate(format: "label BEGINSWITH %@", "Skills")).firstMatch.exists)
-    XCTAssertTrue(app.buttons["Connections"].exists)
+    XCTAssertTrue(app.buttons["Tools"].exists)
     XCTAssertTrue(app.buttons["Activity"].exists)
 
+    app.buttons["Tools"].tap()
+    let capabilities = app.buttons["agent-capabilities"]
+    if capabilities.waitForExistence(timeout: 3) {
+      // Unified setup moves Skill creation and permissions to Agent access.
+      if !capabilities.isHittable { app.swipeUp() }
+      capabilities.tap()
+      let access = app.navigationBars["Agent access"]
+      XCTAssertTrue(access.waitForExistence(timeout: 6))
+      access.buttons.element(boundBy: 0).tap()
+      XCTAssertTrue(space.waitForExistence(timeout: 5))
+      if !app.buttons["Activity"].isHittable { app.swipeDown() }
+      app.buttons["Activity"].tap()
+      XCTAssertTrue(app.buttons["agent-add-task"].waitForExistence(timeout: 5))
+      space.buttons["Done"].tap()
+      XCTAssertTrue(app.buttons["workspace-menu"].wait(for: \.isHittable, toEqual: true, timeout: 5))
+      app.buttons["workspace-menu"].tap()
+      app.buttons["App settings"].tap()
+      XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 5))
+      XCTAssertTrue(app.descendants(matching: .any)["settings-interface-language"].exists)
+      app.navigationBars["Settings"].buttons["Done"].tap()
+      expectPage(app, "Records")
+      return
+    }
+    app.buttons["Overview"].tap()
     let soul = "Synthetic calm character with explicit source boundaries."
     let soulCard = app.buttons["agent-soul"]
     let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"), object: soulCard)
@@ -152,8 +188,8 @@ final class WorkspaceInteractionUITests: XCTestCase {
     XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Synthetic clarity")).firstMatch.exists)
     app.navigationBars["Skills"].buttons.element(boundBy: 0).tap()
 
-    if !app.buttons["Connections"].isHittable { app.swipeDown() }
-    app.buttons["Connections"].tap()
+    if !app.buttons["Tools"].isHittable { app.swipeDown() }
+    app.buttons["Tools"].tap()
     app.buttons["agent-add-link"].tap()
     app.textFields["Name"].tap(); app.textFields["Name"].typeText("Synthetic reference")
     app.textFields["https://"].tap(); app.textFields["https://"].typeText("https://example.com/")
@@ -173,14 +209,14 @@ final class WorkspaceInteractionUITests: XCTestCase {
     XCTAssertTrue(task.waitForExistence(timeout: 5))
     XCTAssertTrue(task.label.contains("Paused"))
 
-    app.navigationBars["Agent space"].buttons["Done"].tap()
+    app.navigationBars["Agent Space"].buttons["Done"].tap()
     openAgentSpace(app)
     XCTAssertTrue(space.waitForExistence(timeout: 5))
     app.buttons["agent-soul"].tap()
     XCTAssertTrue(soulEditor.waitForExistence(timeout: 4))
     XCTAssertEqual(soulEditor.value as? String, soul)
     app.navigationBars["Soul"].buttons["Cancel"].tap()
-    app.navigationBars["Agent space"].buttons["Done"].tap()
+    app.navigationBars["Agent Space"].buttons["Done"].tap()
     app.buttons["workspace-menu"].tap()
     app.buttons["App settings"].tap()
     XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 5))
