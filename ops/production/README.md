@@ -17,7 +17,7 @@ Production publication, actual provider/OAuth behavior, simulator/device accepta
 
 ## DeepSeek Harness worker
 
-The built-in Tormie insight and chat paths use the DSH engine when `TORMIE_DSH_BIN` is configured. Provision Node v24.22.1 and the pinned `@deepseek-ai/dsh@0.2.1-rc.2` in separate read-only runtime trees. The SDK tarball integrity is `sha512-tvY+yhfKRifthbqPe/OK0AYxM5ZkvqfYq/jMYgJcEUxiRRL1Vwra3Ti5TB6AXgSWQdiPHYh/Vp6SJa9yHwMNuw==`. Use an npm lockfile for that SDK installation and retain it with the deployed runtime. Set the three DSH paths from `production.env.example`. The scratch directory must be owned by `tormie` with mode 0700 and a short absolute path for the Unix socket.
+The built-in Tormie insight and chat paths use the DSH engine when `TORMIE_DSH_BIN` is configured. Provision Node v24.22.3 and the pinned `@deepseek-ai/dsh@0.3.0-rc.1` in separate read-only runtime trees. The SDK tarball integrity is `sha512-phmaf91dmom0fQ7aHhLz37fV8jl6NAbpZYCUd3/g8AJ6ifwRvly5bWRr9nzgoAFPJ/n0SGiGgJG9ksaSLmWPKA==`. Use an npm lockfile for that SDK installation and retain it with the deployed runtime. Set the three DSH paths from `production.env.example`. The scratch directory must be owned by `tormie` with mode 0700 and a short absolute path for the Unix socket.
 
 The Linux service needs a kernel and `/usr/bin/bwrap` that permit unprivileged user and network namespaces with `NoNewPrivileges=true`. Keep the existing systemd hardening. On Ubuntu with restricted user namespaces, verify the distro's targeted Bubblewrap AppArmor profile under the service identity. [Ubuntu AppArmor guidance](https://documentation.ubuntu.com/release-notes/24.04/#unprivileged-user-namespace-restrictions)
 

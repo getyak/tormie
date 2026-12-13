@@ -9,6 +9,11 @@ const recommendations = {
  gmail:'Find a thread behind a note or draft.',
  'context7-public':'Check library documentation while writing.',
 };
+// Local first paint. These entries describe apps only, never server support.
+export const starterDirectory = [
+ ['notion','Notion','N'],['deepwiki','DeepWiki','DW'],['gmail','Gmail','M'],['context7-public','Context7 Docs','C7']
+].map(([id,name,mark])=>({id,name,mark,icon:id,description:recommendations[id],flow:'public',available:true}));
+
 const symbols = {'context7-public':'book',context7:'person',deepwiki:'code',gmail:'mail'};
 export const connectionStates = {
  connected:'Connected',
@@ -33,12 +38,16 @@ function setupForm(preset, busy, additional = false) {
 }
 
 function card(entry, busy, featured = false) {
- const {preset, accounts}=entry;
+ const {preset, accounts, preview}=entry;
  const name=esc(preset.name), id=esc(preset.id);
  const connected=accounts.some(item=>item.status==='connected');
  const pending=accounts.some(item=>item.status==='authorization_required');
  const label=connected?'Connected':pending?'Needs authorization':accounts.length?'Check connection':preset.available?null:'Unavailable';
  const manage=accounts.length?'Manage':'View';
+ if(preview)return `<article class="unified-app-row" data-catalog-app="${id}">${pluginMark(preset)}
+  <div class="unified-app-info"><h4>${name}</h4><p>${esc(featured?recommendations[preset.id]:preset.description)}</p></div>
+  <div class="unified-app-footer" aria-hidden="true"></div>
+ </article>`;
  const action=accounts.length||preset.flow==='credential'||!preset.available
   ?`<button type="button" data-app-detail="${id}" aria-label="${manage} ${name}" ${busy?'disabled':''}>${manage}${icon('right',14)}</button>`
   :setupForm(preset,busy);
@@ -55,9 +64,9 @@ function group(label, entries, busy, featured = false) {
  return `<section class="unified-app-group${featured?' unified-app-featured':''}">${label?`<h3>${label}</h3>`:''}<div class="unified-app-grid">${entries.map(entry=>card(entry,busy,featured)).join('')}</div></section>`;
 }
 
-export function pluginCatalogMarkup({directory, connections, query, filter, busy, advancedOpen}) {
+export function pluginCatalogMarkup({directory, connections, query, filter, busy, advancedOpen, preview=false}) {
  const terms=query.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean);
- const entries=directory.map(preset=>({preset,accounts:connections.filter(account=>account.preset_id===preset.id&&account.status!=='disconnected')}));
+ const entries=directory.map(preset=>({preset,preview,accounts:connections.filter(account=>account.preset_id===preset.id&&account.status!=='disconnected')}));
  const matched=entries.filter(({preset,accounts})=>{
   if(filter==='connected'&&!accounts.some(account=>account.status==='connected'))return false;
   const category=preset.category==='development'?'Developer tools':preset.category;
@@ -68,13 +77,13 @@ export function pluginCatalogMarkup({directory, connections, query, filter, busy
  const search=`<div class="unified-catalog-controls"><label class="unified-app-search">${icon('search',18)}<input type="search" aria-label="Search apps" placeholder="Search plugins" data-app-query value="${esc(query)}"></label>
   <div class="unified-catalog-filters" aria-label="Filter plugins" role="group">
    <button type="button" data-app-filter="all" aria-pressed="${filter==='all'}">All</button>
-   <button type="button" data-app-filter="connected" aria-pressed="${filter==='connected'}">Connected</button>
+   <button type="button" data-app-filter="connected" ${preview?'disabled':''} aria-pressed="${filter==='connected'}">Connected</button>
   </div></div>`;
  if(terms.length||filter==='connected'){
   const results=group(terms.length?'Search results':'Connected apps',matched,busy);
   const custom=connections.filter(account=>!directory.some(preset=>preset.id===account.preset_id)&&account.status==='connected'&&terms.every(term=>account.name?.toLocaleLowerCase().includes(term)));
   const customGroup=custom.length?`<section class="unified-app-group"><h3>Custom MCP connections</h3>${custom.map(account=>`<div class="unified-builtin"><span class="unified-app-mark" aria-hidden="true">${icon('plugins',20)}</span><div><strong>${esc(account.name||'Remote MCP')}</strong><p>Connected</p></div><button type="button" data-review-app-tools="${esc(account.id)}">Review tools</button></div>`).join('')}</section>`:'';
-  return search+(results+customGroup||`<p class="unified-catalog-empty">${terms.length?'No matching plugins.':'Connected apps will appear here.'}</p>`);
+  return search+(results+customGroup||`<p class="unified-catalog-empty">${preview?'Checking the full directory…':terms.length?'No matching plugins.':'Connected apps will appear here.'}</p>`);
  }
  const featured=recommended.map(id=>matched.find(({preset,accounts})=>preset.id===id&&(preset.available||accounts.length))).filter(Boolean).slice(0,3);
  const remaining=matched.filter(entry=>!featured.includes(entry));

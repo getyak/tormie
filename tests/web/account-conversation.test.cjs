@@ -254,6 +254,7 @@ test('DSH questions retain input across polling and post a choice without granti
   window.request=async(path,options)=>{
    if(path.endsWith('/answer')){window.answer=options.body;return {accepted:true};}
    if(path.startsWith('/runs/'))return {run:{id:ids.run,status:'running',tool_requests:[],
+     goal:{state:'waiting_for_answer',events:[{kind:'review_complete',at:'2026-12-13T00:00:00Z'}]},
      todos:[{content:'Review month',status:'in_progress'}],
      question:{id:'batch',questions:[{id:'month',question:'Which month?',options:['May','June'],multiple:false}]}}};
    return transport(path,options);
@@ -263,9 +264,13 @@ test('DSH questions retain input across polling and post a choice without granti
  const input=page.getByRole('textbox',{name:'Message',exact:true});
  await input.fill('Synthetic review');
  await input.press('Enter');
+ await page.getByText('Goal · Waiting for your answer').click();
+ await page.getByText(/Received review/).waitFor();
  await page.getByText('Plan · 0 of 1 complete').click();
  await page.getByRole('radio',{name:'June'}).check();
  await page.waitForTimeout(700);
+ assert.ok(await page.getByText(/Received review/).isVisible());
+ assert.ok(await page.locator('details.dsh-plan[open]').isVisible());
  await page.getByRole('button',{name:'Answer',exact:true}).click();
  await page.waitForFunction(()=>window.answer);
  assert.deepEqual(await page.evaluate(()=>window.answer),{id:'batch',answers:[{id:'month',selected:['June']}]});
@@ -882,6 +887,101 @@ test('desktop tool approval shows the exact arguments at its turn before allowin
   assert.equal(await activity.locator('pre:visible').count(), 0);
   await result.click();
   assert.deepEqual(JSON.parse(await activity.locator('.chat-tool-result pre').innerText()), { text: 'Event created' });
+});
+
+test('delayed and repeated receipts converge without moving a newer message or losing reactions', async()=>{
+  const {mergeMessageReceipt}=await import('../../apps/web/account-conversation.mjs');
+  const rows=['a','b','c','d'].map((id,i)=>({id,created_at:new Date(1000*Math.floor(i/2)).toISOString()}));
+  for(const a of rows)for(const b of rows)for(const c of rows)for(const d of rows){
+    const arrivals=[a,b,c,d];
+    if(new Set(arrivals).size!==4)continue;
+    const merged=[...arrivals,...arrivals].reduce(mergeMessageReceipt,[]);
+    assert.deepEqual(merged,rows);
+  }
+  const reacted={...rows[0],reaction_version:2,reactions:['👍']};
+  assert.deepEqual(mergeMessageReceipt([reacted,rows[1]],rows[0]),[reacted,rows[1]]);
+  assert.deepEqual(mergeMessageReceipt([{id:'a'},{id:'b'}],{id:'a'}),[{id:'a'},{id:'b'}]);
+});
+
+test('desktop queue uses server time despite device skew and retains it across reopen',async t=>{
+  const {page}=await fixture(t);
+  await page.evaluate(async()=>{
+    const base=request;
+    window.syntheticMessages=[{id:ids.message,role:'user',text:'Synthetic before',created_at:'2020-10-10T08:00:00Z'}];
+    window.request=async(path,options)=>{
+      if(path==='/messages'){
+        window.sentBody=options.body;
+        throw Object.assign(new Error('Synthetic permission failure'),{code:'ai_consent_required',status:403});
+      }
+      const result=await base(path,options);
+      if(path.startsWith('/messages?'))result.server_time='2020-10-10T09:00:00Z';
+      return result;
+    };
+    await makeChat({chatPage:true,source:'macos'}).open();
+  });
+  const input=page.getByRole('textbox',{name:'Message'});
+  await input.fill('Synthetic local');
+  await input.press('Enter');
+  await page.locator('.conversation-ai-permission').waitFor();
+  const info=await page.evaluate(async()=>{
+    const [item]=await delivery.list();
+    await chat.prepareClose();chat.dispose();
+    syntheticMessages.push({id:crypto.randomUUID(),role:'user',text:'Synthetic after',created_at:'2020-10-10T10:00:00Z'});
+    await makeChat({chatPage:true,source:'macos'}).open();
+    return [item.orderAt?.slice(0,13),Object.hasOwn(sentBody,'orderAt')];
+  });
+  assert.deepEqual(info,['2020-10-10T09',false]);
+  assert.deepEqual(await page.locator('.conversation-messages > .message.user > .message-body').allTextContents(),
+    ['Synthetic before','Synthetic local','Synthetic after']);
+});
+
+test('a backwards device clock cannot reverse two queued sends across a synced turn', async t=>{
+  const {page}=await fixture(t);
+  await page.evaluate(async()=>{
+    for(const text of ['Synthetic first local','Synthetic second local'])
+      await delivery.enqueueMessage({body:{text,conversation_id:ids.conversation,request_ai:false}});
+    const queue=await drafts.read('workspace-delivery-v1');
+    for(const [i,item] of queue.items.entries()){
+      item.createdAt=new Date(i===0?3000:1000).toISOString();
+      item.status='withdrawn';
+    }
+    await drafts.save('workspace-delivery-v1',queue);
+    window.syntheticMessages=[2000,4000].map(time=>({id:crypto.randomUUID(),role:'user',text:'Synthetic synced '+time,created_at:new Date(time).toISOString()}));
+    await makeChat({chatPage:true,source:'macos'}).open();
+  });
+  const rows=page.locator('.conversation-messages > .message.user > .message-body');
+  assert.deepEqual(await rows.allTextContents(),['Synthetic synced 2000','Synthetic first local','Synthetic second local','Synthetic synced 4000']);
+});
+
+test('desktop chat keeps older permission failures and saved recovery before the latest turn', async t => {
+  const {page}=await fixture(t);
+  await page.evaluate(async()=>{
+    const {WorkspaceDelivery}=await import('/workspace-delivery.mjs');
+    const queue=WorkspaceDelivery({drafts,getIdentity:()=>identity,request:async()=>{
+      throw Object.assign(new Error('Synthetic permission failure'),{code:'ai_consent_required',status:403});
+    }});
+    await queue.enqueueMessage({body:{text:'Synthetic blocked',conversation_id:ids.conversation,request_ai:true}});
+    await queue.flush();
+    const [item]=await queue.list();
+    const time=offset=>new Date(Date.parse(item.createdAt)+offset).toISOString();
+    window.blockedID=item.id;
+    window.syntheticMessages=[
+      {id:crypto.randomUUID(),role:'user',text:'Synthetic earlier',created_at:time(-60000)},
+      {id:crypto.randomUUID(),role:'user',text:'你好',created_at:time(60000)},
+      {id:ids.message,role:'assistant',text:'Synthetic hello reply',created_at:time(61000)}
+    ];
+    await makeChat({chatPage:true,source:'macos'}).open();
+  });
+  const rows=page.locator('.conversation-messages > .message');
+  const contents=()=>rows.evaluateAll(nodes=>nodes.map(row=>row.querySelector('.conversation-ai-permission summary')?.textContent||row.querySelector('.message-body')?.textContent.trim()||'recovery'));
+  await page.locator('.conversation-ai-permission').waitFor();
+  assert.deepEqual(await contents(),['Synthetic earlier','Synthetic blocked','Not sent · AI permission required','你好','Synthetic hello reply']);
+  await page.evaluate(async()=>{
+    syntheticMessages.splice(1,0,{id:blockedID,role:'user',text:'Synthetic blocked',created_at:syntheticMessages[0].created_at});
+    await chat.refresh();
+  });
+  await page.locator('[data-saved-delivery-recovery]').waitFor();
+  assert.deepEqual(await contents(),['Synthetic earlier','Synthetic blocked','recovery','你好','Synthetic hello reply']);
 });
 
 test('desktop chat shows offline sends immediately and retries the same message on click', async t => {
@@ -1609,6 +1709,44 @@ for (const failEarlier of [false, true]) test(`a completed reply preserves ${fai
   assert.equal(await input.inputValue(), 'Synthetic kept draft');
 });
 
+test('a late desktop receipt cannot jump out of history or leak a new send onto the old page',async t=>{
+  const {page}=await fixture(t);
+  await page.evaluate(async()=>{
+    window.nextCursor='older';
+    window.chatAI=false;
+    const gate=new Promise(resolve=>window.releaseReceipt=resolve);
+    await makeChat({chatPage:true,source:'macos',request:async(path,options)=>{
+      if(path.includes('cursor=older'))return {conversation_id:ids.conversation,messages:[
+        {id:ids.record,role:'user',text:'Synthetic old page',created_at:'2020-01-01T00:00:00Z'}]};
+      if(path==='/messages'){
+        window.awaitingReceipt=true;
+        await gate;
+        const result=await request(path,options);
+        syntheticMessages.push(result.message);
+        window.receivedID=result.message.id;
+        return result;
+      }
+      return request(path,options);
+    }}).open();
+  });
+  const input=page.getByRole('textbox',{name:'Message'});
+  await input.fill('Synthetic newest send');
+  await input.press('Enter');
+  await page.waitForFunction(()=>window.awaitingReceipt);
+  await page.getByRole('button',{name:'Earlier messages',exact:true}).click();
+  const old=page.getByText('Synthetic old page',{exact:true});
+  await old.waitFor();
+  const newest=page.getByText('Synthetic newest send',{exact:true});
+  try { assert.equal(await newest.count(),0); }
+  finally { await page.evaluate(()=>releaseReceipt()); }
+  await page.waitForFunction(async()=>window.receivedID && !(await delivery.list()).length);
+  await page.evaluate(async()=>chat.refresh());
+  assert.equal(await old.count(),1);
+  await page.getByRole('button',{name:'Latest messages',exact:true}).click();
+  await newest.waitFor();
+  assert.equal(await newest.count(),1);
+});
+
 test('a saved message receipt does not invalidate an in-flight earlier-page request', async t => {
   const { page } = await fixture(t);
   const text = 'Synthetic send during pagination';
@@ -2026,6 +2164,18 @@ test('first AI send asks in chat, preserves a declined draft, then grants once w
   await page.waitForFunction(()=>calls.filter(c=>c.path==='/messages').length===2,null,{timeout:4000});
   assert.equal(await card.count(),0);
   assert.equal(await page.evaluate(()=>grants.length),1);
+  await page.evaluate(()=>{
+    permission.ai_processing=false;
+    permission.disclosure.version='2';
+    const now=Date.now;
+    Date.now=()=>now()+61000;
+  });
+  await input.fill('Synthetic question after a provider change');
+  await input.press('Enter');
+  await card.waitFor({timeout:4000});
+  assert.equal(await count(),2);
+  assert.equal(await page.evaluate(()=>grants.length),1);
+  assert.equal(await input.inputValue(),'Synthetic question after a provider change');
 });
 
 test('a denied message stays local while a new authorized question sends, and account changes invalidate the card',async t=>{
@@ -2185,4 +2335,76 @@ test('chat review button uses a service receipt and grants only explicitly check
  await page.getByRole('button',{name:'Grant selected tools'}).click();
  await page.getByText('Access saved.',{exact:false}).waitFor({timeout:4000});
  assert.deepEqual(await page.evaluate(()=>window.grant),{expected_revision:1,expected_generation:4,expected_agent_revision:2,tools:['read'],schema_hashes:{read:'a'}});
+});
+
+for(const mismatch of [false,true]) test(`verified lost receipt releases three queued sends ${mismatch?'after a mismatched inspection':'automatically'} without replaying the saved question`,async t=>{
+  const {page}=await fixture(t);
+  await page.evaluate(async mismatch=>{
+    window.syntheticMessages=[];
+    window.sentIDs=[];
+    window.verify=!mismatch;
+    await makeChat({source:'macos',chatPage:true,request:async(path,options)=>{
+      if(path.endsWith('/inspection')){
+        const message=syntheticMessages[0];
+        return {message:verify?message:{...message,user_id:crypto.randomUUID()}};
+      }
+      if(path!=='/messages')return request(path,options);
+      const message={...options.body,role:'user',user_id:ids.owner,status:'complete'};
+      sentIDs.push(message.id);
+      if(!syntheticMessages.some(m=>m.id===message.id))syntheticMessages.push(message);
+      if(message.id===sentIDs[0])throw Object.assign(new Error('Lost response'),{status:503});
+      return {message,run:{status:'not_requested'}};
+    }}).open();
+  },mismatch);
+  const input=page.getByRole('textbox',{name:'Message'});
+  for(let i=0;i<4;i++){
+    await input.fill('Synthetic queued '+i);
+    await input.press('Enter');
+    await page.getByText('Synthetic queued '+i,{exact:true}).waitFor();
+  }
+  if(mismatch){
+    await page.getByRole('button',{name:'Retry delivery'}).waitFor({timeout:10000});
+    await page.waitForFunction(()=>document.body.innerText.includes('Resolve the earlier message first.'));
+    assert.equal(await page.getByText('Sending…',{exact:true}).isVisible(),false);
+    assert.equal(await page.evaluate(()=>new Set(sentIDs).size),1);
+    await page.evaluate(async()=>{verify=true;await chat.refresh();});
+  }
+  await page.waitForFunction(()=>sentIDs.length===6,null,{timeout:8000});
+  await page.locator('[data-pending-message-id]').first().waitFor({state:'detached',timeout:3000});
+  assert.equal(await page.evaluate(async()=> (await delivery.list()).length),0);
+  const result=await page.evaluate(()=>({ids:sentIDs.slice(),saved:syntheticMessages.map(m=>m.id)}));
+  assert.equal(result.ids.length,6);
+  assert.deepEqual(result.ids.slice(2),result.saved);
+  assert.equal(await page.getByRole('button',{name:'Retry delivery'}).count(),0);
+});
+
+test('failed goal explains the timeout in its turn without leaking provider output or offering an unsafe retry',async t=>{
+  const {page}=await fixture(t);
+  await page.evaluate(async()=>{
+    window.syntheticMessages=[{id:ids.message,role:'user',text:'Synthetic long goal',status:'complete'}];
+    window.syntheticRuns=[{id:ids.run,kind:'conversation',trigger_message_id:ids.message,status:'failed',attempt:2,
+      goal:{state:'failed',events:[]},error:{code:'provider_timeout',message:'synthetic-private-diagnostic'},can_retry:false}];
+    await makeChat({source:'macos',chatPage:true,capabilities:{ai:true,conversation_run_retry:true}}).open();
+  });
+  const reply=page.locator('.chat-turn-status .message.assistant .message-body');
+  await reply.waitFor({timeout:3000});
+  assert.equal(await reply.innerText(),'The goal timed out after 2 attempts. Your message is saved.');
+  assert.doesNotMatch(await page.locator('body').innerText(),/synthetic-private-diagnostic|Retry reply|Sending…/);
+});
+
+test('expired reply polling shows an inline explanation without resending',async t=>{
+  const {page}=await fixture(t);
+  await page.evaluate(async()=>{
+    window.syntheticMessages=[{id:ids.message,role:'user',text:'Synthetic earlier question',status:'complete'}];
+    window.syntheticRuns=[{id:ids.run,kind:'conversation',trigger_message_id:ids.message,status:'running'}];
+    await makeChat({source:'macos',chatPage:true,request:async(path,options)=>{
+      if(path.startsWith('/runs/'))throw Object.assign(new Error('synthetic-internal'),{status:401});
+      return request(path,options);
+    }}).open();
+  });
+  const notice=page.locator('.chat-turn-status .message.assistant .message-body');
+  await notice.waitFor({timeout:4000});
+  assert.match(await notice.innerText(),/session expired/);
+  assert.equal(await page.evaluate(()=>calls.filter(c=>c.path==='/messages').length),0);
+  assert.doesNotMatch(await page.locator('body').innerText(),/Thinking…|synthetic-internal/);
 });

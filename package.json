@@ -16,6 +16,7 @@
     "dev": "node scripts/serve.mjs",
     "check": "node scripts/check.mjs",
     "test": "node scripts/test.mjs",
+    "eval:harness": "node scripts/eval-harness.mjs",
     "cli": "node scripts/run-rust-cli.mjs",
     "cli:install": "node scripts/install-cli.mjs",
     "mcp": "node packages/mcp/index.mjs",

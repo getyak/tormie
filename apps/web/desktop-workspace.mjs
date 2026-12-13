@@ -36,6 +36,7 @@ export function loadWorkspaceStyles(files=cssFiles,attribute='workspaceStyle') {
 export function createDesktopWorkspace(options) {
   const {request,getIdentity,drafts,sharing,onSaved,onQueued,onSignOut,onMoreSettings,onBrowseTags,linkProvider,scheduleReminder,cancelReminder,openExternal,getLocation,liveCaptions,source,deviceSettings}=options;
   let dialog=null,content=null,controller=null,controllerKey=null,generation=0,closed=false,monitor=null,owner='',opener=null,restoreView=null,frameObserver=null;
+  const pluginPreview={}; // Lives only as long as this desktop workspace.
   let companion=null;
   const preferred={width:360};
   let inspector=null,inspectorRoot=null,historyAbort=null,inspectorRequest=0;
@@ -311,7 +312,7 @@ export function createDesktopWorkspace(options) {
       else if(next==='agent'){module=await import('./agent-workspace.mjs');create=module.createAgentWorkspace;}
       else if(next==='plugins'){
         module=await import('./capability-settings.mjs');
-        create=props=>module.createCapabilitySettings({...props,manageLocal:options.onDeviceTools,onChanged:options.onPluginsChanged});
+        create=props=>module.createCapabilitySettings({...props,pluginPreview,manageLocal:options.onDeviceTools,onChanged:options.onPluginsChanged});
       }
       else if(next==='records'){module=await import('./account-records.mjs');create=module.createAccountRecords;}
       else if(next==='related'){module=await import('./related-notes.mjs');create=module.createRelatedNotes;}

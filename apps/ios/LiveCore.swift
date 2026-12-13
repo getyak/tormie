@@ -784,16 +784,36 @@ enum ChatTimeline {
     drafts: [String: String], replyIDs: [String: String], order: [String], anchors: [String: String], errors: [String: String] = [:]) -> [ChatTimelineRow] {
     func key(_ id: String) -> String { replyIDs[id.lowercased()].map { "run:" + $0 } ?? id.lowercased() }
     let acknowledged = Set(messages.map { $0.id.lowercased() })
+    let local = pending.filter { !acknowledged.contains($0.id.uuidString.lowercased()) }
+    let visible = acknowledged.union(local.map { $0.id.uuidString.lowercased() })
     let slots = Set(order)
     var completed: [String: ServiceMessage] = [:]
-    for message in messages { if let id = replyIDs[message.id.lowercased()] { completed[id] = message } }
-    var rows = messages.filter { replyIDs[$0.id.lowercased()].map { !slots.contains($0) } ?? true }
-      .map { ChatTimelineRow(id: key($0.id), content: .message($0)) }
-      + pending.filter { !acknowledged.contains($0.id.uuidString.lowercased()) }
-        .map { ChatTimelineRow(id: $0.id.uuidString.lowercased(), content: .pending($0)) }
+    var rows: [ChatTimelineRow] = []
+    var index = 0
+    // Merge in queue order before placing replies. An unloaded trigger cannot anchor a reply.
+    func appendLocal() {
+      let item = local[index]
+      rows.append(ChatTimelineRow(id: item.id.uuidString.lowercased(), content: .pending(item)))
+      index += 1
+    }
+    for message in messages {
+      if let id = replyIDs[message.id.lowercased()], slots.contains(id),
+         let anchor = anchors[id], visible.contains(anchor.lowercased()) {
+        completed[id] = message
+        continue
+      }
+      if index < local.count, let saved = RecordTimestamp.date(message.createdAt) {
+        while index < local.count, let time = RecordTimestamp.date(local[index].createdAt), time < saved {
+          appendLocal()
+        }
+      }
+      rows.append(ChatTimelineRow(id: key(message.id), content: .message(message)))
+    }
+    while index < local.count { appendLocal() }
+    let renderedRuns = Set(rows.compactMap { $0.message.flatMap { replyIDs[$0.id.lowercased()] } })
     let runs = order + active.union(drafts.keys).subtracting(slots).sorted()
     var lastSlot: [String: String] = [:]
-    for id in runs {
+    for id in runs where !renderedRuns.contains(id) {
       let row: ChatTimelineRow
       if let message = completed[id] { row = ChatTimelineRow(id: "run:" + id, content: .message(message)) }
       else if active.contains(id) || drafts[id] != nil {

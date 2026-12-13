@@ -16,6 +16,8 @@ export function privacyMarkup({data,draft,loading=false,error='',busy=false,dirt
   <form data-privacy-form data-disclosure-version="${esc(disclosure.version)}">
    <section class="as-group as-permissions" aria-label="Processing permissions">
     ${permission({name:'ai',label:'Allow AI processing',title:'AI replies',provider:disclosure.ai.provider,description:disclosure.ai.image_tools?'Your message and selected sources. The Agent can inspect photos in this note and current attachments as needed.':'Your message, conversation context, selected sources and chosen images.',checked:draft?.ai??data.ai_processing,busy:busy||loading})}
+    ${disclosure.ai.chat_models?.length?`<div class="as-permission-row"><div class="as-copy"><label for="as-chat-model">Chat model</label><p>Applies to chat and note insights on all devices. Switching stops active replies. Other AI features use DeepSeek.</p>
+     <select id="as-chat-model" name="chat_model" ${busy||loading?'disabled':''}>${disclosure.ai.chat_models.map(m=>`<option value="${esc(m.id)}" ${m.id===(draft?.model??data.chat_model)?'selected':''}>${esc(m.label)}</option>`).join('')}</select></div></div>`:''}
     ${permission({name:'voice',label:'Allow audio transcription',title:'Audio transcription',provider:disclosure.voice.provider,description:'Selected audio for transcription or live captions. Your original audio is kept.',checked:draft?.voice??data.voice_transcription,busy:busy||loading})}
    </section>
    <p class="as-scope-note">Runs only when requested. Mac Agents use their own provider. Provider retention terms apply.</p>

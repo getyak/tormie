@@ -181,6 +181,7 @@ export function WorkspaceDelivery({ drafts, request, getIdentity, supportsTypedR
     const legacyFingerprint=hex(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify({body,media:originals.map(m=>[m.id,m.key,m.filename,m.mime,m.sha256,m.transcript]),askFeedback:!!input.askFeedback}))));
     const key = input.key || input.idempotencyKey || uuid();
     const item = { id: body.id, key, kind, owner: bound, body, ...(restrictedMessage?{restrictedMessage}:{}), ...(organizeInLibrary?{organizeInLibrary}:{}), ...(body.card_context && input.draftScope?{draftScope:input.draftScope}:{}), ...(kind === 'message' && input.automaticRetry ? {automaticRetry:true,retryAt:Date.now()} : {}), media: originals, ...(voicePreview?{voicePreview}:{}), fingerprint, askFeedback: kind === 'record' && input.askFeedback === true,...(feedbackAgents.length?{feedbackAgents}:{}), feedbackKey: uuid(), transcriptionKey:uuid(),stage: 'pending', status: 'queued', createdAt: new Date().toISOString(), sequence: 0, error: null };
+    if(kind==='message' && Number.isFinite(Date.parse(input.orderAt)))item.orderAt=input.orderAt;
     const receipt = await change(bound, state => {
       ensure(bound);
       const prior = state.items.find(value => value.id === item.id);
@@ -390,6 +391,30 @@ export function WorkspaceDelivery({ drafts, request, getIdentity, supportsTypedR
       !['delivery_identity','user_context_stale','local_context_changed'].includes(error?.code) &&
       (status === 0 || status === 408 || status === 429 || status >= 500);
   };
+  // Only a server inspection can retire a lost acknowledgement. A cached
+  // timeline ID alone cannot prove ownership or that the original was saved.
+  async function confirmSaved(item, message) {
+    const bound=identity(); ensure(bound);
+    if (item.kind!=='message' || !item.body.conversation_id || item.restrictedMessage ||
+        item.body.card_context || item.media.length || item.body.sources?.length ||
+        item.body.writing_draft || message?.id!==item.id || message.user_id!==bound.userId ||
+        message.role!=='user' || message.status!=='complete' || message.text!==item.body.text ||
+        message.conversation_id!==item.body.conversation_id) return false;
+    checkConversationReceipt(item,{message},bound);
+    const removed=await change(bound,state=>{
+      ensure(bound);
+      const index=state.items.findIndex(value=>value.id===item.id && value.key===item.key &&
+        value.fingerprint===item.fingerprint && value.status==='failed' && value.manualRetry &&
+        value.error?.code==='message_delivery_unconfirmed');
+      if(index<0)return;
+      state.items.splice(index,1);
+      return true;
+    });
+    if(!removed || !current(bound))return false;
+    notify(bound,{type:'reconciled',item});
+    await scheduleMessageRetry(bound);
+    return true;
+  }
   async function withdraw(id) {
     const bound=identity();ensure(bound);
     const item=await update(bound,id,value=>{
@@ -538,6 +563,6 @@ export function WorkspaceDelivery({ drafts, request, getIdentity, supportsTypedR
   globalThis.document?.addEventListener('visibilitychange',resume);
   globalThis.addEventListener?.('online',resume);
   function dispose() { disposed = true;clearTimeout(pollTimer);clearTimeout(messageRetryTimer);globalThis.document?.removeEventListener('visibilitychange',resume);globalThis.removeEventListener?.('online',resume);for(const flight of flights)flight.controller.abort(); }
-  return { enqueueRecord: input => enqueue('record', input), enqueueMessage: input => enqueue('message', input), list, flush: () => flush(), flushMessages: id => flush('message', id), scheduleMessageRetry, withdraw, retry, dispose };
+  return { enqueueRecord: input => enqueue('record', input), enqueueMessage: input => enqueue('message', input), list, flush: () => flush(), flushMessages: id => flush('message', id), scheduleMessageRetry, confirmSaved, withdraw, retry, dispose };
 
 }

@@ -21,6 +21,7 @@
   "browser-desktop-entry.mjs",
   "capability-settings.css",
   "capability-settings.mjs",
+  "skill-projects.mjs",
   "capture-media.css",
   "capture-media.mjs",
   "capture-preferences.mjs",

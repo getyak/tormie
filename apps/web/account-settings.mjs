@@ -75,7 +75,7 @@ export function createAccountSettings({ root, request, getIdentity, drafts, link
   };
   if(source==='web')window.addEventListener('pagehide',clearPageSecret);
   function clearTransient(){previousLanguage=null;privacyDraft=null;deleteOpen=false;deleteError='';developerConfirmation=null;clearDeveloperSecret();clearCliDevice();navigationObserver?.disconnect();navigationObserver=null;}
-  function privacyDirty(){return !!privacy&&!!privacyDraft&&privacyDraft.version===privacy.disclosure.version&&(privacyDraft.ai!==privacy.ai_processing||privacyDraft.voice!==privacy.voice_transcription);}
+  function privacyDirty(){return !!privacy&&!!privacyDraft&&privacyDraft.version===privacy.disclosure.version&&(privacyDraft.ai!==privacy.ai_processing||privacyDraft.voice!==privacy.voice_transcription||(privacyDraft.model??privacy.chat_model)!==privacy.chat_model);}
   function revealCategory(){
     const navigation=root.querySelector('.as-nav'),selected=root.querySelector('#as-nav-'+section);
     if(!navigation||!selected)return;
@@ -212,24 +212,27 @@ export function createAccountSettings({ root, request, getIdentity, drafts, link
     bind('[data-library-organize]','click',()=>updateLibrary('enabled'));
     bind('[data-library-agent]','click',()=>updateLibrary('agent_read_enabled'));
     bind('[data-privacy-refresh]','click',()=>loadPrivacy());
-    bind('[data-privacy-form] input','change',(_,node)=>{
+    const editPermission=(_,node)=>{
       const form=node.form;if(!privacy||busy||privacyLoading||!form?.isConnected||!root.contains(form)||form.dataset.disclosureVersion!==privacy.disclosure.version)return;
       const draft=privacyDraft||{version:privacy.disclosure.version,ai:privacy.ai_processing,voice:privacy.voice_transcription,editedAi:false,editedVoice:false};
+      if(node.name==='chat_model')draft.model=node.value;
       if(node.name==='ai'){draft.ai=node.checked;draft.editedAi=node.checked!==privacy.ai_processing;}
       if(node.name==='voice'){draft.voice=node.checked;draft.editedVoice=node.checked!==privacy.voice_transcription;}
       privacyDraft=draft;privacyReviewRequired=false;message='';
       const submit=form.querySelector('button[type=submit]');if(submit)submit.disabled=!privacyDirty();
       const dirty=form.querySelector('[data-privacy-dirty]');if(dirty)dirty.textContent=privacyDirty()?'Unsaved changes':'Changes apply to this account.';
       root.querySelector('.as-review-notice')?.remove();status('');
-    });
+    };
+    bind('[data-privacy-form] input','change',editPermission);
+    bind('[data-privacy-form] select','change',editPermission);
     bind('[data-privacy-form]','submit',(event,form)=>{
       event.preventDefault();if(!privacy||busy||privacyLoading||!privacyDirty()||!form.isConnected||!root.contains(form)||form.dataset.disclosureVersion!==privacy.disclosure.version)return;
-      const body={ai_processing:privacyDraft.ai,voice_transcription:privacyDraft.voice,disclosure_version:privacyDraft.version};
+      const body={...(privacyDraft.model?{chat_model:privacyDraft.model,previous_chat_model:privacy.chat_model}:{}),ai_processing:privacyDraft.ai,voice_transcription:privacyDraft.voice,disclosure_version:privacyDraft.version};
       return act(async token=>{
         try{
           const next=validatePrivacy(await call('/privacy',{method:'PUT',body},token),identity.userId);
           if(next.disclosure.version!==body.disclosure_version){privacy=next;privacyDraft={version:next.disclosure.version,ai:next.ai_processing,voice:next.voice_transcription,editedAi:false,editedVoice:false};privacyReviewRequired=true;status('');return;}
-          if(next.ai_processing!==body.ai_processing||next.voice_transcription!==body.voice_transcription)throw new Error('The service returned different processing permissions. Review your choices and try again.');
+          if((body.chat_model&&next.chat_model!==body.chat_model)||next.ai_processing!==body.ai_processing||next.voice_transcription!==body.voice_transcription)throw new Error('The service returned different processing permissions. Review your choices and try again.');
           privacy=next;privacyDraft={version:next.disclosure.version,ai:next.ai_processing,voice:next.voice_transcription,editedAi:false,editedVoice:false};privacyReviewRequired=false;
           status('Processing permissions saved. No records were sent by this change.');
         }catch(error){

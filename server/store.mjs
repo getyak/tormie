@@ -897,7 +897,12 @@ export class Store {
   #insertMessage(user, input, role, reply, { includeInspectedRange = false } = {}) {
     const text = input.text ?? ''; if (typeof text !== 'string' || Buffer.byteLength(text) > 256000 || (!text.trim() && !input.sources?.length)) fail(400, 'invalid_message', 'A message needs bounded text or a reference.');
     const conversation = this.conversation(user, input.conversation_id); const sources = this.validateSources(user, input.sources, { includeInspectedRange });
-    const id = input.id ? validateID(input.id) : randomUUID(); const created_at = now();
+    const id = input.id ? validateID(input.id) : randomUUID();
+    // All clients and cursors order by (created_at, id). Random UUIDs cannot
+    // break ties in acceptance order, so advance the conversation clock on collision.
+    const last = this.db.prepare('SELECT created_at FROM messages WHERE user_id=? AND conversation_id=? ORDER BY created_at DESC,id DESC LIMIT 1').get(user, conversation.id);
+    const wallTime = now();
+    const created_at = last?.created_at >= wallTime ? new Date(Date.parse(last.created_at) + 1).toISOString() : wallTime;
     this.db.prepare('INSERT INTO messages VALUES(?,?,?,?,?,?,?,?)').run(id, user, conversation.id, role, text, json(sources), created_at, 'complete');
     if(role==='assistant'&&typeof input.agent_id==='string'&&typeof input.agent_name==='string'&&input.agent_name.trim()&&Buffer.byteLength(input.agent_name)<=120) {
       if(input.agent_id!=='tormie')validateID(input.agent_id);

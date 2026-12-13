@@ -45,6 +45,8 @@ export class DshSessions {
     const key=[row.user_id,row.conversation_id];
     const policy=sha(JSON.stringify([DSH_VERSION,model,...(input.terminal_read_tools ? ['terminal-read',input.tool_session_hash] : []),...policyFields.map(field=>input[field])]));
     const saved=this.db.prepare('SELECT * FROM dsh_checkpoints WHERE user_id=? AND conversation_id=?').get(...key);
+    if(input.goal?.generation && (saved?.generation!==input.goal.generation || saved.policy!==policy))
+      throw new Fault(409,'context_revision_conflict','Goal evidence changed. Start a new goal.');
     if(saved?.snapshot && saved.policy===policy && previous?.role==='assistant' && saved.message_id===previous.id){
       const evidence=eligible(previous);
       if(evidence)return {key,generation:saved.generation,evidence,

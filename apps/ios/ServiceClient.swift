@@ -1703,8 +1703,10 @@ extension ServiceClient {
 
 // Account permissions are server-owned and bound to the displayed disclosure.
 struct ProcessingPrivacy: Decodable, Sendable {
+  struct ChatModel: Decodable, Sendable, Identifiable { let id: String; let label: String }
+  var chatModel: String? = nil
   struct Disclosure: Decodable, Sendable {
-    struct Provider: Decodable, Sendable { var provider: String; var model: String?; var description: String }
+    struct Provider: Decodable, Sendable { var provider: String; var model: String?; var description: String; var chatModels: [ChatModel]? = nil }
     var version: String; var ai: Provider; var voice: Provider; var terms: String; var policyUrl: String
   }
   var userId: UUID; var aiProcessing: Bool; var voiceTranscription: Bool; var disclosure: Disclosure
@@ -1715,8 +1717,10 @@ extension ServiceClient {
     let response: ProcessingPrivacy = try await request("privacy", timeout:15)
     guard let expectedUserID else { throw WorkspaceError.invalidResponse }; try response.validate(owner:expectedUserID); return response
   }
-  func updateProcessingPrivacy(ai: Bool, voice: Bool, disclosureVersion: String) async throws -> ProcessingPrivacy {
-    let response: ProcessingPrivacy = try await request("privacy", method:"PUT", body:json(["ai_processing":ai,"voice_transcription":voice,"disclosure_version":disclosureVersion]), timeout:15)
+  func updateProcessingPrivacy(ai: Bool, voice: Bool, disclosureVersion: String, model: String? = nil, previous: String? = nil) async throws -> ProcessingPrivacy {
+    var body: [String: Any] = ["ai_processing":ai,"voice_transcription":voice,"disclosure_version":disclosureVersion]
+    if let model, let previous { body["chat_model"] = model; body["previous_chat_model"] = previous }
+    let response: ProcessingPrivacy = try await request("privacy", method:"PUT", body:json(body), timeout:15)
     guard let expectedUserID else { throw WorkspaceError.invalidResponse }; try response.validate(owner:expectedUserID); return response
   }
   func deleteAccount(confirmation: String) async throws {

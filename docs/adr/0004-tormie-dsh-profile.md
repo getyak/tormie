@@ -1,6 +1,6 @@
 # Tormie DSH profile
 
-Decision, 2026-12-13. Applies to hosted built-in Tormie, not external Mac agents or the legacy provider path. The pinned SDK is 0.2.1-rc.2. Review the [official catalog](https://deepseek-harness.github.io/deepseek-harness/reference/config-catalog) against the installed version before any upgrade.
+Decision, 2026-12-13. Applies to hosted built-in Tormie, not external Mac agents or the legacy provider path. The pinned SDK is 0.3.0-rc.1. Review the [official catalog](https://deepseek-harness.github.io/deepseek-harness/reference/config-catalog) against the installed version before any upgrade.
 
 ## Composition
 
@@ -30,6 +30,14 @@ The existing account editor, portable package format and pinned grants remain th
 
 Load versioned text resources through the broker. The native loader cannot execute scripts or grant tools. Tormie checks current authority and records portable Skill hashes. Existing external hosts and non-DSH engines keep their portable API; they do not run this plugin stack.
 
+## Hosted goals
+
+For example, send `/goal Check the June itinerary against these notes and have a reviewer verify the dates.` in interactive Tormie chat. The original message anchors the goal. Each run stores its plan, draft, questions, answers, reviewer results and up to 64 timestamped activity events. Only event kinds and times enter the activity view. The service allows two automatic continuations for unfinished plans, four question batches and two isolated reviews within the shared model step budget.
+
+A question releases the worker and clears the execution lease. The run holds its position in the conversation until the originating login answers, skips or the owner cancels. A new worker reconstructs the turn from the original, progress and existing receipts. If the checkpoint generation or scope changes, the service stops before another model request. An interrupted dispatch still goes through normal reconciliation.
+
+The reviewer receives only the supplied excerpt (up to 12,000 characters). It has one request, up to 768 output tokens, no tools and no shared session. Cancellation propagates from the parent. The main Agent must check any findings against admitted evidence.
+
 ## Not enabled
 
 | Plugin | Reason |
@@ -46,4 +54,7 @@ Load versioned text resources through the broker. The native loader cannot execu
 
 ## Acceptance
 
-Use synthetic records and the real pinned SDK with a mock provider. Set `TORMIE_EVAL_DSH_NODE`, `TORMIE_EVAL_DSH_BIN` and `TORMIE_EVAL_DSH_ARTIFACT` before running `node --test --test-concurrency=1 tests/server/dsh*.test.mjs`. Also run the conversation browser tests. Verify Linux isolation on Linux and provider behavior separately before rollout.
+Use synthetic records and the real pinned SDK with a mock provider. Set `TORMIE_EVAL_DSH_NODE`, `TORMIE_EVAL_DSH_BIN` and `TORMIE_EVAL_DSH_ARTIFACT` before running `npm run eval:harness`. Also run the conversation browser tests. Verify Linux isolation on Linux and provider behavior separately before rollout.
+
+
+For an optional paid model check, provide the same paths and a DeepSeek key via the environment, then run `TORMIE_EVAL_LIVE=1 node scripts/eval-goal-live.mjs`. It creates a disposable synthetic workspace and checks the active train, cancelled time, plan and independent review. It prints only pass flags, elapsed time and request count. This single scenario cannot establish general accuracy.

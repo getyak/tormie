@@ -1811,3 +1811,6 @@
 .chat-mcp-review input[type=checkbox] { margin-inline: 8px; }
 .chat-mcp-review :is(button,a) { display: inline-block; margin: 4px 8px 4px 0; padding: 8px 12px; border-radius: 10px; cursor: pointer; }
 .chat-mcp-review section button:first-of-type { background: #365e4b; color: white; }
+.message .dsh-goal { margin: 8px 0; font-size: .875em; line-height: 1.6; overflow-wrap: anywhere; }
+.message .dsh-goal summary { cursor: pointer; font-weight: 500; }
+.message .dsh-goal > div { font-variant-numeric: tabular-nums; padding-inline-start: 1em; }

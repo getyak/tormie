@@ -1,3 +1,4 @@
+import {openAIStream} from './openai-dsh.mjs';
 import {ActionPermissions} from './action-permissions.mjs';
 import { createAiTracing } from './ai-tracing.mjs';
 import {prepareGroundedReply} from './note-grounding.mjs';
@@ -21,7 +22,8 @@ import {DSH_CONTEXT_WINDOW,observeDshResponse, runDsh} from './dsh-runtime.mjs';
 import {dshContextWireBytes} from './dsh-prompt.mjs';
 import {DshSessions,nativeConversation} from './dsh-sessions.mjs';
 import {dshSkills,skillResourceTool} from './dsh-skills.mjs';
-import {DshInteractions} from './dsh-interactions.mjs';
+import {goalTimeout,newGoal,record,goalView,checkpointGoal,delegateTool,prepareGoal,review} from './dsh-goals.mjs';
+import {DshInteractions,normalize} from './dsh-interactions.mjs';
 import {calendarCoverageNotice, calendarPartialAnswer, extractScopedPassages, prepareScopedNotes, readCalendarNotePages} from './scoped-notes-analysis.mjs';
 import {RunWorkspaceTools} from './run-workspace-tools.mjs';
 import { RunFailure, failure } from './run-failure.mjs';
@@ -51,7 +53,7 @@ function publicRun(row) {
   const workspace_manifest = workspace && { agent_id: workspace.agent_id, revision: workspace.revision,
     instruction_revision: workspace.instruction_revision, purpose: workspace.purpose, files: workspace.files };
   const reviews=input.tool_state?.setup_receipts?.filter(item=>item.name==='tormie_connection_propose'&&item.request_id).map(item=>item.request_id);
-  return { ...(reviews?.length&&row.status==='complete'?{connection_reviews:[...new Set(reviews)]}:{}),trigger_message_id:input.message_id??null,retry_of:input.retry_of??null,can_retry:canRetryConversation(row,input), ...(input.harness?{harness:input.harness}:{}), grounding:input.note_grounding_receipt || null,...(input.context_mode?{context_mode:input.context_mode}:{}),...(input.scoped_analysis?{analysis_coverage:input.scoped_analysis.coverage}:{}),agent_name:input.agent_name||null,...(input.context_requires_space?{context_requires_space:true}:{}),...(workspace_manifest?{workspace_manifest}:{}),context_revision:admittedRunContextRevision(input)??null,memory_space_version:input.memory_space_version??null,history_sources:row.status==='complete'?(input.history_sources||[]):[],conversation_sources:input.conversation_sources||[],memory_manifest:input.memory_manifest||[],memory_sources:input.memory_sources || [], agent_id:input.agent_id||'tormie',space_version:input.space_version ?? null, id: row.id, conversation_id: row.conversation_id, kind: row.kind, status: row.status, attempt: row.attempt, error: row.error ? JSON.parse(row.error) : null, message_id: row.message_id, partial_text: row.partial_text || '', tool_requests: publicToolRequests(input), metrics: JSON.parse(row.metrics), created_at: row.created_at, updated_at: row.updated_at };
+  return { ...(input.activity?{activity:input.activity.events}:{}), ...(input.goal?{goal:goalView(input.goal,row.status)}:{}), ...(reviews?.length&&row.status==='complete'?{connection_reviews:[...new Set(reviews)]}:{}),trigger_message_id:input.message_id??null,retry_of:input.retry_of??null,can_retry:canRetryConversation(row,input), ...(input.harness?{harness:input.harness}:{}), grounding:input.note_grounding_receipt || null,...(input.context_mode?{context_mode:input.context_mode}:{}),...(input.scoped_analysis?{analysis_coverage:input.scoped_analysis.coverage}:{}),agent_name:input.agent_name||null,...(input.context_requires_space?{context_requires_space:true}:{}),...(workspace_manifest?{workspace_manifest}:{}),context_revision:admittedRunContextRevision(input)??null,memory_space_version:input.memory_space_version??null,history_sources:row.status==='complete'?(input.history_sources||[]):[],conversation_sources:input.conversation_sources||[],memory_manifest:input.memory_manifest||[],memory_sources:input.memory_sources || [], agent_id:input.agent_id||'tormie',space_version:input.space_version ?? null, id: row.id, conversation_id: row.conversation_id, kind: row.kind, status: row.status, attempt: row.attempt, error: row.error ? JSON.parse(row.error) : null, message_id: row.message_id, partial_text: row.partial_text || '', tool_requests: publicToolRequests(input), metrics: JSON.parse(row.metrics), created_at: row.created_at, updated_at: row.updated_at };
 }
 export class RunService {
   interactions=new DshInteractions();
@@ -176,8 +178,12 @@ export class RunService {
     input.agent_name = responder.name;
     if (this.config.ai?.dsh && agent_id === 'tormie' &&
       ['conversation', 'feedback'].includes(kind)) input.execution_engine = 'dsh';
+    if(input.execution_engine==='dsh' && this.config.chat)
+      input.chat_model=this.store.privacy.chatModel(user);
     if(input.execution_engine==='dsh' && dshClient && !messageOnly){
       input.dsh_interactive=dshClient.interactive===true && tools_authorized && !!tool_session_hash;
+      if(input.dsh_interactive && dshClient.goal && kind==='conversation' && !terminal_read_tools)
+        input.goal=newGoal();
       if(typeof dshClient.timeZone==='string' && dshClient.timeZone.length<=80){
         try{input.dsh_timezone=new Intl.DateTimeFormat('en',{timeZone:dshClient.timeZone}).resolvedOptions().timeZone;}
         catch{input.dsh_timezone='UTC';}
@@ -366,6 +372,7 @@ export class RunService {
     this.store.transaction(() => {
       for (const row of this.store.db.prepare("SELECT * FROM runs WHERE status IN ('running','pending')").all()) {
         const input = JSON.parse(row.input);
+        if(input.goal?.question && !row.lease)continue;
         const interrupted=reconcileToolDispatch(this,row,input);
         if (interrupted) {
           this.store.db.prepare("UPDATE runs SET input=?,status='failed',lease=NULL,error=?,updated_at=? WHERE id=?").run(json(input),json(interrupted),now(),row.id);
@@ -451,6 +458,12 @@ export class RunService {
     return !input.note_research_scope && this.config.ai.tool_namespaces===true && input.tools_authorized===true &&
       input.space_sources_authorized===true && Number.isInteger(input.space_version) &&
       input.capability_manifest?.mode!=='none';
+  }
+  chatRoute(input) {
+    if(!input.chat_model)return;
+    const route=this.config.chat?.models.find(m=>m.id===input.chat_model);
+    if(!route)throw failure('provider_configuration','The selected chat model is unavailable.');
+    return route;
   }
   inputBudget(input) {
     if(nativeConversation(input))return MAX_REQUEST_BYTES;
@@ -680,7 +693,7 @@ export class RunService {
       let recent=this.store.db.prepare(ordered+(native?' LIMIT 2':' LIMIT 20')).all(...scope.args).reverse();
       if(native && recent.at(-1)?.id===input.message_id){
         this.dshSessions??=new DshSessions(this.store.db);
-        session=this.dshSessions.open(row,input,this.config.ai.model,recent.at(-2),message=>this.eligibleHistory(row,input,message));
+        session=this.dshSessions.open(row,input,this.chatRoute(input)?.model??this.config.ai.model,recent.at(-2),message=>this.eligibleHistory(row,input,message));
         if(session.checkpoint)recent=recent.slice(-1);
       }
       if(native && !session?.checkpoint)recent=this.store.db.prepare(ordered).all(...scope.args).reverse();
@@ -899,13 +912,13 @@ export class RunService {
   async execute(row, controller) {
     const began = Date.now(); const input = JSON.parse(row.input);
     const metrics = { attempt: row.attempt, started_at: now(), queued_ms: Math.max(0, began - Date.parse(row.created_at)), first_token_ms: null };
-    let timer, finishModel, modelStarted, modelHttpStatus, firstTokenMs;
+    let timer, goalDeadline, finishModel, modelStarted, modelHttpStatus, firstTokenMs;
     const startModel = (body, round) => {
       if (!this.tracing) return;
       modelStarted = performance.now();
       modelHttpStatus = firstTokenMs = undefined;
       const finish = this.tracing.generation(row, {
-        model: this.config.ai.model, round, inputBytes: Buffer.byteLength(body), maxTokens: metrics.output_token_limit,
+        model: this.chatRoute(input)?.model??this.config.ai.model, round, inputBytes: Buffer.byteLength(body), maxTokens: metrics.output_token_limit,
       });
       finishModel = (outcome, usage = {}, calls) => {
         finish({ outcome, calls, firstTokenMs, httpStatus: modelHttpStatus,
@@ -937,6 +950,8 @@ export class RunService {
         toolRuntime.authorize();
         toolRuntime.imageParts = await readTurnImages(this, row, input, toolRuntime.imageRead.arguments);
       }
+      const route=this.chatRoute(input);
+      const runtime=route?{...this.config.ai.dsh,contextWindow:route.contextWindow}:this.config.ai.dsh;
       const productionDsh = input.execution_engine === 'dsh';
       metrics.execution_engine = productionDsh ? 'dsh' : 'legacy';
       if (productionDsh && !this.config.ai.dsh)
@@ -1023,24 +1038,34 @@ export class RunService {
       const endpoint = new URL(this.config.ai.base_url.replace(/\/$/, '') + '/chat/completions');
       if (endpoint.protocol !== 'https:' && !['127.0.0.1', 'localhost', '[::1]'].includes(endpoint.hostname)) throw failure('provider_configuration', 'A remote model provider requires HTTPS.');
       if (endpoint.username || endpoint.password || endpoint.search || endpoint.hash) throw failure('provider_configuration', 'The model endpoint configuration is invalid.');
-      timer = setTimeout(() => controller.abort('timeout'), this.config.ai.timeout_ms || 45000);
+      const timeoutMs=this.config.ai.timeout_ms || 45000;
+      if(input.goal)goalDeadline=goalTimeout(controller,timeoutMs);
+      else timer=setTimeout(()=>controller.abort('timeout'),timeoutMs);
+      const progress=()=>goalDeadline?.progress();
       const dispatch = (body, round, idempotencyKey, { protocol, signal = controller.signal, reaction } = {}) => {
+        progress();
         startModel(body, round);
-        return requestModel({
+        const options={
           fetchImpl: (url, options) => this.fetch(url, options), endpoint: endpoint.href, key: this.config.ai.key,
           body, idempotencyKey, signal, protocol, reaction
-        }, status => { modelHttpStatus = status; });
+        };
+        const status = code => { modelHttpStatus = code; };
+        if(protocol==='anthropic' && route?.protocol==='openai-responses')
+          return openAIStream(route,options,status);
+        return requestModel(options,status);
       };
       let text;
       if (productionDsh) {
         const session=context.session;
         metrics.dsh_resumed=!!session?.checkpoint;
-        metrics.dsh_context_window=DSH_CONTEXT_WINDOW;
+        metrics.dsh_context_window=route?.contextWindow??DSH_CONTEXT_WINDOW;
+        if(route)metrics.chat_model=route.model;
+        if(route?.maxOutput)metrics.output_token_limit=route.maxOutput;
         const authorize = () => {
           controller.signal.throwIfAborted();
           if (!this.current(row)) throw failure('aborted', 'The run was interrupted.');
           this.store.privacy?.requireRun(row.user_id, input);
-          if(session?.checkpoint)this.dshSessions.check(session);
+          if(session?.checkpoint || input.goal)this.dshSessions.check(session);
           this.sources(row, input);
           toolRuntime?.authorize();
           toolRuntime?.validateEvidence();
@@ -1060,25 +1085,68 @@ export class RunService {
         const stopWorker = new AbortController();
         const skills=dshSkills(toolRuntime,context.spaceSkills);
         const interactive=!!(session && input.dsh_interactive && toolRuntime && !toolRuntime.readsOnly());
+        const goal=input.goal;
+        const activity=goal || (interactive ? input.activity??={events:[]} : null);
+        if(activity && !goal)record(activity,'started');
+        if(goal){
+          if(!interactive)throw failure('goal_unavailable','Interactive tools are required for this goal.');
+          goal.generation=session.generation;
+          prepareGoal(goal,context.messages);
+          dshTools.push(delegateTool);
+          toolRuntime.persist();
+        }
         if(skills.some(skill=>skill.hasResources))dshTools.push(skillResourceTool);
         if(interactive)context.messages[0].content+='\nUse ask_user_question only for missing information. An answer, skip or timeout never approves an action. Never ask for credentials. If no answer arrives, state what remains unknown.';
         const profile={
           skills,plans:!!session,timeZone:input.dsh_timezone || (input.workspace_selection && this.workspace?.current(row.user_id,input.agent_id,{paths:[],metadataOnly:true})?.settings?.timezone) || 'UTC',
-          onTodos:todos=>this.interactions.plan(row,todos),
+          onTodos:todos=>{
+            if(!this.current(row))return;
+            this.interactions.plan(row,todos);
+            if(activity && this.interactions.plans.has(row.id)){
+              if(goal)goal.todos=this.interactions.plans.get(row.id);
+              record(activity,'plan_updated');
+              toolRuntime.persist();
+            }
+          },
           ask:interactive?async(questions,signal)=>{
+            if(goal){
+              const batch=normalize(questions);
+              if(!batch || goal.answers.length>=4)return {answers:[]};
+              authorize();
+              goal.question={id:randomUUID(),questions:batch};
+              record(goal,'waiting_for_answer');
+              checkpointGoal(this,row,input,true);
+              stopWorker.abort('waiting');
+              return {answers:[]};
+            }
             if(this.interactions.waiting.has(row.id))return {answers:[]};
             clearTimeout(timer);
-            try{return await this.interactions.ask(row,input.tool_session_hash,questions,signal);}
+            record(activity,'waiting_for_answer');
+            toolRuntime.persist();
+            try{
+              const batch=await this.interactions.ask(row,input.tool_session_hash,questions,signal);
+              record(activity,batch.answers.some(item=>item.custom || item.selected.length)?'answered':'skipped');
+              return batch;
+            }
             finally{timer=setTimeout(()=>controller.abort('timeout'),this.config.ai.timeout_ms||45000);}
           }:undefined
         };
         const result = await runDsh({
           profile,
-          runtime: this.config.ai.dsh, context: context.messages, model: this.config.ai.model, tools: dshTools,
+          goalAttempt:!!goal, runtime, context: context.messages, model: route?.model??this.config.ai.model, tools: dshTools,
           signal: AbortSignal.any([controller.signal, stopWorker.signal]), checkpoint:session?.checkpoint,persist:!!session,
           maxTokens: metrics.output_token_limit, maxRequests: toolRuntime?.maxTurns() ?? (session ? 8 : toolTurn ? 2 : 1),
           authorize,
           invoke: async (name, args, signal) => {
+            progress();
+            if(goal && name===delegateTool.name){
+              return review({goal,material:args.material,tools:toolRuntime,authorize,signal,
+                runtime,model:route?.model??this.config.ai.model,
+                dispatch:(body,signal,round)=>{
+                  metrics.provider_requests=round;
+                  return dispatch(encodeModelRequest(body),round,`${row.id}:${row.attempt}:review:${round}`,{protocol:'anthropic',signal});
+                }});
+            }
             if(name===skillResourceTool.name){
               const skill=skills.find(item=>item.name===args.name);
               if(!skill)fail(403,'skill_not_selected','Select the Skill before reading its resources.');
@@ -1094,7 +1162,10 @@ export class RunService {
               return { status: 'prepared_for_atomic_reply_commit' };
             }
             try {
+              if(activity)record(activity,'tool_requested');
               const reply = await toolRuntime.invokeDshTool(name, args, signal);
+              if(reply?.status==='complete')progress();
+              if(activity && reply?.status==='complete')record(activity,'tool_complete');
               if (!this.current(row)) stopWorker.abort('waiting');
               return reply;
             } catch (error) {
@@ -1106,6 +1177,7 @@ export class RunService {
           },
           dispatch: async (body, signal, compacting) => {
             if(compacting){
+              if(activity)record(activity,'compacted');
               metrics.dsh_compactions=(metrics.dsh_compactions||0)+1;
               return dispatch(encodeModelRequest(body), 'compaction', `${row.id}:${row.attempt}:compact:${metrics.dsh_compactions}`, {protocol:'anthropic',signal});
             }
@@ -1128,6 +1200,7 @@ export class RunService {
             let visible = '', lastFlush = 0;
             const usage = {};
             return observeDshResponse(upstream, event => {
+              if(event.type==='content_block_delta')progress();
               if (event.type === 'content_block_delta' && event.delta?.type === 'text_delta') {
                 const fragment = event.delta.text;
                 if (typeof fragment !== 'string') return;
@@ -1162,6 +1235,20 @@ export class RunService {
         if (!result || !this.current(row)) return;
         authorize();
         text = result.text;
+        if(goal){
+          const unfinished=goal.todos.some(todo=>todo.status!=='completed');
+          if(unfinished && goal.continuations<2 && toolRuntime.state.model_turns<toolRuntime.maxTurns()){
+            goal.continuations++;
+            goal.draft=text.slice(0,8000);
+            record(goal,'continued');
+            checkpointGoal(this,row,input,false);
+            return;
+          }
+          delete goal.draft;
+          goal.outcome=unfinished?'incomplete':goal.todos.length?'completed':'unverified';
+          record(goal,goal.outcome);
+        }
+        if(activity && !goal)record(activity,'reply_ready');
         if(session)session.next=result.checkpoint;
         if (Buffer.byteLength(text) > (row.kind === 'feedback' ? 1200 : MAX_OUTPUT_BYTES))
           throw failure('provider_output_limit', 'The reply exceeded the supported output size.');
@@ -1303,7 +1390,7 @@ export class RunService {
       this.failed(row, safe, metrics);
     } finally {
       this.interactions.close(row);
-      clearTimeout(timer);
+      clearTimeout(timer);goalDeadline?.close();
       finishModel?.(controller.signal.aborted ? controller.signal.reason === 'timeout' ? 'timeout' : 'cancelled' : 'failed');
       if (this.tracing && !this.closed) {
         const current = this.store.db.prepare('SELECT status FROM runs WHERE id=?').get(row.id);

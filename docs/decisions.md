@@ -1,5 +1,15 @@
 # Decisions
 
+## 2026-12-13 — Configurable hosted chat models
+
+Keep DSH in charge of sessions, tool authorizations, compaction and goals. The broker can translate its Messages stream into the OpenAI Responses API and back. Only the service has provider credentials. An enabled deployment defaults new choices to the rolling GPT-6.2 Sol alias. The model catalog lives in server/chat-models.mjs. New providers need a broker adapter, matching disclosure and tests. Never switch providers automatically on failure.
+
+Ordinary chat retains eligible history up to the transport safety limit. Sol exposes a 1,050,000-token context with at most 922,000 input and 128,000 output tokens. Provider overflow triggers DSH compaction. Permissions, evidence scope, brief capture feedback and wire limits still apply. The selected model participates in the checkpoint hash. A change stops active runs and future turns can reconstruct eligible history from original messages.
+
+## 2026-12-13 — Bounded goals and independent review
+
+The hosted SDK pin moves to 0.3.0-rc.1. A version change invalidates checkpoint reuse. Tormie owns the goal, session permissions, receipts and retry limits. A signed-in user starts one goal with `/goal` followed by a request in interactive built-in chat. Completion describes the model's checklist. Only tool receipts establish effects. See the [hosted profile](adr/0004-tormie-dsh-profile.md).
+
 ## 2026-12-13 — Native DSH conversation continuity
 
 For ordinary built-in Tormie chat, including card conversations, one account and conversation own one resumable DSH session. A worker still runs in a new sandbox for each attempt. Its private JSONL log is staged from the last committed checkpoint and saved as a compressed SQLite blob in the same transaction as the next assistant reply. Failed, cancelled and paused attempts cannot publish a partial turn. An approval resumes from the last completed session plus Tormie's durable tool receipts. Tormie remains responsible for every authorization and write.

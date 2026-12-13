@@ -90,7 +90,10 @@ function workerTransport(child, signal, sessionID, setCompacting,onTodos){
     }
     if(frame.method!=='session.event' || frame.params?.sessionId!==sessionID)return;
     const event=frame.params.event;
-    if(event?.type==='todo/write')onTodos?.(event.data.todos);
+    if(event?.type==='todo/write'){
+      try{onTodos?.(event.data?.todos);}
+      catch{stop();child.kill('SIGKILL');return;}
+    }
     if(event?.type==='compaction/start')setCompacting(true);
     if(event?.type==='compaction/end')setCompacting(false);
     if(event?.type==='assistant/message')
@@ -114,11 +117,13 @@ function workerTransport(child, signal, sessionID, setCompacting,onTodos){
   };
 }
 
+export const GOAL_ATTEMPT_MS = 300_000;
+
 /** One isolated SDK session. Tormie owns all provider requests and tool decisions. */
-export async function runDsh({runtime, context, model, tools, invoke, authorize, dispatch, signal, checkpoint, persist = false, maxTokens, maxRequests = 12, profile={}}){
+export async function runDsh({runtime, context, model, tools, invoke, authorize, dispatch, signal, checkpoint, persist = false, maxTokens, maxRequests = 12, profile={}, goalAttempt=false}){
   const linux = process.platform === 'linux';
   if(!linux && process.platform!=='darwin')throw new Fault(503,'dsh_platform','The isolated DSH worker is unavailable on this platform.');
-  signal=AbortSignal.any([signal,AbortSignal.timeout(120000)]);
+  signal=AbortSignal.any([signal,AbortSignal.timeout(goalAttempt ? GOAL_ATTEMPT_MS : 120000)]);
   const [node,bin,artifact]=await Promise.all([realpath(runtime.node),realpath(runtime.bin),realpath(runtime.artifact)]);
   const manifest=JSON.parse(await readFile(join(dirname(dirname(bin)),'package.json'),'utf8'));
   if(manifest.name!=='@deepseek-ai/dsh' || manifest.version!==(runtime.version ?? DSH_VERSION))
@@ -142,7 +147,16 @@ export async function runDsh({runtime, context, model, tools, invoke, authorize,
         authorize();
         let value;
         if(request.url==='/catalog')value=(profile.skills||[]).map(({name,description})=>({name,description}));
-        else if(request.url==='/question' && profile.ask)value=await profile.ask(data.questions,signal);
+        else if(request.url==='/question' && profile.ask){
+          // Never park a lease in the middle of an admitted operation.
+          const pending=toolQueue.then(()=>{
+            signal.throwIfAborted();
+            authorize();
+            return profile.ask(data.questions,signal);
+          });
+          toolQueue=pending.catch(()=>{});
+          value=await pending;
+        }
         else {
           const skill=request.url==='/skill' && profile.skills?.find(item=>item.name===data.name);
           if(!skill){response.writeHead(403).end();return;}
@@ -246,7 +260,7 @@ export async function runDsh({runtime, context, model, tools, invoke, authorize,
     await writeFile(patch,JSON.stringify([
       ...deniedPlugins.map(id=>({id,disabled:!(resources&&id==='mcp-resources')})),
       {id:'compaction-basic',disabled:false,config:{auto:true,maxTokens:summaryTokens}},
-      {id:'llm-deepseek',config:{baseURL:base,apiKeyEnv:'DEEPSEEK_API_KEY',defaultContextWindow:DSH_CONTEXT_WINDOW}},
+      {id:'llm-deepseek',config:{baseURL:base,apiKeyEnv:'DEEPSEEK_API_KEY',defaultContextWindow:runtime.contextWindow??DSH_CONTEXT_WINDOW}},
       {insert:[...selected.plugins,...groups.map(({serverName})=>({id:'mcp-'+serverName,name:'@deepseek-ai/dsh-mcp-client',config:{
         serverName,transport:'streamable-http',url:base+'/mcp/'+serverName,
         headers:{Authorization:'Bearer '+brokerKey},failOnStartupError:true,reconnect:{enabled:false}
@@ -260,7 +274,7 @@ export async function runDsh({runtime, context, model, tools, invoke, authorize,
     child=spawn(command,args,{
       cwd:directory,stdio:['pipe','pipe','ignore'],
       env:{PATH:namespace ? '/runtime' : '/usr/bin:/bin',HOME:inside,DSH_HOME:inside,TMPDIR:inside,
-        DSH_SYSTEM_PROMPT:context[0].content,DEEPSEEK_API_KEY:modelKey}
+        TZ:profile.timeZone || 'UTC',DSH_SYSTEM_PROMPT:context[0].content,DEEPSEEK_API_KEY:modelKey}
     });
     closed=once(child,'close').catch(()=>{});
     const worker=workerTransport(child,signal,sessionID,value=>{compacting=value;},profile.onTodos);

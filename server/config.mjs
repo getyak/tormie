@@ -1,8 +1,9 @@
+import {chatModels} from './chat-models.mjs';
 import { nangoConfiguration } from './nango.mjs';
 import { accessSync, constants, existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 
-export const DSH_VERSION = '0.2.1-rc.2';
+export const DSH_VERSION = '0.3.0-rc.1';
 
 // Parse configuration as data. Do not source shell files or replace PATH from a shared .env.
 export function environment(path = resolve('.env'), override = process.env) {
@@ -83,6 +84,7 @@ export function configuration(values = environment()) {
     }
   }
   return {
+    chat: chatModels(values,{...ai,dsh}),
     default_tormie_note_access: !/^(0|false)$/i.test(values.TORMIE_DEFAULT_TORMIE_NOTE_ACCESS || ''),
     agent_markdown_workspace: !/^(0|false)$/i.test(values.TORMIE_AGENT_MARKDOWN_WORKSPACE || ''),
     managed_mcp: managedMCP,

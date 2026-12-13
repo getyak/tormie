@@ -436,3 +436,36 @@
 @media (prefers-color-scheme:dark) {
  .unified-capability-page { --plugin-attention-ink:#f0cb8c; --plugin-attention:#3f3223; }
 }
+
+/* Keep selected versions above discovery, with both lists on one reading axis. */
+.unified-capability-settings :is(.skill-project,.skill-library) h3 {
+ margin:18px 0 6px; font-size:14px; line-height:1.4; overflow-wrap:anywhere;
+}
+.skill-library .unified-library-grid { grid-template-columns:minmax(0,1fr); gap:0; }
+.skill-library .unified-library-card {
+ border:0; border-top:1px solid var(--mac-line,#e4e8e1); border-radius:0; background:transparent;
+}
+.skill-library .unified-library-row { grid-template-columns:minmax(0,1fr) auto; padding-inline:0; }
+.skill-library .unified-app-mark { display:none; }
+.skill-library .unified-library-title p { margin-inline-start:22px; }
+.skill-suggestion {
+ display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center;
+ gap:2px 14px; padding:11px 0; border-top:1px solid var(--mac-line,#e4e8e1);
+ font-size:13px; line-height:1.45; overflow-wrap:anywhere;
+}
+.skill-suggestion strong { font-weight:600; }
+.unified-capability-settings .skill-suggestion p { margin:1px 0; font-size:12px; }
+.unified-capability-settings .skill-suggestion a {
+ grid-column:1; justify-self:start; font-size:11px; color:var(--mac-secondary,#596754);
+ text-underline-offset:2px;
+}
+.skill-suggestion small { grid-column:1; }
+.unified-capability-settings .skill-suggestion button {
+ grid-column:2; grid-row:1 / 4; padding:5px 12px; min-height:32px; font-size:12px;
+}
+.skill-actions > details { min-width:0; }
+.skill-suggestion .skill-added {
+ grid-column:2; grid-row:1 / 4; color:var(--mac-secondary,#596754); font-size:12px;
+}
+.skill-replace { grid-column:1 / -1; display:flex; align-items:center; flex-wrap:wrap; gap:6px; margin-top:6px; }
+.unified-app-footer[aria-hidden="true"] { min-height:29px; }

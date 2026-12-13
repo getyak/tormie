@@ -256,7 +256,8 @@ function assembleApplication({
       return session.user_id;
     },
   });
-  privacy.onRevoke = (user, { ai, voice }) => {
+  privacy.onRevoke = (user, { ai, voice, modelChanged }) => {
+    if(modelChanged && !ai) runs.cancelActiveForOwner(user);
     if (ai) {
       setupSuggestions.revoke(user);
       panels.revoke(user);
@@ -1204,6 +1205,7 @@ function assembleApplication({
           return [provenanceView(historySession,runs.get(user,row.id))];
         });
       }
+      if(historySession.kind==='session')result.server_time=date();
       return json(response,200,result);
     }
     if (['/messages', '/agent/run', '/messages/message-only'].includes(path) && method === 'POST') {
@@ -1359,7 +1361,7 @@ function assembleApplication({
         const signedIn=session.kind==='session';
         const canReadSources=signedIn||session.scopes.includes('records:read');
         const run=useAI?runs.insert(user,{
-          dshClient:{timeZone:input.context_timezone,interactive:signedIn&&!agentRoomBinding&&input.dsh_interactive===true},
+          dshClient:{goal:/^\/goal\s+\S/u.test(input.text||'')&&!input.note_research&&!input.writing_draft,timeZone:input.context_timezone,interactive:signedIn&&!agentRoomBinding&&input.dsh_interactive===true},
           kind:'conversation',agent_id:agent.id,conversation_id:conversation.id,message_id:message.id,accept_while_replying:acceptWhileReplying,
           ...(messageOnly?{context_mode:'message_only'}:{}),
           writing_draft:input.writing_draft,
@@ -1411,7 +1413,7 @@ function assembleApplication({
         sessionOnly(session);
         const answer=await data(request);
         privacy.requireRun(user,runInput);
-        runs.interactions.answer(runs.owned(user,id),session.hash,answer);
+        runs.interactions.answer(runs.owned(user,id),session.hash,answer,runs);
         return json(response,200,{accepted:true});
       }
       if (method === 'GET' && path === '/runs/'+id) {

@@ -22,7 +22,7 @@ export async function requestModel({ fetchImpl, endpoint, key, body, idempotency
     body, redirect: 'error', signal
   }), signal);
   onStatus(response.status);
-  if (response.ok || (anthropic && [400,413].includes(response.status))) return response;
+  if (response.ok || ((anthropic || protocol==='openai-responses') && [400,413].includes(response.status))) return response;
   const cleanup = response.body?.cancel().catch(() => {});
   if (anthropic) await cleanup;
   const retryable = response.status === 429 || response.status >= 500;
@@ -93,6 +93,13 @@ async function readBody(response, signal) {
   } finally { reader.cancel().catch(() => {}); }
 }
 async function readCompletionStream(response, signal, metrics, receive, didFinish) {
+  return readEvents(response,signal,value=>{
+    if (value.error || !Array.isArray(value.choices)) throw failure('provider_protocol','Invalid completion.');
+    usage(metrics,value.usage);
+    if(value.choices[0])receive(value.choices[0]);
+  },didFinish);
+}
+export async function readEvents(response,signal,onEvent,didFinish) {
   if (!response.body) throw failure('provider_protocol', 'The model response could not be read safely.');
   const reader = response.body.getReader(); const decoder = new TextDecoder('utf-8', { fatal: true });
   let pending = '', data = [], bytes = 0, done = false;
@@ -103,11 +110,7 @@ async function readCompletionStream(response, signal, metrics, receive, didFinis
     if (done) throw failure('provider_protocol', 'The model stream contained data after completion.');
     let value;
     try { value = JSON.parse(payload); } catch { throw failure('provider_protocol', 'The model stream could not be read safely.'); }
-    if (value.error || !Array.isArray(value.choices)) throw failure('provider_protocol', 'The model stream could not be read safely.');
-    usage(metrics, value.usage);
-    const choice = value.choices[0];
-    if (!choice) return;
-    receive(choice);
+    if(onEvent(value)===true)done=true;
   };
   const consume = line => {
     if (line === '') dispatch();

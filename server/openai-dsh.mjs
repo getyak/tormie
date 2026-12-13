@@ -1,0 +1,107 @@
+import {randomUUID} from 'node:crypto';
+import {encodeModelRequest,readEvents,requestModel} from './model-transport.mjs';
+import {failure} from './run-failure.mjs';
+
+function invalid() { throw failure('provider_protocol','Unsupported model content.'); }
+function blocks(content) {
+  return typeof content==='string' ? [{type:'text',text:content}] : content;
+}
+function text(content) {
+  return blocks(content).map(b=>b.type==='text'?b.text:invalid()).join('\n');
+}
+
+export function openAIRequest(body, route) {
+  const messages=[];
+  if(body.system) messages.push({role:'developer',content:text(body.system)});
+  for(const {role,content} of body.messages) {
+    const parts=[], calls=[];
+    for(const b of blocks(content)) {
+      switch(b.type) {
+        case 'text': parts.push({type:role==='assistant'?'output_text':'input_text',text:b.text}); break;
+        case 'image':
+          if(role!=='user'||b.source.type!=='base64') invalid();
+          parts.push({type:'input_image',detail:'auto',image_url:'data:'+b.source.media_type+';base64,'+b.source.data});
+          break;
+        case 'tool_use':
+          if(role!=='assistant') invalid();
+          calls.push({type:'function_call',call_id:b.id,name:b.name,arguments:JSON.stringify(b.input)});
+          break;
+        case 'tool_result':
+          messages.push({type:'function_call_output',call_id:b.tool_use_id,output:(b.is_error?'Error: ':'')+text(b.content??'')});
+          break;
+        case 'thinking': case 'redacted_thinking': break;
+        default: invalid();
+      }
+    }
+    if(parts.length)messages.push({role,content:parts});
+    messages.push(...calls);
+  }
+  const request={model:route.model,input:messages,store:false,stream:true,
+    reasoning:{effort:route.reasoningEffort},max_output_tokens:route.maxOutput};
+  if(body.tools?.length) {
+    request.tools=body.tools.map(t=>({type:'function',name:t.name,description:t.description,parameters:t.input_schema,strict:false}));
+    const choice=body.tool_choice;
+    if(choice) request.tool_choice=choice.type==='tool'?{type:'function',name:choice.name}:choice.type==='any'?'required':choice.type;
+    if(choice?.disable_parallel_tool_use) request.parallel_tool_calls=false;
+  }
+  return request;
+}
+
+// DSH consumes Messages SSE. Forward text immediately, assemble fragmented calls
+// before emitting them, and let DSH authorize and execute every tool as usual.
+export async function openAIStream(route, options, status) {
+  const body=JSON.parse(options.body);
+  const controller=new AbortController();
+  const signal=AbortSignal.any([controller.signal,options.signal]);
+  const response=await requestModel({...options,protocol:'openai-responses',key:route.key,endpoint:route.endpoint,
+    body:encodeModelRequest(openAIRequest(body,route)),signal},status);
+  if(!response.ok) {
+    const error=await response.json().catch(()=>null);
+    const overflow=error?.error?.code==='context_length_exceeded'||response.status===413;
+    return Response.json({type:'error',error:{type:'invalid_request_error',
+      message:overflow?'maximum context length exceeded':'Invalid model request'}},{status:400});
+  }
+  const encoder=new TextEncoder();
+  return new Response(new ReadableStream({
+    cancel(){controller.abort();},
+    async start(out){
+      const send=(type,data={})=>out.enqueue(encoder.encode('event: '+type+'\ndata: '+JSON.stringify({type,...data})+'\n\n'));
+      const usage={};
+      let index=0,writing=false;
+      send('message_start',{message:{id:randomUUID(),role:'assistant',type:'message',model:body.model,content:[],
+        stop_reason:null,stop_sequence:null,usage:{input_tokens:0,output_tokens:0}}});
+      let calls;
+      await readEvents(response,signal,event=>{
+        if(event.type==='response.completed'){
+          const result=event.response;
+          if(result.status!=='completed'||!Array.isArray(result.output))invalid();
+          Object.assign(usage,result.usage);
+          calls=result.output.filter(item=>item.type==='function_call');
+          if(calls.length>32)invalid();
+          return true;
+        }
+        if(['response.failed','response.incomplete','error'].includes(event.type))invalid();
+        if(!['response.output_text.delta','response.refusal.delta'].includes(event.type))return;
+        if(typeof event.delta!=='string')invalid();
+        if(!writing)send('content_block_start',{index,content_block:{type:'text',text:''}});
+        writing=true;
+        send('content_block_delta',{index,delta:{type:'text_delta',text:event.delta}});
+      },()=>!!calls);
+      if(writing)send('content_block_stop',{index:index++});
+      for(const call of calls){
+        const {name,arguments:args,call_id:id}=call;
+        if(!id||typeof args!=="string"||Buffer.byteLength(args)>12000||!body.tools?.some(t=>t.name===name))invalid();
+        const parsed=JSON.parse(args);
+        if(!parsed||typeof parsed!=='object'||Array.isArray(parsed))invalid();
+        send('content_block_start',{index,content_block:{type:'tool_use',id,name,input:{}}});
+        send('content_block_delta',{index,delta:{type:'input_json_delta',partial_json:args}});
+        send('content_block_stop',{index:index++});
+      }
+      if(!index)invalid();
+      send('message_delta',{delta:{stop_reason:calls.length?'tool_use':'end_turn',stop_sequence:null},
+        usage:{input_tokens:usage.input_tokens??0,output_tokens:usage.output_tokens??0}});
+      send('message_stop');
+      out.close();
+    }
+  }),{headers:{'content-type':'text/event-stream'}});
+}
