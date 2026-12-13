@@ -34,8 +34,10 @@ export function mountCompanion({slot, dialog, options, close, preferred}) {
     const drawer = !growing && frame.clientWidth < splitAt;
     const full = drawer && frame.clientWidth - preferred.width < 104;
     const size = growing ? width : full ? frame.clientWidth : drawer ? preferred.width : measure();
-    dialog.dataset.cardDiscussionLayout = drawer ? 'drawer' : 'split';
-    dialog.toggleAttribute('data-companion-full', full);
+    // Put the grid state on its owner. WKWebView can keep a stale :has()
+    // match after a pointer click removes a hovered descendant dialog.
+    frame.dataset.cardDiscussionLayout = drawer ? 'drawer' : 'split';
+    frame.toggleAttribute('data-companion-full', full);
     backdrop.hidden = !drawer;
     divider.hidden = drawer || growing;
     divider.setAttribute('aria-valuemax',String(limit()));
@@ -111,7 +113,7 @@ export function mountCompanion({slot, dialog, options, close, preferred}) {
           frame.style.setProperty('--companion-notes',originalWidth+'px');
         await resizeWindow(false);
       } else if (dialog.open && motion() && dialog.isConnected) {
-        const drawer = dialog.dataset.cardDiscussionLayout === 'drawer';
+        const drawer = frame.dataset.cardDiscussionLayout === 'drawer';
         const slide = dialog.animate([{opacity:1,transform:'none'},
           {opacity:0,transform:drawer?'translateX(100%)':'translateX(14px)'}],
           {duration:180,easing:'ease-in',fill:'forwards'});
@@ -123,6 +125,8 @@ export function mountCompanion({slot, dialog, options, close, preferred}) {
   function dispose() {
     if (disposed) return;
     disposed = true;
+    delete frame.dataset.cardDiscussionLayout;
+    delete frame.dataset.companionFull;
     if (!leaving && canGrow) void ready.then(()=>{ if (borrowed) void resizeWindow(false); });
     if (canGrow) options.holdSidebarDrawer?.(false);
     if (covered) notes.inert = false;
@@ -131,8 +135,6 @@ export function mountCompanion({slot, dialog, options, close, preferred}) {
     frame.style.removeProperty('--companion-width');
     frame.style.removeProperty('--companion-viewport');
     frame.style.removeProperty('--companion-notes');
-    delete dialog.dataset.cardDiscussionLayout;
-    delete dialog.dataset.companionFull;
   }
   return {layout, leave, dispose};
 }

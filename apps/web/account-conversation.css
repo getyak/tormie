@@ -1429,10 +1429,10 @@
 }
 .conversation-fields > .conversation-media .capture-media-originals:empty { display: none; }
 .conversation-fields > .conversation-media .capture-media-status { margin-block: 4px; }
-.card-discussion-pane[data-card-discussion-layout=drawer] .account-conversation:has(.capture-voice-slot[data-active],.capture-audio-draft) .conversation-composer {
+.workspace[data-card-discussion-layout=drawer] .card-discussion-pane .account-conversation:has(.capture-voice-slot[data-active],.capture-audio-draft) .conversation-composer {
   max-height: calc(100% - 58px);
 }
-.card-discussion-pane[data-card-discussion-layout=drawer] .account-conversation:has(.capture-voice-slot[data-active],.capture-audio-draft) .message-scroller {
+.workspace[data-card-discussion-layout=drawer] .card-discussion-pane .account-conversation:has(.capture-voice-slot[data-active],.capture-audio-draft) .message-scroller {
   padding-block: 0;
 }
 @media (pointer: coarse) {
