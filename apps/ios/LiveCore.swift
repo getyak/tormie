@@ -442,6 +442,8 @@ struct NoteResearchScope: Codable, Hashable, Sendable {
   let capturedFrom: String?
   let kind: String?
 
+  func researchText(verbatim: Bool) -> String { verbatim ? q : question }
+
   var question: String {
     if q.hasSuffix("?") || q.hasSuffix("？") { return q }
     if q.range(of: "\\p{Han}", options: .regularExpression) != nil {

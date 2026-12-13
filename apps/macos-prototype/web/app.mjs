@@ -1,3 +1,4 @@
+import {presentation} from './interface-language.mjs';
 import {mountMacKeyboard} from './keyboard-shortcuts.mjs';
 import {imagePreviewURL,supportsImagePreview} from '/api.mjs';
 import {agentPortrait} from './agent-identity.mjs';
@@ -706,14 +707,34 @@ function localAgentPortrait(agent) {
   return '<span class="agent-identity" data-kind="'+esc(agent.kind)+'" aria-hidden="true">'+agentPortrait(agent)+'</span>';
 }
 
+// Older signed-in hosts still render this navigation outside the shared desktop.
+function refreshLegacyNavigation(){
+  if(commonDesktop||!capabilityIdentity())return;
+  const {t}=presentation(capabilityIdentity());
+  for(const [id,key] of Object.entries({'nav-records':'notes','nav-tags':'tags','more-toggle':'more','more-settings':'settings','more-host':'local','more-trash':'trash','more-library':'library','more-agents':'agent'})){
+    const button=document.getElementById('sidebar-'+id);
+    const label=button?.querySelector(':scope > span');
+    if(!label)continue;
+    const value=t('nav.'+key);
+    label.textContent=value;
+    if(button.hasAttribute('title'))button.title=value;
+    if(button.hasAttribute('aria-label')){
+      const count=button.querySelector('.nav-count');
+      button.setAttribute('aria-label',value+(count?' '+count.textContent:''));
+    }
+  }
+}
+window.addEventListener('tormie-interface-change',refreshLegacyNavigation);
+window.addEventListener('languagechange',refreshLegacyNavigation);
 function sidebar() {
+  const {t}=presentation(capabilityIdentity());
   const selected=app.page==='records'&&(tagNavigation.state.open||tagNavigation.state.scope)?'tags':app.page==='setup'||app.page==='profile'?'agents':app.page;
   const pages=['records',...(app.state.account.status==='signed_in'?['tags']:[])];
-  const names={records:'Notes',conversations:'Conversations',conversation:'Conversation','account-agent':'Account Agent',tags:'Tags',agents:'Agents',library:'Library',activity:'Activity',trash:'Trash'};
+  const names={records:t('nav.notes'),conversations:'Conversations',conversation:'Conversation','account-agent':'Account Agent',tags:t('nav.tags'),agents:t('nav.agent'),library:t('nav.library'),activity:'Activity',trash:t('nav.trash')};
   const symbols={conversations:'conversation',trash:'trash',conversation:'conversation','account-agent':'agentSpace',tags:'hash'};
   let navigation=pages.map(page=>desktopNavItem({id:'sidebar-nav-'+page,label:names[page],symbol:icon(symbols[page]||page,18),selected:selected===page,count:page==='records'?app.state.recordsTotal:null,attributes:'data-action="nav" data-page="'+page+'"',expanded:page==='tags'?tagNavigation.state.open:undefined,after:page==='tags'?tagNavigation.markup():''})).join('');
   const secondary=['conversations',...(app.state.account.status==='signed_in'?['account-agent']:[]),'agents','library','activity','trash'];
-  navigation+=`<div class="sidebar-more"><button id="sidebar-more-toggle" data-action="toggle-sidebar-more" aria-label="More" title="More" aria-haspopup="menu" aria-controls="sidebar-more-menu" aria-expanded="${Boolean(app.sidebarMoreOpen)}">${icon('more',18)}<span>More</span></button><div id="sidebar-more-menu" class="sidebar-more-menu" role="menu" aria-label="More workspace options" ${app.sidebarMoreOpen?'':'hidden'}>${secondary.map(page=>`<button id="sidebar-more-${page}" role="menuitem" data-action="nav" data-page="${page}">${icon(symbols[page]||page,17)}<span>${names[page]}</span></button>`).join('')}<button id="sidebar-more-assistant" role="menuitem" data-action="assistant-settings" aria-label="Tormie assistant settings">${icon('agentSpace',17)}<span>Assistant settings</span></button><div role="separator"></div><button id="sidebar-more-reinstall" role="menuitem" data-action="prepare-reinstall"><span>Prepare for reinstall…</span></button><button id="sidebar-more-host" role="menuitem" data-action="host">${icon('laptop',17)}<span>On this Mac</span></button><button id="sidebar-more-settings" role="menuitem" data-action="account">${icon('settings',17)}<span>Settings</span></button></div></div>`;
+  navigation+=`<div class="sidebar-more"><button id="sidebar-more-toggle" data-action="toggle-sidebar-more" aria-label="${esc(t('nav.more'))}" title="${esc(t('nav.more'))}" aria-haspopup="menu" aria-controls="sidebar-more-menu" aria-expanded="${Boolean(app.sidebarMoreOpen)}">${icon('more',18)}<span>${esc(t('nav.more'))}</span></button><div id="sidebar-more-menu" class="sidebar-more-menu" role="menu" aria-label="More workspace options" ${app.sidebarMoreOpen?'':'hidden'}>${secondary.map(page=>`<button id="sidebar-more-${page}" role="menuitem" data-action="nav" data-page="${page}">${icon(symbols[page]||page,17)}<span>${names[page]}</span></button>`).join('')}<button id="sidebar-more-assistant" role="menuitem" data-action="assistant-settings" aria-label="Tormie assistant settings">${icon('agentSpace',17)}<span>Assistant settings</span></button><div role="separator"></div><button id="sidebar-more-reinstall" role="menuitem" data-action="prepare-reinstall"><span>Prepare for reinstall…</span></button><button id="sidebar-more-host" role="menuitem" data-action="host">${icon('laptop',17)}<span>${esc(t('nav.local'))}</span></button><button id="sidebar-more-settings" role="menuitem" data-action="account">${icon('settings',17)}<span>${esc(t('nav.settings'))}</span></button></div></div>`;
   const contacts=app.state.agents.map(item=>{
     const work=app.state.runs.findLast(run=>run.agentId===item.id&&active(run));
     const subtitle=!item.enabled?'Paused':work?agentReadiness(item,localConnection(item,app.state),app.state.runs).text:item.kind==='tormie'?'Your account':'On this Mac';

@@ -1,5 +1,7 @@
-Tormie — Voice recording
+Tormie — Interface language preview
 
-• In Notes, hold the microphone and slide up to keep recording. Check the compact recorder, live captions when enabled, and Save. Try sliding left to cancel a separate recording.
-• Tap the microphone in Notes or Chat, or use Record Voice from the Home Screen. Pause, resume and finish. Chat audio should stay in the draft until you send.
-• While recording, return to the Home Screen and expand the Dynamic Island. Check the elapsed time and Finish & Save. Replay the saved original and check that playback returns to the beginning.
+• Open App settings and choose Interface language. Try English, Simplified Chinese, Traditional Chinese or Japanese. Use the button in your previous language to switch back.
+• Change the language, reopen Tormie and check that your choice is remembered for this workspace. Select the system option to follow your device again.
+• Check a note and a draft before and after switching. The original text should stay exactly as you wrote it. Changing the interface language should leave your Agent reply preference alone.
+
+This preview covers selected screens. Some settings, menus and error messages still appear in English. Please report the screen, language and steps if you see a clipped label or lose your place. Leave private notes out of screenshots.

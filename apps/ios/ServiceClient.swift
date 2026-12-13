@@ -84,6 +84,7 @@ struct ServiceConfig: Decodable, Sendable {
     var noteResearch: Bool? = nil
     var noteResearchSessions: Bool? = nil
     var scopedNoteResearchSessions: Bool? = nil
+    var verbatimNoteResearch: Bool? = nil
     var referenceDayContext: Bool? = nil
     var noteCreateReview: Bool? = nil
     var noteEditProposals: Bool? = nil

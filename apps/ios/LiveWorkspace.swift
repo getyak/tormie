@@ -204,7 +204,7 @@ struct LiveWorkspace: View {
   var body: some View {
     ZStack {
       if store.session != nil {
-        AccountWorkspace(store: store).id(store.connectionOwnerEpoch).transition(handoff)
+        AccountWorkspace(store: store).modifier(WorkspaceLanguage(owner: store.identity?.storageKey ?? "pending")).id(store.connectionOwnerEpoch).transition(handoff)
           .environment(\.voiceWaveformsEnabled, store.config?.capabilities.voiceWaveforms == true)
           .environment(\.sharedVoiceJobsEnabled, store.config?.capabilities.voiceJobs == true)
       } else if store.restoringSession {
@@ -258,6 +258,7 @@ struct LiveWorkspace: View {
   }
 }
 struct AccountSignIn: View {
+  @Environment(\.interfaceLanguage) private var language
   @Bindable var store: WorkspaceStore
   @State private var email = ""
   @State private var password = ""
@@ -279,7 +280,7 @@ struct AccountSignIn: View {
             .modifier(SignInEntrance(appeared: appeared, delay: 0, reduceMotion: reduceMotion))
           VStack(alignment: .leading, spacing: 12) {
             Text("Tormie").font(.largeTitle.weight(.semibold)).accessibilityAddTraits(.isHeader)
-            Text("Leave something here.\nReturn to it together.").font(.title3)
+            Text(language.text(.authMobile)).font(.title3)
               .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
           }.modifier(SignInEntrance(appeared: appeared, delay: 0.1, reduceMotion: reduceMotion))
           VStack(spacing: 16) {
@@ -295,7 +296,7 @@ struct AccountSignIn: View {
                   .frame(height: 52).accessibilityIdentifier("auth-apple")
               }
               if providers["google"] == true {
-                Button("Continue with Google") { signIn(provider: "google") }
+                Button(language.text(.authGoogle)) { signIn(provider: "google") }
                   .font(.body.weight(.medium)).frame(maxWidth: .infinity, minHeight: 52)
                   .background(liveSurface, in: RoundedRectangle(cornerRadius: 12))
                   .buttonStyle(TormiePressStyle()).disabled(busy).accessibilityIdentifier("auth-google")
@@ -348,24 +349,24 @@ struct AccountSignIn: View {
   }
   private var emailForm: some View {
     VStack(alignment: .leading, spacing: 12) {
-      TextField("Email", text: $email).textContentType(.emailAddress).keyboardType(.emailAddress)
+      TextField(language.text(.authEmail), text: $email).textContentType(.emailAddress).keyboardType(.emailAddress)
         .textInputAutocapitalization(.never).autocorrectionDisabled().focused($signInField, equals: .email)
         .submitLabel(.next).onSubmit { signInField = .password }
         .padding(16).background(liveSurface, in: RoundedRectangle(cornerRadius: 12))
-        .accessibilityLabel("Email").accessibilityIdentifier("auth-email")
-      SecureField("Password", text: $password).textContentType(register ? .newPassword : .password)
+        .accessibilityLabel(language.text(.authEmail)).accessibilityIdentifier("auth-email")
+      SecureField(language.text(.authPassword), text: $password).textContentType(register ? .newPassword : .password)
         .focused($signInField, equals: .password).submitLabel(.go).onSubmit { submitEmail() }
         .padding(16).background(liveSurface, in: RoundedRectangle(cornerRadius: 12))
-        .accessibilityLabel("Password").accessibilityIdentifier("auth-password")
+        .accessibilityLabel(language.text(.authPassword)).accessibilityIdentifier("auth-password")
       Button(action: submitEmail) {
         HStack(spacing: 10) {
           if store.busy { ProgressView().tint(Color(.systemBackground)) }
-          Text(store.busy ? "Signing in…" : (register ? "Create account" : "Sign in"))
+          Text(store.busy ? language.text(register ? .authCreating : .authWait) : language.text(register ? .authRegister : .authLogin))
         }.font(.body.weight(.semibold)).frame(maxWidth: .infinity, minHeight: 52)
           .background(liveGreen, in: RoundedRectangle(cornerRadius: 12)).foregroundStyle(Color(.systemBackground))
       }.buttonStyle(TormiePressStyle()).disabled(busy || email.isEmpty || password.isEmpty)
         .accessibilityIdentifier("auth-submit")
-      Button(register ? "Already have an account? Sign in" : "Create an account") {
+      Button(register ? language.text(.authReturnMobile) : language.text(.authCreate)) {
         register.toggle()
         store.error = nil
       }.font(.subheadline).foregroundStyle(liveGreen).frame(maxWidth: .infinity, minHeight: 44)
@@ -428,6 +429,7 @@ private struct SignInEntrance: ViewModifier {
 }
 
 private struct WorkspacePageSwitch: View {
+  @Environment(\.interfaceLanguage) private var language
   let selection: Int
   let select: (Int) -> Void
 
@@ -440,12 +442,12 @@ private struct WorkspacePageSwitch: View {
 
   private func choices(symbolsOnly: Bool) -> some View {
     HStack(spacing: 2) {
-      button("Notes", symbol: "rectangle.stack", page: 0, id: "workspace-page-notes", symbolsOnly: symbolsOnly)
-      button("Chat", symbol: "bubble.left.and.bubble.right", page: 1, id: "workspace-page-chat", symbolsOnly: symbolsOnly)
+      button(language.text(.navNotes), symbol: "rectangle.stack", page: 0, id: "workspace-page-notes", symbolsOnly: symbolsOnly)
+      button(language.text(.navConversation), symbol: "bubble.left.and.bubble.right", page: 1, id: "workspace-page-chat", symbolsOnly: symbolsOnly)
     }
   }
 
-  private func button(_ title: LocalizedStringKey, symbol: String, page: Int, id: String, symbolsOnly: Bool) -> some View {
+  private func button(_ title: String, symbol: String, page: Int, id: String, symbolsOnly: Bool) -> some View {
     let selected = selection == page
     return Button { select(page) } label: {
       Group {
@@ -493,6 +495,7 @@ private struct SystemRecordingPresentation: Identifiable {
 }
 
 struct AccountWorkspace: View {
+  @Environment(\.interfaceLanguage) private var language
   @Bindable var store: WorkspaceStore
   @State private var systemCapture = SystemCaptureBridge.shared
   @State private var systemCaptureSheet: SystemCaptureRoute?
@@ -895,7 +898,7 @@ struct AccountWorkspace: View {
         Button { sheet = .search } label: { headerSymbol("magnifyingglass") }
           .buttonStyle(.plain).frame(width: 44, height: 44)
           .keyboardShortcut("f", modifiers: .command)
-          .accessibilityLabel("Search notes").accessibilityIdentifier("workspace-search")
+          .accessibilityLabel(language.text(.iosSearch)).accessibilityIdentifier("workspace-search")
       }
     }.padding(.horizontal, 16)
   }
@@ -905,14 +908,14 @@ struct AccountWorkspace: View {
     NavigationStack {
       List {
         Section {
-          Button(tab == 0 ? "Open conversation" : "Back to records",
+          Button(tab == 0 ? language.text(.iosOpenChat) : language.text(.iosBack),
             systemImage: tab == 0 ? "bubble.left.and.bubble.right" : "rectangle.stack") {
             closeMenu { changePage(tab == 0 ? 1 : 0) }
           }
           if tab == 1 {
-            Button("Search notes", systemImage: "magnifyingglass") { closeMenu { sheet = .search } }
+            Button(language.text(.iosSearch), systemImage: "magnifyingglass") { closeMenu { sheet = .search } }
               .keyboardShortcut("f", modifiers: .command)
-            Button("Set up with Tormie", systemImage: "slider.horizontal.3") {
+            Button(language.text(.iosSetup), systemImage: "slider.horizontal.3") {
               guard let context = store.setupAssistantContext else { return }
               closeMenu { setupAssistant.start(context: context) }
             }.disabled(store.setupAssistantContext == nil || store.savingMessage || store.preparingChatMedia || chatVoice.active || chatVoice.finishing)
@@ -923,45 +926,45 @@ struct AccountWorkspace: View {
           NavigationLink {
             captureMenuPage
           } label: {
-            Label("New record", systemImage: "square.and.pencil")
+            Label(language.text(.captureInput), systemImage: "square.and.pencil")
           }
           if !SystemRecordingCoordinator.shared.drafts.isEmpty {
-            Button("Saved recordings", systemImage: "waveform") {
+            Button(language.text(.iosRecordings), systemImage: "waveform") {
               closeMenu { systemRecording = .init(startsRecording: false) }
             }
           }
           if !store.recoverableCaptures.isEmpty {
-            Button("Unsent captures", systemImage: "tray") { closeMenu { sheet = .captureDrafts } }
+            Button(language.text(.iosUnsent), systemImage: "tray") { closeMenu { sheet = .captureDrafts } }
           }
         }
         Section {
           if tab == 0, store.config?.capabilities.notePlaces == true, let epoch = store.connectionOwnerEpoch {
-            Button("Places", systemImage: "map") { closeMenu { sheet = .places(epoch) } }
+            Button(language.text(.navPlaces), systemImage: "map") { closeMenu { sheet = .places(epoch) } }
               .accessibilityIdentifier("workspace-places")
           }
           if store.config?.capabilities.sharedLibrary == true, let epoch = store.connectionOwnerEpoch {
-            Button("Library", systemImage: "books.vertical") { closeMenu { sheet = .library(epoch) } }
+            Button(language.text(.navLibrary), systemImage: "books.vertical") { closeMenu { sheet = .library(epoch) } }
               .accessibilityIdentifier("workspace-library")
           }
           if store.supportsRecordTrash {
-            Button("Trash", systemImage: "trash") { closeMenu { sheet = .trash } }
+            Button(language.text(.navTrash), systemImage: "trash") { closeMenu { sheet = .trash } }
               .accessibilityIdentifier("workspace-trash")
           }
-          Button("Agent Space", systemImage: "person.crop.circle") {
+          Button(language.text(.iosAgent), systemImage: "person.crop.circle") {
             closeMenu { sheet = .identityButton(onChat: tab == 1, agentID: store.selectedConversationAgentID) }
           }
-          Button("App settings", systemImage: "gearshape") { closeMenu { sheet = .settings } }
-          Button("Sync status", systemImage: "arrow.triangle.2.circlepath") { closeMenu { sheet = .syncSettings } }
-          Button("Refresh", systemImage: "arrow.clockwise") {
+          Button(language.text(.iosSettings), systemImage: "gearshape") { closeMenu { sheet = .settings } }
+          Button(language.text(.iosSync), systemImage: "arrow.triangle.2.circlepath") { closeMenu { sheet = .syncSettings } }
+          Button(language.text(.iosRefresh), systemImage: "arrow.clockwise") {
             closeMenu {
               Task { await store.refresh() }
             }
           }
         }
       }
-      .navigationTitle("Menu").navigationBarTitleDisplayMode(.inline)
+      .navigationTitle(language.text(.iosMenu)).navigationBarTitleDisplayMode(.inline)
       .toolbar {
-        ToolbarItem(placement: .confirmationAction) { Button("Done") { showingMenu = false } }
+        ToolbarItem(placement: .confirmationAction) { Button(language.text(.iosDone)) { showingMenu = false } }
       }
     }
     .presentationDetents([.large]).presentationDragIndicator(.visible)

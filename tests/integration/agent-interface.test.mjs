@@ -75,8 +75,8 @@ test('MCP and CLI expose fresh bounded identity and capability state without rea
   assert.equal(revoked.isError, true, 'status must verify current auth, not reuse startup identity');
 });
 
-test('workspace status reports truncation only after 96 supported capability entries', async () => {
-  const features = Object.fromEntries(Array.from({ length: 97 }, (_, i) => [
+test('workspace status reports truncation only after 128 supported capability entries', async () => {
+  const features = Object.fromEntries(Array.from({ length: 129 }, (_, i) => [
     'feature_' + String.fromCharCode(97 + Math.floor(i / 26), 97 + i % 26), true,
   ]));
   const client = {
@@ -84,9 +84,9 @@ test('workspace status reports truncation only after 96 supported capability ent
     config: async () => ({ capabilities: { 'bad-key': true, non_boolean: 'true', ...features } }),
   };
   const status = await workspaceStatus(client);
-  assert.equal(Object.keys(status.capabilities).length, 96);
-  assert.equal(status.capabilities.feature_dr, true);
-  assert.equal(Object.hasOwn(status.capabilities, 'feature_ds'), false);
+  assert.equal(Object.keys(status.capabilities).length, 128);
+  assert.equal(status.capabilities.feature_ex, true);
+  assert.equal(Object.hasOwn(status.capabilities, 'feature_ey'), false);
   assert.equal(status.capabilities_truncated, true);
 });
 

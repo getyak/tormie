@@ -107,6 +107,8 @@ targets:
       - path: VoiceWaveform.swift
       - path: ChatComposerMedia.swift
       - path: RecordTrashViews.swift
+      - path: InterfaceLanguage.swift
+      - path: InterfaceCatalog.swift
       - path: AppSettings.swift
       - path: SettingsDone.swift
       - path: AccountSettings.swift
@@ -163,6 +165,8 @@ targets:
     platform: watchOS
     deploymentTarget: "26.0"
     sources:
+      - path: InterfaceLanguage.swift
+      - path: InterfaceCatalog.swift
       - path: ../watch
         excludes: [Tests, "*.sh", "*.md", Gallery.swift]
       - path: SystemCaptureCore.swift

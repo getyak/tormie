@@ -22,13 +22,13 @@ struct WatchRootView: View {
       .toolbar {
         if session.recorder.policy.canNavigate, session.recorder.saved != nil {
           ToolbarItem(placement: .topBarTrailing) {
-            Button(action: session.openRecents) { Image(systemName: "clock") }.accessibilityLabel("Recent recordings")
+            Button(action: session.openRecents) { Image(systemName: "clock") }.accessibilityLabel(watchLabel(.watchRecent))
           }
         }
       }
       .safeAreaInset(edge: .top) {
         if session.pendingReminder != nil, session.recorder.policy.canNavigate {
-          Button("Review reminder", action: session.reviewPendingReminder).font(.caption).frame(minHeight: 44)
+          Button(watchLabel(.watchReview), action: session.reviewPendingReminder).font(.caption).frame(minHeight: 44)
         }
       }
     }
@@ -64,7 +64,7 @@ struct WatchRootView: View {
     return WatchFaceState(mode: mode, elapsed: recorder.elapsed, level: recorder.level,
       liveText: live, canRetryText: live && session.reachable,
       caption: session.captionText, captionPhase: session.captionPhase,
-      savedScope: latest.map { $0.phase == .onWatch ? "Saved on Watch" : $0.phase.label } ?? "Saved on Watch",
+      savedScope: latest.map { $0.phase == .onWatch ? watchLabel(.watchSaved) : $0.phase.displayLabel } ?? watchLabel(.watchSaved),
       savedText: latest?.displayedTextPhase(binding: session.binding),
       note: recorder.error ?? session.error ?? (mode == .ready && !session.reachable ? "Works offline." : nil),
       checkingConnection: session.connectionCheck.isChecking)
@@ -75,12 +75,12 @@ struct WatchRecentsView: View {
   let session: WatchSession
   var body: some View {
     List {
-      if session.recordings.isEmpty { Text("Recordings made on this Watch appear here.").foregroundStyle(WatchPalette.secondary) }
+      if session.recordings.isEmpty { Text(watchLabel(.watchEmpty)).foregroundStyle(WatchPalette.secondary) }
       ForEach(session.recordings) { item in
         NavigationLink { WatchOriginalView(session: session, id: item.id) } label: {
           VStack(alignment: .leading, spacing: 4) {
             Text(item.createdAt, format: .dateTime.month(.abbreviated).day().hour().minute()).font(.headline)
-            Text("\(WatchCaptureFace.time(item.duration)) · \(item.phase.label)").font(.caption2).foregroundStyle(WatchPalette.secondary)
+            Text("\(WatchCaptureFace.time(item.duration)) · \(item.phase.displayLabel)").font(.caption2).foregroundStyle(WatchPalette.secondary)
             if let label = item.displayedTextPhase(binding: session.binding).statusLabel {
               Text(label).font(.caption2).foregroundStyle(WatchPalette.sage)
             }
@@ -88,7 +88,7 @@ struct WatchRecentsView: View {
             .accessibilityElement(children: .combine)
         }
       }
-    }.navigationTitle("Recents").privacySensitive()
+    }.navigationTitle(watchLabel(.watchRecents)).privacySensitive()
   }
 }
 
@@ -150,7 +150,7 @@ private struct WatchPlaybackControls: View {
     VStack(spacing: 5) {
       ViewThatFits(in: .horizontal) {
         HStack {
-          Text("Original")
+          Text(watchLabel(.watchAudio))
           Spacer(minLength: 4)
           Text("\(elapsed) / \(duration)").monospacedDigit()
         }
@@ -173,7 +173,7 @@ struct WatchOriginalView: View {
       VStack(alignment: .leading, spacing: 12) {
         if let item {
           Text(item.createdAt, format: .dateTime.month(.abbreviated).day().hour().minute()).font(.headline)
-          Text(item.phase.label).font(.caption).foregroundStyle(WatchPalette.sage)
+          Text(item.phase.displayLabel).font(.caption).foregroundStyle(WatchPalette.sage)
           if FileManager.default.fileExists(atPath: WatchJournal.live().audioURL(item).path) {
             WatchPlaybackControls(item: item, playback: playback)
           } else {
@@ -192,7 +192,7 @@ struct WatchOriginalView: View {
           WatchPill("Check sync") { session.queueOriginals(); Task { await session.refreshConnection() } }
         } else { Text("Open this account on iPhone to view its saved recordings.").font(.caption) }
       }.frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 8)
-    }.navigationTitle("Recording").privacySensitive().onDisappear { playback.stop() }
+    }.navigationTitle(watchLabel(.watchRecord)).privacySensitive().onDisappear { playback.stop() }
       .onChange(of: session.binding) { _, _ in playback.stop() }
   }
   private func textStatus(_ item: WatchCaptureManifest) -> String {
@@ -227,6 +227,6 @@ struct WatchReminderView: View {
           }
         }
       }.padding(.horizontal, 8)
-    }.navigationTitle("Reminder").privacySensitive()
+    }.navigationTitle(watchLabel(.watchReminder)).privacySensitive()
   }
 }

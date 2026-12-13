@@ -10,12 +10,13 @@ extension EnvironmentValues {
   }
 }
 private struct SettingsDone: ViewModifier {
+  @Environment(\.interfaceLanguage) private var language
   @Environment(\.closeSettings) private var close
   func body(content: Content) -> some View {
     content.toolbar {
       if let close {
         ToolbarItem(placement: .topBarTrailing) {
-          Button("Done", action: close).accessibilityIdentifier("settings-done")
+          Button(language.text(.iosDone), action: close).accessibilityIdentifier("settings-done")
         }
       }
     }

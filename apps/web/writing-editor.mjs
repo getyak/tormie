@@ -811,5 +811,16 @@ export function createCaptureEditor({
     else current.live.insertMD(text);
     notify(current); authoredInput(current,{inputType:'format'+kind});
   }
-  return { mount, beforeRender, restoreFocus, setValue, read, characterCount, input, focus, focusAt, toggleSource, insert, insertText, clear, dispose, selectionInfo, setTagCatalog, replaceMention, replaceTag: (query, token) => replaceMention(query, token, '#'), contains: node => !!session?.host.contains(node) };
+  function setInterfaceCopy(label,hint){
+    accessibilityName=label;
+    placeholder=hint;
+    if(!session)return;
+    session.raw.placeholder=hint;
+    if(session.ready){
+      const node=editable(session);
+      node.setAttribute('aria-label',label);
+      node.setAttribute('aria-placeholder',hint);
+    }
+  }
+  return { setInterfaceCopy, mount, beforeRender, restoreFocus, setValue, read, characterCount, input, focus, focusAt, toggleSource, insert, insertText, clear, dispose, selectionInfo, setTagCatalog, replaceMention, replaceTag: (query, token) => replaceMention(query, token, '#'), contains: node => !!session?.host.contains(node) };
 }

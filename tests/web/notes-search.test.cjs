@@ -249,7 +249,7 @@ test('Product 11 keeps the current Notes range and reading position while analys
   records[2].text = 'Synthetic mountain plan ' + tag;
   await context.route('**/api/v1/config', route => route.fulfill({ json: { auth: { providers: { email: true } }, capabilities: {
     desktop_application: true, shared_workspace: true, record_tags: true, ai: true, conversation_context_management: true,
-    focused_card_discussions: true, shared_agent_conversation: true, note_research_scope: true,
+    focused_card_discussions: true, shared_agent_conversation: true, note_research_scope: true, verbatim_note_research: true,
   } } }));
   await context.route('**/api/v1/conversation-agents', route => route.fulfill({ json: {
     agents: [{ id: 'tormie', name: 'Tormie', location: 'cloud', status: 'online' }],
@@ -297,7 +297,7 @@ test('Product 11 keeps the current Notes range and reading position while analys
   const prompt = pane.getByRole('textbox', { name: 'Message', exact: true });
   await prompt.waitFor();
   const sent = (await started).postDataJSON();
-  assert.match(sent.text, /coastal/);
+  assert.equal(sent.text, 'coastal');
   assert.deepEqual(sent.note_research_scope, { q: 'coastal', tag, sort: 'oldest',
     captured_from: '2026-10-29T16:00:00.000Z', captured_before: '2026-10-30T16:00:00.000Z' });
   const scroller = page.locator('[data-desktop-feed]');

@@ -8,6 +8,8 @@
   "account-records.css",
   "account-records.mjs",
   "account-settings-view.mjs",
+  "interface-catalog.mjs",
+  "interface-language.mjs",
   "account-settings.css",
   "account-settings.mjs",
   "agent-identity.mjs",

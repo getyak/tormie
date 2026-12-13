@@ -365,7 +365,7 @@ function assembleApplication({
         voice: config.voice.provider === 'doubao' ? !!(config.voice.doubao?.app_id && config.voice.doubao?.access_token) : !!config.voice.key,
         sync: true, voice_sentence_timing: supportsSentenceTiming(config.voice), exact_record_versions: true,
         record_version_pages: true, record_text_restoration: true, related_note_sources: true,
-        notes_page_revisions: true, note_edit_proposals: true, continuous_chat: true, note_research_scope: true, note_research_sessions: true, scoped_note_research_sessions: true,
+        notes_page_revisions: true, note_edit_proposals: true, continuous_chat: true, note_research_scope: true, verbatim_note_research: true, note_research_sessions: true, scoped_note_research_sessions: true,
         card_vision: !!config.ai.vision, image_tools: !!config.ai.vision, card_text_layers: true, reference_day_context: true,
         note_places: true, note_create_review: true, external_note_actions: true, agent_markdown_workspace: !!workspace, agent_markdown_memory_safe_edits: !!workspace,
         message_only_chat: true, writing_draft_context: true,

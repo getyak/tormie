@@ -1,3 +1,4 @@
+import {presentation} from './interface-language.mjs';
 import {createRecordTrash} from './record-trash.mjs';
 import {openingScreen} from './opening-screen.mjs';
 import {workTarget} from './workspace-conversations.mjs';
@@ -305,7 +306,8 @@ function beginAuthAttempt() {
   return attempt;
 }
 function authGate(message = '', unavailable = false) {
-  document.title = 'Tormie · Sign in';
+  const {lang,t}=presentation(null);
+  document.title = 'Tormie · '+t('auth.login');
   recordContinuation?.dispose(); recordContinuation = null;
   desktopApplication?.dispose();desktopApplication=null;
   capabilitySession?.configurationController?.abort();
@@ -352,7 +354,7 @@ function authGate(message = '', unavailable = false) {
   $('#application').className = 'auth-screen';
   $('#application').removeAttribute('role');
   $('#application').removeAttribute('aria-busy');
-  $('#application').innerHTML = `<main class="auth-card" aria-labelledby="authTitle"><div class="auth-identity"><tormie-companion state="wave" motion="once"></tormie-companion><a class="auth-wordmark" href="/">Tormie</a></div><h1 id="authTitle">Your words, a place to return.</h1><p class="auth-intro">Keep your originals and carry the conversation with you.</p>${retryOnly ? `<div class="auth-service-feedback"><p class="inline-error" role="alert">${esc(message || 'Sign-in is not available on this service yet.')}</p><button id="retryBoot" class="solid-button" type="button">Try again</button><button id="cancelBoot" class="quiet-button auth-cancel" type="button" aria-label="Cancel opening Tormie" hidden>Cancel</button></div>` : `${emailAvailable ? `<form id="authForm" aria-busy="false"><div class="auth-field"><label for="authEmail">Email</label><input id="authEmail" name="email" type="email" autocomplete="username" spellcheck="false" autocapitalize="none" aria-describedby="authError authRecovery" required maxlength="254"></div><div class="auth-field"><label for="authPassword">Password</label><input id="authPassword" name="password" type="password" autocomplete="current-password" aria-describedby="authPasswordHint authError authRecovery" required minlength="6" maxlength="256"><p id="authPasswordHint" class="auth-hint" hidden>Use at least 6 characters.</p></div><div id="authFeedback" class="auth-feedback" data-visible="${!!message}"><div><p id="authError" class="inline-error" role="alert" ${message ? '' : 'hidden'}>${esc(message)}</p><p id="authRecovery" class="auth-recovery" ${message ? '' : 'hidden'}>Check your details, then try again.</p></div></div><button id="authSubmit" class="solid-button" type="submit">Sign in</button><button id="cancelAuth" class="quiet-button auth-cancel" type="button" aria-label="Cancel sign-in" hidden>Cancel</button><button id="switchAuth" class="quiet-button" type="button">Create an account</button></form>` : `${message ? `<p class="inline-error" role="alert">${esc(message)}</p>` : ''}`}${providers ? `<section class="auth-alternatives${emailAvailable ? '' : ' auth-provider-only'}" aria-label="Other sign-in options">${emailAvailable ? '<p class="auth-alternative-label">Or continue with</p>' : ''}<div class="provider-group">${providers}</div></section>` : ''}${sharedProviders}`}<p class="auth-scope">Try Tormie with sample notes in the <a href="/?demo=1">synthetic demo</a>.</p></main>`;
+  $('#application').innerHTML = `<main class="auth-card" lang="${lang}" aria-labelledby="authTitle"><div class="auth-identity"><tormie-companion state="wave" motion="once"></tormie-companion><a class="auth-wordmark" href="/">Tormie</a></div><h1 id="authTitle">${esc(t('auth.title'))}</h1><p class="auth-intro">${esc(t('auth.intro'))}</p>${retryOnly ? `<div class="auth-service-feedback"><p class="inline-error" role="alert">${esc(message || 'Sign-in is not available on this service yet.')}</p><button id="retryBoot" class="solid-button" type="button">${esc(t('auth.retry'))}</button><button id="cancelBoot" class="quiet-button auth-cancel" type="button" aria-label="Cancel opening Tormie" hidden>${esc(t('auth.cancel'))}</button></div>` : `${emailAvailable ? `<form id="authForm" aria-busy="false"><div class="auth-field"><label for="authEmail">${esc(t('auth.email'))}</label><input id="authEmail" name="email" type="email" autocomplete="username" spellcheck="false" autocapitalize="none" aria-describedby="authError authRecovery" required maxlength="254"></div><div class="auth-field"><label for="authPassword">${esc(t('auth.password'))}</label><input id="authPassword" name="password" type="password" autocomplete="current-password" aria-describedby="authPasswordHint authError authRecovery" required minlength="6" maxlength="256"><p id="authPasswordHint" class="auth-hint" hidden>${esc(t('auth.hint'))}</p></div><div id="authFeedback" class="auth-feedback" data-visible="${!!message}"><div><p id="authError" class="inline-error" role="alert" ${message ? '' : 'hidden'}>${esc(message)}</p><p id="authRecovery" class="auth-recovery" ${message ? '' : 'hidden'}>${esc(t('auth.invalid'))}</p></div></div><button id="authSubmit" class="solid-button" type="submit">${esc(t('auth.login'))}</button><button id="cancelAuth" class="quiet-button auth-cancel" type="button" aria-label="${esc(t('auth.cancelLogin'))}" hidden>${esc(t('auth.cancel'))}</button><button id="switchAuth" class="quiet-button" type="button">${esc(t('auth.create'))}</button></form>` : `${message ? `<p class="inline-error" role="alert">${esc(message)}</p>` : ''}`}${providers ? `<section class="auth-alternatives${emailAvailable ? '' : ' auth-provider-only'}" aria-label="Other sign-in options">${emailAvailable ? `<p class="auth-alternative-label">${esc(t('auth.or'))}</p>` : ''}<div class="provider-group">${providers}</div></section>` : ''}${sharedProviders}`}<p class="auth-scope">Try Tormie with sample notes in the <a href="/?demo=1">synthetic demo</a>.</p></main>`;
   $('#application').insertAdjacentHTML('beforeend', supportLauncher);
   if (signOutConfirmation) {
     const status = document.createElement('p');
@@ -366,13 +368,16 @@ function authGate(message = '', unavailable = false) {
     $('#retryBoot').onclick = boot;
     return;
   }
+  for(const button of document.querySelectorAll('.auth-card [data-provider]')){
+    if(['apple','google'].includes(button.dataset.provider))button.textContent=t('auth.'+button.dataset.provider);
+  }
   bindProviders();
   if (!emailAvailable) { $('.auth-provider-only .provider-button')?.classList.add('solid-button'); return; }
   const form = $('#authForm');
   const email = $('#authEmail'), password = $('#authPassword'), submit = $('#authSubmit'), switchAuth = $('#switchAuth'), cancel = $('#cancelAuth'), passwordHint = $('#authPasswordHint');
   const authError = $('#authError'), authRecovery = $('#authRecovery');
   let registering = false, submitting = false, composing = false;
-  const submitLabel = () => registering ? 'Create account' : 'Sign in';
+  const submitLabel = () => registering ? t('auth.register') : t('auth.login');
   const describeFields = () => {
     const visibleIDs = nodes => nodes.filter(node => !node.hidden && node.textContent.trim()).map(node => node.id).join(' ');
     for (const [field, nodes] of [[email, [authError, authRecovery]], [password, [passwordHint, authError, authRecovery]]]) {
@@ -399,7 +404,7 @@ function authGate(message = '', unavailable = false) {
     if (submitting) return;
     registering = !registering;
     submit.textContent = submitLabel();
-    switchAuth.textContent = registering ? 'I already have an account' : 'Create an account';
+    switchAuth.textContent = registering ? t('auth.return') : t('auth.create');
     password.autocomplete = registering ? 'new-password' : 'current-password';
     password.minLength = 6;
     passwordHint.hidden = !registering;
@@ -414,17 +419,17 @@ function authGate(message = '', unavailable = false) {
     submit.disabled = true; switchAuth.disabled = true;
     email.readOnly = true; password.readOnly = true;
     document.querySelectorAll('.auth-card [data-provider]').forEach(button => { button.disabled = true; });
-    submit.textContent = registering ? 'Creating account…' : 'Signing in…';
+    submit.textContent = registering ? t('auth.creating') : t('auth.wait');
     cancel.hidden = false;
-    cancel.setAttribute('aria-label', creating ? 'Cancel account creation' : 'Cancel sign-in');
+    cancel.setAttribute('aria-label', creating ? t('auth.cancelCreate') : t('auth.cancelLogin'));
     cancel.onclick = () => attempt.stop('cancelled');
     feedback();
     try {
       const result = await attempt.request('/auth/email/' + (creating ? 'register' : 'login'), { method: 'POST', body: { email: email.value, password: password.value, client: 'web' } });
       if (!attempt.current() || !form.isConnected) return;
       if (result.confirmation_required || result.verificationRequired || result.requiresVerification) {
-        feedback('Check your email to finish creating your account.', 'After confirming, come back here to sign in.', true);
-        registering = false; switchAuth.textContent = 'Create an account';
+        feedback(t('auth.verify'), t('auth.verified'), true);
+        registering = false; switchAuth.textContent = t('auth.create');
         password.autocomplete = 'current-password'; password.minLength = 6;
         passwordHint.hidden = true;
         describeFields();
@@ -436,17 +441,17 @@ function authGate(message = '', unavailable = false) {
     } catch (error) {
       if (!attempt.owns() || !form.isConnected) return;
       if (error.name === 'AbortError' || (creating && error.status === 0)) {
-        const message = creating ? 'Account creation was not confirmed.' : 'Sign-in was not confirmed.';
-        const recovery = creating ? 'It may have completed. Try signing in with the details above.' : attempt.reason === 'timeout' ? 'Tormie did not respond in time. Your details are still here; try again.' : 'You stopped waiting. Your details are still here; try again when you’re ready.';
+        const message = creating ? t('auth.notCreated') : t('auth.notConfirmed');
+        const recovery = creating ? t('auth.retryLogin') : attempt.reason === 'timeout' ? t('auth.timeout') : t('auth.stopped');
         if (creating) {
-          registering = false; switchAuth.textContent = 'Create an account';
+          registering = false; switchAuth.textContent = t('auth.create');
           password.autocomplete = 'current-password'; password.minLength = 6;
           passwordHint.hidden = true;
         }
         feedback(message, recovery);
       } else {
-        const recovery = error.status === 401 ? 'Check your details, then try again.' : navigator.onLine ? 'Your details are still here. Try again when you’re ready.' : 'Your details are still here. Reconnect, then try again.';
-        feedback(error.message || 'Sign-in did not finish.', recovery);
+        const recovery = error.status === 401 ? t('auth.invalid') : navigator.onLine ? t('auth.online') : t('auth.offline');
+        feedback(lang==='en' ? error.message || 'Sign-in did not finish.' : t(creating?'auth.notCreated':'auth.notConfirmed'), recovery);
       }
       submit.focus();
     } finally {

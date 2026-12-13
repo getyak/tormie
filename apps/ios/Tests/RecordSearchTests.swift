@@ -22,6 +22,11 @@ import Foundation
 
     let research = NoteResearchScope(q: "柬埔寨", tag: "#travel", capturedFrom: early, kind: "image")
     precondition(research.question == "我的笔记里有哪些内容和「柬埔寨」相关？")
+    for query in ["東京", "カフェ", "京都へ行くのはいつ", "臺北"] {
+      let scope = NoteResearchScope(q: query, tag: nil, capturedFrom: nil, kind: nil)
+      precondition(scope.researchText(verbatim: true) == query)
+      precondition(scope.researchText(verbatim: false) == scope.question)
+    }
     precondition(research.request == ["q": "柬埔寨", "tag": "#travel", "captured_from": early,
       "kind": "image", "sort": "newest", "match": "literal"])
 

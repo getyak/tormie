@@ -21,7 +21,7 @@ export function createMacSharing({ getIdentity, nativeRequest, loadStats }) {
     const isCurrent = () => generation === expected && owner !== null && identityKey(getIdentity()) === owner;
     const retire = () => { if (generation === expected) dispose(); };
     if (!isCurrent()) return;
-    studio = openShareStudio({ document, isCurrent, ownerID: getIdentity()?.userId, preferenceScope: getIdentity()?.origin, loadStats: loadStats || (async () => { throw new Error("Statistics unavailable"); }), loadImage: (asset, { signal }) => { const identity = getIdentity(); const url = '/api/account/assets/' + encodeURIComponent(asset.id) + '?workspace=' + encodeURIComponent(identity.workspaceKey || identity.accountId || '') + '&epoch=' + encodeURIComponent(identity.generation || 0); return readShareImage(asset, { signal, url }); }, onClose: () => {
+    studio = openShareStudio({ document, isCurrent, ownerID: getIdentity()?.userId, preferenceScope: getIdentity()?.origin, workspaceKey:getIdentity()?.workspaceKey, loadStats: loadStats || (async () => { throw new Error("Statistics unavailable"); }), loadImage: (asset, { signal }) => { const identity = getIdentity(); const url = '/api/account/assets/' + encodeURIComponent(asset.id) + '?workspace=' + encodeURIComponent(identity.workspaceKey || identity.accountId || '') + '&epoch=' + encodeURIComponent(identity.generation || 0); return readShareImage(asset, { signal, url }); }, onClose: () => {
       if (generation !== expected) return;
       clearInterval(monitor); monitor = null; studio = null;
     }, ...(nativeRequest ? { canCopyImage: true, exportFile: async ({ blob, filename, share, copy, isCurrent: currentExport }) => {

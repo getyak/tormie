@@ -1,3 +1,4 @@
+import { languagePages } from './src/language-pages.mjs';
 import { defineConfig } from 'vite';
 import { fileURLToPath } from 'node:url';
 import { readdirSync, readFileSync } from 'node:fs';
@@ -17,7 +18,7 @@ export default defineConfig({
     cli: fileURLToPath(new URL('./cli/index.html', import.meta.url)),
     playground: fileURLToPath(new URL('./playground/index.html', import.meta.url)),
   } } },
-  plugins: [{
+  plugins: [languagePages(), {
     name: 'local-web-entry',
     apply: 'serve',
     transformIndexHtml(html) {

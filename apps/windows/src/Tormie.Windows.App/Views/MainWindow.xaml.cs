@@ -14,6 +14,7 @@ namespace Tormie.Windows.App.Views;
 
 public sealed partial class MainWindow : Window
 {
+    public InterfaceCopy Copy { get; } = new();
     private readonly IWorkspaceController _controller;
     private readonly MainViewModel _viewModel;
     private readonly LocalSettings _settings = new();
