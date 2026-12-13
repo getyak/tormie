@@ -447,7 +447,7 @@ for(const engine of [chromium,webkit]){
   let noteBounds=await notes.boundingBox(),paneBounds=await pane.boundingBox();
   assert.ok(noteBounds.x+noteBounds.width<=paneBounds.x+1);
   await page.setViewportSize({width:650,height:700});
-  await page.locator('.card-discussion-pane[data-card-discussion-layout=drawer]').waitFor();
+  await page.locator('.workspace[data-card-discussion-layout=drawer] .card-discussion-pane').waitFor();
   await pane.evaluate(el=>Promise.all(el.getAnimations().map(animation=>animation.finished)));
   noteBounds=await notes.boundingBox();paneBounds=await pane.boundingBox();
   assert.ok(Math.abs(noteBounds.y-paneBounds.y)<=1);
@@ -456,11 +456,13 @@ for(const engine of [chromium,webkit]){
   assert.equal(await notes.evaluate(n=>n.inert), true);
   assert.equal(await capture.innerText(),'Synthetic note before card discussion');
   await page.setViewportSize({width:1150,height:700});
-  await pane.and(page.locator('[data-card-discussion-layout=split]')).waitFor();
+  await page.locator('.workspace[data-card-discussion-layout=split] .card-discussion-pane').waitFor();
   assert.equal(await notes.evaluate(n=>n.inert), false);
   await capture.fill('Synthetic note edited with discussion visible');
   assert.equal(await pane.isVisible(),true);
   await page.getByRole('button',{name:'Back to note',exact:true}).click();await capture.waitFor();
+  await pane.waitFor({state:'detached'});
+  assert.equal(await notes.evaluate(el=>el.clientWidth===el.parentElement.clientWidth),true);
   assert.equal(await capture.innerText(),'Synthetic note edited with discussion visible');
  });
  test(`${engine.name()}: a note discussion gives source and Agent views the whole pane and restores the draft`,async t=>{
@@ -503,7 +505,7 @@ for(const engine of [chromium,webkit]){
   assert.equal(await message.isVisible(),false);
   for(const [width,layout] of [[1150,'split'],[390,'drawer']]){
    await page.setViewportSize({width,height:740});
-   await pane.and(page.locator('[data-card-discussion-layout="'+layout+'"]')).waitFor();
+   await page.locator('.workspace[data-card-discussion-layout="'+layout+'"] .card-discussion-pane').waitFor();
    const [frame,view]=await Promise.all([pane.boundingBox(),inspector.boundingBox()]);
    assert.ok(Math.abs(view.width-frame.width)<=1);
    assert.ok(Math.abs(view.x-frame.x)<=1);

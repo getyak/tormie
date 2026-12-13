@@ -1831,6 +1831,27 @@ test('Notes omits writing actions when the service does not support them', async
  assert.equal(await page.locator('#sidebar-nav-conversation').isVisible(),true);
 });
 
+test('clicking the writing assistant X releases the entire right column while the pointer stays there',async t=>{
+ const {page}=await current(t,{count:3,viewport:{width:1323,height:810},capabilities:{conversation_context_management:true}});
+ const notes=page.locator('.records-pane');
+ const ask=page.getByRole('button',{name:'Ask Tormie',exact:true});
+ const pane=page.getByRole('dialog',{name:'Writing assistant',exact:true});
+ await ask.waitFor();
+ const width=await notes.evaluate(el=>el.clientWidth);
+ for(let turn=0;turn<2;turn++){
+  await ask.click();
+  const close=pane.getByRole('button',{name:'Close writing assistant',exact:true});
+  await close.waitFor();
+  assert.equal(await notes.evaluate(el=>el.clientWidth),width-360);
+  await close.click();
+  await pane.waitFor({state:'detached'});
+  // Moving focus, hovering another control or resizing first can mask a stale grid.
+  assert.equal(await notes.evaluate(el=>el.clientWidth),width);
+  assert.equal(await ask.getAttribute('aria-expanded'),'false');
+  assert.equal(await page.locator('[data-card-discussion-slot] > *').count(),0);
+ }
+});
+
 for(const draftContext of [true,false])test(draftContext
  ?'Ask Tormie keeps the desktop note open and attaches the live draft on each send'
  :'Ask Tormie quotes the live draft with services that lack a draft field',async t=>{
@@ -1894,7 +1915,7 @@ for(const draftContext of [true,false])test(draftContext
   await page.mouse.down();await page.mouse.move(box.x-19,box.y+50);await page.mouse.up();
   assert.equal(await divider.getAttribute('aria-valuenow'),'400');
   await page.setViewportSize({width:667,height:740});
-  await pane.and(page.locator('[data-card-discussion-layout=drawer]')).waitFor();
+  await page.locator('.workspace[data-card-discussion-layout=drawer] .card-discussion-pane').waitFor();
   assert.equal(await question.inputValue(),'How could I open this?');
   assert.equal(await note.innerText(),latest);
   assert.equal(await page.evaluate(()=>innerWidth),667);
@@ -1961,8 +1982,10 @@ for(const draftContext of [true,false])test(draftContext
   assert.equal(await page.evaluate(()=>getSelection().toString()),'Synthetic');
   await page.setViewportSize({width:390,height:740});
   await ask.click();
-  await pane.and(page.locator('[data-companion-full]')).waitFor();
+  await page.locator('.workspace[data-companion-full] .card-discussion-pane').waitFor();
   assert.equal(await page.locator('.desktop-app-titlebar').isVisible(),false);
+  // The restored conversation disables the input until its draft is ready.
+  await question.and(page.locator(':enabled')).waitFor();
   await question.press('Escape');
   await pane.waitFor({state:'detached'});
   assert.equal(await page.locator('.desktop-app-titlebar').isVisible(),true);
