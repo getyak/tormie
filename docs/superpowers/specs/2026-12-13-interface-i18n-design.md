@@ -2,6 +2,8 @@
 
 Status: proposed design, 2026-12-13. Not owner-approved and not implemented. Evidence was collected from `main` at `7a5582ee` and is reproducible with [the inventory](../../i18n-inventory-2026-12-13.md). [The implementation plan](../plans/2026-12-13-interface-i18n.md) is separate. Nothing here changes product behavior until the owner accepts the open decisions in this document.
 
+For an alternative interaction model, code review findings and revised rollout, see the [second proposal](2026-12-13-interface-i18n-v2.md). Both remain proposals.
+
 ## Outcome
 
 A person can use Tormie entirely in Japanese, Simplified Chinese or Traditional Chinese on Web, Mac, iPhone, Apple Watch, Windows and the website. Every app-controlled label, menu, setting, status, error, date, number and share card follows the chosen language, with no English fallback and no mixed-language surfaces. English stays the source language. The person's own notes, tags, Agent replies, citations and file names are never translated by the interface.

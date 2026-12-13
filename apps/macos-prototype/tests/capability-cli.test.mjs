@@ -4,9 +4,11 @@ import {mkdtempSync,writeFileSync,chmodSync,rmSync,readFileSync,existsSync} from
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {fileURLToPath} from 'node:url';
+import {AgentSession} from '../acp-session.mjs';
+import {ACPHost} from '../acp-host.mjs';
 import {CLIHarness} from '../cli-harness.mjs';
 const tool={name:'search',description:'Synthetic research',schemaHash:'hash',inputSchema:{type:'object'}};
-for(const kind of ['codex','claude'])test(kind+' invokes generic service and versioned Skill over the actual stdio MCP bridge in an isolated directory',async t=>{
+for(const transport of ['direct','acp'])for(const kind of ['codex','claude'])test(kind+' via '+transport+' invokes generic service and versioned Skill over the actual stdio MCP bridge in an isolated directory',async t=>{
  const root=mkdtempSync(join(tmpdir(),'tormie-generic-cli-'));t.after(()=>rmSync(root,{recursive:true,force:true}));const executable=join(root,kind),capture=join(root,'capture');
  const sdk=fileURLToPath(new URL('../../../node_modules/@modelcontextprotocol/sdk/dist/esm/client/',import.meta.url));
  writeFileSync(executable,`#!/usr/bin/env node
@@ -19,9 +21,17 @@ for(const kind of ['codex','claude'])test(kind+' invokes generic service and ver
  await client.callTool({name:search.name,arguments:{}});await client.callTool({name:'tormie_skill_read',arguments:{skillId:'method',version:1}});await client.close();
  for(const event of ${JSON.stringify(kind==='codex'?[{type:'item.completed',item:{type:'agent_message',text:'Confirmed synthetic tool and Skill result'}},{type:'turn.completed'}]:[{type:'result',subtype:'success',is_error:false,result:'Confirmed synthetic tool and Skill result'}])})console.log(JSON.stringify(event));})().catch(()=>{process.exitCode=1;});`);chmodSync(executable,0o700);
  const calls=[],skills=[{id:'method',version:1,hash:'h',name:'Method'}];
- const rpc=new CLIHarness({kind,executable,workspace:root,runId:'run',connections:[{id:'research',tools:[tool]}],skills,broker:async input=>{calls.push(input);if(input.operation==='context-check')return {valid:true};if(input.operation==='describe')return {content:[{type:'text',text:JSON.stringify(tool)}]};if(input.operation==='skills-list')return {skills};return {content:[{type:'text',text:'Synthetic evidence'}]};}});t.after(()=>rpc.terminate());
+ const config={kind,executable,workspace:root,runId:'run',connections:[{id:'research',tools:[tool]}],skills,broker:async input=>{calls.push(input);if(input.operation==='context-check')return {valid:true};if(input.operation==='describe')return {content:[{type:'text',text:JSON.stringify(tool)}]};if(input.operation==='skills-list')return {skills};return {content:[{type:'text',text:'Synthetic evidence'}]};}};
+ const {broker,...profile}=config;
+ const run={id:'run',agentId:kind};
+ const rpc=transport==='acp'?new AgentSession({host:new ACPHost(root),profile,run,broker}):new CLIHarness(config);
+ t.after(()=>rpc.terminate());
+ if(transport==='acp'){await rpc.connect();assert.equal(run.transport,'acp');}
  const events=[];const done=new Promise(resolve=>rpc.on(e=>{events.push(e);if(e.type==='agent_settled')resolve();}));await rpc.command('prompt',{message:'Use research and the method.'});await done;
  assert.equal(events.find(e=>e.type==='message_end').message.stopReason,'stop');assert.equal(calls.filter(x=>x.operation==='call').length,1);assert.equal(calls.filter(x=>x.operation==='skill-read').length,1);
+ assert.equal(events.filter(e=>e.type==='message_update').map(e=>e.assistantMessageEvent.delta).join(''),'Confirmed synthetic tool and Skill result');
+ assert.ok(events.some(e=>e.type==='tool_execution_start'));
+ assert.ok(events.some(e=>e.type==='tool_execution_end'&&!e.isError));
  const captured=JSON.parse(readFileSync(capture));assert.notEqual(captured.cwd,root);assert.equal(captured.token,undefined);assert.equal(existsSync(captured.cwd),false);
  if(kind==='claude'){assert.ok(captured.args.includes('--strict-mcp-config'));assert.equal(captured.args[captured.args.indexOf('--tools')+1],'');const allow=captured.args[captured.args.indexOf('--allowedTools')+1];assert.ok(allow.includes('mcp__tormie__tormie_skill_read'));assert.ok(!allow.includes('*'));assert.ok(captured.args.includes('--disable-slash-commands'));}
 });

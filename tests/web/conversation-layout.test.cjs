@@ -43,7 +43,7 @@ async function macHost(directory,serviceOrigin){
  finally{clearTimeout(startup);lines.close();child.stdout.resume();}
 }
 
-async function fixture(t,engine,{enableAI=false,provider,providerTimeout=5000,mac=false,needCapture=true}={}){
+async function fixture(t,engine,{enableAI=false,provider,providerTimeout=5000,mac=false,needCapture=true,beforeNavigation}={}){
  const [{createApplication},{configuration},{createPreviewServer,closePreviewServer}]=await Promise.all([import('../../server/http.mjs'),import('../../server/config.mjs'),import('../../scripts/serve.mjs')]);
  const directory=await mkdtemp(join(tmpdir(),'conversation-layout-'));
  const config=configuration({TORMIE_DATA_DIR:directory,TORMIE_AI_PROVIDER:'none'});
@@ -71,6 +71,7 @@ async function fixture(t,engine,{enableAI=false,provider,providerTimeout=5000,ma
   await route.fulfill({response,json:config});
  });
  const page=await context.newPage();page.setDefaultTimeout(8000);page.on('pageerror',e=>errors.push(e.message));
+ await beforeNavigation?.({page,app,user,serviceOrigin});
  await page.goto(origin);
  if(mac){
   await page.locator('#auth-email').fill(user.email);
@@ -345,19 +346,18 @@ for(const [engine,mac] of [[chromium,false],[webkit,false],[webkit,true]]){
    ]}}]});
    return Response.json({choices:[{message:{content:hasPhoto?'Synthetic reply with inspected photo.':'Synthetic reply using the caption.'}}]});
   };
-  const {page,app,user,serviceOrigin}=await fixture(t,engine,{provider,mac,needCapture:!mac});
   const {default:sharp}=await import('sharp');
   const png=await sharp({create:{width:16,height:16,channels:3,background:'#d83218'}}).png().toBuffer();
-  const upload=await page.request.post(serviceOrigin+'/api/v1/assets',{data:png,
-   headers:{...(mac?{Authorization:'Bearer '+app.store.issueSession(user.id).token}:{}),'Content-Type':'image/png','X-Filename':'synthetic-photo.png','X-Tormie-User-ID':user.id}});
-  assert.equal(upload.status(),201,await upload.text());
-  const {asset}=await upload.json();
-  const note=app.store.createRecord(user.id,{kind:'image',text:'Synthetic photo experiment.',
-   assets:[{id:asset.id}]},randomUUID());
-  if(mac){
-   await page.waitForLoadState('networkidle');
-   await page.reload();
-  }
+  // Seed before sign-in. A reload can interrupt the Mac host's initial draft reads in WebKit.
+  let note;
+  const {page}=await fixture(t,engine,{provider,mac,needCapture:!mac,beforeNavigation:async({page,app,user,serviceOrigin})=>{
+   const upload=await page.request.post(serviceOrigin+'/api/v1/assets',{data:png,
+    headers:{...(mac?{Authorization:'Bearer '+app.store.issueSession(user.id).token}:{}),'Content-Type':'image/png','X-Filename':'synthetic-photo.png','X-Tormie-User-ID':user.id}});
+   assert.equal(upload.status(),201,await upload.text());
+   const {asset}=await upload.json();
+   note=app.store.createRecord(user.id,{kind:'image',text:'Synthetic photo experiment.',
+    assets:[{id:asset.id}]},randomUUID());
+  }});
   await page.locator('[data-record="'+note.id+'"]').hover();
   await page.locator('[data-desktop-discuss="'+note.id+'"]').click();
   const pane=page.getByRole('dialog',{name:'Note discussion',exact:true});
@@ -447,13 +447,29 @@ for(const engine of [chromium,webkit]){
   let noteBounds=await notes.boundingBox(),paneBounds=await pane.boundingBox();
   assert.ok(noteBounds.x+noteBounds.width<=paneBounds.x+1);
   await page.setViewportSize({width:650,height:700});
-  await page.locator('.card-discussion-pane[data-card-discussion-layout=stacked]').waitFor();
+  await page.locator('.workspace[data-card-discussion-layout=drawer] .card-discussion-pane').waitFor();
+  await pane.evaluate(el=>Promise.all(el.getAnimations().map(animation=>animation.finished)));
   noteBounds=await notes.boundingBox();paneBounds=await pane.boundingBox();
-  assert.ok(noteBounds.y+noteBounds.height<=paneBounds.y+1);
+  assert.ok(Math.abs(noteBounds.y-paneBounds.y)<=1);
+  assert.ok(Math.abs(noteBounds.x+noteBounds.width-paneBounds.x-paneBounds.width)<=1);
+  assert.ok(paneBounds.x>noteBounds.x && paneBounds.x<noteBounds.x+noteBounds.width);
+  assert.equal(await notes.evaluate(n=>n.inert), true);
   assert.equal(await capture.innerText(),'Synthetic note before card discussion');
+  await page.setViewportSize({width:1150,height:700});
+  await page.locator('.workspace[data-card-discussion-layout=split] .card-discussion-pane').waitFor();
+  assert.equal(await notes.evaluate(n=>n.inert), false);
   await capture.fill('Synthetic note edited with discussion visible');
   assert.equal(await pane.isVisible(),true);
   await page.getByRole('button',{name:'Back to note',exact:true}).click();await capture.waitFor();
+  await pane.waitFor({state:'detached'});
+  // Chromium on Linux reserves a scrollbar gutter inside the Notes border box.
+  // The outer edges must align even when the two client widths differ.
+  const [restored,frame]=await notes.evaluate(el=>[el,el.parentElement].map(node=>{
+   const {left,right}=node.getBoundingClientRect();
+   return {left,right};
+  }));
+  assert.ok(frame.right>frame.left);
+  assert.deepEqual(restored,frame);
   assert.equal(await capture.innerText(),'Synthetic note edited with discussion visible');
  });
  test(`${engine.name()}: a note discussion gives source and Agent views the whole pane and restores the draft`,async t=>{
@@ -479,6 +495,11 @@ for(const engine of [chromium,webkit]){
   await exactRead;
   await pane.getByRole('heading',{name:'Source · version 1',exact:true}).waitFor();
   assert.equal(await message.isVisible(),false);
+  const meta=pane.locator('.discussion-source-heading');
+  assert.equal(await meta.locator('h3').innerText(),'Original text');
+  assert.equal(await meta.locator('small').innerText(),'Version 1');
+  const titleBox=await meta.locator('h3').boundingBox(),textBox=await pane.locator('.discussion-source-text').boundingBox();
+  assert.ok(Math.abs(titleBox.x-textBox.x)<1 && titleBox.x-(await pane.boundingBox()).x>=16);
   if(evidence)await pane.screenshot({path:join(evidence,engine.name()+'-source.png')});
   assert.equal(await pane.locator('.discussion-inspection-body p').innerText(),'Synthetic note for a separate discussion');
   await page.keyboard.press('Escape');
@@ -489,9 +510,9 @@ for(const engine of [chromium,webkit]){
   const inspector=pane.getByRole('complementary',{name:'Agent space',exact:true});
   await inspector.getByRole('heading',{name:'Agent space',exact:true}).waitFor();
   assert.equal(await message.isVisible(),false);
-  for(const [width,layout] of [[1150,'split'],[390,'stacked']]){
+  for(const [width,layout] of [[1150,'split'],[390,'drawer']]){
    await page.setViewportSize({width,height:740});
-   await pane.and(page.locator('[data-card-discussion-layout="'+layout+'"]')).waitFor();
+   await page.locator('.workspace[data-card-discussion-layout="'+layout+'"] .card-discussion-pane').waitFor();
    const [frame,view]=await Promise.all([pane.boundingBox(),inspector.boundingBox()]);
    assert.ok(Math.abs(view.width-frame.width)<=1);
    assert.ok(Math.abs(view.x-frame.x)<=1);
@@ -508,7 +529,7 @@ for(const engine of [chromium,webkit]){
   const fits=await composer.evaluate(form=>{
    const bounds=form.getBoundingClientRect();
    const controls=form.querySelectorAll('.conversation-composer-actions summary,.conversation-composer-actions button');
-   return Array.from(controls).every(control=>{
+   return Array.from(controls).filter(control=>control.getClientRects().length).every(control=>{
     const {left,right}=control.getBoundingClientRect();
     return left>=bounds.left&&right<=bounds.right&&control.scrollWidth<=control.clientWidth;
    });

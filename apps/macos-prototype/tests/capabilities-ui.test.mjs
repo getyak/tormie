@@ -182,8 +182,12 @@ test('card access presents a quiet scope choice, readable tool names and explici
  const connectionHTML=libraryPage(state,{tab:'connections',search:'Tormie cards'});assert.doesNotMatch(connectionHTML,/data-cap-action="disconnect-connection"/);
 });
 
-test('Codex shows card grants only; Claude has no tool grant controls',()=>{
- const state=fixture();state.agents[0].kind='codex';state.library.connections.push({id:'tormie-cards',kind:'cards',name:'Tormie cards',status:'connected',tools:[{name:'tormie_notes_read'},{name:'tormie_collection_save'},{name:'shell'}]});
- const codex=abilitiesPage(state,'a');assert.match(codex,/name="grantTool" value="tormie_notes_read"/);assert.doesNotMatch(codex,/name="grantTool" value="(?:read|write|search|publish|shell)"/);assert.match(codex,/Only this card/);assert.match(codex,/Entire library/);
- state.agents[0].kind='claude';assert.doesNotMatch(abilitiesPage(state,'a'),/name="grantTool"/);
+for(const kind of ['codex','claude'])test(kind+' exposes brokered MCP and card tools without native files',()=>{
+ const state=fixture();state.agents[0].kind=kind;state.library.connections.push({id:'tormie-cards',kind:'cards',name:'Tormie cards',status:'connected',tools:[{name:'tormie_notes_read'},{name:'tormie_collection_save'},{name:'shell'}]});
+ const html=abilitiesPage(state,'a');
+ assert.match(html,/name="grantTool" value="tormie_notes_read"/);
+ assert.match(html,/name="grantTool" value="search"/);
+ assert.doesNotMatch(html,/name="grantTool" value="(?:read|write|shell)"/);
+ assert.match(html,/Only this card/);assert.match(html,/Entire library/);
+ assert.match(html,/data-tool-name="tormie_notes_read"[^>]*>.*?value="auto" selected/);
 });

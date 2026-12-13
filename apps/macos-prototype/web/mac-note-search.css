@@ -32,7 +32,7 @@
 .mac-search-reader section p{white-space:pre-wrap}
 
 [data-capture-position=pinned] .capture-dock:has(.mac-note-search){max-height:min(88%,calc(100% - 44px))}
-.workspace:is([data-discussion-mode=stacked],:has(> [data-card-discussion-slot] > [open])) .mac-note-search{max-height:clamp(72px,20dvh,180px)}
+.workspace:is([data-discussion-mode=stacked],[data-card-discussion-layout]) .mac-note-search{max-height:clamp(72px,20dvh,180px)}
 .quick-note .mac-notes-heading,.quick-note #mac-note-search-slot{display:none}
 
 .workspace:has(.mac-note-search){--discussion-notes-min-height:365px}

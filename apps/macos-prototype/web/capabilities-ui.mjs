@@ -129,7 +129,8 @@ function toolChoices(connection, grant, index, isBusy) {
   if (!tools.length) return '<p class="cap-meta cap-no-tools">No tools available. Check the connection in Library.</p>';
   return `<ul class="cap-tool-choices">${tools.map((tool, toolIndex) => {
     const inputId = `cap-tool-${index}-${toolIndex}`; const approvalId = `cap-approval-${index}-${toolIndex}`;
-    const granted = list(grant?.tools).includes(tool.name);const mustReview=tool.name==='gmail_send_message'||tool.requiresConfirmation||tool.requires_confirmation; const automatic = !mustReview&&list(grant?.autoApprovedTools).includes(tool.name);
+    const granted = list(grant?.tools).includes(tool.name);const mustReview=tool.name==='gmail_send_message'||tool.requiresConfirmation||tool.requires_confirmation; const internalRead=connection.kind==='history'||connection.kind==='cards'&&tool.name!=='tormie_collection_save';
+    const automatic = !mustReview&&(granted?list(grant?.autoApprovedTools).includes(tool.name):internalRead);
     const unavailable = connection.status !== 'connected' || tool.unavailable;
     return `<li class="cap-tool-choice"><div class="cap-choice-main"><input id="${inputId}" type="checkbox" name="grantTool" value="${esc(tool.name)}" data-connection-id="${esc(connection.id)}"${checked(granted)}${disabled(isBusy || unavailable && !granted)}><div class="cap-choice-copy"><label for="${inputId}">${esc(connection.kind==='cards'?cardToolLabel[tool.name]||tool.name:tool.name)}</label>${tool.description ? `<p class="cap-description">${esc(tool.description)}</p>` : ''}${tool.unavailable ? '<p class="cap-inline-error">This tool is no longer available.</p>' : ''}</div></div>${connection.kind === 'workspace' ? '' : `<div class="cap-tool-policy"><label class="cap-sr-only" for="${approvalId}">Permission for ${esc(tool.name)} when selected</label><select id="${approvalId}" name="toolApproval" data-connection-id="${esc(connection.id)}" data-tool-name="${esc(tool.name)}"${disabled(isBusy || unavailable)}><option value="ask"${selected(!automatic)}>Ask each time</option>${mustReview||connection.kind==='cards'&&tool.name==='tormie_collection_save'?'':`<option value="auto"${selected(automatic)}>Allow without asking</option>`}</select></div>`}</li>`;
   }).join('')}</ul>`;
@@ -145,9 +146,11 @@ export function abilitiesPage(state, agentId) {
   const agent = list(state?.agents).find(item => item.id === agentId);
   if (!agent) return '<section class="cap-abilities"><p class="cap-empty-message">This Agent is no longer available.</p></section>';
   const resources = library(state); const isBusy = busy(state); const skills = abilitySkills(agent, resources);
-  const supports=connection=>agent.kind==='claude'?false:agent.kind==='codex'?connection.id==='tormie-cards'&&connection.kind==='cards':true;
-  const connections = resources.connections.filter(supports).map(connection=>agent.kind==='codex'?{...connection,tools:list(connection.tools).filter(tool=>Object.hasOwn(cardToolLabel,tool.name))}:connection);
-  for (const grant of list(agent.capabilities?.connections)) if (!['codex','claude'].includes(agent.kind) && !connections.some(item => item.id === grant.id)) connections.push({ id: grant.id, name: list(agent.abilities?.connections).find(item => item.id === grant.id)?.name || grant.id, status: 'unavailable', kind: 'mcp', tools: [] });
+  const vendor=['codex','claude'].includes(agent.kind);
+  const supports=connection=>!vendor||connection.kind!=='workspace'&&connection.id!=='workspace-files';
+  const connections=resources.connections.filter(supports).map(connection=>vendor&&connection.kind==='cards'
+    ?{...connection,tools:list(connection.tools).filter(tool=>Object.hasOwn(cardToolLabel,tool.name))}:connection);
+  for (const grant of list(agent.capabilities?.connections)) if (supports(grant)&&!connections.some(item => item.id === grant.id)) connections.push({ id: grant.id, name: list(agent.abilities?.connections).find(item => item.id === grant.id)?.name || grant.id, status: 'unavailable', kind: 'mcp', tools: [] });
   const needsSetup = agent.abilities?.status === 'needs_setup' || skills.some(skill => skill.enabled && skill.status !== 'ready') || connections.some(connection => connection.status !== 'connected' && list(agent.capabilities?.connections).some(grant => grant.id === connection.id && list(grant.tools).length));
   const applied = !needsSetup && agent.abilities?.appliedRevision != null && agent.abilities.appliedRevision === agent.revision;
   const scope = agent.abilities?.conflict ? 'This setup changed · review your edits' : agent.abilities?.dirty ? 'Unsaved changes' : needsSetup ? 'Needs setup' : applied ? `Applied on this Mac · revision ${agent.abilities.appliedRevision}` : 'Choose abilities for this Mac';
@@ -197,7 +200,9 @@ function approvalModal(state, modal) {
   return {
     title: 'Allow this tool?',
     body: `<div class="cap-modal-content cap-approval"><p class="cap-intro">Review this call before the Agent continues.</p><dl class="cap-call-details"><div><dt>Connection</dt><dd>${esc(request.connectionName || 'Service connection')}</dd></div><div><dt>Tool</dt><dd>${esc(request.name)}</dd></div></dl><h3 class="cap-arguments-label">Exact arguments</h3>${readable ? `<pre class="cap-arguments" tabindex="0" aria-label="Exact tool arguments">${esc(args)}</pre>` : '<p class="cap-form-error">The arguments could not be displayed. Decline this call.</p>'}<p class="cap-support-note">Allow once applies only to this call. It does not change the Agent’s permissions.</p>${settled ? '<p class="cap-meta" role="status">This request has already been decided.</p>' : ''}${modalError(modal)}</div>`,
-    footer: action('deny-tool', 'Decline', attrs, { disabled: locked }) + action('allow-tool', isBusy ? 'Applying…' : 'Allow once', attrs, { primary: true, disabled: locked || !readable || !request.name }),
+    footer: action('deny-tool', 'Decline', attrs, { disabled: locked }) +
+      (request.permissionChoices?.includes('task')?action('allow-task','Allow identical calls this task',attrs,{disabled:locked||!readable||!request.name}):'') +
+      action('allow-tool', isBusy ? 'Applying…' : 'Allow once', attrs, { primary: true, disabled: locked || !readable || !request.name }),
   };
 }
 

@@ -1,0 +1,1 @@
+Write for the intended reader. Deliver the requested text without chat greetings, process updates or an explanation of the edits inside it. Keep source links when the reader needs them. If a comment to the author is useful, put it outside the deliverable. When only the finished text was requested, return only that text.

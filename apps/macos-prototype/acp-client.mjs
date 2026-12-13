@@ -12,9 +12,10 @@ export class ACPClient {
   buffer='';
   text='';
   state='connecting';
-  constructor({executable,args=[],env={},timeout=20000,profile}){
+  constructor({executable,args=[],env={},timeout=20000,profile,broker,onActivity}){
     this.directory=realpathSync(mkdtempSync(join(tmpdir(),'tormie-acp-')));
     this.timeout=timeout;
+    if(profile?.local){this.broker=broker;this.onActivity=onActivity;}
     this.limit=profile?159000:32000;
     const child=this.child=spawn(executable,args,{cwd:this.directory,env,shell:false,
       detached:process.platform!=='win32',stdio:['pipe','pipe','ignore',profile?'pipe':'ignore']});
@@ -47,6 +48,14 @@ export class ACPClient {
       this.write({id,method,params});
     });
   }
+  async brokerCall(id,input){
+    try{
+      const result=await this.broker(input);
+      this.write({id,result:result??null});
+    }catch(error){
+      this.write({id,error:{code:-32603,message:error.status?error.message:'Tool request failed.',data:{status:error.status}}});
+    }
+  }
   read(chunk){
     this.buffer+=chunk;
     if(this.buffer.length>2*1024*1024)return this.close('Agent response too large.');
@@ -61,11 +70,19 @@ export class ACPClient {
       const {id,params,method}=event;
       if(method){
         if(id!==undefined){
-          if(method==='session/request_permission'){
+          if(method==='_tormie/broker'&&this.broker&&this.state==='running'&&params?.sessionId===this.sessionId){
+            void this.brokerCall(id,params.input);
+          }else if(method==='session/request_permission'){
             this.write({id,result:{outcome:{outcome:'cancelled'}}});
             this.denied=true;
           }else this.write({id,error:{code:-32601,message:'Unsupported client method'}});
-        }else if(method==='session/update' && this.state==='running' && params?.sessionId===this.sessionId){
+        }else if(this.state==='running'&&params?.sessionId===this.sessionId){
+          if(method==='_tormie/activity'&&this.onActivity){
+            const {event}=params;
+            if(event?.type==='model_error')this.localError=event.errorMessage;
+            else if(event)this.onActivity(event);
+          }
+          if(method!=='session/update')continue;
           const update=params.update;
           if(update?.sessionUpdate==='agent_message_chunk' && update.content?.type==='text' && typeof update.content.text==='string'){
             this.text+=update.content.text;
@@ -87,12 +104,13 @@ export class ACPClient {
     const session=await this.request('session/new',{cwd:this.directory,mcpServers:[]});
     if(typeof session?.sessionId!=='string'||!session.sessionId)throw fail('Could not create a new Agent session.');
     this.sessionId=session.sessionId;
+    if(this.onActivity)this.sessionInfo=session._meta?.tormieSession;
     this.state='ready';
   }
   prompt(message){
     if(this.closed || !['ready','complete'].includes(this.state))throw fail('This session is not ready.');
     if(typeof message!=='string'||!message.trim()||message.length>this.limit)throw fail('Enter a message of up to '+this.limit.toLocaleString('en-US')+' characters.');
-    this.touch();this.state='running';this.text='';this.denied=false;
+    this.touch();this.state='running';this.localError=undefined;this.text='';this.denied=false;
     return this.request('session/prompt',{sessionId:this.sessionId,prompt:[{type:'text',text:message}]},170000)
       .then(result=>{
         if(this.closed)return;

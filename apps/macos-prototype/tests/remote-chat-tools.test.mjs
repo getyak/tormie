@@ -31,10 +31,10 @@ test('strict whole-envelope parsing rejects surrounding prose, unknown fields an
   let calls=0;const {events}=await execute([output],{discover:async()=>catalog,call:async()=>{calls++;}});assert.equal(calls,0);assert.equal(events.find(event=>event.type==='message_end').message.stopReason,'error');
  }
 });
-test('missing evidence is visible and final delivery cannot bypass required retrieval',async()=>{
+test('ordinary replies pass through and explicit research still requires retrieval',async()=>{
  const {events}=await execute([final('A general answer',true)],{discover:async()=>({...catalog,tools:[],grounding:{needs_retrieval:false,no_evidence:true,reply_omitted_sources:0}})});
- assert.match(events.find(event=>event.type==='message_end').message.content[0].text,/No supporting notes/);
- const refused=await execute(Array(6).fill(final()),{discover:async()=>catalog});assert.equal(refused.rpc.messages.length,6);assert.equal(refused.events.find(event=>event.type==='message_end').message.stopReason,'error');
+ assert.equal(events.find(event=>event.type==='message_end').message.content[0].text,'A general answer');
+ const refused=await execute(Array(6).fill(final()),{discover:async()=>({...catalog,grounding:{...catalog.grounding,policy:'research'}})});assert.equal(refused.rpc.messages.length,6);assert.equal(refused.events.find(event=>event.type==='message_end').message.stopReason,'error');
 });
 test('verified setup metadata preserves a pending review reply without claiming note or execution evidence',async()=>{
  for(const noEvidence of [false,true]){
@@ -56,8 +56,10 @@ test('an attempted native tool fails the protocol turn without a user cancellati
  const {RemoteChatTools}=await moduleUnderTest(),rpc=new SyntheticRPC([]);rpc.command=async type=>{if(type==='prompt')queueMicrotask(()=>rpc.emit({type:'tool_execution_start',toolName:'write',args:{path:'synthetic-forbidden'}}));return {};};
  const adapter=new RemoteChatTools({rpc,broker:{discover:async()=>catalog}}),events=[],done=new Promise(resolve=>adapter.on(event=>{events.push(event);if(event.type==='agent_settled')resolve();}));await adapter.command('prompt',{message:'Synthetic request'});await done;assert.equal(events.find(event=>event.type==='message_end').message.stopReason,'error');await adapter.terminate();
 });
-test('an unsupported personal final is replaced by explicit absence, and excess sources have a visible receipt',async()=>{
- const empty=await execute([final('Invented personal-history conclusion',false)],{discover:async()=>({...catalog,tools:[],grounding:{needs_retrieval:false,no_evidence:true}})});assert.equal(JSON.stringify(empty.events).includes('Invented personal-history conclusion'),false);assert.match(empty.events.find(event=>event.type==='message_end').message.content[0].text,/cannot draw a conclusion/);
+test('translation survives empty evidence and excess sources have a visible receipt',async()=>{
+ const empty=await execute([final('Good morning',false)],{discover:async()=>({...catalog,tools:[],grounding:{needs_retrieval:true,no_evidence:true}})});
+ assert.equal(empty.rpc.messages.length,1);
+ assert.equal(empty.events.find(event=>event.type==='message_end').message.content[0].text,'Good morning');
  const bounded=await execute([final()],{discover:async()=>({...catalog,grounding:{needs_retrieval:false,no_evidence:false,reply_omitted_sources:1}})});assert.match(bounded.events.find(event=>event.type==='message_end').message.content[0].text,/1 additional inspected sources/);
 });
 

@@ -1,3 +1,4 @@
+import {operation} from './action-permissions.mjs';
 import { IMAGE_TOOL, imageTool, turnImages, readTurnImages } from './vision.mjs';
 import {compactSources, contextAllows, memoryRevision, mergeCapabilityEvidence} from './conversation-evidence.mjs';
 import { randomUUID } from 'node:crypto';
@@ -12,6 +13,8 @@ import { CARD_TOOL_NAMES } from '../packages/knowledge/card-schema.mjs';
 import { CARD_CONNECTION_ID } from './card-tool-routes.mjs';
 import { cardToolBudget } from './card-tools.mjs';
 import { dshContextWireBytes } from './dsh-prompt.mjs';
+import {nativeDefinition} from './dsh-mcp.mjs';
+import {toolIdentity} from './connection-catalog.mjs';
 import {connectionManagementDefinitions,connectionManagementNames,connectionManagementReceipt} from './connection-management.mjs';
 import { z } from 'zod';
 import { LIBRARY_CONNECTION_ID, libraryRecallInput, libraryToolDefinitions } from '../packages/knowledge/library-tools.mjs';
@@ -103,7 +106,7 @@ const fetchReferenceLink = {
   }
 };
 export function publicToolRequests(input) {
-  return (input.tool_state?.requests || []).map(({ id, connection_id, service, tool, arguments: args, status, result, error, review, evidence_withheld, prepared_call_id, reference_day_read }) => ({ id, connection_id, service, tool, arguments: args, status, ...(evidence_withheld?{evidence_withheld:true}:{}), ...(prepared_call_id?{prepared_call_id}:{}), ...(reference_day_read?{reference_day_read:true}:{}), ...(review ? { review, review_digest: emailReviewDigest(review) } : {}), ...(result !== undefined ? { result } : {}), ...(error ? { error } : {}) }));
+  return (input.tool_state?.requests || []).map(({ id, connection_id, service, tool, arguments: args, status, result, error, review, permission_choices,permission, evidence_withheld, prepared_call_id, reference_day_read }) => ({ id, connection_id, service, tool, arguments: args, status, ...(permission_choices?{permission_choices}:{}),...(permission?{permission}:{}), ...(evidence_withheld?{evidence_withheld:true}:{}), ...(prepared_call_id?{prepared_call_id}:{}), ...(reference_day_read?{reference_day_read:true}:{}), ...(review ? { review, review_digest: emailReviewDigest(review) } : {}), ...(result !== undefined ? { result } : {}), ...(error ? { error } : {}) }));
 }
 function assistantToolTurn(calls, text) {
   const reasoning = calls.reasoning_content;
@@ -192,6 +195,11 @@ export class RunTools {
   }
   readsOnly() { return this.input.terminal_read_tools === true || !!this.input.note_edit_target || !!this.input.note_research_scope || this.input.note_research_session === true; }
   canReviewNote() { return this.input.note_create_review===true && !this.readsOnly() && !this.input.note_research; }
+  operation(request) {
+    const external=request.connection_id===WEB_CONNECTION_ID||
+      (![NOTE_REVIEW_CONNECTION,CARD_CONNECTION_ID,CONVERSATION_CONNECTION_ID].includes(request.connection_id)&&!this.adapter(request.connection_id));
+    return operation(this.input,request,{external});
+  }
   policy(request) {
     if(this.input.note_research_scope && request.connection_id!==CARD_CONNECTION_ID &&
         !this.publicFallbackAllowed(request.connection_id,request.tool))
@@ -217,6 +225,15 @@ export class RunTools {
       if (!adapter) fail(403, 'tool_unavailable', 'This built-in tool is unavailable.');
       const policy = adapter.toolPolicy(this.row.user_id, this.input.agent_id || 'tormie', request.tool);
       if (!policy?.enabled || request.generation !== policy.generation || request.schema_hash !== policy.schema_hash) fail(409, 'tool_permission_changed', 'The tool configuration changed. Start a new request.');
+      if(request.connection_id===WEB_CONNECTION_ID&&!request.reference_link_id&&!this.input.note_research&&!this.input.sources?.length&&
+          !this.state.requests.some(item=>[CARD_CONNECTION_ID,CONVERSATION_CONNECTION_ID].includes(item.connection_id))){
+        // A public term or URL typed by the author can go straight to the provider.
+        // Text from a note, model or connection cannot opt itself into disclosure.
+        const message=this.service.store.db.prepare("SELECT text FROM messages WHERE id=? AND user_id=? AND role='user'").get(this.input.message_id,this.row.user_id);
+        const terms=request.tool==='web_fetch'?[request.arguments.url]:request.arguments.queries;
+        if(Array.isArray(terms)&&terms.length&&terms.every(q=>typeof q==='string'&&q.trim()&&message?.text?.includes(q)))
+          return {...policy,auto_approved:true};
+      }
       return policy;
     }
     if (request.connection_id === CARD_CONNECTION_ID) {
@@ -264,6 +281,7 @@ export class RunTools {
     return !this.service.config.ai.tool_namespaces || this.state.metadata_namespaces?.includes(name);
   }
   skillDefinitions() {
+    if(this.input.execution_engine==='dsh')return [];
     if(!this.input.capability_manifest?.skills.length || !this.metadataLoaded('skills'))return [];
     return !this.service.config.ai.tool_namespaces || this.state.listed_skills ? skillTools : skillTools.slice(0,1);
   }
@@ -326,7 +344,9 @@ export class RunTools {
       this.policy({ ...tool, tool: tool.name });
       if (!state.tools.some(entry => entry.function_name === tool.function_name)) state.tools.push(tool);
     }
+    const manage=!!input.tool_session_hash && !input.builtin_tools_only && !this.readsOnly() && input.agent_id==='tormie';
     this.dshDefinitions = this.definitions().filter(tool =>
+      (manage && connectionManagementNames.has(tool.function.name)) ||
       [IMAGE_TOOL, 'search_tools', 'load_tool_namespace', noteReviewTool.function.name, workspaceTool.function.name].includes(tool.function.name) || dshDirectNames.has(tool.function.name));
     const other = {
       name: 'tormie_call_tool',
@@ -339,8 +359,32 @@ export class RunTools {
       }
     };
     this.dshDefinitions.push({ type: 'function', function: other });
-    return this.dshDefinitions.map(({ function: { name, description, parameters } }) =>
-      ({ name, description, inputSchema: parameters }));
+    // Keep the long tail discoverable without putting every schema into every request.
+    this.nativeTools=new Map();
+    const external=[];
+    let remaining=24000;
+    if(manage)for(const connection of input.capability_manifest?.connections||[]){
+      if(connection.kind!=='mcp'||connection.location!=='account'||connection.status!=='connected'||connection.grantRevision===undefined)continue;
+      for(const entry of connection.tools){
+        if(external.length>=32)break;
+        const tool={connection_id:connection.id,service:connection.name,name:entry.name,
+          ...toolIdentity(connection,entry),description:String(entry.description||'').slice(0,600),
+          inputSchema:entry.inputSchema,grant_revision:connection.grantRevision};
+        if(bytes(tool)>remaining||entry.schemaHash!==tool.schema_hash)continue;
+        const policy=service.connections.toolPolicy(row.user_id,input.agent_id,connection.id,entry.name);
+        if(!policy.enabled||policy.schema_hash!==entry.schemaHash||policy.grant_revision!==connection.grantRevision)continue;
+        const definition=nativeDefinition(tool);
+        if(external.some(t=>t.serverName===definition.serverName&&t.name===definition.name))continue;
+        remaining-=bytes(tool);
+        this.nativeTools.set(tool.function_name,tool);
+        external.push(definition);
+      }
+    }
+    return this.dshDefinitions.map(({function:{name,description,parameters}})=>{
+      const inputSchema=structuredClone(parameters);
+      if(name==='load_tool_namespace')inputSchema.properties.namespace.enum=inputSchema.properties.namespace.enum.filter(item=>item!=='skills');
+      return {name,description,inputSchema};
+    }).concat(external);
   }
 
   continuationState() {
@@ -372,9 +416,18 @@ export class RunTools {
 
   async invokeDshTool(name, args, signal) {
     this.authorize();
+    const native=this.nativeTools?.get(name);
+    if(native&&!this.state.tools.some(tool=>tool.function_name===name)){
+      this.policy({...native,tool:native.name});
+      this.state.tools.push(native);
+      mergeCapabilityEvidence(this.input,{tools:[{connection_id:native.connection_id,name:native.name,
+        schema_hash:native.schema_hash,generation:native.generation,grant_revision:native.grant_revision}]});
+    }
     const viaGateway = name === 'tormie_call_tool';
     const target = viaGateway ? args.name : name;
     const definition = this.definitions().find(tool => tool.function.name === target)?.function;
+    if(connectionManagementNames.has(target) && !this.dshDefinitions?.some(entry=>entry.function.name===target))
+      fail(403,'tool_not_loaded','Connection management is unavailable here.');
     if (!definition) fail(403, 'tool_not_loaded', 'Discover this tool before calling it.');
     if (viaGateway && args.inspect_only) return { tool: definition };
     const raw = viaGateway ? args.arguments_json ?? '{}' : JSON.stringify(args);
@@ -758,7 +811,12 @@ export class RunTools {
       const request={id:randomUUID(),call_id:call.id,connection_id:NOTE_REVIEW_CONNECTION,service:'Tormie Notes',tool:name,
         arguments:proposedNote(args),generation:1,schema_hash:noteReviewSchema,status:'awaiting_approval'};
       this.policy(request);this.state.turns.push(assistantToolTurn(calls,text));this.state.requests.push(request);
-      this.checkBudget();this.persist('awaiting_approval');return false;
+      const op=this.operation(request);
+      request.action_digest=op.exact;request.permission_choices=op.choices;
+      this.checkBudget();this.persist('awaiting_approval');
+      if(this.service.permissions.resolve(this.row,this.input,op)==='always')
+        decideRunTool(this.service,this.row.user_id,this.row.id,request.id,true,'save:'+request.id,this.input.tool_session_hash,{type:'note_create',text:request.arguments.text},'once',true);
+      return false;
     }
     let tool = this.state.tools.find(item => item.function_name === name);
     let referenceLinkID;
@@ -794,7 +852,18 @@ export class RunTools {
     this.state.turns.push(assistantToolTurn(calls, text));
     this.state.requests.push(request);
     this.checkBudget();
-    if (!policy.auto_approved || policy.requires_confirmation) { this.persist('awaiting_approval'); return false; }
+    const op=this.operation(request);
+    request.action_digest=op.exact;
+    const permission=this.service.permissions.resolve(this.row,this.input,op);
+    if(permission==='declined'){
+      request.status='denied';this.state.turns.push(quotedResult(request));this.persist();return true;
+    }
+    if (!policy.auto_approved || policy.requires_confirmation) {
+      request.permission_choices=op.choices;
+      if(permission==='ask'){this.persist('awaiting_approval');return false;}
+      request.permission=permission;
+      request.status='approved';this.persist();await this.dispatch(request,signal);return true;
+    }
     request.status = 'approved'; request.automatic = true; this.persist();
     await this.dispatch(request, signal); return true;
   }
@@ -810,13 +879,15 @@ export class RunTools {
     let policy;
     try { this.authorize(); policy = this.policy(request); }
     catch (error) { request.status = 'failed'; request.error = 'The tool permission or originating session is no longer valid.'; if(this.service.current(this.row))this.persist(); throw error; }
+    const allowed=()=>request.permission!=='always'||this.service.permissions.resolve(this.row,this.input,this.operation(request))==='always';
+    if(!allowed()){request.status='awaiting_approval';delete request.permission;this.persist('awaiting_approval');return;}
     // A revoked automatic grant must become a visible request again.
     if (request.automatic && (!policy.auto_approved || policy.requires_confirmation)) { request.status = 'awaiting_approval'; delete request.automatic; this.persist('awaiting_approval'); return; }
     if (signal.aborted || !this.service.current(this.row)) return;
     try {
       const history=request.connection_id===CONVERSATION_CONNECTION_ID;
       const firstParty = history||request.connection_id === CARD_CONNECTION_ID;
-      const invocation = { user: this.row.user_id, agent: this.input.agent_id || 'tormie', connection_id: request.connection_id, name: request.tool, arguments: structuredClone(request.arguments), key: `${this.row.id}:${request.id}`, session_hash: this.input.tool_session_hash, origin: this.input.tool_origin, signal, excludedSources:structuredClone(this.input.excluded_sources||[]), expected_generation: request.generation, expected_schema_hash: request.schema_hash, require_auto_approved: request.automatic === true, reviewed_call: { run_id: this.row.id, request_id: request.id }, check_context: () => { this.authorize(); this.policy(request); } };
+      const invocation = { user: this.row.user_id, agent: this.input.agent_id || 'tormie', connection_id: request.connection_id, name: request.tool, arguments: structuredClone(request.arguments), key: `${this.row.id}:${request.id}`, session_hash: this.input.tool_session_hash, origin: this.input.tool_origin, signal, excludedSources:structuredClone(this.input.excluded_sources||[]), expected_generation: request.generation, expected_schema_hash: request.schema_hash, require_auto_approved: request.automatic === true, reviewed_call: { run_id: this.row.id, request_id: request.id }, check_context: () => { this.authorize(); this.policy(request); if(!allowed())fail(409,'tool_permission_changed','This permission was revoked.'); } };
       if (this.input.note_research && request.connection_id === CARD_CONNECTION_ID &&
           request.tool === 'tormie_notes_search' && invocation.arguments.mode === undefined) {
         invocation.arguments.mode = 'hybrid';
@@ -912,7 +983,7 @@ function expireApproval(service,row,input,error){
   service.store.event(row.user_id,'run',row.id,run);
   return run;
 }
-export function decideRunTool(service, user, runID, requestID, approved, key, sessionHash, confirmation) {
+export function decideRunTool(service, user, runID, requestID, approved, key, sessionHash, confirmation, permission='once', automatic=false) {
   if (typeof approved !== 'boolean') fail(400, 'invalid_tool_decision', 'Choose approve or decline for this tool request.');
   const before = service.owned(user, runID), input = JSON.parse(before.input);
   const runtime = new RunTools(service, before, input);
@@ -922,10 +993,11 @@ export function decideRunTool(service, user, runID, requestID, approved, key, se
   const request = runtime.state.requests.find(item => item.id === requestID);
   if (!request) fail(404, 'not_found', 'Tool request not found.');
   const createsNote=request.connection_id===NOTE_REVIEW_CONNECTION;
+  const scope=approved&&permission!=='once'?{permission}:{};
   const receiptRoute=`run-tool:${runID}:${requestID}`;
   if(createsNote && before.status==='complete'){
     const text=approved?reviewedNote(confirmation):undefined;
-    service.store.lookupReceipt(user,receiptRoute,key,{approved,...(approved?{confirmation}:{})});
+    service.store.lookupReceipt(user,receiptRoute,key,{approved,...scope,...(approved?{confirmation}:{})});
     if((approved && request.status==='complete' && request.approved_note_hash===sha(text)) || (!approved && request.status==='denied'))
       return service.get(user,runID);
     fail(409,'tool_already_decided','This note review has already been decided.');
@@ -946,7 +1018,7 @@ export function decideRunTool(service, user, runID, requestID, approved, key, se
   const expired=before.status==='failed' && request.status==='cancelled' && JSON.parse(before.error||'{}').code==='context_revision_conflict';
   if(changedContext && !expired && !(before.status==='awaiting_approval' && request.status==='awaiting_approval'))
     fail(409,'context_revision_conflict',changedContext.message);
-  const result = service.store.receipt(user, receiptRoute, key, { approved,...(confirmedDigest||approvedText!==undefined?{confirmation}:{}) }, () => {
+  const result = service.store.receipt(user, receiptRoute, key, { approved,...scope,...(confirmedDigest||approvedText!==undefined?{confirmation}:{}) }, () => {
     if(changedContext){
       return expired?service.get(user,runID):expireApproval(service,before,input,changedContext);
     }
@@ -957,6 +1029,12 @@ export function decideRunTool(service, user, runID, requestID, approved, key, se
       fail(409, 'tool_already_decided', 'This tool request has already been decided.');
     }
     if (before.status !== 'awaiting_approval') fail(409, 'tool_run_interrupted', 'This run is no longer waiting for a tool decision.');
+    if(approved){
+      const op=runtime.operation(request);
+      if(automatic&&service.permissions.resolve(before,input,op)!=='always')fail(409,'tool_permission_changed','This permission was revoked.');
+      service.permissions.remember(before,request,op,permission);
+      if(automatic)request.permission='always';
+    }
     if (confirmedDigest) request.confirmed_review_digest = confirmedDigest;
     request.status = approved ? 'approved' : 'denied';
     if(createsNote){

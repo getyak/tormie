@@ -12,7 +12,7 @@ for (const engine of [chromium, webkit]) {
     await editor.press('ControlOrMeta+a');
     await page.keyboard.insertText('Synthetic draft ');
     const footer = card.locator('.inline-edit-footer');
-    const source = footer.locator('[data-source]');
+    const code = footer.getByRole('button',{name:'Code block',exact:true});
     const save = footer.getByRole('button', {name: 'Save changes', exact: true});
     const cancel = footer.getByRole('button', {name: 'Cancel editing', exact: true});
     const appearance = () => footer.locator('button:visible').evaluateAll(buttons => buttons.map(button => {
@@ -24,7 +24,7 @@ for (const engine of [chromium, webkit]) {
       await Promise.allSettled(node.getAnimations({subtree: true}).map(animation => animation.finished));
     });
     await page.mouse.move(0, 0);
-    assert.equal(await source.isEnabled(), true);
+    assert.equal(await code.isEnabled(), true);
     assert.equal(await footer.getByRole('button', {name: 'Add files', exact: true}).isEnabled(), true);
     await settleToolbar();
     const before = await appearance();
@@ -33,7 +33,7 @@ for (const engine of [chromium, webkit]) {
       await editor.dispatchEvent('compositionstart');
       await editor.dispatchEvent('compositionupdate', {data: pinyin});
       assert.deepEqual(await appearance(), before);
-      const {x, y, width, height} = await source.boundingBox();
+      const {x, y, width, height} = await code.boundingBox();
       await page.mouse.click(x + width / 2, y + height / 2);
       await page.mouse.move(0, 0);
       assert.equal(await editor.evaluate(node => node === document.activeElement), true);
@@ -54,8 +54,8 @@ for (const engine of [chromium, webkit]) {
 
     assert.equal(await editor.innerText(), 'Synthetic draft 你好');
     assert.ok([...drafts.values()].some(draft => draft.text === 'Synthetic draft 你好'));
-    await source.click();
-    await card.getByRole('textbox', {name: 'Edit note Markdown source', exact: true}).waitFor();
+    await code.click();
+    await editor.locator('pre code').waitFor();
     await cancel.click();
     await footer.waitFor({state: 'detached'});
     assert.equal(await card.locator('.record-body').innerText(), 'Synthetic current version.');

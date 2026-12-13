@@ -8,7 +8,7 @@ export const noteFormattingTools = [
   ['Bold', 'type', 'bold'],
   ['Bulleted list', 'bulletList', 'list'],
   ['Numbered list', 'numberedList', 'ordered-list'],
-  ['Markdown source', 'code', 'source']
+  ['Code block', 'code', 'code']
 ];
 
 // A small piece of visible text survives the card-to-editor swap, even when
@@ -253,20 +253,34 @@ export function createCaptureEditor({
   function selectionInfo(text = read()) {
     const current=session;if(!current||!owned(current))return null;
     if(current.source)return {text,caret:current.raw.selectionStart,collapsed:current.raw.selectionStart===current.raw.selectionEnd};
-    const selection=window.getSelection?.(),input=editable(current);
-    if(!selection?.isCollapsed||!selection.anchorNode||!input?.contains(selection.anchorNode))return null;
-    // Convert a detached clone containing a caret marker with the same parser
-    // that produces the authored Markdown. Never guess offsets from innerText.
-    try {
-      const path=[];let node=selection.anchorNode;
+    if(!window.getSelection()?.isCollapsed)return null;
+    const range=liveSourceRange(current,text);
+    if(range && range.start===range.end)return {text,caret:range.start,collapsed:true};
+    return null;
+  }
+  // Map both ends through the same Markdown serializer as read(). Never use
+  // rendered text offsets, which skip list prefixes and inline delimiters.
+  function liveSourceRange(current,text) {
+    const selection=window.getSelection(),input=editable(current);
+    if(!selection?.rangeCount || !input?.contains(selection.getRangeAt(0).commonAncestorContainer))return null;
+    const range=selection.getRangeAt(0);
+    if(!text)return {start:0,end:0};
+    function offset(node,index) {
+      const path=[];
       while(node!==input){path.unshift([...node.parentNode.childNodes].indexOf(node));node=node.parentNode;}
-      const clone=input.cloneNode(true);node=clone;for(const index of path)node=node.childNodes[index];
+      const clone=input.cloneNode(true);
+      node=clone;for(const part of path)node=node.childNodes[part];
       const marker='TORMIECARET'+crypto.randomUUID().replace(/-/g,'');
-      const range=document.createRange();range.setStart(node,selection.anchorOffset);range.collapse(true);range.insertNode(document.createTextNode(marker));
+      const point=document.createRange();point.setStart(node,index);point.collapse(true);point.insertNode(document.createTextNode(marker));
       const marked=current.live.vditor.lute.VditorIRDOM2Md(clone.innerHTML).replace(/\u00a0/g,' ');
       const caret=marked.indexOf(marker);
-      if(caret<0||marked.slice(0,caret)+marked.slice(caret+marker.length)!==text)return null;
-      return {text,caret,collapsed:true};
+      const plain=marked.replace(marker,'');
+      return caret>=0 && (plain===text || plain===text+'\n') ? Math.min(caret,text.length) : null;
+    }
+    try {
+      const start=offset(range.startContainer,range.startOffset);
+      const end=range.collapsed?start:offset(range.endContainer,range.endOffset);
+      return start===null||end===null?null:{start,end};
     } catch {return null;}
   }
   function authoredInput(current,event) {
@@ -362,10 +376,10 @@ export function createCaptureEditor({
     try {
       current.live = new window.Vditor(current.surface, {
         mode: 'ir', value: '', lang: 'en_US', i18n: window.VditorI18n, cdn: '/vendor/vditor',
-        icon: '', toolbar: ['bold', 'italic', 'strike', 'list', 'ordered-list', 'quote'], cache: { enable: false }, counter: { enable: false },
+        icon: '', toolbar: ['bold', 'italic', 'strike', 'list', 'ordered-list', 'quote', 'code'], cache: { enable: false }, counter: { enable: false },
         placeholder: '', height: 'auto', minHeight: 96,
         hint: { parse: false, emoji: {}, extend: [] }, link: { isOpen: false }, image: { isPreview: false },
-        preview: { delay: 120, actions: [], hljs: { enable: false }, theme: { current: '', path: '' },
+        preview: { delay: 120, actions: [], hljs: { enable: false, langs: [] }, theme: { current: '', path: '' },
           markdown: { autoSpace: false, fixTermTypo: false, sanitize: true, codeBlockPreview: false, mathBlockPreview: false },
           render: { media: { enable: false } } },
         input: () => notify(current),
@@ -395,7 +409,7 @@ export function createCaptureEditor({
     if (session && (session.key !== identity.key || session.generation !== identity.generation)) dispose();
     if (!session) {
       const host = document.createElement('div'); host.className = 'capture-editor';
-      const raw = document.createElement('textarea'); raw.id = inputID; raw.setAttribute('aria-label', sourceAccessibilityName);
+      const raw = document.createElement('textarea'); raw.id = inputID; raw.rows = 3; raw.setAttribute('aria-label', sourceAccessibilityName);
       raw.placeholder = placeholder; raw.spellcheck = true;
       const surface = document.createElement('div'); surface.className = 'capture-live'; surface.hidden = true;
       host.append(raw, surface);
@@ -558,8 +572,14 @@ export function createCaptureEditor({
     if (!current?.ready || !owned(current) || current.composing) return;
     const value = read();
     if (current.source && !canRenderLive(value)) return;
+    const range=!current.source && liveSourceRange(current,value);
+    const emptyList=!current.source && !value && editable(current).querySelector(':scope > :is(ul,ol):only-child');
     showSource(current, !current.source, value);
     focus();
+    if(emptyList){
+      current.raw.value=emptyList.matches('ol')?'1. ':'- ';
+      current.rawProjection={visible:current.raw.value,original:''};
+    } else if(range)current.raw.setSelectionRange(range.start,range.end);
   }
   function clear() { setValue('', true); }
   function replaceRaw(current, value, start, end) {
@@ -664,12 +684,84 @@ export function createCaptureEditor({
     selection.removeAllRanges();
     selection.addRange(range);
   }
+  // A freshly opened WebKit editor may have a root caret or no range yet.
+  // Give an empty first item its own line box before accepting any typing.
+  function startList(current, ordered) {
+    const root = editable(current);
+    const previous = root.querySelector(':scope > :is(ul,ol):only-child > li:only-child');
+    if (!root.hasAttribute('data-writing-empty') && !(previous && !hasListContent(previous))) return false;
+    if (read() !== '') return false;
+    const engine = current.live.vditor;
+    const tag = ordered ? 'ol' : 'ul';
+    const remove = previous?.parentElement.matches(tag);
+    const block = document.createElement(remove ? 'p' : tag);
+    block.dataset.block = '0';
+    const line = remove ? block : block.appendChild(document.createElement('li'));
+    if (!remove) {
+      block.dataset.tight = 'true';
+      block.dataset.marker = line.dataset.marker = ordered ? '1.' : '-';
+    }
+    line.append(document.createElement('br'));
+    engine.undo.addToUndoStack(engine);
+    root.replaceChildren(block);
+    root.ownerDocument.getSelection().collapse(line, 0);
+    engine.undo.addToUndoStack(engine);
+    return true;
+  }
   function insert(kind, toggle = false) {
     const current = session; if (!current || !owned(current) || current.composing) return;
     focus();
     const selection = current.source ? current.raw.value.slice(current.raw.selectionStart, current.raw.selectionEnd) : current.live.getSelection();
+    if(kind==='code'){
+      let fence='```';
+      for(const [ticks] of selection.matchAll(/`{3,}/g))if(ticks.length>=fence.length)fence=ticks+'`';
+      const block=fence+'\n'+selection+(selection.endsWith('\n')?'':'\n')+fence;
+      if(current.source){
+        const raw=current.raw,from=raw.selectionStart,to=raw.selectionEnd;
+        const prefix=from && raw.value[from-1]!=='\n'?'\n':'';
+        const suffix=to<raw.value.length && raw.value[to]!=='\n'?'\n':'';
+        if(!replaceRaw(current,prefix+block+suffix,from,to))return;
+        const start=from+prefix.length+fence.length+1;
+        raw.setSelectionRange(start,start+selection.length);
+      }else{
+        const root=editable(current), caret=window.getSelection();
+        const command=current.surface.querySelector('.vditor-toolbar [data-type="code"]');
+        if(!command || !caret.rangeCount || !root.contains(caret.anchorNode))return;
+        if(command.disabled || command.classList.contains('vditor-menu--disabled') ||
+           caret.anchorNode.parentElement?.closest('[data-type="code-block"]'))return;
+        // Vditor interprets selected text as HTML. Insert an empty block, then
+        // fill its code node as literal text, leaving the language field alone.
+        const engine=current.live.vditor;
+        if(current.live.getValue()!==current.historyValue)engine.undo.addToUndoStack(engine);
+        const previous=read();
+        try {
+          if(!caret.isCollapsed)caret.deleteFromDocument();
+          command.click();
+        } catch(error) {
+          projectLive(current,previous,false);
+          throw error;
+        }
+        const node=caret.anchorNode;
+        const container=(node?.nodeType===1?node:node?.parentElement)?.closest('[data-type="code-block"]');
+        const code=container?.querySelector('pre code');
+        if(!code || !root.contains(code)){
+          projectLive(current,previous,false);
+          return;
+        }
+        container.classList.add('vditor-ir__node--expand');
+        code.textContent=selection+(selection.endsWith('\n')?'':'\n');
+        for(const marker of container.querySelectorAll('[data-type$="-marker"]'))marker.textContent=fence;
+        caret.collapse(code.firstChild,selection.length);
+      }
+      notify(current);authoredInput(current,{inputType:'formatCode'});return;
+    }
     // The selection bar speaks 'ordered'; the note tools speak 'ordered-list'.
     const action = kind === 'ordered-list' ? 'ordered' : kind;
+    if (!current.source && (action === 'list' || action === 'ordered') && startList(current, action === 'ordered')) {
+      notify(current);
+      authoredInput(current,{inputType:'format'+kind});
+      return;
+    }
     if (!current.source && liveFormats[action]) {
       // Delegate cursor placement and toggling to the editor's own formatting action.
       const control = current.surface.querySelector('[data-type="' + liveFormats[action] + '"]');
@@ -710,7 +802,7 @@ export function createCaptureEditor({
       notify(current); authoredInput(current,{inputType:'format' + kind});
       return;
     }
-    const text = kind === 'tag' ? '#' : kind === 'bold' ? '**' + selection + '**' : kind === 'heading' ? '# ' + (selection || 'Heading') : kind === 'task' ? '- [ ] ' + selection : kind === 'code' ? '```\n' + selection + '\n```' : kind === 'table' ? '| Column | Column |\n| --- | --- |\n|  |  |' : '> ' + selection;
+    const text = kind === 'tag' ? '#' : kind === 'bold' ? '**' + selection + '**' : kind === 'heading' ? '# ' + (selection || 'Heading') : kind === 'task' ? '- [ ] ' + selection : kind === 'table' ? '| Column | Column |\n| --- | --- |\n|  |  |' : '> ' + selection;
     if (current.source) {
       const from = current.raw.selectionStart;
       if (!replaceRaw(current, text, from, current.raw.selectionEnd)) return;

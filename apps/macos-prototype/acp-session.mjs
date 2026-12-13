@@ -10,22 +10,36 @@ export function macAgentEnvironment(kind){
   return Object.fromEntries([...common,...vendor].filter(key=>process.env[key]!==undefined).map(key=>[key,process.env[key]]));
 }
 
-// One isolated ACP session per admitted account task. All model/tool rounds
-// within that task share the same session. History across tasks comes only
-// from the service's scoped snapshot, never from a vendor's previous session.
-export class AccountAgentSession {
+// Account tasks get a fresh session with a scoped lease. Local Pi may keep
+// its session across turns of the same thread. Only the bundled adapter can
+// forward local activity or ask the owning host to run a capability.
+export class AgentSession {
   listeners=new Set();
-  constructor({host,profile,env,validate,run,owner}){
+  constructor({host,profile,env,validate,run,owner,broker}){
     this.run=run;
     this.validate=validate;
-    this.client=host.claimConversation(owner,run,{executable:process.execPath,args:[adapter],profile,
-      env:env||macAgentEnvironment(profile.kind),timeout:profile.kind==='pi'?95000:20000});
+    const local=!run.remoteChat;
+    const options={executable:process.execPath,args:[adapter],profile:{...profile,local},
+      env:env||macAgentEnvironment(profile.kind),timeout:profile.kind==='pi'?95000:20000};
+    if(local){
+      options.broker=broker;
+      options.onActivity=event=>{
+        if(event.type==='message_update')this.streamed=true;
+        this.emit(event);
+      };
+    }
+    this.client=local?host.createClient(options):host.claimConversation(owner,run,options);
+  }
+  get closed(){return !!(this.stopping||this.client.closed);}
+  bindRun(run){
+    this.run=run;
+    run.transport='acp';
   }
   async connect(){
     await this.client.connect();
     if(this.closed||this.client.closed)throw Error('The Agent session was closed.');
     this.initialized=true;
-    this.run.transport='acp';
+    this.bindRun(this.run);
   }
   on(listener){this.listeners.add(listener);return()=>this.listeners.delete(listener);}
   emit(event){for(const listener of this.listeners)listener(event);}
@@ -33,7 +47,7 @@ export class AccountAgentSession {
     if(type==='clear_queue')return {};
     if(type==='abort'){this.stopping=true;this.client.close();return {};}
     if(type!=='prompt'||!this.initialized||this.closed||this.client.closed||this.busy)throw Error('Agent session unavailable.');
-    this.busy=true;
+    this.busy=true;this.streamed=false;
     this.emit({type:'agent_start'});
     void this.turn(message);
     return {};
@@ -57,14 +71,16 @@ export class AccountAgentSession {
     finally{lease?.stop();this.busy=false;}
     if(this.stopping)stopReason='aborted';
     else if(stopReason==='error')this.run.failureCode??='agent_failed';
-    if(text)this.emit({type:'message_update',assistantMessageEvent:{type:'text_delta',delta:text}});
-    this.emit({type:'message_end',message:{role:'assistant',content:[{type:'text',text}],stopReason}});
+    if(text&&!this.streamed)this.emit({type:'message_update',assistantMessageEvent:{type:'text_delta',delta:text}});
+    this.emit({type:'message_end',message:{role:'assistant',content:[{type:'text',text}],stopReason,errorMessage:this.client.localError}});
     this.emit({type:'agent_settled'});
   }
   close(){void this.terminate();}
   async terminate(){
-    this.closed=true;this.stopping=true;
+    this.stopping=true;
     this.client.close();
     await this.client.exited;
   }
 }
+
+export {AgentSession as AccountAgentSession};

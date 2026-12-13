@@ -1,3 +1,4 @@
+import {operation,taskDecision} from '../../packages/capabilities/action-operation.mjs';
 import { randomBytes, randomUUID, createHash } from 'node:crypto';
 import {requiresReview} from './account-connections.mjs';
 import {CONNECTION_MANAGEMENT_ID,connectionManagementConnection} from './connection-management.mjs';
@@ -98,7 +99,19 @@ export class CapabilityRuntime {
     request.preparedCallId=prepared.callId;request.review=structuredClone(prepared.review);request.reviewDigest=prepared.reviewDigest;request.generation=prepared.generation;request.grantRevision=prepared.grantRevision;request.status='awaiting_approval';
     if(request.name==='gmail_send_message'&&request.review?.type!=='email')throw failure('This send request has no verified email review.');
    }
-   if(!initial.autoApproved) {
+   // Persistent permissions already live in the Agent's tool settings.
+   // An inline task decision must never widen one of those settings.
+   if(!initial.autoApproved&&initial.connection.kind==='mcp'&&!initial.connection.accountOwned&&!requiresReview(initial.tool)){
+    const op=operation({agent_id:run.agentId},{tool:request.name,connection_id:request.connectionId,
+      generation:initial.connection.generation,schema_hash:request.schemaHash,grant_revision:initial.authority,
+      arguments:request.arguments},{host:'mac',external:true});
+    request.action_digest=op.exact;
+    request.permissionChoices=op.choices.filter(choice=>choice!=='always');
+    const decision=taskDecision(run.toolRequests,op);
+    if(decision==='declined'){request.status='declined';request.result=denied();return request.result;}
+    if(decision==='task'){request.status='approved';request.permission='task';}
+   }
+   if(!initial.autoApproved&&request.status!=='approved') {
     run.status='awaiting_approval';
     const approved=await new Promise((resolve,reject)=>{
      const timer=setTimeout(()=>{this.pending.delete(request.id);request.status='expired';reject(failure('This approval expired. No service call was sent.'));},this.approvalTimeoutMs);
@@ -122,16 +135,19 @@ export class CapabilityRuntime {
    if(run.status==='awaiting_approval')run.status='running';this.publish(store);
   }
  }
- decide(store,runId,requestId,approved,confirmation) {
+ decide(store,runId,requestId,approved,confirmation,permission='once') {
   if(typeof approved!=='boolean')throw failure('Choose Allow once or Decline.',400);
   const pending=this.pending.get(requestId);
   if(!pending||pending.store!==store||pending.run.id!==runId)throw failure('This request is no longer waiting, or was already decided.');
   const request=pending.run.toolRequests.find(x=>x.id===requestId);
   if(request.status!=='awaiting_approval')throw failure('This request was already decided.');
+  if(!(request.permissionChoices||['once']).includes(permission)||!approved&&permission!=='once')
+    throw failure('Choose an available permission for this action.',400);
   if(approved&&request.name==='gmail_send_message'){
    if(!request.reviewDigest||confirmation?.type!=='email_send'||confirmation.review_digest!==request.reviewDigest)throw failure('Open the full email preview and choose Send to confirm this message.');
    request.confirmation={type:'email_send',review_digest:confirmation.review_digest};
   }
+  if(approved)request.permission=permission;
   request.status=approved?'approved':'declined';request.decidedAt=new Date().toISOString();pending.resolve(approved);this.publish(store);
  }
  reconcile(store) {

@@ -135,7 +135,9 @@ export function createMacWorkspaceHost({getState,nativeRequest,hasConversationDi
   const editAction=(key,operation)=>{const identity=stamp(getIdentity());const pending=(editQueues.get(key)||Promise.resolve()).catch(()=>{}).then(()=>{if(!identity||identity!==stamp(getIdentity()))throw new Error('The account changed. Reopen this edit.');return operation();});editQueues.set(key,pending);return pending;};
   const cardEdits={read:key=>editAction(key,()=>drafts.read(key)),save:(key,value)=>editAction(key,()=>drafts.save(key,value)),remove:(key,options)=>editAction(key,()=>draftAdapter.remove(drafts.context(key).key,options))};
   return {
-    desktopHost(){return {source:'macos',prefetchNotes:true,getIdentity,request,readPastedImage,editMedia,readNotes:createMacNoteReader({getIdentity,request,readLocal:readLocalNotes}),readLocalNotes,readLocalOriginal,saveLocalEdit,readLocalChat,pendingEdit:id=>getState()?.pendingNoteEdits?.[id],readLocalLibrary:createMacLibraryReader({getIdentity}),drafts,user:{email:getState()?.account?.email},capabilities:()=>({...getState()?.account?.capabilities,liveCaptions:availableCaptions()}),captureDraftKeys:['mac-inline-record'],receivingRules:true,captureSubmit:onCapture,
+    desktopHost(){return {source:'macos',prefetchNotes:true,
+      discussionWindow:nativeRequest ? detail=>nativeRequest('discussionWindow',detail) : undefined,
+      getIdentity,request,readPastedImage,editMedia,readNotes:createMacNoteReader({getIdentity,request,readLocal:readLocalNotes}),readLocalNotes,readLocalOriginal,saveLocalEdit,readLocalChat,pendingEdit:id=>getState()?.pendingNoteEdits?.[id],readLocalLibrary:createMacLibraryReader({getIdentity}),drafts,user:{email:getState()?.account?.email},capabilities:()=>({...getState()?.account?.capabilities,liveCaptions:availableCaptions()}),captureDraftKeys:['mac-inline-record'],receivingRules:true,captureSubmit:onCapture,
       syncNotes:()=>createMacDeviceRequest({getIdentity})('account/sync',{method:'POST',body:{wait:true},signal:AbortSignal.timeout(20_000)}),
       localAgentShortcuts:()=>{
         const state=getState();

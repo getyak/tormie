@@ -273,7 +273,7 @@ html.native #app.common-desktop-root .shell.quick-note .mac-composer-close { dis
   background: var(--mac-canvas);
 }
 :root #app.common-desktop-root [data-mac-notes] {
-  --mac-notes-gutter: clamp(14px, 3vw, 34px);
+  --mac-notes-gutter: clamp(14px, calc(.03 * var(--companion-viewport, 100vw)), 34px);
   --mac-notes-width: var(--note-card-column-width);
   position: relative;
   flex-direction: column;
@@ -497,15 +497,6 @@ html.native #app.common-desktop-root .shell.quick-note .mac-composer-close { dis
   }
   #app.common-desktop-root .record:is(:hover,:focus-within) [data-card-menu] { opacity: 1; }
 }
-@media (prefers-reduced-motion: no-preference) {
-  #app.common-desktop-root [data-composer-open] .mac-note-composer .capture-footer {
-    animation: mac-capture-reveal 150ms ease-out;
-  }
-  @keyframes mac-capture-reveal {
-    from { opacity: 0; transform: translateY(-3px); }
-    to { opacity: 1; transform: translateY(0); }
-  }
-}
 @media (prefers-reduced-motion: reduce) {
   #app.common-desktop-root :is(.mac-capture-rest,[data-card-menu]) { transition: none; }
 }
@@ -560,6 +551,11 @@ html.native #app.common-desktop-root .shell.quick-note .mac-composer-close { dis
 }
 :root #app.common-desktop-root .capture:focus-within { border-color: var(--mac-focus); }
 :root #app.common-desktop-root .capture :is(.capture-editor > textarea, .capture-live .vditor-reset) { color: var(--mac-ink); }
+/* The lossless fallback for imported Markdown uses the same text metrics. */
+:root #app.common-desktop-root .capture-editor > textarea {
+  font: 400 var(--writing-size)/var(--writing-leading) -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  color: var(--mac-ink);
+}
 :root #app.common-desktop-root .capture textarea::placeholder,
 :root #app.common-desktop-root .capture-live .vditor-reset[data-writing-empty]::before { color: var(--mac-secondary); }
 :root #app.common-desktop-root .capture-tools {
@@ -669,10 +665,12 @@ html.native #app.common-desktop-root .shell.quick-note .mac-composer-close { dis
 :root #app.common-desktop-root .desktop-capture-submit:has([data-save-icon]),
 :root #mac-shortcut-capture .desktop-capture-submit:has([data-save-icon]) { gap: 8px; }
 @container (max-width: 345px) {
+  :root #app.common-desktop-root .capture-tools,
+  :root #app.common-desktop-root .capture-tools :is(.capture-format-tools, .capture-media-tools) { column-gap: 0; }
   :root #app.common-desktop-root .capture-tools button.icon-button { width: 24px; }
   :root #app.common-desktop-root .capture-tools .capture-voice-slot:not([data-active]) { --voice-control: 24px; }
   :root #app.common-desktop-root .capture-tools .capture-media-tools { padding-inline-start: 4px; }
-  :root #app.common-desktop-root .capture .capture-save[data-save-icon] { min-width: 38px; }
+  :root #app.common-desktop-root .capture .capture-save[data-save-icon] { min-width: 32px; padding-inline: 5px; }
   :root #app.common-desktop-root .desktop-capture-submit:has([data-save-icon]) { gap: 5px; }
 }
 :root #app.common-desktop-root .inline-edit-actions {

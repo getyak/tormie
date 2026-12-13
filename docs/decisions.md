@@ -1,5 +1,13 @@
 # Decisions
 
+## 2026-12-13 — Native DSH conversation continuity
+
+For ordinary built-in Tormie chat, including card conversations, one account and conversation own one resumable DSH session. A worker still runs in a new sandbox for each attempt. Its private JSONL log is staged from the last committed checkpoint and saved as a compressed SQLite blob in the same transaction as the next assistant reply. Failed, cancelled and paused attempts cannot publish a partial turn. An approval resumes from the last completed session plus Tormie's durable tool receipts. Tormie remains responsible for every authorization and write.
+
+This replaces the disposable-session decision in the November 28 plan. DSH 0.2.1-rc.2 manages the default 1,000,000-token window, pressure-based summaries and overflow recovery with `compaction-basic`. The gateway's 48 MiB request ceiling is a transport safeguard, not a context estimate. Summaries are internal, not user messages, evidence or permission. Session-log upload and local coding tools remain disabled. Original messages and versioned sources remain authoritative.
+
+On a cache miss, rebuild from eligible causal history without Tormie's old excerpt summary. Resume requires the previous eligible assistant, matching access policy, workspace selection and model, plus current evidence checks. Privacy changes, record edits/deletions and permission changes conservatively invalidate cached state. Account erasure includes checkpoints. A damaged log is discarded before retry. Message-only requests, writing drafts, scoped research and one-shot feedback do not share this cache. Other engines retain their own history rules.
+
 ## 2026-12-12 — Desktop navigation and on-demand image access
 
 Spaces keeps its direct links, boards and source history under More on Web and Mac. Desktop note discussions no longer ask for an image toggle on each turn. After the account approves the updated AI disclosure, a question can give the Agent paths to the exact note version's photos and current attachments. A single tool call can inspect up to four of them. The reply activity shows the read. Saving and importing remain independent of image inspection.

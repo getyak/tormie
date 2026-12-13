@@ -111,7 +111,7 @@ test('Mac location picker keeps the note usable through failed fixes and saves t
  const editor=page.getByRole('textbox',{name:'New record',exact:true});
  const original='Synthetic original.\n';
  await editor.fill(original.trimEnd());
- for(const name of ['Add a tag','Bold','Bulleted list','Numbered list','Markdown source','Add files','Record voice','Photo','Record video','Add location']){
+ for(const name of ['Add a tag','Bold','Bulleted list','Numbered list','Code block','Add files','Record voice','Photo','Record video','Add location']){
   assert.equal(await toolbar.getByRole('button',{name,exact:true}).isVisible(),true,name);
  }
  const open=toolbar.getByRole('button',{name:'Add location',exact:true});
@@ -304,26 +304,26 @@ test('Mac capture saves both list types with a single icon and counts visible ch
  assert.deepEqual(errors,[]);
 });
 
-test('Mac inline edit inserts and continues a list in Markdown source',async t=>{
+test('Mac inline edit inserts and continues a list in the same editor',async t=>{
  const {page,errors}=await fixture(t,webkit,{signedIn:true,desktop:true});
  const card=page.locator('[data-record="note"]');
  await card.locator('.record-body').dblclick();
  const tools=card.getByRole('toolbar',{name:'Edit note tools'});
- await tools.getByRole('button',{name:'Markdown source',exact:true}).click();
- const source=card.getByRole('textbox',{name:'Edit note Markdown source',exact:true});
- await source.fill('读原文\n做摘记');
- await source.selectText();
+ const editor=card.getByRole('textbox',{name:'Edit note',exact:true});
+ assert.equal(await tools.locator('[data-source]').count(),0);
+ await editor.fill('读原文');
+ await editor.press('Meta+a');
  await tools.getByRole('button',{name:'Numbered list',exact:true}).click();
- assert.equal(await source.inputValue(),'1. 读原文\n2. 做摘记');
- await source.evaluate(node=>node.setSelectionRange(node.value.length,node.value.length));
- await source.press('Enter');
- assert.equal(await source.inputValue(),'1. 读原文\n2. 做摘记\n3. ');
- await source.press('Enter');
- assert.equal(await source.inputValue(),'1. 读原文\n2. 做摘记\n\n');
- await source.fill('记一个问题');
+ await editor.locator('ol li').waitFor();
+ await page.keyboard.press('ArrowRight');
+ await page.keyboard.press('Enter');
+ await page.keyboard.insertText('做摘记');
+ assert.deepEqual(await editor.locator('ol li').allTextContents(),['读原文','做摘记']);
+ await page.keyboard.press('Enter');
+ await page.keyboard.press('Enter');
  await tools.getByRole('button',{name:'Bulleted list',exact:true}).click();
- await source.press('Enter');
- assert.equal(await source.inputValue(),'- 记一个问题\n- ');
+ await page.keyboard.insertText('记一个问题');
+ await editor.locator('ul li').filter({hasText:'记一个问题'}).waitFor();
  const save=card.getByRole('button',{name:'Save changes',exact:true});
  assert.equal(await save.locator('svg').count(),1);
  assert.equal(await card.locator('[data-inline-count]').isVisible(),true);
@@ -568,7 +568,7 @@ test('Mac Notes shares tool order and commits text and a capture place together 
  const inline=card.locator('[data-inline-editor]');
  const tools=locator=>locator.locator('.capture-tools :is(button,summary)').evaluateAll(nodes=>
   nodes.filter(node=>!node.closest('[hidden],[inert]')&&node.getClientRects().length).map(node=>node.getAttribute('aria-label')));
- const expected=['Add a tag','Bold','Bulleted list','Numbered list','Markdown source','Add files','Record voice','Photo','Record video','Recording options','Add location'];
+ const expected=['Add a tag','Bold','Bulleted list','Numbered list','Code block','Add files','Record voice','Photo','Record video','Recording options','Add location'];
  assert.deepEqual(await tools(newNote),expected);
  assert.deepEqual(await tools(inline),expected);
 
@@ -596,7 +596,7 @@ test('Mac Notes shares tool order and commits text and a capture place together 
  assert.deepEqual(errors,[]);
 });
 
-test('Mac Notes shows the end of a long note and the next card in both editing modes',async t=>{
+test('Mac Notes shows the end of a long note and the next card in the live editor',async t=>{
  const text=Array.from({length:42},(_,i)=>'Synthetic paragraph '+i+'. 中文文字，便于检查换行。').join('\n\n');
  const {page,errors}=await fixture(t,webkit,{signedIn:true,native:true,desktop:true,openCapture:false,
   searchPage:({route,state})=>route.fulfill({json:{records:[{...state.records[0],text},state.records[1]],next_cursor:null}})});
@@ -616,14 +616,88 @@ test('Mac Notes shows the end of a long note and the next card in both editing m
  }));
  assert.ok(rich.document>1000);
  assert.ok(Math.abs(rich.scroll-rich.frame)<=1);
- await card.getByRole('button',{name:'Markdown source',exact:true}).click();
- const source=card.getByRole('textbox',{name:'Edit note Markdown source',exact:true});
- assert.equal(await source.inputValue(),text);
- assert.ok((await source.boundingBox()).height>1000);
- assert.ok((await next.boundingBox()).y>(await source.boundingBox()).y+(await source.boundingBox()).height);
+ assert.equal(await card.locator('[data-source]').count(),0);
+ assert.ok((await next.boundingBox()).y>(await editor.boundingBox()).y+(await editor.boundingBox()).height);
  await scroller.evaluate(node=>{node.scrollTop=node.scrollHeight;});
  const bounds=await next.boundingBox();
  assert.ok(bounds.y>0&&bounds.y+bounds.height<=820);
  assert.equal(await card.locator('[data-inline-editor]').count(),1);
  assert.deepEqual(errors,[]);
 });
+
+test('Mac Notes uses live Markdown for typing, code and empty-line selections',async t=>{
+ const {page,errors}=await fixture(t,webkit,{signedIn:true,desktop:true});
+ const tools=page.getByRole('group',{name:'Formatting',exact:true});
+ const editor=page.getByRole('textbox',{name:'New record',exact:true});
+ assert.equal(await tools.locator('[data-source]').count(),0);
+ await editor.click();
+ await editor.press('Enter');
+ await editor.press('Meta+a');
+ assert.equal(await editor.locator('p').first().evaluate(el=>getComputedStyle(el,'::selection').backgroundColor),'rgba(0, 0, 0, 0)');
+ await editor.press('Backspace');
+ await tools.getByRole('button',{name:'Code block',exact:true}).click();
+ await page.keyboard.insertText('print(42)');
+ assert.equal((await editor.locator('pre code').textContent()).trim(),'print(42)');
+ assert.ok(await editor.evaluate(el=>el===document.activeElement));
+ assert.equal(await page.locator('.vditor-hint:visible').count(),0);
+ assert.deepEqual(errors,[]);
+});
+
+test('Mac code block keeps the selection between its original paragraphs',async t=>{
+ const {page,errors}=await fixture(t,webkit,{signedIn:true,desktop:true});
+ const editor=page.getByRole('textbox',{name:'New record',exact:true});
+ await editor.click();
+ await page.keyboard.insertText('前文 abc 后文');
+ await editor.evaluate(el=>{
+  const text=document.createTreeWalker(el,NodeFilter.SHOW_TEXT).nextNode();
+  window.getSelection().setBaseAndExtent(text,3,text,6);
+ });
+ await page.getByRole('group',{name:'Formatting'}).getByRole('button',{name:'Code block',exact:true}).click();
+ assert.deepEqual(await editor.locator(':scope > *').evaluateAll(nodes=>nodes.map(n=>(n.querySelector('pre code')||n).textContent.trim())),['前文','abc','后文']);
+ assert.deepEqual(errors,[]);
+});
+
+test('Mac Notes accepts typed Markdown and saves the same syntax without a mode switch',async t=>{
+ const {page,errors}=await fixture(t,webkit,{signedIn:true,desktop:true});
+ const editor=page.getByRole('textbox',{name:'New record',exact:true});
+ await editor.click();
+ await page.keyboard.insertText('## Synthetic title');
+ await editor.locator('h2').waitFor();
+ await page.keyboard.press('Enter');
+ await page.keyboard.insertText('**Synthetic text**');
+ await editor.locator('strong').waitFor();
+ let saved;
+ await page.route(url=>url.pathname==='/api/records'&&url.searchParams.get('receipt')==='local',route=>{
+  saved=route.request().postDataJSON();
+  const record={id:crypto.randomUUID(),version:1,text:saved.text,createdAt:'2026-12-13T00:00:00Z',syncState:'pending'};
+  return route.fulfill({json:{recordId:record.id,record}});
+ });
+ await page.getByRole('button',{name:'Save',exact:true}).click();
+ await page.getByRole('button',{name:'Write a note',exact:true}).waitFor();
+ assert.match(saved.text,/^## Synthetic title\n+\*\*Synthetic text\*\*\s*$/);
+ assert.deepEqual(errors,[]);
+});
+
+for(const [name,tag,marker] of [['Bulleted list','ul','-'],['Numbered list','ol','1.']]){
+ test('Mac first click on '+name+' creates a visible prefix before typing',async t=>{
+  const {page,errors}=await fixture(t,webkit,{signedIn:true,desktop:true,native:true,openCapture:false});
+  await page.getByRole('button',{name:'Write a note',exact:true}).click();
+  const editor=page.getByRole('textbox',{name:'New record',exact:true});
+  const tools=page.getByRole('group',{name:'Formatting',exact:true});
+  const button=tools.getByRole('button',{name,exact:true});
+  await button.click();
+  const item=editor.locator(tag+' > li');
+  await item.waitFor();
+  assert.deepEqual(await item.evaluate(el=>{
+   const prefix=getComputedStyle(el,'::before');
+   return [el.contains(getSelection().anchorNode),el.getBoundingClientRect().height>0,
+    prefix.content,prefix.visibility,prefix.whiteSpace,el.innerText.trim()];
+  }),[true,true,JSON.stringify(marker),'visible','nowrap','']);
+  assert.ok(await page.getByRole('button',{name:'Save',exact:true}).isDisabled());
+  await page.keyboard.insertText('第一项');
+  await page.keyboard.press('Enter');
+  await page.keyboard.insertText('第二项');
+  assert.deepEqual(await item.allTextContents(),['第一项','第二项']);
+  assert.deepEqual(errors,[]);
+ });
+}

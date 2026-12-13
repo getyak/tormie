@@ -1,0 +1,79 @@
+import {randomUUID} from 'node:crypto';
+import {sha, Fault} from './store.mjs';
+import {DSH_VERSION} from './config.mjs';
+
+const policyFields = [
+  'agent_id','context_revision','conversation_mode','history_sources_authorized',
+  'history_space_authorized','workspace_history_authorized','space_sources_authorized',
+  'memory_space_version','space_version','tools_authorized','builtin_tools_only',
+  'card_tool_grant','conversation_tool_grant','capability_manifest','privacy_disclosure_version',
+  'tool_origin','workspace_selection','workspace_tools_authorized','note_research','analyze_images',
+  'analyze_card_images','image_tools','allow_reaction','agentroom_connector','dsh_interactive'
+];
+
+export function nativeConversation(input) {
+  return input.execution_engine==='dsh' && input.conversation_mode!=='feedback' && input.context_mode!=='message_only' &&
+    !input.note_research_scope && !input.note_research_session && !input.writing_draft;
+}
+
+export class DshSessions {
+  constructor(db) {
+    this.db=db;
+    db.exec(`CREATE TABLE IF NOT EXISTS dsh_checkpoints(
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+      policy TEXT NOT NULL, generation TEXT NOT NULL, message_id TEXT,
+      session_id TEXT, project TEXT, file TEXT, snapshot BLOB, PRIMARY KEY(user_id,conversation_id))`);
+    const policies=['account_privacy','agent_module_spaces','agent_workspace_heads',
+      'agent_card_tool_policies','agent_conversation_tool_policies','agent_connections',
+      'connection_grants','markdown_workspace_grants','library_settings','conversation_contexts',
+      'agent_capability_selection','portable_skills','portable_skill_versions'];
+    for(const table of [...policies,'records','messages']){
+      if(!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(table))continue;
+      for(const action of policies.includes(table)?['INSERT','UPDATE','DELETE']:['UPDATE','DELETE']){
+        const source=action==='INSERT'?'NEW':'OLD';
+        db.exec(`CREATE TRIGGER IF NOT EXISTS invalidate_dsh_${table}_${action}
+          AFTER ${action} ON ${table} BEGIN
+          DELETE FROM dsh_checkpoints WHERE user_id=${source}.user_id
+          ${table==='conversation_contexts'?'AND conversation_id='+source+'.conversation_id':''};
+          END`);
+      }
+    }
+  }
+
+  open(row,input,model,previous,eligible) {
+    const key=[row.user_id,row.conversation_id];
+    const policy=sha(JSON.stringify([DSH_VERSION,model,...(input.terminal_read_tools ? ['terminal-read',input.tool_session_hash] : []),...policyFields.map(field=>input[field])]));
+    const saved=this.db.prepare('SELECT * FROM dsh_checkpoints WHERE user_id=? AND conversation_id=?').get(...key);
+    if(saved?.snapshot && saved.policy===policy && previous?.role==='assistant' && saved.message_id===previous.id){
+      const evidence=eligible(previous);
+      if(evidence)return {key,generation:saved.generation,evidence,
+        checkpoint:{id:saved.session_id,project:saved.project,file:saved.file,log:saved.snapshot}};
+    }
+    const generation=randomUUID();
+    this.db.prepare('INSERT OR REPLACE INTO dsh_checkpoints(user_id,conversation_id,policy,generation) VALUES(?,?,?,?)')
+      .run(...key,policy,generation);
+    return {key,generation};
+  }
+
+  check(session) {
+    if(!session)return;
+    if(!this.db.prepare('SELECT 1 FROM dsh_checkpoints WHERE user_id=? AND conversation_id=? AND generation=?')
+      .get(...session.key,session.generation))
+      throw new Fault(409,'context_revision_conflict','The conversation changed. Send the message again.');
+  }
+
+  discard(session) {
+    this.db.prepare('DELETE FROM dsh_checkpoints WHERE user_id=? AND conversation_id=? AND generation=?')
+      .run(...session.key,session.generation);
+  }
+
+  commit(session,messageID) {
+    if(!session?.next)return;
+    const {id,project,file,log}=session.next;
+    const result=this.db.prepare(`UPDATE dsh_checkpoints SET message_id=?,generation=?,session_id=?,project=?,file=?,snapshot=?
+      WHERE user_id=? AND conversation_id=? AND generation=?`)
+      .run(messageID,randomUUID(),id,project,file,log,...session.key,session.generation);
+    if(!result.changes && session.checkpoint)this.check(session);
+  }
+}

@@ -22,7 +22,7 @@ export function emptyNotesReply(store, user, input, otherOutcomes) {
   const intro=chinese?'这次搜索没有找到相关的个人笔记。':'This search found no matching personal notes.';
   const links=new Map();
   for(const request of input.tool_state?.requests||[]){
-    if(request.connection_id!==WEB_CONNECTION_ID || request.status!=='complete' || request.automatic===true)continue;
+    if(request.connection_id!==WEB_CONNECTION_ID || request.status!=='complete')continue;
     const result=request.result;
     if(result?.external_data!==true)continue;
     const entries=result.kind==='web_search'&&Array.isArray(result.sources)?result.sources

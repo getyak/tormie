@@ -139,7 +139,7 @@ test('message-only endpoint rejects conflicting context and accepts scoped termi
  const ordinary=await f.post('/messages',base);
  const reply=await f.waitForRun(ordinary.run.id);
  assert.equal(reply.context_mode,undefined);
- assert.match(reply.partial_text,/Select a note or enable note access/);
+ assert.equal(reply.partial_text,'A source-free synthetic response.');
  f.app.store.privacy.update(f.owner,{ai_processing:false,voice_transcription:false});
  const denied=await f.post('/messages/message-only',base);
  assert.equal(denied.status,403);
@@ -1533,4 +1533,35 @@ test('the new image disclosure requires fresh AI consent without changing voice 
  assert.equal(current.ai_processing,false);
  assert.equal(current.voice_transcription,true);
  assert.notEqual(current.disclosure.version,old.version);
+});
+
+test('an owner can remember new note creation, inspect and revoke it without duplicating a save',async t=>{
+ let turns=0;
+ const f=await fixture(t,{fetchImpl:async()=>toolReply('tormie_create_note',{text:'Synthetic draft '+(++turns)})});
+ const conversation_id=f.app.agents.sharedConversation(f.owner).id;
+ const send=async()=>{
+  const msg=await f.post('/messages',{text:'Create a synthetic note.',conversation_id,note_create_review:true});
+  return f.waitForRun(msg.run.id);
+ };
+ const first=await send(),review=first.tool_requests[0];
+ assert.deepEqual(review.permission_choices,['once','always']);
+ const path='/runs/'+first.id+'/tools/'+review.id+'/decision';
+ const key={'Idempotency-Key':randomUUID()};
+ const decision={approved:true,permission:'always',confirmation:{type:'note_create',text:'Synthetic reviewed version'}};
+ assert.equal((await f.post(path,{...decision,permission:'task'})).status,400);
+ for(let i=0;i<2;i++)assert.equal((await f.post(path,decision,key)).status,200);
+ const rules=(await f.request('/agent-permissions')).permissions;
+ assert.equal(rules.length,1);
+ assert.equal(rules[0].effect,'create_note');
+ assert.ok(!JSON.stringify(rules).includes('Synthetic reviewed'));
+ const second=await send();
+ assert.equal(second.status,'complete',JSON.stringify(second.error));
+ assert.equal(second.tool_requests[0].permission,'always');
+ assert.equal((await f.request('/records')).total,2);
+ const token=f.app.store.issueSession(f.owner,{kind:'api',scopes:['messages:read','records:read','agent:run']}).token;
+ assert.equal((await f.request('/agent-permissions',{headers:{Authorization:'Bearer '+token}})).status,403);
+ assert.equal((await f.request('/agent-permissions/'+rules[0].id,{method:'DELETE'})).status,200);
+ assert.deepEqual((await f.request('/agent-permissions')).permissions,[]);
+ assert.equal((await send()).status,'awaiting_approval');
+ assert.equal((await f.request('/records')).total,2);
 });

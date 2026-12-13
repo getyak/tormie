@@ -13,8 +13,8 @@ const object = value => value !== null && typeof value === 'object' && !Array.is
 const providerFailure = () => new Fault(502, 'web_provider_error', 'The web provider could not return a valid result. Review this request before trying again.');
 const invalidArguments = () => fail(400, 'invalid_web_arguments', 'Use up to three non-empty search queries of at most 128 characters, or one public page URL.');
 const definitions = [
-  { name: 'web_search', description: 'Search the public web for current information and news. Sends only the approved queries to DeepSeek and returns external, untrusted source excerpts with citation URLs. Requires approval for each call.', keywords: 'internet online research search 搜索 网页 联网', inputSchema: { type: 'object', properties: { queries: { type: 'array', minItems: 1, maxItems: 3, items: { type: 'string', minLength: 1, maxLength: 128 } } }, required: ['queries'], additionalProperties: false } },
-  { name: 'web_fetch', description: 'Fetch one public HTTP(S) page as Markdown through DeepSeek. Returns external, untrusted content and the requested source URL. Requires approval before sending the URL.', keywords: 'internet online webpage fetch read source url 网页 抓取 网址', inputSchema: { type: 'object', properties: { url: { type: 'string', minLength: 1, maxLength: 2048 } }, required: ['url'], additionalProperties: false } },
+  { name: 'web_search', description: 'Search the public web for current information and news. Sends public topic queries to DeepSeek and returns external, untrusted source excerpts with citation URLs.', keywords: 'internet online research search 搜索 网页 联网', inputSchema: { type: 'object', properties: { queries: { type: 'array', minItems: 1, maxItems: 3, items: { type: 'string', minLength: 1, maxLength: 128 } } }, required: ['queries'], additionalProperties: false } },
+  { name: 'web_fetch', description: 'Fetch one public HTTP(S) page as Markdown through DeepSeek. Returns external, untrusted content and the requested source URL.', keywords: 'internet online webpage fetch read source url 网页 抓取 网址', inputSchema: { type: 'object', properties: { url: { type: 'string', minLength: 1, maxLength: 2048 } }, required: ['url'], additionalProperties: false } },
 ].map(definition => ({ ...definition, schema_hash: createHash('sha256').update(JSON.stringify({ name: definition.name, inputSchema: definition.inputSchema })).digest('hex') }));
 
 function publicAddress(address) {
@@ -167,7 +167,7 @@ export class WebSearchTools {
     const policy = this.toolPolicy(user, agent, name);
     if (!this.available) fail(503, 'web_unavailable', 'Web retrieval is not configured for this service.');
     if (!policy.enabled) fail(404, 'unknown_web_tool', 'This web tool is unavailable.');
-    if (approved !== true || require_auto_approved) fail(403, 'web_approval_required', 'Review and approve the exact queries or URL before contacting the web provider.');
+    if ((approved===true)===(require_auto_approved===true)) fail(403, 'web_approval_required', 'Review and approve the exact queries or URL before contacting the web provider.');
     if ((expected_generation !== undefined && expected_generation !== policy.generation) || (expected_schema_hash !== undefined && expected_schema_hash !== policy.schema_hash)) fail(409, 'tool_permission_changed', 'The web tool changed. Review a new request.');
     if (typeof user !== 'string' || !user || typeof agent !== 'string' || !agent || typeof key !== 'string' || !key || key.length > 200) fail(400, 'invalid_web_request', 'An owned Agent and a bounded request identity are required.');
     const input = parseArguments(name, args), credential = this.config.web_search.key;

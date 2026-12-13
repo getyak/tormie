@@ -8,6 +8,7 @@ const paths = {
   camera: '<path d="M3 7h4l2-3h6l2 3h4v13H3z"/><circle cx="12" cy="13" r="3.5"/>',
   video: '<rect x="3" y="6" width="12" height="12" rx="2"/><path d="m15 10 6-3v10l-6-3"/>',
   paperclip: '<path d="m8 13 6-6a3 3 0 0 1 4 4l-8 8a5 5 0 0 1-7-7l9-9m3 6-7 7"/>',
+  markdown: '<path d="M2 18V6l5 7 5-7v12m4-12v12h1a6 6 0 0 0 0-12Z"/>',
   code: '<path d="m8 6-6 6 6 6m8-12 6 6-6 6m-3-15-2 18"/>',
   agentSpace: '<rect x="4" y="4" width="16" height="16" rx="6"/><path d="M9 10v3m6-3v3M9 17h6"/>',
 

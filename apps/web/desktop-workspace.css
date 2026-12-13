@@ -212,18 +212,19 @@
 [data-card-discussion-slot]:empty,
 .quick-note [data-card-discussion-slot],
 .workspace:not(:has(> .records-pane:not([hidden]))) > [data-card-discussion-slot] { display:none; }
-.workspace:not(.quick-note .workspace):has(> .records-pane:not([hidden])):has(> [data-card-discussion-slot] > [open]) {
+.workspace[data-card-discussion-layout]:not(.quick-note .workspace):has(> .records-pane:not([hidden])) {
   display:grid;
-  grid-template-columns:minmax(0,1fr) minmax(320px,39%);
+  grid-template-columns:var(--companion-notes, minmax(0,1fr)) var(--companion-width, 360px);
   grid-template-rows:minmax(0,1fr);
 }
-.workspace:not(.quick-note .workspace):has(> .records-pane:not([hidden])):has(> [data-card-discussion-slot] > [open]) > .records-pane { grid-area:1 / 1; }
-.workspace:not(.quick-note .workspace):has(> .records-pane:not([hidden])):has(> [data-card-discussion-slot] > [open]) > :is(.inspector,.discussion-resize) { display:none; }
-[data-card-discussion-slot]:has(> [open]) {
+.workspace[data-card-discussion-layout] > .records-pane { grid-area:1 / 1; }
+.workspace[data-card-discussion-layout]:has(> .records-pane:not([hidden])) > :is(.inspector,.discussion-resize) { display:none; }
+.workspace[data-card-discussion-layout] > [data-card-discussion-slot] {
+  position: relative;
   grid-area:1 / 2;
   min-width:0;
   min-height:0;
-  border-inline-start:1px solid #dce3d8;
+  border-inline-start:1px solid var(--mac-line, #dce3d8);
 }
 [data-card-discussion-slot] > .card-discussion-pane:is([data-workspace-kind=conversation],[data-workspace-kind=related]) {
   position:relative;
@@ -235,23 +236,61 @@
   box-shadow:none;
   z-index:auto;
 }
-.workspace:not(.quick-note .workspace):has(> .records-pane:not([hidden])):has(> [data-card-discussion-slot] > [data-card-discussion-layout=stacked][open]) {
+/* In a narrow workspace, keep Notes at its original width under a trailing drawer. */
+.workspace[data-card-discussion-layout=drawer]:not(.quick-note .workspace):has(> .records-pane:not([hidden])) {
   grid-template-columns:minmax(0,1fr);
-  grid-template-rows:minmax(var(--discussion-notes-min-height,240px),1fr) minmax(240px,43%);
-  overflow-y:auto;
 }
-/* Let a short phone fit the transcript, original audio and send row together.
-   Keep the usual split when the recording is removed or sent. */
-.workspace:not(.quick-note .workspace):has(> .records-pane:not([hidden])):has(> [data-card-discussion-slot] > [data-card-discussion-layout=stacked][open] :is(.capture-voice-slot[data-active], .capture-audio-draft)) {
-  grid-template-rows:minmax(0,1fr) max(43%,clamp(240px,65%,350px));
+.workspace[data-card-discussion-layout=drawer] > [data-card-discussion-slot] {
+  position:absolute;
+  inset:0;
+  grid-area:auto;
+  z-index:35;
+  display:flex;
+  justify-content:flex-end;
+  overflow:hidden;
+  border:0;
 }
-[data-card-discussion-slot]:has(> [data-card-discussion-layout=stacked][open]) {
-  grid-area:2 / 1;
-  border-inline-start:0;
-  border-top:1px solid #e1e8dd;
+.workspace[data-card-discussion-layout=drawer] > [data-card-discussion-slot] > .card-discussion-pane[open] {
+  width: min(100%, var(--companion-width, 360px));
+  max-width:100%;
+  border-inline-start:1px solid var(--mac-line, #dce3d8);
+  box-shadow:-8px 0 28px #14291f14;
+}
+.workspace[data-companion-full] > [data-card-discussion-slot] > .card-discussion-pane[open] {
+  border:0;
+  box-shadow:none;
+}
+.companion-backdrop {
+  position:absolute;
+  inset:0;
+  appearance:none;
+  border:0;
+  border-radius:0;
+  padding:0;
+  background:rgb(19 34 27 / 6%);
+}
+.companion-divider {
+  position:absolute;
+  inset:0 auto 0 -5px;
+  width:10px;
+  z-index:2;
+  cursor:col-resize;
+  touch-action:none;
+}
+.companion-divider:is(:hover,:focus-visible,:active)::after {
+  content:"";
+  position:absolute;
+  inset:0 4px;
+  background:var(--mac-accent, #5b836c);
 }
 @media (prefers-reduced-motion:no-preference) {
-  [data-card-discussion-slot] > .card-discussion-pane[open],
+  [data-card-discussion-slot] > .card-discussion-pane[open] {
+    animation:companion-enter 220ms cubic-bezier(.2,.75,.2,1);
+  }
+  .workspace[data-card-discussion-layout=drawer] > [data-card-discussion-slot] { --companion-offset: 100%; }
+  @keyframes companion-enter {
+    from { opacity:.55; transform:translateX(var(--companion-offset, 14px)); }
+  }
   .workspace:is([data-discussion-mode=split],[data-discussion-mode=stacked]) > .inspector {
     animation:discussion-enter 150ms ease-out;
   }

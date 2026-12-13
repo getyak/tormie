@@ -7,6 +7,7 @@ import { createNangoConnections } from './connection-nango.mjs';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { UnauthorizedError } from '@modelcontextprotocol/sdk/client/auth.js';
 import { Fault, fail, sha, validateID } from './store.mjs';
+import {resourceOperation,resourceOperations,fetchResource} from './dsh-mcp.mjs';
 import { canonicalJSON, connectionPresets, context7KeyEndpoint, selectTools, toolIdentity, usableTool } from './connection-catalog.mjs';
 import { connectionNetwork } from './connections-network.mjs';
 import { hasEncryptedConnectionData } from './connection-key-state.mjs';
@@ -108,11 +109,47 @@ export function createConnectionRoutes({store,agents,config={},fetchImpl}={}) {
   catch(error){if(error instanceof Fault&&['connection_disconnected','session_expired','connection_disabled','connection_approval_required','connection_tool_changed'].includes(error.code))throw error;const authorization=!!oauth?.authorizationURL;const status=authorization||error instanceof UnauthorizedError||[401,403].includes(error.code)||error.code==='authorization_required'?'authorization_required':'unavailable';stillActive(row,session);const uncertain=invocation&&startedWork;const message=uncertain?'The tool call may have reached the service. Inspect its external outcome before approving another call.':problem[status];update(row,{status,tools:'[]',error:message});if(authorization)return {connection:view(owned(row.user_id,row.agent_id,row.id)),authorization_url:oauth.authorizationURL};fail(502,uncertain?'connection_call_uncertain':'connection_failed',message);}
   finally {clearTimeout(deadline);controller.abort();await client.close().catch(()=>{});await transport.close().catch(()=>{});operations.delete(row.id);}
  }
+ // An interrupted provider handshake must not leave a permanent spinner.
+ function expireHandshakes(){
+  store.db.prepare(`UPDATE agent_connections SET status='unavailable',generation=generation+1,
+    error='Connection interrupted. Reconnect to try again.',updated_at=?
+    WHERE status='connecting' AND updated_at<? AND NOT EXISTS
+    (SELECT 1 FROM agent_connection_flows f WHERE f.connection_id=agent_connections.id AND f.expires_at>?)`)
+    .run(stamp(),new Date(Date.now()-600000).toISOString(),stamp());
+ }
+ expireHandshakes();
+ const handshakeTimer=setInterval(expireHandshakes,60000);handshakeTimer.unref();
  async function discover(row,session,origin,options={}) {
+  try{return await discoverActive(row,session,origin,options);}
+  catch(error){
+   if(row.status==='connecting' && error.code!=='connection_busy'){
+    store.db.prepare("UPDATE agent_connections SET status='unavailable',error=?,updated_at=? WHERE id=? AND user_id=? AND generation=? AND status='connecting'")
+      .run('Connection interrupted. Reconnect to try again.',stamp(),row.id,row.user_id,row.generation);
+   }
+   throw error;
+  }
+ }
+ async function discoveredTools(client,signal){
+  const offered=client.getServerCapabilities();
+  const tools=[];
+  let cursor;
+  if(offered?.tools||!offered?.resources)for(let page=0;page<5;page++){
+   const result=await client.listTools(cursor?{cursor}:{},{timeout:network.timeout,signal});
+   tools.push(...result.tools);
+   if(tools.length>100)fail(502,'connection_tool_limit','The service exposes too many tools for this connection.');
+   cursor=result.nextCursor;
+   if(!cursor)break;
+   if(page===4)fail(502,'connection_tool_limit','The service exposes too many tool pages.');
+  }
+  if(tools.some(tool=>resourceOperation(tool.name)))fail(502,'connection_tool_conflict','Reserved resource operation.');
+  if(offered?.resources)tools.push(...resourceOperations.map(op=>op.tool));
+  if(!tools.length)fail(502,'no_connection_tools',problem.unavailable);
+  return tools;
+ }
+ async function discoverActive(row,session,origin,options={}) {
   const pending=await nango.prepare(row,session,origin,options);if(pending)return pending;row=accountOwned(row.user_id,row.id);
   try{return await withClient(row,session,origin,async(client,credentials,signal,secretHistory)=>{
-   const tools=[];let cursor;for(let page=0;page<5;page++){const result=await client.listTools(cursor?{cursor}:{},{timeout:network.timeout,signal});tools.push(...result.tools);if(tools.length>100)fail(502,'connection_tool_limit','The service exposes too many tools for this connection.');cursor=result.nextCursor;if(!cursor)break;if(page===4)fail(502,'connection_tool_limit','The service exposes too many tool pages.');}
-   if(!tools.length)fail(502,'no_connection_tools',problem.unavailable);
+   const tools=await discoveredTools(client,signal);
    const sanitized=scrub(tools.map(tool=>({name:tool.name,...(tool.description?{description:tool.description.slice(0,4096)}:{}),inputSchema:tool.inputSchema,...(tool.annotations?{annotations:tool.annotations}:{})})),[...secretHistory,...credentialsSecrets(credentials)]).filter(usableTool);if(!sanitized.length)fail(502,'no_connection_tools',problem.unavailable);
    const previous=new Map(JSON.parse(row.tools).filter(usableTool).map(tool=>[tool.name,toolIdentity(row,tool).schema_hash]));const current=stillActive(row,session);const grants=JSON.parse(current.auto_approved_tools).filter(name=>sanitized.some(tool=>usableTool(tool)&&tool.name===name&&previous.get(name)===toolIdentity(row,tool).schema_hash));
    const next=new Map(sanitized.map(tool=>[tool.name,toolIdentity(row,tool).schema_hash]));const catalogChanged=previous.size!==next.size||[...previous].some(([name,hash])=>next.get(name)!==hash);const nextGeneration=row.generation+(catalogChanged?1:0);
@@ -132,7 +169,7 @@ export function createConnectionRoutes({store,agents,config={},fetchImpl}={}) {
   const client=new Client({name:'tormie-connections-preview',version:'1.0.0'},{capabilities:{}});client.onerror=()=>{};
   try{
    await client.connect(transport,{timeout:network.timeout,signal});
-   const tools=[];let cursor;for(let page=0;page<5;page++){const result=await client.listTools(cursor?{cursor}:{},{timeout:network.timeout,signal});tools.push(...result.tools);if(tools.length>100)fail(502,'connection_tool_limit','The service exposes too many tools for this connection.');cursor=result.nextCursor;if(!cursor)break;if(page===4)fail(502,'connection_tool_limit','The service exposes too many tool pages.');}
+   const tools=await discoveredTools(client,signal);
    const sanitized=scrub(tools.map(tool=>({name:tool.name,...(tool.description?{description:tool.description.slice(0,4096)}:{}),inputSchema:tool.inputSchema,...(tool.annotations?{annotations:tool.annotations}:{})}))).filter(usableTool);
    if(!sanitized.length)fail(502,'no_connection_tools',problem.unavailable);
    return {url:href,tools:sanitized};
@@ -187,7 +224,9 @@ export function createConnectionRoutes({store,agents,config={},fetchImpl}={}) {
   }
   const idempotency=requestKey({headers:{'idempotency-key':key}});const input={name,arguments:args};if(priorRequest(user,agent,'call:'+row.id,idempotency,input))fail(409,'connection_call_already_sent','This tool call was already submitted. Inspect its external outcome before another call.');
   signal?.throwIfAborted();remember({...row,agent_id:agent},'call:'+row.id,idempotency,input);
-  const confirmedResult=await withClient(row,session,origin,async(client,credentials,signal,secretHistory)=>{checkGrant();return scrub(await client.callTool({name,arguments:args},undefined,{timeout:network.callTimeout,signal}),[...secretHistory,...credentialsSecrets(credentials)]);},{allowAuthorization:false,invocation:true,signal,onConfirmed:on_confirmed,checkContext:checkGrant});checkGrant();return confirmedResult;
+  const confirmedResult=await withClient(row,session,origin,async(client,credentials,signal,secretHistory)=>{checkGrant();const operation=resourceOperation(name),options={timeout:network.callTimeout,signal};
+   const value=operation?await fetchResource(client,operation,args,options):await client.callTool({name,arguments:args},undefined,options);
+   return scrub(value,[...secretHistory,...credentialsSecrets(credentials)]);},{allowAuthorization:false,invocation:true,signal,onConfirmed:on_confirmed,checkContext:checkGrant});checkGrant();return confirmedResult;
  }
  const presetCatalog=(accountLibrary=false)=>connectionPresets({managedAvailable,gmailAvailable:!!gmailConfigured(config),accountLibrary});
  function resolvePreset(input){
@@ -240,7 +279,7 @@ export function createConnectionRoutes({store,agents,config={},fetchImpl}={}) {
  const api = {
   accountPresets:()=>presetCatalog(true),
   setCapabilityLibrary(value){capabilities=value;},
-  reconcileBrokerCleanup:()=>nango.reconcile(),
+  reconcileBrokerCleanup:()=>{expireHandshakes();return nango.reconcile();},
   prepareRemoteToolCall,decideRemoteToolCall,cancelRemoteToolCall,closeRemoteCalls,
   previewTools,callWithReceipt,serviceOrigin,
   /** The endpoint a connection was saved with. A caller that already resolved
@@ -285,6 +324,11 @@ export function createConnectionRoutes({store,agents,config={},fetchImpl}={}) {
      if(effective.auth.type==='bearer'&&(!tokenValue(effective.auth.token)||effective.auth.token.length<16))fail(400,'invalid_connection_token','Enter a bearer token of at least 16 characters.');
      if(effective.auth.type!=='bearer'&&effective.auth.token!==undefined)fail(400,'invalid_connection_token','Only bearer authentication accepts a token.');
      await addNetwork.validate(effective.url,{endpoint:true});requireSession(session);const prior=priorRequest(user,agent,'library-add',idempotency,input);if(prior){const existing=accountOwned(user,prior.connection_id);return respond(201,{connection:accountView(existing),...pendingAuthorization(existing,session,origin)});}
+     if(preset && effective.auth.type==='oauth'){
+      const pending=store.db.prepare("SELECT * FROM agent_connections WHERE user_id=? AND account_library=1 AND preset_id=? AND name=? AND status='connecting' AND updated_at>? ORDER BY updated_at DESC LIMIT 1")
+        .get(user,preset.id,effective.name.trim(),new Date(Date.now()-600000).toISOString());
+      if(pending){remember(pending,'library-add',idempotency,input);return respond(201,{connection:accountView(pending)});}
+     }
      if(preset?.flow==='public'&&effective.name.trim()===preset.name){
       const existing=store.db.prepare("SELECT * FROM agent_connections WHERE user_id=? AND account_library=1 AND preset_id=? AND name=? AND status!='disconnected' ORDER BY status='connected' DESC, updated_at DESC, id LIMIT 1").get(user,preset.id,preset.name);
       if(existing){remember(existing,'library-add',idempotency,input);return respond(201,{connection:accountView(existing)});}
@@ -368,7 +412,7 @@ export function createConnectionRoutes({store,agents,config={},fetchImpl}={}) {
    }
    return false;
   },
-  async close(){for(const controller of operations.values())controller.abort();await nango.close();}
+  async close(){clearInterval(handshakeTimer);for(const controller of operations.values())controller.abort();await nango.close();}
  };
  return api;
 }

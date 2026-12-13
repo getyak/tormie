@@ -14,18 +14,33 @@ for await(const chunk of setup.setEncoding('utf8')){
 }
 const profile=JSON.parse(bytes);
 bytes='';
-let rpc,sessionId,turn,initialized=false,closing=false;
+let rpc,sessionId,sessionInfo,turn,initialized=false,closing=false;
 function send(packet){
   if(!closing)process.stdout.write(JSON.stringify({jsonrpc:'2.0',...packet})+'\n');
 }
 const reject=(id,code=-32602)=>send({id,error:{code,message:'Agent request failed.'}});
+// Reverse requests carry data only. The capability token and the authority
+// to validate, approve or decline a call stay in the owning Mac process.
+const pending=new Map();
+function broker(input){
+  if(!turn||turn.cancelled||closing)return Promise.reject(Error('Inactive Agent turn.'));
+  return new Promise((resolve,reject)=>{
+    const id=randomUUID();
+    pending.set(id,{resolve,reject});
+    send({method:'_tormie/broker',id,params:{sessionId,input}});
+  });
+}
+function activity(event){
+  send({method:'_tormie/activity',params:{sessionId,event}});
+}
 async function start(){
-  if(profile.kind!=='pi')return new CLIHarness({...profile,retrievalGuidance:false,grouped:true});
+  if(profile.kind!=='pi')return new CLIHarness({...profile,retrievalGuidance:profile.local,grouped:true,broker:profile.local?broker:undefined});
   const pi=new PiRPC(profile.executable,profile.args,{cwd:profile.cwd,env:process.env});
   try{
     const state=await pi.command('get_state',{},PI_INITIALIZATION_TIMEOUT_MS);
     if(state.model?.id!==profile.model||state.model?.provider!==profile.provider)
       await pi.command('set_model',{provider:profile.provider,modelId:profile.model});
+    if(profile.local)sessionInfo={sessionFile:state.sessionFile,sessionId:state.sessionId};
     return pi;
   }catch(error){await pi.terminate();throw error;}
 }
@@ -41,9 +56,20 @@ function finish(error){
   send({id,result:{stopReason:'end_turn'}});
 }
 function event(e){
+  if(e.type==='process_exit'&&!turn)return void shutdown();
   if(!turn)return;
+  if(profile.local&&!turn.cancelled){
+    if(e.type==='tool_execution_start')activity({type:e.type,toolName:e.toolName,toolCallId:e.toolCallId,args:{path:e.args?.path}});
+    if(e.type==='tool_execution_end')activity({type:e.type,toolName:e.toolName,toolCallId:e.toolCallId,isError:e.isError,
+      result:e.toolName==='read'?{content:e.result?.content}:undefined});
+    if(e.type==='message_update'&&e.assistantMessageEvent?.type==='text_delta')
+      activity({type:e.type,assistantMessageEvent:{type:'text_delta',delta:e.assistantMessageEvent.delta}});
+    if(e.type==='message_end'&&e.message?.role==='assistant'&&typeof e.message.errorMessage==='string')
+      activity({type:'model_error',errorMessage:e.message.errorMessage.slice(0,1024)});
+    if(e.type==='process_exit')activity({type:e.type});
+  }
   if(e.type==='message_end'&&e.message?.role==='assistant')turn.last=e.message;
-  if(e.type==='tool_execution_start'){turn.blocked=true;void rpc.command('abort').catch(()=>finish(true));}
+  if(!profile.local&&e.type==='tool_execution_start'){turn.blocked=true;void rpc.command('abort').catch(()=>finish(true));}
   if(e.type==='agent_settled'||e.type==='process_exit')finish(e.type==='process_exit');
 }
 async function handle({method,params,id}){
@@ -56,7 +82,7 @@ async function handle({method,params,id}){
     sessionId=randomUUID();
     rpc=await start();
     rpc.on(event);
-    return send({id,result:{sessionId}});
+    return send({id,result:{sessionId,_meta:sessionInfo?{tormieSession:sessionInfo}:undefined}});
   }
   if(!rpc||params?.sessionId!==sessionId)return reject(id);
   if(method==='session/cancel'){
@@ -81,5 +107,11 @@ input.on('close',shutdown);
 input.on('line',line=>{
   let packet;
   try{packet=JSON.parse(line);}catch{return reject(null,-32700);}
+  if(!packet?.method&&pending.has(packet?.id)){
+    const call=pending.get(packet.id);pending.delete(packet.id);
+    if(packet.error)call.reject(Object.assign(Error(packet.error.message),{status:packet.error.data?.status}));
+    else call.resolve(packet.result);
+    return;
+  }
   void handle(packet).catch(()=>reject(packet?.id,-32603));
 });

@@ -47,6 +47,10 @@
   background:var(--sidebar);
   border-bottom:1px solid var(--hairline);
 }
+/* A full-width Web conversation already has a close button in its header. */
+#application.common-desktop-root:has(> .shell[data-sidebar-mode=drawer] .workspace[data-companion-full]) > .desktop-app-titlebar {
+  display:none;
+}
 :is(#app,#application).common-desktop-root #sidebar-toggle {
   width:36px;
   height:34px;
@@ -636,7 +640,7 @@
 :is(#app,#application).common-desktop-root .capture-live .vditor-ir .vditor-reset {
   min-height:var(--editor-min-height)!important;
 }
-:is(#app,#application).common-desktop-root .capture-editor > textarea { outline:none; }
+:is(#app,#application).common-desktop-root .capture-editor > textarea { outline:none; field-sizing:content; }
 :is(#app,#application).common-desktop-root .capture-footer {
   display:flex;
   flex-wrap:wrap;

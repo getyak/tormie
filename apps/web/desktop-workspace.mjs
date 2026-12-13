@@ -1,3 +1,4 @@
+import {mountCompanion} from './desktop-companion.mjs';
 import { icon } from './desktop-icons.mjs';
 import { createWorkspaceReminders } from './workspace-reminders.mjs';
 import { createCardCitations, citationFromHref } from './card-citations.mjs';
@@ -35,6 +36,8 @@ export function loadWorkspaceStyles(files=cssFiles,attribute='workspaceStyle') {
 export function createDesktopWorkspace(options) {
   const {request,getIdentity,drafts,sharing,onSaved,onQueued,onSignOut,onMoreSettings,onBrowseTags,linkProvider,scheduleReminder,cancelReminder,openExternal,getLocation,liveCaptions,source,deviceSettings}=options;
   let dialog=null,content=null,controller=null,controllerKey=null,generation=0,closed=false,monitor=null,owner='',opener=null,restoreView=null,frameObserver=null;
+  let companion=null;
+  const preferred={width:360};
   let inspector=null,inspectorRoot=null,historyAbort=null,inspectorRequest=0;
   const macAgentSettings=source==='macos'&&options.presentation==='desktop';
   const narrow=matchMedia('(max-width:760px)');
@@ -43,8 +46,6 @@ export function createDesktopWorkspace(options) {
     const bounds=frame.getBoundingClientRect();
     dialog.style.setProperty('--workspace-start',bounds.left+'px');
     dialog.style.setProperty('--workspace-top',Math.max(0,bounds.top)+'px');
-    const splitWidth=source==='macos'&&options.hostNavigation?800:680;
-    dialog.dataset.cardDiscussionLayout=frame.clientWidth>=splitWidth?'split':'stacked';
   }
   function inspectorLayout(){if(!content)return;const main=content.querySelector('.workspace-conversation-panel');if(main){main.inert=!!inspector&&(macAgentSettings||narrow.matches||dialog?.classList.contains('card-discussion-pane'));if(main.inert)main.setAttribute('aria-hidden','true');else main.removeAttribute('aria-hidden');controller?.reconcileSources?.();}}
   narrow.addEventListener('change',inspectorLayout);
@@ -144,15 +145,16 @@ export function createDesktopWorkspace(options) {
     const returnToView=restoreView;
     const closingDiscussion=source==='macos'&&dialog?.matches('.card-discussion-pane,.mac-conversation-detail')?dialog:null;
     if(closingDiscussion)closingDiscussion.dataset.discussionClosing=String(token);
-    try{await inspector?.prepareClose?.();await controller?.prepareClose?.();}
+    try{await inspector?.prepareClose?.();await controller?.prepareClose?.();if(token===generation)await companion?.leave();}
     catch(error){if(token===generation)showError(error);throw error;}
     finally{if(closingDiscussion?.dataset.discussionClosing===String(token))delete closingDiscussion.dataset.discussionClosing;}
     if(token!==generation)return false;
     const restoreFocus = dialog?.contains(document.activeElement) || document.activeElement===document.body;
     // Closing the side panel reflows Notes at a wider width.
-    const restoreNotes = controllerKey === 'conversation:ask-notes' ? options.rememberNotesPosition?.() : null;
+    const restoreNotes = companion ? options.rememberNotesPosition?.() : null;
     const pending=disposeController();
     clearInterval(monitor);monitor=null;frameObserver?.disconnect();frameObserver=null;
+    companion?.dispose();companion=null;
     dialog?.remove();dialog=null;content=null;controllerKey=null;owner='';restoreView=null;
     options.onViewChange?.(null);
     restoreNotes?.();
@@ -230,7 +232,14 @@ export function createDesktopWorkspace(options) {
       const frame=options.getCardMount?.()?.parentElement ||
         ((source==='web'||options.presentation==='desktop') && document.querySelector('.card-main-frame'));
       if(frame){
-        frameObserver=new ResizeObserver(()=>alignFrame(frame));
+        // Changing the grid while WebKit is delivering size notifications can
+        // immediately resize the observed Notes frame again.
+        const mountedDialog=dialog;
+        frameObserver=new ResizeObserver(()=>requestAnimationFrame(()=>{
+          if(dialog!==mountedDialog)return;
+          if(companion)companion.layout();
+          else alignFrame(frame);
+        }));
         frameObserver.observe(frame);
         alignFrame(frame);
       }
@@ -249,6 +258,8 @@ export function createDesktopWorkspace(options) {
     dialog.classList.toggle('mac-plugins-page',next==='plugins'&&!!pageMount);
     const nonmodal=Boolean(pageMount || macDetail || side || workspacePage && (options.hostNavigation===true||innerWidth>=700));
     const mount = pageMount || (side && options.getCardMount?.()) || document.body;
+    const attached=side && mount.hasAttribute('data-card-discussion-slot');
+    if(companion&&!attached){companion.dispose();companion=null;}
     if(mount!==document.body)alignFrame(mount.parentElement);
     // Hide the page navigation before the dialog takes focus. Otherwise the first stop is a
     // navigation button that is hidden immediately, and keyboard focus is lost with it.
@@ -256,10 +267,14 @@ export function createDesktopWorkspace(options) {
     if(!dialog.open || dialog.parentElement!==mount || nonmodal===dialog.matches(':modal')){
       dialog.close();
       if(dialog.parentElement!==mount)mount.append(dialog);
+      if(attached&&!companion)companion=mountCompanion({slot:mount,dialog,options,preferred,close:()=>void close().catch(showError)});
       if(nonmodal)dialog.show();else dialog.showModal();
     }
     const back=dialog.querySelector('[data-workspace-close]');
-    if(side){back.innerHTML=icon('left',16);back.append(writing?'Close writing assistant':asking?'Back to Notes':'Back to note');}else back.textContent='Close';
+    if(side){
+      back.innerHTML=writing||asking||related?icon('left',16):icon('file',15);
+      back.append(writing?'Close writing assistant':asking?'Back to Notes':'Back to note');
+    }else back.textContent='Close';
     back.setAttribute('aria-label',side?(writing?'Close writing assistant':asking?'Back to Notes':'Back to note'):'Close workspace');
     if(owner!==expected){close();throw new Error('The account changed. Reopen your workspace.');}
     dialog.setAttribute('aria-busy','true');dialog.dataset.workspaceKind=next;dialog.setAttribute('aria-label',next==='settings'?'Settings':related?'Related notes':side?(writing?'Writing assistant':asking?'Ask AI':'Note discussion'):'Tormie workspace');dialog.querySelector('[data-workspace-title]').textContent=next==='settings'?'Settings':workspacePage?'Conversations':'Tormie';
@@ -318,6 +333,8 @@ export function createDesktopWorkspace(options) {
     dialog.setAttribute('aria-busy','false');
     if(pageMount&&(document.activeElement===document.body||document.activeElement===dialog))content.querySelector('h1')?.focus({preventScroll:true});
     if(related&&document.activeElement===document.body)back.focus({preventScroll:true});
+    else if(writing && !content.contains(document.activeElement))
+      content.querySelector('textarea[name=message]')?.focus({preventScroll:true});
     else if(side&&[document.body,back].includes(document.activeElement))
       content.querySelector('.account-conversation-heading .conversation-back')?.focus({preventScroll:true});
     return controller;
@@ -333,5 +350,5 @@ export function createDesktopWorkspace(options) {
     return destination;
   }
   function showError(error){if(content){let p=content.querySelector(':scope > [data-workspace-error]');if(!p){p=document.createElement('p');p.role='alert';p.dataset.workspaceError='';content.append(p);}p.textContent=error.message;}}
-  return {open,close,reference,reminders,retire(){closed=true;generation++;clearInterval(monitor);monitor=null;frameObserver?.disconnect();frameObserver=null;dialog?.close();dialog?.remove();disposeController();dialog=null;content=null;controllerKey=null;owner='';restoreView=null;if(ownsReminders)reminders.dispose();narrow.removeEventListener('change',inspectorLayout);},dispose(){closed=true;narrow.removeEventListener('change',inspectorLayout);if(ownsReminders)reminders.dispose();return close();},async refresh(){if(ownsReminders)await reminders.refresh();return controller?.refresh();}};
+  return {open,close,reference,reminders,retire(){closed=true;generation++;companion?.dispose();companion=null;clearInterval(monitor);monitor=null;frameObserver?.disconnect();frameObserver=null;dialog?.close();dialog?.remove();disposeController();dialog=null;content=null;controllerKey=null;owner='';restoreView=null;if(ownsReminders)reminders.dispose();narrow.removeEventListener('change',inspectorLayout);},dispose(){closed=true;narrow.removeEventListener('change',inspectorLayout);if(ownsReminders)reminders.dispose();return close();},async refresh(){if(ownsReminders)await reminders.refresh();return controller?.refresh();}};
 }

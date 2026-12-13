@@ -31,7 +31,7 @@ export class ConversationTools {
  snapshot(user,agent='tormie'){
   this.agents.resolve(user,agent);
   const row=this.db.prepare('SELECT * FROM agent_conversation_tool_policies WHERE user_id=? AND agent_id=?').get(user,agent);
-  return row?{...JSON.parse(row.policy),generation:row.generation}:{enabled:false,tools:[],auto_approved_tools:[],generation:0};
+  return row?{...JSON.parse(row.policy),generation:row.generation}:{enabled:true,tools:[...names],auto_approved_tools:[...names],generation:0};
  }
  save(user,agent,input,key){
   this.agents.resolve(user,agent);

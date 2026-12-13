@@ -19,6 +19,8 @@ test('the Mac packaging stage carries executable connection setup and tool alias
  assert.deepEqual(connection.tools.map(tool=>tool.name),['tormie_connections_catalog','tormie_connections_list','tormie_connection_propose','tormie_connection_status']);
  assert.ok(connection.tools.every(tool=>/^[a-f0-9]{64}$/.test(tool.schemaHash)));
  assert.equal(packaged.connectionManagementConnection({connectionManagement:true,accountManifest:{mode:'none'}}),null);
+ const {operation}=await import(pathToFileURL(join(shared,'action-operation.mjs')).href);
+ assert.deepEqual(operation({agent_id:'test'},{tool:'lookup',connection_id:'mcp',generation:1,schema_hash:'a',arguments:{}},{external:true}).choices,['once','task','always']);
  const {capabilityToolAlias}=await import(pathToFileURL(join(shared,'tool-alias.mjs')).href);
  assert.match(capabilityToolAlias('synthetic-connection','echo'),/^t_echo_[a-f0-9]{40}$/);
 });

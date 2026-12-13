@@ -9,7 +9,7 @@ const canRenderLive = text => !/!\[|<[!/]|<[a-z][\w-]*[\s/>]/i.test(text);
 
 // Unsent human edits remain distinct from the saved original and its versions.
 export function createInlineCardEditor({
-  getIdentity,getRecord,saveRecord,storage,editMedia=()=>null,noteToolsHost=null,liveFormatting=false,iconSave=false,multiple=false,onChange,onSaved,onDiscard=()=>{},icon,escape
+  getIdentity,getRecord,saveRecord,storage,editMedia=()=>null,noteToolsHost=null,liveFormatting=false,sourceToggle=false,iconSave=false,multiple=false,onChange,onSaved,onDiscard=()=>{},icon,escape
 }
 ) {
   const drafts=new Map(),openDrafts=new Set();
@@ -204,10 +204,9 @@ export function createInlineCardEditor({
         }});
       draft.noteTools.placePicker.set(draft.originalPlace);
     }
-    const source=mountNoteFormatting(draft.noteTools?.formatting||tools,kind=>{
-      if(kind==='source')draft.editor.toggleSource();
-      else draft.editor.insert(kind);
-    },{inline:true,iconButton:!!draft.noteTools});
+    const source=mountNoteFormatting(draft.noteTools?.formatting||tools,()=>draft.editor,{
+      inline:true,iconButton:!!draft.noteTools,sourceToggle
+    });
     draft.host=host;
     const writerIdentity={key:draft.id,generation:draft.owner};
     const writer=draft.editor=createCaptureEditor({
@@ -217,10 +216,12 @@ export function createInlineCardEditor({
       placeholder:'',startInSource:!liveFormatting,canRenderLive,losslessSource:liveFormatting,loadRuntime:liveFormatting?loadEditor:undefined,
       change:value=>change(draft,value),save:()=>void save(draft),
       modeChanged(sourceMode,initialized,canSwitchMode){
-        draft.canSwitchMode=canSwitchMode;
-        source.hidden=!initialized;
-        source.title=canSwitchMode?'Markdown source':'Use Markdown source to preserve this note’s formatting.';
-        source.setAttribute('aria-pressed',String(sourceMode));
+        if(source){
+          draft.canSwitchMode=canSwitchMode;
+          source.hidden=!initialized;
+          source.title=canSwitchMode?'Markdown source':'Use Markdown source to preserve this note’s formatting.';
+          source.setAttribute('aria-pressed',String(sourceMode));
+        }
         grow(draft);
         refresh(draft);
       }
