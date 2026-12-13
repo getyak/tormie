@@ -35,7 +35,7 @@ test('phone and host share durable local-Agent conversations without cloud AI',{
  assert.equal((await request('/messages',{body,key:'phone-send'})).value.run.id,sent.value.run.id);
  const history=await request('/messages?conversation_id='+body.conversation_id);assert.equal(history.value.runs[0].id,sent.value.run.id);
  const claimed=await request('/agent-hosts/'+host+'/chats/claim',{token:hostToken,body:{}});assert.equal(claimed.status,200);
- const task=claimed.value.task;assert.equal(task.prompt,body.text);assert.equal(task.transport,'chat');
+ const task=claimed.value.task;assert.equal(task.conversation_id,body.conversation_id);assert.equal(task.prompt,body.text);assert.equal(task.transport,'chat');
  const result={lease_id:task.lease_id,status:'complete',text:'Synthetic reply from Mac'};
  assert.equal((await request('/agent-hosts/'+host+'/chats/'+task.id+'/result',{token:hostToken,body:result})).status,200);
  assert.equal((await request('/runs/'+sent.value.run.id)).value.run.status,'complete');

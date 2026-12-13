@@ -1,3 +1,5 @@
+import {capturePlaceContext, capturePlaceSelection, noteLocation} from './note-location.mjs';
+
 // Cancel the old request as soon as the query or scope changes, including
 // during the debounce interval. A late response never owns the results.
 export function createPlaceSearch({ request, isCurrent, onResult, onFailure }) {
@@ -64,4 +66,30 @@ export function notesAtPlace(place) {
     else notes.set(note.id, { ...note, roles: new Set([note.role]) });
   }
   return [...notes.values()];
+}
+
+// Search only records already visible to this workspace. Never carry a previous
+// one-shot GPS fix, timestamp, record ID or session token into a new note.
+export function recentPlaces(records, query) {
+  const fold = text => text.normalize('NFKC').toLowerCase().normalize('NFD')
+    .replace(/(\p{Script=Latin})\p{M}+/gu, '$1').trim();
+  const key = fold(query);
+  const matches = new Map();
+  for (const record of records.slice(0, 500)) {
+    const context = Object.hasOwn(record.pendingEdit || {}, 'capturePlace')
+      ? record.pendingEdit.capturePlace : record.meta?.capture_context;
+    const selected = capturePlaceSelection(context?.selected_place);
+    const value = selected ? { selected_place: selected } : capturePlaceContext({
+      place_text: context?.place_text, place: context?.place,
+    });
+    const location = noteLocation(value);
+    if (!location) continue;
+    const id = selected?.id || 'label:' + fold(location.label);
+    if (matches.has(id)) continue;
+    const names = [location.label, ...(selected?.aliases || []), selected?.detail || ''].map(fold);
+    const rank = !key || names.includes(key) ? 0 : names.some(n => n.startsWith(key)) ? 1
+      : names.some(n => n.includes(key)) ? 2 : -1;
+    if (rank >= 0) matches.set(id, { ...location, id, value, rank });
+  }
+  return [...matches.values()].sort((a,b) => a.rank - b.rank).slice(0, 5);
 }

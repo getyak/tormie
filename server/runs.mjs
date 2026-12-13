@@ -8,7 +8,7 @@ import { ConversationTools, resultReferences } from './conversation-tools.mjs';
 import { memoryAvailable,memoryRevision,compactSources,historyScopes,contextAllows,mergeCapabilityEvidence,libraryRequests } from './conversation-evidence.mjs';
 import { unique } from '../packages/conversation-tools/contract.mjs';
 import { AgentModule } from './agents.mjs';
-import {selectedImageParts} from './vision.mjs';
+import {selectedImageParts, turnImages, readTurnImages} from './vision.mjs';
 import { randomUUID } from 'node:crypto';
 import { compileContext } from './context.mjs';
 import { MAX_PARALLEL_NOTE_READS, RunTools, publicToolRequests, decideRunTool, reconcileToolDispatch, reconcileOrphanToolRuns, activeRunToolActor } from './run-tools.mjs';
@@ -85,14 +85,14 @@ export class RunService {
 
   // This method intentionally does not open a transaction. The HTTP caller
   // inserts the durable user message and this run in one store.receipt.
-  insert(user, { kind, conversation_id, message_id, context_mode, writing_draft, accept_while_replying = false, reply_to_message_id, reference_day, note_create_review = false, history_sources_authorized = true, history_space_authorized = true, sources = [], record_id, retry_run_id, include_transcript = false, analyze_images = false, analyze_card_images = false, note_research = false, note_research_session = false, note_research_scope, calendar_note_search, note_edit_target, allow_reaction = false, include_space = false, include_workspace = false, include_onboarding = false, task_id, task_title, task_prompt, task_version, task_watch_id, task_automatic = false, task_workspace_proposals = null, agent_id = 'tormie', agentroom_connector = null, space_sources_authorized = false, tools_authorized = false, terminal_read_tools = false, builtin_tools_only = false, tool_session_hash = null, tool_origin = null } = {}) {
+  insert(user, { kind, conversation_id, message_id, context_mode, writing_draft, accept_while_replying = false, reply_to_message_id, reference_day, note_create_review = false, history_sources_authorized = true, history_space_authorized = true, sources = [], record_id, retry_run_id, include_transcript = false, analyze_images = false, analyze_card_images = false, image_tools = false, note_research = false, note_research_session = false, note_research_scope, calendar_note_search, note_edit_target, allow_reaction = false, include_space = false, include_workspace = false, include_onboarding = false, task_id, task_title, task_prompt, task_version, task_watch_id, task_automatic = false, task_workspace_proposals = null, agent_id = 'tormie', agentroom_connector = null, space_sources_authorized = false, tools_authorized = false, terminal_read_tools = false, builtin_tools_only = false, tool_session_hash = null, tool_origin = null } = {}) {
     if (!['conversation', 'feedback', 'scheduled', 'delegation'].includes(kind)) fail(400, 'invalid_run_kind', 'Unknown AI request kind.');
     if (!Array.isArray(sources)) fail(400, 'invalid_sources', 'Use a bounded list of source references.');
     const messageOnly=context_mode==='message_only';
     if (context_mode!==undefined && (!messageOnly || kind!=='conversation' || agent_id!=='tormie' ||
         !conversation_id || !this.agents.isSharedConversation?.(user,conversation_id) || sources.length ||
         reply_to_message_id!==undefined || reference_day!==undefined || note_create_review || note_research ||
-        note_research_scope!==undefined || calendar_note_search!==undefined || note_edit_target!==undefined || analyze_images || analyze_card_images))
+        note_research_scope!==undefined || calendar_note_search!==undefined || note_edit_target!==undefined || analyze_images || analyze_card_images || image_tools))
       fail(400,'invalid_message_only_context','Send plain text to Tormie in Main to use only this message.');
     let responder=this.agents.resolve(user,agent_id);
     if(responder.location==='mac')fail(400,'remote_conversation_required','Send a direct message to this Mac Agent while it is online.');
@@ -143,6 +143,7 @@ export class RunService {
         fail(400,'invalid_message_only_context','Send plain text to Tormie in Main to use only this message.');
       input = { allow_reaction: !messageOnly && allow_reaction === true, analyze_images: analyze_images === true, message_id, message_sequence: Number(message.sequence), sources: this.store.validateSources(user, sources.length ? sources : savedSources) };
       if (messageOnly) input.context_mode=context_mode;
+      if (image_tools && tools_authorized && !terminal_read_tools) input.image_tools = true;
       if (analyze_card_images === true) input.analyze_card_images = true;
       if (reference_day) input.reference_day = reference_day;
       if (note_create_review) input.note_create_review = true;
@@ -740,7 +741,7 @@ export class RunService {
         ? {tags:tags||[]} : {tags_omitted:true})};
     }
     const referenceDay=input.tool_state?.requests?.some(request=>request.reference_day_read&&request.tool==='tormie_notes_read'&&request.status==='complete') ? input.reference_day : null;
-    const compiled = compileContext({ messages: history, sources, referencedFeedback, budget, mode, writingDraft:input.writing_draft, anchor:input.context_anchor, anchorMetadata, brief: row.kind === 'feedback', priorSummary: summary.priorSummary, imageReferences, agentSpace, workspace, reactionActions, onboardingContext:input.onboarding_context, responderID:input.agent_id||'tormie', currentMessageID:input.message_id, noteGrounded:input.note_grounding === true, publicNotesFallback:!input.note_research_scope || input.scoped_notes_empty===true, noteEditTarget:input.note_edit_target, knowledgeTools:input.card_tool_grant?.enabled === true || this.library?.settings(row.user_id).agent_read_enabled === true, toolsAvailable: !scopedAnalysis && input.tools_authorized === true && row.kind === 'conversation' && !!this.connections, toolDiscovery, searchEvidence:scopedAnalysis, referenceDay, referenceDayRequested:!!input.reference_day });
+    const compiled = compileContext({ messages: history, sources, referencedFeedback, budget, mode, writingDraft:input.writing_draft, anchor:input.context_anchor, anchorMetadata, brief: row.kind === 'feedback', priorSummary: summary.priorSummary, imageReferences, turnImages:turnImages(input), agentSpace, workspace, reactionActions, onboardingContext:input.onboarding_context, responderID:input.agent_id||'tormie', currentMessageID:input.message_id, noteGrounded:input.note_grounding === true, publicNotesFallback:!input.note_research_scope || input.scoped_notes_empty===true, noteEditTarget:input.note_edit_target, knowledgeTools:input.card_tool_grant?.enabled === true || this.library?.settings(row.user_id).agent_read_enabled === true, toolsAvailable: !scopedAnalysis && input.tools_authorized === true && row.kind === 'conversation' && !!this.connections, toolDiscovery, searchEvidence:scopedAnalysis, referenceDay, referenceDayRequested:!!input.reference_day });
     if(preview)return compiled;
     if(scopedAnalysis){
       if(input.execution_engine==='dsh' && dshContextWireBytes(compiled.messages)>budget)
@@ -901,6 +902,10 @@ export class RunService {
       let toolRuntime = (input.tools_authorized === true && row.kind === 'conversation' && this.connections ||
         input.workspace_proposal_only===true && row.kind==='scheduled' && this.workspace)
         ? new RunTools(this, row, input) : null;
+      if (toolRuntime?.imageRead) {
+        toolRuntime.authorize();
+        toolRuntime.imageParts = await readTurnImages(this, row, input, toolRuntime.imageRead.arguments);
+      }
       const productionDsh = input.execution_engine === 'dsh';
       if (productionDsh && !this.config.ai.dsh)
         throw failure('dsh_unavailable', 'The configured conversation engine is unavailable. Your original is saved.', true);
@@ -1047,11 +1052,13 @@ export class RunService {
           dispatch: async (body, signal) => {
             const round = toolRuntime?.recordDshModelTurn() ?? (metrics.provider_requests || 0) + 1;
             metrics.provider_requests = round;
-            if (images.parts.length) {
+            const parts = toolRuntime?.imageParts ?? images.parts;
+            if (parts.length) {
+              metrics.vision_images = parts.length;
               const first = body.messages[0];
               if (first?.role !== 'user') throw failure('dsh_protocol', 'The conversation image context is unavailable.');
               first.content = [...(typeof first.content === 'string' ? [{ type: 'text', text: first.content }] : first.content), imageEvidenceLabel,
-                ...images.parts.map(({ image_url: { url } }) => {
+                ...parts.map(({ image_url: { url } }) => {
                   const match = /^data:(image\/[\w.+-]+);base64,([A-Za-z0-9+/=]+)$/u.exec(url);
                   if (!match) throw failure('dsh_protocol', 'The conversation image context is unavailable.');
                   return { type: 'image', source: { type: 'base64', media_type: match[1], data: match[2] } };
@@ -1105,7 +1112,14 @@ export class RunService {
         await toolRuntime.resume(controller.signal);
         if(!this.current(row))return;
         text = '';
+        let imagesAttached = false;
         while(true) {
+          if (toolRuntime.imageParts && !imagesAttached) {
+            imagesAttached = true;
+            const userTurn=context.messages.findLast(message=>message.role==='user');
+            userTurn.content=[{type:'text',text:userTurn.content},imageEvidenceLabel,...toolRuntime.imageParts];
+            metrics.vision_images=toolRuntime.imageParts.length;
+          }
           const toolContext = toolRuntime.requestContext(context,metrics);
           if (input.reaction_action) toolContext.tool_choice = 'none';
           if (metrics.parallel_tool_corrections) toolContext.parallel_tool_calls = false;

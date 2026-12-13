@@ -25,7 +25,13 @@ test('Mac original routes keep bytes and reject bare draft keys or stale workspa
   assert.equal((await request('/api/client-drafts?key='+key)).status,400);
   assert.deepEqual(Buffer.from(await (await request('/api/client-drafts/assets/'+id)).arrayBuffer()),bytes);
   assert.equal((await request('/api/client-drafts?key='+key,{headers:{'X-Tormie-Epoch':String(state.account.generation-1)}})).status,409);
-  const source=await request('/share-core.mjs');assert.equal(source.status,200);assert.equal(await source.text(),readFileSync('apps/web/share-core.mjs','utf8'));
+  const desktop = JSON.parse(readFileSync('apps/web/desktop-assets.json', 'utf8'));
+  for (const name of [...desktop, 'inline-note-media.mjs']) {
+    const response = await request('/' + name);
+    assert.equal(response.status, 200, name);
+    assert.equal(await response.text(), readFileSync(join('apps/web', name), 'utf8'), name);
+  }
+  assert.equal((await request('/browser-workspace-host.mjs')).status, 404);
   for (const name of ['TormieCursive-Regular.woff2', 'Caveat-OFL.txt']) {
     const response = await request('/design/fonts/' + name);
     assert.equal(response.status, 200);

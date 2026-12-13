@@ -127,6 +127,20 @@ import Foundation
     check(foreignMetadata.captureContext == nil && foreignMetadata.source == "another-client", "Unknown optional capture schemas never hide another client's original")
     check(decodedMetadata.captureContext == context, "Location precision, time, source and locale survive the service wire format")
     check(location.markdown.contains("1.35208, 103.81984") && location.markdown.contains("±120 m"), "Legacy location text remains recognizable in old drafts")
+    let desktopPlace = try decoder.decode(RecordMetadata.self, from: Data(#"{"capture_context":{"place_text":"Local cafe"}}"#.utf8))
+    check(desktopPlace.captureContext?.savedLocationLabel == "Local cafe", "Desktop places do not require mobile writing metadata")
+    var selected = context
+    let station = SelectedCapturePlace(id: "osm:N123", label: "上海站", detail: "Shanghai", latitude: 31, longitude: 121, precision: "place", aliases: ["Shanghai Railway"])
+    selected.replacePlace(station)
+    contextual.captureContext = selected
+    let selectedPayload = try JSONSerialization.jsonObject(with: client.captureBody(contextual)) as! [String: Any]
+    let selectedMeta = selectedPayload["meta"] as! [String: Any]
+    let restoredSelection = try decoder.decode(RecordMetadata.self, from: JSONSerialization.data(withJSONObject: selectedMeta))
+    check(restoredSelection.captureContext?.selectedPlace == station && selected.location == nil && station.matches("railway"), "Explicit places survive delivery without the previous device fix")
+    selected.replacePlace(text: "Local cafe")
+    check(selected.selectedPlace == nil && selected.savedLocationLabel == "Local cafe", "A typed place replaces the previous selection")
+    selected.replacePlace()
+    check(selected.savedLocationLabel == nil, "Removing a place clears every location representation")
     let district = CapturePlace.resolved(locality: "武汉市", subLocality: "武昌区", subAdministrativeArea: nil,
       administrativeArea: "湖北省", countryCode: "CN", precise: true)
     check(district?.label == "武汉市 · 武昌区", "A mainland city and district form one short label")

@@ -1,3 +1,4 @@
+import { IMAGE_TOOL, imageTool, turnImages, readTurnImages } from './vision.mjs';
 import {compactSources, contextAllows, memoryRevision, mergeCapabilityEvidence} from './conversation-evidence.mjs';
 import { randomUUID } from 'node:crypto';
 import { emailReviewDigest, confirmEmailReview } from './gmail.mjs';
@@ -155,6 +156,9 @@ export class RunTools {
     this.state = input.tool_state ||= { turns: [], tools: [], requests: [], model_turns: 0 };
     this.workspace = new RunWorkspaceTools(service,row,input);
   }
+  get imageRead() {
+    return this.state.requests.find(request => request.connection_id === 'tormie-images' && request.tool === IMAGE_TOOL && request.status === 'complete');
+  }
   authorizeActor(sessionHash) {
     if (!activeToolSession(this.service, this.row.user_id, sessionHash)) fail(401, 'tool_session_expired', 'Sign in again before using connected tools.');
   }
@@ -243,7 +247,8 @@ export class RunTools {
     const workspaceTools = !this.input.note_research_scope && !this.input.note_research_session && this.service.library?.settings(this.row.user_id).agent_read_enabled ? [libraryRecallTool] : [];
     const loadedMemory = this.state.memory_namespace_loaded && this.service.deferMemory(this.input) ? [memorySearch] : [];
     const loaded=this.state.tools.map(tool => ({type:'function',function:{name:tool.function_name,description:tool.description,parameters:tool.inputSchema}}));
-    const discovery=[...workspaceTools,searchTool,...(this.service.config.ai.tool_namespaces?[loadToolNamespace]:[]),...loadedMemory];
+    const images = !this.readsOnly() && !this.imageRead && turnImages(this.input).length ? [imageTool] : [];
+    const discovery=[...images,...workspaceTools,searchTool,...(this.service.config.ai.tool_namespaces?[loadToolNamespace]:[]),...loadedMemory];
     if(this.readsOnly())return [...discovery,...loaded];
     return [...discovery,...(this.canReviewNote()?[noteReviewTool]:[]),...(this.workspace.available()?[workspaceTool]:[]),...this.referenceLinkDefinitions(),...(this.service.connectionManagement?connectionManagementDefinitions.map(({name,description,inputSchema})=>({type:'function',function:{name,description,parameters:inputSchema}})):[]),...this.skillDefinitions(),...loaded];
   }
@@ -322,7 +327,7 @@ export class RunTools {
       if (!state.tools.some(entry => entry.function_name === tool.function_name)) state.tools.push(tool);
     }
     this.dshDefinitions = this.definitions().filter(tool =>
-      ['search_tools', 'load_tool_namespace', noteReviewTool.function.name, workspaceTool.function.name].includes(tool.function.name) || dshDirectNames.has(tool.function.name));
+      [IMAGE_TOOL, 'search_tools', 'load_tool_namespace', noteReviewTool.function.name, workspaceTool.function.name].includes(tool.function.name) || dshDirectNames.has(tool.function.name));
     const other = {
       name: 'tormie_call_tool',
       description: 'Call an available Tormie tool by name with its exact arguments encoded as JSON. Use only tools shown by discovery or inspect a tool first with inspect_only.',
@@ -531,6 +536,26 @@ export class RunTools {
     if(this.readsOnly() && !this.definitions().some(tool=>tool.function.name===name))
       fail(403,'tool_scope_denied','This request permits loaded Tormie reads only.');
     if(this.input.capability_manifest?.mode==='none')fail(403,'tools_unavailable','This Agent is configured for conversation only.');
+    if (name === IMAGE_TOOL) {
+      if (!this.input.image_tools || this.readsOnly() || this.imageRead || this.readingImages)
+        fail(403,'tool_scope_denied','Only one image batch is available per question.');
+      if (this.state.requests.length >= this.maxCalls()) fail(413, 'tool_call_limit', 'This run reached its connected-tool limit.');
+      this.readingImages = true;
+      try {
+        this.imageParts = await readTurnImages(this.service, this.row, this.input, args);
+        signal.throwIfAborted();
+        this.authorize();
+        this.service.store.privacy?.requireRun(this.row.user_id, this.input);
+        const request = {id:randomUUID(), call_id:call.id, connection_id:'tormie-images',
+          service:'Tormie', tool:name, arguments:args, status:'complete',
+          result:{images_supplied_in_order:args.paths}};
+        this.state.requests.push(request);
+        this.state.turns.push(assistantToolTurn(calls,text), quotedResult(request));
+        this.checkBudget();
+        this.persist();
+        return true;
+      } finally { this.readingImages = false; }
+    }
     if(this.input.workspace_proposal_only&&name!==workspaceTool.function.name)
       fail(403,'tool_scope_denied','Scheduled work can only submit a journal or blog proposal.');
     if(name===workspaceTool.function.name){

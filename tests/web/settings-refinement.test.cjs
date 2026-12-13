@@ -23,6 +23,17 @@ test('the selected settings category stays fully visible after a narrow-window s
  await page.waitForFunction(()=>{const nav=document.querySelector('.as-nav').getBoundingClientRect(),item=document.querySelector('#as-nav-advanced').getBoundingClientRect();return item.left>=nav.left&&item.right<=nav.right+1;});
 });
 
+test('a short desktop sidebar keeps the active category visible when resized',async t=>{
+ const {page}=await settingsFixture(t,webkit,{device:true});
+ await page.locator('#as-nav-advanced').click();
+ await page.setViewportSize({width:900,height:280});
+ await page.waitForFunction(()=>{
+   const nav=document.querySelector('.as-nav'),view=nav.getBoundingClientRect();
+   const active=nav.querySelector('[aria-current=page]').getBoundingClientRect();
+   return nav.scrollHeight>nav.clientHeight&&active.top>=view.top&&active.bottom<=view.bottom+1;
+ });
+});
+
 test('a failed privacy save keeps the actual edited choices on screen',async t=>{
  const {page}=await settingsFixture(t,chromium,{privacy:true});
  await page.locator('[data-settings-section=privacy]').click();

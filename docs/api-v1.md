@@ -29,6 +29,12 @@ printf '%s\n' '{"question":"What workspace instructions apply to this turn?"}' |
 
 Use `tormie agent workspace files --query <text>` to find accessible dated journal files. Search returns file metadata. Use `--path` to read the selected date. Tormie-launched Mac Agents offer the same workspace to local and remote chat with no extra tool grants. Delegated Mac tasks retain their existing selected-input boundary.
 
+## First AI reply in desktop chat
+
+When `privacy_consent` is available, the first request for an AI reply checks the signed-in account with `GET /privacy`. If permission is off, the composer keeps the draft locally. Only an explicit confirmation saves the shown disclosure via `PUT /privacy` and resumes that send. The client preserves the current transcription choice and passes `ai_only: true` so a concurrent change to transcription returns 409. An earlier denied message requires its own retry.
+
+The account can retain consent across routine model revisions at the same provider. Changes in recipients or processing scope require review. Queued runs and stale permission forms still require the exact disclosure version. Settings → Privacy allows revocation.
+
 ## Desktop writing assistant
 
 Services advertising `writing_draft_context` accept `writing_draft` on an authenticated interactive `POST /messages` that asks the selected Agent a text question in an owned topic. A Mac Harness receives the draft as quoted data in its existing bounded conversation context. The draft is an unsaved text snapshot at Send. The request can carry up to 32,000 UTF-16 code units. Long drafts send an excerpt from the end, which the model context may shorten further to fit its budget. The snapshot is quoted data for the current run, retained with that run for retries. The question remains the chat message. The draft has no saved-note identity or citation, and it grants no tools or permissions.
@@ -368,6 +374,16 @@ The original record may retain `meta.viewing_copy: { asset_id, source_asset_id, 
 
 `POST /messages` / `/agent/run` accept `analyze_images: true` as explicit current-message consent. The default is false. Image understanding requires `agent:run`, `messages:read`, `messages:write` and source `records:read` scopes as before. Only `purpose: attachment` sources with an owned immutable `viewing_asset` are eligible; ordinary note references and historical images are excluded even when combined with new photos. Up to four images, 8 MiB each, are read with integrity checks; no authenticated/private URLs are sent to a provider. Inline model requests are separately bounded to 48 MiB. Only metadata, source pointers and image counts are persisted; image request bytes remain ephemeral. The adapter uses the existing configured DeepSeek Flash model, not an automatic provider/model fallback.
 
+Desktop clients on services advertising `capabilities.image_tools` send
+`image_tools: true` for interactive questions with photos. This requires
+current AI consent, a signed-in session and the chat tools header. The Agent
+receives turn-local `image_paths` for the exact discussion anchor and current
+attachments. One `tormie_read_images` call selects up to four distinct paths.
+The server validates ownership, version and integrity before supplying pixels
+to the next model request. No file paths, bearer URLs or image bytes enter
+the tool ledger. Saving, importing and attachment-only delivery do not invoke
+this tool. Direct image flags and on-demand mode are mutually exclusive.
+
 Services advertising `capabilities.card_vision` accept `analyze_card_images: true`
 on an AI send to a card discussion. This separate consent includes photos
 from the exact saved card version. Current message attachments use their own
@@ -550,3 +566,10 @@ One request per account, a 30-second provider deadline, a 32 KiB response cap, a
 ## Share card statistics
 
 `GET /records/share-stats` requires an interactive account session and expected-account context. It returns only `{total, first_captured_at, as_of}` for all owned non-trashed records, independent of search, tags and pagination. `first_captured_at` is null for an empty library and preserves imported capture chronology. No original bodies, IDs, email or attachment metadata are returned. API tokens cannot use this presentation endpoint. Responses are private/no-store. Clients compute inclusive calendar days in their current timezone using the frozen `as_of`; unavailable statistics never fall back to loaded-page counts.
+
+
+### Mac Agent session renewal
+
+A shared Mac chat claim includes the owning `conversation_id`. The Mac binds it to the signed-in workspace and selected responder. Each admitted task has its own execution lease and runtime ID. The conversation ID alone grants no access.
+
+When tool discovery advertises `lease_check: true`, the same Mac may POST `/agent-hosts/:host/chats/:task/tools/check` with its existing `lease_id` and `runtime_id`. The service revalidates the host, task, policy and admitted evidence, returning only `{"valid":true}` on success. A denied or timed-out renewal ends execution. Clients use discovery for renewal only when the service did not advertise the check. No model prompt or tool call is retried by this check.

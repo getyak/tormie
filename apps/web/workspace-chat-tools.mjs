@@ -2,6 +2,7 @@ import { icon } from './desktop-icons.mjs';
 
 const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const imageRead=item=>item.connection_id==='tormie-images'&&item.tool==='tormie_read_images';
 const noteReview=item=>item.tool==='tormie_create_note'&&item.connection_id==='tormie-note-review';
 const editableReview=item=>item.tool==='gmail_send_message'||noteReview(item);
 const validNote=text=>typeof text==='string'&&!!text.trim()&&new TextEncoder().encode(text).length<=16384;
@@ -33,7 +34,9 @@ function toolTrace(item, { pending, mail, argumentsMarkup, actions, sources, err
   const failed = item.status === 'failed' || (item.status === 'complete' && Boolean(item.error || item.result?.isError || result?.error));
   const complete = item.status === 'complete' && !failed;
   const active = ['waiting_for_agent', 'approved', 'running', 'dispatching'].includes(item.status);
-  const [action, past, symbol] = item.connection_id === 'tormie_cards' && Object.hasOwn(noteTools, item.tool)
+  const [action, past, symbol] = imageRead(item)
+    ? ['inspect images', 'Inspected images', 'image']
+    : item.connection_id === 'tormie_cards' && Object.hasOwn(noteTools, item.tool)
     ? noteTools[item.tool]
     : [String(item.tool || 'tool').replace(/[_-]+/g, ' '), null, mail ? 'file' : 'code'];
   const actionTitle = action.charAt(0).toUpperCase() + action.slice(1);
@@ -127,7 +130,8 @@ export function createChatTools({ root, request, isCurrent, onRun = () => {}, ge
       if(onChange && !editableReview(item))continue;
       const id = run.id + ':' + item.id; ids.add(id);const sources=resultSources(item.result);
       const mail=item.tool==='gmail_send_message',preview=mail&&/^[a-f0-9]{64}$/.test(item.review_digest)?emailReview(item.review):null,pending=['pending','awaiting_approval'].includes(item.status);
-      const quietRead = !inlineActivity && compactNoteReads && item.connection_id === 'tormie_cards' && item.status === 'complete' &&
+      const useTrace = inlineActivity || imageRead(item);
+      const quietRead = !useTrace && compactNoteReads && item.connection_id === 'tormie_cards' && item.status === 'complete' &&
         ['tormie_notes_search', 'tormie_notes_read'].includes(item.tool) && item.result !== undefined &&
         !item.error && !item.result?.error && !item.result?.isError && !errors.has(id);
       // Every run that shows a card owns one row. The host places that row in its
@@ -135,7 +139,7 @@ export function createChatTools({ root, request, isCurrent, onRun = () => {}, ge
       const parent = quietRead ? noteActivity : sectionFor(run);
       if (quietRead) hasNoteActivity = true;
       let card = cards.get(id);
-      if (!card) { card = root.ownerDocument.createElement('article'); card.className = inlineActivity ? 'chat-tool-trace' : 'chat-tool-event'; card.dataset.chatTool = id; }
+      if (!card) { card = root.ownerDocument.createElement('article'); card.className = useTrace ? 'chat-tool-trace' : 'chat-tool-event'; card.dataset.chatTool = id; }
       const resultOpen = card.parentElement === parent ? card.querySelector('.chat-tool-result')?.open : undefined;
       if (card.parentElement !== parent) parent.append(card);
       if(noteReview(item)){
@@ -159,13 +163,13 @@ export function createChatTools({ root, request, isCurrent, onRun = () => {}, ge
         };
         continue;
       }
-      const argumentsMarkup=mail?(preview||'<p class="inline-error">The email preview is unavailable. Refresh this request before sending.</p>'):`<details class="chat-tool-arguments" ${pending ? 'open' : ''}><summary>${inlineActivity?'Exact arguments':'Arguments'}</summary><pre${inlineActivity?' tabindex="0"':''}>${esc(JSON.stringify(item.arguments, null, 2))}</pre></details>`;
-      const resultMarkup = inlineActivity || item.result === undefined ? '' : `<details${quietRead ? '' : ' open'} class="chat-tool-result"><summary>Result from ${esc(item.service)}</summary><pre>${esc(JSON.stringify(item.result, null, 2))}</pre></details>`;
+      const argumentsMarkup=mail?(preview||'<p class="inline-error">The email preview is unavailable. Refresh this request before sending.</p>'):`<details class="chat-tool-arguments" ${pending ? 'open' : ''}><summary>${useTrace?'Exact arguments':'Arguments'}</summary><pre${useTrace?' tabindex="0"':''}>${esc(JSON.stringify(item.arguments, null, 2))}</pre></details>`;
+      const resultMarkup = useTrace || item.result === undefined ? '' : `<details${quietRead ? '' : ' open'} class="chat-tool-result"><summary>Result from ${esc(item.service)}</summary><pre>${esc(JSON.stringify(item.result, null, 2))}</pre></details>`;
       const actions = pending && !readOnly ? `<p>${mail?'Send this exact email once. Changing its content requires a new review.':`Send these exact arguments to ${esc(item.service)} and run this tool once.`}</p><div class="chat-tool-actions">${!mail||preview?`<button type="button" class="solid-button" data-decision="allow" ${busy.has(id) ? 'disabled' : ''}>${mail?'Send email':'Allow once'}</button>`:''}<button type="button" class="quiet-button" data-decision="decline" ${busy.has(id) ? 'disabled' : ''}>${mail?'Cancel send':'Decline'}</button></div>` : '';
       const sourceMarkup = onOriginal&&sources.length?`<div class="chat-tool-sources" aria-label="Tool result sources">${sources.map((source,index)=>`<button type="button" class="quiet-button" data-tool-source="${index}">Inspect source · version ${source.version}</button>`).join('')}</div>`:'';
       const error = (item.error ? `<p class="inline-error">${esc(typeof item.error === 'string' ? item.error : item.error.message || 'The service could not confirm this tool result.')}</p>` : '') +
         (errors.has(id) ? `<p class="inline-error" role="alert">${esc(errors.get(id))}</p>` : '');
-      const markup = inlineActivity ? toolTrace(item, { pending, mail, argumentsMarkup, actions, sources: sourceMarkup, error }) :
+      const markup = useTrace ? toolTrace(item, { pending, mail, argumentsMarkup, actions, sources: sourceMarkup, error }) :
         `<p class="chat-tool-eyebrow">Connected service · ${esc(item.service)}</p><h3>${esc(mail?'Review email':item.tool)}</h3><p class="chat-tool-state" role="status">${esc(labels[item.status] || 'Status unavailable')}</p>${argumentsMarkup}${actions}${resultMarkup}${sourceMarkup}${error}`;
       if (card._markup === markup && card._reviewDigest === item.review_digest) continue;
       changed = true;

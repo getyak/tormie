@@ -55,11 +55,15 @@ extension AppDelegate {
  }
 
  func lifecycleRequest(_ action:String,body:[String:Any]=[:],key:String,epoch:Int,completion:@escaping([String:Any])->Void){
+  trustedRequest("lifecycle",action:action,body:body,key:key,epoch:epoch,completion:completion)
+ }
+
+ func trustedRequest(_ service:String,action:String,body:[String:Any]=[:],key:String,epoch:Int,completion:@escaping([String:Any])->Void){
   guard let origin=origin else{completion(["error":"The local desk is unavailable."]);return}
   let generation=workspaceGeneration
   webView.configuration.websiteDataStore.httpCookieStore.getAllCookies{cookies in
    guard self.nativeEpoch==epoch,self.workspaceKey==key,self.workspaceGeneration==generation else{completion(["cancelled":true]);return}
-   var request=URLRequest(url:origin.appendingPathComponent("api/lifecycle/"+action));request.httpMethod=action=="inventory" ? "GET":"POST"
+   var request=URLRequest(url:origin.appendingPathComponent("api/"+service+"/"+action));request.httpMethod=action=="inventory" ? "GET":"POST"
    request.allHTTPHeaderFields=HTTPCookie.requestHeaderFields(with:cookies.filter{$0.domain=="127.0.0.1"})
    request.setValue(key,forHTTPHeaderField:"X-Tormie-Workspace");request.setValue(String(generation),forHTTPHeaderField:"X-Tormie-Epoch")
    request.setValue(origin.absoluteString,forHTTPHeaderField:"Origin");request.setValue("1",forHTTPHeaderField:"X-Tormie-Prototype")

@@ -841,6 +841,52 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
             guard isCurrent() else { return }
             self.reply(id, values: values, to: sender)
         }
+        if kind == "acpAdapter" {
+            guard sender === webView, owner.isReady, NSApp.isActive, sender.window?.isKeyWindow == true,
+                  let adapter = body["adapter"] as? String, let operation = body["operation"] as? String,
+                  ["open","install"].contains(operation) else { respond(["cancelled":true]); return }
+            let names = ["codex-acp":"Codex","claude-agent-acp":"Claude Code","pi-acp":"Pi"]
+            var input: [String:Any] = ["id":adapter]
+            let name: String
+            if adapter == "custom", operation == "open" {
+                let picker = NSOpenPanel()
+                picker.canChooseDirectories = false
+                picker.allowsMultipleSelection = false
+                picker.prompt = "Choose Agent"
+                picker.message = "Choose a trusted executable that speaks ACP over standard input and output."
+                guard picker.runModal() == .OK, let file = picker.url?.resolvingSymlinksInPath(), isCurrent() else {
+                    respond(["cancelled":true]); return
+                }
+                name = file.lastPathComponent
+                input["path"] = file.path
+            } else if let known = names[adapter] {
+                name = known
+            } else { respond(["cancelled":true]); return }
+            func confirm(_ input: [String:Any]) {
+                guard isCurrent(), NSApp.isActive, sender.window?.isKeyWindow == true else { respond(["cancelled":true]); return }
+                let alert = NSAlert()
+                let install = operation == "install"
+                alert.messageText = install ? "Install the " + name + " adapter?" : "Start a separate chat with " + name + "?"
+                let location = input["path"].map { String(describing:$0) + "\n\n" } ?? ""
+                alert.informativeText = install
+                    ? "Tormie will download a pinned ACP adapter and its dependencies from npm for this Mac. The Agent will not start until you connect."
+                    : location + "Only run software you trust. The Agent runs with your Mac account’s access and may use its own tools, sign-in and provider. Tormie will not attach your notes or existing conversation."
+                alert.addButton(withTitle:install ? "Install" : "Start Chat")
+                alert.addButton(withTitle:"Cancel").keyEquivalent = "\u{1b}"
+                guard alert.runModal() == .alertFirstButtonReturn, isCurrent() else { respond(["cancelled":true]); return }
+                self.trustedRequest("acp",action:operation,body:input,key:key,epoch:epoch,completion:respond)
+            }
+            if operation == "open" && adapter != "custom" {
+                trustedRequest("acp",action:"resolve",body:input,key:key,epoch:epoch) { row in
+                    guard let path = row["path"] as? String else {
+                        respond(["error":row["error"] as? String ?? "Agent unavailable. Check its installation."])
+                        return
+                    }
+                    confirm(["id":adapter,"path":path])
+                }
+            } else { confirm(input) }
+            return
+        }
         if kind == "deviceCaptions" {
             guard sender === webView, owner.isReady else { respond(["ok": false]); return }
             if body["operation"] as? String == "finish" {
@@ -1057,7 +1103,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
 
     func webView(_ webView: WKWebView, requestMediaCapturePermissionFor securityOrigin: WKSecurityOrigin, initiatedByFrame frame: WKFrameInfo, type: WKMediaCaptureType, decisionHandler: @escaping (WKPermissionDecision) -> Void) {
         guard frame.isMainFrame, securityOrigin.protocol == "http", securityOrigin.host == origin?.host, securityOrigin.port == origin?.port, recordWindowOwner.isReady, isCurrentWebView(webView, owner: recordWindowOwner) else { decisionHandler(.deny); return }
-        decisionHandler(.prompt)
+        decisionHandler(type == .microphone ? .grant : .prompt)
     }
     func webView(_ webView: WKWebView, runOpenPanelWith parameters: WKOpenPanelParameters, initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping ([URL]?) -> Void) {
         guard frame.isMainFrame, frame.request.url?.scheme == "http", frame.request.url?.host == origin?.host, frame.request.url?.port == origin?.port, recordWindowOwner.isReady, isCurrentWebView(webView, owner: recordWindowOwner) else { completionHandler(nil); return }

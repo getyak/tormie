@@ -25,7 +25,7 @@ async function fixture(t,kind='codex'){
  }
  const host=randomUUID(),local=randomUUID();
  await request('/agent-hosts',{host_id:host,name:'Synthetic consent-review Mac',agents:[{id:local,name:'Synthetic remote Agent',kind,revision:1,enabled:true,ready:true,busy:false}]},hostSession.token);
- const changeDisclosure=()=>{app.config.ai.model='synthetic-changed-disclosure';assert.equal(app.store.privacy.read(user.id).ai_processing,false);};
+ const changeDisclosure=()=>{app.config.ai.base_url='https://changed-recipient.invalid';assert.equal(app.store.privacy.read(user.id).ai_processing,false);};
  const claim=path=>request('/agent-hosts/'+host+path,{},hostSession.token);
  return {app,user,phone,host,local,request,claim,changeDisclosure};
 }

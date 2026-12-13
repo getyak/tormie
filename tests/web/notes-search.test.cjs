@@ -405,3 +405,33 @@ test('PRODUCT-17 Ask AI reports and cites all 120 matches while Notes has the fi
  assert.equal(runRead.status(),200);
  assert.deepEqual((await runRead.json()).run.analysis_coverage,{matched_records:120,inspected_records:120,batches:1,complete:true});
 });
+
+test('Web capture shows recent locations before a remote response and can remove the selection', async t => {
+  const {page,context,records}=await workspace(t,{count:1,viewport:{width:390,height:844}});
+  records[0].meta={capture_context:{place_text:'上海书店'}};
+  await context.route('**/api/v1/config',route=>route.fulfill({json:{
+    auth:{providers:{email:true}},capabilities:{desktop_application:true,shared_workspace:true,note_places:true},
+  }}));
+  await context.route('**/api/v1/records?*',route=>route.fulfill({json:{records,total:1,next_cursor:null}}));
+  let queries=0;
+  await context.route('**/api/v1/places/search?*',route=>{queries++;return route.abort();});
+  await page.reload();
+  await page.locator('[data-record]').first().waitFor({timeout:8000});
+  await page.getByRole('textbox',{name:'New record',exact:true}).fill('Synthetic location check');
+  await page.getByRole('button',{name:'Add location',exact:true}).click({timeout:5000});
+  const panel=page.getByRole('dialog',{name:'Choose a place'});
+  const input=panel.locator('input');
+  await input.fill('上');
+  const option=panel.getByRole('option',{name:'上海书店'});
+  await option.waitFor({timeout:3000});
+  assert.equal(queries,0);
+  await input.fill('上海');
+  await page.waitForEvent('requestfailed',{predicate:r=>r.url().includes('/places/search'),timeout:5000});
+  assert.equal(await option.isVisible(),true);
+  const rect=await panel.boundingBox();
+  assert.ok(rect.x>=0 && rect.x+rect.width<=390 && rect.y+rect.height<=844);
+  await option.click();
+  await page.getByRole('button',{name:'Change location, 上海书店'}).waitFor({timeout:3000});
+  await page.getByRole('button',{name:'Remove location'}).click();
+  assert.equal(await page.locator('[data-capture-place]').first().isVisible(),false);
+});

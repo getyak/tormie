@@ -101,6 +101,10 @@ export class RemoteAgentTools{
   const setup_metadata=setup.length?this.connectionManagement.metadataEvidence(row.user_id,row.agent_id,input.tool_session_hash,grant.capability_manifest,setup):0;
   return {setup_metadata,tool_errors:all.filter(call=>call.status==='tool_error'||call.result&&JSON.parse(call.result)?.isError===true).length,history_results:calls.filter(call=>historyNames.has(call.name)&&resultReferences(JSON.parse(call.result)).length).length,metadata_results:calls.filter(call=>call.name==='tormie_notes_stats').length,refs:[...unique.values()],authorizationRefs,retrieved:calls.some(call=>readNames.has(call.name)||historyNames.has(call.name)),external_results:calls.filter(call=>!readNames.has(call.name)&&!historyNames.has(call.name)&&call.name!=='tormie_agents_list'&&!skillTools.some(tool=>tool.name===call.name)&&!connectionManagementNames.has(call.name)).length};
  }
+ check(user,session,hostID,id,payload){
+  this.authorize(user,session,hostID,id,payload,['lease_id']);
+  return {valid:true};
+ }
  discover(user,session,hostID,id,payload){
   const context=this.authorize(user,session,hostID,id,payload,['lease_id']),{row,grant}=context;
   const tools=[];
@@ -111,7 +115,7 @@ export class RemoteAgentTools{
   if(selected.skills.length)this.recordCapabilityEvidence(context,{skills:selected.skills.map(({id,version,hash})=>({id,version,hash}))});
   if(selected.skills.length)tools.push(...skillTools);
   const evidence=this.evidence(context);
-  return {tools,skills:selected.skills,links:context.input.note_research_scope?[]:context.grant.capability_manifest?.links||[],protocol:'tormie_tool_round_v1',limits:{max_calls:12,max_rounds:6,reply_sources:20},grounding:{tool_errors:evidence.tool_errors,history_results:evidence.history_results,conversation_only:grant.capability_manifest?.mode==='none',metadata_results:evidence.metadata_results,setup_metadata:evidence.setup_metadata,external_results:evidence.external_results,checked_sources:evidence.refs.length,retrieved:evidence.retrieved,needs_retrieval:evidence.refs.length===0&&!evidence.retrieved&&!evidence.external_results&&!evidence.setup_metadata&&!evidence.tool_errors&&tools.some(tool=>readNames.has(tool.name)),no_evidence:evidence.refs.length===0&&!evidence.metadata_results&&!evidence.history_results,reply_omitted_sources:Math.max(0,evidence.refs.length-20)},unavailable_actions:[{name:'tormie_agent_delegate',reason:'Remote delegation requires explicit target/action approval; same-Mac delegation would also wait on its own execution slot.'}],evidence_refs:evidence.refs.slice(0,20).map(({quote,...ref})=>ref)};
+  return {lease_check:true,tools,skills:selected.skills,links:context.input.note_research_scope?[]:context.grant.capability_manifest?.links||[],protocol:'tormie_tool_round_v1',limits:{max_calls:12,max_rounds:6,reply_sources:20},grounding:{tool_errors:evidence.tool_errors,history_results:evidence.history_results,conversation_only:grant.capability_manifest?.mode==='none',metadata_results:evidence.metadata_results,setup_metadata:evidence.setup_metadata,external_results:evidence.external_results,checked_sources:evidence.refs.length,retrieved:evidence.retrieved,needs_retrieval:evidence.refs.length===0&&!evidence.retrieved&&!evidence.external_results&&!evidence.setup_metadata&&!evidence.tool_errors&&tools.some(tool=>readNames.has(tool.name)),no_evidence:evidence.refs.length===0&&!evidence.metadata_results&&!evidence.history_results,reply_omitted_sources:Math.max(0,evidence.refs.length-20)},unavailable_actions:[{name:'tormie_agent_delegate',reason:'Remote delegation requires explicit target/action approval; same-Mac delegation would also wait on its own execution slot.'}],evidence_refs:evidence.refs.slice(0,20).map(({quote,...ref})=>ref)};
  }
  async invoke(user,session,hostID,id,payload){
   if(payload?.phase==='dispatch-check')return this.hostDispatchCheck(user,session,hostID,id,payload);

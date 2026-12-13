@@ -118,6 +118,7 @@ test('Mac WebKit keeps words across a pause, accepts the final revision and can 
   const draft = page.locator('.capture-audio-draft:visible');
   await page.locator('[data-capture-voice]').click();
   await live.getByText(first,{exact:true}).waitFor();
+  if (process.env.TORMIE_VOICE_EVIDENCE) await page.waitForTimeout(1800);
   await snap('live');
   await action('Pause recording').click();
   const clock = page.locator('[data-recording-clock]');
@@ -147,7 +148,23 @@ test('Mac WebKit keeps words across a pause, accepts the final revision and can 
   await action('Record audio only').click();
   await action('Pause recording').waitFor();
   assert.equal(await live.count(),0);
+  // Hold WebKit's stop event until the next recording already has captions.
+  await page.evaluate(() => {
+    const stop = MediaRecorder.prototype.stop;
+    MediaRecorder.prototype.stop = function () {
+      MediaRecorder.prototype.stop = stop;
+      const notify = this.onstop;
+      this.onstop = null;
+      window.releaseStop = () => notify.call(this);
+      stop.call(this);
+      window.discardedStream = this.stream;
+    };
+  });
   await action('Cancel recording').click();
+  assert.ok(await page.evaluate(() => window.discardedStream.getTracks().every(track => track.readyState === 'ended')));
+  assert.equal(await page.locator('.mac-note-composer .capture-voice-slot').getAttribute('data-state'),'idle');
+  assert.equal(await page.locator('[data-desktop-references]').isVisible(),false);
+  assert.match(await editor.innerText(),/Synthetic typed note/);
   assert.equal(streams.length,2);
   assert.equal(await draft.count(),1);
   assert.deepEqual(await page.evaluate(() => window.dictationCalls),[]);
@@ -161,6 +178,9 @@ test('Mac WebKit keeps words across a pause, accepts the final revision and can 
     return rect.bottom <= footer.top + 1 && rect.top >= 0 && rect.width > 200;
   }));
   assert.ok(await draft.locator('audio').evaluate(audio=>audio.paused));
+  await page.evaluate(() => window.releaseStop());
+  assert.match(await live.innerText(),/Synthetic local/);
+  assert.equal(await draft.count(),1);
   await snap('device');
   await action('Finish recording').click();
   const local = draft.filter({hasText:'Synthetic local dictation.'});
@@ -170,7 +190,21 @@ test('Mac WebKit keeps words across a pause, accepts the final revision and can 
   const operations = await page.evaluate(() => window.dictationCalls);
   assert.equal(operations[0],'start');
   assert.equal(operations.at(-1),'finish');
+  // A normal mic click can also be discarded while live dictation is active.
+  await action('Record voice').click();
+  await action('On this Mac').click();
+  await live.filter({hasText:'Synthetic local'}).waitFor();
+  await action('Cancel recording').click();
+  assert.equal(await live.count(),0);
+  assert.equal(await draft.count(),2);
+  assert.equal(await page.locator('[data-desktop-references]').isVisible(),false);
   await page.unroute('**/api/shared/privacy');
+  await page.setViewportSize({width:1200,height:820});
+  await page.locator('#sidebar-more-toggle').click();
+  await page.getByRole('menuitem',{name:'Find references',exact:true}).click();
+  await page.locator('[data-writing-references-repository]').waitFor();
+  await action('Hide repository search').click();
+  assert.equal(await page.locator('[data-desktop-references]').isVisible(),false);
   await page.setViewportSize({width:420,height:270});
   await page.evaluate(() => dispatchEvent(new CustomEvent('tormie-open-shortcut-capture',
     {detail:{action:'voice'},cancelable:true})));

@@ -1,7 +1,7 @@
 import "./style.css";
 import "./access.js";
 import "./web-entry.css";
-import { initPlayground } from "./playground.js";
+import { mountScrollStory } from "./scroll-story.js";
 import { mountDeviceRelay } from "./device-relay.js";
 
 const $ = (selector) => document.querySelector(selector);
@@ -47,7 +47,7 @@ reducedQuery.addEventListener("change", () => {
   applyMotion();
 });
 applyMotion();
-playground = initPlayground($("#playground"), { paused: motionPaused });
+playground = mountScrollStory($("#playground"), { paused: motionPaused });
 deviceRelay = mountDeviceRelay($("#why"), { paused: motionPaused });
 window.addEventListener('resize', () => {
   const restorePosition = readingPosition(true);

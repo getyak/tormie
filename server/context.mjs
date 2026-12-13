@@ -53,7 +53,7 @@ export function compileContext(options) {
 }
 
 // Byte-based upper bounds are deliberately conservative across Latin/CJK/emoji tokenization.
-function compileWithinBudget({ messages = [], sources = [], budget = 36000, brief = false, referencedFeedback = null, priorSummary = null, writingDraft = null, imageReferences = [], agentSpace = null, workspace = null, reactionActions = null, onboardingContext = null, toolsAvailable = false, toolDiscovery = 'search', knowledgeTools = false, noteGrounded = false, publicNotesFallback = false, noteEditTarget = null, responderID = 'tormie', currentMessageID = null, mode = brief ? 'feedback' : 'conversation', anchor = null, anchorMetadata = null, searchEvidence = null, referenceDay = null, referenceDayRequested = false }, fullTarget, fullAnchor = false) {
+function compileWithinBudget({ messages = [], sources = [], budget = 36000, brief = false, referencedFeedback = null, priorSummary = null, writingDraft = null, imageReferences = [], turnImages = [], agentSpace = null, workspace = null, reactionActions = null, onboardingContext = null, toolsAvailable = false, toolDiscovery = 'search', knowledgeTools = false, noteGrounded = false, publicNotesFallback = false, noteEditTarget = null, responderID = 'tormie', currentMessageID = null, mode = brief ? 'feedback' : 'conversation', anchor = null, anchorMetadata = null, searchEvidence = null, referenceDay = null, referenceDayRequested = false }, fullTarget, fullAnchor = false) {
   if (!Number.isInteger(budget) || budget < 2000) fail(400, 'context_budget', 'Context budget is too small.');
   // A scheduled answer can share the triggering user's causal sequence.
   // Put the exact user turn last so model admission and later trimming retain it.
@@ -61,10 +61,12 @@ function compileWithinBudget({ messages = [], sources = [], budget = 36000, brie
   if(trigger>=0 && trigger!==messages.length-1)
     messages=[...messages.slice(0,trigger),...messages.slice(trigger+1),messages[trigger]];
   const projectSource = (source, count, full = false) => {
+    const paths = turnImages.filter(image => sameAnchorVersion(source,image.source) && source.coordinate===image.source.coordinate).map(image=>image.path);
     const quote = full ? source.quote : bounded(source.quote, quoteShare(budget, count));
     return { record_id: source.record_id, version: source.version,
     coordinate: source.coordinate === 'derived_transcript' ? 'derived_transcript' : 'original_text',
-    ...(source.kind && source.kind !== 'text' ? { kind: source.kind, media_content: imageReferences.some(reference=>sameAnchorVersion(source, reference)) ? 'This current photo is provided as actual user image content. Other media are unavailable unless explicitly supplied.' : 'Original media bytes/pixels are not available. Only the supplied text or derived transcript may be read.' } : {}),
+    ...(paths.length ? {kind:source.kind, image_paths:paths, media_content:'Call tormie_read_images once if the question needs pixels. Paths apply to this turn only.'} :
+      source.kind && source.kind !== 'text' ? { kind: source.kind, media_content: imageReferences.some(reference=>sameAnchorVersion(source, reference)) ? 'This current photo is provided as actual user image content. Other media are unavailable unless explicitly supplied.' : 'Original media bytes/pixels are not available. Only the supplied text or derived transcript may be read.' } : {}),
     ...(quote !== source.quote && sameAnchorVersion(source, anchor) ? { quote_truncated: true } : {}),
     quote };
   };

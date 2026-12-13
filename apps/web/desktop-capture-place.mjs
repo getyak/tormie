@@ -1,8 +1,9 @@
+import {featuredPlaces} from './featured-places.mjs';
 import {icon} from './desktop-icons.mjs';
 import {capturePlaceContext,capturePlaceSelection,noteLocation,PLACE_TEXT_LIMIT,placeSearchURL} from './note-location.mjs';
-import {createPlaceSearch,placeNode} from './place-search.mjs';
+import {recentPlaces,createPlaceSearch,placeNode} from './place-search.mjs';
 
-export function createCapturePlace({tools,row,id,platform,openExternal,searchPlaces,request,canChange,onChange}) {
+export function createCapturePlace({tools,row,id,platform,openExternal,placeRecords=()=>[],searchPlaces,request,canChange,onChange}) {
  const button=document.createElement('button');
  button.type='button';
  button.className='icon-button capture-location-tool';
@@ -44,7 +45,7 @@ export function createCapturePlace({tools,row,id,platform,openExternal,searchPla
  const maps=panel.querySelector('[data-place-map]');
  const events=new AbortController();
  let selection=null,fixRequest=null;
- let candidates=[],activeIndex=-1,composing=false,compositionEndedAt=-Infinity;
+ let recent=[],local=[],candidates=[],activeIndex=-1,composing=false,compositionEndedAt=-Infinity;
  let anchor=button;
 
  const isOpen=()=>panel.matches(':popover-open');
@@ -57,12 +58,14 @@ export function createCapturePlace({tools,row,id,platform,openExternal,searchPla
   request,
   isCurrent:()=>isOpen()&&canChange()&&searchPlaces(),
   onResult(result) {
+   const highlighted=candidates[activeIndex]?.id;
    drawResults(result.places||[]);
+   if(highlighted)highlight(candidates.findIndex(place=>place.id===highlighted));
    searchMessage(result.discovery_unavailable||result.discovery_available===false
-    ? 'Public place search is unavailable.'
+    ? candidates.length?'':'Online search unavailable. Add as text instead.'
     : candidates.length?'':'No matching places.');
   },
-  onFailure() { searchMessage('Place search is unavailable.'); },
+  onFailure() { searchMessage(candidates.length?'':'Online search unavailable. Add as text instead.'); },
  });
 
  function set(value) {
@@ -111,7 +114,14 @@ export function createCapturePlace({tools,row,id,platform,openExternal,searchPla
   }else input.removeAttribute('aria-activedescendant');
  }
  function drawResults(places=[]) {
-  candidates=places.map(capturePlaceSelection).filter(Boolean).slice(0,5);
+  const seen=new Set(local.map(place=>place.id));
+  candidates=[...local];
+  for(const item of places){
+   const place=capturePlaceSelection(item);
+   if(!place||seen.has(place.id)||candidates.length>=5)continue;
+   seen.add(place.id);
+   candidates.push({...place,value:{selected_place:place}});
+  }
   results.replaceChildren(...candidates.map((place,index)=>{
    const row=placeNode('button',undefined,'capture-place-result');
    row.type='button';
@@ -128,23 +138,36 @@ export function createCapturePlace({tools,row,id,platform,openExternal,searchPla
     context.dir='auto';
     row.append(context);
    }
-   row.onclick=()=>apply(capturePlaceContext({selected_place:place}));
+   row.onclick=()=>{if(isOpen()&&candidates[index]===place)apply(place.value);};
    return row;
   }));
   results.hidden=!candidates.length;
   panel.toggleAttribute('data-has-results',candidates.length>0);
+  if(candidates.length&&!input.hasAttribute('role')){
+   input.setAttribute('role','combobox');
+   input.setAttribute('aria-autocomplete','list');
+   input.setAttribute('aria-controls',results.id);
+  }
   if(input.hasAttribute('role'))input.setAttribute('aria-expanded',String(candidates.length>0));
   highlight(-1);
   position();
  }
- function queueSearch() {
+ function queueSearch({lookup=true}={}) {
   search.cancel();
+  const q=input.value.trim();
+  recent=composing||!canChange()?[]:recentPlaces(placeRecords(),q);
+  local=recent;
+  if(!composing&&[...q].length>=2){
+   const publicMatches=recentPlaces(featuredPlaces.map(selected_place=>({meta:{capture_context:{selected_place}}})),q);
+   const ids=new Set(recent.map(place=>place.id));
+   local=[...recent,...publicMatches.filter(place=>!ids.has(place.id))].slice(0,5);
+  }
   drawResults();
   searchMessage();
-  const q=input.value.trim();
   const length=[...q].length;
-  if(!searchPlaces()||composing||!placeSearchURL(q)||length<2||length>120)return;
-  searchMessage('Searching places…');
+  if(!lookup||!searchPlaces()||composing||!placeSearchURL(q)||length<2||length>120)return;
+  if(recent.some(place=>place.rank===0))return;
+  if(!local.length)searchMessage('Searching places…');
   search.run(new URLSearchParams({q,discover:'1'}));
  }
  function retire() {
@@ -165,15 +188,17 @@ export function createCapturePlace({tools,row,id,platform,openExternal,searchPla
   compositionEndedAt=-Infinity;
   input.value=selection?.selected_place?.label||selection?.place_text||'';
   const onlineSearch=searchPlaces();
+  const hasRecent=recentPlaces(placeRecords(),'').length>0;
   const semantics={role:'combobox','aria-autocomplete':'list','aria-controls':results.id,'aria-expanded':'false'};
   for(const [key,value] of Object.entries(semantics)){
-   if(onlineSearch)input.setAttribute(key,value);
+   if(onlineSearch||hasRecent)input.setAttribute(key,value);
    else input.removeAttribute(key);
   }
   searchCredit.hidden=!onlineSearch;
   add.textContent=onlineSearch?'Add as text':selection?'Update':'Add';
   notify();
   panel.showPopover();
+  queueSearch({lookup:false});
   refreshInput();
   input.focus({preventScroll:true});
   input.select();
@@ -271,6 +296,7 @@ export function createCapturePlace({tools,row,id,platform,openExternal,searchPla
   if(!open){
    retire();
    search.cancel();
+   recent=[];local=[];
    drawResults();
    searchMessage();
   }

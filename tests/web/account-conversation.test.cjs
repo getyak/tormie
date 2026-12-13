@@ -1692,3 +1692,231 @@ test('a queued typed reply rechecks the service before uploading an original and
  assert.equal(result.keptID,result.original);assert.equal(result.keptKey,result.key);assert.deepEqual(result.bytes,[0,255,17,30]);
  assert.equal(result.remaining,0);assert.deepEqual(result.sent,[{key:result.key,id:result.original,reply:result.frozen}]);
 });
+
+test('Mac chat swaps voice and send in place and floats draft tools above the editor', async t => {
+  const {page}=await fixture(t);
+  await page.setViewportSize({width:420,height:660});
+  await page.addStyleTag({url:'/capture-media.css'});
+  await page.addStyleTag({content:'html,body {height:100%;margin:0;font:15px system-ui} #chat {height:calc(100vh - 12px);width:100%} * {box-sizing:border-box}'});
+  await page.evaluate(async()=>{
+    document.body.dataset.chatPage='';
+    document.body.className='discussion-workspace';
+    document.querySelector('#chat').className='discussion-detail';
+    window.syntheticMessages=[
+      {id:crypto.randomUUID(),role:'user',text:'What time did we pick for the walk?',status:'complete'},
+      {id:ids.message,role:'assistant',text:'Six in the morning. You wanted to catch the sunrise.',status:'complete'}
+    ];
+    await makeChat({source:'macos',chatPage:true,liveCaptions:{enabled:true,start(){},device:{enabled:true,start(){}}},capabilities:{ai:true,shared_agent_conversation:true}}).open();
+  });
+  const mic=page.locator('.conversation-voice .capture-mic');
+  const send=page.locator('.conversation-composer-actions > .solid-button');
+  const input=page.locator('.conversation-composer textarea');
+  const plus=page.locator('.conversation-attachments > summary');
+  const panel=page.locator('.conversation-attachment-panel');
+  await mic.waitFor({timeout:3000});
+  const initial=await mic.boundingBox();
+  assert.equal(await send.isVisible(),false);
+  await input.fill('What should I bring?');
+  assert.equal(await mic.isVisible(),false);
+  assert.ok(Math.abs((await send.boundingBox()).x-initial.x)<2);
+  const before=await plus.boundingBox();
+  await plus.click();
+  await panel.waitFor({timeout:3000});
+  await panel.evaluate(el=>Promise.all(el.getAnimations().map(animation=>animation.finished)));
+  const menu=await panel.boundingBox();
+  assert.ok(menu.y>=0 && menu.y+menu.height<=(await input.boundingBox()).y);
+  assert.deepEqual(await plus.boundingBox(),before);
+  assert.equal(await panel.locator('[data-media-action=voice-draft]').isVisible(),true);
+  await page.evaluate(()=>document.body.dispatchEvent(new FocusEvent('focusin',{bubbles:true})));
+  await panel.locator('.conversation-recording-modes > summary').click({timeout:3000});
+  assert.equal(await panel.locator('[data-media-action=voice-device]').isVisible(),true);
+  await page.keyboard.press('Escape');
+  await panel.waitFor({state:'hidden',timeout:2000});
+  await input.fill('  ');
+  assert.equal(await mic.isVisible(),true);
+  await plus.click();
+  await panel.waitFor({timeout:2000});
+  assert.equal(await panel.locator('[data-media-action=voice-draft]').isVisible(),false);
+  await input.click();
+  await panel.waitFor({state:'hidden',timeout:2000});
+  await input.fill('Synthetic follow-up');
+  await send.click();
+  await mic.waitFor({timeout:4000});
+  await page.waitForFunction(()=>calls.some(c=>c.path==='/messages'),null,{timeout:4000});
+  assert.equal(await input.inputValue(),'');
+});
+
+test('Mac Writing explains AI permission inline and copying never leaves a composer footer',async t=>{
+  const {page}=await fixture(t);
+  await page.evaluate(async()=>{
+    document.body.dataset.chatPage='';
+    document.body.className='discussion-workspace';
+    document.querySelector('#chat').className='discussion-detail';
+    Object.defineProperty(navigator,'clipboard',{value:{writeText:async value=>{window.copied=value;}}});
+    window.syntheticMessages=[];
+    window.attempts=0;
+    await makeChat({source:'macos',chatPage:true,target:{writing:true,readWritingDraft:()=> 'Synthetic excerpt'},
+      request:async(path,options)=>{
+        if(path==='/messages'){
+          attempts++;
+          throw Object.assign(new Error('Synthetic denial'),{code:'ai_consent_required',status:403});
+        }
+        return request(path,options);
+      }}).open();
+  });
+  const input=page.locator('.conversation-composer textarea');
+  await input.fill('hi');
+  await input.press('Enter');
+  const disclosure=page.locator('.conversation-ai-permission');
+  await disclosure.waitFor({timeout:5000});
+  assert.match(await disclosure.innerText(),/Not sent · AI permission required/);
+  assert.equal(await disclosure.getByText('Retry',{exact:true}).isVisible(),false);
+  await disclosure.locator('summary').click();
+  assert.match(await disclosure.innerText(),/writing excerpt/);
+  await disclosure.getByRole('button',{name:'Copy message'}).click();
+  await page.waitForFunction(()=>window.copied?.includes('hi'),null,{timeout:2500});
+  assert.doesNotMatch(await page.locator('.conversation-composer').textContent(),/copied/i);
+  assert.equal(await page.evaluate(()=>attempts),1);
+  await disclosure.getByRole('button',{name:'Keep on this Mac'}).click();
+  await page.getByText('Kept on this Mac · Not sent',{exact:true}).waitFor({timeout:3000});
+  assert.equal(await page.evaluate(()=>attempts),1);
+});
+
+test('first AI send asks in chat, preserves a declined draft, then grants once without changing voice',async t=>{
+  const {page}=await fixture(t);
+  await page.setViewportSize({width:400,height:680});
+  await page.addStyleTag({content:'html,body {height:100%;margin:0;font:15px system-ui} #chat {height:calc(100vh - 12px);width:100%} * {box-sizing:border-box}'});
+  await page.evaluate(async()=>{
+    document.body.dataset.chatPage='';
+    document.body.className='discussion-workspace';
+    document.querySelector('#chat').className='discussion-detail';
+    window.syntheticMessages=[];
+    window.grants=[];
+    window.permission={user_id:ids.owner,ai_processing:false,voice_transcription:true,disclosure:{version:'1',
+      ai:{provider:'DeepSeek',description:'Synthetic AI terms'},voice:{provider:'Synthetic voice'},terms:'Synthetic provider terms'}};
+    window.startChat=async()=>makeChat({source:'macos',chatPage:true,capabilities:{ai:true,privacy_consent:true,continuous_chat:true},
+      target:{writing:true,readWritingDraft:()=> 'Synthetic draft excerpt'},
+      request:async(path,options)=>{
+        if(path==='/privacy'){
+          if(options.method==='PUT'){
+            grants.push(options.body);
+            permission.ai_processing=options.body.ai_processing;
+          }
+          return structuredClone(permission);
+        }
+        return request(path,options);
+      }}).open();
+    await startChat();
+  });
+  const input=page.locator('.conversation-composer textarea');
+  const card=page.locator('.conversation-consent');
+  const count=()=>page.evaluate(()=>calls.filter(c=>c.path==='/messages').length);
+  await input.fill('Can you help me with this sentence?');
+  await input.press('Enter');
+  await card.waitFor({timeout:4000});
+  assert.match(await card.innerText(),/DeepSeek/);
+  assert.equal(await count(),0);
+  if(process.env.TORMIE_CONSENT_PREVIEW)await page.screenshot({path:process.env.TORMIE_CONSENT_PREVIEW});
+  await card.getByText('Not now').click();
+  assert.equal(await input.inputValue(),'Can you help me with this sentence?');
+  assert.equal(await page.evaluate(()=>grants.length),0);
+  await input.press('Enter');
+  await card.getByText('Enable & send').click({timeout:4000});
+  await page.waitForFunction(()=>calls.some(c=>c.path==='/messages'),null,{timeout:4000});
+  assert.equal(await count(),1);
+  assert.deepEqual(await page.evaluate(()=>grants),[{ai_processing:true,ai_only:true,voice_transcription:true,disclosure_version:'1'}]);
+  await input.fill('Second question');
+  await input.press('Enter');
+  await page.waitForFunction(()=>calls.filter(c=>c.path==='/messages').length===2,null,{timeout:4000});
+  assert.equal(await card.count(),0);
+  assert.equal(await page.evaluate(()=>grants.length),1);
+});
+
+test('a denied message stays local while a new authorized question sends, and account changes invalidate the card',async t=>{
+  const {page}=await fixture(t);
+  page.setDefaultTimeout(5000);
+  await page.evaluate(async()=>{
+    window.authorized=false;
+    window.privacyCheck=false;
+    window.sent=[];
+    window.syntheticMessages=[];
+    await makeChat({source:'macos',chatPage:true,capabilities:()=>({ai:true,privacy_consent:privacyCheck,continuous_chat:true}),
+      request:async(path,options)=>{
+        if(path==='/privacy'){
+          if(options.method==='PUT')authorized=true;
+          return {user_id:ids.owner,ai_processing:authorized,voice_transcription:false,disclosure:{version:'1',ai:{provider:'Synthetic'},voice:{provider:'Synthetic'}}};
+        }
+        if(path==='/messages'){
+          sent.push(options.body.text);
+          if(!authorized)throw Object.assign(new Error('Synthetic denial'),{code:'ai_consent_required',status:403});
+        }
+        return request(path,options);
+      }}).open();
+  });
+  const input=page.locator('.conversation-composer textarea');
+  await input.fill('Previous question');
+  await input.press('Enter');
+  await page.locator('.conversation-ai-permission').waitFor();
+  await page.evaluate(()=>window.privacyCheck=true);
+  await input.fill('New question');
+  await input.press('Enter');
+  await page.getByText('Enable & send',{exact:true}).click();
+  await page.waitForFunction(()=>sent.length===2);
+  assert.deepEqual(await page.evaluate(()=>sent),['Previous question','New question']);
+  await page.locator('.conversation-ai-permission summary').click();
+  await page.evaluate(()=>window.authorized=false);
+  await page.getByText('Review & retry',{exact:true}).click();
+  const retry=page.getByText('Enable & retry',{exact:true});
+  await retry.waitFor();
+  await retry.evaluate(element=>{identity.generation++;element.click();});
+  await retry.waitFor({state:"detached"});
+  assert.equal(await page.evaluate(()=>authorized),false);
+  assert.equal(await page.evaluate(()=>sent.length),2);
+});
+
+test('Mac Agent picker separates unavailable contacts and never forwards drafts to an ACP chat',async t=>{
+  const {page}=await fixture(t);
+  await page.setViewportSize({width:440,height:708});
+  await page.evaluate(async()=>{
+    window.external=[];
+    window.syntheticMessages=[];
+    const agents=[{id:'tormie',name:'Tormie'}, {id:'one',name:'Codex',location:'mac',kind:'codex',host_name:'Studio',status:'online'},
+      {id:'two',name:'Pi',kind:'pi',location:'mac',status:'offline'},
+      {id:'qa',name:'Synthetic GET-537 production QA'},{id:'qa2',name:'Synthetic GET-537 production QA'}];
+    await makeChat({source:'macos',chatPage:true,capabilities:{ai:true,shared_agent_conversation:true,continuous_chat:true},
+      request:(path,options)=>path==='/conversation-agents'?{agents}:request(path,options),
+      agentBridge:{
+        authorize:async(operation,id)=>{external.push({operation,id});return {key:'local',name:'Codex'};},
+        request:async(operation,input)=>{
+          external.push({operation,input});
+          if(operation==='list')return {canInstall:false,agents:[{id:'codex-acp',name:'Codex',installed:true}]};
+          if(operation==='send')return {state:'running',text:'Hello'};
+          if(operation==='read')return {state:'complete',text:'Hello there'};
+          return {};
+        }
+      }}).open();
+  });
+  const trigger=page.locator('.asw-trigger'),menu=page.locator('.asw-menu'),dialog=page.locator('.asw-dialog');
+  const input=page.getByRole('textbox',{name:'Message',exact:true});
+  await input.fill('Private synthetic draft');
+  await trigger.click();
+  await menu.getByText('Studio').click();
+  assert.equal(await trigger.textContent(),'Codex');
+  await trigger.click();
+  await menu.locator('.asw-direct').waitFor();
+  assert.equal(await menu.locator('button.asw-row:visible').count(),3);
+  await menu.locator('summary').click();
+  assert.equal(await menu.locator('button.asw-row:visible').count(),6);
+  assert.equal(await menu.locator('button.asw-row:disabled').count(),1);
+  await menu.getByText('Connect Agent').click();
+  await dialog.getByRole('button',{name:'Connect',exact:true}).click();
+  const prompt=dialog.locator('textarea');
+  assert.equal(await prompt.inputValue(),'');
+  await prompt.fill('Hi');await prompt.press('Enter');
+  await dialog.getByText('Hello there').waitFor();
+  assert.deepEqual(await page.evaluate(()=>external.filter(e=>e.operation==='send')),[{operation:'send',input:{message:'Hi',key:'local'}}]);
+  await page.keyboard.press('Escape');
+  await dialog.waitFor({state:'hidden'});
+  assert.equal(await page.evaluate(()=>external.at(-1).operation),'close');
+  assert.equal(await input.inputValue(),'Private synthetic draft');
+});

@@ -1527,7 +1527,7 @@ private struct PendingRecordSection: View {
               Label(capture.localMedia?.filename ?? "Attachment", systemImage: "doc")
                 .font(.body).foregroundStyle(liveInk)
             }
-            if let place = capture.captureContext?.place { RecordPlaceLabel(place: place) }
+            if let label = capture.captureContext?.savedLocationLabel { RecordPlaceLabel(label: label) }
             Label(store.deliveryStatus(capture.id), systemImage: "clock")
               .font(.caption).foregroundStyle(.secondary).accessibilityIdentifier("capture-delivery-status")
             if capture.syncBlocked == true {

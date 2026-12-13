@@ -366,7 +366,7 @@ function assembleApplication({
         sync: true, voice_sentence_timing: supportsSentenceTiming(config.voice), exact_record_versions: true,
         record_version_pages: true, record_text_restoration: true, related_note_sources: true,
         notes_page_revisions: true, note_edit_proposals: true, continuous_chat: true, note_research_scope: true, note_research_sessions: true, scoped_note_research_sessions: true,
-        card_vision: !!config.ai.vision, card_text_layers: true, reference_day_context: true,
+        card_vision: !!config.ai.vision, image_tools: !!config.ai.vision, card_text_layers: true, reference_day_context: true,
         note_places: true, note_create_review: true, external_note_actions: true, agent_markdown_workspace: !!workspace, agent_markdown_memory_safe_edits: !!workspace,
         message_only_chat: true, writing_draft_context: true,
         calendar_note_search: true, spaces_panel: true, conversation_directory_scopes: true, remote_note_research_scope: true,
@@ -1204,7 +1204,7 @@ function assembleApplication({
         typeof input.text!=='string' || !input.text.trim() ||
         (Object.hasOwn(input,'sources')&&(!Array.isArray(input.sources)||input.sources.length)) ||
         ['card_context','card_handoff','reply_to_message_id','note_research_scope','note_edit_target','reference_day','context_timezone','calendar_note_search'].some(key=>Object.hasOwn(input,key)) ||
-        ['note_research','note_create_review','analyze_images','analyze_card_images','include_card_text_layers'].some(key=>input[key]!==undefined&&input[key]!==false)))
+        ['note_research','note_create_review','analyze_images','analyze_card_images','image_tools','include_card_text_layers'].some(key=>input[key]!==undefined&&input[key]!==false)))
         fail(400,'invalid_message_only_context','Send plain text to Tormie in Main to use only this message.');
       if (Object.hasOwn(input, 'note_edit_target')) {
         sessionOnly(session);
@@ -1229,7 +1229,7 @@ function assembleApplication({
             requested?.kind!=='topic' || requested.agent_id!=='tormie' || (input.agent_id??'tormie')!=='tormie' ||
             requested.sources?.length || input.sources?.length ||
             ['card_context','card_handoff','reply_to_message_id','note_edit_target','reference_day'].some(key=>Object.hasOwn(input,key)) ||
-            ['analyze_images','analyze_card_images','include_card_text_layers','note_create_review','allow_reaction'].some(key=>input[key]===true))
+            ['analyze_images','analyze_card_images','image_tools','include_card_text_layers','note_create_review','allow_reaction'].some(key=>input[key]===true))
           fail(400,'invalid_note_research_session','Open a separate Tormie research conversation to search notes.');
       }
       if(messageOnly && (!requested || !agents.isSharedConversation(user,requested.id) ||
@@ -1238,6 +1238,14 @@ function assembleApplication({
       if (Object.hasOwn(input,'analyze_card_images') && typeof input.analyze_card_images !== 'boolean')
         fail(400,'invalid_card_vision','Choose whether to include the saved card images.');
       const cardVision=input.analyze_card_images===true;
+      const imageTools=input.image_tools===true;
+      if (Object.hasOwn(input,'image_tools') && typeof input.image_tools !== 'boolean')
+        fail(400,'invalid_image_tools','Invalid image access mode.');
+      if (imageTools && (!useAI || !config.ai.vision || session.kind!=='session' ||
+          request.headers['x-tormie-chat-tools']!=='1' || remoteChat.binding(user,input.agent_id) ||
+          input.analyze_images || cardVision || input.note_research_scope || input.note_edit_target || researchSession ||
+          typeof input.text!=='string' || !input.text.trim()))
+        fail(400,'invalid_image_tools','Image tools require an interactive question to a vision-capable account Agent.');
       if (Object.hasOwn(input,'include_card_text_layers') && typeof input.include_card_text_layers !== 'boolean')
         fail(400,'invalid_card_text_layers','Choose whether to include both saved text layers.');
       const cardTextLayers=input.include_card_text_layers===true;
@@ -1343,7 +1351,7 @@ function assembleApplication({
           writing_draft:input.writing_draft,
           sources:message.sources,reply_to_message_id:input.reply_to_message_id,reference_day:referenceDay,
           note_create_review:signedIn && input.note_create_review===true && !calendarNoteSearch, agentroom_connector: agentRoomBinding?.conversation_id || null,
-          note_research:input.note_research===true||!!calendarNoteSearch,note_research_scope:noteResearchScope,calendar_note_search:calendarNoteSearch,note_edit_target:input.note_edit_target,analyze_images:input.analyze_images===true,analyze_card_images:cardVision,allow_reaction:!researchSession&&!input.note_edit_target&&!terminalReadTools&&input.allow_reaction===true,
+          note_research:input.note_research===true||!!calendarNoteSearch,note_research_scope:noteResearchScope,calendar_note_search:calendarNoteSearch,note_edit_target:input.note_edit_target,analyze_images:input.analyze_images===true,analyze_card_images:cardVision,image_tools:imageTools,allow_reaction:!researchSession&&!input.note_edit_target&&!terminalReadTools&&input.allow_reaction===true,
           tools_authorized:!messageOnly&&(terminalReadTools||signedIn&&request.headers['x-tormie-chat-tools']==='1'),terminal_read_tools:terminalReadTools,
           builtin_tools_only:researchSession||input.builtin_tools_only===true,note_research_session:researchSession,
           tool_session_hash:signedIn||terminalReadTools?session.hash:null,tool_origin:origin,include_onboarding:signedIn&&!noteResearchScope&&!researchSession,

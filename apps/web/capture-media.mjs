@@ -351,19 +351,21 @@ export function createCaptureMedia({ request, getIdentity, onChange = () => {}, 
       const session = { recorder, stream, bound, generation, automatic, consent, device, offerDevice, wantsLive: !!(automatic || live || device),
         clipID: id(), attempt: 0, pausedAt: 0, pausedDuration: 0, chunks: [], cancelled: false, stopped: false, done: null, captionController: new AbortController(), bridge: null, startedAt: performance.now(), clock: null };
       session.done = new Promise(resolve => {
-        recorder.ondataavailable = event => { if (event.data?.size) session.chunks.push(event.data); };
-        recorder.onerror = () => { status = 'Recording was interrupted. Finish to keep the available original.'; emit(); };
+        recorder.ondataavailable = event => { if (!session.cancelled && event.data?.size) session.chunks.push(event.data); };
+        recorder.onerror = () => { if (!isRecording(session)) return; status = 'Recording was interrupted. Finish to keep the available original.'; emit(); };
         recorder.onstop = async () => {
           session.stopped = true;
-          if (!session.cancelled) session.bridge?.finish?.();
+          // A discarded recorder can stop after a new recording has begun.
+          if (session.cancelled) { resolve(); return; }
+          session.bridge?.finish?.();
           if (!session.bridge?.drainsFinal) session.captionController.abort();
           stopRecordingFeedback(session); stopTracks(stream);
           if (recording === session) recording = null;
           const blob = new Blob(session.chunks, { type: recorder.mimeType || (video ? 'video/webm' : 'audio/webm') });
-          if (!session.cancelled && !blob.size && current(bound, generation)) fail(problem('capture_empty', 'No recording bytes were captured. Try recording again or choose an original file.'));
+          if (!blob.size && current(bound, generation)) fail(problem('capture_empty', 'No recording bytes were captured. Try recording again or choose an original file.'));
           const liveCaption = caption.trim().slice(0, 12000);
           if (current(bound, generation)) caption = '';
-          if (!session.cancelled && blob.size) {
+          if (blob.size) {
             const extension = blob.type.includes('mp4') ? (video ? 'mp4' : 'm4a') : 'webm';
             if (current(bound, generation)) {
               const voice = { id: session.clipID, duration: elapsed(session), peaks: session.history,
@@ -403,6 +405,11 @@ export function createCaptureMedia({ request, getIdentity, onChange = () => {}, 
       stopTracks(stream);
       if (current(bound, generation) && permission === token) {
         permission = null;
+        if (toolbar && !video && !stream && error.name === 'NotAllowedError') {
+          status = '';
+          emit();
+          return;
+        }
         fail(error.name === 'NotAllowedError' ? problem('capture_permission', video ? 'Camera or microphone access was denied. Allow access in browser settings, or choose an original file.' : 'Microphone access was denied. Allow access in browser settings, or choose an original file.') : error);
       } else refreshIdentity();
     }
@@ -591,16 +598,21 @@ export function createCaptureMedia({ request, getIdentity, onChange = () => {}, 
   }
   function cancelActiveRecording(preserveOriginal) {
     const session = recording; if (!session) return;
-    if (!preserveOriginal) session.cancelled = true;
+    if (!preserveOriginal) {
+      // Discard synchronously. Only Finish needs the encoder's final bytes.
+      session.cancelled = true;
+      session.chunks.length = 0;
+      recording = null;
+    }
     stopRecordingFeedback(session); session.captionController.abort(); session.bridge?.cancel?.();
-    if (session.recorder.state !== 'inactive') session.recorder.stop(); stopTracks(session.stream);
+    if (session.recorder.state !== 'inactive') session.recorder.stop();
+    stopTracks(session.stream);
   }
   function cancelRecording() {
     endVoiceHold();
     if (!recording && !permission) return;
-    const session = recording;
     permission = null; caption = ''; status = recordingCancelled;
-    if (session) { cancelActiveRecording(false); return session.done; }
+    cancelActiveRecording(false);
     emit();
   }
   function element(tag, text, properties = {}) { const node = document.createElement(tag); if (text) node.textContent = text; Object.assign(node, properties); return node; }
@@ -676,7 +688,7 @@ export function createCaptureMedia({ request, getIdentity, onChange = () => {}, 
         const decibels = 20 * Math.log10(Math.max(.0001, rms));
         const level = Math.min(1, Math.max(0, (decibels + 56) / 50)) ** 2;
         levels.push(level);
-        if (levels.length > 48) levels.shift();
+        if (levels.length > (voiceDock?.bars.length ?? 48)) levels.shift();
         const bin = Math.floor(elapsed(session) / session.bucket);
         while (session.history.length <= bin) session.history.push(0);
         session.history[bin] = Math.max(session.history[bin], level);
@@ -737,11 +749,16 @@ export function createCaptureMedia({ request, getIdentity, onChange = () => {}, 
     clock.dataset.recordingClock = '';
     const meter = element('span', '', { className: 'capture-input-meter' });
     meter.setAttribute('aria-hidden', 'true');
-    const bars = Array.from({ length: 32 }, () => element('i'));
+    const macWriter = toolbar.mac && toolStrip.closest('.mac-note-composer');
+    const bars = Array.from({ length: macWriter ? 96 : 32 }, () => element('i'));
     meter.append(...bars);
     const status = element('span', '', { className: 'capture-status-sr' });
     status.setAttribute('role', 'status');
-    panel.append(finish, pending, clock, meter, pause, cancel);
+    if (macWriter) {
+      finish.append(element('span', 'Finish'));
+      cancel.append(element('span', 'Cancel'));
+      panel.append(pending, clock, meter, pause, cancel, finish);
+    } else panel.append(finish, pending, clock, meter, pause, cancel);
     slot.append(mic, panel, status);
     panel.onkeydown = event => {
       if (event.key !== 'Escape') return;
@@ -913,10 +930,23 @@ export function createCaptureMedia({ request, getIdentity, onChange = () => {}, 
       return control;
     });
     const [files,photo,voice,video]=buttons;
+    const macChat = toolbar?.voiceOnly && toolbar.mac;
+    if (macChat) {
+      for (const control of [files,photo,video]) {
+        control.append(element('span',control.title));
+        control.classList.remove('icon-button');
+      }
+    }
     if(toolbar?.inline)files.dataset.inlineAttach='';
     if(moreTools){
       updatePrimaryTools(toolbar.voiceOnly ? [voice] : [files, voice]);
       moreTools.replaceChildren(...(toolbar.voiceOnly ? [files, photo, video] : [photo, video]));
+      if(macChat){
+        const record=button('Record voice',()=>void startRecording(),!idle || cannotCapture);
+        record.dataset.mediaAction='voice-draft';
+        record.insertAdjacentHTML('afterbegin',toolbar.icon('mic',18));
+        moreTools.append(record);
+      }
     }else if(toolStrip)updatePrimaryTools(toolbar.mac?[files,voice,photo,video]:buttons);
     else {
       controls.append(...buttons);
@@ -929,13 +959,14 @@ export function createCaptureMedia({ request, getIdentity, onChange = () => {}, 
     if(captionTarget){
       const automatic = captureVoice?.available();
       if (automatic || canUseLiveText || provider(true)) {
-        const option = element('div', '', { className: 'capture-live-caption-option' });
+        const option = element('div', '', { className: macChat ? 'conversation-caption-actions' : 'capture-live-caption-option' });
         if (automatic) {
           const audioOnly = button('Record audio only', () => {
             void startRecording({ audioOnly: true, live: false });
             toolbar.onSecondaryRecording?.();
           }, !idle || cannotCapture);
           audioOnly.dataset.mediaAction = 'voice';
+          if (macChat) audioOnly.insertAdjacentHTML('afterbegin',toolbar.icon('mic',18));
           option.append(audioOnly);
         }
         if (provider(true)) {
@@ -945,7 +976,12 @@ export function createCaptureMedia({ request, getIdentity, onChange = () => {}, 
           }, !idle || cannotCapture);
           local.dataset.mediaAction = 'voice-device';
           local.title = 'Preview using an installed dictation language. Choose Use text to keep a copy.';
-          option.append(local, element('span', 'Uses an installed dictation language. No audio is sent for this preview.'));
+          if(macChat){
+            local.insertAdjacentHTML('afterbegin',toolbar.icon('annotation',18));
+            local.title = 'Uses an installed dictation language. No audio is sent for this preview.';
+            local.setAttribute('aria-description',local.title);
+            option.append(local);
+          } else option.append(local, element('span', 'Uses an installed dictation language. No audio is sent for this preview.'));
         }
         if (canUseLiveText) {
           const description = element('span', 'Sends recording audio to Doubao for a live preview.', { id: liveCaptionDescription });
@@ -957,11 +993,18 @@ export function createCaptureMedia({ request, getIdentity, onChange = () => {}, 
             }, !idle || cannotCapture);
             live.dataset.mediaAction = key + '-live';
             live.setAttribute('aria-describedby', liveCaptionDescription);
+            if (macChat) live.insertAdjacentHTML('afterbegin',toolbar.icon(key==='video'?'video':'mic',18));
             option.append(live);
           }
           option.append(description);
         }
-        captionTarget.append(option);
+        if (macChat && (automatic || canUseLiveText)) {
+          const modes = element('details', '', {className:'conversation-recording-modes'});
+          const summary = element('summary','Recording options');
+          summary.insertAdjacentHTML('afterbegin',toolbar.icon('sliders',18));
+          modes.append(summary,option);
+          captionTarget.append(modes);
+        } else captionTarget.append(option);
       }
     }
     controls.append(picker,camera);

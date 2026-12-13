@@ -1,5 +1,11 @@
 # Decisions
 
+## 2026-12-12 — Desktop navigation and on-demand image access
+
+Spaces keeps its direct links, boards and source history under More on Web and Mac. Desktop note discussions no longer ask for an image toggle on each turn. After the account approves the updated AI disclosure, a question can give the Agent paths to the exact note version's photos and current attachments. A single tool call can inspect up to four of them. The reply activity shows the read. Saving and importing remain independent of image inspection.
+
+The API retains direct image flags for earlier clients. On a vision-capable service, prior AI consent needs review because it covered only explicitly selected images. An unchanged voice disclosure remains valid. See [the API contract](api-v1.md).
+
 ## 2026-12-10 — Review foreground Notes recordings on iPhone
 
 Stopping an in-app Notes recording opens a local draft with playback, an on-device transcription action, transcript editing, Save, and Discard. Saving from this review retains the audio and any reviewed transcript. The lock-screen Finish & Save action delivers the recording directly and follows the direct-delivery rules below. Reopened drafts require an explicit transcription action.

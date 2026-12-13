@@ -101,11 +101,16 @@ public sealed partial class PlacesPage : Page
             }
             else
             {
-                LoadStatus.Text = "Searching saved places…";
+                var comparison = CultureInfo.InvariantCulture.CompareInfo;
+                const CompareOptions options = CompareOptions.IgnoreCase | CompareOptions.IgnoreNonSpace | CompareOptions.IgnoreWidth;
+                var local = all.Where(group => group.Place is { } place && place.Aliases.Prepend(place.Label).Append(place.Detail)
+                    .Any(name => comparison.IndexOf(name, query, options) >= 0)).ToArray();
+                ApplyGroups(local);
+                LoadStatus.Text = local.Length == 0 ? "Searching saved places…" : string.Empty;
                 if (debounce) await Task.Delay(280, operation.Token);
                 var matches = await _controller.SearchPlacesAsync(query, savedOnly: true, ct: operation.Token);
                 if (operation.IsCancellationRequested || !IsLoaded) return;
-                var ids = matches.Places.Select(place => place.Id).ToHashSet(StringComparer.Ordinal);
+                var ids = matches.Places.Select(place => place.Id).Concat(local.Select(group => group.Place!.Id)).ToHashSet(StringComparer.Ordinal);
                 ApplyGroups(all.Where(group => group.Place is { } place && ids.Contains(place.Id)).ToArray());
                 LoadStatus.Text = _groups.Length == 0 ? "No saved places match this search." : string.Empty;
             }

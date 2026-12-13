@@ -255,6 +255,23 @@ test('desktop capture exposes writing and primary tools before secondary actions
  assert.deepEqual(records.map(record=>record.text.trimEnd()),['Synthetic authored note']);
 });
 
+test('desktop microphone denial restores the toolbar without permission messages',async t=>{
+ const {page}=await current(t,{count:0});
+ await page.locator('[data-desktop-capture][data-capture-ready="true"]').waitFor();
+ const record=page.getByRole('button',{name:'Record audio',exact:true});
+ await record.waitFor();
+ await page.evaluate(()=>{
+  navigator.mediaDevices.getUserMedia=()=>new Promise((_resolve,reject)=>{
+   window.denyMicrophone=()=>reject(new DOMException('Synthetic denial','NotAllowedError'));
+  });
+ });
+ await record.press('Enter');
+ await page.waitForFunction(()=>typeof window.denyMicrophone==='function');
+ await page.evaluate(()=>window.denyMicrophone());
+ await record.waitFor();
+ assert.equal(await page.getByText(/microphone access|synthetic denial/i).count(),0);
+});
+
 test('desktop recording starts from the microphone and puts live captions in More tools',async t=>{
  const {page,context}=await current(t,{count:0});
  await context.route('**/api/v1/config',route=>route.fulfill({json:{

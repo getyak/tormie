@@ -237,12 +237,12 @@ export function createInlineCardEditor({
     footer.addEventListener('click',protectComposition,true);
     writing.addEventListener('compositionstart',()=>{
       draft.composing=true;
-      footer.setAttribute('aria-disabled','true');
+      footer.setAttribute('aria-busy','true');
       refresh(draft);
     },true);
     writing.addEventListener('compositionend',()=>{
       draft.composing=false;
-      footer.removeAttribute('aria-disabled');
+      footer.removeAttribute('aria-busy');
       queueMicrotask(()=>{
         if(!current(draft))return;
         change(draft,writer.read());

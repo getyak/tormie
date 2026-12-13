@@ -123,6 +123,7 @@ struct LiveCaptureSheet: View {
   @State private var sourceMode = false
   @State private var editorControl = WritingEditorControl()
   @State private var location = CaptureLocation()
+  @State private var choosingPlace = false
   @Environment(\.scenePhase) private var scenePhase
   private var stagedAttachment: QueuedCapture? { store.recordAttachment }
   private var originals: [ChatMediaDraft] { stagedAttachment?.recordOriginals ?? [] }
@@ -205,7 +206,20 @@ struct LiveCaptureSheet: View {
         .onChange(of: store.recordDraft) { _, value in
           if writingIsCurrent, let draft = stagedAttachment { store.updateUnsentCapture(draft.id, text: value, context: store.recordContext) }
         }
-        .onChange(of: store.recordContext.place) { _, _ in
+        .sheet(isPresented: $choosingPlace) {
+          CapturePlaceSheet(store: store, choose: { selected, text, city in
+            guard writingIsCurrent else { return }
+            location.cancel()
+            store.recordContext.replacePlace(selected, text: text, city: city)
+          }, locate: {
+            guard writingIsCurrent else { return }
+            location.request { place in
+              guard writingIsCurrent else { return }
+              store.recordContext.replacePlace(city: place)
+            }
+          })
+        }
+        .onChange(of: store.recordContext) { _, _ in
           if writingIsCurrent, let draft = stagedAttachment { store.updateUnsentCapture(draft.id, text: store.recordDraft, context: store.recordContext) }
         }
         .onDisappear {
@@ -217,16 +231,17 @@ struct LiveCaptureSheet: View {
     }
   }
   @ViewBuilder private var placeRow: some View {
-    if location.requesting || store.recordContext.place != nil {
+    if location.requesting || store.recordContext.savedLocationLabel != nil {
       HStack(spacing: 0) {
         if location.requesting {
           ProgressView("Finding location…").controlSize(.small).font(.footnote)
-        } else if let place = store.recordContext.place {
-          RecordPlaceLabel(place: place).accessibilityIdentifier("record-draft-place")
+        } else if let label = store.recordContext.savedLocationLabel {
+          Button { choosingPlace = true } label: { RecordPlaceLabel(label: label) }
+            .accessibilityIdentifier("record-draft-place")
         }
         Button {
           if location.requesting { location.cancel() }
-          else { location.cancel(); store.recordContext.place = nil }
+          else { location.cancel(); store.recordContext.replacePlace() }
         } label: {
           Image(systemName: "xmark").font(.caption.weight(.semibold))
             .frame(width: 44, height: 44).contentShape(Rectangle())
@@ -277,15 +292,11 @@ struct LiveCaptureSheet: View {
         focused = false; chooseFile = true
       }.disabled(stagedAttachment != nil)
       Button {
-        let owner = store.identity, session = store.writingSessionID
-        location.request { place in
-          guard owner != nil, owner == pickerOwner, owner == store.identity, session == store.writingSessionID else { return }
-          store.recordContext.place = place
-        }
+        choosingPlace = true
       } label: {
         Image(systemName: "location").font(.system(size: 17, weight: .medium))
           .frame(width: 44, height: 44).contentShape(Rectangle())
-      }.disabled(location.requesting).accessibilityLabel("Add current location")
+      }.disabled(location.requesting).accessibilityLabel("Add location")
         .accessibilityIdentifier("record-insert-location")
     }.disabled(saving || importing || removingAttachment)
     if let error = location.error {
@@ -1584,4 +1595,129 @@ struct LiveRecordEditor: View {
         }
     }
   }
+}
+
+private struct CapturePlaceSheet: View {
+  let store: WorkspaceStore
+  let choose: (SelectedCapturePlace?, String?, CapturePlace?) -> Void
+  let locate: () -> Void
+  @Environment(\.dismiss) private var dismiss
+  @State private var query = ""
+  @State private var remote: [SelectedCapturePlace] = []
+  @State private var completed = ""
+  @State private var searching = false
+  @State private var unavailable = false
+  @FocusState private var focused: Bool
+
+  private var term: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
+  private var canSearch: Bool { store.config?.capabilities.notePlaces == true && (2...120).contains(term.count) }
+
+  var body: some View {
+    let local = recentMatches()
+    let ids = Set(local.compactMap { $0.selectedPlace?.id })
+    let additional = completed == term ? remote.filter { !ids.contains($0.id) } : []
+    NavigationStack {
+      List {
+        Section {
+          TextField("Place name or address", text: $query)
+            .focused($focused).autocorrectionDisabled().textContentType(.location)
+          if term.isEmpty {
+            Button { dismiss(); locate() } label: { Label("Use current location", systemImage: "location") }
+          }
+        }
+        if !local.isEmpty {
+          Section("Recent places") {
+            ForEach(local, id: \.recentPlaceID) { context in
+              Button {
+                choose(context.selectedPlace, context.placeText, context.place)
+                dismiss()
+              } label: { placeLabel(context.savedLocationLabel ?? "", context.selectedPlace?.detail) }
+            }
+          }
+        }
+        if !additional.isEmpty {
+          Section("Places") {
+            ForEach(additional.prefix(6)) { place in
+              Button { choose(place, nil, nil); dismiss() } label: { placeLabel(place.label, place.detail) }
+            }
+          }
+        }
+        if !term.isEmpty {
+          Section {
+            if canSearch && searching { ProgressView("Searching places…") }
+            else if canSearch && completed == term && additional.isEmpty && local.isEmpty {
+              Text(unavailable ? "Online search unavailable." : "No matching places.").foregroundStyle(.secondary)
+            }
+            Button("Add as text") { choose(nil, term, nil); dismiss() }.disabled(term.utf16.count > 180)
+          } footer: {
+            if store.config?.capabilities.notePlaces == true {
+              Text("Place search uses OpenStreetMap and Wikidata.")
+            }
+          }
+        }
+      }
+      .navigationTitle("Add location").navigationBarTitleDisplayMode(.inline)
+      .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
+      .onAppear { focused = true }
+      .task(id: term) { await lookup(term) }
+    }
+  }
+
+  private func placeLabel(_ name: String, _ detail: String?) -> some View {
+    VStack(alignment: .leading, spacing: 3) {
+      Text(name).foregroundStyle(.primary)
+      if let detail, !detail.isEmpty { Text(detail).font(.subheadline).foregroundStyle(.secondary) }
+    }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+  }
+
+  private func recentMatches() -> [RecordCaptureContext] {
+    var seen = Set<String>()
+    var matches: [RecordCaptureContext] = []
+    for record in store.records.prefix(500) {
+      guard let context = record.meta?.captureContext,
+        context.selectedPlace != nil || context.placeText != nil || context.place != nil,
+        let label = context.savedLocationLabel,
+        term.isEmpty || label.localizedStandardContains(term) || context.selectedPlace?.matches(term) == true,
+        seen.insert(context.recentPlaceID).inserted else { continue }
+      matches.append(context)
+      if matches.count == 5 { break }
+    }
+    return matches
+  }
+
+  private func lookup(_ text: String) async {
+    searching = false
+    completed = ""
+    remote = []
+    unavailable = false
+    guard canSearch, let epoch = store.connectionOwnerEpoch else { return }
+    if recentMatches().contains(where: { $0.savedLocationLabel?.localizedCaseInsensitiveCompare(text) == .orderedSame }) {
+      completed = text
+      return
+    }
+    let access = NotePlacesAccess(store: store, epoch: epoch)
+    guard let client = access.client else { return }
+    searching = true
+    do {
+      try await Task.sleep(for: .milliseconds(300))
+      try access.checkCurrent()
+      let response = try await client.searchNotePlaces(query: text, discover: true)
+      try access.checkCurrent()
+      guard text == term else { return }
+      remote = response.places.map {
+        SelectedCapturePlace(id: $0.id, label: $0.label, detail: $0.detail, latitude: $0.latitude,
+          longitude: $0.longitude, precision: $0.precision.rawValue, aliases: $0.aliases, category: $0.category)
+      }
+      unavailable = response.discoveryUnavailable == true || !response.discoveryAvailable
+    } catch {
+      guard !Task.isCancelled, access.isCurrent, text == term else { return }
+      unavailable = true
+    }
+    completed = text
+    searching = false
+  }
+}
+
+private extension RecordCaptureContext {
+  var recentPlaceID: String { selectedPlace?.id ?? "label:" + (savedLocationLabel ?? "") }
 }
