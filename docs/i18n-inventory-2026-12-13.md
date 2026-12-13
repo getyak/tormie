@@ -1,6 +1,6 @@
 # Interface copy inventory
 
-Date: 2026-12-13. Baseline: `main` at `4acc204a`. Reproduce with `npm run i18n:inventory` (`scripts/i18n-inventory.mjs`; `--json` for machine output, `--top N` for more files).
+Date: 2026-12-13. Baseline: `main` at `7a5582ee`. Run `npm run i18n:inventory` on this revision (including the inventory regression test) (`scripts/i18n-inventory.mjs`; `--json` for machine output, `--top N` for more files).
 
 This inventory supports [the interface i18n design](superpowers/specs/2026-12-13-interface-i18n-design.md). It is a triage aid, not a gate result.
 
@@ -8,53 +8,55 @@ This inventory supports [the interface i18n design](superpowers/specs/2026-12-13
 
 The scanner counts quoted literals in product source that look like interface copy: literals containing CJK characters, literals containing two or more Latin words, and short capitalized labels. It skips imports and obvious paths, URLs and dotted identifiers, and it excludes test files from product surfaces.
 
-The counts are **heuristic upper bounds**. They include model prompts, SQL fragments, fixture text, CSS-like tokens and identifiers that a person would never see. Triage decides the real number per surface; the design's requirement R2 is met only when the triaged baseline reaches zero.
+The counts are **heuristic estimates**. They include model prompts, SQL fragments, fixture text, CSS-like tokens and identifiers that a person would never see. They also miss plain HTML and JSX text, multiline literals and computed strings. A zero count cannot establish R2. Counts use tracked files with their working-tree contents.
 
 ## Product surfaces
 
 | Surface | Files | Lines | CJK | Sentence-like | Short labels | Total |
 | --- | --- | --- | --- | --- | --- | --- |
-| Web | 90 | 24,148 | 29 | 2,993 | 742 | 3,764 |
-| Mac prototype | 101 | 11,183 | 6 | 1,883 | 568 | 2,457 |
-| iPhone | 98 | 33,479 | 12 | 2,063 | 734 | 2,809 |
+| Web | 97 | 25,064 | 60 | 3,107 | 795 | 3,962 |
+| Mac prototype | 118 | 14,423 | 6 | 2,099 | 652 | 2,757 |
+| iPhone | 98 | 33,658 | 18 | 2,072 | 736 | 2,826 |
 | Apple Watch | 9 | 1,721 | 1 | 90 | 25 | 116 |
-| Windows | 63 | 14,792 | 23 | 801 | 647 | 1,471 |
-| Website | 37 | 4,258 | 15 | 363 | 62 | 440 |
-| Service | 103 | 19,969 | 112 | 2,869 | 509 | 3,490 |
+| Windows | 54 | 12,840 | 3 | 744 | 619 | 1,366 |
+| Website | 35 | 3,436 | 15 | 346 | 60 | 421 |
+| Service | 103 | 20,079 | 115 | 2,868 | 494 | 3,477 |
 | Packages | 47 | 13,622 | 24 | 563 | 80 | 667 |
 
 ## Test suites
 
 | Suite | Files | Lines | Total |
 | --- | --- | --- | --- |
-| `tests/` | 266 | 47,908 | 14,343 |
-| Mac tests | 136 | 13,601 | 4,172 |
-| iOS tests | 76 | 15,413 | 4,003 |
+| `tests/` | 267 | 48,397 | 14,474 |
+| Mac tests | 141 | 14,153 | 4,224 |
+| iOS tests | 76 | 15,427 | 4,019 |
+| Watch tests | 6 | 638 | 86 |
+| Website tests | 9 | 1,066 | 166 |
 | Windows tests | 9 | 1,974 | 106 |
 
-Test literals are fixtures and assertions, not interface copy, but they show how much of the suite selects English text: `tests/` and the Mac tests contain 820 `getByText(` usages across 114 files, and iOS tests contain 1,042 `XCTAssert` calls.
+Test literals are fixtures and assertions, not interface copy, but they show how much of the suite selects English text: `tests/` and the Mac tests contain 833 `getByText(` usages across 96 files, and iOS tests contain 1,045 `XCTAssert` calls.
 
 ## Service faults
 
-`fail(status, code, message)` appears at 1,292 call sites with 545 distinct codes across 68 files in `server/`. Each code is a candidate localization key; the wire contract already returns `{ error: { code, message, retryable } }`.
+The scanner finds 1,299 matches with 546 distinct codes in `server/` for numeric statuses and single-quoted literal codes. This excludes computed statuses such as the one in `server/link-import.mjs` and dynamic codes. Each code is a candidate localization key; the wire contract already returns `{ error: { code, message, retryable } }`.
 
 ## Largest files per surface
 
 | Surface | File | Candidates |
 | --- | --- | --- |
 | Web | `apps/web/workspace.mjs` | 302 |
-| Web | `apps/web/account-conversation.mjs` | 259 |
+| Web | `apps/web/account-conversation.mjs` | 286 |
 | Web | `apps/web/workspace-conversations.mjs` | 233 |
 | Mac | `apps/macos-prototype/web/app.mjs` | 734 |
-| Mac | `apps/macos-prototype/server.mjs` | 345 |
+| Mac | `apps/macos-prototype/server.mjs` | 347 |
 | iPhone | `apps/ios/Tormie.swift` | 174 |
-| iPhone | `apps/ios/LiveSheets.swift` | 168 |
+| iPhone | `apps/ios/LiveSheets.swift` | 179 |
 | iPhone | `apps/ios/LiveWorkspace.swift` | 146 |
 | Windows | `apps/windows/src/Tormie.Windows.App/Views/NotesPage.xaml` | 233 |
 | Windows | `apps/windows/src/Tormie.Windows.App/App.xaml` | 185 |
 | Website | `apps/website/src/playground/sample-replies.mjs` | 44 |
 | Service | `server/connections.mjs` | 253 |
-| Service | `server/http.mjs` | 250 |
+| Service | `server/http.mjs` | 252 |
 | Packages | `packages/cli-rs/src/cli.rs` | 75 |
 
 ## What the scanner does not cover

@@ -1,6 +1,6 @@
 // Read-only inventory of candidate user-visible literals across every client and
 // the service. It is a triage aid for the interface i18n design, not a gate:
-// the counts are heuristic upper bounds that include prompts, fixtures and
+// the counts are heuristic estimates that include prompts, fixtures and
 // identifiers, so a human still decides what is interface copy.
 //
 // Usage: node scripts/i18n-inventory.mjs [--json] [--top N]
@@ -15,10 +15,10 @@ const asJSON = args.includes('--json');
 const topIndex = args.indexOf('--top');
 const top = topIndex >= 0 ? Math.max(1, Number(args[topIndex + 1]) || 10) : 10;
 
-const testPath = /(?:^|\/)(?:tests?|Tests)(?:\/|$)|\.(?:test|spec)\.[a-z]+$|Tests\.swift$/;
+const testPath = /(?:^|\/)(?:tests?|Tests|Tormie\.Windows\.Tests)(?:\/|$)|\.(?:test|spec)\.[a-z]+$|Tests\.swift$/;
 const surfaces = [
-  { name: 'web', directory: 'apps/web', extensions: ['.mjs', '.js', '.html'] },
-  { name: 'mac', directory: 'apps/macos-prototype', extensions: ['.mjs', '.html'] },
+  { name: 'web', directory: 'apps/web', extensions: ['.mjs', '.js', '.html', '.ts', '.tsx'] },
+  { name: 'mac', directory: 'apps/macos-prototype', extensions: ['.mjs', '.html', '.swift'] },
   { name: 'ios', directory: 'apps/ios', extensions: ['.swift'] },
   { name: 'watch', directory: 'apps/watch', extensions: ['.swift'] },
   { name: 'windows', directory: 'apps/windows/src', extensions: ['.cs', '.xaml'] },
@@ -29,8 +29,10 @@ const surfaces = [
 
 const tests = [
   { name: 'tests', directory: 'tests', extensions: ['.mjs', '.cjs'] },
-  { name: 'mac-tests', directory: 'apps/macos-prototype/tests', extensions: ['.mjs'] },
+  { name: 'mac-tests', directory: 'apps/macos-prototype/tests', extensions: ['.mjs', '.swift'] },
   { name: 'ios-tests', directory: 'apps/ios/Tests', extensions: ['.swift'] },
+  { name: 'watch-tests', directory: 'apps/watch/Tests', extensions: ['.swift'] },
+  { name: 'website-tests', directory: 'apps/website/tests', extensions: ['.js', '.mjs'] },
   { name: 'windows-tests', directory: 'apps/windows/src/Tormie.Windows.Tests', extensions: ['.cs'] },
 ];
 
@@ -42,16 +44,12 @@ const codeish = /^(?:https?:\/\/|\/|\.{1,2}\/|#|[a-z0-9_.-]+\/|[a-z0-9_]+(?:\.[a
 const importish = /^\s*(?:import|export)\b.*\bfrom\b|^\s*(?:const|let|var)\s+\w+\s*=\s*require\(/;
 
 function trackedFiles(directory) {
-  try {
-    return execFileSync('git', ['ls-files', '--', directory], { cwd: root, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 })
-      .split('\n').filter(Boolean);
-  } catch {
-    return [];
-  }
+  return execFileSync('git', ['ls-files', '-z', '--', directory], { cwd: root, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 })
+    .split('\0').filter(Boolean);
 }
 
 function classify(body) {
-  if (body.length < 2 || body.length > 400) return null;
+  if ((!cjk.test(body) && body.length < 2) || body.length > 400) return null;
   if (codeish.test(body)) return null;
   if (cjk.test(body)) return 'cjk';
   if (sentence.test(body)) return 'sentence';
@@ -66,8 +64,7 @@ function scan(surface) {
   const rows = [];
   let lines = 0;
   for (const file of files) {
-    let text;
-    try { text = readFileSync(resolve(root, file), 'utf8'); } catch { continue; }
+    const text = readFileSync(resolve(root, file), 'utf8');
     const fileLines = text.split('\n');
     lines += fileLines.length;
     const counts = { cjk: 0, sentence: 0, label: 0 };
@@ -96,8 +93,7 @@ function serviceErrorCodes() {
   const codes = new Set();
   let sites = 0;
   for (const file of files) {
-    let text;
-    try { text = readFileSync(resolve(root, file), 'utf8'); } catch { continue; }
+    const text = readFileSync(resolve(root, file), 'utf8');
     for (const match of text.matchAll(/fail\(\s*\d+\s*,\s*'([a-z0-9_]+)'/g)) { codes.add(match[1]); sites++; }
   }
   return { codes: codes.size, sites };
@@ -112,12 +108,12 @@ if (asJSON) {
   console.log(JSON.stringify(report, null, 2));
 } else {
   const pad = (value, width) => String(value).padStart(width);
-  console.log('Candidate user-visible literals (heuristic upper bound; triage required)\n');
+  console.log('Candidate user-visible literals (heuristic estimate; triage required)\n');
   console.log('surface'.padEnd(16), pad('files', 6), pad('lines', 8), pad('cjk', 7), pad('sentence', 9), pad('label', 7), pad('total', 8));
   for (const row of [...product, ...suites]) {
     console.log(row.name.padEnd(16), pad(row.files, 6), pad(row.lines, 8), pad(row.cjk, 7), pad(row.sentence, 9), pad(row.label, 7), pad(row.total, 8));
   }
-  console.log('\nService faults: ' + errors.codes + ' distinct codes across ' + errors.sites + ' fail() call sites.');
+  console.log('\nStatic fail() matches: ' + errors.codes + ' distinct codes across ' + errors.sites + ' matches.');
   for (const row of product) {
     if (!row.top.length) continue;
     console.log('\n' + row.name + ' — largest files');
