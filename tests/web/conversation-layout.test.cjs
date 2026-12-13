@@ -43,7 +43,7 @@ async function macHost(directory,serviceOrigin){
  finally{clearTimeout(startup);lines.close();child.stdout.resume();}
 }
 
-async function fixture(t,engine,{enableAI=false,provider,providerTimeout=5000,mac=false,needCapture=true}={}){
+async function fixture(t,engine,{enableAI=false,provider,providerTimeout=5000,mac=false,needCapture=true,beforeNavigation}={}){
  const [{createApplication},{configuration},{createPreviewServer,closePreviewServer}]=await Promise.all([import('../../server/http.mjs'),import('../../server/config.mjs'),import('../../scripts/serve.mjs')]);
  const directory=await mkdtemp(join(tmpdir(),'conversation-layout-'));
  const config=configuration({TORMIE_DATA_DIR:directory,TORMIE_AI_PROVIDER:'none'});
@@ -71,6 +71,7 @@ async function fixture(t,engine,{enableAI=false,provider,providerTimeout=5000,ma
   await route.fulfill({response,json:config});
  });
  const page=await context.newPage();page.setDefaultTimeout(8000);page.on('pageerror',e=>errors.push(e.message));
+ await beforeNavigation?.({page,app,user,serviceOrigin});
  await page.goto(origin);
  if(mac){
   await page.locator('#auth-email').fill(user.email);
@@ -345,19 +346,18 @@ for(const [engine,mac] of [[chromium,false],[webkit,false],[webkit,true]]){
    ]}}]});
    return Response.json({choices:[{message:{content:hasPhoto?'Synthetic reply with inspected photo.':'Synthetic reply using the caption.'}}]});
   };
-  const {page,app,user,serviceOrigin}=await fixture(t,engine,{provider,mac,needCapture:!mac});
   const {default:sharp}=await import('sharp');
   const png=await sharp({create:{width:16,height:16,channels:3,background:'#d83218'}}).png().toBuffer();
-  const upload=await page.request.post(serviceOrigin+'/api/v1/assets',{data:png,
-   headers:{...(mac?{Authorization:'Bearer '+app.store.issueSession(user.id).token}:{}),'Content-Type':'image/png','X-Filename':'synthetic-photo.png','X-Tormie-User-ID':user.id}});
-  assert.equal(upload.status(),201,await upload.text());
-  const {asset}=await upload.json();
-  const note=app.store.createRecord(user.id,{kind:'image',text:'Synthetic photo experiment.',
-   assets:[{id:asset.id}]},randomUUID());
-  if(mac){
-   await page.waitForLoadState('networkidle');
-   await page.reload();
-  }
+  // Seed before sign-in. A reload can interrupt the Mac host's initial draft reads in WebKit.
+  let note;
+  const {page}=await fixture(t,engine,{provider,mac,needCapture:!mac,beforeNavigation:async({page,app,user,serviceOrigin})=>{
+   const upload=await page.request.post(serviceOrigin+'/api/v1/assets',{data:png,
+    headers:{...(mac?{Authorization:'Bearer '+app.store.issueSession(user.id).token}:{}),'Content-Type':'image/png','X-Filename':'synthetic-photo.png','X-Tormie-User-ID':user.id}});
+   assert.equal(upload.status(),201,await upload.text());
+   const {asset}=await upload.json();
+   note=app.store.createRecord(user.id,{kind:'image',text:'Synthetic photo experiment.',
+    assets:[{id:asset.id}]},randomUUID());
+  }});
   await page.locator('[data-record="'+note.id+'"]').hover();
   await page.locator('[data-desktop-discuss="'+note.id+'"]').click();
   const pane=page.getByRole('dialog',{name:'Note discussion',exact:true});
@@ -462,7 +462,7 @@ for(const engine of [chromium,webkit]){
   assert.equal(await pane.isVisible(),true);
   await page.getByRole('button',{name:'Back to note',exact:true}).click();await capture.waitFor();
   await pane.waitFor({state:'detached'});
-  assert.equal(await notes.evaluate(el=>el.clientWidth===el.parentElement.clientWidth),true);
+  await page.waitForFunction(el=>el.clientWidth>0 && el.clientWidth===el.parentElement.clientWidth,await notes.elementHandle());
   assert.equal(await capture.innerText(),'Synthetic note edited with discussion visible');
  });
  test(`${engine.name()}: a note discussion gives source and Agent views the whole pane and restores the draft`,async t=>{
