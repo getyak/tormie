@@ -31,6 +31,17 @@ import Foundation
       "kind": "image", "sort": "newest", "match": "literal"])
 
     var filter = RecordSearchFilter(kind: .text, age: .week, tag: "#work")
+    precondition(filter.conditions == [.tag, .age, .kind])
+    for condition in filter.conditions {
+      var copy = filter
+      copy.clear(condition)
+      precondition(copy.conditions == filter.conditions.filter { $0 != condition })
+      precondition(copy.tag == (condition == .tag ? nil : filter.tag))
+      precondition(copy.age == (condition == .age ? .all : filter.age))
+      precondition(copy.kind == (condition == .kind ? .all : filter.kind))
+      for remaining in copy.conditions { copy.clear(remaining) }
+      precondition(!copy.isActive && copy.conditions.isEmpty)
+    }
     var calendar = Calendar(identifier: .gregorian)
     calendar.timeZone = TimeZone(secondsFromGMT: 8 * 3600)!
     let cutoff = filter.cutoff(in: calendar, now: RecordTimestamp.date(date)!)!

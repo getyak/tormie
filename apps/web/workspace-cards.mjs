@@ -21,7 +21,7 @@ export function mountCardWorkspace({root=document,getState=()=>({}),onRecords=()
  const contact=`<button id="sidebar-account-agent" class="agent-nav" data-desktop-agent aria-label="Tormie"><span class="agent-nav-avatar"><img src="/design/assets/tormie/idle.png" alt="" width="28" height="28"></span><span class="agent-nav-copy"><span class="name">Tormie</span><span class="agent-nav-caption">Assistant settings</span></span></button>`;
  frame.insertAdjacentHTML('beforebegin',desktopSidebar({navigation:nav,contacts:contact,footer:'<div data-desktop-account-slot></div><div data-desktop-status-slot></div>',classes:'card-sidebar'}));
  const sidebar=app.querySelector('.sidebar');const navigation=sidebar.querySelector('.nav'),agentGroup=sidebar.querySelector('.agent-group');
- sidebar.querySelector('.sidebar-scroll').prepend(agentGroup);agentGroup.querySelector('h2').hidden=true;
+ sidebar.querySelector('.sidebar-scroll').prepend(agentGroup);
  move(app.querySelector('#searchRecordsButton'),navigation.parentElement,navigation);
  move(account,sidebar.querySelector('[data-desktop-account-slot]'));account?.classList.add('account-row');account?.setAttribute('data-card-nav','account');
  const status=app.querySelector('#workspaceStatus');if(status)move(status,sidebar.querySelector('[data-desktop-status-slot]'));

@@ -617,7 +617,7 @@ test('editing the share copy updates the exported image without creating a note 
   });
   const source = records[0].text;
   // Finish the startup layout before hovering the row that owns the hidden action.
-  await page.locator('[data-capture-ready][data-editor-ready=true]').waitFor();
+  await page.locator('[data-capture-ready][data-editor-ready=true]').waitFor({state:'attached'});
   const trigger = page.locator('[data-desktop-share]');
   await page.locator('[data-record]').first().hover();
   await page.waitForFunction(() => {
@@ -700,7 +700,7 @@ test('a thousand-character share card fills the preview width and scrolls on one
     };
   });
   const card=page.locator('[data-record]').first();
-  await page.locator('[data-capture-ready][data-editor-ready=true]').waitFor();
+  await page.locator('[data-capture-ready][data-editor-ready=true]').waitFor({state:'attached'});
   await card.locator('[data-card-menu]').click();
   await page.getByRole('menuitem', { name: 'Share', exact: true }).click();
   const studio = page.locator('.share-studio'), canvas = studio.locator('canvas');

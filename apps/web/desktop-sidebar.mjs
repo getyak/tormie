@@ -4,7 +4,7 @@ const clamp = value => Math.max(MIN_WIDTH, Math.min(MAX_WIDTH, value));
 
 // Geometry is device-local. Identity is used only to reject retired interactions;
 // neither identity nor authoring content is ever persisted or inspected here.
-export function createSidebarLayout({ getIdentity = () => null, defaultWidth = DEFAULT_WIDTH } = {}) {
+export function createSidebarLayout({ getIdentity = () => null, defaultWidth = DEFAULT_WIDTH, webHeader } = {}) {
   let width = defaultWidth, collapsed = false;
   try {
     const value = JSON.parse(localStorage.getItem(STORAGE_KEY));
@@ -74,6 +74,12 @@ export function createSidebarLayout({ getIdentity = () => null, defaultWidth = D
     coverWriting(mode === 'drawer' && open);
     sidebar.inert = !visible;
     sidebar.setAttribute('aria-hidden', String(!visible));
+    // Keep one keyboard target. A closed drawer cannot contain its own opener.
+    if (webHeader && webHeader.parentElement !== (mode === 'desktop' ? sidebar : shell.parentElement)) {
+      if (mode === 'desktop') sidebar.prepend(webHeader);
+      else shell.before(webHeader);
+      if (webHeader.contains(focused)) focused.focus({preventScroll:true});
+    }
     separator.hidden = mode !== 'desktop';
     separator.setAttribute('aria-valuemin', String(RAIL_WIDTH));
     separator.setAttribute('aria-valuemax', String(MAX_WIDTH));
@@ -104,6 +110,10 @@ export function createSidebarLayout({ getIdentity = () => null, defaultWidth = D
     paint();
   }
   function dismiss() { clearTimers(); peek = open = false; settle(); paint(); }
+  function revealRail() {
+    if (mode !== 'desktop' || !collapsed || drag || peek) return;
+    clearTimers(); peek = true; paint();
+  }
   function reset() { clearTimers(); peek = open = false; trigger = triggerOwner = undefined; settle(); paint(false); }
   function toggle() {
     if (!shell) return;
@@ -120,7 +130,7 @@ export function createSidebarLayout({ getIdentity = () => null, defaultWidth = D
     }
     else { collapsed = !collapsed; persist(); paint(); }
   }
-  const compactControl = target => target?.closest?.('.sidebar-more,.sidebar-bottom');
+  const compactControl = target => target?.closest?.('.sidebar-more,.sidebar-bottom,.desktop-app-titlebar');
   function enter(event) {
     clearTimeout(leaveTimer); leaveTimer = leaveDeadline = undefined;
     const target=event&&Number.isFinite(event.clientX)?shell.ownerDocument.elementFromPoint(event.clientX,event.clientY):event?.target;
@@ -234,5 +244,5 @@ export function createSidebarLayout({ getIdentity = () => null, defaultWidth = D
     }
   }
   function dispose() { detach(); restoreCovered(); peek = open = false; attachedOwner = mode = trigger = triggerOwner = undefined; shell = sidebar = separator = scrim = win = undefined; }
-  return { attach, toggle, dismiss, reset, dispose, holdDrawer };
+  return { attach, toggle, dismiss, revealRail, reset, dispose, holdDrawer };
 }

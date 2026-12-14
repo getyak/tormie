@@ -149,6 +149,21 @@ import WebKit
             wait { done }; return value
         }
         wait { (javascript(delegate.webView, "typeof window.results") as? String) == "object" && (javascript(child, "typeof window.results") as? String) == "object" }
+        // Use WebKit's actual opaque about:srcdoc URL, not a Foundation URL constructed from a string.
+        _ = javascript(delegate.webView, """
+            const preview = document.createElement('iframe');
+            preview.setAttribute('sandbox', 'allow-scripts');
+            addEventListener('message', e => {
+              if (e.source === preview.contentWindow && e.origin === 'null') window.previewResult = e.data;
+            });
+            preview.srcdoc = `<script>
+              window.webkit.messageHandlers.tormie.postMessage({id:'subframe',kind:'unsupported-frame'});
+              parent.postMessage('loaded', '*');
+            </script>`;
+            document.body.append(preview);
+        """)
+        wait { (javascript(delegate.webView, "window.previewResult") as? String) == "loaded" }
+        precondition((javascript(delegate.webView, "window.results.length") as? Int) == 0)
         wait { (javascript(child, "window.recordWindowStates.at(-1)?.floating") as? Bool) == true }
         precondition((javascript(delegate.webView, "window.recordWindowStates.length") as? Int) == 0)
         func post(_ view: WKWebView, _ kind: String, extra: String = "", id: String = UUID().uuidString) {

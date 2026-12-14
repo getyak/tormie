@@ -32,6 +32,9 @@ export async function mountBrowserDesktop({root,getIdentity,request,user,getConf
     latitude:coords.latitude,longitude:coords.longitude,accuracy:coords.accuracy,timestamp,precision:'full',
    }),reject,{timeout:10000,maximumAge:0});
   })}:undefined,
+  editMedia:{getIdentity,drafts,request:ownedRequest,
+   canSave:()=>capabilities().note_attachment_edits===true,
+   canRemoveImages:()=>capabilities().note_image_removal===true},
   composerID:lease.id,getIdentity,request:ownedRequest,user,drafts,capabilities,onSignOut,onRecovery,onResume,onSaved:(receipt,item)=>{if(receipt?.record)void acknowledgeFirstRecord({request:ownedRequest,drafts,getIdentity},receipt,item||{kind:'record'}).catch(onError);},onError,captureDraftKeys:['desktop-inline-record'],
   isComposerActive:async id=>navigator.locks?.query?(await navigator.locks.query()).held.some(lock=>lock.name==='tormie.desktop.composer:'+id):false,
   assetURL:asset=>new URL('/api/v1/assets/'+encodeURIComponent(asset.id)+'?owner='+encodeURIComponent(getIdentity()?.userId||''),location.origin).href,

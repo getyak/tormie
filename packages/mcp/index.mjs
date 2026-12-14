@@ -8,6 +8,7 @@ import { z } from 'zod';
 import { conversationDefinitions } from '../conversation-tools/contract.mjs';
 import { cardToolDefinitions, cardToolBudget } from '../../server/card-tools.mjs';
 import { recordTextLayer } from '../../server/record-text.mjs';
+import { pageTools } from '../knowledge/page-tools.mjs';
 import { libraryToolDefinitions, callLibraryClient } from '../knowledge/library-tools.mjs';
 import { TormieClient, ApiError } from '../cli/client.mjs';
 import { MCP_READ_SCOPES as READ_ONLY, MCP_SCOPES as ALL, verifyWorkspace, workspaceStatus } from '../cli/workspace.mjs';
@@ -62,7 +63,7 @@ export async function createTormieMcp({ client = new TormieClient(), requestedSc
     const requiredScopes = Array.isArray(scope) ? scope : [scope];
     if (!requiredScopes.every(value => allowed.has(value))) return;
     actions.push({ tool: name, primitive: name === 'tormie_workspace_status' ? 'observe' : readOnly ? 'extract' : 'act', required_scopes: requiredScopes, requires_user_authorization: !readOnly, requires_idempotency_key: !readOnly, ...(capability ? { capability } : {}) });
-    server.registerTool(name, { description, inputSchema, outputSchema: { data: output }, annotations: { ...annotation(readOnly), openWorldHint: name === 'tormie_agent_run' } }, async args => {
+    server.registerTool(name, { description, inputSchema, outputSchema: { data: output }, annotations: { ...annotation(readOnly), destructiveHint:['tormie_page_delete','tormie_page_rollback','tormie_page_update'].includes(name), openWorldHint: name === 'tormie_agent_run' } }, async args => {
       try {
         const effective = readOnly ? allowed : await currentGrant();
         if (!requiredScopes.every(scope => effective.has(scope))) throw new ApiError(403, 'scope_denied');
@@ -99,6 +100,13 @@ export async function createTormieMcp({ client = new TormieClient(), requestedSc
       { agent_id: workspaceAgent }, ({ agent_id }) => client.agentWorkspaceProposals(agent_id), true, 'agent_markdown_workspace');
   }
   tool('tormie_notes_list', 'records:read', 'List at most 20 original-record previews (240 Unicode code points), bounded metadata and actual API cursor. Pages shrink for the 32 KiB budget. No raw HTML is returned; use note chunks for full text.', page, args => adaptivePage(query => client.notes(query), notesPage, args, 20));
+  if (capabilities.library_pages === true) {
+    for (const item of pageTools) {
+      tool(item.name,item.scopes,item.description,item.external,
+        ({idempotency_key,...body})=>client.request('/library/pages/'+item.action,{method:'POST',body,key:idempotency_key}),
+        item.readOnly,'library_pages');
+    }
+  }
   if (capabilities.shared_library === true) {
     for (const definition of libraryToolDefinitions) {
       tool(definition.name, definition.scopes, definition.description, definition.input,

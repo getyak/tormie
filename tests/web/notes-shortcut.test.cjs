@@ -16,6 +16,7 @@ async function notes(t,width=1440){
 for(const width of [1440,390,375])test(`Notes search hint, mouse and keyboard preserve writing at ${width}px`,async t=>{
  const {page,calls}=await notes(t,width);
  const search=page.getByRole('searchbox',{name:'Search Notes',exact:true});
+ await page.locator('[data-capture-rest]').click();
  const capture=page.getByRole('textbox',{name:'New record',exact:true});
  await capture.fill('Synthetic unsent note for shortcut QA.');
  assert.equal(await search.getAttribute('placeholder'),'⌘K');
@@ -50,6 +51,7 @@ for(const width of [1440,390,375])test(`Notes search hint, mouse and keyboard pr
 
 test('Notes leaves composed, modified, handled and modal shortcuts alone',async t=>{
  const {page}=await notes(t);
+ await page.locator('[data-capture-rest]').click();
  const capture=page.getByRole('textbox',{name:'New record',exact:true});
  for(const detail of [{isComposing:true},{keyCode:229},{shiftKey:true},{altKey:true},{ctrlKey:true},{repeat:true},{handled:true}]){
   await capture.click();

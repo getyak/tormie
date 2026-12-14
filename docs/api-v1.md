@@ -287,17 +287,19 @@ Record shape: `{ "id": "uuid", "user_id": "uuid", "text": "unaltered original", 
 - `POST /assets`: binary body with `Content-Type`, `X-Filename` (URL-encoded UTF-8), `X-Content-SHA256`; optional `X-Record-ID`. -> `{ "asset": { "id": "uuid", "sha256": "...", "filename": "...", "mime_type": "...", "size_bytes": 0, "url": "/api/v1/assets/id" } }`.
 - `GET /assets/:id`: authenticated, account-scoped bytes. Never render imported HTML as active document content.
 
-## Spaces
+## Legacy project boards
 
-The `spaces_panel` capability exposes private, account-wide boards in Web and the Mac account workspace. The board is a fixed application view over saved items and exact note versions. An interactive account session is required for every endpoint.
+The `spaces_panel` capability retains private, account-wide boards for existing API clients. Web and Mac now use [Library Spaces](library-pages.md) instead. The board is a fixed application view over saved items and exact note versions. An interactive account session is required for every endpoint.
 
-- `GET /panels` returns `{panels,settings,pending}`. `POST /panels` creates a board from `{title,kind}` with `kind` set to `board` or `bugs`. A workspace can have 24 Spaces.
+- `GET /panels` returns `{panels,settings,pending}`. `POST /panels` creates a board from `{title,kind}` with `kind` set to `board` or `bugs`. A workspace can have 24 legacy boards.
 - `GET /panels/:id` returns one board, up to 100 recently updated items, and up to 12 sources and 12 status events per item. Each source identifies the original record, version and exact quote. Trash hides derived content until restore. Permanent original expiry clears the affected titles and item evidence.
 - `POST /panels/:id/items` accepts `{title,text}`, saves the original in Notes and links it to the new item in the same transaction. `PATCH /panels/:id/items/:item_id` accepts `{status,expected_revision}` and records the owner-confirmed change. The statuses are `open`, `working`, `verify`, `done` and `archived`. An archived item can be restored by setting one of the active statuses. Send a stable `Idempotency-Key` for these mutations and board creation.
-- `PUT /panels/settings` accepts `{enabled,disclosure_version}`. Automatic organization starts off and requires current AI processing consent and a separate choice in Spaces. Opting in admits new interactive captures with eligible original text through Notes and Library. Imports, earlier notes, API-token captures and derived transcripts are outside this path. A durable worker starts after the note transaction and checks for retryable jobs each minute for up to 24 hours after capture. Turning automatic organization off clears pending jobs.
+- `PUT /panels/settings` accepts `{enabled,disclosure_version}`. Automatic organization starts off and requires current AI processing consent and a separate opt-in through the legacy board settings endpoint. Opting in admits new interactive captures with eligible original text through Notes and Library. Imports, earlier notes, API-token captures and derived transcripts are outside this path. A durable worker starts after the note transaction and checks for retryable jobs each minute for up to 24 hours after capture. Turning automatic organization off clears pending jobs.
 - Classification sends a bounded excerpt and owned Space and item labels to the configured AI provider. A validated outcome can create a board, add an item, attach a follow-up, or leave the note alone. It can suggest a status for an item, with the exact source quote beside the suggestion. Applying a status requires an owner action.
 
 ## Shared Library
+
+[Private Library Pages](library-pages.md) use the independent `library_pages` capability and explicit page access grants.
 
 The `shared_library` capability advertises a private account-wide Library. Interactive text captures can use `POST /library/captures` with the existing record input and a stable `Idempotency-Key`. The saved record is returned immediately with a separate `organization.status`. `GET /library/settings` reports the organizer's provider, availability, AI permission and disclosure version in `organization`. Organization starts off. To enable it, an owner with current AI processing consent sends `PATCH /library/settings` with `{enabled:true,disclosure_version}`. Owners can separately enable recall of organized entries in built-in Agent replies with `agent_read_enabled`. Conversation-only Agents retain their tool-free mode. Imports and ordinary record saves do not enter the Library queue.
 

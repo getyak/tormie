@@ -4,8 +4,8 @@ const assert=require('node:assert/strict');
 const {join}=require('node:path');
 const {workspace}=require('./helpers/workspace.cjs');
 
-async function notes(t,{width=1440,height=860}={}){
- const fixture=await workspace(t,{count:4,viewport:{width,height}});
+async function notes(t,{width=1440,height=860,hasTouch=false}={}){
+ const fixture=await workspace(t,{count:4,viewport:{width,height},hasTouch});
  const {page,context,records}=fixture;
  records[0].text='Synthetic travel note #Trips/China';records[0].tags=['#Trips/China'];
  records[1].text='Synthetic travel note #Work';records[1].tags=['#Work'];
@@ -19,16 +19,127 @@ async function notes(t,{width=1440,height=860}={}){
   const p=new URL(route.request().url()).searchParams,tag=p.get('tag'),from=p.get('captured_from'),before=p.get('captured_before'),query=(p.get('q')||'').toLowerCase();
   reads.push(Object.fromEntries(p));
   const found=records.filter(note=>(!query||note.text.toLowerCase().includes(query))&&(!tag||note.tags.some(value=>value===tag||value.startsWith(tag+'/')))&&(!from||note.captured_at>=from)&&(!before||note.captured_at<before));
-  return route.fulfill({json:{records:found,total:found.length,tag_scope:tag,capture_scope:{from,before},next_cursor:null}});
+  const sort=p.get('sort');
+  if(sort==='oldest')found.reverse();
+  return route.fulfill({json:{records:found,total:found.length,tag_scope:tag,sort_scope:sort,capture_scope:{from,before},next_cursor:null}});
  });
  await page.reload();await page.locator('#saved-notes [data-record]').nth(3).waitFor();
  return {...fixture,reads};
 }
 
+test('the active tag reveals a stable clear button on hover and keyboard focus',async t=>{
+ const {page}=await notes(t);
+ const title=page.locator('[data-note-filter-toggle]'),name=page.locator('[data-filter-tag]');
+ const clear=page.getByRole('button',{name:'Clear tag filter #Trips/China',exact:true});
+ const opacity=()=>clear.locator('.filter-remove').evaluate(node=>getComputedStyle(node).opacity);
+ const filter=page.locator('[data-record-tag]').first();
+ await filter.click();
+ await name.waitFor();
+ assert.equal(await opacity(),'0');
+ const bounds=await name.boundingBox();
+ await name.hover();
+ assert.equal(await opacity(),'1');
+ assert.deepEqual(await name.boundingBox(),bounds);
+ await name.click();
+ await page.locator('#saved-notes [data-record]').nth(3).waitFor();
+ assert.equal(await name.isVisible(),false);
+ await filter.click();
+ await name.waitFor();
+ await title.focus();
+ await page.keyboard.press(process.env.TORMIE_TEST_BROWSER==='webkit'?'Alt+Tab':'Tab');
+ assert.equal(await clear.evaluate(node=>node===document.activeElement),true);
+ assert.equal(await opacity(),'1');
+ await page.keyboard.press('Enter');
+ await name.waitFor({state:'hidden'});
+ assert.equal(await title.evaluate(node=>node===document.activeElement),true);
+});
+
+for(const width of [1280,390])test(`active filter buttons clear the range and sort independently at ${width}px`,async t=>{
+ const touch=width===390;
+ const {page,reads}=await notes(t,{width,hasTouch:touch});
+ const trigger=page.locator('[data-note-filter-toggle]'),panel=page.locator('.desktop-note-filters');
+ const search=page.getByRole('searchbox',{name:'Search Notes'});
+ const tag=page.locator('[data-clear-active-tag]'),dates=page.locator('[data-clear-active-date]'),order=page.locator('[data-clear-active-order]');
+ await search.fill('travel');
+ await page.waitForFunction(()=>document.querySelectorAll('#saved-notes [data-record]').length===3);
+ await page.locator('[data-record-tag]').first().click();
+ await tag.waitFor();
+ await trigger.click();await panel.locator('select').selectOption('oldest');await order.waitFor();
+ await trigger.click();
+ await panel.getByLabel('From',{exact:true}).fill('2026-10-29');
+ await panel.getByLabel('Through',{exact:true}).fill('2026-10-30');
+ await panel.getByRole('button',{name:'Apply',exact:true}).click();
+ await page.waitForFunction(()=>document.querySelectorAll('#saved-notes [data-record]').length===1);
+ assert.match(await dates.innerText(),/2026-10-29.*2026-10-30/);
+ for(const button of [tag,dates,order]){
+  const box=await button.boundingBox();
+  assert.ok(box.x>=0&&box.x+box.width<=width);
+  if(touch)assert.ok(box.height>=34);
+  else await button.hover();
+  assert.equal(await button.locator('.filter-remove').evaluate(node=>getComputedStyle(node).opacity),'1');
+  assert.deepEqual(await button.boundingBox(),box);
+ }
+ if(process.env.TORMIE_FILTER_SCREENSHOTS)await page.screenshot({path:join(process.env.TORMIE_FILTER_SCREENSHOTS,`combined-${width}.png`)});
+ if(touch)await dates.locator('.filter-remove').tap();
+ else await dates.locator('.filter-remove').click();
+ await dates.waitFor({state:'hidden'});
+ await page.waitForFunction(()=>document.querySelectorAll('#saved-notes [data-record]').length===2);
+ assert.equal(await order.isVisible(),true);
+ assert.equal(await tag.isVisible(),true);
+ await order.press('Space');
+ await order.waitFor({state:'hidden'});
+ assert.equal(await panel.locator('select').inputValue(),'newest');
+ assert.equal(await search.inputValue(),'travel');
+ assert.equal(await tag.isVisible(),true);
+ assert.ok(reads.some(r=>r.tag==='#Trips/China'&&r.q==='travel'&&r.sort==='oldest'&&r.captured_from&&r.captured_before));
+ await tag.click();
+ await page.locator('[data-note-filter-status]').waitFor({state:'hidden'});
+ await page.waitForFunction(()=>document.querySelectorAll('#saved-notes [data-record]').length===3);
+});
+
+test('a quick Tags click on the collapsed rail reveals the directory even when previously expanded',async t=>{
+ const {page}=await notes(t);
+ await page.locator('#sidebar-toggle').click();
+ const tags=page.locator('#sidebar-nav-tags');
+ for(const attempt of ['first','reopen']){
+  await page.locator('.shell[data-sidebar-state=rail]').waitFor();
+  // Click without a preceding hover so the delayed peek cannot open the rail first.
+  await tags.evaluate(node=>node.click());
+  await page.locator('.shell[data-sidebar-state=peek] #tag-query').waitFor();
+  assert.equal(await tags.getAttribute('aria-expanded'),'true',attempt);
+  await page.keyboard.press('Escape');
+ }
+});
+
+test('Tags stays open in a touch drawer until selection and a long tag can be cleared directly',async t=>{
+ const {page,context}=await notes(t,{width:390,hasTouch:true});
+ const path='#Trips/China/LongSyntheticTagForSmallWindows';
+ await context.route('**/api/v1/tags',route=>route.fulfill({json:{tags:[{path,name:path.slice(1),count:1}]}}));
+ await page.locator('#sidebar-toggle').tap();
+ const tags=page.locator('#sidebar-nav-tags');
+ await tags.tap();
+ const entry=page.locator('.tag-path');
+ await entry.waitFor();
+ assert.equal(await tags.getAttribute('aria-expanded'),'true');
+ await tags.tap();await entry.waitFor({state:'hidden'});
+ assert.equal(await tags.getAttribute('aria-expanded'),'false');
+ await tags.tap();await entry.tap();
+ await tags.waitFor({state:'hidden'});
+ const clear=page.locator('[data-clear-active-tag]');
+ await clear.waitFor();
+ assert.equal(await clear.locator('.filter-remove').evaluate(node=>getComputedStyle(node).opacity),'1');
+ assert.equal(await page.locator('[data-filter-tag]').evaluate(node=>node.scrollWidth>node.clientWidth&&node.clientWidth>0),true);
+ await clear.tap();
+ await page.locator('#saved-notes [data-record]').nth(3).waitFor();
+ await page.locator('#sidebar-toggle').tap();
+ assert.equal(await entry.getAttribute('aria-current'),null);
+});
+
 for(const width of [1440,390])test(`title date, tag and keyword search scopes intersect at ${width}px`,async t=>{
  const {page,records,calls,reads}=await notes(t,{width});
- const trigger=page.getByRole('button',{name:'Tormie, filter notes',exact:true});
+ const trigger=page.getByRole('button',{name:'Notes, filter notes',exact:true});
  const panel=page.getByRole('dialog',{name:'Filter notes',exact:true});
+ await page.locator('[data-capture-rest]').click();
  const editor=page.getByRole('textbox',{name:'New record',exact:true});
  const search=page.getByRole('searchbox',{name:'Search Notes'});
  const cards=page.locator('#saved-notes [data-record]');
@@ -57,7 +168,12 @@ for(const width of [1440,390])test(`title date, tag and keyword search scopes in
   await page.screenshot({path:join(process.env.TORMIE_FILTER_SCREENSHOTS,`filtered-${width}-${process.env.TORMIE_TEST_BROWSER||'chromium'}.png`)});
   await trigger.click();await page.screenshot({path:join(process.env.TORMIE_FILTER_SCREENSHOTS,`active-menu-${width}-${process.env.TORMIE_TEST_BROWSER||'chromium'}.png`)});await page.keyboard.press('Escape');
  }
- await trigger.click();await panel.getByRole('button',{name:'Clear tag filter',exact:true}).click();
+ if(width===1440){
+  await page.locator('[data-filter-tag]').hover();
+  await page.locator('[data-clear-active-tag]').click();
+ }else{
+  await trigger.click();await panel.getByRole('button',{name:'Clear tag filter',exact:true}).click();
+ }
  await panel.waitFor({state:'hidden'});assert.equal(await trigger.evaluate(node=>node===document.activeElement),true);
  await page.waitForFunction(()=>document.querySelectorAll('#saved-notes [data-record]').length===2);
  await trigger.click();await panel.getByRole('button',{name:'Clear dates',exact:true}).click();
@@ -83,8 +199,9 @@ for (const width of [600, 390]) {
       return route.fulfill({json:{records:found,tag_scope:null,capture_scope:{from,before},next_cursor:null}});
     });
     await page.reload();
+    await page.locator('[data-capture-rest]').click();
     const editor=page.getByRole('textbox',{name:'New record',exact:true});
-    const trigger=page.getByRole('button',{name:'Tormie, filter notes',exact:true});
+    const trigger=page.getByRole('button',{name:'Notes, filter notes',exact:true});
     const panel=page.getByRole('dialog',{name:'Filter notes',exact:true});
     const cards=page.locator('#saved-notes [data-record]');
     await cards.nth(2).waitFor();
@@ -155,7 +272,8 @@ for (const width of [600, 390]) {
 
 test('a delayed capture undo snapshot keeps title-menu focus and retains undo history',async t=>{
  const {page}=await notes(t,{width:1440,height:600});
- const editor=page.getByRole('textbox',{name:'New record',exact:true}),title=page.getByRole('button',{name:'Tormie, filter notes',exact:true}),panel=page.getByRole('dialog',{name:'Filter notes',exact:true});
+ await page.locator('[data-capture-rest]').click();
+ const editor=page.getByRole('textbox',{name:'New record',exact:true}),title=page.getByRole('button',{name:'Notes, filter notes',exact:true}),panel=page.getByRole('dialog',{name:'Filter notes',exact:true});
  const draft='Synthetic retained undo draft';
  await editor.fill(draft);await editor.evaluate(node=>window.undoDraftEditor=node);
  await title.click();
@@ -194,7 +312,8 @@ for(const width of [1440,390])test(`chronological selection reads complete pages
   return route.fulfill({json:{records:matching.slice(offset,end),next_cursor:end<matching.length?String(end):null,total:matching.length,sort_scope:sort,capture_scope:{from,before}}});
  });
  await page.reload();const cards=page.locator('#saved-notes [data-record]');await cards.first().waitFor();
- const title=page.getByRole('button',{name:'Tormie, filter notes',exact:true}),panel=page.getByRole('dialog',{name:'Filter notes',exact:true}),editor=page.getByRole('textbox',{name:'New record',exact:true});
+ const title=page.getByRole('button',{name:'Notes, filter notes',exact:true}),panel=page.getByRole('dialog',{name:'Filter notes',exact:true}),editor=page.getByRole('textbox',{name:'New record',exact:true});
+ await page.locator('[data-capture-rest]').click();
  await editor.fill('Synthetic order draft');await editor.evaluate(node=>window.orderEditor=node);
  await title.click();await panel.getByRole('combobox',{name:'Note order'}).selectOption('oldest');
  await page.waitForFunction(id=>document.querySelector('#saved-notes [data-record]')?.dataset.record===id,records.at(-1).id);
@@ -234,7 +353,7 @@ test('scrolling a cached Notes page during refresh resumes its missing page', as
  await page.reload();
  const cards=page.locator('#saved-notes [data-record]');
  await cards.nth(16).waitFor();
- const title=page.getByRole('button',{name:'Tormie, filter notes',exact:true});
+ const title=page.getByRole('button',{name:'Notes, filter notes',exact:true});
  const order=page.getByRole('combobox',{name:'Note order'});
  await title.click();await order.selectOption('oldest');
  await page.waitForFunction(id=>document.querySelector('#saved-notes [data-record]')?.dataset.record===id,records.at(-1).id);
@@ -259,7 +378,7 @@ test('oldest pending capture opens a same-device receipt without clearing scope'
   const host={source:'web',getIdentity:()=>identity,capabilities:()=>({}),drafts:{read:async()=>null,save:async()=>{},keys:async()=>[]},request:async()=>({work:[]}),readNotes:async scope=>({records:[{id:'early',version:1,text:'Synthetic early note',captured_at:'2026-01-01T00:00:00Z',tags:[],assets:[]}],sort_scope:scope.sort,capture_scope:{from:scope.from||null,before:scope.before||null},next_cursor:'more'})};
   window.pendingOrderNotes=createDesktopNotes({root:wrapper.querySelector('[data-notes]'),titleRoot:wrapper.querySelector('[data-heading]'),searchRoot:wrapper.querySelector('[data-search]'),host,onError:error=>{throw error;}});await window.pendingOrderNotes.ready;
  });
- const area=page.locator('#pending-order-harness');await area.getByRole('button',{name:'Tormie, filter notes',exact:true}).click();await area.getByRole('combobox',{name:'Note order'}).selectOption('oldest');
+ const area=page.locator('#pending-order-harness');await area.getByRole('button',{name:'Notes, filter notes',exact:true}).click();await area.getByRole('combobox',{name:'Note order'}).selectOption('oldest');
  await page.evaluate(()=>window.pendingOrderNotes.saved({id:'pending',version:1,text:'Synthetic device original',captured_at:'2026-12-01T00:00:00Z',pendingSync:true,assets:[]},{scope:'device',capture:true}));
  await area.getByRole('button',{name:'View note',exact:true}).click();const receipt=area.getByRole('dialog',{name:'Saved on this device'});await receipt.getByText('Synthetic device original',{exact:true}).waitFor();
  assert.match(await area.locator('[data-note-filter-status]').textContent(),/Oldest first/);await receipt.getByRole('button',{name:'Close',exact:true}).click();assert.equal(await area.getByRole('button',{name:'View note',exact:true}).isVisible(),true);

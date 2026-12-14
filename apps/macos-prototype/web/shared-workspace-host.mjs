@@ -118,7 +118,7 @@ export function createMacWorkspaceHost({getState,nativeRequest,hasConversationDi
     }
     return '/api/account/assets/' + encodeURIComponent(asset.id) + '?' + query;
   };
-  const desktop=createDesktopWorkspace({hostNavigation:true,hasConversationDirectory,getCardMount,request,assetURL,readLocalOriginal,saveLocalEdit,readLocalChat,getIdentity,drafts,sharing,deviceSettings,readPastedImage,onSaved:saved,onQueued,onSignOut,onMoreSettings,onBrowseTags,onError,linkProvider,source:'macos',openExternal:external,
+  const desktop=createDesktopWorkspace({accountEmail:()=>getState()?.account?.email,hostNavigation:true,hasConversationDirectory,getCardMount,request,assetURL,readLocalOriginal,saveLocalEdit,readLocalChat,getIdentity,drafts,sharing,deviceSettings,readPastedImage,onSaved:saved,onQueued,onSignOut,onMoreSettings,onBrowseTags,onError,linkProvider,source:'macos',openExternal:external,
     getLocation:nativeRequest?async()=>{const result=await checkedNative('location',{});if(!Number.isFinite(result?.latitude)||!Number.isFinite(result?.longitude))throw new Error('Location could not be read. Your draft is kept.');return result;}:undefined,
     scheduleReminder:nativeRequest?payload=>checkedNative('scheduleReminder',{identity:payload.identity,isCurrent:payload.isCurrent,reminderId:payload.id,recordID:payload.source.record_id,version:payload.source.version,at:payload.at,sound:payload.sound===true,requestPermission:payload.requestPermission===true}):undefined,
     cancelReminder:nativeRequest?payload=>checkedNative('cancelReminder',{identity:payload.identity,isCurrent:payload.isCurrent,reminderId:payload.id}):undefined,

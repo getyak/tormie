@@ -33,12 +33,87 @@
 .account-settings .as-header {margin:0 0 22px;padding:0;}
 .account-settings .as-header h2 {font-size:calc(19 / 14 * 1rem);line-height:1.25;font-weight:600;letter-spacing:-.02em;margin:0;color:var(--as-ink);}
 .account-settings .as-header>p {font-size:calc(13 / 14 * 1rem);line-height:1.6;margin:7px 0 0;color:var(--as-muted);}
-.account-settings .as-profile {display:flex;align-items:center;gap:12px;margin:0 0 22px;min-width:0;}
-.account-settings .as-avatar {display:grid;place-items:center;flex:none;width:48px;height:48px;border-radius:50%;background:#eef2e7;color:#5e7653;font-size:calc(19 / 14 * 1rem);font-weight:500;}
-.account-settings .as-profile h3 {font-size:calc(16 / 14 * 1rem);line-height:1.5;margin:0;font-weight:550;overflow-wrap:anywhere;}
-.account-settings .as-profile p {margin:4px 0 0;font-size:calc(12 / 14 * 1rem);color:var(--as-muted);}
-.account-settings .as-profile .as-verified {color:#56714c;display:flex;gap:6px;align-items:center;}
-.account-settings .as-verified::before,.account-settings .as-connected::before {content:"";display:inline-block;flex:none;width:5px;height:5px;border-radius:50%;background:#729365;}
+/* Account stationery. The same ink follows the owner into the two navigation rows. */
+:where(.account-settings,.account-row) [data-tone] {--ac-ink:#406953;--ac-stock:#dae8dc;}
+:where(.account-settings,.account-row) [data-tone=lake] {--ac-ink:#375f84;--ac-stock:#d8e8f3;}
+:where(.account-settings,.account-row) [data-tone=clay] {--ac-ink:#97533d;--ac-stock:#f5ded0;}
+:where(.account-settings,.account-row) [data-tone=iris] {--ac-ink:#705885;--ac-stock:#eae0f4;}
+:where(.account-settings,.account-row) [data-tone=ink] {--ac-ink:#4b5561;--ac-stock:#e1e5eb;}
+.ac-portrait {position:relative;display:grid;place-items:center;flex:none;width:100%;height:100%;overflow:hidden;border-radius:50%;background:var(--ac-stock);color:var(--ac-ink);font-weight:600;line-height:1;}
+.ac-portrait img {position:absolute;inset:0;width:100%;height:100%;object-fit:cover;}
+.account-settings #as-nav-account {margin-bottom:12px;padding:9px 10px;gap:10px;border-radius:10px;}
+.account-settings #as-nav-account .ac-portrait {width:34px;height:34px;font-size:1.05rem;box-shadow:0 0 0 1px #fff9;}
+.ac-nav-copy {display:grid;min-width:0;line-height:1.4;gap:1px;}
+.ac-nav-copy strong {font-weight:600;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;}
+.ac-nav-copy>span {font-size:.84rem;font-weight:400;opacity:.82;}
+.account-settings .as-profile {
+ display:flex;position:relative;isolation:isolate;align-items:center;gap:21px;min-height:146px;overflow:hidden;
+ padding:24px 26px;margin:0 0 24px;border-radius:16px;
+ background:color-mix(in srgb,var(--ac-stock) 30%,var(--mac-paper,#fff));
+ border:1px solid color-mix(in srgb,var(--ac-ink) 13%,transparent);
+}
+.as-profile .ac-hills {position:absolute;right:0;bottom:0;width:49%;height:100%;z-index:-1;color:var(--ac-ink);pointer-events:none;mask-image:linear-gradient(90deg,transparent,#000 56%);}
+.account-settings .as-profile button[data-edit-profile] {padding:0;border:0!important;background:none!important;min-height:0;box-shadow:none;}
+.account-settings .as-profile .ac-photo {flex:none;width:78px;height:78px;position:relative;border-radius:50%;}
+.ac-photo .ac-portrait {font:500 2.55rem/1 Georgia,serif;box-shadow:0 0 0 3px var(--mac-paper,#fff),0 3px 10px #2437211c;}
+.ac-photo .ac-camera {display:grid;place-items:center;position:absolute;bottom:-2px;right:-2px;width:27px;height:27px;border-radius:50%;color:var(--as-ink);background:var(--mac-paper,#fff);box-shadow:0 1px 5px #15271226;}
+.ac-photo:hover .ac-camera {color:var(--mac-accent-ink,var(--as-accent));box-shadow:0 1px 7px #15271244;}
+.ac-byline {min-width:0;max-width:54%;}
+.account-settings .as-profile h3 {margin:0;font-size:1.55rem;font-weight:600;line-height:1.25;letter-spacing:-.025em;color:var(--as-ink);overflow-wrap:anywhere;}
+.account-settings .as-profile p {margin:3px 0 0;font-size:.96rem;line-height:1.45;overflow-wrap:anywhere;color:color-mix(in srgb,var(--as-ink) 67%,var(--as-muted));}
+.ac-actions,.ac-verified,.ac-recovery,.ac-media,.ac-palette,.ac-zoom {display:flex;align-items:center;flex-wrap:wrap;gap:12px;}
+.ac-actions {margin-top:11px;gap:6px 14px;}
+.account-settings #ac-edit {font-size:.91rem;font-weight:600;color:var(--mac-accent-ink,var(--ac-ink))!important;}
+.account-settings #ac-edit:hover {text-decoration:underline;text-underline-offset:3px;}
+.ac-verified {font-size:.84rem;gap:4px;color:var(--as-muted);}
+.ac-recovery {margin:-8px 0 20px;justify-content:space-between;gap:8px;color:var(--as-muted);font-size:.93rem;}
+.account-settings .ac-recovery button {font-size:.88rem;min-height:30px;padding:4px 10px;}
+.account-settings .ac-editor {border:1px solid var(--as-line);border-radius:18px;padding:24px;color:var(--as-ink);background:var(--mac-paper,#fff);width:min(380px,94vw);max-height:92vh;overflow:auto;box-shadow:0 16px 64px #10221830;}
+.ac-editor::backdrop {background:#111a213b;}
+.ac-editor h3 {margin:0;font-size:1.23rem;letter-spacing:-.02em;}
+.ac-preview {width:120px;height:120px;margin:19px auto 14px;font:500 3.7rem/1 Georgia,serif;}
+.ac-preview canvas {display:block;width:100%;height:100%;border-radius:50%;touch-action:none;cursor:grab;}
+.ac-preview canvas:active {cursor:grabbing;}
+.ac-media,.ac-zoom,.ac-palette {justify-content:center;gap:8px;margin:12px auto;}
+.ac-zoom {font-size:.9rem;}
+.ac-zoom input {accent-color:var(--mac-accent-ink,var(--as-accent));}
+.account-settings .ac-media button {padding:5px 11px;min-height:32px;}
+.account-settings .ac-palette {gap:10px;margin-block:18px;}
+.account-settings .ac-palette button {display:grid;place-items:center;width:30px;height:30px;min-height:0;padding:0;border:0!important;border-radius:50%;background:var(--ac-stock)!important;}
+.ac-palette button::after {content:"";width:18px;height:18px;background:var(--ac-ink);border-radius:50%;}
+.ac-palette button[aria-pressed=true] {outline:2px solid var(--as-ink);outline-offset:2px;}
+.ac-palette button:focus-visible {outline:3px solid Highlight;outline-offset:3px;}
+.ac-name {display:grid;gap:5px;font-size:.95rem;font-weight:500;}
+.account-settings .ac-name input {font:inherit;color:inherit;border:1px solid var(--as-line);background:var(--as-field);border-radius:8px;padding:8px 11px;min-width:0;width:100%;}
+.ac-editor .as-note {margin:8px 0 0;}
+.ac-editor .as-form-actions {margin:21px 0 0;justify-content:flex-end;}
+.account-settings .as-panel {container-type:inline-size;}
+@container (max-width:540px) {
+ .account-settings .as-profile {padding:18px;min-height:120px;gap:16px;}
+ .account-settings .as-profile .ac-photo {width:64px;height:64px;}
+ .as-profile .ac-hills {width:36%;mask-image:linear-gradient(90deg,transparent,#000 90%);}
+ .ac-byline {max-width:61%;}
+}
+@container (max-width:400px) {
+ .account-settings .as-profile {padding:18px 14px;gap:13px;}
+ .account-settings .as-profile h3 {font-size:1.23rem;}
+ .account-settings .as-profile p {font-size:.87rem;}
+ .as-profile .ac-hills {display:none;}
+ .ac-byline {max-width:none;}
+ .account-settings .as-profile .ac-photo {width:54px;height:54px;}
+ .ac-photo .ac-portrait {font-size:1.85rem;}
+ .ac-photo .ac-camera {width:22px;height:22px;}
+}
+@media(max-width:680px){
+ .account-settings #as-nav-account {margin:0;gap:6px;padding:6px 10px;}
+ .account-settings #as-nav-account .ac-portrait {width:22px;height:22px;font-size:.8rem;}
+ .ac-nav-copy strong {display:none;}
+ .ac-nav-copy>span {font:inherit;opacity:1;}
+}
+@media(prefers-color-scheme:dark){
+ .account-settings .as-profile {background:color-mix(in srgb,var(--ac-ink) 19%,var(--mac-paper,#fff));}
+}
+.account-settings .as-connected::before {content:"";display:inline-block;flex:none;width:5px;height:5px;border-radius:50%;background:#729365;}
 .account-settings .as-group {margin:0 0 22px;}
 .account-settings .as-group>h3 {font-size:calc(12 / 14 * 1rem);line-height:1.5;font-weight:600;margin:0 0 7px;color:var(--as-muted);}
 .account-settings .as-row {display:flex;align-items:center;justify-content:space-between;gap:20px;padding:11px 0;min-width:0;min-height:50px;}

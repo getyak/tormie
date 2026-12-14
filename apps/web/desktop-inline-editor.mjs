@@ -50,18 +50,20 @@ export function createInlineCardEditor({
       if(current(draft)&&items.length)await draft.media.clear({strict:true});
       return saved;
     }
-    const append_asset_ids=[];
+    const append_asset_ids=[],selected=[];
     for(const item of items){
       if(!current(draft))throw Error('The account changed. Reopen this edit.');
       const asset=item.asset||await draft.media.upload(item.id);
       if(!asset?.id)throw Error('An attachment could not be uploaded. Your edit is kept. Try saving again.');
       if(!append_asset_ids.includes(asset.id))append_asset_ids.push(asset.id);
+      if(item.transcriptionRequested===true)selected.push({item,assetID:asset.id});
     }
     if(!current(draft))throw Error('The account changed. Reopen this edit.');
     const remove_image_asset_ids=(record.assets||[])
       .filter(asset=>draft.removedImages.has(asset.id)&&!append_asset_ids.includes(asset.id))
       .map(asset=>asset.id);
     const body={expected_version:version,
+      ...(capturePlace!==undefined?{capture_place:capturePlace}:{}),
       ...(append_asset_ids.length?{append_asset_ids}:{}),
       ...(remove_image_asset_ids.length?{remove_image_asset_ids}:{}),
       ...(text!==record.text?{text}:{})};
@@ -72,9 +74,33 @@ export function createInlineCardEditor({
     const {record:saved}=await request('/records/'+encodeURIComponent(draft.id),{method:'PATCH',body,idempotencyKey,identity});
     const savedIds=new Set(saved?.assets?.map(asset=>asset.id));
     if(saved?.id!==draft.id||saved.version!==version+1||saved.text!==text||!Array.isArray(saved.assets)
+      ||capturePlace!==undefined&&JSON.stringify(capturePlaceContext(saved.meta?.capture_context))!==JSON.stringify(capturePlace)
       ||append_asset_ids.some(id=>!savedIds.has(id))||remove_image_asset_ids.some(id=>savedIds.has(id)))throw Error('The saved attachments could not be confirmed. Your edit is kept.');
     if(current(draft)&&items.length)await draft.media.clear({strict:true});
-    return saved;
+    if(!current(draft)||!selected.length)return saved;
+
+    // A failed transcription must never turn a confirmed edit into a second PATCH.
+    try{
+      if(selected.some(({item})=>item.transcriptionConsentPending)){
+        const privacy=await request('/privacy',{identity});
+        if(privacy?.user_id!==identity.userId||privacy.voice_transcription!==true){
+          if(selected.every(({item})=>item.automaticTranscription))return saved;
+          throw Error('Transcription permission was not confirmed.');
+        }
+      }
+      if(!current(draft))return saved;
+      const result=await request('/records/'+encodeURIComponent(saved.id)+'/transcription',{
+        method:'POST',identity,idempotencyKey:selected[0].item.transcriptionKey,
+        body:{expected_version:saved.version,asset_ids:[...new Set(selected.map(value=>value.assetID))]},
+      });
+      if(!result.job?.id||result.record?.id!==saved.id||!(result.record.version>=saved.version))
+        throw Error('Transcription admission was not confirmed.');
+      return result.record;
+    }catch(error){
+      if(current(draft)&&!(error.code==='voice_consent_required'&&selected.every(({item})=>item.automaticTranscription)))
+        noteToolsHost?.onError?.(Error('Note saved. Transcription was not confirmed. Check the audio on the saved note.'));
+      return saved;
+    }
   }
 
   function grow(draft){
@@ -285,7 +311,7 @@ export function createInlineCardEditor({
         slot.after(words);
         const {mediaTools,secondaryMedia,captionTools,onSecondaryRecording}=draft.noteTools;
         sharedMedia={...noteVoiceTools(noteToolsHost,words),deferTranscription:true,
-          toolbar:{root:mediaTools,secondaryRoot:secondaryMedia,captionRoot:captionTools,mac:true,inline:true,onSecondaryRecording,icon,
+          toolbar:{root:mediaTools,secondaryRoot:secondaryMedia,captionRoot:captionTools,noteTools:true,inline:true,onSecondaryRecording,icon,
             canCapture:()=>current(draft)&&!saveBlocked(draft)&&draft.mediaOptions.canSave()}};
       }
       draft.media=createCaptureMedia({...draft.mediaOptions,...sharedMedia,draftKey:key(draft.id)+':media',compact:!sharedMedia,

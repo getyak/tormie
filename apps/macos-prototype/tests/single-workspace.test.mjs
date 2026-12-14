@@ -239,7 +239,7 @@ test('Mac sidebar and Agent settings open the same Plugins page with reviewed ac
  assert.equal(await plugins.getByRole('heading',{name:'GitHub',exact:true}).isVisible(),false);
  assert.equal(await sidebarPlugins.getAttribute('aria-current'),'page');
  await page.getByText('More',{exact:true}).click();
- assert.equal(await page.getByRole('menuitem',{name:'Chat',exact:true}).count(),0);
+ assert.equal(await page.getByRole('menuitem',{name:'Chat',exact:true}).count(),1);
  assert.equal(await page.getByRole('menuitem',{name:'Settings',exact:true}).count(),0);
  assert.equal(await page.locator('#sidebar-nav-conversation').count(),1);
  await page.getByRole('menuitem',{name:'Agents',exact:true}).click();

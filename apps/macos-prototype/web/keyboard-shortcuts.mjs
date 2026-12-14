@@ -59,7 +59,7 @@ export function mountMacKeyboard({request,getHost,getDesktop,flushCaptures,onErr
  function updateCaps() {
   const mappings=[
    ['.desktop-notes-search button[aria-label="Search Notes"], .desktop-notes-search input, [data-mac-note-search]','search'],
-   ['[data-mac-compose]','new'],
+   ['[data-capture-rest]','new'],
    ['[data-note-refresh]',null]
   ];
   for(const [selector,id] of mappings)for(const control of document.querySelectorAll(selector)){
@@ -71,7 +71,6 @@ export function mountMacKeyboard({request,getHost,getDesktop,flushCaptures,onErr
    if(accessible)control.setAttribute('aria-keyshortcuts',accessible);
    else control.removeAttribute('aria-keyshortcuts');
    control.querySelector('.keyboard-caps')?.remove();
-   if(item?.active&&control.tagName==='BUTTON'&&id==='new')control.append(caps(item.keys));
   }
   const saveBinding=find('save'),saveKeys=shortcutNames(saveBinding);
   for(const save of document.querySelectorAll('[data-capture-save], [data-inline-save]')){

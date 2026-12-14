@@ -1227,6 +1227,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
 
     func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
         guard let url = navigationAction.request.url else { decisionHandler(.cancel); return }
+        // Library previews and readers use sandboxed srcdoc frames. Keep them
+        // local to the main workspace and out of the native navigation path.
+        if navigationAction.targetFrame?.isMainFrame == false {
+            // WKNavigationAction can report an empty path for opaque about: URLs.
+            let document = url.absoluteString.prefix { $0 != "#" }
+            let localDocument = document == "about:srcdoc" || document == "about:blank"
+            decisionHandler(webView === self.webView && localDocument ? .allow : .cancel)
+            return
+        }
+        guard navigationAction.sourceFrame.isMainFrame else { decisionHandler(.cancel); return }
         if url.host == origin?.host && url.port == origin?.port && url.scheme == "http" {
             if webView === self.webView { decisionHandler(.allow) }
             else if let target = recordWindows.target(for: webView, owner: recordWindowOwner), let origin = origin,

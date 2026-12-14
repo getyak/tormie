@@ -228,7 +228,7 @@ export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraf
   <p class="desktop-note-cache" data-note-cache role="status" hidden>On this Mac · cached notes only</p>
   <div class="desktop-note-scope desktop-save-context"><span data-note-saved-status role="status" hidden></span><button data-view-new-note class="text-button" type="button" hidden>View note</button></div>
   ${host.source==='macos'&&host.syncNotes?'<div class="mac-notes-scroll-frame">':''}
-  <div data-desktop-feed id="saved-notes" class="record-scroll" role="region" aria-label="Saved notes" tabindex="0">
+  <div class="record-scroll">
    ${host.nativeShortcuts?'<div data-mac-notes-guide></div>':''}
    <div class="records-list" data-note-card-list></div><div data-continuation role="status"></div>
   </div>
@@ -236,7 +236,9 @@ export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraf
  </section>`;
  const heading=titleRoot||document.createElement('div'),panelID='note-filters-'+crypto.randomUUID();
  heading.classList.add('desktop-note-heading');
- heading.innerHTML=`<h1><button type="button" class="desktop-feed-title" data-note-filter-toggle aria-label="${mac?'Notes, filter notes':'Tormie, filter notes'}" aria-haspopup="dialog" aria-controls="${panelID}" aria-describedby="${panelID}-scope" aria-expanded="false"><span class="wordmark">${mac?'Notes':'Tormie'}</span>${icon('down',14)}</button></h1><span id="${panelID}-scope" class="desktop-filter-status" data-note-filter-status hidden></span>
+ heading.innerHTML=`<h1><button type="button" class="desktop-feed-title" data-note-filter-toggle aria-label="Notes, filter notes" aria-haspopup="dialog" aria-controls="${panelID}" aria-describedby="${panelID}-scope" aria-expanded="false"><span class="wordmark">Notes</span>${icon('down',14)}</button></h1>
+  <span class="desktop-filter-status" data-note-filter-status hidden></span>
+  <span id="${panelID}-scope" hidden></span>
   <section id="${panelID}" class="desktop-note-filters" popover="manual" role="dialog" aria-label="Filter notes" hidden>
    <button type="button" class="desktop-all-notes" data-all-notes>All notes<span data-all-check aria-hidden="true">${icon('check',14)}</span></button>
    <div class="desktop-note-scope"><span data-note-scope role="status"></span><button data-clear-scope type="button" hidden>Clear tag filter</button></div>
@@ -248,7 +250,13 @@ export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraf
    </form>
   </section>`;
  if(!titleRoot)root.prepend(heading);
- const feedRegion=root.querySelector('[data-desktop-feed]'),scroller=scrollPort||feedRegion,list=root.querySelector('.records-list'),continuation=root.querySelector('[data-continuation]'),clear=heading.querySelector('[data-clear-scope]'),scopeLabel=heading.querySelector('[data-note-scope]');
+ const feedRegion=scrollPort||root.querySelector('.record-scroll');
+ feedRegion.id='saved-notes';
+ feedRegion.dataset.desktopFeed='';
+ feedRegion.setAttribute('role','region');
+ feedRegion.setAttribute('aria-label','Saved notes');
+ feedRegion.tabIndex=0;
+ const scroller=feedRegion,list=root.querySelector('.records-list'),continuation=root.querySelector('[data-continuation]'),clear=heading.querySelector('[data-clear-scope]'),scopeLabel=heading.querySelector('[data-note-scope]');
  const search=searchRoot.querySelector('input'),searchClear=searchRoot.querySelector('[data-clear-search]');
  let searchOpener;
  searchRoot.querySelector('.desktop-search-field').onclick=event=>{if(!event.target.closest('button'))search.focus({preventScroll:true});};
@@ -256,6 +264,33 @@ export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraf
  search.addEventListener('focus',event=>rememberSearchOpener(event.relatedTarget));
  const searchContext=root.querySelector('.desktop-search-context');
  const filters=heading.querySelector('.desktop-note-filters'),filterToggle=heading.querySelector('[data-note-filter-toggle]'),filterStatus=heading.querySelector('[data-note-filter-status]');
+ const filterDescription=heading.querySelector('#'+panelID+'-scope');
+ const order=filters.querySelector('select');
+ function filterButton(kind,symbol,onClear){
+  const button=document.createElement('button');
+  button.type='button';
+  button.className='desktop-filter-chip';
+  button.setAttribute('data-clear-active-'+kind,'');
+  button.innerHTML=`<span class="filter-symbol" aria-hidden="true">${symbol}</span><span data-filter-${kind}></span><span class="filter-remove" aria-hidden="true">${icon('close',14)}</span>`;
+  const text=button.querySelector('[data-filter-'+kind+']'),mark=button.querySelector('.filter-symbol');
+  button.onclick=()=>{
+   closeFilters();
+   filterToggle.focus({preventScroll:true});
+   onClear();
+  };
+  filterStatus.append(button);
+  return (value,action)=>{
+   button.hidden=!value;
+   if(kind==='tag'&&mark.textContent!==value.slice(0,1))mark.textContent=value.slice(0,1);
+   const label=kind==='tag'?value.slice(1):value;
+   if(text.textContent!==label)text.textContent=label;
+   button.title=action;
+   button.setAttribute('aria-label',button.title);
+  };
+ }
+ const showTag=filterButton('tag','',()=>selectTag(null));
+ const showDate=filterButton('date',icon('calendar',14),()=>applyDates('',''));
+ const showOrder=filterButton('order',icon('upArrow',14),()=>applyOrder('newest'));
  const dateForm=filters.querySelector('form'),dateError=dateForm.querySelector('[data-date-error]'),allNotes=filters.querySelector('[data-all-notes]');
  const filterEvents=new AbortController();
  function closeFilters(restoreFocus=false){
@@ -301,16 +336,20 @@ export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraf
  function updateGuideVisibility(){
   if(guide)guide.hidden=Boolean(searchQuery||dates.start||dates.end||feed.summary().tag);
  }
- function updateDates(){
+ function updateFilterStatus(){
   updateGuideVisibility();
-  const tag=feed.summary().tag;
+  const tag=feed.summary().tag||'';
   let label=[...new Set([dates.start,dates.end].filter(Boolean))].join(' – ');
-  if(dates.start&&!dates.end)label='From '+dates.start;
-  if(!dates.start&&dates.end)label='Through '+dates.end;
+  if(dates.start&&!dates.end)label=t('notes.from')+' '+dates.start;
+  if(!dates.start&&dates.end)label=t('notes.to')+' '+dates.end;
   const filtered=!!(tag||label);
-  const active=[tag,label,noteSort==='oldest'?'Oldest first':''].filter(Boolean).join(' · ');
-  filterStatus.textContent=active;filterStatus.title=active;filterStatus.hidden=!active;
-  filterToggle.title=active?'Filter notes: '+active:'Filter notes';
+  const sortLabel=noteSort==='oldest'?t('notes.oldest'):'';
+  showTag(tag,t('notes.clearTag')+' '+tag);
+  showDate(label,t('notes.clearDate')+' · '+label);
+  showOrder(sortLabel,sortLabel+' → '+t('notes.newest'));
+  const active=[tag,label,sortLabel].filter(Boolean).join(' · ');
+  filterDescription.textContent=active;filterStatus.hidden=!active;
+  filterToggle.title=active?t('notes.filter')+': '+active:t('notes.filter');
   heading.toggleAttribute('data-filtered',!!active);
   allNotes.setAttribute('aria-pressed',String(!filtered));
   heading.querySelector('[data-all-check]').hidden=filtered;
@@ -422,7 +461,7 @@ export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraf
   }
  }
  const editIntents=new Map();
- const inline=createInlineCardEditor({getIdentity:identity,getRecord:record,storage:()=>storage,editMedia:()=>host.editMedia,noteToolsHost:mac&&host.editMedia?host:null,liveFormatting:true,sourceToggle:!mac,iconSave:mac,multiple:mac,icon,escape:esc,onChange:()=>render(),onDiscard:forgetEdit,onSaved:applyEdit,saveRecord:async(id,{text,expectedVersion})=>{
+ const inline=createInlineCardEditor({getIdentity:identity,getRecord:record,storage:()=>storage,editMedia:()=>host.editMedia,noteToolsHost:host.editMedia?host:null,liveFormatting:true,sourceToggle:!mac,iconSave:true,multiple:true,icon,escape:esc,onChange:()=>render(),onDiscard:forgetEdit,onSaved:applyEdit,saveRecord:async(id,{text,expectedVersion})=>{
   const signature=JSON.stringify([id,text,expectedVersion]);if(!editIntents.has(signature))editIntents.set(signature,crypto.randomUUID());
   if(host.saveLocalEdit){
    const value=await host.saveLocalEdit(id,{text,expectedVersion,receipt:editIntents.get(signature)});
@@ -506,7 +545,7 @@ export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraf
    const source=preview||original,recovery=thumbnailRecovery.get(source);
    if(photos.length===1)portrait=recovery?.portrait===true;
    const responsive=preview&&columns===1&&!recovery?.src
-    ?`srcset="${esc(imagePreviewURL(original,480))} 480w, ${esc(preview)} 960w" sizes="${mac?'(max-width: 760px) 92vw, 650px':'(max-width: 540px) 80vw, 460px'}"`:'';
+    ?`srcset="${esc(imagePreviewURL(original,480))} 480w, ${esc(preview)} 960w" sizes="(max-width: 760px) 92vw, 650px"`:'';
    const remaining=index===visibleCount-1?photos.length-visibleCount:0;
    const label=remaining?`Open photo ${index+1} of ${photos.length}, ${remaining} more photos`
     :photos.length===1?`Open photo: ${filename}`:`Open photo ${index+1} of ${photos.length}: ${filename}`;
@@ -721,7 +760,7 @@ export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraf
   if(finalTranscript)voicePreviews.delete(note.id);
   const provisional=!finalTranscript&&(note.captureVoicePreview||voicePreviews.get(note.id));
   const caption=provisional?`<section class="voice-transcript capture-voice-preview" aria-label="Live transcript preview"><small>Live preview</small><div>${esc(provisional)}</div></section>`:'';
-  const link=mac&&!editing&&!derivedRecordBody(note)&&standaloneNoteURL(preview.text||'');
+  const link=!editing&&!derivedRecordBody(note)&&standaloneNoteURL(preview.text||'');
   const writing=editing?'':`${derivedRecordBody(note)?'<small>Derived transcript</small>':''}${link?desktopNoteLink(link):desktopMarkdown(preview.text,{id:note.id,tags:note.tags||[]})}${caption}${voiceRecordMarkup(note,{matchLocalOriginals:true})}${pendingMedia}`;
   const details=editing?'':`${hasDraft?'<button type="button" class="text-button" data-resume-inline-edit="'+id+'">Resume edit</button>':''}${libraryMarkup(note)}${workMarkup(note)}`;
   const canSwipe = !editing && !note.pendingSync && Number.isSafeInteger(note.version) && note.version > 0
@@ -877,7 +916,7 @@ export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraf
    updateSearchContext(state);
    scopeLabel.textContent=state.tag?'Notes tagged '+state.tag:'';
    root.querySelector('[data-note-cache]').hidden=!state.cached;
-   updateDates();
+   updateFilterStatus();
    clear.hidden=!state.tag;
    if(!wasAwaiting){clearTimeout(loadingTimer);loadingTimer=null;showInitialLoading=false;}
    if(!showInitialLoading&&!loadingTimer)loadingTimer=setTimeout(()=>{loadingTimer=null;showInitialLoading=true;render();},180);
@@ -933,7 +972,7 @@ export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraf
   }
   scopeLabel.textContent=tagLabel||'';
   root.querySelector('[data-note-cache]').hidden=!state.cached;
-  updateDates();
+  updateFilterStatus();
   positionFilters();
   clear.hidden=!state.tag;
   viewNewNote.hidden=!viewNewNoteID;
@@ -1131,14 +1170,17 @@ export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraf
   if(mac&&document.activeElement!==search)search.focus();
   rememberSearchOpener(opener);
  };
- filters.querySelector('[aria-label="Note order"]').onchange=event=>{
-  noteSort=event.target.value;updateDates();closeFilters(true);void openFilters();
- };
+ function applyOrder(value){
+  clearTimeout(searchTimer);
+  order.value=noteSort=value;
+  updateFilterStatus();closeFilters(true);void openFilters();
+ }
+ order.onchange=()=>applyOrder(order.value);
  function applyDates(start,end){
   if(start&&end&&start>end){dateError.textContent='Choose an end date on or after the start date.';dateError.hidden=false;dateForm.elements.end.focus();positionFilters();return;}
   closeFilters(true);
   if(dates.start===start&&dates.end===end)return;
-  clearTimeout(searchTimer);dates={start,end};updateDates();void openFilters();
+  clearTimeout(searchTimer);dates={start,end};updateFilterStatus();void openFilters();
  }
  dateForm.onsubmit=event=>{
   event.preventDefault();applyDates(dateForm.elements.start.value,dateForm.elements.end.value);
@@ -1147,7 +1189,7 @@ export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraf
  allNotes.onclick=()=>{
   closeFilters(true);
   if(!dates.start&&!dates.end&&!feed.summary().tag)return;
-  clearTimeout(searchTimer);dates={start:'',end:''};updateDates();onTagScope(null);void openFilters('');
+  clearTimeout(searchTimer);dates={start:'',end:''};updateFilterStatus();onTagScope(null);void openFilters('');
  };
  ask.onclick=async()=>{
   const q=searchQuery;
@@ -1161,13 +1203,11 @@ export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraf
   if(!current())return;
   clearTimeout(searchTimer);
   onTagScope(tag);
-  await openFilters(tag);
+  await openFilters(tag||'');
  };
  clear.onclick=()=>{
   closeFilters(true);
-  clearTimeout(searchTimer);
-  onTagScope(null);
-  void openFilters('');
+  void selectTag(null);
  };
  /** The Notes item means every note, so it returns from any tag, date or keyword scope. */
  const clearScope=()=>{
@@ -1176,7 +1216,7 @@ export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraf
   const {tag,query}=feed.summary();
   if(!tag&&!query&&!search.value&&!dates.start&&!dates.end)return false;
   clearSearchInput();searchOrigin=null;
-  dates={start:'',end:''};updateDates();
+  dates={start:'',end:''};updateFilterStatus();
   onTagScope(null);
   void openFilters('');
   return true;
@@ -1254,7 +1294,7 @@ export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraf
  });
  root.addEventListener('click',handleDraftAction);
  function editAtSelection(note,point){
-  const body=mac&&list.querySelector('[data-record="'+CSS.escape(note.id)+'"] .record-body');
+  const body=list.querySelector('[data-record="'+CSS.escape(note.id)+'"] .record-body');
   let anchor;
   if(body){
    const selection=document.getSelection();
@@ -1296,7 +1336,7 @@ export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraf
   if(card){card.scrollIntoView({block:'nearest'});card.focus({preventScroll:true});render();return;}
   if(!note.pendingSync){onOriginal(source(note));render();return;}
   clearSearchInput();
-  dates={start:'',end:''};updateDates();
+  dates={start:'',end:''};updateFilterStatus();
   onTagScope(null);
   const opening=openFilters('');
   list.querySelector('[data-record="'+CSS.escape(id)+'"]')?.scrollIntoView({block:'nearest'});
@@ -1360,6 +1400,7 @@ export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraf
   placeRecords:()=>current()?feed.snapshot().records:[],
   setLanguage(translate){
    t=translate;
+   updateFilterStatus();
    updateSearchContext(feed.summary());
    if(list.querySelector('.no-records'))render();
   },

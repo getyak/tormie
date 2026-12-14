@@ -1,3 +1,4 @@
+import { LibraryPages } from './library-pages.mjs';
 import { createHmac, randomBytes, randomUUID } from 'node:crypto';
 import { setImmediate } from 'node:timers/promises';
 import { fail } from './store.mjs';
@@ -131,6 +132,7 @@ export class Library {
     Object.assign(this, { store, db:store.db, organize, types, clock, privacy });
     this.active = new Map();
     store.transaction(() => createSchema(this.db));
+    this.pages = new LibraryPages(store);
     this.cursorKey = this.db.prepare('SELECT key FROM library_cursor_key').get().key;
   }
 

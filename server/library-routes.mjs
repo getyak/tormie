@@ -1,3 +1,4 @@
+import { pageTools } from '../packages/knowledge/page-tools.mjs';
 import { fail, validateID } from './store.mjs';
 import { libraryReadScopes, libraryWriteScopes, librarySearchInput, libraryRecallInput, libraryChangeInput, libraryReadInput } from '../packages/knowledge/library-tools.mjs';
 
@@ -25,6 +26,26 @@ export async function libraryRoute(library, request, response, context) {
   const read = async schema => parse(schema, await data(request, 16000));
   const ownerView = session.kind === 'session';
 
+  if (path === '/library/pages/access') {
+    sessionOnly(session);
+    if (method==='GET') return send(200,{mode:library.pages.access(user)});
+    if (method==='POST') {
+      const input=await data(request,1024);
+      requireLive();
+      return send(200,{mode:library.pages.access(user,input.mode)});
+    }
+  }
+  if (method==='POST' && path.startsWith('/library/pages/')) {
+    const tool=pageTools.find(t=>path==='/library/pages/'+t.action);
+    if(!tool)fail(404,'not_found','Page action not found.');
+    tool.scopes.forEach(value=>scope(session,value));
+    const input=await data(request,12_001_024);
+    requireLive();
+    return send(200,library.pages.execute(user,tool,input,{
+      actor:ownerView?'owner':'api',key:tool.readOnly?undefined:requireKey(key(request)),
+      full:ownerView && url.searchParams.get('full')==='1'
+    }));
+  }
   if (path === '/library/settings') {
     sessionOnly(session);
     if (method === 'GET') return send(200, library.settingsView(user));

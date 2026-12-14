@@ -73,7 +73,7 @@ for(const engine of [chromium,webkit]){
   assert.deepEqual(posts,[]);
  });
 
- test(`${engine.name()}: shortcuts open chat directly and switch its responder without unmounting the draft`,async t=>{
+ test(`${engine.name()}: a device shortcut opens chat directly and the responder picker preserves the draft`,async t=>{
   const f=await fixture(t,engine);await f.ready();
   f.app.agents.create(f.user.id,{name:'Synthetic acceptance Agent'},randomUUID());
   const contact=(name,kind,enabled=true)=>({id:randomUUID(),name,kind,revision:1,enabled,busy:false});
@@ -83,10 +83,9 @@ for(const engine of [chromium,webkit]){
   await f.page.reload();await f.ready();
   const sidebar=f.page.locator('[data-desktop-contacts]');
   const pi=sidebar.getByRole('button',{name:/^Pi Synthetic Mac/});
-  const tormie=sidebar.getByRole('button',{name:'Tormie Your account',exact:true});
   await pi.waitFor();
-  assert.equal(await tormie.count(),1);
-  assert.equal(await sidebar.getByRole('button').count(),2);
+  assert.equal(await sidebar.getByRole('button').count(),1,'only the remote device needs a shortcut');
+  assert.equal(await f.page.locator('#sidebar-nav-conversation').count(),1);
   assert.equal(await pi.locator('img').evaluate(image=>image.complete&&image.naturalWidth>0),true);
   const primary=f.app.agents.sharedConversation(f.user.id);
   f.app.store.insertMessage(f.user.id,{conversation_id:primary.id,text:'What did I want to revisit this week?'});
@@ -100,7 +99,7 @@ for(const engine of [chromium,webkit]){
   await composer.fill('Synthetic shortcut draft');
   await composer.evaluate(node=>window.shortcutComposer=node);
   const remainingReads=routes.length;
-  await tormie.click();
+  await conversation.getByRole('combobox',{name:'Choose responder'}).selectOption('tormie');
   await conversation.getByRole('heading',{name:'With Tormie',exact:true}).waitFor();
   assert.equal(await composer.evaluate(node=>node===window.shortcutComposer),true);
   assert.equal(await composer.inputValue(),'Synthetic shortcut draft');
@@ -117,7 +116,7 @@ for(const engine of [chromium,webkit]){
    await f.page.screenshot({path:join(process.env.TORMIE_AGENT_EVIDENCE_DIR,'webkit-agent-settings.png')});
  });
 
- test(`${engine.name()}: a newer Agent shortcut wins over a delayed directory navigation`,async t=>{
+ test(`${engine.name()}: a newer Chat shortcut wins over a delayed directory navigation`,async t=>{
   const f=await fixture(t,engine);await f.ready();
   const {page,user,origin}=f;
   const title='Synthetic topic for navigation race';
@@ -127,7 +126,7 @@ for(const engine of [chromium,webkit]){
   assert.equal(response.status(),201);
   const {conversation:topic}=await response.json();
   f.app.store.insertMessage(user.id,{conversation_id:topic.id,text:'Synthetic topic history'});
-  const shortcut=page.locator('[data-desktop-agent="tormie"]');
+  const shortcut=page.locator('#sidebar-nav-conversation');
   await shortcut.click();
   const main=page.getByRole('heading',{name:'With Tormie',exact:true});
   const composer=page.locator('.conversation-composer textarea');
@@ -233,6 +232,7 @@ for(const engine of [chromium,webkit]){
 
  test(`${engine.name()}: Notes shortcut leaves the existing note discussion draft focused`,async t=>{
   const f=await fixture(t,engine);await f.ready();const {page}=f;
+  await page.locator('[data-capture-rest]').click();
   const capture=page.getByRole('textbox',{name:'New record',exact:true});
   await capture.fill('Synthetic retained Notes draft.');
   const card=page.locator('[data-record]').first();await card.hover();
@@ -438,7 +438,7 @@ for(const engine of [chromium,webkit]){
   assert.equal(await f.page.evaluate(()=>window.inspectorOutcome),'ignored');assert.equal(await f.page.locator('[data-workspace-kind=settings]').count(),1);assert.equal(await f.page.locator('[data-workspace-error]').count(),0);await f.page.evaluate(()=>window.workspace.retire());
  });
  test(`${engine.name()}: Unicode originals and unsent drafts stay intact across repeated navigation`,async t=>{
-  const f=await fixture(t,engine);await f.ready();const capture=f.page.getByRole('textbox',{name:'New record',exact:true});const draft='Synthetic unsent 中文 😀 café';await capture.fill(draft);
+  const f=await fixture(t,engine);await f.ready();await f.page.locator('[data-capture-rest]').click();const capture=f.page.getByRole('textbox',{name:'New record',exact:true});const draft='Synthetic unsent 中文 😀 café';await capture.fill(draft);
   for(let i=0;i<3;i++){await agent(f.page);await f.page.locator('#sidebar-nav-records').click();await capture.waitFor();assert.equal(await capture.innerText(),draft);}
   const bodies=await f.page.locator('[data-record-text],.record-body').allTextContents();assert.ok(bodies.some(text=>text.includes(f.text)));
   assert.equal(await f.page.locator('body').evaluate(node=>node.textContent.includes('\uFFFD')),false);
@@ -561,4 +561,81 @@ test('Mac Chat can inspect, correct and forget the Memory cited by a reply witho
  const panel=page.locator('.discussion-inspection');
  await panel.getByText(item.text,{exact:true}).waitFor();
  await panel.getByText('Synthetic reply about writing.',{exact:true}).waitFor();
+});
+
+test('Web Notes shares one writer and saves attachments and location on the same card',async t=>{
+ const {page,app,user,text,ready}=await fixture(t,chromium);
+ await ready();
+ const rest=page.locator('[data-capture-rest]');
+ const writer=page.locator('#captureForm');
+ assert.ok(await rest.isVisible());
+ assert.equal(await writer.isVisible(),false);
+ assert.equal(await page.locator('[data-desktop-references]').isVisible(),false);
+ await page.locator('[data-mac-compose]').click();
+ const input=writer.getByRole('textbox',{name:'New record',exact:true});
+ await input.fill('Synthetic independent draft');
+ await page.getByRole('button',{name:'Close editor',exact:true}).click();
+ await rest.getByText('Synthetic independent draft').waitFor();
+ await rest.click();
+ assert.equal(await input.innerText(),'Synthetic independent draft');
+ const card=page.locator('.note-card').first();
+ const id=await card.getAttribute('data-record');
+ await card.locator('.record-body').dblclick();
+ const edit=card.locator('[data-inline-editor]');
+ await edit.getByRole('button',{name:'Add location'}).click();
+ const place=edit.getByLabel('Place name or address',{exact:true});
+ await place.fill('Synthetic pier');
+ await place.press('Enter');
+ await edit.locator('[data-place-edit]').getByText('Synthetic pier').waitFor();
+ await edit.getByLabel('Choose original files',{exact:true}).setInputFiles({
+  name:'synthetic.txt',mimeType:'text/plain',buffer:Buffer.from('Synthetic bytes'),
+ });
+ await edit.getByText('Draft kept on this device · not sent.',{exact:true}).waitFor();
+ await edit.getByRole('button',{name:'Save changes'}).click();
+ await card.locator('.record-body').waitFor();
+ const {record:saved}=app.store.getRecord(user.id,id);
+ assert.equal(saved.version,2);
+ assert.equal(saved.text,text);
+ assert.equal(saved.assets[0].filename,'synthetic.txt');
+ assert.equal(saved.meta.capture_context.place_text,'Synthetic pier');
+ assert.equal(await input.innerText(),'Synthetic independent draft');
+ await page.reload();
+ await page.locator('[data-record="'+id+'"]').getByText('Synthetic pier',{exact:true}).waitFor();
+ assert.equal((await input.innerText()).trim(),'Synthetic independent draft');
+});
+
+test('Web inline transcription waits for the saved edit and only requests the selected audio',async t=>{
+ const {page,app,user,ready}=await fixture(t,chromium);
+ await ready();
+ const card=page.locator('.note-card').first();
+ const id=await card.getAttribute('data-record');
+ const admissions=[];
+ await page.route('**/api/v1/records/*/transcription',route=>{
+  const {record}=app.store.getRecord(user.id,id);
+  admissions.push({body:route.request().postDataJSON(),record});
+  return route.fulfill({json:{record,job:{id:randomUUID()}}});
+ });
+ await card.locator('.record-body').dblclick();
+ const edit=card.locator('[data-inline-editor]');
+ const audio=Buffer.alloc(1644);
+ audio.write('RIFF');audio.writeUInt32LE(audio.length-8,4);audio.write('WAVEfmt ',8);
+ audio.writeUInt32LE(16,16);audio.writeUInt16LE(1,20);audio.writeUInt16LE(1,22);
+ audio.writeUInt32LE(8000,24);audio.writeUInt32LE(16000,28);audio.writeUInt16LE(2,32);
+ audio.writeUInt16LE(16,34);audio.write('data',36);audio.writeUInt32LE(audio.length-44,40);
+ await edit.getByLabel('Choose original files',{exact:true}).setInputFiles([
+  {name:'silent.wav',mimeType:'audio/wav',buffer:audio},
+  {name:'selected.wav',mimeType:'audio/wav',buffer:Buffer.concat([audio.subarray(0,-1),Buffer.from([1])])},
+ ]);
+ const row=edit.locator('.capture-audio-draft').last();
+ await row.getByRole('button',{name:'Audio options'}).click();
+ await row.getByRole('button',{name:'Transcribe after saving'}).click();
+ await edit.locator('[data-transcription-requested]').waitFor();
+ assert.equal(admissions.length,0);
+ await edit.getByRole('button',{name:'Save changes'}).click();
+ await card.locator('.record-body').waitFor();
+ assert.equal(admissions.length,1);
+ const [{body,record}]=admissions;
+ assert.equal(record.version,2);
+ assert.equal(record.assets.length,2);
+ assert.deepEqual(body,{expected_version:2,asset_ids:[record.assets.find(asset=>asset.filename==='selected.wav').id]});
 });

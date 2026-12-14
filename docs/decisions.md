@@ -4,7 +4,11 @@
 
 The owner requested removal of cumulative tool, turn and duration ceilings. The [implementation record](agent-execution-limits-2026-12-14.md) supersedes the December 13 continuation limits. Keep authorization, source validation, cancellation, bounded individual payloads and explicit review for unresolved external effects.
 
-## 2026-12-14 — Projects in Library
+## 2026-12-14 — Remove Projects from Web and Mac
+
+The owner retired the standalone project board on both desktop clients. This supersedes the earlier Library navigation decision below. Open old `?view=spaces` links in Library, showing Spaces when supported and Collections otherwise. The sidebar shows only pinned Spaces below the divider. Create a space from Library. Keep existing project records and the legacy service API for other clients.
+
+## 2026-12-14 — Projects in Library (superseded)
 
 Web and Mac open project boards within Library. Remove the separate Spaces menu item and route existing `?view=spaces` links to Library → Projects. Preserve board identities, original versions, status history and the separate opt-in for project organization. Library search still covers films, people and books.
 

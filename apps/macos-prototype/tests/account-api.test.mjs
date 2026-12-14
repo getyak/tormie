@@ -236,3 +236,28 @@ test('memory history and item corrections stay pinned to the signed-in Mac accou
  await assert.rejects(handleAccountAPI({...f,path,method:'PATCH',body:{...body,user_id:id}}));
  assert.equal(f.calls.length,2);
 });
+
+test('Library Pages bridge preserves revisions and rejects extra authority and unsupported actions', async () => {
+ const f=fixture(),method='POST';
+ const path='/library/pages/';
+ const headers={'idempotency-key':'synthetic-pages'};
+ const body={id,expected_revision:1,title:'Synthetic walk'};
+ await handleAccountAPI({...f,method,path:path+'update',body,headers});
+ assert.deepEqual(f.calls[0],{path:'library/pages/update',options:{method,body,receipt:'synthetic-pages',chatTools:false},epoch:7});
+ await handleAccountAPI({...f,method,path:path+'read?full=1',body:{id}});
+ await handleAccountAPI({...f,method,path:path+'state',body:{id,expected_revision:2,expected_state_revision:0,state_json:'{}'},headers});
+ for(const endpoint of ['update?full=1','read?full=all','execute','publish']){
+   await assert.rejects(handleAccountAPI({...f,method,path:path+endpoint,body}));
+ }
+ await assert.rejects(handleAccountAPI({...f,method,path:path+'create',body:{user_id:id}}));
+ assert.equal(f.calls.length,3);
+});
+
+test('Mac no longer forwards legacy project board requests',async()=>{
+ const f=fixture();
+ for(const [method,path] of [['GET','/panels'],['POST','/panels'],['PUT','/panels/settings'],
+  ['GET','/panels/'+id],['POST','/panels/'+id+'/items'],['PATCH','/panels/'+id+'/items/'+id]]){
+  await assert.rejects(handleAccountAPI({...f,path,method}),{status:404});
+ }
+ assert.equal(f.calls.length,0);
+});

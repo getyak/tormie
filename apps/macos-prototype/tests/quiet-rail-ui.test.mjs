@@ -79,6 +79,7 @@ test('Mac Notes opens with an unfocused writer and individually framed cards',as
   await page.locator('[data-capture-ready]').waitFor({state:'attached'});
   const editor=page.getByRole('textbox',{name:'New record',exact:true});
   assert.equal(await editor.isVisible(),false);
+  assert.equal(await page.locator('.feed-heading [data-mac-compose]').count(),0);
   assert.equal(await page.locator('[data-capture-save]').isEnabled(),false);
   const cards=page.getByRole('region',{name:'Saved notes'}).locator('.records-list > .record');
   await cards.nth(1).waitFor();
@@ -185,37 +186,28 @@ test('Mac Notes uses one card frame in the feed, search, tags, editing and local
   assert.deepEqual(errors,[]);
 });
 
-test('Mac sidebar destinations follow dark appearance and Library Projects keeps its columns together',async t=>{
+test('Mac sidebar destinations follow dark appearance and ignore the legacy board capability',async t=>{
   const {page,errors}=await fixture(t,webkit,{signedIn:true,desktop:true,native:true,openCapture:false,
     capabilities:{shared_library:true,spaces_panel:true,note_places:true}});
   await page.setViewportSize({width:1160,height:720});
   await page.emulateMedia({colorScheme:'dark',reducedMotion:'reduce'});
-  const panel={title:'Synthetic field experiments',id:'field',kind:'board'};
   const responses={
     'library/search':{entities:[{name:'Synthetic field guide',id:'guide',type:'book'}],entries:[],next_cursor:null},
     places:{places:[],unlocated:[]},
-    panels:{panels:[panel],settings:{enabled:false,supported:false}},
-    'panels/field':{panel,items:[{id:'first',title:'Record the footbridge',sources:[],history:[],status:'working'}]},
   };
   for(const [path,json] of Object.entries(responses))await page.route('**/api/shared/'+path,route=>route.fulfill({json}));
-  for(const [route,selector] of [['library','.library-entity'],['places','.places-query'],['library','.panel-item']]){
+  for(const [route,selector] of [['library','.library-entity'],['places','.places-query'],['library','.library-entity']]){
     if(route==='places'){
       await page.locator('#sidebar-more-toggle').click();
       await page.getByRole('menuitem',{name:'Places',exact:true}).click();
     }else await page.locator('#sidebar-nav-library').click();
-    if(selector==='.panel-item')await page.getByRole('button',{name:'Projects',exact:true}).click();
     const surface=page.locator(selector).first();
     await surface.waitFor();
     assert.equal(await surface.evaluate(node=>getComputedStyle(node).colorScheme),'dark',route);
     assert.equal(await surface.evaluate(node=>getComputedStyle(node).backgroundColor==='rgb(255, 255, 255)'),false,route);
   }
-  for(const [width,rows] of [[1160,1],[700,2],[390,4]]){
-    await page.setViewportSize({width,height:720});
-    const tops=await page.locator('.panel-column').evaluateAll(nodes=>nodes.map(node=>node.offsetTop));
-    assert.equal(tops.length,4);
-    assert.equal(new Set(tops).size,rows);
-    assert.ok(await page.locator('.desktop-panels').evaluate(node=>node.scrollWidth<=node.clientWidth));
-  }
+  assert.equal(await page.locator('.library-destinations summary,.desktop-panels,[data-library-action=projects]').count(),0);
+  assert.ok(await page.getByRole('button',{name:'Library settings'}).isVisible());
   assert.deepEqual(errors,[]);
 });
 
@@ -247,7 +239,7 @@ test('native account capture keeps the full toolbar reachable in a compact windo
   assert.equal(await capture.getByRole('button',{name:'Save',exact:true}).isEnabled(),true);
   await page.getByRole('button',{name:'Close editor',exact:true}).click();
   await editor.waitFor({state:'hidden'});
-  await page.getByRole('button',{name:'New note',exact:true}).click();
+  await page.locator('[data-capture-rest]').click();
   assert.equal(await editor.innerText(),'A synthetic draft that stays in place.');
   assert.deepEqual(errors,[]);
 });
@@ -279,7 +271,7 @@ test('the Mac editor cross discards the active recording and preserves the typed
   await capture.getByRole('button',{name:'Finish recording',exact:true}).waitFor();
   await page.getByRole('button',{name:'Close editor',exact:true}).click();
   await editor.waitFor({state:'hidden'});
-  await page.getByRole('button',{name:'New note',exact:true}).click();
+  await page.locator('[data-capture-rest]').click();
   assert.equal(await editor.innerText(),'Synthetic draft beside the microphone.');
   assert.equal(await capture.locator('.capture-audio-draft').count(),0);
   assert.ok(await page.evaluate(()=>window.syntheticMicrophoneStops)>0);

@@ -62,6 +62,28 @@
   background:var(--sidebar);
   border-inline-end:1px solid var(--hairline);
 }
+/* The browser already owns its window chrome. Keep the toggle above the
+   scrolling navigation, including when only the icon rail is visible. */
+#application.common-desktop-root .shell[data-sidebar-mode=desktop] > .sidebar {
+  grid-template-rows:auto minmax(0,1fr) auto;
+  padding-top:8px;
+  row-gap:8px;
+}
+#application.common-desktop-root .desktop-app-titlebar {
+  background:transparent;
+  border:0;
+  padding-inline:8px;
+}
+#application.common-desktop-root .sidebar > .desktop-app-titlebar {
+  padding-inline:3px;
+  height:38px;
+  gap:0;
+}
+#application.common-desktop-root .desktop-app-titlebar .titlebar-drag { display:none; }
+#application.common-desktop-root [data-sidebar-state=rail] .desktop-app-titlebar { justify-content:center; }
+#application.common-desktop-root:has(> .shell[data-sidebar-mode=drawer] .records-pane:not([hidden])) > .desktop-app-titlebar {
+  background:var(--mac-notes-canvas);
+}
 :is(#app,#application).common-desktop-root .shell[data-sidebar-mode=drawer][data-sidebar-state=open] > .sidebar,
 :is(#app,#application).common-desktop-root .shell[data-sidebar-state=peek] > .sidebar { z-index:50; }
 :is(#app,#application).common-desktop-root .shell[data-sidebar-mode=drawer][data-sidebar-state=open] > .sidebar-scrim {
@@ -70,7 +92,7 @@
   animation:desktop-scrim-in 150ms ease-out;
 }
 :is(#app,#application).common-desktop-root .sidebar-title { color:var(--secondary); }
-:is(#app,#application).common-desktop-root [data-desktop-navigation] { display:grid; gap:3px; }
+:is(#app,#application).common-desktop-root [data-desktop-navigation] { display:grid; gap:2px; }
 :is(#app,#application).common-desktop-root [data-desktop-navigation] > button,
 :is(#app,#application).common-desktop-root .desktop-more > summary {
   display:flex;
@@ -1286,7 +1308,50 @@
 .desktop-feed-title { display:flex; align-items:center; gap:5px; padding:4px 0; border:0; background:none; color:var(--ink); cursor:pointer; }
 .desktop-feed-title > svg { color:var(--secondary); flex:none; }
 .desktop-feed-title[aria-expanded=true] > svg { transform:rotate(180deg); }
-.desktop-filter-status { min-width:0; max-width:14rem; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; font-size:12px; color:var(--accent); }
+.desktop-filter-status {
+  display:flex; flex-wrap:wrap; align-items:center; gap:6px;
+  min-width:0; color:var(--accent); font-size:12px;
+}
+.desktop-filter-chip:not([hidden]) {
+  display:inline-grid; grid-template-columns:auto minmax(0,1fr) auto; align-items:center; gap:5px; min-width:0; max-width:100%;
+  height:26px; padding:0 9px 0 7px; border-radius:8px;
+  color:inherit; font:inherit; font-weight:500; line-height:1.25; white-space:nowrap;
+  font-variant-numeric:tabular-nums; cursor:pointer;
+  border:1px solid color-mix(in srgb,currentColor 10%,transparent);
+  background:color-mix(in srgb,currentColor 6%,transparent);
+  transition:background-color 120ms ease,border-color 120ms ease;
+}
+.desktop-filter-chip :is([data-filter-tag],[data-filter-date],[data-filter-order]) {
+  overflow:hidden; text-overflow:ellipsis;
+}
+.desktop-filter-chip [data-filter-tag] { max-width:12rem; }
+.desktop-filter-chip :is(.filter-symbol,.filter-remove) {
+  display:grid; place-items:center; flex:none; width:14px; height:14px;
+}
+.desktop-filter-chip svg { width:14px; height:14px; }
+.desktop-filter-chip .filter-symbol { opacity:.8; font-size:15px; line-height:1; }
+.desktop-filter-chip:is(:hover,:focus-visible) {
+  border-color:color-mix(in srgb,currentColor 20%,transparent);
+  background:color-mix(in srgb,currentColor 12%,transparent);
+}
+.desktop-filter-chip:active { background:color-mix(in srgb,currentColor 18%,transparent); }
+@media (hover:hover) and (pointer:fine) and (not (any-pointer:coarse)) {
+  .desktop-filter-chip:not([hidden]) { grid-template-columns:auto minmax(0,1fr); }
+  .desktop-filter-chip :is(.filter-symbol,.filter-remove) { grid-area:1 / 1; }
+  .desktop-filter-chip .filter-remove { opacity:0; }
+  .desktop-filter-chip:is(:hover,:focus-visible) .filter-symbol { opacity:0; }
+  .desktop-filter-chip:is(:hover,:focus-visible) .filter-remove { opacity:1; }
+}
+@media (any-pointer:coarse) {
+  .desktop-filter-chip:not([hidden]) { height:34px; }
+}
+@container note-column (max-width:640px) {
+  :is(#app,#application).common-desktop-root .feed-heading:has(.desktop-filter-status:not([hidden])) {
+    flex-wrap:wrap; row-gap:5px;
+  }
+  .desktop-note-heading:has(.desktop-filter-status:not([hidden])) { display:contents; }
+  .desktop-filter-status { order:1; flex-basis:100%; }
+}
 .desktop-note-filters {
   position:fixed;
   inset:auto;
@@ -1330,7 +1395,6 @@
 .desktop-note-cache { margin:0 0 8px; color:var(--secondary); font-size:12px; }
 @media (max-width:600px) {
   .desktop-note-heading { flex:0 1 47%; gap:5px; }
-  .desktop-filter-status { max-width:6rem; font-size:11px; }
   .desktop-feed-title { min-height:36px; }
   .desktop-note-filters :is(button,input) { min-height:40px; }
 }
@@ -1385,3 +1449,97 @@
 :is(#app,#application).common-desktop-root .desktop-writing-ai[aria-expanded="true"] { background:var(--desktop-hover); }
 :is(#app,#application).common-desktop-root .desktop-notes-tools > [data-desktop-drafts] { display:contents; }
 :is(#app,#application).common-desktop-root [data-desktop-drafts] .desktop-other-drafts > summary { display:none; }
+
+/* Keep destinations and their visibility controls independent. */
+#workspace-sidebar [data-desktop-navigation] [hidden] { display:none !important }
+#workspace-sidebar [data-sidebar-item] {
+ position:relative;
+ user-select:none;
+ -webkit-user-select:none;
+ cursor:grab;
+}
+#workspace-sidebar [data-sidebar-item]::after {
+ content:"";
+ margin-inline-start:auto;
+ width:10px;
+ height:15px;
+ background:radial-gradient(circle,currentColor 1px,transparent 1.4px) 0 0/5px 5px;
+ opacity:0;
+}
+.shell:not([data-sidebar-state=rail]) #workspace-sidebar [data-sidebar-item]:is(:hover,:focus-visible)::after { opacity:.52 }
+.shell[data-sidebar-state=rail] #workspace-sidebar [data-sidebar-item]::after { display:none }
+#workspace-sidebar [data-moving] {
+ z-index:1; cursor:grabbing; opacity:.9;
+ background:var(--mac-paper,Canvas); box-shadow:0 2px 10px #0002;
+}
+#workspace-sidebar [data-drop]::before {
+ content:""; position:absolute; z-index:2; inset-inline:4px; height:2px; border-radius:2px;
+ background:#408c6c;
+}
+#workspace-sidebar [data-drop=before]::before { top:-2px }
+#workspace-sidebar [data-drop=after]::before { bottom:-2px }
+#workspace-sidebar .note-month { position:relative; border-bottom:0 }
+#workspace-sidebar .month-title strong {
+ cursor:grab; user-select:none; -webkit-user-select:none;
+}
+#workspace-sidebar .note-month:focus-visible { outline:2px solid var(--desktop-focus); outline-offset:2px }
+#workspace-sidebar [data-desktop-tag-directory]:empty { display:none }
+#sidebar-nav-tags > span::after {
+ content:""; display:inline-block; width:5px; height:5px; margin-inline-start:8px;
+ border:solid currentColor; border-width:0 1.5px 1.5px 0; opacity:.7;
+ vertical-align:middle; transform:translateY(-1px) rotate(-45deg);
+}
+#sidebar-nav-tags[aria-expanded=true] > span::after { transform:translateY(-2px) rotate(45deg) }
+#workspace-sidebar #desktop-more-menu { gap:1px; padding:6px; grid-auto-rows:max-content }
+#desktop-more-menu :is([data-choice],.sidebar-menu-heading) { display:flex; align-items:center; gap:2px }
+#workspace-sidebar #desktop-more-menu [data-more-route] {
+ flex:1; min-width:0; justify-content:start; gap:10px; min-height:32px; padding:5px 8px;
+}
+#desktop-more-menu [data-more-route] svg { color:var(--mac-secondary,var(--secondary)); flex:none }
+#workspace-sidebar #desktop-more-menu [data-pin] {
+ display:flex; align-items:center; justify-content:center; width:34px; min-height:32px;
+ padding:0; border:0; border-radius:6px; background:transparent; color:inherit;
+}
+#workspace-sidebar #desktop-more-menu [data-pin] i {
+ display:grid; place-items:center; width:15px; height:15px; border-radius:4px;
+ box-shadow:inset 0 0 0 1px color-mix(in srgb,currentColor 30%,transparent);
+}
+#desktop-more-menu [data-pin][aria-checked=false] svg { visibility:hidden }
+#workspace-sidebar #desktop-more-menu [aria-checked=true] i { background:#32745c; color:white; box-shadow:none }
+#workspace-sidebar #desktop-more-menu [data-pin]:hover { background:var(--desktop-hover) }
+#workspace-sidebar #desktop-more-menu .sidebar-menu-heading {
+ justify-content:space-between; padding:0 2px 5px 8px; margin-bottom:3px; border-bottom:1px solid var(--hairline);
+ font-size:12px; font-weight:600; color:var(--mac-secondary,var(--secondary));
+}
+#workspace-sidebar #desktop-more-menu [data-reset-sidebar] {
+ width:auto; font-size:12px; font-weight:500; min-height:27px; padding:4px 7px; color:inherit;
+}
+#desktop-more-menu .sidebar-calendar { border-top:1px solid var(--hairline); margin-top:4px; padding-top:4px }
+#workspace-sidebar #desktop-more-menu [data-pin=calendar] {
+ width:100%; gap:0; padding-inline:8px 9.5px; justify-content:space-between; font-size:13px;
+}
+#workspace-sidebar #desktop-more-menu [data-pin=calendar] span { display:inline; margin-inline-end:auto }
+#workspace-sidebar #desktop-more-menu [data-pin=calendar] > svg { color:var(--mac-secondary,var(--secondary)); margin-inline-end:10px }
+#workspace-sidebar #desktop-more-menu [data-pin] i svg { color:inherit; stroke-width:2.5 }
+#workspace-sidebar #desktop-more-menu [data-pin][aria-checked=true] i svg { color:white }
+#workspace-sidebar #desktop-more-menu [data-choice]:hover { background:var(--desktop-hover); border-radius:6px }
+#workspace-sidebar #desktop-more-menu [data-choice] [data-more-route]:hover { background:transparent }
+
+:is(#app,#application) #workspace-sidebar [data-desktop-navigation] > button.selected {
+ background:color-mix(in srgb,#489474 15%,transparent); color:var(--mac-ink,var(--ink));
+}
+:is(#app,#application) #workspace-sidebar [data-desktop-navigation] > button.selected > svg { color:light-dark(#276749,#8fd6b2) }
+
+/* Web workspace identity and controls share a single row. */
+#application.common-desktop-root .sidebar > .desktop-app-titlebar { justify-content:space-between; padding-inline:11px 2px; height:44px; }
+#application.common-desktop-root .sidebar-wordmark { font:700 23px/1.1 Georgia,"Times New Roman",serif; letter-spacing:-1px; color:#24352d; }
+#application.common-desktop-root [data-sidebar-state=rail] .sidebar > .desktop-app-titlebar { padding:0; justify-content:center; }
+#application.common-desktop-root [data-sidebar-state=rail] .sidebar-wordmark,
+#application.common-desktop-root > .desktop-app-titlebar .sidebar-wordmark { display:none; }
+#application.common-desktop-root .shell > .sidebar {
+  --sidebar:#fafbf9; --secondary:#414942; --hairline:#e6e9e4; --desktop-hover:#eef0ec;
+  --desktop-control-radius:10px; --accent-light:#e8ede6;
+}
+#application.common-desktop-root [data-desktop-navigation] > button,
+#application.common-desktop-root .desktop-more > summary { font-size:14px; min-height:39px; }
+#application.common-desktop-root [data-sidebar-state=rail] .space-link [data-space-id] { padding-inline:0; }

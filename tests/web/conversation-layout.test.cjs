@@ -81,6 +81,7 @@ async function fixture(t,engine,{enableAI=false,provider,providerTimeout=5000,ma
  }
  const capture=page.getByRole('textbox',{name:'New record',exact:true});
  if(needCapture){
+  await page.locator('[data-capture-rest]').click();
   await page.locator('[data-capture-ready][data-editor-ready=true]').waitFor().catch(async error=>{throw Error(error.message+'\nSynthetic page: '+await page.locator('body').innerText());});
   await capture.waitFor();
  }
@@ -289,7 +290,7 @@ for(const [engine,mac] of [[chromium,false],[webkit,true]]){
   app.store.updateRecord(user.id,records[0].id,{expected_version:1,text:'Synthetic architecture first note changed after the reply.'},randomUUID());
 
   const filters=page.getByRole('dialog',{name:'Filter notes',exact:true});
-  await page.getByRole('button',{name:mac?'Notes, filter notes':'Tormie, filter notes',exact:true}).click();
+  await page.getByRole('button',{name:'Notes, filter notes',exact:true}).click();
   await filters.getByRole('combobox',{name:'Note order'}).selectOption('oldest');
   await page.waitForFunction(id=>document.querySelector('#saved-notes [data-record]')?.dataset.record===id,records[0].id);
   await open();await links.nth(1).waitFor({state:'attached'});assert.deepEqual(await citations(),expected);await close();
@@ -652,7 +653,7 @@ for(const engine of [chromium,webkit]){
   }
   const out=resolve('.local/conversation-layout');await mkdir(out,{recursive:true});await page.screenshot({path:join(out,engine.name()+'-desktop.png')});
   await page.setViewportSize({width:390,height:760});await page.screenshot({path:join(out,engine.name()+'-mobile.png')});
-  await page.getByRole('button',{name:'Back to notes',exact:true}).click();await page.getByRole('textbox',{name:'New record',exact:true}).waitFor().catch(async error=>{throw Error(error.message+'\nSynthetic return: '+await page.locator('body').innerText());});
+  await page.getByRole('button',{name:'Back to notes',exact:true}).click();await page.locator('[data-mac-notes-capture]').waitFor().catch(async error=>{throw Error(error.message+'\nSynthetic return: '+await page.locator('body').innerText());});
  });
  test(`${engine.name()}: desktop chat has a framed transcript, clean bubbles and direct access to the latest message`,async t=>{
   const {page,app,user}=await fixture(t,engine,{enableAI:true});
@@ -695,7 +696,7 @@ test('switching from Notes to an Agent finishes recording before hiding its cont
  const {page,context,capture}=await fixture(t,chromium);await context.grantPermissions(['microphone']);await capture.fill('Synthetic recording caption');
  // Retention needs a real nonempty original, rather than incidental navigation latency.
  await page.evaluate(()=>{const Recorder=MediaRecorder;window.MediaRecorder=class extends Recorder{constructor(...args){super(...args);this.addEventListener('dataavailable',event=>{if(event.data?.size)window.syntheticVoiceHasData=true;});}};});
- await page.getByRole('button',{name:'Record audio',exact:true}).click();await page.getByRole('button',{name:'Finish recording',exact:true}).waitFor();
+ await page.getByRole('button',{name:'Record voice',exact:true}).click();await page.getByRole('button',{name:'Finish recording',exact:true}).waitFor();
  await page.waitForFunction(()=>window.syntheticVoiceHasData===true);
  await openAgent(page);await page.locator('#sidebar-nav-records').click();await capture.waitFor();
  assert.equal(await page.getByRole('button',{name:'Finish recording',exact:true}).count(),0);
@@ -708,7 +709,7 @@ test('a failed pending Notes write keeps its editor and navigation visible',asyn
  await page.evaluate(async()=>{const {WorkspaceDrafts}=await import('/workspace-drafts.mjs');const save=WorkspaceDrafts.prototype.save;WorkspaceDrafts.prototype.save=function(key,value){if(window.failCaptureWrite&&key.startsWith('desktop-capture-v1:')&&!key.endsWith(':media'))return Promise.reject(Error('Synthetic capture persistence failed'));return save.call(this,key,value);};window.failCaptureWrite=true;});
  await capture.fill('Synthetic text survives a failed transition');
  await page.getByText('This draft was not confirmed on this device. Keep the editor open.',{exact:true}).waitFor();
- await page.locator('[data-desktop-agent=tormie]').click();
+ await page.locator('#sidebar-nav-conversation').click();
  await page.locator('[data-desktop-status]').getByText('Synthetic capture persistence failed',{exact:true}).waitFor();
  assert.equal(await page.locator('.desktop-workspace-dialog').count(),0);
  assert.equal(await page.locator('#sidebar-nav-records').getAttribute('aria-current'),'page');
@@ -809,7 +810,7 @@ for(const engine of [chromium,webkit]){
    const box=await item.boundingBox();assert.ok(box.x>=60&&box.x+box.width<=1318&&box.y>=0&&box.y+box.height<=900);
    assert.equal(await item.evaluate(n=>document.elementFromPoint(n.getBoundingClientRect().x+10,n.getBoundingClientRect().y+10)?.closest('[role=menuitem]')===n),true);
   }
-  await page.locator('#sidebar-more-toggle').press('ArrowDown');assert.equal(await page.getByRole('menuitem',{name:'Write a note',exact:true}).evaluate(n=>n===document.activeElement),true);
+  await page.locator('#sidebar-more-toggle').press('ArrowDown');assert.equal(await page.getByRole('menuitem',{name:'Notes',exact:true}).evaluate(n=>n===document.activeElement),true);
   await page.keyboard.press('Escape');await menu.waitFor({state:'hidden'});
   assert.equal(await page.locator('#sidebar-more-toggle').getAttribute('aria-expanded'),'false');
   await page.locator('#sidebar-nav-conversation').click();await page.getByRole('heading',{name:'With Tormie',exact:true}).waitFor();await page.locator('#sidebar-more-toggle').click();await menu.waitFor();const settings=page.getByRole('menuitem',{name:'Settings',exact:true});assert.equal(await settings.evaluate(n=>document.elementFromPoint(n.getBoundingClientRect().x+10,n.getBoundingClientRect().y+10)?.closest('[role=menuitem]')===n),true,'menu remains above the conversation page');await settings.click();await page.getByRole('dialog',{name:'Settings',exact:true}).waitFor();

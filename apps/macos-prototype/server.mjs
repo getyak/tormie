@@ -1234,7 +1234,9 @@ const server = http.createServer(async (req, res) => {
   if (!origin || hostHeader !== new URL(origin).host) { res.writeHead(403); res.end('Local access only.'); return; }
   const requestURL = new URL(req.url, origin); const path = requestURL.pathname;
   res.setHeader('Cache-Control', 'no-store'); res.setHeader('X-Content-Type-Options', 'nosniff'); res.setHeader('Referrer-Policy', 'no-referrer');
-  res.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://tiles.openfreemap.org; media-src 'self' blob:; connect-src 'self' https://tiles.openfreemap.org; worker-src 'self'; frame-ancestors 'none'; base-uri 'none'");
+  const nonce=path==='/' ? randomBytes(24).toString('base64') : null;
+  const scripts=nonce ? "'self' 'nonce-"+nonce+"'" : "'self'";
+  res.setHeader('Content-Security-Policy', "default-src 'self'; script-src "+scripts+"; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://tiles.openfreemap.org; media-src 'self' blob:; connect-src 'self' https://tiles.openfreemap.org; worker-src 'self'; frame-ancestors 'none'; base-uri 'none'");
   if (path === '/internal/tools' && req.method === 'POST') {
     try {
       const token = String(req.headers.authorization || '').replace(/^Bearer /, '');
@@ -1306,7 +1308,7 @@ const server = http.createServer(async (req, res) => {
         }
       }
       const chunks=[];let size=0;const binary=!String(req.headers['content-type']||'').startsWith('application/json');
-      const maximum=binary?32*1024*1024:2*1024*1024;
+      const maximum=binary?32*1024*1024:path.startsWith('/api/shared/library/pages/')?12_001_024:2*1024*1024;
       for await(const chunk of req){size+=chunk.length;if(size>maximum)throw error('This account request is too large.',413);chunks.push(chunk);}
       let input;if(size){if(binary)input=Buffer.concat(chunks);else{try{input=JSON.parse(Buffer.concat(chunks).toString('utf8'));}catch{throw error('This account request could not be read.');}}}
       const headers=Object.fromEntries(['content-type','x-filename','x-content-sha256','idempotency-key','x-tormie-chat-tools'].filter(name=>req.headers[name]!==undefined).map(name=>[name,req.headers[name]]));
@@ -1415,6 +1417,15 @@ const server = http.createServer(async (req, res) => {
       }
       if (path === '/wave.png') { const asset = existsSync(join(here, 'web/wave.png')) ? join(here, 'web/wave.png') : join(here, '../../design/assets/tormie/wave.png'); res.writeHead(200, { 'Content-Type': 'image/png' }); res.end(readFileSync(asset)); return; }
       if (!files[path]) throw error('Not found.', 404);
+      if(path==='/'){
+        // srcdoc inherits the workspace policy. Only reviewed inline scripts
+        // in sandboxed Library frames receive this per-document nonce.
+        const html=readFileSync(join(here,'web','index.html'),'utf8')
+          .replace('<script type="module" src="/app.mjs"',`<script nonce="${nonce}" type="module" src="/app.mjs"`);
+        res.writeHead(200,{'Content-Type':'text/html; charset=utf-8'});
+        res.end(html);
+        return;
+      }
       res.writeHead(200, { 'Content-Type': path.endsWith('.css') ? 'text/css' : path.endsWith('.mjs') ? 'text/javascript' : 'text/html' }); res.end(readFileSync(join(here, 'web', files[path])));
     }
   } catch (failure) { if (!res.headersSent) res.writeHead(failure.status || 500, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: failure.status ? failure.message : 'This action could not finish. Your original records are still saved.', ...(failure.code ? {code:failure.code}:{}), ...(expected===account.workspaceKey&&requestEpoch===account.epoch&&requestStore===store&&failure.asset ? {asset:failure.asset}:{}) })); }

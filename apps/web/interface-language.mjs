@@ -73,7 +73,16 @@ export function mountLanguage(root,host,current,signal,refreshCapture){
    if(node.hasAttribute('title'))node.title=text;
   }
   for(const route of ['notes','conversation','library','tags','plugins','capture','drafts','references','agent','places','spaces','settings','trash','local','local-notes'])
-   control('#workspace-sidebar [data-desktop-navigation] [data-desktop-route="'+route+'"]','nav.'+route,':scope > span');
+  {
+   control('[data-sidebar-item="'+route+'"]','nav.'+route,':scope > span');
+   control('[data-more-route="'+route+'"]','nav.'+route,':scope > span');
+   control('[data-pin="'+route+'"]','nav.'+route);
+  }
+  control('[data-pin="calendar"]','nav.calendar','span');
+  for(const [selector,id] of [['[data-sidebar-heading]','nav.visibility'],['[data-reset-sidebar]','nav.reset']]){
+   const node=root.querySelector(selector);
+   if(node)node.textContent=t(id);
+  }
   control('#sidebar-more-toggle','nav.more','span');
   control('#desktop-more-menu','nav.more');
   control('[data-web-support]','nav.support','span');
@@ -82,8 +91,6 @@ export function mountLanguage(root,host,current,signal,refreshCapture){
   const hidden=account?.querySelector('.sr-only');
   if(hidden)hidden.textContent=t('nav.open');
   control('[data-mac-compose]','notes.new','span');
-  const compose=root.querySelector('[data-mac-compose]');
-  if(compose)compose.title=t('notes.new')+' (⌘N)';
   control('[data-writing-ai]','notes.ask','span');
   const search=root.querySelector('.desktop-notes-search input');
   if(search){
@@ -94,7 +101,7 @@ export function mountLanguage(root,host,current,signal,refreshCapture){
   control('[data-clear-search]','notes.clear');
   const toggle=root.querySelector('[data-note-filter-toggle]');
   if(toggle){
-   const title=host.source==='macos'?t('nav.notes'):'Tormie';
+   const title=t('nav.notes');
    toggle.querySelector('.wordmark').textContent=title;
    toggle.setAttribute('aria-label',title+(lang==='en'?', filter notes':' · '+t('notes.filter')));
   }
