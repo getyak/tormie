@@ -161,7 +161,11 @@ export function createNavigation({nav,host,mac,tags,identity,month,signal,curren
   if(!drag||event.pointerId!==drag.id)return;
   const {source,target,after}=drag;
   if(drag.cancelled||source.hasAttribute('data-moving')){
-   const suppress=e=>{e.preventDefault();e.stopImmediatePropagation();};
+   // A drop may emit no click. Do not consume a subsequent keyboard activation.
+   const suppress=e=>{
+    if(e.detail===0 || (e.pointerId!=null && e.pointerId!==event.pointerId))return;
+    e.preventDefault();e.stopImmediatePropagation();
+   };
    nav.addEventListener('click',suppress,{capture:true,once:true,signal});
    setTimeout(()=>nav.removeEventListener('click',suppress,true),0);
   }

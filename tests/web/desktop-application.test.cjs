@@ -2129,7 +2129,9 @@ test('sidebar choices survive reload, drag without navigating, and reset even wh
  await month.press('Alt+ArrowDown');
  assert.ok((await month.boundingBox()).y>(await notes.boundingBox()).y);
  await more.press('ArrowDown');
+ await page.locator('[data-choice="notes"] [data-more-route]:focus').waitFor();
  await page.keyboard.press('ArrowRight');
+ await page.locator('[data-pin="notes"]:focus').waitFor();
  await page.keyboard.press('Space');
  assert.equal(await pin('notes').getAttribute('aria-checked'),'false');
  await page.keyboard.press('ArrowLeft');
