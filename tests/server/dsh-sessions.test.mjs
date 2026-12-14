@@ -120,3 +120,49 @@ test('isolated inputs never resume ordinary DSH sessions',()=>{
     {writing_draft:'Synthetic draft'},{conversation_mode:'feedback'},{execution_engine:'legacy'}])
     assert.equal(nativeConversation({...chat,...mode}),false);
 });
+
+test('goal review reuses identical material only after authorization',async()=>{
+  const {newGoal,review}=await import('../../server/dsh-goals.mjs');
+  const {fingerprint}=await import('../../server/run-progress.mjs');
+  const goal=newGoal(),material='Synthetic draft';
+  goal.reviews=[{},{},{status:'complete',digest:fingerprint(material),findings:'verified'}];
+  const options={goal,material,authorize(){}};
+  assert.equal((await review(options)).findings,'verified');
+  await assert.rejects(review({...options,authorize:()=>{throw Error('revoked');}}),/revoked/);
+});
+
+test('public goal activity is bounded and does not disclose saved progress',async()=>{
+  const {newGoal,record,goalView}=await import('../../server/dsh-goals.mjs');
+  const goal=newGoal();
+  const privateData='synthetic hidden value';
+  Object.assign(goal,{question:{text:privateData},draft:privateData,answers:[privateData],reviews:[{findings:privateData}]});
+  for(let i=0;i<80;i++)record(goal,'plan_updated');
+  const view=goalView(goal,'running');
+  assert.equal(view.events.length,64);
+  assert.equal(view.state,'waiting_for_answer');
+  assert.equal(goalView(goal,'cancelled').state,'cancelled');
+  assert.equal(JSON.stringify(view).includes(privateData),false);
+});
+
+test('goal timeout renews on progress, only stops stalled attempts, and closes cleanly',async t=>{
+  const {goalTimeout}=await import('../../server/dsh-goals.mjs');
+  const formerDeadline=300000;
+  t.mock.timers.enable({apis:['setTimeout']});
+  const stalled=new AbortController(),busy=new AbortController(),done=new AbortController();
+  const first=goalTimeout(stalled,45000),second=goalTimeout(busy,45000),third=goalTimeout(done,45000);
+  third.close();
+  third.progress();
+  t.mock.timers.tick(30000);
+  first.progress();second.progress();
+  t.mock.timers.tick(30000);
+  assert.equal(stalled.signal.aborted,false);
+  for(let elapsed=60000;elapsed<formerDeadline*4;elapsed+=30000){
+    assert.equal(busy.signal.aborted,false);
+    second.progress();
+    t.mock.timers.tick(30000);
+  }
+  assert.equal(stalled.signal.reason,'timeout');
+  assert.equal(busy.signal.aborted,false);
+  assert.equal(done.signal.aborted,false);
+  first.close();second.close();
+});

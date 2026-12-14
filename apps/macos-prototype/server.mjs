@@ -376,7 +376,7 @@ function admitRemoteChat(task,agent,ownerStore,epoch){
 function scopedRemoteRPC(rpc,thread,ownerStore,broker){
   const task=ownerStore.data.runs.findLast(run=>run.threadId===thread.id)?.remoteChat;
   const run=ownerStore.data.runs.findLast(item=>item.threadId===thread.id);
-  return task?.agent_id?new RemoteChatTools({rpc,broker:broker||createRemoteChatBroker({account,store:ownerStore,epoch:account.epoch,task}),deadlineAt:task.deadline_at??Infinity,
+  return task?.agent_id?new RemoteChatTools({rpc,broker:broker||createRemoteChatBroker({account,store:ownerStore,epoch:account.epoch,task}),
     onFailure:code=>{run.failureCode??=code;},
     onApprovalWait:async()=>{executionSlots.suspend(run.id);run.executionSuspended=true;run.status='awaiting_approval';publish(ownerStore);},
     onApprovalResume:async receipt=>{const signal=receipt.signal??slotControllers.get(run.id)?.signal;await executionSlots.resume(run.id,{signal});if(store!==ownerStore||run.status==='cancel_requested'||run.status==='interrupted')throw error('This invocation stopped before its review could resume.',409);run.executionSuspended=false;run.status='running';publish(ownerStore);}}):rpc;
@@ -528,6 +528,7 @@ async function execute(run, ownerStore) {
     revokers.set(run.id, revoke);
     const finish = failure => { if (settled) return; settled = true; revokers.delete(run.id); clearTimeout(timeout); off(); failure ? rejectRun(failure) : resolveRun(); };
     const off = rpc.on(event => {
+      if(['message_update','tool_execution_start','tool_execution_end','agent_progress'].includes(event.type))timeout.refresh();
       if (event.type === 'agent_start') { run.status = run.status === 'cancel_requested' ? 'cancel_requested' : 'running'; publish(ownerStore); }
       if (event.type === 'message_update' && event.assistantMessageEvent?.type === 'text_delta') {
         if(stageReply)stagedText+=event.assistantMessageEvent.delta;

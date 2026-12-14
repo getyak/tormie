@@ -45,6 +45,10 @@ test('a pending optional guide leaves restored records and the durable outbox us
     await held.waiting;
     await route.fulfill({ status: 503, json: { error: { message: 'Synthetic optional guide unavailable.' } } }).catch(() => {});
   });
+  // Seed IndexedDB in a same-origin document without a running outbox.
+  // Otherwise the previous page can deliver the record before reload.
+  await page.route(page.url(), route => route.fulfill({ contentType: 'text/html', body: '<!doctype html>' }), { times: 1 });
+  await page.reload();
   const queued = await page.evaluate(async user => {
     const { Outbox } = await import('/outbox.mjs');
     const id = crypto.randomUUID();

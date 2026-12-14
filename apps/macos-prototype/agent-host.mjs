@@ -95,7 +95,13 @@ export class AgentHost {
         if(!this.current(store,epoch))return;
         this.registered=registration;this.lastHeartbeat=this.now();this.fingerprint=fingerprint;
       }else if(this.now()-this.lastHeartbeat>=15000||fingerprint!==this.fingerprint||Object.values(store.data.agentTaskReceipts).some(x=>!x.acknowledged)){
-        heartbeat=await request('/'+hostID+'/heartbeat',metadata);
+        const leases=Object.entries(store.data.agentTaskReceipts)
+          .filter(([,receipt])=>receipt.transport==='chat'&&!receipt.acknowledged&&!receipt.result &&
+            store.data.runs.some(run=>run.id===receipt.runId&&active.has(run.status)))
+          .map(([id,receipt])=>({id,lease_id:receipt.lease_id}));
+        heartbeat=await request('/'+hostID+'/heartbeat',this.renewable===registration&&leases.length
+          ?{...metadata,chat_leases:leases}:metadata);
+        this.renewable=heartbeat?.renewable_chats?registration:null;
         if(!this.current(store,epoch))return;
         this.lastHeartbeat=this.now();this.fingerprint=fingerprint;
       }

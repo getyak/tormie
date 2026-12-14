@@ -70,7 +70,9 @@ export class RemoteAgentTools{
    if(!context.row.runtime_id){this.store.db.prepare('UPDATE remote_chat_tasks SET runtime_id=? WHERE id=? AND runtime_id IS NULL').run(payload.runtime_id,id);context.row.runtime_id=payload.runtime_id;}
   }else if(context.row.runtime_id)fail(409,'remote_runtime_mismatch','This task requires its original live runtime.');
   if(Object.keys(payload).some(key=>key!=='runtime_id'&&!fields.includes(key)))fail(400,'invalid_remote_tool','Use the exact scoped tool request fields.');
-  this.evidence(context);return context;
+  this.evidence(context);
+  this.remoteChat.renew(user,hostID,[{id,lease_id:payload.lease_id}]);
+  return context;
  }
  evidence(context){
   const {row,grant,input}=context,payload=JSON.parse(row.payload),refs=references([payload.sources,...(payload.history||[]).map(message=>message.sources||[]),input.conversation_record_sources||[]]);
@@ -94,7 +96,6 @@ export class RemoteAgentTools{
   const unique=new Map();for(const ref of refs){const previous=unique.get(identity(ref));if(!previous||ref.quote.length>previous.quote.length)unique.set(identity(ref),ref);}
   const dependencies=new Map(unique);
   for(const ref of readDependencies){const key=identity(ref);if(!dependencies.has(key))dependencies.set(key,ref);}
-  if(dependencies.size>100)fail(413,'remote_evidence_limit','This turn reached its exact-source budget. Start a new bounded question.');
   for(const ref of dependencies.values()){const checked=this.store.validateSources(row.user_id,[ref])[0];if(ref.source_hash&&checked.source_hash!==ref.source_hash)fail(409,'source_hash_mismatch','The inspected source version changed.');}
   const authorizationRefs=[...dependencies.values()];
   this.runs.requireAllowed(input,authorizationRefs,input.conversation_sources);
@@ -133,7 +134,6 @@ export class RemoteAgentTools{
   if((readNames.has(payload.name)&&!this.builtinAllowed(context,'tormie-cards',payload.name))||(payload.name==='tormie_agents_list'&&grant.capability_manifest)||!readNames.has(payload.name)&&payload.name!=='tormie_agents_list')fail(403,'remote_tool_denied','This remote conversation has no authority for that action.');
   const hash=sha(JSON.stringify(canonical({name:payload.name,arguments:payload.arguments}))),prior=this.store.db.prepare('SELECT * FROM remote_agent_tool_calls WHERE user_id=? AND task_id=? AND call_id=?').get(user,id,payload.call_id);
   if(prior){if(prior.input_hash!==hash)fail(409,'remote_tool_call_conflict','This call identity already belongs to different arguments.');if(prior.status!=='complete')fail(409,'remote_tool_call_uncertain','This call did not produce a reusable confirmed result.');return {result:JSON.parse(prior.result),evidence_refs:this.evidence(context).refs.slice(0,20).map(({quote,...ref})=>ref)};}
-  if(this.store.db.prepare('SELECT count(*) n FROM remote_agent_tool_calls WHERE user_id=? AND task_id=?').get(user,id).n>=12)fail(429,'remote_tool_limit','This conversation reached its bounded tool-call limit.');
   if(payload.name==='tormie_agents_list'&&Object.keys(payload.arguments).length)fail(400,'invalid_remote_tool','Agent discovery takes no arguments.');
   const policy=payload.name==='tormie_agents_list'?null:this.cardTools.toolPolicy(user,row.agent_id,payload.name,grant);
   if(readNames.has(payload.name))this.runs.requireAllowed(context.input,this.cardTools.retainedSources(user,payload.arguments),context.input.conversation_sources);
@@ -153,7 +153,6 @@ export class RemoteAgentTools{
   if(!this.connectionManagement||context.grant.capability_manifest?.mode==='none')fail(403,'remote_tool_denied','Connection setup is unavailable for this conversation.');
   const hash=sha(JSON.stringify(canonical({name:payload.name,arguments:payload.arguments}))),prior=this.store.db.prepare('SELECT * FROM remote_agent_tool_calls WHERE user_id=? AND task_id=? AND call_id=?').get(user,id,payload.call_id);
   if(prior){if(prior.input_hash!==hash)fail(409,'remote_tool_call_conflict','This call identity belongs to different arguments.');if(prior.status!=='complete')fail(409,'remote_tool_call_uncertain','Inspect the saved request before retrying.');return {status:'complete',result:JSON.parse(prior.result)};}
-  if(this.store.db.prepare('SELECT count(*) n FROM remote_agent_tool_calls WHERE user_id=? AND task_id=?').get(user,id).n>=12)fail(429,'remote_tool_limit','This conversation reached its bounded tool-call limit.');
   this.store.db.prepare("INSERT INTO remote_agent_tool_calls(user_id,task_id,call_id,name,input_hash,status,result,created_at) VALUES(?,?,?,?,?,'executing',NULL,?)").run(user,id,payload.call_id,payload.name,hash,new Date().toISOString());
   try{
    const result=await this.connectionManagement.invokeTool({user,agent:context.row.agent_id,name:payload.name,arguments:payload.arguments,key:'remote:'+id+':'+payload.call_id,session_hash:context.input.tool_session_hash,origin:context.input.tool_origin});
@@ -290,7 +289,6 @@ export class RemoteAgentTools{
    if(prior.status==='denied')return {status:'complete',result:{denied:true,dispatched:false},evidence_refs:[]};
    fail(409,'remote_tool_call_uncertain','This call has no reusable confirmed outcome. Inspect it before another request.');
   }
-  if(this.store.db.prepare('SELECT count(*) n FROM remote_agent_tool_calls WHERE user_id=? AND task_id=?').get(user,id).n>=12)fail(429,'remote_tool_limit','This conversation reached its tool-call limit.');
   this.store.db.prepare("INSERT INTO remote_agent_tool_calls(user_id,task_id,call_id,name,input_hash,status,result,created_at,connection_id) VALUES(?,?,?,?,?,'executing',NULL,?,?)").run(user,id,payload.call_id,payload.name,hash,new Date().toISOString(),tool?.connection_id||null);
   try{
    let result;

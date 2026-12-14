@@ -203,7 +203,7 @@ function createPhotoViewer({root,host,current,onInspect,onPreviewReady}){
  }};
 }
 
-export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraftRoot=()=>null,host,onDiscuss=()=>{},onAskAI=()=>{},onReference=onDiscuss,onOriginal=()=>{},onDismissSearch=()=>false,onRelated=()=>{},onShare=()=>{},onLibrary=()=>{},onEditPlaces=()=>{},onAnnotate=()=>{},onReminder=()=>{},onWork=()=>{},onTagScope=()=>{},onError=()=>{}}){
+export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraftRoot=()=>null,host,onDiscuss=()=>{},onAskAI=()=>{},onReference=onDiscuss,onOriginal=()=>{},onDismissSearch=()=>false,onRelated=()=>{},onShare=()=>{},onLibrary=()=>{},onEditPlaces=()=>{},onAnnotate=()=>{},onReminder=()=>{},onWork=()=>{},onMonthChange=()=>{},onTagScope=()=>{},onError=()=>{}}){
  let {t}=presentation(host.getIdentity());
  const voicePreviews = new Map();
  function rememberVoicePreview(id,text){
@@ -858,6 +858,7 @@ export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraf
  function render(snapshot){
   if(!current())return;if(composing){pendingRender=true;return;}
   const state=snapshot ?? feed.view();
+  onMonthChange(state,dates);
   const scope=desktopScopeKey(state),position=readingPosition();
   const changed=renderedScope!==scope;
   if(changed&&renderedScope!==null){
@@ -1401,7 +1402,13 @@ export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraf
    if(newCapture?.id===id){newCapture=null;newNoteID=null;viewNewNoteID=null;}
    recoveredRecords.delete(id);voicePreviews.delete(id);feed.remove(id);
   },restored:()=>feed.refresh(),snapshot:()=>feed.snapshot(),
-  searchScope:()=>({query:searchQuery,tag:feed.summary().tag,...captureRange()}),
+  jumpToRecord(id){
+   reveal(id);
+   const card=list.querySelector('[data-record="'+CSS.escape(id)+'"]');
+   card?.scrollIntoView({block:'center'});
+   card?.focus({preventScroll:true});
+  },
+  applyDates,searchScope:()=>({query:searchQuery,tag:feed.summary().tag,...captureRange()}),
   dispose(){
    globalThis.CSS?.highlights?.delete(SEARCH_HIGHLIGHT);
    clearReferenceSwipe();swipeEvents.abort();

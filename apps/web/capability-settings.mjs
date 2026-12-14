@@ -1,6 +1,7 @@
+import {parseSkillProject,skillProjects,skillExamples} from './skill-projects.mjs';
 import {escapeHTML as esc} from './api.mjs';
 import {icon} from './desktop-icons.mjs';
-import {authorizationActions,connectionStates,pluginCatalogMarkup,pluginDetailsMarkup,pluginMark} from './plugin-catalog.mjs';
+import {authorizationActions,connectionStates,pluginCatalogMarkup,pluginDetailsMarkup,pluginMark,starterDirectory} from './plugin-catalog.mjs';
 
 const list=value=>Array.isArray(value)?value:[];
 const empty=()=>({connections:[],skills:[],links:[]});
@@ -12,17 +13,27 @@ const setupControlAttributes=['data-tool','data-auto','data-skill','data-skill-v
 const safePath=path=>typeof path==='string'&&path.length<=240&&!/[:%\\\x00-\x1f\x7f]/.test(path)&&path.split('/').every(part=>part&&part!=='.'&&part!=='..');
 const privateContent=text=>/\b(?:sk-(?:proj-)?[A-Za-z0-9_-]{16,}|Bearer\s+[A-Za-z0-9._~-]{16,})|(?:api[_-]?key|access[_-]?token|password|secret)\s*[:=]\s*["']?[^\s"']{12,}|\/(?:Users|home)\/[^\s/]+\/|[A-Z]:\\Users\\/i.test(text);
 
+  const skillMarks=new Map([
+   ['Decision Journal',['fern','M5 4h14v16H5z M8 4v16 M11 11l2 2 4-5']],
+   ['Enrich Note',['blue','M5 4h9v4 M5 4v16h14v-6 M8 9h3 M8 13h4 M8 17h8 M18 4q0 5 4 5-4 0-4 5 0-5-4-5 4 0 4-5']],
+   ['Audio to Action',['clay','M3 10v4 M7 6v12 M11 3v14 M15 7v4 M19 9v2 M14 17l2 2 5-6']],
+   ['Transcript Polisher',['iris','M4 5h16 M4 10h12 M4 15h7 M4 20h5 M13 20l1-3 6-6 2 2-6 6z']],
+   ['Clarity',['blue','M12 3Q11 11 4 12q7 1 8 9 1-8 8-9-7-1-8-9 M18 3v5 M15.5 5.5h5']],
+   ['Writer',['fern','M4 20l6-1L20 9q3-7-5-5L6 14z M3 21l12-12 M12 12V7 M10 14h5']]
+  ]);
+
 /** One account-bound setup surface shared by Web and the Mac host. */
-export function createCapabilitySettings({request,getIdentity=()=>true,getServiceOrigin=()=>getIdentity()?.origin||location.origin,onChanged=()=>{},manageLocal,openExternal,root}){
+export function createCapabilitySettings({request,getIdentity=()=>true,getServiceOrigin=()=>getIdentity()?.origin||location.origin,onChanged=()=>{},manageLocal,openExternal,root,pluginPreview={}}){
  let dialog,owner,library,workspace,target='workspace',selection,mode='custom',draft=empty(),busy=false,ready=false,revision=0,notice='',tab='connections',generation=0,disposed=false,watcher,conflict=false,editor=newEditor(),inspecting,preview,migrationReview;
  let linkImport=null,linkImportUrl='',linkImportLabel='',linkImportName='';
  let directory=null,accountConnections=[],directoryError='',pendingAuthorization=null,appQuery='',appFilter='all',appDetail=null,advancedOpen=false,reviewedApp=false;
  let authorizationTimer,authorizationCheck=null;
+ let localProject=null,previewApps=null,directoryRead=0;
  let referenceDraft={label:'',url:''};
- const expandedSections=new Set();
+ const expandedSections=new Set(),downloadKeys=new Map();
  const launchExternal=openExternal??(url=>window.open(url,'_blank','noopener,noreferrer'));
  const drafts=new Map(),versions=new Map(),expandedConnections=new Set(),saveReviews=new Map();
- function clear(){generation++;clearAuthorization();clearInterval(watcher);watcher=null;drafts.clear();versions.clear();saveReviews.clear();expandedConnections.clear();expandedSections.clear();referenceDraft={label:'',url:''};inspecting=null;library=workspace=selection=null;draft=empty();editor=newEditor();preview=null;migrationReview=null;directory=null;accountConnections=[];directoryError='';authorizationCheck=null;appQuery='';appFilter='all';appDetail=null;advancedOpen=reviewedApp=false;linkImport=null;linkImportUrl='';linkImportLabel='';linkImportName='';ready=false;dialog?.close?.();dialog?.remove();dialog=null;}
+ function clear(){generation++;downloadKeys.clear();localProject=previewApps=null;clearAuthorization();clearInterval(watcher);watcher=null;drafts.clear();versions.clear();saveReviews.clear();expandedConnections.clear();expandedSections.clear();referenceDraft={label:'',url:''};inspecting=null;library=workspace=selection=null;draft=empty();editor=newEditor();preview=null;migrationReview=null;directory=null;accountConnections=[];directoryError='';authorizationCheck=null;appQuery='';appFilter='all';appDetail=null;advancedOpen=reviewedApp=false;linkImport=null;linkImportUrl='';linkImportLabel='';linkImportName='';ready=false;dialog?.close?.();dialog?.remove();dialog=null;}
  const current=()=>{const valid=!disposed&&owner===JSON.stringify(getIdentity())&&(root?dialog?.isConnected:dialog?.open);if(!valid&&dialog&&owner!==JSON.stringify(getIdentity()))clear();return valid;};
  const call=async(path,options={})=>{if(!current())throw Error('The account changed. Reopen settings.');const activeDialog=dialog,value=await request(path,options);if(dialog!==activeDialog||!current())throw Error('The account changed. Reopen settings.');return value;};
  function status(value){notice=value;const node=dialog?.querySelector('[role="status"]');if(node)node.textContent=value;}
@@ -46,7 +57,7 @@ export function createCapabilitySettings({request,getIdentity=()=>true,getServic
   }
   return {connections,skills:[...form.querySelectorAll('[data-skill]:checked')].map(input=>({id:input.dataset.skill,version:Number(form.querySelector('[data-skill-version="'+CSS.escape(input.dataset.skill)+'"]').value)})),links:list(draft.links)};
  }
- function remember(){for(const node of dialog?.querySelectorAll('[data-connection]')||[]){if(node.open)expandedConnections.add(node.dataset.connection);else expandedConnections.delete(node.dataset.connection);}if(dialog?.querySelector('#unified-access')){const before=JSON.stringify(draft);draft=readDraft();if(before!==JSON.stringify(draft))saveReviews.clear();drafts.set(target,{draft:structuredClone(draft),mode,revision});}rememberEditor();}
+ function remember(){for(const node of dialog?.querySelectorAll('[data-connection]')||[]){if(node.open)expandedConnections.add(node.dataset.connection);else expandedConnections.delete(node.dataset.connection);}if(ready&&dialog?.querySelector('#unified-access')){const before=JSON.stringify(draft);draft=readDraft();if(before!==JSON.stringify(draft))saveReviews.clear();drafts.set(target,{draft:structuredClone(draft),mode,revision});}rememberEditor();}
  async function hydrate(setup){
   for(const selected of list(setup.skills)){
    const key=selected.id+':'+selected.version,head=list(library.skills).find(skill=>skill.id===selected.id);
@@ -54,10 +65,10 @@ export function createCapabilitySettings({request,getIdentity=()=>true,getServic
    else if(!versions.has(key)){const result=await call('/skills/'+encodeURIComponent(selected.id)+'?version='+selected.version);if(result.skill?.id!==selected.id||result.skill.version!==selected.version)throw Error('The selected Skill version could not be verified.');versions.set(key,result.skill);}
   }
  }
- async function loadTarget(){
-  const stamp=++generation,requested=target;busy=true;ready=false;render();
+ async function loadTarget(initial){
+  const stamp=++generation,requested=target;busy=true;ready=false;if(!initial){inspecting=preview=null;render();}
   try{
-   const value=requested==='workspace'?workspace:await call('/agents/'+encodeURIComponent(requested)+'/capabilities');
+   const value=requested==='workspace'?workspace:initial||await call('/agents/'+encodeURIComponent(requested)+'/capabilities');
    if(stamp!==generation||!current())return;
    const saved=drafts.get(requested);selection=value;revision=saved?.revision??value.revision;mode=saved?.mode??(requested==='workspace'?'custom':value.mode);draft=structuredClone(saved?.draft??value.setup??empty());
    await hydrate(chosenSetup());if(stamp!==generation||!current())return;ready=true;notice='';conflict=false;
@@ -128,19 +139,34 @@ ${connection.error?`<p class="unified-warning">${esc(connection.error)}</p>`:''}
    ${details}
   </article>`;
  }
+ function skillSymbol(name){
+  const [tone,path]=skillMarks.get(name)||['fern','M12 6Q7 3 3 5v14q4-2 9 1 5-3 9-1V5q-4-2-9 1v14'];
+  return `<svg class="method-mark ${tone}" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round"><path d="${path}"/></svg>`;
+ }
  function skillMarkup(head,setup){
   const chosen=list(setup.skills).find(row=>row.id===head.id);
   const version=chosen?.version??head.version,skill=versions.get(head.id+':'+version)||head;
   const issues=skillIssues(skill,setup),expanded=inspecting===head.id,id=esc(head.id),name=esc(head.name);
-  const mark=`<span class="unified-app-mark" aria-hidden="true">${icon('book',20)}</span>`;
-  const content=`<label><input type="checkbox" aria-label="${name}" data-skill="${id}" ${chosen?'checked':''}>${name}</label>
-   ${skill.description?`<p>${esc(skill.description)}</p>`:''}
-   ${issues.length?'<span class="unified-library-attention">Needs setup</span>':''}`;
-  const action=`<button type="button" data-inspect-skill="${id}" aria-label="Details for ${name}" aria-expanded="${expanded}" title="Skill details">${icon('right',16)}</button>`;
+  const saved=list(selection?.setup?.skills).find(row=>row.id===head.id);
+  const pending=saved?.version!==chosen?.version;
+  const resolved=list(selection?.manifest?.skills).find(row=>row.id===head.id&&row.version===version);
+  if(chosen&&!pending&&resolved?.ready===false&&!issues.length)issues.push('Check the required connections for this Agent.');
+  const inherited=target!=='workspace'&&mode!=='custom';
+  let state=chosen?'Enabled':'Off';
+  if(pending)state=chosen?'Pending':'Pending off';
+  if(chosen&&issues.length)state='Needs setup';
+  if(!ready)state='Unknown';
+  const row=`<div class="method-row">
+   <button type="button" data-inspect-skill="${id}" aria-label="Details for ${name}" aria-expanded="${expanded}">
+    ${skillSymbol(head.name)}<span><strong>${name}</strong>${icon('right',14)}
+    ${skill.description?`<span class="method-description">${esc(skill.description)}</span>`:''}</span>
+   </button>
+   <label class="method-switch"><span id="skill-state-${id}">${state}</span><input type="checkbox" aria-describedby="skill-state-${id}" aria-label="${name}" data-skill="${id}" ${chosen?'checked':''} ${inherited?'disabled':''}></label>
+  </div>`;
   const options=[...new Set([version,head.version])].sort((a,b)=>a-b);
   const details=`<div class="unified-library-body" ${expanded?'':'hidden'}>
    <div class="unified-library-detail-controls">
-    <label class="unified-version">Version<select data-skill-version="${id}" aria-label="Skill version for ${name}">${options.map(value=>`<option value="${value}" ${value===version?'selected':''}>${value}${value===head.version?' · latest':''}</option>`).join('')}</select></label>
+    <label class="unified-version">Version<select data-skill-version="${id}" ${inherited?'disabled':''} aria-label="Skill version for ${name}">${options.map(value=>`<option value="${value}" ${value===version?'selected':''}>${value}${value===head.version?' · latest':''}</option>`).join('')}</select></label>
     <button type="button" data-edit-skill="${id}">Edit latest version</button>
    </div>
    ${expanded?`
@@ -150,14 +176,15 @@ ${connection.error?`<p class="unified-warning">${esc(connection.error)}</p>`:''}
     ${preview?.id===head.id?`<pre>${esc(preview.text)}</pre>${preview.more?'<p class="unified-meta">Bounded preview. The editor loads the complete resource.</p>':''}`:''}
    `:''}
   </div>`;
-  return libraryCard(mark,content,action,details);
+  return `<article class="method-item">${row}${details}</article>`;
  }
- function reviewMarkup(){
+ function reviewMarkup(changes){
   const affected=target==='workspace'
    ?list(library.agents).filter(agent=>agent.mode==='workspace')
    :list(library.agents).filter(agent=>agent.id===target);
   const usesMac=list(chosenSetup().connections).some(connection=>connection.allowHostLocal);
   return `<section class="unified-review" aria-label="Affected Agents">
+   ${changes.length?`<ul class="method-changes">${changes.map(text=>`<li>${text}</li>`).join('')}</ul>`:''}
    ${affected.length?`<ul>${affected.map(agent=>`<li>${esc(agent.name)}${agent.location==='mac'?' · Mac':''}</li>`).join('')}</ul>`:'<p>No Agents currently inherit workspace defaults.</p>'}
    <p class="unified-meta">Changes apply on the next send. Selected tools can share notes and service results with the Agent’s model.${usesMac?' Local tools need their Mac online.':''}</p>
   </section>`;
@@ -187,7 +214,7 @@ ${connection.error?`<p class="unified-warning">${esc(connection.error)}</p>`:''}
  }
  function disclosure(key,label,body,className=''){
   return `<details class="unified-disclosure ${className}" data-plugin-disclosure="${key}" ${expandedSections.has(key)?'open':''}>
-   <summary data-plugin-summary="${key}">${icon('right',14)} ${label}</summary><div class="unified-disclosure-content">${body}</div>
+   <summary data-plugin-summary="${key}">${icon(key==='skill-create'?'plus':'right',14)} ${label}</summary><div class="unified-disclosure-content">${body}</div>
   </details>`;
  }
  function setDisclosure(key,open){
@@ -217,9 +244,141 @@ ${connection.error?`<p class="unified-warning">${esc(connection.error)}</p>`:''}
   for(const value of editor.requires)if(!choices.some(choice=>JSON.stringify(choice.value)===JSON.stringify(value)))choices.push({value,label:'Unavailable dependency · '+JSON.stringify(value)});
   return `<details><summary>Required connections and tools</summary>${choices.map(choice=>`<label><input type="checkbox" data-dependency="${esc(JSON.stringify(choice.value))}" ${editor.requires.some(value=>JSON.stringify(value)===JSON.stringify(choice.value))?'checked':''}>${esc(choice.label)}</label>`).join('')}</details>`;
  }
+ function projects(){return localProject?[localProject,...skillProjects]:skillProjects;}
+ function projectMarkup(){
+  const saved=list(library?.skills);
+  return projects().map(({project,skills},index)=>{const local=localProject&&index===0;return `
+   <section class="skill-project">
+    <h3>${local?'Local file · '+esc(project):'Explore'}</h3><div class="method-grid">
+    ${skills.map((item,row)=>{
+     const key=index+'-'+row;
+     const matches=saved.filter(skill=>skill.name.toLowerCase()===item.name.toLowerCase());
+     const added=matches.some(skill=>skill.description===item.description&&skill.instructions===item.instructions&&!skill.requires?.length&&!skill.resources?.length);
+     if(added&&!local)return '';
+     const disabled=busy||!ready?'disabled':'';
+     const name=esc(item.name);
+     const content=skillSymbol(item.name)+`<span><strong>${name}</strong><span class="method-description">${esc(item.description)}</span>
+      ${matches.length&&!added?'<small>Same name in library · saves a separate copy</small>':''}</span>`;
+     return `<div class="skill-suggestion">
+      ${added?`<div class="skill-summary">${content}</div><small class="skill-added">In library</small>`:
+       `<button type="button" class="skill-summary" data-skill-template="${key}" aria-label="Review ${name}" ${disabled}>${content}</button>
+       ${local?item.source?`<a href="${esc(item.source)}" target="_blank" rel="noopener noreferrer">Source ↗</a>`:'':
+        `<button type="button" data-download-skill="${key}" aria-label="Download ${name}" title="Download to Installed" ${disabled}>${icon('download',18)}</button>`}`}
+     </div>`;
+    }).join('')}
+   </div></section>`}).join('');
+ }
+ async function loadProject(file){
+  if(!file||busy)return;
+  const stamp=generation;
+  try{
+   if(file.size>262144)throw Error('Choose a project file under 256 KB.');
+   const project=parseSkillProject(JSON.parse(await file.text()));
+   if(stamp!==generation||!current())return;
+   if(privateContent([project.project,...project.skills.flatMap(item=>[item.name,item.description,item.instructions])].join('\n')))throw Error('Remove credentials and local account paths first.');
+   remember();methodQuery='';localProject=project;notice='Local preview only. Review each Skill before saving.';render();
+  }catch(error){
+   if(stamp===generation&&current())status(error instanceof SyntaxError?'Choose a valid project JSON file.':error.message);
+  }
+ }
+ function showSkillReview(button,item){
+  if(busy||!ready||!current())return;
+  const review=document.createElement('dialog');
+  review.className='skill-reader';
+  review.setAttribute('aria-label',item.name);
+  const example=skillExamples.get(item.name);
+  const source=item.source?new URL(item.source).pathname.split('/').slice(1,3).join('/'):'';
+  const duplicate=library.skills.some(skill=>skill.name.toLowerCase()===item.name.toLowerCase());
+  review.innerHTML=`<header>${skillSymbol(item.name)}<div><h2>${esc(item.name)}</h2><p>${esc(item.description)}</p></div>
+    <button type="button" aria-label="Close review" data-dismiss>${icon('close',16)}</button></header>
+   <article tabindex="0">
+    ${example?`<div class="skill-example"><h3>Example input</h3><p>${esc(example[0])}</p>
+     <div><h3>Sample output</h3><p>${esc(example[1])}</p></div></div>`:''}
+    <details ${example?'':'open'}><summary>Full instructions</summary><p>${esc(item.instructions)}</p></details>
+    ${source?`<div class="skill-credit">Inspired by <a href="${esc(item.source)}" target="_blank" rel="noopener noreferrer">${esc(source)} ↗</a></div>`:''}
+   </article>
+   <footer><small>${duplicate?'Saves a separate copy. ':''}Off until you enable it.</small>
+    <button type="button" data-customize>Customize</button>
+    <button type="button" data-install>${icon('download',16)} Download</button></footer>`;
+  const close=()=>{review.close();review.remove();button.focus({preventScroll:true});};
+  review.onkeydown=event=>{if(event.key==='Escape')event.stopPropagation();};
+  review.onclick=event=>{
+   if(event.target!==review)return;
+   const rect=review.getBoundingClientRect();
+   if(event.clientX<rect.left||event.clientX>rect.right||event.clientY<rect.top||event.clientY>rect.bottom)close();
+  };
+  review.oncancel=event=>{event.preventDefault();close();};
+  review.querySelector('[data-dismiss]').onclick=close;
+  review.querySelector('[data-customize]').onclick=()=>{close();reviewTemplate(button);};
+  review.querySelector('[data-install]').onclick=()=>{close();void downloadSkill(button.parentElement.querySelector('[data-download-skill]'),item);};
+  dialog.append(review);
+  review.showModal();
+ }
+ async function downloadSkill(button,item){
+  if(busy||!ready||!current()||!button?.isConnected)return;
+  const active=dialog;
+  const {name,description,instructions}=item;
+  if(!downloadKeys.has(item))downloadKeys.set(item,crypto.randomUUID());
+  busy=true;
+  const actions=dialog.querySelectorAll('[data-download-skill],[data-skill-template]');
+  for(const action of actions)action.disabled=true;
+  button.setAttribute('aria-busy','true');
+  let saved;
+  try{
+   const {skill}=await call('/skills',{method:'POST',idempotencyKey:downloadKeys.get(item),
+    body:{name,description,instructions,requires:[],resources:[]}});
+   if(!skill?.id||skill.name!==name||skill.instructions!==instructions)throw Error('Download could not be verified. Refresh Skills to check.');
+   remember();
+   downloadKeys.delete(item);
+   if(!library.skills.some(row=>row.id===skill.id))library.skills.push(skill);
+   saved=skill;
+   notice=name+' installed. Turn it on when you’re ready.';
+  }catch(error){
+   if(dialog===active&&current()){
+    const message=document.createElement('small');
+    message.setAttribute('role','alert');
+    message.textContent=error.message||'Download failed. Try again.';
+    button.parentElement.querySelector('[role=alert]')?.remove();
+    button.parentElement.append(message);
+   }
+  }finally{
+   if(dialog===active&&current()){
+    busy=false;
+    for(const action of actions)action.disabled=false;
+    button.removeAttribute('aria-busy');
+    if(saved){
+     render();
+     const installed=dialog.querySelector('[data-inspect-skill="'+CSS.escape(saved.id)+'"]');
+     installed?.focus({preventScroll:true});
+     installed?.scrollIntoView({block:'nearest'});
+    }
+   }
+  }
+ }
+ function reviewTemplate(button,replace=false){
+  if(busy||!ready)return;
+  remember();
+  const [index,row]=button.dataset.skillTemplate.split('-').map(Number);
+  const {name,description,instructions}=projects()[index].skills[row];
+  if(!replace&&(editor.id||editor.name||editor.description||editor.instructions||editor.requires.length||editor.resources.length)){
+   dialog.querySelector('.skill-replace')?.remove();
+   const prompt=document.createElement('div');
+   prompt.className='skill-replace';
+   prompt.innerHTML='Replace the current unsaved draft? <button type="button">Keep draft</button> <button type="button">Replace draft</button>';
+   button.parentElement.append(prompt);
+   const [keep,accept]=prompt.querySelectorAll('button');
+   keep.onclick=()=>{prompt.remove();button.focus();};
+   accept.onclick=()=>reviewTemplate(button,true);
+   keep.focus();
+   return;
+  }
+  editor={...newEditor(),name,description,instructions};
+  setDisclosure('skill-create',true);setDisclosure('skill-extras',false);
+  notice='Review this draft before saving. Access stays unchanged.';render();
+  dialog.querySelector('#unified-skill-create textarea').focus();
+ }
  function skillForm(){
   const extras=disclosure('skill-extras','Package & dependencies',`
-   <label>Description<input name="description" value="${esc(editor.description)}" maxlength="1000"></label>
    <label>Package files<input name="files" type="file" multiple webkitdirectory></label>
    <p class="unified-meta">Choose a folder with SKILL.md and its text resources.</p>
    ${dependenciesMarkup()}
@@ -234,6 +393,7 @@ ${connection.error?`<p class="unified-warning">${esc(connection.error)}</p>`:''}
   return disclosure('skill-create',editor.id?'Edit '+esc(editor.name):'Add a shared Skill',`
    <form id="unified-skill-create">
     <label>Name<input name="name" value="${esc(editor.name)}" required maxlength="120"></label>
+    <label>Description<input name="description" value="${esc(editor.description)}" maxlength="1000"></label>
     <label>Instructions<textarea name="instructions" aria-label="Instructions" rows="5">${esc(editor.instructions)}</textarea></label>
     ${extras}
     <label><input type="checkbox" name="reviewPackage" required>I reviewed the instructions, dependencies and all package files</label>
@@ -242,14 +402,27 @@ ${connection.error?`<p class="unified-warning">${esc(connection.error)}</p>`:''}
    </form>`);
  }
  const activeFor=preset=>accountConnections.filter(connection=>connection.preset_id===preset.id&&connection.status!=='disconnected');
- async function readDirectory(){
-  const activeDialog=dialog;
+ async function readDirectory(showEarly=false){
+  const activeDialog=dialog,attempt=++directoryRead;
   try{
-   const [catalog,account]=await Promise.all([call('/connection-catalog'),call('/connections')]);
+   const [catalog,account]=await Promise.all([call('/connection-catalog').then(result=>{
+    if(showEarly&&attempt===directoryRead&&dialog===activeDialog&&current()&&!library&&Array.isArray(result.presets)){
+     previewApps=result.presets;
+     if(tab==='apps')render();
+    }
+    return result;
+   }),call('/connections')]);
+   if(attempt!==directoryRead||dialog!==activeDialog||!current())return;
    if(!Array.isArray(catalog.presets)||!Array.isArray(account.connections))throw Error('Invalid app directory');
    directory=catalog.presets;accountConnections=account.connections;directoryError='';
+   if(root){
+    // Whitelist display fields. Never retain account connections, tools or setup.
+    pluginPreview.entries=directory.map(({id,name,mark,icon,description,category,flow,available})=>
+     ({id,name,mark,icon,description,category,flow,available}));
+    pluginPreview.owner=owner;
+   }
   }catch(error){
-   if(dialog!==activeDialog||!current())return;
+   if(attempt!==directoryRead||dialog!==activeDialog||!current())return;
    directoryError=error.status===404?'This service doesn’t offer an app directory.':'The app directory couldn’t load. Refresh to try again.';
   }
  }
@@ -386,11 +559,11 @@ ${connection.error?`<p class="unified-warning">${esc(connection.error)}</p>`:''}
    else expandedSections.delete(section.dataset.pluginDisclosure);
   }
   const active=document.activeElement;
-  const searchSelection=active?.matches('[data-app-query]')?[active.selectionStart,active.selectionEnd]:null;
+  const searchSelection=active?.matches('[data-app-query],[data-method-search]')?[active.selectionStart,active.selectionEnd]:null;
   let focusSelector=null;
   if(active===dialog)focusSelector='[data-close]';
   else if(dialog.contains(active)){
-   const attribute=['data-close','data-tab','data-app-query','data-app-filter','data-refresh','data-import-toggle','data-app-detail','data-check-authorization','data-plugin-summary','data-inspect-skill',...setupControlAttributes].find(name=>active.hasAttribute(name));
+   const attribute=['data-close','data-tab','data-method-search','data-app-query','data-app-filter','data-refresh','data-import-toggle','data-app-detail','data-check-authorization','data-plugin-summary','data-inspect-skill',...setupControlAttributes].find(name=>active.hasAttribute(name));
    if(active.id)focusSelector='#'+CSS.escape(active.id);
    else if(attribute)focusSelector=`[${attribute}="${CSS.escape(active.getAttribute(attribute))}"]`;
   }
@@ -404,16 +577,20 @@ ${connection.error?`<p class="unified-warning">${esc(connection.error)}</p>`:''}
   const backToApp=tab==='connections'&&reviewedApp&&detailPreset?`<button class="unified-back-to-app" type="button" data-back-to-app>${icon('left',16)} Back to ${esc(detailPreset.name)}</button>`:'';
   const addFromLink=library&&(tab==='apps'||tab==='connections')?`<details class="unified-import-menu" data-add-from-link ${importOpen?'open':''}><summary data-import-toggle>${icon('plus',16)} Add from link</summary>${linkImportSection()}</details>`:'';
   const heading=`<header class="unified-page-header"><${root?'h1':'h2'} tabindex="-1">Plugins</${root?'h1':'h2'}>
-   <div class="unified-page-actions">${addFromLink}${root?'':'<button type="button" data-close aria-label="Close settings">Close</button>'}</div>
+   <div class="unified-page-actions">${root&&!library&&busy?'<span class="unified-meta" role="progressbar" aria-label="Checking account setup">Checking setup…</span>':''}${addFromLink}${root?'':'<button type="button" data-close aria-label="Close settings">Close</button>'}</div>
   </header>`;
   const historyOpen=dialog.querySelector('[data-connection-history]')?.open
    ??list(library?.connections).some(connection=>connection.status==='disconnected'&&expandedConnections.has(connection.id));
   dialog.innerHTML=`${heading}<p role="status" aria-live="polite">${esc(notice)}</p>${authorization}${backToApp}
    ${conflict?'<button type="button" data-review-latest>Review latest saved setup</button>':''}
-   ${library?setupMarkup(historyOpen):busy?'<p>Loading account setup…</p>':'<button type="button" data-retry-setup>Retry setup</button>'}`;
+   ${library?setupMarkup(historyOpen):initialMarkup()}`;
   dialog.querySelector('[data-close]')?.addEventListener('click',()=>dialog.close());
   dialog.querySelector('[data-retry-setup]')?.addEventListener('click',()=>void load());
-  if(library){dialog.querySelector('#unified-target').value=target;bind();}
+  if(library){if(tab!=='apps')dialog.querySelector('#unified-target').value=target;bind();}
+  else if(root){
+   bindSearch();
+   for(const button of dialog.querySelectorAll('[data-tab]'))button.onclick=()=>{tab=button.dataset.tab;render();};
+  }
   if(focusSelector){
    const scope=connectionId?dialog.querySelector(`[data-connection="${CSS.escape(connectionId)}"]`):dialog;
    const restored=scope?.querySelector(focusSelector);
@@ -421,10 +598,27 @@ ${connection.error?`<p class="unified-warning">${esc(connection.error)}</p>`:''}
    if(restored&&searchSelection)restored.setSelectionRange(...searchSelection);
   }
  }
+ function navigation(){
+  const tabs=[['apps','Connect Apps'],['connections','Connections'],['skills','Skills'],['links','Reference links']];
+  return `<nav aria-label="Capability sections">
+   ${tabs.map(([value,label])=>`<button type="button" data-tab="${value}" aria-pressed="${tab===value}" aria-disabled="${busy&&!!library}">${label}</button>`).join('')}
+   <button type="button" data-refresh aria-label="Refresh" title="Refresh" ${busy||!library?'disabled':''}>${icon('refresh',17)}</button>
+  </nav>`;
+ }
+ function initialMarkup(){
+  if(!root)return busy?'<p>Loading account setup…</p>':'<button type="button" data-retry-setup>Retry setup</button>';
+  const apps=previewApps||pluginPreview.entries||starterDirectory;
+  const content=tab==='apps'?`<div class="unified-plugin-catalog">${pluginCatalogMarkup({
+   directory:apps,connections:[],query:appQuery,filter:'all',busy:true,advancedOpen,preview:true
+  })}</div>`:tab==='skills'?projectMarkup():'';
+  return navigation()+(busy?'':'<button type="button" data-retry-setup>Retry setup</button>')+content;
+ }
  function setupMarkup(historyOpen){
-  const setup=chosenSetup(),inherited=target!=='workspace'&&mode!=='custom';
-  const scope=`<div class="unified-scope" ${tab==='apps'?'hidden':''}>
-   <label>Apply access to<select id="unified-target" aria-label="Configure" aria-disabled="${busy}">
+  // The app browser never edits access. Avoid mounting every tool and Skill on each search.
+  if(tab==='apps')return navigation()+appDirectory();
+  const setup=tab==='skills'&&!ready?empty():chosenSetup(),inherited=target!=='workspace'&&mode!=='custom';
+  const scope=`<div class="unified-scope">
+   <label>${tab==='skills'?'Skills for':'Apply access to'}<select id="unified-target" aria-label="Configure" aria-disabled="${busy}">
     <option value="workspace">Workspace defaults</option>
     ${list(library.agents).map(agent=>`<option value="${esc(agent.id)}">${esc(agent.name)}${agent.location==='mac'?' · Mac':''}</option>`).join('')}
    </select></label>
@@ -436,30 +630,34 @@ ${connection.error?`<p class="unified-warning">${esc(connection.error)}</p>`:''}
     </select></label>`,'unified-access-options'):''}
    ${inherited?`<p class="unified-summary">${mode==='none'?'Conversation only':'Uses workspace defaults'}</p>`:''}
   </div>`;
-  const tabs=[['apps','Connect Apps'],['connections','Connections'],['skills','Skills'],['links','Reference links']];
-  const navigation=`<nav aria-label="Capability sections">
-   ${tabs.map(([value,label])=>`<button type="button" data-tab="${value}" aria-pressed="${tab===value}" aria-disabled="${busy}">${label}</button>`).join('')}
-   <button type="button" data-refresh aria-label="Refresh" title="Refresh" ${busy?'disabled':''}>${icon('refresh',17)}</button>
-  </nav>`;
-  const review=disclosure('review-access','Review access',`
-   <div class="unified-save-setup">${reviewMarkup()}
+  const changes=tab==='skills'&&ready?list(library.skills).flatMap(skill=>{
+   const before=list(selection?.setup?.skills).find(row=>row.id===skill.id)?.version;
+   const after=list(setup.skills).find(row=>row.id===skill.id)?.version;
+   return before===after?[]:[esc(skill.name)+(after?' · Enable v'+after:' · Turn off')];
+  }):[];
+  const changed=changes.length>0;
+  const review=disclosure('review-access',changed?'Review access & save changes':'Review access',`
+   <div class="unified-save-setup">${reviewMarkup(changes)}
     <div class="unified-save-controls">
      <label><input name="reviewed" type="checkbox" required ${busy||!ready?'disabled':''}>I reviewed the access and selected Agents</label>
      <button type="submit" ${busy||!ready?'disabled':''}>${target==='workspace'?'Save workspace setup':'Apply to Agent'}</button>
     </div>
-   </div>`,'unified-review-access');
-  return `${navigation}${scope}
-   ${tab==='skills'?`<div class="unified-secondary-actions">${skillForm()}</div>`:''}
-   <form id="unified-access" ${tab==='apps'?'hidden':''}>
-    <fieldset ${busy||inherited||!ready?'disabled':''}>
+   </div>`,changed?'unified-review-access method-pending':'unified-review-access');
+  return `${navigation()}${tab==='skills'?'<div class="method-browser"><div class="method-toolbar">':''}${scope}
+   ${tab==='skills'&&target==='workspace'?'<p class="method-hint">Only Agents using workspace defaults inherit these skills.</p>':''}
+   ${tab==='skills'?`<div class="unified-secondary-actions skill-actions">${skillForm()}
+    ${disclosure('skill-project','From project','<label>Project JSON<input type="file" accept=".json,application/json" data-project-file></label><p class="unified-meta">Preview a skills.json file locally. Only the Skills you save enter your library.</p>')}</div></div>`:''}
+   <form id="unified-access">
+    <fieldset ${busy||inherited&&tab!=='skills'||!ready?'disabled':''}>
      <div ${tab!=='connections'?'hidden':''}>${connectionsMarkup(setup,historyOpen)}</div>
-     <div ${tab!=='skills'?'hidden':''}>${library.skills?.length?`<div class="unified-library-grid">${library.skills.map(skill=>skillMarkup(skill,setup)).join('')}</div>`:'<p class="unified-empty">No shared Skills yet.</p>'}</div>
+     <div class="skill-library" ${tab!=='skills'?'hidden':''}><div class="method-heading"><h3>Installed <small>${list(library.skills).length}</small></h3>
+     <div class="method-search">${icon('search',16)}<input type="search" data-method-search aria-label="Search skills" placeholder="Search skills" value="${esc(methodQuery)}"></div></div>${library.skills?.length?`<div class="unified-library-grid">${library.skills.map(skill=>skillMarkup(skill,setup)).join('')}</div>`:'<p class="unified-empty">Download a skill below or add your own.</p>'}</div>
      <div ${tab!=='links'?'hidden':''}>${referenceForm()}${linksMarkup(setup)}</div>
     </fieldset>
     ${review}
    </form>
+   ${tab==='skills'?projectMarkup()+'<p class="method-empty" hidden>No matching skills.</p></div>':''}
    ${tab==='skills'||tab==='links'?migrationMarkup(tab):''}
-   ${tab==='apps'?appDirectory():''}
    ${tab==='connections'?`<div class="unified-secondary-actions">${disclosure('connection-advanced','Advanced',
     `<div class="unified-secondary-actions">${connectionForm()}${typeof manageLocal==='function'?'<button type="button" data-manage-local>Local capabilities on this Mac</button>':''}</div>`)}
    </div>`:''}`;
@@ -473,20 +671,67 @@ ${connection.error?`<p class="unified-warning">${esc(connection.error)}</p>`:''}
   select.onpointerdown=event=>event.preventDefault();
   select.onkeydown=event=>{if(event.key!=='Tab'&&event.key!=='Escape')event.preventDefault();};
  }
+ function bindSearch(){
+  const query=dialog.querySelector('[data-app-query]');
+  if(query)query.oninput=event=>{if(!event.isComposing){appQuery=query.value;render();}};
+ }
+ function bindReferences(){
+  for(const name of ['label','url']){
+   const field=dialog.querySelector('#unified-reference-'+name);
+   field.oninput=event=>{referenceDraft[name]=event.target.value;};
+   field.onkeydown=event=>{
+    if(event.key!=='Enter'||event.isComposing)return;
+    event.preventDefault();
+    dialog.querySelector('[data-add-link]').click();
+   };
+  }
+  dialog.querySelector('[data-add-link]').onclick=()=>{
+   const label=referenceDraft.label.trim(),url=referenceDraft.url.trim();
+   try{
+    const parsed=new URL(url);
+    if(parsed.protocol!=='https:'||parsed.username||parsed.password||!label||label.length>160)throw Error();
+    remember();saveReviews.clear();draft.links.push({id:crypto.randomUUID(),label,url:parsed.href});
+    referenceDraft={label:'',url:''};setDisclosure('add-reference',false);render();
+   }catch{status('Enter a label and an HTTPS link without credentials.');}
+  };
+  for(const button of dialog.querySelectorAll('[data-select-link]'))button.onclick=()=>{remember();saveReviews.clear();draft.links.push(structuredClone(library.links.find(link=>link.id===button.dataset.selectLink)));render();};
+ }
+ function filterMethods(){
+  const query=methodQuery.trim().toLowerCase();
+  const rows=dialog.querySelectorAll('.method-item,.skill-suggestion');
+  let count=0;
+  for(const row of rows){
+   const match=[...row.querySelectorAll('strong,.method-description,p')].some(el=>el.textContent.toLowerCase().includes(query));
+   row.hidden=!match;
+   if(match)count++;
+  }
+  for(const group of dialog.querySelectorAll('.skill-project'))group.hidden=!group.querySelector('.skill-suggestion:not([hidden])');
+  const empty=dialog.querySelector('.method-empty');
+  if(empty)empty.hidden=!query||count>0;
+ }
+ let methodQuery='';
  function bind(){
+  const search=dialog.querySelector('[data-method-search]');
+  if(search&&tab==='skills'){
+   search.oninput=()=>{methodQuery=search.value;filterMethods();};
+   filterMethods();
+  }
   bindSetupChoice(dialog.querySelector('#unified-target'),event=>{remember();saveReviews.clear();target=event.target.value;setDisclosure('review-access',false);void loadTarget();});
   bindSetupChoice(dialog.querySelector('#unified-mode'),event=>{remember();saveReviews.clear();mode=event.target.value;if(mode==='custom'&&selection?.mode==='workspace')draft=structuredClone(inheritedSetup());render();});
   for(const button of dialog.querySelectorAll('[data-tab]'))button.onclick=()=>{
    if(busy||tab===button.dataset.tab)return;
-   remember();tab=button.dataset.tab;notice='';
+   const fromDirectory=root&&tab==='apps'&&button.dataset.tab==='skills'&&target==='workspace'&&!drafts.has(target);
+   remember();tab=button.dataset.tab;notice='';methodQuery='';
    setDisclosure('access-options',false);setDisclosure('review-access',false);
    const importer=dialog.querySelector('[data-add-from-link]');
    if(importer)importer.open=false;
+   if(fromDirectory&&list(library.agents).some(agent=>agent.id==='tormie')){
+    target='tormie';void loadTarget();return;
+   }
    render();
    if((tab==='apps'||root&&tab==='connections')&&!directory&&!directoryError)void loadDirectory();
   };
-  const query=dialog.querySelector('[data-app-query]');
-  if(query)query.oninput=event=>{if(!event.isComposing){appQuery=query.value;render();}};
+  bindSearch();
   for(const button of dialog.querySelectorAll('[data-app-filter]'))button.onclick=()=>{appFilter=button.dataset.appFilter;render();};
   for(const button of dialog.querySelectorAll('[data-app-detail]'))button.onclick=()=>openApp(button.dataset.appDetail);
   dialog.querySelector('[data-app-back]')?.addEventListener('click',closeApp);
@@ -511,10 +756,11 @@ ${connection.error?`<p class="unified-warning">${esc(connection.error)}</p>`:''}
    importMenu.querySelector('summary').focus();
   };
   for(const form of dialog.querySelectorAll('[data-create-preset]'))form.onsubmit=createPreset;
-  dialog.querySelector('#unified-access').onsubmit=save;
+  dialog.querySelector('#unified-access')?.addEventListener('submit',save);
   for(const input of dialog.querySelectorAll('[data-skill],[data-tool],[data-auto],[data-skill-version],[data-host-local]'))input.onchange=()=>{
    remember();
    if(input.hasAttribute('data-skill-version'))preview=null;
+   if(tab==='skills')setDisclosure('review-access',false);
    render();
   };
   dialog.querySelector('[data-manage-local]')?.addEventListener('click',()=>{remember();if(!root)dialog.close();manageLocal();});
@@ -537,25 +783,7 @@ ${connection.error?`<p class="unified-warning">${esc(connection.error)}</p>`:''}
   dialog.querySelector('#link-import-save-connection')?.addEventListener('click',()=>void savePreviewConnection());
   dialog.querySelector('[data-refresh]').onclick=()=>void refresh();
   dialog.querySelector('[data-review-latest]')?.addEventListener('click',()=>void refresh(true));
-  for(const name of ['label','url']){
-   const field=dialog.querySelector('#unified-reference-'+name);
-   field.oninput=event=>{referenceDraft[name]=event.target.value;};
-   field.onkeydown=event=>{
-    if(event.key!=='Enter'||event.isComposing)return;
-    event.preventDefault();
-    dialog.querySelector('[data-add-link]').click();
-   };
-  }
-  dialog.querySelector('[data-add-link]').onclick=()=>{
-   const label=referenceDraft.label.trim(),url=referenceDraft.url.trim();
-   try{
-    const parsed=new URL(url);
-    if(parsed.protocol!=='https:'||parsed.username||parsed.password||!label||label.length>160)throw Error();
-    remember();saveReviews.clear();draft.links.push({id:crypto.randomUUID(),label,url:parsed.href});
-    referenceDraft={label:'',url:''};setDisclosure('add-reference',false);render();
-   }catch{status('Enter a label and an HTTPS link without credentials.');}
-  };
-  for(const button of dialog.querySelectorAll('[data-select-link]'))button.onclick=()=>{remember();saveReviews.clear();draft.links.push(structuredClone(library.links.find(link=>link.id===button.dataset.selectLink)));render();};
+  if(tab!=='apps')bindReferences();
   for(const button of dialog.querySelectorAll('[data-review-migration]'))button.onclick=()=>void reviewMigration(button.dataset.kind,Number(button.dataset.reviewMigration));
   dialog.querySelector('[data-import-migration]')?.addEventListener('click',()=>void importMigration());
   for(const button of dialog.querySelectorAll('[data-remove-link]'))button.onclick=()=>{remember();saveReviews.clear();draft.links=draft.links.filter(row=>row.id!==button.dataset.removeLink);render();};
@@ -572,6 +800,14 @@ ${connection.error?`<p class="unified-warning">${esc(connection.error)}</p>`:''}
     connectionEditor.querySelector('[data-connection-token]').hidden=!bearer;
     if(!bearer)connectionEditor.elements.token.value='';
    };
+  }
+  dialog.querySelector('[data-project-file]')?.addEventListener('change',event=>void loadProject(event.target.files[0]));
+  for(const button of dialog.querySelectorAll('[data-skill-template]')){
+   const [index,row]=button.dataset.skillTemplate.split('-').map(Number);
+   const item=projects()[index].skills[row];
+   const download=button.parentElement.querySelector('[data-download-skill]');
+   button.onclick=()=>download?showSkillReview(button,item):reviewTemplate(button);
+   if(download)download.onclick=()=>void downloadSkill(download,item);
   }
   dialog.querySelector('#unified-skill-create')?.addEventListener('submit',saveSkill);
   dialog.querySelector('[name="files"]')?.addEventListener('change',event=>void importPackage([...event.target.files]));
@@ -643,7 +879,7 @@ ${connection.error?`<p class="unified-warning">${esc(connection.error)}</p>`:''}
  async function saveSkill(event){
   event.preventDefault();if(busy)return;remember();const value=structuredClone(editor);
   if(!value.instructions.trim()){status('Enter instructions or import a complete Skill package.');return;}if(privateContent([value.instructions,...value.resources.map(row=>row.text)].join('\n'))){status('Remove credentials and local account paths before saving a portable Skill.');return;}
-  busy=true;render();try{const body={name:value.name,description:value.description,instructions:value.instructions,requires:value.requires,resources:value.resources,...(value.id?{expected_version:value.expected_version}:{})};await call(value.id?'/skills/'+encodeURIComponent(value.id):'/skills',{method:value.id?'PATCH':'POST',idempotencyKey:crypto.randomUUID(),body});library=(await call('/capability-library')).library;editor=newEditor();setDisclosure('skill-create',false);setDisclosure('skill-extras',false);notice=value.id?'New Skill version saved. Existing selections remain pinned until you choose the new version.':'Skill saved. Select its exact version to use it.';}
+  busy=true;render();try{const body={name:value.name,description:value.description,instructions:value.instructions,requires:value.requires,resources:value.resources,...(value.id?{expected_version:value.expected_version}:{})};await call(value.id?'/skills/'+encodeURIComponent(value.id):'/skills',{method:value.id?'PATCH':'POST',idempotencyKey:crypto.randomUUID(),body});library=(await call('/capability-library')).library;editor=newEditor();methodQuery='';setDisclosure('skill-create',false);setDisclosure('skill-extras',false);notice=value.id?'New Skill version saved. Existing selections remain pinned until you choose the new version.':'Skill saved. Select its exact version to use it.';}
   catch(error){notice=(error.message||'The Skill was not saved.')+' Your package draft is kept.';}finally{if(current()){busy=false;render();}}
  }
  async function previewLink(){
@@ -684,7 +920,7 @@ ${connection.error?`<p class="unified-warning">${esc(connection.error)}</p>`:''}
   try{
    const result=await call('/skills/import',{method:'POST',idempotencyKey:crypto.randomUUID(),body:{url:linkImport.url,commit:source.commit,content_hash:source.content_hash}});
    const skill=result?.skill||{};
-   linkImport=null;tab='skills';
+   linkImport=null;methodQuery='';tab='skills';
    const menu=dialog.querySelector('[data-add-from-link]');
    if(menu)menu.open=false;
    notice='Skill saved'+(skill.name?' · '+skill.name:'')+(skill.version?' · version '+skill.version:'')+'. Select that exact version to use it.';
@@ -714,15 +950,22 @@ ${connection.error?`<p class="unified-warning">${esc(connection.error)}</p>`:''}
   finally{if(dialog===activeDialog&&current()){busy=false;render();}}
  }
  async function load(){
+  const activeDialog=dialog;
   busy=true;notice='';render();
   try{
-   const [catalog,defaults]=await Promise.all([call('/capability-library'),call('/workspace-setup')]);
-   if(!current())return;
+   const [catalog,defaults,agent]=await Promise.all([
+    call('/capability-library'),call('/workspace-setup'),
+    target==='workspace'?null:call('/agents/'+encodeURIComponent(target)+'/capabilities'),
+    root||tab==='apps'?readDirectory(!!root):null
+   ]);
+   if(dialog!==activeDialog||!current())return;
    library=catalog.library;workspace=defaults;
-   if(tab==='apps'||root&&tab==='connections')await readDirectory();
-   if(current())await loadTarget();
+   if(root&&tab==='skills'&&target==='workspace'&&list(library.agents).some(item=>item.id==='tormie')){
+    target='tormie';await loadTarget();
+   }else await loadTarget(agent||defaults);
   }catch(error){
-   if(!current())return;
+   if(dialog!==activeDialog||!current())return;
+   directoryRead++;directory=null;accountConnections=[];
    notice=error.status===404?'Unified setup is unavailable on this service. Existing access is kept.':error.message;
    busy=false;render();
   }
@@ -733,7 +976,9 @@ ${connection.error?`<p class="unified-warning">${esc(connection.error)}</p>`:''}
    if(dialog?.open){dialog.focus();return;}
    clear();
    if(!getIdentity())return;
-   owner=JSON.stringify(getIdentity());target=agentId||'workspace';mode='custom';
+   owner=JSON.stringify(getIdentity());
+   if(pluginPreview.owner!==owner)pluginPreview.entries=null;
+   methodQuery='';target=agentId||'workspace';mode='custom';
    tab=['apps','connections','skills','links'].includes(section)?section:root&&!agentId?'apps':'connections';
    dialog=document.createElement(root?'section':'dialog');dialog.className='unified-capability-settings';
    if(root)dialog.classList.add('unified-capability-page');

@@ -444,7 +444,7 @@ test('desktop reply recovery keeps one saved message after a provider timeout an
  await viewport.getByRole('button',{name:'Send',exact:true}).click();
  const original=viewport.locator('[data-account-messages]').getByText('Synthetic message awaiting retry',{exact:true});
  await original.waitFor();
- const interrupted=viewport.getByText('Reply interrupted. Your message is saved.',{exact:true});
+ const interrupted=viewport.getByText(/^The reply timed out( after \d+ attempts)?\. Your message is saved\.$/);
  await interrupted.waitFor();
  const failedAttempts=attempts;
  assert.ok(failedAttempts>=1);

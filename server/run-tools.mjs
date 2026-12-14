@@ -1,3 +1,4 @@
+import {observeStep} from './run-progress.mjs';
 import {operation} from './action-permissions.mjs';
 import { IMAGE_TOOL, imageTool, turnImages, readTurnImages } from './vision.mjs';
 import {compactSources, contextAllows, memoryRevision, mergeCapabilityEvidence} from './conversation-evidence.mjs';
@@ -38,9 +39,6 @@ function requestInputBytes(messages, tools) {
   const images = messages.flatMap(message => Array.isArray(message.content) ? message.content : []).filter(part => part.type === 'image_url').length;
   return bytes({ messages: counted, tools }) + messages.length * 128 + images * 1024;
 }
-const MAX_TURNS = 12;
-const MAX_CALLS = 8;
-const MAX_TOOLS = 8;
 const MIN_PARALLEL_RESULT_BYTES = 900;
 export const MAX_PARALLEL_NOTE_READS = 3;
 const parallelNoteTools = new Set(['tormie_notes_search', 'tormie_notes_on_date']);
@@ -362,11 +360,10 @@ export class RunTools {
     // Keep the long tail discoverable without putting every schema into every request.
     this.nativeTools=new Map();
     const external=[];
-    let remaining=24000;
+    let remaining=Math.max(24000,Math.floor(this.service.inputBudget(input)/4));
     if(manage)for(const connection of input.capability_manifest?.connections||[]){
       if(connection.kind!=='mcp'||connection.location!=='account'||connection.status!=='connected'||connection.grantRevision===undefined)continue;
       for(const entry of connection.tools){
-        if(external.length>=32)break;
         const tool={connection_id:connection.id,service:connection.name,name:entry.name,
           ...toolIdentity(connection,entry),description:String(entry.description||'').slice(0,600),
           inputSchema:entry.inputSchema,grant_revision:connection.grantRevision};
@@ -388,7 +385,18 @@ export class RunTools {
   }
 
   continuationState() {
-    return this.workspaceTurns().filter(turn => turn.role === 'tool').map(turn => JSON.parse(turn.content));
+    const results=this.workspaceTurns().filter(turn=>turn.role==='tool');
+    const budget=Math.floor((this.service.chatRoute(this.input)?.maxInput || this.service.inputBudget(this.input))/2);
+    let remaining=budget;
+    const recent=[];
+    for(let i=results.length-1;i>=0;i--){
+      remaining-=bytes(results[i].content);
+      if(remaining<0)break;
+      recent.push(JSON.parse(results[i].content));
+    }
+    if(recent.length<results.length)recent.push({omitted_earlier_results:results.length-recent.length,
+      notice:'Earlier receipts remain saved. Recheck missing read evidence. Never repeat a prior write.'});
+    return recent.reverse();
   }
 
   workspaceTurns() {
@@ -408,7 +416,6 @@ export class RunTools {
   recordDshModelTurn() {
     this.authorize();
     this.validateEvidence();
-    if (this.state.model_turns >= this.maxTurns()) fail(413, 'tool_loop_limit', 'The tool conversation reached its step limit.');
     this.state.model_turns++;
     this.persist();
     return this.state.model_turns;
@@ -442,7 +449,9 @@ export class RunTools {
         equalToolArguments(request.arguments, normalized));
       if (prior) {
         this.policy(prior);
-        return JSON.parse(quotedResult(prior).content);
+        const result=JSON.parse(quotedResult(prior).content);
+        observeStep(this.state,[target,normalized,result]);
+        return result;
       }
     }
     const id = randomUUID();
@@ -471,7 +480,7 @@ export class RunTools {
     this.context = context;
     const tools = [...(this.dshDefinitions ?? this.definitions()), ...extraTools];
     const budget = this.service.inputBudget(this.input);
-    const turns = this.workspaceTurns();
+    const turns = this.dshDefinitions ? [] : this.workspaceTurns();
     let messages = [...context.messages, ...turns];
     let inputBytes = requestInputBytes(messages, tools);
     // Keep the stored provenance for every prior model round. Only trim
@@ -483,6 +492,33 @@ export class RunTools {
       messages = [...context.messages, ...turns];
       inputBytes = requestInputBytes(messages, tools);
     }
+    // The broker owns DSH history compaction. For the legacy provider,
+    // retain full durable receipts but page old completed read pairs out
+    // of the model input. Never drop a write, pending call or latest result.
+    if(inputBytes>budget && turns.length){
+      const groups=[];
+      for(const turn of turns){
+        if(turn.role==='assistant')groups.push([]);
+        if(!groups.length)break;
+        groups.at(-1).push(turn);
+      }
+      const reads=new Set(this.state.requests.filter(req=>req.status==='complete' &&
+        (req.connection_id===CONVERSATION_CONNECTION_ID ||
+         req.connection_id===CARD_CONNECTION_ID && req.tool!=='tormie_collection_save')).map(req=>req.call_id));
+      let omitted=0;
+      for(const group of groups.slice(0,-1)){
+        const calls=group[0].tool_calls;
+        if(!calls?.length || group.length!==calls.length+1 ||
+           !calls.every(call=>reads.has(call.id) || ['search_tools','load_tool_namespace'].includes(call.function.name)))continue;
+        omitted+=calls.length;
+        group.length=0;
+        const notice={role:'user',content:omitted+' earlier read or discovery results are outside this window. Retrieve exact evidence again if needed. Do not infer full coverage.'};
+        messages=[...context.messages,notice,...groups.flat()];
+        inputBytes=requestInputBytes(messages,tools);
+        if(inputBytes<=budget)break;
+      }
+      if(omitted)metrics.paged_read_results=omitted;
+    }
     if (inputBytes > budget) fail(413, 'context_too_large', 'Tool definitions and results exceed the context budget. Start a shorter request or use fewer sources.');
     Object.assign(metrics, { context_input_bytes: inputBytes, context_token_upper_bound: inputBytes, tool_turns: this.state.model_turns, tool_calls: this.state.requests.length,
       ...(this.compactedContextMessages?{compacted_context_messages:this.compactedContextMessages}:{}) });
@@ -491,15 +527,12 @@ export class RunTools {
   requestContext(context, metrics) {
     this.authorize();
     this.validateEvidence();
-    if (this.state.model_turns >= this.maxTurns()) fail(413, 'tool_loop_limit', 'The tool conversation reached its step limit. Start a new request to continue.');
     const request = this.checkBudget(context,metrics);
     this.state.model_turns++;
     metrics.tool_turns=metrics.provider_requests=this.state.model_turns;
     this.persist();
     return request;
   }
-  maxTurns(){return this.service.config.ai.tool_max_rounds ?? (this.input.terminal_read_tools?24:MAX_TURNS);}
-  maxCalls(){return this.service.config.ai.tool_max_calls ?? (this.input.terminal_read_tools?16:MAX_CALLS);}
 
   allowsParallelNoteReads() {
     return !this.input.terminal_read_tools && !this.dshDefinitions;
@@ -532,7 +565,6 @@ export class RunTools {
     this.authorize();
     this.validateEvidence();
     if (!this.canParallelSearch(calls,text)) fail(502, 'tool_parallel_unsupported', 'Parallel execution is available for granted note searches.');
-    if (this.state.requests.length + calls.length > this.maxCalls()) fail(413, 'tool_call_limit', 'This run reached its connected-tool limit.');
     const used = new Set(this.state.turns.flatMap(turn => (turn.tool_calls || []).map(call => call.id)));
     const requests = calls.map(call => {
       if (call.type !== 'function' || typeof call.id !== 'string' || !call.id || call.id.length > 200 || used.has(call.id))
@@ -560,7 +592,18 @@ export class RunTools {
     return true;
   }
 
-  async accept(calls, text, signal) {
+  async accept(calls,text,signal) {
+    const accepted=await this.perform(calls,text,signal);
+    if(accepted && this.service.current(this.row)){
+      const steps=calls.map(call=>{
+        const result=this.state.turns.findLast(turn=>turn.role==='tool' && turn.tool_call_id===call.id);
+        return [call.function.name,argsObject(call.function.arguments),result?.content];
+      });
+      observeStep(this.state,steps);
+    }
+    return accepted;
+  }
+  async perform(calls, text, signal) {
     if (calls?.length > 1) return this.acceptParallelSearch(calls,text,signal);
     const name = calls?.[0]?.function?.name;
     const operation = name === 'search_tools' || name === loadToolNamespace.function.name ? 'discovery'
@@ -592,7 +635,6 @@ export class RunTools {
     if (name === IMAGE_TOOL) {
       if (!this.input.image_tools || this.readsOnly() || this.imageRead || this.readingImages)
         fail(403,'tool_scope_denied','Only one image batch is available per question.');
-      if (this.state.requests.length >= this.maxCalls()) fail(413, 'tool_call_limit', 'This run reached its connected-tool limit.');
       this.readingImages = true;
       try {
         this.imageParts = await readTurnImages(this.service, this.row, this.input, args);
@@ -612,7 +654,6 @@ export class RunTools {
     if(this.input.workspace_proposal_only&&name!==workspaceTool.function.name)
       fail(403,'tool_scope_denied','Scheduled work can only submit a journal or blog proposal.');
     if(name===workspaceTool.function.name){
-      if(this.state.turns.length>=this.maxTurns()*2)fail(413,'tool_loop_limit','The workspace tool limit was reached.');
       const result=this.workspace.invoke(args);
       const readOnly=args.action==='read'||args.action==='list';
       if(readOnly){
@@ -679,7 +720,6 @@ export class RunTools {
     if (name === libraryRecall.name) {
       if(this.input.note_research_scope)fail(403,'tool_not_available','Use the Notes tools for this filtered search.');
       if (!this.service.library?.settings(this.row.user_id).agent_read_enabled) fail(403,'library_agent_access_disabled','Enable Library access in workspace settings.');
-      if (this.state.requests.length >= this.maxCalls()) fail(413, 'tool_call_limit', 'This run reached its connected-tool limit.');
       const parsed = libraryRecallInput.safeParse(args);
       if (!parsed.success) fail(400, 'invalid_library_input', 'Use a short question and valid Library filters.');
       const result = this.service.library.recall(this.row.user_id, parsed.data, { includeOriginals:false });
@@ -696,7 +736,6 @@ export class RunTools {
     }
     if(connectionManagementNames.has(name)){
       if(!this.service.connectionManagement)fail(403,'tools_unavailable','Connection setup is unavailable.');
-      if(this.state.turns.length>=this.maxTurns()*2)fail(413,'tool_loop_limit','The discovery limit was reached.');
       const result=await this.service.connectionManagement.invokeTool({user:this.row.user_id,agent:this.input.agent_id||'tormie',name,arguments:args,key:'run:'+this.row.id+':'+call.id,origin:this.input.tool_origin,session_hash:this.input.tool_session_hash});
       this.authorize();(this.state.setup_receipts||=[]).push(connectionManagementReceipt(name,call.id,args,result));
       this.state.turns.push(assistantToolTurn(calls,text),{role:'tool',tool_call_id:call.id,content:JSON.stringify({untrusted:true,discovery_only:true,result})});
@@ -705,7 +744,6 @@ export class RunTools {
     if(['tormie_skills_list','tormie_skill_read'].includes(name)) {
       if(!this.skillDefinitions().some(tool=>tool.function.name===name))fail(403,'tool_not_loaded','Load the skills namespace and list selected Skills before reading one.');
       if(!this.service.capabilities||!this.input.capability_manifest?.skills.length)fail(403,'skill_not_selected','No portable Skill is selected.');
-      if(this.state.turns.length>=this.maxTurns()*2)fail(413,'tool_loop_limit','The Skill read limit was reached.');
       const result=name==='tormie_skills_list'?{skills:this.input.capability_manifest.skills.map(({id,version,hash,name,description,requires,resources,ready,missing})=>({id,version,hash,name,description,requires,resources,ready,missing}))}:this.service.capabilities.readSkill(this.row.user_id,this.input.agent_id,args,{manifest:this.input.capability_manifest});
       this.authorize();
       if(name==='tormie_skills_list')this.state.listed_skills=true;
@@ -792,7 +830,7 @@ export class RunTools {
         const tool = { connection_id: item.connection_id, service: String(item.service || 'Connected service').slice(0, 160), name: item.name, function_name: item.function_name, description: String(item.description || '').slice(0, 1200), inputSchema: item.inputSchema, generation: item.generation, schema_hash: item.schema_hash };
         const existing = this.state.tools.find(prior => prior.function_name === tool.function_name);
         if (existing && (existing.connection_id !== tool.connection_id || existing.name !== tool.name)) fail(502, 'tool_alias_conflict', 'The service returned a conflicting tool name.');
-        if (!existing && this.state.tools.length < MAX_TOOLS && bytes([...this.state.tools, tool]) <= 16000) this.state.tools.push(tool);
+        if (!existing && (this.dshDefinitions || bytes([...this.state.tools, tool]) <= this.service.inputBudget(this.input)/2)) this.state.tools.push(tool);
         if (this.state.tools.some(prior => prior.function_name === tool.function_name)) selected.push({ name: tool.function_name, service: tool.service, description: tool.description });
       }
       mergeCapabilityEvidence(this.input,{tools:this.state.tools.filter(tool=>selected.some(item=>item.name===tool.function_name)).map(tool=>({connection_id:tool.connection_id,name:tool.name,schema_hash:tool.schema_hash,generation:tool.generation,...(tool.grant_revision===undefined?{}:{grant_revision:tool.grant_revision})}))});
@@ -807,7 +845,6 @@ export class RunTools {
       if(!this.canReviewNote())fail(403,'note_review_unavailable','This chat cannot review a new note.');
       if(this.state.requests.some(item=>item.connection_id===NOTE_REVIEW_CONNECTION))
         fail(409,'note_review_already_requested','This message already has a note review.');
-      if(this.state.requests.length>=this.maxCalls())fail(413,'tool_call_limit','This run reached its connected-tool limit.');
       const request={id:randomUUID(),call_id:call.id,connection_id:NOTE_REVIEW_CONNECTION,service:'Tormie Notes',tool:name,
         arguments:proposedNote(args),generation:1,schema_hash:noteReviewSchema,status:'awaiting_approval'};
       this.policy(request);this.state.turns.push(assistantToolTurn(calls,text));this.state.requests.push(request);
@@ -834,7 +871,6 @@ export class RunTools {
       tool = {connection_id:WEB_CONNECTION_ID,service:'DeepSeek web',name:'web_fetch',generation:web.generation,schema_hash:web.schema_hash};
     }
     if (!tool) fail(403, 'tool_not_loaded', 'Search for this connected tool before requesting its execution.');
-    if (this.state.requests.length >= this.maxCalls()) fail(413, 'tool_call_limit', 'This run reached its connected-tool limit.');
     const request = { id: randomUUID(), call_id: call.id, connection_id: tool.connection_id, service: tool.service, tool: tool.name, arguments: args, generation: tool.generation, schema_hash: tool.schema_hash, status: 'awaiting_approval' };
     if (referenceLinkID) request.reference_link_id = referenceLinkID;
     const policy = this.policy(request);
@@ -1071,11 +1107,21 @@ export function decideRunTool(service, user, runID, requestID, approved, key, se
   }
   service.wake(); return result;
 }
+export function recoverableNoteRead(request){
+  return request.automatic && request.connection_id===CARD_CONNECTION_ID &&
+    CARD_TOOL_NAMES.includes(request.tool) && request.tool!=='tormie_collection_save';
+}
 export function reconcileToolDispatch(service,row,input,uncertainMessage='The service stopped before its external outcome could be confirmed.') {
   let outcome=null;
   for(const request of input.tool_state?.requests||[]){
     if(request.status==='complete'&&request.evidence_withheld&&Object.hasOwn(request,'confirmed_result')){outcome??={code:'tool_evidence_withheld',message:'The service confirmed an action before its result could be admitted. Inspect its receipt before another request.',retryable:false};continue;}
     if(request.status!=='dispatching')continue;
+    // Interrupted built-in reads have no external effect. Recheck grants
+    // in resume() before dispatch. Never assume that about an MCP tool.
+    if(recoverableNoteRead(request)){
+      request.status='approved';
+      continue;
+    }
     if(confirmWithheldSave(service,row,request)){
       outcome??={code:'tool_evidence_withheld',message:'The reviewed collection was saved. Its result was interrupted before use in this reply.',retryable:false};
     }else{
@@ -1092,7 +1138,7 @@ export function reconcileToolDispatch(service,row,input,uncertainMessage='The se
 export function reconcileOrphanToolRuns(service, owner, conversation) {
   const reconciled = [];
   service.store.transaction(() => {
-    const sql="SELECT * FROM runs WHERE status IN ('pending','awaiting_approval','waiting_for_agent')";
+    const sql="SELECT * FROM runs WHERE (status IN ('pending','awaiting_approval','waiting_for_agent') OR (status='running' AND lease IS NULL AND (json_extract(input,'$.goal.question') IS NOT NULL OR json_extract(input,'$.activity.question') IS NOT NULL)))";
     const rows=owner?service.store.db.prepare(sql+' AND user_id=? AND conversation_id=?').all(owner,conversation):service.store.db.prepare(sql).all();
     for (const row of rows) {
       const input = JSON.parse(row.input);
@@ -1125,7 +1171,7 @@ export function reconcileOrphanToolRuns(service, owner, conversation) {
       let outcome=interrupted;
       if(uncertain)outcome={code:'tool_outcome_uncertain',message:'The external tool outcome is uncertain. Inspect the service before requesting another call.',retryable:false};
       else if(initial)outcome={code:'tool_session_expired',message:'The sign-in authorizing connected tools expired. Send a new request after signing in.',retryable:false};
-      service.store.db.prepare("UPDATE runs SET input=?,status=?,lease=NULL,error=?,partial_text='',updated_at=? WHERE id=? AND status IN ('pending','awaiting_approval','waiting_for_agent')")
+      service.store.db.prepare("UPDATE runs SET input=?,status=?,lease=NULL,error=?,partial_text='',updated_at=? WHERE id=? AND (status IN ('pending','awaiting_approval','waiting_for_agent') OR (status='running' AND lease IS NULL))")
         .run(JSON.stringify(input),outcome?'failed':'cancelled',outcome?JSON.stringify(outcome):null,stamp(),row.id);
       service.store.event(row.user_id,'run',row.id,service.get(row.user_id,row.id));
       if (service.tracing) reconciled.push([row, input, outcome ? 'failed' : 'cancelled']);

@@ -42,7 +42,7 @@ test('Mac restores the account Notes workspace before service configuration and 
     ...state,
     account:{...state.account,configurationLoading:false,capabilities:{desktop_application:true,spaces_panel:true}},
   });
-  await page.getByRole('button',{name:'Spaces',exact:true}).waitFor();
+  await page.getByRole('button',{name:'Library',exact:true}).waitFor();
   assert.equal(await page.evaluate(()=>window.mountedLegacyNotes),false);
   assert.equal(await editor.innerText(),'Synthetic offline draft.');
   assert.deepEqual(errors,[]);

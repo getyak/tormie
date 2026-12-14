@@ -14,15 +14,20 @@ import { grantSyntheticProcessing } from '../helpers/privacy.mjs';
 const { TORMIE_EVAL_DSH_NODE: node, TORMIE_EVAL_DSH_BIN: bin, TORMIE_EVAL_DSH_ARTIFACT: artifact } = process.env;
 const ready = !!(node && bin && artifact);
 
-async function fixture(t, fetchImpl, loopback=false) {
+async function fixture(t, fetchImpl, loopback=false, extra={}) {
   const directory = await mkdtemp(join(tmpdir(), 'tormie-dsh-insights-'));
-  const config = configuration({ TORMIE_DATA_DIR: directory, ...(fetchImpl ? {
+  const config = configuration({ ...extra, TORMIE_DATA_DIR: directory, ...(fetchImpl ? {
     TORMIE_AI_PROVIDER: 'deepseek', DEEPSEEK_API_KEY: 'synthetic-provider-key', TORMIE_AI_TIMEOUT_MS: '10000',
     TORMIE_DSH_NODE: node, TORMIE_DSH_BIN: bin, TORMIE_DSH_SCRATCH: artifact
   } : {}) });
   if(loopback)config.connections={...config.connections,test_network:{allow_loopback:true}};
-  const app = createApplication({ config, fetchImpl });
-  const host = createServer(app.handle);
+  let app = createApplication({ config, fetchImpl });
+  const host = createServer((req,res)=>app.handle(req,res));
+  const restart=async()=>{
+    await app.close();
+    app=createApplication({config,fetchImpl});
+    return app;
+  };
   await new Promise(resolve => host.listen(0, '127.0.0.1', resolve));
   t.after(async () => {
     await new Promise(resolve => host.close(resolve));
@@ -42,7 +47,7 @@ async function fixture(t, fetchImpl, loopback=false) {
     });
     return { status: response.status, ...await response.json() };
   };
-  return { app, user, peer, request };
+  return { app, user, peer, request, restart };
 }
 
 test('the built-in Tormie Agent defaults to the whole library and honors saved choices', async t => {
@@ -853,4 +858,205 @@ test('terminal DSH keeps scoped reads separate from interactive sessions', {skip
     assert.equal((await request('/runs/'+run.id+'/answer',{skip:true},'POST',credential)).status,403);
   }
   assert.equal(calls,6);
+});
+
+test('goal parks, resumes from receipts, delegates without tools and continues unfinished work',{skip:!ready},async t=>{
+  const bodies=[];
+  const {app,user,request,restart}=await fixture(t,async(_url,{body})=>{
+    const payload=JSON.parse(body);
+    bodies.push(payload);
+    const call=(name,input)=>events({type:'tool_use',name,id:'call_'+bodies.length,input},'tool_use');
+    const say=text=>events({type:'text',text},'end_turn');
+    switch(bodies.length){
+      case 1:return call('todo_write',{todos:[{content:'Check dates',status:'in_progress'}]});
+      case 2:return call('ask_user_question',{questions:[{id:'month',question:'Which month?',options:[{label:'June'},{label:'July'}]}]});
+      case 3:return call('mcp__tormie__delegate_review',{material:'Synthetic June draft'});
+      case 4:return say('Synthetic findings');
+      case 5:return say('Draft still in progress');
+      case 6:return call('todo_write',{todos:[{content:'Check dates',status:'completed'}]});
+      default:return say('Synthetic June report');
+    }
+  });
+  app.config.ai.timeout_ms=90000;
+  const sent=await request('/messages',{conversation_id:app.agents.sharedConversation(user).id,
+    text:'/goal Synthetic travel report PRIVATE_PARENT',dsh_interactive:true});
+  const path='/runs/'+sent.run.id;
+  let run,answered=false;
+  for(let i=0;i<600;i++){
+    ({run}=await request(path));
+    if(['complete','failed'].includes(run.status))break;
+    if(run.question&&!answered){
+      assert.equal(run.goal.state,'waiting_for_answer');
+      assert.equal(app.store.db.prepare('SELECT lease FROM runs WHERE id=?').get(run.id).lease,null);
+      await restart();
+      assert.deepEqual((await request(path)).run.question,run.question);
+      const reply={id:run.question.id,answers:[{id:'month',selected:['June']}]};
+      assert.equal((await request(path+'/answer',reply)).status,200);
+      assert.equal((await request(path+'/answer',reply)).status,409);
+      answered=true;
+    }
+    await new Promise(resolve=>setTimeout(resolve,80));
+  }
+  assert.equal(run.status,'complete',JSON.stringify({error:run.error,goal:run.goal,count:bodies.length}));
+  assert.ok(answered);
+  assert.match(JSON.stringify(bodies[2]),/June/);
+  assert.match(JSON.stringify(bodies[3]),/Synthetic June draft/);
+  assert.doesNotMatch(JSON.stringify(bodies[3]),/PRIVATE_PARENT/);
+  assert.equal(bodies[3].tools?.length||0,0);
+  assert.match(JSON.stringify(bodies[5]),/Synthetic findings/);
+  assert.equal(run.goal.continuations,1);
+  assert.equal(run.goal.state,'completed');
+  assert.equal(run.goal.reviewCount,1);
+  assert.equal(bodies.length,7);
+  assert.doesNotMatch(JSON.stringify(run.goal),/June|findings/);
+});
+
+for(const action of ['cancel','invalidate'])test('parked goal refuses stale answers or evidence on '+action,{skip:!ready},async t=>{
+  let calls=0;
+  const {app,user,request}=await fixture(t,async()=>{
+    calls++;
+    return events({type:'tool_use',name:'ask_user_question',id:'ask',input:{
+      questions:[{id:'month',question:'Which month?',options:[{label:'June'},{label:'July'}]}]}},'tool_use');
+  });
+  const sent=await request('/messages',{conversation_id:app.agents.sharedConversation(user).id,
+    text:'/goal Synthetic itinerary',dsh_interactive:true});
+  const path='/runs/'+sent.run.id;
+  let run;
+  for(let i=0;i<200;i++){
+    ({run}=await request(path));
+    if(run.question||run.status==='failed')break;
+    await new Promise(resolve=>setTimeout(resolve,80));
+  }
+  assert.ok(run.question,JSON.stringify(run.error));
+  const body={id:run.question.id,skip:true};
+  const other=app.store.issueSession(user).token;
+  assert.equal((await request(path,undefined,'GET',other)).run.question,undefined);
+  assert.equal((await request(path+'/answer',body,'POST',other)).status,409);
+  if(action==='cancel'){
+    assert.equal((await request(path+'/cancel',{})).run.status,'cancelled');
+    assert.equal((await request(path+'/answer',body)).status,409);
+  }else{
+    app.store.db.prepare('DELETE FROM dsh_checkpoints WHERE user_id=?').run(user);
+    assert.equal((await request(path+'/answer',body)).status,200);
+    for(let i=0;i<100;i++){
+      ({run}=await request(path));
+      if(run.status==='failed')break;
+      await new Promise(resolve=>setTimeout(resolve,50));
+    }
+    assert.equal(run.status,'failed');
+  }
+  assert.equal(calls,1);
+});
+
+test('Sol gateway uses account selection, native checkpoints and isolated credentials',{skip:!ready},async t=>{
+  const requests=[];
+  const {user,peer,app,request}=await fixture(t,async(url,opts)=>{
+    requests.push({url,headers:opts.headers,body:JSON.parse(opts.body)});
+    if(!String(url).includes('openai.com'))return events({type:'text',text:'Synthetic reply.'},'end_turn');
+    const chunks=[{type:'response.output_text.delta',delta:'Synthetic reply.'},
+      {type:'response.completed',response:{status:'completed',output:[],usage:{input_tokens:23,output_tokens:4}}}];
+    return new Response(chunks.map(c=>'data: '+JSON.stringify(c)+'\n\n').join('')+'data: [DONE]\n\n',{headers:{'content-type':'text/event-stream'}});
+  },false,{TORMIE_CHAT_SOL:'1',TORMIE_OPENAI_API_KEY:'synthetic-sol'});
+  const privacy=await request('/privacy');
+  assert.equal(privacy.chat_model,'gpt-6.2-sol');
+  assert.ok(!JSON.stringify(privacy).includes('synthetic-sol'));
+  const conversation_id=app.agents.sharedConversation(user).id;
+  async function send(text){
+    const sent=await request('/messages',{conversation_id,text});
+    assert.equal(sent.status,201);
+    for(let i=0;i<400;i++){
+      const {run}=await request('/runs/'+sent.run.id);
+      if(run.status==='complete')return run;
+      assert.notEqual(run.status,'failed',JSON.stringify(run.error));
+      await new Promise(resolve=>setTimeout(resolve,40));
+    }
+    assert.fail('No response');
+  }
+  await send('Synthetic first');
+  await send('Synthetic followup');
+  assert.equal(requests[0].url,'https://api.openai.com/v1/responses');
+  assert.equal(requests[0].headers.Authorization,'Bearer synthetic-sol');
+  assert.equal(requests[0].body.model,'gpt-6.2-sol');
+  assert.match(JSON.stringify(requests[1].body.input),/Synthetic first/);
+  const body={ai_processing:true,voice_transcription:true,disclosure_version:privacy.disclosure.version,previous_chat_model:privacy.chat_model};
+  assert.equal((await request('/privacy',{...body,chat_model:'unknown'},'PUT')).status,409);
+  assert.equal((await request('/privacy',{...body,chat_model:'deepseek'},'PUT')).chat_model,'deepseek');
+  assert.equal(app.store.privacy.read(peer).chat_model,'gpt-6.2-sol');
+  await send('Synthetic switch');
+  assert.match(requests.at(-1).url,/api.deepseek.com/);
+});
+
+test('explicit people question scans every authorized text range and recovers after restart',{skip:!ready},async t=>{
+  const requests=[];
+  let app,user,peer,request,restart;
+  let release;
+  const seen=new Set();
+  let target;
+  ({app,user,peer,request,restart}=await fixture(t,async(_url,{body,signal})=>{
+    const query=JSON.parse(body);
+    const payload=JSON.stringify(query.messages);
+    const scan=JSON.stringify(query.system).includes('Inspect every supplied');
+    requests.push(scan?'batch':'answer');
+    assert.ok(!payload.includes('OTHER_ACCOUNT_SECRET'));
+    if(scan){
+      if(requests.length===2)await new Promise(resolve=>{release=resolve;signal.addEventListener('abort',resolve,{once:true});});
+      if(signal.aborted)throw signal.reason;
+      for(const marker of payload.matchAll(/SYNTHETIC_PERSON_\d+/g))seen.add(marker[0]);
+    }
+    return events({type:'text',text:'June [source](#tormie-source/'+target.id+'/1/original_text)'},'end_turn');
+  }));
+  app.store.createRecord(peer,{text:"OTHER_ACCOUNT_SECRET"},randomUUID());
+  target=app.store.createRecord(user,{text:'SYNTHETIC_PERSON_1 '+ 'a'.repeat(270000)+' SYNTHETIC_PERSON_2'},randomUUID());
+  app.store.createRecord(user,{text:'SYNTHETIC_PERSON_3'},randomUUID());
+  const sent=await request('/messages',{conversation_id:app.agents.sharedConversation(user).id,text:'思考我记录过哪些人物？ 我的笔记中'});
+  assert.equal(sent.status,201);
+  const get=()=>app.runs.get(user,sent.run.id);
+  const wait=async predicate=>{
+    for(let i=0;i<500;i++){
+      assert.notEqual(get().status,'failed',JSON.stringify(get().error));
+      if(predicate())return;
+      await new Promise(resolve=>setTimeout(resolve,30));
+    }
+    assert.fail('Scan stalled '+JSON.stringify(requests));
+  };
+  await wait(()=>release);
+  assert.equal(get().analysis_coverage.batches,1);
+  app=await restart();
+  release();
+  await wait(()=>get().status==='complete');
+  assert.equal(get().analysis_coverage.inspected_records,2);
+  assert.equal(get().analysis_coverage.complete,true);
+  assert.equal(seen.size,3);
+  assert.equal(requests.filter(q=>q==='answer').length,1);
+  assert.equal(get().analysis_coverage.batches,requests.length-2);
+  assert.equal(JSON.parse(app.runs.owned(user,sent.run.id).input).research,undefined);
+});
+
+test('Sol continues across 15 distinct Notes reads and a final answer',{skip:!ready},async t=>{
+  let note,round=0;
+  const {app,user,request}=await fixture(t,async(url,{body})=>{
+    assert.equal(url,'https://api.openai.com/v1/responses');
+    const data=JSON.parse(body);
+    const tool=data.tools.find(tool=>tool.name==='mcp__tormie__tormie_notes_read');
+    const offset=round++;
+    const output=offset<15?[{type:'function_call',name:tool.name,call_id:'read_'+offset,
+      arguments:JSON.stringify({record_id:note.id,version:1,offset,length:24})}]:[];
+    const frames=output.length?[]:[{type:'response.output_text.delta',delta:'Found [original](#tormie-source/'+note.id+'/1/original_text)'}];
+    frames.push({type:'response.completed',response:{status:'completed',output,usage:{input_tokens:42,output_tokens:4}}});
+    return new Response(frames.map(event=>'data: '+JSON.stringify(event)+'\n\n').join(''),{headers:{'content-type':'text/event-stream'}});
+  },false,{TORMIE_CHAT_SOL:'1',TORMIE_OPENAI_API_KEY:'synthetic-sol'});
+  note=app.store.createRecord(user,{text:'SYNTHETIC SOL evidence '.repeat(4)},randomUUID());
+  const {run}=await request('/messages',{conversation_id:app.agents.sharedConversation(user).id,text:'Read synthetic samples'});
+  for(let i=0;i<600;i++){
+    const result=app.runs.get(user,run.id);
+    assert.notEqual(result.status,'failed',JSON.stringify(result.error));
+    if(result.status==='complete'){
+      assert.equal(result.tool_requests.length,15);
+      assert.equal(round,16);
+      assert.equal(result.grounding.state,'verified_sources');
+      return;
+    }
+    await new Promise(resolve=>setTimeout(resolve,40));
+  }
+  assert.fail('Sol did not finish');
 });

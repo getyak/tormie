@@ -68,7 +68,7 @@ export function createCardCitations({ root = document, getOwner, resolveSource =
   const listen = (target, type, handler, options) => { target.addEventListener(type, handler, options); listeners.push(() => target.removeEventListener(type, handler, options)); };
   const find = target => target?.closest?.('a.card-citation[data-card-citation],button[data-source-preview]');
   const groupFor = anchor => anchor?.isConnected && inside(anchor) && !anchor.closest('[inert],[hidden]') ? groups.get(anchor) : null;
-  function sourceTrigger(sources, { heading = 'Sources', label, renderAttachment } = {}) {
+  function sourceTrigger(sources, { heading = 'Sources', label, renderAttachment, directRead = false } = {}) {
     const entries = (sources || []).filter(source => source?.record_id && Number.isSafeInteger(source.version) && source.version > 0
       || source?.sources?.some(ref => ref?.record_id && Number.isSafeInteger(ref.version) && ref.version > 0));
     if (!entries.length) return null;
@@ -79,7 +79,7 @@ export function createCardCitations({ root = document, getOwner, resolveSource =
     trigger.setAttribute('aria-expanded', 'false');
     trigger.innerHTML = icon(heading === 'Sources' ? 'link' : 'book', 14);
     trigger.append(label || (entries.length === 1 ? '1 source' : entries.length + ' sources'));
-    groups.set(trigger, { entries, heading, renderAttachment });
+    groups.set(trigger, { entries, heading, renderAttachment, directRead });
     return trigger;
   }
   const inside = element => element && (root === doc || root.contains(element));
@@ -223,8 +223,10 @@ export function createCardCitations({ root = document, getOwner, resolveSource =
         open.dataset.sourceRecord = source.record_id;
         open.dataset.sourceVersion = String(source.version);
         open.insertAdjacentHTML('beforeend', icon('right', 12));
+        // WebKit otherwise focuses the outer workspace on mouse-down, dismissing the list before click.
+        open.onmousedown = event => event.preventDefault();
         open.onclick = () => {
-          if (valid(value)) { close({ focus: true }); void onOpenSource(source, anchor); }
+          if (valid(value)) { close({ focus: true }); void onOpenSource(source, anchor, group.entries); }
         };
         entry.append(open);
         parent.append(entry);
@@ -330,6 +332,12 @@ export function createCardCitations({ root = document, getOwner, resolveSource =
     const anchor = find(event.target); if (!anchor) return;
     event.preventDefault();
     if (groups.has(anchor)) {
+      const group = groupFor(anchor);
+      if (group?.directRead && getOwner() && group.entries.every(item => item.record_id && !item.assets?.length)) {
+        close();
+        void onOpenSource(group.entries[0], anchor, group.entries);
+        return;
+      }
       if (current?.anchor === anchor && current.pinned) close({ focus: true });
       else void show(anchor, { pinned: true, focus: true });
       return;

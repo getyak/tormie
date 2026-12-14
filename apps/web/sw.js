@@ -1,5 +1,5 @@
 const PREFIX='tormie-web-v1:'+new URL(self.registration.scope).pathname+':';
-const CACHE=PREFIX+'20261213-language-preview';
+const CACHE=PREFIX+'20261214-unified-notes';
 // The manifest supplies the shared desktop. Only browser shell resources belong here.
 const ASSETS = [
   './', './index.html', './desktop-assets.json', './browser-workspace-host.mjs',

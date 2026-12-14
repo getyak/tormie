@@ -1297,6 +1297,7 @@ function renderLocalPane() {
 function render() {
   noteSearch?.reconcile();
   applyAccountStatus();
+  if(native&&app.state) movingDay.present(app.state);
   if(!workspaceGate&&hasAccountDesktop()){
     const owner=cardOwner();
     if(commonDesktopOwner!==owner){disposeCommonDesktop();commonDesktopOwner=owner;}
@@ -1355,7 +1356,6 @@ function render() {
   reinstallPanel.observe();
   if (composing || document.querySelector('.shell')?.dataset?.sidebarDragging==='true' || document.querySelector('.workspace')?.dataset?.discussionDragging==='true') { deferredRender = true; return; }
   if (!app.state) { $('#app').innerHTML = '<div class="loading">Opening your local workspace…</div>'; return; }
-  if(native) movingDay.present(app.state);
   if (workspaceGate || !['demo', 'signed_in'].includes(app.state.account?.status)) {
     cardCitations.reset();
     const password = document.querySelector('#auth-password')?.value || '';

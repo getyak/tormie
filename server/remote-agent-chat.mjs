@@ -216,7 +216,6 @@ export class RemoteAgentChat {
   if(expected_proof!==undefined)return {proof:broker.proof(broker.inspect(args,expected_proof))};
   const reads=request.workspace_tool_reads??=[];
   const previous=action!=='propose'&&reads.find(item=>JSON.stringify(item.arguments)===JSON.stringify(args));
-  if(!previous&&reads.length>=12)fail(413,'workspace_tool_limit','This Mac invocation reached its workspace read limit.');
   const result=previous?broker.inspect(args,previous.proof):broker.invoke(args);
   const proof=action==='propose'?undefined:broker.proof(result);
   if(run&&proof&&!previous){
@@ -322,6 +321,17 @@ export class RemoteAgentChat {
    }
    return {task:{id:row.id,...(frozen.remote_tool_grant?{agent_id:row.agent_id}:{}),...(frozen.workspace_selection?{workspace_required:true}:{}),local_agent_id:row.local_agent_id,agent_revision:row.revision,lease_id:lease,deadline_at:row.deadline_at,...payload,conversation_id:run.conversation_id}};
   });
+ }
+ renew(user,host,leases){
+  if(!Array.isArray(leases))return;
+  const now=this.now();
+  const renew=this.store.db.prepare(`UPDATE remote_chat_tasks SET deadline_at=?
+    WHERE id=? AND user_id=? AND host_id=? AND lease_id=? AND stop_requested=0
+    AND status IN ('running','suspended') AND deadline_at>=?`);
+  for(const lease of leases){
+    if(typeof lease?.id==='string' && typeof lease.lease_id==='string')
+      renew.run(now+300000,lease.id,user,host,lease.lease_id,now);
+  }
  }
  complete(user,session,host,id,payload){
   this.hosts.host(user,session,host);const row=this.task(user,id);

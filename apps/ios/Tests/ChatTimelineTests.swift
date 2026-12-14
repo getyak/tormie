@@ -25,6 +25,15 @@ import Foundation
     let pending = rows([], pending: [queued], active: [])
     let acknowledged = rows([first], pending: [queued], active: [])
     check(pending.map(\.id) == acknowledged.map(\.id), "acknowledgment normalizes UUID case and deduplicates the local pending copy")
+    check(rows([second], pending: [queued], active: []).map(\.id) == [first.id, second.id],
+      "a local failure stays before a later synced question")
+    let between = QueuedMessage(text: "Synthetic offline", sources: [], requestAI: true, createdAt: "2026-11-04T01:00:00.500Z")
+    let mixed = rows([first, second, answer], pending: [between], ids: [answer.id: "z"])
+    check(mixed.map(\.id) == [first.id, "run:z", between.id.uuidString.lowercased(), second.id, "run:a"],
+      "a delayed answer stays attached when a local message belongs between turns")
+    var newer = second; newer.createdAt = "2026-11-04T01:00:03Z"
+    let orphan = rows([answer, newer], active: [], ids: [answer.id: "z"])
+    check(orphan.first?.message?.id == answer.id, "a reply with an unloaded trigger keeps its server position")
     let interrupted = rows([first], active: [], drafts: ["z": "A retained partial"])
     check(interrupted.map(\.id) == [first.id, "run:z"], "a failed final fetch keeps the readable partial in its original slot")
     let sameAnchor = ChatTimeline.rows(messages: [first], pending: [], active: ["z", "a"], drafts: [:],

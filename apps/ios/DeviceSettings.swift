@@ -183,6 +183,15 @@ struct PrivacyAccountSettings: View {
         Section("AI replies") {
           Text(value.disclosure.ai.provider).font(.headline)
           if let model = value.disclosure.ai.model { Text(model).font(.caption).foregroundStyle(.secondary) }
+          if let models = value.disclosure.ai.chatModels, let current = value.chatModel {
+            Picker("Chat model", selection: Binding(get: { current }, set: { model in
+              guard let epoch = boundSession, current != model else { return }
+              Task { await update("model", enabled: false, epoch: epoch, model: model) }
+            })) {
+              ForEach(models) { Text($0.label).tag($0.id) }
+            }.disabled(busy)
+            Text("Changes chat and note insights on all devices and stops active replies.").font(.caption).foregroundStyle(.secondary)
+          }
           Text(value.disclosure.ai.description).font(.subheadline)
           Toggle("Allow AI processing", isOn: Binding(get:{ value.aiProcessing },set:{ permission("ai",enabled:$0) })).disabled(busy)
             .accessibilityIdentifier("privacy-ai-processing")
@@ -252,12 +261,12 @@ struct PrivacyAccountSettings: View {
       self.error = error.localizedDescription
     }
   }
-  private func update(_ kind: String,enabled: Bool, epoch: UUID) async {
+  private func update(_ kind: String,enabled: Bool, epoch: UUID, model: String? = nil) async {
     guard !busy, !Task.isCancelled, isBound, epoch == sessionEpoch, let value, let client = store.client else { return }
     busy = true
     defer { if epoch == sessionEpoch { busy = false } }
     do {
-      let next=try await client.updateProcessingPrivacy(ai:kind == "ai" ? enabled:value.aiProcessing,voice:kind == "voice" ? enabled:value.voiceTranscription,disclosureVersion:value.disclosure.version)
+      let next=try await client.updateProcessingPrivacy(ai:kind == "ai" ? enabled:value.aiProcessing,voice:kind == "voice" ? enabled:value.voiceTranscription,disclosureVersion:value.disclosure.version, model:model, previous:value.chatModel)
       guard epoch == sessionEpoch, !Task.isCancelled else { return };self.value=next;store.processingPrivacy=next;error=nil
       if !next.aiProcessing { store.aiAfterCapture=false;UserDefaults.standard.set(false,forKey:"tormie.live.capture-ai") }
     } catch { guard epoch == sessionEpoch, !Task.isCancelled else { return };self.error=error.localizedDescription }

@@ -1,6 +1,6 @@
-import {presentation,saveLanguage} from './interface-language.mjs';
+import {settingText,presentation,saveLanguage} from './interface-language.mjs';
 import {validatePrivacy} from './account-privacy.mjs';
-import {accountSettingsMarkup,settingsSections} from './account-settings-view.mjs';
+import {noteCount,syncText,accountSettingsMarkup,settingsSections} from './account-settings-view.mjs';
 import { workspaceIdentity, identityKey } from './workspace-drafts.mjs';
 import {deviceName,validateDevices} from './account-devices.mjs';
 import {createCapabilitySettings} from './capability-settings.mjs';
@@ -75,7 +75,7 @@ export function createAccountSettings({ root, request, getIdentity, drafts, link
   };
   if(source==='web')window.addEventListener('pagehide',clearPageSecret);
   function clearTransient(){previousLanguage=null;privacyDraft=null;deleteOpen=false;deleteError='';developerConfirmation=null;clearDeveloperSecret();clearCliDevice();navigationObserver?.disconnect();navigationObserver=null;}
-  function privacyDirty(){return !!privacy&&!!privacyDraft&&privacyDraft.version===privacy.disclosure.version&&(privacyDraft.ai!==privacy.ai_processing||privacyDraft.voice!==privacy.voice_transcription);}
+  function privacyDirty(){return !!privacy&&!!privacyDraft&&privacyDraft.version===privacy.disclosure.version&&(privacyDraft.ai!==privacy.ai_processing||privacyDraft.voice!==privacy.voice_transcription||(privacyDraft.model??privacy.chat_model)!==privacy.chat_model);}
   function revealCategory(){
     const navigation=root.querySelector('.as-nav'),selected=root.querySelector('#as-nav-'+section);
     if(!navigation||!selected)return;
@@ -88,7 +88,7 @@ export function createAccountSettings({ root, request, getIdentity, drafts, link
   function cancelDeletion(){if(busy)return;deleteOpen=false;deleteError='';render();root.querySelector('#as-delete-open')?.focus({preventScroll:true});}
   function valid(token = revision) {
     if (disposed || token !== revision) return false;
-    if (!identity || identityKey(identity) !== identityKey(workspaceIdentity(getIdentity()))) { revision++;active=false;basicLoad=null;privacyLoad=null;privacyVersion++;session=config=onboarding=privacy=null;clearTransient();clearSecrets(); root.replaceChildren(); root.textContent = 'Account changed. Reopen Account.'; return false; }
+    if (!identity || identityKey(identity) !== identityKey(workspaceIdentity(getIdentity()))) { revision++;active=false;basicLoad=null;privacyLoad=null;privacyVersion++;session=config=onboarding=privacy=null;clearTransient();clearSecrets(); root.replaceChildren(); root.textContent = presentation(identity).t('prefs.accountChanged'); return false; }
     return true;
   }
   const monitor = setInterval(() => { if (active && !disposed&&valid()) updateDevice(); }, 500);
@@ -102,8 +102,8 @@ export function createAccountSettings({ root, request, getIdentity, drafts, link
     finally{if(valid(token)&&version===devicesVersion){devicesLoading=false;if(section==='devices')render();}}
   }
   function cancelDeviceConfirmation(){const focus=confirmationFocus;confirmation=null;render();root.querySelector('#'+CSS.escape(focus))?.focus({preventScroll:true});}
-  function updateDevice(){if(!deviceSettings||!valid())return;const value=deviceSettings.read();const total=root.querySelector('[data-device-total]');if(total&&Number.isFinite(value.total))total.textContent=Number(value.total).toLocaleString()+(value.total===1?' note':' notes');const sync=root.querySelector('[data-device-sync]');if(sync)sync.textContent=value.syncLabel||'Status unavailable';const review=root.querySelector('[data-device-review]');if(review){review.hidden=!value.needsReview;review.textContent='Review '+Number(value.needsReview||0)+(value.needsReview===1?' note':' notes');}const error=root.querySelector('[data-device-error]');if(error){error.textContent=value.error||'';error.hidden=!value.error;}}
-  function status(text,kind='') { message=text;messageKind=kind;const node=root.querySelector('[data-settings-status]');if(node){node.textContent=text;node.classList.toggle('as-error',kind==='error');} }
+  function updateDevice(){if(!deviceSettings||!valid())return;const {lang,t}=presentation(identity),value=deviceSettings.read();const total=root.querySelector('[data-device-total]');if(total&&Number.isFinite(value.total))total.textContent=noteCount(t,value.total,lang);const sync=root.querySelector('[data-device-sync]');if(sync)sync.textContent=syncText(t,value.syncLabel,lang)||t('prefs.statusUnavailable');const review=root.querySelector('[data-device-review]');if(review){review.hidden=!value.needsReview;review.textContent=noteCount(t,value.needsReview||0,lang,true);}const error=root.querySelector('[data-device-error]');if(error){error.textContent=value.error||'';error.hidden=!value.error;}}
+  function status(text,kind='') { message=settingText(presentation(identity).t,text);messageKind=kind;const node=root.querySelector('[data-settings-status]');if(node){node.textContent=message;node.classList.toggle('as-error',kind==='error');} }
   function invalidateBasic(path){resourceVersions.set(path,(resourceVersions.get(path)||0)+1);basicDirty=true;}
   async function call(path, extra = {}, token = revision) {
     if (!valid(token)) throw new Error('Account changed. Reopen Account.');
@@ -212,24 +212,27 @@ export function createAccountSettings({ root, request, getIdentity, drafts, link
     bind('[data-library-organize]','click',()=>updateLibrary('enabled'));
     bind('[data-library-agent]','click',()=>updateLibrary('agent_read_enabled'));
     bind('[data-privacy-refresh]','click',()=>loadPrivacy());
-    bind('[data-privacy-form] input','change',(_,node)=>{
+    const editPermission=(_,node)=>{
       const form=node.form;if(!privacy||busy||privacyLoading||!form?.isConnected||!root.contains(form)||form.dataset.disclosureVersion!==privacy.disclosure.version)return;
       const draft=privacyDraft||{version:privacy.disclosure.version,ai:privacy.ai_processing,voice:privacy.voice_transcription,editedAi:false,editedVoice:false};
+      if(node.name==='chat_model')draft.model=node.value;
       if(node.name==='ai'){draft.ai=node.checked;draft.editedAi=node.checked!==privacy.ai_processing;}
       if(node.name==='voice'){draft.voice=node.checked;draft.editedVoice=node.checked!==privacy.voice_transcription;}
       privacyDraft=draft;privacyReviewRequired=false;message='';
       const submit=form.querySelector('button[type=submit]');if(submit)submit.disabled=!privacyDirty();
-      const dirty=form.querySelector('[data-privacy-dirty]');if(dirty)dirty.textContent=privacyDirty()?'Unsaved changes':'Changes apply to this account.';
+      const dirty=form.querySelector('[data-privacy-dirty]');if(dirty)dirty.textContent=t(privacyDirty()?'prefs.unsavedChanges':'prefs.changesApplyToThisAccount');
       root.querySelector('.as-review-notice')?.remove();status('');
-    });
+    };
+    bind('[data-privacy-form] input','change',editPermission);
+    bind('[data-privacy-form] select','change',editPermission);
     bind('[data-privacy-form]','submit',(event,form)=>{
       event.preventDefault();if(!privacy||busy||privacyLoading||!privacyDirty()||!form.isConnected||!root.contains(form)||form.dataset.disclosureVersion!==privacy.disclosure.version)return;
-      const body={ai_processing:privacyDraft.ai,voice_transcription:privacyDraft.voice,disclosure_version:privacyDraft.version};
+      const body={...(privacyDraft.model?{chat_model:privacyDraft.model,previous_chat_model:privacy.chat_model}:{}),ai_processing:privacyDraft.ai,voice_transcription:privacyDraft.voice,disclosure_version:privacyDraft.version};
       return act(async token=>{
         try{
           const next=validatePrivacy(await call('/privacy',{method:'PUT',body},token),identity.userId);
           if(next.disclosure.version!==body.disclosure_version){privacy=next;privacyDraft={version:next.disclosure.version,ai:next.ai_processing,voice:next.voice_transcription,editedAi:false,editedVoice:false};privacyReviewRequired=true;status('');return;}
-          if(next.ai_processing!==body.ai_processing||next.voice_transcription!==body.voice_transcription)throw new Error('The service returned different processing permissions. Review your choices and try again.');
+          if((body.chat_model&&next.chat_model!==body.chat_model)||next.ai_processing!==body.ai_processing||next.voice_transcription!==body.voice_transcription)throw new Error('The service returned different processing permissions. Review your choices and try again.');
           privacy=next;privacyDraft={version:next.disclosure.version,ai:next.ai_processing,voice:next.voice_transcription,editedAi:false,editedVoice:false};privacyReviewRequired=false;
           status('Processing permissions saved. No records were sent by this change.');
         }catch(error){
@@ -255,8 +258,8 @@ export function createAccountSettings({ root, request, getIdentity, drafts, link
         try{
           const result=await call('/auth/account',{method:'DELETE',body:{confirmation:'DELETE'}},token);
           if(result.deleted!==true)throw new Error('Account deletion was not confirmed.');
-          const notice = 'Account deleted. All Tormie sessions and API tokens are revoked.' +
-            (result.originals_cleanup_pending === true ? ' Original-file cleanup will retry automatically.' : '');
+          const notice = t('prefs.deleted') +
+            (result.originals_cleanup_pending === true ? t('prefs.cleanup') : '');
           status(notice);
           await onSignOut?.({accountDeleted:true,notice});
         }catch(error){if(valid(token))deleteError=error.message||'Account deletion was not confirmed. Try again.';throw error;}
@@ -265,10 +268,10 @@ export function createAccountSettings({ root, request, getIdentity, drafts, link
     const deleteDialog=root.querySelector('[data-account-delete-dialog]');
     if(deleteDialog){deleteDialog.addEventListener('cancel',event=>{event.preventDefault();cancelDeletion();});deleteDialog.showModal();if(!busy)deleteDialog.querySelector('[data-account-delete-cancel]')?.focus();}
     bind('[data-devices-refresh]','click',()=>loadDevices());
-    bind('[data-device-signout]','click',(_,node)=>{const value=devices?.devices.find(item=>item.id===node.dataset.deviceSignout&&!item.current);if(!value)return;confirmationFocus=node.id;confirmation={id:value.id,name:deviceName(value)};render();});
+    bind('[data-device-signout]','click',(_,node)=>{const value=devices?.devices.find(item=>item.id===node.dataset.deviceSignout&&!item.current);if(!value)return;confirmationFocus=node.id;confirmation={id:value.id,name:deviceName(value,presentation(identity).t)};render();});
     bind('[data-device-signout-others]','click',()=>{confirmationFocus='ad-signout-others';confirmation={others:true};render();});
     bind('[data-device-cancel]','click',cancelDeviceConfirmation);
-    bind('[data-device-confirm]','click',()=>{const target=confirmation;if(!target)return;return act(async token=>{try{await call(target.others?'/auth/devices/sign-out-others':'/auth/devices/'+target.id,{method:target.others?'POST':'DELETE',...(target.others?{body:{}}:{})},token);}catch(error){confirmation=null;throw new Error('Sign-out was not confirmed. Refresh devices before trying again. '+error.message);}if(!valid(token))return;confirmation=null;await loadDevices();if(valid(token)){status(target.others?'Other devices signed out. This device stays connected.':'Device signed out.');}});});
+    bind('[data-device-confirm]','click',()=>{const target=confirmation;if(!target)return;return act(async token=>{try{await call(target.others?'/auth/devices/sign-out-others':'/auth/devices/'+target.id,{method:target.others?'POST':'DELETE',...(target.others?{body:{}}:{})},token);}catch(error){confirmation=null;throw new Error(t('prefs.signOutFailed')+error.message);}if(!valid(token))return;confirmation=null;await loadDevices();if(valid(token)){status(target.others?'Other devices signed out. This device stays connected.':'Device signed out.');}});});
     const confirmationDialog=root.querySelector('.ad-confirm');
     if(confirmationDialog){confirmationDialog.addEventListener('cancel',event=>{event.preventDefault();if(!busy)cancelDeviceConfirmation();});confirmationDialog.showModal();if(!busy)root.querySelector('[data-device-cancel]')?.focus();}
     bind('[data-password-toggle]','click',()=>{passwordOpen=!passwordOpen;render();if(passwordOpen)root.querySelector('[name=password]')?.focus({preventScroll:true});});
@@ -533,7 +536,9 @@ export function createAccountSettings({ root, request, getIdentity, drafts, link
         if(current()){
           if(path==='/auth/session')loading=false;
           guideReady=progressReady&&recoveryReady;
-          const previous=loadError;loadError=basicErrors.size?[...basicErrors.values()].join(', ')+' unavailable. You can retry without leaving Settings.':'';
+          const previous=loadError,{t,lang}=presentation(identity);
+          const items=[...basicErrors.values()].map(label=>settingText(t,label)).join(lang==='en'?', ':'、');
+          loadError=items?t('prefs.unavailableItems',{items}):'';
           if(!message||message===previous)status(loadError,loadError?'error':'');
           renderBackground();
         }
@@ -568,7 +573,7 @@ export function createAccountSettings({ root, request, getIdentity, drafts, link
     if(!reuse){
       clearTransient();clearSecrets();identity=nextIdentity;revision++;active=!!identity;basicLoad=null;captureError='';
       privacyVersion++;privacyLoad=null;privacy=null;privacyLoading=false;privacyError='';privacyReviewRequired=false;
-      if(!identity){root.replaceChildren();root.textContent='Sign in to open Account.';return;}
+      if(!identity){root.replaceChildren();root.textContent=presentation(identity).t('prefs.signInRequired');return;}
       libraryState={enabled:null,loading:false,error:''};
       devicesVersion++;devices=null;devicesLoading=false;devicesError='';confirmation=null;
       developerTokens=null;developerPending='';developerLoading=false;

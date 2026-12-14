@@ -743,7 +743,7 @@ test('a delayed original cannot replace a later source in the full conversation'
  const first=app.store.createRecord(user.id,{text:'Synthetic slower original.'},'first-source');
  const second=app.store.createRecord(user.id,{text:'Synthetic latest selection.'},'second-source');
  const conversation_id=app.agents.sharedConversation(user.id).id;
- for(const record of [first,second])app.store.createMessage(user.id,{conversation_id,text:'Inspect this source.',sources:[{record_id:record.id,version:1}]},randomUUID());
+ app.store.createMessage(user.id,{conversation_id,text:'Inspect these sources.',sources:[first,second].map(record=>({record_id:record.id,version:1}))},randomUUID());
  let release, arrived;
  const gate=new Promise(resolve=>{release=resolve;});
  const requested=new Promise(resolve=>{arrived=resolve;});
@@ -751,20 +751,11 @@ test('a delayed original cannot replace a later source in the full conversation'
  const versionRoute='/api/v1/records/'+first.id+'/versions/1';
  await page.route('**'+versionRoute,async route=>{arrived();await gate;await route.continue();});
  await openAgent(page);
- const panel=page.locator('.web-conversations-page .discussion-inspection');
- const triggers=page.getByRole('button',{name:'1 source',exact:true});
- const selectOriginal=async record=>{
-   for(const trigger of await triggers.all()){
-     await trigger.click();
-     const source=page.getByRole('dialog',{name:'Sources',exact:true}).locator('[data-source-record="'+record.id+'"]');
-     if(await source.count()){await source.click();return;}
-     await trigger.press('Escape');
-   }
-   assert.fail('Could not find the source on its message');
- };
- await selectOriginal(first);await requested;
- await selectOriginal(second);
- await panel.getByText(second.text,{exact:true}).waitFor();
+ const panel=page.locator('.web-conversations-page .chat-source-reader');
+ await page.getByRole('button',{name:'2 sources',exact:true}).click();
+ await requested;
+ await panel.getByRole('button',{name:'Next source'}).click();
+ await panel.locator('p.discussion-source-text').filter({hasText:second.text}).waitFor();
  const olderResponse=page.waitForResponse(response=>new URL(response.url()).pathname===versionRoute);
  release();
  const response=await olderResponse;
@@ -1051,3 +1042,58 @@ for(const engine of [chromium,webkit]){
   }
  });
 }
+
+for(const [engine,mac] of [[chromium,false],[webkit,true]])test(engine.name()+': Chat source reader keeps the turn and draft in place',async t=>{
+ const {page,app,user}=await fixture(t,engine,{mac,needCapture:false});
+ const primary=app.store.primaryConversation(user.id);
+ const snippets=[
+  '从码头走到老街，沿途有三处可以停下来休息。','周六的早市开得很早，八点前还能买到刚出炉的面包。',
+  '河岸散步路线，傍晚从钟楼出发。','雨天备选路线，旧车站旁边有一家小书店。',
+  '桥边的长椅正好能看日落。','渡船的末班时间要再确认一次。','在市场买的那把薄荷，回家后竟然生根了。',
+  '沿河一路往北，经过两座桥就到植物园。','周日的露天电影搬到旧仓库了。','晨跑的时候发现一条穿过竹林的小路。',
+  '码头附近的早餐店只开半天。','下次带相机，拍水面上的倒影。','老街上的明信片店每周一休息。','返程可以坐公交，车站在广场对面。',
+ ];
+ const sources=snippets.map(quote=>{
+  const record=app.store.createRecord(user.id,{text:quote+'\n\n'+snippets.filter(line=>line!==quote).join('\n\n')},randomUUID());
+  return {record_id:record.id,version:1,quote,coordinate:'original_text'};
+ });
+ app.store.insertMessage(user.id,{conversation_id:primary.id,text:'Synthetic walking notes',sources,agent_id:'tormie',agent_name:'Tormie'},'assistant');
+ await openAgent(page,mac?'Chat':'With Tormie');
+ const composer=page.locator('.conversation-composer textarea');
+ await composer.fill('Synthetic unsent draft');
+ const trigger=page.getByRole('button',{name:'14 sources'});
+ const frame=page.locator('.discussion-detail');
+ const before=await frame.boundingBox();
+ await trigger.click();
+ const reader=page.locator('.chat-source-reader');
+ const body=reader.locator('.discussion-source-text');
+ await body.waitFor();
+ assert.ok((await body.textContent()).startsWith(sources[0].quote));
+ assert.deepEqual(await frame.boundingBox(),before);
+ await reader.locator('nav button').nth(2).click();
+ await body.filter({hasText:sources[2].quote}).waitFor();
+ assert.ok((await body.textContent()).startsWith(sources[2].quote));
+ assert.equal(await reader.locator('nav [aria-current=true] span').textContent(),sources[2].quote);
+ assert.ok(await reader.locator('article').evaluate(node=>node.scrollHeight>node.clientHeight));
+ await reader.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+ if(process.env.TORMIE_UI_EVIDENCE_DIR)await page.screenshot({animations:'disabled',path:join(process.env.TORMIE_UI_EVIDENCE_DIR,engine.name()+'-reader.png')});
+ await page.setViewportSize({width:400,height:650});
+ await reader.getByRole('button',{name:'Previous source'}).click();
+ await body.filter({hasText:sources[1].quote}).waitFor();
+ assert.ok((await body.textContent()).startsWith(sources[1].quote));
+ assert.ok(await reader.evaluate(node=>node.scrollWidth<=node.clientWidth));
+ if(process.env.TORMIE_UI_EVIDENCE_DIR)await page.screenshot({path:join(process.env.TORMIE_UI_EVIDENCE_DIR,engine.name()+'-compact.png')});
+ await page.keyboard.press('Escape');
+ await reader.waitFor({state:'detached'});
+ assert.equal(await composer.inputValue(),'Synthetic unsent draft');
+ assert.ok(await trigger.evaluate(node=>node===document.activeElement));
+ await trigger.press('ArrowDown');
+ await page.locator('.source-preview-open').nth(1).click();
+ await body.filter({hasText:sources[1].quote}).waitFor();
+ assert.ok((await body.textContent()).startsWith(sources[1].quote));
+ await reader.getByRole('button',{name:'Draft note update'}).click();
+ await reader.getByRole('alert').filter({hasText:'Finish or clear'}).waitFor();
+ await reader.getByRole('button',{name:'Close details'}).click();
+ assert.equal(await composer.inputValue(),'Synthetic unsent draft');
+ await reader.waitFor({state:'detached'});
+});

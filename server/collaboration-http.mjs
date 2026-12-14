@@ -27,7 +27,19 @@ export async function collaborationRoute(tools,request,response,{path,method,ses
   if(host){
     validateID(host[1]);
     if(!host[2]&&method==='DELETE'){json(response,200,tools.revokeHost(user,hash,host[1]));return true;}
-    if(method==='POST'&&host[2]==='heartbeat'){const result=tools.heartbeatHost(user,hash,host[1],await data(request));remoteChat?.reconcile();result.cancel_task_ids.push(...(remoteChat?.cancelIDs(user,host[1])||[]));json(response,200,result);return true;}
+    if(method==='POST'&&host[2]==='heartbeat'){
+      const body=await data(request);
+      const leases=body?.chat_leases;
+      if(leases!==undefined)delete body.chat_leases;
+      const result=tools.heartbeatHost(user,hash,host[1],body);
+      if(remoteChat?.renew){
+        remoteChat.renew(user,host[1],leases);
+        result.renewable_chats=true;
+      }
+      remoteChat?.reconcile();
+      result.cancel_task_ids.push(...(remoteChat?.cancelIDs(user,host[1])||[]));
+      json(response,200,result);return true;
+    }
     if(method==='POST'&&host[2]==='claim'){await data(request);json(response,200,tools.claimTask(user,hash,host[1]));return true;}
     if(method==='POST'&&host[3]){validateID(host[3]);json(response,200,{task:tools.completeTask(user,hash,host[1],host[3],await data(request))});return true;}
   }

@@ -118,7 +118,7 @@ test('Tormie profile uses native skills, time, todos and questions without codin
   runtime:{node,bin,artifact},model:'deepseek-flash',tools:[],authorize:()=>{},
   context:[{role:'system',content:'Synthetic.'},{role:'user',content:'Plan a trip.'}],
   signal:AbortSignal.timeout(30000),maxTokens:4096,
-  profile:{timeZone:'Asia/Singapore',plans:true,onTodos:todos=>plans.push(todos),
+  profile:{timeZone:'Pacific/Auckland',plans:true,onTodos:todos=>plans.push(todos),
    skills:[{name:'trip',description:'Plan synthetic trips',load:()=>{loads++;return 'SYNTHETIC_TRIP_INSTRUCTIONS';}}],
    ask:async questions=>({answers:[{id:questions[0].id,selected:['December']}]})},
   dispatch:async body=>{
@@ -131,7 +131,7 @@ test('Tormie profile uses native skills, time, todos and questions without codin
   }
  });
  assert.deepEqual(bodies[0].tools.map(tool=>tool.name).sort(),['ask_user_question','skill','todo_write']);
- assert.match(JSON.stringify(bodies[0]),/Asia\/Singapore/);
+ assert.match(JSON.stringify(bodies[0]),/Pacific\/Auckland/);
  assert.doesNotMatch(JSON.stringify(bodies[0]),/SYNTHETIC_TRIP_INSTRUCTIONS/);
  assert.equal(loads,1,JSON.stringify(bodies[1].messages.at(-1)));
  assert.match(JSON.stringify(bodies[1]),/SYNTHETIC_TRIP_INSTRUCTIONS/);
@@ -213,7 +213,7 @@ test('the pinned DSH runner gives a synthetic provider exactly one permitted MCP
  const calls=[];
  let schemaReads=0;
  const reply=await runDsh({
-  runtime:{node,bin,artifact,version:'0.2.1-rc.2'},model:'deepseek-v4-flash',
+  runtime:{node,bin,artifact,version:'0.3.0-rc.1'},model:'deepseek-v4-flash',
   context:[{role:'system',content:'Stay within supplied evidence.'},{role:'user',content:'Read the synthetic note.'}],
   tools:[{name:'read_note',description:'Read a synthetic note',get inputSchema(){schemaReads++;return {type:'object',properties:{id:{type:'string'}},required:['id'],additionalProperties:false};}}],
   invoke:async(name,args)=>{calls.push({name,args});return {evidence:'SYNTHETIC_TORMIE_TOOL_RESULT'};},
@@ -234,7 +234,7 @@ test('the pinned DSH runner gives a synthetic provider exactly one permitted MCP
  assert.deepEqual(calls,[{name:'read_note',args:{id:'synthetic-note'}}]);
 });
 
-for(const mode of ['complete','cancel','revoke','baseline']) test(`the configured production transport handles ${mode} with exact card evidence`,
+for(const mode of ['complete','cancel','revoke','baseline','goal']) test(`the configured production transport handles ${mode} with exact card evidence`,
  {skip:mode!=='baseline' && !(node&&bin&&artifact)},async t=>{
  const directory=await mkdtemp(join(mode==='baseline'?tmpdir():artifact,'dsh-service-'));
  const store=new Store(directory);
@@ -248,10 +248,12 @@ for(const mode of ['complete','cancel','revoke','baseline']) test(`the configure
  cards.save(user,'tormie',{expected_generation:0,...policy},'dsh-eval-cards');
  const requests=[];
  const answer='The note says SYNTHETIC_DSH_EXACT_ORIGINAL.';
- const baseline=mode==='baseline';
+ const baseline=mode==='baseline',goal=mode==='goal';
  const fetchImpl=async(url,{body})=>{
   const input=JSON.parse(body);requests.push(input);
   if(!baseline) {
+   // Neither provider call stalls, but together they exceed a normal turn.
+   if(goal)await new Promise(resolve=>setTimeout(resolve,2200));
    assert.equal(url,'https://api.deepseek.com/anthropic/v1/messages');
    const read=input.tools.find(tool=>tool.name.endsWith('__tormie_notes_read'));
    assert.ok(read);
@@ -277,12 +279,12 @@ for(const mode of ['complete','cancel','revoke','baseline']) test(`the configure
  };
  const runs=new RunService({store,agents,cardTools:cards,connections:{searchTools:async()=>[]},fetchImpl,
   config:{ai:{enabled:true,key:'synthetic',base_url:baseline?'https://model.invalid':'https://api.deepseek.com',
-   dsh:baseline?undefined:{node,bin,artifact},model:'deepseek-v4-flash',input_budget:24000,timeout_ms:10000}}});
+   dsh:baseline?undefined:{node,bin,artifact},model:'deepseek-v4-flash',input_budget:24000,timeout_ms:goal?4000:10000}}});
  t.after(async()=>{await runs.close();store.close();await rm(directory,{recursive:true,force:true});});
  const message=store.createMessage(user,{text:'Read the selected synthetic note.',conversation_id:conversation},'dsh-eval-message');
- const run=runs.insert(user,{kind:'conversation',conversation_id:conversation,message_id:message.id,tools_authorized:true,tool_session_hash:sha(session.token)});
+ const run=runs.insert(user,{kind:'conversation',conversation_id:conversation,message_id:message.id,tools_authorized:true,tool_session_hash:sha(session.token),...(goal?{dshClient:{interactive:true,goal:true}}:{})});
  runs.start();
- const expected={complete:'complete',cancel:'cancelled',revoke:'failed',baseline:'complete'}[mode];
+ const expected={complete:'complete',cancel:'cancelled',revoke:'failed',baseline:'complete',goal:'complete'}[mode];
  let result;
  for(let i=0;i<1000;i++){
   result=runs.get(user,run.id);
@@ -290,6 +292,11 @@ for(const mode of ['complete','cancel','revoke','baseline']) test(`the configure
   await new Promise(resolve=>setTimeout(resolve,10));
  }
  assert.equal(result.status,expected,JSON.stringify(result.error));
+ if(goal){
+   assert.ok(result.goal);
+   assert.equal(result.attempt,1);
+   assert.ok(result.metrics.duration_ms>4000);
+ }
  assert.equal(requests.length,baseline?3:2);
  assert.deepEqual(result.tool_requests.map(({tool,status})=>({tool,status})),[{tool:'tormie_notes_read',status:'complete'}]);
  if(expected==='complete'){

@@ -118,6 +118,51 @@ function normalizedSource(value) {
   for (const key of ['source_hash','coordinate','kind','assets','captured_at']) if (value[key] !== undefined) source[key] = copy(value[key]);
   return source;
 }
+// A receipt can arrive after a newer poll or a retry. Keep the position and
+// newer reactions of an already visible message, even on legacy untimed pages.
+export function mergeMessageReceipt(messages, receipt) {
+  const existing = messages.findIndex(message => message.id === receipt.id);
+  if (existing >= 0) {
+    const current = messages[existing];
+    if ((current.reaction_version ?? 0) > (receipt.reaction_version ?? 0)) return messages;
+    return messages.with(existing, {...current, ...receipt});
+  }
+  const time = Date.parse(receipt.created_at);
+  const next = messages.findIndex(message => {
+    const saved = Date.parse(message.created_at);
+    return saved > time || (saved === time && message.id > receipt.id);
+  });
+  return next < 0 ? [...messages, receipt] : messages.toSpliced(next, 0, receipt);
+}
+
+// Provider bodies can contain credentials or quoted context. Only display known causes.
+function replyFailure(run){
+  const count=Number.isSafeInteger(run.attempt)&&run.attempt>1 ? ' after '+run.attempt+' attempts' : '';
+  const code=run.error?.code;
+  switch(code){
+    case 'provider_timeout': return (run.goal?'The goal':'The reply')+' timed out'+count+'. Your message is saved.';
+    case 'provider_rate_limit': return 'The model reached its rate limit. Try again later.';
+    case 'provider_network': return 'Lost the connection to the model. Your message is saved.';
+    case 'provider_http': case 'provider_unavailable': case 'ai_unavailable': return 'The model is unavailable. Your message is saved.';
+    case 'provider_empty_response': return 'The model returned an empty reply. Your message is saved.';
+    case 'provider_output_limit': return 'The reply exceeded the output limit. Try a narrower question.';
+    case 'tool_outcome_uncertain': return 'The tool did not confirm the result. Check what changed before trying again.';
+    case 'tool_evidence_withheld': return 'Access to the tool result changed. The result cannot be shown.';
+    case 'tool_no_progress': return 'Repeated steps produced no new results. The task stopped.';
+    case 'tool_loop_limit': return 'The task reached its tool limit before it could finish.';
+    case 'conversation_evidence_changed': return 'A source changed while the reply was being written. Review the sources before trying again.';
+    case 'context_budget': case 'context_too_large': return 'This conversation is too long for the model. Start a new chat or select fewer notes.';
+    case 'ai_queue_full': return 'The reply queue is full. Try again later.';
+    case 'ai_consent_required': case 'privacy_request_expired': return 'AI permission needs review. Open Settings → Privacy before sending again.';
+    case 'restart_interrupted': return 'The service restarted before the reply finished. Your message is saved.';
+    case 'remote_agent_failed':
+      if(run.error.message && run.error.message!=='The delegated Agent could not finish this task.')return run.error.message;
+      return 'The connected Agent could not finish this task.';
+    default: return 'Reply interrupted. Your message is saved.'+
+      (typeof code==='string' && /^[a-z][a-z0-9_]{1,60}$/.test(code)?' ('+code+')':'');
+  }
+}
+
 /** Same account conversation surface for Web and Mac. The host supplies pinned
  * transport, Blob-capable WorkspaceDrafts and sharing. onOriginal receives
  * an exact source object {record_id,version,quote,...}. Opening/referencing never sends a message.
@@ -133,6 +178,7 @@ export function createAccountConversation({ root, request, openExternal, agentBr
   let failedPage = null;
   let pendingDelivery = [];
   const confirmedDeliveryIDs = new Set();
+  let serverClock=null;
   let checkingDeliveryID = null;
   let stagedMessage = null, localHandoff = null, pendingNewDiscussion = null;
   const messageFlights = new Set();
@@ -157,7 +203,7 @@ export function createAccountConversation({ root, request, openExternal, agentBr
   document.addEventListener('visibilitychange',reconnect);
   const ui = {};
   let translateUI=presentation(getIdentity()).t;
-  let permissionCard=null, aiAllowed=false;
+  let permissionCard=null, aiAllowedUntil=0;
   const messageMenuEvents = new AbortController();
   const chatKeyboard = createChatKeyboard({ onSend: () => runAction(send)(), canSend: () => !!ui.send && !ui.send.disabled });
   let unbindCaptureInput;
@@ -210,7 +256,7 @@ export function createAccountConversation({ root, request, openExternal, agentBr
       return citationFromHref(anchor.getAttribute('href'), sourcesFor(message, run));
     },
     loadSource: (source, { signal }) => readCitationSource((path, options) => call(path, options), source, { signal }),
-    onOpenSource: (source,anchor) => { if (current()) { const owner=copy(bound),token=epoch;Promise.resolve().then(()=>{if(current(owner,token))return onOriginal({ ...copy(source), identity: owner },anchor);}).catch(error => { if (current(owner,token)) announce(error.message, true); }); } }
+    onOpenSource: (source,anchor,entries) => { if (current()) { const owner=copy(bound),token=epoch;Promise.resolve().then(()=>{if(current(owner,token))return onOriginal({ ...copy(source), identity: owner },anchor,entries);}).catch(error => { if (current(owner,token)) announce(error.message, true); }); } }
   });
   const capability = name => typeof capabilities === 'function' ? capabilities()?.[name] : capabilities[name];
   const pinnedDrafts = owner => drafts.forIdentity?.(owner) || drafts;
@@ -389,13 +435,14 @@ export function createAccountConversation({ root, request, openExternal, agentBr
     mcpDialog?.close();mcpDialog=null;
     questionForms.clear();retryPolls.clear();
     ui.switcher?.close();
-    dismissPermission();aiAllowed=false;
+    dismissPermission();aiAllowedUntil=0;
     closePreviousDraft(false);
     failedPage = null;
     foregroundPageSerial = null;
     refreshAfterPage = false;
     pendingDelivery=[];
     confirmedDeliveryIDs.clear();
+    serverClock=null;
     checkingDeliveryID = null;
     stagedMessage=localHandoff=pendingNewDiscussion=null;
     messageRows.clear();
@@ -524,7 +571,7 @@ export function createAccountConversation({ root, request, openExternal, agentBr
   }
   const delivery = WorkspaceDelivery({ drafts, request, getIdentity, supportsTypedReplies:()=>capability('typed_replies')===true, onChange: event => {
     if (!current()) return;
-    if(event.item?.error?.code==='ai_consent_required')aiAllowed=false;
+    if(event.item?.error?.code==='ai_consent_required')aiAllowedUntil=0;
     if (event.type === 'saved') {
       try { onSaved(event.receipt, event.item); } catch {}
       if (event.item.kind === 'message' && ownsItem(event.item)) {
@@ -534,8 +581,11 @@ export function createAccountConversation({ root, request, openExternal, agentBr
         if (conversationID && message.conversation_id!==conversationID)return;
         if (pendingNewDiscussion===event.item.id) { pendingNewDiscussion=null; updateSendAvailability(); }
         if (message?.conversation_id === conversationID) {
-          invalidateMessageRefresh(); messages = [...messages.filter(m=>m.id!==message.id),message]; renderMessages();
-          if(chatPage&&cursor&&foregroundPageSerial===null)void loadMessages(null,{quiet:true});
+          invalidateMessageRefresh();
+          if(!chatPage || !cursor || messages.some(item=>item.id===message.id)){
+            messages=mergeMessageReceipt(messages,message);
+            renderMessages();
+          }
         }
         const run = event.receipt.run;
         if (run?.id && !['not_requested','complete'].includes(run.status)) {
@@ -551,7 +601,7 @@ export function createAccountConversation({ root, request, openExternal, agentBr
     if (event.type === 'originalSaved') { try { onSaved(event.receipt,event.item); } catch {} }
     if (['withdrawn','failed'].includes(event.type) && event.item?.id === pendingNewDiscussion &&
         (event.type === 'withdrawn' || event.item.error?.permanent)) { pendingNewDiscussion=null; updateSendAvailability(); }
-    void refreshDelivery();
+    void refreshDelivery({checkUnconfirmed:event.type==='change'});
   } });
   async function checkUnconfirmedDelivery(items, savedIDs, owner, token) {
     const conversation = conversationID;
@@ -562,7 +612,8 @@ export function createAccountConversation({ root, request, openExternal, agentBr
       if (!current(owner, token) || conversationID !== conversation || navigator.onLine === false) return;
       if (item.kind !== 'message' || item.body?.conversation_id !== conversation || item.status !== 'failed' ||
         !item.error || item.error.permanent || item.error.code === 'delivery_ack' ||
-        savedIDs.has(item.id) || confirmedDeliveryIDs.has(item.id)) continue;
+        ((savedIDs.has(item.id) || confirmedDeliveryIDs.has(item.id)) &&
+          item.error.code!=='message_delivery_unconfirmed')) continue;
       checkingDeliveryID = item.id;
       let message;
       try {
@@ -574,6 +625,12 @@ export function createAccountConversation({ root, request, openExternal, agentBr
       if (message?.id === item.id && message.user_id === owner.userId &&
         message.conversation_id === conversation && message.role === 'user' && message.text === queuedWords(item)) {
         confirmedDeliveryIDs.add(item.id);
+        if(item.error.code==='message_delivery_unconfirmed'){
+          try{
+            if(await delivery.confirmSaved(item,message) && current(owner,token) && !cursor)
+              await loadMessages(null,{quiet:true});
+          }catch{ /* A mismatched receipt or local storage failure keeps the retry available. */ }
+        }
       }
       void refreshDelivery();
     }
@@ -1028,7 +1085,7 @@ export function createAccountConversation({ root, request, openExternal, agentBr
   function renderSources(container, sources, memory = false) {
     const trigger = citations.sourceTrigger(sources, {
       ...(memory ? { heading: 'Memory evidence', label: 'Memory evidence' } : {}),
-      renderAttachment,
+      renderAttachment, directRead: chatPage && !memory,
     });
     if (trigger) container.append(trigger);
   }
@@ -1144,14 +1201,17 @@ export function createAccountConversation({ root, request, openExternal, agentBr
   function updateReplyActivity() {
     const run=currentVisibleReply();
     const pending=[stagedMessage?.item,...pendingDelivery.map(({item})=>item)].some(item=>
-      item && !confirmedDeliveryIDs.has(item.id) &&
+      item && !item.blockedByEarlier && !confirmedDeliveryIDs.has(item.id) &&
       (item.status==='sending'||item.status==='queued'&&!item.retryCount));
     let motion='', label='', progress='';
     if(!cursor && !target?.researchHistory){
       if(run && !run.progressPaused)progress=tools?.progressLabel(run.id)||'';
       if(run && !run.progressPaused && run.status!=='awaiting_approval' && !progress){
         motion='thinking';
-        label=run.partial_text ? 'Replying…' : run.status==='waiting_for_agent' ? 'Waiting for agent…' : 'Thinking…';
+        const coverage=run.analysis_coverage;
+        label=run.question?'Waiting for your answer':run.status==='pending'&&run.metrics?.retry_at?'Reconnecting…':
+          coverage?.complete?'Preparing your answer…':coverage?('Reading notes · '+coverage.inspected_records+' / '+coverage.matched_records):
+          run.partial_text ? 'Replying…' : run.status==='waiting_for_agent' ? 'Waiting for agent…' : 'Thinking…';
       }else if(pending && navigator.onLine!==false){
         motion='sending';
         label='Sending…';
@@ -1163,6 +1223,25 @@ export function createAccountConversation({ root, request, openExternal, agentBr
     if(ui.replyActivity.dataset.motion!==motion)ui.replyActivity.dataset.motion=motion;
     ui.replyActivity.hidden=!motion;
   }
+  function appendActivity(row,run){
+    const goal=run?.goal;
+    const events=goal?.events||run?.activity;
+    if(!events?.length || (!goal && events.every(event=>['started','reply_ready'].includes(event.kind))))return;
+    const details=node('details',undefined,'dsh-goal');
+    const labels={tool_complete:'Tool finished',reply_ready:'Reply ready',compacted:'Condensed earlier context',started:'Started a work session',plan_updated:'Updated the plan',tool_requested:'Requested a tool',
+      waiting_for_answer:'Waiting for your answer',answered:'Received your answer',skipped:'Question skipped',
+      review_started:'Started independent review',review_complete:'Received review',continued:'Continued unfinished steps',
+      completed:'All planned steps marked complete',incomplete:'Unfinished steps remain',unverified:'No plan to verify',
+      pending:'Queued',running:'In progress',failed:'Interrupted',cancelled:'Cancelled',
+      awaiting_approval:'Waiting for approval',waiting_for_agent:'Waiting for an Agent'};
+    details.append(node('summary',goal?'Goal · '+(labels[goal.state]||'Activity'):'Activity'));
+    for(const {kind,at} of events){
+      const time=new Date(at).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'});
+      details.append(node('div',time+' · '+(labels[kind]||'Updated')));
+    }
+    row.append(details);
+  }
+
   function renderMessages(viewport = captureViewport()) {
     const ordered=[];renderPageControls();
     const visible=new Set(messages.map(message=>message.id));
@@ -1228,21 +1307,62 @@ export function createAccountConversation({ root, request, openExternal, agentBr
     const followsTrigger = message => message.role==='assistant'&&userIDs.has(replyAnchors.get(message.id));
     const displayMessages = inlineTurns ? messages.filter(message=>!followsTrigger(message))
       .flatMap(message=>[message,...(replies.get(message.id)||[])]) : messages;
-    let turnDate;
-    for(const message of displayMessages){
-      const timestamp = followsTrigger(message) ? turnDate || message.created_at : message.created_at;
-      if(message.role==='user')turnDate=message.created_at;
+    // Merge device-only rows at turn boundaries without reordering server replies or tools.
+    const before = new Map(), pendingRows = [];
+    let turnIndex=0;
+    for(const entry of pending){
+      const {item}=entry;
+      if(entry.row.hasAttribute('data-saved-delivery-recovery') !== needsSavedDeliveryRecovery(item))
+        entry.row=pendingMessage(item);
+      if(!chatPage){
+        pendingRows.push(entry.row);
+        continue;
+      }
+      if(visible.has(item.id)){
+        place(after,item.id,entry.row);
+        continue;
+      }
+      const time=Date.parse(item.orderAt ?? item.createdAt);
+      if(cursor && time>Date.parse(messages.at(-1)?.created_at))continue;
+      // Never move backwards through the queue if the device clock changes.
+      while(turnIndex<displayMessages.length){
+        const turn=displayMessages[turnIndex];
+        if(!followsTrigger(turn)&&Date.parse(turn.created_at)>time)break;
+        turnIndex++;
+      }
+      const next=displayMessages[turnIndex];
+      if(next)place(before,next.id,entry);
+      else pendingRows.push(entry.row,...(entry.notice?[entry.notice]:[]));
+    }
+    const appendDay = timestamp => {
       const date=chatPage&&timestamp?new Date(timestamp):null;
       const day=date&&Number.isFinite(date.valueOf())?dayFormatter.format(date):null;
       if(day&&day!==previousDay){
         const separator=retainedDays.get(day)||node('div',day,'chat-date');retainedDays.delete(day);separator.dataset.day=day;ordered.push(separator);
       }
-      const continuation=chatPage&&message.role==='assistant'&&previousMessage?.role==='assistant'&&day===previousDay&&
+      previousDay=day;
+      return day;
+    };
+    const appendPending = id => {
+      for(const {item,row,notice} of before.get(id)||[]){
+        appendDay(item.orderAt ?? item.createdAt);
+        previousMessage=null;
+        ordered.push(row);
+        if(notice)ordered.push(notice);
+      }
+    };
+    let turnDate;
+    for(const message of displayMessages){
+      appendPending(message.id);
+      const timestamp = followsTrigger(message) ? turnDate || message.created_at : message.created_at;
+      if(message.role==='user')turnDate=message.created_at;
+      const lastDay=previousDay,day=appendDay(timestamp);
+      const continuation=chatPage&&message.role==='assistant'&&previousMessage?.role==='assistant'&&day===lastDay&&
         (message.agent_id||authorOf(message))===(previousMessage.agent_id||authorOf(previousMessage));
-      previousDay=day;previousMessage=message;
+      previousMessage=message;
       const run=[...citationRuns.values()].find(item=>item.message_id===message.id);
       const trustedSources=sourcesFor(message,run);
-      const signature=JSON.stringify([message,trustedSources,run?.connection_reviews]),retained=messageRows.get(message.id);
+      const signature=JSON.stringify([message,trustedSources,run?.goal,run?.activity,run?.connection_reviews]),retained=messageRows.get(message.id);
       const statusSlot = inlineTurns && message.role==='user' ? retained?.statusSlot || node('div',undefined,'chat-turn-status') : null;
       const appendRow = row => {
         if(message.role==='assistant'&&agentID==='tormie'&&run?.connection_reviews?.length&&!row.querySelector('.chat-mcp-actions')){
@@ -1285,6 +1405,7 @@ export function createAccountConversation({ root, request, openExternal, agentBr
       const check=node('input');check.type='checkbox';check.checked=selected.has(message.id);check.setAttribute('aria-label','Select message by '+authorOf(message));check.onchange=()=>{if(!current())return;if(check.checked)selected.add(message.id);else selected.delete(message.id);closeMenu();renderSelection();};
       const body=node('div',undefined,'message-body');body.innerHTML=markdown(textOf(message),{preserveLineBreaks:message.role!=='assistant',sources:trustedSources});
       row.append(byline);if(message.reply_to?.quote)row.append(node('blockquote',message.reply_to.quote));row.append(body);renderSources(row,message.sources||message.references);renderSources(row,message.memory_sources,true);
+      if(message.role==='assistant')appendActivity(row,run);
       const coverage=message.analysis_coverage;
       if(Number.isSafeInteger(coverage?.inspected_records) && Number.isSafeInteger(coverage?.matched_records)){
         const label=coverage.excerpted
@@ -1356,11 +1477,6 @@ export function createAccountConversation({ root, request, openExternal, agentBr
     let child=ui.list.firstChild;
     for(const row of ordered){if(row===child)child=child.nextSibling;else ui.list.insertBefore(row,child);}
     while(child){const next=child.nextSibling;child.remove();child=next;}
-    const pendingRows = pending.map(entry => {
-      if (entry.row.hasAttribute('data-saved-delivery-recovery') !== needsSavedDeliveryRecovery(entry.item))
-        entry.row = pendingMessage(entry.item);
-      return entry.row;
-    });
     if (pendingRows.length !== ui.pending.children.length || pendingRows.some((row, index) => ui.pending.children[index] !== row))
       ui.pending.replaceChildren(...pendingRows);
     updateReplyActivity();
@@ -1412,6 +1528,12 @@ export function createAccountConversation({ root, request, openExternal, agentBr
     if (foregroundPageSerial !== null) refreshAfterPage = true;
     else requestSerial++;
   }
+  // The device clock can be hours off. Use elapsed time since an authenticated
+  // page response, keeping the original device timestamp and retry payload intact.
+  function pendingOrderTime(){
+    if(!chatPage || !serverClock)return undefined;
+    return new Date(serverClock.time + performance.now() - serverClock.tick).toISOString();
+  }
   async function loadMessages(pageCursor = cursor,{quiet=false}={}){
     // Finish the user's page read before reconciling replies and local receipts.
     if (quiet && foregroundPageSerial !== null) {
@@ -1441,6 +1563,11 @@ export function createAccountConversation({ root, request, openExternal, agentBr
       }
       const result=await call(path,{},owner,token);if(!current(owner,token)||serial!==requestSerial)return;
       if(result.conversation_id&&result.conversation_id!==conversationID)throw problem('conversation_scope','The service returned a different conversation. Try again.');
+      const serverTime=Date.parse(result.server_time);
+      if(!result.cached && Number.isFinite(serverTime)){
+        const latest=Date.parse(result.messages?.at(-1)?.created_at);
+        serverClock={time:Math.max(serverTime,Number.isFinite(latest)?latest:serverTime),tick:performance.now()};
+      }
       const viewport=captureViewport();
       if (!quiet || failedPage?.cursor === pageCursor) failedPage = null;
       tools?.replace(result.runs||[]);citationRuns.clear();for(const run of result.runs||[])citationRuns.set(run.id,run);messages=(result.messages||[]).slice(-50);cursor=pageCursor;nextCursor=result.next_cursor||null;renderMessages(viewport);if(!quiet)announce('');
@@ -1490,7 +1617,33 @@ export function createAccountConversation({ root, request, openExternal, agentBr
     const outstanding = new Set(items.map(item => item.id));
     if (stagedMessage) outstanding.add(stagedMessage.item.id);
     for (const id of confirmedDeliveryIDs) if (!outstanding.has(id)) confirmedDeliveryIDs.delete(id);
-    pendingDelivery=items.filter(item=>item.kind==='message' && visibleItem(item)).map(item=>({item,row:pendingMessage(item)}));
+    const blocked=new Set();
+    pendingDelivery=items.filter(item=>item.kind==='message' && visibleItem(item)).map(item=>{
+      const id=item.body.conversation_id;
+      if(id && blocked.has(id) && item.status==='queued')item={...item,blockedByEarlier:true};
+      if(id && item.status==='failed' && item.error?.code!=='ai_consent_required' &&
+          (item.manualRetry || item.error?.permanent))blocked.add(id);
+      const row=pendingMessage(item);
+      if(chatPage && !target?.researchHistory && item.status==='failed' && !needsSavedDeliveryRecovery(item)){
+        const permission=row.querySelector('.conversation-ai-permission');
+        const reason=row.querySelector('.conversation-delivery-status .inline-error');
+        const uncertain=item.error?.code==='message_delivery_unconfirmed';
+        if(permission || reason || uncertain){
+          const notice=node('article',undefined,'message assistant partial-reply');
+          notice.setAttribute('role','status');
+          if(permission){
+            permission.classList.add('message-body');
+            notice.append(permission);
+          }else{
+            const text=uncertain ? 'Delivery could not be confirmed. This message is saved on this device.' : reason.textContent;
+            notice.append(node('div',text,'message-body'));
+            reason?.remove();
+          }
+          return {item,row,notice};
+        }
+      }
+      return {item,row};
+    });
     if(stagedMessage && (pendingDelivery.some(({item})=>item.id===stagedMessage.item.id) || messages.some(message=>message.id===stagedMessage.item.id)))stagedMessage=null;
     renderMessages();
   }
@@ -1539,7 +1692,8 @@ export function createAccountConversation({ root, request, openExternal, agentBr
     const failed=item.status==='failed',withdrawn=item.status==='withdrawn';
     if(!failed && !withdrawn){
       row.setAttribute('aria-busy','true');
-      const label = navigator.onLine === false ? 'Waiting for connection'
+      const label = item.blockedByEarlier ? 'Not sent. Resolve the earlier message first.'
+        : navigator.onLine === false ? 'Waiting for connection'
         : item.status === 'queued' && item.retryCount ? 'Waiting to retry…' : '';
       if(label)row.append(node('small', label, chatPage ? 'chat-send-status' : undefined));
       return row;
@@ -1721,6 +1875,9 @@ export function createAccountConversation({ root, request, openExternal, agentBr
     const focusedAction=focusedControl?.dataset.runAction;
     let nextFocus,announcement;
     const viewport=captureViewport();
+    const expanded=new Map([...root.querySelectorAll('[data-run-id]')].map(row=>[
+      row.dataset.runId, [...row.querySelectorAll(':scope > details[open]')].map(detail=>detail.className)
+    ]));
     updateReplyAvailability();ui.partials.replaceChildren();
     if(inlineTurns)for(const slot of ui.list.querySelectorAll('.chat-turn-status:not(:empty)'))slot.replaceChildren();
     const visibleRuns=visibleConversationRuns();
@@ -1734,17 +1891,22 @@ export function createAccountConversation({ root, request, openExternal, agentBr
       if(source==='macos'&&inlineTurns&&run.trigger_message_id&&!slot&&terminalReply(run))continue;
       const row=node('article',undefined,'message assistant partial-reply');row.dataset.runId=run.id;
       const retrying=activeRunActions.has(run.id)&&terminalReply(run);
-      const failure=run.error?.code==='remote_agent_failed'&&run.error.message&&run.error.message!=='The delegated Agent could not finish this task.'
-        ?run.error.message:'Reply interrupted. Your message is saved.';
+      const failure=replyFailure(run);
       const label={failed:failure,awaiting_approval:'Waiting for explicit tool approval',waiting_for_agent:'Waiting for the Agent',cancelled:'Reply cancelled'}[run.status]||'Reply in progress';
-      const status=retrying?'Retrying reply…':run.progressPaused?'Reply updates paused':label;
+      const status=retrying?'Retrying reply…':run.progressPaused?run.progressError||'Reply updates paused':label;
       const separateStatus=run===currentReply&&!cursor&&!target?.researchHistory&&!run.progressPaused&&run.status!=='awaiting_approval';
       if(!separateStatus&&slot&&announcedRunStatuses.get(run.id)!==status){announcedRunStatuses.set(run.id,status);announcement=authorOf({...run,role:'assistant'})+'. '+status;}
       row.setAttribute('aria-label','Reply from '+authorOf({...run,role:'assistant'}));
       const visibleReview=run.status==='awaiting_approval'&&run.tool_requests?.some(item=>['pending','awaiting_approval'].includes(item.status));
-      if(!separateStatus&&!visibleReview)row.append(node('small',status));
+      if(!separateStatus&&!visibleReview){
+        if((run.status==='failed'||run.progressPaused)&&!retrying)row.append(node('div',status,'message-body'));
+        else row.append(node('small',status));
+      }
       const body=node('div',undefined,'message-body');body.innerHTML=markdown(run.partial_text||'',{sources:sourcesFor(null,run)});
-      if(run.partial_text)row.append(body);
+      if(run.partial_text){
+        if(run.status==='failed'||run.metrics?.retry_at)row.append(node('small','Unfinished reply'));
+        row.append(body);
+      }
       renderSources(row,run.memory_sources,true);
       if(!separateStatus && !target?.researchHistory && capability('conversation_run_retry')===true && terminalReply(run)&&run.can_retry){
         const action='retry';
@@ -1766,12 +1928,16 @@ export function createAccountConversation({ root, request, openExternal, agentBr
         row.append(control);
         if(focusedRun===run.id && focusedAction===action)nextFocus=control;
       }
+      appendActivity(row,run);
       if(run.todos?.length && run.status==='running'){
         const plan=node('details',undefined,'dsh-plan');
         const done=run.todos.filter(todo=>todo.status==='completed').length;
         plan.append(node('summary','Plan · '+done+' of '+run.todos.length+' complete'));
         for(const todo of run.todos)plan.append(node('div',({completed:'✓ ',in_progress:'◉ ',pending:'○ '})[todo.status]+todo.content));
         row.append(plan);
+      }
+      for(const detail of row.querySelectorAll(':scope > details')){
+        if(expanded.get(run.id)?.includes(detail.className))detail.open=true;
       }
       if(run.question && run.status==='running')row.append(questionForm(run));
       if(row.childElementCount)(slot||ui.partials).append(row);
@@ -1832,7 +1998,11 @@ export function createAccountConversation({ root, request, openExternal, agentBr
           });
         }
         if((stop||failures>=5)&&runs.has(id)){
-          runs.set(id,{...runs.get(id),progressPaused:true});
+          const progressError=error.status===401?'Your session expired. Sign in again to see this reply.'
+            : error.status===403?'You no longer have permission to view this reply.'
+            : stop?'This reply is unavailable. Refresh the conversation to check its status.'
+            : 'Could not load the latest reply. Checking again automatically.';
+          runs.set(id,{...runs.get(id),progressPaused:true,progressError});
           renderPartials();
         }
       }
@@ -1848,8 +2018,8 @@ export function createAccountConversation({ root, request, openExternal, agentBr
     const read=async()=>validatePrivacy(await call('/privacy',{},owner,token),owner.userId);
     const permission=await read();
     if(!current(owner,token)||draft!==composer||recipient!==agentID)return false;
-    if(permission.ai_processing){aiAllowed=true;return true;}
-    aiAllowed=false;
+    if(permission.ai_processing){aiAllowedUntil=Date.now()+60000;return true;}
+    aiAllowedUntil=0;
     dismissPermission();
     const card=permissionCard=node('section',undefined,'conversation-consent');
     card.setAttribute('aria-label','AI replies');
@@ -1892,7 +2062,7 @@ export function createAccountConversation({ root, request, openExternal, agentBr
         if(!active())return;
         if(!saved.ai_processing||saved.disclosure.version!==disclosure.version||saved.voice_transcription!==fresh.voice_transcription)
           throw problem('privacy_unconfirmed','Check your permissions in Settings → Privacy. Nothing was sent.');
-        aiAllowed=true;
+        aiAllowedUntil=Date.now()+60000;
         dismissPermission();
         if(excerpt!==null && target.readWritingDraft()!==excerpt){
           announce('AI replies are enabled. Your writing changed. Review it and send when ready.');
@@ -1987,7 +2157,7 @@ export function createAccountConversation({ root, request, openExternal, agentBr
     try{
       dismissPermission();
       const requestsAI=messageOnly || (ask && (composer.text.trim() || composer.references.some(ref=>ref.purpose!=='attachment')));
-      if(requestsAI && !aiAllowed && capability('privacy_consent')===true){
+      if(requestsAI && Date.now()>=aiAllowedUntil && capability('privacy_consent')===true){
         if(!await askPermission(()=>send(messageOnly),{messageOnly,writing:!!target?.readWritingDraft && !messageOnly}))return;
         if(!current(owner,token))return;
       }
@@ -2011,7 +2181,10 @@ export function createAccountConversation({ root, request, openExternal, agentBr
         vision:!!ui.vision?.checked,imageTools:capability('image_tools')===true&&!remoteSelected()&&!composer.noteEditTarget&&!composer.noteResearchScope&&
           !!(target?.anchorImageCount||attachments.some(item=>item.mime?.startsWith('image/'))||composer.references.some(source=>source.purpose==='attachment')),
         cardTextLayers:!remoteSelected()&&!!ui.cardTextLayers?.checked};
-      const provisional={id:retainedComposer.prepared.id,status:'sending',body:{text:retainedComposer.text}};
+      const provisional={id:retainedComposer.prepared.id,orderAt:pendingOrderTime(),createdAt:new Date().toISOString(),status:'sending',body:{text:retainedComposer.text}};
+      // Only the send gesture returns to the latest page. A later receipt must
+      // respect any navigation that happened while the request was in flight.
+      if(chatPage && cursor && foregroundPageSerial===null)void loadMessages(null);
       stagedMessage={item:provisional,row:pendingMessage(provisional)};
       if(macComposer)stagedMessage.row.classList.add('conversation-entering');
       ui.input.value='';resizeInput();announce('');renderMessages();ui.scroller.scrollTop=ui.scroller.scrollHeight;
@@ -2038,7 +2211,7 @@ export function createAccountConversation({ root, request, openExternal, agentBr
         body.dsh_interactive=true;
       if(body.request_ai&&hasText&&!body.note_research&&capability('note_create_review')===true)body.note_create_review=true;
       if ((messageOnly || body.request_ai) && acceptsFollowUp) body.accept_while_replying = true;
-      queued=await delivery.enqueueMessage({body,draftScope:target?.draftScope,media:attachments,key,automaticRetry:chatPage,messageOnly});if(!current(owner,token))return;
+      queued=await delivery.enqueueMessage({body,orderAt:provisional.orderAt,draftScope:target?.draftScope,media:attachments,key,automaticRetry:chatPage,messageOnly});if(!current(owner,token))return;
       if (body.card_context && needsDiscussionReceipt()) pendingNewDiscussion=queued.id;
       nextComposer=composer={...emptyComposer(),responder:composer.responder,pendingRuns:composer.pendingRuns,reactionIntents:composer.reactionIntents,toolDecisions:composer.toolDecisions};
       if(ui.vision)ui.vision.checked=false;if(ui.cardTextLayers)ui.cardTextLayers.checked=false;
@@ -2244,7 +2417,7 @@ export function createAccountConversation({ root, request, openExternal, agentBr
   }
   async function refresh(){
     if(disposed)return;if(resetForIdentity() && target)return; if(!conversationID || !initialChatReady)return open({agentID});
-    await loadMessages(cursor);if(current()){await refreshDelivery();for(const pending of composer.pendingRuns||[])if(pending.conversationID===conversationID)watchRun({id:pending.id,conversation_id:conversationID,status:'pending'});}
+    await loadMessages(cursor);if(current()){await refreshDelivery({checkUnconfirmed:true});for(const pending of composer.pendingRuns||[])if(pending.conversationID===conversationID)watchRun({id:pending.id,conversation_id:conversationID,status:'pending'});}
   }
   // A run this window is waiting on keeps its own prompt poll; only an idle
   // conversation without one may slow its peer check down.

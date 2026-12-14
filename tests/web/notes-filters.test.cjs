@@ -267,3 +267,39 @@ test('oldest pending capture opens a same-device receipt without clearing scope'
  await area.getByRole('button',{name:'View note',exact:true}).click();await receipt.getByText('2 original attachments saved with this note.',{exact:true}).waitFor();await receipt.getByText(/Sync needs another attempt/).waitFor();await receipt.getByRole('button',{name:'Close',exact:true}).click();
  await page.evaluate(()=>{window.pendingOrderNotes.dispose();document.getElementById('pending-order-harness').remove();});
 });
+
+test('month heatmap opens a local capture day and clears it on a second click',async t=>{
+ const {page,context,reads,records}=await notes(t);
+ records[0].captured_at=await page.evaluate(()=>{
+  const now=new Date();
+  return new Date(now.getFullYear(),now.getMonth(),4,12).toISOString();
+ });
+ await context.route('**/api/v1/records/month-counts?*',route=>{
+  const days=new URL(route.request().url()).searchParams.get('days').split(',');
+  return route.fulfill({json:{counts:days.slice(1).map((_,i)=>[1,0,2,7,3,1,0,0,1,3,0,2,6,1][i]||0)}});
+ });
+ await page.reload();
+ const month=page.locator('.note-month');
+ await month.locator('[data-level="4"][aria-label]').first().waitFor({timeout:6000});
+ const day=month.locator('.month-grid button').nth(3);
+ const date=await day.getAttribute('data-action-key');
+ await day.click();
+ await page.waitForFunction(()=>document.querySelector('.month-grid [aria-pressed=true]'));
+ const entry=month.locator('.month-agenda button').first();
+ await entry.waitFor();
+ await entry.click();
+ await page.waitForFunction(()=>document.activeElement.matches('article[data-record]'));
+ assert.equal(await page.evaluate(()=>document.activeElement.dataset.record),records[0].id);
+ assert.equal(reads.at(-1).captured_from,await page.evaluate(d=>new Date(d+'T00:00:00').toISOString(),date));
+ await day.click();
+ await page.locator('#saved-notes [data-record]').nth(3).waitFor();
+ assert.equal(reads.at(-1).captured_from,undefined);
+ await month.locator('.month-grid button').first().press('ArrowLeft');
+ assert.equal(await page.evaluate(()=>document.activeElement.dataset.actionKey.slice(0,7)===document.querySelector('.month-grid button').dataset.actionKey.slice(0,7)),true);
+ assert.notEqual(await day.getAttribute('data-action-key'),date);
+ await month.locator('[data-action-key=next]').click();
+ await month.locator('[data-action-key=previous]').click();
+ assert.notEqual(await day.getAttribute('data-action-key'),date);
+ await month.locator('[data-action-key=next]').click();
+ assert.equal(await day.getAttribute('data-action-key'),date);
+});

@@ -1,10 +1,10 @@
 .common-desktop-root .desktop-panels {
   container-type: inline-size;
-  flex: 1;
+  min-height: 100%;
+  box-sizing: border-box;
   min-width: 0;
-  overflow: auto;
   padding: clamp(16px, 3vw, 40px);
-  background: var(--panel-canvas, #f7f7f3);
+  background: var(--paper, #fcfdfa);
   color: var(--ink, #252a28);
 }
 .desktop-panels[hidden], .desktop-panels [hidden] { display: none; }
@@ -15,6 +15,7 @@
   justify-content: space-between;
   gap: 8px 16px;
 }
+.desktop-panels [data-panel-empty] { color: var(--library-muted); font-size: 15px; line-height: 1.5; }
 .panels-heading h1 { margin: 0; font-size: 24px; }
 .panel-board-heading h2 { margin: 0; font-size: 20px; overflow-wrap: anywhere; }
 .panels-tools { display: grid; gap: 12px; margin: 16px 0; }

@@ -3,7 +3,7 @@ const assert=require('node:assert/strict');
 const {createServer}=require('node:http');
 const {readFile}=require('node:fs/promises');
 const {join}=require('node:path');
-const {chromium}=require('playwright');
+const {chromium,webkit}=require('playwright');
 
 async function fixture(t,{local=false}={}){
  const server=createServer(async(req,res)=>{if(req.url==='/')return res.end('<!doctype html><html lang="en"><title>Synthetic unified setup</title><body></body></html>');try{res.setHeader('Content-Type',req.url.endsWith('.css')?'text/css':'text/javascript');res.end(await readFile(join(__dirname,'../../apps/web',req.url)));}catch{res.writeHead(404).end();}});
@@ -163,13 +163,18 @@ test('changing a selected schema is reviewed explicitly and cannot silently refr
 test('an unavailable connection never claims to be connected after credential submission',async t=>{
  const page=await fixture(t);await reveal(page,'connection-advanced');await reveal(page,'connection-create');await page.getByLabel('Service name').fill('Synthetic unavailable');await page.getByLabel('HTTPS endpoint').fill('https://synthetic.invalid/mcp');await page.evaluate(()=>{window.connectionResponse={connection:{status:'unavailable'}};});await page.getByRole('button',{name:'Connect service',exact:true}).click();await page.getByRole('status').filter({hasText:'verified tools are not available yet'}).waitFor();
 });
-test('actual shared service preserves every resource and dependency when saving a new Skill version',async t=>{
+async function serviceFixture(t,engine=chromium){
  const {mkdtempSync,rmSync}=require('node:fs'),{tmpdir}=require('node:os');const {createApplication}=await import('../../server/http.mjs'),{configuration}=await import('../../server/config.mjs');
  const directory=mkdtempSync(join(tmpdir(),'tormie-settings-service-')),app=createApplication({config:configuration({TORMIE_DATA_DIR:directory})}),user=app.store.createUser('settings-http@synthetic.invalid','synthetic-password'),token=app.store.issueSession(user.id).token;
  const resource='Synthetic reference 中文. '.repeat(1200),skill=app.capabilities.skills.create(user.id,{name:'Synthetic package',description:'Synthetic immutable package',instructions:'Read references/guide.txt',requires:['tormie-cards'],resources:[{path:'references/guide.txt',text:resource}]});app.capabilities.saveWorkspace(user.id,{expected_revision:0,setup:{connections:[],skills:[{id:skill.id,version:1}],links:[]}});
  const server=createServer(async(req,res)=>{if(req.url.startsWith('/api/v1'))return app.handle(req,res);if(req.url==='/')return res.end('<!doctype html><html lang="en"><title>Synthetic settings service</title><body></body></html>');try{res.setHeader('Content-Type',req.url.endsWith('.css')?'text/css':'text/javascript');res.end(await readFile(join(__dirname,'../../apps/web',req.url)));}catch{res.writeHead(404).end();}});await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
- const browser=await chromium.launch(),page=await browser.newPage();page.setDefaultTimeout(3000);t.after(async()=>{await browser.close();server.closeAllConnections();await new Promise(resolve=>server.close(resolve));await app.close();rmSync(directory,{recursive:true,force:true});});await page.goto('http://127.0.0.1:'+server.address().port);
- await page.evaluate(async({user,token})=>{const {createCapabilitySettings}=await import('/capability-settings.mjs');window.manager=createCapabilitySettings({getIdentity:()=>({userId:user,origin:location.origin}),request:async(path,options={})=>{const response=await fetch('/api/v1'+path,{method:options.method||'GET',headers:{Authorization:'Bearer '+token,'X-Tormie-User-ID':user,'Content-Type':'application/json','Idempotency-Key':crypto.randomUUID()},...(options.body?{body:JSON.stringify(options.body)}:{})});const value=await response.json();if(!response.ok)throw Object.assign(Error(value.error.message),{status:response.status});return value;}});await manager.open({section:'skills'});},{user:user.id,token});
+ const browser=await engine.launch(),page=await browser.newPage();page.setDefaultTimeout(3000);t.after(async()=>{await browser.close();server.closeAllConnections();await new Promise(resolve=>server.close(resolve));await app.close();rmSync(directory,{recursive:true,force:true});});await page.goto('http://127.0.0.1:'+server.address().port);
+ await page.evaluate(async({user,token})=>{const {createCapabilitySettings}=await import('/capability-settings.mjs');window.manager=createCapabilitySettings({getIdentity:()=>({userId:user,origin:location.origin}),request:async(path,options={})=>{const response=await fetch('/api/v1'+path,{method:options.method||'GET',headers:{Authorization:'Bearer '+token,'X-Tormie-User-ID':user,'Content-Type':'application/json','Idempotency-Key':options.idempotencyKey||crypto.randomUUID()},...(options.body?{body:JSON.stringify(options.body)}:{})});const value=await response.json();if(!response.ok)throw Object.assign(Error(value.error.message),{status:response.status});return value;}});await manager.open({section:'skills'});},{user:user.id,token});
+ return {page,app,user,skill,resource};
+}
+
+test('actual shared service preserves every resource and dependency when saving a new Skill version',async t=>{
+ const {page,app,user,skill,resource}=await serviceFixture(t);
  await page.getByRole('button',{name:'Details for Synthetic package'}).click();
  await page.getByRole('button',{name:'Edit latest version',exact:true}).click();await page.waitForFunction(()=>document.querySelector('[role="status"]').textContent.length>0);assert.match(await page.getByRole('status').innerText(),/Editing a new version/);await page.getByLabel('Resource text',{exact:true}).waitFor({state:'attached'});assert.equal(await page.getByLabel('Resource text',{exact:true}).inputValue(),resource);await page.getByLabel('Instructions',{exact:true}).fill('Read references/guide.txt with the updated synthetic method.');await page.getByLabel('I reviewed the instructions, dependencies and all package files').check();await page.getByRole('button',{name:'Save new Skill version',exact:true}).click();await page.getByRole('status').filter({hasText:'New Skill version saved'}).waitFor();
  const updated=app.capabilities.skills.get(user.id,skill.id,2);assert.deepEqual(updated.requires,['tormie-cards']);assert.equal(app.capabilities.skills.read(user.id,{id:skill.id,version:2,hash:updated.hash,path:'references/guide.txt',limit:8000}).text,Array.from(resource).slice(0,8000).join(''));assert.equal(await page.getByLabel('Skill version for Synthetic package').inputValue(),'1');assert.equal(app.capabilities.getWorkspace(user.id).setup.skills[0].version,1);
@@ -330,4 +335,272 @@ test('a returning browser authorization reviews the exact connection for the sel
  assert.deepEqual(grant.tools,['notion_search']);
  await page.getByRole('button',{name:'Back to Notion',exact:true}).click();
  await account.getByRole('button',{name:'Review tools',exact:true}).waitFor();
+});
+
+for(const engine of [chromium,webkit])test(engine.name()+': project Skills install directly or from the review and require separate workspace selection',async t=>{
+ const {page,app,user,skill}=await serviceFixture(t,engine);
+ const {skillProjects}=await import('../../apps/web/skill-projects.mjs');
+ await page.addStyleTag({url:'/capability-settings.css'});
+ assert.equal(await page.locator('[data-skill-template]').count(),6);
+ for(const width of [390,1100]){
+  await page.setViewportSize({width,height:980});
+  assert.ok(await page.locator('dialog').evaluate(node=>node.scrollWidth<=node.clientWidth+1));
+  if(process.env.TORMIE_SKILL_PREVIEW)await page.screenshot({path:join(process.env.TORMIE_SKILL_PREVIEW,width+'.png')});
+ }
+ for(const item of skillProjects[0].skills){
+  if(item.name==='Enrich Note'){
+   await page.locator('.skill-summary .method-description').filter({hasText:item.description}).click();
+   const review=page.getByRole('dialog',{name:item.name,exact:true});
+   await review.getByText('Full instructions',{exact:true}).click();
+   assert.equal(await review.locator('details p').textContent(),item.instructions);
+   assert.equal(await review.locator('a').getAttribute('href'),item.source);
+   await review.getByRole('button',{name:'Download'}).click();
+  }else await page.getByRole('button',{name:'Download '+item.name,exact:true}).click();
+  await page.getByLabel(item.name,{exact:true}).waitFor();
+  assert.equal(await page.getByLabel(item.name,{exact:true}).isChecked(),false);
+  assert.equal(await page.getByRole('button',{name:'Review '+item.name,exact:true}).count(),0);
+ }
+ assert.deepEqual(app.capabilities.getWorkspace(user.id).setup.skills.map(s=>s.id),[skill.id]);
+ await page.getByLabel('Decision Journal',{exact:true}).check();
+ await reviewAccess(page);
+ await page.getByRole('button',{name:'Save workspace setup'}).click();
+ await page.getByRole('status').filter({hasText:'Workspace setup saved'}).waitFor();
+ const setup=app.capabilities.getWorkspace(user.id).setup;
+ assert.equal(setup.skills.length,2);
+ assert.equal(setup.connections.length,0);
+ const selected=setup.skills.find(s=>s.id!==skill.id);
+ assert.equal(app.capabilities.skills.get(user.id,selected.id,selected.version).instructions,skillProjects[0].skills[0].instructions);
+ const agent=app.capabilities.getAgent(user.id,'tormie');
+ app.capabilities.saveAgent(user.id,'tormie',{mode:'custom',expected_revision:agent.revision,setup:{connections:[],skills:[selected],links:[]}});
+ const manifest=app.capabilities.resolve(user.id,'tormie');
+ assert.equal(manifest.skills.length,1);
+ const {dshSkills}=await import('../../server/dsh-skills.mjs');
+ const runtime={readsOnly:()=>false,authorize(){},persist(){},service:app,row:{user_id:user.id},input:{agent_id:'tormie',capability_manifest:manifest}};
+ const methods=dshSkills(runtime);
+ assert.deepEqual(methods.map(item=>item.name),['decision-journal']);
+ assert.ok(methods[0].load().includes(skillProjects[0].skills[0].instructions));
+ app.capabilities.saveAgent(user.id,'tormie',{mode:'none',expected_revision:manifest.revision});
+ assert.throws(()=>methods[0].load());
+});
+
+test('project preview validates local data without submitting it and clears on close',async t=>{
+ const page=await fixture(t);
+ await page.getByRole('button',{name:'Skills',exact:true}).click();
+ await reveal(page,'skill-project');
+ const upload=skills=>page.locator('[data-project-file]').setInputFiles({name:'skills.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify({project:'<img src=x>',skills}))});
+ const item={name:'Local example',description:'Example',instructions:'Review the synthetic sample.'};
+ await upload([{...item,source:'javascript:alert(1)'}]);
+ await page.getByRole('status').filter({hasText:'GitHub'}).waitFor();
+ await upload([item]);
+ await page.getByRole('button',{name:'Review Local example'}).click();
+ assert.equal(await page.locator('.skill-project img').count(),0);
+ assert.equal(await page.getByLabel('Instructions',{exact:true}).inputValue(),item.instructions);
+ assert.equal(await page.evaluate(()=>calls.some(call=>call.method==='POST')),false);
+ await page.getByRole('button',{name:'Close settings'}).click();
+ await page.evaluate(()=>manager.open({section:'skills'}));
+ assert.equal(await page.getByRole('button',{name:'Review Local example'}).count(),0);
+});
+
+test('reviewing another template keeps an unsaved draft until explicitly replaced',async t=>{
+ const page=await fixture(t);
+ await page.getByRole('button',{name:'Skills',exact:true}).click();
+ await page.getByRole('button',{name:'Review Clarity'}).click();
+ await page.getByRole('button',{name:'Customize',exact:true}).click();
+ const instructions=page.getByLabel('Instructions',{exact:true});
+ await instructions.fill('Keep this synthetic draft');
+ const writer=page.getByRole('button',{name:'Review Writer'});
+ await writer.click();
+ await page.getByRole('button',{name:'Customize',exact:true}).click();
+ await page.getByRole('button',{name:'Keep draft'}).click();
+ assert.equal(await instructions.inputValue(),'Keep this synthetic draft');
+ await writer.click();
+ await page.getByRole('button',{name:'Customize',exact:true}).click();
+ await page.getByRole('button',{name:'Replace draft'}).click();
+ assert.equal(await page.getByLabel('Name',{exact:true}).inputValue(),'Writer');
+ assert.equal(await page.evaluate(()=>calls.some(call=>call.method==='POST')),false);
+});
+
+test('desktop Plugins paints before requests resolve, reuses display fields only and rechecks access',async t=>{
+ const page=await fixture(t);
+ await page.evaluate(async()=>{
+  manager.dispose();
+  const {createCapabilitySettings}=await import('/capability-settings.mjs');
+  const root=document.createElement('div');
+  document.body.append(root);
+  window.pluginPreview={};
+  window.mountPlugins=(userId,connected)=>{
+   window.plugins?.dispose();
+   const results={
+    '/connection-catalog':{presets:[{id:'sample',name:'Sample app',description:'Synthetic preset',flow:'public',mark:'S',available:true,url:'https://private.invalid'}]},
+    '/connections':{connections:connected?[{id:'private-id',preset_id:'sample',status:'connected',account:{email:'private@synthetic.invalid'}}]:[]},
+    '/capability-library':{library},'/workspace-setup':{revision:1,setup}
+   };
+   window.release={};
+   window.plugins=createCapabilitySettings({root,pluginPreview,getIdentity:()=>({origin:location.origin,userId}),request:path=>new Promise(resolve=>{release[path]=()=>resolve(results[path]);})});
+   const start=performance.now();
+   window.loaded=plugins.open();
+   return {paths:Object.keys(release).sort(),ms:performance.now()-start};
+  };
+ });
+ const cold=await page.evaluate(()=>mountPlugins('one',true));
+ assert.deepEqual(cold.paths,['/capability-library','/connection-catalog','/connections','/workspace-setup']);
+ await page.getByRole('heading',{name:'Notion'}).waitFor();
+ await page.getByRole('button',{name:'Skills',exact:true}).click();
+ assert.equal(await page.getByRole('button',{name:'Review Writer'}).isDisabled(),true);
+ await page.getByRole('button',{name:'Connect Apps'}).click();
+ await page.evaluate(()=>release['/connection-catalog']());
+ await page.getByRole('heading',{name:'Sample app'}).waitFor();
+ assert.equal(await page.locator('[data-create-preset]').count(),0);
+ await page.evaluate(()=>{Object.values(release).forEach(fn=>fn());return loaded;});
+ await page.getByRole('button',{name:'Manage Sample app'}).waitFor();
+ assert.doesNotMatch(await page.evaluate(()=>JSON.stringify(pluginPreview)),/private/);
+ const warm=await page.evaluate(()=>mountPlugins('one',false));
+ t.diagnostic('Synchronous Plugins render (ms), cold '+cold.ms.toFixed(1)+', warm '+warm.ms.toFixed(1));
+ await page.getByRole('heading',{name:'Sample app'}).waitFor();
+ assert.equal(await page.locator('[data-create-preset],[data-app-detail],[data-connection]').count(),0);
+ const search=page.getByRole('searchbox',{name:'Search apps'});
+ await search.fill('sample');
+ await page.evaluate(()=>{Object.values(release).forEach(fn=>fn());return loaded;});
+ assert.equal(await search.inputValue(),'sample');
+ assert.equal(await search.evaluate(node=>node===document.activeElement),true);
+ await page.getByRole('button',{name:'Add Sample app'}).waitFor();
+ await page.evaluate(()=>mountPlugins('two',false));
+ assert.equal(await page.getByRole('heading',{name:'Sample app'}).count(),0);
+ await page.getByRole('heading',{name:'Notion'}).waitFor();
+});
+
+test('failed Plugins setup stays read-only and late connections cannot replace a successful retry',async t=>{
+ const page=await fixture(t);
+ await page.evaluate(async()=>{
+  manager.dispose();
+  const {createCapabilitySettings}=await import('/capability-settings.mjs');
+  const root=document.createElement('div');
+  document.body.append(root);
+  let first=true;
+  window.plugins=createCapabilitySettings({root,getIdentity:()=>owner,request:async path=>{
+   if(path==='/connections'&&first)return new Promise(resolve=>{window.finishOld=()=>resolve({connections:[{id:'old',preset_id:'sample',status:'connected'}]});});
+   if(path==='/connection-catalog')return {presets:[{id:'sample',name:'Sample',mark:'S',flow:'public',description:'Synthetic',available:true}]};
+   if(path==='/workspace-setup')return {revision:1,setup};
+   if(path==='/capability-library'&&first)throw Error('Synthetic failure');
+   if(path==='/capability-library')return {library};
+   if(path==='/connections')return {connections:[]};
+   throw Error(path);
+  }});
+  await plugins.open();
+  first=false;
+ });
+ assert.equal(await page.locator('[data-create-preset],[data-app-detail]').count(),0);
+ await page.getByRole('button',{name:'Retry setup'}).click();
+ await page.getByRole('button',{name:'Add Sample'}).waitFor();
+ await page.evaluate(()=>finishOld());
+ await page.getByRole('searchbox').fill('Sam');
+ await page.getByRole('button',{name:'Add Sample'}).waitFor();
+ assert.equal(await page.locator('[data-connection],[data-skill]').count(),0);
+});
+
+test('desktop Skills shows the Agent selection and keeps filtered choices pending until review',async t=>{
+ const page=await fixture(t);
+ await page.getByRole('button',{name:'Close settings'}).click();
+ await page.evaluate(async()=>{
+  manager.dispose();
+  document.querySelector('dialog')?.remove();
+  const {createCapabilitySettings}=await import('/capability-settings.mjs');
+  const {skillProjects}=await import('/skill-projects.mjs');
+  library.skills=[{...skillProjects[0].skills[0],id:'journal',version:1,requires:[],resources:[]}];
+  const root=document.createElement('div');document.body.append(root);
+  window.writes=[];
+  window.plugins=createCapabilitySettings({root,getIdentity:()=>owner,request:async(path,options={})=>{
+   if(options.method)writes.push(options.body);
+   return {'/capability-library':{library},'/workspace-setup':{revision:1,setup},
+    '/connection-catalog':{presets:[]},'/connections':{connections:[]},
+    '/agents/tormie/capabilities':{revision:2,mode:'custom',setup:options.body?.setup||setup}}[path];
+  }});
+  await plugins.open();
+ });
+ await page.getByRole('button',{name:'Skills',exact:true}).click();
+ await page.locator('.method-switch').getByText('Off',{exact:true}).waitFor();
+ assert.equal(await page.getByLabel('Configure').inputValue(),'tormie');
+ assert.equal(await page.locator('[data-skill-template]').count(),5);
+ for(const width of [390,1200]){
+  await page.setViewportSize({width,height:840});
+  await page.mouse.move(0,0);
+  assert.ok(await page.locator('.method-browser').evaluate(node=>node.scrollWidth<=node.clientWidth+1));
+  if(process.env.TORMIE_SKILL_PREVIEW)await page.screenshot({path:join(process.env.TORMIE_SKILL_PREVIEW,'desktop-'+width+'.png')});
+ }
+ await page.mouse.move(0,0);
+ const explore=page.getByRole('button',{name:'Review Enrich Note'});
+ for(const width of [390,1200]){
+  await page.setViewportSize({width,height:840});
+  await explore.click();
+  const review=page.locator('.skill-reader');
+  assert.ok(await review.evaluate(el=>el.scrollWidth<=el.clientWidth&&el.scrollHeight<=el.clientHeight));
+  if(process.env.TORMIE_SKILL_PREVIEW)await page.screenshot({path:join(process.env.TORMIE_SKILL_PREVIEW,'review-'+width+'.png')});
+  await page.keyboard.press('Escape');
+  assert.ok(await explore.evaluate(el=>document.activeElement===el));
+ }
+ assert.deepEqual(await page.evaluate(()=>writes),[]);
+ await page.getByRole('button',{name:'Details for Decision Journal'}).click();
+ await page.getByLabel('Skill version for Decision Journal').waitFor();
+ if(process.env.TORMIE_SKILL_PREVIEW)await page.screenshot({path:join(process.env.TORMIE_SKILL_PREVIEW,'details.png')});
+ await page.getByRole('button',{name:'Details for Decision Journal'}).click();
+ await page.getByLabel('Decision Journal',{exact:true}).check();
+ await page.getByText('Pending',{exact:true}).waitFor();
+ await page.getByLabel('Search skills').fill('Writer');
+ assert.equal(await page.locator('.method-item').isVisible(),false);
+ assert.equal(await page.locator('.skill-suggestion:visible').count(),1);
+ assert.deepEqual(await page.evaluate(()=>writes),[]);
+ await reveal(page,'review-access');
+ await page.getByText('Decision Journal · Enable v1',{exact:true}).waitFor();
+ await page.getByLabel('Search skills').fill('');
+ if(process.env.TORMIE_SKILL_PREVIEW)await page.screenshot({path:join(process.env.TORMIE_SKILL_PREVIEW,'review.png')});
+ await reviewAccess(page);
+ await page.getByRole('button',{name:'Apply to Agent'}).click();
+ await page.getByText('Enabled',{exact:true}).waitFor();
+ assert.deepEqual(await page.evaluate(()=>writes[0].setup.skills),[{id:'journal',version:1}]);
+});
+
+test('inherited Skills can be inspected without changing access, and a failed Agent lookup never shows the previous switch',async t=>{
+ const page=await fixture(t);
+ await page.evaluate(()=>{
+  library.skills[0].requires=[];
+  window.agentSelection={revision:2,mode:'workspace',setup:{...setup,skills:[{id:'method',version:1}]},
+   manifest:{skills:[{id:'method',version:1,ready:false}]}};
+ });
+ await page.getByRole('button',{name:'Skills',exact:true}).click();
+ await page.getByLabel('Configure').selectOption('contact');
+ const toggle=page.getByLabel('Synthetic method',{exact:true});
+ await page.getByText('Needs setup',{exact:true}).waitFor();
+ assert.ok(await toggle.isDisabled());
+ assert.ok(await toggle.isChecked());
+ await page.getByRole('button',{name:'Details for Synthetic method'}).click();
+ await page.getByText('Check the required connections for this Agent.').waitFor();
+ await page.evaluate(()=>{window.unsupported=true;});
+ await page.getByLabel('Configure').selectOption('tormie');
+ await page.getByText('Unknown',{exact:true}).waitFor();
+ assert.ok(await toggle.isDisabled());
+ assert.equal(await toggle.isChecked(),false);
+});
+
+test('one-click Skill download retries a lost receipt without duplicating the Skill or changing a draft',async t=>{
+ const {page,app,user}=await serviceFixture(t);
+ await reveal(page,'skill-create');
+ const draft=page.getByLabel('Instructions',{exact:true});
+ await draft.fill('Keep this synthetic work in progress.');
+ const requests=[];
+ await page.route('**/api/v1/skills',async route=>{
+  requests.push(route.request().headers()['idempotency-key']);
+  const response=await route.fetch();
+  if(requests.length===1)await route.abort();
+  else await route.fulfill({response});
+ });
+ const download=page.getByRole('button',{name:'Download Enrich Note'});
+ await download.click();
+ await page.locator('.skill-suggestion [role=alert]').waitFor();
+ await download.click();
+ await page.getByRole('button',{name:'Details for Enrich Note'}).waitFor();
+ assert.equal(requests.length,2);
+ assert.ok(requests[0]&&requests[0]===requests[1]);
+ assert.equal(app.capabilities.skills.list(user.id).filter(skill=>skill.name==='Enrich Note').length,1);
+ assert.equal(await draft.inputValue(),'Keep this synthetic work in progress.');
+ assert.equal(await page.getByLabel('Enrich Note',{exact:true}).isChecked(),false);
 });

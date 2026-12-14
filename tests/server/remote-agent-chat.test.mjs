@@ -208,3 +208,14 @@ test('a stopped Mac request can be retried exactly once before claim and cannot 
  f.chat.complete(f.user,f.session,f.host,task.id,{lease_id:task.lease_id,status:'complete',text:'Late synthetic answer'});
  assert.equal(f.store.listMessages(f.user,{conversation_id:sent.message.conversation_id}).messages.length,1);
 });
+
+test('only a live matching Mac lease renews a long chat',t=>{
+ const f=fixture(t),sent=f.send(),task=f.chat.claim(f.user,f.session,f.host).task;
+ f.advance(280000);
+ f.chat.renew(f.user,f.host,[task]);
+ f.advance(280000);f.hosts.heartbeatHost(f.user,f.session,f.host);f.chat.reconcile();
+ assert.notEqual(f.runs.get(f.user,sent.run.id).status,'failed');
+ f.chat.renew(f.user,f.host,[{...task,lease_id:randomUUID()}]);
+ f.advance(21000);f.chat.reconcile();
+ assert.equal(f.runs.get(f.user,sent.run.id).error.code,'remote_outcome_uncertain');
+});

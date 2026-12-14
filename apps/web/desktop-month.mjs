@@ -1,0 +1,141 @@
+import {icon} from './desktop-icons.mjs';
+
+const key = date => [date.getFullYear(), String(date.getMonth()+1).padStart(2,'0'), String(date.getDate()).padStart(2,'0')].join('-');
+const first = (date,offset=0) => new Date(date.getFullYear(),date.getMonth()+offset,1);
+
+export function createNoteMonth({root,request,current,choose,jump,signal}){
+ const element=document.createElement('section');
+ element.className='note-month';
+ let month=first(new Date()),today=key(new Date()),selected='',counts=null,serial=0,revision,failed=false;
+ let caption='',timer,entries=[];
+ const dayAt=index=>new Date(month.getFullYear(),month.getMonth(),index+1);
+ const length=()=>new Date(month.getFullYear(),month.getMonth()+1,0).getDate();
+
+ async function load(){
+  clearTimeout(timer);
+  const id=++serial;
+  const days=Array.from({length:length()+1},(_,i)=>dayAt(i).getTime()/1000);
+  try{
+   const result=await request('/records/month-counts?days='+days.join(','));
+   if(!current()||id!==serial)return;
+   if(result.counts?.length!==days.length-1||!result.counts.every(n=>Number.isSafeInteger(n)&&n>=0))throw Error();
+   if(counts&&counts.every((n,i)=>n===result.counts[i]))return;
+   counts=result.counts;failed=false;
+  }catch{
+   if(!current()||id!==serial)return;
+   failed=true;counts=null;
+  }
+  paint();
+ }
+ function paint(){
+  const lang=root.lang||'en',zh=lang.startsWith('zh');
+  const title=month.toLocaleDateString(lang,{month:'short',year:'numeric'});
+  const week=new Intl.DateTimeFormat(lang,{weekday:'narrow'});
+  const label=new Intl.DateTimeFormat(lang,{month:'short',day:'numeric',weekday:'short'});
+  const amount=n=>zh?n+' 条笔记':n+(n===1?' note':' notes');
+  const active=counts?.filter(Boolean).length;
+  caption=counts?amount(counts.reduce((a,b)=>a+b,0))+' · '+active+(zh?' 天':active===1?' day':' days'):
+   failed?(zh?'统计暂不可用':'Counts unavailable'):'…';
+  const focus=element.contains(document.activeElement)?document.activeElement.dataset.actionKey:null;
+  const control=(action,name,content)=>`<button type="button" data-action-key="${action}" aria-label="${name}" title="${name}">${content}</button>`;
+  const offset=(month.getDay()+6)%7;
+  const visible=day=>day?.startsWith(key(month).slice(0,7));
+  const tabStop=[focus,selected,today].find(visible)||key(month);
+  const days=Array.from({length:length()},(_,i)=>{
+   const date=dayAt(i),day=key(date),n=counts?.[i];
+   const description=label.format(date)+(counts?' · '+amount(n):'');
+   return `<button type="button" data-action-key="${day}" tabindex="${tabStop===day?0:-1}" ${day>today&&!n?'data-future':''} data-level="${n>=6?4:n>=3?3:n>=2?2:n?1:0}" aria-label="${description}" aria-pressed="${day===selected}" ${day===today?'aria-current="date"':''}>${i+1}</button>`;
+  });
+  element.setAttribute('aria-label',zh?'笔记月历':'Note calendar');
+  element.innerHTML=`<div class="month-title"><strong aria-live="polite">${title}</strong>
+   ${control('previous',zh?'上个月':'Previous month',icon('left',14))}
+   ${control('today',zh?'今天':'Today',zh?'今':new Date().getDate())}
+   ${control('next',zh?'下个月':'Next month',icon('right',14))}</div>
+   <div class="month-grid">${Array.from({length:7},(_,i)=>'<small>'+week.format(new Date(2024,0,i+1))+'</small>').join('')}
+   ${'<i></i>'.repeat(offset)}${days.join('')}</div>
+   <div class="month-meta"><span>${caption}</span><div aria-hidden="true">${counts?[1,2,3,4].map(n=>'<i data-level="'+n+'"></i>').join(''):''}</div></div>`;
+  if(selected.startsWith(key(month).slice(0,7))&&entries.length){
+   const agenda=document.createElement('div');
+   agenda.className='month-agenda';
+   const heading=document.createElement('strong');
+   heading.textContent=label.format(new Date(selected+'T12:00:00'));
+   agenda.append(heading);
+   for(const {id,time,text} of entries){
+    const button=document.createElement('button');
+    button.type='button';
+    const stamp=document.createElement('time'),summary=document.createElement('span');
+    stamp.textContent=time;
+    summary.textContent=text||(zh?'附件':'Attachment');
+    button.append(stamp,summary);
+    button.onclick=()=>jump(id);
+    agenda.append(button);
+   }
+   element.append(agenda);
+  }
+  if(focus)element.querySelector('[data-action-key="'+focus+'"]')?.focus({preventScroll:true});
+ }
+ function move(next){
+  month=next;counts=null;failed=false;paint();void load();
+ }
+ element.onkeydown=event=>{
+  const button=event.target.closest('.month-grid button');
+  const delta={ArrowLeft:-1,ArrowRight:1,ArrowUp:-7,ArrowDown:7}[event.key];
+  if(!button||!delta)return;
+  event.preventDefault();event.stopPropagation();
+  const date=dayAt(Number(button.textContent)-1+delta);
+  if(+first(date)!==+month)move(first(date));
+  element.querySelector('.month-grid [tabindex="0"]').tabIndex=-1;
+  const target=element.querySelector('[data-action-key="'+key(date)+'"]');
+  target.tabIndex=0;target.focus();
+ };
+ element.onclick=event=>{
+  const action=event.target.closest('button')?.dataset.actionKey;
+  if(!action)return;
+  if(action==='previous'||action==='next')return move(first(month,action==='next'?1:-1));
+  if(action==='today'){
+   if(+month!==+first(new Date()))move(first(new Date()));
+   choose(key(new Date()));return;
+  }
+  choose(action===selected?'':action);
+ };
+ const preview=event=>{
+  const day=event.target.closest('[data-level][aria-label]');
+  element.querySelector('.month-meta span').textContent=day?.ariaLabel||caption;
+ };
+ element.onmouseover=element.onfocusin=preview;
+ element.onmouseleave=element.onfocusout=()=>{element.querySelector('.month-meta span').textContent=caption;};
+ function update(state,dates){
+  const day=dates.start===dates.end?dates.start:'';
+  const next=day?state.records.slice(0,5).flatMap(note=>{
+   const date=new Date(note.captured_at||note.created_at);
+   if(key(date)!==day)return [];
+   const time=String(date.getHours()).padStart(2,'0')+':'+String(date.getMinutes()).padStart(2,'0');
+   const line=note.text?.trim().split('\n',1)[0].slice(0,80)||'';
+   return [{id:note.id,time,text:line.replace(/(?:\s+#[^\s#]+)+$/u,'')||line}];
+  }):[];
+  const changed=JSON.stringify(entries)!==JSON.stringify(next);
+  entries=next;
+  if(day!==selected){
+   selected=day;
+   const date=day&&first(new Date(day+'T12:00:00'));
+   if(date&&+date!==+month)move(date);
+   else paint();
+  }else if(changed)paint();
+  if(state.loading||state.error)return;
+  const stamp=state.notesRevision||[state.total,state.records[0]?.id,state.records.length].join('/');
+  if(stamp!==revision){
+   revision=stamp;clearTimeout(timer);timer=setTimeout(load,150);
+  }
+ }
+ const tick=setInterval(()=>{
+  if(!current()||document.hidden)return;
+  const now=key(new Date());
+  if(today!==now){
+   const follow=!selected&&key(month).slice(0,7)===today.slice(0,7);
+   today=now;move(follow?first(new Date()):month);
+  }else if(failed)void load();
+ },60000);
+ signal.addEventListener('abort',()=>{clearInterval(tick);clearTimeout(timer);serial++;},{once:true});
+ paint();
+ return {element,update,paint};
+}

@@ -57,6 +57,7 @@ export class AccountPrivacy {
  constructor({store,config}) {
   Object.assign(this,{store,config});this.deleting=new Set();this.requests=new Map();
   store.db.exec(`CREATE TABLE IF NOT EXISTS account_privacy(user_id TEXT PRIMARY KEY REFERENCES users(id),ai_processing INTEGER NOT NULL DEFAULT 0,voice_transcription INTEGER NOT NULL DEFAULT 0,disclosure_version TEXT NOT NULL,updated_at TEXT NOT NULL);
+   CREATE TABLE IF NOT EXISTS chat_preferences(user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,model TEXT NOT NULL);
    CREATE TABLE IF NOT EXISTS account_deletions(id TEXT PRIMARY KEY,deleted_at TEXT NOT NULL);
    CREATE TABLE IF NOT EXISTS account_deletion_files(id TEXT PRIMARY KEY);`);
   // Upgrade only verified legacy choices. Unknown old terms cannot be reconstructed.
@@ -66,7 +67,11 @@ export class AccountPrivacy {
   for (const {id} of store.db.prepare('SELECT d.id FROM main.account_deletions d JOIN main.users u ON u.id=d.id').all()) this.#eraseRows(id);
   this.cleanupDeletedOriginals();
  }
- disclosure({legacyImages=false,legacySessions=false}={}){
+ chatModel(user){
+  if(!this.config.chat)return;
+  return this.store.db.prepare('SELECT model FROM chat_preferences WHERE user_id=?').get(user)?.model ?? this.config.chat.preferred;
+ }
+ disclosure({legacyImages=false,legacySessions=false,legacyChat=false}={}){
   const ai=this.config.ai,voice=this.config.voice;
   const aiHost=ai.base_url?new URL(ai.base_url).hostname:null;
   const voiceHost=voice.base_url?new URL(voice.base_url).hostname:null;
@@ -79,6 +84,14 @@ export class AccountPrivacy {
   }
   if(ai.dsh && !legacySessions)
    value.ai.description+=' For follow-up replies, Tormie saves a private session with conversation history and tool results. DeepSeek may summarize earlier turns to keep the conversation going. Revoking AI access clears saved sessions.';
+  if(this.config.chat && !legacyChat){
+   value.ai.provider='OpenAI and DeepSeek';
+   value.ai.model=null;
+   value.ai.description=value.ai.description.replace('DeepSeek may','The selected provider may')+
+    ' Your selected model receives built-in chat and note insights, including eligible prior messages and tool results. Other AI features and web search use DeepSeek.';
+   value.ai.chat_models=this.config.chat.models.map(({id,label,model})=>({id,label,model}));
+   value.ai.default_chat_model=this.config.chat.preferred;
+  }
   return {...value,version:sha(JSON.stringify(value)).slice(0,24)};
  }
  consentScope(disclosure){
@@ -95,10 +108,10 @@ export class AccountPrivacy {
   const matches=value=>row?.disclosure_version===value.version || row?.disclosure_version===this.consentScope(value);
   const current=matches(disclosure);
   // Only the AI terms changed. Honor an unchanged, previously approved voice disclosure.
-  const voiceCurrent=current || (disclosure.ai.image_tools && matches(this.disclosure({legacyImages:true}))) ||
+  const voiceCurrent=current || matches(this.disclosure({legacyChat:true})) || (disclosure.ai.image_tools && matches(this.disclosure({legacyImages:true}))) ||
     (this.config.ai.dsh && (matches(this.disclosure({legacySessions:true})) ||
       matches(this.disclosure({legacyImages:true,legacySessions:true}))));
-  return {user_id:user,ai_processing:current&&!!row.ai_processing,voice_transcription:!!voiceCurrent&&!!row?.voice_transcription,updated_at:row?.updated_at||null,disclosure};
+  return {...(this.config.chat?{chat_model:this.chatModel(user)}:{}),user_id:user,ai_processing:current&&!!row.ai_processing,voice_transcription:!!voiceCurrent&&!!row?.voice_transcription,updated_at:row?.updated_at||null,disclosure};
  }
  update(user,input){
   this.assertOpen(user);
@@ -106,11 +119,20 @@ export class AccountPrivacy {
   const previous=this.read(user);const disclosure=this.disclosure();if((input.ai_processing||input.voice_transcription)&&input.disclosure_version!==disclosure.version)fail(409,'privacy_disclosure_changed','Review the current processing disclosure before allowing access.');
   if(input.ai_only===true && input.voice_transcription!==previous.voice_transcription)
    fail(409,'privacy_disclosure_changed','Your audio permission changed. Review the current permissions.');
-  this.store.db.prepare('INSERT INTO account_privacy VALUES(?,?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET ai_processing=excluded.ai_processing,voice_transcription=excluded.voice_transcription,disclosure_version=excluded.disclosure_version,updated_at=excluded.updated_at').run(user,input.ai_processing?1:0,input.voice_transcription?1:0,this.consentScope(disclosure),new Date().toISOString());this.onRevoke?.(user,{ai:previous.ai_processing&&!input.ai_processing,voice:previous.voice_transcription&&!input.voice_transcription});return this.read(user);
+  const change=input.chat_model!==undefined && previous.chat_model!==input.chat_model;
+  if(change && (!this.config.chat?.models.some(m=>m.id===input.chat_model) || input.ai_only ||
+     input.disclosure_version!==disclosure.version || input.previous_chat_model!==previous.chat_model))
+   fail(409,'privacy_disclosure_changed','Refresh the available models before saving.');
+  const write=()=>{
+   if(change)this.store.db.prepare('INSERT INTO chat_preferences VALUES(?,?) ON CONFLICT(user_id) DO UPDATE SET model=excluded.model').run(user,input.chat_model);
+   this.store.db.prepare('INSERT INTO account_privacy VALUES(?,?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET ai_processing=excluded.ai_processing,voice_transcription=excluded.voice_transcription,disclosure_version=excluded.disclosure_version,updated_at=excluded.updated_at').run(user,input.ai_processing?1:0,input.voice_transcription?1:0,this.consentScope(disclosure),new Date().toISOString());
+  };
+  if(change&&!this.store.db.isTransaction)this.store.transaction(write);else write();
+  this.onRevoke?.(user,{modelChanged:change,ai:previous.ai_processing&&!input.ai_processing,voice:previous.voice_transcription&&!input.voice_transcription});return this.read(user);
  }
  assertOpen(user){this.store.publicUser(user);if(this.deleting.has(user))fail(409,'account_deleting','Account deletion is in progress. Try again shortly.');}
  require(user,kind){this.assertOpen(user);const value=this.read(user);if(!value[kind])fail(403,kind==='ai_processing'?'ai_consent_required':'voice_consent_required',kind==='ai_processing'?'Review AI processing in Settings > Privacy before requesting a reply.':'Review audio transcription in Settings > Privacy before transcribing or using live captions.');}
- requireRun(user,input){this.require(user,'ai_processing');if(input?.privacy_disclosure_version!==this.disclosure().version)fail(403,'privacy_request_expired','Processing permissions changed after this request. Review your message and explicitly send it again.');}
+ requireRun(user,input){this.require(user,'ai_processing');if((input?.execution_engine==='dsh' && input.chat_model!==this.chatModel(user)) || input?.privacy_disclosure_version!==this.disclosure().version)fail(403,'privacy_request_expired','Processing permissions changed after this request. Review your message and explicitly send it again.');}
  track(user,response){this.assertOpen(user);this.requests.set(user,(this.requests.get(user)||0)+1);let done=false,handlerDone=false,responseDone=false;const release=()=>{if(done||!handlerDone||!responseDone)return;done=true;this.requests.set(user,Math.max(0,(this.requests.get(user)||0)-1));};const ended=()=>{responseDone=true;release();};response.once('finish',ended);response.once('close',ended);return ()=>{handlerDone=true;release();};}
  assertIdle(user,{voiceBusy=false,runs}={}){
   if((this.requests.get(user)||0)>0||voiceBusy)fail(409,'account_busy','Finish or cancel active uploads, recordings and requests before deleting your account.');

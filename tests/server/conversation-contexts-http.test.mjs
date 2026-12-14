@@ -688,3 +688,11 @@ test('the writing assistant sends the question and its unsaved draft as separate
  assert.equal(prompts.length,2);
  assert.doesNotMatch(JSON.stringify(prompts[1]),/Synthetic opening/);
 });
+
+test('a signed-in conversation refresh supplies a clock for device-only rows',async t=>{
+ const {request}=await fixture(t);
+ const start=Date.now();
+ const page=await request('/messages?limit=50');
+ assert.equal(page.status,200);
+ assert.ok(Date.parse(page.server_time)>=start && Date.parse(page.server_time)<=Date.now());
+});

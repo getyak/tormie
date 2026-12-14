@@ -13,23 +13,25 @@ export function createDesktopPanels({ root, request, getIdentity, onOriginal, on
   const bound = identityKey(workspaceIdentity(getIdentity()));
   const current = () => controller && !controller.signal.aborted && bound === identityKey(workspaceIdentity(getIdentity()));
   const events = new AbortController();
-  root.innerHTML = `<header class="panels-heading">
-    <h1>Spaces</h1><button type="button" class="text-button" data-panel-refresh>Refresh</button>
+  root.innerHTML = `<button type="button" class="text-button" data-library-action="back">‹ Library</button>
+  <header class="panels-heading">
+    <h1 tabindex="-1">Projects</h1><button type="button" class="text-button" data-panel-refresh>Refresh</button>
   </header>
+  <p data-panel-empty hidden>Track related notes from Open to Done. Create a project, then add your first item.</p>
   <div class="panels-tools">
-    <div class="panels-picker" role="group" aria-label="Choose a Space" data-panel-picker></div>
-    <details data-panel-create><summary>New Space</summary>
-      <form data-panel-create-form><label>Space name <input name="title" required maxlength="100"></label>
+    <div class="panels-picker" role="group" aria-label="Choose a project" data-panel-picker></div>
+    <details data-panel-create><summary>New project</summary>
+      <form data-panel-create-form><label>Project name <input name="title" required maxlength="100"></label>
         <label>Template <select name="kind"><option value="board">Board</option><option value="bugs">Bug tracker</option></select></label>
-        <button type="submit" class="solid-button">Create Space</button>
+        <button type="submit" class="solid-button">Create project</button>
       </form>
     </details>
-    <details data-panel-auto><summary>Automatic organization <span data-panel-enabled></span></summary>
+    <details data-panel-auto><summary>Automatic organization for projects <span data-panel-enabled></span></summary>
       <p data-panel-scope></p><button type="button" class="text-button" data-panel-toggle></button>
     </details>
   </div>
   <p data-panel-message role="status"></p>
-  <section data-panel-board-section hidden aria-label="Selected Space">
+  <section data-panel-board-section hidden aria-label="Selected project">
     <div class="panel-board-heading"><h2 data-panel-title></h2>
       <button type="button" class="text-button" data-panel-report-toggle aria-expanded="false" aria-controls="space-report">Add item</button>
     </div>
@@ -43,7 +45,7 @@ export function createDesktopPanels({ root, request, getIdentity, onOriginal, on
   const at = name => root.querySelector('[data-panel-' + name + ']');
   const picker = at('picker'), contents = at('board'), reportForm = at('report'), createForm = at('create-form');
   const message = text => { at('message').textContent = text; };
-  const sayError = error => message(error.message || 'Tormie could not refresh Spaces. Try again.');
+  const sayError = error => message(error.message || 'Tormie could not refresh projects. Try again.');
   function showReport(open) {
     reportForm.hidden = !open;
     at('report-toggle').setAttribute('aria-expanded', String(open));
@@ -54,6 +56,7 @@ export function createDesktopPanels({ root, request, getIdentity, onOriginal, on
   }
   function summaryMarkup() {
     const { panels, settings, pending } = summary;
+    picker.hidden = panels.length < 2;
     const markup = panels.map(panel => `<button type="button" data-panel-select="${esc(panel.id)}" aria-pressed="${selected === panel.id}">${esc(panel.title)}</button>`).join('');
     const active = picker.contains(document.activeElement) ? document.activeElement.dataset.panelSelect : null;
     if (picker.innerHTML !== markup) {
@@ -62,8 +65,8 @@ export function createDesktopPanels({ root, request, getIdentity, onOriginal, on
     }
     at('enabled').textContent = settings.enabled ? (pending ? `On · ${pending} waiting` : 'On') : 'Off';
     at('scope').textContent = settings.supported
-      ? `Tormie sends excerpts from newly saved notes and Space and item titles to ${settings.provider} to create or update boards. Existing notes and imports are excluded.`
-      : 'Automatic organization needs an AI provider. You can still create Spaces and add items.';
+      ? `Tormie sends excerpts from newly saved notes and project and item titles to ${settings.provider} to create or update boards. Existing notes and imports are excluded.`
+      : 'Automatic organization needs an AI provider. You can still create projects and add items.';
     at('toggle').textContent = settings.enabled ? 'Turn off' : settings.ai_allowed ? 'Turn on for new notes' : 'Review AI processing';
     at('toggle').hidden = !settings.supported;
   }
@@ -121,7 +124,8 @@ export function createDesktopPanels({ root, request, getIdentity, onOriginal, on
       const next = selected ? await request('/panels/' + selected, { signal }) : null;
       if (!current() || serial !== sequence) return;
       displayBoard(next);
-      if (!selected) message('Create a Space or turn on automatic organization.');
+      at('empty').hidden = !!selected;
+      if (at('message').textContent === 'Loading projects…') message('');
     } catch (error) {
       if (current() && serial === sequence && !quiet) sayError(error);
     }
@@ -153,7 +157,7 @@ export function createDesktopPanels({ root, request, getIdentity, onOriginal, on
     if (Object.hasOwn(data, 'panelRefresh')) void refresh();
     if (data.panelSelect && data.panelSelect !== selected) {
       if (reportForm.elements.title.value || reportForm.elements.text.value) {
-        message('Save or clear the draft before choosing another Space.');
+        message('Save or clear the draft before choosing another project.');
         return;
       }
       selected = data.panelSelect;
@@ -239,8 +243,8 @@ export function createDesktopPanels({ root, request, getIdentity, onOriginal, on
     open() {
       close();
       controller = new AbortController();
-      message(summary ? '' : 'Loading Spaces…');
-      void refresh().then(() => { if (current() && selected && at('message').textContent === 'Loading Spaces…') message(''); });
+      message(summary ? '' : 'Loading projects…');
+      void refresh();
       tick = setInterval(() => { if (!root.hidden && !document.hidden) void refresh({ quiet: true }); }, 5000);
     },
     close,
