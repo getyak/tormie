@@ -755,7 +755,7 @@ test('a delayed original cannot replace a later source in the full conversation'
  await page.getByRole('button',{name:'2 sources',exact:true}).click();
  await requested;
  await panel.getByRole('button',{name:'Next source'}).click();
- await panel.getByText(second.text,{exact:true}).waitFor();
+ await panel.locator('p.discussion-source-text').filter({hasText:second.text}).waitFor();
  const olderResponse=page.waitForResponse(response=>new URL(response.url()).pathname===versionRoute);
  release();
  const response=await olderResponse;
