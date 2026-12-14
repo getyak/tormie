@@ -1008,11 +1008,17 @@ test('holding the microphone keeps a compact playable draft on release and the c
  assert.equal(await row.getAttribute('data-transcription-requested'),'');
  assert.equal(await audio.evaluate(el=>el===document.querySelector('.capture-audio-draft audio')),true);
  await page.setViewportSize({width:390,height:760});
+ // The viewport changes before the resize handler moves the sidebar into its drawer.
+ await page.locator('.shell[data-sidebar-mode="drawer"]').waitFor();
  const bounds=await row.boundingBox();
  assert.ok(bounds.x>=0&&bounds.x+bounds.width<=390);
- const remove=await row.getByRole('button',{name:'Remove audio',exact:true}).boundingBox();
+ await row.getByRole('button',{name:'Remove audio',exact:true}).waitFor();
  assert.equal(await row.locator('.capture-audio-heading').innerText(),'Full transcript on save');
- assert.ok(bounds.height<86&&Math.abs(remove.y-(await options.boundingBox()).y)<2,'the transcription label sits above one row of playback controls');
+ const aligned=await row.evaluate(el=>{
+  const top=selector=>el.querySelector(selector).getBoundingClientRect().top;
+  return Math.abs(top('.capture-remove-audio')-top('.capture-audio-options'))<2;
+ });
+ assert.ok(bounds.height<86&&aligned,'the transcription label sits above one row of playback controls');
  await startHold();
  const cancel=panel.getByRole('button',{name:'Cancel recording',exact:true});
  const box=await cancel.boundingBox();
