@@ -51,6 +51,7 @@ struct LiveSearch: View {
   @State private var query = ""
   @State private var questionSeed: NoteResearchScope?
   @State private var filter = RecordSearchFilter()
+  @State private var initializedScope = false
   @State private var showingFilters = false
   @State private var selected: NoteSearchSelection?
   @State private var recentRemote: [String: ServiceRecord] = [:]
@@ -80,9 +81,7 @@ struct LiveSearch: View {
     copy.timeZone = timeZone
     return copy
   }
-  private var optionsCount: Int {
-    (filter.age == .all ? 0 : 1) + (filter.kind == .all ? 0 : 1) + (filter.tag == nil ? 0 : 1)
-  }
+  private var optionsCount: Int { filter.conditions.count }
 
   var body: some View {
     NavigationStack {
@@ -116,7 +115,10 @@ struct LiveSearch: View {
       }
     }
     .onAppear {
-      filter.tag = visibleTag
+      if !initializedScope {
+        filter.tag = visibleTag
+        initializedScope = true
+      }
       queuedDuringSearch = Set(queuedRecords.map(\.id))
       searchFocused = true
     }
@@ -162,27 +164,14 @@ struct LiveSearch: View {
           submitCount += 1
           Task { await store.rememberSearch(query: term, epoch: epoch) }
         }
-      ViewThatFits(in: .horizontal) {
-        searchActions(compact: false)
-        VStack(alignment: .leading, spacing: 0) {
+      VStack(alignment: .leading, spacing: 0) {
+        ViewThatFits(in: .horizontal) {
+          searchActions(compact: false)
           searchActions(compact: true)
-          if let tag = filter.tag { activeTag(tag) }
         }
+        if filter.isActive { RecordSearchFilterBar(filter: $filter) }
       }
     }.padding(.horizontal, 20).padding(.top, 14)
-  }
-
-  private func activeTag(_ tag: String) -> some View {
-    Button { filter.tag = nil } label: {
-      HStack(spacing: 6) {
-        Text(tag).lineLimit(1).truncationMode(.middle)
-        Image(systemName: "xmark").font(.caption2.weight(.semibold))
-      }.padding(.horizontal, 10).padding(.vertical, 6)
-        .background(liveGreen.opacity(0.09), in: Capsule())
-        .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
-    }.font(.caption).buttonStyle(.plain).foregroundStyle(liveGreen)
-      .accessibilityLabel("Remove tag filter \(tag)")
-      .accessibilityIdentifier("record-search-clear-tag")
   }
 
   private func searchActions(compact: Bool) -> some View {
@@ -201,7 +190,6 @@ struct LiveSearch: View {
         .accessibilityLabel("Filters")
         .accessibilityValue(optionsCount == 0 ? "" : "\(optionsCount) active")
         .accessibilityIdentifier("record-search-filters")
-      if !compact, let tag = filter.tag { activeTag(tag) }
       Spacer(minLength: 0)
       if !choosingSource, !request.query.isEmpty, store.noteResearchAvailable {
         Button {
@@ -810,6 +798,85 @@ private struct RecordSearchRow: View {
       start = match.upperBound
     }
     return attributed
+  }
+}
+
+// The search bar stays pinned. Wrap whole buttons so removal never requires
+// scrolling sideways or opening the filter sheet again.
+private struct FilterRows: Layout {
+  func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+    arrange(width: proposal.width, subviews: subviews).size
+  }
+
+  func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+    for (view, frame) in zip(subviews, arrange(width: bounds.width, subviews: subviews).frames) {
+      view.place(at: CGPoint(x: bounds.minX + frame.minX, y: bounds.minY + frame.minY),
+        anchor: .topLeading, proposal: ProposedViewSize(frame.size))
+    }
+  }
+
+  private func arrange(width: CGFloat?, subviews: Subviews) -> (size: CGSize, frames: [CGRect]) {
+    let limit = width ?? .infinity
+    var frames: [CGRect] = []
+    var x: CGFloat = 0, y: CGFloat = 0, bottom: CGFloat = 0, right: CGFloat = 0
+    for view in subviews {
+      let size = view.sizeThatFits(ProposedViewSize(width: width, height: nil))
+      if x > 0 && x + size.width > limit { x = 0; y = bottom }
+      let frame = CGRect(origin: CGPoint(x: x, y: y), size: size)
+      frames.append(frame)
+      bottom = max(bottom, frame.maxY)
+      right = max(right, frame.maxX)
+      x = frame.maxX + 6
+    }
+    return (CGSize(width: width ?? right, height: bottom), frames)
+  }
+}
+
+struct RecordSearchFilterBar: View {
+  @Binding var filter: RecordSearchFilter
+
+  var body: some View {
+    FilterRows {
+      ForEach(filter.conditions, id: \.self) { condition in
+        let item = details(condition)
+        NoteFilterButton(title: item.title, symbol: item.symbol, actionLabel: item.action) {
+          filter.clear(condition)
+        }
+        .accessibilityIdentifier("record-search-clear-" + condition.rawValue)
+      }
+    }
+  }
+
+  private func details(_ condition: RecordSearchFilter.Condition) -> (title: String, symbol: String, action: String) {
+    switch condition {
+    case .tag: (String((filter.tag ?? "").dropFirst()), "number", "Remove tag filter")
+    case .age: (filter.age.rawValue, "calendar", "Clear dates")
+    case .kind: (filter.kind.rawValue, filter.kind.symbol, "Clear type filter")
+    }
+  }
+}
+
+struct NoteFilterButton: View {
+  let title: String
+  let symbol: String
+  let actionLabel: String
+  let remove: () -> Void
+
+  var body: some View {
+    Button(action: remove) {
+      HStack(spacing: 6) {
+        Image(systemName: symbol).imageScale(.small)
+        Text(verbatim: title).lineLimit(1).truncationMode(.middle)
+        Image(systemName: "xmark").font(.caption2.weight(.semibold)).opacity(0.8)
+      }
+      .font(.subheadline.weight(.medium)).foregroundStyle(liveGreen)
+      .padding(.horizontal, 10).padding(.vertical, 7)
+      .background(liveGreen.opacity(0.07), in: RoundedRectangle(cornerRadius: 10))
+      .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(liveGreen.opacity(0.14)))
+      .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+    .accessibilityLabel(Text(verbatim: actionLabel + " " + title))
   }
 }
 

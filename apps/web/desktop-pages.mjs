@@ -1,0 +1,407 @@
+import { icon } from './desktop-icons.mjs';
+import { stamp, spaceCover, glyph } from './desktop-spaces.mjs';
+import { escapeHTML as esc } from './api.mjs';
+
+const date = value => new Date(value).toLocaleString(undefined,{dateStyle:'medium',timeStyle:'short'});
+const button = (action,label,extra='') => `<button type="button" data-page="${action}" ${extra}>${label}</button>`;
+const allowed = new Set('style main header footer section article aside nav div span p h1 h2 h3 h4 h5 h6 a em strong b i u small time mark br hr code pre blockquote q cite details summary figure figcaption ul ol li dl dt dd table thead tbody tr th td img sup sub'.split(' '));
+
+// Parse in inert template content. Never insert imported nodes into the workspace.
+function preview(page) {
+  const policy = `default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'; ${page.reviewed?"script-src 'unsafe-inline'":''}`;
+  const head = `<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${policy}"><meta name="referrer" content="no-referrer">`;
+  if(page.reviewed){
+    const nonce=document.querySelector('script[src="/app.mjs"][nonce]')?.nonce;
+    if(!nonce)return head+page.content;
+    const source=document.createElement('template');
+    source.innerHTML=page.content;
+    for(const script of source.content.querySelectorAll('script:not([src])'))script.setAttribute('nonce',nonce);
+    return head+source.innerHTML;
+  }
+  const template=document.createElement('template');
+  template.innerHTML=page.content;
+  for(const node of template.content.querySelectorAll('*')){
+    if(node.namespaceURI!=='http://www.w3.org/1999/xhtml'||!allowed.has(node.localName)){node.remove();continue;}
+    for(const attr of [...node.attributes]){
+      if(['style','class','id','alt','title','lang','dir','open','width','height'].includes(attr.name))continue;
+      if(node.localName==='img' && attr.name==='src' && /^data:image\/(png|jpeg|gif|webp);base64,/i.test(attr.value))continue;
+      if(node.localName==='a' && attr.name==='href' && /^#[\w-]+$/.test(attr.value)){
+        node.setAttribute('href','about:srcdoc'+attr.value);
+        continue;
+      }
+      node.removeAttribute(attr.name);
+    }
+  }
+  // about:srcdoc resolves fragment links against the parent. Use a local fragment base.
+  return head+template.innerHTML;
+}
+
+function blockHTML(content) {
+  const blocks=JSON.parse(content);
+  const max=blocks.reduce((v,b)=>b.type==='bar'?Math.max(v,b.value):v,1);
+  return blocks.map((b,i)=>{
+    const text=esc(b.text);
+    if(b.type==='heading')return `<h2>${text}</h2>`;
+    if(b.type==='detail')return `<details><summary>${esc(b.label)}</summary><p>${text}</p></details>`;
+    if(b.type==='check')return `<label><input type="checkbox" data-check="${i}" ${b.checked?'checked':''}> ${text}</label>`;
+    if(b.type==='bar')return `<div class="pg-bar">${text} <strong>${b.value}</strong><meter value="${b.value}" max="${max}"></meter></div>`;
+    return `<p>${text}</p>`;
+  }).join('');
+}
+
+export function mountPages({root,call,current,pageID,sections='',newSpace=false,onView=()=>{},onChange=()=>{}}) {
+  const container=document.createElement('div');
+  container.className='library-content pg';
+  root.replaceChildren(container);
+  const controller=new AbortController(), {signal}=controller;
+  const valid=()=>!signal.aborted && current();
+  const get=selector=>container.querySelector(selector);
+  let originalDraft;
+  let page, mode, trash=false, offset=0, query='', historyOffset=0, busy=false, draftKey, snapshot, checking=false;
+  const request=async(action,body,key)=>{
+    const result=await call('/library/pages/'+action,{method:'POST',body,idempotencyKey:key,signal});
+    if(key && action!=='state' && valid())onChange();
+    return result;
+  };
+  let previews;
+  // Only visible Library cards request content. The message handler below accepts
+  // writes solely from a direct reader frame, never from a grid preview.
+  function showPreviews(items){
+    const work=new AbortController();
+    const observer=new IntersectionObserver(entries=>{
+      for(const entry of entries){
+        if(!entry.isIntersecting)continue;
+        const art=entry.target;
+        observer.unobserve(art);
+        const row=items.find(item=>item.id===art.parentElement?.dataset.id);
+        if(row)void renderThumbnail(art,row,work.signal);
+      }
+    },{root});
+    for(const art of container.querySelectorAll('.space-art'))observer.observe(art);
+    previews=()=>{work.abort();observer.disconnect();};
+  }
+  async function renderThumbnail(art,row,stop){
+    try{
+      const doc=await call('/library/pages/read?full=1',{method:'POST',body:{id:row.id},signal:stop});
+      if(!valid()||stop.aborted||!art.isConnected||doc.revision!==row.revision)return;
+      const content=doc.format==='blocks'?`<style>body{padding:40px 56px;font:25px/1.55 system-ui;color:#25342d}label,meter{display:block}p{white-space:pre-wrap}</style>${blockHTML(doc.content)}`:doc.content;
+      const reviewed=doc.format==='html'&&doc.reviewed===true;
+      const html=preview({content,reviewed});
+      if(!reviewed){
+        const template=document.createElement('template');
+        template.innerHTML=html;
+        for(const node of template.content.querySelectorAll('style'))node.remove();
+        if(!template.content.textContent.trim()&&!template.content.querySelector('img[src]'))return;
+      }
+      const frame=document.createElement('iframe');
+      frame.setAttribute('sandbox',reviewed?'allow-scripts':'');
+      if(reviewed)frame.addEventListener('load',()=>{
+        if(valid()&&!stop.aborted&&frame.isConnected)frame.contentWindow.postMessage({
+          type:'tormie.page.state',readOnly:true,revision:doc.state_revision,data:JSON.parse(doc.state_json)
+        },'*');
+      },{once:true,signal:stop});
+      frame.setAttribute('aria-hidden','true');
+      frame.setAttribute('inert','');
+      frame.tabIndex=-1;
+      frame.referrerPolicy='no-referrer';
+      frame.srcdoc=html+'<style>html,body{overflow:hidden!important}*{animation:none!important;transition:none!important}</style>';
+      art.replaceChildren(frame);
+    }catch{ /* The local cover remains available without a preview. */ }
+  }
+  function paint(body,wide=false){
+    if(!valid())return;
+    previews?.();previews=undefined;
+    container.classList.toggle('pg-wide',wide);
+    container.innerHTML=body+'<p role="status"></p>';
+    root.scrollTop=0;
+    get('h1')?.focus({preventScroll:true});
+  }
+  async function run(work){
+    if(busy||!valid())return;
+    busy=true;
+    container.setAttribute('aria-busy','true');
+    try{await work();}
+    catch(e){if(valid())get('[role=status]').textContent=e.message||'Could not load Spaces.';}
+    finally{busy=false;container.removeAttribute('aria-busy');}
+  }
+  const pager=(start,next)=>`<div class="pg-actions">${start?button('prev','Previous'):''}${next!=null?button('next','Next'):''}</div>`;
+  const menu=body=>`<details class="space-menu"><summary aria-label="More options" title="More options">${icon('more',19)}</summary><div>${body}</div></details>`;
+  const pin=row=>button('pin',icon('pin',18),`class="space-icon" aria-pressed="${row.pinned}" title="${row.pinned?'Unpin from sidebar':'Pin to sidebar'}" aria-label="${row.pinned?'Unpin from sidebar':'Pin to sidebar'}"`);
+  const version=row=>`v${row.revision} · ${date(row.updated_at)} · ${row.format==='blocks'?'Blocks':row.reviewed?'Reviewed interactive HTML':'Static HTML · scripts off'}`;
+  document.addEventListener('click',e=>{
+    const actions=get('.space-menu[open]');
+    if(actions&&!actions.contains(e.target))actions.open=false;
+  },{signal});
+  container.addEventListener('keydown',e=>{
+    if(e.key!=='Escape')return;
+    const actions=get('.space-menu[open]');
+    if(actions){actions.open=false;actions.querySelector('summary').focus();e.stopPropagation();}
+    else if(get('form')&&!get('form').hidden){e.preventDefault();void run(()=>{query='';offset=0;return list();});}
+  },{signal});
+  async function list(){
+    const [result,access]=await Promise.all([request('list',{trash,offset,...(query?{query}:{})}),call('/library/pages/access',{signal})]);
+    if(!valid())return;
+    page=null;
+    snapshot=JSON.stringify(result);
+    mode=access.mode;
+    if(!result.items.length && offset){offset=0;return list();}
+    onView('',!trash&&!query&&!offset&&result.next_offset==null?result.items:undefined);
+    const cards=result.items.map(row=>{
+      const pinLabel=row.pinned?'Unpin from sidebar':'Pin to sidebar';
+      const date=new Date(row.updated_at).toLocaleDateString(undefined,{month:'short',day:'numeric',year:'numeric'});
+      return `<div class="space-card">${button('open',`<span class="space-art">${spaceCover(row)}</span>
+        <span class="space-caption">${stamp(row)}<span><strong>${esc(row.title)}</strong><small>Space · ${date}</small></span></span>`,`data-id="${esc(row.id)}" title="${esc(row.title)}"`)}
+        ${trash?'':button('shortcut',icon('pin',16),`data-id="${esc(row.id)}" data-revision="${row.revision}" aria-pressed="${row.pinned}" aria-label="${pinLabel} · ${esc(row.title)}" title="${pinLabel}"`)}</div>`;
+    }).join('');
+    paint(`<div class="library-title spaces-heading"><h1 tabindex="-1">${trash?'Trash':'Library'}</h1><div class="pg-actions">
+      ${button('find',icon('search',18),'class="space-icon" aria-label="Search spaces" title="Search spaces"')}
+      ${trash?button('trash','Back to Library'):button('new',icon('plus',16)+'<span>Create a space</span>','class="pg-primary" aria-label="Create a space"')}
+      ${menu(button('access',icon('settings',16)+'Agent access')+(!trash?button('trash',icon('trash',16)+'Trash'):''))}</div></div>
+      ${trash?'':sections}
+      <form class="library-search" ${query?'':'hidden'}><input aria-label="Find spaces" type="search" maxlength="160" placeholder="Find a space" value="${esc(query)}"><button type="submit">Search</button></form>
+      <section class="space-permissions" hidden><label class="pg-access">Tormie Agent access <select aria-label="Tormie Agent access">${[['off','Off'],['read','Read'],['edit','Read, edit and move to Trash']].map(([key,label])=>`<option value="${key}" ${key===mode?'selected':''}>${label}</option>`).join('')}</select></label>
+      <small>Applies to all private spaces, including history and Trash. Access allows Tormie to use this content in AI conversations.</small></section>
+      <div class="pg-rows space-grid">${cards||`<div class="library-empty"><span>${glyph('spaces',24)}</span><h2>${query?'No matching spaces':trash?'Trash is empty':'Create your first space'}</h2>
+        ${!trash&&!query?'<p>Start with a note, a checklist or a saved webpage.</p>'+button('new','Create a space'):''}</div>`}</div>
+      ${pager(offset,result.next_offset)}`);
+    if(!trash)showPreviews(result.items);
+  }
+  const back=()=>button('list',icon('left',17)+(trash?'Trash':'Library'),'class="library-back"');
+  async function open(id){
+    const result=await request('read?full=1',{id});
+    if(!valid())return;
+    page=result;
+    trash=page.deleted;
+    onView(id);
+    snapshot=null;
+    paint(`<div class="library-title space-toolbar">${back()}<h1 tabindex="-1">${stamp(page)}<span>${esc(page.title)}</span></h1>
+      <div class="pg-actions">${page.deleted?button('restore','Restore'):pin(page)}
+      ${menu((page.deleted?'':button('edit',icon('edit',16)+'Edit'))+button('history',icon('history',16)+'Version history')+
+        (page.deleted?'':button('delete',icon('trash',16)+'Move to Trash'))+'<small class="space-version">'+version(page)+'</small>')}</div></div>
+      ${page.format==='html'?'<iframe referrerpolicy="no-referrer"></iframe>':`<article>${blockHTML(page.content)}</article>`}`,page.format==='html');
+    const frame=get(':scope > iframe');
+    if(frame){
+      frame.title=page.title;
+      frame.setAttribute('sandbox',page.reviewed?'allow-scripts':'');
+      if(page.reviewed)frame.addEventListener('load',()=>sendState(frame),{once:true,signal});
+      frame.srcdoc=preview(page);
+    }
+  }
+  function sendState(frame){
+    if(valid() && page?.reviewed && frame===get(':scope > iframe'))
+      frame.contentWindow.postMessage({type:'tormie.page.state',revision:page.state_revision,data:JSON.parse(page.state_json)},'*');
+  }
+  // A reviewed, opaque-origin frame can update only its own bounded data.
+  // The host supplies both identity and page revision, never a session token.
+  window.addEventListener('message',async event=>{
+    const frame=get(':scope > iframe'), before=page, msg=event.data;
+    if(!valid() || !frame || get('[data-version-preview]') || !before?.reviewed || event.source!==frame.contentWindow ||
+      event.origin!=='null' || msg?.type!=='tormie.page.save' || msg.revision!==before.state_revision)return;
+    try{
+      const state_json=JSON.stringify(msg.data);
+      const receipt=await mutate('state',{expected_state_revision:before.state_revision,state_json});
+      if(!valid()||page!==before||frame!==get(':scope > iframe'))return;
+      page={...before,state_json,state_revision:receipt.state_revision};
+      sendState(frame);
+    }catch{
+      if(valid()&&frame===get(':scope > iframe'))get('[role=status]').textContent='Data not saved. Reopen the page to load the latest version.';
+    }
+  },{signal});
+  function updateFormat(){
+    const area=get('textarea'),format=get('select').value;
+    area.placeholder={text:'Start writing…',check:'Write one task per line…',html:'Paste HTML or import a file…',blocks:'Paste a JSON array of blocks…'}[format];
+    area.spellcheck=['text','check'].includes(format);
+    get('.pg-editor-note').hidden=format!=='html';
+  }
+  function edit(){
+    if(!page)onView('');
+    draftKey=crypto.randomUUID();
+    paint(`<div class="library-title space-edit-header">${button('cancel',icon('left',16)+'Cancel','class="library-back"')}<h1 tabindex="-1">${page?'Edit space':'New space'}</h1>
+      ${button('save',page?'Save':'Create','class="pg-primary"')}</div>
+      <input class="space-name" name="title" aria-label="Space title" placeholder="Untitled space" maxlength="160" value="${esc(page?.title||'')}">
+      <div class="pg-editor"><select aria-label="Content format"><option value="text">Text</option><option value="check">Checklist</option><option value="html">HTML</option><option value="blocks">Blocks · JSON</option></select>
+      <label>${icon('folder',16)}Import file<input type="file" accept=".json,.html,.htm,.txt"></label></div>
+      <textarea aria-label="Space content"></textarea>
+      <small class="pg-editor-note">Scripts stay off unless the exact HTML file has been reviewed.</small>`);
+    let format=page?.format||'text',content=page?.content||'';
+    if(format==='blocks'){
+      const blocks=JSON.parse(content);
+      const type=blocks[0].type;
+      if((type==='text'&&blocks.length===1)||(type==='check'&&blocks.every(b=>b.type===type&&!b.text.includes('\n')&&b.text.trim()===b.text))){
+        format=type;content=blocks.map(b=>b.text).join('\n');
+      }
+    }
+    get('select').value=format;
+    get('textarea').value=content;
+    updateFormat();
+    originalDraft=draft();
+    get('[name=title]').focus();
+  }
+  const draft=()=>JSON.stringify([get('[name=title]').value,get('select').value,get('textarea').value]);
+  const dirty=()=>valid()&&!!get('textarea')&&draft()!==originalDraft;
+  const canLeave=()=>!dirty()||window.confirm('Discard unsaved changes to this space?');
+  window.addEventListener('beforeunload',event=>{
+    if(dirty()){event.preventDefault();event.returnValue=true;}
+  },{signal});
+  function editedContent(){
+    const title=get('[name=title]').value.trim(),format=get('select').value,content=get('textarea').value;
+    if(!title||!content.trim())throw new Error('Add a title and some content to save this space.');
+    if(!['check','text'].includes(format))return {title,format,content};
+    const previous=page?.format==='blocks'?JSON.parse(page.content):[];
+    const lines=format==='text'?[content]:content.split('\n').map(t=>t.trim()).filter(Boolean);
+    const blocks=lines.map(text=>{
+      const index=previous.findIndex(b=>b.type===format&&b.text===text);
+      if(index>=0)return previous.splice(index,1)[0];
+      return format==='check'?{type:format,text,checked:false}:{type:format,text};
+    });
+    return {title,format:'blocks',content:JSON.stringify(blocks)};
+  }
+  async function history(){
+    const data=await request('history',{id:page.id,offset:historyOffset});
+    paint(`${button('cancel','‹ Back to page','class="library-back"')}<h1 tabindex="-1">Version history</h1>
+      <div class="pg-rows">${data.items.map(item=>`<button data-page="version" data-version="${item.revision}"><span>v${item.revision} · ${esc(item.title)}</span><small>${item.actor} · ${date(item.updated_at)}</small></button>`).join('')}</div>${pager(historyOffset,data.next_offset)}`);
+  }
+  const target=()=>({id:page.id,expected_revision:page.revision});
+  const mutate=(action,props={})=>request(action,{...target(),...props},crypto.randomUUID());
+  container.addEventListener('submit',e=>{
+    e.preventDefault();
+    void run(()=>{query=get('input').value.trim();offset=0;return list();});
+  },{signal});
+  container.addEventListener('input',()=>{draftKey=crypto.randomUUID();},{signal});
+  container.addEventListener('change',e=>{
+    const field=e.target;
+    if(get('[data-version-preview]'))return;
+    void run(async()=>{
+      if(field.matches('.pg-editor select'))return updateFormat();
+      if(field.type==='file' && field.files.length){
+        const file=field.files[0],text=await file.text();
+        if(!valid())return;
+        get('textarea').value=text;
+        get('select').value=/\.json$/i.test(file.name)?'blocks':/\.txt$/i.test(file.name)?'text':'html';
+        updateFormat();
+        if(!get('[name=title]').value)get('[name=title]').value=file.name.replace(/\.[^.]+$/,'');
+      }else if(field.matches('[data-check]')){
+        const data=JSON.parse(page.content);
+        data[Number(field.dataset.check)].checked=field.checked;
+        try{
+          const content=JSON.stringify(data), result=await mutate('update',{content});
+          page={...result,content};
+          get('.space-version').textContent=version(page);
+        }catch(error){field.checked=!field.checked;throw error;}
+      }else if(field.matches('.pg-access select')){
+        try{mode=(await request('access',{mode:field.value})).mode;}
+        catch(error){field.value=mode;throw error;}
+      }
+    });
+  },{signal});
+  container.addEventListener('click',e=>{
+    if(busy && !e.target.closest('[data-library-action]')){e.preventDefault();return;}
+    const control=e.target.closest('[data-page]');
+    if(!control)return;
+    const {page:action,id,version}=control.dataset;
+    const actions=control.closest('.space-menu');
+    if(actions)actions.open=false;
+    void run(async()=>{
+      switch(action){
+        case 'access':get('.space-permissions').hidden=!get('.space-permissions').hidden;if(!get('.space-permissions').hidden)get('.pg-access select').focus();return;
+        case 'find':if(query){query='';offset=0;return list();}get('form').hidden=!get('form').hidden;if(!get('form').hidden)get('form input').focus();return;
+        case 'new':case 'edit':return edit();
+        case 'trash':trash=!trash;offset=0;query='';return list();
+        case 'list':return list();
+        case 'open':return open(id);
+        case 'reload':return open(page.id);
+        case 'cancel':if(!canLeave())return;return page?open(page.id):list();
+        case 'shortcut':{
+          const pinned=control.getAttribute('aria-pressed')!=='true';
+          await request('update',{id,pinned,expected_revision:Number(control.dataset.revision)},crypto.randomUUID());
+          if(!valid())return;
+          const scroll=root.scrollTop;
+          await list();
+          if(!valid())return;
+          root.scrollTop=scroll;
+          get('[data-page=shortcut][data-id="'+CSS.escape(id)+'"]')?.focus({preventScroll:true});
+          return;
+        }
+        case 'pin':return moved(await mutate('update',{pinned:!page.pinned}));
+        case 'delete':await mutate('delete');return list();
+        case 'restore':await mutate('restore');trash=false;offset=0;query='';return open(page.id);
+        case 'save':{
+          const data=editedContent();
+          if(page && data.format===page.format && data.content===page.content.replace(/\r\n?/g,'\n')){
+            delete data.content;
+            delete data.format;
+          }
+          const result=await request(page?'update':'create',page?{...target(),...data}:data,draftKey);
+          query='';offset=0;return open(result.id);
+        }
+        case 'history':historyOffset=0;return history();
+        case 'version':{
+          const old=await request('read?full=1',{id:page.id,revision:Number(version)});
+          if(!valid())return;
+          paint(`${button('history','‹ History','class="library-back"')}<div class="library-title" data-version-preview>
+            <h1 tabindex="-1">v${old.revision} · ${esc(old.title)}</h1>
+            ${!page.deleted && old.revision!==page.revision?button('rollback','Restore as new version','data-version="'+old.revision+'"'):''}</div>
+            <small>Version preview · changes here are not saved</small>
+            ${old.format==='blocks'?'<article>'+blockHTML(old.content)+'</article>':'<iframe referrerpolicy="no-referrer"></iframe>'}`,old.format==='html');
+          const frame=get(':scope > iframe');
+          if(frame){
+            frame.title=old.title;
+            frame.setAttribute('sandbox',old.reviewed?'allow-scripts':'');
+            frame.srcdoc=preview(old);
+          }else container.querySelectorAll('[data-check]').forEach(input=>{input.disabled=true;});
+          return;
+        }
+        case 'rollback':await mutate('rollback',{revision:Number(version)});return open(page.id);
+        case 'prev':case 'next':{
+          const step=action==='prev'?-10:10;
+          if(page){historyOffset+=step;return history();}
+          offset+=step;return list();
+        }
+      }
+    });
+  },{signal});
+  paint('<h1 tabindex="-1">Library</h1><p>Loading…</p>');
+  void run(()=>newSpace?edit():pageID?open(pageID):list());
+  // Poll only the visible view, never a draft. Let readers choose when to
+  // replace an iframe so a new version cannot erase in-progress interactions.
+  async function refresh(){
+    if(!valid()||document.hidden||get(".space-menu[open],.space-permissions:not([hidden])")||busy||checking||get('textarea')||get('[data-page=version]')||get('[data-version-preview]'))return;
+    const before=page, rows=get('.pg-rows');
+    if(!before && !rows)return;
+    checking=true;
+    try {
+      const data=before?await request('read',{id:before.id,length:0}):
+        await request('list',{trash,offset,...(query?{query}:{})});
+      if(!valid()||busy||before!==page||rows!==get('.pg-rows')||get('textarea')||get('[data-version-preview]'))return;
+      if(!before){
+        if(snapshot!==JSON.stringify(data) && !document.activeElement?.matches('input,select,textarea'))await run(list);
+      }else if(data.revision===before.revision && before.reviewed && data.state_revision>before.state_revision){
+        page={...before,state_json:data.state_json,state_revision:data.state_revision};
+        sendState(get(':scope > iframe'));
+      }else if(data.revision>before.revision){
+        onChange();
+        if(data.deleted && !before.deleted)return void run(list);
+        if(before.format==='blocks' && data.format==='blocks'){
+          const expanded=[...container.querySelectorAll('details')].map(d=>d.open);
+          const scroll=root.scrollTop;
+          await run(()=>open(before.id));
+          container.querySelectorAll('details').forEach((d,i)=>{d.open=!!expanded[i];});
+          root.scrollTop=scroll;
+        }else if(!get('[data-page=reload]')){
+          get('.pg-actions')?.insertAdjacentHTML('afterbegin',button('reload','Open latest version','class="pg-primary"'));
+        }
+      }
+    }catch{ /* Keep the current version visible during a temporary disconnect. */ }
+    finally{checking=false;}
+  }
+  const poll=setInterval(refresh,4000);
+  function moved(row){
+    if(!valid())return;
+    if(!page){void refresh();return;}
+    if(page.id!==row.id||row.revision!==page.revision+1)return;
+    Object.assign(page,{revision:row.revision,pinned:row.pinned,updated_at:row.updated_at});
+    if(get('.space-version'))get('.space-version').textContent=version(page);
+    if(get('[data-page=pin]'))get('[data-page=pin]').outerHTML=pin(page);
+  }
+  return {moved,canLeave,dispose(){previews?.();clearInterval(poll);controller.abort();container.remove();}};
+}

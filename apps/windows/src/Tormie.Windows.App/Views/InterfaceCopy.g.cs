@@ -26,6 +26,9 @@ public sealed class InterfaceCopy
     public string NavLibrary => new string[] { "Library","资料库","資料庫","ライブラリ" }[column];
     public string NavTags => new string[] { "Tags","标签","標籤","タグ" }[column];
     public string NavPlugins => new string[] { "Plugins","插件","外掛程式","プラグイン" }[column];
+    public string NavVisibility => new string[] { "Show in sidebar","在侧边栏显示","在側邊欄顯示","サイドバーに表示" }[column];
+    public string NavReset => new string[] { "Reset","恢复默认","恢復預設","初期設定に戻す" }[column];
+    public string NavCalendar => new string[] { "Calendar","日历","日曆","カレンダー" }[column];
     public string NavMore => new string[] { "More","更多","更多","その他" }[column];
     public string NavCapture => new string[] { "Write a note","写笔记","寫筆記","ノートを書く" }[column];
     public string NavDrafts => new string[] { "Other drafts","其他草稿","其他草稿","他の下書き" }[column];

@@ -749,7 +749,7 @@ export function createCaptureMedia({ request, getIdentity, onChange = () => {}, 
     clock.dataset.recordingClock = '';
     const meter = element('span', '', { className: 'capture-input-meter' });
     meter.setAttribute('aria-hidden', 'true');
-    const macWriter = toolbar.mac && toolStrip.closest('.mac-note-composer');
+    const macWriter = toolbar.noteTools && toolStrip.closest('.mac-note-composer');
     const bars = Array.from({ length: macWriter ? 96 : 32 }, () => element('i'));
     meter.append(...bars);
     const status = element('span', '', { className: 'capture-status-sr' });
@@ -875,7 +875,7 @@ export function createCaptureMedia({ request, getIdentity, onChange = () => {}, 
       ? 'Transcription permission unconfirmed' : item.transcriptionRequested
       ? (text ? 'Preview · ' : '') + 'Full transcript on ' + when : text ? 'Live preview' : 'Audio only';
     entry.use.hidden = !text || !toolbar.onUseTranscript;
-    entry.heading.hidden = !text && !item.automaticTranscription && !toolbar.mac && !toolbar.voiceOnly;
+    entry.heading.hidden = !text && !item.automaticTranscription && !toolbar.noteTools && !toolbar.voiceOnly;
     entry.transcribe.hidden = !!item.transcriptionRequested && !entry.heading.hidden;
     if (entry.transcript.textContent !== text) entry.transcript.textContent = text;
     entry.transcript.hidden = !text;
@@ -900,9 +900,9 @@ export function createCaptureMedia({ request, getIdentity, onChange = () => {}, 
     const canUseLiveText = !!provider();
     const cannotCapture = !identity || toolbar?.canCapture?.()===false;
     const actions = [
-      ['files',moreTools&&!toolbar?.mac?'Attach file':'Add files','paperclip',() => picker.click(),cannotCapture],
+      ['files',moreTools&&!toolbar?.mac&&!toolbar?.noteTools?'Attach file':'Add files','paperclip',() => picker.click(),cannotCapture],
       ['photo','Photo','camera',() => camera.click(),cannotCapture],
-      ['voice',moreTools&&!toolbar?.mac?'Record audio':'Record voice','mic',event => {
+      ['voice',moreTools&&!toolbar?.mac&&!toolbar?.noteTools?'Record audio':'Record voice','mic',event => {
         if (toolbar && event.detail && ignoreVoiceClick) return;
         void startRecording();
       },!idle || cannotCapture],
@@ -947,7 +947,7 @@ export function createCaptureMedia({ request, getIdentity, onChange = () => {}, 
         record.insertAdjacentHTML('afterbegin',toolbar.icon('mic',18));
         moreTools.append(record);
       }
-    }else if(toolStrip)updatePrimaryTools(toolbar.mac?[files,voice,photo,video]:buttons);
+    }else if(toolStrip)updatePrimaryTools(toolbar.noteTools?[files,voice,photo,video]:buttons);
     else {
       controls.append(...buttons);
       if (captureVoice?.available()) {

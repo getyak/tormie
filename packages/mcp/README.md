@@ -222,3 +222,7 @@ Changing a note's Markdown heading creates a new version of the same note.
 Read that new version under the applicable source grant and request a new
 collection revision to cite it. Earlier collection revisions keep the exact
 versions they cited. This organizes notes inside the owner's Tormie workspace.
+
+### Private Library Pages
+
+Use [Library Pages](../../docs/library-pages.md) for versioned HTML and block pages. Scope the API token and TORMIE_MCP_SCOPES to records:read,library:read,pages:read for listing, reading and history. Add pages:write for create, update, state, delete, restore and rollback. Check tormie_workspace_status before using the tormie_page_* tools.

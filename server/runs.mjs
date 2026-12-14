@@ -233,6 +233,10 @@ export class RunService {
     }
     input.collect_evidence=!messageOnly&&kind==='conversation'&&this.agents.isSharedConversation?.(user,conversation.id)===true;
     input.note_grounding = !messageOnly && kind==='conversation' && note_research===true;
+    if (!messageOnly && kind==='conversation' && tools_authorized && agent_id==='tormie' && !terminal_read_tools && !builtin_tools_only && !note_research && !note_research_scope && !note_research_session && !note_edit_target) {
+      const mode=this.library?.pages?.access(user);
+      if(mode && mode!=='off')input.page_access=mode;
+    }
     if (!messageOnly && kind === 'conversation' && tools_authorized === true && this.connections) Object.assign(input, { tools_authorized: true,...(terminal_read_tools===true?{terminal_read_tools:true}:{}),builtin_tools_only:builtin_tools_only===true, tool_session_hash, tool_origin, conversation_tool_grant:this.conversationTools.snapshot(user,agent_id), card_tool_grant: this.cardTools?.snapshot(user, agent_id, {sources: input.sources || sources}) });
     if(input.tools_authorized&&this.capabilities)input.capability_manifest=this.capabilities.resolve(user,agent_id);
     input.space_sources_authorized = !messageOnly && space_sources_authorized === true;

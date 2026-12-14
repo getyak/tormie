@@ -49,7 +49,7 @@ test('Notes filters survive Library and each surface clears only its own search'
  const directory=page.getByRole('region',{name:'Tag directory'});
  await directory.getByRole('searchbox',{name:'Find a tag'}).fill('field');
  const fieldTag=directory.getByRole('button',{name:'#Field, 2 notes',exact:true});
- const filters=page.getByRole('button',{name:'Tormie, filter notes',exact:true});
+ const filters=page.getByRole('button',{name:'Notes, filter notes',exact:true});
  const filterPanel=page.getByRole('dialog',{name:'Filter notes'});
  async function checkTagCount(text){
   await filters.click();
@@ -107,8 +107,8 @@ test('text capture retains its exact original and reports service organization a
       record_id: records[0].id, version: 1, organization: { status: 'ready', entries: [], entities: [] }
     } }));
   });
+  await page.locator('[data-capture-rest]').click();
   await page.locator('[data-capture-ready][data-editor-ready="true"]').waitFor();
-  await page.locator('#captureForm .capture-more-tools summary').click();
   await page.getByRole('button', { name: 'Markdown source', exact: true }).click();
   await page.getByRole('textbox', { name: 'New record Markdown source', exact: true }).fill(original);
   await page.getByRole('button', { name: 'Save', exact: true }).click();

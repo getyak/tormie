@@ -18,6 +18,7 @@ import {nativeDefinition} from './dsh-mcp.mjs';
 import {toolIdentity} from './connection-catalog.mjs';
 import {connectionManagementDefinitions,connectionManagementNames,connectionManagementReceipt} from './connection-management.mjs';
 import { z } from 'zod';
+import { pageTools } from '../packages/knowledge/page-tools.mjs';
 import { LIBRARY_CONNECTION_ID, libraryRecallInput, libraryToolDefinitions } from '../packages/knowledge/library-tools.mjs';
 import { RunWorkspaceTools, scheduledWorkspaceTool, workspaceTool } from './run-workspace-tools.mjs';
 import { activeAgentRoomToolActor } from './agentroom-credentials.mjs';
@@ -43,6 +44,11 @@ const MIN_PARALLEL_RESULT_BYTES = 900;
 export const MAX_PARALLEL_NOTE_READS = 3;
 const parallelNoteTools = new Set(['tormie_notes_search', 'tormie_notes_on_date']);
 const dshDirectNames = new Set(['tormie_notes_search','tormie_notes_read','tormie_notes_stats']);
+const pageDefinitions = pageTools.map(({name,description,input})=>{
+  const parameters=z.toJSONSchema(input);
+  delete parameters.$schema;
+  return {type:'function',function:{name,description,parameters}};
+});
 const libraryRecall = libraryToolDefinitions.find(tool => tool.name === 'tormie_library_recall');
 const libraryParameters = z.toJSONSchema(libraryRecallInput);
 delete libraryParameters.$schema;
@@ -255,6 +261,14 @@ export class RunTools {
     });
     s.traceToolChanges(this.row, before, this.state.requests);
   }
+  pageDefinitions() {
+    const {input,row,service}=this;
+    if(!input.page_access || this.readsOnly() || input.agent_id!=='tormie' || !input.tools_authorized ||
+      input.builtin_tools_only || input.capability_manifest?.mode==='none' || !activeToolSession(service,row.user_id,input.tool_session_hash))return [];
+    const mode=service.library?.pages?.access(row.user_id);
+    if(!mode||mode==='off')return [];
+    return pageDefinitions.filter((_,i)=>pageTools[i].readOnly || mode==='edit' && input.page_access==='edit');
+  }
   definitions() {
     if(this.input.workspace_proposal_only)return this.workspace.available()?[scheduledWorkspaceTool]:[];
     if(this.dshReads)return this.dshReads.map(tool=>({type:'function',function:{name:tool.name,description:tool.description,parameters:tool.inputSchema}}));
@@ -265,7 +279,7 @@ export class RunTools {
     const images = !this.readsOnly() && !this.imageRead && turnImages(this.input).length ? [imageTool] : [];
     const discovery=[...images,...workspaceTools,searchTool,...(this.service.config.ai.tool_namespaces?[loadToolNamespace]:[]),...loadedMemory];
     if(this.readsOnly())return [...discovery,...loaded];
-    return [...discovery,...(this.canReviewNote()?[noteReviewTool]:[]),...(this.workspace.available()?[workspaceTool]:[]),...this.referenceLinkDefinitions(),...(this.service.connectionManagement?connectionManagementDefinitions.map(({name,description,inputSchema})=>({type:'function',function:{name,description,parameters:inputSchema}})):[]),...this.skillDefinitions(),...loaded];
+    return [...discovery,...this.pageDefinitions(),...(this.canReviewNote()?[noteReviewTool]:[]),...(this.workspace.available()?[workspaceTool]:[]),...this.referenceLinkDefinitions(),...(this.service.connectionManagement?connectionManagementDefinitions.map(({name,description,inputSchema})=>({type:'function',function:{name,description,parameters:inputSchema}})):[]),...this.skillDefinitions(),...loaded];
   }
   referenceLinks() {
     return this.input.capability_manifest?.links ?? [];
@@ -284,6 +298,8 @@ export class RunTools {
     return !this.service.config.ai.tool_namespaces || this.state.listed_skills ? skillTools : skillTools.slice(0,1);
   }
   validateEvidence() {
+    if(this.state.page_actions?.some(action=>!this.pageDefinitions().some(t=>t.function.name===action.name)))
+      fail(403,'pages_denied','Tormie Agent page access changed.');
     if(this.input.capability_manifest)this.service.capabilities?.assertCurrent(this.row.user_id,this.input.agent_id,this.input.capability_manifest);
     if(this.state.setup_receipts?.length)this.service.connectionManagement.metadataEvidence(this.row.user_id,this.input.agent_id||'tormie',this.input.tool_session_hash,this.input.capability_manifest,this.state.setup_receipts);
     for(const item of this.state.tools.filter(tool=>tool.connection_id===CONVERSATION_CONNECTION_ID))this.policy({...item,tool:item.name});
@@ -344,6 +360,7 @@ export class RunTools {
     }
     const manage=!!input.tool_session_hash && !input.builtin_tools_only && !this.readsOnly() && input.agent_id==='tormie';
     this.dshDefinitions = this.definitions().filter(tool =>
+      (manage && pageTools.some(page=>page.name===tool.function.name)) ||
       (manage && connectionManagementNames.has(tool.function.name)) ||
       [IMAGE_TOOL, 'search_tools', 'load_tool_namespace', noteReviewTool.function.name, workspaceTool.function.name].includes(tool.function.name) || dshDirectNames.has(tool.function.name));
     const other = {
@@ -715,6 +732,18 @@ export class RunTools {
       });
       const result = {untrusted:true, references, more_available:matches.length > references.length};
       this.state.turns.push(assistantToolTurn(calls,text), {role:'tool',tool_call_id:call.id,content:JSON.stringify(result)});
+      this.checkBudget(); this.persist(); return true;
+    }
+    const pageTool=pageTools.find(item=>item.name===name);
+    if(pageTool){
+      if(!this.pageDefinitions().some(t=>t.function.name===name))fail(403,'pages_denied','Check Tormie Agent access in Library Pages.');
+      if(!this.service.current(this.row))fail(409,'tool_run_interrupted','The run was interrupted.');
+      const result=this.service.library.pages.execute(this.row.user_id,pageTool,args,{
+        actor:'agent',key:this.row.id+':'+sha(call.id)
+      });
+      this.state.page_actions??=[];
+      this.state.page_actions.push({name,id:result.id,revision:result.revision});
+      this.state.turns.push(assistantToolTurn(calls,text),{role:'tool',tool_call_id:call.id,content:JSON.stringify({untrusted:true,result})});
       this.checkBudget(); this.persist(); return true;
     }
     if (name === libraryRecall.name) {

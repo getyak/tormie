@@ -24,14 +24,52 @@ async function captureDefault(page,value){
  return select;
 }
 
-test('Web sidebar control names include visible account and Agent text', async t => {
+test('Web keeps the sidebar toggle out of the content row across modules, rail and drawer',async t=>{
+ const {page}=await current(t,{count:0,capabilities:{shared_library:true}});
+ const toggle=page.locator('#sidebar-toggle');
+ const desktop=async()=>{
+  await page.locator('#workspace-sidebar #sidebar-toggle').waitFor();
+  const [button,side,main]=await Promise.all([toggle.boundingBox(),page.locator('#workspace-sidebar').boundingBox(),page.locator('.shell > .workspace').boundingBox()]);
+  assert.equal(side.y,0);
+  assert.equal(main.y,0);
+  assert.ok(button.x>=side.x && button.x+button.width<=side.x+side.width);
+  assert.equal(await toggle.count(),1);
+ };
+ await desktop();
+ await toggle.click();
+ await page.locator('[data-sidebar-state=rail]').waitFor();
+ await desktop();
+ await page.locator('#sidebar-nav-library').click();
+ await page.locator('.library-title').waitFor();
+ assert.ok((await page.locator('.library-title').boundingBox()).y<=32);
+ await desktop();
+ await page.setViewportSize({width:390,height:760});
+ await page.locator('#application > .desktop-app-titlebar #sidebar-toggle').waitFor();
+ await toggle.click();
+ await page.locator('[data-sidebar-state=open]').waitFor();
+ await page.keyboard.press('Escape');
+ await page.locator('[data-sidebar-state=closed]').waitFor();
+ assert.ok(await toggle.evaluate(el=>document.activeElement===el));
+ await page.setViewportSize({width:1440,height:900});
+ await desktop();
+ assert.ok(await toggle.evaluate(el=>document.activeElement===el));
+ await toggle.press('Enter');
+ await page.locator('[data-sidebar-state=expanded]').waitFor();
+ await page.locator('#sidebar-nav-records').click();
+ await page.locator('.feed-heading').waitFor();
+ await desktop();
+});
+
+test('Web sidebar control names expose the account once and keep Chat available', async t => {
  const {page}=await current(t,{count:0});
  const settings=page.locator('#accountButton');
  await settings.waitFor();
  assert.equal(await settings.and(page.getByRole('button',{name:/synthetic.*signed in/i})).count(),1);
- const shortcut=page.locator('[data-desktop-agent="tormie"]');
- await shortcut.waitFor();
- assert.equal(await shortcut.and(page.getByRole('button',{name:/Tormie.*Your account/i})).count(),1);
+ const nav=page.locator('#workspace-sidebar');
+ await nav.locator('#sidebar-nav-conversation').waitFor();
+ assert.equal(await nav.locator('.agent-group').isVisible(),false);
+ assert.equal(await nav.locator('[data-desktop-agent="tormie"]').count(),0);
+ assert.doesNotMatch(await nav.innerText(),/Your agents|Your account/i);
 });
 
 test('pasted note URLs open without turning adjacent prose, tags or code into links', async t => {
@@ -93,9 +131,11 @@ test('desktop save distinguishes same-name Agent tasks and preserves a note afte
  assert.notEqual(options[1],options[2]);
  assert.match(options[1],/Brief reply · By Synthetic same name/);
  await page.locator('[data-workspace-close]').click();
+ await page.locator('[data-capture-rest]').click();
  await editor.fill('Synthetic save without AI');
  await page.getByRole('button',{name:'Save',exact:true}).click();
  await page.getByText('Saved to your account.',{exact:true}).waitFor();
+ await page.locator('[data-capture-rest]').click();
  assert.equal(calls.filter(call=>call.endpoint.endsWith('/feedback')).length,0);
  await editor.fill('Synthetic save with reply');
  await captureDefault(page,agents[1]);
@@ -110,6 +150,7 @@ test('desktop save distinguishes same-name Agent tasks and preserves a note afte
  await page.getByRole('region',{name:'Saved notes'}).getByText('Synthetic save with reply',{exact:true}).waitFor();
  const retained=await captureDefault(page);assert.equal(await retained.inputValue(),agents[1]);await page.locator('[data-workspace-close]').click();
  await captureDefault(page,agents[1]);
+ await page.locator('[data-capture-rest]').click();
  await page.getByLabel('Choose original files',{exact:true}).setInputFiles({name:'Attachment only.bin',mimeType:'application/octet-stream',buffer:Buffer.from([0,1,255])});
  await page.getByRole('button',{name:'Save',exact:true}).click();
  await page.getByRole('status').filter({hasText:'No reply requested. Add note text to ask for a reply.'}).waitFor();
@@ -185,6 +226,7 @@ test('a desktop note reply opens with its source and returns directly to the sam
  },openingPosition);
  assert.equal(await result.evaluate(button=>document.activeElement===button),true);
  await result.click();
+ await page.locator('[data-capture-rest]').click();
  const draft=page.getByRole('textbox',{name:'New record',exact:true});
  await draft.waitFor();
  await page.evaluate(async()=>{
@@ -231,21 +273,21 @@ test('AI note previews show readable words without exposing citation syntax or l
 });
 test('desktop capture exposes writing and primary tools before secondary actions',async t=>{
  const {page,records}=await current(t,{count:0,viewport:{width:1280,height:800}});
+ await page.locator('[data-capture-rest]').click();
  await page.locator('[data-capture-ready][data-editor-ready=true]').waitFor();
  const composer=page.locator('#captureForm');
  const input=composer.getByRole('textbox',{name:'New record',exact:true});
- const more=composer.getByText('More tools',{exact:true});
+ assert.equal(await composer.getByText('More tools',{exact:true}).count(),0);
  const save=composer.getByRole('button',{name:'Save',exact:true});
- assert.equal(await input.getAttribute('aria-placeholder'),'What’s on your mind?');
- assert.equal(await composer.getByRole('button',{name:'Attach file',exact:true}).isVisible(),true);
- assert.equal(await composer.getByRole('button',{name:'Record audio',exact:true}).isVisible(),true);
- assert.equal(await composer.getByRole('button',{name:'Markdown source',exact:true}).isVisible(),false);
+ assert.equal(await input.getAttribute('aria-placeholder'),'Write a note…');
+ assert.equal(await composer.getByRole('button',{name:'Add files',exact:true}).isVisible(),true);
+ assert.equal(await composer.getByRole('button',{name:'Record voice',exact:true}).isVisible(),true);
+ for(const name of ['Markdown source','Add a tag','Bold','Bulleted list','Numbered list','Code block','Photo','Record video','Add location']){
+  assert.ok(await composer.getByRole('button',{name,exact:true}).isVisible(),name);
+ }
  await input.click();
  await input.pressSequentially('First characters');
- await more.click();
- await composer.getByRole('button',{name:'Markdown source',exact:true}).waitFor();
- await more.press('Escape');
- assert.equal(await composer.getByRole('button',{name:'Markdown source',exact:true}).isVisible(),false);
+ assert.equal(await composer.locator('[data-capture-count]').textContent(),'16');
  assert.equal(await input.innerText(),'First characters');
  await input.fill('   ');
  assert.equal(await save.isDisabled(),true);
@@ -257,8 +299,9 @@ test('desktop capture exposes writing and primary tools before secondary actions
 
 test('desktop microphone denial restores the toolbar without permission messages',async t=>{
  const {page}=await current(t,{count:0});
+ await page.locator('[data-capture-rest]').click();
  await page.locator('[data-desktop-capture][data-capture-ready="true"]').waitFor();
- const record=page.getByRole('button',{name:'Record audio',exact:true});
+ const record=page.getByRole('button',{name:'Record voice',exact:true});
  await record.waitFor();
  await page.evaluate(()=>{
   navigator.mediaDevices.getUserMedia=()=>new Promise((_resolve,reject)=>{
@@ -272,15 +315,16 @@ test('desktop microphone denial restores the toolbar without permission messages
  assert.equal(await page.getByText(/microphone access|synthetic denial/i).count(),0);
 });
 
-test('desktop recording starts from the microphone and puts live captions in More tools',async t=>{
+test('desktop recording starts from the microphone and puts live captions in Recording options',async t=>{
  const {page,context}=await current(t,{count:0});
  await context.route('**/api/v1/config',route=>route.fulfill({json:{
   auth:{providers:{email:true}},capabilities:{desktop_application:true,shared_workspace:true},voice:{live_captions:true},
  }}));
  await page.reload();
- const record=page.getByRole('button',{name:'Record audio',exact:true});
+ await page.locator('[data-capture-rest]').click();
+ const record=page.getByRole('button',{name:'Record voice',exact:true});
  const live=page.getByRole('button',{name:'Record with live captions',exact:true});
- const more=page.getByText('More tools',{exact:true});
+ const more=page.locator('[data-recording-options] summary');
  await record.waitFor();
  assert.equal(await live.isVisible(),false);
  await more.click();
@@ -380,6 +424,7 @@ test('touch Notes keeps quick actions, search feedback and inline Save reachable
 
 test('keyboard search opens a saved original and restores focus to the draft on Escape',async t=>{
  const {page,calls,records}=await current(t,{count:3});
+ await page.locator('[data-capture-rest]').click();
  const editor=page.getByRole('textbox',{name:'New record',exact:true});
  const search=page.getByRole('searchbox',{name:'Search Notes'});
  const note=page.locator('[data-record="'+records[1].id+'"]');
@@ -459,7 +504,7 @@ test('desktop note typography and keyboard targets hold up at both audit sizes',
   await page.keyboard.press('Tab');
   await actions.focus();
   const focus=await actions.evaluate(button=>{const css=getComputedStyle(button);return {visible:button.matches(':focus-visible'),outline:css.outlineStyle,width:button.offsetWidth};});
-  const save=await page.locator('[data-capture-save]').boundingBox();
+  const save=await page.locator('[data-capture-rest]').boundingBox();
   assert.ok(save.y>=0&&save.y+save.height<height);
   assert.equal(await cards[1].locator('ol > li').count(),3);
   const size=await cards[1].locator('ol > li').first().evaluate(item=>{
@@ -484,6 +529,7 @@ test('desktop note typography and keyboard targets hold up at both audit sizes',
 
 test('Web enters the common persistent desktop application and reads beyond one page',async t=>{
  const {page}=await current(t);await page.locator('[data-desktop-application]').waitFor({timeout:5000});
+ await page.locator('[data-capture-rest]').click();
  await page.locator('[data-capture-ready]').waitFor();const live=page.getByRole('textbox',{name:'New record',exact:true});await live.waitFor();await captureSourceToggle(page);const input=page.getByRole('textbox',{name:'New record Markdown source',exact:true});await input.fill('Synthetic retained original 中文  ');
  await page.locator('[data-desktop-feed]').evaluate(node=>node.scrollTop=node.scrollHeight);
  await page.waitForFunction(()=>document.querySelectorAll('[data-desktop-feed] [data-record]').length>50);
@@ -540,12 +586,11 @@ test('Notes reads reply status for the final scroll position after a slow reques
 });
 
 async function captureSourceToggle(page){
- const disclosure=page.locator('#captureForm .capture-more-tools');
- if(!await disclosure.evaluate(details=>details.open))await disclosure.locator('summary').click();
- await disclosure.getByRole('button',{name:'Markdown source',exact:true}).click();
- await disclosure.locator('summary').click();
+ await page.locator('#captureForm').getByRole('button',{name:'Markdown source',exact:true}).click();
 }
 async function sourceInput(page){
+ await page.locator('[data-capture-ready]').waitFor({state:'attached'});
+ if(await page.locator('[data-capture-rest]').isVisible())await page.locator('[data-capture-rest]').click();
  await page.locator('[data-capture-ready][data-editor-ready="true"]').waitFor();
  const raw=page.getByRole('textbox',{name:'New record Markdown source',exact:true});
  if(!await raw.isVisible()){await page.getByRole('textbox',{name:'New record',exact:true}).waitFor();await captureSourceToggle(page);}
@@ -636,6 +681,7 @@ test('typing an existing tag ranks exact and nested spellings and keeps the sele
  await page.locator('[data-capture-save]').click();
  await page.waitForFunction(()=>document.querySelector('[data-capture-status]')?.textContent==='Saved to your account.');
  assert.equal(records[0].text,'#Tormie ');
+ await page.locator('[data-capture-rest]').click();
  await input.fill('See ()  ');
  await input.evaluate(node=>node.setSelectionRange(5,5));
  await input.pressSequentially('#hom');
@@ -648,6 +694,7 @@ test('typing an existing tag ranks exact and nested spellings and keeps the sele
  ]);
  assert.equal(records[0].text,'See (#Home Projects/Tormie)  ');
  assert.deepEqual(records[0].tags,['#Home Projects/Tormie']);
+ await page.locator('[data-capture-rest]').click();
  await captureSourceToggle(page);
  const live=page.getByRole('textbox',{name:'New record',exact:true});
  await live.pressSequentially('Filed #tor');
@@ -662,6 +709,7 @@ test('tag search starts with recent tags and Return confirms a new inline tag',a
   {path:'#Popular',name:'Popular',count:100,last_used_at:'2026-10-01T00:00:00.000Z'},
   {path:'#项目/计划',name:'计划',count:1,last_used_at:'2026-11-25T00:00:00.000Z'}
  ]}}));
+ await page.locator('[data-capture-rest]').click();
  const live=page.getByRole('textbox',{name:'New record',exact:true});
  await live.fill('Plan () tomorrow');
  await live.locator('p').evaluate(node=>getSelection().collapse(node.firstChild,6));
@@ -913,7 +961,7 @@ test('attached photos stay compact while writing and remain visible while editin
 });
 test('recording has an explicit finish and keeps Save disabled until the original is retained',async t=>{
  const {page,context}=await current(t,{count:0});await context.grantPermissions(['microphone']);const input=await sourceInput(page);await input.fill('Synthetic microphone caption');
- await page.getByRole('button',{name:'Record audio',exact:true}).click();await page.getByRole('button',{name:'Finish recording',exact:true}).waitFor({timeout:5000});
+ await page.getByRole('button',{name:'Record voice',exact:true}).click();await page.getByRole('button',{name:'Finish recording',exact:true}).waitFor({timeout:5000});
  assert.equal(await page.locator('[data-capture-save]').isDisabled(),true);
  await page.getByRole('button',{name:'Finish recording',exact:true}).click();await page.waitForFunction(()=>!document.querySelector('[data-capture-save]').disabled);
  assert.equal(await input.inputValue(),'Synthetic microphone caption');
@@ -923,7 +971,7 @@ test('holding the microphone keeps a compact playable draft on release and the c
  await context.grantPermissions(['microphone']);
  const input=await sourceInput(page);
  await input.fill('Synthetic voice caption');
- const mic=page.getByRole('button',{name:'Record audio',exact:true});
+ const mic=page.getByRole('button',{name:'Record voice',exact:true});
  const panel=page.locator('.capture-recording-panel');
  const media=page.locator('[data-capture-media]');
  const row=media.locator('.capture-audio-draft');
@@ -960,10 +1008,17 @@ test('holding the microphone keeps a compact playable draft on release and the c
  assert.equal(await row.getAttribute('data-transcription-requested'),'');
  assert.equal(await audio.evaluate(el=>el===document.querySelector('.capture-audio-draft audio')),true);
  await page.setViewportSize({width:390,height:760});
+ // The viewport changes before the resize handler moves the sidebar into its drawer.
+ await page.locator('.shell[data-sidebar-mode="drawer"]').waitFor();
  const bounds=await row.boundingBox();
  assert.ok(bounds.x>=0&&bounds.x+bounds.width<=390);
- const remove=await row.getByRole('button',{name:'Remove audio',exact:true}).boundingBox();
- assert.ok(bounds.height<60&&Math.abs(remove.y-(await options.boundingBox()).y)<2,'the playback and actions fit one row');
+ await row.getByRole('button',{name:'Remove audio',exact:true}).waitFor();
+ assert.equal(await row.locator('.capture-audio-heading').innerText(),'Full transcript on save');
+ const aligned=await row.evaluate(el=>{
+  const top=selector=>el.querySelector(selector).getBoundingClientRect().top;
+  return Math.abs(top('.capture-remove-audio')-top('.capture-audio-options'))<2;
+ });
+ assert.ok(bounds.height<86&&aligned,'the transcription label sits above one row of playback controls');
  await startHold();
  const cancel=panel.getByRole('button',{name:'Cancel recording',exact:true});
  const box=await cancel.boundingBox();
@@ -1023,11 +1078,12 @@ test('Notes streams time-local captions and replaces the retained preview with t
   await route.fulfill({status:202,json:{job,record:saved}});
  });
  await page.reload();
+ await page.locator('[data-capture-rest]').click();
  await page.locator('[data-capture-ready][data-editor-ready=true]').waitFor();
  const input=page.getByRole('textbox',{name:'New record',exact:true});
  await input.fill('Synthetic typed original.');
  const original=await input.innerText();
- const mic=page.getByRole('button',{name:'Record audio',exact:true});
+ const mic=page.getByRole('button',{name:'Record voice',exact:true});
  const bar=page.locator('.capture-recording-panel');
  await mic.scrollIntoViewIfNeeded();
  const start=await mic.boundingBox();
@@ -1064,6 +1120,7 @@ test('Notes streams time-local captions and replaces the retained preview with t
  assert.ok(binaryFrames>0);
  assert.equal(calls.filter(call=>/feedback$/.test(call.endpoint)).length,0);
 
+ await page.locator('[data-capture-rest]').click();
  await mic.click();
  await live.getByText(first,{exact:true}).waitFor();
  await bar.getByRole('button',{name:'Cancel recording',exact:true}).click();
@@ -1106,9 +1163,10 @@ test('a voice note plays offline and keeps playing when Notes sees the account c
   await responseGate;
   await route.fulfill({json:{record}}).catch(()=>{});
  });
+ await page.locator('[data-capture-rest]').click();
  await page.locator('[data-capture-ready]').waitFor();
  await context.setOffline(true);
- await page.getByRole('button',{name:'Record audio',exact:true}).click();
+ await page.getByRole('button',{name:'Record voice',exact:true}).click();
  await page.locator('[data-recording-clock]').filter({hasText:/^0:0[1-9]$/}).waitFor();
  await page.getByRole('button',{name:'Finish recording',exact:true}).click();
  const draft=page.locator('#captureForm .capture-media-originals');
@@ -1144,7 +1202,7 @@ test('a voice note plays offline and keeps playing when Notes sees the account c
 });
 
 test('file retention progress cannot turn one Save into a duplicate draft',async t=>{
- const {page,records}=await current(t,{count:0}),input=await sourceInput(page);await input.fill('Synthetic immediate attachment save');await page.evaluate(()=>{const original=File.prototype.arrayBuffer;File.prototype.arrayBuffer=async function(){await new Promise(resolve=>window.finishOriginalCopy=resolve);return original.call(this);};});await page.getByLabel('Choose original files',{exact:true}).setInputFiles({name:'Synthetic.bin',mimeType:'application/octet-stream',buffer:Buffer.from([0,1,255])});await page.locator('[data-capture-save]').click();await page.evaluate(()=>finishOriginalCopy());await page.waitForFunction(()=>document.querySelector('[data-capture-status]')?.textContent==='Saved to your account.');assert.equal(await input.inputValue(),'');assert.equal(records.filter(record=>record.text==='Synthetic immediate attachment save').length,1);
+ const {page,records}=await current(t,{count:0}),input=await sourceInput(page);await input.fill('Synthetic immediate attachment save');await page.evaluate(()=>{const original=File.prototype.arrayBuffer;File.prototype.arrayBuffer=async function(){await new Promise(resolve=>window.finishOriginalCopy=resolve);return original.call(this);};});await page.getByLabel('Choose original files',{exact:true}).setInputFiles({name:'Synthetic.bin',mimeType:'application/octet-stream',buffer:Buffer.from([0,1,255])});await page.locator('[data-capture-save]').click();await page.evaluate(()=>finishOriginalCopy());await page.waitForFunction(()=>document.querySelector('[data-capture-status]')?.textContent==='Saved to your account.');assert.equal(await page.locator('#captureForm textarea[aria-label="New record Markdown source"]').inputValue(),'');assert.equal(records.filter(record=>record.text==='Synthetic immediate attachment save').length,1);
 });
 test('two visible tabs keep independent durable capture drafts across a save and reload',async t=>{
  const {page,context}=await current(t,{count:1}),other=await context.newPage();await other.goto(page.url());
@@ -1208,6 +1266,7 @@ test('a held upload leaves desktop Notes ready to save another original locally'
  await context.route('**/api/v1/records?*',async route=>{await heldList;await route.fallback();});
  const save=page.locator('[data-capture-save]');
  await input.fill('Synthetic held note');await save.click();await started;
+ await page.locator('[data-capture-rest]').click();
  assert.equal(await input.inputValue(),'');
  await input.fill('Synthetic next note');await save.click();
  await page.waitForFunction(()=>document.querySelector('textarea[aria-label="New record Markdown source"]').value==='');
@@ -1330,7 +1389,7 @@ test('recovering an old listing asks for a new selection when the saved draft ch
  await page.evaluate(() => replaceListedDraft('Synthetic newer checkpoint'));
  await recover.click();
  await panel.getByText('This draft changed. Find other drafts again.', { exact: true }).waitFor();
- assert.equal(await editor.inputValue(), '');
+ assert.equal(await page.locator('#captureForm textarea[aria-label="New record Markdown source"]').inputValue(), '');
  await find.click();
  await panel.getByText(/Synthetic newer checkpoint/).waitFor();
  await recover.click();
@@ -1795,6 +1854,28 @@ test('Notes displays exact matches before a slower spelling page without replaci
  assert.deepEqual(await feed.locator('[data-record]').evaluateAll(nodes=>nodes.map(node=>node.dataset.record)),[exact.id,spelling.id]);
  assert.equal(await original.evaluate(node=>node===window.firstExactTestCard),true);
 });
+test('an empty Web feed only shows the repository search on explicit request',async t=>{
+ const {page,context}=await current(t,{count:0,capabilities:{writing_references:true}});
+ let requests=0;
+ await context.route('**/api/v1/writing/references',route=>{requests++;return route.abort();});
+ const rest=page.locator('[data-capture-rest]');
+ const repo=page.locator('[data-writing-references-repository]');
+ await rest.waitFor();
+ assert.equal(await repo.isVisible(),false);
+ await rest.click();
+ await page.locator('#captureForm').waitFor();
+ assert.equal(await repo.isVisible(),false);
+ await page.locator('#sidebar-more-toggle').click();
+ await page.getByRole('menuitem',{name:'Find references',exact:true}).click();
+ await repo.waitFor();
+ assert.ok(await repo.evaluate(el=>el===document.activeElement));
+ await page.getByRole('button',{name:'Close editor',exact:true}).click();
+ await rest.click();
+ await page.locator('#captureForm').waitFor();
+ assert.equal(await repo.isVisible(),false);
+ assert.equal(requests,0);
+});
+
 test('the writing column keeps one references row that searches without moving the composer',async t=>{
  const {page,context}=await current(t,{count:3,viewport:{width:820,height:900},capabilities:{writing_references:true}});
  await context.route('**/api/v1/writing/references',route=>route.fulfill({json:{repository:'modelcontextprotocol/registry',agent_id:'tormie',available:true,
@@ -1805,7 +1886,11 @@ test('the writing column keeps one references row that searches without moving t
   receipts:[]}}));
  const draft=await sourceInput(page);
  await draft.fill('How does a server declare its tools?');
- const entry=page.getByRole('button',{name:'Find references',exact:true});
+ assert.equal(await page.locator('[data-desktop-references]').isVisible(),false);
+ await page.locator('#sidebar-more-toggle').click();
+ await page.getByRole('menuitem',{name:'Find references',exact:true}).click();
+ const entry=page.locator('[data-writing-references-find]');
+ await entry.waitFor();
  assert.equal(await entry.count(),1,'one row in the writing column');
  const before=await page.locator('.capture').boundingBox();
  assert.equal(await page.locator('.writing-references').isVisible(),false,'results stay closed until a search runs');
@@ -1886,6 +1971,7 @@ for(const draftContext of [true,false])test(draftContext
   return route.fulfill({json:{conversation,message,run:{id:null,status:'not_requested'}}});
  });
  await page.reload();
+ await page.locator('[data-capture-rest]').click();
  const note=page.getByRole('textbox',{name:'New record',exact:true});
  const ask=page.locator('[data-writing-ai]');
  const pane=page.getByRole('dialog',{name:'Writing assistant',exact:true});
@@ -1998,4 +2084,57 @@ for(const draftContext of [true,false])test(draftContext
  await openOtherDrafts(page);
  await page.getByRole('button',{name:'Find other drafts',exact:true}).waitFor();
  assert.equal(await page.getByRole('button',{name:'Find other drafts',exact:true}).evaluate(node=>node===document.activeElement),true);
+});
+
+test('sidebar choices survive reload, drag without navigating, and reset even when empty',async t=>{
+ const {page}=await current(t,{count:0,capabilities:{shared_library:true}});
+ const more=page.locator('#sidebar-more-toggle');
+ const pin=id=>page.locator('[data-pin="'+id+'"]');
+ const visible=()=>page.locator('[data-sidebar-item]:visible').evaluateAll(nodes=>nodes.map(n=>n.dataset.sidebarItem));
+ const defaults=['notes','conversation','library','tags'];
+ await page.locator('#sidebar-nav-tags').click();
+ const directory=page.locator('[data-desktop-tag-directory]');
+ await directory.locator('#tag-query').waitFor();
+ await more.click();
+ await pin('tags').click();
+ assert.equal(await directory.locator('#tag-query').count(),0);
+ await pin('tags').click();
+ assert.deepEqual(await visible(),defaults);
+ for(const id of defaults)assert.equal(await pin(id).getAttribute('aria-checked'),'true');
+ await pin('library').click();
+ await pin('trash').click();
+ await pin('calendar').click();
+ assert.equal(await page.locator('.note-month').isVisible(),false);
+ await page.keyboard.press('Escape');
+ const trash=page.locator('#sidebar-nav-trash');
+ await trash.dragTo(page.locator('#sidebar-nav-records'),{targetPosition:{x:24,y:3}});
+ assert.deepEqual(await visible(),['trash','notes','conversation','tags']);
+ assert.equal(await page.locator('#sidebar-nav-records').getAttribute('aria-current'),'page');
+ await trash.press('Alt+ArrowDown');
+ await page.reload();
+ await more.waitFor();
+ assert.deepEqual(await visible(),['notes','trash','conversation','tags']);
+ assert.equal(await page.locator('.note-month').isVisible(),false);
+ await more.click();
+ for(const id of await visible())await pin(id).click();
+ assert.deepEqual(await visible(),[]);
+ await page.locator('[data-reset-sidebar]').click();
+ assert.deepEqual(await visible(),defaults);
+ assert.equal(await page.locator('.note-month').isVisible(),true);
+ await page.keyboard.press('Escape');
+ const month=page.locator('.note-month');
+ const notes=page.locator('#sidebar-nav-records');
+ await month.locator('.month-title strong').dragTo(notes,{targetPosition:{x:20,y:2}});
+ assert.ok((await month.boundingBox()).y<(await notes.boundingBox()).y);
+ await month.press('Alt+ArrowDown');
+ assert.ok((await month.boundingBox()).y>(await notes.boundingBox()).y);
+ await more.press('ArrowDown');
+ await page.locator('[data-choice="notes"] [data-more-route]:focus').waitFor();
+ await page.keyboard.press('ArrowRight');
+ await page.locator('[data-pin="notes"]:focus').waitFor();
+ await page.keyboard.press('Space');
+ assert.equal(await pin('notes').getAttribute('aria-checked'),'false');
+ await page.keyboard.press('ArrowLeft');
+ await page.keyboard.press('Enter');
+ assert.equal(await more.getAttribute('aria-expanded'),'false');
 });

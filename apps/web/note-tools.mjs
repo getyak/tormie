@@ -2,102 +2,95 @@ import {icon} from './desktop-icons.mjs';
 import {createCapturePlace} from './desktop-capture-place.mjs';
 import {noteFormattingTools} from './writing-editor.mjs';
 
-// One tool order and disclosure for both Mac note surfaces.
+// One tool order and disclosure for capture and inline edits.
 export function mountNoteTools({tools,locationRow,inputID,host,identity,canChangePlace,onPlaceChange}) {
- const mac=host.source==='macos';
  const mediaTools=document.createElement('div');
  mediaTools.className='capture-media-tools';
  mediaTools.setAttribute('role','group');
  mediaTools.setAttribute('aria-label','Media');
- const compactMac=mac&&host.shortcutCapture;
- const recordingOptions=mac&&!compactMac;
+ const compactMac=host.source==='macos'&&host.shortcutCapture;
+ const recordingOptions=!compactMac;
  const more=document.createElement('details');
  const secondaryMedia=recordingOptions?null:document.createElement('div');
  const formatting=document.createElement('div');
- const captionTools=mac?document.createElement('div'):null;
+ const captionTools=document.createElement('div');
  const locationTools=compactMac?document.createElement('div'):tools;
  const moreEvents=new AbortController();
  let moreObserver,placePicker;
- if(mac){
-  formatting.className='capture-format-tools';
-  formatting.setAttribute('role','group');
-  formatting.setAttribute('aria-label','Formatting');
-  if(!compactMac)tools.append(formatting,mediaTools);
-  tools.addEventListener('keydown',event=>{
-   if(event.key!=='ArrowLeft'&&event.key!=='ArrowRight')return;
-   const buttons=[...tools.querySelectorAll('button:enabled, summary')].filter(button=>button.getClientRects().length);
-   const index=buttons.indexOf(event.target);
-   if(index<0)return;
-   const step=event.key==='ArrowLeft'?-1:1;
-   event.preventDefault();
-   buttons[(index+step+buttons.length)%buttons.length].focus();
-  });
-  captionTools.className='capture-caption-tools';
+ formatting.className='capture-format-tools';
+ formatting.setAttribute('role','group');
+ formatting.setAttribute('aria-label','Formatting');
+ if(!compactMac)tools.append(formatting,mediaTools);
+ tools.addEventListener('keydown',event=>{
+  if(event.key!=='ArrowLeft'&&event.key!=='ArrowRight')return;
+  const buttons=[...tools.querySelectorAll('button:enabled, summary')].filter(button=>button.getClientRects().length);
+  const index=buttons.indexOf(event.target);
+  if(index<0)return;
+  const step=event.key==='ArrowLeft'?-1:1;
+  event.preventDefault();
+  buttons[(index+step+buttons.length)%buttons.length].focus();
+ });
+ captionTools.className='capture-caption-tools';
+ more.className='capture-more-tools';
+ more.toggleAttribute('data-recording-options',recordingOptions);
+ more.innerHTML=recordingOptions
+  ? '<summary aria-label="Recording options" title="Recording options">'+icon('down',14)+'</summary>'
+  : '<summary aria-label="More tools" title="More tools">'+icon('more',18)+'</summary>';
+ const panel=document.createElement('div');
+ panel.className='capture-more-panel';
+ panel.popover='manual';
+ if(secondaryMedia){
+  secondaryMedia.className='capture-secondary-media';
+  panel.append(formatting,secondaryMedia);
  }
- if(more){
-  more.className='capture-more-tools';
-  more.toggleAttribute('data-recording-options',recordingOptions);
-  more.innerHTML=recordingOptions
-   ? '<summary aria-label="Recording options" title="Recording options">'+icon('down',14)+'</summary>'
-   : compactMac
-    ? '<summary aria-label="More tools" title="More tools">'+icon('more',18)+'</summary>'
-    : '<summary>More tools</summary>';
-  const panel=document.createElement('div');
-  panel.className='capture-more-panel';
-  panel.popover='manual';
-  if(secondaryMedia){
-   secondaryMedia.className='capture-secondary-media';
-   panel.append(formatting,secondaryMedia);
-  }
-  if(compactMac)panel.append(locationTools);
-  if(captionTools)panel.append(captionTools);
-  more.append(panel);
-  if(recordingOptions)tools.append(more);
-  else tools.append(mediaTools,more);
-  const summary=more.querySelector('summary');
-  // Position the disclosure above the viewport clip even in a short window.
-  function positionTools(){
-   if(!panel.matches(':popover-open'))return;
-   const view=window.visualViewport,margin=8,gap=4;
-   const left=(view?.offsetLeft||0)+margin,top=(view?.offsetTop||0)+margin;
-   const right=left+(view?.width||innerWidth)-margin*2,bottom=top+(view?.height||innerHeight)-margin*2;
-   panel.style.maxWidth=Math.max(0,right-left)+'px';
-   panel.style.maxHeight=Math.max(0,bottom-top)+'px';
-   const anchor=summary.getBoundingClientRect(),box=panel.getBoundingClientRect();
-   const below=anchor.bottom+gap;
-   panel.style.left=Math.max(left,Math.min(anchor.left,right-box.width))+'px';
-   panel.style.top=Math.max(top,Math.min(below+box.height<=bottom?below:anchor.top-gap-box.height,bottom-box.height))+'px';
-  }
-  function syncTools(){
-   if(!more.isConnected)return;
-   if(more.open){
-    if(!panel.matches(':popover-open'))panel.showPopover();
-    positionTools();
-   }else if(panel.matches(':popover-open'))panel.hidePopover();
-  }
-  summary.addEventListener('click',event=>{
-   event.preventDefault();more.open=!more.open;syncTools();
-  });
-  more.addEventListener('toggle',syncTools);
-  document.addEventListener('pointerdown',event=>{
-   if(more.open&&!more.contains(event.target)){more.open=false;syncTools();}
-  },{signal:moreEvents.signal});
-  document.addEventListener('keydown',event=>{
-   if(event.defaultPrevented||!more.open||event.key!=='Escape'||event.isComposing||(!compactMac&&document.querySelector('dialog[open]')))return;
-   event.preventDefault();event.stopPropagation();
-   more.open=false;syncTools();summary.focus({preventScroll:true});
-  },{signal:moreEvents.signal});
-  panel.addEventListener('beforetoggle',event=>{
-   if(event.newState==='closed')more.open=false;
-  });
-  window.addEventListener('resize',positionTools,{signal:moreEvents.signal});
-  document.addEventListener('scroll',positionTools,{capture:true,signal:moreEvents.signal});
-  window.visualViewport?.addEventListener('resize',positionTools,{signal:moreEvents.signal});
-  window.visualViewport?.addEventListener('scroll',positionTools,{signal:moreEvents.signal});
-  moreObserver=new ResizeObserver(positionTools);
-  moreObserver.observe(panel);moreObserver.observe(summary);
+ if(compactMac)panel.append(locationTools);
+ panel.append(captionTools);
+ more.append(panel);
+ if(recordingOptions)tools.append(more);
+ else tools.append(mediaTools,more);
+ const summary=more.querySelector('summary');
+ // Position the disclosure above the viewport clip even in a short window.
+ function positionTools(){
+  if(!panel.matches(':popover-open'))return;
+  const view=window.visualViewport,margin=8,gap=4;
+  const left=(view?.offsetLeft||0)+margin,top=(view?.offsetTop||0)+margin;
+  const right=left+(view?.width||innerWidth)-margin*2,bottom=top+(view?.height||innerHeight)-margin*2;
+  panel.style.maxWidth=Math.max(0,right-left)+'px';
+  panel.style.maxHeight=Math.max(0,bottom-top)+'px';
+  const anchor=summary.getBoundingClientRect(),box=panel.getBoundingClientRect();
+  const below=anchor.bottom+gap;
+  panel.style.left=Math.max(left,Math.min(anchor.left,right-box.width))+'px';
+  panel.style.top=Math.max(top,Math.min(below+box.height<=bottom?below:anchor.top-gap-box.height,bottom-box.height))+'px';
  }
- if(mac||host.source==='web'){
+ function syncTools(){
+  if(!more.isConnected)return;
+  if(more.open){
+   if(!panel.matches(':popover-open'))panel.showPopover();
+   positionTools();
+  }else if(panel.matches(':popover-open'))panel.hidePopover();
+ }
+ summary.addEventListener('click',event=>{
+  event.preventDefault();more.open=!more.open;syncTools();
+ });
+ more.addEventListener('toggle',syncTools);
+ document.addEventListener('pointerdown',event=>{
+  if(more.open&&!more.contains(event.target)){more.open=false;syncTools();}
+ },{signal:moreEvents.signal});
+ document.addEventListener('keydown',event=>{
+  if(event.defaultPrevented||!more.open||event.key!=='Escape'||event.isComposing||(!compactMac&&document.querySelector('dialog[open]')))return;
+  event.preventDefault();event.stopPropagation();
+  more.open=false;syncTools();summary.focus({preventScroll:true});
+ },{signal:moreEvents.signal});
+ panel.addEventListener('beforetoggle',event=>{
+  if(event.newState==='closed')more.open=false;
+ });
+ window.addEventListener('resize',positionTools,{signal:moreEvents.signal});
+ document.addEventListener('scroll',positionTools,{capture:true,signal:moreEvents.signal});
+ window.visualViewport?.addEventListener('resize',positionTools,{signal:moreEvents.signal});
+ window.visualViewport?.addEventListener('scroll',positionTools,{signal:moreEvents.signal});
+ moreObserver=new ResizeObserver(positionTools);
+ moreObserver.observe(panel);moreObserver.observe(summary);
+ if(host.source==='macos'||host.source==='web'){
   placePicker=createCapturePlace({tools:locationTools,row:locationRow,id:inputID+'-place',platform:host.platformActions,
    placeRecords:host.placeRecords,searchPlaces:()=>host.capabilities?.()?.note_places===true,
    request:(path,options)=>host.request(path,{...options,identity}),

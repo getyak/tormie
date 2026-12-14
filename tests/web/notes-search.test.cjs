@@ -36,6 +36,7 @@ for (const width of [1440, 390, 375]) {
       return route.fulfill({ json: { records: found, total: found.length, tag_scope: tag, capture_scope: {from,before}, next_cursor: null } });
     });
     await page.reload();
+    await page.locator('[data-capture-rest]').click();
     const editor = page.getByRole('textbox', { name: 'New record', exact: true });
     const feed = page.getByRole('region', { name: 'Saved notes' });
     const find = page.getByRole('searchbox', { name: 'Search Notes' });
@@ -54,7 +55,7 @@ for (const width of [1440, 390, 375]) {
     const first = feed.locator('[data-record="' + records[0].id + '"]');
     await first.locator('[data-record-tag]').click();
     await page.waitForFunction(() => document.querySelectorAll('#saved-notes [data-record]').length === 2);
-    const title = page.getByRole('button', { name: 'Tormie, filter notes', exact: true });
+    const title = page.getByRole('button', { name: 'Notes, filter notes', exact: true });
     await title.click();
     const dates = page.getByRole('dialog', { name: 'Filter notes', exact: true });
     await dates.getByLabel('From').fill('2026-10-30');
@@ -182,7 +183,7 @@ test('Product 10 uses the ordinary note cards for text and media after applying 
   await card(otherText).waitFor({ state: 'detached' });
   await card(written).locator('[data-record-tag]').click();
   await card(otherTag).waitFor({ state: 'detached' });
-  const title = page.getByRole('button', { name: 'Tormie, filter notes', exact: true });
+  const title = page.getByRole('button', { name: 'Notes, filter notes', exact: true });
   const filters = page.getByRole('dialog', { name: 'Filter notes' });
   await title.click();
   await filters.getByLabel('From').fill('2026-10-30'); await filters.getByLabel('Through').fill('2026-10-30');
@@ -283,7 +284,7 @@ test('Product 11 keeps the current Notes range and reading position while analys
   const search = page.getByRole('searchbox', { name: 'Search Notes' });
   await search.fill('coastal'); await search.press('Enter');
   await page.locator('[data-record="' + records[3].id + '"] [data-record-tag]').click();
-  const title = page.getByRole('button', { name: 'Tormie, filter notes', exact: true });
+  const title = page.getByRole('button', { name: 'Notes, filter notes', exact: true });
   const filters = page.getByRole('dialog', { name: 'Filter notes' });
   await title.click(); await filters.getByRole('combobox', { name: 'Note order' }).selectOption('oldest');
   await title.click(); await filters.getByLabel('From').fill('2026-10-30'); await filters.getByLabel('Through').fill('2026-10-30');
@@ -320,7 +321,7 @@ test('Product 11 keeps the current Notes range and reading position while analys
   await pane.waitFor({ state: 'hidden' });
   assert.equal(await readingCard(), anchor);
   assert.equal(await search.inputValue(), 'coastal');
-  assert.match(await page.locator('[data-note-filter-status]').textContent(), /#Coast.*2026-10-30.*Oldest first/);
+  assert.match(await page.locator('[data-note-filter-status]').textContent(), /#Coast.*2026-10-30.*Oldest first/s);
   assert.deepEqual(await cards.evaluateAll(nodes => nodes.map(node => node.dataset.record)), ids);
 });
 
@@ -417,6 +418,7 @@ test('Web capture shows recent locations before a remote response and can remove
   await context.route('**/api/v1/places/search?*',route=>{queries++;return route.abort();});
   await page.reload();
   await page.locator('[data-record]').first().waitFor({timeout:8000});
+  await page.locator('[data-capture-rest]').click();
   await page.getByRole('textbox',{name:'New record',exact:true}).fill('Synthetic location check');
   await page.getByRole('button',{name:'Add location',exact:true}).click({timeout:5000});
   const panel=page.getByRole('dialog',{name:'Choose a place'});

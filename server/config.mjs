@@ -84,6 +84,7 @@ export function configuration(values = environment()) {
     }
   }
   return {
+    page_script_hashes: (values.TORMIE_PAGE_SCRIPT_HASHES || '').split(',').filter(hash=>/^[a-f0-9]{64}$/.test(hash)),
     chat: chatModels(values,{...ai,dsh}),
     default_tormie_note_access: !/^(0|false)$/i.test(values.TORMIE_DEFAULT_TORMIE_NOTE_ACCESS || ''),
     agent_markdown_workspace: !/^(0|false)$/i.test(values.TORMIE_AGENT_MARKDOWN_WORKSPACE || ''),

@@ -40,7 +40,7 @@ test('Mac restores the account Notes workspace before service configuration and 
 
   await page.evaluate(account=>window.emitSyntheticState(account),{
     ...state,
-    account:{...state.account,configurationLoading:false,capabilities:{desktop_application:true,spaces_panel:true}},
+    account:{...state.account,configurationLoading:false,capabilities:{desktop_application:true,shared_library:true}},
   });
   await page.getByRole('button',{name:'Library',exact:true}).waitFor();
   assert.equal(await page.evaluate(()=>window.mountedLegacyNotes),false);

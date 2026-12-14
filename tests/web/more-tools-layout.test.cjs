@@ -7,10 +7,11 @@ const {workspace}=require('./helpers/workspace.cjs');
 
 async function current(t,viewport){
  const fixture=await workspace(t,{count:30,viewport});
- await fixture.context.route('**/api/v1/config',route=>route.fulfill({json:{auth:{providers:{email:true}},capabilities:{desktop_application:true,shared_workspace:true,record_tags:true,ai:false}}}));
+ await fixture.context.route('**/api/v1/config',route=>route.fulfill({json:{auth:{providers:{email:true}},capabilities:{desktop_application:true,shared_workspace:true,record_tags:true,ai:false,voice_jobs:true,voice:true}}}));
  await fixture.context.route('**/api/v1/conversation-agents',route=>route.fulfill({json:{agents:[]}}));
  await fixture.context.route('**/api/v1/record-work?*',route=>route.fulfill({json:{work:[]}}));
  await fixture.page.reload();
+ await fixture.page.locator('[data-capture-rest]').click();
  await fixture.page.locator('[data-capture-ready][data-editor-ready=true]').waitFor();
  return fixture;
 }
@@ -34,7 +35,7 @@ async function evidence(page,label,metrics){
 }
 
 for(const viewport of [{width:1280,height:800},{width:820,height:320},{width:390,height:320}]){
- test(`More tools remains clickable inside its scrolling dock at ${viewport.width}x${viewport.height}`,async t=>{
+ test(`Recording options remains clickable inside its scrolling dock at ${viewport.width}x${viewport.height}`,async t=>{
   const {page,calls}=await current(t,viewport);
   const errors=[];page.on('console',message=>{if(message.type()==='error')errors.push(message.text());});
   const trigger=page.locator('.capture-more-tools > summary');
@@ -56,7 +57,7 @@ for(const viewport of [{width:1280,height:800},{width:820,height:320},{width:390
   assert.equal(await page.locator('.capture-more-panel').isVisible(),false,'clicking the entrance again closes it');
   await trigger.press('Enter');
   await page.keyboard.press('Tab');
-  assert.equal(await page.getByRole('button',{name:'Add a tag',exact:true}).evaluate(node=>node===document.activeElement),true);
+  assert.equal(await page.getByRole('button',{name:'Record audio only',exact:true}).evaluate(node=>node===document.activeElement),true);
   await page.keyboard.press('Escape');
   assert.equal(await trigger.evaluate(node=>node===document.activeElement),true);
   await trigger.click();
@@ -69,11 +70,11 @@ for(const viewport of [{width:1280,height:800},{width:820,height:320},{width:390
  });
 }
 
-test('More tools follows its anchor through dock scrolling and viewport resizing',async t=>{
+test('Recording options follows its anchor through dock scrolling and viewport resizing',async t=>{
  const {page}=await current(t,{width:820,height:480});
  const draft=page.getByRole('textbox',{name:'New record',exact:true});
  await draft.fill(Array.from({length:25},(_,i)=>`Synthetic long draft line ${i+1}`).join('\n'));
- const dock=page.locator('.capture-dock'),trigger=page.locator('.capture-more-tools > summary');
+ const dock=page.locator('.capture-document'),trigger=page.locator('.capture-more-tools > summary');
  await dock.evaluate(node=>{node.scrollTop=node.scrollHeight;});
  await trigger.click();
  for(const height of [480,320,280]){
@@ -91,7 +92,7 @@ test('More tools follows its anchor through dock scrolling and viewport resizing
  await page.keyboard.press('Escape');
 });
 
-test('More tools opens above an entrance near the bottom and stays inside the right viewport edge',async t=>{
+test('Recording options opens above an entrance near the bottom and stays inside the right viewport edge',async t=>{
  const {page}=await current(t,{width:390,height:320});
  const trigger=page.locator('.capture-more-tools > summary');
  // Move the real disclosure to controlled viewport edges to exercise collision

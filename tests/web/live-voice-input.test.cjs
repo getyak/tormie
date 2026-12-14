@@ -83,8 +83,9 @@ test('Web Notes and Chat show real streaming revisions, keep the original, and n
   const action = name => page.getByRole('button',{name,exact:true});
   const live = page.locator('[data-capture-live-words]:visible');
   const draft = page.locator('.capture-audio-draft:visible');
+  await page.locator('[data-capture-rest]').click();
   await page.locator('[data-capture-ready][data-editor-ready=true]').waitFor();
-  await action('Record audio').click();
+  await action('Record voice').click();
   await live.filter({hasText:words}).waitFor();
   assert.ok(calls[0].frames.includes(6400));
   await capture(page,'notes-active');

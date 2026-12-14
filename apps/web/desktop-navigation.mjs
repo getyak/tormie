@@ -1,0 +1,184 @@
+import {desktopNavItem,desktopMoreMenu} from './desktop-view.mjs';
+import {icon} from './desktop-icons.mjs';
+
+export function createNavigation({nav,host,mac,tags,identity,month,signal,current}){
+ const primary=[
+  ['notes','Notes','records'],['conversation','Chat','conversation'],
+  ['library','Library','library'],['tags','Tags','hash'],
+  ...(mac?[['plugins','Plugins','plugins']]:[]),
+ ];
+ const items=[...primary,
+  ['capture','Write a note','edit'],['drafts','Other drafts','drafts'],
+  ['references','Find references','search'],
+  ['agent','Agents','agents'],['places','Places','place'],
+  ...(!mac?[['settings','Settings','settings']]:[]),
+  ['trash','Trash','trash'],
+  ...(host.onRecovery?[['recovery','Data on this device','records']]:[]),
+  ...(host.onLocalWorkspace?[['local','On this Mac','laptop'],['local-notes','Local notes','records']]:[]),
+ ];
+ const defaults=[...primary.map(([id])=>id),'calendar'];
+ const routes=items.map(([id])=>id);
+ const ids=[...routes,'calendar'];
+ const storageKey=identity&&'tormie.sidebar.v1:'+JSON.stringify([identity.origin,identity.userId,identity.workspaceKey,host.source]);
+ let order=ids,pinned=new Set(defaults);
+ try{
+  const saved=storageKey&&JSON.parse(localStorage.getItem(storageKey));
+  if(Array.isArray(saved?.order)&&Array.isArray(saved.pinned)){
+   order=[...new Set([...saved.order.filter(id=>ids.includes(id)),...ids])];
+   pinned=new Set(saved.pinned.filter(id=>ids.includes(id)));
+  }
+ }catch{}
+ nav.innerHTML=items.map(([id,label,symbol])=>{
+  const card=id==='notes'?'records':id==='conversation'?id:'';
+  return desktopNavItem({id:'sidebar-nav-'+(card||id),label,symbol:icon(symbol,18),
+   attributes:'data-sidebar-item="'+id+'" aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown"'+(card?' data-card-nav="'+card+'"':'')});
+ }).join('')+'<div data-desktop-tag-directory></div>'+desktopMoreMenu(items);
+ month.dataset.sidebarBlock='calendar';
+ month.tabIndex=0;
+ month.setAttribute('aria-keyshortcuts','Alt+ArrowUp Alt+ArrowDown');
+ const announcement=document.createElement('span');
+ announcement.className='sr-only';
+ announcement.setAttribute('role','status');
+ nav.append(month,announcement);
+ const directory=nav.querySelector('[data-desktop-tag-directory]');
+ const more=nav.querySelector('.desktop-more');
+ const buttons=new Map(routes.map(id=>[id,nav.querySelector('[data-sidebar-item="'+id+'"]')]));
+ directory.id='sidebar-tag-directory';
+ buttons.get('tags').setAttribute('aria-controls',directory.id);
+ const rows=new Map(routes.map(id=>[id,nav.querySelector('[data-choice="'+id+'"]')]));
+ const blocks=new Map([...buttons,['calendar',month]]);
+ let available={};
+ function sync(next=available){
+  available=next;
+  for(const id of routes){
+   const button=buttons.get(id),row=rows.get(id);
+   row.hidden=available[id]===false;
+   button.hidden=row.hidden||!pinned.has(id);
+   // Keep a unique route target for host shortcuts even when a link moves into More.
+   const action=row.querySelector('[role=menuitem]');
+   const inList=defaults.includes(id)||pinned.has(id);
+   for(const node of [button,action]){
+    if((node===button)===inList)node.dataset.desktopRoute=id;
+    else delete node.dataset.desktopRoute;
+   }
+   row.querySelector('[data-pin]').setAttribute('aria-checked',String(pinned.has(id)));
+  }
+  month.hidden=!pinned.has('calendar');
+  more.querySelector('[data-pin="calendar"]').setAttribute('aria-checked',String(!month.hidden));
+ }
+ function arrange(){
+  const footer=more.querySelector('.sidebar-calendar');
+  for(const id of order){
+   const block=blocks.get(id);
+   if(block===month&&order.at(-1)===id)(nav.querySelector('.space-directory')||more).after(block);
+   else more.before(block);
+   if(id==='tags')block.after(directory);
+   if(rows.has(id))footer.before(rows.get(id));
+  }
+ }
+ arrange();
+ function save(){
+  try{
+   if(storageKey&&current())localStorage.setItem(storageKey,JSON.stringify({order,pinned:[...pinned]}));
+  }catch{ /* Session-only preferences when storage is unavailable. */ }
+ }
+ nav.addEventListener('click',event=>{
+  const control=event.target.closest('[data-pin],[data-reset-sidebar]');
+  if(!control||!current())return;
+  event.preventDefault();event.stopPropagation();
+  const id=control.dataset.pin;
+  if(!id){order=ids;pinned=new Set(defaults);arrange();}
+  else if(pinned.has(id))pinned.delete(id);
+  else pinned.add(id);
+  if(id==='tags'&&!pinned.has(id)&&tags.state.open)tags.toggle();
+  sync();save();
+  more.querySelector('summary').scrollIntoView({block:'nearest'});
+ },{signal});
+
+ const visible=()=>order.map(id=>blocks.get(id)).filter(node=>!node.hidden&&node.getClientRects().length);
+ const blockId=node=>node.dataset.sidebarItem||node.dataset.sidebarBlock;
+ const handle=target=>target.closest('[data-sidebar-item]')||
+  (target===month||target.closest('.month-title strong')?month:null);
+ function move(source,target,after){
+  const id=blockId(source);
+  order=order.filter(key=>key!==id);
+  order.splice(order.indexOf(blockId(target))+Number(after),0,id);
+  arrange();
+  save();
+  source.focus({preventScroll:true});
+  source.scrollIntoView({block:'nearest'});
+  const list=visible();
+  announcement.textContent=source.getAttribute('aria-label')+' · '+(list.indexOf(source)+1)+' / '+list.length;
+ }
+ nav.addEventListener('keydown',event=>{
+  const source=handle(event.target);
+  if(!source||!event.altKey||!['ArrowUp','ArrowDown'].includes(event.key))return;
+  event.preventDefault();event.stopPropagation();
+  const list=visible(),down=event.key==='ArrowDown',target=list[list.indexOf(source)+(down?1:-1)];
+  if(target)move(source,target,down);
+ },{signal});
+
+ // Pointer capture also works in the embedded Mac web view.
+ let drag;
+ function cancel(){
+  if(!drag)return;
+  drag.source.removeAttribute('data-moving');
+  drag.source.style.removeProperty('translate');
+  drag.target?.removeAttribute('data-drop');
+  drag=null;
+ }
+ nav.addEventListener('pointerdown',event=>{
+  const source=handle(event.target);
+  if(!source||event.target===month||event.button!==0||!event.isPrimary||event.pointerType==='touch')return;
+  source.setPointerCapture(event.pointerId);
+  drag={source,x:event.clientX,y:event.clientY,id:event.pointerId,top:source.getBoundingClientRect().top};
+ },{signal});
+ nav.addEventListener('pointermove',event=>{
+  if(!drag||drag.cancelled||event.pointerId!==drag.id)return;
+  const {source,x,y}=drag;
+  if(!source.hasAttribute('data-moving')&&Math.hypot(event.clientX-x,event.clientY-y)<5)return;
+  source.setAttribute('data-moving','');
+  const scroll=nav.closest('.sidebar-scroll'),port=scroll.getBoundingClientRect();
+  if(event.clientY<port.top+20)scroll.scrollTop-=10;
+  if(event.clientY>port.bottom-20)scroll.scrollTop+=10;
+  source.style.translate='none';
+  const offset=drag.top+event.clientY-y-source.getBoundingClientRect().top;
+  source.style.translate='0 '+offset+'px';
+  drag.target?.removeAttribute('data-drop');
+  drag.target=null;
+  const list=visible().filter(node=>node!==source);
+  const bounds=nav.getBoundingClientRect();
+  if(!list.length||event.clientX<bounds.left-12||event.clientX>bounds.right+12)return;
+  const before=list.find(node=>{
+   const rect=node.getBoundingClientRect();
+   return event.clientY<rect.top+rect.height/2;
+  });
+  drag.target=before||list.at(-1);
+  drag.after=!before;
+  drag.target.dataset.drop=before?'before':'after';
+ },{signal});
+ nav.addEventListener('pointerup',event=>{
+  if(!drag||event.pointerId!==drag.id)return;
+  const {source,target,after}=drag;
+  if(drag.cancelled||source.hasAttribute('data-moving')){
+   // A drop may emit no click. Do not consume a subsequent keyboard activation.
+   const suppress=e=>{
+    if(e.detail===0 || (e.pointerId!=null && e.pointerId!==event.pointerId))return;
+    e.preventDefault();e.stopImmediatePropagation();
+   };
+   nav.addEventListener('click',suppress,{capture:true,once:true,signal});
+   setTimeout(()=>nav.removeEventListener('click',suppress,true),0);
+  }
+  cancel();
+  if(target)move(source,target,after);
+ },{signal});
+ nav.addEventListener('lostpointercapture',cancel,{signal});
+ window.addEventListener('blur',cancel,{signal});
+ window.addEventListener('keydown',event=>{
+  if(event.key!=='Escape'||!drag)return;
+  const {source,id}=drag;
+  cancel();
+  drag={source,id,cancelled:true};
+ },{signal,capture:true});
+ return {sync,buttons};
+}

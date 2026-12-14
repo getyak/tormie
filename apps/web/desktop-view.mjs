@@ -7,7 +7,7 @@ export function desktopNavItem({id,label,symbol='',selected=false,count,attribut
  return `<button id="${esc(id)}" class="${selected?'selected':''}" ${attributes} aria-label="${esc(label)}${count==null?'':' '+Number(count).toLocaleString()}" title="${esc(label)}" aria-current="${selected?'page':'false'}" ${expanded==null?'':`aria-expanded="${Boolean(expanded)}"`}>${symbol}<span>${esc(label)}</span>${count==null?'':`<span class="nav-count">${Number(count).toLocaleString()}</span>`}</button>${after}`;
 }
 export function desktopSidebar({navigation='',utilities='',contacts='',footer='',addition='',classes=''}){
- return `<aside id="workspace-sidebar" class="sidebar ${esc(classes)}" aria-label="Workspace sidebar"><div id="sidebar-navigation" class="sidebar-scroll" role="region" aria-label="Workspace navigation" tabindex="0"><section class="sidebar-section"><h2 class="sidebar-title">Workspace</h2><nav class="nav" aria-label="Main navigation">${navigation}</nav>${utilities}</section>${contacts||addition?`<section class="agent-group"><h2 class="sidebar-title">Your agents</h2>${contacts}${addition}</section>`:''}</div><footer class="sidebar-bottom">${footer}</footer></aside>`;
+ return `<aside id="workspace-sidebar" class="sidebar ${esc(classes)}" aria-label="Workspace sidebar"><div id="sidebar-navigation" class="sidebar-scroll" role="region" aria-label="Workspace navigation" tabindex="0"><section class="sidebar-section"><h2 class="sidebar-title">Workspace</h2><nav class="nav" aria-label="Main navigation">${navigation}</nav>${utilities}</section>${contacts||addition?`<section class="agent-group" aria-label="Agents">${contacts}${addition}</section>`:''}</div><footer class="sidebar-bottom">${footer}</footer></aside>`;
 }
 export function desktopCard({
  id,classes='',attributes='',timestamp,stampLabel=desktopCardTimestamp(timestamp),stampTitle,
@@ -35,7 +35,15 @@ export function desktopAccountContents({email, name=email || 'Your account', sta
 }
 
 export function desktopMoreMenu(items){
- return `<details class="desktop-more sidebar-more"><summary id="sidebar-more-toggle" aria-label="More" aria-expanded="false" aria-haspopup="menu" aria-controls="desktop-more-menu">${icon('more',18)}<span>More</span></summary><div id="desktop-more-menu" role="menu" aria-label="More">${items.map(([route,label,symbol])=>`<button type="button" role="menuitem" tabindex="-1" data-desktop-route="${esc(route)}">${icon(symbol,17)}<span>${esc(label)}</span></button>`).join('')}</div></details>`;
+ const pin=(id,label,content='')=>`<button type="button" role="menuitemcheckbox" tabindex="-1" data-pin="${esc(id)}" aria-label="${esc(label)}" aria-checked="false">${content}<i aria-hidden="true">${icon('check',14)}</i></button>`;
+ return `<details class="desktop-more sidebar-more"><summary id="sidebar-more-toggle" aria-label="More" aria-expanded="false" aria-haspopup="menu" aria-controls="desktop-more-menu">${icon('more',18)}<span>More</span></summary>
+ <div id="desktop-more-menu" role="menu" aria-label="More">
+  <div class="sidebar-menu-heading"><span data-sidebar-heading>Show in sidebar</span><button type="button" role="menuitem" tabindex="-1" data-reset-sidebar>Reset</button></div>
+  ${items.map(([route,label,symbol])=>`<div role="none" data-choice="${esc(route)}">
+   <button type="button" role="menuitem" tabindex="-1" data-more-route="${esc(route)}">${icon(symbol,17)}<span>${esc(label)}</span></button>
+   ${pin(route,label)}</div>`).join('')}
+  <div role="none" class="sidebar-calendar">${pin('calendar','Calendar',icon('calendar',17)+'<span>Calendar</span>')}</div>
+ </div></details>`;
 }
 
 export function desktopMarkdown(source,{id,tags=[]}={}){

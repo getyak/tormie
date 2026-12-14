@@ -1,3 +1,4 @@
+import {editProfile,readProfile,profileValue} from './account-profile.mjs';
 import {settingText,presentation,saveLanguage} from './interface-language.mjs';
 import {validatePrivacy} from './account-privacy.mjs';
 import {noteCount,syncText,accountSettingsMarkup,settingsSections} from './account-settings-view.mjs';
@@ -43,8 +44,10 @@ function developerTokenList(result) {
 
 /** Passwords exist only in the submitted form/request. Provider authorization
  * and native completion are host-owned. */
-export function createAccountSettings({ root, request, getIdentity, drafts, linkProvider, onNavigate = () => {}, onClose, openExternal, embedded=false, onSignOut, deviceSettings, onDeviceTools, onPlugins, capabilities, source, capturePreferences }) {
-  let previousLanguage=null;
+export function createAccountSettings({ accountEmail,onProfileChange,root, request, getIdentity, drafts, linkProvider, onNavigate = () => {}, onClose, openExternal, embedded=false, onSignOut, deviceSettings, onDeviceTools, onPlugins, capabilities, source, capturePreferences }) {
+  let previousLanguage=null,profile=profileValue(),profileReady;
+  const localEmail=()=>accountEmail?.()||'';
+
   let identity = null, disposed = false, revision = 0, config = null, session = null, onboarding = null, busy = false, message = '', messageKind = '', mutation = null, storage = drafts;
   let privacy=null,privacyDraft=null,privacyLoading=false,privacyError='',privacyReviewRequired=false,deleteOpen=false,deleteError='',navigationObserver=null;
   let section='account',passwordOpen=false,guideOpen=false,loading=false,loadError='',guideReady=false;
@@ -142,7 +145,7 @@ export function createAccountSettings({ root, request, getIdentity, drafts, link
   }
   function renderBackground(){
     // Independent reads must not replace a form the user has already started.
-    if(busy||passwordOpen||deleteOpen||(section==='privacy'&&privacyDirty())||confirmation||developerConfirmation||developerSecret||cliDevice.code||cliDevice.pending||[...root.querySelectorAll('input:not([type=checkbox]):not([type=radio])')].some(input=>input.value))return;
+    if(root.querySelector('.ac-editor')||busy||passwordOpen||deleteOpen||(section==='privacy'&&privacyDirty())||confirmation||developerConfirmation||developerSecret||cliDevice.code||cliDevice.pending||[...root.querySelectorAll('input:not([type=checkbox]):not([type=radio])')].some(input=>input.value))return;
     render();
   }
   function render() {
@@ -177,7 +180,7 @@ export function createAccountSettings({ root, request, getIdentity, drafts, link
         closeButton.setAttribute('aria-label',t('settings.closeWindow'));
       }
     }
-    root.innerHTML=accountSettingsMarkup({previousLanguage,hasPluginsPage:!!onPlugins,hasKeyboardShortcuts,captureState:capturePreferences?{value:capturePreferences.read(),options:capturePreferences.choices(),error:captureError}:null,libraryAvailable:libraryAvailable(),libraryState,developerAvailable:developerAvailable(),developerState:{available:developerAvailable(),knowledgeAvailable:knowledgeCredentialAvailable(),agentRoomAvailable:agentRoomCredentialAvailable(),tokens:developerTokens,loading:developerLoading,pending:developerPending,issued:!!developerSecret,confirming:developerConfirmation,cliDevice:cliDeviceAvailable()?{review,pending,message:cliMessage,error,approved}:null},section,user,session,config,onboarding,busy,message,messageKind,canLink:canLink(),embedded,hasSignOut:typeof onSignOut==='function',device,passwordOpen,guideOpen,hasDeviceTools:typeof onDeviceTools==='function',identity,loading,loadError,guideReady,devicesState:{data:devices,loading:devicesLoading,error:devicesError,confirmation,busy},privacyState:{data:privacy,draft:privacyDraft,loading:privacyLoading,error:privacyError,busy,dirty:privacyDirty(),reviewRequired:privacyReviewRequired},deletionState:deleteOpen?{busy,error:deleteError}:null});
+    root.innerHTML=accountSettingsMarkup({profile,accountEmail:localEmail(),previousLanguage,hasPluginsPage:!!onPlugins,hasKeyboardShortcuts,captureState:capturePreferences?{value:capturePreferences.read(),options:capturePreferences.choices(),error:captureError}:null,libraryAvailable:libraryAvailable(),libraryState,developerAvailable:developerAvailable(),developerState:{available:developerAvailable(),knowledgeAvailable:knowledgeCredentialAvailable(),agentRoomAvailable:agentRoomCredentialAvailable(),tokens:developerTokens,loading:developerLoading,pending:developerPending,issued:!!developerSecret,confirming:developerConfirmation,cliDevice:cliDeviceAvailable()?{review,pending,message:cliMessage,error,approved}:null},section,user,session,config,onboarding,busy,message,messageKind,canLink:canLink(),embedded,hasSignOut:typeof onSignOut==='function',device,passwordOpen,guideOpen,hasDeviceTools:typeof onDeviceTools==='function',identity,loading,loadError,guideReady,devicesState:{data:devices,loading:devicesLoading,error:devicesError,confirmation,busy},privacyState:{data:privacy,draft:privacyDraft,loading:privacyLoading,error:privacyError,busy,dirty:privacyDirty(),reviewRequired:privacyReviewRequired},deletionState:deleteOpen?{busy,error:deleteError}:null});
     const nameField=root.querySelector('#as-developer-name');
     if(grantName&&nameField)nameField.value=grantName;
     const credentialField=root.querySelector('[data-developer-token]');
@@ -196,6 +199,16 @@ export function createAccountSettings({ root, request, getIdentity, drafts, link
     bind('[data-capture-default]','change',(_,node)=>{
       const value=node.value;
       void act(async token=>{await capturePreferences.save(value);if(valid(token))status('Saved on this device.');});
+    });
+    bind('[data-edit-profile]','click',async(_,node,token)=>{
+      const focusID=node.id;
+      await profileReady;
+      if(!valid(token)||section!=='account'||busy||root.querySelector('.ac-editor'))return;
+      editProfile({root,profile,storage,t,fallback:(session?.user?.email||localEmail()).split('@')[0]||t('prefs.yourAccount'),
+       valid:()=>valid(token),finish:next=>{
+        if(next){profile=next;onProfileChange?.(next);}
+        render();root.querySelector('#'+focusID)?.focus({preventScroll:true});
+       }});
     });
     bindDeveloper();
     bindCliDevice();
@@ -593,6 +606,11 @@ export function createAccountSettings({ root, request, getIdentity, drafts, link
       if(source==='web')try{const pending=sessionStorage.getItem('tormie.web.developer-pending.'+identity.userId);if(pending?.length<=99&&/ · [a-f0-9-]{36}$/.test(pending))developerPending=pending;}catch{}
       passwordOpen=false;guideOpen=false;busy=false;message='';messageKind='';loadError='';
       storage=drafts.forIdentity?.(identity)||drafts;
+      profile=profileValue();
+      const owner=revision;
+      profileReady=readProfile(storage).then(value=>{
+        if(valid(owner)&&(value.name||value.photo||value.tone!==profile.tone)){profile=value;renderBackground();}
+      }).catch(()=>{});
     }
     if(busy)return;
     const next=detail.section||section;

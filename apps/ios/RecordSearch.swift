@@ -27,6 +27,24 @@ struct RecordSearchFilter: Equatable, Hashable, Sendable {
   var tag: String?
   var isActive: Bool { kind != .all || age != .all || tag != nil }
 
+  enum Condition: String { case tag, age, kind }
+
+  var conditions: [Condition] {
+    var result: [Condition] = []
+    if tag != nil { result.append(.tag) }
+    if age != .all { result.append(.age) }
+    if kind != .all { result.append(.kind) }
+    return result
+  }
+
+  mutating func clear(_ condition: Condition) {
+    switch condition {
+    case .tag: tag = nil
+    case .age: age = .all
+    case .kind: kind = .all
+    }
+  }
+
   static func kind(of record: ServiceRecord) -> Kind {
     if record.kind == "audio" || hasAsset(record, prefix: "audio/") { return .audio }
     if record.kind == "video" || hasAsset(record, prefix: "video/") { return .video }

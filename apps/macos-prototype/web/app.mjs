@@ -1688,7 +1688,7 @@ async function saveReplyLanguage(replyLanguage) {
   } catch(failure) {if(app.modal===modal)modal.preferenceError=failure.message;}
   finally {if(app.modal===modal){modal.preferenceSaving=false;renderModal();$('#reply-language')?.focus?.({preventScroll:true});}}
 }
-function openSettings() {if(app.state?.account?.status==='signed_in'){void openAccountWorkspace('settings',{section:'general'});return;}if(app.state?.account?.status==='demo'){app.modal={type:'account'};renderModal();}}
+function openSettings() {if(app.state?.account?.status==='signed_in'){void openAccountWorkspace('settings',{section:'account'});return;}if(app.state?.account?.status==='demo'){app.modal={type:'account'};renderModal();}}
 const nativeRequests = new Map();
 const macKeyboard=native&&window.webkit?.messageHandlers?.tormie?mountMacKeyboard({
  request:nativeRequest,getDesktop:()=>commonDesktop,

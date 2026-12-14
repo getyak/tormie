@@ -415,6 +415,7 @@ test('desktop Notes can retry a timed-out initial page without losing the draft'
   await page.clock.runFor(200);
   const feed = page.getByRole('region', { name: 'Saved notes' });
   await feed.getByText('Loading notes…', { exact: true }).waitFor();
+  await page.locator('[data-capture-rest]').click();
   const draft = page.getByRole('textbox', { name: 'New record', exact: true });
   await draft.fill('Synthetic unsent startup draft');
   await page.clock.fastForward(20_001);

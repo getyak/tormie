@@ -89,7 +89,7 @@ export async function fixture(t, engine = chromium, options = {}) {
       await page.locator('#sidebar-more-toggle').click();
       await page.getByRole('menuitem',{name:'Local notes',exact:true}).click();
       await page.locator('.mac-notes-heading').waitFor();
-    }else if(options.openCapture!==false)await page.getByRole('button',{name:'New note',exact:true}).click();
+    }else if(options.openCapture!==false)await page.locator('[data-capture-rest]').click();
   }
   else if(account.status==='signed_out') await page.locator('.journal-login').waitFor();
   else await page.getByRole('textbox',{name:'New record',exact:true}).waitFor();

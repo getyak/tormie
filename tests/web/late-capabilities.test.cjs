@@ -64,11 +64,9 @@ test('the verified session opens the shared desktop before public discovery and 
  await page.getByRole('heading',{name:'With Tormie',exact:true}).waitFor();
  await page.getByRole('button',{name:'Side chats',exact:true}).waitFor();
  await shell.locator('#sidebar-nav-records').click();
+ await shell.locator('[data-capture-rest]').click();
  await shell.locator('[data-capture-ready][data-editor-ready=true]').waitFor();
- const more=shell.locator('#captureForm .capture-more-tools');
- await more.locator('summary').click();
- await more.getByRole('button',{name:'Markdown source',exact:true}).click();
- await more.locator('summary').click();
+ await shell.getByRole('button',{name:'Markdown source',exact:true}).click();
  const editor=shell.getByRole('textbox',{name:'New record Markdown source',exact:true});
  const draft='  Synthetic retained writing 中文 🪷\n\n\tExact spaces.  ';
  await editor.fill(draft);

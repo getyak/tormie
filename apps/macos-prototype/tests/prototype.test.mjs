@@ -69,7 +69,10 @@ test('HTTP prototype preserves source, receipts, isolated profile revisions, rea
   t.after(async () => { child.kill('SIGTERM'); await Promise.race([once(child, 'exit'), pause(4500)]); rmSync(directory, { recursive: true, force: true }); });
   const url = await new Promise((resolve, reject) => { let text = ''; child.stdout.on('data', bytes => { text += bytes; if (text.includes('\n')) { try { resolve(JSON.parse(text.split('\n')[0]).url); } catch (failure) { reject(failure); } } }); child.on('error', reject); });
   const root = await fetch(url); const cookie = root.headers.get('set-cookie').split(';')[0];
-  assert.match(root.headers.get('content-security-policy'), /script-src 'self';/);
+  const nonce=root.headers.get('content-security-policy').match(/script-src 'self' 'nonce-([A-Za-z0-9+/]{32})';/)?.[1];
+  assert.ok(nonce);
+  assert.ok((await root.text()).includes(`<script nonce="${nonce}" type="module" src="/app.mjs"`));
+  assert.ok(!(await fetch(url)).headers.get('content-security-policy').includes(nonce));
   for (const path of ['dist/index.min.js','dist/index.css','dist/js/lute/lute.min.js','dist/js/i18n/en_US.js','LICENSE']) {
     const asset=await fetch(url+'/vendor/vditor/'+path,{headers:{Cookie:cookie}}); assert.equal(asset.status,200); assert.ok((await asset.arrayBuffer()).byteLength>0);
   }

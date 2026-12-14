@@ -63,7 +63,7 @@ import { AgentWorkspace } from './agent-workspace.mjs';
 import { AgentWorkspaceRoutes, workspaceCredential, workspaceCredentialRoute } from './agent-workspace-routes.mjs';
 
 const KNOWLEDGE_SCOPE = 'knowledge:read';
-const SCOPES = ['feedback:read', 'feedback:write', 'records:read', 'records:write', 'library:read', 'library:write', 'collections:write', 'messages:read', 'messages:write', 'agent:run', 'space:read', 'connections:read', 'connections:write', 'tools:run', NOTE_PROPOSAL_SCOPE, KNOWLEDGE_SCOPE];
+const SCOPES = ['feedback:read', 'feedback:write', 'records:read', 'records:write', 'library:read', 'library:write', 'pages:read', 'pages:write', 'collections:write', 'messages:read', 'messages:write', 'agent:run', 'space:read', 'connections:read', 'connections:write', 'tools:run', NOTE_PROPOSAL_SCOPE, KNOWLEDGE_SCOPE];
 const isKnowledgeToken = session => session?.kind === 'api' && session.scopes.includes(KNOWLEDGE_SCOPE);
 const CALLBACK_FAULT_CODES = new Set(['oauth_state_mismatch', 'oauth_expired', 'oauth_invalid_flow', 'oauth_cancelled', 'oauth_code_missing', 'oauth_exchange_failed', 'oauth_token_invalid', 'oauth_unverified_email', 'oauth_jwks_invalid', 'oauth_verification_failed', 'link_session_expired', 'identity_email_mismatch', 'identity_in_use', 'explicit_link_required', 'unverified_identity', 'session_expired', 'unauthorized', 'too_large', 'invalid_origin', 'invalid_host', 'invalid_email']);
 const date = () => new Date().toISOString();
@@ -117,6 +117,7 @@ function assembleApplication({
   const recordPlaces = new RecordPlaces(store, config.photon_url, fetchImpl);
   const privacy = new AccountPrivacy({store,config}); store.privacy=privacy;
   const library = new Library(store, { privacy, organize: libraryOrganizer(config.ai, fetchImpl) });
+  library.pages.scriptHashes = new Set(config.page_script_hashes || []);
   store.library = library;
   const panels = new Panels({ store, privacy, config, fetchImpl });
   store.panels = panels;
@@ -375,6 +376,7 @@ function assembleApplication({
         // Appended, never inserted: existing capability keys keep their order.
         link_import: true, writing_references: true, agent_harness: 1, action_permissions: true,
         dsh_interactions:!!config.ai.dsh, memory_history:true, terminal_dsh:!!config.ai.dsh,
+        library_pages:true,
       },
     };
   }

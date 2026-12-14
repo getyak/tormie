@@ -34,7 +34,7 @@ export function createDesktopCapture({root,docked=false,draftRoot=root,outboxRoo
  const identity=workspaceIdentity(host.getIdentity()),owner=identityKey(identity),key='desktop-capture-v1:'+(host.composerID||'main');
  const current=()=>!disposed&&owner===identityKey(workspaceIdentity(host.getIdentity()));
  let disposed=false,text='',revision=0,writes=Promise.resolve(),writeToken=0,submission=null,saving=false,recovering=false,ready=false,recipients=[],mediaState={},mentionQuery=null,mentionIndex=0,composing=false,recipient='',mediaSignature=mediaIntent([]),attachmentCount=0;
- const web=host.source==='web',mac=host.source==='macos';
+ const web=host.source==='web';
  const preferences=capturePreferences||createCapturePreferences({drafts:host.drafts,getIdentity:host.getIdentity,receivingRules:!!host.receivingRules,web});
  let routingOverride=false,collapsedByUser=false;
  let draftLocation=null;
@@ -58,19 +58,19 @@ export function createDesktopCapture({root,docked=false,draftRoot=root,outboxRoo
   }
  }
  const slot=root.querySelector('[data-capture-editor]'),mediaRoot=root.querySelector('[data-capture-media]'),tools=root.querySelector('.capture-tools'),save=root.querySelector('[data-capture-save]'),status=root.querySelector('[data-capture-status]');
- const count=mac?document.createElement('span'):null;
- if(count){
-  count.className='note-character-count';
-  count.dataset.captureCount='';
-  count.title='Characters';
-  count.hidden=true;
-  save.before(count);
- }
+ const count=document.createElement('span');
+ count.className='note-character-count';
+ count.dataset.captureCount='';
+ count.title='Characters';
+ count.hidden=true;
+ save.before(count);
  if(host.shortcutCapture)root.querySelector('#captureForm').id=host.composerID+'-form';
  const replyStatus=root.querySelector('[data-capture-reply-status]');
  const linkSlot=root.querySelector('[data-capture-link]');
  let shownLink;
  replyStatus.hidden=!web;
+ // Delivery can finish after the writer collapses. Keep feedback outside the inert editor.
+ if(docked&&web)outboxRoot.before(status,replyStatus);
  function announceReply(message,item){
   if(!web||!current()||item?.id!==latestSubmission)return;
   replyStatus.textContent=message;
@@ -90,7 +90,7 @@ export function createDesktopCapture({root,docked=false,draftRoot=root,outboxRoo
  recoveryRoot.className='desktop-other-drafts';
  recoveryRoot.inert=true;
  recoveryRoot.innerHTML=`
-  <summary aria-label="Other drafts on this device" title="Other drafts on this device">${icon(mac?'drafts':'file',16)}<span>Drafts</span></summary>
+  <summary aria-label="Other drafts on this device" title="Other drafts on this device">${icon('drafts',16)}<span>Drafts</span></summary>
   <div class="desktop-draft-panel">
    <h2>Other drafts on this device</h2>
    <button type="button">Find other drafts</button>
@@ -216,7 +216,7 @@ export function createDesktopCapture({root,docked=false,draftRoot=root,outboxRoo
  };
  function announce(value,{quiet=false,receipt=null}={}){
   if(!current())return;
-  status.toggleAttribute('data-quiet-save',mac&&quiet);
+  status.toggleAttribute('data-quiet-save',quiet);
   receiptKey=receipt;
   status.textContent=receiptKey?t(receiptKey):value;
  }
@@ -234,7 +234,7 @@ export function createDesktopCapture({root,docked=false,draftRoot=root,outboxRoo
   revision++;
   void persist({coalesce:true});
  }
- const editor=createCaptureEditor({owner:()=>current()?{key:owner,generation:identity.generation}:null,inputID,accessibilityName:importedDraft?'Imported note':'New record',placeholder:mac?'Write a note…':undefined,highlightTags:true,
+ const editor=createCaptureEditor({owner:()=>current()?{key:owner,generation:identity.generation}:null,inputID,accessibilityName:importedDraft?'Imported note':'New record',placeholder:'Write a note…',highlightTags:true,
   change:commitText,
   authored:info=>{
    if(!current()||!ready||info?.isComposing)return;
@@ -276,7 +276,7 @@ export function createDesktopCapture({root,docked=false,draftRoot=root,outboxRoo
  const media=createCaptureMedia({
   captureVoice,getIdentity:host.getIdentity,drafts:host.drafts,request:host.request,
   readPastedImage:host.readPastedImage,draftKey:key+':media',
-  toolbar:{root:mediaTools,secondaryRoot:secondaryMedia,captionRoot:captionTools,mac,onSecondaryRecording,icon,onUseTranscript},
+  toolbar:{root:mediaTools,secondaryRoot:secondaryMedia,captionRoot:captionTools,noteTools:true,onSecondaryRecording,icon,onUseTranscript},
   deferTranscription:true,exportFile:host.exportFile,liveCaptions,onChange:onMediaChange,
   onError:error=>{announce(error.message);onError(error);}
  });
@@ -325,7 +325,6 @@ export function createDesktopCapture({root,docked=false,draftRoot=root,outboxRoo
  mountNoteFormatting(formatting,()=>editor,{iconButton:true,sourceToggle:web});
  function updateSaveState(){save.disabled=!ready||saving||recovering||mediaState.recording||mediaState.pendingPermission||mediaState.pendingPaste||!(text.trim()||attachmentCount||submission);}
  function updateCharacterCount(){
-  if(!count)return;
   const characters=editor.characterCount();
   count.hidden=characters===0;
   count.textContent=characters.toLocaleString();
@@ -333,13 +332,10 @@ export function createDesktopCapture({root,docked=false,draftRoot=root,outboxRoo
  function updateLabel(){
   updateSaveState();
   updateCharacterCount();
-  if(mac){
-   const link=standaloneNoteURL(text);
-   if(link?.value!==shownLink){shownLink=link?.value;linkSlot.innerHTML=link?desktopNoteLink(link):'';}
-  }
+  const link=standaloneNoteURL(text);
+  if(link?.value!==shownLink){shownLink=link?.value;linkSlot.innerHTML=link?desktopNoteLink(link):'';}
   const action=recipient==='rules'?'rules':envelope.recipient_agent_ids.length>1?'multi':envelope.recipient_agent_ids.length&&!web?'ask':'save';
   const label=t('capture.'+action);
-  if(!mac){save.textContent=label;return;}
   if(save.getAttribute('aria-label')===label)return;
   save.setAttribute('aria-label',label);
   save.title=label;
@@ -518,7 +514,7 @@ export function createDesktopCapture({root,docked=false,draftRoot=root,outboxRoo
  }
  return {setLanguage(translate){
    t=translate;
-   if(!importedDraft)editor.setInterfaceCopy(t('capture.input'),t(mac?'capture.write':'capture.placeholder'));
+   if(!importedDraft)editor.setInterfaceCopy(t('capture.input'),t('capture.write'));
    updateLabel();
    if(receiptKey)status.textContent=t(receiptKey);
   },setAgents,ready:initialization,focus:()=>editor.focus(),flush:()=>delivery.flush().catch(error=>announce(error.message)),

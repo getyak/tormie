@@ -75,3 +75,7 @@ tormie notes import --format jsonl --input ./notes.jsonl \
 Import accepts `--input-stdin` in place of `--input`. Preview validates input structure, original text and capture metadata and reports the original line numbers. On apply the service also checks existing asset ownership, derived tags and idempotency. Maximum batch size is 1,000 nonblank records or 16 MiB of input. The client uses one HTTP session for the batch and writes in order. On the first service failure, it exits nonzero with completed receipts, the failed line and pending lines. Replay the same unchanged file with the same key after an unconfirmed result. Replaying successful lines returns their original receipts.
 
 Run the crate checks with `cargo test --locked --manifest-path packages/cli-rs/Cargo.toml`. The integration tests use an isolated fixture service and synthetic content.
+
+### Library Pages
+
+Run `tormie library pages --help` to manage private HTML and block pages. See [Library Pages](../../docs/library-pages.md) for scopes, stable write keys, file imports and optimistic edits. The default read-only Notes session cannot read or write Pages.

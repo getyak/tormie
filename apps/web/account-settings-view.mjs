@@ -1,3 +1,4 @@
+import {profileCard,profileValue,portrait} from './account-profile.mjs';
 import {settingText,languages,presentation,resolveLanguage,translator} from './interface-language.mjs';
 import {icon} from './desktop-icons.mjs';
 import {privacyMarkup,accountDeletionMarkup} from './account-privacy.mjs';
@@ -31,7 +32,7 @@ const sectionIcons={
 };
 
 export function settingsSections(device,libraryAvailable=false,developerAvailable=false,captureAvailable=false){
- return [['general','General'],['account','Account'],['security','Security'],...(captureAvailable?[['capture','Capture']]:[]),['devices','Devices'],['privacy','Privacy'],...(libraryAvailable?[['library','Library']]:[]),...(developerAvailable?[['developer','Developer access']]:[]),['advanced','Advanced']];
+ return [['account','Account'],['general','General'],['security','Security'],...(captureAvailable?[['capture','Capture']]:[]),['devices','Devices'],['privacy','Privacy'],...(libraryAvailable?[['library','Library']]:[]),...(developerAvailable?[['developer','Developer access']]:[]),['advanced','Advanced']];
 }
 
 function developerWorkspace(t,user){
@@ -149,11 +150,24 @@ function developerMarkup(t,lang,user,state){
  ${confirming?`<dialog class="as-delete-dialog" data-developer-confirm aria-labelledby="as-developer-confirm-title"><h3 id="as-developer-confirm-title">${t('prefs.revokeThisCredential')}</h3><p><strong>${esc(grantName(confirming))}</strong> · ${confirming.id.slice(-6)}<br>${esc(grantScope(t,confirming.scopes))}</p><p>${t('prefs.revokeImpact')}</p><div class="as-form-actions">${button(t('prefs.cancel'),'id="as-developer-cancel" data-developer-cancel')}${button(t('prefs.revokeCredential'),'data-developer-confirm-revoke','as-text-danger')}</div></dialog>`:''}`;
 }
 
-export function accountSettingsMarkup({previousLanguage,hasPluginsPage,section,user,session,config,onboarding,busy,message,messageKind,canLink,embedded,hasSignOut,device,passwordOpen,guideOpen,hasDeviceTools,identity,loading,loadError,guideReady,devicesState,privacyState,deletionState,libraryAvailable,libraryState,developerAvailable=false,developerState,captureState,hasKeyboardShortcuts=false}){
+export function accountSettingsMarkup({profile=profileValue(),accountEmail,previousLanguage,hasPluginsPage,section,user,session,config,onboarding,busy,message,messageKind,canLink,embedded,hasSignOut,device,passwordOpen,guideOpen,hasDeviceTools,identity,loading,loadError,guideReady,devicesState,privacyState,deletionState,libraryAvailable,libraryState,developerAvailable=false,developerState,captureState,hasKeyboardShortcuts=false}){
  const {lang,choice,t}=presentation(identity),description=descriptions(t);
  const sections=settingsSections(device,libraryAvailable,developerAvailable,!!captureState).map(([id])=>[id,t('settings.'+id)]),title=sections.find(([id])=>id===section)?.[1]||(section==='developer'?t('prefs.developerAccess'):t('prefs.account')),providers=user?.providers||[];
+ const email=user?.email||accountEmail||'';
+ const name=profile.name||email.split('@')[0]||t('prefs.yourAccount');
+ const account=()=>profileCard({profile,name,email,user,t});
+ const navItem=(id,label)=>id==='account'
+   ?button(portrait(profile,name)+'<span class="ac-nav-copy"><strong>'+esc(name)+'</strong><span>'+esc(label)+'</span></span>',
+     'id="as-nav-account" aria-label="'+esc(label)+'" data-settings-section="account" aria-current="'+(id===section?'page':'false')+'"')
+   :button(icon(sectionIcons[id],17)+esc(label),`id="as-nav-${id}" data-settings-section="${id}" aria-current="${id===section?'page':'false'}"`);
+ const retry=()=>button(t('prefs.retryAccountDetails'),'data-settings-retry');
+ const localAccount=!user&&section==='account';
  let body='';
- if(!user&&section!=='general'&&section!=='advanced'){
+ if(localAccount){
+  body=account()+`<div class="ac-recovery" role="status"><span>${loading?t('prefs.openingYourSettings'):t('prefs.accountUnavailable')}</span>${loading?'':retry()}</div>
+   ${device?`<section class="as-group">${syncMarkup(device,t,lang)}</section>`:''}
+   ${hasSignOut?`<footer class="as-account-footer">${button(t('prefs.signOut'),'data-settings-signout')}</footer>`:''}`;
+ }else if(!user&&section!=='general'&&section!=='advanced'){
   body=`<div class="as-empty">${loading?`<div class="as-loading" aria-hidden="true"><span></span><span></span></div>`:''}<p>${loading?t('prefs.openingYourSettings'):t('prefs.accountUnavailable')}</p></div>${device?syncMarkup(device,t,lang):''}${hasSignOut?`<div class="as-account-footer">${button(t('prefs.signOut'),'data-settings-signout')}</div>`:''}`;
  }else if(section==='general'){
   const options={system:t('language.system')+' · '+languages[resolveLanguage('system')],...languages};
@@ -165,7 +179,7 @@ export function accountSettingsMarkup({previousLanguage,hasPluginsPage,section,u
   body=`<section class="as-group" lang="${lang}" aria-label="${esc(t('language.title'))}"><h3>${esc(t('language.title'))}</h3>
    ${row(t('language.ui'),picker,t('language.preview'),undo,'id="as-language-scope"')}${replies}</section>${hasKeyboardShortcuts?`<section class="as-group" aria-label="${esc(t('settings.keyboard'))}"><h3>${esc(t('settings.keyboard'))}</h3>${row(t('settings.shortcuts'),'',t('settings.shortcutHint'),button(esc(t('settings.open')),`data-keyboard-settings aria-label="${esc(t('settings.openShortcuts'))}"`))}</section>`:''}`;
  }else if(section==='account'){
-  body=`<div class="as-profile"><span class="as-avatar" aria-hidden="true">${esc((user.email||'T')[0].toUpperCase())}</span><div><h3>${esc(user.email)}</h3><p class="${user.email_verified===true?'as-verified':''}">${user.email_verified===true?t('prefs.verifiedEmail'):t('prefs.signedIn')}</p></div></div>
+  body=account()+`
    <section class="as-group" aria-label="${t('prefs.accountOverview')}"><h3>${t('prefs.yourAccount')}</h3>${row(t('prefs.signInMethods'),`<span>${esc(providers.map(p=>p==='email'?t('prefs.email'):providerName(p)).join(', ')||t('prefs.notReported'))}</span>`,'',button(t('prefs.manage'),'data-settings-section="security"'))}${device?syncMarkup(device,t,lang):''}</section>
    ${!hasPluginsPage&&config?.capabilities?.unified_capabilities?`<section class="as-group" aria-label="${t('prefs.workspace')}"><h3>${t('prefs.workspace')}</h3>${row(t('prefs.connectionsSkills'),'',t('prefs.agentToolsHint'),button(t('prefs.open'),`id="as-capabilities" data-capability-settings aria-label="${t('prefs.connectionsSkills')}"`))}</section>`:''}
    <section class="as-group" aria-label="${t('prefs.gettingStarted')}"><h3>${t('prefs.gettingStarted')}</h3>${row(t('prefs.yourGuide'),'',onboarding?.status==='active'?t('prefs.pickUpWhereYouLeftOff'):t('prefs.aLittleHelpWheneverYouNeedIt'),onboarding?.status==='active'?button(t('prefs.continue'),`data-guide-continue aria-label="${t('prefs.continueGettingStarted')}"`):button(t('prefs.restart'),`data-guide-restart aria-label="${t('prefs.restartGettingStarted')}" `+(!onboarding||!guideReady?'disabled':'')))}<details class="as-guide" ${guideOpen?'open':''} data-guide-details><summary>${t('prefs.guideOptions')}</summary><div>${onboarding?.status==='active'?button(t('prefs.restartGettingStarted'),'data-guide-restart '+(busy||!guideReady?'disabled':''))+button(t('prefs.skipGettingStarted'),'data-guide-skip '+(busy||!guideReady?'disabled':'')):''}<p class="as-note">${t('prefs.restartGuideHint')}</p></div></details></section>
@@ -202,5 +216,5 @@ export function accountSettingsMarkup({previousLanguage,hasPluginsPage,section,u
    <section class="as-group" aria-label="${t('prefs.guideDetails')}"><h3>${t('prefs.guideDetails')}</h3>${row(t('prefs.guideStatus'),`<span>${esc(settingText(t,onboarding?.status)||t('prefs.unavailable'))}</span>`)}${onboarding?row(t('prefs.progress'),`<span>${esc(settingText(t,onboarding.step))} · ${t('prefs.version')} ${esc(onboarding.version)}</span>`):''}</section>
    ${hasDeviceTools?`<section class="as-group"><h3>${t('prefs.dataAndSupport')}</h3>${row(t('prefs.dataOnThisDevice'),'',t('prefs.recoveryHint'),button(t('prefs.open'),`data-device-tools aria-label="${t('prefs.dataAndRecovery')}"`))}</section>`:''}`;
  }
- return `${embedded?'':`<header class="as-titlebar"><strong>${esc(t('nav.settings'))}</strong>${button(esc(t('settings.close')),`data-close-settings aria-label="${lang==='en'?'Close settings':esc(t('settings.close'))}"`)}</header>`}<div class="as-layout"><nav class="as-nav" aria-label="${esc(t('settings.sections'))}">${sections.map(([id,label])=>button(icon(sectionIcons[id],17)+esc(label),`id="as-nav-${id}" data-settings-section="${id}" aria-current="${id===section?'page':'false'}"`)).join('')}</nav><div class="as-panel"><header class="as-header"><h2 id="as-section-title" tabindex="-1">${esc(title)}</h2>${description[section]?`<p>${description[section]}</p>`:''}</header>${body}<p class="as-status ${messageKind==='error'?'as-error':''}" role="status" aria-live="polite" data-settings-status>${esc(settingText(t,message))}</p>${!loading&&loadError?button(t('prefs.retryAccountDetails'),'data-settings-retry'):''}${deletionState?accountDeletionMarkup(deletionState,t):''}</div></div>`;
+ return `${embedded?'':`<header class="as-titlebar"><strong>${esc(t('nav.settings'))}</strong>${button(esc(t('settings.close')),`data-close-settings aria-label="${lang==='en'?'Close settings':esc(t('settings.close'))}"`)}</header>`}<div class="as-layout"><nav class="as-nav" aria-label="${esc(t('settings.sections'))}">${sections.map(([id,label])=>navItem(id,label)).join('')}</nav><div class="as-panel"><header class="as-header"><h2 id="as-section-title" tabindex="-1">${esc(title)}</h2>${description[section]?`<p>${description[section]}</p>`:''}</header>${body}<p class="as-status ${messageKind==='error'?'as-error':''}" role="status" aria-live="polite" data-settings-status>${localAccount&&message===loadError?'':esc(settingText(t,message))}</p>${!localAccount&&!loading&&loadError?retry():''}${deletionState?accountDeletionMarkup(deletionState,t):''}</div></div>`;
 }
