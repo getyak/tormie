@@ -1,5 +1,13 @@
 # Decisions
 
+## 2026-12-14 — Progress-based Chat and resumable Notes analysis
+
+The owner requested removal of cumulative tool, turn and duration ceilings. The [implementation record](agent-execution-limits-2026-12-14.md) supersedes the December 13 continuation limits. Keep authorization, source validation, cancellation, bounded individual payloads and explicit review for unresolved external effects.
+
+## 2026-12-14 — Projects in Library
+
+Web and Mac open project boards within Library. Remove the separate Spaces menu item and route existing `?view=spaces` links to Library → Projects. Preserve board identities, original versions, status history and the separate opt-in for project organization. Library search still covers films, people and books.
+
 ## 2026-12-13 — Configurable hosted chat models
 
 Keep DSH in charge of sessions, tool authorizations, compaction and goals. The broker can translate its Messages stream into the OpenAI Responses API and back. Only the service has provider credentials. An enabled deployment defaults new choices to the rolling GPT-6.2 Sol alias. The model catalog lives in server/chat-models.mjs. New providers need a broker adapter, matching disclosure and tests. Never switch providers automatically on failure.

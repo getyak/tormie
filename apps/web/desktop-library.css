@@ -58,6 +58,7 @@
 .library-entries strong { overflow-wrap: anywhere; line-height: 1.55; font-weight: 520; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 .library-empty { border: 1px dashed var(--library-rule); border-radius: 12px; padding: 30px 18px; text-align: center; }
 .library-empty > span { margin: 0 auto 13px; width: 43px; height: 43px; }
+.library-empty p { max-width: 54ch; margin: 8px auto 16px; text-wrap: pretty; }
 .library-empty p, .library-note { overflow-wrap: anywhere; color: var(--library-muted); font-size: 13px; line-height: 1.55; }
 .library-note { margin: 12px 0; }
 .library-panel { border: 1px solid var(--library-rule); border-radius: 11px; background: var(--paper, #fff); padding: clamp(14px, 3vw, 22px); }
@@ -93,3 +94,5 @@
   .library-filters { margin-bottom: 18px; }
   .library-entries { margin-top: 22px; }
 }
+.library-filters .library-projects { display: inline-flex; align-items: center; gap: 4px; margin-inline-start: auto; color: var(--library-accent); }
+.library-projects svg { order: 1; }

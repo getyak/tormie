@@ -52,6 +52,7 @@
   "desktop-library.mjs",
   "desktop-mentions.css",
   "desktop-mentions.mjs",
+  "desktop-month.mjs",
   "desktop-notes.mjs",
   "desktop-panels.css",
   "desktop-panels.mjs",

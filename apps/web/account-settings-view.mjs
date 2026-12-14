@@ -1,16 +1,30 @@
-import {languages,presentation,resolveLanguage,translator} from './interface-language.mjs';
+import {settingText,languages,presentation,resolveLanguage,translator} from './interface-language.mjs';
 import {icon} from './desktop-icons.mjs';
 import {privacyMarkup,accountDeletionMarkup} from './account-privacy.mjs';
 import {escapeHTML as esc} from './api.mjs';
 import {devicesMarkup} from './account-devices.mjs';
 
+export function noteCount(t,value,lang,review=false){
+ const key=review?'prefs.reviewCountNote':'prefs.countNote';
+ return t(key+(value===1?'':'s'),{count:Number(value).toLocaleString(lang)});
+}
+export function syncText(t,label,lang){
+ const match=/^(\d+) records? (needs? review|waiting to sync)$/.exec(label);
+ if(match&&lang!=='en')return t(match[2].startsWith('need')?'prefs.countRecordsNeedReview':'prefs.countRecordsWaitingToSync',{count:match[1]});
+ const loading=/^Loading (.+) of (.+) notes$/.exec(label);
+ return loading?t('prefs.loadingLoadedOfTotalNotes',{loaded:loading[1],total:loading[2]}):settingText(t,label);
+}
+function captureLabel(option,t){
+ const match=/^Brief reply (from |· By )(.+)$/.exec(option.label);
+ return match?t(match[1]==='from '?'prefs.briefReplyFromName':'prefs.briefReplyByName',{name:option.value==='tormie'?match[2].replace(/ \(Built-in\)$/,t('prefs.builtIn')):match[2]}):settingText(t,option.label);
+}
 const providerName=provider=>({email:'Email',google:'Google',apple:'Apple'})[provider]||provider;
 const button=(text,attributes='',kind='')=>`<button type="button" class="${kind}" ${attributes}>${text}</button>`;
 const row=(label,value='',description='',action='',descriptionAttribute='')=>`<div class="as-row"><div class="as-copy"><strong>${esc(label)}</strong>${description?`<p ${descriptionAttribute}>${esc(description)}</p>`:''}</div>${value||action?`<div class="as-control">${value?`<div class="as-value">${value}</div>`:''}${action}</div>`:''}</div>`;
-const syncMarkup=device=>row('Synchronization',`<span data-device-sync>${esc(device.syncLabel||'Status unavailable')}</span>`,Number.isFinite(device.total)?Number(device.total).toLocaleString()+(device.total===1?' note':' notes'):'',button('Sync now','data-device-sync-now'),'data-device-total')+`<p class="as-note as-error" data-device-error ${device.error?'':'hidden'}>${esc(device.error)}</p>`+button('Review '+Number(device.needsReview||0)+(device.needsReview===1?' note':' notes'),'data-device-review '+(device.needsReview?'':'hidden'));
-const description={capture:'Defaults for new notes in this account on this device.',privacy:'You decide what Tormie can process.',advanced:'Connection details and tools for this device.'};
+const syncMarkup=(device,t,lang)=>row(t('prefs.synchronization'),`<span data-device-sync>${esc(syncText(t,device.syncLabel,lang)||t('prefs.statusUnavailable'))}</span>`,Number.isFinite(device.total)?noteCount(t,device.total,lang):'',button(t('prefs.syncNow'),'data-device-sync-now'),'data-device-total')+`<p class="as-note as-error" data-device-error ${device.error?'':'hidden'}>${esc(device.error)}</p>`+button(noteCount(t,device.needsReview||0,lang,true),'data-device-review '+(device.needsReview?'':'hidden'));
+const descriptions=t=>({capture:t('prefs.captureIntro'),privacy:t('prefs.youDecideWhatTormieCanProcess'),advanced:t('prefs.advancedIntro')});
 
-const switchFace=checked=>`<span class="as-switch" aria-hidden="true"></span><span class="as-switch-text">${checked?'On':'Off'}</span>`;
+const switchFace=(checked,t)=>`<span class="as-switch" aria-hidden="true"></span><span class="as-switch-text">${checked?t('prefs.on'):t('prefs.off')}</span>`;
 const sectionIcons={
  general:'settings', account:'person', security:'lock', capture:'compose', devices:'laptop',
  privacy:'shield', library:'library', developer:'code', advanced:'sliders'
@@ -20,72 +34,72 @@ export function settingsSections(device,libraryAvailable=false,developerAvailabl
  return [['general','General'],['account','Account'],['security','Security'],...(captureAvailable?[['capture','Capture']]:[]),['devices','Devices'],['privacy','Privacy'],...(libraryAvailable?[['library','Library']]:[]),...(developerAvailable?[['developer','Developer access']]:[]),['advanced','Advanced']];
 }
 
-function developerWorkspace(user,canCopy){
- const copy=canCopy?button('Copy workspace ID','id="as-developer-copy-id" data-developer-copy="workspace"'):'';
- return `${row(user.email,'','',copy)}<p class="as-note"><code>${esc(user.id)}</code>${canCopy?' · Use as <code>TORMIE_EXPECTED_USER_ID</code>.':''}</p>`;
+function developerWorkspace(t,user,canCopy){
+ const copy=canCopy?button(t('prefs.copyWorkspaceId'),'id="as-developer-copy-id" data-developer-copy="workspace"'):'';
+ return `${row(user.email,'','',copy)}<p class="as-note"><code>${esc(user.id)}</code>${canCopy?` · ${t('prefs.useAs')}<code>TORMIE_EXPECTED_USER_ID</code>.`:''}</p>`;
 }
 
-function cliDeviceMarkup(user,{review,pending,message,error,approved},canCopy){
- const status=`<p id="as-cli-status" class="as-status ${error?'as-error':''}" role="status" aria-live="polite" tabindex="-1">${esc(message)}</p>`;
+function cliDeviceMarkup(t,user,{review,pending,message,error,approved},canCopy){
+ const status=`<p id="as-cli-status" class="as-status ${error?'as-error':''}" role="status" aria-live="polite" tabindex="-1">${esc(settingText(t,message))}</p>`;
  const checking=pending==='inspect',approving=pending==='approve';
  return `<section class="as-group" aria-labelledby="as-cli-title">
-  <h3 id="as-cli-title">CLI sign-in</h3>
-  <p class="as-note">Signed-in workspace</p>
-  ${developerWorkspace(user,canCopy)}
+  <h3 id="as-cli-title">${t('prefs.cliSignIn')}</h3>
+  <p class="as-note">${t('prefs.signedInWorkspace')}</p>
+  ${developerWorkspace(t,user,canCopy)}
   ${approved?'':review?`<form data-cli-approve-form class="as-developer-form" aria-labelledby="as-cli-review-title" aria-busy="${approving}">
-    <strong id="as-cli-review-title" tabindex="-1">${review.access==='write'?'Read and write access':'Read-only access'}</strong>
-    <p class="as-note">${review.access==='write'?'This grant can read, create, update, and delete notes and access and upload attachments.':'This grant can read and search notes and access attachments.'} Your Library exclusions apply.</p>
-    <p class="as-note">Permissions · ${review.scopes.map(scope=>`<code>${esc(scope)}</code>`).join(' · ')}</p>
-    <p class="as-note">Code expires <time datetime="${esc(review.expiresAt)}">${esc(new Date(review.expiresAt).toLocaleString())}</time>.</p>
-    <p class="as-note">Approve only for the workspace and terminal you intend to connect.</p>
-    <div class="as-form-actions">${button('Cancel','data-cli-cancel '+(approving?'disabled':''))}<button type="submit" class="as-primary" ${approving?'disabled':''}>${approving?'Approving…':'Approve CLI sign-in'}</button></div>
+    <strong id="as-cli-review-title" tabindex="-1">${review.access==='write'?t('prefs.readAndWriteAccess'):t('prefs.readOnlyAccess')}</strong>
+    <p class="as-note">${review.access==='write'?t('prefs.cliWriteScope'):t('prefs.cliReadScope')} ${t('prefs.yourLibraryExclusionsApply')}</p>
+    <p class="as-note">${t('prefs.permissions')} · ${review.scopes.map(scope=>`<code>${esc(scope)}</code>`).join(' · ')}</p>
+    <p class="as-note">${t('prefs.codeExpires')}<time datetime="${esc(review.expiresAt)}">${esc(new Date(review.expiresAt).toLocaleString())}</time>.</p>
+    <p class="as-note">${t('prefs.cliApprovalWarning')}</p>
+    <div class="as-form-actions">${button(t('prefs.cancel'),'data-cli-cancel '+(approving?'disabled':''))}<button type="submit" class="as-primary" ${approving?'disabled':''}>${approving?t('prefs.approving'):t('prefs.approveCliSignIn')}</button></div>
   </form>`:`<form data-cli-review-form class="as-developer-form" aria-busy="${checking}">
-    <label class="as-field">Verification code<input id="as-cli-code" required maxlength="24" autocomplete="off" spellcheck="false" autocapitalize="characters" aria-describedby="as-cli-code-help as-cli-status" ${checking?'disabled':''}></label>
-    <p class="as-note" id="as-cli-code-help">Enter the code from <code>tormie-native auth login</code>. The default is read-only access.</p>
-    <button type="submit" class="as-primary" ${checking?'disabled':''}>${checking?'Reviewing access…':'Review access'}</button>
+    <label class="as-field">${t('prefs.verificationCode')}<input id="as-cli-code" required maxlength="24" autocomplete="off" spellcheck="false" autocapitalize="characters" aria-describedby="as-cli-code-help as-cli-status" ${checking?'disabled':''}></label>
+    <p class="as-note" id="as-cli-code-help">${t('prefs.enterTheCodeFrom')}<code>tormie-native auth login</code>. ${t('prefs.theDefaultIsReadOnlyAccess')}</p>
+    <button type="submit" class="as-primary" ${checking?'disabled':''}>${checking?t('prefs.reviewingAccess'):t('prefs.reviewAccess')}</button>
   </form>`}${status}
  </section>`;
 }
 
-function developerMarkup(user,{available,knowledgeAvailable,agentRoomAvailable,tokens,loading,pending,issued,confirming,cliDevice}){
- const signIn=cliDevice?cliDeviceMarkup(user,cliDevice,available):'';
- if(!available)return signIn||'<p class="as-note">Developer access is unavailable on this service.</p>';
+function developerMarkup(t,user,{available,knowledgeAvailable,agentRoomAvailable,tokens,loading,pending,issued,confirming,cliDevice}){
+ const signIn=cliDevice?cliDeviceMarkup(t,user,cliDevice,available):'';
+ if(!available)return signIn||`<p class="as-note">${t('prefs.developerUnavailable')}</p>`;
  const unknown=tokens?.find(item=>item.name===pending);
- const activeToken=(name,token)=>row(name,'',`${token.scopes.join(', ') || 'Scopes unavailable'} · ${Date.parse(token.expiresAt)>Date.now()?'Expires':'Expired'} ${new Date(token.expiresAt).toLocaleString()}`,
-    button('Revoke…',`id="as-developer-revoke-${token.id}" data-developer-revoke="${token.id}" aria-label="Revoke ${esc(name)}"`));
- const recovery=pending?`<div class="as-developer-notice"><strong>Creation was not confirmed.</strong><p class="as-note">${unknown?'The credential was created, but its token can no longer be shown. Revoke it below before creating a replacement.':tokens===null?'Refresh credentials to see whether a token was created.':`No credential named ${esc(pending)} appeared in the latest list. Refresh again if the request may still be in progress.`}</p>
-   ${unknown?'':button('Refresh credentials','data-developer-refresh')}${tokens!==null&&!unknown?button('Dismiss attempt','data-developer-dismiss'):''}</div>`:'';
- const newCredential=issued?`<div class="as-developer-notice" aria-label="New developer credential"><strong>Save this token now</strong><p class="as-note">It is shown once. Store it in your terminal or MCP host’s secret store.</p>
-   <label class="as-field">Token<input id="as-developer-token" data-developer-token readonly autocomplete="off" spellcheck="false" autocapitalize="none" aria-describedby="as-developer-token-help"></label>
-   <p class="as-note" id="as-developer-token-help">Use a read-only CLI token as <code>TORMIE_TOKEN</code>. Use an AgentRoom credential as <code>api_token</code> in the connector.</p>
-   <div class="as-form-actions">${button('Copy token','id="as-developer-copy-token" data-developer-copy="token"')}${button('Done','id="as-developer-done" data-developer-done','as-primary')}</div></div>`:'';
+ const activeToken=(name,token)=>row(name,'',`${token.scopes.join(', ') || t('prefs.scopesUnavailable')} · ${Date.parse(token.expiresAt)>Date.now()?t('prefs.expires'):t('prefs.expired')} ${new Date(token.expiresAt).toLocaleString()}`,
+    button(t('prefs.revoke'),`id="as-developer-revoke-${token.id}" data-developer-revoke="${token.id}" aria-label="${t('prefs.revokeLabel')}${esc(name)}"`));
+ const recovery=pending?`<div class="as-developer-notice"><strong>${t('prefs.creationWasNotConfirmed')}</strong><p class="as-note">${unknown?t('prefs.credentialHidden'):tokens===null?t('prefs.credentialRefreshHint'):`${t('prefs.missingCredential',{name:esc(pending)})}`}</p>
+   ${unknown?'':button(t('prefs.refreshCredentials'),'data-developer-refresh')}${tokens!==null&&!unknown?button(t('prefs.dismissAttempt'),'data-developer-dismiss'):''}</div>`:'';
+ const newCredential=issued?`<div class="as-developer-notice" aria-label="${t('prefs.newDeveloperCredential')}"><strong>${t('prefs.saveThisTokenNow')}</strong><p class="as-note">${t('prefs.itIsShownOnceStoreItIn')}</p>
+   <label class="as-field">${t('prefs.token')}<input id="as-developer-token" data-developer-token readonly autocomplete="off" spellcheck="false" autocapitalize="none" aria-describedby="as-developer-token-help"></label>
+   <p class="as-note" id="as-developer-token-help">${t('prefs.useAReadOnlyCliTokenAs')}<code>TORMIE_TOKEN</code>. ${t('prefs.useAnAgentroomCredentialAs')}<code>api_token</code>${t('prefs.inTheConnector')}</p>
+   <div class="as-form-actions">${button(t('prefs.copyToken'),'id="as-developer-copy-token" data-developer-copy="token"')}${button(t('prefs.done'),'id="as-developer-done" data-developer-done','as-primary')}</div></div>`:'';
  const cliTokens=tokens?.filter(item=>item.scopes.length===1&&item.scopes[0]==='knowledge:read')||[];
  const otherTokens=tokens?.filter(item=>!cliTokens.includes(item))||[];
- return `${signIn}<section class="as-group" aria-label="CLI access">
-   ${signIn?'':`<h3>Account</h3>${developerWorkspace(user,true)}`}
+ return `${signIn}<section class="as-group" aria-label="${t('prefs.cliAccess')}">
+   ${signIn?'':`<h3>${t('prefs.account')}</h3>${developerWorkspace(t,user,true)}`}
    <form data-developer-form class="as-developer-form">
-     <label class="as-field">Credential name<input id="as-developer-name" name="label" required maxlength="60" autocomplete="off" placeholder="e.g. My terminal"></label>
-     ${knowledgeAvailable?`<p class="as-note">Read-only access covers eligible notes and transcripts. Each credential lasts 30 days.</p>
-     <button id="as-developer-create" class="as-primary" type="submit" value="knowledge" ${loading||tokens===null||pending||issued?'disabled':''}>Create read-only credential</button>`:''}
-     ${agentRoomAvailable?`<p class="as-note">AgentRoom can chat with Tormie in a dedicated conversation, ask about eligible notes and submit note drafts for your review. This credential lasts 30 days.</p>
-     <button id="as-developer-create-agentroom" class="as-primary" type="submit" value="agentroom" ${loading||tokens===null||pending||issued?'disabled':''}>Create AgentRoom credential</button>`:''}
+     <label class="as-field">${t('prefs.credentialName')}<input id="as-developer-name" name="label" required maxlength="60" autocomplete="off" placeholder="${t('prefs.eGMyTerminal')}"></label>
+     ${knowledgeAvailable?`<p class="as-note">${t('prefs.readOnlyScope')}</p>
+     <button id="as-developer-create" class="as-primary" type="submit" value="knowledge" ${loading||tokens===null||pending||issued?'disabled':''}>${t('prefs.createReadOnlyCredential')}</button>`:''}
+     ${agentRoomAvailable?`<p class="as-note">${t('prefs.agentRoomScope')}</p>
+     <button id="as-developer-create-agentroom" class="as-primary" type="submit" value="agentroom" ${loading||tokens===null||pending||issued?'disabled':''}>${t('prefs.createAgentroomCredential')}</button>`:''}
    </form>${recovery}${newCredential}
  </section>
- <section class="as-group" aria-label="Developer credentials">
-   <div class="as-developer-heading"><h3>CLI credentials</h3>${button('Refresh','id="as-developer-refresh" data-developer-refresh '+(loading?'disabled':''))}</div>
-   ${loading?'<p class="as-note" role="status">Checking credentials…</p>':''}
-   ${tokens===null?'':cliTokens.length?cliTokens.map(token=>activeToken(token.name,token)).join(''):'<p class="as-note">No CLI credentials yet.</p>'}
-   ${otherTokens.length?`<details data-settings-disclosure="developer-other" class="as-guide"><summary>Other API credentials (${otherTokens.length})</summary><div>${otherTokens.map(token=>activeToken(token.name,token)).join('')}</div></details>`:''}
+ <section class="as-group" aria-label="${t('prefs.developerCredentials')}">
+   <div class="as-developer-heading"><h3>${t('prefs.cliCredentials')}</h3>${button(t('prefs.refresh'),'id="as-developer-refresh" data-developer-refresh '+(loading?'disabled':''))}</div>
+   ${loading?`<p class="as-note" role="status">${t('prefs.checkingCredentials')}</p>`:''}
+   ${tokens===null?'':cliTokens.length?cliTokens.map(token=>activeToken(token.name,token)).join(''):`<p class="as-note">${t('prefs.noCliCredentialsYet')}</p>`}
+   ${otherTokens.length?`<details data-settings-disclosure="developer-other" class="as-guide"><summary>${t('prefs.otherApiCredentials')} (${otherTokens.length})</summary><div>${otherTokens.map(token=>activeToken(token.name,token)).join('')}</div></details>`:''}
  </section>
- ${confirming?`<dialog class="as-delete-dialog" data-developer-confirm aria-labelledby="as-developer-confirm-title"><h3 id="as-developer-confirm-title">Revoke this credential?</h3><p>${esc(confirming.name)} will lose its access to this workspace.</p><div class="as-form-actions">${button('Cancel','id="as-developer-cancel" data-developer-cancel')}${button('Revoke credential','data-developer-confirm-revoke','as-text-danger')}</div></dialog>`:''}`;
+ ${confirming?`<dialog class="as-delete-dialog" data-developer-confirm aria-labelledby="as-developer-confirm-title"><h3 id="as-developer-confirm-title">${t('prefs.revokeThisCredential')}</h3><p>${esc(confirming.name)} ${t('prefs.revokeImpact')}</p><div class="as-form-actions">${button(t('prefs.cancel'),'id="as-developer-cancel" data-developer-cancel')}${button(t('prefs.revokeCredential'),'data-developer-confirm-revoke','as-text-danger')}</div></dialog>`:''}`;
 }
 
 export function accountSettingsMarkup({previousLanguage,hasPluginsPage,section,user,session,config,onboarding,busy,message,messageKind,canLink,embedded,hasSignOut,device,passwordOpen,guideOpen,hasDeviceTools,identity,loading,loadError,guideReady,devicesState,privacyState,deletionState,libraryAvailable,libraryState,developerAvailable=false,developerState,captureState,hasKeyboardShortcuts=false}){
- const {lang,choice,t}=presentation(identity);
- const sections=settingsSections(device,libraryAvailable,developerAvailable,!!captureState).map(([id])=>[id,t('settings.'+id)]),title=sections.find(([id])=>id===section)?.[1]||(section==='developer'?'Developer access':'Account'),providers=user?.providers||[];
+ const {lang,choice,t}=presentation(identity),description=descriptions(t);
+ const sections=settingsSections(device,libraryAvailable,developerAvailable,!!captureState).map(([id])=>[id,t('settings.'+id)]),title=sections.find(([id])=>id===section)?.[1]||(section==='developer'?t('prefs.developerAccess'):t('prefs.account')),providers=user?.providers||[];
  let body='';
  if(!user&&section!=='general'&&section!=='advanced'){
-  body=`<div class="as-empty">${loading?'<div class="as-loading" aria-hidden="true"><span></span><span></span></div>':''}<p>${loading?'Opening your settings…':'Account details are unavailable right now.'}</p></div>${device?syncMarkup(device):''}${hasSignOut?`<div class="as-account-footer">${button('Sign out','data-settings-signout')}</div>`:''}`;
+  body=`<div class="as-empty">${loading?`<div class="as-loading" aria-hidden="true"><span></span><span></span></div>`:''}<p>${loading?t('prefs.openingYourSettings'):t('prefs.accountUnavailable')}</p></div>${device?syncMarkup(device,t,lang):''}${hasSignOut?`<div class="as-account-footer">${button(t('prefs.signOut'),'data-settings-signout')}</div>`:''}`;
  }else if(section==='general'){
   const options={system:t('language.system')+' · '+languages[resolveLanguage('system')],...languages};
   const picker=`<select id="as-interface-language" aria-label="${esc(t('language.ui'))}" aria-describedby="as-language-scope" ${busy?'disabled':''}>
@@ -96,42 +110,42 @@ export function accountSettingsMarkup({previousLanguage,hasPluginsPage,section,u
   body=`<section class="as-group" lang="${lang}" aria-label="${esc(t('language.title'))}"><h3>${esc(t('language.title'))}</h3>
    ${row(t('language.ui'),picker,t('language.preview'),undo,'id="as-language-scope"')}${replies}</section>${hasKeyboardShortcuts?`<section class="as-group" aria-label="${esc(t('settings.keyboard'))}"><h3>${esc(t('settings.keyboard'))}</h3>${row(t('settings.shortcuts'),'',t('settings.shortcutHint'),button(esc(t('settings.open')),`data-keyboard-settings aria-label="${esc(t('settings.openShortcuts'))}"`))}</section>`:''}`;
  }else if(section==='account'){
-  body=`<div class="as-profile"><span class="as-avatar" aria-hidden="true">${esc((user.email||'T')[0].toUpperCase())}</span><div><h3>${esc(user.email)}</h3><p class="${user.email_verified===true?'as-verified':''}">${user.email_verified===true?'Verified email':'Signed in'}</p></div></div>
-   <section class="as-group" aria-label="Account overview"><h3>Your account</h3>${row('Sign-in methods',`<span>${esc(providers.map(providerName).join(', ')||'Not reported')}</span>`,'',button('Manage','data-settings-section="security"'))}${device?syncMarkup(device):''}</section>
-   ${!hasPluginsPage&&config?.capabilities?.unified_capabilities?`<section class="as-group" aria-label="Workspace"><h3>Workspace</h3>${row('Connections & Skills','','Tools and methods available to your Agents.',button('Open','id="as-capabilities" data-capability-settings aria-label="Connections & Skills"'))}</section>`:''}
-   <section class="as-group" aria-label="Getting started"><h3>Getting started</h3>${row('Your guide','',onboarding?.status==='active'?'Pick up where you left off.':'A little help, whenever you need it.',onboarding?.status==='active'?button('Continue','data-guide-continue aria-label="Continue getting started"'):button('Restart','data-guide-restart aria-label="Restart getting started" '+(!onboarding||!guideReady?'disabled':'')))}<details class="as-guide" ${guideOpen?'open':''} data-guide-details><summary>Guide options</summary><div>${onboarding?.status==='active'?button('Restart getting started','data-guide-restart '+(busy||!guideReady?'disabled':''))+button('Skip getting started','data-guide-skip '+(busy||!guideReady?'disabled':'')):''}<p class="as-note">Restarting opens the guide again. Your saved notes stay intact.</p></div></details></section>
-   <footer class="as-account-footer" aria-label="Account actions">${hasSignOut?button('Sign out','data-settings-signout'):''}${button('Delete account…','id="as-delete-open" data-account-delete-open','as-text-danger')}</footer>`;
+  body=`<div class="as-profile"><span class="as-avatar" aria-hidden="true">${esc((user.email||'T')[0].toUpperCase())}</span><div><h3>${esc(user.email)}</h3><p class="${user.email_verified===true?'as-verified':''}">${user.email_verified===true?t('prefs.verifiedEmail'):t('prefs.signedIn')}</p></div></div>
+   <section class="as-group" aria-label="${t('prefs.accountOverview')}"><h3>${t('prefs.yourAccount')}</h3>${row(t('prefs.signInMethods'),`<span>${esc(providers.map(p=>p==='email'?t('prefs.email'):providerName(p)).join(', ')||t('prefs.notReported'))}</span>`,'',button(t('prefs.manage'),'data-settings-section="security"'))}${device?syncMarkup(device,t,lang):''}</section>
+   ${!hasPluginsPage&&config?.capabilities?.unified_capabilities?`<section class="as-group" aria-label="${t('prefs.workspace')}"><h3>${t('prefs.workspace')}</h3>${row(t('prefs.connectionsSkills'),'',t('prefs.agentToolsHint'),button(t('prefs.open'),`id="as-capabilities" data-capability-settings aria-label="${t('prefs.connectionsSkills')}"`))}</section>`:''}
+   <section class="as-group" aria-label="${t('prefs.gettingStarted')}"><h3>${t('prefs.gettingStarted')}</h3>${row(t('prefs.yourGuide'),'',onboarding?.status==='active'?t('prefs.pickUpWhereYouLeftOff'):t('prefs.aLittleHelpWheneverYouNeedIt'),onboarding?.status==='active'?button(t('prefs.continue'),`data-guide-continue aria-label="${t('prefs.continueGettingStarted')}"`):button(t('prefs.restart'),`data-guide-restart aria-label="${t('prefs.restartGettingStarted')}" `+(!onboarding||!guideReady?'disabled':'')))}<details class="as-guide" ${guideOpen?'open':''} data-guide-details><summary>${t('prefs.guideOptions')}</summary><div>${onboarding?.status==='active'?button(t('prefs.restartGettingStarted'),'data-guide-restart '+(busy||!guideReady?'disabled':''))+button(t('prefs.skipGettingStarted'),'data-guide-skip '+(busy||!guideReady?'disabled':'')):''}<p class="as-note">${t('prefs.restartGuideHint')}</p></div></details></section>
+   <footer class="as-account-footer" aria-label="${t('prefs.accountActions')}">${hasSignOut?button(t('prefs.signOut'),'data-settings-signout'):''}${button(t('prefs.deleteAccountAction'),'id="as-delete-open" data-account-delete-open','as-text-danger')}</footer>`;
  }else if(section==='capture'){
-  body=`<section class="as-group" aria-label="Capture defaults"><h3>After saving</h3>
-   <label class="as-field" for="as-capture-default">Default after saving<select id="as-capture-default" data-capture-default aria-describedby="as-capture-help" ${busy||captureState.error?'disabled':''}>${captureState.options.map(option=>`<option value="${esc(option.value)}" ${option.value===captureState.value?'selected':''} ${option.disabled?'disabled':''}>${esc(option.label)}</option>`).join('')}</select></label>
-   <p class="as-note" id="as-capture-help">Your original is saved first. A brief Agent reply stays separate. This preference applies to new notes for this account on this ${device?'Mac':'browser'}.</p>
-   <p class="as-note">Type @ in a note to choose an Agent for that note or select Save only. Existing explicit draft choices are kept.</p>
-   ${captureState.error?`<p class="as-note as-error" role="status">${esc(captureState.error)}</p>`:''}</section>`;
+  body=`<section class="as-group" aria-label="${t('prefs.captureDefaults')}"><h3>${t('prefs.afterSaving')}</h3>
+   <label class="as-field" for="as-capture-default">${t('prefs.defaultAfterSaving')}<select id="as-capture-default" data-capture-default aria-describedby="as-capture-help" ${busy||captureState.error?'disabled':''}>${captureState.options.map(option=>`<option value="${esc(option.value)}" ${option.value===captureState.value?'selected':''} ${option.disabled?'disabled':''}>${esc(captureLabel(option,t))}</option>`).join('')}</select></label>
+   <p class="as-note" id="as-capture-help">${t('prefs.captureScope',{device:device?'Mac':t('prefs.captureBrowser')})}</p>
+   <p class="as-note">${t('prefs.captureOverride')}</p>
+   ${captureState.error?`<p class="as-note as-error" role="status">${esc(settingText(t,captureState.error))}</p>`:''}</section>`;
  }else if(section==='privacy'){
-  body=privacyMarkup(privacyState);
+  body=privacyMarkup(privacyState,t);
  }else if(section==='devices'){
-  body=devicesMarkup(devicesState);
+  body=devicesMarkup(devicesState,t,lang);
  }else if(section==='developer'){
-  body=developerMarkup(user,developerState);
+  body=developerMarkup(t,user,developerState);
  }else if(section==='library'){
   const {enabled,agent_read_enabled,organization,loading:libraryLoading,error}=libraryState;
-  const organizationLabel=organization?'Organize new text notes with Tormie':'Automatically organize new text notes';
+  const organizationLabel=organization?t('prefs.organizeNewTextNotesWithTormie'):t('prefs.organizeText');
   const unavailable=organization&&!enabled&&(!organization.supported||!organization.ai_allowed);
-  const organizationDetail=!organization?'Applies to new text notes saved to this account.'
-    :!organization.supported?'Library organization needs an AI provider.'
-    :!organization.ai_allowed?'Allow AI processing in Privacy to use Library organization.'
-    :'Tormie sends text from new notes to '+organization.provider+' to find Library entries.';
-  const control=typeof enabled==='boolean'?button(switchFace(enabled),`id="as-library-organize" data-library-organize role="switch" aria-checked="${enabled}" aria-label="${organizationLabel}" ${unavailable?'disabled':''}`):'';
-  const agentControl=typeof enabled==='boolean'?button(switchFace(agent_read_enabled),`id="as-library-agent" data-library-agent role="switch" aria-checked="${!!agent_read_enabled}" aria-label="Use Library in Agent replies"`):'';
-  body=`<section class="as-group">${row(organizationLabel,'',organizationDetail,control)}${row('Use Library in Agent replies','','Agents can look up organized entries when they answer.',agentControl)}${libraryLoading?'<p class="as-note" role="status">Reading Library settings…</p>':''}${error?`<p class="as-note as-error" role="status">${esc(error)}</p>${button('Retry Library settings','data-library-settings-retry')}`:''}</section>`;
+  const organizationDetail=!organization?t('prefs.libraryScope')
+    :!organization.supported?t('prefs.libraryNeedsProvider')
+    :!organization.ai_allowed?t('prefs.allowAiProcessingInPrivacyToUse')
+    :t('prefs.tormieSendsTextFromNewNotesTo',{provider:organization.provider});
+  const control=typeof enabled==='boolean'?button(switchFace(enabled,t),`id="as-library-organize" data-library-organize role="switch" aria-checked="${enabled}" aria-label="${organizationLabel}" ${unavailable?'disabled':''}`):'';
+  const agentControl=typeof enabled==='boolean'?button(switchFace(agent_read_enabled,t),`id="as-library-agent" data-library-agent role="switch" aria-checked="${!!agent_read_enabled}" aria-label="${t('prefs.useLibraryInAgentReplies')}"`):'';
+  body=`<section class="as-group">${row(organizationLabel,'',organizationDetail,control)}${row(t('prefs.useLibraryInAgentReplies'),'',t('prefs.libraryLookupHint'),agentControl)}${libraryLoading?`<p class="as-note" role="status">${t('prefs.readingLibrarySettings')}</p>`:''}${error?`<p class="as-note as-error" role="status">${esc(settingText(t,error))}</p>${button(t('prefs.retryLibrarySettings'),'data-library-settings-retry')}`:''}</section>`;
  }else if(section==='security'){
-  body=`<section class="as-group" aria-label="Password"><h3>Password</h3>${row('Email and password','',providers.includes('email')?'Update the password you use to sign in.':'Add a password for your email address.',button(providers.includes('email')?'Change password':'Add a password',`id="as-password-toggle" data-password-toggle aria-expanded="${passwordOpen}"`))}${passwordOpen?`<form data-password-form class="as-password-form"><label>New password<input name="password" type="password" autocomplete="new-password" minlength="6" maxlength="1024" aria-label="New password" required></label><label>Confirm password<input name="confirmation" type="password" autocomplete="new-password" minlength="6" maxlength="1024" aria-label="Confirm password" required></label><p class="as-note">At least 6 characters. Passwords are never saved in local drafts.</p><div class="as-form-actions">${button('Cancel','data-password-cancel')}<button class="as-primary" type="submit" ${busy?'disabled':''}>${busy?'Saving…':'Save password'}</button></div></form>`:''}</section>
-   <section class="as-group" aria-label="Linked sign-in methods"><h3>Sign-in methods</h3>${providers.includes('email')?row('Email','<span class="as-connected">Connected</span>'):''}${['google','apple'].map(provider=>providers.includes(provider)?row(providerName(provider),'<span class="as-connected">Connected</span>'):config?.auth?.providers?.[provider]?row(providerName(provider),'','',button('Link '+providerName(provider),`data-link-provider="${provider}" ${busy||!canLink?'disabled':''}`)):'').join('')}<p class="as-note">Use the same verified email to link a method: ${esc(user.email)}.</p>${canLink?'':'<p class="as-note">Linking is unavailable in this client or service configuration.</p>'}</section>
-   <section class="as-group">${row('Current session','<span>Signed in</span>','',button('View details','data-settings-section="advanced"'))}</section>`;
+  body=`<section class="as-group" aria-label="${t('prefs.password')}"><h3>${t('prefs.password')}</h3>${row(t('prefs.emailAndPassword'),'',providers.includes('email')?t('prefs.updateThePasswordYouUseToSign'):t('prefs.addAPasswordForYourEmailAddress'),button(providers.includes('email')?t('prefs.changePassword'):t('prefs.addAPassword'),`id="as-password-toggle" data-password-toggle aria-expanded="${passwordOpen}"`))}${passwordOpen?`<form data-password-form class="as-password-form"><label>${t('prefs.newPassword')}<input name="password" type="password" autocomplete="new-password" minlength="6" maxlength="1024" aria-label="${t('prefs.newPassword')}" required></label><label>${t('prefs.confirmPassword')}<input name="confirmation" type="password" autocomplete="new-password" minlength="6" maxlength="1024" aria-label="${t('prefs.confirmPassword')}" required></label><p class="as-note">${t('prefs.passwordHint')}</p><div class="as-form-actions">${button(t('prefs.cancel'),'data-password-cancel')}<button class="as-primary" type="submit" ${busy?'disabled':''}>${busy?t('prefs.saving'):t('prefs.savePassword')}</button></div></form>`:''}</section>
+   <section class="as-group" aria-label="${t('prefs.linkedSignInMethods')}"><h3>${t('prefs.signInMethods')}</h3>${providers.includes('email')?row(t('prefs.email'),`<span class="as-connected">${t('prefs.connected')}</span>`):''}${['google','apple'].map(provider=>providers.includes(provider)?row(providerName(provider),`<span class="as-connected">${t('prefs.connected')}</span>`):config?.auth?.providers?.[provider]?row(providerName(provider),'','',button(t('prefs.link')+providerName(provider),`data-link-provider="${provider}" ${busy||!canLink?'disabled':''}`)):'').join('')}<p class="as-note">${t('prefs.useTheSameVerifiedEmailToLink')}${esc(user.email)}.</p>${canLink?'':`<p class="as-note">${t('prefs.linkingUnavailable')}</p>`}</section>
+   <section class="as-group">${row(t('prefs.currentSession'),`<span>${t('prefs.signedIn')}</span>`,'',button(t('prefs.viewDetails'),'data-settings-section="advanced"'))}</section>`;
  }else{
-  body=`<section class="as-group as-technical" aria-label="Account details"><h3>Account details</h3>${row('Email verification',`<span>${user?.email_verified===true?'Verified email':'Not confirmed by the service'}</span>`)}${row('Account ID',`<code>${esc(user?.id||identity?.userId||'Unavailable')}</code>`)}${row('Service',`<span>${esc(session?.session?.realm||identity?.origin||'Not reported')}</span>`)}${row('Session expires',`<span>${session?.session?.expires_at?esc(new Date(session.session.expires_at).toLocaleString()):'Not reported'}</span>`)}<p class="as-note">Session duration and renewal are managed by your service.</p></section>
-   <section class="as-group" aria-label="Guide details"><h3>Guide details</h3>${row('Guide status',`<span>${esc(onboarding?.status||'Unavailable')}</span>`)}${onboarding?row('Progress',`<span>${esc(onboarding.step)} · version ${esc(onboarding.version)}</span>`):''}</section>
-   ${hasDeviceTools?`<section class="as-group"><h3>Data and support</h3>${row('Data on this device','','Queued notes, uploaded originals and recovery tools.',button('Open','data-device-tools aria-label="Data and recovery"'))}</section>`:''}`;
+  body=`<section class="as-group as-technical" aria-label="${t('prefs.accountDetails')}"><h3>${t('prefs.accountDetails')}</h3>${row(t('prefs.emailVerification'),`<span>${user?.email_verified===true?t('prefs.verifiedEmail'):t('prefs.notConfirmedByTheService')}</span>`)}${row(t('prefs.accountId'),`<code>${esc(user?.id||identity?.userId||t('prefs.unavailable'))}</code>`)}${row(t('prefs.service'),`<span>${esc(session?.session?.realm||identity?.origin||t('prefs.notReported'))}</span>`)}${row(t('prefs.sessionExpires'),`<span>${session?.session?.expires_at?esc(new Date(session.session.expires_at).toLocaleString(lang)):t('prefs.notReported')}</span>`)}<p class="as-note">${t('prefs.sessionHint')}</p></section>
+   <section class="as-group" aria-label="${t('prefs.guideDetails')}"><h3>${t('prefs.guideDetails')}</h3>${row(t('prefs.guideStatus'),`<span>${esc(settingText(t,onboarding?.status)||t('prefs.unavailable'))}</span>`)}${onboarding?row(t('prefs.progress'),`<span>${esc(settingText(t,onboarding.step))} · ${t('prefs.version')} ${esc(onboarding.version)}</span>`):''}</section>
+   ${hasDeviceTools?`<section class="as-group"><h3>${t('prefs.dataAndSupport')}</h3>${row(t('prefs.dataOnThisDevice'),'',t('prefs.recoveryHint'),button(t('prefs.open'),`data-device-tools aria-label="${t('prefs.dataAndRecovery')}"`))}</section>`:''}`;
  }
- return `${embedded?'':`<header class="as-titlebar"><strong>${esc(t('nav.settings'))}</strong>${button(esc(t('settings.close')),`data-close-settings aria-label="${lang==='en'?'Close settings':esc(t('settings.close'))}"`)}</header>`}<div class="as-layout"><nav class="as-nav" aria-label="${esc(t('settings.sections'))}">${sections.map(([id,label])=>button(icon(sectionIcons[id],17)+esc(label),`id="as-nav-${id}" data-settings-section="${id}" aria-current="${id===section?'page':'false'}"`)).join('')}</nav><div class="as-panel"><header class="as-header"><h2 id="as-section-title" tabindex="-1">${esc(title)}</h2>${description[section]?`<p>${description[section]}</p>`:''}</header>${body}<p class="as-status ${messageKind==='error'?'as-error':''}" role="status" aria-live="polite" data-settings-status>${esc(message)}</p>${!loading&&loadError?button('Retry account details','data-settings-retry'):''}${deletionState?accountDeletionMarkup(deletionState):''}</div></div>`;
+ return `${embedded?'':`<header class="as-titlebar"><strong>${esc(t('nav.settings'))}</strong>${button(esc(t('settings.close')),`data-close-settings aria-label="${lang==='en'?'Close settings':esc(t('settings.close'))}"`)}</header>`}<div class="as-layout"><nav class="as-nav" aria-label="${esc(t('settings.sections'))}">${sections.map(([id,label])=>button(icon(sectionIcons[id],17)+esc(label),`id="as-nav-${id}" data-settings-section="${id}" aria-current="${id===section?'page':'false'}"`)).join('')}</nav><div class="as-panel"><header class="as-header"><h2 id="as-section-title" tabindex="-1">${esc(title)}</h2>${description[section]?`<p>${description[section]}</p>`:''}</header>${body}<p class="as-status ${messageKind==='error'?'as-error':''}" role="status" aria-live="polite" data-settings-status>${esc(settingText(t,message))}</p>${!loading&&loadError?button(t('prefs.retryAccountDetails'),'data-settings-retry'):''}${deletionState?accountDeletionMarkup(deletionState,t):''}</div></div>`;
 }

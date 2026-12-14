@@ -34,7 +34,7 @@ test('strict whole-envelope parsing rejects surrounding prose, unknown fields an
 test('ordinary replies pass through and explicit research still requires retrieval',async()=>{
  const {events}=await execute([final('A general answer',true)],{discover:async()=>({...catalog,tools:[],grounding:{needs_retrieval:false,no_evidence:true,reply_omitted_sources:0}})});
  assert.equal(events.find(event=>event.type==='message_end').message.content[0].text,'A general answer');
- const refused=await execute(Array(6).fill(final()),{discover:async()=>({...catalog,grounding:{...catalog.grounding,policy:'research'}})});assert.equal(refused.rpc.messages.length,6);assert.equal(refused.events.find(event=>event.type==='message_end').message.stopReason,'error');
+ const refused=await execute(Array(6).fill(final()),{discover:async()=>({...catalog,grounding:{...catalog.grounding,policy:'research'}})});assert.equal(refused.rpc.messages.length,4);assert.equal(refused.events.find(event=>event.type==='message_end').message.stopReason,'error');
 });
 test('verified setup metadata preserves a pending review reply without claiming note or execution evidence',async()=>{
  for(const noEvidence of [false,true]){
@@ -70,7 +70,7 @@ test('the bounded protocol retains inline source links inside final text without
  assert.ok(prompt.includes('[short label](#tormie-source/UUID/VERSION/COORDINATE)'));
  assert.match(prompt,/final.*text|text.*final/s);
  assert.match(prompt,/Native file, shell, web and vendor MCP tools are disabled/);
- assert.match(prompt,/Maximum six model rounds/);
+ assert.doesNotMatch(prompt,/Maximum six model rounds/);
  assert.equal(events.find(event=>event.type==='message_end').message.content[0].text,'Synthetic observation. '+citation);
 });
 
@@ -134,4 +134,15 @@ test('ACP renewals use discovery on older services and never bypass a rejected l
  await broker.discover();assert.deepEqual(await broker.validateLease(),{valid:true});
  await assert.rejects(broker.validateLease(),/revoked/);
  assert.deepEqual(calls,['discover','discover','check']);
+});
+
+test('remote reads continue past six rounds while the cursor advances',async()=>{
+ let reads=0;
+ const outputs=Array.from({length:15},(_,i)=>tool('tormie_notes_read',{offset:i}));
+ const {events}=await execute([...outputs,final()],{
+   discover:async()=>({...catalog,grounding:{needs_retrieval:false}}),
+   call:async()=>({result:{cursor:++reads}})
+ });
+ assert.equal(reads,15);
+ assert.equal(events.find(e=>e.type==='message_end').message.stopReason,'stop');
 });

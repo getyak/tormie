@@ -121,16 +121,13 @@ test('isolated inputs never resume ordinary DSH sessions',()=>{
     assert.equal(nativeConversation({...chat,...mode}),false);
 });
 
-test('goal review reserves a final parent request and never expands an exhausted budget',async()=>{
+test('goal review reuses identical material only after authorization',async()=>{
   const {newGoal,review}=await import('../../server/dsh-goals.mjs');
-  const goal=newGoal();
-  const tools={state:{model_turns:11},maxTurns:()=>12};
-  const options={goal,tools,authorize:()=>{}};
-  assert.match((await review(options)).error,/budget exhausted/);
-  assert.equal(goal.reviews.length,0);
-  tools.state.model_turns=1;
-  goal.reviews=[{status:'complete'},{status:'started'}];
-  assert.match((await review(options)).error,/budget exhausted/);
+  const {fingerprint}=await import('../../server/run-progress.mjs');
+  const goal=newGoal(),material='Synthetic draft';
+  goal.reviews=[{},{},{status:'complete',digest:fingerprint(material),findings:'verified'}];
+  const options={goal,material,authorize(){}};
+  assert.equal((await review(options)).findings,'verified');
   await assert.rejects(review({...options,authorize:()=>{throw Error('revoked');}}),/revoked/);
 });
 
@@ -147,9 +144,9 @@ test('public goal activity is bounded and does not disclose saved progress',asyn
   assert.equal(JSON.stringify(view).includes(privateData),false);
 });
 
-test('goal timeout renews on progress, still stops stalled and overlong attempts, and closes cleanly',async t=>{
+test('goal timeout renews on progress, only stops stalled attempts, and closes cleanly',async t=>{
   const {goalTimeout}=await import('../../server/dsh-goals.mjs');
-  const {GOAL_ATTEMPT_MS}=await import('../../server/dsh-runtime.mjs');
+  const formerDeadline=300000;
   t.mock.timers.enable({apis:['setTimeout']});
   const stalled=new AbortController(),busy=new AbortController(),done=new AbortController();
   const first=goalTimeout(stalled,45000),second=goalTimeout(busy,45000),third=goalTimeout(done,45000);
@@ -159,13 +156,13 @@ test('goal timeout renews on progress, still stops stalled and overlong attempts
   first.progress();second.progress();
   t.mock.timers.tick(30000);
   assert.equal(stalled.signal.aborted,false);
-  for(let elapsed=60000;elapsed<GOAL_ATTEMPT_MS;elapsed+=30000){
+  for(let elapsed=60000;elapsed<formerDeadline*4;elapsed+=30000){
     assert.equal(busy.signal.aborted,false);
     second.progress();
     t.mock.timers.tick(30000);
   }
   assert.equal(stalled.signal.reason,'timeout');
-  assert.equal(busy.signal.reason,'timeout');
+  assert.equal(busy.signal.aborted,false);
   assert.equal(done.signal.aborted,false);
   first.close();second.close();
 });

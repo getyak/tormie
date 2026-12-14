@@ -9,7 +9,7 @@ import { createApplication } from '../../server/http.mjs';
 import { createPreviewServer, closePreviewServer } from '../../scripts/serve.mjs';
 import { grantSyntheticProcessing } from '../helpers/privacy.mjs';
 
-test('Spaces in the live desktop shell files a bug, updates it from a note, and opens exact evidence', async t => {
+test('Library Projects in the live desktop shell files a bug, updates it from a note, and opens exact evidence', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'tormie-spaces-browser-'));
   const config = configuration({ TORMIE_DATA_DIR: directory, TORMIE_AI_PROVIDER: 'deepseek', DEEPSEEK_API_KEY: 'synthetic' });
   const fetchImpl = async (_url, options) => {
@@ -42,12 +42,22 @@ test('Spaces in the live desktop shell files a bug, updates it from a note, and 
   application.onboarding.save(user.id, { expected_version: guide.version, status: 'skipped', step: 'finish' }, 'synthetic-skip-guide');
 
   await page.goto(origin);
-  await page.locator('#sidebar-more-toggle').click();
-  await page.getByRole('menuitem',{name:'Spaces',exact:true}).click();
-  await page.getByText('New Space', { exact: true }).click();
-  await page.getByLabel('Space name').fill('Bug Inbox');
+  await page.locator('#sidebar-nav-library').click();
+  const search = page.getByRole('searchbox', { name: 'Search films, people, and books' });
+  await page.getByRole('button', { name: 'Books', exact: true }).click();
+  await page.getByText(/Include the book title/).waitFor();
+  await search.fill('Synthetic draft');
+  await page.getByRole('button',{name:'Projects',exact:true}).click();
+  assert.equal(await page.locator('[data-desktop-route="spaces"]').count(), 0);
+  assert.equal(await page.locator('#sidebar-nav-library').getAttribute('aria-current'), 'page');
+  await page.locator('.desktop-panels [data-library-action="back"]').click();
+  assert.equal(await search.inputValue(), 'Synthetic draft');
+  assert.equal(await page.getByRole('button', { name: 'Books', exact: true }).getAttribute('aria-pressed'), 'true');
+  await page.getByRole('button',{name:'Projects',exact:true}).click();
+  await page.getByText('New project', { exact: true }).click();
+  await page.getByLabel('Project name').fill('Bug Inbox');
   await page.getByLabel('Template').selectOption('bugs');
-  await page.getByRole('button', { name: 'Create Space' }).click();
+  await page.getByRole('button', { name: 'Create project' }).click();
   await page.getByRole('heading', { name: 'Bug Inbox' }).waitFor();
   await page.getByRole('button', { name: 'Report a bug' }).click();
   await page.getByLabel('Title', { exact: true }).fill('Save button clips titles');
@@ -69,8 +79,8 @@ test('Spaces in the live desktop shell files a bug, updates it from a note, and 
     throw new Error(error.message + '\n' + await page.locator('main').innerText());
   });
   assert.equal(saved.status(), 201, await saved.text());
-  await page.locator('#sidebar-more-toggle').click();
-  await page.getByRole('menuitem',{name:'Spaces',exact:true}).click();
+  await page.locator('#sidebar-nav-library').click();
+  await page.getByRole('button',{name:'Projects',exact:true}).click();
   await heading('Bug Inbox').waitFor();
   await page.getByText('Sources & history').click();
   await page.getByText('Tormie suggested To verify.', { exact: false }).waitFor();
@@ -81,9 +91,7 @@ test('Spaces in the live desktop shell files a bug, updates it from a note, and 
   await page.getByRole('button', { name: 'Close workspace', exact: true }).click();
   await heading('Bug Inbox').waitFor();
 
-  await page.reload();
-  await page.locator('#sidebar-more-toggle').click();
-  await page.getByRole('menuitem',{name:'Spaces',exact:true}).click();
+  await page.goto(origin + '/?view=spaces');
   await page.getByRole('region', { name: 'To verify', exact: true }).getByRole('heading', { name: 'Save button clips titles' }).waitFor();
   await page.setViewportSize({ width: 390, height: 820 });
   assert.equal(await page.locator('.desktop-panels').evaluate(node => node.scrollWidth <= node.clientWidth), true);

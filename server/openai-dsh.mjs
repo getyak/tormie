@@ -37,7 +37,7 @@ export function openAIRequest(body, route) {
     messages.push(...calls);
   }
   const request={model:route.model,input:messages,store:false,stream:true,
-    reasoning:{effort:route.reasoningEffort},max_output_tokens:route.maxOutput};
+    reasoning:{effort:route.reasoningEffort},max_output_tokens:Math.min(body.max_tokens || route.maxOutput,route.maxOutput)};
   if(body.tools?.length) {
     request.tools=body.tools.map(t=>({type:'function',name:t.name,description:t.description,parameters:t.input_schema,strict:false}));
     const choice=body.tool_choice;
@@ -72,14 +72,16 @@ export async function openAIStream(route, options, status) {
         stop_reason:null,stop_sequence:null,usage:{input_tokens:0,output_tokens:0}}});
       let calls;
       await readEvents(response,signal,event=>{
+        options.onProgress?.();
         if(event.type==='response.completed'){
           const result=event.response;
           if(result.status!=='completed'||!Array.isArray(result.output))invalid();
           Object.assign(usage,result.usage);
           calls=result.output.filter(item=>item.type==='function_call');
-          if(calls.length>32)invalid();
           return true;
         }
+        if(event.type==='response.incomplete' && event.response?.incomplete_details?.reason==='max_output_tokens')
+          throw failure('provider_output_limit','The model reached its output limit. The unfinished reply was saved.');
         if(['response.failed','response.incomplete','error'].includes(event.type))invalid();
         if(!['response.output_text.delta','response.refusal.delta'].includes(event.type))return;
         if(typeof event.delta!=='string')invalid();

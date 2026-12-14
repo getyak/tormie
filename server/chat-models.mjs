@@ -6,7 +6,7 @@ export function chatModels(env, ai) {
   const models = [
     {id:'gpt-6.2-sol', label:'OpenAI · GPT-6.2 Sol', model:'gpt-6.2-sol',
       protocol:'openai-responses', key, endpoint:'https://api.openai.com/v1/responses',
-      reasoningEffort:'low', contextWindow:1050000, maxOutput:128000},
+      reasoningEffort:'low', maxInput:922000, contextWindow:1050000, maxOutput:128000},
     {id:'deepseek', label:'DeepSeek · '+ai.model, model:ai.model, protocol:'anthropic'}
   ];
   const preferred = env.TORMIE_CHAT_DEFAULT || models[0].id;

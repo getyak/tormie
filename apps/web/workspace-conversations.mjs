@@ -401,8 +401,19 @@ export function createConversationWorkspace(options) {
     root.addEventListener('pointerdown',dismiss);
     root.addEventListener('focusin',dismiss);
   }
+  let reader;
+  function dismissReader(restore=true) {
+    if (!reader) return;
+    const {dialog,opener}=reader;
+    reader=null;
+    chat?.holdFocus(opener);
+    dialog.close();
+    dialog.remove();
+    if(restore)chat?.restoreFocus(opener);
+  }
   function closePanel({restore=true,toComposer=false}={}){
     ++panelRequest;
+    dismissReader(restore&&!toComposer);
     panel.replaceChildren();
     delete panel.dataset.resultOrigin;
     if (!cardPane && restore && toComposer) {
@@ -422,6 +433,7 @@ export function createConversationWorkspace(options) {
     }
   }
   function renderPanel(nodes, heading){
+    dismissReader(false);
     ++panelRequest;
     const fromNote=panel.dataset.resultOrigin==='notes';
     const back=button('Close details',()=>fromNote?options.onClose():closePanel());
@@ -445,25 +457,131 @@ export function createConversationWorkspace(options) {
     const selectedChat = chat;
     const isCurrent = () => activePanel === panelRequest && selectedChat === chat && selectedChat?.isShowingMain();
     if (!isCurrent()) return;
-    await selectedChat.draftNoteEdit(ref, { isCurrent });
+    try {
+      await selectedChat.draftNoteEdit(ref, { isCurrent });
+    } catch (error) {
+      if (!isCurrent()) return;
+      if (!reader) throw error;
+      const footer=reader.dialog.querySelector('footer');
+      footer.querySelector('[role=alert]')?.remove();
+      const notice=element('span',error.message);
+      notice.setAttribute('role','alert');
+      footer.prepend(notice);
+      return;
+    }
     if (isCurrent()) { status.textContent = ''; closePanel({ toComposer: true }); }
   }
-  async function sourceView(ref,back,opener=document.activeElement) {
+  function openReader(ref,opener,entries) {
+    const group=entries?.filter(item=>item.record_id&&Number.isSafeInteger(item.version)&&item.version>0);
+    const selected=group?.findIndex(item=>item.record_id===ref.record_id&&item.version===ref.version
+      &&item.coordinate===ref.coordinate&&item.quote===ref.quote)??-1;
+    const refs=selected<0?[ref]:group;
+    const dialog=element('dialog');
+    dialog.className='chat-source-reader';
+    dialog.setAttribute('aria-label','Source reader');
+    const header=element('header'), content=element('article'), footer=element('footer');
+    const list=element('nav'), count=element('span'), meta=element('div');
+    list.setAttribute('aria-label','Sources');
+    list.append(element('h2','Sources'));
+    function control(name,glyph,action){
+      const control=button('',action);
+      control.title=name;
+      control.setAttribute('aria-label',name);
+      control.innerHTML=icon(glyph,16);
+      return control;
+    }
+    let index=0;
+    const previous=control('Previous source','left',()=>select(index-1));
+    const next=control('Next source','right',()=>select(index+1));
+    const close=control('Close details','close',()=>closePanel());
+    close.autofocus=true;
+    meta.setAttribute('aria-live','polite');
+    header.append(meta);
+    if(refs.length>1){
+      header.append(previous,count,next);
+      dialog.append(list);
+    }
+    header.append(close);
+    content.tabIndex=0;
+    dialog.append(header,content,footer);
+    const rows=refs.map((item,i)=>{
+      const row=button('',()=>select(i));
+      const excerpt=item.quote?.trim()||item.assets?.[0]?.filename||
+        (item.coordinate==='derived_transcript'?'Derived transcript':'Original text');
+      row.append(element('small',String(i+1).padStart(2,'0')),element('span',excerpt.slice(0,180)));
+      list.append(row);
+      return row;
+    });
+    const token=serial;
+    async function select(i){
+      if(!refs[i]||!live(token)||reader?.dialog!==dialog)return;
+      index=i;
+      rows.forEach((row,n)=>row.setAttribute('aria-current',String(n===i)));
+      if(list.isConnected)rows[i].scrollIntoView({block:'nearest'});
+      previous.disabled=i===0;
+      next.disabled=i===refs.length-1;
+      count.textContent=(i+1)+' / '+refs.length;
+      meta.textContent='Source';
+      footer.replaceChildren();
+      content.textContent='Loading source…';
+      const active=++panelRequest;
+      try{
+        const {heading,body,actions,mark}=await sourceContent(refs[i],token);
+        if(active!==panelRequest||!live(token)||reader?.dialog!==dialog)return;
+        meta.replaceChildren(heading);
+        content.replaceChildren(body);
+        footer.append(...actions);
+        content.scrollTop=mark?mark.getBoundingClientRect().top-content.getBoundingClientRect().top+content.scrollTop-48:0;
+      }catch{
+        if(active!==panelRequest||!live(token)||reader?.dialog!==dialog)return;
+        content.replaceChildren(element('p','Couldn’t load this source.'),button('Try again',()=>select(i)));
+      }
+    }
+    dialog.oncancel=event=>{event.preventDefault();closePanel();};
+    dialog.onclick=event=>{
+      const bounds=dialog.getBoundingClientRect();
+      if(event.target===dialog&&(event.clientX<bounds.left||event.clientX>bounds.right||event.clientY<bounds.top||event.clientY>bounds.bottom))closePanel();
+    };
+    dialog.onkeydown=event=>{
+      if(event.isComposing||event.altKey||event.metaKey||event.ctrlKey||event.shiftKey)return;
+      if(event.key==='Escape'){
+        event.preventDefault();event.stopPropagation();closePanel();return;
+      }
+      if(event.key==='ArrowLeft'||event.key==='ArrowRight'){
+        event.preventDefault();
+        void select(index+(event.key==='ArrowLeft'?-1:1));
+      }
+    };
+    closePanel({restore:false});
+    reader={dialog,opener};
+    root.append(dialog);
+    dialog.showModal();
+    return select(Math.max(0,selected));
+  }
+  async function sourceView(ref,back,opener=document.activeElement,entries) {
+    if(chatPage&&!back)return openReader(ref,opener,entries);
     const ticket=++panelRequest, token=serial;
+    let result;
+    try{result=await sourceContent(ref,token);}
+    catch(error){if(ticket===panelRequest&&live(token))throw error;return;}
+    const {heading,body,actions,mark}=result;
+    if(ticket!==panelRequest||!live(token))return;
+    if(cardPane&&!panel.firstChild&&detail.contains(opener))panelOpener=opener;
+    renderPanel([body,...actions,...(back?[button('Back',back)]:[])],heading);
+    const scroller = mark?.closest('.discussion-inspection-body');
+    if (scroller) scroller.scrollTop += mark.getBoundingClientRect().top - scroller.getBoundingClientRect().top - 16;
+  }
+  async function sourceContent(ref,token) {
     let old,current;
     try{({saved:old,current}=await readSnapshot(ref,token));}
     catch(error){
-      if(ticket!==panelRequest||!live(token))return;
       if(error.status!==404 && error.code!=='not_found')throw error;
     }
     const checkHash = ref.source_hash && (options.capabilities?.exact_record_versions === true || ref.range_codepoints);
     const verified = !old || old.id === ref.record_id && old.version === ref.version
       && (!checkHash || await digest(JSON.stringify(old)) === ref.source_hash);
-    if(ticket!==panelRequest||!live(token))return;
-    if(cardPane&&!panel.firstChild&&detail.contains(opener))panelOpener=opener;
     if (!verified) {
-      showPanel(element('h3', 'Source · version ' + ref.version), element('p', 'This saved source no longer matches the citation.'));
-      return;
+      return {heading:element('h3','Source · version '+ref.version),body:element('p','This saved source no longer matches the citation.'),actions:[]};
     }
     const layer=ref.coordinate||(old&&coordinate(old));
     const text = layerText(old, layer);
@@ -471,7 +589,7 @@ export function createConversationWorkspace(options) {
     heading.className = 'discussion-source-heading';
     const label = element('small',layer==='derived_transcript'?'Derived transcript':'Original text');
     const title = element('h3','Source · version '+ref.version);
-    if (cardPane) {
+    if (cardPane || reader) {
       title.setAttribute('aria-label',title.textContent);
       title.setAttribute('aria-description',label.textContent);
       title.textContent = label.textContent;
@@ -481,7 +599,7 @@ export function createConversationWorkspace(options) {
     if (Number.isFinite(Date.parse(old?.captured_at))) {
       const time = element('time',new Date(old.captured_at).toLocaleDateString([], {year:'numeric',month:'short',day:'numeric'}));
       time.dateTime = old.captured_at;
-      if (cardPane) heading.append(time);
+      if (cardPane || reader) heading.append(time);
       else label.append(' · ',time);
     }
     const body = element('p');
@@ -498,9 +616,7 @@ export function createConversationWorkspace(options) {
         ...exact(ref), ...(ref.source_hash ? { source_hash: ref.source_hash } : {}), coordinate: layer, quote: text,
       })));
     }
-    renderPanel([body,...actions,...(back?[button('Back',back)]:[])],heading);
-    const scroller = mark?.closest('.discussion-inspection-body');
-    if (scroller) scroller.scrollTop += mark.getBoundingClientRect().top - scroller.getBoundingClientRect().top - 16;
+    return {heading,body,actions,mark};
   }
   async function reviewNoteEdit(message, opener) {
     const ticket = ++panelRequest;
@@ -1223,7 +1339,7 @@ export function createConversationWorkspace(options) {
     },headerActions:cardPane||composedHeader?headerTools:null,contextBar:cardPane?tools:null,onBack:cardPane?options.onClose:composedHeader?options.onBack:null,
       onBackToMain:chatPage&&target.kind&&!['daily','primary'].includes(target.kind)?()=>choose(null):null,
       getIdentity:()=>identityKey(workspaceIdentity(getIdentity()))===ownerKey?owner:null,
-      onOriginal:(source,opener)=>sourceView(source,null,opener),onInspect:inspectResult,onReviewContext:reviewChanged,onReviewNoteEdit:reviewNoteEdit,onReviewNoteTarget:reviewNoteTarget,onResolved:resolved});
+      onOriginal:(source,opener,entries)=>sourceView(source,null,opener,entries),onInspect:inspectResult,onReviewContext:reviewChanged,onReviewNoteEdit:reviewNoteEdit,onReviewNoteTarget:reviewNoteTarget,onResolved:resolved});
     // A daily conversation's nominal owner is not a request to replace this
     // device's retained next responder. Only an explicit Agent choice does that.
     const sharedDaily=sharedMain && !target.draftScope && !target.cardContext && !target.prepareTopic;

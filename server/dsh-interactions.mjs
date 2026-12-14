@@ -24,6 +24,7 @@ export class DshInteractions {
   view(row,session){
     if(row.status!=='running')return {};
     const input=row.input&&JSON.parse(row.input);
+    if(input?.activity?.question)return input.tool_session_hash===session?{todos:input.activity.todos,question:input.activity.question}:{};
     if(input?.goal)return input.tool_session_hash===session?{todos:input.goal.todos,question:input.goal.question}:{};
     const entry=this.waiting.get(row.id);
     return {todos:this.plans.get(row.id),question:entry?.session===session?entry?.batch:undefined};
@@ -40,13 +41,11 @@ export class DshInteractions {
     if(!questions || this.waiting.has(row.id))return {answers:[]};
     return new Promise(resolve=>{
       const finish=answers=>{
-        clearTimeout(timer);
         signal.removeEventListener('abort',skip);
         this.waiting.delete(row.id);
         resolve({answers});
       };
       const skip=()=>finish(questions.map(({id})=>({id,selected:[]})));
-      const timer=setTimeout(skip,60000);
       signal.addEventListener('abort',skip,{once:true});
       this.waiting.set(row.id,{session,batch:{id:randomUUID(),questions},finish,skip});
     });
@@ -54,12 +53,13 @@ export class DshInteractions {
 
   answer(row,session,body,service){
     const input=row.input&&JSON.parse(row.input);
-    if(input?.goal?.question && service && !row.lease){
-      const batch=input.goal.question;
+    const activity=input?.goal??input?.activity;
+    if(activity?.question && service && !row.lease){
+      const batch=activity.question;
       const finish=answers=>{
-        input.goal.answers.push({questions:batch.questions,answers});
-        delete input.goal.question;
-        record(input.goal,answers.length?'answered':'skipped');
+        activity.answers.push({questions:batch.questions,answers});
+        delete activity.question;
+        record(activity,answers.length?'answered':'skipped');
         transition(service,row,input,false);
       };
       return this.resolve(row,session,body,{batch,session:input.tool_session_hash,finish,skip:()=>finish([])});

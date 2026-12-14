@@ -185,7 +185,7 @@ test('Mac Notes uses one card frame in the feed, search, tags, editing and local
   assert.deepEqual(errors,[]);
 });
 
-test('Mac sidebar destinations follow dark appearance and Spaces keeps its columns together',async t=>{
+test('Mac sidebar destinations follow dark appearance and Library Projects keeps its columns together',async t=>{
   const {page,errors}=await fixture(t,webkit,{signedIn:true,desktop:true,native:true,openCapture:false,
     capabilities:{shared_library:true,spaces_panel:true,note_places:true}});
   await page.setViewportSize({width:1160,height:720});
@@ -198,8 +198,12 @@ test('Mac sidebar destinations follow dark appearance and Spaces keeps its colum
     'panels/field':{panel,items:[{id:'first',title:'Record the footbridge',sources:[],history:[],status:'working'}]},
   };
   for(const [path,json] of Object.entries(responses))await page.route('**/api/shared/'+path,route=>route.fulfill({json}));
-  for(const [route,selector] of [['library','.library-entity'],['places','.places-query'],['spaces','.panel-item']]){
-    await page.locator('#sidebar-nav-'+route).click();
+  for(const [route,selector] of [['library','.library-entity'],['places','.places-query'],['library','.panel-item']]){
+    if(route==='places'){
+      await page.locator('#sidebar-more-toggle').click();
+      await page.getByRole('menuitem',{name:'Places',exact:true}).click();
+    }else await page.locator('#sidebar-nav-library').click();
+    if(selector==='.panel-item')await page.getByRole('button',{name:'Projects',exact:true}).click();
     const surface=page.locator(selector).first();
     await surface.waitFor();
     assert.equal(await surface.evaluate(node=>getComputedStyle(node).colorScheme),'dark',route);

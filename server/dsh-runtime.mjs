@@ -1,3 +1,4 @@
+import {observeStep} from './run-progress.mjs';
 import {spawn} from 'node:child_process';
 import {randomUUID} from 'node:crypto';
 import {once} from 'node:events';
@@ -117,13 +118,11 @@ function workerTransport(child, signal, sessionID, setCompacting,onTodos){
   };
 }
 
-export const GOAL_ATTEMPT_MS = 300_000;
-
 /** One isolated SDK session. Tormie owns all provider requests and tool decisions. */
-export async function runDsh({runtime, context, model, tools, invoke, authorize, dispatch, signal, checkpoint, persist = false, maxTokens, maxRequests = 12, profile={}, goalAttempt=false}){
+export async function runDsh({runtime, context, model, tools, invoke, authorize, dispatch, signal, checkpoint, persist = false, maxTokens, maxRequests, profile={}}){
   const linux = process.platform === 'linux';
   if(!linux && process.platform!=='darwin')throw new Fault(503,'dsh_platform','The isolated DSH worker is unavailable on this platform.');
-  signal=AbortSignal.any([signal,AbortSignal.timeout(goalAttempt ? GOAL_ATTEMPT_MS : 120000)]);
+  signal.throwIfAborted();
   const [node,bin,artifact]=await Promise.all([realpath(runtime.node),realpath(runtime.bin),realpath(runtime.artifact)]);
   const manifest=JSON.parse(await readFile(join(dirname(dirname(bin)),'package.json'),'utf8'));
   if(manifest.name!=='@deepseek-ai/dsh' || manifest.version!==(runtime.version ?? DSH_VERSION))
@@ -132,7 +131,8 @@ export async function runDsh({runtime, context, model, tools, invoke, authorize,
   const brokerKey=randomUUID(), modelKey=randomUUID(), sessionID=checkpoint?.id ?? randomUUID();
   const sessions=join(directory,'sessions');
   let child, closed, requests=0, gatewayError, toolQueue=Promise.resolve();
-  let compacting=false,compactions=0,rejections=0;
+  let compacting=false;
+  const requestProgress={};
   const groups=nativeGroups(tools);
   const endpoints=new Map(groups.map(group=>['/mcp/'+group.serverName,group]));
   const resources=groups.some(group=>group.resources.length);
@@ -202,9 +202,9 @@ export async function runDsh({runtime, context, model, tools, invoke, authorize,
         throw protocolFailure();
       const {messages,system,tools:definitions,thinking,tool_choice}=body;
       const summary=compacting || body.max_tokens===summaryTokens;
-      if(summary)compactions++;
+      observeStep(requestProgress,[summary,messages,system]);
       requests++;
-      if(compactions>4 || requests-compactions-rejections>maxRequests)
+      if(maxRequests!==undefined && requests>maxRequests)
         throw new Fault(413,'tool_loop_limit','The DSH turn exceeded the model step limit.');
       const outbound={model,messages,system,tools:definitions,thinking,tool_choice,stream:true,max_tokens:summary?summaryTokens:maxTokens};
       authorize();
@@ -212,7 +212,6 @@ export async function runDsh({runtime, context, model, tools, invoke, authorize,
       try{signal.throwIfAborted();authorize();}
       catch(error){await upstream.body?.cancel().catch(()=>{});throw error;}
       if ([400,413].includes(upstream.status)) {
-        if(!summary && rejections<2)rejections++;
         response.writeHead(upstream.status,{'content-type':'application/json'}).end(await upstream.text());
         return;
       }

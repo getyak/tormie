@@ -4,9 +4,9 @@ import { organizationLabel } from './library-status.mjs';
 import { identityKey, workspaceIdentity } from './workspace-drafts.mjs';
 
 const kinds = {
-  film: { plural: 'Films', singular: 'Film', icon: 'film', empty: 'No films yet.' },
-  person: { plural: 'People', singular: 'Person', icon: 'person', empty: 'No people yet.' },
-  book: { plural: 'Books', singular: 'Book', icon: 'book', empty: 'No books yet.' }
+  film: { plural: 'Films', singular: 'Film', icon: 'film', empty: 'No films yet.', hint: 'Write about a film you watched. Include its title and what stood out.' },
+  person: { plural: 'People', singular: 'Person', icon: 'person', empty: 'No people yet.', hint: 'Mention someone by name in a note and record what you want to remember.' },
+  book: { plural: 'Books', singular: 'Book', icon: 'book', empty: 'No books yet.', hint: 'Include the book title in a reading note so you can find your thoughts together.' }
 };
 const entryKinds = { 'film.watch': 'Film watched', 'person.observation': 'About a person', 'book.reading': 'Reading note' };
 const evidenceKinds = { observation: 'Observation', self_report: 'Self-reported', direct_experience: 'Direct experience' };
@@ -43,7 +43,7 @@ function appendPage(previous, response) {
   return { ...response, entities: unique(previous.entities, response.entities), entries: unique(previous.entries, response.entries) };
 }
 
-export function createDesktopLibrary({ root, getIdentity, request, readLocal, share, onOriginal, onSettings, onNotes, onChanged }) {
+export function createDesktopLibrary({ root, projects, collectionsAvailable = () => true, getIdentity, request, readLocal, share, onOriginal, onSettings, onNotes, onChanged }) {
   const identity = workspaceIdentity(getIdentity()), owner = identityKey(identity);
   const current = () => !disposed && owner === identityKey(workspaceIdentity(getIdentity()));
   const events = new AbortController();
@@ -59,6 +59,7 @@ export function createDesktopLibrary({ root, getIdentity, request, readLocal, sh
     if (remember && view) stack.push(view);
     flight?.abort();
     clearTimeout(pollTimer);
+    if (view?.kind === 'projects') projects.close();
     view = next;
     if (view.cached) {
       view.cached = false;
@@ -72,16 +73,28 @@ export function createDesktopLibrary({ root, getIdentity, request, readLocal, sh
     edit = null;
     mutation = null;
     root.scrollTop = 0;
+    if (view.kind === 'projects') {
+      root.removeAttribute('aria-busy');
+      root.replaceChildren(projects.root);
+      projects.root.querySelector('[data-library-action="back"]').hidden = !stack.length;
+      projects.open();
+      projects.root.querySelector('h1').focus({ preventScroll: true });
+      return;
+    }
     if (view.kind === 'entry' || view.data) render();
     if (view.kind !== 'entry' && (!view.data || view.kind === 'record')) void load({ quiet: !!view.data });
     root.querySelector('h1')?.focus({ preventScroll: true });
   }
 
-  function open({ record, changeID } = {}) {
+  function open({ record, changeID, showProjects } = {}) {
+    close();
     active = true;
     view = null;
     stack = [];
-    if (record && sourceIsExact({ record_id: record.id, version: record.version })) {
+    if ((showProjects || !collectionsAvailable()) && projects?.available()) {
+      if (collectionsAvailable()) stack.push({ kind: 'browse', query: '', type: '' });
+      show({ kind: 'projects' }, { remember: false });
+    } else if (record && sourceIsExact({ record_id: record.id, version: record.version })) {
       show({ kind: 'record', record }, { remember: false });
     } else if (UUID.test(changeID || '')) {
       stack.push({ kind: 'browse', query: '', type: '' });
@@ -92,6 +105,7 @@ export function createDesktopLibrary({ root, getIdentity, request, readLocal, sh
   }
 
   function close() {
+    if (view?.kind === 'projects') projects.close();
     active = false;
     flight?.abort();
     clearTimeout(pollTimer);
@@ -200,7 +214,9 @@ export function createDesktopLibrary({ root, getIdentity, request, readLocal, sh
     const scope = [['', 'All'], ...Object.entries(kinds).map(([key, value]) => [key, value.plural])];
     return `${title('Library', button('Settings', 'settings', 'class="library-settings" aria-label="Library settings"', 'settings'))}
       <form class="library-search" data-library-search>${icon('search', 18)}<input aria-label="Search films, people, and books" type="search" name="query" maxlength="200" placeholder="Search films, people, and books" value="${esc(view.query)}"><button type="submit">Search</button>${view.query?button('Clear', 'clear-search', 'aria-label="Clear Library search"'):''}</form>
-      <div class="library-filters" role="group" aria-label="Library collections">${scope.map(([value, label]) => button(label, 'filter', `data-id="${value}" aria-pressed="${view.type === value}"`)).join('')}</div>`;
+      <div class="library-filters" role="group" aria-label="Library collections">${scope.map(([value, label]) => button(label, 'filter', `data-id="${value}" aria-pressed="${view.type === value}"`)).join('')}
+        ${projects?.available() ? button('Projects', 'projects', 'class="library-projects"', 'right') : ''}
+      </div>`;
   }
 
   function browseResults() {
@@ -208,10 +224,11 @@ export function createDesktopLibrary({ root, getIdentity, request, readLocal, sh
     const collection=view.type?kinds[view.type]?.plural.toLowerCase():'results';
     const emptyTitle = view.cached
       ? (view.query ? 'No matching entries on this Mac' : 'No entries saved on this Mac')
-      : (view.query ? 'No matching '+collection : (kinds[view.type]?.empty || 'Your Library is empty.'));
+      : (view.query ? 'No matching '+collection : (kinds[view.type]?.empty || 'No entries yet.'));
+    const hint = kinds[view.type]?.hint || 'Write a note about a film, a person, or a book.';
     const emptyDetail = view.cached
       ? (view.query ? 'Only entries downloaded to this Mac were searched.' : 'Your account may have more entries.')
-      : (view.query ? 'Nothing matched “'+esc(view.query)+'”. Try another name or clear your search.' : 'New notes about films, people, and books can appear here after they’re saved.');
+      : (view.query ? 'Nothing matched “'+esc(view.query)+'”. Try another name or clear your search.' : esc(hint) + ' With Library organization on, new notes can appear here.');
     return `${localStatus()}
       ${entities.length ? '<div class="library-entities" aria-label="Collections">' + entities.map(entityButton).join('') + '</div>' : ''}
       ${entryRows(entries, { heading: view.query ? 'Matching entries' : 'Recent entries' })}
@@ -431,12 +448,24 @@ export function createDesktopLibrary({ root, getIdentity, request, readLocal, sh
     if (!control || !current() || !active || busy) return;
     const id = control.dataset.id;
     switch (control.dataset.libraryAction) {
+      case 'projects':
+        if (projects?.available()) {
+          view.searchDraft = root.querySelector('[data-library-search] input').value;
+          show({ kind: 'projects' });
+        }
+        return;
       case 'notes': return onNotes();
       case 'settings': return onSettings();
       case 'back': {
         const previous = stack.pop();
         if (!previous) return onNotes();
-        return show(previous, { remember: false });
+        show(previous, { remember: false });
+        if (previous.searchDraft !== undefined) {
+          root.querySelector('[data-library-search] input').value = previous.searchDraft;
+          delete previous.searchDraft;
+          root.querySelector('[data-library-action="projects"]')?.focus();
+        }
+        return;
       }
       case 'clear-search': {
         const input=root.querySelector('[data-library-search] input');
@@ -521,5 +550,5 @@ export function createDesktopLibrary({ root, getIdentity, request, readLocal, sh
   function refresh() {
     if (active && !flight && !busy && !view?.paged && ['browse', 'entity'].includes(view?.kind)) void load({quiet:!!view.data,remoteOnly:!!view.data});
   }
-  return { open, close, refresh, dispose() { close(); disposed = true; events.abort(); root.replaceChildren(); } };
+  return { open, close, refresh, dispose() { close(); disposed = true; projects?.dispose(); events.abort(); root.replaceChildren(); } };
 }

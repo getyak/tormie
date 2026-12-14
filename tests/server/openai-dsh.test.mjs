@@ -36,3 +36,13 @@ test('Sol overflow requests DSH compaction and hides upstream details',async()=>
   assert.equal(result.status,400);
   assert.equal((await result.json()).error.message,'maximum context length exceeded');
 });
+
+test('Sol forwards more than 32 calls and respects the requested generation budget',async()=>{
+ const output=Array.from({length:40},(_,i)=>({type:'function_call',call_id:'c'+i,name:'lookup',arguments:JSON.stringify({i})}));
+ const completed={type:'response.completed',response:{status:'completed',output,usage:{}}};
+ const response=await dispatch(new Response('data: '+JSON.stringify(completed)+'\n\n'));
+ const stream=await response.text();
+ assert.equal((stream.match(/"type":"tool_use"/g)||[]).length,40);
+ assert.equal(openAIRequest({...body,max_tokens:768},route).max_output_tokens,768);
+ assert.equal(openAIRequest({...body,max_tokens:200000},route).max_output_tokens,128000);
+});

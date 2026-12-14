@@ -1,3 +1,4 @@
+import {isStopReplyCommand} from '../../web/workspace-chat-tools.mjs';
 import {createMovingDay} from '../web/moving-day.mjs';
 import {createReinstallPanel} from '../web/moving-day-settings.mjs';
 import {createChatKeyboard} from '../../web/chat-keyboard.mjs';
@@ -26,7 +27,7 @@ function surface(search = '') {
   const document = { documentElement:{classList:{toggle(){}}}, addEventListener(name,fn){events.set(name,fn);},
     querySelector(selector){return selector==='#app'?root:selector==='#overlay'?overlay:selector==='#toast'?toast:selector==='#sidebar-more-menu'?null:elements.find(element=>'#'+element.id===selector)||save;}, querySelectorAll(){return [];} };
   const window = { addEventListener(){} };
-  const context = vm.createContext({createMovingDay,createReinstallPanel,createChatKeyboard,cardInsightTarget,...desktopView,...insightSources,createCardCitations:()=>({reset(){},reconcile(){}}),createRecordTrash:()=>({reset(){}}),voiceRecordMarkup,document,window,createTagNavigation,createCaptureEditor,createInlineCardEditor:()=>({attach(){},beforeRender(){},reset(){},isEditing(){return false;},orphan(){return null;}}),createDiscussionLayout:()=>({attach(){},reset(){}}),createSidebarLayout:()=>({attach(){},reset(){},dismiss(){},toggle(){}}),createCaptureLayout:()=>({attach(){},reset(){}}),createCardMenu:()=>({close(){}}),recordLink:()=>'',createMacWorkspaceHost:()=>({keepWritingDraft:async()=>{},prepareBoundary:async()=>{},dispose:async()=>{}}),...mentions,agentReadiness,workCard,workIdentity,sourceSnapshot,workSources,localConnection,crypto:{randomUUID},location:{search,pathname:'/',hash:''},history:{replaceState(...args){historyWrites.push(args[2]);}},URLSearchParams,Map,Set,structuredClone,markdown,icon:()=>'',console,setTimeout,clearTimeout,cancelAnimationFrame:id=>{if(id>0&&id<=frames.length)frames[id-1]=()=>{};},requestAnimationFrame:fn=>frames.push(fn)});
+  const context = vm.createContext({isStopReplyCommand,createMovingDay,createReinstallPanel,createChatKeyboard,cardInsightTarget,...desktopView,...insightSources,createCardCitations:()=>({reset(){},reconcile(){}}),createRecordTrash:()=>({reset(){}}),voiceRecordMarkup,document,window,createTagNavigation,createCaptureEditor,createInlineCardEditor:()=>({attach(){},beforeRender(){},reset(){},isEditing(){return false;},orphan(){return null;}}),createDiscussionLayout:()=>({attach(){},reset(){}}),createSidebarLayout:()=>({attach(){},reset(){},dismiss(){},toggle(){}}),createCaptureLayout:()=>({attach(){},reset(){}}),createCardMenu:()=>({close(){}}),recordLink:()=>'',createMacWorkspaceHost:()=>({keepWritingDraft:async()=>{},prepareBoundary:async()=>{},dispose:async()=>{}}),...mentions,agentReadiness,workCard,workIdentity,sourceSnapshot,workSources,localConnection,crypto:{randomUUID},location:{search,pathname:'/',hash:''},history:{replaceState(...args){historyWrites.push(args[2]);}},URLSearchParams,Map,Set,structuredClone,markdown,icon:()=>'',console,setTimeout,clearTimeout,cancelAnimationFrame:id=>{if(id>0&&id<=frames.length)frames[id-1]=()=>{};},requestAnimationFrame:fn=>frames.push(fn)});
   let source=readFileSync(new URL('../web/app.mjs',import.meta.url),'utf8').replace(/^import .+;\n/gm,'');
   source=source.slice(0,source.lastIndexOf('\nrender();\ntry { const bootstrap'));
   vm.runInContext(source,context);
@@ -112,7 +113,7 @@ test('a delayed save acknowledgement retains text written after submission',asyn
   f.get('api=(path,input)=>globalThis.pendingSave(path,input)');
   f.get('globalThis').pendingSave=(path,input)=>{payload=input;return new Promise(done=>{resolve=done;});};
   const control={dataset:{action:'save-record'}};
-  const pending=f.events.get('click')({target:{isConnected:true,closest:()=>control}});
+  const pending=f.events.get('click')({target:{isConnected:true,closest:selector=>selector==='[data-action]'?control:null}});
   app.capture='Submitted thought and a newer idea';
   resolve({state:owner('account:a'),recordId:'new'}); await pending;
   assert.equal(payload.text,'Submitted thought');
@@ -183,7 +184,7 @@ test('a filtered list identifies itself and offers a clear path back to the full
 
 const testAgents=()=>[{id:'tormie',name:'Tormie',kind:'tormie',enabled:true,accountSetup:{status:'ready'}},{id:'pi-reading',name:'Pi',kind:'pi',enabled:true}];
 function mentionSurface(){const f=surface(),app=f.get('app');app.state=owner('account:a');app.state.agents=testAgents();app.state.host.connected=true;app.recipient='none';f.get('render=()=>{};refreshView=async()=>{};toast=()=>{};');return {...f,app};}
-function click(f,action,extra={}){const control={dataset:{action,...extra}};return f.events.get('click')({target:{isConnected:true,closest:()=>control}});}
+function click(f,action,extra={}){const control={dataset:{action,...extra}};return f.events.get('click')({target:{isConnected:true,closest:selector=>selector==='[data-action]'?control:null}});}
 
 test('an authored picker selection freezes an owned ID and exact range without sending',()=>{
  const f=mentionSurface();let sent=0;f.get('globalThis').sent=()=>{sent++;};f.get('api=()=>sent()');

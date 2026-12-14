@@ -58,3 +58,31 @@ Example: current “I focus better outside”. X “I finished my essay in the p
 从具体经历写起，保留作者的犹豫和前后变化。材料没有交代的动机、场景和对话一律不补。主旨不明时先问一个问题。短文控制在三段以内。逐句核对事实，把来源编号单独放在文末。`)
   ]
 })];
+
+// Synthetic previews are display-only. They never become package instructions.
+export const skillExamples = new Map([
+  ['Decision Journal', [
+    'May 1 · Move planning to Monday. I expect fewer midweek changes.\nMay 31 · We still changed the plan every Wednesday.',
+    'Prediction missed. Moving the meeting left the weekly changes in place. Check when new requests arrive before changing the schedule again.'
+  ]],
+  ['Enrich Note', [
+    'I focus better when I write outside.\nA · I finished my essay in the park.\nB · The park closes at eight.',
+    'A · “I finished my essay in the park.”\nThis gives you a concrete example of finishing a task outdoors.'
+  ]],
+  ['Audio to Action', [
+    '02:14 · Mei said, “I’ll send the draft by Friday. Has anyone booked the room?”',
+    'Mei · Send the draft by Friday. “I’ll send the draft by Friday.” (02:14)\nOpen question · Has anyone booked the room?'
+  ]],
+  ['Transcript Polisher', [
+    'Um, we met on Tuesday, Tuesday morning. I think Lee was there.',
+    'We met on Tuesday morning. I think Lee was there.'
+  ]],
+  ['Clarity', [
+    'I wanted to let you know that the three people I talked to all had some trouble finding the export button.',
+    'All three people I spoke with had trouble finding the export button.'
+  ]],
+  ['Writer', [
+    '周一想搬家。周三看了两套房。周五又续了一年租。',
+    '周一我还在想，得搬家了。周三去看了两套房。到了周五，我又把现在的房子续租了一年。'
+  ]]
+]);

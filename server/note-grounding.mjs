@@ -90,7 +90,6 @@ export function prepareGroundedReply({store,user,input,text,cardTools,connection
   const located=ref.range_codepoints!==undefined, oldLocated=old?.range_codepoints!==undefined;
   if(!old||(located&&!oldLocated)||(located===oldLocated&&ref.quote.length>old.quote.length))unique.set(key(ref),ref);
  }
- if(unique.size>100)fail(413,'note_evidence_limit','This answer reached its source budget. Narrow the question.');
  const validated=[];
  for(const ref of unique.values()){
   const checked=store.validateSources(user,[ref],{includeInspectedRange:true})[0];

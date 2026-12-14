@@ -23,7 +23,7 @@ export function contextAllows(context,sources=[],history=[]) {
 }
 export function mergeCapabilityEvidence(input,addition={}){
  const previous=input.capability_evidence||{},result={};
- for(const kind of ['skills','tools','sources']){result[kind]=unique([...(previous[kind]||[]),...(addition?.[kind]||[])]);if(result[kind].length>256)fail(413,'capability_evidence_limit','This reply reached its capability provenance budget. Start a fresh bounded request.');}
+ for(const kind of ['skills','tools','sources']){result[kind]=unique([...(previous[kind]||[]),...(addition?.[kind]||[])]);if(kind==='sources'&&result[kind].length>256)fail(413,'capability_evidence_limit','This reply reached its capability provenance budget. Start a fresh bounded request.');}
  input.capability_evidence=result;return result;
 }
 export function libraryRequests(input) {

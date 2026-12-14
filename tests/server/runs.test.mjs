@@ -10,7 +10,7 @@ import { readSse } from '../../server/model-transport.mjs';
 
 const delay = ms => new Promise(done => setTimeout(done, ms));
 async function until(predicate) {
-  for (let n = 0; n < 250; n++) { const result = predicate(); if (result) return result; await delay(5); }
+  for (let n = 0; n < 1200; n++) { const result = predicate(); if (result) return result; await delay(5); }
   throw new Error('Synthetic run did not reach its expected state.');
 }
 function fixture(t, fetchImpl, settings = {}) {
@@ -52,12 +52,12 @@ test('durable acknowledgement precedes streaming and completion publishes one so
   assert.equal(messages.filter(m => m.role === 'assistant').length, 1);
   assert.equal(messages.find(m => m.id === completed.message_id).sources[0].version, 1);
 });
-test('malformed streams fail safely and network retries are bounded to two attempts', async t => {
+test('malformed streams fail safely and a sustained network outage backs off before pausing', async t => {
   let calls = 0;
   const f = fixture(t, async () => { calls++; throw new Error('synthetic-secret-not-for-logs PRIVATE_PROMPT'); });
   const run = f.enqueue(); f.service.start();
   const failed = await until(() => { const r = f.service.get(f.user.id, run.id); return r.status === 'failed' && r; });
-  assert.equal(calls, 2); assert.equal(failed.attempt, 2);
+  assert.equal(calls, 4); assert.equal(failed.metrics.consecutive_failures, 4);
   assert.ok(!JSON.stringify(failed).includes('PRIVATE_PROMPT'));
   const bad = fixture(t, async () => streamResponse(['data: malformed synthetic PRIVATE_PROMPT\n\n']));
   const broken = bad.enqueue(); bad.service.start();
@@ -69,7 +69,7 @@ test('timeouts terminate providers that ignore abort signals', async t => {
   const f = fixture(t, async () => new Promise(() => {}), { timeout_ms: 25 });
   const run = f.enqueue(); f.service.start();
   const failed = await until(() => { const r = f.service.get(f.user.id, run.id); return r.status === 'failed' && r; });
-  assert.equal(failed.error.code, 'provider_timeout'); assert.equal(failed.attempt, 2);
+  assert.equal(failed.error.code, 'provider_timeout'); assert.equal(failed.attempt, 4);
 });
 test('owner-scoped cancellation aborts leases and prevents late publication', async t => {
   let release;
@@ -100,14 +100,15 @@ test('frozen source edits retain the cited version, but deletion forbids a late 
   assert.equal(f.service.get(f.user.id, second.id).error.code, 'source_unavailable');
   assert.equal(f.store.listMessages(f.user.id, {}).messages.filter(m => m.role === 'assistant').length, 1);
 });
-test('restart conservatively resumes one interrupted attempt and never exceeds two attempts', async t => {
+test('restart resumes interrupted work beyond the former attempt limit', async t => {
   const f = fixture(t, async () => new Response(JSON.stringify({ choices: [{ message: { content: 'Recovered synthetic reply.' }, finish_reason: 'stop' }] }), { headers: { 'Content-Type': 'application/json' } }));
   const first = f.enqueue(); const exhausted = f.enqueue('Exhausted synthetic retry.');
   f.store.db.prepare("UPDATE runs SET status='running',attempt=?,lease=? WHERE id=?").run(1, 'stale-first-lease', first.id);
   f.store.db.prepare("UPDATE runs SET status='running',attempt=?,lease=? WHERE id=?").run(2, 'stale-second-lease', exhausted.id);
   f.service.start(); await until(() => f.service.get(f.user.id, first.id).status === 'complete');
   assert.equal(f.service.get(f.user.id, first.id).attempt, 2);
-  assert.equal(f.service.get(f.user.id, exhausted.id).status, 'failed');
+  await until(()=>f.service.get(f.user.id,exhausted.id).status==='complete');
+  assert.equal(f.service.get(f.user.id,exhausted.id).attempt,3);
 });
 test('feedback freezes its original source, skips AI when unavailable and never creates a user message', async t => {
   const f = fixture(t, async () => new Response(JSON.stringify({ choices: [{ message: { content: 'Brief synthetic feedback.' } }] }), { headers: { 'Content-Type': 'application/json' } }));
@@ -343,4 +344,28 @@ test('streaming accepts an absent reasoning delta represented by null while pres
  const response=value=>streamResponse(['data: '+JSON.stringify({choices:[{delta:{reasoning_content:value,content:'Synthetic visible reply.'},finish_reason:'stop'}]})+'\n\ndata: [DONE]\n\n']);
  let text='';await readSse(response(null),new AbortController().signal,value=>{text+=value;},{});assert.equal(text,'Synthetic visible reply.');
  await assert.rejects(readSse(response(42),new AbortController().signal,()=>{},{}),error=>error.code==='provider_protocol');
+});
+
+test('streaming renews inactivity and preserves an interrupted draft during backoff',async t=>{
+ let calls=0;
+ const f=fixture(t,async()=>{
+   if(++calls===1)return new Response(new ReadableStream({start(c){c.enqueue(new TextEncoder().encode(delta('Unfinished synthetic text')));}}),{headers:{'Content-Type':'text/event-stream'}});
+   return streamResponse([...Array(10).fill(delta('hello ')),stop],{wait:30});
+ },{timeout_ms:150});
+ const run=f.enqueue();f.service.start();
+ const read=()=>f.service.get(f.user.id,run.id);
+ await until(()=>read().metrics.retry_at);
+ assert.equal(read().partial_text,'Unfinished synthetic text');
+ await until(()=>read().status==='complete');
+ assert.equal(read().partial_text.trim(),'hello '.repeat(10).trim());
+ assert.equal(calls,2);
+});
+
+test('a long Unicode model reply fits both streaming and committed messages',async t=>{
+ const text='中文🌱'.repeat(30000);
+ const f=fixture(t,async()=>streamResponse([delta(text),stop]));
+ const run=f.enqueue();f.service.start();
+ await until(()=>f.service.get(f.user.id,run.id).status==='complete');
+ assert.equal(f.store.listMessages(f.user.id,{}).messages.find(m=>m.role==='assistant').text,text);
+ assert.throws(()=>f.store.insertMessage(f.user.id,{text}),{code:'invalid_message'});
 });

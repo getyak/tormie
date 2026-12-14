@@ -125,3 +125,10 @@ export function mountLanguage(root,host,current,signal,refreshCapture){
  signal.addEventListener('abort',()=>{if(prior===null)root.removeAttribute('lang');else root.lang=prior;},{once:true});
  update();
 }
+
+// Match independently supplied service and device labels exactly.
+const settingKeys=new Map(Object.entries(catalog).filter(([key])=>key.startsWith('prefs.')).map(([key,row])=>[row[0],key]));
+export function settingText(t,value){
+ const key=settingKeys.get(value);
+ return key&&!value.includes('{')?t(key):value;
+}

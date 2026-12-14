@@ -148,6 +148,7 @@ function replyFailure(run){
     case 'provider_output_limit': return 'The reply exceeded the output limit. Try a narrower question.';
     case 'tool_outcome_uncertain': return 'The tool did not confirm the result. Check what changed before trying again.';
     case 'tool_evidence_withheld': return 'Access to the tool result changed. The result cannot be shown.';
+    case 'tool_no_progress': return 'Repeated steps produced no new results. The task stopped.';
     case 'tool_loop_limit': return 'The task reached its tool limit before it could finish.';
     case 'conversation_evidence_changed': return 'A source changed while the reply was being written. Review the sources before trying again.';
     case 'context_budget': case 'context_too_large': return 'This conversation is too long for the model. Start a new chat or select fewer notes.';
@@ -255,7 +256,7 @@ export function createAccountConversation({ root, request, openExternal, agentBr
       return citationFromHref(anchor.getAttribute('href'), sourcesFor(message, run));
     },
     loadSource: (source, { signal }) => readCitationSource((path, options) => call(path, options), source, { signal }),
-    onOpenSource: (source,anchor) => { if (current()) { const owner=copy(bound),token=epoch;Promise.resolve().then(()=>{if(current(owner,token))return onOriginal({ ...copy(source), identity: owner },anchor);}).catch(error => { if (current(owner,token)) announce(error.message, true); }); } }
+    onOpenSource: (source,anchor,entries) => { if (current()) { const owner=copy(bound),token=epoch;Promise.resolve().then(()=>{if(current(owner,token))return onOriginal({ ...copy(source), identity: owner },anchor,entries);}).catch(error => { if (current(owner,token)) announce(error.message, true); }); } }
   });
   const capability = name => typeof capabilities === 'function' ? capabilities()?.[name] : capabilities[name];
   const pinnedDrafts = owner => drafts.forIdentity?.(owner) || drafts;
@@ -1084,7 +1085,7 @@ export function createAccountConversation({ root, request, openExternal, agentBr
   function renderSources(container, sources, memory = false) {
     const trigger = citations.sourceTrigger(sources, {
       ...(memory ? { heading: 'Memory evidence', label: 'Memory evidence' } : {}),
-      renderAttachment,
+      renderAttachment, directRead: chatPage && !memory,
     });
     if (trigger) container.append(trigger);
   }
@@ -1207,7 +1208,10 @@ export function createAccountConversation({ root, request, openExternal, agentBr
       if(run && !run.progressPaused)progress=tools?.progressLabel(run.id)||'';
       if(run && !run.progressPaused && run.status!=='awaiting_approval' && !progress){
         motion='thinking';
-        label=run.partial_text ? 'Replying…' : run.status==='waiting_for_agent' ? 'Waiting for agent…' : 'Thinking…';
+        const coverage=run.analysis_coverage;
+        label=run.question?'Waiting for your answer':run.status==='pending'&&run.metrics?.retry_at?'Reconnecting…':
+          coverage?.complete?'Preparing your answer…':coverage?('Reading notes · '+coverage.inspected_records+' / '+coverage.matched_records):
+          run.partial_text ? 'Replying…' : run.status==='waiting_for_agent' ? 'Waiting for agent…' : 'Thinking…';
       }else if(pending && navigator.onLine!==false){
         motion='sending';
         label='Sending…';
@@ -1899,7 +1903,10 @@ export function createAccountConversation({ root, request, openExternal, agentBr
         else row.append(node('small',status));
       }
       const body=node('div',undefined,'message-body');body.innerHTML=markdown(run.partial_text||'',{sources:sourcesFor(null,run)});
-      if(run.partial_text)row.append(body);
+      if(run.partial_text){
+        if(run.status==='failed'||run.metrics?.retry_at)row.append(node('small','Unfinished reply'));
+        row.append(body);
+      }
       renderSources(row,run.memory_sources,true);
       if(!separateStatus && !target?.researchHistory && capability('conversation_run_retry')===true && terminalReply(run)&&run.can_retry){
         const action='retry';

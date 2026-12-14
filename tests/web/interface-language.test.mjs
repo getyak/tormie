@@ -53,3 +53,51 @@ test('share counts use the selected language without changing calendar facts or 
  assert.equal(shareMetadata(doc,{language:'zh-Hans',showsCount:true}),'1 条消息');
  assert.equal(doc.blocks[0].text,'東京');
 });
+
+test('settings translate permissions, live edits and device controls without changing provider data',async t=>{
+ const {page}=await settingsFixture(t,chromium,{device:true,privacy:true});
+ await page.evaluate(()=>{
+  Object.assign(window.privacyValue.disclosure.ai,{
+   image_tools:true,provider:'OpenAI and DeepSeek',description:'Synthetic updated disclosure <new>',
+   chat_models:[{id:'synthetic',label:'Synthetic model'}]
+  });
+ });
+ for(const [lang,model,save,dirty,account,password] of [
+  ['zh-Hans','对话模型','保存权限','更改尚未保存','登录方式','密码'],
+  ['zh-Hant','對話模型','儲存權限','變更尚未儲存','登入方式','密碼'],
+  ['ja','チャットモデル','権限を保存','未保存の変更があります','ログイン方法','パスワード'],
+  ['en','Chat model','Save permissions','Unsaved changes','Sign-in methods','Password']
+ ]){
+  await page.locator('#as-nav-general').click();
+  await page.locator('#as-interface-language').selectOption(lang);
+  await page.locator('#as-nav-privacy').click();
+  await page.locator('#as-chat-model').waitFor();
+  assert.equal(await page.locator('label[for="as-chat-model"]').innerText(),model);
+  assert.equal(await page.locator('#as-chat-model').inputValue(),'synthetic');
+  assert.equal(await page.locator('[data-privacy-form] button[type=submit]').innerText(),save);
+  assert.match(await page.locator('.as-disclosure').textContent(),/Synthetic updated disclosure <new>/);
+  await page.locator('#as-permission-ai').evaluate(input=>{
+   input.checked=true;
+   input.dispatchEvent(new Event('change',{bubbles:true}));
+  });
+  assert.equal(await page.locator('[data-privacy-dirty]').innerText(),dirty);
+  await page.locator('#as-nav-account').click();
+  assert.ok((await page.locator('.as-panel').innerText()).includes(account));
+  await page.locator('#as-nav-security').click();
+  assert.equal(await page.locator('.as-group h3').first().innerText(),password);
+ }
+});
+
+test('current and legacy service disclosures have complete translations',async()=>{
+ const {AccountPrivacy}=await import('../../server/privacy.mjs');
+ const {privacyMarkup}=await import('../../apps/web/account-privacy.mjs');
+ const config={ai:{vision:true,dsh:true,provider:'deepseek',base_url:'https://api.deepseek.com'},voice:{provider:'doubao'},chat:{models:[]}};
+ for(const legacyImages of [false,true])for(const legacyChat of [false,true]){
+  const disclosure=AccountPrivacy.prototype.disclosure.call({config},{legacyImages,legacyChat});
+  for(const lang of ['zh-Hans','zh-Hant','ja']){
+   const html=privacyMarkup({data:{disclosure}},translator(lang));
+   assert.doesNotMatch(html,/For a requested reply|When you request|For follow-up replies|Your selected model receives|Provider processing|Save permissions/);
+   assert.ok(html.includes(disclosure.version));
+  }
+ }
+});

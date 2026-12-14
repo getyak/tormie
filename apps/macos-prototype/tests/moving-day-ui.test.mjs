@@ -75,3 +75,49 @@ test('preparing an update keeps the demo draft and defers during composition or 
  assert.equal(await f.page.locator('#app').evaluate(root=>root.inert),false);
  assert.deepEqual(f.errors,[]);
 });
+
+for(const outcome of ['conflict','pending']){
+ test('welcome releases the workspace when saving is '+outcome,{timeout:20000},async t=>{
+  const f=await fixture(t,webkit);
+  let resume;
+  const waiting=new Promise(resolve=>{resume=resolve;});
+  await f.page.route('**/api/account/moving-day',async route=>{
+   if(outcome==='pending')await waiting;
+   await route.fulfill({status:409,json:{code:'workspace_changed'}}).catch(()=>{});
+  });
+  try{
+   await f.page.goto(f.url+'/?native=1');
+   const sent=f.page.waitForRequest('**/api/account/moving-day');
+   if(outcome==='pending')await f.page.getByRole('button',{name:'Continue',exact:true}).click();
+   await sent;
+   await f.page.locator('.moving-day').waitFor({state:'detached',timeout:2000});
+   assert.equal(await f.page.locator('#app').evaluate(el=>el.inert),false);
+   await f.page.getByRole('textbox',{name:'New record',exact:true}).fill('Synthetic draft');
+   assert.deepEqual(f.errors,[]);
+  }finally{resume();}
+ });
+}
+
+test('a restored account releases the welcome before the scene settles',async t=>{
+ const {page,url,errors}=await fixture(t,webkit);
+ await page.goto(url+'/?native=1');
+ const result=await page.evaluate(async()=>{
+  const {createMovingDay}=await import('/moving-day.mjs');
+  // Exercise a fresh controller after dismissing the first launch in the fixture.
+  document.querySelector('.moving-day button')?.click();
+  const calls=[];
+  const state={movingDay:{status:'new'},account:{status:'signed_out'}};
+  const welcome=createMovingDay({request:async path=>{calls.push(path);},getState:()=>state,onContinue(){}});
+  welcome.present(state);
+  const visible=document.getElementById('app').inert;
+  state.account.status='restoring';
+  welcome.present(state);
+  const restoring=document.getElementById('app').inert;
+  state.account.status='signed_in';
+  welcome.present(state);
+  welcome.present(state);
+  return {visible,restoring,blocked:document.getElementById('app').inert,calls};
+ });
+ assert.deepEqual(result,{visible:true,restoring:false,blocked:false,calls:['account/moving-day']});
+ assert.deepEqual(errors,[]);
+});

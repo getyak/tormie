@@ -19,6 +19,7 @@ const routes = [
   ['GET', /^places$/, ['record_id'], { values: placeRecord, error: 'Choose a saved note.' }],
   ['GET', /^places\/search$/, ['q', 'record_id', 'discover', 'saved'], { values: placeSearch, error: 'Search for a place by name.', checkQuery: validatePlaceSearch }],
   ['PUT', new RegExp(`^records/${uuid}/places$`, 'i'), [], { checkBody: validatePlaceWrite }],
+  ['GET', /^records\/month-counts$/, ['days']],
   ['GET', /^records\/share-stats$/],
   ['GET|PUT', /^privacy$/],
   ['GET|POST', /^panels$/],

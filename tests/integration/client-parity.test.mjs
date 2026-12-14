@@ -248,7 +248,7 @@ test('synthetic integrated Web ↔ Mac account workspace acceptance ('+engineNam
   });
   await step('common Chat attaches exact unsent v1, saves no-AI message, restores history and reaction on Mac',async()=>{
     assert.ok(note,'capture prerequisite');await close(web);await web.getByRole('button',{name:'Tags',exact:true}).click();await web.getByRole('button',{name:'#parity, 1 note',exact:true}).click();await web.locator('[data-record="'+note.id+'"] [data-card-menu]').click();await web.getByRole('menuitem',{name:'More',exact:true}).click();await web.getByRole('menuitem',{name:'Original and versions',exact:true}).click();await common(web).getByRole('combobox',{name:'Saved version'}).selectOption('1');
-    const before=(await api('/messages')).messages.length;await common(web).getByRole('button',{name:'Reference in conversation',exact:true}).click();await common(web).locator('.conversation-reference .sent-source').click();await common(web).getByRole('heading',{name:'Source · version 1'}).waitFor();assert.equal(await common(web).locator('.discussion-inspection p').textContent(),exact);await common(web).getByRole('button',{name:'Close details'}).click();assert.equal((await api('/messages')).messages.length,before);
+    const before=(await api('/messages')).messages.length;await common(web).getByRole('button',{name:'Reference in conversation',exact:true}).click();await common(web).locator('.conversation-reference .sent-source').click();await common(web).getByRole('heading',{name:'Source · version 1'}).waitFor();assert.equal(await common(web).locator('.discussion-source-text').textContent(),exact);await common(web).getByRole('button',{name:'Close details'}).click();assert.equal((await api('/messages')).messages.length,before);
     const message='  Synthetic shared chat 🪷\n\nOriginal version one.  ';await common(web).getByRole('textbox',{name:'Message',exact:true}).fill(message);await common(web).getByRole('button',{name:'Send',exact:true}).click();
     const history=async()=>(await api('/messages')).messages;
     const saved=await waitUntil(async()=>(await history()).find(m=>m.text===message),Boolean,'Web chat');
@@ -420,16 +420,16 @@ test('synthetic integrated Web ↔ Mac account workspace acceptance ('+engineNam
     await mac.locator('#sidebar-nav-records').click();
     await mac.getByRole('region',{name:'Saved notes',exact:true}).waitFor();
   });
-  await step('a Bug Inbox Space created on Web is readable and editable through the Mac account bridge', async () => {
-    await web.locator('#sidebar-more-toggle').click();
-    await web.getByRole('menuitem',{name:'Spaces',exact:true}).click();
-    await web.getByText('New Space', { exact: true }).click();
-    await web.getByLabel('Space name').fill('Synthetic Bug Inbox');
+  await step('a Bug Inbox project created on Web is readable and editable through the Mac account bridge', async () => {
+    await web.locator('#sidebar-nav-library').click();
+    await web.getByRole('button',{name:'Projects',exact:true}).click();
+    await web.getByText('New project', { exact: true }).click();
+    await web.getByLabel('Project name').fill('Synthetic Bug Inbox');
     await web.getByLabel('Template').selectOption('bugs');
-    await web.getByRole('button', { name: 'Create Space' }).click();
+    await web.getByRole('button', { name: 'Create project' }).click();
     await web.getByRole('heading', { name: 'Synthetic Bug Inbox', exact: true }).waitFor();
-    await mac.locator('#sidebar-more-toggle').click();
-    await mac.getByRole('menuitem',{name:'Spaces',exact:true}).click();
+    await mac.locator('#sidebar-nav-library').click();
+    await mac.getByRole('button',{name:'Projects',exact:true}).click();
     await mac.getByRole('heading', { name: 'Synthetic Bug Inbox', exact: true }).waitFor();
     await mac.getByRole('button', { name: 'Report a bug' }).click();
     await mac.getByLabel('Title', { exact: true }).fill('Synthetic report');

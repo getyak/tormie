@@ -113,18 +113,21 @@ export async function readEvents(response,signal,onEvent,didFinish) {
     if(onEvent(value)===true)done=true;
   };
   const consume = line => {
-    if (line === '') dispatch();
+    if (line === '') {dispatch();bytes=0;}
     else if (line.startsWith('data:')) data.push(line.slice(5).replace(/^ /, ''));
   };
   try {
     while (!done) {
       const next = await abortable(reader.read(), signal);
       if (next.done) break;
-      bytes += next.value.byteLength;
-      if (bytes > MAX_WIRE_BYTES) throw failure('provider_output_limit', 'The model stream exceeded the supported size.');
       pending += decoder.decode(next.value, { stream: true });
       let end;
-      while ((end = pending.indexOf('\n')) >= 0) { const line = pending.slice(0, end).replace(/\r$/, ''); pending = pending.slice(end + 1); consume(line); }
+      while ((end = pending.indexOf('\n')) >= 0) { const line = pending.slice(0, end).replace(/\r$/, ''); pending = pending.slice(end + 1);
+        bytes+=Buffer.byteLength(line)+1;
+        if(bytes>MAX_WIRE_BYTES)throw failure('provider_output_limit','A model event exceeded the supported size.');
+        consume(line);
+      }
+      if(bytes+Buffer.byteLength(pending)>MAX_WIRE_BYTES)throw failure('provider_output_limit','A model event exceeded the supported size.');
     }
     pending += decoder.decode();
     if (pending) consume(pending.replace(/\r$/, ''));

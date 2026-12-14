@@ -985,3 +985,78 @@ test('Sol gateway uses account selection, native checkpoints and isolated creden
   await send('Synthetic switch');
   assert.match(requests.at(-1).url,/api.deepseek.com/);
 });
+
+test('explicit people question scans every authorized text range and recovers after restart',{skip:!ready},async t=>{
+  const requests=[];
+  let app,user,peer,request,restart;
+  let release;
+  const seen=new Set();
+  let target;
+  ({app,user,peer,request,restart}=await fixture(t,async(_url,{body,signal})=>{
+    const query=JSON.parse(body);
+    const payload=JSON.stringify(query.messages);
+    const scan=JSON.stringify(query.system).includes('Inspect every supplied');
+    requests.push(scan?'batch':'answer');
+    assert.ok(!payload.includes('OTHER_ACCOUNT_SECRET'));
+    if(scan){
+      if(requests.length===2)await new Promise(resolve=>{release=resolve;signal.addEventListener('abort',resolve,{once:true});});
+      if(signal.aborted)throw signal.reason;
+      for(const marker of payload.matchAll(/SYNTHETIC_PERSON_\d+/g))seen.add(marker[0]);
+    }
+    return events({type:'text',text:'June [source](#tormie-source/'+target.id+'/1/original_text)'},'end_turn');
+  }));
+  app.store.createRecord(peer,{text:"OTHER_ACCOUNT_SECRET"},randomUUID());
+  target=app.store.createRecord(user,{text:'SYNTHETIC_PERSON_1 '+ 'a'.repeat(270000)+' SYNTHETIC_PERSON_2'},randomUUID());
+  app.store.createRecord(user,{text:'SYNTHETIC_PERSON_3'},randomUUID());
+  const sent=await request('/messages',{conversation_id:app.agents.sharedConversation(user).id,text:'思考我记录过哪些人物？ 我的笔记中'});
+  assert.equal(sent.status,201);
+  const get=()=>app.runs.get(user,sent.run.id);
+  const wait=async predicate=>{
+    for(let i=0;i<500;i++){
+      assert.notEqual(get().status,'failed',JSON.stringify(get().error));
+      if(predicate())return;
+      await new Promise(resolve=>setTimeout(resolve,30));
+    }
+    assert.fail('Scan stalled '+JSON.stringify(requests));
+  };
+  await wait(()=>release);
+  assert.equal(get().analysis_coverage.batches,1);
+  app=await restart();
+  release();
+  await wait(()=>get().status==='complete');
+  assert.equal(get().analysis_coverage.inspected_records,2);
+  assert.equal(get().analysis_coverage.complete,true);
+  assert.equal(seen.size,3);
+  assert.equal(requests.filter(q=>q==='answer').length,1);
+  assert.equal(get().analysis_coverage.batches,requests.length-2);
+  assert.equal(JSON.parse(app.runs.owned(user,sent.run.id).input).research,undefined);
+});
+
+test('Sol continues across 15 distinct Notes reads and a final answer',{skip:!ready},async t=>{
+  let note,round=0;
+  const {app,user,request}=await fixture(t,async(url,{body})=>{
+    assert.equal(url,'https://api.openai.com/v1/responses');
+    const data=JSON.parse(body);
+    const tool=data.tools.find(tool=>tool.name==='mcp__tormie__tormie_notes_read');
+    const offset=round++;
+    const output=offset<15?[{type:'function_call',name:tool.name,call_id:'read_'+offset,
+      arguments:JSON.stringify({record_id:note.id,version:1,offset,length:24})}]:[];
+    const frames=output.length?[]:[{type:'response.output_text.delta',delta:'Found [original](#tormie-source/'+note.id+'/1/original_text)'}];
+    frames.push({type:'response.completed',response:{status:'completed',output,usage:{input_tokens:42,output_tokens:4}}});
+    return new Response(frames.map(event=>'data: '+JSON.stringify(event)+'\n\n').join(''),{headers:{'content-type':'text/event-stream'}});
+  },false,{TORMIE_CHAT_SOL:'1',TORMIE_OPENAI_API_KEY:'synthetic-sol'});
+  note=app.store.createRecord(user,{text:'SYNTHETIC SOL evidence '.repeat(4)},randomUUID());
+  const {run}=await request('/messages',{conversation_id:app.agents.sharedConversation(user).id,text:'Read synthetic samples'});
+  for(let i=0;i<600;i++){
+    const result=app.runs.get(user,run.id);
+    assert.notEqual(result.status,'failed',JSON.stringify(result.error));
+    if(result.status==='complete'){
+      assert.equal(result.tool_requests.length,15);
+      assert.equal(round,16);
+      assert.equal(result.grounding.state,'verified_sources');
+      return;
+    }
+    await new Promise(resolve=>setTimeout(resolve,40));
+  }
+  assert.fail('Sol did not finish');
+});

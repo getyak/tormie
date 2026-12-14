@@ -206,3 +206,19 @@ test('PRODUCT-20 an exhaustive empty Notes result preserves an independent confi
   assert.doesNotMatch(empty.text,/unverified personal assertion/);
  }
 });
+
+test('grounding checks every reference beyond the display window and the former 100-note gate',t=>{
+ const f=fixture(t);
+ const sources=Array.from({length:120},(_,i)=>{
+  const text='Synthetic evidence '+i;
+  const record=f.store.createRecord(f.user,{text},text);
+  return {record_id:record.id,version:1,quote:text};
+ });
+ const input={note_grounding:true,sources};
+ const reply=()=>prepareGroundedReply({...f,input,text:'Synthetic findings'});
+ const {receipt}=reply();
+ assert.equal(receipt.checked_sources,120);
+ assert.equal(receipt.omitted_sources,100);
+ sources.at(-1).source_hash='invalid';
+ assert.throws(reply,{code:'source_hash_mismatch'});
+});

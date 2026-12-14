@@ -828,6 +828,18 @@ function assembleApplication({
       const records=visible.length?store.db.prepare(`SELECT id FROM records WHERE user_id=? AND deleted_at IS NULL AND id IN (${visible.map(()=>'?').join(',')})`).all(user,...visible):[];
       return json(response,200,{reply_summaries:recordReplySummaries(store,user,records)});
     }
+    if (path === '/records/month-counts' && method === 'GET') {
+      sessionOnly(session);
+      // Local midnight boundaries preserve the reader's timezone, including DST.
+      const raw = url.searchParams.get('days') || '';
+      if (!/^-?\d{1,13}(,-?\d{1,13}){28,31}$/.test(raw)) fail(400, 'invalid_month', 'Choose one month.');
+      const days = raw.split(',').map(Number);
+      if (days.some((day,i) => Math.abs(day)>8640000000000 || (i && (day<days[i-1] || day-days[i-1]>172800))))
+        fail(400, 'invalid_month', 'Choose consecutive days.');
+      const bounds = days.map(day => new Date(day*1000).toISOString());
+      const count = store.db.prepare('SELECT count(*) AS n FROM records WHERE user_id=? AND deleted_at IS NULL AND captured_at>=? AND captured_at<?');
+      return json(response, 200, {counts:bounds.slice(1).map((end,i)=>count.get(user,bounds[i],end).n)});
+    }
     if (path === '/records/share-stats' && method === 'GET') {
       sessionOnly(session);
       return json(response, 200, store.shareStats(user));

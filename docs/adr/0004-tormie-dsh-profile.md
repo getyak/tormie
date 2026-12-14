@@ -13,7 +13,7 @@ Use the official SDK entry point with the minimal preset and a private per-attem
 | compaction-tool-result-pruner | On compaction pressure, shorten text over 8,192 characters to a head of 4,096 and a tail of 1,024 plus a marker. Does not delete original evidence or trim every response. |
 | time-context | Use a valid client time zone, otherwise the admitted workspace setting or UTC. Elapsed time comes from the session; a new session cannot infer a prior visit. |
 | tool-todo | Allow one in-progress item in the active chat plan. A plan is neither a scheduler nor permission to execute a step. |
-| user-questions and tool-ask-user | Opt in only from an interactive signed-in client. Block for up to 60 seconds within the worker deadline. Unanswered questions are skipped, never approved. No background continuation or guaranteed recovery of an open question after a restart. |
+| user-questions and tool-ask-user | Opt in only from an interactive signed-in client. Park the question in the run and release the worker. Only the originating login can answer or skip. No answer grants permission. |
 | skill and tool-skill | Use the official catalog and loader with a private Tormie provider. Do not scan host directories. |
 | mcp-client | One local proxy per admitted service. Use stable service and tool names with broker-side identity mapping. The worker never connects to the remote endpoint. |
 | mcp-resources | Enable the three official resource tools when a resource operation has been granted. List, template discovery and text reads each require their own selection and pass through the ordinary call review and receipt path. |
@@ -22,7 +22,7 @@ Use the official SDK entry point with the minimal preset and a private per-attem
 
 Use the account inventory for connection questions. The executable tool list alone cannot distinguish a disconnected service from a connected service with no selected tools. Normal signed-in Tormie chat can propose setup or request access to an existing connection. The client opens an account-bound review from the saved request ID. The composer also accepts `/mcp` locally. Enter credentials only in the separate review form.
 
-A turn admits up to 32 native external definitions within 24,000 serialized bytes. Other granted tools remain searchable. Connection and grant changes invalidate saved sessions. Running workers recheck authority before dispatch and before committing replies. The next turn rebuilds the tool list, without replaying unfinished actions. Reconnect a previously added service to discover newly supported resources. Binary resource bodies are omitted.
+The native external schema allowance scales with input capacity. Other granted tools remain searchable. Connection and grant changes invalidate saved sessions. Running workers recheck authority before dispatch and before committing replies. The next turn rebuilds the tool list, without replaying unfinished actions. Reconnect a previously added service to discover newly supported resources. Binary resource bodies are omitted.
 
 ## Skills compatibility
 
@@ -32,7 +32,7 @@ Load versioned text resources through the broker. The native loader cannot execu
 
 ## Hosted goals
 
-For example, send `/goal Check the June itinerary against these notes and have a reviewer verify the dates.` in interactive Tormie chat. The original message anchors the goal. Each run stores its plan, draft, questions, answers, reviewer results and up to 64 timestamped activity events. Only event kinds and times enter the activity view. The service allows two automatic continuations for unfinished plans, four question batches and two isolated reviews within the shared model step budget.
+For example, send `/goal Check the June itinerary against these notes and have a reviewer verify the dates.` in interactive Tormie chat. The original message anchors the goal. Each run stores its plan, draft, questions, answers, reviewer results and up to 64 timestamped activity events. Only event kinds and times enter the activity view. Continuations, question batches and reviews have no cumulative count limit. Repeated unchanged plans stop and identical review material can reuse its authorized result.
 
 A question releases the worker and clears the execution lease. The run holds its position in the conversation until the originating login answers, skips or the owner cancels. A new worker reconstructs the turn from the original, progress and existing receipts. If the checkpoint generation or scope changes, the service stops before another model request. An interrupted dispatch still goes through normal reconciliation.
 
