@@ -68,6 +68,19 @@ export class Store {
       CREATE TABLE IF NOT EXISTS users(id TEXT PRIMARY KEY,email TEXT NOT NULL UNIQUE,password_hash TEXT,salt TEXT,email_verified INTEGER NOT NULL DEFAULT 0,created_at TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS identities(provider TEXT,subject TEXT,realm TEXT DEFAULT '',user_id TEXT NOT NULL REFERENCES users(id),email TEXT,PRIMARY KEY(provider,subject,realm));
       CREATE TABLE IF NOT EXISTS sessions(hash TEXT PRIMARY KEY,user_id TEXT NOT NULL REFERENCES users(id),kind TEXT NOT NULL,scopes TEXT NOT NULL,expires_at TEXT NOT NULL,name TEXT,created_at TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS token_activity(
+        user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        id TEXT NOT NULL,created_at TEXT NOT NULL,last_used_at TEXT,
+        revoked_at TEXT,name TEXT,scopes TEXT,expires_at TEXT,
+        PRIMARY KEY(user_id,id,created_at)
+      );
+      CREATE TRIGGER IF NOT EXISTS token_revoked AFTER DELETE ON sessions WHEN OLD.kind='api'
+      BEGIN
+        INSERT INTO token_activity(user_id,id,created_at,revoked_at,name,scopes,expires_at)
+        VALUES(OLD.user_id,substr(OLD.hash,1,24),OLD.created_at,strftime('%Y-%m-%dT%H:%M:%fZ','now'),OLD.name,OLD.scopes,OLD.expires_at)
+        ON CONFLICT(user_id,id,created_at) DO UPDATE SET revoked_at=excluded.revoked_at,
+          name=excluded.name,scopes=excluded.scopes,expires_at=excluded.expires_at;
+      END;
       CREATE TABLE IF NOT EXISTS records(id TEXT PRIMARY KEY,user_id TEXT NOT NULL REFERENCES users(id),text TEXT NOT NULL,kind TEXT NOT NULL,captured_at TEXT NOT NULL,created_at TEXT NOT NULL,updated_at TEXT NOT NULL,version INTEGER NOT NULL,tags TEXT NOT NULL,assets TEXT NOT NULL,meta TEXT NOT NULL,deleted_at TEXT);
       CREATE INDEX IF NOT EXISTS record_owner_time ON records(user_id,captured_at DESC,id DESC);
       CREATE TABLE IF NOT EXISTS record_sources(user_id TEXT,source TEXT,source_id TEXT,record_id TEXT NOT NULL REFERENCES records(id),PRIMARY KEY(user_id,source,source_id));
@@ -243,12 +256,33 @@ export class Store {
     const createdAt=now();
     this.db.prepare('INSERT INTO sessions VALUES(?,?,?,?,?,?,?)').run(hash, user, kind, json(scopes), expires_at, name, createdAt);
     if(kind==='session' && !(previousHash && this.sessionDevices.rotate(previousHash,hash,user)))this.sessionDevices.create(hash,user,createdAt,device);
-    return { ...(token ? {token} : {}), expires_at, id: hash.slice(0, 24), scopes };
+    return { ...(token ? {token} : {}), ...(kind==='api'?{created_at:createdAt}:{}), expires_at, id: hash.slice(0, 24), scopes };
+  }
+  developerGrants(user) {
+    // Revoked entries are informational only. Keep them out of the live token
+    // list used by clients to reconcile revocation or an interrupted issuance.
+    const decode = row => ({ ...row, scopes: JSON.parse(row.scopes) });
+    const tokens = this.db.prepare(`SELECT substr(s.hash,1,24) AS id,s.name,s.scopes,s.expires_at,s.created_at,a.last_used_at
+      FROM sessions s LEFT JOIN token_activity a ON a.user_id=s.user_id AND a.id=substr(s.hash,1,24) AND a.created_at=s.created_at
+      WHERE s.user_id=? AND s.kind='api' ORDER BY s.created_at DESC`).all(user).map(decode);
+    const revoked = this.db.prepare(`SELECT id,name,scopes,expires_at,created_at,last_used_at,revoked_at
+      FROM token_activity WHERE user_id=? AND revoked_at IS NOT NULL ORDER BY revoked_at DESC`).all(user).map(decode);
+    return { tokens, revoked };
   }
   authenticate(token) {
     if (typeof token !== 'string' || !/^tm[sk]_/.test(token)) fail(401, 'unauthorized', 'Sign in to continue.');
     const row = this.db.prepare('SELECT * FROM sessions WHERE hash=? AND expires_at>?').get(sha(token), now());
     if (!row) fail(401, 'session_expired', 'Your session has expired. Sign in again.');
+    if (row.kind === 'api') {
+      // Only one timestamp per grant. A busy terminal should not force a
+      // synchronous disk write for every request or poll.
+      const key = [row.user_id, row.hash.slice(0,24), row.created_at];
+      const last = this.db.prepare('SELECT last_used_at FROM token_activity WHERE user_id=? AND id=? AND created_at=?').get(...key);
+      if (!last || Date.now() - Date.parse(last.last_used_at) >= 60_000) {
+        this.db.prepare(`INSERT INTO token_activity(user_id,id,created_at,last_used_at) VALUES(?,?,?,?)
+          ON CONFLICT(user_id,id,created_at) DO UPDATE SET last_used_at=excluded.last_used_at WHERE revoked_at IS NULL`).run(...key,now());
+      }
+    }
     return { ...row, scopes: parsed(row.scopes), user: this.publicUser(row.user_id) };
   }
   renewSession(session) {

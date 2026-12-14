@@ -142,11 +142,49 @@ test('write login selects only note scopes and a revoked token is never recreate
   assert.equal((await f.request('/records', {text: 'Synthetic writable note'}, bearer)).status, 201);
   assert.equal((await f.request('/messages', undefined, bearer)).body.error.code, 'scope_denied');
   assert.equal((await f.request('/auth/logout', {}, bearer)).status, 200);
+  const history = (await f.request('/tokens?history=1', undefined, f.browserHeaders())).body;
+  assert.equal(history.revoked.length, 1);
+  assert.deepEqual(history.revoked[0].scopes, ['records:read', 'records:write']);
   const replay = await f.poll(flow);
   assert.equal(replay.status, 404);
   assert.equal(replay.body.error.code, 'cli_device_unavailable');
   assert.equal((await f.request('/records', undefined, bearer)).status, 401);
   assert.deepEqual((await f.request('/tokens', undefined, f.browserHeaders())).body.tokens, []);
+});
+
+test('developer history is owner-only, keeps revocation metadata and never restores authority', async t => {
+  const f = await fixture(t);
+  const list = (headers = f.browserHeaders()) => f.request('/tokens?history=1', undefined, headers);
+  const flow = await f.start();
+  await f.verify('approve', flow.user_code);
+  assert.deepEqual((await list()).body, {tokens: [], revoked: []});
+  await f.poll(flow);
+  const bearer = {Authorization: 'Bearer ' + flow.token, 'X-Tormie-User-ID': f.owner.id};
+  const [initial] = (await list()).body.tokens;
+  assert.equal(initial.last_used_at, null);
+  assert.equal(initial.name, 'Tormie CLI');
+  assert.equal((await f.request('/auth/session', undefined, bearer)).status, 200);
+  assert.equal((await list(bearer)).status, 403);
+  const [active] = (await list()).body.tokens;
+  assert.ok(Number.isFinite(Date.parse(active.last_used_at)));
+  const other = f.browserHeaders(f.other, f.otherSession);
+  assert.deepEqual((await list(other)).body, {tokens: [], revoked: []});
+  await f.request('/tokens/' + active.id, undefined, other, 'DELETE');
+  assert.equal((await list()).body.tokens.length, 1);
+  await f.request('/tokens/' + active.id, undefined, f.browserHeaders(), 'DELETE');
+  const result = (await list()).body;
+  assert.equal(result.tokens.length, 0);
+  assert.equal(result.revoked.length, 1);
+  assert.ok(Number.isFinite(Date.parse(result.revoked[0].revoked_at)));
+  assert.deepEqual(result.revoked[0], {...active, revoked_at: result.revoked[0].revoked_at});
+  for (const secret of [flow.token, hashFor(flow.token), flow.user_code, flow.device_code]) {
+    assert.ok(!JSON.stringify(result).includes(secret));
+  }
+  assert.deepEqual((await list(other)).body.revoked, []);
+  assert.deepEqual((await f.request('/tokens', undefined, f.browserHeaders())).body, {tokens: []});
+  assert.equal((await f.poll(flow)).status, 404);
+  await f.request('/auth/account', {confirmation:'DELETE'}, f.browserHeaders(), 'DELETE');
+  assert.equal(f.app.store.db.prepare('SELECT count(*) AS total FROM token_activity').get().total, 0);
 });
 
 test('an issued receipt cannot be replayed after its API grant expires', async t => {

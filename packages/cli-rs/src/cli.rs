@@ -17,26 +17,36 @@ use crate::note_read::{ListArgs, ReadArgs, SearchArgs};
 use crate::operations::OperationsCommand;
 use crate::{auth, batch, mac_account};
 
+mod usage;
+
 #[derive(Parser)]
 #[command(
     version,
     name = "tormie",
+    bin_name = "tormie",
     about = "Tormie CLI for notes, knowledge and automation",
+    after_help = "Run `tormie <command> --help` for details. To sign in, see `tormie auth --help`.",
     disable_help_subcommand = true
 )]
 struct Cli {
+    /// Use a specific Tormie service origin.
     #[arg(long, global = true)]
     base_url: Option<String>,
+    /// Require this workspace UUID.
     #[arg(long, global = true)]
     expected_user_id: Option<String>,
+    /// Require this account email.
+    ///
+    /// For browser sign-in, approve the code in the workspace for this email.
     #[arg(long, global = true)]
     expected_email: Option<String>,
+    /// Read a credential from standard input.
     #[arg(long, global = true)]
     token_stdin: bool,
     #[arg(
         long,
         global = true,
-        help = "Use JSON for command discovery. Data commands already output JSON."
+        help = "Use JSON for discovery and errors. Data commands already output JSON."
     )]
     json: bool,
     #[command(subcommand)]
@@ -49,6 +59,9 @@ enum RootCommand {
     #[command(visible_alias = "tui")]
     Chat(crate::chat::ChatArgs),
     /// Sign in to Tormie, inspect the terminal grant, or revoke it.
+    #[command(
+        after_help = "Read notes with browser approval\n  tormie auth login\n  tormie auth status\n\nChat using the signed-in Mac app\n  tormie auth connect --access chat\n  tormie chat\n\nRun `tormie auth <command> --help` for options."
+    )]
     Auth {
         #[command(subcommand)]
         command: NativeAuthCommand,
@@ -91,16 +104,22 @@ enum McpCommand {
 enum NativeAuthCommand {
     /// Approve this terminal in Tormie Web and save its scoped grant.
     Login {
+        /// Choose read-only or read and write access to notes.
         #[arg(long, default_value = "read", value_parser = ["read", "write"])]
         access: String,
+        /// Set the approval page for a self-hosted service.
         #[arg(long)]
         web_url: Option<String>,
+        /// Print the approval instructions without opening a browser.
         #[arg(long)]
         no_open: bool,
+        /// Use password authentication for this email instead of browser approval.
         #[arg(long, conflicts_with_all = ["access", "web_url", "no_open", "token_stdin"])]
         email: Option<String>,
+        /// Read the password from standard input.
         #[arg(long, requires = "email")]
         password_stdin: bool,
+        /// Write the session secret to standard output for a trusted caller.
         #[arg(long, requires = "email")]
         token_stdout: bool,
     },
@@ -113,8 +132,9 @@ enum NativeAuthCommand {
     Logout,
     /// Inspect an explicitly supplied session or a saved scoped grant.
     Session,
-    /// Link the verified Mac app account to a read or Agent chat grant.
-    /// Chat can also use an interactive account session supplied via --token-stdin.
+    /// Link the signed-in Mac app for note reading or Agent chat.
+    ///
+    /// Chat also accepts an interactive account session via --token-stdin.
     Connect {
         #[arg(long)]
         app: Option<PathBuf>,
@@ -472,15 +492,13 @@ pub(crate) fn run() -> ExitCode {
                 ExitCode::FAILURE
             };
         }
-        Err(_) => {
-            return emit_error(Failure::input(
-                "Invalid flags, values, or argument combination.",
-            ));
-        }
+        Err(error) => return usage::input_error(|cmd| usage::parse_failure(&error, cmd)),
     };
     match parsed.execute() {
         Ok(()) => ExitCode::SUCCESS,
-        Err(error) => emit_error(error),
+        // A service error may also be named invalid_arguments. Preserve its recovery advice.
+        Err(error) if error.exit == 2 => usage::input_error(|_| error),
+        Err(error) => usage::emit_json(error, None),
     }
 }
 
@@ -552,6 +570,7 @@ impl Cli {
             }
             Some(RootCommand::Help { command }) if !command.is_empty() => {
                 let mut root = Cli::command();
+                root.build();
                 let mut current = &mut root;
                 for word in command {
                     current = current
@@ -814,12 +833,4 @@ fn output_with_notice(api: &Api, result: Result<Value, Failure>) -> Result<(), F
     output(result?)?;
     api.emit_notice();
     Ok(())
-}
-
-fn emit_error(error: Failure) -> ExitCode {
-    let mut out = io::stderr().lock();
-    let code = error.exit;
-    let _ = serde_json::to_writer(&mut out, &json!({"error": error}));
-    let _ = writeln!(&mut out);
-    ExitCode::from(code)
 }
