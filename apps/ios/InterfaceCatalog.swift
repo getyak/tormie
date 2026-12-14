@@ -255,6 +255,26 @@ enum InterfaceMessage: CaseIterable {
   case prefsAccount
   case prefsDeveloperAccess
   case prefsCopyWorkspaceId
+  case prefsAnotherTerminal
+  case prefsDefaultNotesGrant
+  case prefsMacChatGrant
+  case prefsGrantNotes
+  case prefsGrantWrite
+  case prefsGrantKnowledge
+  case prefsGrantAgentRoom
+  case prefsGrantChat
+  case prefsGrantChatTools
+  case prefsGrantMacRead
+  case prefsGrantRevoked
+  case prefsGrantIssued
+  case prefsGrantLastUsed
+  case prefsGrantNoActivity
+  case prefsGrantIdentifier
+  case prefsGrantActive
+  case prefsGrantEmpty
+  case prefsGrantHistory
+  case prefsGrantCreate
+  case prefsCliAccountMismatch
   case prefsCliSignIn
   case prefsSignedInWorkspace
   case prefsReadAndWriteAccess
@@ -794,6 +814,26 @@ enum InterfaceMessage: CaseIterable {
     case .prefsAccount: return ["Account","账号","帳號","アカウント"]
     case .prefsDeveloperAccess: return ["Developer access","开发者访问","開發者訪問","開発者アクセス"]
     case .prefsCopyWorkspaceId: return ["Copy workspace ID","复制工作空间 ID","複製工作區 ID","ワークスペース ID をコピー"]
+    case .prefsAnotherTerminal: return ["Connect another terminal","连接另一个终端","連接另一個終端機","別の端末を接続"]
+    case .prefsDefaultNotesGrant: return ["Read notes only · no chat","默认只读笔记，不能聊天","預設唯讀筆記，無法聊天","ノートの閲覧のみ。チャットは利用できません"]
+    case .prefsMacChatGrant: return ["Chat via the signed-in Mac app","通过已登录的 Mac 应用授权聊天","透過已登入的 Mac 應用程式授權聊天","ログイン済みの Mac アプリでチャットを許可"]
+    case .prefsGrantNotes: return ["Read notes only","只读笔记","唯讀筆記","ノートの閲覧のみ"]
+    case .prefsGrantWrite: return ["Read, create, edit and delete notes","读取、新建、编辑和删除笔记","讀取、新增、編輯和刪除筆記","ノートの閲覧、作成、編集、削除"]
+    case .prefsGrantKnowledge: return ["Read notes and transcripts","读取笔记和转写文本","讀取筆記和轉寫文字","ノートと文字起こしの閲覧"]
+    case .prefsGrantAgentRoom: return ["AgentRoom connector","AgentRoom 连接器","AgentRoom 連接器","AgentRoom コネクタ"]
+    case .prefsGrantChat: return ["Chat with the Agent","与 Agent 聊天","與 Agent 聊天","エージェントとチャット"]
+    case .prefsGrantChatTools: return ["Chat with the Agent · Read notes and Space","与 Agent 聊天 · 读取笔记和空间","與 Agent 聊天 · 讀取筆記和空間","エージェントとチャット · ノートとスペースの閲覧"]
+    case .prefsGrantMacRead: return ["Read notes, messages and Space","读取笔记、消息和空间","讀取筆記、訊息和空間","ノート、メッセージ、スペースの閲覧"]
+    case .prefsGrantRevoked: return ["Revoked","已撤销","已撤銷","取り消し済み"]
+    case .prefsGrantIssued: return ["Authorized","授权时间","授權時間","許可日時"]
+    case .prefsGrantLastUsed: return ["Last used","最近使用","上次使用","最終使用日時"]
+    case .prefsGrantNoActivity: return ["No usage recorded","暂无使用记录","尚無使用記錄","使用記録なし"]
+    case .prefsGrantIdentifier: return ["Grant ID","授权 ID","授權 ID","許可 ID"]
+    case .prefsGrantActive: return ["Active authorizations","当前授权","目前的授權","有効な許可"]
+    case .prefsGrantEmpty: return ["No active authorizations.","暂无有效授权。","目前沒有有效的授權。","有効な許可はありません。"]
+    case .prefsGrantHistory: return ["Expired and revoked","已过期和已撤销","已過期和已撤銷","期限切れと取り消し済み"]
+    case .prefsGrantCreate: return ["Create an API credential","创建 API 凭据","建立 API 憑證","API 認証情報を作成"]
+    case .prefsCliAccountMismatch: return ["This code is for a different account. Sign in to the workspace selected in your terminal.","验证码对应另一个账号。请登录终端指定的工作空间。","驗證碼對應另一個帳號。請登入終端機指定的工作區。","別のアカウント用のコードです。端末で指定したワークスペースにログインしてください。"]
     case .prefsCliSignIn: return ["CLI sign-in","命令行登录","命令列登入","CLI ログイン"]
     case .prefsSignedInWorkspace: return ["Signed-in workspace","当前工作空间","目前工作區","ログイン中のワークスペース"]
     case .prefsReadAndWriteAccess: return ["Read and write access","读写权限","讀寫權限","読み書き"]
@@ -814,7 +854,7 @@ enum InterfaceMessage: CaseIterable {
     case .prefsExpired: return ["Expired","已过期","已過期","期限切れ"]
     case .prefsRevoke: return ["Revoke…","撤销…","撤銷…","取り消す…"]
     case .prefsCreationWasNotConfirmed: return ["Creation was not confirmed.","尚未确认是否已创建。","尚未確認是否已建立。","作成を確認できませんでした。"]
-    case .prefsCredentialHidden: return ["The credential was created, but its token can no longer be shown. Revoke it below before creating a replacement.","凭据已创建，但令牌无法再次显示。请先在下方撤销，再创建新凭据。","憑證已建立，但權杖無法再次顯示。請先在下方撤銷，再建立新憑證。","認証情報は作成済みですがトークンは再表示できません。下で取り消してから作り直してください。"]
+    case .prefsCredentialHidden: return ["The credential was created, but its token can no longer be shown. Revoke it before creating a replacement.","凭据已创建，但令牌无法再次显示。请先撤销，再创建新凭据。","憑證已建立，但權杖無法再次顯示。請先撤銷，再建立新憑證。","認証情報は作成済みですがトークンは再表示できません。取り消してから作り直してください。"]
     case .prefsCredentialRefreshHint: return ["Refresh credentials to see whether a token was created.","刷新凭据以确认是否已生成令牌。","更新憑證以確認是否已生成權杖。","認証情報を更新してトークンの作成を確認してください。"]
     case .prefsRefreshCredentials: return ["Refresh credentials","刷新凭据","更新憑證","認証情報を更新"]
     case .prefsDismissAttempt: return ["Dismiss attempt","忽略此次请求","忽略此次請求","この試行を閉じる"]
@@ -996,7 +1036,7 @@ enum InterfaceMessage: CaseIterable {
     case .prefsPermissions: return ["Permissions","权限","權限","権限"]
     case .prefsTheDefaultIsReadOnlyAccess: return ["The default is read-only access.","默认为只读权限。","預設為只讀權限。","既定では読み取り専用です。"]
     case .prefsOtherApiCredentials: return ["Other API credentials","其他 API 凭据","其他 API 憑證","その他の API 認証情報"]
-    case .prefsRevokeImpact: return ["will lose its access to this workspace.","将无法再访问此工作空间。","將無法再訪問此工作區。","はこのワークスペースにアクセスできなくなります。"]
+    case .prefsRevokeImpact: return ["This credential will immediately lose access to this workspace.","该凭据将立即失去此工作空间的访问权限。","此憑證將立即失去此工作區的存取權。","この認証情報は直ちにワークスペースにアクセスできなくなります。"]
     case .prefsRevokeLabel: return ["Revoke ","撤销 ","撤銷 ","取り消す："]
     case .prefsUseAs: return ["Use as ","用作 ","用作 ","設定先："]
     case .prefsUseAnAgentroomCredentialAs: return ["Use an AgentRoom credential as ","将 AgentRoom 凭据设为连接器的 ","將 AgentRoom 憑證設為聯結器的 ","AgentRoom 認証情報のコネクタでの設定先："]
@@ -1044,7 +1084,7 @@ enum InterfaceMessage: CaseIterable {
     case .prefsTheActionWasNotConfirmedTry: return ["The action was not confirmed. Try again.","未能确认操作结果，请重试。","未能確認操作結果，請重試。","操作を確認できません。再試行してください。"]
     case .prefsTheChangeWasNotConfirmed: return ["The change was not confirmed.","未能确认更改。","未能確認變更。","変更を確認できません。"]
     case .prefsPermissionsMismatch: return ["The service returned different processing permissions. Review your choices and try again.","服务端返回的处理权限与选择不符，请核对后重试。","伺服器返回的處理權限與選擇不符，請核對後重試。","サービスの処理権限が選択と異なります。確認して再試行してください。"]
-    case .prefsThisCodeIsInvalidExpiredOr: return ["This code is invalid, expired, or already used. Check your terminal, or run tormie-native auth login again.","验证码无效、已过期或已使用。请检查终端或重新运行 tormie-native auth login。","驗證碼無效、已過期或已使用。請檢查終端或重新執行 tormie-native auth login。","コードが無効、期限切れ、または使用済みです。端末を確認するか tormie-native auth login を再実行してください。"]
+    case .prefsThisCodeIsInvalidExpiredOr: return ["This code is invalid, expired, or already used. Check your terminal, or run tormie auth login again.","验证码无效、已过期或已使用。请检查终端或重新运行 tormie auth login。","驗證碼無效、已過期或已使用。請檢查終端或重新執行 tormie auth login。","コードが無効、期限切れ、または使用済みです。端末を確認するか tormie auth login を再実行してください。"]
     case .prefsTokenCopied: return ["Token copied.","已复制令牌。","已複製權杖。","トークンをコピーしました。"]
     case .prefsTooManyAttemptsWaitAMoment: return ["Too many attempts. Wait a moment and try again.","尝试次数过多，请稍后重试。","嘗試次數過多，請稍後重試。","試行回数が多すぎます。しばらくしてから再試行してください。"]
     case .prefsWorkspaceIdCopied: return ["Workspace ID copied.","已复制工作空间 ID。","已複製工作區 ID。","ワークスペース ID をコピーしました。"]

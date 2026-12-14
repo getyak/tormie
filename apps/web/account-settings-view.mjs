@@ -34,49 +34,109 @@ export function settingsSections(device,libraryAvailable=false,developerAvailabl
  return [['general','General'],['account','Account'],['security','Security'],...(captureAvailable?[['capture','Capture']]:[]),['devices','Devices'],['privacy','Privacy'],...(libraryAvailable?[['library','Library']]:[]),...(developerAvailable?[['developer','Developer access']]:[]),['advanced','Advanced']];
 }
 
-function developerWorkspace(t,user,canCopy){
- const copy=canCopy?button(t('prefs.copyWorkspaceId'),'id="as-developer-copy-id" data-developer-copy="workspace"'):'';
- return `${row(user.email,'','',copy)}<p class="as-note"><code>${esc(user.id)}</code>${canCopy?` · ${t('prefs.useAs')}<code>TORMIE_EXPECTED_USER_ID</code>.`:''}</p>`;
+function developerWorkspace(t,user){
+ return `<div class="as-grant-workspace">
+   <div><span>${t('prefs.signedInWorkspace')}</span><strong>${esc(user.email)}</strong><code>${esc(user.id)}</code></div>
+   ${button(t('prefs.copyWorkspaceId'),'id="as-developer-copy-id" data-developer-copy="workspace"')}
+ </div>`;
 }
 
-function cliDeviceMarkup(t,user,{review,pending,message,error,approved},canCopy){
+function cliDeviceMarkup(t,user,{review,pending,message,error,approved}){
  const status=`<p id="as-cli-status" class="as-status ${error?'as-error':''}" role="status" aria-live="polite" tabindex="-1">${esc(settingText(t,message))}</p>`;
  const checking=pending==='inspect',approving=pending==='approve';
- return `<section class="as-group" aria-labelledby="as-cli-title">
+ return `<section class="as-group as-cli-pair" aria-labelledby="as-cli-title">
+  ${developerWorkspace(t,user)}
   <h3 id="as-cli-title">${t('prefs.cliSignIn')}</h3>
-  <p class="as-note">${t('prefs.signedInWorkspace')}</p>
-  ${developerWorkspace(t,user,canCopy)}
-  ${approved?'':review?`<form data-cli-approve-form class="as-developer-form" aria-labelledby="as-cli-review-title" aria-busy="${approving}">
+  ${approved?button(t('prefs.anotherTerminal'),'data-cli-again'):review?`<form data-cli-approve-form class="as-developer-form" aria-labelledby="as-cli-review-title" aria-busy="${approving}">
     <strong id="as-cli-review-title" tabindex="-1">${review.access==='write'?t('prefs.readAndWriteAccess'):t('prefs.readOnlyAccess')}</strong>
     <p class="as-note">${review.access==='write'?t('prefs.cliWriteScope'):t('prefs.cliReadScope')} ${t('prefs.yourLibraryExclusionsApply')}</p>
     <p class="as-note">${t('prefs.permissions')} · ${review.scopes.map(scope=>`<code>${esc(scope)}</code>`).join(' · ')}</p>
-    <p class="as-note">${t('prefs.codeExpires')}<time datetime="${esc(review.expiresAt)}">${esc(new Date(review.expiresAt).toLocaleString())}</time>.</p>
+    <p class="as-note">${t('prefs.codeExpires')}<time datetime="${esc(review.expiresAt)}">${esc(new Date(review.expiresAt).toLocaleString())}</time></p>
     <p class="as-note">${t('prefs.cliApprovalWarning')}</p>
     <div class="as-form-actions">${button(t('prefs.cancel'),'data-cli-cancel '+(approving?'disabled':''))}<button type="submit" class="as-primary" ${approving?'disabled':''}>${approving?t('prefs.approving'):t('prefs.approveCliSignIn')}</button></div>
-  </form>`:`<form data-cli-review-form class="as-developer-form" aria-busy="${checking}">
-    <label class="as-field">${t('prefs.verificationCode')}<input id="as-cli-code" required maxlength="24" autocomplete="off" spellcheck="false" autocapitalize="characters" aria-describedby="as-cli-code-help as-cli-status" ${checking?'disabled':''}></label>
-    <p class="as-note" id="as-cli-code-help">${t('prefs.enterTheCodeFrom')}<code>tormie-native auth login</code>. ${t('prefs.theDefaultIsReadOnlyAccess')}</p>
+  </form>`:`<form data-cli-review-form aria-busy="${checking}">
+    <label class="as-field"><span>${t('prefs.verificationCode')}</span><input id="as-cli-code" required maxlength="24" autocomplete="off" spellcheck="false" autocapitalize="characters" placeholder="XXXX-XXXX" aria-describedby="as-cli-code-help as-cli-status" ${checking?'disabled':''}></label>
     <button type="submit" class="as-primary" ${checking?'disabled':''}>${checking?t('prefs.reviewingAccess'):t('prefs.reviewAccess')}</button>
-  </form>`}${status}
+  </form>`}
+  ${status}
+  <div class="as-grant-guide" id="as-cli-code-help">
+    <div><code>tormie auth login</code><span>${t('prefs.defaultNotesGrant')}</span></div>
+    <div><code>tormie auth connect --access chat</code><span>${t('prefs.macChatGrant')}</span></div>
+  </div>
  </section>`;
 }
 
-function developerMarkup(t,user,{available,knowledgeAvailable,agentRoomAvailable,tokens,loading,pending,issued,confirming,cliDevice}){
- const signIn=cliDevice?cliDeviceMarkup(t,user,cliDevice,available):'';
- if(!available)return signIn||`<p class="as-note">${t('prefs.developerUnavailable')}</p>`;
- const unknown=tokens?.find(item=>item.name===pending);
- const activeToken=(name,token)=>row(name,'',`${token.scopes.join(', ') || t('prefs.scopesUnavailable')} · ${Date.parse(token.expiresAt)>Date.now()?t('prefs.expires'):t('prefs.expired')} ${new Date(token.expiresAt).toLocaleString()}`,
-    button(t('prefs.revoke'),`id="as-developer-revoke-${token.id}" data-developer-revoke="${token.id}" aria-label="${t('prefs.revokeLabel')}${esc(name)}"`));
+function grantName(token){
+ // Hide generated suffixes in labels. The grant ID distinguishes terminals with the same name.
+ return token.name.replace(/^(Tormie CLI(?: Chat)?) [a-f0-9-]{36}$/i,'$1').replace(/ · [a-f0-9-]{36}$/i,'')||token.id;
+}
+
+function grantScope(t,scopes){
+ const exact=(...values)=>scopes.length===values.length&&values.every(value=>scopes.includes(value));
+ if(exact('records:read'))return t('prefs.grantNotes');
+ if(exact('records:read','records:write'))return t('prefs.grantWrite');
+ if(exact('knowledge:read'))return t('prefs.grantKnowledge');
+ if(exact('agentroom:connector'))return t('prefs.grantAgentRoom');
+ if(exact('messages:read','messages:write','agent:run'))return t('prefs.grantChat');
+ if(exact('messages:read','messages:write','agent:run','records:read','space:read'))return t('prefs.grantChatTools');
+ if(exact('messages:read','records:read','space:read'))return t('prefs.grantMacRead');
+ return scopes.join(', ')||t('prefs.scopesUnavailable');
+}
+
+function grantList(t,lang,{tokens,loading}){
+ const time = value => new Date(value).getTime();
+ const now=Date.now(),active=[],history=[];
+ for(const token of tokens||[])(token.revokedAt||time(token.expiresAt)<=now?history:active).push(token);
+ active.sort((a,b)=>time(b.createdAt||0)-time(a.createdAt||0));
+ history.sort((a,b)=>time(b.revokedAt||b.expiresAt)-time(a.revokedAt||a.expiresAt));
+ const format=new Intl.DateTimeFormat(lang,{year:'numeric',month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'});
+ const date=value=>`<time datetime="${esc(value)}">${esc(format.format(new Date(value)))}</time>`;
+ const item=(token,ended)=>{
+   const name=esc(grantName(token)),id=token.id;
+   const state=token.revokedAt?t('prefs.grantRevoked'):ended?t('prefs.expired'):t('prefs.expires');
+   const endedAt=token.revokedAt||token.expiresAt;
+   const line=(label,content)=>`<div><dt>${label}</dt><dd>${content}</dd></div>`;
+   return `<div class="as-grant-row" data-grant-row="${id}">
+    <details data-settings-disclosure="grant-${id}-${ended?'past':'current'}">
+     <summary>
+      <span class="as-grant-mark">${icon(ended?'history':token.scopes.includes('agent:run')?'laptop':'code',17)}</span>
+      <span class="as-grant-copy"><span><strong>${name}</strong> <code class="as-grant-short">…${id.slice(-6)}</code></span>
+       <span class="as-grant-scope">${esc(grantScope(t,token.scopes))}</span>
+       <span class="as-grant-date">${state} ${date(endedAt)}</span>
+      </span>
+     </summary>
+     <dl>
+      ${token.createdAt?line(t('prefs.grantIssued'),date(token.createdAt)):''}
+      ${line(t('prefs.grantLastUsed'),token.lastUsedAt?date(token.lastUsedAt):t('prefs.grantNoActivity'))}
+      ${line(t('prefs.permissions'),token.scopes.map(value=>`<code>${esc(value)}</code>`).join(' · ')||t('prefs.scopesUnavailable'))}
+      ${line(t('prefs.grantIdentifier'),`<code>${id}</code>`)}
+     </dl>
+    </details>
+    ${ended?'':button(t('prefs.revoke'),`id="as-developer-revoke-${id}" data-developer-revoke="${id}" aria-label="${t('prefs.revokeLabel')}${name} · ${id.slice(-6)}" ${loading?'disabled':''}`,'as-text-danger')}
+   </div>`;
+ };
+ return `<section class="as-group as-grants" aria-label="${t('prefs.developerCredentials')}">
+   <div class="as-developer-heading"><h3>${t('prefs.grantActive')}${tokens?` <span>${active.length}</span>`:''}</h3>${button(t('prefs.refresh'),'id="as-developer-refresh" data-developer-refresh '+(loading?'disabled':''))}</div>
+   ${loading?`<p class="as-note" role="status">${t('prefs.checkingCredentials')}</p>`:''}
+   ${tokens===null?'':active.length?`<div class="as-grant-list">${active.map(token=>item(token,false)).join('')}</div>`:`<p class="as-note">${t('prefs.grantEmpty')}</p>`}
+   ${history.length?`<details data-settings-disclosure="grant-history" class="as-grant-history"><summary>${t('prefs.grantHistory')} (${history.length})</summary><div class="as-grant-list">${history.map(token=>item(token,true)).join('')}</div></details>`:''}
+ </section>`;
+}
+
+function developerMarkup(t,lang,user,state){
+ const {available,knowledgeAvailable,agentRoomAvailable,tokens,loading,pending,issued,confirming,cliDevice}=state;
+ const signIn=cliDevice?cliDeviceMarkup(t,user,cliDevice):'';
+ if(!available)return `<p class="as-note">${t('prefs.developerUnavailable')}</p>`;
+ const unknown=tokens?.find(item=>!item.revokedAt&&item.name===pending);
+
  const recovery=pending?`<div class="as-developer-notice"><strong>${t('prefs.creationWasNotConfirmed')}</strong><p class="as-note">${unknown?t('prefs.credentialHidden'):tokens===null?t('prefs.credentialRefreshHint'):`${t('prefs.missingCredential',{name:esc(pending)})}`}</p>
    ${unknown?'':button(t('prefs.refreshCredentials'),'data-developer-refresh')}${tokens!==null&&!unknown?button(t('prefs.dismissAttempt'),'data-developer-dismiss'):''}</div>`:'';
  const newCredential=issued?`<div class="as-developer-notice" aria-label="${t('prefs.newDeveloperCredential')}"><strong>${t('prefs.saveThisTokenNow')}</strong><p class="as-note">${t('prefs.itIsShownOnceStoreItIn')}</p>
    <label class="as-field">${t('prefs.token')}<input id="as-developer-token" data-developer-token readonly autocomplete="off" spellcheck="false" autocapitalize="none" aria-describedby="as-developer-token-help"></label>
    <p class="as-note" id="as-developer-token-help">${t('prefs.useAReadOnlyCliTokenAs')}<code>TORMIE_TOKEN</code>. ${t('prefs.useAnAgentroomCredentialAs')}<code>api_token</code>${t('prefs.inTheConnector')}</p>
    <div class="as-form-actions">${button(t('prefs.copyToken'),'id="as-developer-copy-token" data-developer-copy="token"')}${button(t('prefs.done'),'id="as-developer-done" data-developer-done','as-primary')}</div></div>`:'';
- const cliTokens=tokens?.filter(item=>item.scopes.length===1&&item.scopes[0]==='knowledge:read')||[];
- const otherTokens=tokens?.filter(item=>!cliTokens.includes(item))||[];
- return `${signIn}<section class="as-group" aria-label="${t('prefs.cliAccess')}">
-   ${signIn?'':`<h3>${t('prefs.account')}</h3>${developerWorkspace(t,user,true)}`}
+ const creation=knowledgeAvailable||agentRoomAvailable?`<details class="as-grant-create" data-settings-disclosure="developer-create" ${!cliDevice||pending||issued?'open':''}>
+   <summary>${t('prefs.grantCreate')}</summary>
    <form data-developer-form class="as-developer-form">
      <label class="as-field">${t('prefs.credentialName')}<input id="as-developer-name" name="label" required maxlength="60" autocomplete="off" placeholder="${t('prefs.eGMyTerminal')}"></label>
      ${knowledgeAvailable?`<p class="as-note">${t('prefs.readOnlyScope')}</p>
@@ -84,14 +144,9 @@ function developerMarkup(t,user,{available,knowledgeAvailable,agentRoomAvailable
      ${agentRoomAvailable?`<p class="as-note">${t('prefs.agentRoomScope')}</p>
      <button id="as-developer-create-agentroom" class="as-primary" type="submit" value="agentroom" ${loading||tokens===null||pending||issued?'disabled':''}>${t('prefs.createAgentroomCredential')}</button>`:''}
    </form>${recovery}${newCredential}
- </section>
- <section class="as-group" aria-label="${t('prefs.developerCredentials')}">
-   <div class="as-developer-heading"><h3>${t('prefs.cliCredentials')}</h3>${button(t('prefs.refresh'),'id="as-developer-refresh" data-developer-refresh '+(loading?'disabled':''))}</div>
-   ${loading?`<p class="as-note" role="status">${t('prefs.checkingCredentials')}</p>`:''}
-   ${tokens===null?'':cliTokens.length?cliTokens.map(token=>activeToken(token.name,token)).join(''):`<p class="as-note">${t('prefs.noCliCredentialsYet')}</p>`}
-   ${otherTokens.length?`<details data-settings-disclosure="developer-other" class="as-guide"><summary>${t('prefs.otherApiCredentials')} (${otherTokens.length})</summary><div>${otherTokens.map(token=>activeToken(token.name,token)).join('')}</div></details>`:''}
- </section>
- ${confirming?`<dialog class="as-delete-dialog" data-developer-confirm aria-labelledby="as-developer-confirm-title"><h3 id="as-developer-confirm-title">${t('prefs.revokeThisCredential')}</h3><p>${esc(confirming.name)} ${t('prefs.revokeImpact')}</p><div class="as-form-actions">${button(t('prefs.cancel'),'id="as-developer-cancel" data-developer-cancel')}${button(t('prefs.revokeCredential'),'data-developer-confirm-revoke','as-text-danger')}</div></dialog>`:''}`;
+ </details>`:'';
+ return `${signIn||developerWorkspace(t,user)}${grantList(t,lang,state)}${creation}
+ ${confirming?`<dialog class="as-delete-dialog" data-developer-confirm aria-labelledby="as-developer-confirm-title"><h3 id="as-developer-confirm-title">${t('prefs.revokeThisCredential')}</h3><p><strong>${esc(grantName(confirming))}</strong> · ${confirming.id.slice(-6)}<br>${esc(grantScope(t,confirming.scopes))}</p><p>${t('prefs.revokeImpact')}</p><div class="as-form-actions">${button(t('prefs.cancel'),'id="as-developer-cancel" data-developer-cancel')}${button(t('prefs.revokeCredential'),'data-developer-confirm-revoke','as-text-danger')}</div></dialog>`:''}`;
 }
 
 export function accountSettingsMarkup({previousLanguage,hasPluginsPage,section,user,session,config,onboarding,busy,message,messageKind,canLink,embedded,hasSignOut,device,passwordOpen,guideOpen,hasDeviceTools,identity,loading,loadError,guideReady,devicesState,privacyState,deletionState,libraryAvailable,libraryState,developerAvailable=false,developerState,captureState,hasKeyboardShortcuts=false}){
@@ -126,7 +181,7 @@ export function accountSettingsMarkup({previousLanguage,hasPluginsPage,section,u
  }else if(section==='devices'){
   body=devicesMarkup(devicesState,t,lang);
  }else if(section==='developer'){
-  body=developerMarkup(t,user,developerState);
+  body=developerMarkup(t,lang,user,developerState);
  }else if(section==='library'){
   const {enabled,agent_read_enabled,organization,loading:libraryLoading,error}=libraryState;
   const organizationLabel=organization?t('prefs.organizeNewTextNotesWithTormie'):t('prefs.organizeText');

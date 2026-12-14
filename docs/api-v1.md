@@ -338,9 +338,15 @@ All messages are retained. Context compilation supplies system rules, a bounded 
 
 ## Agent tokens
 
-`POST /tokens`: `{ "name": "...", "scopes": ["records:read", "records:write", "messages:read", "messages:write", "agent:run"], "expires_in_days": 30 }` -> `{ "token": "shown-once", "id": "uuid", "scopes": [], "expires_at": "ISO" }`. Tokens are hashed at rest. `GET /tokens` lists metadata only; `DELETE /tokens/:id` revokes. Narrow scopes default to read only. Administrative/session/token-management operations are not available through MCP tokens.
+`POST /tokens`: `{ "name": "...", "scopes": ["records:read", "records:write", "messages:read", "messages:write", "agent:run"], "expires_in_days": 30 }` -> `{ "token": "shown-once", "id": "24-hex-characters", "scopes": [], "created_at": "ISO", "expires_at": "ISO" }`. Tokens are hashed at rest. `GET /tokens` lists metadata only. `DELETE /tokens/:id` revokes. Narrow scopes default to read only. Administrative/session/token-management operations are not available through MCP tokens.
 
 `/config.capabilities.cli_knowledge_read` advertises dedicated CLI Beta grants. Issue one from an interactive session with `scopes: ["knowledge:read"]` and the expected owner UUID in `X-Tormie-User-ID`. This scope must be the token's sole scope. It permits `GET /auth/session`, `GET /config`, and the `tormie_notes_search` and `tormie_notes_read` operations on `POST /card-tools/call`. The two reads require the same owner UUID, the exact shared card schema, and a live bearer token. The server applies Library source exclusions and supplies exact text-layer references and continuations. This grant omits attachment metadata and denies binary access, general record reads, writes, model dispatch and other tools.
+
+### Developer access
+
+`tormie auth login` requests `records:read` by default. Note access alone cannot start a chat. On macOS, `tormie auth connect --access chat` links a separate grant to the same signed-in Mac account. It includes `messages:read`, `messages:write`, `agent:run`, `records:read` and `space:read`. It does not grant note writes.
+
+The signed-in workspace can use `GET /tokens?history=1`. The response contains `tokens` (including expired grants) and `revoked` (with `revoked_at`). Both arrays contain only the short grant ID, name, scopes, creation and expiration timestamps, and nullable `last_used_at`. Last use records authentication, including status checks, at most once per minute. A null timestamp means usage has not been recorded. Device approval appears after the terminal claims its grant. Revocations are recorded from the service upgrade onward. Deleting the account removes its history.
 
 ## Reviewed note requests from external clients
 

@@ -12,7 +12,7 @@ const agentRoomScopes = ['agentroom:connector'];
 const matchesScopes = (actual, expected) => Array.isArray(actual) && actual.length === expected.length && expected.every(scope => actual.includes(scope));
 const timestamp = value => typeof value === 'string' && Number.isFinite(Date.parse(value));
 const newCliDevice = () => ({code:'',review:null,pending:'',message:'',error:false,approved:false});
-const CLI_CODE_UNAVAILABLE = 'This code is invalid, expired, or already used. Check your terminal, or run tormie-native auth login again.';
+const CLI_CODE_UNAVAILABLE = 'This code is invalid, expired, or already used. Check your terminal, or run tormie auth login again.';
 function cliDeviceReview(result) {
   const {access,scopes,expires_at:expiresAt}=result||{};
   const expected=access==='read'?['records:read']:access==='write'?['records:read','records:write']:[];
@@ -21,7 +21,8 @@ function cliDeviceReview(result) {
 }
 function cliDeviceFailure(error,step) {
   if (error.status===404) return {message:CLI_CODE_UNAVAILABLE,reset:true};
-  if (error.status===401 || error.status===403 || ['cli_device_account_mismatch','user_context_mismatch','user_context_required','user_context_stale'].includes(error.code)) {
+  if (error.code==='cli_device_account_mismatch') return {message:'This code is for a different account. Sign in to the workspace selected in your terminal.',reset:true};
+  if (error.status===401 || error.status===403 || ['user_context_mismatch','user_context_required','user_context_stale'].includes(error.code)) {
     return {message:'Sign in to the workspace you intend to connect, then review the code again.',reset:true};
   }
   if (error.status===429) return {message:'Too many attempts. Wait a moment and try again.'};
@@ -31,10 +32,13 @@ function cliDeviceFailure(error,step) {
 }
 function developerTokenList(result) {
   if (!Array.isArray(result?.tokens)) throw new Error('Credentials could not be verified.');
-  return result.tokens.map(({id,name,scopes,expires_at}) => {
+  const parse = ({id,name,scopes,expires_at,created_at,last_used_at,revoked_at}, revoked) => {
     if (!tokenID(id) || typeof name !== 'string' || !Array.isArray(scopes) || !scopes.every(scope => typeof scope === 'string' && /^[a-z_][a-z_-]*:[a-z_]+$/.test(scope)) || !timestamp(expires_at)) throw new Error('Credentials could not be verified.');
-    return {id,name,scopes,expiresAt:expires_at};
-  });
+    if ((created_at!=null&&!timestamp(created_at))||(last_used_at!=null&&!timestamp(last_used_at))||
+        (revoked?!timestamp(revoked_at):revoked_at!=null)) throw new Error('Credentials could not be verified.');
+    return {id,name,scopes,expiresAt:expires_at,createdAt:created_at,lastUsedAt:last_used_at,revokedAt:revoked_at};
+  };
+  return [...result.tokens.map(item=>parse(item,false)),...(result.revoked??[]).map(item=>parse(item,true))];
 }
 
 /** Passwords exist only in the submitted form/request. Provider authorization
@@ -52,9 +56,8 @@ export function createAccountSettings({ root, request, getIdentity, drafts, link
   const webCapability=name=>source==='web'&&(config?.capabilities?.[name]===true||(!config&&capabilities?.[name]===true));
   const knowledgeCredentialAvailable=()=>webCapability('cli_knowledge_read');
   const agentRoomCredentialAvailable=()=>webCapability('external_note_actions');
-  const developerTokenAvailable=()=>knowledgeCredentialAvailable()||agentRoomCredentialAvailable();
   const cliDeviceAvailable=()=>webCapability('cli_device_login');
-  const developerAvailable=()=>developerTokenAvailable()||cliDeviceAvailable();
+  const developerAvailable=()=>knowledgeCredentialAvailable()||agentRoomCredentialAvailable()||cliDeviceAvailable();
   let developerTokens=null,developerLoading=false,developerPending='',developerConfirmation=null,developerSecret='',developerFocus='';
   let cliDevice=newCliDevice();
   let devices=null,devicesLoading=false,devicesError='',confirmation=null,devicesVersion=0,lastDeviceAttempt=0,confirmationFocus='';
@@ -67,7 +70,7 @@ export function createAccountSettings({ root, request, getIdentity, drafts, link
     if(field)field.value='';
   }
   function clearCliCodeField(){const field=root.querySelector('#as-cli-code');if(field)field.value='';}
-  function clearCliDevice(){clearCliCodeField();cliDevice=newCliDevice();}
+  function clearCliDevice(){clearTimeout(cliDevice.refresh);clearCliCodeField();cliDevice=newCliDevice();}
   const clearPageSecret=()=>{
     const visible=developerSecret||cliDevice.code||cliDevice.review||cliDevice.pending||cliDevice.message;
     clearDeveloperSecret();clearCliDevice();
@@ -149,6 +152,7 @@ export function createAccountSettings({ root, request, getIdentity, drafts, link
     const sameSection=root.querySelector('#as-nav-'+section)?.getAttribute('aria-current')==='page';
     const panelScroll=sameSection?(root.querySelector('.as-panel')?.scrollTop||0):0;
     const priorNav=sameSection&&root.querySelector('.as-nav');
+    const grantName=sameSection&&section==='developer'&&!developerSecret&&root.querySelector('#as-developer-name')?.value;
     const navScroll=priorNav&&{left:priorNav.scrollLeft,top:priorNav.scrollTop};
     const historyOpen=sameSection&&root.querySelector('.ad-history details')?.open;
     const disclosureOpen=sameSection?[...root.querySelectorAll('details[data-settings-disclosure][open]')].map(node=>node.dataset.settingsDisclosure):[];
@@ -173,7 +177,9 @@ export function createAccountSettings({ root, request, getIdentity, drafts, link
         closeButton.setAttribute('aria-label',t('settings.closeWindow'));
       }
     }
-    root.innerHTML=accountSettingsMarkup({previousLanguage,hasPluginsPage:!!onPlugins,hasKeyboardShortcuts,captureState:capturePreferences?{value:capturePreferences.read(),options:capturePreferences.choices(),error:captureError}:null,libraryAvailable:libraryAvailable(),libraryState,developerAvailable:developerAvailable(),developerState:{available:developerTokenAvailable(),knowledgeAvailable:knowledgeCredentialAvailable(),agentRoomAvailable:agentRoomCredentialAvailable(),tokens:developerTokens,loading:developerLoading,pending:developerPending,issued:!!developerSecret,confirming:developerConfirmation,cliDevice:cliDeviceAvailable()?{review,pending,message:cliMessage,error,approved}:null},section,user,session,config,onboarding,busy,message,messageKind,canLink:canLink(),embedded,hasSignOut:typeof onSignOut==='function',device,passwordOpen,guideOpen,hasDeviceTools:typeof onDeviceTools==='function',identity,loading,loadError,guideReady,devicesState:{data:devices,loading:devicesLoading,error:devicesError,confirmation,busy},privacyState:{data:privacy,draft:privacyDraft,loading:privacyLoading,error:privacyError,busy,dirty:privacyDirty(),reviewRequired:privacyReviewRequired},deletionState:deleteOpen?{busy,error:deleteError}:null});
+    root.innerHTML=accountSettingsMarkup({previousLanguage,hasPluginsPage:!!onPlugins,hasKeyboardShortcuts,captureState:capturePreferences?{value:capturePreferences.read(),options:capturePreferences.choices(),error:captureError}:null,libraryAvailable:libraryAvailable(),libraryState,developerAvailable:developerAvailable(),developerState:{available:developerAvailable(),knowledgeAvailable:knowledgeCredentialAvailable(),agentRoomAvailable:agentRoomCredentialAvailable(),tokens:developerTokens,loading:developerLoading,pending:developerPending,issued:!!developerSecret,confirming:developerConfirmation,cliDevice:cliDeviceAvailable()?{review,pending,message:cliMessage,error,approved}:null},section,user,session,config,onboarding,busy,message,messageKind,canLink:canLink(),embedded,hasSignOut:typeof onSignOut==='function',device,passwordOpen,guideOpen,hasDeviceTools:typeof onDeviceTools==='function',identity,loading,loadError,guideReady,devicesState:{data:devices,loading:devicesLoading,error:devicesError,confirmation,busy},privacyState:{data:privacy,draft:privacyDraft,loading:privacyLoading,error:privacyError,busy,dirty:privacyDirty(),reviewRequired:privacyReviewRequired},deletionState:deleteOpen?{busy,error:deleteError}:null});
+    const nameField=root.querySelector('#as-developer-name');
+    if(grantName&&nameField)nameField.value=grantName;
     const credentialField=root.querySelector('[data-developer-token]');
     if(credentialField)credentialField.value=developerSecret;
     const cliCodeField=root.querySelector('#as-cli-code');
@@ -338,15 +344,15 @@ export function createAccountSettings({ root, request, getIdentity, drafts, link
     try {if(name)sessionStorage.setItem(key,name);else sessionStorage.removeItem(key);}catch{}
   }
   async function readDeveloperTokens(token){
-    const tokens=developerTokenList(await call('/tokens',{signal:AbortSignal.timeout(12000)},token));
+    const tokens=developerTokenList(await call('/tokens?history=1',{signal:AbortSignal.timeout(12000)},token));
     if(valid(token))developerTokens=tokens;
     return tokens;
   }
   async function loadDeveloperTokens(){
-    if(!developerTokenAvailable()||!valid()||!session?.user||busy||developerLoading)return;
-    const token=revision;developerLoading=true;developerTokens=null;status('');render();
+    if(!developerAvailable()||!valid()||!session?.user||busy||developerLoading)return;
+    const token=revision;developerLoading=true;status('');render();
     try {await readDeveloperTokens(token);}
-    catch {if(valid(token))status('Credentials could not load. Refresh to try again.','error');}
+    catch {if(valid(token)){developerTokens=null;status('Credentials could not load. Refresh to try again.','error');}}
     finally {if(valid(token)){developerLoading=false;if(section==='developer')render();}}
   }
   function cancelDeveloperConfirmation(){
@@ -354,10 +360,10 @@ export function createAccountSettings({ root, request, getIdentity, drafts, link
     developerConfirmation=null;render();root.querySelector('#'+CSS.escape(developerFocus))?.focus({preventScroll:true});
   }
   function bindDeveloper(){
-    if(section!=='developer'||!developerTokenAvailable()||!session?.user)return;
+    if(section!=='developer'||!developerAvailable()||!session?.user)return;
     bind('[data-developer-refresh]','click',loadDeveloperTokens);
     bind('[data-developer-dismiss]','click',()=>{
-      if(developerTokens===null||developerTokens.some(value=>value.name===developerPending))return;
+      if(developerTokens===null||developerTokens.some(value=>!value.revokedAt&&value.name===developerPending))return;
       setDeveloperPending('');status('Pending attempt dismissed.');render();
     });
     bind('[data-developer-copy]','click',async(_,node,token)=>{
@@ -384,7 +390,8 @@ export function createAccountSettings({ root, request, getIdentity, drafts, link
           const created=await call('/tokens',{method:'POST',body:{name,...grant,expires_in_days:DEVELOPER_DAYS},signal:AbortSignal.timeout(12000)},token);
           if(!tokenID(created.id)||!matchesScopes(created.scopes,scopes)||!timestamp(created.expires_at)||typeof created.token!=='string'||!/^tmk_[\w-]{43}$/.test(created.token))throw new Error('Credential response was incomplete.');
           developerSecret=created.token;setDeveloperPending('');
-          developerTokens=[{id:created.id,name,scopes:created.scopes,expiresAt:created.expires_at},...developerTokens.filter(value=>value.id!==created.id)];
+          const createdAt=timestamp(created.created_at)?created.created_at:null;
+          developerTokens=[{id:created.id,name,scopes:created.scopes,createdAt,expiresAt:created.expires_at},...developerTokens.filter(value=>value.id!==created.id||value.revokedAt)];
           status(forAgentRoom?'AgentRoom credential created.':'Read-only credential created.');
         } catch(error) {
           if(!valid(token))return;
@@ -396,7 +403,8 @@ export function createAccountSettings({ root, request, getIdentity, drafts, link
       });
     });
     bind('[data-developer-revoke]','click',(_,node)=>{
-      developerConfirmation=developerTokens?.find(value=>value.id===node.dataset.developerRevoke);
+      if(developerLoading||busy)return;
+      developerConfirmation=developerTokens?.find(value=>!value.revokedAt&&value.id===node.dataset.developerRevoke);
       if(developerConfirmation){developerFocus=node.id;render();}
     });
     bind('[data-developer-cancel]','click',cancelDeveloperConfirmation);
@@ -409,7 +417,7 @@ export function createAccountSettings({ root, request, getIdentity, drafts, link
         if(!valid(token))return;
         try {await readDeveloperTokens(token);}catch{}
         if(!valid(token))return;
-        if(developerTokens===null||developerTokens.some(value=>value.id===target.id)){status('Revocation was not confirmed. Refresh credentials to check access.','error');return;}
+        if(developerTokens===null||developerTokens.some(value=>!value.revokedAt&&value.id===target.id)){status('Revocation was not confirmed. Refresh credentials to check access.','error');return;}
         if(target.name===developerPending)setDeveloperPending('');
         status('Credential revoked.');
       });
@@ -434,6 +442,10 @@ export function createAccountSettings({ root, request, getIdentity, drafts, link
         }else focus='#as-cli-review-title';
       }else if(result?.approved===true){
         state.code='';state.review=null;state.approved=true;state.message='CLI sign-in approved. Return to your terminal.';
+        // Approval alone is not issuance. The CLI claims the grant on its next poll.
+        state.refresh=setTimeout(()=>{
+          if(state===cliDevice&&valid(token)&&section==='developer'&&!developerConfirmation&&!developerSecret)void loadDeveloperTokens();
+        },3000);
       }else{
         state.message='Approval was not confirmed. Check your terminal before trying again.';state.error=true;
       }
@@ -446,6 +458,7 @@ export function createAccountSettings({ root, request, getIdentity, drafts, link
   }
   function bindCliDevice(){
     if(section!=='developer'||!cliDeviceAvailable()||!session?.user)return;
+    bind('[data-cli-again]','click',()=>{clearCliDevice();render();root.querySelector('#as-cli-code')?.focus();});
     bind('#as-cli-code','input',(_,field)=>{if(!cliDevice.pending&&root.contains(field))cliDevice.code=field.value;});
     bind('[data-cli-review-form]','submit',(event,form,token)=>{
       event.preventDefault();
