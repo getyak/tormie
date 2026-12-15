@@ -114,27 +114,46 @@ struct RecordTaggedText: View {
 }
 
 struct RecordTagScopeHeader: View {
+  @Environment(\.interfaceLanguage) private var language
   @Bindable var scope: RecordTagScope
   var body: some View {
-    if let tag = scope.selectedTag {
+    if scope.isActive {
       VStack(alignment: .leading, spacing: 8) {
         HStack(alignment: .top, spacing: 12) {
-          Button { scope.clear() } label: {
-            Image(systemName: "chevron.left").frame(width: 44, height: 44).contentShape(Rectangle())
-          }.accessibilityLabel("Back to all records")
-            .accessibilityIdentifier("record-tag-back")
+          if scope.selectedTag != nil {
+            Button { scope.clear() } label: {
+              Image(systemName: "chevron.left").frame(width: 44, height: 44).contentShape(Rectangle())
+            }.accessibilityLabel("Back to all records")
+              .accessibilityIdentifier("record-tag-back")
+          }
           VStack(alignment: .leading, spacing: 3) {
-            Text(tag).font(.headline).foregroundStyle(liveGreen)
-              .fixedSize(horizontal: false, vertical: true)
-              .accessibilityIdentifier("record-tag-title")
-            if let count = scope.total {
+            if let tag = scope.selectedTag {
+              Text(tag).font(.headline).foregroundStyle(liveGreen)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("record-tag-title")
+            }
+            if let day = scope.selectedDay {
+              Button { Task { await scope.selectDay(nil) } } label: {
+                HStack {
+                  Text(day.start, format: .dateTime.year().month().day().weekday().locale(Locale(identifier: language.rawValue)))
+                  Spacer(minLength: 4)
+                  if let count = scope.total {
+                    Text(language.text(count == 1 ? .calendarOneNote : .calendarNotes)
+                      .replacingOccurrences(of: "{n}", with: String(count)))
+                      .font(.subheadline).foregroundStyle(.secondary)
+                  }
+                  Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+                }.font(.headline).foregroundStyle(liveGreen).frame(minHeight: 44).contentShape(Rectangle())
+              }.accessibilityHint(language.text(.notesClearDate)).accessibilityIdentifier("record-day-clear")
+            }
+            if scope.selectedDay == nil, let count = scope.total {
               Text("\(count) \(count == 1 ? "record" : "records")").font(.caption).foregroundStyle(.secondary)
             }
-          }.frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 10)
+          }.frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, scope.selectedDay == nil ? 10 : 0)
         }
         HStack(spacing: 8) {
           Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-          TextField("Search this tag", text: $scope.query).font(.subheadline)
+          TextField(scope.selectedDay == nil ? "Search this tag" : language.text(.calendarSearch), text: $scope.query).font(.subheadline)
             .textInputAutocapitalization(.never).autocorrectionDisabled()
             .submitLabel(.search).accessibilityIdentifier("record-tag-search")
           if !scope.query.isEmpty {
@@ -145,16 +164,16 @@ struct RecordTagScopeHeader: View {
         }.padding(.horizontal, 12).frame(minHeight: 44)
           .background(liveSurface, in: RoundedRectangle(cornerRadius: 10))
         if scope.loading {
-          ProgressView().accessibilityLabel("Loading this tag")
+          ProgressView().accessibilityLabel("Loading notes")
         } else if scope.cachedOnly {
           WorkspaceRetryControl(title: "On this iPhone", symbol: "icloud.slash") {
             Task { await scope.reload() }
-          }.accessibilityHint("Retry loading all notes in this tag")
+          }.accessibilityHint("Retry loading matching notes")
             .accessibilityIdentifier("record-tag-cached")
         } else if scope.error != nil {
           WorkspaceRetryControl(title: "Retry earlier notes") { Task { await scope.loadMore() } }
         }
-      }.padding(.bottom, 12)
+      }.buttonStyle(.plain).padding(.bottom, 12)
         .task(id: Data(scope.query.utf8)) {
           do { try await Task.sleep(for: .milliseconds(300)) } catch { return }
           // Selecting the tag performs its first request. This task owns only search changes.

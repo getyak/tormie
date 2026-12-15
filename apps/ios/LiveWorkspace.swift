@@ -804,6 +804,14 @@ struct AccountWorkspace: View {
         .environment(\.closeSettings, { sheet = nil })
     case .privacy: NavigationStack { PrivacyAccountSettings(store: store, processingOnly: true) }
     case .trash: RecordTrashSheet(store: store)
+    case .calendar(let epoch):
+      NoteCalendarSheet(store: store, epoch: epoch) { day in
+        changePage(0)
+        Task {
+          guard store.connectionOwnerEpoch == epoch else { return }
+          await store.recordTagScope.selectDay(day)
+        }
+      }
     case .places(let epoch): NotePlacesSheet(access: NotePlacesAccess(store: store, epoch: epoch))
     case .placeEditor(let recordID, let epoch):
       NotePlaceEditor(access: NotePlacesAccess(store: store, epoch: epoch), recordID: recordID)
@@ -931,6 +939,11 @@ struct AccountWorkspace: View {
             captureMenuPage
           } label: {
             Label(language.text(.captureInput), systemImage: "square.and.pencil")
+          }
+          if let epoch = store.connectionOwnerEpoch {
+            Button(language.text(.navCalendar), systemImage: "calendar") {
+              closeMenu { sheet = .calendar(epoch) }
+            }.accessibilityIdentifier("workspace-calendar")
           }
           if !SystemRecordingCoordinator.shared.drafts.isEmpty {
             Button(language.text(.iosRecordings), systemImage: "waveform") {
@@ -1234,7 +1247,7 @@ private struct WorkspaceRow<Value: Equatable, Content: View>: View, Equatable {
 private struct NoteRowInput: Equatable {
   let item: RecordCardItem
   let owner: WorkspaceIdentity?
-  let tag: String?
+  let scopeKey: String
   let active: Bool
   let reply: RecordReplySummary?
   let local: QueuedCapture?
@@ -1242,6 +1255,7 @@ private struct NoteRowInput: Equatable {
 }
 
 struct LiveRecords: View {
+  @Environment(\.interfaceLanguage) private var language
   @Bindable var store: WorkspaceStore
   var isActive = true
   let headerClearance: CGFloat
@@ -1263,13 +1277,13 @@ struct LiveRecords: View {
   @State private var screenshotRows = NSMapTable<NSString, SwipePriorityView>.strongToWeakObjects()
   @Environment(\.selectRecordTag) private var selectTag
   private var scope: RecordTagScope { store.recordTagScope }
-  private var feed: RecordFeedSnapshot { scope.selectedTag == nil ? store.recordFeed : scope.snapshot }
+  private var feed: RecordFeedSnapshot { !scope.isActive ? store.recordFeed : scope.snapshot }
 
   var body: some View {
     let replyIndex = store.recordReplyIndex
     let owner = feed.identity ?? store.identity
-    let localNotes = scope.selectedTag == nil ? store.localNoteCaptures : []
-    let systemNotes = scope.selectedTag == nil && owner != nil &&
+    let localNotes = !scope.isActive ? store.localNoteCaptures : []
+    let systemNotes = !scope.isActive && owner != nil &&
       systemCapture.context?.account.key == owner?.storageKey ? systemCapture.pending : []
     let localRecords = localNotes.map(\.localRecord) + systemNotes.compactMap(\.localRecord)
     let localIDs = Set(localRecords.map(\.id))
@@ -1277,19 +1291,19 @@ struct LiveRecords: View {
     let rows = feed.rows(including: localRecords.map(RecordCardItem.init), replacingWithLocal: editableLocalIDs)
     ScrollViewReader { proxy in
     List {
-        Color.clear.frame(height: 1).id("records-start").accessibilityHidden(true)
+        Color.clear.frame(height: scope.isActive ? headerClearance + 1 : 1).id("records-start").accessibilityHidden(true)
           .listRowInsets(EdgeInsets()).listRowSeparator(.hidden).listRowBackground(Color.clear)
         WorkspaceStatus(store: store)
           .listRowInsets(EdgeInsets()).listRowSeparator(.hidden).listRowBackground(Color.clear)
-        if scope.selectedTag != nil {
+        if scope.isActive {
           RecordTagScopeHeader(scope: scope)
             .listRowSeparator(.hidden).listRowBackground(Color.clear)
         }
-        if scope.selectedTag == nil { PendingRecordSection(store: store) }
+        if !scope.isActive { PendingRecordSection(store: store) }
         ForEach(rows) { item in
           let pending = localIDs.contains(item.id)
           let local = pending ? localNotes.first { $0.id.uuidString.lowercased() == item.id } : nil
-          WorkspaceRow(value: NoteRowInput(item: item, owner: owner, tag: scope.selectedTag,
+          WorkspaceRow(value: NoteRowInput(item: item, owner: owner, scopeKey: scope.scopeKey,
             active: isActive, reply: replyIndex[item.id], local: local, pending: pending),
             session: store.writingSessionID) {
             recordRow(item, owner: owner, isLocal: pending, localNotes: localNotes, replySummary: replyIndex[item.id])
@@ -1303,17 +1317,17 @@ struct LiveRecords: View {
             }
           }
         }
-        if scope.selectedTag != nil, scope.snapshot.isEmpty, !scope.loading {
-          Text(scope.cachedOnly ? "No cached records match this tag and search." : "No records match this tag and search.")
+        if scope.isActive, scope.snapshot.isEmpty, !scope.loading {
+          Text(language.text(scope.cachedOnly ? .calendarCachedEmpty : .notesEmpty))
             .font(.subheadline).foregroundStyle(.secondary).padding(.vertical, 20)
             .listRowSeparator(.hidden).listRowBackground(Color.clear)
             .accessibilityIdentifier("record-tag-empty")
         }
-        if scope.selectedTag != nil, scope.nextCursor != nil {
+        if scope.isActive, scope.nextCursor != nil {
           Button("Load earlier records") { Task { await scope.loadMore() } }
             .frame(maxWidth: .infinity, minHeight: 48).disabled(scope.loading)
             .listRowSeparator(.hidden).listRowBackground(Color.clear)
-        } else if scope.selectedTag == nil, store.hasEarlierRecords {
+        } else if !scope.isActive, store.hasEarlierRecords {
           VStack(spacing: 8) {
             Button { Task { await store.loadMoreRecords() } } label: {
               HStack {
@@ -1329,7 +1343,7 @@ struct LiveRecords: View {
     }.listStyle(.plain).environment(\.defaultMinListRowHeight, 0)
       .scrollContentBackground(.hidden)
       .scrollEdgeEffectHidden(true, for: .bottom)
-      .contentMargins(.vertical, EdgeInsets(top: headerClearance, leading: 0,
+      .contentMargins(.vertical, EdgeInsets(top: scope.isActive ? 0 : headerClearance, leading: 0,
         bottom: captureDockClearance + 8, trailing: 0), for: .scrollContent)
       .onScrollGeometryChange(for: ReadingScrollMetrics.self, of: {
       ReadingScrollMetrics(
@@ -1345,7 +1359,7 @@ struct LiveRecords: View {
         }
       }
       latest.update(distance: new.offset, viewport: new.viewportHeight - new.topInset - new.bottomInset)
-      if isActive, scope.selectedTag == nil, store.hasEarlierRecords,
+      if isActive, !scope.isActive, store.hasEarlierRecords,
         paging.policy.request(cursor: store.nextRecordCursor, loading: store.loadingRecords,
           offset: new.offset, previousOffset: old.offset, viewport: new.viewportHeight,
           content: new.contentHeight, bottomInset: new.bottomInset) {
@@ -1357,15 +1371,15 @@ struct LiveRecords: View {
       let reading = phase == .interacting || phase == .decelerating
       if isActive { readingChrome.setReading(reading) }
       onScrollActivity(reading)
-    }.overlay { if scope.selectedTag == nil && rows.isEmpty { RecordListPlaceholder(store: store) } }
+    }.overlay { if !scope.isActive && rows.isEmpty { RecordListPlaceholder(store: store) } }
       .refreshable {
-        if scope.selectedTag != nil { await scope.reload(pulling: true) }
+        if scope.isActive { await scope.reload(pulling: true) }
         else { await store.refreshNotes() }
       }.scrollDismissesKeyboard(.interactively)
-      .onChange(of: scope.selectedTag) { _, next in
+      .onChange(of: scope.scopeKey) { _, next in
         readingChrome.restoreHeader()
         paging.policy = RecordPagingPolicy()
-        if next == nil, let id = returnRecordID { proxy.scrollTo(id, anchor: .top) }
+        if next.isEmpty, let id = returnRecordID { proxy.scrollTo(id, anchor: .top); returnRecordID = nil }
         else { proxy.scrollTo("records-start", anchor: .top) }
       }
       .overlay(alignment: .bottomTrailing) {
@@ -1376,7 +1390,7 @@ struct LiveRecords: View {
       }
     }
     .modifier(ScreenshotShareSuggestion(enabled: screenshotSharingEnabled && replyContext == nil,
-      session: store.writingSessionID, surface: scope.selectedTag ?? "", bottomInset: captureDockClearance + 16,
+      session: store.writingSessionID, surface: scope.scopeKey, bottomInset: captureDockClearance + 16,
       records: {
         let inset = readingChrome.headerCollapsed ? 0 : headerClearance
         return rows.compactMap { item in
@@ -1410,11 +1424,11 @@ struct LiveRecords: View {
       .onDisappear { screenshotRows.removeObject(forKey: item.id as NSString) }
       // ForEach already supplies the stable record ID. An additional
       // row ID forces List to discover IDs through the row content.
-      .task(id: !isLocal && isActive && scope.selectedTag == nil) {
-        if !isLocal { await store.prefetchRecords(near: item.id, isActive: isActive && scope.selectedTag == nil) }
+      .task(id: !isLocal && isActive && !scope.isActive) {
+        if !isLocal { await store.prefetchRecords(near: item.id, isActive: isActive && !scope.isActive) }
       }
       .environment(\.selectRecordTag, { tag in
-        if scope.selectedTag == nil { returnRecordID = item.id }
+        if !scope.isActive { returnRecordID = item.id }
         selectTag(tag)
       })
   }

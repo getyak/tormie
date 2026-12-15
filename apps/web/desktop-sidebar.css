@@ -72,36 +72,44 @@
 .shell[data-sidebar-state="rail"] .note-month { display:none }
 .shell .sidebar .note-month {
  --wash:color-mix(in srgb,currentColor 8%,transparent);
- margin:10px 3px 5px; padding:10px 0 12px;
+ margin:8px 3px 4px; padding:8px 0;
  border-block:1px solid var(--wash); font-variant-numeric:tabular-nums;
  color:var(--desktop-ink,var(--ink)); min-width:0;
 }
 .note-month .month-title,.note-month .month-meta { display:flex; align-items:center; padding-inline:3px }
-.note-month .month-title strong { margin-right:auto; font-size:14px; font-weight:600 }
+.note-month .month-title strong { margin-right:auto; font-size:13px; font-weight:550 }
+.note-month[data-folded] > :not(.month-title),
+.shell .sidebar .nav .note-month[data-folded] .month-title button:not([data-action-key="fold"]) { display:none }
+.shell .sidebar .nav .note-month .month-title button[data-action-key="fold"] { width:20px; margin-left:-4px; margin-right:1px }
 .shell .sidebar .nav .note-month button {
  display:grid; place-items:center; width:100%; min-width:0; min-height:0; height:25px;
  padding:0; margin:0; border:0; border-radius:6px; background:transparent;
- color:inherit; font:500 12px/1 system-ui; font-variant-numeric:tabular-nums; cursor:pointer;
+ color:color-mix(in srgb,currentColor 75%,transparent); font:400 12px/1 system-ui; font-variant-numeric:tabular-nums; cursor:pointer;
 }
 .shell .sidebar .nav .month-title button { width:24px }
 .shell .sidebar .nav .month-title button svg { color:inherit }
 .shell .sidebar .nav .month-title button[data-action-key="today"] { font-size:11px; box-shadow:inset 0 0 0 1px var(--wash); width:21px; height:21px }
-.note-month .month-grid { display:grid; grid-template-columns:repeat(7,minmax(0,1fr)); gap:3px; margin:6px 0 10px }
+.note-month .month-grid { display:grid; grid-template-columns:repeat(7,minmax(0,1fr)); gap:1px 3px; margin:3px 0 6px }
 .note-month small { font:500 11px/20px system-ui; text-align:center; opacity:.64 }
-.note-month [data-level="1"] { --tone:#d0e8d9 }
-.note-month [data-level="2"] { --tone:#95d2b2 }
-.note-month [data-level="3"] { --tone:#52af87 }
-.note-month [data-level="4"] { --tone:#206a52 }
-.shell .sidebar .nav .month-grid button[data-level] { background:var(--tone,transparent) }
-.shell .sidebar .nav .month-grid button:not([data-level="0"]) { color:#102e23; font-weight:600 }
-.shell .sidebar .nav .month-grid button[data-level="4"] { color:white }
-.shell .sidebar .nav .note-month button:hover { box-shadow:inset 0 0 0 1px currentColor }
-.shell .sidebar .nav .month-grid button[aria-current="date"] { box-shadow:inset 0 0 0 1.5px currentColor; font-weight:700 }
-.shell .sidebar .nav .month-grid button[aria-pressed="true"] { background:#163f33; color:white; outline:1px solid #51ae89; outline-offset:1px }
-.note-month .month-meta { justify-content:space-between; font:11px/16px system-ui }
-.note-month .month-meta span { opacity:.78 }
-.note-month .month-meta div { display:flex; gap:3px }
-.note-month .month-meta i { width:7px; height:7px; background:var(--tone); border-radius:2px }
+.note-month [data-level="1"] { --density:.5 }
+.note-month [data-level="2"] { --density:.65 }
+.note-month [data-level="3"] { --density:.8 }
+.note-month [data-level="4"] { --density:1 }
+.shell .sidebar .nav .month-grid button[data-level] {
+ position:relative; padding-bottom:3px; background:transparent;
+}
+.note-month .month-grid button:not([data-level="0"])::after {
+ content:""; position:absolute; bottom:2px; left:50%; transform:translateX(-50%);
+ width:4px; height:4px; border-radius:50%; background:color-mix(in srgb,var(--desktop-ink) 55%,#68947c);
+ opacity:var(--density);
+}
+.shell .sidebar .nav .note-month button:hover,
+.shell .sidebar .nav .month-grid button[aria-current="date"] { background:var(--wash); color:inherit }
+.shell .sidebar .nav .month-grid button[aria-current="date"] { font-weight:650 }
+.shell .sidebar .nav .month-grid button[aria-pressed="true"] { background:#375a4b; color:white; font-weight:600 }
+.note-month .month-grid button[aria-pressed="true"]::after { background:currentColor; opacity:1 }
+.note-month .month-meta { font:11px/16px system-ui }
+.note-month .month-meta span { opacity:.66 }
 .note-month .month-agenda { display:grid; gap:1px; margin-top:8px; min-width:0 }
 .shell .sidebar .nav .month-agenda button { grid-template-columns:36px minmax(0,1fr); gap:16px; padding-inline:3px; text-align:left; height:28px }
 .note-month .month-agenda time { font-size:11px; opacity:.72 }
@@ -120,5 +128,15 @@
  .note-month .month-title strong { font-size:12px }
  .shell .sidebar .nav .month-title button { width:21px }
  .note-month .month-grid { column-gap:2px }
- .note-month .month-meta div { display:none }
+ .note-month .month-title { padding-inline:0 }
+ .shell .sidebar .nav .note-month .month-title button[data-action-key="fold"] { width:17px; margin-left:-2px }
+}
+@media(pointer:coarse) {
+ .shell[data-sidebar-mode="drawer"] .sidebar .nav .note-month button { min-height:34px }
+ .shell[data-sidebar-mode="drawer"] .sidebar .nav .month-title button { min-width:30px }
+ .note-month .month-grid button:not([data-level="0"])::after { bottom:5px }
+}
+@media(forced-colors:active) {
+ .note-month .month-grid button:not([data-level="0"])::after { background:ButtonText; opacity:1 }
+ .shell .sidebar .nav .month-grid button[aria-pressed="true"] { outline:2px solid Highlight }
 }

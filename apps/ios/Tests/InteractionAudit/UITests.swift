@@ -79,6 +79,43 @@ import XCTest
     return element
   }
 
+  func testNoteCalendar() {
+    launch()
+    func openCalendar() {
+      let entry = app.buttons["workspace-calendar"]
+      tapAndWait(app.buttons["workspace-menu"], for: entry)
+      entry.tap()
+      XCTAssertTrue(app.staticTexts["calendar-summary"].waitForExistence(timeout: 8))
+    }
+    openCalendar()
+    XCTAssertTrue(app.buttons["calendar-day-1"].isHittable)
+    XCTAssertTrue(app.buttons["calendar-day-28"].isHittable)
+    snapshot("note-calendar")
+    app.buttons["calendar-previous"].tap()
+    XCTAssertTrue(app.staticTexts["calendar-summary"].waitForExistence(timeout: 8))
+    app.buttons["calendar-today"].tap()
+    let clear = app.buttons["record-day-clear"]
+    XCTAssertTrue(clear.waitForExistence(timeout: 8))
+    XCTAssertTrue(firstCard.waitForExistence(timeout: 8))
+    XCTAssertGreaterThanOrEqual(clear.frame.minY, app.buttons["workspace-menu"].frame.maxY - 1)
+    snapshot("note-day")
+    openCalendar()
+    let selected = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'calendar-day-' AND selected == true")).firstMatch
+    XCTAssertTrue(selected.waitForExistence(timeout: 5))
+    snapshot("note-selected")
+    selected.tap()
+    XCTAssertTrue(clear.waitForNonExistence(timeout: 5))
+    XCTAssertTrue(firstCard.waitForExistence(timeout: 8))
+
+    launch(reduced: true, dark: true, accessibility: true, requireFirstFixture: false)
+    openCalendar()
+    snapshot("note-dark")
+    app.buttons["calendar-day-1"].tap()
+    XCTAssertTrue(clear.waitForExistence(timeout: 8))
+    clear.tap()
+    XCTAssertTrue(clear.waitForNonExistence(timeout: 5))
+  }
+
   func test40SettingsModulesAndSeparateProcessingConsent() {
     launch(requireFirstFixture: false)
     openSettingsHome()

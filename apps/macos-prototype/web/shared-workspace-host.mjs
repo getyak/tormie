@@ -136,6 +136,27 @@ export function createMacWorkspaceHost({getState,nativeRequest,hasConversationDi
   const cardEdits={read:key=>editAction(key,()=>drafts.read(key)),save:(key,value)=>editAction(key,()=>drafts.save(key,value)),remove:(key,options)=>editAction(key,()=>draftAdapter.remove(drafts.context(key).key,options))};
   return {
     desktopHost(){return {source:'macos',prefetchNotes:true,
+      async loadSidebarPreferences(){
+        if(!nativeRequest||!window.tormieSidebarPreferences)return;
+        const identity=getIdentity();
+        // A missing bridge reply must not strand the workspace on its opening screen.
+        let timer;
+        const saved=await Promise.race([
+          checkedNative('sidebarPreferences',{identity}),
+          new Promise(resolve=>{timer=setTimeout(resolve,2000);})
+        ]).catch(()=>null).finally(()=>clearTimeout(timer));
+        return {
+          geometry:saved?.geometry?.width!=null?saved.geometry:undefined,
+          navigation:saved?.navigation?.order?saved.navigation:undefined,
+          canImport:saved?.ok===true,
+          save(change){
+            if(stamp(identity)!==stamp(getIdentity()))return;
+            void checkedNative('sidebarPreferences',{identity,...change}).then(result=>{
+              if(!result?.ok)throw Error('The sidebar layout could not be saved.');
+            }).catch(error=>{if(stamp(identity)===stamp(getIdentity()))onError(error);});
+          }
+        };
+      },
       discussionWindow:nativeRequest ? detail=>nativeRequest('discussionWindow',detail) : undefined,
       getIdentity,request,readPastedImage,editMedia,readNotes:createMacNoteReader({getIdentity,request,readLocal:readLocalNotes}),readLocalNotes,readLocalOriginal,saveLocalEdit,readLocalChat,pendingEdit:id=>getState()?.pendingNoteEdits?.[id],readLocalLibrary:createMacLibraryReader({getIdentity}),drafts,user:{email:getState()?.account?.email},capabilities:()=>({...getState()?.account?.capabilities,liveCaptions:availableCaptions()}),captureDraftKeys:['mac-inline-record'],receivingRules:true,captureSubmit:onCapture,
       syncNotes:()=>createMacDeviceRequest({getIdentity})('account/sync',{method:'POST',body:{wait:true},signal:AbortSignal.timeout(20_000)}),

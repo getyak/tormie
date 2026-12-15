@@ -1,3 +1,4 @@
+import {translator} from './interface-language.mjs';
 import {icon} from './desktop-icons.mjs';
 
 const key = date => [date.getFullYear(), String(date.getMonth()+1).padStart(2,'0'), String(date.getDate()).padStart(2,'0')].join('-');
@@ -7,6 +8,7 @@ export function createNoteMonth({root,request,current,choose,jump,signal}){
  const element=document.createElement('section');
  element.className='note-month';
  let month=first(new Date()),today=key(new Date()),selected='',counts=null,serial=0,revision,failed=false;
+ let collapsed=false;
  let caption='',timer,entries=[];
  const dayAt=index=>new Date(month.getFullYear(),month.getMonth(),index+1);
  const length=()=>new Date(month.getFullYear(),month.getMonth()+1,0).getDate();
@@ -14,6 +16,7 @@ export function createNoteMonth({root,request,current,choose,jump,signal}){
  async function load(){
   clearTimeout(timer);
   const id=++serial;
+  if(collapsed)return;
   const days=Array.from({length:length()+1},(_,i)=>dayAt(i).getTime()/1000);
   try{
    const result=await request('/records/month-counts?days='+days.join(','));
@@ -28,14 +31,14 @@ export function createNoteMonth({root,request,current,choose,jump,signal}){
   paint();
  }
  function paint(){
-  const lang=root.lang||'en',zh=lang.startsWith('zh');
+  const lang=root.lang||'en',zh=lang.startsWith('zh'),t=translator(lang);
   const title=month.toLocaleDateString(lang,{month:'short',year:'numeric'});
   const week=new Intl.DateTimeFormat(lang,{weekday:'narrow'});
   const label=new Intl.DateTimeFormat(lang,{month:'short',day:'numeric',weekday:'short'});
-  const amount=n=>zh?n+' 条笔记':n+(n===1?' note':' notes');
+  const amount=n=>t(n===1?'calendar.oneNote':'calendar.notes',{n});
   const active=counts?.filter(Boolean).length;
-  caption=counts?amount(counts.reduce((a,b)=>a+b,0))+' · '+active+(zh?' 天':active===1?' day':' days'):
-   failed?(zh?'统计暂不可用':'Counts unavailable'):'…';
+  caption=counts?amount(counts.reduce((a,b)=>a+b,0))+' · '+t(active===1?'calendar.oneDay':'calendar.days',{n:active}):
+   failed?t('calendar.unavailable'):'…';
   const focus=element.contains(document.activeElement)?document.activeElement.dataset.actionKey:null;
   const control=(action,name,content)=>`<button type="button" data-action-key="${action}" aria-label="${name}" title="${name}">${content}</button>`;
   const offset=(month.getDay()+6)%7;
@@ -46,14 +49,17 @@ export function createNoteMonth({root,request,current,choose,jump,signal}){
    const description=label.format(date)+(counts?' · '+amount(n):'');
    return `<button type="button" data-action-key="${day}" tabindex="${tabStop===day?0:-1}" ${day>today&&!n?'data-future':''} data-level="${n>=6?4:n>=3?3:n>=2?2:n?1:0}" aria-label="${description}" aria-pressed="${day===selected}" ${day===today?'aria-current="date"':''}>${i+1}</button>`;
   });
-  element.setAttribute('aria-label',zh?'笔记月历':'Note calendar');
-  element.innerHTML=`<div class="month-title"><strong aria-live="polite">${title}</strong>
-   ${control('previous',zh?'上个月':'Previous month',icon('left',14))}
-   ${control('today',zh?'今天':'Today',zh?'今':new Date().getDate())}
-   ${control('next',zh?'下个月':'Next month',icon('right',14))}</div>
+  element.setAttribute('aria-label',t('calendar.title'));
+  element.toggleAttribute('data-folded',collapsed);
+  element.innerHTML=`<div class="month-title">
+   <button type="button" data-action-key="fold" aria-label="${t('calendar.title')}" aria-expanded="${!collapsed}">${icon(collapsed?'right':'down',13)}</button>
+   <strong aria-live="polite">${title}</strong>
+   ${control('previous',t('calendar.previous'),icon('left',14))}
+   ${control('today',t('calendar.today'),zh?'今':new Date().getDate())}
+   ${control('next',t('calendar.next'),icon('right',14))}</div>
    <div class="month-grid">${Array.from({length:7},(_,i)=>'<small>'+week.format(new Date(2024,0,i+1))+'</small>').join('')}
    ${'<i></i>'.repeat(offset)}${days.join('')}</div>
-   <div class="month-meta"><span>${caption}</span><div aria-hidden="true">${counts?[1,2,3,4].map(n=>'<i data-level="'+n+'"></i>').join(''):''}</div></div>`;
+   <div class="month-meta"><span>${caption}</span></div>`;
   if(selected.startsWith(key(month).slice(0,7))&&entries.length){
    const agenda=document.createElement('div');
    agenda.className='month-agenda';
@@ -90,7 +96,7 @@ export function createNoteMonth({root,request,current,choose,jump,signal}){
  };
  element.onclick=event=>{
   const action=event.target.closest('button')?.dataset.actionKey;
-  if(!action)return;
+  if(!action||action==='fold')return;
   if(action==='previous'||action==='next')return move(first(month,action==='next'?1:-1));
   if(action==='today'){
    if(+month!==+first(new Date()))move(first(new Date()));
@@ -137,5 +143,11 @@ export function createNoteMonth({root,request,current,choose,jump,signal}){
  },60000);
  signal.addEventListener('abort',()=>{clearInterval(tick);clearTimeout(timer);serial++;},{once:true});
  paint();
- return {element,update,paint};
+ function setFolded(value){
+  if(collapsed===value)return;
+  collapsed=value;
+  counts=null;failed=false;
+  paint();void load();
+ }
+ return {element,update,paint,setFolded};
 }

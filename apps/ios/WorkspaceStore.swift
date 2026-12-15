@@ -9,6 +9,7 @@ enum WorkspaceSheet: Hashable, Identifiable {
   case recentPhoto(UUID)
   case library(UUID)
   case places(UUID)
+  case calendar(UUID)
   case placeEditor(recordID: String, epoch: UUID)
   case agentSpace(String)
   var id: Self { self }
@@ -1678,7 +1679,7 @@ private struct SavedVoiceTextKey: Hashable {
     loadingRecords = false; recordPageError = nil
   }
   func prefetchRecords(near recordID: String, isActive: Bool) async {
-    guard isActive, !Task.isCancelled, recordTagScope.selectedTag == nil, recordFeed.identity == state?.identity,
+    guard isActive, !Task.isCancelled, !recordTagScope.isActive, recordFeed.identity == state?.identity,
       recordFeed.shouldPrefetch(near: recordID, total: totalRecords) else { return }
     await loadMoreRecords(automatically: true)
   }
@@ -1687,7 +1688,7 @@ private struct SavedVoiceTextKey: Hashable {
       let identity = state?.identity else { return }
     let stamp = generation
     let attempt = RecordPageAttempt(generation: stamp, cursor: cursor, query: query)
-    guard !automatically || (recordTagScope.selectedTag == nil && hasEarlierRecords && lastRecordPageAttempt != attempt) else { return }
+    guard !automatically || (!recordTagScope.isActive && hasEarlierRecords && lastRecordPageAttempt != attempt) else { return }
     let requestID = UUID()
     recordLoadID = requestID
     lastRecordPageAttempt = attempt

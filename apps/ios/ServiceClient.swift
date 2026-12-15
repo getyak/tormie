@@ -304,6 +304,11 @@ struct RecordPage: Decodable, Sendable {
   var records: [ServiceRecord]
   var nextCursor: String?
   var total: Int
+  struct CaptureScope: Decodable, Sendable {
+    let from: String?
+    let before: String?
+  }
+  var captureScope: CaptureScope? = nil
   var tagScope: String? = nil
   var replySummaries: [RecordReplySummary]? = nil
 }
@@ -914,14 +919,35 @@ struct ServiceClient: Sendable {
   func logout() async throws {
     let _: EmptyResponse = try await request("auth/logout", method: "POST", body: json([:]))
   }
-  func records(cursor: String? = nil, query: String = "", tag: String? = nil, includeReplies: Bool = true,
+  func records(cursor: String? = nil, query: String = "", tag: String? = nil, day: DateInterval? = nil, includeReplies: Bool = true,
     timeout: TimeInterval = 60) async throws -> RecordPage {
     var items = [URLQueryItem(name: "limit", value: String(Self.recordPageSize))]
     if includeReplies { items.append(URLQueryItem(name: "include_replies", value: "true")) }
     if let cursor { items.append(URLQueryItem(name: "cursor", value: cursor)) }
     if !query.isEmpty { items.append(URLQueryItem(name: "q", value: query)) }
     if let tag, !tag.isEmpty { items.append(URLQueryItem(name: "tag", value: tag)) }
-    return try await request("records", query: items, timeout: timeout)
+    if let day {
+      items.append(URLQueryItem(name: "captured_from", value: day.start.ISO8601Format()))
+      items.append(URLQueryItem(name: "captured_before", value: day.end.ISO8601Format()))
+    }
+    let page: RecordPage = try await request("records", query: items, timeout: timeout)
+    if let day {
+      guard let scope = page.captureScope, let from = scope.from, let before = scope.before,
+        RecordTimestamp.date(from) == day.start, RecordTimestamp.date(before) == day.end
+      else { throw WorkspaceError.invalidResponse }
+    }
+    return page
+  }
+  func monthCounts(boundaries: [Date], owner: WorkspaceIdentity) async throws -> [Int] {
+    guard expectedUserID == owner.userID,
+      try WorkspaceIdentity(baseURL: baseURL, userID: owner.userID) == owner else { throw WorkspaceError.notAuthenticated }
+    struct Response: Decodable { let counts: [Int] }
+    let days = boundaries.map { String(Int64($0.timeIntervalSince1970)) }.joined(separator: ",")
+    let response: Response = try await request("records/month-counts",
+      query: [URLQueryItem(name: "days", value: days)], timeout: 10)
+    guard response.counts.count == boundaries.count - 1,
+      response.counts.allSatisfy({ (0...Int.max / 31).contains($0) }) else { throw WorkspaceError.invalidResponse }
+    return response.counts
   }
   func shareStats(owner: WorkspaceIdentity) async throws -> ServiceShareStats {
     guard expectedUserID == owner.userID,

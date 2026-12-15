@@ -1,5 +1,9 @@
 # Tormie design baseline
 
+The Notes calendar helps people return to a day without interrupting reading. Borrow the small activity marks from [Obsidian Calendar](https://github.com/liamcain/obsidian-calendar-plugin) and the separate day selection treatment from [HorizonCalendar](https://github.com/airbnb/HorizonCalendar). Use one 4-point dot below an active date. Its tint deepens at 2, 3 and 6 saved notes. Today has a light neutral background. Only the selected date gets a solid sage fill. Speak exact daily counts and show them on hover or keyboard focus on desktop.
+
+On Mac and Web, the chevron beside the month folds the grid into one row. Keep that choice with the workspace sidebar preferences. On iPhone, Calendar opens from the workspace menu. Picking a day returns to the regular Notes cards. The date can be cleared independently of a tag. Monthly totals cover all saved notes in the account. Filtering uses local capture dates, and unavailable counts never imply an empty month.
+
 On iPhone, Notes search opens a separate Notes research conversation for explicit questions and follow-ups. The last session can resume from the same keyword. Replies link to exact saved source versions. In Chat, each reply has its own collapsed Notes research details. Reviews that need a decision remain visible with their turn.
 
 Mac account Notes can sync from the top of the feed with a trackpad pull, View → Sync Notes, or ⌘R. The pull indicator follows the gesture and arms at a distance threshold. Reversing below the threshold or cancelling returns it to rest. Releasing while armed syncs eligible saved notes and refreshes the active feed. The indicator reports cached reads and incomplete sync separately, then clears. It respects Reduce Motion and keeps the feed and drafts available during sync.

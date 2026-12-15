@@ -4,20 +4,25 @@ const clamp = value => Math.max(MIN_WIDTH, Math.min(MAX_WIDTH, value));
 
 // Geometry is device-local. Identity is used only to reject retired interactions;
 // neither identity nor authoring content is ever persisted or inspected here.
-export function createSidebarLayout({ getIdentity = () => null, defaultWidth = DEFAULT_WIDTH, webHeader } = {}) {
+export function createSidebarLayout({ getIdentity = () => null, defaultWidth = DEFAULT_WIDTH, webHeader, sidebarPreferences } = {}) {
   let width = defaultWidth, collapsed = false;
   try {
-    const value = JSON.parse(localStorage.getItem(STORAGE_KEY));
+    const value = sidebarPreferences?.geometry ?? JSON.parse(localStorage.getItem(STORAGE_KEY));
     if (value && !Array.isArray(value) && Object.keys(value).length === 2 &&
       Number.isFinite(value.width) && value.width >= MIN_WIDTH && value.width <= MAX_WIDTH && typeof value.collapsed === 'boolean') {
       width = value.width; collapsed = value.collapsed;
+      if (sidebarPreferences?.canImport && !sidebarPreferences.geometry) sidebarPreferences.save({geometry:{width,collapsed}});
     }
   } catch { /* Geometry remains usable when storage is unavailable. */ }
   let shell, sidebar, separator, scrim, win, observer, listeners = [];
   let mode, attachedOwner, peek = false, open = false, drag, enterTimer, leaveTimer, leaveDeadline, trigger, triggerOwner;
   const covered = new Map();
   const identity = () => JSON.stringify(getIdentity());
-  const persist = () => { try { localStorage.setItem(STORAGE_KEY, JSON.stringify({ width, collapsed })); } catch { /* Device preference is optional. */ } };
+  const persist = () => {
+    const geometry = { width, collapsed };
+    if (sidebarPreferences) return sidebarPreferences.save({geometry});
+    try { localStorage.setItem(STORAGE_KEY, JSON.stringify(geometry)); } catch { /* Device preference is optional. */ }
+  };
   const clearTimers = () => { clearTimeout(enterTimer); clearTimeout(leaveTimer); enterTimer = leaveTimer = leaveDeadline = undefined; };
   // Temporarily growing the window for a discussion must not also open navigation.
   let drawerHeld = false;
