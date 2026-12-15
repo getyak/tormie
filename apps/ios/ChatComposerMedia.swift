@@ -241,14 +241,17 @@ struct ChatLocalImage: View {
 }
 
 struct ChatAudioPlayer: View {
+  enum Style { case standard, compact, note }
   var localURL: URL? = nil
   var client: ServiceClient? = nil
   var asset: ServiceAsset? = nil
   var owner: WorkspaceIdentity? = nil
   var title = "Recording"
   var durationHint: Double? = nil
-  var compact = false
+  var style: Style = .standard
   var showLocalWaveform = false
+  private var compact: Bool { style != .standard }
+  private var note: Bool { style == .note }
   @State private var playback = VoicePlayback()
   @State private var seekPosition = 0.0
   @State private var previewing = false
@@ -262,12 +265,13 @@ struct ChatAudioPlayer: View {
   private var key: String { (owner?.storageKey ?? "local") + "|" + (asset?.id ?? localURL?.path ?? "") }
   var body: some View {
     VStack(alignment: .leading, spacing: 6) {
-      HStack(spacing: compact ? 8 : 12) {
+      HStack(spacing: note ? 4 : (compact ? 8 : 12)) {
         Button { playback.toggle(localURL: localURL, client: client, asset: asset, owner: owner, streaming: waveformsEnabled) } label: {
           Group {
-            if playback.loading { Image(systemName: "xmark").font(.body.weight(.medium)) }
-            else { Image(systemName: playback.playing ? "pause.fill" : "play.fill").font(.body.weight(.semibold)) }
-          }.frame(width: 44, height: 44).foregroundStyle(liveVoiceTint)
+            if playback.loading { Image(systemName: "xmark") }
+            else { Image(systemName: playback.playing ? "pause.fill" : "play.fill") }
+          }.font(note ? .footnote.weight(.medium) : .body.weight(playback.loading ? .medium : .semibold))
+            .frame(width: 44, height: 44).contentShape(Rectangle()).foregroundStyle(liveVoiceTint)
             .background(liveVoiceTint.opacity(compact ? 0 : 0.09), in: Circle())
         }.buttonStyle(.plain).disabled(localURL == nil && asset == nil)
           .accessibilityLabel(playback.loading ? "Cancel loading recording" : (playback.playing ? "Pause " : "Play ") + title.lowercased())
@@ -275,7 +279,7 @@ struct ChatAudioPlayer: View {
         VStack(alignment: .leading, spacing: 2) {
           if playback.duration > 0 {
             VoiceWaveformSeek(waveform: waveform, duration: playback.duration, position: playback.position,
-              start: 0, end: playback.duration, advancing: playback.advancing && phase == .active,
+              start: 0, end: playback.duration, compact: note, advancing: playback.advancing && phase == .active,
               playbackTime: playbackClock, onPreview: preview,
               onCommit: seekAndPlay).frame(minHeight: 44)
             if !compact { HStack {
@@ -284,7 +288,7 @@ struct ChatAudioPlayer: View {
           } else {
             HStack(spacing: 8) {
               if playback.loading { ProgressView().controlSize(.small) }
-              Text(playback.loading ? "Loading…" : title).font(.subheadline).foregroundStyle(.primary)
+              Text(playback.loading ? "Loading…" : title).font(note ? .caption : .subheadline).foregroundStyle(.primary)
             }
           }
         }
@@ -295,7 +299,16 @@ struct ChatAudioPlayer: View {
             Text(clock(previewing ? seekPosition : max(0, playback.duration - playback.position)))
               .accessibilityLabel(previewing ? "Preview time" : "Time remaining")
           }
-          .font(.caption.monospacedDigit()).foregroundStyle(.secondary).fixedSize()
+          .font((note ? Font.caption2 : .caption).monospacedDigit()).foregroundStyle(.secondary).fixedSize()
+          .padding(.trailing, note ? 10 : 0)
+        }
+      }
+      .background {
+        if note {
+          // Only the fill shrinks. Playback and seeking retain separate 44 pt targets.
+          RoundedRectangle(cornerRadius: 10, style: .continuous)
+            .fill(liveVoiceTint.opacity(0.055))
+            .padding(.vertical, typeSize.isAccessibilitySize ? 0 : 7)
         }
       }
       if waveformsEnabled, playback.duration > 90 {
@@ -320,9 +333,9 @@ struct ChatAudioPlayer: View {
       }
       if waveformUnavailable { Text("Waveform unavailable. You can still play and seek.").font(.caption).foregroundStyle(.secondary) }
       if let error = playback.error { Text(error).font(.caption).foregroundStyle(.secondary) }
-    }.padding(.horizontal, compact ? 4 : 0)
+    }.padding(.horizontal, style == .compact ? 4 : 0)
       .frame(minHeight: compact ? 44 : 58)
-      .background(compact ? liveVoiceTint.opacity(0.055) : Color.clear, in: RoundedRectangle(cornerRadius: 14))
+      .background(style == .compact ? liveVoiceTint.opacity(0.055) : Color.clear, in: RoundedRectangle(cornerRadius: 14))
       .accessibilityElement(children: .contain)
       .task(id: key) { await playback.prepare(localURL: localURL, durationHint: durationHint) }
       .task(id: key + String(waveformsEnabled) + String(phase == .active)) {
@@ -419,7 +432,7 @@ struct ChatAttachmentReference: View {
           LiveImagePreview(client: store.client, identity: store.identity,
             asset: source.viewingAsset ?? asset, height: 360, adaptive: true, opensViewer: true, alignment: .trailing)
         } else if asset.mimeType?.hasPrefix("audio/") == true {
-          ChatAudioPlayer(client: store.client, asset: asset, owner: store.identity, compact: true)
+          ChatAudioPlayer(client: store.client, asset: asset, owner: store.identity, style: .compact)
         } else {
           Button(action: onOpen) { Label(asset.filename ?? "Original file", systemImage: "doc").font(.subheadline).frame(minHeight: 44) }
         }

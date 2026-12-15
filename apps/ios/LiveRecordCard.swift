@@ -41,9 +41,10 @@ struct LiveRecordRow: View {
   var showsFullText = false
   var localActions: LocalRecordActions? = nil
   var onRecordAnchor: ((SwipePriorityView) -> Void)? = nil
-  @ScaledMetric(relativeTo: .body) private var lineSpacing = ReadingTypography.bodyLineSpacing
+  @ScaledMetric(relativeTo: .body) private var lineSpacing = ReadingTypography.noteLineSpacing
   @State private var expanded = false
   @State private var overflows = false
+  @State private var transcriptOverflows = false
   @State private var tagActivatedAt = -Double.infinity
   @State private var longPressedAt = -Double.infinity
   @Environment(\.selectRecordTag) private var selectTag
@@ -54,7 +55,16 @@ struct LiveRecordRow: View {
   @Environment(\.colorScheme) private var colorScheme
   @Environment(\.sharedVoiceJobsEnabled) private var sharedJobs
   private var record: ServiceRecord { item.record }
-  private var canExpand: Bool { overflows || item.preview.hasOmittedText || item.attachedTranscriptPreview?.hasOmittedText == true }
+  private var previewLines: Int? { showsFullText || expanded ? nil : item.previewLines }
+  private var canExpand: Bool {
+    (!item.displayText.isEmpty && (overflows || item.preview.hasOmittedText))
+      || (item.attachedTranscriptPreview.map { $0.hasOmittedText || transcriptOverflows } ?? false)
+  }
+  private var showsDisclosure: Bool { !showsFullText && (canExpand || expanded) }
+  private var disclosureEndsCard: Bool {
+    showsDisclosure && record.kind == "text" && record.assets?.isEmpty != false
+      && record.meta?.captureContext?.savedLocationLabel == nil && localActions == nil
+  }
   private var imageAssets: [ServiceAsset] {
     (record.assets ?? []).filter { $0.mimeType?.lowercased().hasPrefix("image/") == true }
   }
@@ -80,7 +90,7 @@ struct LiveRecordRow: View {
     }
   }
   var body: some View {
-    VStack(alignment: .leading, spacing: 6) {
+    VStack(alignment: .leading, spacing: 0) {
       HStack(spacing: 8) {
         VStack(alignment: .leading, spacing: 4) {
           if let date = item.capturedDate {
@@ -112,23 +122,17 @@ struct LiveRecordRow: View {
           }
         }
       }.font(.caption).foregroundStyle(recordMetadataInk)
+        .padding(.bottom, showsFullText ? 4 : 0)
       recordContent
       if let location = record.meta?.captureContext?.savedLocationLabel {
-        RecordPlaceLabel(label: location).padding(.top, 2)
+        RecordPlaceLabel(label: location).padding(.top, 4)
       }
       if let localActions, replyState == nil {
-        Text(localActions.status).font(.caption).foregroundStyle(.secondary)
+        Text(localActions.status).font(.caption).foregroundStyle(.secondary).padding(.top, 4)
           .accessibilityIdentifier("capture-delivery-status")
       }
-      if !showsFullText && (canExpand || expanded) {
-        Button { setExpansion(!expanded) } label: {
-          Text(expanded ? "Collapse" : "Show More")
-            .font(.subheadline.weight(.medium)).foregroundStyle(liveVoiceTint)
-            .frame(minHeight: 44, alignment: .leading).contentShape(Rectangle())
-        }.buttonStyle(TormiePressStyle())
-          .accessibilityIdentifier("record-expand-" + record.id)
-      }
-    }.foregroundStyle(.primary).padding(.horizontal, 16).padding(.top, 2).padding(.bottom, 14)
+    }.foregroundStyle(.primary).padding(.horizontal, 16).padding(.top, showsFullText ? 8 : 0)
+      .padding(.bottom, disclosureEndsCard ? 0 : (audioAsset == nil ? 12 : 6))
       .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
       .background(Color(colorScheme == .dark ? .secondarySystemBackground : .systemBackground), in: RoundedRectangle(cornerRadius: 16))
       .contentShape(RoundedRectangle(cornerRadius: 16))
@@ -140,7 +144,7 @@ struct LiveRecordRow: View {
       .accessibilityElement(children: .contain)
       .accessibilityIdentifier((showsFullText ? "focused-record-card-" : localActions == nil ? "record-card-" : "pending-record-") + record.id)
       .accessibilityActions {
-        if !showsFullText && (canExpand || expanded) {
+        if showsDisclosure {
           Button(expanded ? "Collapse record" : "Expand record") { setExpansion(!expanded) }
         }
         if let localActions {
@@ -169,12 +173,27 @@ struct LiveRecordRow: View {
   // Content leads; original audio and recovery remain directly reachable.
   private var recordContent: some View {
     let photoFirst = audioAsset == nil && NoteCopyLength(record.text) == .short
-    return VStack(alignment: .leading, spacing: 6) {
+    return VStack(alignment: .leading, spacing: showsDisclosure && !photoFirst ? 0 : 6) {
       if photoFirst { photoGroup }
-      if !record.text.isEmpty { originalText.padding(.bottom, audioAsset == nil ? 0 : 4) }
-      attachedWords
+      if !item.displayText.isEmpty || item.attachedTranscriptPreview != nil {
+        VStack(alignment: .leading, spacing: 0) {
+          if !item.displayText.isEmpty { originalText }
+          attachedWords
+          if showsDisclosure {
+            Button { setExpansion(!expanded) } label: {
+              Text(expanded ? "Collapse" : "Show More")
+                .font(.caption).foregroundStyle(liveVoiceTint)
+                // The lower inset belongs to the hit target, not another row of padding.
+                .padding(.bottom, 8)
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                .contentShape(Rectangle())
+            }.buttonStyle(TormiePressStyle())
+              .accessibilityIdentifier("record-expand-" + record.id)
+          }
+        }
+      }
       if let audioAsset {
-        ChatAudioPlayer(client: client, asset: audioAsset, owner: identity, durationHint: record.meta?.audioDurationSeconds, compact: true)
+        ChatAudioPlayer(client: client, asset: audioAsset, owner: identity, durationHint: record.meta?.audioDurationSeconds, style: .note)
         if record.meta?.transcriptionFailed == true || transcriptionState != .idle {
           transcriptionRecovery
         }
@@ -193,13 +212,13 @@ struct LiveRecordRow: View {
       maximumHeight: showsFullText ? 360 : 260)
   }
   @ViewBuilder private var attachedWords: some View {
-    if let recognized = record.attachedTranscriptText {
+    if let recognized = record.attachedTranscriptText, let preview = item.attachedTranscriptPreview {
       VStack(alignment: .leading, spacing: 4) {
         Text(record.meta?.transcript?.edited == true ? "Corrected from audio" : "From audio").font(.caption).foregroundStyle(.secondary)
-        Text(showsFullText || expanded ? recognized : item.attachedTranscriptPreview?.text ?? recognized)
+        Text(previewLines == nil ? recognized : preview.text)
           .font(showsFullText ? .body : .subheadline).lineSpacing(lineSpacing).textSelection(.enabled)
-          .fixedSize(horizontal: false, vertical: true)
-      }.padding(.bottom, 4)
+          .modifier(RecordPreviewLines(limit: previewLines, omitted: preview.hasOmittedText, overflows: $transcriptOverflows))
+      }.padding(.top, item.displayText.isEmpty ? 0 : 4)
     }
   }
   @ViewBuilder private var originalText: some View {
@@ -216,7 +235,7 @@ struct LiveRecordRow: View {
       catalog: record.tags ?? [], onTag: { tag in
         tagActivatedAt = ProcessInfo.processInfo.systemUptime
         selectTag(tag)
-      }, collapsedPreview: !expanded, onOverflow: item.preview.hasOmittedText ? nil : { overflows = $0 },
+      }, previewLines: previewLines, omitted: item.preview.hasOmittedText, overflows: $overflows,
         proseFont: .subheadline)
       .frame(maxWidth: .infinity, alignment: .leading)
       // Only reading text waits for double-tap recognition. Sibling buttons,

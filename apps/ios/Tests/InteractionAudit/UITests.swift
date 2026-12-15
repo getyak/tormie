@@ -594,6 +594,23 @@ import XCTest
     waitLabel(expand, "Show More")
     XCTAssertTrue(expand.isHittable)
   }
+  func testPreviewKeepsOneExtraLineAndDisclosesHardBreaks() {
+    app.launchEnvironment = ["TORMIE_QA_PREVIEW_LINES": "1", "TORMIE_QA_RUN": runName]
+    app.launch()
+    let disclosure = app.buttons["record-expand-lines-7"]
+    XCTAssertTrue(disclosure.waitForExistence(timeout: 8))
+    XCTAssertTrue(app.staticTexts["record-timestamp-lines-6"].exists)
+    XCTAssertFalse(app.buttons["record-expand-lines-6"].exists)
+    XCTAssertGreaterThanOrEqual(disclosure.frame.height, 44)
+    let card = app.descendants(matching: .any)["record-card-lines-7"].firstMatch
+    let height = card.frame.height
+    disclosure.tap()
+    waitLabel(disclosure, "Collapse")
+    XCTAssertGreaterThan(card.frame.height, height)
+    disclosure.tap()
+    waitLabel(disclosure, "Show More")
+    XCTAssertEqual(card.frame.height, height, accuracy: 1)
+  }
   func test01TapAndDoubleTap() {
     launch(waitForInitialRecordsLayout: true); snapshot("baseline-records")
     let expand = app.buttons["record-expand-" + firstID]
@@ -1556,6 +1573,10 @@ import XCTest
       try await Task.sleep(for: .milliseconds(100))
     }
     XCTAssertTrue(receivedEnvelope, "The production waveform must receive the analyzed envelope")
+    XCTAssertGreaterThanOrEqual(waveform.frame.height, 44, "The slim waveform keeps its full scrub target")
+    let playbackButton = app.buttons["voice-play"].firstMatch
+    XCTAssertGreaterThanOrEqual(playbackButton.frame.width, 44)
+    XCTAssertGreaterThanOrEqual(playbackButton.frame.height, 44)
     XCTAssertEqual(status["ranges"] as? Int, 0, "Visible waveform reads must not load original media")
     let before = waveform.value as? String
     let rowBefore = app.staticTexts["SYNTHETIC scroll row 0"].frame.minY

@@ -65,6 +65,14 @@ import Foundation
     let bilingualHeadings = RecordMarkdown.cardText("# Field Notes\n\n## 城市散步\n\n## Mixed 标题\n\n### Details\n\n**Keep bold**")
     let styles = bilingualHeadings.runs.compactMap { $0[RecordMarkdown.Heading.self] }
     check(styles.map(\.level) == [1, 2, 2, 3], "Record reading retains each authored heading level")
+    let previewBlocks = "# Travel\n\n## 城市\n\n### Morning\n\nKeep #散步 🌿\nnext line"
+    let compact = RecordMarkdown.previewText(previewBlocks)
+    check(String(compact.characters) == "Travel\n城市\nMorning\nKeep #散步 🌿\nnext line",
+      "Compact cards count content lines, retaining authored breaks, hashtags and emoji")
+    check(compact.runs.compactMap { $0[RecordMarkdown.Heading.self]?.level } == [1, 2, 3],
+      "Compact styling preserves the original heading levels")
+    check(RecordMarkdown.cardText(previewBlocks).runs.filter { $0[RecordMarkdown.ParagraphGap.self] == true }.count == 3,
+      "Previewing does not change cached paragraph spacing for full reading")
     check(styles.map(\.usesLatinSerif) == [true, false, false, false],
       "Only prominent Latin headings use the serif style")
     check(bilingualHeadings.runs.contains { $0.inlinePresentationIntent?.contains(.stronglyEmphasized) == true },
