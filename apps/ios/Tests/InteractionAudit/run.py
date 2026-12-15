@@ -178,6 +178,13 @@ def prepare(root, revision, phase, *, product04=False):
     if ProcessInfo.processInfo.environment["TORMIE_QA_SYSTEM_JOURNAL"] == "1" {
       return Self(root: URL(fileURLWithPath: QAMetrics.root).appendingPathComponent("synthetic-system-journal"))
     }""", 1)
+        if name == 'ChatAttachmentPicker.swift':
+            # Use a generated portrait instead of accessing the tester's Photos library.
+            text = text.replace('if allowed, !recent.isEmpty {', """if ProcessInfo.processInfo.environment["TORMIE_QA_IMPORT_PHOTO"] == "recent" {
+        Button("Synthetic recent photo") {
+          Task { await selectRecent(URL(fileURLWithPath: QAMetrics.root + "/synthetic-portrait.png"), "image/png") }
+        }.accessibilityIdentifier("qa-recent")
+      } else if allowed, !recent.isEmpty {""", 1)
         if name == 'LiveSheets.swift':
             # Feed the generated photo to the same staging path as Files/Photos.
             text = text.replace('if startWithPhotos {\n', """let fixture = ProcessInfo.processInfo.environment["TORMIE_QA_IMPORT_PHOTO"]
