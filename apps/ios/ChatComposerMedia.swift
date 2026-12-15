@@ -443,45 +443,71 @@ struct ChatAttachmentReference: View {
 }
 
 struct ChatDraftMediaTray: View {
-  @ScaledMetric(relativeTo: .caption2) private var noteHeight = 14
   @Bindable var store: WorkspaceStore
   @State private var preview: ChatMediaDraft?
   @Environment(\.beforeOriginalPresentation) private var beforeOriginalPresentation
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
   var body: some View {
     ScrollView(.horizontal) {
-      HStack(alignment: .top, spacing: 10) {
+      HStack(spacing: 12) {
         ForEach(store.chatMedia) { media in
-          VStack(spacing: 4) {
+          ZStack(alignment: .topTrailing) {
             Button { beforeOriginalPresentation(); preview = media } label: {
-              if media.kind == "image" { ChatLocalImage(store: store, media: media, thumbnail: true).frame(width: 60) }
-              else {
-                VStack(spacing: 4) {
-                  Image(systemName: media.kind == "audio" ? "waveform" : "doc").font(.title3)
-                  Text(media.kind == "audio" ? "Voice" : media.filename).font(.caption).lineLimit(1)
-                }.frame(width: 60, height: 60).background(liveSurface, in: RoundedRectangle(cornerRadius: 12))
+              if media.supportsPhotoUnderstanding {
+                ChatLocalImage(store: store, media: media, height: 64, thumbnail: true)
+                  .frame(width: 64, height: 64)
+                  .clipShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
+                  .overlay(alignment: .bottomLeading) {
+                    if store.analyzeChatImages {
+                      Text("AI").font(.caption2.bold()).padding(4)
+                        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 6)).padding(4)
+                    }
+                  }
+              } else {
+                fileLabel(media)
               }
-            }.buttonStyle(.plain).accessibilityLabel("Preview " + media.filename)
-              .overlay(alignment: .bottomLeading) {
-                if media.supportsPhotoUnderstanding, store.analyzeChatImages {
-                  Text("AI").font(.caption2.weight(.semibold)).padding(3).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 4))
-                    .accessibilityLabel("Included for AI when sent")
-                }
-              }
-              .overlay(alignment: .topTrailing) {
-                Button { store.removeChatMedia(media.id) } label: {
-                  Image(systemName: "xmark.circle.fill").dynamicTypeSize(...DynamicTypeSize.xxxLarge).symbolRenderingMode(.palette).foregroundStyle(liveInk, .white)
-                    .frame(width: 44, height: 44).contentShape(Circle()).offset(x: 12, y: -12)
-                }.buttonStyle(.plain).disabled(store.preparingChatMedia || store.savingMessage)
-                  .accessibilityLabel("Remove " + media.filename)
-              }
-            if media.transcript != nil { Text("Text included").font(.caption2).foregroundStyle(.secondary).lineLimit(1) }
-          }
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Preview " + media.filename)
+            .accessibilityValue(media.supportsPhotoUnderstanding && store.analyzeChatImages
+              ? "Included for AI when sent" : media.transcript == nil ? "" : "Text included")
+
+            Button { store.removeChatMedia(media.id) } label: {
+              Image(systemName: "xmark").font(.system(size: 10, weight: .bold))
+                .foregroundStyle(.white).frame(width: 21, height: 21)
+                .background(.black.opacity(0.72), in: Circle())
+                .overlay(Circle().stroke(.white.opacity(0.85), lineWidth: 1.5))
+                .frame(width: 44, height: 44).contentShape(Circle())
+            }.buttonStyle(.plain).offset(x: 17, y: -17)
+              .disabled(store.preparingChatMedia || store.savingMessage)
+              .accessibilityLabel("Remove " + media.filename)
+          }.transition(.scale(scale: 0.94).combined(with: .opacity))
         }
-      }.padding(.trailing, 4)
-    }.frame(height: store.chatMedia.contains(where: { $0.transcript != nil }) ? 68 + noteHeight : 68)
-      .scrollIndicators(.hidden)
-      .scrollClipDisabled()
-      .sheet(item: $preview) { media in ChatDraftPreviewSheet(store: store, mediaID: media.id) }
+      }.padding(.top, 8).padding(.trailing, 9).padding(.leading, 2)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: store.chatMedia.map(\.id))
+    }
+    .scrollIndicators(.hidden)
+    .sheet(item: $preview) { media in ChatDraftPreviewSheet(store: store, mediaID: media.id) }
+  }
+
+  private func fileLabel(_ media: ChatMediaDraft) -> some View {
+    let symbol = media.kind == "audio" ? "waveform" : media.kind == "video" ? "video" : "doc.text"
+    let size = ByteCountFormatter.string(fromByteCount: Int64(media.size), countStyle: .file)
+    return HStack(spacing: 9) {
+      Image(systemName: symbol).font(.system(size: 19)).foregroundStyle(liveGreen)
+        .frame(width: 34, height: 40).background(liveGreen.opacity(0.09), in: RoundedRectangle(cornerRadius: 9))
+      VStack(alignment: .leading, spacing: 3) {
+        Text(media.recordingID != nil ? "Voice" : media.filename)
+          .font(.subheadline.weight(.medium)).truncationMode(.middle)
+        Text(media.transcript != nil ? "Text included" : size)
+          .font(.caption).foregroundStyle(.secondary)
+      }.lineLimit(1).frame(maxWidth: 148, alignment: .leading)
+    }
+    .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+    .padding(.leading, 10).padding(.trailing, 18).frame(height: 64)
+    .background(liveSurface, in: RoundedRectangle(cornerRadius: 13))
+    .overlay(RoundedRectangle(cornerRadius: 13).strokeBorder(.primary.opacity(0.08)))
   }
 }
 private struct ChatDraftPreviewSheet: View {
@@ -497,9 +523,9 @@ private struct ChatDraftPreviewSheet: View {
       ScrollView {
         if let media {
           VStack(alignment: .leading, spacing: 20) {
-            if media.kind == "image" {
+            if media.supportsPhotoUnderstanding {
               ChatLocalImage(store: store, media: media, height: 440, opensViewer: true)
-              if media.supportsPhotoUnderstanding, store.config?.capabilities.vision == true {
+              if store.config?.capabilities.vision == true {
                 Toggle(photoCount == 1 ? "Include attached photo for AI" : "Include all \(photoCount) attached photos for AI", isOn: $store.analyzeChatImages)
                   .tint(liveInk).accessibilityIdentifier("chat-photo-understanding")
                 Text("This applies to all supported photos in this draft, including photos added later. Only smaller viewing copies are shared when you send. Originals stay unchanged.")

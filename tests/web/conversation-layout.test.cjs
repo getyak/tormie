@@ -1098,3 +1098,58 @@ for(const [engine,mac] of [[chromium,false],[webkit,true]])test(engine.name()+':
  assert.equal(await composer.inputValue(),'Synthetic unsent draft');
  await reader.waitFor({state:'detached'});
 });
+
+for (const [engine,mac] of [[chromium,false],[webkit,true]]) {
+ test(`${engine.name()}: unsent chat attachments share one row above the caption, with local preview and removal`,async t=>{
+  const {page}=await fixture(t,engine,{mac,enableAI:true,needCapture:false});
+  await openAgent(page,mac?'Chat':'With Tormie');
+  const composer=page.locator('.conversation-composer');
+  const input=composer.locator('textarea');
+  const picker=composer.getByLabel('Choose original files',{exact:true});
+  const caption='这家书店适合办读书会吗？';
+  await input.fill(caption);
+  const photo=await require('sharp')('apps/ios/Resources/bookshop.png').resize(360,640).png().toBuffer();
+  const name='Reading club — December 2026.pdf';
+  await picker.setInputFiles([
+   {name:'bookshop.png',mimeType:'image/png',buffer:photo},
+   {name,mimeType:'application/pdf',buffer:Buffer.alloc(184320,65)},
+   {name:'window.mp4',mimeType:'video/mp4',buffer:require('node:fs').readFileSync('apps/ios/Resources/window.mp4')},
+  ]);
+  const rail=composer.locator('.chat-attachment-list');
+  await rail.locator('img').evaluate(img=>img.decode());
+  assert.doesNotMatch(await rail.innerText(),/Download original|Remove|bookshop.png|not sent/);
+  assert.match(await rail.innerText(),/PDF · 180 KB/);
+  const evidence=process.env.TORMIE_UI_EVIDENCE_DIR;
+  for (const width of [1318,390]) {
+   await page.setViewportSize({width,height:780});
+   await input.focus();
+   await page.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done))));
+   if(evidence)await composer.screenshot({path:join(evidence,`chat-${mac?'mac':'web'}-${width}.png`)});
+   const rect=await rail.boundingBox();
+   assert.ok(rect.height<=95 && rect.y+rect.height<=(await input.boundingBox()).y+1);
+   assert.ok(await rail.evaluate(el=>el.scrollHeight<=el.clientHeight+1 && el.closest('form').scrollWidth<=el.closest('form').clientWidth+1));
+   assert.equal(await composer.locator('.capture-media-status').evaluate(el=>getComputedStyle(el).position),'absolute');
+  }
+  await page.emulateMedia({colorScheme:'dark',reducedMotion:'reduce'});
+  if(evidence)await composer.screenshot({path:join(evidence,`chat-${mac?'mac':'web'}-dark.png`)});
+  await rail.getByRole('button',{name:'Preview bookshop.png'}).click();
+  const preview=page.getByRole('dialog',{name:'Preview bookshop.png'});
+  await preview.locator('img').evaluate(img=>img.decode());
+  assert.equal(await preview.locator('img').evaluate(img=>img.naturalHeight),640);
+  await page.keyboard.press('Escape');
+  await preview.waitFor({state:'detached'});
+  await page.emulateMedia({colorScheme:'light'});
+  await rail.getByRole('button',{name:'Remove '+name}).click();
+  assert.equal(await rail.locator('li').count(),2);
+  assert.equal(await input.inputValue(),caption);
+  await rail.getByRole('button',{name:'Preview window.mp4'}).click();
+  const movie=page.getByRole('dialog',{name:'Preview window.mp4'});
+  await movie.getByText('Download original',{exact:true}).waitFor();
+  await movie.getByRole('button',{name:'Close preview'}).click();
+  await rail.getByRole('button',{name:'Remove window.mp4'}).click();
+  if(evidence)await composer.screenshot({path:join(evidence,`chat-${mac?'mac':'web'}-single.png`)});
+  await rail.getByRole('button',{name:'Remove bookshop.png'}).click();
+  assert.equal(await rail.isVisible(),false);
+  assert.equal(await input.inputValue(),caption);
+ });
+}

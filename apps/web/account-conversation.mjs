@@ -7,6 +7,7 @@ import {supportsImagePreview} from './api.mjs';
 import {replyExcerpt} from './reply-excerpt.mjs';
 import { WorkspaceDrafts, workspaceIdentity, identityKey } from './workspace-drafts.mjs';
 import { WorkspaceDelivery, discussionReceiptKey } from './workspace-delivery.mjs';
+import { chatAttachment } from './chat-attachment.mjs';
 import { createCaptureMedia } from './capture-media.mjs';
 import { markdown } from './workspace-markdown.mjs';
 import { createChatTools, isStopReplyCommand } from './workspace-chat-tools.mjs';
@@ -330,7 +331,7 @@ export function createAccountConversation({ root, request, openExternal, agentBr
     if(ui.status){
       ui.status.textContent=text;
       ui.status.dataset.error=String(error);
-      if(contextBar||chatPage)ui.status.classList.toggle('discussion-sr-only',quiet);
+      ui.status.classList.toggle('discussion-sr-only',quiet);
     }
   }
   function runAction(action) { return async event => { try { await action(event); } catch (error) { if (!disposed && current()) announce(error.message || 'This action did not finish. Your draft is retained.', true); } }; }
@@ -478,7 +479,9 @@ export function createAccountConversation({ root, request, openExternal, agentBr
         ui.attachments.open = false;
         if (!ui.emoji.hidden) setEmojiOpen(false);
       }
-      else if (!directVoice && (captureBusy || items.length)) ui.attachments.open = true;
+      else if (!directVoice && captureBusy) ui.attachments.open = true;
+      else if (!suppliedMedia && !captureBusy && items.length > ui.mediaCount) ui.attachments.open = false;
+      ui.mediaCount = items.length;
       // The stacked note discussion only has the lower part of a phone screen.
       // Follow the controls at start and stop, never during live revisions.
       if (directVoice && wasBusy !== captureBusy && !details.pendingPaste)
@@ -518,7 +521,7 @@ export function createAccountConversation({ root, request, openExternal, agentBr
     const bridge = liveCaptions || capability('liveCaptions');
     const available = () => capability('voice_jobs') === true &&
       (capability('voice') === true || (typeof bridge === 'function' ? bridge() : bridge)?.enabled === true);
-    const media = createCaptureMedia({ request, getIdentity, drafts, readPastedImage, toolbar,
+    const media = createCaptureMedia({ request, getIdentity, drafts, readPastedImage, toolbar, chatAttachment,
       draftKey: key, deferTranscription: capability('voice_jobs') === true, exportFile: sharing?.exportFile,
       liveCaptions: bridge, captureVoice: { root: live, available },
       onChange: (items, details) => { if (isActive()) captureChanged(items, details); },
@@ -534,7 +537,7 @@ export function createAccountConversation({ root, request, openExternal, agentBr
       ui.voice.replaceChildren(capture.toolbar.root);
       ui.mediaOptions.replaceChildren(capture.toolbar.secondaryRoot);
     }
-    capture.mount(ui.media);
+    capture.mount(ui.media, ui.attachmentControls);
     unbindCaptureInput = capture.bindInput?.(ui.form);
   }
   function switchNoteDraft(key) {
@@ -867,7 +870,12 @@ export function createAccountConversation({ root, request, openExternal, agentBr
       ui.voice = node('div',undefined,'conversation-voice');
       ui.mediaOptions = node('div',undefined,'conversation-media-options');
       attachmentPanel.append(ui.mediaOptions);
-    } else attachmentPanel.append(ui.live, ui.media);
+    } else if (suppliedMedia) attachmentPanel.append(ui.live, ui.media);
+    else {
+      ui.attachmentControls = node('div', undefined, 'capture-media');
+      attachmentPanel.append(ui.live, ui.attachmentControls);
+    }
+    ui.mediaCount = 0;
     ui.attachments.append(ui.attachmentsLabel,attachmentPanel);
     if (macComposer && attachmentPanel.showPopover) {
       // Keep the native disclosure and tab order, but escape the scrollable editor.
@@ -1003,7 +1011,8 @@ export function createAccountConversation({ root, request, openExternal, agentBr
       ...(contextBar?[]:[options]),ui.send);
     ui.status=node('p','', 'conversation-status');ui.status.setAttribute('role','status');
     ui.fields=node('fieldset',undefined,'conversation-fields');ui.fields.append(ui.contexts,label,ui.input,...(ui.cardOptions?[ui.cardOptions]:[]),actions,ui.emoji);ui.form.append(ui.fields,...(contextBar?[ui.replyAvailability]:[]),ui.status);
-    if (directVoice) actions.before(ui.media, ui.live);
+    if (!suppliedMedia) label.before(ui.media);
+    if (directVoice) actions.before(ui.live);
     ui.form.addEventListener('submit',event=>{event.preventDefault();runAction(send)();});
     if(chatPage){
       let editorWidth=0,viewportHeight=0;
