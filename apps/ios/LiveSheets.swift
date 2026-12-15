@@ -15,11 +15,8 @@ private struct RecordWritingSurface<Content: View, Footer: View>: View {
           .scrollDismissesKeyboard(.interactively)
           .clipped()
       }
-      VStack(alignment: .leading, spacing: 0) {
-        Divider()
-        toolbar()
-      }.background(Color(.systemBackground))
-    }
+      VStack(alignment: .leading, spacing: 0) { toolbar() }
+    }.background(Color(.systemBackground))
   }
 }
 
@@ -29,6 +26,7 @@ private struct RecordWritingToolbar<ExtraTools: View>: View {
   @ViewBuilder let extraTools: () -> ExtraTools
 
   var body: some View {
+    Divider()
     ViewThatFits(in: .horizontal) {
       HStack(spacing: 0) {
         formatting
@@ -46,6 +44,7 @@ private struct RecordWritingToolbar<ExtraTools: View>: View {
 }
 
 private struct RecordAttachmentRail<Content: View>: View {
+  var height: CGFloat = 60
   @ViewBuilder let content: () -> Content
 
   var body: some View {
@@ -54,8 +53,8 @@ private struct RecordAttachmentRail<Content: View>: View {
         .padding(.horizontal, 20)
     }
     .scrollIndicators(.hidden)
-    .frame(height: 60)
-    .padding(.top, 6)
+    .frame(height: height)
+    .padding(.vertical, 6)
     .accessibilityElement(children: .contain)
     .accessibilityLabel("Attachments")
   }
@@ -103,10 +102,95 @@ private struct RecordAttachmentName: View {
   }
 }
 
+struct NoteWritingEntry: View {
+  enum Entry: Equatable { case photos, files, recent(UUID), resume(UUID) }
+  let store: WorkspaceStore
+  let entry: Entry
+  @Environment(\.dismiss) private var dismiss
+  @State private var ready = false
+  @State private var choosing = false
+  @State private var busy = false
+  @State private var failed = false
+  @State private var session: UUID?
+
+  private var canContinue: Bool {
+    switch entry {
+    case .files: return store.recordAttachment == nil
+    case .resume: return false
+    case .recent(let id):
+      guard let photo = store.captureDrafts.first(where: { $0.id == id })?.localMedia else { return false }
+      if store.recordAttachment?.recordOriginals.contains(where: { $0.sha256 == photo.sha256 }) == true { return false }
+      fallthrough
+    case .photos:
+      guard let draft = store.recordAttachment else { return true }
+      return draft.kind == "image" && draft.recordOriginals.count < QueuedCapture.maximumRecordPhotos
+    }
+  }
+
+  var body: some View {
+    Group {
+      if ready {
+        LiveCaptureSheet(store: store, startWithAttachment: entry == .files,
+          startWithPhotos: entry == .photos, focusOnOpen: false)
+      } else if choosing || failed {
+        NavigationStack {
+          VStack(alignment: .leading, spacing: 18) {
+            if failed {
+              Text("Couldn’t open this draft. Your saved drafts are still available.").foregroundStyle(.secondary)
+            } else {
+              Text("You have an unfinished note.").font(.title3.weight(.semibold))
+              Text(store.recordDraft.isEmpty ? (store.recordContext.savedLocationLabel ?? "Note with attachments") : store.recordDraft)
+                .lineLimit(3).foregroundStyle(.secondary)
+              if canContinue {
+                Button("Add to Draft") { Task { await open(continuing: true) } }
+                  .accessibilityIdentifier("writing-continue")
+              }
+              Button("Start New Note") { Task { await open(continuing: false) } }
+                .accessibilityIdentifier("writing-new")
+              Text("Your other note will stay in Unsent captures.").font(.footnote).foregroundStyle(.secondary)
+            }
+          }.padding(24).buttonStyle(.bordered).controlSize(.large)
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } } }
+        }.disabled(busy)
+      } else { ProgressView() }
+    }
+    .interactiveDismissDisabled(busy)
+    .task {
+      guard session == nil else { return }
+      session = store.writingSessionID
+      if case .resume = entry { await open(continuing: false) }
+      else if store.hasWritingDraft { choosing = true }
+      else { await open(continuing: false) }
+    }
+    .onChange(of: store.writingSessionID) { _, _ in dismiss() }
+  }
+
+  private func open(continuing: Bool) async {
+    guard !busy, let session, session == store.writingSessionID else { return }
+    busy = true
+    defer { busy = false }
+    let opened: Bool
+    switch entry {
+    case .resume(let id), .recent(let id):
+      opened = await store.openWritingDraft(id, appendPhoto: continuing, session: session)
+    case .photos, .files:
+      if continuing || !store.hasWritingDraft { opened = true }
+      else { opened = await store.openWritingDraft(nil, session: session) }
+    }
+    guard session == store.writingSessionID else { return }
+    failed = !opened
+    ready = opened
+  }
+}
+
 struct LiveCaptureSheet: View {
   @Bindable var store: WorkspaceStore
   var startWithAttachment = false
   var startWithPhotos = false
+  var focusOnOpen = true
+  @Environment(\.verticalSizeClass) private var verticalSize
+  @Environment(\.dynamicTypeSize) private var typeSize
+  @State private var started = false
   @State private var choosePhoto = false
   @State private var pickedPhotos: [PhotosPickerItem] = []
   @State private var pickerOwner: WorkspaceIdentity?
@@ -176,6 +260,8 @@ struct LiveCaptureSheet: View {
             .accessibilityIdentifier("record-save")
         }
       }.task {
+        guard !started else { return }
+        started = true
         pickerOwner = store.identity
         writingSession = store.writingSessionID
         store.beginWriting()
@@ -186,7 +272,7 @@ struct LiveCaptureSheet: View {
           focused = false
           chooseFile = true
         } else {
-          focused = true
+          focused = focusOnOpen
         }
       }
         .photosPicker(isPresented: $choosePhoto, selection: $pickedPhotos, maxSelectionCount: max(1, remainingPhotos),
@@ -228,7 +314,7 @@ struct LiveCaptureSheet: View {
           Task { if writingIsCurrent { await store.saveWritingDraft() } }
           if let draft = stagedAttachment { store.updateUnsentCapture(draft.id, text: store.recordDraft, immediate: true, context: store.recordContext) }
         }
-    }
+    }.presentationBackground(Color(.systemBackground))
   }
   @ViewBuilder private var placeRow: some View {
     if location.requesting || store.recordContext.savedLocationLabel != nil {
@@ -269,9 +355,16 @@ struct LiveCaptureSheet: View {
       .disabled(saving)
   }
 
+  private var previewHeight: CGFloat {
+    guard stagedAttachment?.kind == "image" else { return 60 }
+    if verticalSize == .compact || typeSize.isAccessibilitySize { return 60 }
+    if focused || originals.count > 1 { return 76 }
+    return 168
+  }
+
   @ViewBuilder private var writingToolbar: some View {
     if !originals.isEmpty {
-      RecordAttachmentRail {
+      RecordAttachmentRail(height: previewHeight) {
         ForEach(Array(originals.enumerated()), id: \.element.id) { index, media in
           attachmentPreview(media, index: index)
         }
@@ -308,8 +401,13 @@ struct LiveCaptureSheet: View {
   private func attachmentPreview(_ media: ChatMediaDraft, index: Int) -> some View {
     Group {
       if media.kind == "image" {
-        ChatLocalImage(store: store, media: media, height: 60, opensViewer: !importing && !saving && !removingAttachment)
-          .frame(width: 78, height: 60)
+        ChatLocalImage(store: store, media: media, height: previewHeight,
+          opensViewer: !importing && !saving && !removingAttachment,
+          noteWidthLimit: originals.count == 1 && !focused ? 300 : 152)
+          .contextMenu {
+            if index > 0 { Button("Move earlier", systemImage: "arrow.left") { movePhoto(media.id, by: -1) } }
+            if index + 1 < originals.count { Button("Move later", systemImage: "arrow.right") { movePhoto(media.id, by: 1) } }
+          }
           .accessibilityIdentifier(index == 0 ? "record-attached-photo" : "record-attached-photo-\(index + 1)")
       } else {
         RecordAttachmentName(filename: media.filename, kind: media.kind)
@@ -328,15 +426,28 @@ struct LiveCaptureSheet: View {
     }
   }
 
+  private func movePhoto(_ id: UUID, by offset: Int) {
+    guard let session = writingSession, writingIsCurrent, !importing, !saving, !removingAttachment else { return }
+    removingAttachment = true
+    localError = nil
+    Task {
+      defer { removingAttachment = false }
+      if !(await store.moveWritingPhoto(id, by: offset, session: session)), writingIsCurrent {
+        localError = "The photo order couldn’t be saved. Try again."
+      }
+    }
+  }
+
   private func cancelImport() { importSession.cancel(); importTask?.cancel(); importing = false }
   private func importPhotos(_ items: [PhotosPickerItem]) {
     guard !items.isEmpty, writingIsCurrent else { return }
     pickedPhotos = []
     importTask?.cancel()
     let attempt = importSession.begin()
+    let resumeTyping = focusOnOpen || !store.recordDraft.isEmpty
     importing = true; localError = nil; focused = false
     importTask = Task {
-      defer { if importSession.accepts(attempt) { importing = false; focused = true } }
+      defer { if importSession.accepts(attempt) { importing = false; focused = resumeTyping } }
       var failures = 0
       var singleFailure: String?
       for item in items {
@@ -367,8 +478,9 @@ struct LiveCaptureSheet: View {
   private func attach(_ url: URL) async {
     guard !Task.isCancelled, writingIsCurrent else { return }
     let attempt = importSession.begin()
+    let resumeTyping = focusOnOpen || !store.recordDraft.isEmpty
     importing = true; localError = nil; focused = false
-    defer { if importSession.accepts(attempt) { importing = false; focused = true } }
+    defer { if importSession.accepts(attempt) { importing = false; focused = resumeTyping } }
     if !(await stageAttachment(url)), !Task.isCancelled, importSession.accepts(attempt), writingIsCurrent {
       localError = store.error ?? "The original couldn’t be attached. Try again."
     }

@@ -291,6 +291,7 @@ import XCTest
   }
   enum ImportedPhotoFixture: String {
     case standard = "synthetic"
+    case recent = "recent"
     case captureRetry = "capture-retry"
   }
 
@@ -4093,6 +4094,64 @@ import XCTest
       XCTAssertTrue(downloaded == (try Data(contentsOf: URL(fileURLWithPath: root + "/" + fixture))))
     }
     snapshot("offline-photo-card-synced")
+  }
+
+  func testRecentPhotoUsesWritingEditor() {
+    launch(requireFirstFixture: false, resetCaptureShortcuts: true, importPhoto: .recent)
+    let editor = app.textViews["record-draft"]
+    let add = app.buttons["capture-shortcut-add"]
+    let recent = app.buttons["qa-recent"]
+    let save = app.buttons["record-save"]
+    let photo = app.descendants(matching: .any)["record-attached-photo"].firstMatch
+    let note = "SYNTHETIC draft stays separate"
+    app.buttons["capture-shortcut-write"].tap()
+    XCTAssertTrue(editor.waitForExistence(timeout: 8))
+    editor.tap()
+    editor.typeText(note)
+    app.buttons["Close"].tap()
+    tapAndWait(add, for: recent)
+    tapAndWait(recent, for: app.buttons["writing-new"])
+    snapshot("draft-choice")
+    tapAndWait(app.buttons["writing-new"], for: editor)
+    XCTAssertTrue(photo.waitForExistence(timeout: 8))
+    XCTAssertFalse(app.buttons["capture-edit-send"].exists)
+    XCTAssertFalse((editor.value as? String ?? "").contains(note))
+    XCTAssertTrue(app.buttons["writing-bold"].isHittable)
+    XCTAssertTrue(app.buttons["record-insert-location"].isHittable)
+    XCTAssertTrue(save.isEnabled)
+    let loaded = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+      photo.frame.height > photo.frame.width
+    }, object: photo)
+    XCTAssertEqual(XCTWaiter.wait(for: [loaded], timeout: 6), .completed)
+    snapshot("recent-portrait")
+    editor.tap()
+    editor.typeText("SYNTHETIC photo first")
+    XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+    XCTAssertLessThan(photo.frame.height, 100)
+    XCTAssertTrue(app.buttons["record-insert-image"].isHittable)
+    snapshot("recent-typing")
+    app.buttons["Remove photo 1"].tap()
+    XCTAssertTrue(photo.waitForNonExistence(timeout: 5))
+    XCTAssertEqual(editor.value as? String, "SYNTHETIC photo first")
+    app.buttons["Close"].tap()
+    tapAndWait(add, for: recent)
+    tapAndWait(recent, for: app.buttons["writing-continue"])
+    tapAndWait(app.buttons["writing-continue"], for: editor)
+    XCTAssertEqual(editor.value as? String, "SYNTHETIC photo first")
+    XCTAssertTrue(photo.waitForExistence(timeout: 5))
+    save.tap()
+    XCTAssertTrue(add.waitForExistence(timeout: 8))
+    app.terminate()
+    launch(requireFirstFixture: false)
+    app.buttons["workspace-menu"].tap()
+    let drafts = app.buttons["Unsent captures"]
+    XCTAssertTrue(drafts.waitForExistence(timeout: 6))
+    drafts.tap()
+    tapAndWait(app.buttons[note], for: editor)
+    XCTAssertEqual(editor.value as? String, note)
+    XCTAssertFalse(photo.exists)
+    snapshot("restored-text-only")
+    save.tap()
   }
 
   func test50WritingWithAnImportedPhoto() async throws {

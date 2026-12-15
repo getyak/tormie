@@ -25,11 +25,17 @@ struct ChatLocalImage: View {
   var height: CGFloat = 60
   var thumbnail = false
   var opensViewer = false
+  var noteWidthLimit: CGFloat?
   @Environment(\.beforeOriginalPresentation) private var beforeOriginalPresentation
   @Environment(\.verticalSizeClass) private var verticalSize
   @State private var availableWidth: CGFloat = 280
   @State private var photoPresentation: PhotoPresentation?
   @State private var image: UIImage?
+  private var noteSize: MediaDisplaySize? {
+    guard let noteWidthLimit else { return nil }
+    return MediaDisplaySize.fit(pixelWidth: Double(image?.size.width ?? 1), pixelHeight: Double(image?.size.height ?? 1),
+      availableWidth: noteWidthLimit, maximumHeight: height)
+  }
   private var fittedHeight: CGFloat {
     guard opensViewer, let image else { return height }
     return MediaDisplaySize.fit(pixelWidth: image.size.width, pixelHeight: image.size.height,
@@ -37,13 +43,16 @@ struct ChatLocalImage: View {
   }
   var body: some View {
     ZStack {
-      Color(.tertiarySystemFill)
+      if noteWidthLimit == nil || image == nil { Color(.tertiarySystemFill) }
       if let image {
         if thumbnail { Image(uiImage: image).resizable().scaledToFill() }
         else { Image(uiImage: image).resizable().scaledToFit() }
       }
       else { Image(systemName: "photo").foregroundStyle(.secondary) }
-    }.frame(height: fittedHeight).clipShape(RoundedRectangle(cornerRadius: 12))
+    }.frame(width: noteSize.map { CGFloat($0.width) }, height: noteSize.map { CGFloat($0.height) } ?? fittedHeight)
+      .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+      .frame(minWidth: noteWidthLimit == nil ? nil : 44, minHeight: noteWidthLimit == nil ? nil : 44)
+      .contentShape(Rectangle())
       .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { availableWidth = max(1, $0) }
       .gesture(TapGesture().onEnded {
         if opensViewer, let image { beforeOriginalPresentation(); photoPresentation = PhotoPresentation(image: image) }

@@ -6,6 +6,7 @@ private struct RecordTrashSyncRestart: Error {}
 
 enum WorkspaceSheet: Hashable, Identifiable {
   case capture, attachment, photos, voice, video, settings, syncSettings, privacy, search, conversationAgents, captureDrafts, connections, trash
+  case recentPhoto(UUID)
   case library(UUID)
   case places(UUID)
   case placeEditor(recordID: String, epoch: UUID)
@@ -20,6 +21,14 @@ enum CaptureEditSelection: Identifiable {
   case message(QueuedMessage)
   var id: UUID { switch self { case .record(let item): item.id; case .message(let item): item.id } }
   var text: String { switch self { case .record(let item): item.text; case .message(let item): item.displayText } }
+}
+
+extension QueuedCapture {
+  var canResumeWriting: Bool {
+    if kind == "text" { return recordOriginals.isEmpty }
+    guard transcriptProvider == nil, let media = localMedia else { return false }
+    return ["image", "file"].contains(kind ?? media.kind)
+  }
 }
 
 enum SavedVoiceTextState: Equatable { case idle, inProgress, failed, needsReview }
@@ -1683,6 +1692,101 @@ private struct SavedVoiceTextKey: Hashable {
       }
     }
   }
+  var hasWritingDraft: Bool { currentWritingDraft != nil }
+
+  // Only an explicit choice may combine a new photo with the active note.
+  // Park text-only drafts in the same owner-bound journal as media drafts.
+  func openWritingDraft(_ id: UUID?, appendPhoto: Bool = false, session: UUID) async -> Bool {
+    guard session == generation, activation == nil, let owner = identity,
+      recordAttachmentMutation == nil, !Task.isCancelled else { return false }
+    let incoming = captureDrafts.first { $0.id == id }
+    if id != nil {
+      guard let incoming, incoming.canResumeWriting,
+        incoming.recordOriginals.allSatisfy({ $0.owner == owner }) else { return false }
+      if id == recordAttachmentID { return !appendPhoto }
+    }
+    let previous = currentWritingDraft
+    let active = recordAttachment
+    guard previous?.attachmentID == active?.id else { return false }
+    var updated = captureDrafts
+    var next = incoming
+    var touched = Set([id, active?.id].compactMap { $0 })
+    if appendPhoto {
+      guard let incoming, incoming.kind == "image", incoming.recordOriginals.count == 1,
+        incoming.text.isEmpty, incoming.captureContext?.savedLocationLabel == nil,
+        let photo = incoming.localMedia else { return false }
+      if var group = active {
+        guard group.kind == "image", group.recordOriginals.count < QueuedCapture.maximumRecordPhotos,
+          !group.recordOriginals.contains(where: { $0.sha256 == photo.sha256 }) else { return false }
+        group.recordOriginals.append(photo)
+        updated.removeAll { $0.id == incoming.id }
+        next = group
+      }
+      next?.text = recordDraft
+      next?.captureContext = recordContext
+      if let next { updated = updated.map { $0.id == next.id ? next : $0 } }
+    } else {
+      if let previous {
+        if let active, let i = updated.firstIndex(where: { $0.id == active.id }) {
+          updated[i].text = previous.text
+          updated[i].captureContext = previous.context
+        } else {
+          let parked = QueuedCapture(text: previous.text, createdAt: Self.timestamp(),
+            kind: "text", captureContext: previous.context)
+          touched.insert(parked.id)
+          updated.append(parked)
+        }
+      }
+      if incoming?.kind == "text" { updated.removeAll { $0.id == id } }
+    }
+    recordAttachmentMutation = session
+    defer { if recordAttachmentMutation == session { recordAttachmentMutation = nil } }
+    let oldDrafts = captureDrafts
+    state?.mediaDrafts = updated
+    applyWritingDraft(next.map { RecordWritingDraft(text: $0.text, context: $0.captureContext ?? RecordCaptureContext(),
+      attachmentID: $0.kind == "text" ? nil : $0.id) })
+    do { try await persist() } catch {
+      if generation == session {
+        // A voice recovery may have been added while disk I/O was suspended.
+        state?.mediaDrafts = captureDrafts.filter { !touched.contains($0.id) } + oldDrafts.filter { touched.contains($0.id) }
+        applyWritingDraft(previous)
+      }
+      return false
+    }
+    return generation == session
+  }
+
+  private func applyWritingDraft(_ draft: RecordWritingDraft?) {
+    recordDraft = draft?.text ?? ""
+    recordContext = draft?.context ?? RecordCaptureContext()
+    recordAttachmentID = draft?.attachmentID
+    writingDraftTask?.cancel()
+    state?.writingDraft = draft
+  }
+
+  func moveWritingPhoto(_ id: UUID, by offset: Int, session: UUID) async -> Bool {
+    guard generation == session, activation == nil, recordAttachmentMutation == nil,
+      var draft = recordAttachment, draft.kind == "image",
+      let i = draft.recordOriginals.firstIndex(where: { $0.id == id }),
+      [-1, 1].contains(offset), draft.recordOriginals.indices.contains(i + offset) else { return false }
+    recordAttachmentMutation = session
+    defer { if recordAttachmentMutation == session { recordAttachmentMutation = nil } }
+    let original = draft.recordOriginals
+    draft.recordOriginals.swapAt(i, i + offset)
+    draft.asset = draft.localMedia?.asset
+    draft.frozenBody = nil
+    state?.mediaDrafts = captureDrafts.map { $0.id == draft.id ? draft : $0 }
+    do { try await persist() } catch {
+      if generation == session, var restored = recordAttachment, restored.id == draft.id {
+        restored.recordOriginals = original
+        restored.asset = restored.localMedia?.asset
+        state?.mediaDrafts = captureDrafts.map { $0.id == draft.id ? restored : $0 }
+      }
+      return false
+    }
+    return generation == session
+  }
+
   func beginWriting() {
     guard activation == nil, state != nil, currentWritingDraft == nil else { return }
     recordContext = RecordCaptureContext()
@@ -1747,8 +1851,11 @@ private struct SavedVoiceTextKey: Hashable {
         if generation == stamp { error = "That photo is already attached." }
         return nil
       }
-      var draft = previous ?? QueuedCapture(text: recordDraft, createdAt: media.createdAt, kind: media.kind,
-        timezone: media.timezone, localMedia: media, askFeedback: feedbackChoice, captureContext: recordContext)
+      // Independent captures must never inherit another note's words or location.
+      let writing = writingSession != nil
+      var draft = previous ?? QueuedCapture(text: writing ? recordDraft : "", createdAt: media.createdAt, kind: media.kind,
+        timezone: media.timezone, localMedia: media, askFeedback: feedbackChoice,
+        captureContext: writing ? recordContext : RecordCaptureContext())
       if let previous {
         draft.recordOriginals = previous.recordOriginals + [media]
         draft.text = recordDraft

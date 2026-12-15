@@ -13,6 +13,7 @@ struct ChatAttachmentPicker: View {
   let selectRecent: (URL, String) async -> Void
   let onPreparing: (Bool) -> Void
   var textTitle = "Text"
+  var isNote = false
   var requestsPhotoAccessOnOpen = false
   var voice: (() -> Void)? = nil
   @State private var recent: [PHAsset] = []
@@ -51,7 +52,7 @@ struct ChatAttachmentPicker: View {
             ForEach(recent, id: \.localIdentifier) { asset in
               Button { work = Task { await choose(asset) } } label: { RecentPhotoThumbnail(asset: asset) }
                 .buttonStyle(TormiePressStyle()).disabled(disabled || loading)
-                .accessibilityLabel("Attach recent photo" + (asset.creationDate.map { ", " + $0.formatted(date: .abbreviated, time: .shortened) } ?? "")).accessibilityHint("Adds this original to your unsent message")
+                .accessibilityLabel("Attach recent photo" + (asset.creationDate.map { ", " + $0.formatted(date: .abbreviated, time: .shortened) } ?? "")).accessibilityHint(isNote ? "Adds this original to a note" : "Adds this original to your unsent message")
             }
           }
         }.scrollIndicators(.hidden).frame(height: 76).accessibilityIdentifier("chat-recent-photos")
@@ -176,6 +177,7 @@ struct NativeAttachmentPanel: View {
   let onPreparing: (Bool) -> Void
   var requestsPhotoAccessOnOpen = false
   var voice: (() -> Void)? = nil
+  var isNote = false
   var showsAttachments = true
   var sendMessageOnly: (() -> Void)? = nil
   var canvas: Color = livePaper
@@ -196,7 +198,7 @@ struct NativeAttachmentPanel: View {
           // No headline: it only repeated the buttons directly beneath it.
           if showsAttachments {
             ChatAttachmentPicker(disabled: disabled, photos: photos, files: files,
-              text: text, selectRecent: selectRecent, onPreparing: onPreparing, textTitle: textTitle,
+              text: text, selectRecent: selectRecent, onPreparing: onPreparing, textTitle: textTitle, isNote: isNote,
               requestsPhotoAccessOnOpen: requestsPhotoAccessOnOpen, voice: voice)
           }
         }.padding(20)

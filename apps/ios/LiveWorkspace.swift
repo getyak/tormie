@@ -509,7 +509,6 @@ struct AccountWorkspace: View {
   @State private var focusedRecord: RecordCardItem?
   @State private var focusedIdentity: WorkspaceIdentity?
   @State private var recordShare: RecordShareRequest?
-  @State private var editingCapture: CaptureEditSelection?
   @State private var voiceCapture = VoiceCapture()
   @State private var chatVoice = ChatVoiceController()
   @State private var setupAssistant = SetupAssistantModel()
@@ -546,7 +545,7 @@ struct AccountWorkspace: View {
   private var voiceActive: Bool { voiceCapture.starting || voiceCapture.recording }
   private var canSuggestScreenshotShare: Bool {
     tab == 0 && store.identity != nil && !voiceActive && !showingMenu && sheet == nil && editingRecord == nil
-      && editingCapture == nil && systemCaptureSheet == nil && remindedRecord == nil
+      && systemCaptureSheet == nil && remindedRecord == nil
       && systemRecording == nil && !showCaptureAttachments && !reviewVoice
       && store.selectedRecord == nil && recordShare == nil
   }
@@ -701,7 +700,6 @@ struct AccountWorkspace: View {
     .sheet(item: $editingRecord, onDismiss: { consumePendingEntry() }) { record in
       LiveRecordEditor(store: store, record: record).presentationDragIndicator(.visible)
     }
-    .sheet(item: $editingCapture, onDismiss: { consumePendingEntry() }) { CaptureDraftEditor(store: store, selection: $0) }
     .sheet(item: $systemCaptureSheet, onDismiss: { systemCapture.finishRoute(); consumePendingEntry() }) { request in SystemCaptureEditor(request: request) }
     .sheet(item: $remindedRecord, onDismiss: { reminders.finishOpen(); consumePendingEntry() }) { reminder in
       ReminderOriginalView(store: store, reminder: reminder) { LiveAssetView(client: store.client, asset: $0, identity: store.identity) }
@@ -721,7 +719,7 @@ struct AccountWorkspace: View {
       guard capturePickerOwner == store.identity else {
         captureAttachmentDestination = nil; recentCaptureDraft = nil; return
       }
-      if let draft = recentCaptureDraft { recentCaptureDraft = nil; editingCapture = .record(draft) }
+      if let draft = recentCaptureDraft { recentCaptureDraft = nil; sheet = .recentPhoto(draft.id) }
       else if let destination = captureAttachmentDestination { captureAttachmentDestination = nil; sheet = destination }
       else { consumePendingEntry() }
     }) {
@@ -734,7 +732,7 @@ struct AccountWorkspace: View {
           if let draft = await store.stageRecordAttachment(url, mime: mime, owner: owner), store.identity == owner {
             recentCaptureDraft = draft; showCaptureAttachments = false
           }
-        }, onPreparing: { preparingCapturePhoto = $0 }, canvas: notesCanvas)
+        }, onPreparing: { preparingCapturePhoto = $0 }, isNote: true, canvas: notesCanvas)
     }
     .sheet(isPresented: $reviewVoice, onDismiss: { consumePendingEntry() }) { LiveVoiceSheet(store: store, capture: voiceCapture, compactReview: true) }
     .environment(\.recordPhotoLoader, loadRecordPhoto)
@@ -789,9 +787,11 @@ struct AccountWorkspace: View {
     case .capture:
       LiveCaptureSheet(store: store).presentationDetents([.medium, .large])
     case .attachment:
-      LiveCaptureSheet(store: store, startWithAttachment: true).presentationDetents([.medium, .large])
+      NoteWritingEntry(store: store, entry: .files).presentationDetents([.medium, .large])
     case .photos:
-      LiveCaptureSheet(store: store, startWithPhotos: true).presentationDetents([.medium, .large])
+      NoteWritingEntry(store: store, entry: .photos).presentationDetents([.medium, .large])
+    case .recentPhoto(let id):
+      NoteWritingEntry(store: store, entry: .recent(id)).presentationDetents([.medium, .large])
     case .video: VideoDiarySheet(store: store)
     case .voice: LiveVoiceSheet(store: store)
     case .settings: LiveSettings(store: store).environment(\.dynamicTypeSize, typeSize)
@@ -985,7 +985,7 @@ struct AccountWorkspace: View {
   }
   private func consumeSystemRoute() {
     guard let route = systemCapture.route, sheet == nil, editingRecord == nil,
-      editingCapture == nil, store.selectedRecord == nil, systemCaptureSheet == nil, remindedRecord == nil, systemRecording == nil, !reviewVoice else { return }
+      store.selectedRecord == nil, systemCaptureSheet == nil, remindedRecord == nil, systemRecording == nil, !reviewVoice else { return }
     switch route.mode {
     case .write, .attachment: systemCaptureSheet = route
     case .voice:
@@ -1010,7 +1010,7 @@ struct AccountWorkspace: View {
   }
   private func consumeReminder() {
     guard let next = reminders.pendingOpen, store.identity?.storageKey == next.account.key,
-      sheet == nil, editingRecord == nil, editingCapture == nil, store.selectedRecord == nil,
+      sheet == nil, editingRecord == nil, store.selectedRecord == nil,
       systemCaptureSheet == nil, remindedRecord == nil, systemRecording == nil, !reviewVoice else { return }
     stopVoiceForNavigation(); remindedRecord = next
   }

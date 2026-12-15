@@ -14,6 +14,7 @@ struct CaptureDraftLibrary: View {
             case .record(let draft):
               let kind = draft.kind ?? draft.localMedia?.kind
               let title = switch kind {
+              case "text": "Writing draft"
               case "audio": "Voice draft"
               case "video": "Video draft"
               case "image" where draft.recordOriginals.count > 1: "Photo draft · \(draft.recordOriginals.count) photos"
@@ -33,7 +34,13 @@ struct CaptureDraftLibrary: View {
         .overlay { if store.recoverableCaptures.isEmpty { Text("Unsent captures stay here.").foregroundStyle(.secondary) } }
     }.sheet(item: $selected, onDismiss: {
       if store.recoverableCaptures.isEmpty { dismiss() }
-    }) { CaptureDraftEditor(store: store, selection: $0) }
+    }) { selection in
+      if case .record(let draft) = selection, draft.canResumeWriting {
+        NoteWritingEntry(store: store, entry: .resume(draft.id))
+      } else {
+        CaptureDraftEditor(store: store, selection: selection)
+      }
+    }
       .onChange(of: store.recoverableCaptures.count) { old, new in
         if old > 0, new == 0, selected == nil { dismiss() }
       }
