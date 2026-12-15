@@ -126,8 +126,12 @@ import Observation
       recording = true
       drafts.insert(draft, at: 0)
       FinishedVoiceRecording.prepareOnDeviceModel()
-      devicePreviewEnabled = DeviceCaptionPreview.enabled
       liveCaptions = UserDefaults.standard.object(forKey: "tormie.voice.live-captions.doubao") as? Bool ?? true
+      // The compact Notes and Chat recorders should not guess the opening
+      // language while Doubao buffers. Keep explicitly requested local text.
+      devicePreviewEnabled = liveCaptions && liveCaptionsAvailable
+        ? UserDefaults.standard.bool(forKey: "tormie.voice.device-preview")
+        : DeviceCaptionPreview.enabled
       if devicePreviewEnabled { devicePreview.start(sink: writer, format: next.inputNode.outputFormat(forBus: 0)) }
       if liveCaptions, liveCaptionsAvailable { startLiveCaptions(atBeginning: true) }
     } catch {

@@ -21,7 +21,7 @@ class SyntheticProvider extends EventEmitter {
   terminate() { this.readyState = 3; this.emit('close'); }
 }
 const directory = await mkdtemp(join(tmpdir(), 'synthetic-native-live-'));
-const app = createApplication({ config: configuration({ TORMIE_DATA_DIR: directory, VOICE_ASR_PROVIDER: 'doubao', DOUBAO_ASR_APP_ID: 'synthetic', DOUBAO_ASR_ACCESS_TOKEN: 'synthetic', DOUBAO_ASR_STREAMING_RESOURCE_ID: 'volc.bigasr.sauc.duration' }), voiceProvider: SyntheticProvider });
+const app = createApplication({ config: configuration({ TORMIE_DATA_DIR: directory, VOICE_ASR_PROVIDER: 'doubao', DOUBAO_ASR_APP_ID: 'synthetic', DOUBAO_ASR_ACCESS_TOKEN: 'synthetic', DOUBAO_ASR_STREAMING_RESOURCE_ID: 'volc.seedasr.sauc.duration' }), voiceProvider: SyntheticProvider });
 const server = createPreviewServer({ application: app });
 await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
 const user = app.store.createUser('synthetic-native-live@example.invalid', 'synthetic-password');

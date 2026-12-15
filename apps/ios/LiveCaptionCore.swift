@@ -86,7 +86,7 @@ actor LiveCaptionSession {
   private var ready = false
   init(socket: URLSessionWebSocketTask, buffer: LivePCMQueue) { self.socket = socket; self.buffer = buffer }
   nonisolated func cancel() { buffer.close(); socket.cancel(with: .goingAway, reason: nil) }
-  func run(onReady: (@Sendable () -> Void)? = nil, onCaption: @escaping @Sendable (String) -> Void) async throws {
+  func run(onReady: (@Sendable () -> Void)? = nil, onCaption: @escaping @Sendable (String) async -> Void) async throws {
     socket.maximumMessageSize = 65536
     socket.resume()
     let sender = Task { try await sendAudio() }
@@ -102,7 +102,7 @@ actor LiveCaptionSession {
         }
         let value = try LiveCaptionMessage.read(bytes)
         if value.type == "ready" { ready = true; onReady?() }
-        else if value.type == "caption", ready, let text = value.text { onCaption(text) }
+        else if value.type == "caption", ready, let text = value.text { await onCaption(text) }
         else { throw LiveCaptionError.unavailable }
       }
       if buffer.overflowed { throw LiveCaptionError.backlog }
@@ -115,5 +115,36 @@ actor LiveCaptionSession {
       try await Task.sleep(for: .milliseconds(buffer.catchingUp && ready ? 40 : 200))
     }
     if buffer.overflowed { throw LiveCaptionError.backlog }
+  }
+}
+
+/// Only a foreground start with current workspace permission can choose Doubao.
+/// An installed dictation model cannot identify the language of incoming speech.
+enum RecordingCaptionSource: String {
+  case doubao, device, off
+
+  static func initial(authorized: Bool, cloudPreference: Bool?, devicePreference: Bool?) -> Self {
+    if authorized && cloudPreference != false { return .doubao }
+    return devicePreference == true ? .device : .off
+  }
+}
+
+/// Each stream sends the complete hypothesis for its own segment. Keep earlier
+/// segments across pauses without appending every intermediate correction.
+struct RecordingCaptionText {
+  private(set) var words = ""
+  private var prefix = ""
+  private var active: UUID?
+
+  mutating func begin() -> UUID {
+    let id = UUID()
+    prefix = words
+    active = id
+    return id
+  }
+  mutating func end() { active = nil }
+  mutating func receive(_ text: String, from id: UUID) {
+    guard id == active, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+    words = LiveCaptionWindow.continued(prefix: prefix, stream: text)
   }
 }

@@ -265,7 +265,6 @@ struct VoiceRecordingModule: View {
 struct VoiceCaptionViewport: View {
   let text: String
   let placeholder: String
-  var expanded = false
   @ScaledMetric(relativeTo: .subheadline) private var lineHeight: CGFloat = 22
   @State private var scrolled = false
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -283,13 +282,13 @@ struct VoiceCaptionViewport: View {
               .accessibilityIdentifier("voice-live-transcript")
           }
           Color.clear.frame(height: 1).id("latest-phrase").accessibilityHidden(true)
-        }.font(expanded ? .body : .subheadline).lineSpacing(4)
+        }.font(.subheadline).lineSpacing(4)
           .fixedSize(horizontal: false, vertical: true)
           .frame(maxWidth: .infinity, alignment: .leading)
       }.defaultScrollAnchor(.bottom)
         .defaultScrollAnchor(.topLeading, for: .alignment)
         .scrollBounceBehavior(.basedOnSize)
-        .frame(height: lineHeight * (expanded ? 5.5 : 3))
+        .frame(height: lineHeight * 3)
         .onScrollGeometryChange(for: Bool.self, of: { $0.contentOffset.y + $0.contentInsets.top > 1 }) { _, value in
           scrolled = value
         }
@@ -408,6 +407,7 @@ private struct LiveCaptionControl: View {
 }
 
 struct VoiceTranscriptionChoice: View {
+  @Environment(\.interfaceLanguage) private var language
   @Bindable var store: WorkspaceStore
   var allowDeferred = false
   var allowAuthorizedOffline = false
@@ -424,7 +424,7 @@ struct VoiceTranscriptionChoice: View {
   }
   var body: some View {
     if isAvailable {
-      VoiceOptionRow(title: store.canTranscribeVoice ? "Transcribe with Doubao after saving" : "Transcribe when available",
+      VoiceOptionRow(title: language.text(store.canTranscribeVoice ? .iosRecAfterSave : .iosRecDeferred),
         isOn: store.transcribeNewVoice, hint: hint, identifier: "voice-transcribe-choice") {
         store.transcribeNewVoice.toggle()
       }

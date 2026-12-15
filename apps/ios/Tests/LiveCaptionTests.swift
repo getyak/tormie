@@ -4,6 +4,27 @@ import Foundation
   static func main() throws {
     var checks = 0
     func check(_ value: Bool, _ label: String) { checks += 1; if !value { fatalError(label) } }
+    check(RecordingCaptionSource.initial(authorized: true, cloudPreference: nil, devicePreference: true) == .doubao,
+      "Default authorized tap has one bilingual recognizer, even with installed dictation")
+    check(RecordingCaptionSource.initial(authorized: false, cloudPreference: true, devicePreference: nil) == .off,
+      "No grant means no streaming or implicit English dictation")
+    check(RecordingCaptionSource.initial(authorized: true, cloudPreference: false, devicePreference: true) == .device,
+      "Explicit device-only choice survives the next recording")
+    check(RecordingCaptionSource.initial(authorized: true, cloudPreference: false, devicePreference: false) == .off,
+      "An opt-out stays off")
+    var captions = RecordingCaptionText()
+    let first = captions.begin()
+    captions.receive("明天", from: first)
+    captions.receive("明天去图书馆。", from: first)
+    captions.end()
+    captions.receive("stale", from: first)
+    check(captions.words == "明天去图书馆。", "Pause freezes the revised phrase")
+    let second = captions.begin()
+    captions.receive("Then review", from: second)
+    captions.receive("Then review the PR。", from: second)
+    captions.receive(" ", from: second)
+    captions.receive("stale", from: first)
+    check(captions.words == "明天去图书馆。\nThen review the PR。", "Retry keeps the prefix and rejects late, blank or duplicate words")
     let queue = LivePCMQueue()
     queue.append(Data(repeating: 1, count: 3200))
     check(queue.take() == nil, "Short microphone frames are batched instead of flooding the network")

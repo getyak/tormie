@@ -1,5 +1,9 @@
 # Decisions
 
+## 2026-12-15 — Use Doubao 2.0 for every live transcription client
+
+Live audio from iPhone, Watch through iPhone, Web and Mac uses the same service bridge. Only Doubao 2.0 streaming resources are permitted. Migrate old deployment settings within the selected billing mode and preserve explicit opt-outs. A failed stream must never retry on the previous generation. This decision leaves original audio, account consent, offline dictation and separate file recognition intact.
+
 ## 2026-12-14 — Progress-based Chat and resumable Notes analysis
 
 The owner requested removal of cumulative tool, turn and duration ceilings. The [implementation record](agent-execution-limits-2026-12-14.md) supersedes the December 13 continuation limits. Keep authorization, source validation, cancellation, bounded individual payloads and explicit review for unresolved external effects.
