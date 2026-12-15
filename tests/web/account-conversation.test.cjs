@@ -1358,12 +1358,14 @@ test('pending recording blocks Send and keyboard submission without dropping the
  try{await page.waitForFunction(()=>syntheticRecordedChunks.some(chunk=>chunk.size>0),null,{timeout:8000});}
  catch{assert.fail('Synthetic recorder produced no nonempty periodic chunk: '+JSON.stringify(await page.evaluate(()=>({audioState:syntheticAudio.state,recorderState:window.syntheticRecorder?.state,streamActive:window.syntheticRecorder?.stream?.active,chunks:syntheticRecordedChunks.map(chunk=>chunk.size),errors:syntheticRecordingErrors}))));}
  await page.getByRole('button',{name:'Finish recording',exact:true}).click();
+ await page.locator('.chat-attachment-open').click();
  const original=page.getByRole('link',{name:'Download original',exact:true});await original.waitFor();
  const proof=await original.evaluate(async link=>{
   const retained=await (await fetch(link.href)).arrayBuffer(),recorded=await new Blob(syntheticRecordedChunks).arrayBuffer();
   const hash=async bytes=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),value=>value.toString(16).padStart(2,'0')).join('');
   return {retainedBytes:retained.byteLength,recordedBytes:recorded.byteLength,retainedHash:await hash(retained),recordedHash:await hash(recorded)};
  });
+ await page.getByRole('button',{name:'Close preview'}).click();
  assert.ok(proof.recordedBytes>0);assert.equal(proof.retainedBytes,proof.recordedBytes);assert.equal(proof.retainedHash,proof.recordedHash,'The downloadable original preserves every real recorded chunk.');
  assert.equal(await page.getByRole('textbox',{name:'Message',exact:true}).inputValue(),'Synthetic words while recording');await page.evaluate(()=>syntheticAudio.close());
 });
@@ -1445,9 +1447,9 @@ test('review: unused Agent starts with an empty enabled editor and cannot inheri
 });
 
 test('review: every attachment visible before Send is preserved in that message even while its local file copy is pending',async t=>{
- const{page}=await fixture(t);await page.evaluate(()=>makeChat().open());await page.evaluate(()=>{window.chatAI=false;});await page.getByRole('textbox',{name:'Message'}).fill('Synthetic handoff');await page.getByLabel('Choose original files',{exact:true}).setInputFiles({name:'Synthetic first.bin',mimeType:'application/octet-stream',buffer:Buffer.from([1,2,3])});await page.getByRole('link',{name:'Download original',exact:true}).waitFor();
+ const{page}=await fixture(t);await page.evaluate(()=>makeChat().open());await page.evaluate(()=>{window.chatAI=false;});await page.getByRole('textbox',{name:'Message'}).fill('Synthetic handoff');await page.getByLabel('Choose original files',{exact:true}).setInputFiles({name:'Synthetic first.bin',mimeType:'application/octet-stream',buffer:Buffer.from([1,2,3])});await page.getByRole('button',{name:'Preview Synthetic first.bin',exact:true}).waitFor();
  await page.evaluate(()=>{const bytes=Blob.prototype.arrayBuffer;window.lateGate=new Promise(resolve=>window.releaseLate=resolve);Blob.prototype.arrayBuffer=async function(){if(this.name==='Synthetic late.bin'){window.lateReadPending=true;await lateGate;}return bytes.call(this);};const pin=drafts.forIdentity.bind(drafts);window.queueGate=new Promise(resolve=>window.releaseQueue=resolve);drafts.forIdentity=owner=>{const store=pin(owner);return{read:key=>store.read(key),remove:(key,options)=>store.remove(key,options),save:async(key,value)=>{if(key==='workspace-delivery-v1'){window.admitting=true;await queueGate;}return store.save(key,value);}};};});
- await page.getByLabel('Choose original files',{exact:true}).setInputFiles({name:'Synthetic late.bin',mimeType:'application/octet-stream',buffer:Buffer.from([8,9,255])});await page.waitForFunction(()=>window.lateReadPending);await page.getByText('Synthetic late.bin',{exact:true}).waitFor();assert.equal(await page.getByRole('link',{name:'Download original',exact:true}).count(),2);
+ await page.getByLabel('Choose original files',{exact:true}).setInputFiles({name:'Synthetic late.bin',mimeType:'application/octet-stream',buffer:Buffer.from([8,9,255])});await page.waitForFunction(()=>window.lateReadPending);await page.getByText('Synthetic late.bin',{exact:true}).waitFor();assert.equal(await page.locator('.chat-attachment-open').count(),2);
  await page.getByRole('button',{name:'Send',exact:true}).click();await page.waitForFunction(()=>window.admitting);await page.evaluate(()=>releaseLate());await page.evaluate(()=>releaseQueue());await page.waitForFunction(()=>calls.some(call=>call.path==='/messages'));await page.waitForFunction(()=>!document.querySelector('textarea').disabled);
  const result=await page.evaluate(async()=>({draft:(await drafts.read('account-conversation-media:tormie'))?.attachments||[],uploads:calls.filter(call=>call.path==='/assets').map(call=>call.bytes),records:calls.filter(call=>call.path==='/records').map(call=>call.body),messages:calls.filter(call=>call.path==='/messages').map(call=>call.body)}));
  assert.deepEqual(result.uploads,[[1,2,3],[8,9,255]]);assert.equal(result.draft.length,0);assert.equal(result.records.length,2);assert.equal(result.messages.length,1);assert.equal(result.messages[0].text,'Synthetic handoff');
@@ -1577,7 +1579,7 @@ test('review: signing out removes an already visible partial and its source disc
 });
 
 test('review: rendered permanent-rejection recovery keeps originals and lets the next message send',async t=>{
- const{page}=await fixture(t);await page.evaluate(async()=>{const base=request;request=async(path,options={})=>{if(path==='/messages'&&options.body.text==='Synthetic invalid original'){calls.push({path,key:options.idempotencyKey,body:options.body});throw Object.assign(new Error('Synthetic permanent rejection'),{status:400,code:'invalid_message'});}return base(path,options);};await makeChat().open();});await page.getByLabel('Choose original files',{exact:true}).setInputFiles({name:'Synthetic retained.bin',mimeType:'application/octet-stream',buffer:Buffer.from([4,9,0,255])});await page.getByRole('link',{name:'Download original',exact:true}).waitFor();await page.getByRole('textbox',{name:'Message'}).fill('Synthetic invalid original');await page.evaluate(()=>{window.chatAI=false;});await page.getByRole('button',{name:'Send',exact:true}).click();await page.getByRole('button',{name:'Stop retrying; keep originals',exact:true}).click();await page.getByText('Retained on this device · retries stopped',{exact:true}).waitFor();await page.getByRole('textbox',{name:'Message'}).fill('Synthetic valid after withdrawal');await page.getByRole('button',{name:'Send',exact:true}).click();await page.waitForFunction(()=>calls.some(call=>call.path==='/messages'&&call.body.text==='Synthetic valid after withdrawal'));const item=await page.evaluate(async()=>{const stored=(await delivery.list()).find(item=>item.status==='withdrawn');return{bytes:[...new Uint8Array(await stored.media[0].blob.arrayBuffer())],text:stored.body.text};});assert.deepEqual(item.bytes,[4,9,0,255]);assert.equal(item.text,'Synthetic invalid original');
+ const{page}=await fixture(t);await page.evaluate(async()=>{const base=request;request=async(path,options={})=>{if(path==='/messages'&&options.body.text==='Synthetic invalid original'){calls.push({path,key:options.idempotencyKey,body:options.body});throw Object.assign(new Error('Synthetic permanent rejection'),{status:400,code:'invalid_message'});}return base(path,options);};await makeChat().open();});await page.getByLabel('Choose original files',{exact:true}).setInputFiles({name:'Synthetic retained.bin',mimeType:'application/octet-stream',buffer:Buffer.from([4,9,0,255])});await page.getByRole('button',{name:'Preview Synthetic retained.bin',exact:true}).waitFor();await page.getByRole('textbox',{name:'Message'}).fill('Synthetic invalid original');await page.evaluate(()=>{window.chatAI=false;});await page.getByRole('button',{name:'Send',exact:true}).click();await page.getByRole('button',{name:'Stop retrying; keep originals',exact:true}).click();await page.getByText('Retained on this device · retries stopped',{exact:true}).waitFor();await page.getByRole('textbox',{name:'Message'}).fill('Synthetic valid after withdrawal');await page.getByRole('button',{name:'Send',exact:true}).click();await page.waitForFunction(()=>calls.some(call=>call.path==='/messages'&&call.body.text==='Synthetic valid after withdrawal'));const item=await page.evaluate(async()=>{const stored=(await delivery.list()).find(item=>item.status==='withdrawn');return{bytes:[...new Uint8Array(await stored.media[0].blob.arrayBuffer())],text:stored.body.text};});assert.deepEqual(item.bytes,[4,9,0,255]);assert.equal(item.text,'Synthetic invalid original');
 });
 
 test('review: an invalid message blocks only its own conversation while another Agent and notes continue',async t=>{
@@ -2407,4 +2409,28 @@ test('expired reply polling shows an inline explanation without resending',async
   assert.match(await notice.innerText(),/session expired/);
   assert.equal(await page.evaluate(()=>calls.filter(c=>c.path==='/messages').length),0);
   assert.doesNotMatch(await page.locator('body').innerText(),/Thinking…|synthetic-internal/);
+});
+
+test('chat file preview stays local, falls back for undecodable photos and closes with its account',async t=>{
+ const {page}=await fixture(t);
+ await page.addStyleTag({url:'/capture-media.css'});
+ await page.evaluate(()=>makeChat({chatPage:true}).open());
+ const picker=page.getByLabel('Choose original files',{exact:true});
+ await picker.setInputFiles([
+  {name:'Synthetic image.heic',mimeType:'image/heic',buffer:Buffer.from([0,1,2])},
+  {name:'Synthetic track.wav',mimeType:'audio/wav',buffer:Buffer.from([3,4,5])},
+ ]);
+ const list=page.locator('.chat-attachment-list');
+ await list.getByText('Synthetic image.heic',{exact:true}).waitFor();
+ await list.getByText('Synthetic track.wav',{exact:true}).waitFor();
+ await list.getByRole('button',{name:'Preview Synthetic track.wav'}).click();
+ const dialog=page.getByRole('dialog',{name:'Preview Synthetic track.wav'});
+ await dialog.getByRole('button',{name:'Create transcript'}).waitFor();
+ const data=await dialog.getByRole('link',{name:'Download original'}).evaluate(async link=>
+  [...new Uint8Array(await (await fetch(link.href)).arrayBuffer())]);
+ assert.deepEqual(data,[3,4,5]);
+ assert.deepEqual(await page.evaluate(()=>calls.filter(c=>['/assets','/messages','/voice/transcribe'].includes(c.path))),[]);
+ await page.evaluate(async()=>{identity=null;await chat.refresh();});
+ await dialog.waitFor({state:'detached'});
+ assert.equal(await list.locator('li').count(),0);
 });

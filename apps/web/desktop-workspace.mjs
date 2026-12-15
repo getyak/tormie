@@ -230,7 +230,8 @@ export function createDesktopWorkspace(options) {
       dialog.querySelector('[data-workspace-more]').addEventListener('click',async()=>{const committed=await close();if(committed)await onMoreSettings?.();});
       dialog.querySelector('[data-workspace-signout]').addEventListener('click',async()=>{const committed=await close();if(!committed)return;try{await onSignOut?.();}catch(error){await open('settings');showError(error);}});
       dialog.addEventListener('cancel',event=>{event.preventDefault();void close().catch(()=>{});});
-      const frame=options.getCardMount?.()?.parentElement ||
+      const cardMount=options.getCardMount?.();
+      const frame=cardMount?.parentElement ||
         ((source==='web'||options.presentation==='desktop') && document.querySelector('.card-main-frame'));
       if(frame){
         // Changing the grid while WebKit is delivering size notifications can
@@ -242,6 +243,9 @@ export function createDesktopWorkspace(options) {
           else alignFrame(frame);
         }));
         frameObserver.observe(frame);
+        // The Mac shell can refresh the Notes grid without resizing its frame.
+        // Refit the mounted discussion so the draft stays visible after Settings.
+        if(cardMount)frameObserver.observe(cardMount);
         alignFrame(frame);
       }
       dialog.addEventListener('keydown',event=>{if(event.key==='Escape' && !event.isComposing && event.keyCode!==229 && !event.defaultPrevented && !dialog.matches(':modal')){event.preventDefault();void close().catch(()=>{});}});

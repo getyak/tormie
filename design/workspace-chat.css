@@ -101,13 +101,6 @@
 .connected-app #conversationPane #chatStatus { color: #67725f; font-size: 11px; line-height: 1.5; }
 .aui-attach-button { display: inline-flex; align-items: center; justify-content: center; width: 34px; height: 34px; border: 0; border-radius: 8px; color: #73806a; background: transparent; font-size: 22px; cursor: pointer; }
 .aui-attach-button:hover { background: #f2f5ed; }
-.aui-attachment-list { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 12px; }
-.aui-draft-file { display: flex; align-items: center; gap: 8px; min-width: 0; max-width: 100%; border: 1px solid #e0e6db; padding: 8px; border-radius: 9px; background: #f9fbf5; }
-.aui-draft-file img { width: 40px; height: 40px; object-fit: cover; border-radius: 5px; }
-.aui-draft-file > div { min-width: 0; }
-.aui-draft-file strong { display: block; max-width: 210px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; font-weight: 500; }
-.aui-draft-file span { display: block; font-size: 10px; color: #67725f; margin-top: 3px; }
-.aui-draft-file button { flex-shrink: 0; width: 32px; height: 32px; border: 0; border-radius: 6px; background: transparent; color: #65715c; font-size: 17px; cursor: pointer; }
 @keyframes aui-spin { to { transform: rotate(360deg); } }
 @keyframes aui-pulse { 50% { opacity: .35; } }
 @media (max-width: 640px) {
