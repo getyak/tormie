@@ -77,6 +77,17 @@ enum InterfaceMessage: CaseIterable {
   case notesNewest
   case notesOldest
   case notesPins
+  case calendarTitle
+  case calendarToday
+  case calendarPrevious
+  case calendarNext
+  case calendarUnavailable
+  case calendarOneNote
+  case calendarNotes
+  case calendarOneDay
+  case calendarDays
+  case calendarCachedEmpty
+  case calendarSearch
   case notesDate
   case notesFrom
   case notesTo
@@ -684,6 +695,17 @@ enum InterfaceMessage: CaseIterable {
     case .notesNewest: return ["Newest first","最新在前","最新優先","新しい順"]
     case .notesOldest: return ["Oldest first","最早在前","最舊優先","古い順"]
     case .notesPins: return ["Pinned notes first","置顶笔记优先","置頂筆記優先","ピン留めを優先"]
+    case .calendarTitle: return ["Note calendar","笔记月历","筆記月曆","ノートカレンダー"]
+    case .calendarToday: return ["Today","今天","今天","今日"]
+    case .calendarPrevious: return ["Previous month","上个月","上個月","前の月"]
+    case .calendarNext: return ["Next month","下个月","下個月","次の月"]
+    case .calendarUnavailable: return ["Counts unavailable","统计暂不可用","統計暫時無法使用","集計できません"]
+    case .calendarOneNote: return ["{n} note","{n} 条笔记","{n} 則筆記","ノート {n} 件"]
+    case .calendarNotes: return ["{n} notes","{n} 条笔记","{n} 則筆記","ノート {n} 件"]
+    case .calendarOneDay: return ["{n} day","{n} 天","{n} 天","{n} 日"]
+    case .calendarDays: return ["{n} days","{n} 天","{n} 天","{n} 日"]
+    case .calendarCachedEmpty: return ["No matching notes on this iPhone.","此 iPhone 上没有符合条件的笔记。","此 iPhone 上沒有符合條件的筆記。","この iPhone に該当するノートはありません。"]
+    case .calendarSearch: return ["Search this day","搜索当天笔记","搜尋當天筆記","この日のノートを検索"]
     case .notesDate: return ["Capture date","记录日期","記錄日期","記録日"]
     case .notesFrom: return ["From","从","從","開始日"]
     case .notesTo: return ["Through","至","至","終了日"]

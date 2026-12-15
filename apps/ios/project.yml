@@ -69,6 +69,7 @@ targets:
       - path: RecordTags.swift
       - path: RecordTagScope.swift
       - path: RecordTaggedText.swift
+      - path: NoteCalendarSheet.swift
       - path: AgentSpaceCore.swift
       - path: AgentSpaceModel.swift
       - path: AgentSpaceViews.swift

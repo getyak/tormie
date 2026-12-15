@@ -1,9 +1,37 @@
 import Foundation
 import Observation
 
+/// Month markers and the feed use the same local midnights, including on DST transitions.
+struct NoteMonth: Equatable {
+  let start: Date
+  let boundaries: [Date]
+  let offset: Int
+  let calendar: Calendar
+  var dayCount: Int { boundaries.count - 1 }
+  var weekCount: Int { (offset + dayCount + 6) / 7 }
+
+  init(containing date: Date, timeZone: TimeZone = .current) {
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = timeZone
+    self.calendar = calendar
+    let start = calendar.dateInterval(of: .month, for: date)!.start
+    self.start = start
+    offset = (calendar.component(.weekday, from: start) + 5) % 7
+    let count = calendar.range(of: .day, in: .month, for: start)!.count
+    boundaries = (0...count).map { calendar.startOfDay(for: calendar.date(byAdding: .day, value: $0, to: start)!) }
+  }
+
+  func day(_ index: Int) -> DateInterval {
+    DateInterval(start: boundaries[index], end: boundaries[index + 1])
+  }
+}
+
 /// A server page is a result set, never the account's accumulated original cache.
 @MainActor @Observable final class RecordTagScope {
   private(set) var selectedTag: String?
+  private(set) var selectedDay: DateInterval?
+  var isActive: Bool { selectedTag != nil || selectedDay != nil }
+  var scopeKey: String { (selectedTag ?? "") + (selectedDay.map { " " + $0.start.ISO8601Format() } ?? "") }
   var query = ""
   private(set) var snapshot = RecordFeedSnapshot.empty
   private(set) var loading = false
@@ -30,7 +58,7 @@ import Observation
   }
   func clear() {
     requestID = UUID(); presentationID = UUID()
-    selectedTag = nil; query = ""; snapshot = .empty
+    selectedTag = nil; selectedDay = nil; query = ""; snapshot = .empty
     results = []; loadedQuery = nil; nextCursor = nil; total = nil
     loading = false; cachedOnly = false; error = nil
   }
@@ -39,22 +67,27 @@ import Observation
     selectedTag = value
     await reload()
   }
+  func selectDay(_ day: DateInterval?) async {
+    selectedDay = day
+    if isActive { await reload() } else { clear() }
+  }
   func updateCache(_ records: [ServiceRecord], deleting: Set<String> = [],
     restoring: Set<String> = []) async {
-    if selectedTag == nil && !hasScopedPages {
-      // Until a tag page arrives, both caches can share the original array.
+    if !isActive && !hasScopedPages {
+      // Until a filtered page arrives, both caches can share the original array.
       canonicalRecords = records
       cache = records
       return
     }
-    if selectedTag == nil, deleting.isEmpty, restoring.isEmpty, records == canonicalRecords { return }
+    if !isActive, deleting.isEmpty, restoring.isEmpty, records == canonicalRecords { return }
     let ids = Set(records.map(\.id))
     let removed = Set(canonicalRecords.lazy.map(\.id).filter { !ids.contains($0) }).union(deleting)
     canonicalRecords = records
     if hasScopedPages {
       cache = RecordMerge.apply(existing: cache.filter { !removed.contains($0.id) }, incoming: records)
     } else { cache = records }
-    guard let tag = selectedTag else { return }
+    guard isActive else { return }
+    let tag = selectedTag
     if !deleting.isEmpty || !restoring.isEmpty {
       // A page fetched before this acknowledged mutation cannot replay an old
       // result over the current saved-note state.
@@ -76,7 +109,8 @@ import Observation
     await render()
   }
   func reload(pulling: Bool = false) async {
-    guard let tag = selectedTag, let owner else { return }
+    guard isActive, let owner else { return }
+    let tag = selectedTag
     if pulling && loading { return }
     let requested = UUID(); requestID = requested
     let search = query
@@ -90,13 +124,13 @@ import Observation
     }
     guard requestID == requested else { return }
     guard let client else {
-      loading = false; error = "Connect to load the full tag. Only cached records are shown."
+      loading = false; error = "Connect to load all matching notes. Only cached records are shown."
       return
     }
     do {
-      let page = try await client.records(query: search, tag: tag)
+      let page = try await client.records(query: search, tag: tag, day: selectedDay)
       guard isCurrent(requested, owner: owner, tag: tag, query: search) else { return }
-      guard RecordTags.same(page.tagScope ?? "", tag) else {
+      guard RecordTags.same(page.tagScope ?? "", tag ?? "") else {
         loading = false; cachedOnly = true
         error = "This service doesn’t support tag filtering yet. Showing cached records only."
         await render()
@@ -116,20 +150,21 @@ import Observation
     } catch {
       guard isCurrent(requested, owner: owner, tag: tag, query: search) else { return }
       loading = false; cachedOnly = true
-      self.error = "Couldn’t load this tag. Only cached records are shown."
+      self.error = "Couldn’t load matching notes. Only cached records are shown."
       await render()
     }
   }
   func loadMore() async {
-    guard !loading, !cachedOnly, let cursor = nextCursor, let tag = selectedTag,
+    guard !loading, !cachedOnly, let cursor = nextCursor, isActive,
       let owner, let client else { return }
+    let tag = selectedTag
     let requested = requestID, search = query
     defer { if isBound(requested, owner: owner, tag: tag, query: search) { loading = false } }
     loading = true; error = nil
     do {
-      let page = try await client.records(cursor: cursor, query: search, tag: tag)
+      let page = try await client.records(cursor: cursor, query: search, tag: tag, day: selectedDay)
       guard isCurrent(requested, owner: owner, tag: tag, query: search) else { return }
-      guard RecordTags.same(page.tagScope ?? "", tag) else {
+      guard RecordTags.same(page.tagScope ?? "", tag ?? "") else {
         loading = false
         error = "This service couldn’t confirm the tag filter. Your loaded results are still here."
         return
@@ -147,28 +182,33 @@ import Observation
       loading = false; self.error = "Couldn’t load more records. Your loaded results are still here."
     }
   }
-  private func isCurrent(_ requested: UUID, owner: WorkspaceIdentity, tag: String, query: String) -> Bool {
+  private func isCurrent(_ requested: UUID, owner: WorkspaceIdentity, tag: String?, query: String) -> Bool {
     isBound(requested, owner: owner, tag: tag, query: query) && !Task.isCancelled
   }
-  private func isBound(_ requested: UUID, owner: WorkspaceIdentity, tag: String, query: String) -> Bool {
-    requestID == requested && self.owner == owner && RecordTags.same(selectedTag ?? "", tag)
+  private func isBound(_ requested: UUID, owner: WorkspaceIdentity, tag: String?, query: String) -> Bool {
+    requestID == requested && self.owner == owner && RecordTags.same(selectedTag ?? "", tag ?? "")
       && RecordTags.same(self.query, query)
   }
-  private func matches(_ record: ServiceRecord, tag: String, query: String) -> Bool {
+  private func matches(_ record: ServiceRecord, tag: String?, query: String) -> Bool {
+    if let day = selectedDay {
+      guard let date = RecordTimestamp.date(record.capturedAt), date >= day.start, date < day.end else { return false }
+    }
+    if tag == nil && query.isEmpty { return true }
     var tags = (record.tags ?? []).compactMap(RecordTags.normalize)
     if record.meta?.source != "flomo" { tags += RecordTags.spans(record.text, catalog: tags).map(\.tag) }
-    guard tags.contains(where: { RecordTags.contains($0, in: tag) }) else { return false }
+    if let tag, !tags.contains(where: { RecordTags.contains($0, in: tag) }) { return false }
     return query.isEmpty || record.text.localizedCaseInsensitiveContains(query)
       || tags.contains(where: { $0.localizedCaseInsensitiveContains(query) })
   }
   private func render() async {
-    guard let owner, let tag = selectedTag else { return }
+    guard let owner, isActive else { return }
+    let tag = selectedTag
     let requested = UUID(); presentationID = requested
     let search = query
     let values = (cachedOnly ? cache : results).filter { matches($0, tag: tag, query: search) }
     let prepared = await builder.merge(existing: [], incoming: values, deleting: [], identity: owner)
     guard presentationID == requested, self.owner == owner,
-      RecordTags.same(selectedTag ?? "", tag), RecordTags.same(query, search) else { return }
+      RecordTags.same(selectedTag ?? "", tag ?? ""), RecordTags.same(query, search) else { return }
     if snapshot != prepared.snapshot { snapshot = prepared.snapshot }
   }
 }

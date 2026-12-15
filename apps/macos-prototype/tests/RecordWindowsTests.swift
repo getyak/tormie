@@ -227,6 +227,29 @@ import WebKit
         precondition((javascript(delegate.webView, "'draft' in window.results.find(r=>r.id==='empty-capture')") as? Bool) == false)
         delegate.setWindowMode("expand", focus: false)
 
+        if let phase = ProcessInfo.processInfo.environment["TORMIE_SIDEBAR_TEST"],
+           let namespace = ProcessInfo.processInfo.environment["TORMIE_SESSION_NAMESPACE"], namespace.hasPrefix("sidebar-test-") {
+            if phase == "save" {
+                post(delegate.webView, "sidebarPreferences", extra: ",geometry:{width:287,collapsed:true}", id: "geometry")
+                post(delegate.webView, "sidebarPreferences", extra: ",navigation:{order:['trash','notes'],pinned:['trash'],calendarFolded:true}", id: "order")
+                wait { (javascript(delegate.webView, "['geometry','order'].every(id=>window.results.find(r=>r.id===id)?.ok)") as? Bool) == true }
+            } else {
+                post(child, "sidebarPreferences", extra: ",navigation:{order:[],pinned:[]}", id: "unauthorized")
+                wait { (javascript(child, "window.results.find(r=>r.id==='unauthorized')?.cancelled") as? Bool) == true }
+            }
+            post(delegate.webView, "sidebarPreferences", id: "sidebar")
+            wait { (javascript(delegate.webView, "window.results.find(r=>r.id==='sidebar')?.ok") as? Bool) == true }
+            precondition((javascript(delegate.webView, """
+                const saved = window.results.find(r=>r.id==='sidebar');
+                saved.geometry.width===287 && saved.geometry.collapsed===true &&
+                saved.navigation.calendarFolded===true && saved.navigation.order.join(',')==='trash,notes' && saved.navigation.pinned.join(',')==='trash'
+                """) as? Bool) == true)
+            if phase == "restore" {
+                UserDefaults.standard.removePersistentDomain(forName: "com.cubxxw.tormie.keyboard." + namespace)
+            }
+            print("Sidebar preferences verified", phase)
+        }
+
         var opened: [String: Any]?
         let unavailable = RecordWindowTarget(recordID: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", version: 1)!
         delegate.openRecordWindow(unavailable, floating: false, owner: owner, epoch: delegate.nativeEpoch) { opened = $0 }

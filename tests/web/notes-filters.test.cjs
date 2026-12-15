@@ -387,7 +387,7 @@ test('oldest pending capture opens a same-device receipt without clearing scope'
  await page.evaluate(()=>{window.pendingOrderNotes.dispose();document.getElementById('pending-order-harness').remove();});
 });
 
-test('month heatmap opens a local capture day and clears it on a second click',async t=>{
+test('month activity opens a local capture day and clears it on a second click',async t=>{
  const {page,context,reads,records}=await notes(t);
  records[0].captured_at=await page.evaluate(()=>{
   const now=new Date();
@@ -402,6 +402,19 @@ test('month heatmap opens a local capture day and clears it on a second click',a
  await month.locator('[data-level="4"][aria-label]').first().waitFor({timeout:6000});
  const day=month.locator('.month-grid button').nth(3);
  const date=await day.getAttribute('data-action-key');
+ assert.equal(await month.locator('[data-level="4"]:not([aria-current])').first().evaluate(node=>getComputedStyle(node).backgroundColor),'rgba(0, 0, 0, 0)');
+ assert.equal(await day.evaluate(node=>getComputedStyle(node,'::after').width),'4px');
+ await day.hover();
+ assert.match(await month.locator('.month-meta').innerText(),/7 notes/);
+ const fold=month.locator('[data-action-key=fold]');
+ await fold.click();
+ assert.equal(await day.isVisible(),false);
+ await page.reload();
+ await month.locator('[data-action-key=fold][aria-expanded=false]').waitFor();
+ assert.equal(await day.isVisible(),false);
+ await fold.press('Enter');
+ await month.locator('[data-level="4"][aria-label]').first().waitFor();
+ assert.equal(await day.isVisible(),true);
  await day.click();
  await page.waitForFunction(()=>document.querySelector('.month-grid [aria-pressed=true]'));
  const entry=month.locator('.month-agenda button').first();
@@ -421,4 +434,16 @@ test('month heatmap opens a local capture day and clears it on a second click',a
  assert.notEqual(await day.getAttribute('data-action-key'),date);
  await month.locator('[data-action-key=next]').click();
  assert.equal(await day.getAttribute('data-action-key'),date);
+});
+
+test('touch drawer calendar applies a local day and dismisses navigation',async t=>{
+ const {page,reads}=await notes(t,{width:390,height:844,hasTouch:true});
+ await page.locator('#sidebar-toggle').tap();
+ const day=page.locator('.month-grid button').first();
+ await day.waitFor();
+ assert.ok((await day.boundingBox()).height>=32);
+ await day.tap();
+ await page.waitForFunction(()=>document.querySelector('.shell').dataset.sidebarState==='closed');
+ await page.waitForFunction(()=>document.querySelector('.month-grid [aria-pressed=true]'));
+ assert.ok(reads.at(-1).captured_from&&reads.at(-1).captured_before);
 });

@@ -40,7 +40,13 @@ export function createDesktopApplication(options){
  const current=()=>!disposed&&bound===identityKey(workspaceIdentity(host.getIdentity()));
  function start(){
   displayed=opening;root.replaceChildren(opening);
-  void loadDesktopStyles().then(async()=>{if(!current()){resolveMounted();resolveReady();return;}app=mountDesktopApplication(options);resolveMounted();if(quickNoteState)app.setQuickNote(...quickNoteState);if(recoveryCount!==undefined)app.setRecoveryCount(recoveryCount);await app.ready;resolveReady();}).catch(error=>{
+  void Promise.all([loadDesktopStyles(),host.loadSidebarPreferences?.()]).then(async([,sidebarPreferences])=>{
+   if(!current()){resolveMounted();resolveReady();return;}
+   app=mountDesktopApplication({...options,sidebarPreferences});resolveMounted();
+   if(quickNoteState)app.setQuickNote(...quickNoteState);
+   if(recoveryCount!==undefined)app.setRecoveryCount(recoveryCount);
+   await app.ready;resolveReady();
+  }).catch(error=>{
    if(!current()){resolveMounted();resolveReady();return;}if(app){rejectReady(error);host.onError?.(error);return;}
    const note=document.createElement(branded?'div':'p');let retry;
    if(branded){note.innerHTML=openingScreen('The workspace could not open. Try again.','<button type="button" class="solid-button">Try again</button>',{failed:true});retry=note.querySelector('button');}
@@ -53,7 +59,7 @@ export function createDesktopApplication(options){
 }
 
 /** One signed-in shell owns navigation, including the Mac local conversation pane. */
-function mountDesktopApplication({root,host}){
+function mountDesktopApplication({root,host,sidebarPreferences}){
  const previousClass=root.className,owner=identityKey(workspaceIdentity(host.getIdentity()));let disposed=false,page='notes',workspacePage=null,navigationSerial=0,workspace,agents=[],readSerial=0,tagComposing=false,tagMarkup='',contactMarkup='',hostTimer,shortcutCompositionTarget=null;const events=new AbortController(),recentConversation={};
  const eventOptions={signal:events.signal};
  const current=()=>!disposed&&owner===identityKey(workspaceIdentity(host.getIdentity()));
@@ -112,7 +118,7 @@ function mountDesktopApplication({root,host}){
  }
  const notesScroll=notesPane.querySelector('[data-mac-notes-scroll]');
  const layout=createSidebarLayout({
-  getIdentity:()=>owner,defaultWidth:mac?220:252,
+  getIdentity:()=>owner,defaultWidth:mac?220:252,sidebarPreferences,
   webHeader:browserHost?root.querySelector('.desktop-app-titlebar'):null
  });
  layout.attach(shell);
@@ -422,7 +428,7 @@ function mountDesktopApplication({root,host}){
  let navigation;
  function renderNavigation(){
   if(!current())return;
-  navigation??=createNavigation({nav,host,mac,tags,identity:workspaceIdentity(host.getIdentity()),month:month.element,signal:events.signal,current});
+  navigation??=createNavigation({nav,host,mac,tags,identity:workspaceIdentity(host.getIdentity()),calendar:month,signal:events.signal,current,sidebarPreferences});
   directory??=spaceDirectory({nav,call:(path,options)=>host.request(path,{...options,identity:workspaceIdentity(host.getIdentity())}),current,available:pagesAvailable,onSelection:renderNavigation,signal:events.signal,visit:detail=>void navigate('library',detail).catch(report)});
   const unifiedChat=unifiedMacChat();
   navigation.sync({plugins:mac&&pluginsAvailable(),library:libraryAvailable(),places:placesAvailable(),

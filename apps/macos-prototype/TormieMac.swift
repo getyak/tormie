@@ -142,12 +142,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
     })
     var regularFrame: NSRect?
     var lastWindowState = ""
-    private lazy var shortcutDefaults: UserDefaults = {
+    private lazy var deviceDefaults: UserDefaults = {
         if let namespace = ProcessInfo.processInfo.environment["TORMIE_SESSION_NAMESPACE"],
            let isolated = UserDefaults(suiteName: "com.cubxxw.tormie.keyboard." + namespace) { return isolated }
         return .standard
     }()
-    private lazy var shortcuts = MacShortcuts(defaults: shortcutDefaults)
+    private lazy var shortcuts = MacShortcuts(defaults: deviceDefaults)
     private var shortcutItems: [MacShortcut: NSMenuItem] = [:]
     private var capturePanel: NSPanel?
     private var captureHost: NSView?
@@ -169,6 +169,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         buildMenu()
         let config = WKWebViewConfiguration()
         config.userContentController.add(self, name: "tormie")
+        config.userContentController.addUserScript(WKUserScript(source: "window.tormieSidebarPreferences = true",
+            injectionTime: .atDocumentStart, forMainFrameOnly: true))
         if #available(macOS 26.0, *) {
             config.userContentController.addUserScript(WKUserScript(source: "window.tormieDeviceCaptions = true",
                 injectionTime: .atDocumentStart, forMainFrameOnly: true))
@@ -912,6 +914,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
             guard isCurrent() else { return }
             self.reply(id, values: values, to: sender)
         }
+        if kind == "sidebarPreferences" {
+            guard sender === webView, owner.isReady else { respond(["cancelled": true]); return }
+            // The local helper has a new port on launch. Only stable workspace keys
+            // belong in defaults. The generation check above rejects stale writers.
+            let navigationKey = "SidebarNavigation.v1." + key
+            let geometryKey = "SidebarGeometry.v1"
+            if let value = body["geometry"] as? [String: Any],
+               let width = value["width"] as? Double, (180...360).contains(width),
+               let collapsed = value["collapsed"] as? Bool {
+                deviceDefaults.set(["width": width, "collapsed": collapsed] as [String: Any], forKey: geometryKey)
+            } else if let value = body["navigation"] as? [String: Any],
+                      let order = value["order"] as? [String], let pinned = value["pinned"] as? [String],
+                      order.count <= 64, pinned.count <= 64,
+                      (order + pinned).allSatisfy({ $0.range(of: "^[a-z-]{1,40}$", options: .regularExpression) != nil }) {
+                let folded = value["calendarFolded"] as? Bool ?? false
+                deviceDefaults.set(["order": order, "pinned": pinned, "calendarFolded": folded] as [String: Any], forKey: navigationKey)
+            } else if body["geometry"] == nil && body["navigation"] == nil {
+                respond(["ok": true, "geometry": deviceDefaults.dictionary(forKey: geometryKey) ?? [:],
+                         "navigation": deviceDefaults.dictionary(forKey: navigationKey) ?? [:]])
+                return
+            } else { respond(["ok": false]); return }
+            respond(["ok": true])
+            return
+        }
         if kind == "discussionWindow" {
             guard sender === webView, owner.isReady,
                   let session = body["session"] as? String, UUID(uuidString: session) != nil,
@@ -1003,7 +1029,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
                 keyboardWorkspaceReady = owner.isReady
             case "dismissGuide":
                 if owner.isReady && NSApp.isActive && window.isKeyWindow {
-                    shortcutDefaults.set(true, forKey: "NotesGettingStartedDismissed.v1")
+                    deviceDefaults.set(true, forKey: "NotesGettingStartedDismissed.v1")
                 }
             case "record":
                 shortcuts.editing = body["active"] as? Bool == true && NSApp.isActive
@@ -1031,7 +1057,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
             }
             var result: [String: Any] = ["shortcuts": shortcuts.state(),
                 "canPresent": keyboardWorkspaceReady && NSApp.isActive && window.isVisible && window.isKeyWindow &&
-                    !shortcutDefaults.bool(forKey: "NotesGettingStartedDismissed.v1")]
+                    !deviceDefaults.bool(forKey: "NotesGettingStartedDismissed.v1")]
             if let error { result["error"] = error }
             respond(result)
             return

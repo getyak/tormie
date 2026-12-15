@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync, spawn } from 'node:child_process';
 import { createServer } from 'node:http';
+import { randomUUID } from 'node:crypto';
 const root = new URL('../', import.meta.url).pathname;
 test('native record validation, deferred owner binding and real window lifecycle', { skip: process.platform !== 'darwin' }, async () => {
   assert.ok(existsSync(join(root, 'RecordWindows.swift')), 'Native record window implementation must exist');
@@ -26,10 +27,12 @@ test('native record validation, deferred owner binding and real window lifecycle
         res.writeHead(200, { 'Content-Type': 'text/html' }); res.end("<!doctype html><script>window.results=[];window.recordWindowStates=[];window.recordWindowStateListener=e=>window.recordWindowStates.push(e.detail);addEventListener('tormie-record-window-state',window.recordWindowStateListener);addEventListener('tormie-native-result',e=>window.results.push(e.detail))</script><p>Synthetic native test</p>");
       }
     });
-    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
-    try {
+    const namespace = 'sidebar-test-' + randomUUID();
+    for (const phase of ['save', 'restore']) {
+     await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+     try {
       const run = await new Promise((resolve, reject) => {
-        const processRun = spawn(executable, [], { env: { ...process.env, TORMIE_NATIVE_WINDOW_TEST: '1', TORMIE_NATIVE_BRIDGE_ORIGIN: `http://127.0.0.1:${server.address().port}` } });
+        const processRun = spawn(executable, [], { env: { ...process.env, TORMIE_SESSION_NAMESPACE: namespace, TORMIE_SIDEBAR_TEST: phase, TORMIE_NATIVE_WINDOW_TEST: '1', TORMIE_NATIVE_BRIDGE_ORIGIN: `http://127.0.0.1:${server.address().port}` } });
         let output = '';
         const timer = setTimeout(() => processRun.kill('SIGKILL'), 45000);
         processRun.stdout.on('data', value => { output += value; }); processRun.stderr.on('data', value => { output += value; });
@@ -39,6 +42,8 @@ test('native record validation, deferred owner binding and real window lifecycle
       assert.equal(run.status, 0, run.output);
       assert.match(run.output, /Real AppKit window deduplication/);
       assert.match(run.output, /Real WK bridge originating replies/);
-    } finally { await new Promise(resolve => server.close(resolve)); }
+      assert.match(run.output, /Sidebar preferences verified/);
+     } finally { await new Promise(resolve => server.close(resolve)); }
+    }
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });

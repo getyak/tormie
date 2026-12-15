@@ -13,7 +13,7 @@ import Foundation
     let origin = URL(string: "http://127.0.0.1:\(fixture.port)")!
     let owner = try WorkspaceIdentity(baseURL: origin, userID: fixture.owner)
     let peer = try WorkspaceIdentity(baseURL: origin, userID: fixture.peer)
-    let client = try ServiceClient(baseURL: origin, token: "tms_synthetic-tags-owner")
+    let client = try ServiceClient(baseURL: origin, token: "tms_synthetic-tags-owner", expectedUserID: owner.userID)
     let scope = RecordTagScope()
     scope.bind(owner: owner, client: client)
     func loadRemainingPages() async {
@@ -23,6 +23,32 @@ import Foundation
         await scope.loadMore()
       }
     }
+    let utc = TimeZone(secondsFromGMT: 0)!
+    let pacific = TimeZone(identifier: "America/Los_Angeles")!
+    let march = NoteMonth(containing: RecordTimestamp.date("2026-03-15T00:00:00Z")!, timeZone: pacific)
+    let fall = NoteMonth(containing: RecordTimestamp.date("2026-11-10T00:00:00Z")!, timeZone: pacific)
+    check(march.day(7).duration == 23 * 3600 && fall.day(0).duration == 25 * 3600 && march.offset == 6,
+      "Local day intervals follow DST and the grid starts on Monday")
+    let leap = NoteMonth(containing: RecordTimestamp.date("2024-02-15T00:00:00Z")!, timeZone: utc)
+    check(leap.boundaries.count == 30 && leap.day(28).end == RecordTimestamp.date("2024-03-01T00:00:00Z"),
+      "Leap February includes the first instant of March as its exclusive bound")
+    let month = NoteMonth(containing: RecordTimestamp.date("2026-10-30T00:00:00Z")!, timeZone: utc)
+    let counts = try await client.monthCounts(boundaries: month.boundaries, owner: owner)
+    check(counts.count == 31 && counts[29] == 65, "Monthly counts include saved notes beyond the loaded feed")
+    do {
+      _ = try await client.monthCounts(boundaries: month.boundaries, owner: peer)
+      check(false, "Month request rejects a different owner")
+    } catch WorkspaceError.notAuthenticated { check(true, "Month request rejects a different owner") }
+    await scope.selectDay(month.day(29))
+    check(scope.total == 65 && scope.snapshot.count == 30 && !scope.cachedOnly, "Day selection uses a confirmed server range")
+    await loadRemainingPages()
+    check(scope.snapshot.count == 65 && scope.nextCursor == nil, "Date bounds survive pagination")
+    await scope.select("#Work")
+    await scope.selectDay(month.day(28))
+    check(scope.total == 0 && scope.snapshot.isEmpty && scope.selectedTag == "#Work", "Day excludes the next midnight and intersects the tag")
+    await scope.selectDay(nil)
+    check(scope.selectedTag == "#Work" && scope.total == 65, "Clearing just the day preserves the tag")
+    scope.clear()
     let unrelated = ServiceRecord(id: "cached-sibling", text: "Synthetic unrelated #Workbook", kind: "text",
       capturedAt: "2026-10-30T01:00:00Z", version: 1, tags: ["#Workbook"])
     await scope.updateCache([unrelated])
@@ -96,6 +122,11 @@ import Foundation
     scope.bind(owner: owner, client: nil)
     var cached = unrelated; cached.id = "cached-work"; cached.text = "Synthetic offline needle #Work/Project"; cached.tags = ["#Work/Project"]
     await scope.updateCache([unrelated, cached])
+    await scope.selectDay(month.day(29))
+    check(scope.cachedOnly && scope.snapshot.count == 2 && scope.total == nil, "Disconnected day shows cached matches without claiming totals")
+    await scope.selectDay(month.day(28))
+    check(scope.snapshot.isEmpty, "Cached dates are bounded on both sides")
+    scope.clear()
     await scope.select("#Work")
     check(scope.cachedOnly && scope.total == nil && scope.snapshot.count == 1 && scope.nextCursor == nil,
       "Offline tag results explicitly cover only cached matching records and claim no server total")

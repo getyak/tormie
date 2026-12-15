@@ -1,7 +1,8 @@
 import {desktopNavItem,desktopMoreMenu} from './desktop-view.mjs';
 import {icon} from './desktop-icons.mjs';
 
-export function createNavigation({nav,host,mac,tags,identity,month,signal,current}){
+export function createNavigation({nav,host,mac,tags,identity,calendar,signal,current,sidebarPreferences}){
+ const month=calendar.element;
  const primary=[
   ['notes','Notes','records'],['conversation','Chat','conversation'],
   ['library','Library','library'],['tags','Tags','hash'],
@@ -22,10 +23,12 @@ export function createNavigation({nav,host,mac,tags,identity,month,signal,curren
  const storageKey=identity&&'tormie.sidebar.v1:'+JSON.stringify([identity.origin,identity.userId,identity.workspaceKey,host.source]);
  let order=ids,pinned=new Set(defaults);
  try{
-  const saved=storageKey&&JSON.parse(localStorage.getItem(storageKey));
+  const saved=sidebarPreferences?.navigation??(storageKey&&JSON.parse(localStorage.getItem(storageKey)));
   if(Array.isArray(saved?.order)&&Array.isArray(saved.pinned)){
+   calendar.setFolded(saved.calendarFolded===true);
    order=[...new Set([...saved.order.filter(id=>ids.includes(id)),...ids])];
    pinned=new Set(saved.pinned.filter(id=>ids.includes(id)));
+   if(sidebarPreferences?.canImport&&!sidebarPreferences.navigation)save();
   }
  }catch{}
  nav.innerHTML=items.map(([id,label,symbol])=>{
@@ -79,15 +82,22 @@ export function createNavigation({nav,host,mac,tags,identity,month,signal,curren
  arrange();
  function save(){
   try{
-   if(storageKey&&current())localStorage.setItem(storageKey,JSON.stringify({order,pinned:[...pinned]}));
+   if(!storageKey||!current())return;
+   const navigation={order,pinned:[...pinned],calendarFolded:month.hasAttribute('data-folded')};
+   if(sidebarPreferences)sidebarPreferences.save({navigation});
+   else localStorage.setItem(storageKey,JSON.stringify(navigation));
   }catch{ /* Session-only preferences when storage is unavailable. */ }
  }
  nav.addEventListener('click',event=>{
+  if(current()&&event.target.closest('.month-title [data-action-key="fold"]')){
+   calendar.setFolded(!month.hasAttribute('data-folded'));
+   save();return;
+  }
   const control=event.target.closest('[data-pin],[data-reset-sidebar]');
   if(!control||!current())return;
   event.preventDefault();event.stopPropagation();
   const id=control.dataset.pin;
-  if(!id){order=ids;pinned=new Set(defaults);arrange();}
+  if(!id){order=ids;pinned=new Set(defaults);calendar.setFolded(false);arrange();}
   else if(pinned.has(id))pinned.delete(id);
   else pinned.add(id);
   if(id==='tags'&&!pinned.has(id)&&tags.state.open)tags.toggle();

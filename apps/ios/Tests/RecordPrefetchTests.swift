@@ -79,6 +79,11 @@ import Foundation
     check(try await stats()["prefetch-success"] == unfilteredBefore,
       "An active tag scope cannot trigger unfiltered read-ahead")
     filtered.recordTagScope.clear()
+    await filtered.recordTagScope.selectDay(NoteMonth(containing: .now).day(0))
+    await filtered.prefetchRecords(near: "prefetch-59", isActive: true)
+    check(try await stats()["prefetch-success"] == unfilteredBefore,
+      "An active calendar day cannot trigger unfiltered read-ahead")
+    filtered.recordTagScope.clear()
     filtered.refreshing = true
     await filtered.prefetchRecords(near: "prefetch-59", isActive: true)
     check(try await stats()["prefetch-success"] == unfilteredBefore,
