@@ -28,7 +28,8 @@ private final class FeedInvalidation: @unchecked Sendable {
     let origin = URL(string: CommandLine.arguments[1])!
     let user = ServiceUser(id: UUID(), email: "synthetic-sync@example.test", providers: ["email"])
     let identity = try WorkspaceIdentity(baseURL: origin, userID: user.id)
-    let wobble = WorkspaceStore(cache: WorkspaceDisk(cache: WorkspaceCache(root: root.appendingPathComponent("read-wobble"))))
+    let wobbleDisk = WorkspaceDisk(cache: WorkspaceCache(root: root.appendingPathComponent("read-wobble")))
+    let wobble = WorkspaceStore(cache: wobbleDisk)
     let wobbleUser = ServiceUser(id: UUID(uuidString: "12345678-1234-4234-8234-123456789012")!,
       email: "synthetic@example.test", providers: ["email"])
     let wobbleIdentity = try WorkspaceIdentity(baseURL: origin, userID: wobbleUser.id)
@@ -36,7 +37,7 @@ private final class FeedInvalidation: @unchecked Sendable {
     wobble.session = ServiceSession(user: wobbleUser, accessToken: "synthetic-read-wobble", expiresAt: nil)
     wobble.state = CachedWorkspace(identity: wobbleIdentity)
     wobble.error = "Synthetic action feedback."
-    await wobble.refresh()
+    await wobble.refreshNotes()
     check(wobble.records.count == 2 && wobble.state?.syncCursor == "1" && wobble.workspaceRefreshIssue != nil
       && wobble.hasLoadedRecordPage && !wobble.hasLoadedConversationPage,
       "A 503 for conversation history leaves the note page usable and the change feed running")
@@ -46,6 +47,48 @@ private final class FeedInvalidation: @unchecked Sendable {
       && wobble.hasLoadedRecordPage && wobble.hasLoadedConversationPage,
       "A successful retry clears its own status and keeps both original notes")
     wobble.pause()
+    let readProbe = try ServiceClient(baseURL: origin, token: "synthetic-read-wobble")
+    func reads() async throws -> [String: Int] { try await readProbe.request("read-counts") }
+    var expectedReads = try await reads()
+    wobble.nextRecordCursor = "already-paged"
+    let pullInvalidation = FeedInvalidation()
+    withObservationTracking {
+      _ = wobble.recordFeed
+      _ = wobble.session
+      _ = wobble.refreshing
+      _ = wobble.messages
+    } onChange: { pullInvalidation.mark() }
+    await wobble.refreshNotes()
+    expectedReads["/api/v1/records", default: 0] += 1
+    check(try await reads() == expectedReads, "A warm pull requests only the latest records page")
+    check(!pullInvalidation.value && wobble.nextRecordCursor == "already-paged",
+      "An unchanged pull preserves pagination and does not invalidate the feed, account or conversation")
+    wobble.query = "pull-stale"
+    let pendingPull = Task { await wobble.refreshNotes() }
+    let deadline = ContinuousClock.now.advanced(by: .seconds(5))
+    while try await reads() == expectedReads {
+      guard ContinuousClock.now < deadline else { throw URLError(.timedOut) }
+      await Task.yield()
+    }
+    wobble.query = "pull-new"
+    await wobble.refreshNotes()
+    await pendingPull.value
+    check(wobble.records.count == 2, "Overlapping pulls do not stack and a stale query cannot publish")
+    await wobble.refreshNotes()
+    check(wobble.records.contains { $0.text == "pull-new" } && wobble.totalRecords == 3,
+      "A warm pull merges new notes without a full refresh")
+    wobble.query = "pull-reply"
+    await wobble.refreshNotes()
+    let savedPull = try await wobbleDisk.load(identity: wobbleIdentity)
+    check(savedPull?.records.count == 3 && savedPull?.recordReplySummaries?.values.contains { $0.count == 2 } == true,
+      "A reply-only update survives a reload even when the record itself did not change")
+    wobble.query = "pull-failure"
+    await wobble.refreshNotes()
+    check(wobble.workspaceRefreshIssue != nil && wobble.records.count == 3 && wobble.error == "Synthetic action feedback.",
+      "A failed pull keeps visible notes and action feedback intact")
+    wobble.query = ""
+    await wobble.refreshNotes()
+    check(wobble.workspaceRefreshIssue == nil && wobble.hasLoadedWorkspace, "A pull can recover from a read failure")
     let isolatedDisk = WorkspaceDisk(cache: WorkspaceCache(root: root.appendingPathComponent("agent-chat")))
     let isolatedChat = WorkspaceStore(cache: isolatedDisk)
     isolatedChat.serverAddress = origin.absoluteString

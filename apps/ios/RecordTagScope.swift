@@ -17,6 +17,7 @@ import Observation
   @ObservationIgnored private var canonicalRecords: [ServiceRecord] = []
   @ObservationIgnored private var hasScopedPages = false
   @ObservationIgnored private var results: [ServiceRecord] = []
+  @ObservationIgnored private var loadedQuery: String?
   @ObservationIgnored private var requestID = UUID()
   @ObservationIgnored private var presentationID = UUID()
   @ObservationIgnored private let builder = RecordFeedBuilder()
@@ -30,7 +31,7 @@ import Observation
   func clear() {
     requestID = UUID(); presentationID = UUID()
     selectedTag = nil; query = ""; snapshot = .empty
-    results = []; nextCursor = nil; total = nil
+    results = []; loadedQuery = nil; nextCursor = nil; total = nil
     loading = false; cachedOnly = false; error = nil
   }
   func select(_ tag: String) async {
@@ -46,6 +47,7 @@ import Observation
       cache = records
       return
     }
+    if selectedTag == nil, deleting.isEmpty, restoring.isEmpty, records == canonicalRecords { return }
     let ids = Set(records.map(\.id))
     let removed = Set(canonicalRecords.lazy.map(\.id).filter { !ids.contains($0) }).union(deleting)
     canonicalRecords = records
@@ -73,14 +75,19 @@ import Observation
     }
     await render()
   }
-  func reload() async {
+  func reload(pulling: Bool = false) async {
     guard let tag = selectedTag, let owner else { return }
+    if pulling && loading { return }
     let requested = UUID(); requestID = requested
     let search = query
+    let keepVisible = pulling && !cachedOnly && loadedQuery == search
     defer { if isBound(requested, owner: owner, tag: tag, query: search) { loading = false } }
-    loading = true; error = nil; nextCursor = nil; total = nil
-    results = []; cachedOnly = true; snapshot = .empty
-    await render()
+    loading = true; error = nil
+    if !keepVisible {
+      nextCursor = nil; total = nil; loadedQuery = nil
+      results = []; cachedOnly = true; snapshot = .empty
+      await render()
+    }
     guard requestID == requested else { return }
     guard let client else {
       loading = false; error = "Connect to load the full tag. Only cached records are shown."
@@ -96,6 +103,9 @@ import Observation
         return
       }
       onReplyPage?(page)
+      if keepVisible, total == page.total, results.starts(with: page.records),
+        page.nextCursor != nil || results.count == page.records.count { return }
+      loadedQuery = search
       results = page.records; total = page.total; nextCursor = page.nextCursor
       hasScopedPages = true
       cache = RecordMerge.apply(existing: cache, incoming: page.records)
@@ -159,6 +169,6 @@ import Observation
     let prepared = await builder.merge(existing: [], incoming: values, deleting: [], identity: owner)
     guard presentationID == requested, self.owner == owner,
       RecordTags.same(selectedTag ?? "", tag), RecordTags.same(query, search) else { return }
-    snapshot = prepared.snapshot
+    if snapshot != prepared.snapshot { snapshot = prepared.snapshot }
   }
 }

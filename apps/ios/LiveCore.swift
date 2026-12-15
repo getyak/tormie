@@ -716,8 +716,8 @@ extension ServiceMessage {
 }
 
 
-struct ChatTimelineRow: Identifiable {
-  enum Content { case message(ServiceMessage), pending(QueuedMessage), replying(String) }
+struct ChatTimelineRow: Identifiable, Equatable {
+  enum Content: Equatable { case message(ServiceMessage), pending(QueuedMessage), replying(String) }
   let id: String
   let content: Content
   var partialText: String? = nil
@@ -740,8 +740,34 @@ struct ChatTimelineActivity {
   var unplaced: [ChatRunActivity] = []
 }
 
+// One element per native List cell. Keep tool editors outside the message
+// menu without asking List to build every message to discover its row count.
+enum ChatListCell: Identifiable {
+  case bubble(ChatTimelineRow)
+  case activity(String, [ChatRunActivity])
+
+  var id: String {
+    switch self {
+    case .bubble(let row): row.id
+    case .activity(let id, _): "tool-activity:" + id
+    }
+  }
+  static func cells(_ rows: [ChatTimelineRow], tools: ChatTimelineActivity) -> [Self] {
+    var result: [Self] = []
+    result.reserveCapacity(rows.count + tools.byRow.count)
+    for row in rows {
+      result.append(.bubble(row))
+      if let actions = tools.byRow[row.id], !actions.isEmpty {
+        result.append(.activity(row.id, actions))
+      }
+    }
+    return result
+  }
+}
+
 enum ChatTimeline {
   static func toolActivity(rows: [ChatTimelineRow], runs: [String: ServiceRun]) -> ChatTimelineActivity {
+    guard !runs.isEmpty else { return ChatTimelineActivity() }
     let rowIDs = Set(rows.map(\.id))
     var assistantRows: [String: String] = [:]
     var userRows: [String: String] = [:]

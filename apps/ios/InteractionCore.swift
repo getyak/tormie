@@ -127,6 +127,15 @@ struct ReadingScrollMetrics: Equatable, Sendable {
  var viewportHeight:Double
  var contentHeight:Double
 
+ // A pull past the first row is one position for the reading UI. Normalize
+ // before SwiftUI compares geometry, while still reporting layout changes.
+ var clampedAtTop: Self {
+  guard offset < 0 else { return self }
+  var result = self
+  result.offset = 0
+  return result
+ }
+
  /// Offset is normalized as contentOffset.y + contentInsets.top by the view.
  /// Layout changes and rubber band travel do not represent reading gestures.
  func movement(since previous:Self)->(from:Double,to:Double)? {

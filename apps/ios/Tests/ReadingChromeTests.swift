@@ -38,6 +38,10 @@ private final class InvalidationCounter: @unchecked Sendable {
     func scroll(_ offset: Double, height: Double = 2_000) -> ReadingScrollMetrics {
       ReadingScrollMetrics(offset: offset, topInset: 0, bottomInset: 12, viewportHeight: 700, contentHeight: height)
     }
+    check((-150...0).allSatisfy { scroll(Double($0)).clampedAtTop == scroll(0) },
+      "Pulling and rebounding above the first row publish a single reading position")
+    check(scroll(1).clampedAtTop == scroll(1) && scroll(-5, height: 2010).clampedAtTop != scroll(0),
+      "Clamping preserves real movement and content changes during refresh")
     check(chrome.recordScroll(from: scroll(0), to: scroll(80)) == nil, "A programmatic jump does not reveal incoming cards")
     check(!chrome.headerCollapsed, "A programmatic jump cannot hide the Notes header")
     let gestureInvalidations = InvalidationCounter()

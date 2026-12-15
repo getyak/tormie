@@ -10,7 +10,6 @@ struct LiveMessageComposer: View {
   var maximumVoiceHeight: CGFloat = 420
   var resignToken = 0
   var openRecorder: () -> Void
-  @Environment(\.colorScheme) private var colorScheme
   @Environment(\.dynamicTypeSize) private var typeSize
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @State private var source: SourcePresentation?
@@ -43,7 +42,7 @@ struct LiveMessageComposer: View {
       hasReference: store.reference != nil, hasMedia: !store.chatMedia.isEmpty, canRecord: store.canRecordChatVoice)
   }
   private var composerContent: some View {
-    VStack(alignment: .leading, spacing: 10) {
+    VStack(alignment: .leading, spacing: 6) {
       if let quote = ChatReplyText.split(store.messageDraft) {
         HStack(alignment: .top, spacing: 8) {
           ChatReplyPreview(quote: quote.quote, caption: "Replying to " + quote.author)
@@ -88,8 +87,8 @@ struct LiveMessageComposer: View {
           .font(.footnote).frame(minHeight: 44)
       }
       inputBar
-        .padding(6)
-        .glassEffect(.regular, in: .rect(cornerRadius: 26))
+        .padding(.horizontal, 3).padding(.vertical, 2)
+        .background(chatInputSurface, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
         .overlay(alignment: .bottom) {
           if chatVoice.active, !voice {
             VoiceRecordingModule(capture: chatVoice.capture, store: store, cancelArmed: chatVoice.cancelArmed,
@@ -97,7 +96,7 @@ struct LiveMessageComposer: View {
               maximumHeight: maximumVoiceHeight, progress: chatVoice.progress,
               finish: { chatVoice.finish(store) }, cancel: { chatVoice.interrupt(explicitCancel: true) },
               allowDeferredTranscription: true, finishing: chatVoice.finishing, destination: .chat)
-              .padding(.bottom, 68).transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
+              .padding(.bottom, 56).transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
           }
         }
       if ProcessInfo.processInfo.environment["TORMIE_QA_RUN"] != nil {
@@ -106,11 +105,7 @@ struct LiveMessageComposer: View {
           .allowsHitTesting(false)
       }
 
-      if !typeSize.isAccessibilitySize && (draftBody.utf8.count > 240 || draftBody.contains("\n")) {
-        Button(action: openEditor) { Label("Expand draft", systemImage: "arrow.up.left.and.arrow.down.right").font(.caption).frame(minHeight: 44) }
-          .buttonStyle(.plain).foregroundStyle(.secondary).accessibilityIdentifier("chat-expand-draft")
-      }
-    }.padding(.horizontal, 12)
+    }.padding(.horizontal, 10)
       .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: store.reference?.contextKey)
       .animation(reduceMotion ? nil : .smooth(duration: 0.24, extraBounce: 0), value: attachments)
   }
@@ -274,7 +269,19 @@ struct LiveMessageComposer: View {
         }
       }
     } else {
-      HStack(alignment: .bottom, spacing: 2) { leadingActions; messageField; primaryButton }
+      HStack(alignment: .bottom, spacing: 0) {
+        attachmentMenu
+        messageField
+        emojiButton
+        VStack(spacing: 0) {
+          if draftBody.utf8.count > 240 || draftBody.contains("\n") {
+            Button(action: openEditor) { icon("arrow.up.left.and.arrow.down.right", size: 44) }
+              .buttonStyle(.plain).accessibilityLabel("Expand draft")
+              .accessibilityIdentifier("chat-expand-draft")
+          }
+          primaryButton
+        }
+      }
     }
   }
   private var offersInputVoice: Bool {
@@ -334,7 +341,6 @@ struct LiveMessageComposer: View {
       && !busy && (chatVoice.active || store.canSendChat)
   }
   private var draftBody: String { ChatReplyText.split(store.messageDraft)?.body ?? store.messageDraft }
-  private var leadingActions: some View { HStack(spacing: 0) { attachmentMenu; emojiButton } }
   private var emojiButton: some View {
     Button(action: openEmoji) { icon("face.smiling", size: 44) }
       .buttonStyle(TormiePressStyle()).disabled(busy || chatVoice.active || !isActive || !store.canUseChatEmoji)
@@ -389,7 +395,12 @@ struct LiveMessageComposer: View {
         pickerOwner = store.identity
         pickerConversationKey = store.conversationPresentationKey
         attachments.toggle()
-      } label: { icon(attachments ? "xmark" : "plus", size: 44) }
+      } label: {
+        Image(systemName: attachments ? "xmark" : "plus")
+          .font(.system(size: 17, weight: .semibold)).foregroundStyle(conversationCanvas)
+          .frame(width: 34, height: 34).background(liveGreen, in: Circle())
+          .frame(width: 44, height: 44).contentShape(Circle())
+      }
         .buttonStyle(TormiePressStyle()).disabled(busy || chatVoice.active)
         .accessibilityLabel(attachments ? "Close message actions" : (canAttach ? "Attach an original" : "Message actions"))
         .accessibilityHint(canSendMessageOnly ? "Includes Send without Notes." : "")
@@ -402,10 +413,11 @@ struct LiveMessageComposer: View {
         action: { chatVoice.handle($0, store: store) }, cancelArmed: { chatVoice.cancelArmed = $0 },
         holding: { chatVoice.holding = $0 }, progress: { chatVoice.progress = $0 },
         tap: { focused = false; openRecorder() }, activation: .hold,
-        interrupted: { chatVoice.interrupt() }, symbolTint: colorScheme == .dark ? .black : .white,
+        interrupted: { chatVoice.interrupt() }, symbolTint: chatVoice.active ? UIColor(conversationCanvas) : UIColor(liveInk),
         label: chatVoice.active ? "Send recording" : "Record a voice message",
         hint: "Tap to record an attachment. Hold and release to send. Slide up to lock or left to cancel.", identifier: "chat-voice")
-        .frame(width: 44, height: 44).background(liveGreen, in: Circle())
+        .frame(width: 44, height: 44)
+        .background { if chatVoice.active { Circle().fill(liveGreen).frame(width: 34, height: 34) } }
         .disabled(busy || !isActive || (!chatVoice.active && !store.canRecordChatVoice))
     } else { sendButton }
   }
@@ -414,7 +426,8 @@ struct LiveMessageComposer: View {
       Group {
         if store.savingMessage { ProgressView().tint(Color(.systemBackground)) }
         else { Image(systemName: "arrow.up").font(.body.weight(.semibold)).dynamicTypeSize(...DynamicTypeSize.xxxLarge) }
-      }.frame(width: 44, height: 44).background(liveGreen, in: Circle()).foregroundStyle(Color(.systemBackground))
+      }.frame(width: 34, height: 34).background(liveGreen, in: Circle()).foregroundStyle(conversationCanvas)
+        .frame(width: 44, height: 44).contentShape(Circle())
     }.buttonStyle(TormiePressStyle()).disabled(busy || !store.canSendChat)
       .accessibilityLabel(store.savingMessage ? "Saving message" : "Send message")
       .accessibilityHint(store.conversationWaitingForReply ? "Available after the current reply." : "")
