@@ -46,8 +46,17 @@ struct SystemRecordingResult: Identifiable {
   private(set) var savingDraft = false
   var isActive: Bool { state.phase != .idle }
   var isRecording: Bool { state.phase == .recording }
-  let devicePreview = DeviceCaptionPreview()
-  private(set) var devicePreviewEnabled = DeviceCaptionPreview.enabled
+  private let devicePreview = DeviceCaptionPreview()
+  private(set) var captionSource = RecordingCaptionSource.off
+  private(set) var cloudInterrupted = false
+  private var captions = RecordingCaptionText()
+  var preview: String { LiveCaptionWindow.continued(prefix: captions.words, stream: devicePreview.text) }
+  var deviceUnavailable: Bool { devicePreview.unavailable }
+  @ObservationIgnored private weak var captionStore: WorkspaceStore?
+  @ObservationIgnored private var captionSession: LiveCaptionSession?
+  @ObservationIgnored private var captionTask: Task<Void, Never>?
+  @ObservationIgnored private let captionClientID = UUID()
+  @ObservationIgnored private var captionSequence = 0
   var isPaused: Bool { state.phase == .paused }
   var elapsedSeconds: TimeInterval { state.phase == .paused ? pausedElapsed : clock.elapsed(at: ProcessInfo.processInfo.systemUptime) }
   @ObservationIgnored private var clock = SystemRecordingClock()
@@ -90,7 +99,7 @@ struct SystemRecordingResult: Identifiable {
 
   @discardableResult func start(allowPermissionRequest: Bool = false, requestID: UUID? = nil,
     destination: SystemRecordingDestination = .notes,
-    delivery: SystemRecordingDelivery? = nil) async throws -> UUID {
+    delivery: SystemRecordingDelivery? = nil, captionStore: WorkspaceStore? = nil) async throws -> UUID {
     try Task.checkCancellation()
     let journal = try SystemCaptureJournal.live(), expected = try journal.currentContext()
     if let id = state.id, state.account == expected.account, isRecording || isPaused { return id }
@@ -124,8 +133,13 @@ struct SystemRecordingResult: Identifiable {
       let (next, writer) = try VoiceAudioSink.start(at: storage.audioURL(draft), whileLocked: true)
       recorder = next; sink = writer
       guard state.started(id: draft.id) else { throw SystemRecordingError.inactive }
-      devicePreviewEnabled = DeviceCaptionPreview.enabled
-      if devicePreviewEnabled { devicePreview.start(sink: writer, format: next.inputNode.outputFormat(forBus: 0)) }
+      self.captionStore = captionStore
+      let defaults = UserDefaults.standard
+      captionSource = captionStore == nil ? (DeviceCaptionPreview.enabled ? .device : .off)
+        : RecordingCaptionSource.initial(authorized: canStream,
+            cloudPreference: defaults.object(forKey: "tormie.voice.live-captions.doubao") as? Bool,
+            devicePreference: defaults.object(forKey: "tormie.voice.device-preview") as? Bool)
+      beginCaptions()
       observeAudio(id: draft.id)
       startedAt = .now
       clock.resume(at: ProcessInfo.processInfo.systemUptime)
@@ -143,12 +157,73 @@ struct SystemRecordingResult: Identifiable {
     }
   }
   func microphoneLevel() -> Double { isRecording ? sink?.level ?? 0 : 0 }
-  func setDevicePreview(_ enabled: Bool) {
-    devicePreviewEnabled = enabled
-    UserDefaults.standard.set(enabled, forKey: "tormie.voice.device-preview")
-    if enabled, let recorder, let sink {
-      devicePreview.start(sink: sink, format: recorder.inputNode.outputFormat(forBus: 0))
-    } else { devicePreview.stop() }
+  var canStream: Bool {
+    guard let store = captionStore, let owner = store.identity, let account = state.account,
+      owner.userID == account.userID, owner.origin == account.origin,
+      store.session?.user.id == owner.userID, store.canUseLiveCaptions,
+      store.config?.voice?.provider == "doubao" else { return false }
+    return store.client != nil
+  }
+
+  func selectCaptions(_ source: RecordingCaptionSource) {
+    guard isRecording || isPaused, source != .doubao || canStream else { return }
+    endCaptions()
+    captionSource = source
+    cloudInterrupted = false
+    let defaults = UserDefaults.standard
+    if canStream { defaults.set(source == .doubao, forKey: "tormie.voice.live-captions.doubao") }
+    if source != .doubao { defaults.set(source == .device, forKey: "tormie.voice.device-preview") }
+    if isRecording { beginCaptions() }
+  }
+
+  private func endCaptions() {
+    if !devicePreview.text.isEmpty {
+      let segment = captions.begin()
+      captions.receive(devicePreview.text, from: segment)
+    }
+    captions.end()
+    devicePreview.stop()
+    captionTask?.cancel(); captionTask = nil
+    captionSession?.cancel(); captionSession = nil
+    sink?.endCaptions()
+  }
+
+  private func beginCaptions() {
+    guard isRecording, let recorder, let sink else { return }
+    cloudInterrupted = false
+    let format = recorder.inputNode.outputFormat(forBus: 0)
+    switch captionSource {
+    case .off: return
+    case .device: devicePreview.start(sink: sink, format: format)
+    case .doubao:
+      guard canStream, let owner = captionStore?.identity, let client = captionStore?.client,
+        let context, (try? SystemCaptureJournal.live().currentContext()) == context else {
+        cloudInterrupted = true; return
+      }
+      let buffer = LivePCMQueue(initialDelaySeconds: FinishedVoiceRecording.minimumDurationWithoutText)
+      guard sink.setCaptions(buffer, format: format) else { cloudInterrupted = true; return }
+      captionSequence += 1
+      do {
+        let socket = try client.liveCaptionSocket(owner: owner, clientID: captionClientID, attempt: captionSequence)
+        let session = LiveCaptionSession(socket: socket, buffer: buffer)
+        let segment = captions.begin()
+        captionSession = session
+        captionTask = Task { [weak self] in
+          do {
+            try await session.run { @MainActor [weak self] words in
+              guard let self, self.captionSession === session, self.isRecording, self.canStream else { return }
+              self.captions.receive(words, from: segment)
+            }
+          } catch { /* Disconnection and a closed queue both stop only the preview. */ }
+          guard let self, self.captionSession === session else { return }
+          self.endCaptions()
+          self.cloudInterrupted = true
+        }
+      } catch {
+        sink.endCaptions()
+        cloudInterrupted = true
+      }
+    }
   }
   // The engine has no AVAudioRecorder deadline or failure delegate. Observe the
   // active take only, including sessions started without a Live Activity.
@@ -158,6 +233,10 @@ struct SystemRecordingResult: Identifiable {
         do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
         guard let self, state.id == id else { return }
         guard isRecording else { continue }
+        if captionSession != nil && !canStream {
+          endCaptions()
+          captionSource = .off
+        }
         if sink?.failed != false || recorder?.isRunning != true {
           interrupt("Recording stopped. The audio captured so far is on this device.")
           return
@@ -174,7 +253,7 @@ struct SystemRecordingResult: Identifiable {
       try SystemCaptureJournal.live().currentContext() == context else { throw SystemRecordingError.inactive }
     let now = ProcessInfo.processInfo.systemUptime
     if state.pause(id: id) {
-      recorder.pause(); clock.pause(at: now); pausedElapsed = clock.accumulated
+      recorder.pause(); endCaptions(); clock.pause(at: now); pausedElapsed = clock.accumulated
     } else if isPaused {
       let remaining = SystemRecordingState.maximumDuration - clock.accumulated
       guard remaining > 0 else { throw SystemRecordingError.failed }
@@ -182,6 +261,7 @@ struct SystemRecordingResult: Identifiable {
       guard state.resume(id: id) else { recorder.pause(); throw SystemRecordingError.inactive }
       startedAt = Date().addingTimeInterval(-clock.accumulated)
       clock.resume(at: now)
+      beginCaptions()
     }
     Task { await publishActivity() }
   }
@@ -217,7 +297,8 @@ struct SystemRecordingResult: Identifiable {
       try SystemCaptureJournal.live().currentContext() == expected,
       state.claimFinish(id: id, account: expected.account) else { throw SystemRecordingError.inactive }
     clock.pause(at: ProcessInfo.processInfo.systemUptime)
-    let preview = devicePreview.text
+    let preview = self.preview
+    let usedCloud = captionSource == .doubao
     stopAudio()
     CaptureMicrophoneGate.release(id)
     do {
@@ -233,7 +314,12 @@ struct SystemRecordingResult: Identifiable {
       if forReview {
         let duration: TimeInterval
         let text: String?
-        if case let .ready(measured, words) = admission { duration = measured; text = words }
+        if case let .ready(measured, words) = admission {
+          duration = measured
+          // Local speech detection for a short take must not silently become
+          // the transcript and suppress the requested full-file recognition.
+          text = usedCloud ? nil : words
+        }
         else { duration = clock.accumulated; text = nil }
         let voice = SystemVoiceCapture(duration: duration, onDeviceText: text, transcribe: false)
         try storage.ready(draft, voice: voice)
@@ -386,7 +472,9 @@ struct SystemRecordingResult: Identifiable {
   }
   private func stopAudio() {
     recordingMonitor?.cancel(); recordingMonitor = nil
-    devicePreview.stop()
+    endCaptions()
+    captionStore = nil; captionSource = .off; cloudInterrupted = false
+    captions = RecordingCaptionText()
     recorder?.stop(); recorder?.inputNode.removeTap(onBus: 0); recorder = nil
     sink?.close(); sink = nil
     if audioSessionActive {

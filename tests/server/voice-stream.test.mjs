@@ -8,10 +8,28 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import WebSocket from 'ws';
-import { liveRequest, audioPacket, readLiveResult, createVoiceBridge } from '../../server/voice-stream.mjs';
+import { liveRequest, audioPacket, readLiveResult, liveConfigured, createVoiceBridge } from '../../server/voice-stream.mjs';
 import { createApplication } from '../../server/http.mjs';
 import { createPreviewServer } from '../../scripts/serve.mjs';
 import { configuration } from '../../server/config.mjs';
+
+test('streaming upgrades both legacy billing modes to Doubao 2.0 and preserves opt-out', () => {
+  const resource = value => configuration({ DOUBAO_ASR_STREAMING_RESOURCE_ID: value }).voice.doubao.streaming_resource_id;
+  assert.equal(resource(undefined), 'volc.seedasr.sauc.duration');
+  const enabled = streaming_resource_id => liveConfigured({ provider: 'doubao', doubao: {
+    app_id: 'synthetic', access_token: 'synthetic', streaming_resource_id,
+  } });
+  for (const mode of ['duration', 'concurrent']) {
+    const legacy = 'volc.bigasr.sauc.' + mode, current = 'volc.seedasr.sauc.' + mode;
+    assert.equal(resource(legacy), current);
+    assert.equal(resource(current), current);
+    assert.equal(enabled(current), true);
+    assert.equal(enabled(legacy), false, 'raw legacy configurations must never reach the provider');
+  }
+  assert.equal(enabled(resource('unrecognized')), false);
+  assert.equal(enabled(resource('')), false);
+  assert.equal(resource(''), '');
+});
 
 function response(text, flags = 1, compression = 0) {
   const bytes = Buffer.from(JSON.stringify({ result: { text } }));
@@ -62,7 +80,7 @@ async function fixture(t) {
   }
   let occupied = false;
   const bridge = createVoiceBridge({
-    voice: { provider: 'doubao', doubao: { app_id: 'synthetic-app', access_token: 'synthetic-token', streaming_resource_id: 'volc.bigasr.sauc.duration' } },
+    voice: { provider: 'doubao', doubao: { app_id: 'synthetic-app', access_token: 'synthetic-token', streaming_resource_id: 'volc.seedasr.sauc.duration' } },
     authenticate: request => {
       if (request.headers.authorization !== 'Bearer synthetic') throw new Error('denied');
       if (request.headers['x-tormie-user-id'] !== 'synthetic-owner') throw new Error('wrong owner');
@@ -92,6 +110,7 @@ test('one authenticated live session streams bounded PCM, sends mixed captions a
   assert.equal(JSON.parse(ready).type, 'ready');
   assert.equal(f.calls.length, 1);
   assert.equal(f.calls[0].options.headers['X-Api-Access-Key'], 'synthetic-token');
+  assert.equal(f.calls[0].options.headers['X-Api-Resource-Id'], 'volc.seedasr.sauc.duration');
   assert.equal(f.calls[0].options.perMessageDeflate, false);
   const blocked = f.connect(); await once(blocked, 'error');
   assert.equal(f.calls.length, 1, 'Parallel live captions cannot allocate a second provider');

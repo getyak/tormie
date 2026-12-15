@@ -5,7 +5,7 @@ import WebSocket, { WebSocketServer } from 'ws';
 // Official bilingual streaming protocol; no locale, history or rewriting:
 // https://www.volcengine.com/docs/6561/1354869
 const endpoint = 'wss://openspeech.bytedance.com/api/v3/sauc/bigmodel_async';
-const resources = new Set(['volc.bigasr.sauc.duration', 'volc.bigasr.sauc.concurrent', 'volc.seedasr.sauc.duration', 'volc.seedasr.sauc.concurrent']);
+const resources = new Set(['volc.seedasr.sauc.duration', 'volc.seedasr.sauc.concurrent']);
 const maximumResponse = 64 * 1024;
 const fault = () => new Error('Live captions could not be verified.');
 const credential = value => typeof value === 'string' && value.length > 0 && value.length <= 4096 && !/[\r\n\0]/.test(value);
@@ -136,9 +136,12 @@ export function createVoiceBridge({ voice, authenticate, acquire, Provider = Web
       } catch { end('Live captions paused. Your recording is safe.'); }
     });
     try {
+      // Recheck the exact ID sent on the wire, including injected configurations.
+      const resource = voice.doubao.streaming_resource_id;
+      if (!resources.has(resource)) throw fault();
       upstream = new Provider(endpoint, { headers: {
         'X-Api-App-Key': voice.doubao.app_id, 'X-Api-Access-Key': voice.doubao.access_token,
-        'X-Api-Resource-Id': voice.doubao.streaming_resource_id, 'X-Api-Connect-Id': randomUUID(),
+        'X-Api-Resource-Id': resource, 'X-Api-Connect-Id': randomUUID(),
       }, perMessageDeflate: false, maxPayload: maximumResponse, handshakeTimeout: 4000, followRedirects: false });
       upstream.on('open', () => {
         if (stopped) { upstream.terminate(); return; }

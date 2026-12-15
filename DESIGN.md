@@ -103,7 +103,7 @@ Keep the microphone in place as it opens into Stop, elapsed time, a meter, Pause
 
 Mac Notes, Voice Note and Chat share the same recording controls. Show which recognizer is active. The cloud preview follows the account's transcription permission. On supported Macs, users can choose installed dictation and continue locally if cloud text fails. The local option never requests cloud transcription on save. “Use text” explicitly inserts a copy for editing. Retain the original audio separately.
 
-On iPhone, installed dictation can show the opening words before the bilingual stream is eligible. On Watch, the recording status and Finish stay visible if live text pauses. A retry resumes the preview from that point, keeping the earlier words.
+On iPhone, tapping the microphone opens a full-height reading surface. The header keeps time and status together. The live text menu names the selected recognizer. Keep the meter, destination and transport below the text. When Doubao is selected, show the five-second audio hold and wait for its words. Installed dictation can guess the wrong language, so it remains a separate choice. Pausing closes the connection and keeps the words already displayed. The compact hold gesture has a separate local preview option. On Watch, the recording status and Finish stay visible if live text pauses. A retry resumes the preview from that point, keeping the earlier words.
 
 ## Photo notes and recording drafts
 

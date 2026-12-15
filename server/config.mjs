@@ -5,6 +5,17 @@ import { dirname, isAbsolute, join, resolve } from 'node:path';
 
 export const DSH_VERSION = '0.3.0-rc.1';
 
+// Upgrade old deployments without changing their billing mode. An empty
+// value is an intentional opt-out. Unknown resource IDs fail closed at the bridge.
+function streamingResource(value) {
+  switch (value) {
+    case undefined:
+    case 'volc.bigasr.sauc.duration': return 'volc.seedasr.sauc.duration';
+    case 'volc.bigasr.sauc.concurrent': return 'volc.seedasr.sauc.concurrent';
+    default: return value;
+  }
+}
+
 // Parse configuration as data. Do not source shell files or replace PATH from a shared .env.
 export function environment(path = resolve('.env'), override = process.env) {
   const values = {};
@@ -105,7 +116,7 @@ export function configuration(values = environment()) {
     ai: { ...ai, ...(dsh ? { dsh } : {}), enabled: !!ai.key, provider, tool_namespaces: /^(1|true)$/i.test(values.TORMIE_TOOL_NAMESPACES_ENABLED ?? (dsh ? '1' : '0')), vision: !!ai.key && provider === 'deepseek' && ['deepseek-flash','deepseek-v4-flash','deepseek-v4-flash-vision-exp'].includes(ai.model) && new URL(ai.base_url).origin === 'https://api.deepseek.com', timeout_ms: number('TORMIE_AI_TIMEOUT_MS', 180000, 100, 3600000), input_budget: number('TORMIE_CONTEXT_INPUT_BYTES', 36000, 2000, 200000), terminal_input_budget: number('TORMIE_CONTEXT_INPUT_BYTES', 54000, 2000, 200000), output_tokens: number('TORMIE_AI_OUTPUT_TOKENS', 768, 64, 4096), concurrency: number('TORMIE_AI_CONCURRENCY', 2, 1, 8), max_pending_per_user: number('TORMIE_AI_QUEUE_PER_USER', 16, 1, 100) },
     heif_convert_path: values.TORMIE_HEIF_CONVERT_PATH ?? (process.platform === 'linux' ? '/usr/bin/heif-convert' : ''),
     voice: { provider: values.TORMIE_TRANSCRIPTION_PROVIDER || values.VOICE_ASR_PROVIDER || 'whisper', ffmpeg_path: values.TORMIE_FFMPEG_PATH || '', key: values.OPENAI_WHISPER_API_KEY || values.OPENAI_API_KEY || '', base_url: values.TORMIE_TRANSCRIPTION_BASE_URL || 'https://api.openai.com/v1', model: values.TORMIE_TRANSCRIPTION_MODEL || 'whisper-1', timeout_ms: 60000,
-      doubao: { app_id: values.DOUBAO_ASR_APP_ID || '', access_token: values.DOUBAO_ASR_ACCESS_TOKEN || '', secret_key: values.DOUBAO_ASR_SECRET_KEY || '', resource_id: values.DOUBAO_ASR_RESOURCE_ID || 'volc.bigasr.auc_turbo', streaming_resource_id: values.DOUBAO_ASR_STREAMING_RESOURCE_ID ?? 'volc.bigasr.sauc.duration' } },
+      doubao: { app_id: values.DOUBAO_ASR_APP_ID || '', access_token: values.DOUBAO_ASR_ACCESS_TOKEN || '', secret_key: values.DOUBAO_ASR_SECRET_KEY || '', resource_id: values.DOUBAO_ASR_RESOURCE_ID || 'volc.bigasr.auc_turbo', streaming_resource_id: streamingResource(values.DOUBAO_ASR_STREAMING_RESOURCE_ID) } },
     gmail: { client_id: values.TORMIE_GMAIL_CLIENT_ID || '', client_secret: values.TORMIE_GMAIL_CLIENT_SECRET || '' },
     google: { client_id: values.TORMIE_GOOGLE_CLIENT_ID || '', client_secret: values.TORMIE_GOOGLE_CLIENT_SECRET || '' },
     apple: { client_id: values.TORMIE_APPLE_CLIENT_ID || '', team_id: values.TORMIE_APPLE_TEAM_ID || '', key_id: values.TORMIE_APPLE_KEY_ID || '', private_key: (values.TORMIE_APPLE_PRIVATE_KEY || '').replace(/\\n/g, '\n') },

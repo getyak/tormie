@@ -7,6 +7,7 @@ struct SystemRecordingView: View {
   var destination: SystemRecordingDestination = .notes
   var delivery: SystemRecordingDelivery?
   var store: WorkspaceStore?
+  @Environment(\.interfaceLanguage) private var language
   @State private var entry: SystemRecordingEntry
   @State private var sessionID: UUID?
   @State private var finishedHere: UUID?
@@ -20,7 +21,6 @@ struct SystemRecordingView: View {
   @Environment(\.dismiss) private var dismiss
   @Environment(\.scenePhase) private var scenePhase
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
-  @ScaledMetric(relativeTo: .largeTitle) private var timerSize = 76.0
 
   init(requestedID: UUID? = nil, startImmediately: Bool = false, destination: SystemRecordingDestination = .notes,
     delivery: SystemRecordingDelivery? = nil, store: WorkspaceStore? = nil) {
@@ -42,43 +42,35 @@ struct SystemRecordingView: View {
     recording.drafts.filter { sessionID == nil || $0.id == sessionID }
   }
 
+  private var showsDrafts: Bool {
+    review == nil && !recording.isActive && recording.state.phase != .finishing
+      && !recording.savingDraft && startRequestID == nil && !visibleDrafts.isEmpty
+  }
+
   var body: some View {
     NavigationStack {
       GeometryReader { geometry in
-        ScrollView {
-          VStack(spacing: 24) {
-            Spacer(minLength: 20)
-            if let review {
-              if review.isSaved { RecordingReview(result: review, store: store) }
-              else {
-                RecordingDraftReview(result: review, store: review.id == finishedHere ? store : nil,
-                  editing: $editingTranscript, transcribing: $transcribingDraft).id(review.id)
-              }
-            }
-            else if inSession { activeFace }
-            else if recording.state.phase == .finishing || recording.savingDraft { pending(recording.savingDraft ? "Saving recording…" : "Preparing recording…") }
-            else if !currentSession && recording.isActive { message("Recording ended", symbol: "mic") }
-            else if recording.isActive || startRequestID != nil { pending("Starting microphone…") }
-            else if !visibleDrafts.isEmpty { recoveredOriginals }
-            else { message(sessionID == nil ? "Ready to record" : "Recording ended", symbol: "mic") }
-            if review == nil, let notice = recording.notice {
-              Text(notice).font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
-            }
-            if let error = recording.error {
-              Text(error).font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
-            }
-            Spacer(minLength: 20)
-          }
-          .padding(.horizontal, 28).frame(maxWidth: 490)
-          .frame(minHeight: geometry.size.height)
-          .frame(maxWidth: .infinity)
-        }.scrollBounceBehavior(.basedOnSize).scrollDismissesKeyboard(.interactively)
+        if inSession {
+          activeFace.frame(maxWidth: 560).frame(maxWidth: .infinity)
+        } else {
+          inactiveFace(height: geometry.size.height)
+        }
       }
       .background(notesCanvas)
       .safeAreaInset(edge: .bottom, spacing: 0) { transport }
-      .navigationTitle("Voice recording").navigationBarTitleDisplayMode(.inline)
+      .navigationTitle(inSession ? "" : showsDrafts ? language.text(.iosRecordings) : language.text(.iosRecTitle))
+      .navigationBarTitleDisplayMode(.inline)
       .toolbar {
-        ToolbarItem(placement: .topBarTrailing) {
+        if inSession {
+          ToolbarItem(placement: .principal) {
+            HStack(spacing: 7) {
+              Circle().fill(recording.isPaused ? liveReadingAnnotation : recordingRed).frame(width: 7, height: 7)
+              Text(language.text(recording.isPaused ? .iosRecPaused : .watchRecording))
+              RecordingElapsed(recording: recording).accessibilityIdentifier("system-recording-elapsed")
+            }.font(.subheadline.weight(.medium)).foregroundStyle(liveInk)
+          }
+        }
+        ToolbarItem(placement: showsDrafts || inSession ? .topBarLeading : .topBarTrailing) {
           let minimizing = inSession || review?.isSaved == false
           Button(minimizing ? "Minimize recording" : "Close", systemImage: minimizing ? "chevron.down" : "xmark") { dismiss() }
             .labelStyle(.iconOnly).disabled(recording.savingDraft || editingTranscript)
@@ -96,14 +88,14 @@ struct SystemRecordingView: View {
       .onChange(of: recording.state.id) { _, id in
         if let id, startRequestID != nil || sessionID == nil { sessionID = id }
       }
-      .alert("Discard this recording?", isPresented: $confirmDiscard, presenting: discardID) { id in
-        Button("Discard recording", role: .destructive) {
+      .alert(language.text(.iosRecConfirm), isPresented: $confirmDiscard, presenting: discardID) { id in
+        Button(language.text(.iosRecDiscard), role: .destructive) {
           if recording.discard(id: id) { dismiss() }
           discardID = nil
         }
-        Button("Keep recording", role: .cancel) { discardID = nil }
+        Button(language.text(.authCancel), role: .cancel) { discardID = nil }
       } message: { _ in
-        Text("This removes the audio and any transcript for this draft from this device.")
+        Text(language.text(.iosRecRemove))
       }
       .animation(reduceMotion ? nil : .smooth(duration: 0.28), value: review?.id)
       .onDisappear { cancelPendingStart() }
@@ -112,40 +104,83 @@ struct SystemRecordingView: View {
     .presentationBackground(notesCanvas)
   }
 
-  private var activeFace: some View {
-    VStack(alignment: .leading, spacing: 10) {
-      Label {
-        Text(recording.isPaused ? "Paused" : "Recording").contentTransition(.opacity)
-      } icon: {
-        Circle().fill(recording.isPaused ? liveReadingAnnotation : recordingRed).frame(width: 7, height: 7)
-      }
-      .font(.subheadline.weight(.semibold)).foregroundStyle(liveInk)
-      RecordingElapsed(recording: recording)
-        .font(.system(size: timerSize, weight: .light).monospacedDigit())
-        .tracking(-3).lineLimit(1).minimumScaleFactor(0.48)
-        .foregroundStyle(liveInk)
-        .accessibilityIdentifier("system-recording-elapsed")
-      RecordingTrace(isSampling: recording.isRecording && scenePhase == .active, readLevel: recording.microphoneLevel)
-        .frame(height: 84).id(recording.state.id)
-      Button {
-        withAnimation(reduceMotion ? nil : .smooth(duration: 0.2)) {
-          recording.setDevicePreview(!recording.devicePreviewEnabled)
+  private func inactiveFace(height: CGFloat) -> some View {
+    ScrollView {
+      VStack(spacing: 24) {
+        if !showsDrafts { Spacer(minLength: 20) }
+        if let review {
+          if review.isSaved { RecordingReview(result: review, store: store) }
+          else {
+            RecordingDraftReview(result: review, store: review.id == finishedHere ? store : nil,
+              editing: $editingTranscript, transcribing: $transcribingDraft).id(review.id)
+          }
         }
-      } label: {
-        Label(recording.devicePreviewEnabled ? "Live text · On device" : "Show live text",
-          systemImage: recording.devicePreviewEnabled ? "captions.bubble.fill" : "captions.bubble")
-          .font(.subheadline.weight(.medium))
-          .foregroundStyle(recording.devicePreviewEnabled ? liveVoiceTint : liveReadingAnnotation)
-          .frame(minHeight: 44)
-      }.buttonStyle(TormiePressStyle())
-        .accessibilityIdentifier("system-recording-live-text")
-        .accessibilityValue(recording.devicePreviewEnabled ? "On" : "Off")
-      if recording.devicePreviewEnabled {
-        VoiceCaptionViewport(text: recording.devicePreview.text,
-          placeholder: recording.isPaused ? "Paused" : recording.devicePreview.unavailable
-            ? "Live text unavailable. You can still save the audio." : "Listening…", expanded: true)
+        else if recording.state.phase == .finishing || recording.savingDraft { pending(recording.savingDraft ? "Saving recording…" : "Preparing recording…") }
+        else if !currentSession && recording.isActive { message("Recording ended", symbol: "mic") }
+        else if recording.isActive || startRequestID != nil { pending("Starting microphone…") }
+        else if !visibleDrafts.isEmpty { recoveredOriginals }
+        else { message(sessionID == nil ? "Ready to record" : "Recording ended", symbol: "mic") }
+        if review == nil, let notice = recording.notice {
+          Text(notice).font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
+        }
+        if let error = recording.error {
+          Text(error).font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
+        }
+        Spacer(minLength: 20)
       }
-    }.frame(maxWidth: .infinity, alignment: .leading)
+      .padding(.horizontal, showsDrafts ? 16 : 28).frame(maxWidth: 490)
+      .frame(minHeight: height)
+      .frame(maxWidth: .infinity)
+    }.scrollBounceBehavior(.basedOnSize).scrollDismissesKeyboard(.interactively)
+  }
+
+  private var activeFace: some View {
+    VStack(alignment: .leading, spacing: 12) {
+      captionMenu
+      RecordingWords(text: recording.preview, placeholder: placeholder)
+      if let error = recording.error { Text(error).font(.footnote).foregroundStyle(.secondary) }
+      if !recording.isPaused && (recording.cloudInterrupted || recording.deviceUnavailable) {
+        HStack {
+          Text(language.text(.iosRecUnavailable)).font(.footnote).foregroundStyle(.secondary)
+          Spacer()
+          Button(language.text(.authRetry)) { recording.selectCaptions(recording.captionSource) }
+            .frame(minHeight: 44)
+        }
+      }
+      RecordingTrace(isSampling: recording.isRecording && scenePhase == .active, readLevel: recording.microphoneLevel)
+        .frame(height: 34).id(recording.state.id)
+    }.padding(.horizontal, 24).padding(.bottom, 12)
+  }
+
+  private var placeholder: String {
+    if recording.isPaused { return language.text(.iosRecPaused) }
+    if recording.cloudInterrupted || recording.deviceUnavailable { return "" }
+    switch recording.captionSource {
+    case .doubao: return language.text(.iosRecWait)
+    case .device: return language.text(.watchListening)
+    case .off: return language.text(recording.canStream ? .iosRecOff : .iosRecLocalOnly)
+    }
+  }
+
+  private var captionMenu: some View {
+    let source = recording.captionSource
+    let label = language.text(source == .doubao ? .iosRecDoubao : source == .device ? .iosRecDevice : .prefsOff)
+    return Menu {
+      Picker(language.text(.iosRecLive), selection: Binding(get: { recording.captionSource },
+        set: { recording.selectCaptions($0) })) {
+        if recording.canStream {
+          Text(language.text(.iosRecDoubao)).tag(RecordingCaptionSource.doubao)
+        }
+        Text(language.text(.iosRecDevice)).tag(RecordingCaptionSource.device)
+        Text(language.text(.prefsOff)).tag(RecordingCaptionSource.off)
+      }
+      if recording.canStream { Text(language.text(.iosRecWait)) }
+    } label: {
+      HStack(spacing: 6) {
+        Text(language.text(.iosRecLive) + " · " + label)
+        Image(systemName: "chevron.down").font(.caption2.weight(.semibold))
+      }.font(.subheadline.weight(.medium)).foregroundStyle(liveReadingAnnotation).frame(minHeight: 44)
+    }.accessibilityIdentifier("system-recording-live-text")
   }
 
   private func pending(_ title: String) -> some View {
@@ -196,7 +231,7 @@ struct SystemRecordingView: View {
             destinationLabel
             if recording.hasLiveActivity {
               Text("·").accessibilityHidden(true)
-              Label("Works when locked", systemImage: "lock").labelStyle(.titleAndIcon)
+              Label(language.text(.iosRecLocked), systemImage: "lock").labelStyle(.titleAndIcon)
             }
           }
           destinationLabel
@@ -205,13 +240,13 @@ struct SystemRecordingView: View {
         if review.isSaved {
           primaryButton("Done", identifier: "system-recording-done") { dismiss() }
         } else {
-          primaryButton(recording.savingDraft ? "Saving…" : review.destination == .notes ? "Save to Notes" : "Add to Chat draft",
+          primaryButton(language.text(recording.savingDraft ? .iosRecSaving : review.destination == .notes ? .iosRecSave : .iosRecAdd),
             identifier: "system-recording-save") {
               let transcribe = finishedHere == review.id && store?.shouldTranscribeNewVoice == true
               Task { await recording.saveReview(id: review.id, transcribe: transcribe) }
             }
             .disabled(recording.savingDraft || editingTranscript || transcribingDraft)
-          Button("Discard recording", role: .destructive) { askToDiscard(review.id) }
+          Button(language.text(.iosRecDiscard), role: .destructive) { askToDiscard(review.id) }
             .font(.footnote.weight(.medium)).frame(minHeight: 44)
             .disabled(recording.savingDraft)
             .accessibilityIdentifier("system-recording-discard")
@@ -229,7 +264,7 @@ struct SystemRecordingView: View {
   }
 
   private var destinationLabel: some View {
-    Text("Stop to review")
+    Text(language.text(.iosRecReview) + " · " + language.text(recording.destination == .notes ? .navNotes : .navConversation))
   }
 
   private func primaryButton(_ title: String, identifier: String, action: @escaping () -> Void) -> some View {
@@ -240,10 +275,13 @@ struct SystemRecordingView: View {
 
   private var recoveredOriginals: some View {
     VStack(alignment: .leading, spacing: 16) {
-      Text("Recording drafts").font(.title2.weight(.semibold)).accessibilityAddTraits(.isHeader)
       ForEach(visibleDrafts) { draft in
         VStack(alignment: .leading, spacing: 6) {
-          Text(draft.createdAt, format: .dateTime.month().day().hour().minute()).font(.subheadline).foregroundStyle(.secondary)
+          Label {
+            Text(draft.createdAt, format: .dateTime.month().day().hour().minute()).font(.headline)
+          } icon: {
+            Image(systemName: "waveform").foregroundStyle(liveGreen)
+          }
           HStack {
             Button("Review", systemImage: "play.circle") {
               recording.openDraft(draft)
@@ -252,10 +290,10 @@ struct SystemRecordingView: View {
             Spacer()
             Button("Discard", role: .destructive) { askToDiscard(draft.id) }.frame(minHeight: 44)
           }.disabled(recording.savingDraft || recording.isActive)
-          Divider()
-        }
+        }.padding(.horizontal, 18).padding(.top, 16).padding(.bottom, 6)
+          .background(livePaper, in: RoundedRectangle(cornerRadius: 20))
       }
-    }.frame(maxWidth: .infinity, alignment: .leading)
+    }.padding(.top, 12).frame(maxWidth: .infinity, alignment: .leading)
   }
 
   private func askToDiscard(_ id: UUID) {
@@ -277,7 +315,7 @@ struct SystemRecordingView: View {
       do {
         try Task.checkCancellation()
         sessionID = try await recording.start(allowPermissionRequest: true, requestID: id,
-          destination: destination, delivery: delivery)
+          destination: destination, delivery: delivery, captionStore: store)
       } catch is CancellationError {}
       catch { if !Task.isCancelled { recording.error = error.localizedDescription } }
     }
@@ -292,6 +330,57 @@ struct SystemRecordingView: View {
     Task {
       do { try await recording.finish(id: id, forReview: true) }
       catch { if recording.error == nil { recording.error = error.localizedDescription } }
+    }
+  }
+}
+
+/// Revisions may replace the entire current sentence. Keep the full take
+/// readable and only follow the last line while the reader is at the bottom.
+private struct RecordingWords: View {
+  let text: String
+  let placeholder: String
+  @Environment(\.interfaceLanguage) private var language
+  @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
+  @State private var following = true
+  @State private var browsing = false
+  var body: some View {
+    ScrollViewReader { proxy in
+      ScrollView {
+        VStack(alignment: .leading, spacing: 0) {
+          if text.isEmpty {
+            Text(placeholder).font(.body).foregroundStyle(liveReadingAnnotation)
+              .accessibilityIdentifier("voice-live-awaiting")
+          } else {
+            Text(text).font(.title2).foregroundStyle(liveInk)
+              .accessibilityIdentifier("voice-live-transcript")
+          }
+          Color.clear.frame(height: 16).id("end").accessibilityHidden(true)
+        }.lineSpacing(7).fixedSize(horizontal: false, vertical: true)
+          .frame(maxWidth: .infinity, alignment: .leading)
+      }
+      .defaultScrollAnchor(.bottom, for: .initialOffset)
+      .scrollBounceBehavior(.basedOnSize)
+      .onScrollPhaseChange { _, phase, context in
+        if phase == .interacting { browsing = true }
+        if phase == .idle && browsing {
+          let geometry = context.geometry
+          following = geometry.visibleRect.maxY >= geometry.contentSize.height - 24
+          browsing = false
+        }
+      }
+      .onChange(of: text) { _, _ in
+        if following && !browsing && !voiceOver { proxy.scrollTo("end", anchor: .bottom) }
+      }
+      .overlay(alignment: .bottomTrailing) {
+        if !following && !browsing {
+          Button(language.text(.iosRecLatest), systemImage: "arrow.down") {
+            following = true
+            proxy.scrollTo("end", anchor: .bottom)
+          }.font(.subheadline).buttonStyle(.bordered).buttonBorderShape(.capsule)
+            .background(notesCanvas, in: .capsule)
+        }
+      }
+      .accessibilityIdentifier("voice-transcript-viewport")
     }
   }
 }
@@ -353,6 +442,7 @@ struct RecordingTrace: View {
 }
 
 private struct RecordingDraftReview: View {
+  @Environment(\.interfaceLanguage) private var language
   let result: SystemRecordingResult
   let store: WorkspaceStore?
   @Binding var editing: Bool
@@ -362,8 +452,8 @@ private struct RecordingDraftReview: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 20) {
       VStack(alignment: .leading, spacing: 4) {
-        Text("Review recording").font(.title2.weight(.semibold)).accessibilityAddTraits(.isHeader)
-        Text("On this device").font(.subheadline).foregroundStyle(.secondary)
+        Text(language.text(.iosRecCheck)).font(.title2.weight(.semibold)).accessibilityAddTraits(.isHeader)
+        Text(language.text(.iosRecKeep)).font(.subheadline).foregroundStyle(.secondary)
       }
       if let url = recording.originalURL(result.draft) {
         ChatAudioPlayer(localURL: url, title: "Original recording", durationHint: result.duration > 0 ? result.duration : nil,
@@ -382,6 +472,7 @@ private struct RecordingDraftReview: View {
 }
 
 struct RecordingDraftTranscript: View {
+  @Environment(\.interfaceLanguage) private var language
   let url: URL
   let transcript: String?
   var preview: String? = nil
@@ -397,11 +488,11 @@ struct RecordingDraftTranscript: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 8) {
       HStack {
-        Text(transcript == nil && preview != nil && !transcribing ? "Live preview" : "Transcript")
+        Text(language.text(transcript == nil && preview != nil && !transcribing ? .iosRecPreview : .iosRecText))
           .font(.headline).accessibilityAddTraits(.isHeader)
         Spacer()
         if let transcript, !editing {
-          Button("Edit") { words = transcript; editing = true; transcriptFocused = true; error = nil }
+          Button(language.text(.iosRecEdit)) { words = transcript; editing = true; transcriptFocused = true; error = nil }
             .frame(minHeight: 44).disabled(saving)
             .accessibilityIdentifier("recording-draft-edit-transcript")
         }
@@ -410,9 +501,9 @@ struct RecordingDraftTranscript: View {
         TextEditor(text: $words).font(.body).scrollContentBackground(.hidden)
           .frame(minHeight: 180).focused($transcriptFocused).accessibilityLabel("Transcript text")
         HStack {
-          Button("Cancel") { editing = false; error = nil }.frame(minHeight: 44)
+          Button(language.text(.authCancel)) { editing = false; error = nil }.frame(minHeight: 44)
           Spacer()
-          Button("Apply") { apply(words) }.frame(minHeight: 44)
+          Button(language.text(.notesApply)) { apply(words) }.frame(minHeight: 44)
             .disabled(words.utf8.count > 256_000)
         }
       } else if let transcript {
@@ -420,8 +511,8 @@ struct RecordingDraftTranscript: View {
           .fixedSize(horizontal: false, vertical: true)
           .accessibilityIdentifier("recording-draft-transcript")
       } else if transcribing {
-        ProgressView("Transcribing on this device…")
-        Button("Cancel transcription") { transcription?.cancel(); transcription = nil; transcribing = false }
+        ProgressView(language.text(.iosRecRecognizing))
+        Button(language.text(.authCancel)) { transcription?.cancel(); transcription = nil; transcribing = false }
           .frame(minHeight: 44)
       } else {
         if let preview, !preview.isEmpty {
@@ -431,10 +522,10 @@ struct RecordingDraftTranscript: View {
               .frame(maxWidth: .infinity, alignment: .leading)
               .accessibilityIdentifier("recording-draft-live-preview")
           }.scrollBounceBehavior(.basedOnSize).frame(maxHeight: 200)
-          Text("Preview only. Transcribe the full recording for editable text.")
+          Text(language.text(.iosRecFull))
             .font(.footnote).foregroundStyle(liveReadingAnnotation)
         }
-        Button("Transcribe on device", systemImage: "quote.bubble", action: transcribe)
+        Button(language.text(.iosRecLocal), systemImage: "quote.bubble", action: transcribe)
           .frame(minHeight: 44).disabled(saving)
           .accessibilityIdentifier("recording-draft-transcribe")
       }
