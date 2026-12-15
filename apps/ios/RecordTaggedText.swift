@@ -6,6 +6,7 @@ extension EnvironmentValues {
 
 enum ReadingTypography {
   static let bodyLineSpacing: CGFloat = 5
+  static let noteLineSpacing: CGFloat = 3
 
   static func heading(_ heading: ReadingHeading) -> Font {
     let design: Font.Design = heading.usesLatinSerif ? .serif : .default
@@ -17,30 +18,56 @@ enum ReadingTypography {
   }
 }
 
+/// Allow one extra line when it completes a note. Probe through the next line
+/// because isTruncated can be false at an explicit newline on iOS.
+struct RecordPreviewLines: ViewModifier {
+  let limit: Int?
+  let omitted: Bool
+  @Binding var overflows: Bool
+
+  func body(content: Content) -> some View {
+    content
+      .lineLimit(limit.map { omitted || overflows ? $0 : $0 + 1 })
+      .fixedSize(horizontal: false, vertical: true)
+      .frame(maxWidth: .infinity, alignment: .leading)
+      .background {
+        if let limit, !omitted {
+          GeometryReader { geometry in
+            content.lineLimit(limit + 2)
+              .fixedSize(horizontal: false, vertical: true)
+              .frame(width: geometry.size.width, alignment: .leading)
+              .backgroundPreferenceValue(Text.LayoutKey.self) { layouts in
+                let lines = layouts.reduce(0) { $0 + $1.layout.count }
+                let overflow = lines == 0 ? nil : lines > limit + 1
+                Color.clear.onChange(of: overflow, initial: true) { _, needsDisclosure in
+                  if let needsDisclosure, overflows != needsDisclosure { overflows = needsDisclosure }
+                }
+              }
+          }.hidden().accessibilityHidden(true).allowsHitTesting(false)
+        }
+      }
+  }
+}
+
 /// Restrained Markdown reading projection with interactive original hashtags.
 struct RecordTaggedText: View {
   let text: String
   var sourceText: String? = nil
   var catalog: [String] = []
   var onTag: ((String) -> Void)? = nil
-  var collapsedPreview: Bool = false
-  var onOverflow: ((Bool) -> Void)? = nil
+  var previewLines: Int? = nil
+  var omitted = false
+  var overflows: Binding<Bool> = .constant(false)
   var proseFont: Font = .body
-  @ScaledMetric(relativeTo: .body) private var paragraphGap: CGFloat = 8
+  @ScaledMetric(relativeTo: .body) private var paragraphGap: CGFloat = 4
   @Environment(\.colorScheme) private var colorScheme
-  @ScaledMetric(relativeTo: .body) private var lineSpacing = ReadingTypography.bodyLineSpacing
-  @State private var textHeight: CGFloat = 0
-  @State private var probeHeight: CGFloat = 0
+  @ScaledMetric(relativeTo: .body) private var lineSpacing = ReadingTypography.noteLineSpacing
   @Environment(\.selectRecordTag) private var selectTag
-  private var previewOverflows: Bool? {
-    guard collapsedPreview, onOverflow != nil else { return nil }
-    return probeHeight > textHeight + 0.5
-  }
   private var presentation: (text: AttributedString, tags: [RecordTagSpan]) {
-    var value = RecordMarkdown.cardText(text)
+    var value = previewLines == nil ? RecordMarkdown.cardText(text) : RecordMarkdown.previewText(text)
     for run in value.runs {
-      if let heading = run[RecordMarkdown.Heading.self], run.inlinePresentationIntent?.contains(.code) != true {
-        value[run.range].font = ReadingTypography.heading(heading)
+      if run[RecordMarkdown.Heading.self] != nil, run.inlinePresentationIntent?.contains(.code) != true {
+        value[run.range].font = proseFont.weight(.semibold)
       }
     }
     var tags: [RecordTagSpan] = []
@@ -70,28 +97,7 @@ struct RecordTaggedText: View {
       .foregroundStyle(colorScheme == .dark ? Color.primary : liveInk)
     content.tint(liveVoiceTint)
       .multilineTextAlignment(.leading)
-      .lineLimit(collapsedPreview ? 6 : nil)
-      .fixedSize(horizontal: false, vertical: true)
-      .frame(maxWidth: .infinity, alignment: .leading)
-      .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { height in
-        if collapsedPreview && onOverflow != nil && textHeight != height { textHeight = height }
-      }
-      .background(alignment: .topLeading) {
-        if collapsedPreview && onOverflow != nil {
-          // Measure just one additional line with the actual SwiftUI font,
-          // wrapping and paragraph styles. The probe never sizes the card.
-          GeometryReader { geometry in
-            content.lineLimit(7).fixedSize(horizontal: false, vertical: true)
-              .frame(width: geometry.size.width, alignment: .leading)
-              .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { height in
-                if probeHeight != height { probeHeight = height }
-              }
-          }.hidden().accessibilityHidden(true).allowsHitTesting(false)
-        }
-      }
-      .onChange(of: previewOverflows, initial: true) { _, next in
-        if let next { onOverflow?(next) }
-      }
+      .modifier(RecordPreviewLines(limit: previewLines, omitted: omitted, overflows: overflows))
       .environment(\.openURL, OpenURLAction { url in
         guard let tag = RecordTags.tag(from: url) else {
           return ["https", "http", "mailto"].contains(url.scheme?.lowercased() ?? "") ? .systemAction : .discarded

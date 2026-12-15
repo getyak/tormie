@@ -39,6 +39,11 @@ struct RecordCardItem: Equatable, Identifiable, Sendable {
   let displayText: String
   let preview: RecordTextPreview
   let attachedTranscriptPreview: RecordTextPreview?
+  // A separately authored caption and its transcript share the media budget.
+  var previewLines: Int {
+    if attachedTranscriptPreview != nil && !displayText.isEmpty { return 2 }
+    return record.assets?.isEmpty == false || attachedTranscriptPreview != nil ? 4 : 5
+  }
   var id: String { record.id }
   init(_ record: ServiceRecord) {
     self.record = record

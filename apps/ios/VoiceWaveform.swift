@@ -131,6 +131,7 @@ struct VoiceWaveformSeek: UIViewRepresentable {
   let position: Double
   let start: Double
   let end: Double
+  var compact = false
   var advancing = false
   var playbackTime: (() -> Double?)? = nil
   var onPreview: (Double?) -> Void
@@ -138,7 +139,7 @@ struct VoiceWaveformSeek: UIViewRepresentable {
   func makeUIView(context: Context) -> VoiceWaveformControl { VoiceWaveformControl() }
   func updateUIView(_ view: VoiceWaveformControl, context: Context) {
     view.configure(waveform: waveform, duration: duration, position: position, start: start, end: end,
-      advancing: advancing, playbackTime: playbackTime)
+      compact: compact, advancing: advancing, playbackTime: playbackTime)
     view.onPreview = onPreview; view.onCommit = onCommit
   }
   static func dismantleUIView(_ view: VoiceWaveformControl, coordinator: ()) { view.tearDown() }
@@ -162,6 +163,7 @@ final class VoiceWaveformControl: UIView, UIGestureRecognizerDelegate {
   private var position = 0.0
   private var start = 0.0
   private var end = 0.0
+  private var compact = false
   private var pendingPosition: Double?
   private let unplayed = CAShapeLayer()
   private let played = CAShapeLayer()
@@ -190,8 +192,9 @@ final class VoiceWaveformControl: UIView, UIGestureRecognizerDelegate {
   }
   required init?(coder: NSCoder) { nil }
   func configure(waveform: VoiceWaveform?, duration: Double, position: Double, start: Double, end: Double,
-    advancing: Bool, playbackTime: (() -> Double?)?) {
-    let changed = self.waveform != waveform || self.start != start || self.end != end
+    compact: Bool, advancing: Bool, playbackTime: (() -> Double?)?) {
+    let changed = self.waveform != waveform || self.start != start || self.end != end || self.compact != compact
+    self.compact = compact
     self.waveform = waveform; self.duration = duration; self.position = position; self.start = start; self.end = end
     self.advancing = advancing; self.playbackTime = playbackTime
     if advancing, let seconds = playbackTime?(), seconds.isFinite { self.position = min(duration, max(0, seconds)) }
@@ -241,20 +244,28 @@ final class VoiceWaveformControl: UIView, UIGestureRecognizerDelegate {
     if !peaks.isEmpty {
       let step = bounds.width / CGFloat(peaks.count)
       for (index, amplitude) in peaks.enumerated() {
-        let height = max(1, CGFloat(amplitude) * 22)
+        let height = max(1, CGFloat(amplitude) * (compact ? 14 : 22))
         path.append(UIBezierPath(roundedRect: CGRect(x: CGFloat(index) * step, y: (bounds.height - height) / 2,
           width: max(0.5, min(2, step * 0.65)), height: height), cornerRadius: 1))
       }
     } else {
       // An unavailable envelope has one honest position track, never fake peaks.
-      path.append(UIBezierPath(roundedRect: CGRect(x: 0, y: bounds.midY - 1, width: bounds.width, height: 2), cornerRadius: 1))
+      let thickness: CGFloat = compact ? 1.5 : 2
+      path.append(UIBezierPath(roundedRect: CGRect(x: 0, y: bounds.midY - thickness / 2, width: bounds.width, height: thickness), cornerRadius: thickness / 2))
     }
     CATransaction.begin(); CATransaction.setDisableActions(true)
     unplayed.path = path.cgPath; played.path = path.cgPath
     unplayed.fillColor = UIColor.secondaryLabel.resolvedColor(with: traitCollection).withAlphaComponent(0.45).cgColor
     played.fillColor = UIColor(liveVoiceTint).resolvedColor(with: traitCollection).cgColor
     playedMask.backgroundColor = UIColor.black.cgColor
-    playhead.backgroundColor = UIColor.label.cgColor
+    playhead.backgroundColor = compact ? played.fillColor : UIColor.label.resolvedColor(with: traitCollection).cgColor
+    if compact && peaks.isEmpty {
+      playhead.bounds.size = CGSize(width: 6, height: 6)
+      playhead.cornerRadius = 3
+    } else {
+      playhead.bounds.size = CGSize(width: 2, height: compact ? 16 : 24)
+      playhead.cornerRadius = 1
+    }
     CATransaction.commit()
   }
   private func updatePosition(updatesAccessibility: Bool = true) {
@@ -262,7 +273,8 @@ final class VoiceWaveformControl: UIView, UIGestureRecognizerDelegate {
     let fraction = end > start ? min(1, max(0, (value - start) / (end - start))) : 0
     CATransaction.begin(); CATransaction.setDisableActions(true)
     playedMask.frame = CGRect(x: 0, y: 0, width: bounds.width * fraction, height: bounds.height)
-    playhead.frame = CGRect(x: max(0, min(bounds.width - 2, bounds.width * fraction - 1)), y: bounds.midY - 12, width: 2, height: 24)
+    let inset = playhead.bounds.width / 2
+    playhead.position = CGPoint(x: max(inset, min(bounds.width - inset, bounds.width * fraction)), y: bounds.midY)
     CATransaction.commit()
     if updatesAccessibility { accessibilityValue = "\(Int(value)) of \(Int(duration)) seconds" }
   }

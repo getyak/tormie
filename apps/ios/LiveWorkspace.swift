@@ -1372,7 +1372,7 @@ struct LiveRecords: View {
         if scope.selectedTag == nil { returnRecordID = item.id }
         selectTag(tag)
       })
-      .listRowInsets(EdgeInsets(top: 4, leading: 14, bottom: 5, trailing: 14))
+      .listRowInsets(EdgeInsets(top: 3, leading: 14, bottom: 3, trailing: 14))
       .listRowSeparator(.hidden).listRowBackground(Color.clear)
       .swipeActions(edge: .leading, allowsFullSwipe: true) {
         if !isLocal {
@@ -1545,7 +1545,7 @@ private struct PendingRecordSection: View {
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("pending-record-" + capture.id.uuidString.lowercased())
             .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 16))
-            .listRowInsets(EdgeInsets(top: 4, leading: 14, bottom: 5, trailing: 14))
+            .listRowInsets(EdgeInsets(top: 3, leading: 14, bottom: 3, trailing: 14))
             .listRowSeparator(.hidden).listRowBackground(Color.clear)
         }
       } header: { Text("On this device").font(.caption).textCase(nil) }

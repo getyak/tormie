@@ -261,6 +261,15 @@ enum RecordMarkdown {
     return result
   }
 
+  /// A preview still starts each block on a new line. The extra spacer inserted
+  /// for reading a full paragraph must not consume a line of the preview.
+  static func previewText(_ source: String) -> AttributedString {
+    var text = cardText(source)
+    let spacers = text.runs.filter { $0[ParagraphGap.self] == true }.map(\.range)
+    for range in spacers.reversed() { text.removeSubrange(range) }
+    return text
+  }
+
   private static func appendProse(_ text: AttributedString, to result: inout AttributedString) {
     let source = String(text.characters)
     guard source.contains("\n"), source.contains(where: { "、．）".contains($0) }) else {

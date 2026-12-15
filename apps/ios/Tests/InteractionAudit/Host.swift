@@ -267,6 +267,16 @@ extension UIApplication {
         else if ProcessInfo.processInfo.environment["TORMIE_QA_RECORD_TRANSCRIPTION"] == "1" { QARecordTranscriptionScene() }
         else if ProcessInfo.processInfo.environment["TORMIE_QA_VOICE_FOCUS"] == "1" { QAVoiceFocusScene() }
         else if ProcessInfo.processInfo.environment["TORMIE_QA_CAPTURE_UNDO"] == "1" { QACaptureRecoveryScene() }
+        else if ProcessInfo.processInfo.environment["TORMIE_QA_PREVIEW_LINES"] == "1" {
+          ScrollView {
+            ForEach(6...7, id: \.self) { count in
+              let lines = ["# Morning", "One", "## Noon", "Two", "### Evening", "Three", "Four"]
+              let note = ServiceRecord(id: "lines-\(count)", text: lines.prefix(count).joined(separator: "\n"),
+                kind: "text", capturedAt: "2026-12-15T00:00:00Z", version: 1)
+              LiveRecordRow(item: RecordCardItem(note), onReference: {}, onOpen: {})
+            }
+          }.padding(.horizontal, 14)
+        }
         else { LiveWorkspace() }
       }
         .overlay(alignment: .top) {
