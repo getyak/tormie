@@ -15,8 +15,6 @@ struct SystemRecordingView: View {
   @State private var startRequestID: UUID?
   @State private var discardID: UUID?
   @State private var confirmDiscard = false
-  @State private var editingTranscript = false
-  @State private var transcribingDraft = false
   @State private var recording = SystemRecordingCoordinator.shared
   @Environment(\.dismiss) private var dismiss
   @Environment(\.scenePhase) private var scenePhase
@@ -49,31 +47,46 @@ struct SystemRecordingView: View {
 
   var body: some View {
     NavigationStack {
-      GeometryReader { geometry in
-        if inSession {
-          activeFace.frame(maxWidth: 560).frame(maxWidth: .infinity)
+      Group {
+        if let review, !review.isSaved, let url = recording.originalURL(review.draft) {
+          RecordingDraftReview(url: url, duration: review.duration, transcript: review.transcript,
+            preview: review.draft.preview, destination: review.destination, saving: recording.savingDraft,
+            failure: recording.error, saveID: "system-recording-save", discardID: "system-recording-discard",
+            keep: { try recording.updateDraftTranscript($0, id: review.id) },
+            complete: {
+              let transcribe = finishedHere == review.id && store?.shouldTranscribeNewVoice == true
+              await recording.saveReview(id: review.id, transcribe: transcribe)
+              if recording.result?.id == review.id, recording.result?.isSaved == true { dismiss() }
+            }, minimize: { dismiss() }, discard: { askToDiscard(review.id) })
+            .id(review.id)
         } else {
-          inactiveFace(height: geometry.size.height)
-        }
-      }
-      .background(notesCanvas)
-      .safeAreaInset(edge: .bottom, spacing: 0) { transport }
-      .navigationTitle(inSession ? "" : showsDrafts ? language.text(.iosRecordings) : language.text(.iosRecTitle))
-      .navigationBarTitleDisplayMode(.inline)
-      .toolbar {
-        if inSession {
-          ToolbarItem(placement: .principal) {
-            HStack(spacing: 7) {
-              Circle().fill(recording.isPaused ? liveReadingAnnotation : recordingRed).frame(width: 7, height: 7)
-              Text(language.text(recording.isPaused ? .iosRecPaused : .watchRecording))
-              RecordingElapsed(recording: recording).accessibilityIdentifier("system-recording-elapsed")
-            }.font(.subheadline.weight(.medium)).foregroundStyle(liveInk)
+          GeometryReader { geometry in
+            if inSession {
+              activeFace.frame(maxWidth: 560).frame(maxWidth: .infinity)
+            } else {
+              inactiveFace(height: geometry.size.height)
+            }
           }
-        }
-        ToolbarItem(placement: showsDrafts || inSession ? .topBarLeading : .topBarTrailing) {
-          let minimizing = inSession || review?.isSaved == false
-          Button(minimizing ? "Minimize recording" : "Close", systemImage: minimizing ? "chevron.down" : "xmark") { dismiss() }
-            .labelStyle(.iconOnly).disabled(recording.savingDraft || editingTranscript)
+          .background(notesCanvas)
+          .safeAreaInset(edge: .bottom, spacing: 0) { transport }
+          .navigationTitle(inSession ? "" : showsDrafts ? language.text(.iosRecordings) : language.text(.iosRecTitle))
+          .navigationBarTitleDisplayMode(.inline)
+          .toolbar {
+            if inSession {
+              ToolbarItem(placement: .principal) {
+                HStack(spacing: 7) {
+                  Circle().fill(recording.isPaused ? liveReadingAnnotation : recordingRed).frame(width: 7, height: 7)
+                  Text(language.text(recording.isPaused ? .iosRecPaused : .watchRecording))
+                  RecordingElapsed(recording: recording).accessibilityIdentifier("system-recording-elapsed")
+                }.font(.subheadline.weight(.medium)).foregroundStyle(liveInk)
+              }
+            }
+            ToolbarItem(placement: showsDrafts || inSession ? .topBarLeading : .topBarTrailing) {
+              let minimizing = inSession
+              Button(minimizing ? "Minimize recording" : "Close", systemImage: minimizing ? "chevron.down" : "xmark") { dismiss() }
+                .labelStyle(.iconOnly).disabled(recording.savingDraft)
+            }
+          }
         }
       }
       .task {
@@ -109,11 +122,7 @@ struct SystemRecordingView: View {
       VStack(spacing: 24) {
         if !showsDrafts { Spacer(minLength: 20) }
         if let review {
-          if review.isSaved { RecordingReview(result: review, store: store) }
-          else {
-            RecordingDraftReview(result: review, store: review.id == finishedHere ? store : nil,
-              editing: $editingTranscript, transcribing: $transcribingDraft).id(review.id)
-          }
+          RecordingReview(result: review, store: store)
         }
         else if recording.state.phase == .finishing || recording.savingDraft { pending(recording.savingDraft ? "Saving recording…" : "Preparing recording…") }
         else if !currentSession && recording.isActive { message("Recording ended", symbol: "mic") }
@@ -236,21 +245,8 @@ struct SystemRecordingView: View {
           }
           destinationLabel
         }.font(.footnote).foregroundStyle(liveReadingAnnotation)
-      } else if let review {
-        if review.isSaved {
-          primaryButton("Done", identifier: "system-recording-done") { dismiss() }
-        } else {
-          primaryButton(language.text(recording.savingDraft ? .iosRecSaving : review.destination == .notes ? .iosRecSave : .iosRecAdd),
-            identifier: "system-recording-save") {
-              let transcribe = finishedHere == review.id && store?.shouldTranscribeNewVoice == true
-              Task { await recording.saveReview(id: review.id, transcribe: transcribe) }
-            }
-            .disabled(recording.savingDraft || editingTranscript || transcribingDraft)
-          Button(language.text(.iosRecDiscard), role: .destructive) { askToDiscard(review.id) }
-            .font(.footnote.weight(.medium)).frame(minHeight: 44)
-            .disabled(recording.savingDraft)
-            .accessibilityIdentifier("system-recording-discard")
-        }
+      } else if review?.isSaved == true {
+        primaryButton(language.text(.iosDone), identifier: "system-recording-done") { dismiss() }
       } else if !currentSession && recording.isActive {
         primaryButton("Open active recording", identifier: "system-recording-open-active") { sessionID = recording.state.id }
       } else if !recording.isActive, startRequestID == nil, !recording.savingDraft {
@@ -441,124 +437,156 @@ struct RecordingTrace: View {
   }
 }
 
-private struct RecordingDraftReview: View {
+/// The audio stays mounted while the same Notes editor moves between reading
+/// and writing. Only changes to the text qualify as reviewed transcription.
+struct RecordingDraftReview: View {
   @Environment(\.interfaceLanguage) private var language
-  let result: SystemRecordingResult
-  let store: WorkspaceStore?
-  @Binding var editing: Bool
-  @Binding var transcribing: Bool
-  private var recording: SystemRecordingCoordinator { .shared }
+  @Environment(\.scenePhase) private var scene
+  @Environment(\.verticalSizeClass) private var heightClass
+  let url: URL
+  let duration: TimeInterval
+  let destination: SystemRecordingDestination
+  let saving: Bool
+  let failure: String?
+  let saveID: String
+  let discardID: String
+  let keep: (String) throws -> Void
+  let complete: () async -> Void
+  let minimize: () -> Void
+  let discard: () -> Void
+  @State private var words: String
+  @State private var retained: String
+  @State private var provisional: Bool
+  @State private var focused = false
+  @State private var sourceMode = false
+  @State private var control = WritingEditorControl()
+  @State private var writeFailed = false
+  @State private var finishing = false
 
+  init(url: URL, duration: TimeInterval, transcript: String?, preview: String?,
+       destination: SystemRecordingDestination, saving: Bool, failure: String?, saveID: String, discardID: String,
+       keep: @escaping (String) throws -> Void, complete: @escaping () async -> Void,
+       minimize: @escaping () -> Void, discard: @escaping () -> Void) {
+    self.url = url; self.duration = duration; self.destination = destination
+    self.saving = saving; self.failure = failure; self.saveID = saveID; self.discardID = discardID
+    self.keep = keep; self.complete = complete; self.minimize = minimize; self.discard = discard
+    let initial = transcript ?? preview ?? ""
+    _words = State(initialValue: initial)
+    _retained = State(initialValue: initial)
+    _provisional = State(initialValue: transcript == nil && !initial.isEmpty)
+  }
+
+  private var busy: Bool { saving || finishing }
   var body: some View {
-    VStack(alignment: .leading, spacing: 20) {
-      VStack(alignment: .leading, spacing: 4) {
-        Text(language.text(.iosRecCheck)).font(.title2.weight(.semibold)).accessibilityAddTraits(.isHeader)
-        Text(language.text(.iosRecKeep)).font(.subheadline).foregroundStyle(.secondary)
-      }
-      if let url = recording.originalURL(result.draft) {
-        ChatAudioPlayer(localURL: url, title: "Original recording", durationHint: result.duration > 0 ? result.duration : nil,
+    VStack(spacing: 0) {
+      if heightClass != .compact || !focused {
+        ChatAudioPlayer(localURL: url, title: "Original recording", durationHint: duration > 0 ? duration : nil,
           showLocalWaveform: true)
           .fixedSize(horizontal: false, vertical: true)
-        RecordingDraftTranscript(url: url, transcript: result.transcript, preview: result.preview, saving: recording.savingDraft,
-          editing: $editing, transcribing: $transcribing) {
-            try recording.updateDraftTranscript($0, id: result.id)
-          }
-        if result.allowsTranscriptionOnSave, result.transcript == nil, let store {
-          VoiceTranscriptionChoice(store: store, allowAuthorizedOffline: true)
-        }
+          .padding(.top, focused ? 8 : 24).padding(.bottom, focused ? 12 : 24)
+        Divider()
       }
-    }.frame(maxWidth: .infinity, alignment: .leading)
-  }
-}
-
-struct RecordingDraftTranscript: View {
-  @Environment(\.interfaceLanguage) private var language
-  let url: URL
-  let transcript: String?
-  var preview: String? = nil
-  let saving: Bool
-  @Binding var editing: Bool
-  @Binding var transcribing: Bool
-  let save: (String) throws -> Void
-  @State private var words = ""
-  @State private var error: String?
-  @State private var transcription: Task<Void, Never>?
-  @FocusState private var transcriptFocused: Bool
-
-  var body: some View {
-    VStack(alignment: .leading, spacing: 8) {
       HStack {
-        Text(language.text(transcript == nil && preview != nil && !transcribing ? .iosRecPreview : .iosRecText))
-          .font(.headline).accessibilityAddTraits(.isHeader)
+        Text(language.text(provisional ? .iosRecPreview : .iosRecText))
+          .font(.subheadline.weight(.semibold)).foregroundStyle(liveReadingAnnotation)
+          .accessibilityAddTraits(.isHeader)
         Spacer()
-        if let transcript, !editing {
-          Button(language.text(.iosRecEdit)) { words = transcript; editing = true; transcriptFocused = true; error = nil }
-            .frame(minHeight: 44).disabled(saving)
-            .accessibilityIdentifier("recording-draft-edit-transcript")
+        // Change UIKit focus in the action. Resigning from updateUIView while
+        // the keyboard inset is being removed can re-enter SwiftUI layout.
+        Button {
+          if focused { _ = flush() }
+          else { control.view?.becomeFirstResponder() }
+        } label: {
+          if focused {
+            Label(language.text(.iosRecHide), systemImage: "keyboard.chevron.compact.down")
+              .labelStyle(.iconOnly).frame(width: 44, height: 44)
+          } else {
+            Label(language.text(.iosRecEdit), systemImage: "pencil")
+              .labelStyle(.titleAndIcon).font(.subheadline.weight(.medium)).frame(minHeight: 44)
+          }
+        }.accessibilityIdentifier(focused ? "recording-draft-hide-keyboard" : "recording-draft-edit-transcript")
+      }.padding(.top, focused ? 0 : 8)
+      MarkdownEditor(text: $words, focused: $focused, sourceMode: sourceMode, control: control, tagTint: liveVoiceTint,
+        accessibilityName: language.text(.iosRecText), accessibilityID: "recording-draft-text")
+        .padding(.horizontal, -4)
+        .overlay(alignment: .topLeading) {
+          if words.isEmpty {
+            Text(language.text(.iosRecWrite)).foregroundStyle(.tertiary).padding(.top, 8)
+              .allowsHitTesting(false).accessibilityHidden(true)
+          }
         }
+      if let message = writeFailed ? language.text(.iosRecFailed) : failure {
+        Text(message).foregroundStyle(.red).font(.footnote).padding(.vertical, 8)
+          .accessibilityIdentifier("voice-review-error")
       }
-      if editing {
-        TextEditor(text: $words).font(.body).scrollContentBackground(.hidden)
-          .frame(minHeight: 180).focused($transcriptFocused).accessibilityLabel("Transcript text")
-        HStack {
-          Button(language.text(.authCancel)) { editing = false; error = nil }.frame(minHeight: 44)
-          Spacer()
-          Button(language.text(.notesApply)) { apply(words) }.frame(minHeight: 44)
-            .disabled(words.utf8.count > 256_000)
-        }
-      } else if let transcript {
-        Text(transcript).font(.body).lineSpacing(5).textSelection(.enabled)
-          .fixedSize(horizontal: false, vertical: true)
-          .accessibilityIdentifier("recording-draft-transcript")
-      } else if transcribing {
-        ProgressView(language.text(.iosRecRecognizing))
-        Button(language.text(.authCancel)) { transcription?.cancel(); transcription = nil; transcribing = false }
-          .frame(minHeight: 44)
-      } else {
-        if let preview, !preview.isEmpty {
-          ScrollView {
-            Text(preview).font(.body).lineSpacing(5).textSelection(.enabled)
-              .fixedSize(horizontal: false, vertical: true)
-              .frame(maxWidth: .infinity, alignment: .leading)
-              .accessibilityIdentifier("recording-draft-live-preview")
-          }.scrollBounceBehavior(.basedOnSize).frame(maxHeight: 200)
-          Text(language.text(.iosRecFull))
-            .font(.footnote).foregroundStyle(liveReadingAnnotation)
-        }
-        Button(language.text(.iosRecLocal), systemImage: "quote.bubble", action: transcribe)
-          .frame(minHeight: 44).disabled(saving)
-          .accessibilityIdentifier("recording-draft-transcribe")
+    }
+    .padding(.horizontal, 24).frame(maxWidth: 560).frame(maxWidth: .infinity)
+    .safeAreaInset(edge: .bottom, spacing: 0) {
+      if focused {
+        RecordWritingToolbar(control: control, sourceMode: $sourceMode) { EmptyView() }
+          .background(notesCanvas)
       }
-      if let error { Text(error).font(.footnote).foregroundStyle(.secondary) }
-    }.padding(16).frame(maxWidth: .infinity, alignment: .leading)
-      .background(.background, in: RoundedRectangle(cornerRadius: 16))
-      .onDisappear {
-        transcription?.cancel(); transcribing = false; editing = false
+    }
+    .background(notesCanvas).tint(liveGreen)
+    .navigationTitle(language.text(destination == .notes ? .iosRecNote : .iosRecChat))
+    .navigationBarTitleDisplayMode(.inline)
+    .toolbar {
+      ToolbarItem(placement: .topBarLeading) {
+        Menu {
+          Button(language.text(.iosRecDraft), systemImage: "chevron.down") {
+            if flush() { minimize() }
+          }
+          ShareLink(item: url) { Label(language.text(.iosRecShare), systemImage: "square.and.arrow.up") }
+          Divider()
+          Button(language.text(.iosRecDiscard), systemImage: "trash", role: .destructive, action: discard)
+            .accessibilityIdentifier(discardID)
+        } label: { Label(language.text(.iosNoteActions), systemImage: "ellipsis") }
+          .accessibilityIdentifier("recording-draft-options")
       }
-  }
-
-  private func apply(_ text: String) {
-    do {
-      try save(text)
-      editing = false; transcriptFocused = false; error = nil
-    } catch {
-      self.error = "The transcript couldn’t be saved to this draft."
+      ToolbarItem(placement: .confirmationAction) {
+        Button {
+          guard !busy, flush() else { return }
+          finishing = true
+          Task { await complete(); finishing = false }
+        } label: {
+          if busy { ProgressView() }
+          else { Label(language.text(.iosDone), systemImage: "checkmark").labelStyle(.iconOnly) }
+        }.buttonStyle(.borderedProminent).tint(liveGreen)
+          .accessibilityHint(language.text(destination == .notes ? .iosRecSave : .iosRecAdd))
+          .accessibilityIdentifier(saveID)
+      }
+    }
+    .disabled(busy)
+    .interactiveDismissDisabled(busy || writeFailed || words != retained)
+    .task(id: words) {
+      guard words != retained else { return }
+      do { try await Task.sleep(for: .milliseconds(350)) } catch { return }
+      if !Task.isCancelled && !busy && control.view?.markedTextRange == nil { _ = persist() }
+    }
+    .onChange(of: focused) { _, active in
+      if !active { sourceMode = false; if !busy { _ = persist() } }
+    }
+    .onChange(of: scene) { _, state in
+      if state == .background && !busy { _ = flush() }
     }
   }
 
-  private func transcribe() {
-    transcribing = true; error = nil
-    transcription = Task {
-      do {
-        let text = try await FinishedVoiceRecording.draftTranscript(url)
-        guard !Task.isCancelled else { return }
-        if let text { apply(text) }
-        else { error = "No transcript is available. You can still save the audio." }
-      } catch {
-        guard !Task.isCancelled else { return }
-        self.error = "Transcription couldn’t finish. Try again or save the audio."
-      }
-      transcribing = false
+  private func flush() -> Bool {
+    control.view?.unmarkText()
+    control.view?.resignFirstResponder()
+    focused = false
+    return persist()
+  }
+
+  private func persist() -> Bool {
+    guard words != retained else { writeFailed = false; return true }
+    do {
+      try keep(words)
+      retained = words; provisional = false; writeFailed = false
+      return true
+    } catch {
+      writeFailed = true
+      return false
     }
   }
 }
@@ -639,6 +667,7 @@ private struct RecordingReview: View {
 }
 
 struct SystemRecordingBanner: View {
+  @Environment(\.interfaceLanguage) private var language
   @State private var recording = SystemRecordingCoordinator.shared
   let open: () -> Void
   var body: some View {
@@ -647,13 +676,13 @@ struct SystemRecordingBanner: View {
         HStack(spacing: 10) {
           Image(systemName: recording.isPaused ? "pause.fill" : "waveform")
             .foregroundStyle(recording.isPaused ? liveReadingAnnotation : recordingRed)
-          Text(recording.result?.isSaved == false ? "Review recording" : recording.isPaused ? "Paused" : recording.isRecording ? "Recording" :
+          Text(recording.result?.isSaved == false ? language.text(.iosRecCheck) : recording.isPaused ? "Paused" : recording.isRecording ? "Recording" :
             (recording.state.phase == .finishing ? "Preparing…" : "Starting…"))
           if recording.isRecording || recording.isPaused { RecordingElapsed(recording: recording) }
           Image(systemName: "chevron.up").font(.caption.weight(.semibold))
         }.font(.subheadline).padding(.horizontal, 16).frame(minHeight: 44)
           .glassEffect(.regular.interactive(), in: .capsule)
-      }.buttonStyle(.plain).accessibilityLabel(recording.result?.isSaved == false ? "Review recording" : "Open active recording")
+      }.buttonStyle(.plain).accessibilityLabel(recording.result?.isSaved == false ? language.text(.iosRecCheck) : "Open active recording")
     }
   }
 }

@@ -154,9 +154,12 @@ struct SystemVoiceCapture: Codable, Equatable, Sendable {
   let duration: Double
   let onDeviceText: String?
   let transcribe: Bool
+  // Optional for older journals. A deliberately cleared draft is still reviewed.
+  var reviewed: Bool? = nil
+  var provider: String { reviewed == true ? "user-edited" : "apple-on-device" }
 
   var withoutAutomaticTranscription: Self {
-    .init(duration: duration, onDeviceText: onDeviceText, transcribe: false)
+    .init(duration: duration, onDeviceText: onDeviceText, transcribe: false, reviewed: reviewed)
   }
 }
 struct SystemCaptureReceipt: Codable, Identifiable, Sendable {
@@ -196,7 +199,7 @@ struct SystemCaptureReceipt: Codable, Identifiable, Sendable {
       metadata["audio_duration_seconds"] = voice.duration
       if voice.onDeviceText != nil {
         metadata["text_layer"] = "derived_transcript"
-        metadata["transcript"] = ["provider": "apple-on-device", "derived": true, "original_asset_id": assetID]
+        metadata["transcript"] = ["provider": voice.provider, "derived": true, "original_asset_id": assetID]
       }
     }
     return try JSONSerialization.data(withJSONObject: [

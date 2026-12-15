@@ -20,7 +20,7 @@ private struct RecordWritingSurface<Content: View, Footer: View>: View {
   }
 }
 
-private struct RecordWritingToolbar<ExtraTools: View>: View {
+struct RecordWritingToolbar<ExtraTools: View>: View {
   let control: WritingEditorControl
   @Binding var sourceMode: Bool
   @ViewBuilder let extraTools: () -> ExtraTools
@@ -506,8 +506,6 @@ struct LiveVoiceSheet: View {
   @State private var recordingTask: Task<Void, Never>?
   @State private var showAllRecordings = false
   @State private var finishedInSheet = false
-  @State private var editingTranscript = false
-  @State private var transcribingDraft = false
   @State private var confirmDiscard = false
   @State private var recordingViewport: CGFloat = 560
   @State private var saving = false
@@ -525,6 +523,35 @@ struct LiveVoiceSheet: View {
   }
   var body: some View {
     NavigationStack {
+      if showingReview, let url = capture.savedURL, let draft = capture.selected, draft.pendingCapture == nil {
+        RecordingDraftReview(url: url, duration: capture.duration, transcript: draft.reviewedTranscript,
+          preview: draft.transcript, destination: .notes, saving: saving, failure: error ?? capture.error,
+          saveID: "voice-review-save", discardID: "voice-review-discard",
+          keep: { try capture.keepReviewedTranscript($0, draft: draft) },
+          complete: { await saveOriginal(draft.id) }, minimize: { dismiss() },
+          discard: { confirmDiscard = true }).id(draft.id)
+      } else {
+        recorder
+      }
+    }.task(id: store.voiceCaptionContextKey) { capture.bind(identity: store.identity, client: store.client, liveCaptionsAvailable: store.canUseLiveCaptions) }
+      .onDisappear { recordingTask?.cancel(); capture.stop() }
+      .interactiveDismissDisabled(saving)
+      .alert("Discard this recording?", isPresented: $confirmDiscard) {
+        Button("Discard recording", role: .destructive) {
+          guard let draft = capture.selected else { return }
+          do { try capture.discardDraft(draft); dismiss() }
+          catch { self.error = "The recording couldn’t be discarded. Try again." }
+        }
+        Button("Keep recording", role: .cancel) {}
+      } message: {
+        Text("This removes the audio and any transcript for this draft from this device.")
+      }
+      .presentationDetents(typeSize.isAccessibilitySize || showingReview ? [.large] : [.medium, .large])
+      .presentationDragIndicator(.visible)
+      .presentationBackground(notesCanvas)
+  }
+
+  private var recorder: some View {
       ScrollView {
         if showingReview {
           completedRecording
@@ -632,22 +659,6 @@ struct LiveVoiceSheet: View {
           }.disabled(saving)
         }
       }
-    }.task(id: store.voiceCaptionContextKey) { capture.bind(identity: store.identity, client: store.client, liveCaptionsAvailable: store.canUseLiveCaptions) }
-      .onDisappear { recordingTask?.cancel(); capture.stop() }
-      .interactiveDismissDisabled(saving || editingTranscript)
-      .alert("Discard this recording?", isPresented: $confirmDiscard) {
-        Button("Discard recording", role: .destructive) {
-          guard let draft = capture.selected else { return }
-          do { try capture.discardDraft(draft); dismiss() }
-          catch { self.error = "The recording couldn’t be discarded. Try again." }
-        }
-        Button("Keep recording", role: .cancel) {}
-      } message: {
-        Text("This removes the audio and any transcript for this draft from this device.")
-      }
-      .presentationDetents(typeSize.isAccessibilitySize || showingReview ? [.large] : [.medium, .large])
-      .presentationDragIndicator(.visible)
-      .presentationBackground(notesCanvas)
   }
   private func finishRecording() {
     recordingTask?.cancel()
@@ -675,30 +686,16 @@ struct LiveVoiceSheet: View {
           .frame(maxWidth: .infinity, alignment: .leading)
           .padding(.horizontal, 8).padding(.vertical, 6)
           .background(liveSurface, in: RoundedRectangle(cornerRadius: 16))
-        if draft.pendingCapture == nil {
-          RecordingDraftTranscript(url: url, transcript: draft.reviewedTranscript, preview: draft.transcript, saving: saving,
-            editing: $editingTranscript, transcribing: $transcribingDraft) {
-              try capture.keepReviewedTranscript($0, draft: draft)
-            }.id(draft.id)
-          if draft.allowsAutomaticTranscription(freshRecordingID: freshRecordingID) {
-            VoiceTranscriptionChoice(store: store, allowAuthorizedOffline: true)
-          }
-        }
         Button {
           Task { await saveOriginal(draft.id) }
         } label: {
           HStack(spacing: 8) {
             if saving { ProgressView().tint(Color(.systemBackground)) }
-            Text(saving ? "Saving…" : (draft.pendingCapture == nil ? "Save to Notes" : "Retry save"))
+            Text(saving ? "Saving…" : "Retry save")
               .inverseFilledLabel()
           }.font(.body.weight(.semibold)).frame(maxWidth: .infinity, minHeight: 50)
-        }.buttonStyle(.borderedProminent).tint(liveGreen).disabled(saving || editingTranscript || transcribingDraft)
+        }.buttonStyle(.borderedProminent).tint(liveGreen).disabled(saving)
           .accessibilityIdentifier("voice-review-save")
-        if draft.pendingCapture == nil {
-          Button("Discard recording", role: .destructive) { confirmDiscard = true }
-            .font(.footnote.weight(.medium)).frame(minHeight: 44)
-            .disabled(saving).accessibilityIdentifier("voice-review-discard")
-        }
       } else {
         WorkspaceStateView(kind: .error, title: "Recording couldn’t be opened",
           message: "Check the recordings saved on this device.", compact: true,
@@ -717,7 +714,7 @@ struct LiveVoiceSheet: View {
     defer { saving = false }
     if await store.queueMediaCapture(url, owner: draft.identity, mime: "audio/mp4", id: draft.id, createdAt: draft.createdAt,
       timezone: draft.timezone, text: draft.reviewedTranscript ?? "",
-      transcriptProvider: draft.reviewedTranscript.map { _ in FinishedVoiceRecording.transcriptProvider },
+      transcriptProvider: draft.reviewedTranscript.map { _ in draft.manuallyEdited == true ? "user-edited" : FinishedVoiceRecording.transcriptProvider },
       recordingID: draft.id, transcribe: draft.reviewedTranscript == nil ? transcribe : false, duration: capture.duration,
       recoveredCapture: draft.pendingCapture) { dismiss() }
     else { error = "The original is still here. Try saving it again." }

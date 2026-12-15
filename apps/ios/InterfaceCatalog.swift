@@ -219,22 +219,25 @@ enum InterfaceMessage: CaseIterable {
   case iosBack
   case iosSearch
   case iosSetup
+  case iosNoteActions
   case iosRecTitle
   case iosRecLocked
   case iosRecCheck
-  case iosRecKeep
   case iosRecDiscard
   case iosRecConfirm
   case iosRecRemove
   case iosRecSave
-  case iosRecSaving
   case iosRecAdd
   case iosRecPreview
   case iosRecText
   case iosRecEdit
-  case iosRecRecognizing
-  case iosRecLocal
-  case iosRecFull
+  case iosRecNote
+  case iosRecChat
+  case iosRecShare
+  case iosRecDraft
+  case iosRecWrite
+  case iosRecHide
+  case iosRecFailed
   case iosRecAfterSave
   case iosRecDeferred
   case iosRecPaused
@@ -826,22 +829,25 @@ enum InterfaceMessage: CaseIterable {
     case .iosBack: return ["Back to records","返回笔记","返回筆記","ノートに戻る"]
     case .iosSearch: return ["Search notes","搜索笔记","搜尋筆記","ノートを検索"]
     case .iosSetup: return ["Set up with Tormie","通过 Tormie 设置","透過 Tormie 設定","Tormie で設定"]
+    case .iosNoteActions: return ["Draft actions","草稿操作","草稿操作","下書きの操作"]
     case .iosRecTitle: return ["Voice recording","录音","錄音","録音"]
     case .iosRecLocked: return ["Works when locked","锁屏可录","鎖定時可錄音","ロック中も録音"]
     case .iosRecCheck: return ["Review recording","预览录音","預覽錄音","録音を確認"]
-    case .iosRecKeep: return ["On this device","已保存在本机","已儲存在此裝置","このデバイスに保存済み"]
     case .iosRecDiscard: return ["Discard recording","丢弃录音","捨棄錄音","録音を破棄"]
     case .iosRecConfirm: return ["Discard this recording?","丢弃这段录音？","捨棄這段錄音？","この録音を破棄しますか？"]
     case .iosRecRemove: return ["This removes the audio and any transcript for this draft from this device.","这会删除本机上的录音和转写草稿。","這會刪除此裝置上的錄音和轉錄草稿。","このデバイスから録音と文字起こしの下書きを削除します。"]
     case .iosRecSave: return ["Save to Notes","保存到笔记","儲存到筆記","ノートに保存"]
-    case .iosRecSaving: return ["Saving…","保存中…","儲存中…","保存中…"]
     case .iosRecAdd: return ["Add to Chat draft","添加到对话草稿","加入對話草稿","チャットの下書きに追加"]
-    case .iosRecPreview: return ["Live preview","实时转写预览","即時轉錄預覽","ライブプレビュー"]
+    case .iosRecPreview: return ["Preview","预览","預覽","プレビュー"]
     case .iosRecText: return ["Transcript","转写文本","轉錄文字","文字起こし"]
     case .iosRecEdit: return ["Edit","编辑","編輯","編集"]
-    case .iosRecRecognizing: return ["Transcribing on this device…","正在本机转写…","正在裝置上轉錄…","デバイス上で文字起こし中…"]
-    case .iosRecLocal: return ["Transcribe on device","在本机转写","使用裝置聽寫轉錄","デバイス上で文字起こし"]
-    case .iosRecFull: return ["Preview only. Transcribe the full recording for editable text.","预览可能不完整。转写整段录音后可编辑。","預覽可能不完整。轉錄整段錄音後即可編輯。","プレビューは一部のみです。録音全体を文字起こしすると編集できます。"]
+    case .iosRecNote: return ["Voice note","语音笔记","語音筆記","音声ノート"]
+    case .iosRecChat: return ["Chat draft","对话草稿","對話草稿","チャットの下書き"]
+    case .iosRecShare: return ["Share original","分享原录音","分享原錄音","元の録音を共有"]
+    case .iosRecDraft: return ["Keep as draft","保留为草稿","保留為草稿","下書きに残す"]
+    case .iosRecWrite: return ["Add text…","写点什么…","寫點什麼…","テキストを追加…"]
+    case .iosRecHide: return ["Hide keyboard","收起键盘","收起鍵盤","キーボードを閉じる"]
+    case .iosRecFailed: return ["Couldn’t keep your changes. Try again.","未能保存修改，请重试。","未能儲存修改，請再試一次。","変更を保存できませんでした。もう一度お試しください。"]
     case .iosRecAfterSave: return ["Transcribe with Doubao after saving","保存后用豆包转写完整录音","儲存後使用豆包轉錄完整錄音","保存後に Doubao で録音全体を文字起こし"]
     case .iosRecDeferred: return ["Transcribe when available","服务恢复后转写","服務恢復後轉錄","利用可能になったら文字起こし"]
     case .iosRecPaused: return ["Paused","已暂停","已暫停","一時停止中"]

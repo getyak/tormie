@@ -195,8 +195,8 @@ import Observation
   }
   func keepReviewedTranscript(_ text: String, draft: AudioDraft) throws {
     guard identity == draft.identity, selectedID == draft.id, !recording else { throw AudioDraftError.wrongOwner }
-    try storage.keepReviewedTranscript(identity: draft.identity, id: draft.id, text: text)
-    reload()
+    guard let index = drafts.firstIndex(where: { $0.id == draft.id }) else { throw AudioDraftError.missingAudio }
+    drafts[index] = try storage.keepReviewedTranscript(identity: draft.identity, id: draft.id, text: text)
   }
   func skipEmptyRecording(_ draft: AudioDraft) {
     guard identity == draft.identity else { return }

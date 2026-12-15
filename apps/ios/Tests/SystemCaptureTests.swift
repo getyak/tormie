@@ -155,6 +155,12 @@ import Foundation
     let spokenMeta = spokenBody["meta"] as! [String: Any]
     check(spokenMeta["text_layer"] as? String == "derived_transcript")
     check((spokenMeta["transcript"] as? [String: Any])?["original_asset_id"] as? String == uploadedID)
+    check((spokenMeta["transcript"] as? [String: Any])?["provider"] as? String == "apple-on-device")
+    spoken.voice?.reviewed = true
+    let reviewedBody = try JSONSerialization.jsonObject(with: spoken.recordBody()) as! [String: Any]
+    let reviewedMeta = reviewedBody["meta"] as! [String: Any]
+    check((reviewedMeta["transcript"] as? [String: Any])?["provider"] as? String == "user-edited")
+    check(spoken.voice?.withoutAutomaticTranscription.reviewed == true)
     // Accepted UTF-8 budgets must survive JSON escaping and the frozen retry body.
     let escaped = String(repeating: "\\", count: 256_000)
     var largest = try journal.stage(context: restored, text: escaped, suppliedText: escaped, channel: "share")

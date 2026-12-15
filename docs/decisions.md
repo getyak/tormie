@@ -1,5 +1,11 @@
 # Decisions
 
+## 2026-12-15 — Edit a recording preview directly on iPhone
+
+This supersedes the December 10 foreground review layout. Keep the waveform and remove the second title, device transcription step, post-save switch and bottom action stack. [WhisperAX](https://github.com/argmaxinc/argmax-oss-swift/blob/main/Examples/WhisperAX/WhisperAX/Views/ContentView.swift) distinguishes provisional results from confirmed words. [FSNotes](https://github.com/glushchenko/fsnotes) centers its writing experience on Markdown. Keep the distinction in local storage and use the existing Notes editor on a single surface.
+
+Stopping retains audio and the provisional text locally. Edits autosave to the account-bound draft. Done commits to Notes or attaches to the intended chat draft without sending it. Explicitly clearing text suppresses automatic transcription just like a correction. Unchanged previews remain provisional. Full-file processing of new recordings respects existing permission and preference. Reopening a draft does not authorize processing.
+
 ## 2026-12-15 — Use Doubao 2.0 for every live transcription client
 
 Live audio from iPhone, Watch through iPhone, Web and Mac uses the same service bridge. Only Doubao 2.0 streaming resources are permitted. Migrate old deployment settings within the selected billing mode and preserve explicit opt-outs. A failed stream must never retry on the previous generation. This decision leaves original audio, account consent, offline dictation and separate file recognition intact.

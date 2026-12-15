@@ -27,7 +27,6 @@ struct SystemRecordingResult: Identifiable {
   let destination: SystemRecordingDestination
   var transcript: String? = nil
   var isSaved = true
-  var preview: String?
   var allowsTranscriptionOnSave = false
   var id: UUID { draft.id }
 }
@@ -322,12 +321,13 @@ struct SystemRecordingResult: Identifiable {
         }
         else { duration = clock.accumulated; text = nil }
         let voice = SystemVoiceCapture(duration: duration, onDeviceText: text, transcribe: false)
-        try storage.ready(draft, voice: voice)
+        var ready = draft
+        ready.phase = "ready"; ready.voice = voice
+        ready.preview = text == nil && !preview.isEmpty ? preview : nil
+        try storage.ready(ready)
         if state.completeFinish(id: id, account: expected.account) {
-          var ready = draft
-          ready.phase = "ready"; ready.voice = voice
           result = SystemRecordingResult(draft: ready, duration: duration, destination: destination,
-            transcript: text, isSaved: false, preview: preview.isEmpty ? nil : preview,
+            transcript: text, isSaved: false,
             allowsTranscriptionOnSave: delivery != nil)
           reviewDelivery = delivery; reviewContext = expected
           activeDraft = nil; context = nil; delivery = nil; error = nil; notice = nil
@@ -381,15 +381,15 @@ struct SystemRecordingResult: Identifiable {
     result = .init(draft: draft, duration: duration, destination: .notes, transcript: draft.voice?.onDeviceText, isSaved: false)
   }
   func updateDraftTranscript(_ words: String, id: UUID) throws {
-    let text = words.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : words
     guard var review = result, review.id == id, !review.isSaved, !savingDraft,
       let reviewContext, try SystemCaptureJournal.live().currentContext() == reviewContext,
       words.utf8.count <= 256_000 else { throw SystemRecordingError.inactive }
-    let voice = SystemVoiceCapture(duration: review.duration, onDeviceText: text, transcribe: false)
-    try storage.ready(review.draft, voice: voice)
-    review.draft.phase = "ready"; review.draft.voice = voice; review.transcript = text
+    review.draft.phase = "ready"
+    review.draft.review(words, duration: review.duration)
+    try storage.ready(review.draft)
+    review.transcript = review.draft.voice?.onDeviceText
     result = review
-    reloadDrafts()
+    if let index = drafts.firstIndex(where: { $0.id == id }) { drafts[index] = review.draft }
   }
   func saveReview(id: UUID, transcribe: Bool = false) async {
     guard var review = result, review.id == id, !review.isSaved, !savingDraft,
@@ -398,15 +398,15 @@ struct SystemRecordingResult: Identifiable {
     defer { savingDraft = false }
     do {
       if let reviewDelivery {
-        let transcript = review.transcript.map { ChatTranscript(text: $0, provider: FinishedVoiceRecording.transcriptProvider) }
+        let transcript = review.transcript.map { ChatTranscript(text: $0, provider: review.draft.voice?.provider ?? FinishedVoiceRecording.transcriptProvider) }
         guard await reviewDelivery.save(review.draft, storage.audioURL(review.draft), review.duration, transcript,
-          review.allowsTranscriptionOnSave && transcribe && transcript == nil) else {
+          review.allowsTranscriptionOnSave && review.draft.voice?.reviewed != true && transcribe && transcript == nil) else {
           throw SystemRecordingError.failed
         }
         try? storage.markStaged(review.draft)
       } else {
         let voice = review.duration > 0
-          ? SystemVoiceCapture(duration: review.duration, onDeviceText: review.transcript, transcribe: false) : nil
+          ? SystemVoiceCapture(duration: review.duration, onDeviceText: review.transcript, transcribe: false, reviewed: review.draft.voice?.reviewed) : nil
         try await stage(review.draft, context: expected, voice: voice, recovering: true)
       }
       guard result?.id == id, reviewContext == expected else { return }
