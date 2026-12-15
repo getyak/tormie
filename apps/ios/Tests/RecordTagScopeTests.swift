@@ -38,9 +38,17 @@ import Foundation
     check(scope.snapshot.count == 65 && scope.nextCursor == nil
       && !scope.snapshot.rows.contains { $0.record.id == unrelated.id },
       "Parent pagination includes descendants without sibling records or duplicate pages")
+    await scope.reload(pulling: true)
+    check(scope.snapshot.count == 65 && scope.nextCursor == nil && !scope.loading,
+      "An unchanged tag pull keeps every loaded page")
     scope.query = "needle"
-    await scope.reload()
+    await scope.reload(pulling: true)
     check(scope.total == 61 && scope.snapshot.count == 30, "Search intersects the active server tag scope")
+    let inFlight = Task { await scope.reload(pulling: true) }
+    try await Task.sleep(for: .milliseconds(30))
+    check(scope.loading && scope.snapshot.count == 30 && scope.total == 61,
+      "An in-flight refresh keeps the current filtered rows and count on screen")
+    await inFlight.value
     await loadRemainingPages()
     check(scope.snapshot.count == 61, "Combined query pagination retains its exact scope")
     let oldQuery = Task { await scope.reload() }

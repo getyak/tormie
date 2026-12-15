@@ -92,9 +92,26 @@ class Handler(BaseHTTPRequestHandler):
                 changes.append({"seq": seq, "entity": "record", "id": record["id"], "operation": "upsert", "data": record})
             return self.reply(200, {"changes": changes, "cursor": str(end), "has_more": end < 4516})
         if self.headers.get("Authorization") == "Bearer synthetic-read-wobble":
+            if not hasattr(self.server, "read_counts"):
+                self.server.read_counts = {}
+            counts = self.server.read_counts
+            if path == "/api/v1/read-counts":
+                return self.reply(200, counts)
+            counts[path] = counts.get(path, 0) + 1
             if path == "/api/v1/auth/session":
                 return self.reply(200, {"user": {"id": USER, "email": "synthetic@example.test", "providers": ["email"]}})
             if path == "/api/v1/records":
+                query = parse_qs(parsed.query).get("q", [""])[0]
+                if query == "pull-failure":
+                    return self.reply(503, {"error": {"code": "unavailable", "message": "Synthetic note outage."}})
+                if query == "pull-reply":
+                    summary = {"record_id": RECORD["id"], "count": 2, "latest_message_id": MESSAGE["id"]}
+                    return self.reply(200, {"records": [RECORD], "total": 3, "reply_summaries": [summary]})
+                if query in ("pull-stale", "pull-new"):
+                    if query == "pull-stale":
+                        time.sleep(0.15)
+                    note = dict(RECORD, id="eeeeeeee-aaaa-4aaa-8aaa-aaaaaaaaaaaa", text=query)
+                    return self.reply(200, {"records": [note], "total": 3, "next_cursor": None})
                 return self.reply(200, {"records": [RECORD], "total": 1, "next_cursor": None})
             if path == "/api/v1/messages":
                 if not getattr(self.server, "read_wobble_started", False):

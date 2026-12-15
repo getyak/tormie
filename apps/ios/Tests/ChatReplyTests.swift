@@ -30,6 +30,21 @@ extension WorkspaceDisk {
     func check(_ result: Bool, _ label: String) {
       checks += 1; if !result { failures += 1; print("FAIL " + label) } else { print("PASS " + label) }
     }
+    store.config = ServiceConfig(auth: .init(mode: "server", providers: [:]),
+      capabilities: .init(ai: true, voice: true, sync: true, messageReactions: true, conversationRunRetry: true))
+    let staleReaction = store.quickReaction(for: message)
+    store.state?.sentReplyStatuses = [id: SentReplyStatus(runID: "run1", status: "running")]
+    store.replyAnchors["run1"] = id
+    store.activeRuns = ["run1"]
+    check(store.hasLiveReply(for: message) && store.conversationTimelineRows.map(\.id) == [id, "run:run1"],
+      "An acknowledged question retains its empty active reply before the first token")
+    check(store.stoppableReplyTrigger("run1")?.id == id && store.stoppableReplyTrigger("other") == nil,
+      "The stop action is tied to its exact question")
+    store.activeRuns = []
+    store.state?.sentReplyStatuses = nil
+    store.replyAnchors = [:]
+    check(!store.hasLiveReply(for: message), "A finished run cannot animate a pending reply")
+    store.config = nil
     check(store.prepareReply(messageID: id, owner: owner), "A saved message can be quoted even when its timestamp is unavailable")
     let quote = ChatReplyText.split(store.messageDraft)
     check(quote?.messageID == id && quote?.quote == message.text && quote?.author == "You" && quote?.body == body,
@@ -112,6 +127,8 @@ extension WorkspaceDisk {
       "A later activation of the same account awaits a fresh processing decision")
     check(!store.requestedProcessingPrivacy && !store.requestedConnectionSetup,
       "A later activation does not reopen prompts from the retired session")
+    let staleResult = await staleReaction?("👍")
+    check(staleResult == "Reopen this conversation.", "An old reaction menu cannot act after reactivation")
     print("\(checks) chat Reply checks, \(failures) failures")
     if failures > 0 { exit(1) }
   }

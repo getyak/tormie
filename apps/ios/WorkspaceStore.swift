@@ -148,6 +148,7 @@ private struct SavedVoiceTextKey: Hashable {
   var loadingRecords = false
   var recordPageError: String?
   @ObservationIgnored private var recordLoadID: UUID?
+  @ObservationIgnored private var notesRefreshID: UUID?
   @ObservationIgnored private var lastRecordPageAttempt: RecordPageAttempt?
   private struct RecordPageAttempt: Equatable {
     let generation: UUID
@@ -357,7 +358,16 @@ private struct SavedVoiceTextKey: Hashable {
       if stamp == generation, message.conversationID == selectedConversationID { composerError = friendly(error) }
     }
   }
-  func showsSentReplyStatus(for runID: String) -> Bool { sentReplyStatuses.values.contains { $0.runID == runID } }
+  func hasLiveReply(for message: ServiceMessage) -> Bool {
+    guard let id = sentReplyRun(message) else { return false }
+    return activeRuns.contains(id) && runBelongsToSelection(id)
+  }
+  func stoppableReplyTrigger(_ runID: String) -> ServiceMessage? {
+    guard config?.capabilities.conversationRunRetry == true, let trigger = replyAnchors[runID],
+      let message = messages.last(where: { $0.id.lowercased() == trigger.lowercased() }),
+      sentReplyRun(message) == runID, canStopSentReply(message) else { return nil }
+    return message
+  }
   private func updateSentReplyStatus(_ run: ServiceRun, after messageID: String? = nil) {
     guard let runID = run.id, run.status != "not_requested",
       let id = (messageID ?? run.triggerMessageID)?.lowercased() ?? sentReplyStatuses.first(where: { $0.value.runID == runID })?.key
@@ -502,6 +512,15 @@ private struct SavedVoiceTextKey: Hashable {
   var replyAnchors: [String: String] = [:]
   var replyErrors: [String: String] = [:]
   private(set) var reactingMessages: Set<String> = []
+  func quickReaction(for message: ServiceMessage) -> ((String) async -> String?)? {
+    guard config?.capabilities.messageReactions == true, let epoch = connectionOwnerEpoch else { return nil }
+    let presentation = conversationPresentationKey
+    return { [weak self] emoji in
+      guard let self, self.connectionOwnerEpoch == epoch, self.conversationPresentationKey == presentation,
+        let current = self.messages.first(where: { $0.id == message.id }) else { return "Reopen this conversation." }
+      return await self.react(to: current, emoji: emoji, requestID: UUID())
+    }
+  }
   func react(to message: ServiceMessage, emoji: String?, requestID: UUID) async -> String? {
     guard let client, let owner = state?.identity, config?.capabilities.messageReactions == true,
       !reactingMessages.contains(message.id) else { return "Reactions aren’t available right now." }
@@ -852,7 +871,7 @@ private struct SavedVoiceTextKey: Hashable {
         if current.count == summary.count, let date = current.latestCreatedAt,
           summary.latestCreatedAt == nil || date > summary.latestCreatedAt! { continue }
       }
-      summaries[id] = summary
+      if summaries[id] != summary { summaries[id] = summary }
     }
     if workspace.recordReplySummaries != summaries { state?.recordReplySummaries = summaries }
   }
@@ -1455,6 +1474,46 @@ private struct SavedVoiceTextKey: Hashable {
     replyOrder = []; replyAnchors = [:]
     replyErrors = [:]
   }
+  // Once the workspace is verified, a pull only needs the latest Notes page.
+  // The existing sync loop handles the outbox, deletions and conversation.
+  func refreshNotes() async {
+    guard !Task.isCancelled, !refreshing, notesRefreshID == nil else { return }
+    guard hasLoadedWorkspace, workspaceRefreshIssue == nil else {
+      await refresh()
+      return
+    }
+    guard let client, let owner = state?.identity, hasCurrentConversationOwner(owner) else { return }
+    let request = UUID(), recordQuery = query
+    resetRecordPaging()
+    notesRefreshID = request
+    defer { if notesRefreshID == request { notesRefreshID = nil } }
+    // A full refresh, account switch or trash mutation invalidates paging.
+    func isCurrent() -> Bool {
+      notesRefreshID == request && query == recordQuery && hasCurrentConversationOwner(owner)
+    }
+    do {
+      let page = try await client.records(query: recordQuery)
+      guard isCurrent(), !Task.isCancelled else { return }
+      let previous = records
+      try await applyRecords(page.records, accepting: isCurrent)
+      guard isCurrent() else { return }
+      let summaries = state?.recordReplySummaries
+      let ids = page.records.map(\.id)
+      receiveRecordReplySummaries(page.replySummaries, recordIDs: ids)
+      let changed = previous != records
+      // Keep the cursor of an already paged list on an unchanged pull.
+      if changed || totalRecords != page.total {
+        nextRecordCursor = page.nextCursor
+        totalRecords = page.total
+      }
+      if changed || summaries != state?.recordReplySummaries { try await persist() }
+      guard isCurrent(), !Task.isCancelled else { return }
+      scheduleRecordFeedbackRead(ids)
+    } catch {
+      guard isCurrent(), !Task.isCancelled, !(error is CancellationError) else { return }
+      workspaceRefreshIssue = friendly(error)
+    }
+  }
   func refresh() async {
     guard let client, session != nil, !refreshing else { return }
     let stamp = generation, trashMutation = recordTrashMutation
@@ -1614,6 +1673,7 @@ private struct SavedVoiceTextKey: Hashable {
     } catch { if stamp == generation { notice = "The conversation link couldn’t be checked. Try again when connected." } }
   }
   private func resetRecordPaging() {
+    notesRefreshID = nil
     recordLoadID = nil; lastRecordPageAttempt = nil
     loadingRecords = false; recordPageError = nil
   }
@@ -1623,7 +1683,7 @@ private struct SavedVoiceTextKey: Hashable {
     await loadMoreRecords(automatically: true)
   }
   func loadMoreRecords(automatically: Bool = false) async {
-    guard session != nil, !refreshing, !loadingRecords, let cursor = nextRecordCursor, let client,
+    guard session != nil, !refreshing, notesRefreshID == nil, !loadingRecords, let cursor = nextRecordCursor, let client,
       let identity = state?.identity else { return }
     let stamp = generation
     let attempt = RecordPageAttempt(generation: stamp, cursor: cursor, query: query)

@@ -6,6 +6,7 @@ final class ChatTimestampPanView: UIView, UIGestureRecognizerDelegate {
   private var active = false
   private var context = ""
   private var changed: ((Double, ChatSwipePhase, String, Double) -> Void)?
+  private var attachScheduled = false
   private var pan: UIPanGestureRecognizer?
   private weak var pagerPan: UIGestureRecognizer?
   private var sequenceContext: String?
@@ -24,8 +25,12 @@ final class ChatTimestampPanView: UIView, UIGestureRecognizerDelegate {
     super.didMoveToWindow(); if window == nil { detach() } else { connect() }
   }
   private func connect() {
-    guard active else { return }
-    DispatchQueue.main.async { [weak self] in self?.attach() }
+    guard active, !attachScheduled else { return }
+    attachScheduled = true
+    DispatchQueue.main.async { [weak self] in
+      self?.attachScheduled = false
+      self?.attach()
+    }
   }
   private func attach() {
     guard active, window != nil else { return }

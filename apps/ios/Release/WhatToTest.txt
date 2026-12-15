@@ -1,7 +1,8 @@
-Tormie — Interface language preview
+Tormie — Chat and Notes
 
-• Open App settings and choose Interface language. Try English, Simplified Chinese, Traditional Chinese or Japanese. Use the button in your previous language to switch back.
-• Change the language, reopen Tormie and check that your choice is remembered for this workspace. Select the system option to follow your device again.
-• Check a note and a draft before and after switching. The original text should stay exactly as you wrote it. Changing the interface language should leave your Agent reply preference alone.
+• Send a message in Chat. Look for three dots while you wait and watch the reply appear in the same bubble. Try switching between Notes and Chat during a reply.
+• Hold a message to react, quote it or copy its text. Try a multiline draft, an attachment and “Type or hold to talk.”
+• Pull down at the top of Notes when the list is up to date, then try again after adding a note on another device. Check that your reading position stays steady.
+• Try expanding a long note, playing a voice recording and adding a portrait photo to a draft.
 
-This preview covers selected screens. Some settings, menus and error messages still appear in English. Please report the screen, language and steps if you see a clipped label or lose your place. Leave private notes out of screenshots.
+Please report your device, the steps and any pause or unexpected jump. Keep private content out of screenshots.

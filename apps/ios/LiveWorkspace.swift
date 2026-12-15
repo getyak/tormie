@@ -22,7 +22,11 @@ let liveSurface = workspaceColor(
 let liveReadingAnnotation = workspaceColor(
   light: UIColor(red: 0.37, green: 0.42, blue: 0.39, alpha: 1),
   dark: UIColor(red: 0.67, green: 0.72, blue: 0.68, alpha: 1))
-let conversationCanvas = workspaceColor(light: UIColor(white: 0.975, alpha: 1), dark: .black)
+let conversationCanvas = Color(uiColor: .systemBackground)
+let chatInputSurface = workspaceColor(light: UIColor(white: 0.957, alpha: 1), dark: UIColor(white: 0.13, alpha: 1))
+private let incomingMessageSurface = workspaceColor(
+  light: UIColor(red: 0.945, green: 0.953, blue: 0.95, alpha: 1),
+  dark: UIColor(red: 0.115, green: 0.132, blue: 0.125, alpha: 1))
 let notesCanvas = workspaceColor(
   light: UIColor(red: 0.961, green: 0.957, blue: 0.941, alpha: 1), dark: .black)
 private let notesCaptureSurface = workspaceColor(
@@ -30,8 +34,8 @@ private let notesCaptureSurface = workspaceColor(
   dark: UIColor(red: 0.12, green: 0.13, blue: 0.12, alpha: 1))
 let livePaper = workspaceColor(light: .white, dark: UIColor(red: 0.11, green: 0.12, blue: 0.11, alpha: 1))
 private let userMessageSurface = workspaceColor(
-  light: UIColor(red: 0.91, green: 0.94, blue: 0.92, alpha: 1),
-  dark: UIColor(red: 0.16, green: 0.22, blue: 0.18, alpha: 1))
+  light: UIColor(red: 0.854, green: 0.921, blue: 0.888, alpha: 1),
+  dark: UIColor(red: 0.13, green: 0.255, blue: 0.205, alpha: 1))
 
 // Authentication and reading chrome use finite motion; paging and scrolling stay native.
 private struct AuthenticationHandoff: ViewModifier {
@@ -1214,6 +1218,29 @@ struct WorkspaceStatus: View {
   }
 }
 @MainActor private final class RecordPagingTracker { var policy = RecordPagingPolicy() }
+// Each mounted page keeps a stable interaction context. Compare only the
+// inputs from the parent. Observable state read inside the content (receipts,
+// playback, reactions, etc.) can still invalidate that row independently.
+private struct WorkspaceRow<Value: Equatable, Content: View>: View, Equatable {
+  let value: Value
+  let session: UUID
+  @ViewBuilder let content: () -> Content
+  nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+    lhs.session == rhs.session && lhs.value == rhs.value
+  }
+  var body: some View { content() }
+}
+
+private struct NoteRowInput: Equatable {
+  let item: RecordCardItem
+  let owner: WorkspaceIdentity?
+  let tag: String?
+  let active: Bool
+  let reply: RecordReplySummary?
+  let local: QueuedCapture?
+  let pending: Bool
+}
+
 struct LiveRecords: View {
   @Bindable var store: WorkspaceStore
   var isActive = true
@@ -1260,8 +1287,13 @@ struct LiveRecords: View {
         }
         if scope.selectedTag == nil { PendingRecordSection(store: store) }
         ForEach(rows) { item in
-          recordRow(item, owner: owner, isLocal: localIDs.contains(item.id),
-            localNotes: localNotes, replySummary: replyIndex[item.id])
+          let pending = localIDs.contains(item.id)
+          let local = pending ? localNotes.first { $0.id.uuidString.lowercased() == item.id } : nil
+          WorkspaceRow(value: NoteRowInput(item: item, owner: owner, tag: scope.selectedTag,
+            active: isActive, reply: replyIndex[item.id], local: local, pending: pending),
+            session: store.writingSessionID) {
+            recordRow(item, owner: owner, isLocal: pending, localNotes: localNotes, replySummary: replyIndex[item.id])
+          }.equatable()
         }
         if scope.selectedTag != nil, scope.snapshot.isEmpty, !scope.loading {
           Text(scope.cachedOnly ? "No cached records match this tag and search." : "No records match this tag and search.")
@@ -1295,7 +1327,7 @@ struct LiveRecords: View {
       ReadingScrollMetrics(
         offset: Double($0.contentOffset.y + $0.contentInsets.top),
         topInset: Double($0.contentInsets.top), bottomInset: Double($0.contentInsets.bottom),
-        viewportHeight: Double($0.containerSize.height), contentHeight: Double($0.contentSize.height))
+        viewportHeight: Double($0.containerSize.height), contentHeight: Double($0.contentSize.height)).clampedAtTop
     }) { old, new in
       if isActive, let travel = readingChrome.recordScroll(from: old, to: new),
         !reduceMotion, travel > 0, travel <= 24 {
@@ -1318,7 +1350,10 @@ struct LiveRecords: View {
       if isActive { readingChrome.setReading(reading) }
       onScrollActivity(reading)
     }.overlay { if scope.selectedTag == nil && rows.isEmpty { RecordListPlaceholder(store: store) } }
-      .refreshable { if scope.selectedTag != nil { await scope.reload() } else { await store.refresh() } }.scrollDismissesKeyboard(.interactively)
+      .refreshable {
+        if scope.selectedTag != nil { await scope.reload(pulling: true) }
+        else { await store.refreshNotes() }
+      }.scrollDismissesKeyboard(.interactively)
       .onChange(of: scope.selectedTag) { _, next in
         readingChrome.restoreHeader()
         paging.policy = RecordPagingPolicy()
@@ -1358,7 +1393,9 @@ struct LiveRecords: View {
         replyContext = RecordReplyContext(record: item.record, owner: owner, sessionID: store.writingSessionID)
       },
       onRetryTranscription: { request in await store.transcribeSavedVoice(item.record, requestID: request) },
-      transcriptionState: store.voiceTextState(for: item.record),
+      // Only the audio control renders recovery state. Other cells should
+      // not observe the entire record collection for transcription changes.
+      transcriptionState: item.record.hasOriginalAudio ? store.voiceTextState(for: item.record) : .idle,
       localActions: isLocal ? localActions(for: item, native: localNotes) : nil,
       onRecordAnchor: { screenshotRows.setObject($0, forKey: item.id as NSString) })
     return row
@@ -1621,6 +1658,25 @@ struct SourcePresentation: Identifiable {
   var settlement: Task<Void, Never>?
   var viewport: ConversationScrollMetrics?
 }
+private struct ConversationListInput: Equatable {
+  let conversation: String
+  let rows: [ChatTimelineRow]
+  let timeGroups: [String: Date]
+  let selection: Set<String>
+  let selecting: Bool
+  let foregroundContent: Bool
+}
+
+private struct ChatRowInput: Equatable {
+  let row: ChatTimelineRow
+  let date: Date?
+  let owner: WorkspaceIdentity?
+  let conversation: String
+  let selecting: Bool
+  let selected: Bool
+  let animating: Bool
+}
+
 struct LiveConversation: View {
   @Bindable var store: WorkspaceStore
   @Bindable var setupAssistant: SetupAssistantModel
@@ -1645,12 +1701,7 @@ struct LiveConversation: View {
   @Namespace private var sourceZoom
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(\.beforeOriginalPresentation) private var beforeOriginalPresentation
-  private var rows: [ChatTimelineRow] {
-    store.conversationTimelineRows.filter { row in
-      guard case .replying(let runID) = row.content, row.partialText?.isEmpty ?? true else { return true }
-      return !store.showsSentReplyStatus(for: runID)
-    }
-  }
+  private var rows: [ChatTimelineRow] { store.conversationTimelineRows }
   var body: some View {
     // Read presentation state in this view's body, before the deferred reader
     // and inset builders, so native scroll callbacks invalidate its shelf.
@@ -1697,21 +1748,23 @@ struct LiveConversation: View {
         store.prepareReply(messageID: messageID, owner: owner)
       }
     }
-    VStack(spacing: 12) {
+    VStack(spacing: 6) {
     if let date = timeGroup {
       Text(date, format: .dateTime.year().month().day().hour().minute())
         .font(.caption2).foregroundStyle(.secondary).frame(maxWidth: .infinity)
         .padding(.vertical, 6).accessibilityIdentifier("chat-time-group-" + row.id)
     }
-    ChatSelectableRow(selecting: selecting && row.message != nil, selected: selectedMessages.contains(row.message?.id ?? ""), summary: (row.fromUser ? "You. " : row.message.map { store.messageAuthor($0) + ". " } ?? "Agent. ") + String((row.message.map(ChatMessageShare.text) ?? "Message").prefix(200)), toggle: {
+    ChatSelectableRow(selecting: selecting && row.message != nil, selected: selectedMessages.contains(row.message?.id ?? ""), summary: selecting ? (row.fromUser ? "You. " : row.message.map { store.messageAuthor($0) + ". " } ?? "Agent. ") + String((row.message.map(ChatMessageShare.text) ?? "Message").prefix(200)) : "", toggle: {
       guard let message = row.message else { return }
       if !selectedMessages.insert(message.id).inserted { selectedMessages.remove(message.id) }
     }) {
-    ChatTimestampReveal(timestamp: row.timestamp, active: isActive && !selecting,
-      context: (replyOwner?.storageKey ?? "") + "|" + (row.message?.id ?? row.id), onReply: onQuote) {
+    // The pager owns hit testing. Keep the row gesture mounted across tabs;
+    // tracker.active still gates the reply callback after a page change.
+    ChatTimestampReveal(timestamp: row.timestamp, active: !selecting,
+      context: (presentationOwner ?? "") + "|" + (row.message?.id ?? row.id), onReply: onQuote) {
     Group {
     if !row.fromUser {
-      LiveAssistantBubble(store: store, message: row.message, partialText: row.partialText, failure: row.failure,
+      LiveAssistantBubble(store: store, isActive: isActive, message: row.message, partialText: row.partialText, failure: row.failure,
         runID: String(row.id.dropFirst(row.id.hasPrefix("run:") ? 4 : 0)),
         onSource: { reference in
           beforeOriginalPresentation()
@@ -1767,7 +1820,7 @@ struct LiveConversation: View {
     }
     }
     }
-    }.id(row.id)
+    }
   }
   private func conversationList(_ proxy: ScrollViewProxy, displayRows: [ChatTimelineRow], replyOwner: WorkspaceIdentity?, timeGroups: [String: Date]) -> some View {
     let tools = ChatTimeline.toolActivity(rows: displayRows, runs: store.conversationToolRuns)
@@ -1792,16 +1845,20 @@ struct LiveConversation: View {
             }
           }.frame(maxWidth: .infinity, minHeight: 44).disabled(store.loadingMessages)
         }
-        ForEach(displayRows) { row in
-          conversationRow(row, timeGroup: timeGroups[row.id], replyOwner: replyOwner, proxy: proxy)
-          if let activity = tools.byRow[row.id], !activity.isEmpty {
-            // UIKit's message context menu owns its List cell. Keep the tool
-            // editor's native selection menu in a separate cell.
-            VStack(alignment: .leading, spacing: 12) {
-              ForEach(activity) { entry in
-                ChatRunToolCards(activity: entry, store: store)
-              }
-            }.id("tool-activity:" + row.id)
+        ForEach(ChatListCell.cells(displayRows, tools: tools)) { cell in
+          VStack(alignment: .leading, spacing: 0) {
+            switch cell {
+            case .bubble(let row):
+              let input = ChatRowInput(row: row, date: timeGroups[row.id], owner: replyOwner,
+                conversation: store.conversationPresentationKey, selecting: selecting,
+                selected: selectedMessages.contains(row.message?.id ?? ""),
+                animating: row.message == nil && isActive)
+              WorkspaceRow(value: input, session: store.writingSessionID) {
+                conversationRow(row, timeGroup: input.date, replyOwner: replyOwner, proxy: proxy)
+              }.equatable()
+            case .activity(_, let actions):
+              ForEach(actions) { entry in ChatRunToolCards(activity: entry, store: store) }
+            }
           }
         }
         ForEach(tools.unplaced) { entry in
@@ -1817,7 +1874,7 @@ struct LiveConversation: View {
           EarlierToolActivity(history: history, store: store)
         }
         SetupAssistantConversation(store:store,model:setupAssistant)
-        if isActive, store.selectedConversationAgentID == "tormie", !setupAssistant.active,
+        if store.onboarding.isActive, isActive, store.selectedConversationAgentID == "tormie", !setupAssistant.active,
           !selecting, !store.conversationComposerBusy, !store.savingMessage,
           store.messageDraft.isEmpty, store.references.isEmpty, store.chatMedia.isEmpty,
           store.conversationPendingMessages.isEmpty, store.conversationActiveRuns.isEmpty,
@@ -1837,9 +1894,9 @@ struct LiveConversation: View {
           Text("\(store.selectedConversationAgentName) can’t reply right now. Your messages are still saved.")
             .font(.footnote).foregroundStyle(.secondary)
         }
-      }.listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 14, trailing: 16))
+      }.listRowInsets(EdgeInsets(top: 0, leading: 12, bottom: 8, trailing: 12))
         .listRowSeparator(.hidden).listRowBackground(Color.clear)
-      Color.clear.frame(height: 16).id("bottom")
+      Color.clear.frame(height: 2).id("bottom")
         .background(ConversationScrollBridge(control: nativeScroll,
           onGeometry: { metrics in
             let old = tracker.viewport
@@ -1861,7 +1918,14 @@ struct LiveConversation: View {
     var localCalendar = calendar
     localCalendar.timeZone = timeZone
     let timeGroups = groupCache.groups(displayRows, calendar: localCalendar)
-    return conversationList(proxy, displayRows: displayRows, replyOwner: replyOwner, timeGroups: timeGroups)
+    // Switching tabs should move the mounted list, not republish its data.
+    // Only the guide and in-flight replies change their content on activation.
+    let input = ConversationListInput(conversation: store.conversationPresentationKey,
+      rows: displayRows, timeGroups: timeGroups, selection: selectedMessages, selecting: selecting,
+      foregroundContent: isActive && (store.onboarding.isActive || displayRows.contains { $0.message == nil }))
+    return WorkspaceRow(value: input, session: store.writingSessionID) {
+      conversationList(proxy, displayRows: displayRows, replyOwner: replyOwner, timeGroups: timeGroups)
+    }.equatable()
     .listStyle(.plain).listRowSpacing(0).buttonStyle(.plain)
     .environment(\.defaultMinListRowHeight, 0)
     .scrollContentBackground(.hidden)
@@ -1893,7 +1957,7 @@ struct LiveConversation: View {
       tracker.active = active
       if active { settleViewport(proxy) }
       if !active {
-        store.selectingMessages = false; selectedMessages = []
+        if store.selectingMessages { store.selectingMessages = false; selectedMessages = [] }
         cancelSettlement()
         tracker.policy.userPhase(scrolling: false)
         following = tracker.policy.mayFollow
@@ -1930,7 +1994,7 @@ struct LiveConversation: View {
       if new > old, tracker.active { resumeFollowing(proxy) }
     }
     .safeAreaInset(edge: .bottom, spacing: 0) {
-      if showsLatest && !rows.isEmpty && !selecting {
+      if showsLatest && !displayRows.isEmpty && !selecting {
         HStack {
           Spacer()
           Button {
@@ -2025,7 +2089,7 @@ struct LiveConversation: View {
     settleViewport(proxy)
   }
   private func settleViewport(_ proxy: ScrollViewProxy) {
-    guard tracker.active, tracker.policy.mayFollow, !rows.isEmpty else { return }
+    guard tracker.active, tracker.policy.mayFollow else { return }
     cancelSettlement()
     let revision = tracker.interactionRevision
     tracker.settlement = Task { @MainActor in
@@ -2113,17 +2177,14 @@ struct ChatMessageSurface<Content: View>: View {
   @ViewBuilder var content: () -> Content
   var body: some View {
     HStack(alignment: .bottom, spacing: 0) {
-      if fromUser { Spacer(minLength: 38) }
-      VStack(alignment: .leading, spacing: 10, content: content)
-        .padding(readingWidth ? 16 : 14)
+      if fromUser { Spacer(minLength: 48) }
+      VStack(alignment: .leading, spacing: 6, content: content)
+        .padding(.horizontal, 13).padding(.vertical, readingWidth ? 11 : 9)
         .frame(maxWidth: readingWidth ? 680 : nil, alignment: .leading)
         .foregroundStyle(liveInk)
-        .background(fromUser ? userMessageSurface : livePaper,
-          in: RoundedRectangle(cornerRadius: 20))
-        .overlay {
-          RoundedRectangle(cornerRadius: 20).strokeBorder(liveGreen.opacity(fromUser ? 0.1 : 0.12), lineWidth: 0.5)
-        }
-      if !fromUser { Spacer(minLength: readingWidth ? 0 : 22) }
+        .background(fromUser ? userMessageSurface : incomingMessageSurface,
+          in: RoundedRectangle(cornerRadius: 19, style: .continuous))
+      if !fromUser { Spacer(minLength: readingWidth ? 12 : 44) }
     }.accessibilityElement(children: .contain)
   }
 }
@@ -2199,11 +2260,13 @@ struct LiveMessageBubble: View {
   var body: some View {
     VStack(alignment: .trailing, spacing: 0) {
       ChatMessageSurface(fromUser: fromUser) { bubbleContent }
-      // Apple Messages keeps delivery state under the bubble rather than inside it,
-      // so the bubble hugs its words and the state reads as its own line.
-      if fromUser, let state = store.sentReplyState(message) { replyStatus(state) }
+      if fromUser, let state = store.sentReplyState(message),
+        state == .attention || (state == .working && !store.hasLiveReply(for: message)) {
+        replyStatus(state)
+      }
     }.modifier(ChatMessageActions(message: message, reactionsAvailable: store.config?.capabilities.messageReactions == true,
       onQuote: onQuote, onSelect: onSelect, onReact: onReact, onSource: onSource, assistantName: store.messageAuthor(message),
+      onShowReply: replyDestination, quickReaction: store.quickReaction(for: message),
       shareOwner: store.identity, shareEpoch: store.connectionOwnerEpoch,
       shareIsCurrent: { owner, epoch in store.identity == owner && store.connectionOwnerEpoch == epoch }))
       .alert(replyIssueTitle, isPresented: $showReplyIssue) {
@@ -2218,6 +2281,10 @@ struct LiveMessageBubble: View {
         }
         Button("Done", role: .cancel) {}
       } message: { Text(store.sentReplyIssue(message) ?? "Check this reply in the conversation.") }
+  }
+  private var replyDestination: (() -> Void)? {
+    guard let id = store.sentReplyResult(message), let onShowReply else { return nil }
+    return { onShowReply(id) }
   }
   private var replyIssueTitle: String {
     switch store.sentReplyRunStatus(message) {
@@ -2234,7 +2301,9 @@ struct LiveMessageBubble: View {
         ChatReplyText.quoting(id: $0.messageId, text: $0.quote, draft: message.text, author: $0.author ?? ($0.role == "user" ? "You" : "Agent"))
       } ?? message.text, onOpenQuote: onOpenQuote)
     } else {
-      Text(store.messageAuthor(message)).font(.caption.weight(.medium)).foregroundStyle(liveReadingAnnotation)
+      if store.messageAuthor(message) != "Tormie" {
+        Text(store.messageAuthor(message)).font(.caption.weight(.medium)).foregroundStyle(liveReadingAnnotation)
+      }
       AssistantMarkdown(text: message.text, sources: message.inlineCitationSources,
         allowsTextSelection: false, onSource: onSource)
     }
@@ -2262,8 +2331,6 @@ struct LiveMessageBubble: View {
       Spacer(minLength: 0)
       if state == .attention {
         replyStatusButton(state) { showReplyIssue = true }
-      } else if state == .ready, let id = store.sentReplyResult(message), let onShowReply {
-        replyStatusButton(state) { onShowReply(id) }
       } else if store.canStopSentReply(message) {
         replyStatusButton(state, label: "Reply in progress") { showReplyIssue = true }
       } else {
@@ -2293,6 +2360,7 @@ private struct OptionalAccessibilityLabel: ViewModifier {
 
 private struct LiveAssistantBubble: View {
   @Bindable var store: WorkspaceStore
+  let isActive: Bool
   var message: ServiceMessage?
   let partialText: String?
   let failure: String?
@@ -2303,14 +2371,19 @@ private struct LiveAssistantBubble: View {
   var onReact: (() -> Void)? = nil
   @Environment(\.beforeOriginalPresentation) private var beforeOriginalPresentation
   @State private var noteEditReview: NoteEditReviewPresentation?
+  @State private var stopTrigger: ServiceMessage?
   var body: some View {
     let text = message?.text ?? partialText ?? ""
     let readingWidth = text.prefix(241).count > 240 || text.contains(where: \.isNewline)
     ChatMessageSurface(fromUser: false, readingWidth: readingWidth) {
-      Text(message.map(store.messageAuthor) ?? store.runAuthor(runID)).font(.caption.weight(.medium)).foregroundStyle(liveReadingAnnotation)
-      // Keep this exact renderer path from the empty run through completion.
-      AssistantMarkdown(text: text, sources: message?.inlineCitationSources ?? [],
-        allowsTextSelection: false, fillsWidth: readingWidth, onSource: onSource)
+      let author = message.map(store.messageAuthor) ?? store.runAuthor(runID)
+      if author != "Tormie" || store.selectedConversationAgentID != "tormie" {
+        Text(author).font(.caption.weight(.semibold)).foregroundStyle(liveGreen)
+      }
+      if !text.isEmpty {
+        AssistantMarkdown(text: text, sources: message?.inlineCitationSources ?? [],
+          allowsTextSelection: false, fillsWidth: readingWidth, onSource: onSource)
+      }
       if let message {
         if store.canReviewNoteEdit(message) {
           Button("Review note update", systemImage: "square.and.pencil") {
@@ -2332,27 +2405,68 @@ private struct LiveAssistantBubble: View {
               .font(.footnote.weight(.semibold)).foregroundStyle(liveGreen).frame(minHeight: 44)
           }
         } else {
-        HStack(spacing: 8) {
           if store.conversationToolRuns[runID]?.status == "awaiting_approval" {
-            ReplyStateGlyph(state: .attention).accessibilityLabel("Waiting for permission")
-          } else if store.conversationActiveRuns.contains(runID) {
-            ReplyStateGlyph(state: .working)
+            Label("Waiting for permission", systemImage: "hand.raised").font(.footnote)
+          } else if store.activeRuns.contains(runID) {
+            HStack(spacing: 8) {
+              if text.isEmpty { ChatTypingDots(author: author, active: isActive) }
+              if let trigger = store.stoppableReplyTrigger(runID) {
+                Button { stopTrigger = trigger } label: {
+                  Image(systemName: "stop.circle").font(.title3).foregroundStyle(liveGreen)
+                    .frame(width: 44, height: 44).contentShape(Rectangle())
+                }.buttonStyle(.plain).accessibilityLabel("Stop reply")
+              }
+            }
           } else {
-            Button {
-              Task { await store.refresh() }
-            } label: {
-              ReplyStateGlyph(state: .attention).frame(width: 44, height: 44)
-            }.accessibilityLabel("Check reply")
+            Button { Task { await store.refresh() } } label: {
+              Label("Check reply", systemImage: "arrow.clockwise").font(.footnote).frame(minHeight: 44)
+            }
           }
-        }.frame(minHeight: 44)
         }
       }
     }.modifier(ChatMessageActions(message: message, reactionsAvailable: store.config?.capabilities.messageReactions == true,
       onQuote: onQuote, onSelect: onSelect, onReact: onReact, onSource: onSource, assistantName: message.map(store.messageAuthor) ?? store.runAuthor(runID),
+      quickReaction: message.flatMap { store.quickReaction(for: $0) },
       shareOwner: store.identity, shareEpoch: store.connectionOwnerEpoch,
       shareIsCurrent: { owner, epoch in store.identity == owner && store.connectionOwnerEpoch == epoch }))
+      .confirmationDialog("Stop reply?", isPresented: Binding(
+        get: { stopTrigger != nil }, set: { if !$0 { stopTrigger = nil } }
+      ), presenting: stopTrigger) { trigger in
+        Button("Stop reply", role: .destructive) {
+          guard store.sentReplyRun(trigger) == runID else { return }
+          Task { await store.changeSentReply(trigger, retry: false) }
+        }
+      }
       .sheet(item: $noteEditReview) { review in
         LiveNoteEditReview(store: store, presentation: review)
       }
+  }
+}
+
+// Animate just the small reply view. No display tick changes the conversation.
+private struct ChatTypingDots: View {
+  let author: String
+  let active: Bool
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @Environment(\.scenePhase) private var scenePhase
+  var body: some View {
+    let label = author + " is replying"
+    Group {
+      if reduceMotion || scenePhase != .active || !active {
+        Text(label).font(.footnote).foregroundStyle(liveReadingAnnotation)
+      } else {
+        TimelineView(.animation(minimumInterval: 1.0 / 30)) { tick in
+          let phase = tick.date.timeIntervalSinceReferenceDate * 5.6
+          HStack(spacing: 4) {
+            ForEach(0..<3, id: \.self) { index in
+              let lift = max(0, sin(phase - Double(index) * 0.85))
+              Circle().fill(liveGreen).frame(width: 6, height: 6)
+                .opacity(0.42 + 0.58 * lift).offset(y: -3 * lift)
+            }
+          }.frame(height: 21)
+        }
+      }
+    }.accessibilityElement(children: .ignore).accessibilityLabel(label)
+      .accessibilityIdentifier("chat-replying")
   }
 }

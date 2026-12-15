@@ -64,6 +64,12 @@ import Foundation
     let noParent = ServiceRun(id: "orphan", status: "awaiting_approval", toolRequests: [approval])
     let current = rows([first, second, answer], active: ["a"])
     let tools = ChatTimeline.toolActivity(rows: current, runs: ["history": history, "a": awaiting, "orphan": noParent])
+    let cells = ChatListCell.cells(current, tools: tools)
+    check(cells.map(\.id) == current.flatMap { row in
+      tools.byRow[row.id] == nil ? [row.id] : [row.id, "tool-activity:" + row.id]
+    }, "Each tool editor follows its message in a separately identified cell")
+    check(ChatListCell.cells(waiting, tools: .init()).map(\.id) == ChatListCell.cells(finished, tools: .init()).map(\.id),
+      "Typing, streaming, and completed messages keep the same list identity")
     check(tools.byRow[answer.id]?.first?.requests.map(\.id) == ["search"], "Historical searches belong to their exact assistant reply")
     check(tools.byRow["run:a"]?.first?.requests.first?.needsApproval == true, "An approval stays with the active Agent turn")
     check(tools.unplaced.map(\.id) == ["orphan"], "An unplaced approval remains reachable")
