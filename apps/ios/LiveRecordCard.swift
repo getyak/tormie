@@ -3,6 +3,36 @@ import UIKit
 
 private let recordMetadataInk = Color.secondary
 
+private struct NoteCardSurface: ViewModifier {
+  @Environment(\.colorScheme) private var scheme
+  @Environment(\.colorSchemeContrast) private var contrast
+
+  func body(content: Content) -> some View {
+    let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
+    let dark = scheme == .dark
+    let outline = contrast == .increased ? 0.24 : (dark ? 0.12 : 0.06)
+    content
+      .background(Color(uiColor: dark ? .secondarySystemBackground : .systemBackground), in: shape)
+      .overlay {
+        shape.strokeBorder((dark ? Color.white : .black).opacity(outline), lineWidth: 0.5)
+          .allowsHitTesting(false)
+      }
+      .contentShape(shape)
+  }
+}
+
+extension View {
+  func noteCardSurface() -> some View { modifier(NoteCardSurface()) }
+
+  // List reads these traits from its direct child. Keep them outside the
+  // equatable content, alongside swipe actions, even when the card is cached.
+  func noteCardListRow() -> some View {
+    listRowInsets(EdgeInsets(top: 3, leading: 14, bottom: 3, trailing: 14))
+      .listRowSeparator(.hidden)
+      .listRowBackground(Color.clear)
+  }
+}
+
 struct RecordPlaceLabel: View {
   let label: String
 
@@ -52,7 +82,6 @@ struct LiveRecordRow: View {
   @Environment(\.timeZone) private var timeZone
   @Environment(\.locale) private var locale
   @Environment(\.calendar) private var calendar
-  @Environment(\.colorScheme) private var colorScheme
   @Environment(\.sharedVoiceJobsEnabled) private var sharedJobs
   private var record: ServiceRecord { item.record }
   private var previewLines: Int? { showsFullText || expanded ? nil : item.previewLines }
@@ -134,8 +163,7 @@ struct LiveRecordRow: View {
     }.foregroundStyle(.primary).padding(.horizontal, 16).padding(.top, showsFullText ? 8 : 0)
       .padding(.bottom, disclosureEndsCard ? 0 : (audioAsset == nil ? 12 : 6))
       .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-      .background(Color(colorScheme == .dark ? .secondarySystemBackground : .systemBackground), in: RoundedRectangle(cornerRadius: 16))
-      .contentShape(RoundedRectangle(cornerRadius: 16))
+      .noteCardSurface()
       // Card chrome that carries no control of its own opens the note too;
       // child buttons, links and the text gesture keep their own handling.
       .onTapGesture { if localActions == nil { focus() } }

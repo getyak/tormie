@@ -3548,7 +3548,36 @@ import XCTest
     }
   }
 
-  func test60MemoReadingAndCaptureBar() {
+  // Sample the empty leading padding of the mounted card. A cached view can
+  // keep the right accessibility frame while a default List cell hides the canvas.
+  private func assertNoteCardSurface(_ card: XCUIElement, dark: Bool) throws {
+    let frame = card.frame
+    let screen = try XCTUnwrap(app.screenshot().image.cgImage)
+    let scale = CGFloat(screen.width) / app.frame.width
+    let x = Int(((frame.minX - app.frame.minX) * scale).rounded())
+    let y = Int(((frame.minY - app.frame.minY + 24) * scale).rounded())
+    let radius = Int(6 * scale)
+    let strip = try XCTUnwrap(screen.cropping(to: CGRect(x: x - radius, y: y, width: 2 * radius, height: 1)))
+    guard strip.width == 2 * radius, radius > 2 else { return XCTFail("Card edge is offscreen") }
+    let context = try XCTUnwrap(CGContext(data: nil, width: strip.width, height: 1, bitsPerComponent: 8,
+      bytesPerRow: 0, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue))
+    context.draw(strip, in: CGRect(x: 0, y: 0, width: strip.width, height: 1))
+    let bytes = try withExtendedLifetime(context) {
+      let pointer = try XCTUnwrap(context.data).assumingMemoryBound(to: UInt8.self)
+      return UnsafeBufferPointer(start: pointer, count: strip.width).map(Int.init)
+    }
+    let gutter = bytes[0], fill = bytes[strip.width - 1]
+    XCTAssertGreaterThan(fill - gutter, 5, "The page must be visible between the rounded cards")
+    // The half-point stroke can cover different pixels at 2x and 3x.
+    let edge = bytes[(radius - 1)...(radius + 2)]
+    if dark {
+      XCTAssertGreaterThan(try XCTUnwrap(edge.max()), fill + 5, "Missing dark-mode outline")
+    } else {
+      XCTAssertLessThan(try XCTUnwrap(edge.min()), gutter - 1, "Missing light-mode outline")
+    }
+  }
+
+  func test60MemoReadingAndCaptureBar() throws {
     control("memo-reading", [:])
     let id = "61700000-0000-4000-8000-000000000001"
     let expand = app.buttons["record-expand-" + id]
@@ -3572,6 +3601,9 @@ import XCTest
     let card = list.descendants(matching: .any)["record-card-" + id].firstMatch
     let date = card.descendants(matching: .any)["record-timestamp-" + id].firstMatch
     XCTAssertTrue(date.isHittable)
+    XCTAssertEqual(card.frame.minX - list.frame.minX, 14, accuracy: 0.5)
+    XCTAssertEqual(list.frame.maxX - card.frame.maxX, 14, accuracy: 0.5)
+    try assertNoteCardSurface(card, dark: false)
     XCTAssertFalse(app.staticTexts["records-day-heading"].exists)
     let gap = card.frame.minY - search.frame.maxY
     XCTAssertGreaterThanOrEqual(gap, -1)
@@ -3593,6 +3625,8 @@ import XCTest
 
     launch(dark: true, accessibility: true, requireFirstFixture: false, resetCaptureShortcuts: true)
     assertCaptureDock()
+    XCTAssertTrue(card.waitForExistence(timeout: 10))
+    try assertNoteCardSurface(card, dark: true)
     snapshot("memo-dark-large-text")
     app.terminate()
 

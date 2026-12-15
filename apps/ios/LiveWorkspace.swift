@@ -1294,6 +1294,14 @@ struct LiveRecords: View {
             session: store.writingSessionID) {
             recordRow(item, owner: owner, isLocal: pending, localNotes: localNotes, replySummary: replyIndex[item.id])
           }.equatable()
+          .noteCardListRow()
+          .swipeActions(edge: .leading, allowsFullSwipe: true) {
+            if !pending {
+              Button { onReference(item.record) } label: {
+                Label("Reference", systemImage: "quote.bubble")
+              }.tint(liveGreen).accessibilityIdentifier("record-reference-" + item.id)
+            }
+          }
         }
         if scope.selectedTag != nil, scope.snapshot.isEmpty, !scope.loading {
           Text(scope.cachedOnly ? "No cached records match this tag and search." : "No records match this tag and search.")
@@ -1409,15 +1417,6 @@ struct LiveRecords: View {
         if scope.selectedTag == nil { returnRecordID = item.id }
         selectTag(tag)
       })
-      .listRowInsets(EdgeInsets(top: 3, leading: 14, bottom: 3, trailing: 14))
-      .listRowSeparator(.hidden).listRowBackground(Color.clear)
-      .swipeActions(edge: .leading, allowsFullSwipe: true) {
-        if !isLocal {
-          Button { onReference(item.record) } label: {
-            Label("Reference", systemImage: "quote.bubble")
-          }.tint(liveGreen).accessibilityIdentifier("record-reference-" + item.id)
-        }
-      }
   }
   private func localActions(for item: RecordCardItem, native: [QueuedCapture]) -> LocalRecordActions? {
     guard let id = UUID(uuidString: item.id) else { return nil }
@@ -1581,9 +1580,8 @@ private struct PendingRecordSection: View {
           }.padding(14).frame(maxWidth: .infinity, alignment: .leading)
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("pending-record-" + capture.id.uuidString.lowercased())
-            .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 16))
-            .listRowInsets(EdgeInsets(top: 3, leading: 14, bottom: 3, trailing: 14))
-            .listRowSeparator(.hidden).listRowBackground(Color.clear)
+            .noteCardSurface()
+            .noteCardListRow()
         }
       } header: { Text("On this device").font(.caption).textCase(nil) }
     }

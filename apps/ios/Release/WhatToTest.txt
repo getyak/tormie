@@ -1,8 +1,7 @@
-Tormie — Chat and Notes
+Tormie — Notes cards
 
-• Send a message in Chat. Look for three dots while you wait and watch the reply appear in the same bubble. Try switching between Notes and Chat during a reply.
-• Hold a message to react, quote it or copy its text. Try a multiline draft, an attachment and “Type or hold to talk.”
-• Pull down at the top of Notes when the list is up to date, then try again after adding a note on another device. Check that your reading position stays steady.
-• Try expanding a long note, playing a voice recording and adding a portrait photo to a draft.
+• Open Notes in light and dark mode. Each note should have a distinct rounded edge, with a narrow gap between notes and no full-width row separators.
+• Pull down to refresh, switch to Chat and return. Check that the card edges and spacing stay consistent.
+• Expand a long note, play a voice recording and swipe right on a saved note to reference it. Try a tag filter and check that notes still use the same layout.
 
-Please report your device, the steps and any pause or unexpected jump. Keep private content out of screenshots.
+If a card loses its outline, please tell us your device, appearance setting and the steps that led to it. Keep private content out of screenshots.
