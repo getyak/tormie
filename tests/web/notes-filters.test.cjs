@@ -440,8 +440,9 @@ test('touch drawer calendar applies a local day and dismisses navigation',async 
  const {page,reads}=await notes(t,{width:390,height:844,hasTouch:true});
  await page.locator('#sidebar-toggle').tap();
  const day=page.locator('.month-grid button').first();
- await day.waitFor();
- assert.ok((await day.boundingBox()).height>=32);
+ // The initial counts response replaces the grid. Exercise the fallback after it settles.
+ await page.locator('.month-meta span').filter({hasText:'Counts unavailable'}).waitFor();
+ assert.ok(await day.evaluate(button=>button.getBoundingClientRect().height)>=32);
  await day.tap();
  await page.waitForFunction(()=>document.querySelector('.shell').dataset.sidebarState==='closed');
  await page.waitForFunction(()=>document.querySelector('.month-grid [aria-pressed=true]'));
