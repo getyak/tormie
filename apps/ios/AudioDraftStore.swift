@@ -10,9 +10,10 @@ struct AudioDraft: Codable, Identifiable, Sendable {
   var linkedRecordID: String?
   var transcript: String? = nil
   var reviewedTranscript: String? = nil
+  var manuallyEdited: Bool? = nil
 
   func allowsAutomaticTranscription(freshRecordingID: UUID?) -> Bool {
-    id == freshRecordingID && phase == "ready" && pendingCapture == nil && reviewedTranscript == nil
+    id == freshRecordingID && phase == "ready" && pendingCapture == nil && reviewedTranscript == nil && manuallyEdited != true
   }
 }
 enum AudioDraftError: LocalizedError {
@@ -97,15 +98,18 @@ struct AudioDraftStore: Sendable {
     let url = try audioURL(identity: identity, draft: draft)
     if FileManager.default.fileExists(atPath: url.path) { try FileManager.default.removeItem(at: url) }
   }
-  func keepReviewedTranscript(identity: WorkspaceIdentity, id: UUID, text: String) throws {
+  @discardableResult func keepReviewedTranscript(identity: WorkspaceIdentity, id: UUID, text: String) throws -> AudioDraft {
     var draft = try load(identity: identity, id: id)
     guard ["ready", "recording"].contains(draft.phase), draft.pendingCapture == nil, draft.linkedRecordID == nil,
       text.utf8.count <= 256_000 else { throw AudioDraftError.pendingMismatch }
     let url = try audioURL(identity: identity, draft: draft)
     guard (try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0) > 0 else { throw AudioDraftError.missingAudio }
     draft.phase = "ready"
+    draft.transcript = nil
+    draft.manuallyEdited = true
     draft.reviewedTranscript = text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : text
     try write(draft)
+    return draft
   }
   func finish(identity: WorkspaceIdentity, id: UUID) throws {
     var draft = try load(identity: identity, id: id)

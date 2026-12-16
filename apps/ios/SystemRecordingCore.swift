@@ -84,6 +84,14 @@ struct SystemRecordingDraft: Codable, Identifiable, Sendable {
   let timezone: String
   var phase: String
   var voice: SystemVoiceCapture?
+  // The provisional stream belongs to this local draft, never to the upload.
+  var preview: String? = nil
+
+  mutating func review(_ words: String, duration: Double) {
+    let text = words.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : words
+    voice = SystemVoiceCapture(duration: duration, onDeviceText: text, transcribe: false, reviewed: true)
+    preview = nil
+  }
 }
 struct SystemRecordingDraftStore: Sendable {
   var root = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Tormie-System-Recordings")

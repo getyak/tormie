@@ -58,6 +58,22 @@ import Foundation
     check(
       try reopened.recoverable(identity: otherUser).isEmpty && Data(contentsOf: legacy) == bytes,
       "Unbound legacy audio is left untouched and never assigned to a signed-in account")
+    let newDraft = try drafts.begin(identity: owner)
+    let newURL = try drafts.audioURL(identity: owner, draft: newDraft)
+    try bytes.write(to: newURL)
+    try drafts.finish(identity: owner, id: newDraft.id)
+    try drafts.keepTranscript(identity: owner, id: newDraft.id, text: "Temporary preview")
+    try drafts.keepReviewedTranscript(identity: owner, id: newDraft.id, text: "**Corrected**")
+    let edited = try reopened.load(identity: owner, id: newDraft.id)
+    check(edited.reviewedTranscript == "**Corrected**" && edited.transcript == nil,
+      "Inline corrections replace the provisional text on this draft")
+    try drafts.keepReviewedTranscript(identity: owner, id: newDraft.id, text: "")
+    let cleared = try reopened.load(identity: owner, id: newDraft.id)
+    check(cleared.reviewedTranscript == nil && cleared.transcript == nil &&
+      !cleared.allowsAutomaticTranscription(freshRecordingID: newDraft.id),
+      "Clearing text preserves the original without scheduling replacement words")
+    check(try Data(contentsOf: newURL) == bytes, "Editing leaves the original audio intact")
+    try drafts.discard(identity: owner, id: newDraft.id)
     let interrupted = try drafts.begin(identity: owner)
     try bytes.write(to: drafts.audioURL(identity: owner, draft: interrupted))
     check(

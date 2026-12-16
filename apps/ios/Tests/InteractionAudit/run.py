@@ -207,13 +207,14 @@ def prepare(root, revision, phase, *, product04=False):
           }.disabled(!canAppend""", 1)
         if name == 'SystemRecordingViews.swift':
             # Seed the real local journal without depending on the simulator microphone.
-            text = text.replace('        recording.reloadDrafts()\n', """        if ProcessInfo.processInfo.environment["TORMIE_QA_RECORDING_DRAFT"] == "1",
+            text = text.replace('        recording.reloadDrafts()\n', """        if ProcessInfo.processInfo.environment["TORMIE_QA_RECORDING_DRAFT"] == "1", sessionID == nil,
           let context = try? SystemCaptureJournal.live().currentContext() {
           do {
             let storage = SystemRecordingDraftStore()
-            let draft = try storage.begin(account: context.account)
+            var draft = try storage.begin(account: context.account)
+            draft.preview = "明天上午去看展。回来的路上，记得去街角的书店取书。\\n\\n下午三点，和小林聊聊新项目的第一版。"
             try QAMetrics.writeOfflineVoiceFixture(to: storage.audioURL(draft))
-            try storage.ready(draft, voice: .init(duration: 6, onDeviceText: "SYNTHETIC draft transcript.", transcribe: false))
+            try storage.ready(draft)
             recording.reloadDrafts()
             recording.openDraft(draft)
             sessionID = draft.id
@@ -479,6 +480,8 @@ def run(args):
         'testProduct23SwipedReferenceUsesGrantedTodayAndSpaceContext',
         'testProduct24ReviewsEditsAndSavesOneNote',
     }
+    if only and set(only) <= {'test54RecordingReviewEditsAndDiscardsTheLocalDraft', 'test55RecordingReviewFinishesWhileEditing'}:
+        focused_fixture = True
     # Every child is registered immediately, before the next operation can fail.
     # ExitStack keeps its log open until cleanup has reaped that exact process.
     with contextlib.ExitStack() as cleanup:

@@ -332,7 +332,7 @@ import XCTest
     case captureRetry = "capture-retry"
   }
 
-  func launch(reduced: Bool = false, large: Bool = false, undo: Bool = false, voice: Bool = false, dark: Bool = false, accessibility: Bool = false, composerVoice: Bool = false, delayedVoice: Bool = false, requireFirstFixture: Bool = true, resetCaptureShortcuts: Bool = false, importPhoto: ImportedPhotoFixture? = nil, systemJournal: Bool = false, systemShareID: String? = nil, screenshotEvent: Bool = false, offlineRecorder: Bool = false, product04: Bool = false, observeLocalSharing: Bool = false, maximumText: Bool = false, reduceTransparency: Bool = false, waitForInitialRecordsLayout: Bool = false) {
+  func launch(reduced: Bool = false, large: Bool = false, undo: Bool = false, voice: Bool = false, dark: Bool = false, accessibility: Bool = false, composerVoice: Bool = false, delayedVoice: Bool = false, requireFirstFixture: Bool = true, resetCaptureShortcuts: Bool = false, importPhoto: ImportedPhotoFixture? = nil, systemJournal: Bool = false, systemShareID: String? = nil, screenshotEvent: Bool = false, offlineRecorder: Bool = false, recordingDraft: Bool = false, product04: Bool = false, observeLocalSharing: Bool = false, maximumText: Bool = false, reduceTransparency: Bool = false, waitForInitialRecordsLayout: Bool = false) {
     print("Audit harness phase: \(phase)")
     app.launchEnvironment = ["TORMIE_SERVICE_URL": config["origin"] as! String, "TORMIE_QA_AUTH": root + "/synthetic-auth.json", "TORMIE_QA_RUN": runName, "TORMIE_QA_REDUCE_MOTION": reduced ? "1" : "0", "TORMIE_QA_LARGE_TEXT": large ? "1" : "0", "TORMIE_QA_CAPTURE_UNDO": undo ? "1" : "0", "TORMIE_QA_VOICE_FOCUS": voice ? "1" : "0", "TORMIE_QA_DARK": dark ? "1" : "0", "TORMIE_QA_ACCESSIBILITY_TEXT": accessibility ? "1" : "0", "TORMIE_QA_CHAT_VOICE": composerVoice ? "1" : "0", "TORMIE_QA_CHAT_VOICE_DELAY": delayedVoice ? "1" : "0"]
     app.launchEnvironment["TORMIE_QA_RESET_CAPTURE_SHORTCUTS"] = resetCaptureShortcuts ? "1" : "0"
@@ -340,6 +340,7 @@ import XCTest
     app.launchEnvironment["TORMIE_QA_SYSTEM_JOURNAL"] = systemJournal ? "1" : "0"
     app.launchEnvironment["TORMIE_QA_SYSTEM_SHARE_ID"] = systemShareID
     app.launchEnvironment["TORMIE_QA_SCREENSHOT_EVENT"] = screenshotEvent ? "1" : "0"
+    app.launchEnvironment["TORMIE_QA_RECORDING_DRAFT"] = recordingDraft ? "1" : "0"
     app.launchEnvironment["TORMIE_QA_OFFLINE_RECORDER"] = offlineRecorder ? "1" : "0"
     app.launchEnvironment["TORMIE_QA_PRODUCT04"] = product04 ? "1" : "0"
     app.launchEnvironment["TORMIE_QA_OBSERVE_LOCAL_SHARING"] = observeLocalSharing ? "1" : "0"
@@ -4502,32 +4503,47 @@ import XCTest
   }
 
   func test54RecordingReviewEditsAndDiscardsTheLocalDraft() async throws {
-    app.launchEnvironment["TORMIE_QA_RECORDING_DRAFT"] = "1"
-    launch(requireFirstFixture: false, resetCaptureShortcuts: true, systemJournal: true)
+    launch(requireFirstFixture: false, resetCaptureShortcuts: true, systemJournal: true, recordingDraft: true)
     let voice = app.buttons["capture-direct-voice"]
     XCTAssertTrue(voice.waitForExistence(timeout: 8))
     voice.tap()
-    let transcript = app.staticTexts["recording-draft-transcript"]
-    XCTAssertTrue(transcript.waitForExistence(timeout: 8))
-    XCTAssertEqual(transcript.label, "SYNTHETIC draft transcript.")
-    let edit = app.buttons["recording-draft-edit-transcript"]
-    edit.tap()
-    let editor = app.textViews["Transcript text"]
-    XCTAssertTrue(editor.waitForExistence(timeout: 5))
-    editor.tap()
-    editor.typeText(" Corrected.")
-    app.buttons["Apply"].tap()
-    XCTAssertTrue(transcript.waitForExistence(timeout: 5))
-    XCTAssertTrue(transcript.label.contains("Corrected."))
+    let editor = app.textViews["recording-draft-text"]
+    XCTAssertTrue(editor.waitForExistence(timeout: 8))
+    XCTAssertTrue((editor.value as? String)?.contains("明天上午去看展") == true)
+    XCTAssertFalse(app.buttons["recording-draft-transcribe"].exists)
+    XCTAssertFalse(app.buttons["Save to Notes"].exists)
+    XCTAssertFalse(app.buttons["writing-bold"].exists)
+    snapshot("recording-review-preview")
+    app.buttons["recording-draft-edit-transcript"].tap()
+    let bold = app.buttons["writing-bold"]
+    XCTAssertTrue(bold.waitForExistence(timeout: 5))
+    for id in ["writing-italic", "writing-format", "writing-undo", "writing-redo", "writing-source-mode"] {
+      XCTAssertTrue(app.buttons[id].exists, id)
+    }
+    editor.typeText("\nFriday - ")
+    bold.tap()
+    editor.typeText("Design review")
+    XCTAssertTrue((editor.value as? String)?.contains("**Design review**") == true)
+    snapshot("recording-review-editing")
+    app.buttons["recording-draft-hide-keyboard"].tap()
+    XCTAssertTrue(bold.waitForNonExistence(timeout: 5))
+    XCTAssertTrue((editor.value as? String)?.contains("Friday") == true)
     snapshot("recording-review-transcript")
 
     let event = try XCTUnwrap(currentRunEvents().last { $0["event"] as? String == "recording-draft-fixture" })
     let path = try XCTUnwrap(event["url"] as? String)
     let id = try XCTUnwrap(event["id"] as? String)
     XCTAssertTrue(FileManager.default.fileExists(atPath: path))
+    let manifest = URL(fileURLWithPath: path).deletingPathExtension().appendingPathExtension("json")
+    let draft = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: manifest)) as? [String: Any])
+    let payload = try XCTUnwrap(draft["voice"] as? [String: Any])
+    XCTAssertTrue((payload["onDeviceText"] as? String)?.contains("**Design review**") == true)
+    XCTAssertEqual(payload["reviewed"] as? Bool, true)
+    XCTAssertNil(draft["preview"])
+    app.buttons["recording-draft-options"].tap()
     app.buttons["system-recording-discard"].tap()
     app.alerts.buttons["Discard recording"].tap()
-    XCTAssertTrue(app.navigationBars["Voice recording"].waitForNonExistence(timeout: 5))
+    XCTAssertTrue(editor.waitForNonExistence(timeout: 5))
     XCTAssertFalse(FileManager.default.fileExists(atPath: path))
 
     let auth = try XCTUnwrap(JSONSerialization.jsonObject(with:
@@ -4538,6 +4554,32 @@ import XCTest
     request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
     let (_, response) = try await URLSession.shared.data(for: request)
     XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 404)
+  }
+
+  func test55RecordingReviewFinishesWhileEditing() throws {
+    launch(large: true, dark: true, requireFirstFixture: false, resetCaptureShortcuts: true,
+      systemJournal: true, recordingDraft: true)
+    let voice = app.buttons["capture-direct-voice"]
+    XCTAssertTrue(voice.waitForExistence(timeout: 8))
+    voice.tap()
+    let editor = app.textViews["recording-draft-text"]
+    XCTAssertTrue(editor.waitForExistence(timeout: 8))
+    let event = try XCTUnwrap(currentRunEvents().last { $0["event"] as? String == "recording-draft-fixture" })
+    let audio = URL(fileURLWithPath: try XCTUnwrap(event["url"] as? String))
+    let original = try Data(contentsOf: audio)
+    snapshot("recording-review-dark")
+    editor.tap()
+    XCTAssertTrue(app.buttons["writing-bold"].waitForExistence(timeout: 5))
+    editor.typeText("Updated")
+    app.buttons["system-recording-save"].tap()
+    XCTAssertTrue(editor.waitForNonExistence(timeout: 8))
+    let manifest = audio.deletingPathExtension().appendingPathExtension("json")
+    let draft = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: manifest)) as? [String: Any])
+    let payload = try XCTUnwrap(draft["voice"] as? [String: Any])
+    XCTAssertEqual(draft["phase"] as? String, "staged")
+    XCTAssertTrue((payload["onDeviceText"] as? String)?.contains("Updated") == true)
+    XCTAssertEqual(payload["transcribe"] as? Bool, false)
+    XCTAssertEqual(try Data(contentsOf: audio), original)
   }
 
   func test52SavedPhotoStaysVisibleDuringEditAndPlaceIsOptionalInShare() {
