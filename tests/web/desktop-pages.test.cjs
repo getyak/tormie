@@ -61,6 +61,10 @@ test('Pages in Library keep HTML isolated, retain checked blocks and recover old
   await p.locator('.pg small').filter({hasText:'v2'}).waitFor({state:'attached'});
   await action('list');await item('Synthetic walk');
   assert.ok(await p.locator('[data-check]').isChecked());
+  await action('words');
+  await p.getByText(/Repeated words appear/).waitFor();
+  await p.getByRole('button',{name:'Back to space'}).click();
+  assert.ok(await p.locator('[data-check]').isChecked());
   await action('history');await item('v1');await action('rollback');
   assert.ok(!await p.locator('[data-check]').isChecked());
   await action('delete');await action('trash');await item('Synthetic walk');await action('restore');
@@ -115,6 +119,12 @@ test('Pages in Library keep HTML isolated, retain checked blocks and recover old
   assert.equal(await p.frameLocator('.space-art iframe').locator('script,img[src],meta[content^="0;"]').count(),0);
   await p.goto(origin+'/?view=space&id='+await pinned.getAttribute('data-space-id'));
   await p.locator('.pg > iframe').waitFor();
+  await action('words');
+  await p.getByText(/Repeated words appear/).waitFor();
+  assert.equal(await p.locator('.pg > iframe').count(),0);
+  await p.getByRole('button',{name:'Back to space'}).click();
+  await p.locator('.pg > iframe').waitFor();
+  assert.equal(await pinned.getAttribute('aria-current'),'page');
   await action('edit');
   await p.locator('.pg textarea').fill(reviewed);
   await action('save');

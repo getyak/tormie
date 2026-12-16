@@ -2,7 +2,9 @@ import { CARD_CONNECTION_ID } from './card-tool-routes.mjs';
 import { publicURL, WEB_CONNECTION_ID } from './web-search.mjs';
 
 export function confirmedEmptyNotes(input) {
-  if(input.note_research_scope)return input.scoped_notes_empty===true;
+  if(input.note_research_scope?.mode==='question'){
+    if(input.tool_state?.requests?.some(r=>r.status!=='complete'||r.result?.error))return false;
+  }else if(input.note_research_scope)return input.scoped_notes_empty===true;
   const searches=(input.tool_state?.requests||[]).filter(request=>request.connection_id===CARD_CONNECTION_ID &&
     ['tormie_notes_search','tormie_notes_list'].includes(request.tool) && request.status==='complete' && !request.result?.error);
   return searches.length>0 && searches.every(({result})=>result?.coverage?.exhaustive===true &&

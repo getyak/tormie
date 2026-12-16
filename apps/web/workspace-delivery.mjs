@@ -4,6 +4,11 @@ const QUEUE = 'workspace-delivery-v1';
 export const discussionReceiptKey = scope => 'conversation-scope-receipt:' + scope;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const localLocks = new Map();
+// Chat and the desktop sync loop share one device outbox. Reserve only the
+// exact foreground item while Chat commits and claims it. No permission or
+// message content crosses controllers, tabs or account generations.
+const foregroundClaims = new Map();
+const claimKey = (owner,id,key) => JSON.stringify([identityKey(owner),id,key]);
 const messageRetryDelays = [1000, 3000];
 const uuid = () => crypto.randomUUID();
 const fail = (code, message) => Object.assign(new Error(message), { code });
@@ -32,6 +37,8 @@ function checkConversationReceipt(item, result, owner) {
     throw fail('delivery_ack','The service did not confirm the selected conversation.');
   if(body.reply_to_message_id && message.reply_to_message_id!==body.reply_to_message_id)
     throw fail('delivery_ack','The service did not confirm the selected reply. Your original delivery is kept.');
+  if(body.reply_space_id && message.reply_to?.space_id!==body.reply_space_id)
+    throw fail('delivery_ack','The service did not confirm the selected Space. Your original delivery is kept.');
   if(body.card_handoff && message.card_handoff!==true)
     throw fail('delivery_ack','The service did not confirm the card reply in Main. Your original delivery is kept.');
   const card=body.card_context;
@@ -132,7 +139,7 @@ export function WorkspaceDelivery({ drafts, request, getIdentity, supportsTypedR
     if (messageOnly && (typeof given.text !== 'string' || !given.text.trim() || input.media?.length ||
         Object.keys(given).some(name => !['id','text','conversation_id','accept_while_replying'].includes(name))))
       throw fail('delivery_input', 'Send a text-only message without a reply quote or attachments.');
-    const allowed = kind === 'record' ? ['text','kind','assets','meta','captured_at','tags'] : ['text','sources','reply_to_message_id','card_handoff','conversation_id','card_context','context_revision','agent_id','request_ai','accept_while_replying','allow_reaction','analyze_images','analyze_card_images','image_tools','include_card_text_layers','note_research','note_research_scope','note_edit_target','note_create_review','context_timezone','dsh_interactive','writing_draft'];
+    const allowed = kind === 'record' ? ['text','kind','assets','meta','captured_at','tags','task_capture'] : ['text','sources','reply_to_message_id','reply_space_id','card_handoff','conversation_id','card_context','context_revision','agent_id','request_ai','accept_while_replying','chat_sequence','allow_reaction','analyze_images','analyze_card_images','image_tools','include_card_text_layers','note_research','note_research_session','start_note_research','note_research_scope','note_edit_target','note_create_review','context_timezone','dsh_interactive','writing_draft'];
     const body = Object.fromEntries(allowed.filter(name => given[name] !== undefined).map(name => [name, copy(given[name])]));
     body.id = given.id || input.id || uuid(); body.text ??= '';
     if (!UUID.test(body.id) || typeof body.text !== 'string') throw fail('delivery_input', 'This save needs original text and a valid identity.');
@@ -141,6 +148,8 @@ export function WorkspaceDelivery({ drafts, request, getIdentity, supportsTypedR
     if(body.writing_draft!==undefined && (!body.request_ai || !body.text.trim() ||
         typeof body.writing_draft!=='string' || !body.writing_draft.trim() || body.writing_draft.length>32000))
       throw fail('delivery_writing_draft','Send a question with your current writing draft.');
+    if(body.reply_space_id!==undefined && (!UUID.test(body.reply_space_id)||!body.reply_to_message_id))
+      throw fail('delivery_reply','Choose a Space from the selected message.');
     if(body.reply_to_message_id!==undefined){
       if(!UUID.test(body.reply_to_message_id))throw fail('delivery_reply','Choose an existing message to reply to.');
       if(!supportsTypedReplies())throw fail('typed_reply_unsupported','This service cannot save the selected reply. Your draft is kept.');
@@ -166,7 +175,7 @@ export function WorkspaceDelivery({ drafts, request, getIdentity, supportsTypedR
         body.analyze_images=false;delete body.analyze_card_images;delete body.image_tools;delete body.include_card_text_layers;body.allow_reaction=false;
       }
       body.request_ai ??= false;
-      if (!body.request_ai) {delete body.accept_while_replying;delete body.analyze_card_images;delete body.image_tools;delete body.include_card_text_layers;delete body.note_create_review;delete body.context_timezone;delete body.dsh_interactive;}
+      if (!body.request_ai) {delete body.accept_while_replying;delete body.chat_sequence;delete body.analyze_card_images;delete body.image_tools;delete body.include_card_text_layers;delete body.note_create_review;delete body.context_timezone;delete body.dsh_interactive;}
     }
     // Older tabs can drain the same queue. Its legacy body must not contain
     // any text that an older build could submit to the ordinary Notes route.
@@ -181,7 +190,20 @@ export function WorkspaceDelivery({ drafts, request, getIdentity, supportsTypedR
     const legacyFingerprint=hex(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify({body,media:originals.map(m=>[m.id,m.key,m.filename,m.mime,m.sha256,m.transcript]),askFeedback:!!input.askFeedback}))));
     const key = input.key || input.idempotencyKey || uuid();
     const item = { id: body.id, key, kind, owner: bound, body, ...(restrictedMessage?{restrictedMessage}:{}), ...(organizeInLibrary?{organizeInLibrary}:{}), ...(body.card_context && input.draftScope?{draftScope:input.draftScope}:{}), ...(kind === 'message' && input.automaticRetry ? {automaticRetry:true,retryAt:Date.now()} : {}), media: originals, ...(voicePreview?{voicePreview}:{}), fingerprint, askFeedback: kind === 'record' && input.askFeedback === true,...(feedbackAgents.length?{feedbackAgents}:{}), feedbackKey: uuid(), transcriptionKey:uuid(),stage: 'pending', status: 'queued', createdAt: new Date().toISOString(), sequence: 0, error: null };
+    if(kind==='message'&&body.start_note_research){
+      if(!input.researchKey?.startsWith('notes-agent:')||input.draftScope!=='topic:'+body.conversation_id||
+         body.note_research_scope?.mode!=='question'||!body.note_research_session)
+        throw fail('delivery_input','Open a new search from Notes.');
+      item.researchKey=input.researchKey;
+      item.draftScope=input.draftScope;
+    }
     if(kind==='message' && Number.isFinite(Date.parse(input.orderAt)))item.orderAt=input.orderAt;
+    if(kind==='message' && input.backgroundText && item.automaticRetry && !originals.length && !restrictedMessage &&
+        body.conversation_id && body.agent_id==='tormie' && !body.sources.length && !body.reply_to_message_id &&
+        !body.note_research && !body.writing_draft && Number.isSafeInteger(body.context_revision)){
+      item.backgroundText=true;
+      if(input.verifyBeforeDelivery)item.verifyBeforeDelivery=true;
+    }else if(input.verifyBeforeDelivery)throw fail('delivery_identity','Check AI permission before sending this message.');
     const receipt = await change(bound, state => {
       ensure(bound);
       const prior = state.items.find(value => value.id === item.id);
@@ -215,12 +237,68 @@ export function WorkspaceDelivery({ drafts, request, getIdentity, supportsTypedR
     if (!record || record.id !== id || !Number.isInteger(record.version) || record.version < 1 || (record.user_id && record.user_id !== bound.userId)) throw fail('delivery_ack', 'The service did not confirm this original. Its device copy is retained.');
     return record;
   }
-  async function deliver(bound, controller, initial) {
+  // Start only the owner-bound read alongside the foreground draft commit.
+  // A ticket is private to this controller, this gesture and this outbox ID.
+  // Never persist a permission or pass it to a retry or another queued item.
+  const checks=new Map();
+  function releaseMessagePermission(ticket){
+    const check=checks.get(ticket);
+    if(!check)return;
+    checks.delete(ticket);
+    check.controller?.abort();
+    if(foregroundClaims.get(check.claim)===ticket)foregroundClaims.delete(check.claim);
+  }
+  // Only public capability metadata is requested while consent is checked.
+  // Bind it to one foreground send. A restored item always checks again.
+  function checkSearchSupport(id,key){
+    const owner=identity(),ticket={},controller=new AbortController();
+    ensure(owner);
+    const support=call(owner,controller,'/config',{}).then(value=>({value}),error=>({error}));
+    checks.set(ticket,{owner,id,key,support,controller});
+    return ticket;
+  }
+  function checkMessagePermission(id,key){
+    const owner=identity();
+    ensure(owner);
+    const ticket={},controller=new AbortController();
+    const check={owner,id,key,claim:claimKey(owner,id,key)};
+    foregroundClaims.set(check.claim,ticket);
+    check.result=call(owner,controller,'/privacy',{}).then(value=>({value}),error=>({error}))
+      .finally(()=>{check.received=performance.now();});
+    checks.set(ticket,check);
+    return ticket;
+  }
+  async function deliver(bound, controller, initial, ticket) {
     let item = initial;
+    if(item.verifyBeforeDelivery){
+      let privacy;
+      const check=checks.get(ticket);
+      if(check?.result && check.id===item.id && check.key===item.key && current(check.owner) &&
+          !item.retryCount && (check.received===undefined || performance.now()-check.received<1500)){
+        releaseMessagePermission(ticket);
+        const response=await check.result;
+        if(response.error)throw response.error;
+        privacy=response.value;
+        ensure(bound);
+      }else privacy=await call(bound,controller,'/privacy',{});
+      if(privacy?.user_id!==bound.userId)throw fail('delivery_identity','The account could not be confirmed.');
+      if(privacy.ai_processing!==true)throw fail('ai_consent_required','Review AI permission before sending.');
+    }
     if (item.body.reply_to_message_id || item.body.note_edit_target || item.body.note_research_scope || item.body.image_tools || item.body.analyze_card_images || item.body.include_card_text_layers || item.body.writing_draft) {
       // A frozen offline item can outlive the service version that admitted
       // its draft. Check before uploading any originals or sending the words.
-      const config=await call(bound,controller,'/config',{});
+      const check=checks.get(ticket);
+      let config;
+      if(check?.support&&item.body.note_research_scope?.mode==='question'&&!item.retryCount&&
+          check.id===item.id&&check.key===item.key&&current(check.owner)){
+        const response=await check.support;
+        releaseMessagePermission(ticket);
+        if(response.error)throw response.error;
+        ensure(bound);
+        config=response.value;
+      }else config=await call(bound,controller,'/config',{});
+      if(item.body.start_note_research&&config?.capabilities?.agent_search_start!==true)
+        throw fail('note_research_session_unsupported','Update the service to start this Notes search. Your question is kept.');
       if(item.body.writing_draft && config?.capabilities?.writing_draft_context!==true)
         throw fail('writing_draft_unsupported','Update the service to send your question with the writing draft. Your message is kept.');
       if(item.body.reply_to_message_id && config?.capabilities?.typed_replies!==true)throw fail('typed_reply_unsupported','This service cannot confirm the selected reply. Your original delivery is kept.');
@@ -228,6 +306,10 @@ export function WorkspaceDelivery({ drafts, request, getIdentity, supportsTypedR
         throw fail('typed_reply_unsupported','This service cannot continue from a card reply in Main. Your original delivery is kept.');
       if (item.body.note_edit_target && config?.capabilities?.note_edit_proposals !== true)
         throw fail('note_edit_unsupported', 'This service cannot request a note update. Your draft is kept.');
+      if(item.body.note_research_scope?.mode==='question' && config?.capabilities?.agent_note_search!==true)
+        throw fail('note_research_session_unsupported','Update the service to continue this Agent search. Your message is kept.');
+      if(item.body.note_research_session && config?.capabilities?.scoped_note_research_sessions!==true)
+        throw fail('note_research_session_unsupported','Update the service to continue this Notes search. Your message is kept.');
       if (item.body.note_research_scope) {
         const macResearch=item.body.agent_id && item.body.agent_id!=='tormie';
         if(config?.capabilities?.note_research_scope!==true || (macResearch && config.capabilities.remote_note_research_scope!==true))
@@ -310,11 +392,17 @@ export function WorkspaceDelivery({ drafts, request, getIdentity, supportsTypedR
         checkConversationReceipt(item,result,bound);
         if (item.restrictedMessage && (!UUID.test(result.run?.id || '') || result.run?.context_mode !== 'message_only'))
           throw fail('delivery_ack','The service did not confirm this message was sent without Notes.');
-        if(item.body.card_context && item.draftScope){
+        if(item.body.start_note_research){
+          const row=result.conversation;
+          if(row?.kind!=='topic'||row.agent_id!=='tormie'||row.user_id!==bound.userId)
+            throw fail('delivery_ack','The service did not confirm this research topic.');
+        }
+        if((item.body.card_context||item.body.start_note_research) && item.draftScope){
           const id=result.message.conversation_id;
           await storage(bound).save('conversation-draft-scope:'+id,{scope:item.draftScope});
           const {title,context_revision}=result.conversation||{};
           await storage(bound).save(discussionReceiptKey(item.draftScope),{id,title,context_revision});
+          if(item.body.start_note_research)await storage(bound).save(item.researchKey,{id,conversationID:id});
         }
       }
       if (item.kind === 'record' && (item.askFeedback||item.media.some(m=>m.transcriptionRequested))) {
@@ -453,6 +541,7 @@ export function WorkspaceDelivery({ drafts, request, getIdentity, supportsTypedR
         const lane = deliveryLane(item);
         if (lanes.has(lane)) continue;
         lanes.add(lane);
+        if (item.verifyBeforeDelivery && foregroundClaims.has(claimKey(bound,item.id,item.key))) continue;
         if (item.automaticRetry && ['queued','sending'].includes(item.status) && item.retryAt &&
             (!retry || item.retryAt < retry.retryAt)) retry = {id:item.id,retryAt:item.retryAt};
       }
@@ -465,7 +554,7 @@ export function WorkspaceDelivery({ drafts, request, getIdentity, supportsTypedR
       if (current(bound) && !globalThis.document?.hidden) void flush('message', next.id).catch(() => {});
     }, Math.max(0, next.retryAt - Date.now())) : null;
   }
-  async function flush(kind, itemID) {
+  async function flush(kind, itemID, reconnected=false, permission) {
     const bound = identity(); ensure(bound);
     clearTimeout(pollTimer);pollTimer=null;
     for(const prior of flights)if(identityKey(prior.owner)!==identityKey(bound))prior.controller.abort();
@@ -481,26 +570,35 @@ export function WorkspaceDelivery({ drafts, request, getIdentity, supportsTypedR
           try {
             const claimed = await update(bound, id, value => {
               if (!current(bound) || controller.signal.aborted || value.status === 'withdrawn' || value.stage === 'transcription_review') return;
+              if(value.verifyBeforeDelivery){
+                const holder=foregroundClaims.get(claimKey(bound,value.id,value.key));
+                if(holder && (holder!==permission || id!==itemID)){blocked=true;return;}
+              }
               // A rejected AI request was never admitted. Keep it for explicit retry
               // without blocking a later question or replaying it after consent.
               if (deniedAI(value)) return;
-              if (value.retryAt > Date.now() || value.status === 'failed' && (value.error?.permanent || value.manualRetry)) {
+              const resumeOffline = reconnected && value.resumeOnConnect && value.status==='queued';
+              if ((!resumeOffline && value.retryAt > Date.now()) || value.status === 'failed' && (value.error?.permanent || value.manualRetry)) {
                 blocked = value.kind === 'message';
                 return;
               }
               item = value;
-              return { ...value, status: 'sending' };
+              return { ...value, status: 'sending', ...(resumeOffline?{retryAt:Date.now(),resumeOnConnect:false}:{}) };
             });
             if (blocked) break;
-            if(claimed)await deliver(bound,controller,claimed);
+            if(claimed)await deliver(bound,controller,claimed,id===itemID?permission:undefined);
           } catch(error) {
             if (!current(bound) || controller.signal.aborted) break;
             if (!item) throw error;
             if (item.automaticRetry && transient(error)) {
               const retryCount = item.retryCount || 0;
-              const delay = messageRetryDelays[retryCount];
+              // A disconnected Mac can keep delivering an explicitly queued
+              // text using the same key. Malformed acknowledgements need review.
+              const offline = item.backgroundText && !['delivery_ack','invalid_response','storage_unavailable'].includes(error.code)
+                && (!error.status || [408,502,503,504].includes(Number(error.status)));
+              const delay = messageRetryDelays[retryCount] ?? (offline ? Math.min(60000,2000*2**Math.min(retryCount,5)) : null);
               const deferred = await update(bound, item.id, value => ({
-                ...value, retryCount:retryCount+1,
+                ...value, retryCount:retryCount+1, ...(item.backgroundText?{resumeOnConnect:offline}:{}),
                 ...(delay ? {status:'queued',retryAt:Date.now()+delay} : {
                   status:'failed',manualRetry:true,retryAt:null,
                   error:{code:'message_delivery_unconfirmed',permanent:false,message:'Saved on this device. Retry sends the same message.'}
@@ -549,6 +647,7 @@ export function WorkspaceDelivery({ drafts, request, getIdentity, supportsTypedR
       if (failure) throw failure.reason;
     } finally {
       flights.delete(active);
+      releaseMessagePermission(permission);
       await scheduleMessageRetry(bound);
       const activePage = () => current(bound) && !globalThis.document?.hidden;
       const waiting = activePage() && await inspectQueue(bound, state => state.items.some(item => item.stage === 'transcription_wait'
@@ -559,10 +658,17 @@ export function WorkspaceDelivery({ drafts, request, getIdentity, supportsTypedR
       }
     }
   }
-  const resume=()=>{if(globalThis.document?.hidden){clearTimeout(pollTimer);clearTimeout(messageRetryTimer);pollTimer=messageRetryTimer=null;}else if(!disposed&&identity())void flush().catch(()=>{});};
+  const resume=event=>{
+    if(globalThis.document?.hidden){
+      clearTimeout(pollTimer);clearTimeout(messageRetryTimer);pollTimer=messageRetryTimer=null;
+    }else if(!disposed&&identity())void flush(undefined,undefined,event.type==='online').catch(()=>{});
+  };
   globalThis.document?.addEventListener('visibilitychange',resume);
   globalThis.addEventListener?.('online',resume);
-  function dispose() { disposed = true;clearTimeout(pollTimer);clearTimeout(messageRetryTimer);globalThis.document?.removeEventListener('visibilitychange',resume);globalThis.removeEventListener?.('online',resume);for(const flight of flights)flight.controller.abort(); }
-  return { enqueueRecord: input => enqueue('record', input), enqueueMessage: input => enqueue('message', input), list, flush: () => flush(), flushMessages: id => flush('message', id), scheduleMessageRetry, confirmSaved, withdraw, retry, dispose };
+  function dispose() {
+    disposed = true;
+    for(const ticket of checks.keys())releaseMessagePermission(ticket);
+    clearTimeout(pollTimer);clearTimeout(messageRetryTimer);globalThis.document?.removeEventListener('visibilitychange',resume);globalThis.removeEventListener?.('online',resume);for(const flight of flights)flight.controller.abort(); }
+  return { enqueueRecord: input => enqueue('record', input), enqueueMessage: input => enqueue('message', input), list, flush: () => flush(), checkSearchSupport, checkMessagePermission, releaseMessagePermission, flushMessages: (id,ticket) => flush('message', id, false, ticket), scheduleMessageRetry, confirmSaved, withdraw, retry, dispose };
 
 }

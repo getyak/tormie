@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct AccountSettings: View {
+  @Environment(\.interfaceLanguage) private var language
   @Bindable var store: WorkspaceStore
   var close: () -> Void
   @State private var password = ""
@@ -15,7 +16,11 @@ struct AccountSettings: View {
   var body: some View {
     Form {
       Section {
-        if let email = store.session?.user.email { Text(email).textSelection(.enabled) }
+        if let email = store.session?.user.email {
+          Label { Text(email).textSelection(.enabled).privacySensitive() } icon: {
+            Image(systemName: "person.crop.circle").foregroundStyle(settingsTint)
+          }.padding(.vertical, 4)
+        }
         if let providers = store.session?.user.providers {
           LabeledContent("Sign-in methods", value: providers.map(signInName).joined(separator: ", "))
         }
@@ -55,7 +60,7 @@ struct AccountSettings: View {
         Button("Sign out", role: .destructive) { signingOut = true }.disabled(busy)
           .accessibilityIdentifier("settings-sign-out")
       } footer: { Text("Signs out this iPhone. Other devices stay signed in. Use Privacy & data to permanently delete your account.") }
-    }.navigationTitle("Your account").navigationBarTitleDisplayMode(.inline).settingsDone()
+    }.navigationTitle(language.text(.iosAccount)).navigationBarTitleDisplayMode(.inline).settingsDone()
       .onDisappear { password = "" }
       // An alert, not a confirmation dialog: on iPhone the dialog renders as a
       // small popover whose Cancel button falls below the visible area.

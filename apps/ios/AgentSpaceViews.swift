@@ -2,7 +2,17 @@ import SwiftUI
 import UIKit
 
 
-private enum AgentSpaceSection:String,CaseIterable {case overview="Overview",connections="Tools",activity="Activity"}
+private enum AgentSpaceSection: CaseIterable {
+ case overview, connections, activity
+
+ var title: InterfaceMessage {
+  switch self {
+  case .overview: .iosSpaceOverview
+  case .connections: .iosSpaceTools
+  case .activity: .iosSpaceActivity
+  }
+ }
+}
 enum AgentSpaceEditor:Identifiable {
  case profile,soul,prompt,memory(AgentSpaceMemory),skill(AgentSpaceSkill),link(AgentSpaceLink),task(AgentTaskDraft),newAgent
  var id:String {
@@ -26,34 +36,44 @@ private struct AgentSpaceWorkspace:View {
  @State private var editor:AgentSpaceEditor?
  @State private var overviewDocument: AgentOverviewDocument?
  @Environment(\.dismiss) private var dismiss
+ @Environment(\.interfaceLanguage) private var language
  @Environment(\.dynamicTypeSize) private var typeSize
  @ScaledMetric(relativeTo:.body) private var readingSize=16.0
  init(store:WorkspaceStore,initialAgentID:String){self.store=store;_agentID=State(initialValue:initialAgentID)}
  var body:some View {
   NavigationStack {
    ScrollView {
-    VStack(spacing:24) {
+    VStack(spacing:16) {
      if store.conversationAgents.count > 1 {
       roster
-      Divider()
      }
      hero.disabled(contentUnavailable)
-     Picker("Space section",selection:$section){ForEach(AgentSpaceSection.allCases,id:\.self){Text($0.rawValue).tag($0)}}
-      .pickerStyle(.segmented).accessibilityIdentifier("agent-space-sections")
+     if typeSize.isAccessibilitySize {
+      sections.pickerStyle(.menu).labelsHidden().frame(maxWidth: .infinity, minHeight: 44)
+       .background(livePaper, in: RoundedRectangle(cornerRadius: 16))
+     } else {
+      sections.pickerStyle(.segmented)
+     }
      status
      switch section {
      case .overview: overview.disabled(contentUnavailable)
      case .connections: connections.disabled(contentUnavailable)
      case .activity:
+      if isTormie && store.onboarding.progress?.proactive != nil {
+       NavigationLink { TormieAgenda(store: store) } label: {
+        Label(language.text(.agendaTitle), systemImage: "calendar.badge.clock")
+         .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+       }.accessibilityIdentifier("proactive-agenda")
+      }
       if isRemoteSpace {Text("Conversation work stays in your conversation. Scheduled tasks are managed on this Mac.").font(.subheadline).foregroundStyle(.secondary).frame(maxWidth:.infinity,alignment:.leading)}
       else{AgentSpaceActivity(store:store,model:model,onEdit:{editor = .task($0)}).disabled(contentUnavailable)}
      }
     }.disabled(model.busy).padding(.horizontal,20).padding(.top,12).padding(.bottom,32).frame(maxWidth:720)
      .frame(maxWidth:.infinity)
-   }.background(Color(.systemBackground)).navigationTitle("Agent Space").navigationBarTitleDisplayMode(.inline)
+   }.background(notesCanvas).navigationTitle(language.text(.iosAgent)).navigationBarTitleDisplayMode(.inline)
     .toolbar {
-     ToolbarItem(placement:.topBarLeading){Button("New Agent",systemImage:"plus"){editor = .newAgent}.labelStyle(.iconOnly).disabled(model.busy)}
-     ToolbarItem(placement:.confirmationAction){Button("Done"){dismiss()}.disabled(model.busy)}
+     ToolbarItem(placement:.topBarLeading){WorkspaceCloseButton { dismiss() }.disabled(model.busy)}
+     ToolbarItem(placement:.topBarTrailing){Button("New Agent",systemImage:"plus"){editor = .newAgent}.labelStyle(.iconOnly).disabled(model.busy)}
     }
     .sheet(item:$editor){target in
      AgentSpaceEditorSheet(target:target,model:model,store:store,onCreated:{agentID=$0}).environment(\.dynamicTypeSize,typeSize)
@@ -77,6 +97,11 @@ private struct AgentSpaceWorkspace:View {
     .interactiveDismissDisabled(model.busy)
   }.tint(liveGreen)
    .task(id:(store.identity?.storageKey ?? "")+":"+agentID){await model.activate(owner:store.identity,client:store.client,agentID:agentID)}
+   .task(id: agentID) {
+    if agentID == "tormie", store.config?.capabilities.onboarding == true {
+     await store.onboarding.load(available: true, resolveEntry: false)
+    }
+   }
    .task {
     while !Task.isCancelled {
      store.updateConversationPresence();await store.refreshConversationAgents()
@@ -86,6 +111,13 @@ private struct AgentSpaceWorkspace:View {
    }
    .onDisappear{model.deactivate()}
  }
+ private var sections: some View {
+  Picker("Space section", selection: $section) {
+   ForEach(AgentSpaceSection.allCases, id: \.self) { Text(language.text($0.title)).tag($0) }
+  }.accessibilityIdentifier("agent-space-sections")
+ }
+
+ private var isTormie: Bool { agentID == "tormie" && !isRemoteSpace }
  private var isRemoteSpace:Bool {inspectedAgent?.isMac == true || model.isRemote}
  private var canOpenMarkdownDocuments: Bool {
   store.config?.capabilities.agentMarkdownWorkspace == true && store.client != nil && store.connectionOwnerEpoch != nil
@@ -111,14 +143,26 @@ private struct AgentSpaceWorkspace:View {
   VStack(spacing:8) {
    Button {
     Task{if await store.selectConversationAgent(agentID){dismiss()}}
-   }label:{HStack{Spacer();Text("Continue with "+inspectedName).font(.body.weight(.semibold));Image(systemName:"arrow.right");Spacer()}.frame(minHeight:48)}
-    .foregroundStyle(Color(.systemBackground)).background(liveGreen,in:RoundedRectangle(cornerRadius:14)).buttonStyle(TormiePressStyle())
+   } label: {
+    HStack(spacing: 8) {
+     Text(language.text(.iosSpaceContinue).replacingOccurrences(of: "{name}", with: inspectedName)).font(.body.weight(.semibold)).multilineTextAlignment(.center)
+     Image(systemName: "arrow.right").accessibilityHidden(true)
+    }.padding(.horizontal, 16).padding(.vertical, 8)
+     .frame(maxWidth: .infinity, minHeight: 50).foregroundStyle(Color(.systemBackground))
+     .background(liveGreen, in: Capsule())
+   }.buttonStyle(TormiePressStyle())
     .disabled(!inspectedAvailability.canSend || !store.canSwitchConversationAgent || model.busy || model.loading)
     .accessibilityIdentifier("agent-space-continue")
-   Text(inspectedAvailability.canSend ? (store.config?.capabilities.sharedAgentConversation == true ? "Your conversation, draft and notes stay here.":"Opens this Agent’s existing conversation."):inspectedAvailability.reason ?? "This Agent is unavailable.")
-    .font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
+   if !inspectedAvailability.canSend {
+    Text(inspectedAvailability.reason ?? "This Agent is unavailable.")
+     .font(.footnote).foregroundStyle(liveReadingAnnotation).multilineTextAlignment(.center)
+   } else if store.conversationAgents.count > 1 {
+    Text(store.config?.capabilities.sharedAgentConversation == true
+      ? "Your conversation, draft and notes stay here." : "Opens this Agent’s existing conversation.")
+     .font(.caption).foregroundStyle(liveReadingAnnotation).multilineTextAlignment(.center)
+   }
    if let error=store.conversationAgentError {Text(error).font(.footnote).foregroundStyle(.secondary)}
-  }.padding(.horizontal,20).padding(.vertical,12).background(.background)
+  }.padding(.horizontal,20).padding(.vertical,10).background(notesCanvas)
  }
  private var hero:some View {
   let portrait = ConversationAgentMark(agentID:agentID,name:inspectedName,kind:inspectedAgent?.kind,
@@ -130,28 +174,43 @@ private struct AgentSpaceWorkspace:View {
      profileSummary
     }
    } else {
-    HStack(alignment:.top,spacing:16) { portrait; profileSummary; editProfile }
+    HStack(spacing:14) { portrait; profileSummary; editProfile }
    }
-  }.frame(maxWidth:.infinity,alignment:.leading).padding(.vertical,6)
+  }.frame(maxWidth:.infinity,alignment:.leading).padding(.vertical,4)
  }
  private var profileSummary:some View {
   VStack(alignment:.leading,spacing:6) {
    Text(inspectedName).font(.title2.weight(.semibold)).textSelection(.enabled).accessibilityAddTraits(.isHeader)
-   Text([inspectedAvailability.label,inspectedAgent?.hostName].compactMap{$0}.joined(separator:" · ")).font(.subheadline).foregroundStyle(.secondary)
-   if !model.document.profile.tagline.isEmpty {Text(model.document.profile.tagline).font(.subheadline).foregroundStyle(.secondary)}
-   Text(statusText).font(.caption).foregroundStyle(.secondary)
+   HStack(spacing: 6) {
+    Circle().fill(inspectedAvailability.canSend ? liveGreen : Color.secondary)
+     .frame(width: 7, height: 7).accessibilityHidden(true)
+    let availability = switch inspectedAvailability {
+    case .online: language.text(.prefsOnline)
+    case .offline: language.text(.prefsOffline)
+    default: inspectedAvailability.label
+    }
+    Text([availability,inspectedAgent?.hostName].compactMap{$0}.joined(separator:" · "))
+     .font(.footnote.weight(.medium))
+   }.foregroundStyle(inspectedAvailability.canSend ? liveGreen : liveReadingAnnotation)
+   if !model.document.profile.tagline.isEmpty {
+    Text(model.document.profile.tagline).font(.subheadline).foregroundStyle(liveReadingAnnotation)
+   }
+   if model.pendingStatus == nil && (model.loading || !model.serviceAvailable || isRemoteSpace || store.conversationAgents.count > 1) {
+    Text(statusText).font(.caption).foregroundStyle(.secondary)
+   }
   }.frame(maxWidth:.infinity,alignment:.leading).fixedSize(horizontal:false,vertical:true)
  }
  @ViewBuilder private var editProfile:some View {
   if !isRemoteSpace || model.runtime?.editableFields?.contains("profile.name") == true {
    Button { editor = .profile } label: {
-    Image(systemName:"pencil").frame(width:44,height:44).contentShape(Rectangle())
+    Image(systemName:"pencil").font(.body.weight(.medium))
+     .frame(width:36,height:36).background(livePaper,in:Circle())
+     .frame(width:44,height:44).contentShape(Rectangle())
    }.accessibilityLabel("Edit agent profile")
   }
  }
  private var statusText:String {
   if model.loading{return "Opening space…"}
-  if let pending=model.pendingStatus{return pending}
   if model.dirty{return "Edits on this device"}
   if model.serviceAvailable{return (model.isRemote ? "Last acknowledged · v":"Shared space · v")+String(model.baseline.version)}
   return model.hasLocalCopy ? "On this device":"Not connected"
@@ -175,26 +234,35 @@ private struct AgentSpaceWorkspace:View {
      Text("Changes wait for acknowledgement from this Mac. New replies use its acknowledged settings.").font(.footnote).foregroundStyle(.secondary)
     }
    }
+   if isTormie && store.config?.capabilities.onboarding == true {
+    if store.onboarding.progress?.proactive != nil || store.onboarding.error != nil {
+     VStack(alignment: .leading, spacing: 8) {
+      ProactiveControls(model: store.onboarding)
+      if let error = store.onboarding.error {
+       Text(error).font(.footnote).foregroundStyle(.secondary)
+       Button("Try again") { Task { await store.onboarding.load(available: true, resolveEntry: false) } }
+        .disabled(store.onboarding.loading || store.onboarding.busy)
+      }
+     }.padding(16).background(livePaper, in: RoundedRectangle(cornerRadius: 20))
+    }
+   }
    if canOpenMarkdownDocuments || !isRemoteSpace { mindCards }
    if !isRemoteSpace {
    VStack(spacing:0) {
-    Button{editor = .profile}label:{SpaceRowLabel(symbol:"person.crop.circle",title:"Agent",detail:"Name, role & companion")}
-    Divider().padding(.leading,56)
     Button {
      if canOpenMarkdownDocuments { overviewDocument = .instructions } else { editor = .prompt }
-    } label: { SpaceRowLabel(symbol:"text.alignleft",title:"Prompt",detail:"How this agent responds") }
+    } label: { SpaceRowLabel(symbol:"text.alignleft",title:language.text(.iosSpacePrompt),detail:language.text(.iosSpaceReplies)) }
     if canOpenMarkdownDocuments {
-     Divider().padding(.leading,56)
+     Divider().padding(.leading,52)
      NavigationLink { AgentMemoryList(store: store, model: model) } label: {
-      SpaceRowLabel(symbol: "doc.badge.checkmark", title: "Curated memories", detail: "Review sources and decide what to include")
+      SpaceRowLabel(symbol: "checkmark.seal", title: language.text(.iosSpaceCurated), detail: language.text(.iosSpaceSources))
      }
     }
-    Divider().padding(.leading,56)
-    if store.config?.capabilities.unifiedCapabilities == true {NavigationLink{CapabilitySettingsView(store:store,agentID:agentID)}label:{SpaceRowLabel(symbol:"square.grid.2x2",title:"Skills",detail:"Review selected versions and resources")}}else{NavigationLink{AgentSkillList(model:model)}label:{SpaceRowLabel(symbol:"square.grid.2x2",title:"Skills",detail:"\(model.document.skills.filter(\.enabled).count) enabled · instruction-only")}}
-   }.buttonStyle(.plain).background(Color(.secondarySystemBackground),in:RoundedRectangle(cornerRadius:20))
-   NavigationLink{AgentSpaceVersions(model:model)}label:{HStack{Text("Space version \(model.baseline.version)");Spacer();Text("History");Image(systemName:"chevron.right").font(.caption)}}
-    .font(.caption).foregroundStyle(.secondary).frame(minHeight:44)
+    Divider().padding(.leading,52)
+    if store.config?.capabilities.unifiedCapabilities == true {NavigationLink{CapabilitySettingsView(store:store,agentID:agentID)}label:{SpaceRowLabel(symbol:"square.grid.2x2",title:language.text(.iosSpaceSkills),detail:language.text(.iosSpaceVersions))}}else{NavigationLink{AgentSkillList(model:model)}label:{SpaceRowLabel(symbol:"square.grid.2x2",title:language.text(.iosSpaceSkills),detail:"\(model.document.skills.filter(\.enabled).count) enabled · instruction-only")}}
+   }.buttonStyle(.plain).background(livePaper,in:RoundedRectangle(cornerRadius:20))
    }
+   VStack(spacing: 0) {
    if store.config?.capabilities.agentMarkdownWorkspace == true, let client=store.client, let owner=store.connectionOwnerEpoch {
     let selected = agentID
     NavigationLink {
@@ -208,11 +276,24 @@ private struct AgentSpaceWorkspace:View {
         if store.connectionOwnerEpoch == owner && model.agentID == selected { await model.reload() }
        }
       }
-    } label: {SpaceRowLabel(symbol:"folder",title:"Markdown workspace",detail:"Files, proposals and external access")}
+    } label: {SpaceRowLabel(symbol:"folder",title:language.text(.iosSpaceMarkdown),detail:language.text(.iosSpaceFiles))}
      .buttonStyle(.plain).accessibilityIdentifier("agent-markdown-workspace")
+     if store.config?.capabilities.sharedAgentConversation == true { Divider().padding(.leading, 52) }
    }
    if store.config?.capabilities.sharedAgentConversation == true {
-    NavigationLink{AgentPreviousConversationView(store:store,agentID:agentID)}label:{SpaceRowLabel(symbol:"clock.arrow.circlepath",title:"Previous conversation",detail:"Read this Agent’s earlier messages")}.buttonStyle(.plain).accessibilityIdentifier("agent-previous-conversation")
+    NavigationLink{AgentPreviousConversationView(store:store,agentID:agentID)}label:{SpaceRowLabel(symbol:"clock.arrow.circlepath",title:language.text(.iosSpacePrevious),detail:language.text(.iosSpaceEarlier))}.buttonStyle(.plain).accessibilityIdentifier("agent-previous-conversation")
+   }
+   }.background(livePaper, in: RoundedRectangle(cornerRadius: 20))
+   if !isRemoteSpace {
+    NavigationLink { AgentSpaceVersions(model: model) } label: {
+     HStack {
+      Label(language.text(.iosSpaceHistory), systemImage: "clock.arrow.circlepath")
+      Spacer()
+      Text("v\(model.baseline.version)").monospacedDigit()
+      Image(systemName: "chevron.right").font(.caption).accessibilityHidden(true)
+     }.font(.subheadline).foregroundStyle(liveReadingAnnotation)
+      .padding(.horizontal, 12).frame(minHeight: 44).contentShape(Rectangle())
+    }.buttonStyle(.plain)
    }
   }
  }
@@ -221,8 +302,8 @@ private struct AgentSpaceWorkspace:View {
    Button {
     if canOpenMarkdownDocuments { overviewDocument = .soul } else { editor = .soul }
    } label: {
-    SpaceMindCard(title: "Soul", symbol: "sparkle",
-     detail: model.document.soul.isEmpty ? "Character and boundaries" : String(model.document.soul.prefix(86)),
+    SpaceMindCard(title: language.text(.iosSpaceSoul), symbol: "sparkle",
+     detail: model.document.soul.isEmpty ? language.text(.iosSpaceCharacter) : String(model.document.soul.prefix(86)),
      footer: canOpenMarkdownDocuments ? "SOUL.md" : "Edit Soul",
      color: Color(red: 0.95, green: 0.93, blue: 0.90))
    }.buttonStyle(.plain).accessibilityIdentifier("agent-soul")
@@ -236,26 +317,41 @@ private struct AgentSpaceWorkspace:View {
   }
  }
  private func memoryCard(footer: String) -> some View {
-  SpaceMindCard(title: "Memory", symbol: "square.stack",
-   detail: isRemoteSpace ? "Curated conversation context" : "\(model.document.memory.count) curated \(model.document.memory.count == 1 ? "note" : "notes")",
+  let count = model.document.memory.count
+  let notes = language.text(count == 1 ? .iosSpaceNote : .iosSpaceNotes)
+   .replacingOccurrences(of: "{count}", with: count.formatted())
+  return SpaceMindCard(title: language.text(.iosSpaceMemory), symbol: "square.stack",
+   detail: isRemoteSpace ? "Curated conversation context" : notes,
    footer: footer, color: Color(red: 0.91, green: 0.94, blue: 0.95))
  }
  private var connections:some View {
-  VStack(alignment:.leading,spacing:18) {
+  VStack(alignment:.leading,spacing:14) {
+   VStack(spacing: 0) {
    if store.config?.capabilities.unifiedCapabilities == true {
     NavigationLink { CapabilitySettingsView(store:store,agentID:agentID) } label: { SpaceRowLabel(symbol:"link",title:"Connections & Skills",detail:"Review effective access and customize setup") }.buttonStyle(.plain).accessibilityIdentifier("agent-capabilities")
    }else if !isRemoteSpace && store.config?.capabilities.mcpConnections == true {
     NavigationLink { AgentConnectionsView(store: store, agentID: agentID) } label: {
       SpaceRowLabel(symbol: "link", title: "Connected services", detail: "Review remote tools and permissions")
     }.buttonStyle(.plain)
+    Divider().padding(.leading, 52)
    }
    if store.config?.capabilities.unifiedCapabilities != true {NavigationLink {AgentNoteAccessView(store:store,agentID:agentID)}label:{SpaceRowLabel(symbol:"doc.text.magnifyingglass",title:"Your notes",detail:"Review this Agent’s note access and tools")}.buttonStyle(.plain).accessibilityIdentifier("agent-note-access")}
-   Text("Agent runtime").font(.headline)
-   VStack(spacing:12) {
-    LabeledContent("AI",value:model.runtime?.configured==true ? "Configured":"Not configured")
-    if let runtime=model.runtime {LabeledContent("Provider",value:runtime.provider);LabeledContent("Model",value:runtime.model ?? "Not configured");LabeledContent("Behavior version",value:runtime.behaviorVersion)}
-    LabeledContent("External services",value:isRemoteSpace ? "Managed on Mac":model.runtime.map{$0.externalTools ? "Configured tools available":"No external tools"} ?? "Not connected")
-   }.font(.subheadline).padding(16).background(Color(.secondarySystemBackground),in:RoundedRectangle(cornerRadius:18))
+   }.background(livePaper, in: RoundedRectangle(cornerRadius: 20))
+   DisclosureGroup {
+    VStack(spacing: 12) {
+     if let runtime = model.runtime {
+      if runtime.configured {
+       LabeledContent("Provider", value: runtime.provider)
+       if let model = runtime.model { LabeledContent("Model", value: model) }
+      }
+      LabeledContent("Behavior version", value: runtime.behaviorVersion)
+     }
+     LabeledContent("External services", value: isRemoteSpace ? "Managed on Mac" :
+       model.runtime.map { $0.externalTools ? "Configured tools available" : "No external tools" } ?? "Not connected")
+    }.font(.subheadline).padding(.top, 8)
+   } label: {
+    LabeledContent("Agent runtime", value: model.runtime?.configured == true ? "Configured" : "Not configured")
+   }.padding(16).background(livePaper, in: RoundedRectangle(cornerRadius: 20))
    if store.config?.capabilities.unifiedCapabilities == true {Text("Account tools and portable Skills use the setup above. Device-local files stay on their Mac.").font(.footnote).foregroundStyle(.secondary)}else if isRemoteSpace {Text("Tools, skills and files are managed on this Mac.").font(.footnote).foregroundStyle(.secondary)}else{
    HStack{Text("Links").font(.headline);Spacer();Button("Add",systemImage:"plus"){editor = .link(AgentSpaceLink())}.accessibilityIdentifier("agent-add-link")}
    if model.document.links.isEmpty {Text("Keep useful links beside this agent. Links open only when you tap them.").font(.subheadline).foregroundStyle(.secondary)}
@@ -263,7 +359,7 @@ private struct AgentSpaceWorkspace:View {
     HStack {
      if AgentSpaceLink.allowed(item.url),let url=URL(string:item.url){Link(destination:url){SpaceRowLabel(symbol:"link",title:item.label.isEmpty ? (url.host ?? "Link"):item.label,detail:url.host ?? "HTTPS link",chevron:false)}}
      Button{editor = .link(item)}label:{Image(systemName:"pencil").frame(width:44,height:44)}.accessibilityLabel("Edit link")
-    }.background(Color(.secondarySystemBackground),in:RoundedRectangle(cornerRadius:16))
+    }.background(livePaper,in:RoundedRectangle(cornerRadius:16))
    }
    }
   }.frame(maxWidth:.infinity,alignment:.leading)
@@ -392,8 +488,7 @@ private struct AgentSpaceRosterItem:View {
  let availability:ConversationAgentAvailability
  let selected:Bool
  let inspect:()->Void
- var body:some View {
-  Button(action:inspect) {
+ private var rosterLabel: some View {
    HStack(spacing:10) {
     ConversationAgentMark(agentID:agent.id,name:agent.name,kind:agent.kind,size:36,muted:agent.isMac && !availability.canSend)
     VStack(alignment:.leading,spacing:3) {
@@ -404,7 +499,10 @@ private struct AgentSpaceRosterItem:View {
     .background(selected ? liveSurface:Color.clear,in:RoundedRectangle(cornerRadius:18))
     .overlay(RoundedRectangle(cornerRadius:18).stroke(selected ? liveGreen.opacity(0.45):Color.clear,lineWidth:1))
     .contentShape(RoundedRectangle(cornerRadius:18))
-  }.buttonStyle(.plain)
+ }
+ var body:some View {
+  Button(action:inspect) { rosterLabel }
+   .buttonStyle(.plain)
    .accessibilityLabel(agent.name+", "+availability.label)
    .accessibilityValue(selected ? "Inspecting":"")
    .accessibilityAddTraits(selected ? .isSelected:[])
@@ -417,17 +515,33 @@ struct SpaceMindCard:View {
  let title:String,symbol:String,detail:String,footer:String
  let color:Color
  @Environment(\.colorScheme) private var colorScheme
+ @Environment(\.dynamicTypeSize) private var typeSize
  var body:some View {
-  VStack(alignment:.leading,spacing:12){HStack{Text(title).font(.title3.weight(.semibold));Spacer();Image(systemName:symbol).font(.body)};Text(detail).font(.footnote).foregroundStyle(.secondary).lineLimit(3).frame(maxWidth:.infinity,alignment:.leading);Spacer(minLength:18);Text(footer).font(.caption).foregroundStyle(.secondary)}
-   .padding(18).frame(maxWidth:.infinity,minHeight:168,alignment:.leading).background(colorScheme == .dark ? liveSurface : color,in:RoundedRectangle(cornerRadius:22)).contentShape(RoundedRectangle(cornerRadius:22))
+  VStack(alignment: .leading, spacing: 8) {
+   HStack(spacing: 6) {
+    Image(systemName: symbol).foregroundStyle(liveGreen).accessibilityHidden(true)
+    Text(title).font(.headline)
+   }
+   Text(detail).font(.subheadline).foregroundStyle(liveInk.opacity(0.76)).lineLimit(2, reservesSpace: !typeSize.isAccessibilitySize)
+    .frame(maxWidth: .infinity, alignment: .leading)
+  }.padding(16).frame(maxWidth: .infinity, alignment: .leading)
+   .background(colorScheme == .dark ? liveSurface : color, in: RoundedRectangle(cornerRadius: 20))
+   .contentShape(RoundedRectangle(cornerRadius: 20)).accessibilityHint(footer)
  }
 }
 struct SpaceRowLabel:View {
  let symbol:String,title:String,detail:String
  var chevron=true
  var body:some View {
-  HStack(spacing:12){Image(systemName:symbol).font(.body).frame(width:24);VStack(alignment:.leading,spacing:4){Text(title).font(.subheadline.weight(.medium));Text(detail).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)};Spacer(minLength:4);if chevron{Image(systemName:"chevron.right").font(.caption).foregroundStyle(.tertiary)}}
-   .foregroundStyle(liveInk).padding(16).frame(maxWidth:.infinity,minHeight:64,alignment:.leading).contentShape(Rectangle())
+  HStack(spacing: 12) {
+   Image(systemName: symbol).font(.body).foregroundStyle(liveGreen).frame(width: 24).accessibilityHidden(true)
+   VStack(alignment: .leading, spacing: 3) {
+    Text(title).font(.body.weight(.medium)).foregroundStyle(liveInk)
+    Text(detail).font(.footnote).foregroundStyle(liveReadingAnnotation).fixedSize(horizontal: false, vertical: true)
+   }
+   Spacer(minLength: 4)
+   if chevron { Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary).accessibilityHidden(true) }
+  }.padding(.horizontal,16).padding(.vertical,12).frame(maxWidth:.infinity,minHeight:60,alignment:.leading).contentShape(Rectangle())
  }
 }
 

@@ -99,11 +99,13 @@ async function workspace(t, { signedIn = true, count = 1200 } = {}) {
   return fixture;
 }
 
-test('real entry requires sign-in and keeps the synthetic demo explicit', async t => {
+test('real entry requires sign-in even for retired links', async t => {
   const { page, calls } = await workspace(t, { signedIn: false, count: 2 });
   assert.equal(await page.locator('[data-record]').count(), 0);
   assert.equal(await page.getByRole('button', { name: 'Continue with Google' }).count(), 0, 'unavailable providers do not occupy the login path');
-  assert.equal(await page.getByRole('link', { name: 'synthetic demo' }).getAttribute('href'), '/?demo=1');
+  await page.goto(new URL('/?demo=1', page.url()).href);
+  await page.locator('#authForm').waitFor();
+  assert.equal(await page.locator('a[href*=demo], #startup-demo, [data-record]').count(), 0);
   await page.getByLabel('Email', { exact: true }).fill('synthetic@example.test');
   await page.getByLabel('Password', { exact: true }).fill('synthetic-password-42');
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();

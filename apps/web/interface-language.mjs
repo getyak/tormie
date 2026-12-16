@@ -118,8 +118,6 @@ export function mountLanguage(root,host,current,signal,refreshCapture){
     if(node?.nodeType===3)node.data=t('notes.'+id);
    }
   }
-  const ask=root.querySelector('[data-ask-note-search]')?.lastChild;
-  if(ask?.nodeType===3)ask.data=t('notes.askAI');
   refreshCapture(t);
  };
  const options={signal};

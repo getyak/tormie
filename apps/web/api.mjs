@@ -40,6 +40,13 @@ export class TormieAPI {
     try {
       const response = await fetch('/api/v1' + path, options);
       const contentType = response.headers.get('content-type') || '';
+      if(responseType==='events' && response.ok){
+        if(binding!==this.binding || userID!==this.userID){
+          await response.body?.cancel();
+          throw new APIError('The account changed. Reopen the requested item.',0,'user_context_stale');
+        }
+        return response;
+      }
       const result = responseType === 'blob' && response.ok ? await response.blob() : contentType.includes('json') ? await response.json() : {};
       if (binding !== this.binding || userID !== this.userID) throw new APIError('The account changed. Reopen the requested item.', 0, 'user_context_stale');
       if (!response.ok) { const error = new APIError(result.error?.message || result.message || (response.status === 401 ? 'Your session ended. Sign in again.' : 'The request did not finish. Try again.'), response.status, result.error?.code || result.code, result.asset); error.retryable = result.error?.retryable; throw error; }

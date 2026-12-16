@@ -100,6 +100,7 @@ function mountDesktopApplication({root,host,sidebarPreferences}){
    <button type="button" data-capture-rest aria-label="Write a note" aria-expanded="false" aria-controls="mac-note-composer"><span data-capture-rest-label>Write a note…</span></button>
    <button type="button" data-capture-voice aria-label="Record voice" title="Record voice">${icon('mic',17)}</button>
   </div><section id="mac-note-composer" class="mac-note-composer" aria-label="New note" inert>
+   ${mac&&host.onFloatWriter?`<button type="button" class="mac-composer-float icon-button" aria-label="Float this draft" title="Float this draft above other windows">${icon('floating',17)}</button>`:''}
    <button type="button" class="mac-composer-close icon-button" aria-label="Close editor" title="Close editor">${icon('close',14)}</button>
    <div data-desktop-capture></div>${writingReferencesEntry}
   </section><div data-mac-outbox></div>
@@ -126,6 +127,7 @@ function mountDesktopApplication({root,host,sidebarPreferences}){
  const placeRecords=()=>notes.placeRecords();
  const notesHost={...host,trash,placeRecords};
  const month=createNoteMonth({root,request:host.request,current,signal:events.signal,
+  schedule:host.capabilities?.()?.agenda?async()=>{const {openAgenda}=await import('./agenda.mjs');if(current())await openAgenda({request:host.request,getIdentity:host.getIdentity,openCalendar:host.platformActions?.openCalendar});}:undefined,
   jump:id=>navigate('notes',{monthRecord:id}),choose:day=>navigate('notes',{monthDay:day})});
  const notes=createDesktopNotes({onMonthChange:month.update,scrollPort:notesScroll,root:root.querySelector('[data-desktop-notes]'),titleRoot:root.querySelector('[data-desktop-note-heading]'),searchRoot:root.querySelector('.desktop-notes-search'),getDraftRoot:()=>root.querySelector('[data-inline-edit-drafts]'),host:notesHost,onDiscuss:source=>void open('conversation',{card:source}),onAskAI:query=>open('conversation',{askNotes:query}),onReference:source=>workspace.reference(source),onDismissSearch:()=>leaveChatNotesSearch(true),onOriginal:(source,opener)=>{
   if(!mac)return void open('records',{source});
@@ -163,6 +165,7 @@ function mountDesktopApplication({root,host,sidebarPreferences}){
  }):null;
  const capturePreferences=createCapturePreferences({drafts:host.drafts,getIdentity:host.getIdentity,receivingRules:!!host.receivingRules,web:host.source==='web'});
  const onCaptureSaved=(record,receipt)=>{
+  dismissWelcome();
   void notes.saved(record,receipt);
   if(receipt?.scope!=='device')host.onSaved?.({record});
  };
@@ -242,6 +245,15 @@ function mountDesktopApplication({root,host,sidebarPreferences}){
    void capture.startVoice().catch(report);
   },eventOptions);
   composePanel.querySelector('.mac-composer-close').addEventListener('click',()=>void closeComposer().catch(report),eventOptions);
+  const floatWriter=composePanel.querySelector('.mac-composer-float');
+  floatWriter?.addEventListener('mousedown',event=>{if(event.button===0)event.preventDefault();},eventOptions);
+  floatWriter?.addEventListener('click',async()=>{
+   if(quickNote||!current()||floatWriter.disabled)return;
+   floatWriter.disabled=true;
+   try{await host.onFloatWriter();}
+   catch(error){if(current())report(error);}
+   finally{floatWriter.disabled=false;}
+  },eventOptions);
   // The rich editor can consume Escape before it bubbles. A blank writer has
   // no writing suggestion to dismiss, so close it at the editor boundary.
   composePanel.addEventListener('keydown',event=>{
@@ -340,7 +352,9 @@ function mountDesktopApplication({root,host,sidebarPreferences}){
  if(host.drafts?.read)void readProfile(host.drafts).then(profile=>{
   if(!profileRevision)applyProfile(profile);
  }).catch(()=>{}); // Retain the signed-in identity if device storage is unavailable.
- const workspaceOptions={accountEmail:()=>current()?email:'',onProfileChange:applyProfile,agentBridge:host.agentBridge,capturePreferences,request:host.request,assetURL:host.assetURL,readLocalOriginal:host.readLocalOriginal,saveLocalEdit:host.saveLocalEdit,readLocalChat:host.readLocalChat,getIdentity:host.getIdentity,drafts:host.drafts,readPastedImage:host.readPastedImage,sharing:{shareNote:host.shareNote,shareMessages:host.shareMessages,copyText:host.copyText,exportFile:host.exportFile},onSaved:(receipt,item)=>{void notes.refresh();void host.onSaved?.(receipt,item);},onQueued:()=>{},onSignOut:host.onSignOut,onMoreSettings:host.onRecovery,onManageLocalAgents:mac&&host.onLocalWorkspace?()=>navigate('local'):undefined,onBrowseTags:path=>path?tags.select(path):tags.toggle(),onNotes:()=>navigate('notes'),onContinueInConversation:detail=>open('conversation',detail),openExternal:host.openExternal,deviceSettings:host.deviceSettings,linkProvider:host.linkProvider,scheduleReminder:host.platformActions?.scheduleReminder,cancelReminder:host.platformActions?.cancelReminder,getLocation:host.platformActions?.getLocation,liveCaptions:host.liveCaptions,capabilities:host.capabilities,source:host.source,presentation:'desktop',hostNavigation:true,
+ const workspaceOptions={openCalendar:host.platformActions?.openCalendar,accountEmail:()=>current()?email:'',onProfileChange:applyProfile,agentBridge:host.agentBridge,capturePreferences,request:host.request,assetURL:host.assetURL,readLocalOriginal:host.readLocalOriginal,saveLocalEdit:host.saveLocalEdit,readLocalChat:host.readLocalChat,getIdentity:host.getIdentity,drafts:host.drafts,readPastedImage:host.readPastedImage,sharing:{shareNote:host.shareNote,shareMessages:host.shareMessages,copyText:host.copyText,exportFile:host.exportFile},onSaved:(receipt,item)=>{void notes.refresh();void host.onSaved?.(receipt,item);},onQueued:()=>{},onSignOut:host.onSignOut,onMoreSettings:host.onRecovery,onManageLocalAgents:mac&&host.onLocalWorkspace?()=>navigate('local'):undefined,onBrowseTags:path=>path?tags.select(path):tags.toggle(),onNotes:()=>navigate('notes'),onContinueInConversation:detail=>open('conversation',detail),openExternal:host.openExternal,deviceSettings:host.deviceSettings,linkProvider:host.linkProvider,scheduleReminder:host.platformActions?.scheduleReminder,cancelReminder:host.platformActions?.cancelReminder,getLocation:host.platformActions?.getLocation,liveCaptions:host.liveCaptions,capabilities:host.capabilities,source:host.source,presentation:'desktop',hostNavigation:true,
+  onOpenSpace:pageID=>navigate('library',{showPages:true,pageID}).catch(report),
+  onSpacesChanged:()=>directory?.refresh(true),
   discussionWindow:host.discussionWindow,holdSidebarDrawer:layout.holdDrawer,
   rememberNotesPosition:notes.rememberReadingPosition,getCardMount:()=>shell.querySelector('[data-card-discussion-slot]'),getPageMount:()=>workspaceMount,onPlugins:mac?detail=>navigate('plugins',detail):undefined,onDeviceTools:host.onDeviceTools,onPluginsChanged:host.onPluginsChanged,onViewChange:view=>{if(!current())return;writingButton.setAttribute('aria-expanded',String(view?.mode==='writing'));workspacePage=view?.mode==='page'?view.kind:null;renderPage();renderNavigation();}};
  workspace=createDesktopWorkspace(workspaceOptions);
@@ -359,7 +373,7 @@ function mountDesktopApplication({root,host,sidebarPreferences}){
     const selection=editor&&window.getSelection();
     let range=selection?.rangeCount&&editor.contains(selection.getRangeAt(0).commonAncestorContainer)
      ?selection.getRangeAt(0).cloneRange():null;
-    const session=writingSession??={id:crypto.randomUUID()};
+    const session=writingSession??={};
     const resumeEditor=()=>{
      if(writingSession!==session||!editor?.isConnected||editor.closest('[inert]')||!editor.getClientRects().length)return writingButton;
      editor.focus({preventScroll:true});
@@ -385,7 +399,8 @@ function mountDesktopApplication({root,host,sidebarPreferences}){
  },eventOptions);
  const collectionsAvailable=()=>host.capabilities?.()?.shared_library===true;
  const pagesAvailable=()=>host.capabilities?.()?.library_pages===true;
- const libraryAvailable=()=>collectionsAvailable()||pagesAvailable();
+ const wordsAvailable=()=>host.capabilities?.()?.note_words===true;
+ const libraryAvailable=()=>collectionsAvailable()||pagesAvailable()||wordsAvailable();
  let directory;
  const spaceStatus={active:false,id:''};
  function updateSpaceStatus(active,id,items){
@@ -401,7 +416,7 @@ function mountDesktopApplication({root,host,sidebarPreferences}){
   onSaved:message=>{root.querySelector('[data-desktop-status]').textContent=message;},
   onNotes:()=>void navigate('notes').catch(report),
  });
- const library=createDesktopLibrary({root:libraryRoot,collectionsAvailable,pagesAvailable,onSpace:updateSpaceStatus,onSpaceChange:()=>directory?.refresh(true),request:host.request,readLocal:host.readLocalLibrary,getIdentity:host.getIdentity,share:host.shareNote,onOriginal:source=>void open('records',{source,highlightQuote:true}),onSettings:()=>void open('settings',{section:'library'}),onNotes:()=>void navigate('notes').catch(report),onChanged:()=>void notes.refresh()});
+ const library=createDesktopLibrary({root:libraryRoot,assetURL:host.assetURL,customCollections:()=>host.capabilities?.()?.library_collections===true,collectionsAvailable,pagesAvailable,wordsAvailable,onSpace:updateSpaceStatus,onSpaceChange:()=>directory?.refresh(true),request:host.request,readLocal:host.readLocalLibrary,getIdentity:host.getIdentity,share:host.shareNote,onOriginal:source=>void open('records',{source,highlightQuote:true}),onSettings:()=>void open('settings',{section:'library'}),onNotes:()=>void navigate('notes').catch(report),onChanged:()=>void notes.refresh()});
  nav.addEventListener('space-moved',e=>library.moved(e.detail),{signal:events.signal});
  nav.addEventListener('space-error',e=>report(e.detail),{signal:events.signal});
  let restoreNotesPosition;
@@ -425,7 +440,10 @@ function mountDesktopApplication({root,host,sidebarPreferences}){
    if(!quickNote){refreshVisibleNotes();void notes.refreshWork({force:true});}
   }
  }
- let navigation;
+ let navigation,proactiveNotice,seenNotice;
+ const noticeKey='tormie.proactive.seen.'+owner;
+ try{seenNotice=localStorage.getItem(noticeKey);}catch{}
+
  function renderNavigation(){
   if(!current())return;
   navigation??=createNavigation({nav,host,mac,tags,identity:workspaceIdentity(host.getIdentity()),calendar:month,signal:events.signal,current,sidebarPreferences});
@@ -436,6 +454,11 @@ function mountDesktopApplication({root,host,sidebarPreferences}){
   const spacesActive=!workspacePage&&page==='library'&&spaceStatus.active;
   const pinnedActive=directory.sync(spacesActive,spaceStatus.id);
   const active=pinnedActive?'spaces':workspacePage||(page==='local-pane'?(localPane?.querySelector('.agent-chat')?'conversation':'local-notes'):page);
+  if(active==='conversation'&&proactiveNotice&&seenNotice!==proactiveNotice){
+   seenNotice=proactiveNotice;
+   try{localStorage.setItem(noticeKey,seenNotice);}catch{}
+  }
+  navigation.buttons.get('conversation')?.toggleAttribute('data-proactive-notice',!!proactiveNotice&&seenNotice!==proactiveNotice);
   for(const [id,button] of navigation.buttons){
    button.classList.toggle('selected',active===id);
    button.setAttribute('aria-current',active===id?'page':'false');
@@ -467,8 +490,14 @@ function mountDesktopApplication({root,host,sidebarPreferences}){
   }).join('');
   if(next!==contactMarkup){const focused=document.activeElement?.dataset.desktopAgent;contacts.innerHTML=next;contactMarkup=next;if(focused)contacts.querySelector('[data-desktop-agent="'+CSS.escape(focused)+'"]')?.focus({preventScroll:true});}
  }
- async function open(kind,detail={}){if(kind==='library'||kind==='places')return navigate(kind,detail);closeMore();const serial=++navigationSerial;if(!current())return;try{if(chatNotesSearch&&!await prepareChatNotesSearch())return;if(!current()||serial!==navigationSerial)return;if(kind==='agent'||kind==='conversation'&&!detail.card&&!detail.askNotes&&!detail.writingSession)await capture.prepareClose();if(page==='local-pane')await host.prepareLocalPane?.();if(!current()||serial!==navigationSerial)return;const opened=await workspace.open(kind,detail);if(current()&&serial===navigationSerial){if(kind==='conversation'&&page==='local-pane'){page='notes';renderPage();renderNavigation();}layout.dismiss();return opened;}}catch(error){if(current()&&serial===navigationSerial)report(error);}}
+ let firstGuide;
+ function dismissWelcome(){
+   firstGuide?.dispose();
+   firstGuide=null;
+ }
+ async function open(kind,detail={}){dismissWelcome();if(kind==='library'||kind==='places')return navigate(kind,detail);closeMore();const serial=++navigationSerial;if(!current())return;try{if(chatNotesSearch&&!await prepareChatNotesSearch())return;if(!current()||serial!==navigationSerial)return;if(kind==='agent'||kind==='conversation'&&!detail.card&&!detail.askNotes&&!detail.writingSession)await capture.prepareClose();if(page==='local-pane')await host.prepareLocalPane?.();if(!current()||serial!==navigationSerial)return;const opened=await workspace.open(kind,detail);if(current()&&serial===navigationSerial){if(kind==='conversation'&&page==='local-pane'){page='notes';renderPage();renderNavigation();}layout.dismiss();return opened;}}catch(error){if(current()&&serial===navigationSerial)report(error);}}
  async function navigate(next,detail={}){
+  dismissWelcome();
   if(next==='references'){
    await focusCapture();
    if(!current()||notesPane.hidden||composePanel.inert||quickNote||host.capabilities?.()?.writing_references!==true)return;
@@ -492,7 +521,11 @@ function mountDesktopApplication({root,host,sidebarPreferences}){
   const serial=++navigationSerial;if(!current())return;try{
   if(chatNotesSearch){if(!await prepareChatNotesSearch(next==='conversation')||!current()||serial!==navigationSerial)return;if(next==='conversation')return;}
   if(next==='conversation'&&unifiedMacChat())return open(next,detail);
-  if(next!=='notes'&&next!=='tags')await capture.prepareClose();if(!current()||serial!==navigationSerial)return;
+  // First-load Library navigation need not wait for the editor bundle.
+  // Once capture has been enabled, always settle recordings and draft writes.
+  const unopenedWriter=next==='library' && root.querySelector('[data-desktop-capture][inert]:not([data-capture-ready])');
+  if(next!=='notes'&&next!=='tags'&&!unopenedWriter)await capture.prepareClose();
+  if(!current()||serial!==navigationSerial)return;
   if(local)await notes.prepareClose();
   if(page==='local-pane')await host.prepareLocalPane?.();
   if(!current()||serial!==navigationSerial)return;
@@ -798,8 +831,8 @@ function mountDesktopApplication({root,host,sidebarPreferences}){
  };
  // The account Chat page is mounted beside the workspace root.
  document.addEventListener('keydown',notesKeydown,eventOptions);
- async function refreshAgents(){const serial=++readSerial;try{let result;try{result=await host.request('/conversation-agents');}catch(error){if(![404,405].includes(error.status))throw error;result=await host.request('/agents');}if(!current()||serial!==readSerial)return;agents=result.agents||[];capture.setAgents(host.captureAgents?.(agents)||agents.filter(agent=>agent.location!=='mac').map(agent=>({...agent,enabled:host.capabilities()?.ai!==false,kind:agent.id==='tormie'?'tormie':'account'})));renderNavigation();}catch(error){if(!current()||serial!==readSerial)return;agents=agents.filter(agent=>agent.location!=='mac');renderNavigation();report(error);}}
- function dispose(){if(disposed)return;disposed=true;events.abort();clearTimeout(hostTimer);clearInterval(poll);clearInterval(agentPoll);clearInterval(monitor);window.removeEventListener('online',resume);window.removeEventListener('focus',refreshVisibleNotes);document.removeEventListener('visibilitychange',refreshVisibleNotes);readSerial++;tags.reset();imported?.writer.dispose();capture.dispose();references.dispose();capturePreferences.dispose();notes.dispose();library.dispose();places.dispose();trash.dispose?.();layout.dispose();chatNotesSearch?.reader?.retire();workspace.retire();if(root.querySelector('.shell')===shell){root.replaceChildren();root.className=previousClass;root.removeAttribute('data-desktop-application');}}
+ async function refreshAgents(){const serial=++readSerial;try{let result;try{result=await host.request('/conversation-agents');}catch(error){if(![404,405].includes(error.status))throw error;result=await host.request('/agents');}if(!current()||serial!==readSerial)return;proactiveNotice=result.proactive_notice;agents=result.agents||[];capture.setAgents(host.captureAgents?.(agents)||agents.filter(agent=>agent.location!=='mac').map(agent=>({...agent,enabled:host.capabilities()?.ai!==false,kind:agent.id==='tormie'?'tormie':'account'})));renderNavigation();}catch(error){if(!current()||serial!==readSerial)return;agents=agents.filter(agent=>agent.location!=='mac');renderNavigation();report(error);}}
+ function dispose(){if(disposed)return;dismissWelcome();disposed=true;events.abort();clearTimeout(hostTimer);clearInterval(poll);clearInterval(agentPoll);clearInterval(monitor);window.removeEventListener('online',resume);window.removeEventListener('focus',refreshVisibleNotes);document.removeEventListener('visibilitychange',refreshVisibleNotes);readSerial++;tags.reset();imported?.writer.dispose();capture.dispose();references.dispose();capturePreferences.dispose();notes.dispose();library.dispose();places.dispose();trash.dispose?.();layout.dispose();chatNotesSearch?.reader?.retire();workspace.retire();if(root.querySelector('.shell')===shell){root.replaceChildren();root.className=previousClass;root.removeAttribute('data-desktop-application');}}
  const resume=()=>{if(current()){void notes.refresh();library.refresh();void refreshAgents();void capture.flush();void host.onResume?.().catch(report);}};
  function refreshVisibleNotes(){
   if(current()&&!notesPane.hidden&&!document.hidden)void notes.refresh({background:true,maxAge:1_500});
@@ -826,10 +859,27 @@ function mountDesktopApplication({root,host,sidebarPreferences}){
  const libraryLink=libraryRoute(location.search);
  // A slow initial load must not undo a sidebar selection made while data was loading.
  const initialSerial=navigationSerial;
- const initialLibrary=detail=>ready.then(()=>current()&&navigationSerial===initialSerial?navigate('library',detail):undefined).catch(report);
+ const initialLibrary=detail=>Promise.resolve().then(()=>current()&&navigationSerial===initialSerial?navigate('library',detail):undefined).catch(report);
  if(host.source==='web'&&params.get('settings')==='developer')void open('settings',{section:'developer'}).catch(report);
  else if(libraryLink&&libraryAvailable())void initialLibrary(libraryLink);else if(recordID&&Number.isSafeInteger(version)&&version>0)void ready.then(()=>open('records',{source:{record_id:recordID,version}}));else if(['chat','conversation','agent'].includes(params.get('view')))void ready.then(()=>open(params.get('view')==='agent'?'agent':'conversation'));
- return {ready,open,navigate,focusSearch,reviewDuplicates,focusCapture,canOpenImportedDraft,openImportedDraft,setQuickNote,editFocusedNote:notes.editFocusedNote,setRecoveryCount(count){if(current()){for(const button of nav.querySelectorAll('[data-sidebar-item="recovery"],[data-more-route="recovery"]'))button.lastChild.textContent='Data on this device'+(count?' · '+count+' waiting':'');}},refresh:()=>notes.refresh(),hostChanged(){if(hostTimer||!current())return;hostTimer=setTimeout(()=>{hostTimer=null;if(current()){renderWritingAvailability();renderNavigation();notes.repaint();void notes.refreshWork({force:true});capture.setAgents(host.captureAgents?.(agents)||agents.filter(agent=>agent.location!=='mac'));}},250);},canRestart:()=>capture.canRestart()&&(!imported||imported.writer.canRestart()),async prepareForRestart(){
+ else if(!quickNote&&host.capabilities?.()?.proactive_mode){
+   void ready.then(async()=>{
+     if(!current()||initialSerial!==navigationSerial)return;
+     const {onboarding}=await host.request('/onboarding');
+     if(current()&&!quickNote&&initialSerial===navigationSerial&&onboarding?.status==='active'&&
+        onboarding.proactive?.enabled&&!onboarding.proactive.configured&&!composePanel.contains(document.activeElement))
+     {
+       const {createAccountOnboarding}=await import('./account-onboarding.mjs');
+       if(!current()||initialSerial!==navigationSerial)return;
+       const welcome=document.createElement('section');
+       notesScroll.querySelector('.feed-column').prepend(welcome);
+       const guide=createAccountOnboarding({...workspaceOptions,root:welcome,onNavigate:open});
+       firstGuide={dispose(){guide.dispose();welcome.remove();}};
+       await guide.open();
+     }
+   }).catch(()=>{}); // Offline capture remains available.
+ }
+ return {ready,open,navigate,focusSearch,reviewDuplicates,focusCapture,canOpenImportedDraft,openImportedDraft,setQuickNote,editFocusedNote:notes.editFocusedNote,setRecoveryCount(count){if(current()){for(const button of nav.querySelectorAll('[data-sidebar-item="recovery"],[data-more-route="recovery"]'))button.lastChild.textContent='Data on this device'+(count?' · '+count+' waiting':'');}},refresh:()=>notes.refresh(),hostChanged(){if(hostTimer||!current())return;hostTimer=setTimeout(()=>{hostTimer=null;if(current()){renderWritingAvailability();renderNavigation();if(mac)library.syncSections();notes.repaint();void notes.refreshWork({force:true});capture.setAgents(host.captureAgents?.(agents)||agents.filter(agent=>agent.location!=='mac'));}},250);},canRestart:()=>capture.canRestart()&&(!imported||imported.writer.canRestart()),async prepareForRestart(){
   if(!await capture.prepareForRestart()||(imported&&!await imported.writer.prepareForRestart()))return false;
   await notes.prepareClose();
   if(chatNotesSearch&&!await prepareChatNotesSearch())return false;

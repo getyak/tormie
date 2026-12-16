@@ -12,16 +12,21 @@ extension EnvironmentValues {
 private struct SettingsDone: ViewModifier {
   @Environment(\.interfaceLanguage) private var language
   @Environment(\.closeSettings) private var close
+  let isRoot: Bool
   func body(content: Content) -> some View {
-    content.toolbar {
+    content.workspaceList().toolbar {
       if let close {
-        ToolbarItem(placement: .topBarTrailing) {
-          Button(language.text(.iosDone), action: close).accessibilityIdentifier("settings-done")
+        ToolbarItem(placement: isRoot ? .topBarLeading : .topBarTrailing) {
+          if isRoot {
+            WorkspaceCloseButton(action: close).accessibilityIdentifier("settings-done")
+          } else {
+            Button(language.text(.iosDone), action: close).accessibilityIdentifier("settings-done")
+          }
         }
       }
     }
   }
 }
 extension View {
-  func settingsDone() -> some View { modifier(SettingsDone()) }
+  func settingsDone(isRoot: Bool = false) -> some View { modifier(SettingsDone(isRoot: isRoot)) }
 }

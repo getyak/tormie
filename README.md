@@ -57,7 +57,7 @@ TORMIE_LOCAL_SERVICE=1 npm run dev
 
 Open the [local Web client](http://127.0.0.1:4173/). This starts an independent service with its own data. Set server options using the keys in [.env.example](.env.example). A configured `TORMIE_PUBLIC_URL` also selects service mode. Running `npm run dev` without either setting opens the shared HTTPS workspace through the local Web entry. Set `TORMIE_SHARED_SERVICE_URL` to use a different HTTPS origin.
 
-In local service mode, the [brand specimen](http://127.0.0.1:4173/brand/) and explicit `?demo=1` exploration are available. The native synthetic entry uses `-demo`. Startup generates the specimen outside Git from [its portable source](scripts/render-brand.mjs).
+In local service mode, the [brand specimen](http://127.0.0.1:4173/brand/) is available. Web and iOS use their connected workspace in all builds. Startup generates the specimen outside Git from [its portable source](scripts/render-brand.mjs).
 
 ```sh
 npm run check

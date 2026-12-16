@@ -1,13 +1,13 @@
 'use strict';
 const{test}=require('node:test');const assert=require('node:assert/strict');const{createServer}=require('node:http');const{mkdtemp,rm}=require('node:fs/promises');const{tmpdir}=require('node:os');const{join}=require('node:path');const{chromium,webkit}=require('playwright');
-async function fixture(t){
+async function fixture(t,{firstVisit=false}={}){
  const[{createApplication},{configuration},{createPreviewServer}]=await Promise.all([import('../../server/http.mjs'),import('../../server/config.mjs'),import('../../scripts/serve.mjs')]);
  const directory=await mkdtemp(join(tmpdir(),'tormie-primary-guide-'));const app=createApplication({config:configuration({TORMIE_DATA_DIR:directory,TORMIE_AI_PROVIDER:'none'})});const preview=createPreviewServer({application:app});const requests=[];
  const server=createServer((req,res)=>{if(req.url.startsWith('/api/v1/'))requests.push({path:new URL(req.url,'http://synthetic').pathname,method:req.method,owner:req.headers['x-tormie-user-id']});preview.emit('request',req,res);});await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
  const origin='http://127.0.0.1:'+server.address().port;const browser=await(process.env.TORMIE_TEST_BROWSER==='webkit'?webkit:chromium).launch({headless:true});const context=await browser.newContext({viewport:{width:1280,height:1000},serviceWorkers:'block'});const registered=await context.request.post(origin+'/api/v1/auth/email/register',{data:{email:'synthetic-primary-guide@example.invalid',password:'synthetic-password',client:'web'}});assert.equal(registered.status(),201);const user=(await registered.json()).user;
  const page=await context.newPage();page.setDefaultTimeout(12000);const errors=[];page.on('pageerror',error=>errors.push(error.message));t.after(async()=>{await browser.close();server.closeAllConnections();await new Promise(resolve=>server.close(resolve));await app.close();await rm(directory,{recursive:true,force:true});assert.deepEqual(errors,[]);});
  const progress=async()=>{const response=await context.request.get(origin+'/api/v1/onboarding',{headers:{'X-Tormie-User-ID':user.id}});assert.equal(response.status(),200);return(await response.json()).onboarding;};
- await page.goto(origin);await openGuideFromAccount(page);const config=await(await context.request.get(origin+'/api/v1/config')).json();assert.equal(config.capabilities.shared_workspace,true);assert.equal(config.capabilities.ai,false);const session=await(await context.request.get(origin+'/api/v1/auth/session')).json();assert.equal(session.user.id,user.id);
+ await page.goto(origin);if(!firstVisit)await openGuideFromAccount(page);const config=await(await context.request.get(origin+'/api/v1/config')).json();assert.equal(config.capabilities.shared_workspace,true);assert.equal(config.capabilities.ai,false);const session=await(await context.request.get(origin+'/api/v1/auth/session')).json();assert.equal(session.user.id,user.id);
  return{app,page,context,origin,user,requests,progress};
 }
 const firstRecordResponse=page=>page.waitForResponse(response=>new URL(response.url()).pathname==='/api/v1/onboarding'&&response.request().method()==='PUT'&&!!response.request().postDataJSON()?.first_record_id);
@@ -27,4 +27,82 @@ test('primary guide does not claim a first record until the actual account save 
  const{app,page,user,requests,progress}=await fixture(t);await page.getByRole('button',{name:'Write or record my first note',exact:true}).click();await page.getByRole('button',{name:'Show Markdown source',exact:true}).click();const text='Synthetic first original with a delayed save acknowledgement.';await page.getByRole('textbox',{name:'Note Markdown source',exact:true}).fill(text);
  let release,arrived;const gate=new Promise(resolve=>release=resolve),stored=new Promise(resolve=>arrived=resolve);await page.route('**/api/v1/records',async route=>{if(route.request().method()!=='POST')return route.continue();const response=await route.fetch();arrived();await gate;await route.fulfill({response});});const confirmed=firstRecordResponse(page);await page.getByRole('button',{name:'Save note',exact:true}).click();await stored;
  assert.equal(app.store.listRecords(user.id).records.length,1);assert.equal((await progress()).first_record_id,null);assert.equal((await progress()).step,'record');noAutomaticProcessing(app,user,requests);release();const acknowledged=await confirmed.catch(async error=>{throw new Error(JSON.stringify({error:error.message,progress:await progress(),requests,status:await page.locator('body').innerText()}));});const result=(await acknowledged.json()).onboarding;assert.equal(result.first_record_id,app.store.listRecords(user.id).records[0].id);assert.equal(app.store.listRecords(user.id).records[0].text,text);assert.equal(result.step,'connections');noAutomaticProcessing(app,user,requests);
+});
+
+async function openTormie(page){
+ await page.locator('#sidebar-more-toggle').click();
+ await page.locator('[data-more-route=agent]').click();
+ const toggle=page.locator('.agent-workspace').getByRole('switch',{name:'Proactive Mode'});
+ await toggle.waitFor();
+ return toggle;
+}
+
+test('welcome and Tormie share one switch, preserve hidden preferences and keep Account clear',async t=>{
+ const {page,progress,app,user,requests}=await fixture(t,{firstVisit:true});
+ const first=page.getByRole('switch',{name:'Proactive Mode'});
+ await page.waitForFunction(()=>document.querySelector('[data-mode=enabled]')?.disabled===false);
+ assert.equal(await first.isChecked(),true);
+ assert.equal(await page.locator('.proactive-mode details,[data-mode=start],[data-mode=cards]').count(),0);
+ const saved=page.waitForResponse(r=>r.url().endsWith('/onboarding')&&r.request().postDataJSON()?.proactive?.enabled===false);
+ await first.click();await saved;
+ const before=await progress();
+ assert.equal(before.proactive.enabled,false);
+ app.onboarding.save(user.id,{expected_version:before.version,proactive:{enabled:false,cards:true,start:'17:30',end:'21:15',timezone:'Asia/Singapore'}},require('node:crypto').randomUUID());
+ await page.reload();
+ await page.locator('.account-row[data-desktop-route="settings"]').click();
+ await page.locator('[data-settings-section=account]').first().waitFor();
+ assert.equal(await page.locator('.account-settings [data-mode],.account-settings [data-agenda]').count(),0);
+ await page.reload();
+ const toggle=await openTormie(page);
+ assert.equal(await toggle.isChecked(),false);
+ const enabled=page.waitForResponse(r=>r.url().endsWith('/onboarding')&&r.request().postDataJSON()?.proactive?.enabled===true);
+ await toggle.click();await enabled;
+ await page.locator('.agent-workspace [data-mode=enabled]:checked:enabled').waitFor();
+ assert.equal(await page.locator('.agent-workspace [data-mode]').count(),1);
+ assert.equal(await page.locator('.agent-workspace [data-agenda]').count(),0);
+ assert.deepEqual((await progress()).proactive,{enabled:true,configured:true,cards:true,start:'17:30',end:'21:15',timezone:'Asia/Singapore'});
+ if(process.env.TORMIE_MODE_PREVIEW)await page.screenshot({path:process.env.TORMIE_MODE_PREVIEW});
+ noAutomaticProcessing(app,user,requests);
+});
+
+test('schedule presents the appointment independently of the Agent check and saves across clients',async t=>{
+ const {app,page,progress,user,requests}=await fixture(t,{firstVisit:true});
+ await page.waitForFunction(()=>document.querySelector('[data-mode=enabled]')?.disabled===false);
+ const owner=user.id;
+ const {randomUUID}=require('node:crypto');
+ const mode=app.store.proactive;
+ assert.equal((await progress()).proactive.configured,true);
+ const record=app.store.createRecord(owner,{text:'Synthetic trial at 15:00',meta:{source:'web'}},randomUUID());
+ const start=new Date(Date.now()+86400000);start.setHours(15,0,0,0);
+ const later=new Date(+start+75*60000).toISOString();
+ app.store.transaction(()=>{
+   mode.enroll(owner,record,0);
+   mode.agenda.put(owner,{record_id:record.id,version:1},{title:'Synthetic trial',start:start.toISOString(),end:null},false);
+   app.store.db.prepare('INSERT INTO proactive_schedule VALUES(?,?)').run(record.id,later);
+ });
+ const open=page.locator('[data-month-schedule]');
+ await open.click();
+ const dialog=page.locator('dialog.tm-agenda');
+ await dialog.locator('.tm-plan').click();
+ assert.equal(await dialog.locator('[data-start]').inputValue().then(s=>s.slice(-5)),'15:00');
+ assert.equal(await dialog.locator('[data-times] input').inputValue().then(s=>s.slice(-5)),'16:15');
+ const download=page.waitForEvent('download');
+ await dialog.locator('[data-export] button').click();
+ const ics=require('node:fs').readFileSync(await (await download).path(),'utf8');
+ assert.ok(ics.includes('DTSTART:'+start.toISOString().replace(/[-:]/g,'').replace('.000','')));
+ assert.ok(ics.includes('SUMMARY:Synthetic trial\r\n'));
+ assert.ok(!ics.includes('Synthetic trial at 15:00'));
+ await dialog.locator('[data-title]').fill('Updated trial');
+ await dialog.getByRole('button',{name:'Remove follow-up'}).click();
+ await dialog.locator('.tm-save').click();
+ await dialog.locator('.tm-plan').filter({hasText:'Updated trial'}).waitFor();
+ const [saved]=mode.agenda.list(owner).plans;
+ assert.deepEqual(saved.checks,[]);
+ assert.equal(saved.event.title,'Updated trial');
+ assert.ok(requests.some(r=>r.path==='/api/v1/agenda'&&r.method==='PUT'&&r.owner===owner));
+ await dialog.locator('[data-close]').click();
+ await openTormie(page);
+ await page.locator('.agent-workspace [data-tab=tasks]').click();
+ await page.locator('[data-agenda]').click();
+ await dialog.locator('.tm-plan').filter({hasText:'Updated trial'}).waitFor();
 });

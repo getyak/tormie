@@ -21,6 +21,7 @@ export class AgentSession {
     const local=!run.remoteChat;
     const options={executable:process.execPath,args:[adapter],profile:{...profile,local},
       env:env||macAgentEnvironment(profile.kind),timeout:profile.kind==='pi'?95000:20000};
+    if(profile.scopedTools)options.onProgress=()=>this.emit({type:'agent_progress'});
     if(local){
       options.broker=broker;
       options.onActivity=event=>{
@@ -70,7 +71,7 @@ export class AgentSession {
     }catch{ /* Never pass provider output into error receipts. */ }
     finally{lease?.stop();this.busy=false;}
     if(this.stopping)stopReason='aborted';
-    else if(stopReason==='error')this.run.failureCode??='agent_failed';
+    else if(stopReason==='error')this.run.failureCode??=this.client.failureCode||'agent_failed';
     if(text&&!this.streamed)this.emit({type:'message_update',assistantMessageEvent:{type:'text_delta',delta:text}});
     this.emit({type:'message_end',message:{role:'assistant',content:[{type:'text',text}],stopReason,errorMessage:this.client.localError}});
     this.emit({type:'agent_settled'});

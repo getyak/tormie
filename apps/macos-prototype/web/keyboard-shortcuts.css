@@ -196,22 +196,10 @@
   background: var(--quick-paper);
   box-shadow: 0 8px 25px #14221a26;
 }
-#mac-shortcut-capture .capture-more-panel:popover-open {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-  align-items: center;
-}
-#mac-shortcut-capture .capture-more-panel > .capture-secondary-media {
-  border-inline-start: 1px solid var(--quick-rule);
-  padding-inline-start: 4px;
-}
-#mac-shortcut-capture .capture-caption-tools { flex-basis: 100%; }
-#mac-shortcut-capture .capture-caption-tools:empty { display: none; }
-#mac-shortcut-capture .capture-caption-tools button {
-  padding: 7px 5px 4px;
-  color: var(--quick-ink);
-  font-size: 12px;
+#mac-shortcut-capture .capture-more-panel:popover-open { display: flex; }
+#mac-shortcut-capture .capture-more-panel .capture-format-tools { justify-content: space-evenly; }
+#mac-shortcut-capture .capture-tools [data-overflow] .capture-more-panel {
+  --menu-row: 28px;
 }
 #mac-shortcut-capture .desktop-capture-submit { flex: none; margin-inline-start: auto; }
 #mac-shortcut-capture .capture-save {

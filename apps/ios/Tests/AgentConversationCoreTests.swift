@@ -65,6 +65,15 @@ print(server.server_port,flush=True);server.serve_forever()
 
 @main struct AgentConversationCoreTests {
   static func main() async throws {
+    let decoder = JSONDecoder()
+    decoder.keyDecodingStrategy = .convertFromSnakeCase
+    let usage = try decoder.decode(ServiceRun.self, from: Data(#"{"status":"complete","metrics":{"last_input_tokens":250,"context_input_limit":1000,"prompt_tokens":3200,"context_reductions":1}}"#.utf8))
+    precondition(usage.metrics?.label(status: usage.status) == "Last input 25% · History condensed")
+    let compacting = ChatContextMetrics(contextCompacting: true)
+    precondition(compacting.label(status: "running") == "Condensing history…")
+    precondition(compacting.label(status: "failed") == nil)
+    precondition(ChatContextMetrics(contextInputLimit: 1000, lastInputTokens: 915).label(status: "complete") == "Last input 92% · Near input limit")
+    precondition(ChatContextMetrics(contextRecoveryFailed: true).label(status: "failed") == "History compression interrupted")
     var checks = 0
     let fixture = try AgentConversationFixture()
     defer { fixture.stop() }

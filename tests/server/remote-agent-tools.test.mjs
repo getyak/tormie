@@ -156,13 +156,17 @@ test('remote exact-action review persists but dispatch needs the same live runti
  const completed=await a.call(external.name,{message:'Synthetic complete action'});assert.equal(completed.status,'complete');assert.equal(a.dispatches(),1);
  await a.call(external.name,{message:'Synthetic complete action'});assert.equal(a.dispatches(),1);
 });
-test('remote approval expiry and service restart invalidate undispatched reviews',async t=>{
+test('remote reviews survive service restart and a wait longer than the Mac lease',async t=>{
  for(const restart of [false,true]){
   const f=await fixture(t),a=accountFlow(f,{confirmation:true}),external=a.discover().tools.find(tool=>tool.connection_id==='synthetic-research');assert.ok(external);await a.call(external.name,{});
   const request=f.runs.get(f.user,f.sent.run.id).tool_requests[0];
   if(restart){const {RemoteAgentTools}=await import('../../server/remote-agent-tools.mjs');new RemoteAgentTools({store:f.store,remoteChat:f.chat,cardTools:f.cards,agentTools:f.hosts,runs:f.runs,capabilities:f.tools.capabilities,connections:f.tools.connections});}
-  else f.chat.now=()=>Date.now()+91000;
-  assert.throws(()=>f.tools.decide(f.user,f.sent.run.id,request.id,true,'late-review',f.session),e=>['remote_approval_expired','remote_approval_interrupted'].includes(e.code));assert.equal(a.dispatches(),0);
+  else f.chat.now=()=>Date.now()+610000;
+  f.chat.reconcile();
+  f.tools.decide(f.user,f.sent.run.id,request.id,true,'late-review',f.session);
+  assert.equal(a.dispatches(),0);
+  assert.equal((await a.call(external.name,{})).status,'complete');
+  assert.equal(a.dispatches(),1);
  }
 });
 
@@ -270,4 +274,29 @@ test('Mac decisions bind the account, schema and exact arguments across call IDs
  f.runs.permissions.revoke(f.user,rule.id);
  assert.equal((await call('after-revoke',args)).status,'awaiting_approval');
  assert.equal(a.dispatches(),2);
+});
+
+test('the original Mac can recover a reviewed write after a model exit without replaying its turn',async t=>{
+ const f=await fixture(t),a=accountFlow(f,{confirmation:true});
+ const name=a.discover().tools.find(tool=>tool.connection_id==='synthetic-research').name;
+ const args={message:'Synthetic recovered write'};
+ const check=(call_id)=>f.tools.invoke(f.user,f.session,f.host,f.task.id,{
+  lease_id:f.task.lease_id,runtime_id:'synthetic-runtime',call_id,name,arguments:args,defer_dispatch:true});
+ await assert.rejects(check('synthetic-call'),e=>e.code==='remote_review_mismatch');
+ const pending=await a.call(name,args);
+ const terminal={status:'failed',error:'Tool disconnected',lease_id:f.task.lease_id,artifacts:[]};
+ const poll=()=>f.chat.complete(f.user,f.session,f.host,f.task.id,terminal,'synthetic-runtime');
+ assert.throws(()=>f.chat.complete(f.user,f.session,f.host,f.task.id,terminal,'wrong-runtime'),e=>e.code==='remote_runtime_mismatch');
+ assert.deepEqual(poll(),{id:f.task.id,status:'suspended'});
+ assert.equal(a.dispatches(),0);
+ f.tools.decide(f.user,f.sent.run.id,pending.approval_id,true,'approval',f.session);
+ assert.equal((await check('synthetic-call')).status,'approved');
+ await assert.rejects(check('unrelated'),e=>e.code==='remote_review_mismatch');
+ const next=poll();
+ assert.deepEqual(next.resume,{name,arguments:args,call_id:'synthetic-call'});
+ assert.equal(a.dispatches(),0);
+ await a.call(name,args);
+ assert.equal(poll().status,'complete');
+ assert.equal(poll().status,'complete');
+ assert.equal(a.dispatches(),1);
 });

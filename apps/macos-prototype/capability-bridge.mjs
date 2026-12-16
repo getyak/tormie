@@ -6,7 +6,7 @@ import {randomUUID} from 'node:crypto';
 import {isDeepStrictEqual} from 'node:util';
 import {Server} from '@modelcontextprotocol/sdk/server/index.js';
 import {ListToolsRequestSchema,CallToolRequestSchema} from '@modelcontextprotocol/sdk/types.js';
-import {ReadBuffer,serializeMessage} from '@modelcontextprotocol/sdk/shared/stdio.js';
+import {SocketTransport} from './mcp-socket.mjs';
 import {capabilityToolAlias} from '../../packages/capabilities/tool-alias.mjs';
 import {selectedSkillMetadata,selectedSkillRequest} from './skill-access.mjs';
 import {startInvocationLease,validateInvocationContext} from './invocation-lease.mjs';
@@ -18,12 +18,6 @@ const discoveryTools=[
  {name:'tormie_tool_describe',description:'Get the exact input schema for one discovered, selected tool alias. This never executes the tool.',inputSchema:{type:'object',properties:{alias:{type:'string'}},required:['alias'],additionalProperties:false}},
  {name:'tormie_tool_call',description:'Call one selected tool by its exact discovered alias and schema arguments. Tormie checks live authority and exact-action approval.',inputSchema:{type:'object',properties:{alias:{type:'string'},arguments:{type:'object'}},required:['alias','arguments'],additionalProperties:false}}
 ];
-class SocketTransport {
- constructor(socket,onDelivered=()=>{}){this.socket=socket;this.onDelivered=onDelivered;this.buffer=new ReadBuffer({maxBufferSize:65536});}
- async start(){this.socket.on('data',chunk=>{try{this.buffer.append(chunk);let message;while((message=this.buffer.readMessage())!==null)this.onmessage?.(message);}catch{this.onerror?.(new Error('The capability request could not be read.'));this.socket.destroy();}});this.socket.on('error',()=>this.onerror?.(new Error('The capability transport disconnected.')));this.socket.on('close',()=>{this.buffer.clear();this.onclose?.();});}
- async send(message){if(this.socket.destroyed)throw new Error('This capability transport stopped.');const frame=serializeMessage(message);if(Buffer.byteLength(frame)>4*1024*1024)throw new Error('This capability result is too large.');await new Promise((resolve,reject)=>this.socket.write(frame,error=>error?reject(new Error('The capability result could not be delivered.')):resolve()));this.onDelivered(message);}
- async close(){this.socket.destroy();}
-}
 /** The child receives only a private socket path. All invocation identity and
  * credentials stay in the trusted host broker; model arguments cannot set them. */
 export async function startCapabilityBridge({directory,connections=[],skills=[],runId,broker,onEvent=()=>{},onCancel,leaseIntervalMs=4000}) {

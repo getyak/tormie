@@ -1,3 +1,4 @@
+import {localArchive} from './helpers/local-archive.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -11,7 +12,7 @@ import { webkit } from 'playwright';
 test('Mac original routes keep bytes and reject bare draft keys or stale workspace headers', {timeout:15000}, async t=>{
   const directory=mkdtempSync(join(tmpdir(),'tormie-shared-host-'));const fake=join(directory,'pi');
   copyFileSync(new URL('./fake-pi.mjs',import.meta.url),fake);chmodSync(fake,0o700);
-  const child=spawn(process.execPath,['apps/macos-prototype/server.mjs'],{env:{...process.env,PORT:'0',TORMIE_START_DEMO:'1',TORMIE_PROTO_DATA:join(directory,'data'),TORMIE_PI_BIN:fake,TORMIE_SERVICE_URL:'http://127.0.0.1:1'},stdio:['ignore','pipe','pipe']});
+  const child=spawn(process.execPath,['apps/macos-prototype/server.mjs'],{env:{...process.env,PORT:'0',TORMIE_PROTO_DATA:localArchive(join(directory,'data')),TORMIE_PI_BIN:fake,TORMIE_SERVICE_URL:'http://127.0.0.1:1'},stdio:['ignore','pipe','pipe']});
   t.after(async()=>{child.kill('SIGTERM');await Promise.race([once(child,'exit'),new Promise(r=>setTimeout(r,4500))]);rmSync(directory,{recursive:true,force:true});});
   let buffer='';const ready=await new Promise((resolve,reject)=>{child.stdout.on('data',chunk=>{buffer+=chunk;for(const line of buffer.split('\n')){try{const data=JSON.parse(line);if(data.ready)resolve(data);}catch{}}});child.once('error',reject);});
   const root=await fetch(ready.url);const cookie=root.headers.get('set-cookie').split(';')[0];
@@ -42,7 +43,7 @@ test('Mac original routes keep bytes and reject bare draft keys or stale workspa
 
 test('Mac page plays and displays account-owned Blob originals under its actual response policy', {timeout:20000}, async t=>{
  const directory=mkdtempSync(join(tmpdir(),'tormie-media-policy-')),fake=join(directory,'pi');copyFileSync(new URL('./fake-pi.mjs',import.meta.url),fake);chmodSync(fake,0o700);
- const child=spawn(process.execPath,['apps/macos-prototype/server.mjs'],{env:{...process.env,PORT:'0',TORMIE_START_DEMO:'1',TORMIE_PROTO_DATA:join(directory,'data'),TORMIE_PI_BIN:fake,TORMIE_SERVICE_URL:'http://127.0.0.1:1'},stdio:['ignore','pipe','pipe']});
+ const child=spawn(process.execPath,['apps/macos-prototype/server.mjs'],{env:{...process.env,PORT:'0',TORMIE_PROTO_DATA:localArchive(join(directory,'data')),TORMIE_PI_BIN:fake,TORMIE_SERVICE_URL:'http://127.0.0.1:1'},stdio:['ignore','pipe','pipe']});
  t.after(async()=>{child.kill('SIGTERM');await Promise.race([once(child,'exit'),new Promise(r=>setTimeout(r,4500))]);rmSync(directory,{recursive:true,force:true});});
  let buffer='';const ready=await new Promise((resolve,reject)=>{child.stdout.on('data',chunk=>{buffer+=chunk;for(const line of buffer.split('\n'))try{const data=JSON.parse(line);if(data.ready)resolve(data);}catch{}});child.once('error',reject);});
  const browser=await webkit.launch({headless:true});t.after(()=>browser.close());const page=await browser.newPage();await page.goto(ready.url);

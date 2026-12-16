@@ -61,6 +61,74 @@ test('the side pane keeps completed note reads inspectable without opening raw r
   assert.equal(await page.getByRole('button', { name: 'Allow once', exact: true }).isVisible(), true);
 });
 
+test('Agent note review retains source, selection and approval scope through polling and IME composition', async t => {
+  const {page} = await fixture(t);
+  const external = [];
+  await page.route('https://example.invalid/**', route => { external.push(route.request().url()); return route.abort(); });
+  const original = '![Synthetic](https://example.invalid/image)\r\n\r\n<aside>Private</aside>';
+  await page.evaluate(async text => {
+    const {createChatTools} = await import('/workspace-chat-tools.mjs');
+    const item = {id:'create',connection_id:'tormie-note-review',tool:'tormie_create_note',
+      status:'awaiting_approval',arguments:{text},permission_choices:['once','always']};
+    const entry = {id:'review-run',tool_requests:[item]};
+    const controller = createChatTools({root:document.querySelector('#chat'), isCurrent:()=>true,
+      request: async (_path, {body}) => {
+        decisions.push(body);
+        return {run:{...entry,tool_requests:[{...item,status:'complete'}]}};
+      }});
+    window.pollReview = () => controller.update(structuredClone(entry));
+    pollReview();
+  }, original);
+  const card = page.getByRole('article',{name:'Note draft'});
+  assert.equal(await card.locator('aside,img').count(),0);
+  await card.getByRole('button',{name:'Edit',exact:true}).click();
+  const field = card.getByRole('textbox',{name:'Note text Markdown source'});
+  await field.evaluate(node => {
+    node.setSelectionRange(2,6);
+    window.pollReview();
+    node.dispatchEvent(new CompositionEvent('compositionstart',{bubbles:true}));
+  });
+  const always = card.getByRole('button',{name:'Always allow'});
+  assert.equal(await always.isEnabled(),false);
+  assert.equal(await card.getByRole('button',{name:'Save note'}).isEnabled(),false);
+  await field.evaluate(node => node.dispatchEvent(new CompositionEvent('compositionend',{bubbles:true})));
+  await card.getByRole('button',{name:'Preview'}).click();
+  await card.getByRole('button',{name:'Edit',exact:true}).click();
+  assert.deepEqual(await field.evaluate(node => [node.selectionStart,node.selectionEnd]),[2,6]);
+  await always.click();
+  await page.getByText('Saved to Notes',{exact:true}).waitFor();
+  assert.deepEqual(await page.evaluate(()=>decisions),[{approved:true,permission:'always',confirmation:{type:'note_create',text:original}}]);
+  assert.deepEqual(external,[]);
+});
+
+test('an expanded Notes read renders only inspected text, separating partial transcripts from originals', async t => {
+  const {page} = await fixture(t);
+  await page.evaluate(async () => {
+    const {createChatTools} = await import('/workspace-chat-tools.mjs');
+    const controller = createChatTools({root: document.querySelector('#chat'), isCurrent: () => true, inlineActivity: true});
+    const ref = {record_id: crypto.randomUUID(), version: 3};
+    const read = {id:'read', connection_id:'tormie_cards', tool:'tormie_notes_read', status:'complete',
+      result:{items:[
+        {ref, text:'```js\nconst x = 1;\n```'},
+        {ref:{...ref, coordinate:'derived_transcript'}, text:'**Synthetic** #Winter', text_truncated:true},
+        {ref:{...ref, version:4}, error:'Unavailable', text:'Not admitted'},
+      ]}};
+    window.reloadRead = () => controller.update({id:'read-run',status:'complete',tool_requests:[read]});
+    reloadRead();
+  });
+  const trace = page.locator('.chat-trace-disclosure');
+  assert.equal(await trace.locator('.note-card').count(),0);
+  await trace.locator(':scope > summary').click();
+  await trace.getByRole('article',{name:'Note · Version 3'}).locator('pre code').waitFor();
+  const transcript = trace.getByRole('article',{name:'Transcript excerpt · Version 3'});
+  assert.equal(await transcript.locator('strong').textContent(),'Synthetic');
+  assert.equal(await transcript.locator('[data-record-tag],button').count(),0);
+  await page.evaluate(() => reloadRead());
+  assert.equal(await trace.locator('.note-card').count(),2);
+  assert.equal(await trace.locator('details.chat-tool-result').evaluate(node=>node.open),false);
+  assert.equal(await page.evaluate(()=>calls.length),0);
+});
+
 test('tool activity stays in the turn that ran it instead of trailing later messages', async t => {
   const { page } = await fixture(t);
   await page.evaluate(async () => {

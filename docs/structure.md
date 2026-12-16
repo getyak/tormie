@@ -44,7 +44,19 @@ Keep source records, media, transcripts, reference snapshots, later interpretati
 
 ## Runtime entry points
 
-`scripts/serve.mjs` serves the browser shell and selects the service mode. `server/http.mjs` creates the API application. `apps/web/boot.js` loads `workspace.mjs` by default and reserves `app.js` for the explicit demo. The public website builds separately.
+`scripts/serve.mjs` serves the browser shell and selects the service mode. `server/http.mjs` creates the API application. `apps/web/boot.js` loads `workspace.mjs` for every application launch. The public website builds separately. Its illustrations and the companion specimen are isolated from account capture.
+
+### Client entry points and Agent authority
+
+- Web has one account shell. The worker caches public assets only. The former browser-only store is never imported, sent or erased by startup.
+- iOS simulator and device share `apps/ios/TormieReleaseApp.swift`. Build configuration selects the service and app identity. Synthetic media belongs in tests.
+- Mac starts in `TormieMac.swift`. The loopback helper in `server.mjs` is inert until `account-sync.mjs` selects a verified account or opens a pre-existing local archive. `local-store.mjs` owns persistence. The historical bundle identifier, Keychain scope, data path and archive draft key preserve upgrades. No new archive is seeded.
+- Connection checks availability. Setup stores a profile. Opening Chat restores the editor. Sending a message or inviting an Agent admits work. An explicit rule can separately route future captures. Reopening a source, importing and synchronizing never imply an invitation.
+- The unmodified bundled planning method is retired by fingerprint. Customized versions, historical profiles, source versions, messages, receipts and files stay with their owner. A running response takes precedence over a queued follow-up. The open discussion owns the details for its note.
+
+[Zed’s external Agent workflow](https://zed.dev/docs/ai/external-agents) separates installation from threads. [ACP session setup](https://agentclientprotocol.com/protocol/session-setup) distinguishes creating and loading sessions. Tormie uses the same separation of user intent while keeping [Pi RPC](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/rpc.md) behind the local adapter. Connecting a client does not require a trial prompt or a protocol change.
+
+### Shared desktop
 
 The account desktop is owned by `apps/web/desktop-application.mjs`, with `desktop-notes.mjs`, `desktop-feed.mjs` and `desktop-capture-controller.mjs`. Web uses `browser-desktop-entry.mjs`; Mac uses `web/mac-desktop-entry.mjs` and `web/shared-workspace-host.mjs`. `desktop-assets.json` is consumed by static serving, the public offline shell and Mac packaging. The installed Mac client mounts the account desktop as soon as its session is restored. Local Agent chat, Agent setup, and the local originals view use a pane inside that same desktop. Optional service capabilities control features within the desktop. The explicit examples and sign-in entry have their own rendering paths. See the [shared desktop design](superpowers/specs/2026-11-14-shared-desktop-application-design.md).
 

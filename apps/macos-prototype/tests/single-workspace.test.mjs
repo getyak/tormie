@@ -36,7 +36,7 @@ test('Mac-local pages and chats keep the same account workspace mounted', async 
  await checkShell();
 });
 
-test('Notes Ask AI and Chat share the mounted composer, saved turn order and Mac responders', async t => {
+test('Ask Tormie and Chat share the main draft, saved turn order and Mac responders', async t => {
  const caps={desktop_application:true,conversation_context_management:true,shared_agent_conversation:true,
   remote_agent_chat:true,remote_note_research_scope:true,note_research_scope:true,conversation_run_retry:true,ai:true};
  const engine=process.env.TORMIE_TEST_BROWSER==='webkit'?webkit:chromium;
@@ -77,12 +77,9 @@ test('Notes Ask AI and Chat share the mounted composer, saved turn order and Mac
  });
 
  assert.equal(await page.getByText('Your agents',{exact:true}).isVisible(),false);
- const search=page.getByRole('searchbox',{name:'Search Notes'});
  const writing=page.getByRole('button',{name:'Ask Tormie',exact:true});
- await writing.waitFor();
- await search.fill('current');await search.press('Enter');
- await writing.waitFor({state:'hidden'});
- await page.getByRole('button',{name:'Ask AI',exact:true}).click();
+ await writing.click();
+ await page.getByText(first.text,{exact:true}).waitFor();
  const input=page.getByRole('textbox',{name:'Message',exact:true});
  const responder=page.getByRole('button',{name:/^Choose Agent,/});
  const choose=async agent=>{
@@ -90,18 +87,19 @@ test('Notes Ask AI and Chat share the mounted composer, saved turn order and Mac
   await page.locator('.asw-row').filter({has:page.getByText(agent.name,{exact:true})}).click();
   await page.getByRole('button',{name:'Choose Agent, '+agent.name+' ·'}).waitFor();
  };
- await input.waitFor();
-  await page.getByText('Synthetic reply from Tormie',{exact:true}).waitFor();
-  assert.equal(sent.length,1);
-  assert.equal(sent[0].note_research_scope.q,'current');
- assert.equal(await page.getByRole('dialog',{name:'Writing assistant',exact:true}).count(),0);
- await input.evaluate(node=>{window.originalComposer=node;});
+ await input.fill('Synthetic main question');
+ await page.getByRole('button',{name:'Send',exact:true}).click();
+ await page.getByText('Synthetic reply from Tormie',{exact:true}).waitFor();
+ assert.equal(sent.length,1);
+ assert.equal(sent[0].conversation_id,id);
+ assert.equal(sent[0].note_research_scope,undefined);
  await choose(agents[1]);
 
  await input.fill('Draft kept while expanding Chat.');
  await page.locator('#sidebar-nav-conversation').click();
  await page.locator('dialog.web-conversations-page[open]').waitFor();
- assert.equal(await input.evaluate(node=>node===window.originalComposer),true);
+ await input.and(page.locator(':enabled')).waitFor();
+ await input.evaluate(node=>{window.originalComposer=node;});
  assert.equal(await input.inputValue(),'Draft kept while expanding Chat.');
  assert.equal(await responder.textContent(),agents[1].name);
  await choose(agents[2]);

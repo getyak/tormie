@@ -8,6 +8,7 @@ import { z } from 'zod';
 import { conversationDefinitions } from '../conversation-tools/contract.mjs';
 import { cardToolDefinitions, cardToolBudget } from '../../server/card-tools.mjs';
 import { recordTextLayer } from '../../server/record-text.mjs';
+import { collectionTools } from '../knowledge/collection-tools.mjs';
 import { pageTools } from '../knowledge/page-tools.mjs';
 import { libraryToolDefinitions, callLibraryClient } from '../knowledge/library-tools.mjs';
 import { TormieClient, ApiError } from '../cli/client.mjs';
@@ -100,6 +101,11 @@ export async function createTormieMcp({ client = new TormieClient(), requestedSc
       { agent_id: workspaceAgent }, ({ agent_id }) => client.agentWorkspaceProposals(agent_id), true, 'agent_markdown_workspace');
   }
   tool('tormie_notes_list', 'records:read', 'List at most 20 original-record previews (240 Unicode code points), bounded metadata and actual API cursor. Pages shrink for the 32 KiB budget. No raw HTML is returned; use note chunks for full text.', page, args => adaptivePage(query => client.notes(query), notesPage, args, 20));
+  if(capabilities.library_collections===true)for(const item of collectionTools){
+    tool(item.name,item.scopes,item.description,item.external,
+      ({idempotency_key,...body})=>client.request('/library/collections/'+item.action,{method:'POST',body,key:idempotency_key}),
+      item.readOnly,'library_collections');
+  }
   if (capabilities.library_pages === true) {
     for (const item of pageTools) {
       tool(item.name,item.scopes,item.description,item.external,
@@ -129,6 +135,7 @@ export async function createTormieMcp({ client = new TormieClient(), requestedSc
   if (supportsCardTools) {
     for (const definition of cardToolDefinitions) {
       // The existing paged MCP original-note listing already owns this name.
+      if(definition.name.startsWith('tormie_notes_word') && capabilities.note_words!==true)continue;
       if(definition.name==='tormie_notes_list')continue;
       const saving = definition.name === 'tormie_collection_save';
       const schema = z.fromJSONSchema(definition.inputSchema);

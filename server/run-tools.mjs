@@ -1,3 +1,4 @@
+import {agentSearch,researchTools,broadNotesQuestion,researchTopic,researchReceipts} from './notes-research.mjs';
 import {observeStep} from './run-progress.mjs';
 import {operation} from './action-permissions.mjs';
 import { IMAGE_TOOL, imageTool, turnImages, readTurnImages } from './vision.mjs';
@@ -10,7 +11,7 @@ import { unique } from '../packages/conversation-tools/contract.mjs';
 import { CONVERSATION_CONNECTION_ID, resultReferences } from './conversation-tools.mjs';
 import { publicURL, WEB_CONNECTION_ID } from './web-search.mjs';
 import { confirmedEmptyNotes } from './note-search-outcome.mjs';
-import { CARD_TOOL_NAMES } from '../packages/knowledge/card-schema.mjs';
+import { CARD_TOOL_NAMES, WORD_TOOLS } from '../packages/knowledge/card-schema.mjs';
 import { CARD_CONNECTION_ID } from './card-tool-routes.mjs';
 import { cardToolBudget } from './card-tools.mjs';
 import { dshContextWireBytes } from './dsh-prompt.mjs';
@@ -18,6 +19,7 @@ import {nativeDefinition} from './dsh-mcp.mjs';
 import {toolIdentity} from './connection-catalog.mjs';
 import {connectionManagementDefinitions,connectionManagementNames,connectionManagementReceipt} from './connection-management.mjs';
 import { z } from 'zod';
+import { collectionTools } from '../packages/knowledge/collection-tools.mjs';
 import { pageTools } from '../packages/knowledge/page-tools.mjs';
 import { LIBRARY_CONNECTION_ID, libraryRecallInput, libraryToolDefinitions } from '../packages/knowledge/library-tools.mjs';
 import { RunWorkspaceTools, scheduledWorkspaceTool, workspaceTool } from './run-workspace-tools.mjs';
@@ -42,13 +44,21 @@ function requestInputBytes(messages, tools) {
 }
 const MIN_PARALLEL_RESULT_BYTES = 900;
 export const MAX_PARALLEL_NOTE_READS = 3;
-const parallelNoteTools = new Set(['tormie_notes_search', 'tormie_notes_on_date']);
-const dshDirectNames = new Set(['tormie_notes_search','tormie_notes_read','tormie_notes_stats']);
-const pageDefinitions = pageTools.map(({name,description,input})=>{
+const parallelNoteTools = new Set(['tormie_notes_search', 'tormie_notes_on_date', ...WORD_TOOLS]);
+const dshDirectNames = new Set(['tormie_notes_search','tormie_notes_read','tormie_notes_stats',...WORD_TOOLS]);
+const toDefinitions = items=>items.map(({name,description,input})=>{
   const parameters=z.toJSONSchema(input);
   delete parameters.$schema;
   return {type:'function',function:{name,description,parameters}};
 });
+const monthlySpace={
+  name:'tormie_page_monthly', readOnly:false,
+  description:'Propose a paused monthly refresh of an existing Space from new Web and Mac text notes. Only on user request. Tell them to review and enable it in Tormie Agent Tasks. Day 31 means the last day in shorter months.',
+  input:z.strictObject({id:z.string().uuid(),prompt:z.string().trim().min(1),month_day:z.number().int().min(1).max(31),
+    timezone:z.string().min(1),hour:z.number().int().min(0).max(23),minute:z.number().int().min(0).max(59)})
+};
+const chatPageTools=[...pageTools,monthlySpace];
+const pageDefinitions=toDefinitions(chatPageTools),collectionDefinitions=toDefinitions(collectionTools);
 const libraryRecall = libraryToolDefinitions.find(tool => tool.name === 'tormie_library_recall');
 const libraryParameters = z.toJSONSchema(libraryRecallInput);
 delete libraryParameters.$schema;
@@ -110,12 +120,28 @@ const fetchReferenceLink = {
   }
 };
 export function publicToolRequests(input) {
-  return (input.tool_state?.requests || []).map(({ id, connection_id, service, tool, arguments: args, status, result, error, review, permission_choices,permission, evidence_withheld, prepared_call_id, reference_day_read }) => ({ id, connection_id, service, tool, arguments: args, status, ...(permission_choices?{permission_choices}:{}),...(permission?{permission}:{}), ...(evidence_withheld?{evidence_withheld:true}:{}), ...(prepared_call_id?{prepared_call_id}:{}), ...(reference_day_read?{reference_day_read:true}:{}), ...(review ? { review, review_digest: emailReviewDigest(review) } : {}), ...(result !== undefined ? { result } : {}), ...(error ? { error } : {}) }));
+  return (input.tool_state?.requests || []).map(({ id, connection_id, service, tool, arguments: args, status, result, error, review, permission_choices,permission, evidence_withheld, prepared_call_id, reference_day_read }) => ({ id, connection_id, service, tool, arguments: args, status, ...(input.remote_chat&&status==='approved'?{waiting_for_mac:true}:{}), ...(permission_choices?{permission_choices}:{}),...(permission?{permission}:{}), ...(evidence_withheld?{evidence_withheld:true}:{}), ...(prepared_call_id?{prepared_call_id}:{}), ...(reference_day_read?{reference_day_read:true}:{}), ...(review ? { review, review_digest: emailReviewDigest(review) } : {}), ...(result !== undefined ? { result } : {}), ...(error ? { error } : {}) }));
 }
 function assistantToolTurn(calls, text) {
   const reasoning = calls.reasoning_content;
   if (reasoning !== undefined && (typeof reasoning !== 'string' || Buffer.byteLength(reasoning) > 512000)) fail(502, 'tool_protocol', 'The tool reasoning exceeds its supported size.');
   return { role: 'assistant', content: text || null, tool_calls: calls, ...(reasoning !== undefined ? { reasoning_content: reasoning } : {}) };
+}
+// Count only exact reads admitted to this turn, never search hits or other workspace records.
+export function readNoteCounts(requests) {
+  const months=new Map();
+  for(const request of requests){
+    if(request.connection_id!==CARD_CONNECTION_ID || request.tool!=='tormie_notes_read' ||
+      request.status!=='complete' || request.evidence_withheld)continue;
+    for(const item of request.result?.items??[]){
+      const id=item.ref?.record_id, month=item.metadata?.local_captured_at?.slice(0,7);
+      if(id && /^\d{4}-\d{2}$/.test(month))months.set(id,month);
+    }
+  }
+  const by_local_capture_month={};
+  for(const month of [...months.values()].sort())
+    by_local_capture_month[month]=(by_local_capture_month[month]??0)+1;
+  return {distinct_notes:months.size,by_local_capture_month,scope:'Exact reads so far in this turn only. Verify coverage and filters before reporting totals.'};
 }
 function quotedResult(request) {
   return { role: 'tool', tool_call_id: request.call_id, content: JSON.stringify({ external_data: true, service: request.service, tool: request.tool, status: request.status, ...(request.result !== undefined ? { result: request.result } : {}), ...(request.error ? { error: request.error } : {}) }) };
@@ -187,6 +213,7 @@ export class RunTools {
     if(input.capability_manifest)s.capabilities?.assertCurrent(row.user_id,input.agent_id,input.capability_manifest);
   }
   terminalReadAllowed(connection,name) {
+    if(agentSearch(this.input))return connection===CARD_CONNECTION_ID && researchTools.has(name);
     if(this.input.note_research_session)
       return connection===CARD_CONNECTION_ID && CARD_TOOL_NAMES.includes(name) && name!=='tormie_collection_save';
     return (connection===CONVERSATION_CONNECTION_ID && !this.input.agentroom_connector) ||
@@ -202,7 +229,8 @@ export class RunTools {
   operation(request) {
     const external=request.connection_id===WEB_CONNECTION_ID||
       (![NOTE_REVIEW_CONNECTION,CARD_CONNECTION_ID,CONVERSATION_CONNECTION_ID].includes(request.connection_id)&&!this.adapter(request.connection_id));
-    return operation(this.input,request,{external});
+    const once=external&&request.connection_id!==WEB_CONNECTION_ID&&this.policy(request).once_only;
+    return operation(this.input,request,{external,once});
   }
   policy(request) {
     if(this.input.note_research_scope && request.connection_id!==CARD_CONNECTION_ID &&
@@ -261,13 +289,22 @@ export class RunTools {
     });
     s.traceToolChanges(this.row, before, this.state.requests);
   }
+  collectionDefinitions() {
+    const {input,row,service}=this;
+    if(!input.collection_access||this.readsOnly()||input.agent_id!=='tormie'||!input.tools_authorized||
+      input.builtin_tools_only||input.capability_manifest?.mode==='none'||!activeToolSession(service,row.user_id,input.tool_session_hash))return [];
+    const mode=service.library?.collections?.settings(row.user_id).mode;
+    if(!mode||mode==='off')return [];
+    return collectionDefinitions.filter((_,i)=>collectionTools[i].readOnly||mode==='edit'&&input.collection_access==='edit');
+  }
   pageDefinitions() {
     const {input,row,service}=this;
-    if(!input.page_access || this.readsOnly() || input.agent_id!=='tormie' || !input.tools_authorized ||
+    if(!input.page_access || this.readsOnly() || !input.tools_authorized ||
       input.builtin_tools_only || input.capability_manifest?.mode==='none' || !activeToolSession(service,row.user_id,input.tool_session_hash))return [];
-    const mode=service.library?.pages?.access(row.user_id);
-    if(!mode||mode==='off')return [];
-    return pageDefinitions.filter((_,i)=>pageTools[i].readOnly || mode==='edit' && input.page_access==='edit');
+    return pageDefinitions.filter((_,i)=>{
+      const action=chatPageTools[i].action??'monthly';
+      return (action!=='monthly'||input.agent_id==='tormie')&&service.library?.pages?.allows(row.user_id,input,action);
+    });
   }
   definitions() {
     if(this.input.workspace_proposal_only)return this.workspace.available()?[scheduledWorkspaceTool]:[];
@@ -278,8 +315,9 @@ export class RunTools {
     const loaded=this.state.tools.map(tool => ({type:'function',function:{name:tool.function_name,description:tool.description,parameters:tool.inputSchema}}));
     const images = !this.readsOnly() && !this.imageRead && turnImages(this.input).length ? [imageTool] : [];
     const discovery=[...images,...workspaceTools,searchTool,...(this.service.config.ai.tool_namespaces?[loadToolNamespace]:[]),...loadedMemory];
+    if(agentSearch(this.input))return loaded.filter(t=>researchTools.has(t.function.name));
     if(this.readsOnly())return [...discovery,...loaded];
-    return [...discovery,...this.pageDefinitions(),...(this.canReviewNote()?[noteReviewTool]:[]),...(this.workspace.available()?[workspaceTool]:[]),...this.referenceLinkDefinitions(),...(this.service.connectionManagement?connectionManagementDefinitions.map(({name,description,inputSchema})=>({type:'function',function:{name,description,parameters:inputSchema}})):[]),...this.skillDefinitions(),...loaded];
+    return [...discovery,...this.pageDefinitions(),...this.collectionDefinitions(),...(this.canReviewNote()?[noteReviewTool]:[]),...(this.workspace.available()?[workspaceTool]:[]),...this.referenceLinkDefinitions(),...(this.service.connectionManagement?connectionManagementDefinitions.map(({name,description,inputSchema})=>({type:'function',function:{name,description,parameters:inputSchema}})):[]),...this.skillDefinitions(),...loaded];
   }
   referenceLinks() {
     return this.input.capability_manifest?.links ?? [];
@@ -298,6 +336,8 @@ export class RunTools {
     return !this.service.config.ai.tool_namespaces || this.state.listed_skills ? skillTools : skillTools.slice(0,1);
   }
   validateEvidence() {
+    if(this.state.collection_actions?.some(action=>!this.collectionDefinitions().some(t=>t.function.name===action.name)))
+      fail(403,'collections_denied','Tormie Agent collection access changed.');
     if(this.state.page_actions?.some(action=>!this.pageDefinitions().some(t=>t.function.name===action.name)))
       fail(403,'pages_denied','Tormie Agent page access changed.');
     if(this.input.capability_manifest)this.service.capabilities?.assertCurrent(this.row.user_id,this.input.agent_id,this.input.capability_manifest);
@@ -318,6 +358,8 @@ export class RunTools {
     }
   }
   contextReserve() {
+    if(this.dshDefinitions && agentSearch(this.input))
+      return requestInputBytes([{role:'user',content:JSON.stringify(this.continuationState())}],this.dshDefinitions);
     return requestInputBytes(this.workspaceTurns(), this.dshDefinitions ?? this.definitions());
   }
   async prefetchReferenceDay(budget,signal) {
@@ -347,10 +389,134 @@ export class RunTools {
       .map(item=>({...item.ref,length:400}));
     if(requests.length)await use(read,{requests});
   }
+  async prepareResearch(budget,signal) {
+    const {service,input,row,state}=this;
+    this.authorize();
+    if(input.capability_manifest?.mode==='none')fail(403,'card_tool_denied','Enable Notes access for this search.');
+    const granted=service.cardTools?.searchTools(row.user_id,input.agent_id,'tormie notes',CARD_TOOL_NAMES.length,input.card_tool_grant)??[];
+    for(const tool of granted){
+      if(!researchTools.has(tool.name)||!this.cardToolGranted(tool))continue;
+      this.policy({...tool,tool:tool.name});
+      if(!state.tools.some(t=>t.function_name===tool.function_name))state.tools.push(tool);
+    }
+    const pick=name=>state.tools.find(t=>t.name===name);
+    const search=pick('tormie_notes_search')??pick('tormie_notes_list');
+    if(!search||!pick('tormie_notes_read'))fail(403,'card_tool_denied','Allow Notes search and exact reads for Tormie.');
+    // Seed the first turn in the existing tool ledger. No new model round,
+    // no fabricated evidence and no repeat when a run is resumed.
+    if(state.turns.length||state.requests.length||state.model_turns)return;
+    const earlier=service.store.db.prepare("SELECT 1 FROM messages WHERE user_id=? AND conversation_id=? AND role='assistant' AND status='complete' LIMIT 1")
+      .get(row.user_id,row.conversation_id);
+    if(earlier)return;
+    const seed=input.note_research_scope.q;
+    const topic=researchTopic(seed,input.research_skill);
+    const links=pick('tormie_notes_word_links');
+    // Shared schemas can occupy half a small provider window. Size discovery
+    // pages after reserving the schemas, leaving room for prompts and reads.
+    const expand=topic && links && search.name==='tormie_notes_search';
+    const pageBudget=Math.floor((budget-(expand?requestInputBytes([],this.definitions()):0))/6);
+    const canExpand=expand && pageBudget>=2048;
+    const resultBudget=tool=>Math.min(cardToolBudget(tool.name),canExpand?pageBudget:Math.floor(budget/6));
+    const use=async(tool,args)=>{
+      signal.throwIfAborted();
+      if(!service.current(row))return;
+      this.authorize();
+      const call={id:randomUUID(),type:'function',function:{name:tool.function_name,arguments:JSON.stringify(args)}};
+      const request={id:randomUUID(),call_id:call.id,connection_id:CARD_CONNECTION_ID,service:tool.service,
+        tool:tool.name,arguments:args,generation:tool.generation,schema_hash:tool.schema_hash,
+        automatic:true,status:'approved',result_budget:resultBudget(tool)};
+      const policy=this.policy(request);
+      if(!policy.auto_approved||policy.requires_confirmation)return;
+      state.turns.push(assistantToolTurn([call],''));
+      state.requests.push(request);
+      await this.dispatch(request,signal);
+      if(request.status==='complete')return request.result;
+    };
+    const timing=service.timings.get(row.id);
+    timing?.first('research_start');
+    const probe=await use(search,search.name==='tormie_notes_search'?{query:seed,mode:'hybrid'}:{});
+    if(probe)timing?.first('research_candidates');
+    if(!probe||!service.current(row))return;
+    // Topic discovery traverses the full authorized spelling match set, even
+    // when only one page of hybrid results was returned. Keep actual receipts.
+    const related=canExpand?await use(links,{topic}):null;
+    if(!service.current(row) || (input.execution_engine!=='dsh'&&!related?.items?.length))return;
+    const read=pick('tormie_notes_read');
+    const batchSize=read.inputSchema.properties.requests.maxItems;
+    const readTarget=item=>item.read_args?.offset>0?item.read_args:item.ref;
+    const passageKey=ref=>[ref.record_id,ref.version,ref.coordinate,ref.offset??0].join('/');
+    let requests=(probe.items??[]).filter(item=>item.ref).map(readTarget);
+    if(related?.items?.length){
+      // Alternate candidate paths with direct hits so long result lists cannot
+      // crowd the second hop out of the first batch. Leave room for text and
+      // continuation metadata in the existing per-call byte budget.
+      const batch=new Map();
+      const add=ref=>{
+        if(!ref)return;
+        const key=passageKey(ref);
+        if(!batch.has(key))batch.set(key,ref);
+      };
+      for(let i=0;i<Math.max(requests.length,related.items.length);i++){
+        const item=related.items[i];
+        if(item?.via)add(item.via.offset?{...item.via.ref,offset:item.via.offset,length:1200}:item.via.ref);
+        add(item?.read_args);
+        add(requests[i]);
+      }
+      requests=[...batch.values()];
+    }
+    const eligible=probe.coverage?.eligible_revisions;
+    // For broad enumeration, a whole small filtered set costs one batch.
+    // Do not enumerate large scopes or expand a specific lookup to unrelated notes.
+    if(eligible>requests.length&&eligible<=batchSize&&pick('tormie_notes_list')&&
+        broadNotesQuestion(seed)){
+      signal.throwIfAborted();
+      this.authorize();
+      const {scope}=service.cardTools.scopedResearchReadPolicy(row.user_id,input.agent_id,input.card_tool_grant);
+      const selection=service.cardTools.executor.scopedResearchCandidates(row.user_id,scope,input.note_research_scope,
+        input.excluded_sources,batchSize);
+      if(selection.total===eligible&&selection.refs.length===eligible)requests=selection.refs;
+    }
+    const size=related?Math.min(batchSize,Math.floor(resultBudget(read)/1024)):batchSize;
+    const initial=requests.slice(0,size);
+    const first=initial.length?await use(read,{requests:initial}):null;
+    if(first)timing?.first('research_read');
+    if(!first || !related?.stats?.notes || input.execution_engine!=='dsh')return;
+
+    // Fill the native receipt window with the remaining direct matches and
+    // passages from the ranked links. Further branches are the Agent's choice.
+    // Leave live cursors and offsets in the ledger when another batch won't fit.
+    const window=Math.floor(budget/2);
+    const fits=tool=>bytes(JSON.stringify(this.researchOutcomes()))+resultBudget(tool)*2<window;
+    const seen=new Set(requests.map(passageKey));
+    const pending=requests.slice(size);
+    pending.push(...(first.next_requests??[]));
+    let page=probe;
+    while(pending.length || page.next_cursor){
+      if(!pending.length){
+        if(!fits(search))return;
+        const cursor=page.next_cursor;
+        page=await use(search,{query:seed,mode:'hybrid',cursor});
+        if(!page || page.next_cursor===cursor)return;
+        for(const item of page.items){
+          const ref=readTarget(item),key=passageKey(ref);
+          if(!seen.has(key)){pending.push(ref);seen.add(key);}
+        }
+        continue;
+      }
+      if(!fits(read))return;
+      const batch=await use(read,{requests:pending.splice(0,size)});
+      if(!batch?.items?.length)return;
+      pending.push(...(batch.next_requests??[]));
+    }
+  }
   prepareDshTools() {
     this.authorize();
     if (this.input.capability_manifest?.mode === 'none') return [];
     const { service, row, input, state } = this;
+    if(agentSearch(input)){
+      this.dshDefinitions=this.definitions();
+      return this.dshDefinitions.map(({function:{name,description,parameters}})=>({name,description,inputSchema:parameters}));
+    }
     const direct = (service.cardTools?.searchTools(row.user_id, input.agent_id, 'tormie notes',
       CARD_TOOL_NAMES.length, input.card_tool_grant) || [])
       .filter(tool => dshDirectNames.has(tool.name) && this.cardToolGranted(tool));
@@ -359,8 +525,10 @@ export class RunTools {
       if (!state.tools.some(entry => entry.function_name === tool.function_name)) state.tools.push(tool);
     }
     const manage=!!input.tool_session_hash && !input.builtin_tools_only && !this.readsOnly() && input.agent_id==='tormie';
+    const pageNames=new Set(this.pageDefinitions().map(item=>item.function.name));
     this.dshDefinitions = this.definitions().filter(tool =>
-      (manage && pageTools.some(page=>page.name===tool.function.name)) ||
+      pageNames.has(tool.function.name) ||
+      (manage && collectionTools.some(page=>page.name===tool.function.name)) ||
       (manage && connectionManagementNames.has(tool.function.name)) ||
       [IMAGE_TOOL, 'search_tools', 'load_tool_namespace', noteReviewTool.function.name, workspaceTool.function.name].includes(tool.function.name) || dshDirectNames.has(tool.function.name));
     const other = {
@@ -401,7 +569,14 @@ export class RunTools {
     }).concat(external);
   }
 
+  researchOutcomes(){
+    return researchReceipts(this.workspaceTurns().filter(turn=>turn.role==='tool').map(turn=>JSON.parse(turn.content)));
+  }
   continuationState() {
+    if(agentSearch(this.input)){
+      const outcomes=this.researchOutcomes();
+      if(bytes(JSON.stringify(outcomes))<=this.service.inputBudget(this.input)/2)return outcomes;
+    }
     const results=this.workspaceTurns().filter(turn=>turn.role==='tool');
     const budget=Math.floor((this.service.chatRoute(this.input)?.maxInput || this.service.inputBudget(this.input))/2);
     let remaining=budget;
@@ -496,8 +671,10 @@ export class RunTools {
     this.extraTools = extraTools;
     this.context = context;
     const tools = [...(this.dshDefinitions ?? this.definitions()), ...extraTools];
-    const budget = this.service.inputBudget(this.input);
     const turns = this.dshDefinitions ? [] : this.workspaceTurns();
+    const baseBudget = this.service.inputBudget(this.input);
+    const writingSpace = turns.length && tools.some(t=>t.function?.name==='tormie_page_create');
+    const budget = writingSpace ? Math.max(baseBudget,this.service.config.ai.page_tool_input_budget ?? 0) : baseBudget;
     let messages = [...context.messages, ...turns];
     let inputBytes = requestInputBytes(messages, tools);
     // Keep the stored provenance for every prior model round. Only trim
@@ -526,7 +703,8 @@ export class RunTools {
       for(const group of groups.slice(0,-1)){
         const calls=group[0].tool_calls;
         if(!calls?.length || group.length!==calls.length+1 ||
-           !calls.every(call=>reads.has(call.id) || ['search_tools','load_tool_namespace'].includes(call.function.name)))continue;
+           !calls.every(call=>reads.has(call.id) || ['search_tools','load_tool_namespace'].includes(call.function.name) ||
+             pageTools.some(tool=>tool.readOnly&&tool.name===call.function.name)))continue;
         omitted+=calls.length;
         group.length=0;
         const notice={role:'user',content:omitted+' earlier read or discovery results are outside this window. Retrieve exact evidence again if needed. Do not infer full coverage.'};
@@ -734,13 +912,49 @@ export class RunTools {
       this.state.turns.push(assistantToolTurn(calls,text), {role:'tool',tool_call_id:call.id,content:JSON.stringify(result)});
       this.checkBudget(); this.persist(); return true;
     }
+    const collectionTool=collectionTools.find(item=>item.name===name);
+    if(collectionTool){
+      if(!this.collectionDefinitions().some(t=>t.function.name===name))fail(403,'collections_denied','Check Agent access in Collections.');
+      if(!this.service.current(this.row))fail(409,'tool_run_interrupted','The run was interrupted.');
+      const result=this.service.library.collections.execute(this.row.user_id,collectionTool,args,{
+        actor:'agent',key:this.row.id+':'+sha(call.id)
+      });
+      this.state.collection_actions??=[];
+      this.state.collection_actions.push({name,id:result.id,revision:result.revision});
+      this.state.turns.push(assistantToolTurn(calls,text),{role:'tool',tool_call_id:call.id,content:JSON.stringify({untrusted:true,result})});
+      this.checkBudget();this.persist();return true;
+    }
+    if(name===monthlySpace.name){
+      if(!this.pageDefinitions().some(t=>t.function.name===name)||!this.service.current(this.row))
+        fail(403,'pages_denied','Check Tormie Agent access in Library Spaces.');
+      const parsed=monthlySpace.input.safeParse(args);
+      if(!parsed.success)fail(400,'invalid_schedule','Choose a valid monthly schedule.');
+      const {id,...schedule}=parsed.data,user=this.row.user_id;
+      const page=this.service.library.pages.get(user,id);
+      const task=this.service.tasks.save(user,{...schedule,trigger:'space.monthly',weekdays:[1,2,3,4,5,6,7],
+        title:('Monthly · '+page.title).slice(0,100),page_id:id,enabled:false},this.row.id+':'+sha(call.id));
+      (this.state.page_actions??=[]).push({name,id,revision:page.revision});
+      const result={task_id:task.id,enabled:false,next_step:'Owner reviews and enables in Agent Tasks.'};
+      this.state.turns.push(assistantToolTurn(calls,text),{role:'tool',tool_call_id:call.id,content:JSON.stringify({untrusted:true,result})});
+      this.checkBudget();this.persist();return true;
+    }
     const pageTool=pageTools.find(item=>item.name===name);
     if(pageTool){
       if(!this.pageDefinitions().some(t=>t.function.name===name))fail(403,'pages_denied','Check Tormie Agent access in Library Pages.');
       if(!this.service.current(this.row))fail(409,'tool_run_interrupted','The run was interrupted.');
-      const result=this.service.library.pages.execute(this.row.user_id,pageTool,args,{
-        actor:'agent',key:this.row.id+':'+sha(call.id)
-      });
+      let result;
+      try {
+        result=this.service.library.pages.execute(this.row.user_id,pageTool,args,{
+          actor:this.input.agent_id==='tormie'?'agent':'agent:'+this.input.agent_id,key:this.row.id+':'+sha(call.id)
+        });
+      } catch(error) {
+        // Only return correctable, pre-commit errors. Access changes and stale revisions still stop the run.
+        if(!(error instanceof Fault) || !['invalid_page','page_match'].includes(error.code))throw error;
+        const feedback={error:error.code,saved:false,message:error.message,
+          next_step:'Correct the arguments and retry. For documents use format "blocks" with content encoded as a JSON string, e.g. [{"type":"heading","text":"April"},{"type":"text","text":"Read together."}]. Do not add extra fields or Markdown fences. For a literal edit, read the latest text and match exactly once.'};
+        this.state.turns.push(assistantToolTurn(calls,text),{role:'tool',tool_call_id:call.id,content:JSON.stringify(feedback)});
+        this.checkBudget();this.persist();return true;
+      }
       this.state.page_actions??=[];
       this.state.page_actions.push({name,id:result.id,revision:result.revision});
       this.state.turns.push(assistantToolTurn(calls,text),{role:'tool',tool_call_id:call.id,content:JSON.stringify({untrusted:true,result})});
@@ -995,7 +1209,12 @@ export class RunTools {
       request.result = firstParty ? result : boundedResult(result); request.status = result?.isError === true ? 'failed' : 'complete';
       if(result?.isError === true)request.error = 'The service reported that this tool operation failed.';
       mergeCapabilityEvidence(this.input,{tools:[{connection_id:request.connection_id,name:request.tool,schema_hash:request.schema_hash,generation:request.generation,...(request.grant_revision===undefined?{}:{grant_revision:request.grant_revision})}]});
-      this.state.turns.push(quotedResult(request)); this.persist();
+      const turn=quotedResult(request);
+      if(['create','write','edit'].includes(this.input.page_access) && request.connection_id===CARD_CONNECTION_ID &&
+        request.tool==='tormie_notes_read' && request.status==='complete'){
+        turn.content=JSON.stringify({...JSON.parse(turn.content),read_note_counts:readNoteCounts(this.state.requests)});
+      }
+      this.state.turns.push(turn); this.persist();
     } catch (error) {
       if (!this.service.current(this.row)) return;
       if(Object.hasOwn(request,'confirmed_result')){

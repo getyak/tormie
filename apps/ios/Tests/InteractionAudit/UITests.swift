@@ -36,7 +36,7 @@ import XCTest
     if workspaceIdentity.exists { workspaceIdentity.tap() }
     else {
       app.buttons["workspace-menu"].tap()
-      app.buttons["Agent Space"].tap()
+      app.buttons["workspace-menu-agent"].tap()
     }
   }
   func closeChatSource(_ bar: XCUIElement) {
@@ -45,7 +45,7 @@ import XCTest
   }
   override func setUpWithError() throws { continueAfterFailure = false }
   func openSettingsHome() {
-    app.buttons["workspace-menu"].tap(); app.buttons["App settings"].tap()
+    app.buttons["workspace-menu"].tap(); app.buttons["workspace-menu-settings"].tap()
     XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 5))
   }
   func settingsControl(_ identifier: String) -> XCUIElement {
@@ -167,7 +167,9 @@ import XCTest
     app.buttons["settings-done"].tap()
 
     openSettingsHome(); settingsControl("settings-devices").tap()
-    XCTAssertTrue(app.staticTexts["Notes waiting on this iPhone"].waitForExistence(timeout: 5))
+    XCTAssertTrue(app.buttons["settings-sync"].waitForExistence(timeout: 5))
+    XCTAssertFalse(app.staticTexts["Notes waiting"].exists)
+    XCTAssertFalse(app.staticTexts["Messages waiting"].exists)
     settingsControl("settings-device-sessions").tap()
     XCTAssertTrue(app.navigationBars["Devices"].waitForExistence(timeout: 5))
     app.buttons["settings-done"].tap()
@@ -457,7 +459,7 @@ import XCTest
     XCTAssertTrue(waitForTransition(5), "The expected accessibility change must follow the tap")
   }
   func conversation() {
-    let action = app.buttons["Open conversation"]
+    let action = app.buttons["workspace-menu-chat"]
     tapAndWait(app.buttons["workspace-menu"], for: action)
     action.tap()
     snapshot("baseline-conversation-inspection")
@@ -465,7 +467,7 @@ import XCTest
     XCTAssertTrue(app.textFields["Message Tormie"].waitForExistence(timeout: 10))
   }
   func records(requireFirstFixture: Bool = true) {
-    let action = app.buttons["Back to records"]
+    let action = app.buttons["workspace-menu-notes"]
     tapAndWait(app.buttons["workspace-menu"], for: action)
     action.tap()
     let target = requireFirstFixture ? firstCard : app.descendants(matching: .any)["workspace-records"].firstMatch
@@ -756,8 +758,7 @@ import XCTest
       openAgentSpace()
       XCTAssertTrue(app.navigationBars.firstMatch.waitForExistence(timeout: 8))
       snapshot("baseline-reduced-settings")
-      if app.buttons["Done"].exists { app.buttons["Done"].tap() }
-      else { app.swipeDown(velocity: .slow) }
+      app.navigationBars["Agent Space"].buttons["Close"].tap()
       XCTAssertTrue(app.buttons["workspace-menu"].waitForExistence(timeout: 8))
     }
   }
@@ -767,7 +768,7 @@ import XCTest
     snapshot("baseline-deep-feed")
     for _ in 0..<7 { app.swipeDown(velocity: .fast) }
     XCTAssertFalse(app.navigationBars["Edit record"].exists)
-    app.buttons["workspace-menu"].tap(); app.buttons["Open conversation"].tap()
+    app.buttons["workspace-menu"].tap(); app.buttons["workspace-menu-chat"].tap()
     XCTAssertTrue(app.textFields["Message Tormie"].waitForExistence(timeout: 10))
     for _ in 0..<3 { app.swipeDown(velocity: .fast); app.swipeUp(velocity: .fast) }
     snapshot("baseline-chat-scroll")
@@ -1157,7 +1158,7 @@ import XCTest
   func test13RapidPageReversal() {
     launch()
     for _ in 0..<3 {
-      app.buttons["workspace-menu"].tap(); app.buttons["Open conversation"].tap()
+      app.buttons["workspace-menu"].tap(); app.buttons["workspace-menu-chat"].tap()
       // Intervene in the 360 ms settlement with a real touch and reverse drag.
       drag(from: CGVector(dx: 0.15, dy: 0.45), to: CGVector(dx: 0.9, dy: 0.45), duration: 0.05, velocity: 700)
       if currentPage == "Conversation" { records() }
@@ -1332,7 +1333,7 @@ import XCTest
       "TORMIE_QA_ACCESSIBILITY_TEXT": accessibility ? "1" : "0"]
     app.launch()
     XCTAssertTrue(app.buttons["workspace-menu"].waitForExistence(timeout: 40))
-    app.buttons["workspace-menu"].tap(); app.buttons["Open conversation"].tap()
+    app.buttons["workspace-menu"].tap(); app.buttons["workspace-menu-chat"].tap()
     XCTAssertTrue(app.textFields["Message Tormie"].waitForExistence(timeout: 10))
     return live
   }
@@ -2506,8 +2507,9 @@ import XCTest
 
   func testProduct24ReviewsEditsAndSavesOneNote() async throws {
     launch(requireFirstFixture: false)
-    conversation()
-    let input = app.textFields["Message Tormie"]
+    let input = app.descendants(matching: .any)["message-draft"].firstMatch
+    tapAndWait(app.buttons["workspace-page-chat"], for: input)
+    let card = app.buttons["chat-note-review"].firstMatch
     let editor = app.textViews["chat-note-review-text"]
     let endpoint = URL(string: try XCTUnwrap(config["origin"] as? String) + "/qa/product24-status")!
     func savedNotes() async throws -> [[String: Any]] {
@@ -2519,23 +2521,37 @@ import XCTest
     func submit(_ suffix: String) {
       replaceChatDraft(input, with: "Create a synthetic note for native review " + suffix)
       app.buttons["message-send"].tap()
-      XCTAssertTrue(editor.waitForExistence(timeout: 15))
-      XCTAssertEqual(editor.value as? String, "Synthetic native proposal.")
+      XCTAssertTrue(card.waitForExistence(timeout: 15))
+      XCTAssertFalse(editor.exists)
+      XCTAssertEqual(card.value as? String, "Synthetic native proposal.")
     }
     submit("and wait for me to cancel.")
     var notes = try await savedNotes()
     XCTAssertTrue(notes.isEmpty)
-    app.buttons["chat-note-cancel"].tap()
+    app.buttons["chat-note-actions"].firstMatch.tap()
+    app.buttons["chat-note-cancel"].firstMatch.tap()
     XCTAssertTrue(app.staticTexts["Note cancelled"].waitForExistence(timeout: 10))
     notes = try await savedNotes()
     XCTAssertTrue(notes.isEmpty)
     XCTAssertTrue(editor.waitForNonExistence(timeout: 5))
     tapAndWait(input, for: app.keyboards.firstMatch)
     submit("and wait for me to edit it.")
+    XCTAssertFalse(app.staticTexts["Waiting for permission"].exists)
+    snapshot("product24-draft-card")
+    card.tap()
+    XCTAssertTrue(editor.waitForExistence(timeout: 5))
+    XCTAssertEqual(editor.value as? String, "Synthetic native proposal.")
     replaceChatDraft(editor, with: "Synthetic native edited note.")
     snapshot("product24-editable-note-card")
+    app.buttons["chat-note-back"].tap()
+    XCTAssertTrue(editor.waitForNonExistence(timeout: 5))
+    notes = try await savedNotes()
+    XCTAssertTrue(notes.isEmpty)
+    card.tap()
+    XCTAssertTrue(editor.waitForExistence(timeout: 5))
+    XCTAssertEqual(editor.value as? String, "Synthetic native edited note.")
     app.buttons["chat-note-save"].tap()
-    let open = app.buttons["Open saved note"]
+    let open = app.buttons["chat-note-open"].firstMatch
     XCTAssertTrue(open.waitForExistence(timeout: 10))
     notes = try await savedNotes()
     XCTAssertEqual(notes.count, 1)
@@ -3471,7 +3487,7 @@ import XCTest
     XCTAssertTrue(app.navigationBars["Agent Space"].waitForExistence(timeout: 5))
     try assertSyntheticVoicePreserved(inspectedVoiceID)
     snapshot("agent-space-during-composer-work")
-    app.buttons["Done"].tap()
+    app.navigationBars["Agent Space"].buttons["Close"].tap()
     XCTAssertTrue(input.waitForExistence(timeout: 5))
     try await assertNoReferenceDispatch(since: before)
   }
@@ -3494,7 +3510,7 @@ import XCTest
       "The Soul card opens the versioned workspace file")
     app.buttons["Cancel"].tap()
     XCTAssertTrue(app.buttons["agent-soul"].isEnabled, "Returning from an editor keeps the Space active")
-    app.buttons["Done"].tap()
+    app.navigationBars["Agent Space"].buttons["Close"].tap()
     XCTAssertTrue(app.textFields["Message Tormie"].waitForExistence(timeout: 5))
   }
 
@@ -3831,15 +3847,14 @@ import XCTest
     app.terminate(); launch(requireFirstFixture: false)
     XCTAssertTrue(app.buttons["capture-shortcut-search"].waitForExistence(timeout: 8), "Custom shortcuts must survive relaunch without a fixture reset")
     XCTAssertFalse(write.exists)
-    // The lock-screen recorder is discoverable without opening a submenu or starting the microphone.
+    // The New note page exposes writing and recording even with a customized dock.
     app.buttons["workspace-menu"].tap()
-    let lockedRecording = app.buttons["capture-lock-screen-recording"]
-    XCTAssertTrue(lockedRecording.waitForExistence(timeout: 5))
-    XCTAssertTrue(lockedRecording.isHittable)
-    // A custom dock without text retains a deliberate text entrance in the menu.
-    let newRecord = app.buttons["New record"]
-    XCTAssertTrue(newRecord.waitForExistence(timeout: 5)); newRecord.tap()
-    let menuWrite = app.buttons["Write a record"]
+    let newNote = app.buttons["workspace-menu-new-note"]
+    XCTAssertTrue(newNote.waitForExistence(timeout: 5)); newNote.tap()
+    let recording = app.buttons["workspace-menu-voice"]
+    XCTAssertTrue(recording.waitForExistence(timeout: 5))
+    XCTAssertTrue(recording.isHittable)
+    let menuWrite = app.buttons["Write a note"]
     XCTAssertTrue(menuWrite.waitForExistence(timeout: 5)); menuWrite.tap()
     XCTAssertTrue(editor.waitForExistence(timeout: 5))
     app.buttons["Close"].tap()

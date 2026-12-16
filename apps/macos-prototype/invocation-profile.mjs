@@ -1,3 +1,4 @@
+import {fitHistory} from '../../packages/capabilities/context-history.mjs';
 /** Refresh portable capabilities at a human-send boundary while preserving the
  * visible conversation, pinned personal instructions, source and draft state. */
 const connectionSetupEnabled=profile=>profile?.connectionManagement===true&&profile.accountManifest?.mode!=='none';
@@ -48,7 +49,7 @@ export function refreshInvocationProfile(thread,agent,{freeze,invalidate=()=>{},
  if(authority(previous)===authority(profile)&&JSON.stringify(previous.tools||[])===JSON.stringify(profile.tools||[]))return false;
  invalidate();thread.profile=profile;thread.agentRevision=agent.revision;
  thread.capabilityRuntimeGeneration=(thread.capabilityRuntimeGeneration||0)+1;
- thread.capabilityHistory=admissibleInvocationMessages(thread,profile,{runs}).filter(message=>message.text?.trim()).slice(-20).map(({role,text})=>({role,text:Array.from(text).slice(0,1500).join('')}));
- while(Buffer.byteLength(JSON.stringify(thread.capabilityHistory))>30000)thread.capabilityHistory.shift();
+ const eligible=admissibleInvocationMessages(thread,profile,{runs}).filter(message=>message.text?.trim()).map(({role,text})=>({role,text}));
+ thread.capabilityHistory=fitHistory(eligible,rows=>Buffer.byteLength(JSON.stringify(rows))<=30000);
  thread.sessionFile=null;thread.sessionId=null;return true;
 }

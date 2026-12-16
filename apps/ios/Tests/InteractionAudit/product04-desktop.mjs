@@ -30,7 +30,7 @@ await chmod(helper, 0o700);
 const mac = spawn(process.execPath, ['apps/macos-prototype/server.mjs'], {
   env: {
     PATH: [dirname(process.execPath), '/usr/bin', '/bin'].join(delimiter), TMPDIR: directory, PORT: '0',
-    TORMIE_START_DEMO: '0', TORMIE_PROTO_DATA: join(directory, 'workspace'), TORMIE_SERVICE_URL: config.origin,
+    TORMIE_PROTO_DATA: join(directory, 'workspace'), TORMIE_SERVICE_URL: config.origin,
     TORMIE_KEYCHAIN_HELPER: helper, TORMIE_FIXTURE_VAULT: sessionFile, NVM_DIR: join(directory, 'empty-nvm'),
     TORMIE_PI_BIN: join(directory, 'unused-pi'), TORMIE_CODEX_BIN: join(directory, 'unused-codex'),
     TORMIE_CLAUDE_BIN: join(directory, 'unused-claude'),

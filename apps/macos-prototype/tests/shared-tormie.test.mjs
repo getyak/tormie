@@ -331,7 +331,7 @@ test('account departure during legacy conversation creation prevents admission a
 
 test('a pending legacy creation survives LocalStore restart with its original receipt and mode',async t=>{
  const directory=mkdtempSync(join(tmpdir(),'tormie-legacy-card-'));t.after(()=>rmSync(directory,{recursive:true,force:true}));
- const f=fixture(),disk=new LocalStore(directory,{seed:false});disk.data=f.store.data;f.store=disk;f.account.store=disk;
+ const f=fixture(),disk=new LocalStore(directory);disk.data=f.store.data;f.store=disk;f.account.store=disk;
  f.account.current=(epoch,owner)=>epoch===1&&owner===f.store;f.bridge.publish=store=>store.save();
  legacyService(f);await f.bridge.refresh(f.store,1);const {run,thread}=runFixture(f);
  const base=f.account.signedInRequest.bind(f.account);let lose=true;
@@ -344,7 +344,7 @@ test('a pending legacy creation survives LocalStore restart with its original re
  };
  await assert.rejects(f.bridge.execute(run,f.store,1),/lost durable creation/);
  const firstCreation=structuredClone(f.calls.find(call=>call.path==='conversations'));
- f.store=new LocalStore(directory,{seed:false});f.account.store=f.store;
+ f.store=new LocalStore(directory);f.account.store=f.store;
  f.account.configuration.capabilities.conversation_context_management=true;
  const resumed=f.store.data.runs.find(item=>item.id===run.id);assert.equal(resumed.status,'interrupted');
  const bridge=new SharedTormie({account:f.account,publish:store=>store.save(),pollMs:1,timeoutMs:3000});

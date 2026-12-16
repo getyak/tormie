@@ -1,7 +1,12 @@
 import { randomUUID } from 'node:crypto';
-import { readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
+const {committedReply, mergeMessageReceipt, resolveRows, runEventDecoder} = await import(
+  existsSync(new URL('./web/conversation-timeline.mjs',import.meta.url))
+    ? './web/conversation-timeline.mjs' : '../web/conversation-timeline.mjs');
+
+export {runEventDecoder};
 const maximumPage = 256 * 1024;
 const maximumPages = 8;
 const uuid = /^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i;
@@ -14,50 +19,150 @@ function cacheKey(path) {
   if (path === '/conversation' || /^\/agents\/(?:tormie|[a-f\d-]{36})\/conversation$/i.test(path)) return path;
   const url = new URL(path, 'http://mac.invalid');
   const id = url.searchParams.get('conversation_id');
+  url.searchParams.delete('timeline');
   return url.pathname === '/messages' && url.searchParams.size === 2 && url.searchParams.get('limit') === '50' && uuid.test(id || '')
     ? 'messages:' + id : null;
 }
-function pagesFor(store) {
-  if (states.has(store)) return states.get(store);
-  let pages = {};
+function stateFor(store) {
+  const owner = scope(store);
+  const existing = states.get(store);
+  if (existing?.owner === owner) return existing;
+  const state = {owner, pages:{}, reads:new Map(), access:0};
   try {
     const bytes = readFileSync(file(store));
     if (bytes.length <= (maximumPage + 1024) * maximumPages) {
       const envelope = JSON.parse(bytes);
-      if (envelope.owner === scope(store) && envelope.pages) pages = envelope.pages;
+      if (envelope.owner === owner && envelope.pages) state.pages = envelope.pages;
     }
   } catch { /* The account can still use its normal service reads. */ }
-  states.set(store,pages);
-  return pages;
+  states.set(store,state);
+  return state;
+}
+function persist(store, state) {
+  const destination = file(store), temporary = destination + '.' + randomUUID();
+  try {
+    writeFileSync(temporary, JSON.stringify({owner:state.owner,pages:state.pages}), {mode:0o600,flag:'wx'});
+    renameSync(temporary,destination);
+  } catch { /* A cache write must not fail a confirmed send. */ }
+  finally { try { rmSync(temporary,{force:true}); } catch {} }
+}
+function put(store, key, data) {
+  const state = stateFor(store);
+  const encoded = JSON.stringify(data);
+  if (Buffer.byteLength(encoded) > maximumPage || JSON.stringify(state.pages[key]?.data) === encoded) return;
+  const pages = {...state.pages, [key]:{data,at:Date.now()}};
+  // Browsing secondary conversations must never evict Main or its latest page.
+  const pinned = new Set(['/conversation','messages:' + pages['/conversation']?.data?.conversation?.id]);
+  state.pages = Object.fromEntries(Object.entries(pages)
+    .sort(([a,x],[b,y]) => Number(pinned.has(b))-Number(pinned.has(a)) || y.at-x.at)
+    .slice(0, maximumPages));
+  persist(store,state);
 }
 export function readCachedChat(store, path) {
-  const key=cacheKey(path);
-  if(!key||!store?.directory||!store.data.owner)return null;
-  return pagesFor(store)[key]?.data||null;
+  const key = cacheKey(path);
+  if (!key || !store?.directory || !store.data.owner) return null;
+  const {pages} = stateFor(store);
+  const data = pages[key]?.data;
+  if (key !== '/conversation') return data || null;
+  if (!uuid.test(data?.conversation?.id || '')) return null;
+  const latest = pages['messages:'+data.conversation.id]?.data;
+  return {...data, latest};
+}
+
+// A page request started before a write must not erase its receipt when it
+// arrives late. Only the most recent overlapping read may replace that page.
+export function beginChatRead(store, path) {
+  if (!store?.directory || !store.data.owner) return;
+  const receipt = /^\/runs\/([a-f\d-]{36})\?receipt=1$/i.exec(path);
+  if (receipt) {
+    const state=stateFor(store), access=state.access;
+    return result => {
+      if (!store.data.owner || stateFor(store)!==state || access!==state.access) return;
+      const id=result?.run?.conversation_id;
+      if (uuid.test(id||'') && uuid.test(result?.message?.id||'') &&
+          committedReply(result,receipt[1],store.data.owner.id,id)) rememberMessage(store,result.message);
+    };
+  }
+  const context = /^\/conversations\/([a-f\d-]{36})\/context$/i.exec(path);
+  const key = context ? path : cacheKey(path);
+  if (!key) return;
+  const state = stateFor(store), ticket = Symbol();
+  state.reads.set(key,ticket);
+  return (result, status) => {
+    if (state.reads.get(key) !== ticket || !store.data.owner || stateFor(store) !== state) return;
+    state.reads.delete(key);
+    if ([401,403,404,410].includes(status)) {
+      state.access++;
+      const page = context ? 'messages:'+context[1] : key;
+      const main = 'messages:'+state.pages['/conversation']?.data?.conversation?.id;
+      if (page === '/conversation' || page === main) {
+        delete state.pages[main];
+        delete state.pages['/conversation'];
+        state.reads.clear();
+      } else {
+        delete state.pages[page];
+        state.reads.delete(page);
+      }
+      persist(store,state);
+    } else if (result && context) rememberChatContext(store,path.slice(1),result);
+    else if (result) rememberChatRead(store,path,result);
+  };
 }
 export function rememberChatRead(store, path, result) {
-  const key=cacheKey(path);
-  if(!key||!store?.directory||!store.data.owner)return;
-  let data;
-  if(key.startsWith('messages:')){
-    const id=key.slice('messages:'.length);
-    if(!Array.isArray(result?.messages)||result.conversation_id&&result.conversation_id!==id)return;
-    data={conversation_id:id,messages:result.messages.slice(-50),cached:true};
-  }else{
-    const row=result?.conversation;
-    if(!uuid.test(row?.id||''))return;
-    data={conversation:{id:row.id,...(row.agent_id?{agent_id:row.agent_id}:{}),is_primary:row.is_primary===true,kind:row.kind,title:row.title},cached:true};
+  const key = cacheKey(path);
+  if (!key || !store?.directory || !store.data.owner) return;
+  const state = stateFor(store);
+  if (key.startsWith('messages:')) {
+    const id = key.slice('messages:'.length);
+    if (!Array.isArray(result?.messages) || result.conversation_id && result.conversation_id !== id) return;
+    const ordered = result.timeline ? resolveRows(result.timeline.messages,result.messages,
+      state.pages[key]?.data?.messages||[],id,{tailOnly:true}) : result.messages;
+    if (!ordered) return;
+    const messages = ordered.slice(-50);
+    if (messages.some(m => !m || m.conversation_id && m.conversation_id !== id || m.user_id && m.user_id !== store.data.owner.id)) return;
+    // Keep whole messages, newest first in the byte budget. Never let a large
+    // response leave an older, misleading page in place.
+    let remaining = maximumPage - 256;
+    for (let i=messages.length-1; i>=0; i--) {
+      remaining -= Buffer.byteLength(JSON.stringify(messages[i])) + 1;
+      if (remaining < 0) { messages.splice(0,i+1); break; }
+    }
+    put(store,key,{conversation_id:id,messages,cached:true});
+    return;
   }
-  const encoded=JSON.stringify(data);
-  if(Buffer.byteLength(encoded)>maximumPage)return;
-  const prior=pagesFor(store);
-  if(JSON.stringify(prior[key]?.data)===encoded)return;
-  const pages=Object.fromEntries(Object.entries({...prior,[key]:{data,at:Date.now()}}).sort((a,b)=>b[1].at-a[1].at).slice(0,maximumPages));
-  const destination=file(store),temporary=destination+'.'+randomUUID();
-  try{
-    writeFileSync(temporary,JSON.stringify({owner:scope(store),pages}),{mode:0o600,flag:'wx'});
-    renameSync(temporary,destination);
-  }catch{/* Live account reads remain available. */}
-  finally{try{rmSync(temporary,{force:true});}catch{/* Derived file cleanup. */}}
-  states.set(store,pages);
+  const row = result?.conversation;
+  if (!uuid.test(row?.id||'') || row.user_id && row.user_id !== store.data.owner.id) return;
+  const prior = state.pages[key]?.data;
+  const data = prior?.conversation?.id === row.id ? prior : {};
+  put(store,key,{...data, conversation:{id:row.id,...(row.agent_id?{agent_id:row.agent_id}:{}),is_primary:row.is_primary===true||row.is_primary===1,kind:row.kind,title:row.title},cached:true});
+}
+
+export function rememberChatContext(store, path, result) {
+  if (!store?.directory || !store.data.owner) return;
+  const main = stateFor(store).pages['/conversation']?.data;
+  if (!main?.conversation) return;
+  if (path === 'privacy' && result?.user_id === store.data.owner.id) {
+    // A hint for staging text offline only. Delivery checks live consent again.
+    put(store,'/conversation',{...main,previousAI:result.ai_processing === true});
+  } else if (path === 'conversations/'+main.conversation.id+'/context' &&
+      (!result?.conversation || result.conversation.id === main.conversation.id)) {
+    const revision = result?.context?.revision;
+    if (Number.isSafeInteger(revision) && revision > (main.revision || 0)) put(store,'/conversation',{...main,revision});
+  }
+}
+
+export function rememberChatReceipt(store, body, result) {
+  const message = result?.message, id = message?.conversation_id;
+  if (!store?.directory || !store.data.owner || !uuid.test(id||'') || id !== body?.conversation_id ||
+      !uuid.test(message.id||'') || message.id !== body.id || message.user_id !== store.data.owner.id ||
+      message.role !== 'user' || message.status !== 'complete' || message.text !== body.text) return;
+  rememberMessage(store,message);
+}
+
+function rememberMessage(store,message) {
+  const id=message.conversation_id, state=stateFor(store), key='messages:'+id;
+  state.reads.delete(key);
+  const messages=state.pages[key]?.data?.messages || [];
+  const rows=mergeMessageReceipt(messages,message);
+  rememberChatRead(store,'/messages?conversation_id='+id+'&limit=50',{conversation_id:id,messages:rows});
 }

@@ -1,3 +1,4 @@
+import { personalServerBundle } from '../../scripts/pack-personal-server.mjs';
 import { languagePages } from './src/language-pages.mjs';
 import { defineConfig } from 'vite';
 import { fileURLToPath } from 'node:url';
@@ -19,6 +20,10 @@ export default defineConfig({
     playground: fileURLToPath(new URL('./playground/index.html', import.meta.url)),
   } } },
   plugins: [languagePages(), {
+    name: 'personal-server-download',
+    apply: 'build',
+    writeBundle({ dir }) { personalServerBundle(dir + '/download'); },
+  }, {
     name: 'local-web-entry',
     apply: 'serve',
     transformIndexHtml(html) {

@@ -126,7 +126,7 @@ export function createDesktopWorkspace(options) {
       }else inspectorRoot.append(closeButton);
       inspectorRoot.append(mount);content.append(inspectorRoot);content.dataset.agentInspectorOpen='true';
       inspectorRoot.addEventListener('keydown',event=>{if(event.key==='Escape'&&!event.isComposing&&event.keyCode!==229){event.preventDefault();event.stopPropagation();void closeInspector();}});
-      inspector=createAgentWorkspace({root:mount,macSettings:macAgentSettings,onPlugins:options.onPlugins,openExternal:macAgentSettings?openExternal:undefined,onManageLocalAgents:options.onManageLocalAgents,capabilities:options.capabilities,request,getIdentity,drafts,sharing,onOriginal:source=>open('records',{source}),onPreviousConversation:previousConversation,getSelectedAgent:()=>conversation.selectedAgent(),onConversation:async(id,agent)=>{if(conversation.selectedAgent()?.id!==id)await conversation.selectAgent(agent||{id});if(inspectorRoot?.contains(mount))await closeInspector();}});
+      inspector=createAgentWorkspace({root:mount,openCalendar:options.openCalendar,macSettings:macAgentSettings,onPlugins:options.onPlugins,openExternal:macAgentSettings?openExternal:undefined,onManageLocalAgents:options.onManageLocalAgents,capabilities:options.capabilities,request,getIdentity,drafts,sharing,onOriginal:source=>open('records',{source}),onPreviousConversation:previousConversation,getSelectedAgent:()=>conversation.selectedAgent(),onConversation:async(id,agent)=>{if(conversation.selectedAgent()?.id!==id)await conversation.selectAgent(agent||{id});if(inspectorRoot?.contains(mount))await closeInspector();}});
     }
     resetAgentHistory(inspectorRoot);
     const opened=inspector;inspectorLayout();inspectorRoot?.querySelector('.agent-inspector-close')?.focus({preventScroll:true});await opened.open({agentID:detail.agentID||conversation.selectedAgent().id,tab:detail.tab,taskSource:detail.taskSource,isCurrent:current});
@@ -186,7 +186,8 @@ export function createDesktopWorkspace(options) {
     }
     const available=typeof options.capabilities==='function'?options.capabilities():options.capabilities;
     const writing=next==='conversation'&&!!detail.writingSession;
-    const sharedMacChat=!writing&&source==='macos' && next==='conversation' && !detail.card && options.hostNavigation===true &&
+    const research=next==='conversation'&&typeof detail.askNotes==='object'&&!!detail.askNotes;
+    const sharedMacChat=!writing&&!research&&source==='macos' && next==='conversation' && !detail.card && options.hostNavigation===true &&
       available?.conversation_context_management===true && available.shared_agent_conversation===true && !options.hasConversationDirectory?.();
     const nextKey=annotationSource?'note-annotation:'+annotationSource.record_id+':'+annotationSource.version:next==='conversation'?'conversation:'+(writing?'writing':detail.card?'card':detail.askNotes&&!sharedMacChat?'ask-notes':'page'):next;
     const token=++generation;
@@ -278,12 +279,16 @@ export function createDesktopWorkspace(options) {
     const back=dialog.querySelector('[data-workspace-close]');
     if(side){
       back.innerHTML=writing||asking||related?icon('left',16):icon('file',15);
-      back.append(writing?'Close writing assistant':asking?'Back to Notes':'Back to note');
+      back.append(writing?'Close main chat':asking?'Back to Notes':'Back to note');
     }else back.textContent='Close';
-    back.setAttribute('aria-label',side?(writing?'Close writing assistant':asking?'Back to Notes':'Back to note'):'Close workspace');
+    back.setAttribute('aria-label',side?(writing?'Close main chat':asking?'Back to Notes':'Back to note'):'Close workspace');
     if(owner!==expected){close();throw new Error('The account changed. Reopen your workspace.');}
-    dialog.setAttribute('aria-busy','true');dialog.dataset.workspaceKind=next;dialog.setAttribute('aria-label',next==='settings'?'Settings':related?'Related notes':side?(writing?'Writing assistant':asking?'Ask AI':'Note discussion'):'Tormie workspace');dialog.querySelector('[data-workspace-title]').textContent=next==='settings'?'Settings':workspacePage?'Conversations':'Tormie';
-    if(controllerKey!==nextKey){disposeController();controllerKey=nextKey;content.innerHTML='<p role="status">Opening…</p>';}
+    dialog.setAttribute('aria-busy','true');dialog.dataset.workspaceKind=next;dialog.setAttribute('aria-label',next==='settings'?'Settings':related?'Related notes':side?(writing?'Main chat':asking?(detail.askNotes?.mode==='question'?'Ask Agent':'Ask AI'):'Note discussion'):'Tormie workspace');dialog.querySelector('[data-workspace-title]').textContent=next==='settings'?'Settings':workspacePage?'Conversations':'Tormie';
+    if(controllerKey!==nextKey){
+      disposeController();controllerKey=nextKey;
+      if(next==='conversation' && options.readLocalChat) content.replaceChildren();
+      else content.innerHTML='<p role="status">Opening…</p>';
+    }
     dialog.querySelectorAll('[data-workspace-page]').forEach(button=>button.setAttribute('aria-current',button.dataset.workspacePage===next?'page':'false'));
     dialog.querySelector('[data-workspace-signout]').hidden=true;
     dialog.querySelector('[data-workspace-more]').hidden=true;
@@ -292,7 +297,7 @@ export function createDesktopWorkspace(options) {
       dialog.setAttribute('aria-label',agentMount?'Agent settings':'Plugins');
     }else dialog.removeAttribute('role');
     options.onViewChange?.({kind:next,mode:writing?'writing':side?'card':workspacePage||pageMount?'page':'overlay'});
-      const common={accountEmail:options.accountEmail,onProfileChange:options.onProfileChange,agentBridge:options.agentBridge,capturePreferences:options.capturePreferences,onManageLocalAgents:options.onManageLocalAgents,onPlugins:options.onPlugins,cardPane:side&&!sharedMacChat,composeConversationHeader:sharedMacChat||options.hostNavigation===true&&!!workspacePage,onBack:options.onNotes?async()=>{const committed=await close();if(committed&&expected===fingerprint(getIdentity()))await options.onNotes();}:close,hasConversationDirectory:options.hasConversationDirectory,embedded:true,deviceSettings,readPastedImage:options.readPastedImage,onDeviceTools:typeof onMoreSettings==='function'?async()=>{const expected=fingerprint(getIdentity());const committed=await close();if(committed&&expected===fingerprint(getIdentity()))await onMoreSettings();}:undefined,onSignOut: typeof onSignOut === 'function' ? async intent => {
+      const common={openCalendar:options.openCalendar,accountEmail:options.accountEmail,onProfileChange:options.onProfileChange,agentBridge:options.agentBridge,capturePreferences:options.capturePreferences,onManageLocalAgents:options.onManageLocalAgents,onPlugins:options.onPlugins,cardPane:side&&!sharedMacChat,composeConversationHeader:sharedMacChat||options.hostNavigation===true&&!!workspacePage,onBack:options.onNotes?async()=>{const committed=await close();if(committed&&expected===fingerprint(getIdentity()))await options.onNotes();}:close,hasConversationDirectory:options.hasConversationDirectory,embedded:true,deviceSettings,readPastedImage:options.readPastedImage,onDeviceTools:typeof onMoreSettings==='function'?async()=>{const expected=fingerprint(getIdentity());const committed=await close();if(committed&&expected===fingerprint(getIdentity()))await onMoreSettings();}:undefined,onSignOut: typeof onSignOut === 'function' ? async intent => {
         if (expected !== fingerprint(getIdentity())) return;
         if (source === 'web' && intent?.accountDeleted) return onSignOut(intent);
         const committed = await close();
@@ -300,6 +305,7 @@ export function createDesktopWorkspace(options) {
         try { await onSignOut(intent); }
         catch (error) { await open('settings'); showError(error); }
       } : undefined,request,getIdentity,drafts,sharing,onSaved,onQueued,onChanged:onSaved,openExternal,getLocation,liveCaptions,source,onClose:close,reminders,onTag:typeof onBrowseTags==='function'?tag=>open('records',{tag}):undefined,
+      onOpenSpace:options.onOpenSpace,onSpacesChanged:options.onSpacesChanged,
       onOriginal:source=>open('records',{source}).catch(showError),
       onReference:source=>(options.onReferenceSource||reference)(source,identity),
       onConversation:(agentID,agent)=>open('conversation',{agentID,agentName:agent?.name}).catch(showError),onAgentSpace:openInspector,onPreviousConversation:async agent=>{if(agentMount)return previousConversation(agent,content);const conversation=await open('conversation');if(!conversation||conversation!==controller||expected!==fingerprint(getIdentity()))return;const current=generation;const opened=await openInspector({agentID:agent.id});if(opened&&current===generation&&conversation===controller)await previousConversation(agent);},
@@ -338,7 +344,7 @@ export function createDesktopWorkspace(options) {
     dialog.setAttribute('aria-busy','false');
     if(pageMount&&(document.activeElement===document.body||document.activeElement===dialog))content.querySelector('h1')?.focus({preventScroll:true});
     if(related&&document.activeElement===document.body)back.focus({preventScroll:true});
-    else if(writing && !content.contains(document.activeElement))
+    else if(writing && !(source==='macos' && available?.shared_agent_conversation) && !content.contains(document.activeElement))
       content.querySelector('textarea[name=message]')?.focus({preventScroll:true});
     else if(side&&[document.body,back].includes(document.activeElement))
       content.querySelector('.account-conversation-heading .conversation-back')?.focus({preventScroll:true});
@@ -349,7 +355,7 @@ export function createDesktopWorkspace(options) {
     const selected=fingerprint(identity);if(!selected || selected!==fingerprint(getIdentity()))return;
     const available=typeof options.capabilities==='function'?options.capabilities():options.capabilities;
     if(available?.conversation_context_management&&!available.focused_card_discussions)return open('conversation',{card:source});
-    const destination=available?.focused_card_discussions && controllerKey?.startsWith('conversation:') && controller
+    const destination=available?.focused_card_discussions && controllerKey!=='conversation:ask-notes' && controllerKey?.startsWith('conversation:') && controller
       ?controller:await open('conversation',{daily:true});
     if(selected===fingerprint(getIdentity()))await destination?.reference(source,{identity});
     return destination;

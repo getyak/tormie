@@ -51,7 +51,7 @@ export function spaceDirectory({nav,call,signal,current,visit,available,onSelect
       const items=[];
       let offset=0;
       do {
-        const data=await call('/library/pages/list',{method:'POST',body:{offset,limit:10},signal});
+        const data=await call('/library/pages/list?pins=1',{method:'POST',body:{offset,limit:10},signal});
         if(!current()||token!==serial||!available()||signal.aborted)return;
         items.push(...data.items);
         offset=data.next_offset;

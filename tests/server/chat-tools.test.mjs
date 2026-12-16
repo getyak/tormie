@@ -305,3 +305,21 @@ test('productive calls exceed former tool and model counters',async t=>{
  assert.equal(result.metrics.tool_turns,22);
  assert.equal(f.effects(),230);
 });
+
+test('chat steering leaves a dispatched write with its original turn and does not repeat it',async t=>{
+ const sent=Promise.withResolvers(),finish=Promise.withResolvers();
+ const f=fixture(t,{auto:true,transport:async()=>{sent.resolve();return finish.promise;}});
+ const options={chatSequence:randomUUID(),accept_while_replying:true};
+ const first=f.enqueue(options);
+ f.service.start();
+ await sent.promise;
+ const next=f.enqueue(options);
+ assert.notEqual(next.id,first.id);
+ const active=f.service.get(f.user.id,first.id);
+ assert.equal(active.trigger_message_id,first.trigger_message_id);
+ assert.equal(active.tool_requests[0].status,'dispatching');
+ f.service.cancel(f.user.id,next.id);
+ finish.resolve({content:[{type:'text',text:'Synthetic total: 2'}]});
+ await f.wait(first,'complete');
+ assert.equal(f.effects(),2);
+});

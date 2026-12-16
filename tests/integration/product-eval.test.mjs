@@ -684,13 +684,13 @@ test('a scoped research session reads long Chinese notes in budget and retains t
   tools:['tormie_notes_list','tormie_notes_read'],scope:{kind:'library'}}})).status,200);
  const date='2026-11-20T04:00:00Z';
  for(let i=0;i<4;i++){
-  f.app.store.createRecord(f.owner,{kind:'text',text:'同一条记录的长段落。'.repeat(2400)+text,tags:['#Travel/Asia'],captured_at:date},'scope-long-'+i);
+  f.app.store.createRecord(f.owner,{kind:'text',text:'梳理记录，按要点列出，并附上对应的原文。'+'同一条记录的长段落。'.repeat(2400)+text,tags:['#Travel/Asia'],captured_at:date},'scope-long-'+i);
  }
  f.app.store.createRecord(f.owner,{text:foreign,tags:['#Other'],captured_at:date},'scope-wrong-tag');
  f.app.store.createRecord(f.owner,{kind:'audio',text:foreign,tags:['#Travel/Asia'],captured_at:date},'scope-wrong-kind');
  f.app.store.createRecord(f.owner,{text:foreign,tags:['#Travel/Asia'],captured_at:'2026-01-12T00:00:00Z'},'scope-wrong-date');
  const scope={q:'柬埔寨',tag:'#Travel/Asia',kind:'text',match:'literal',captured_from:'2026-11-19T00:00:00Z',sort:'oldest'};
- for (const question of ['我的笔记里有哪些内容和「柬埔寨」相关？','能详细说说第一条吗？']) {
+ for (const question of ['帮我梳理笔记里关于「柬埔寨」的记录，按要点列出，并附上对应的原文。','能详细说说第一条吗？']) {
   const sent=await f.post('/messages',{text:question,conversation_id:topic,agent_id:'tormie',note_research:true,
    note_research_session:true,note_research_scope:scope,request_ai:true});
   assert.equal(sent.status,201,JSON.stringify(sent.error));
@@ -709,6 +709,9 @@ test('a scoped research session reads long Chinese notes in budget and retains t
   assert.ok(context.includes(text), 'the relevant passage reaches the provider');
   assert.ok(!context.includes(foreign));
  }
+ assert.match(calls[0].messages[0].content,/Notes research · v1/);
+ assert.doesNotMatch(calls[0].messages[0].content,/柬埔寨/);
+ assert.match(calls[1].messages[0].content,/Resolve follow-up/);
  assert.ok(calls[1].messages.some(message=>message.role==='assistant'&&message.content.includes('发现一条线索')));
 });
 
@@ -1564,4 +1567,261 @@ test('an owner can remember new note creation, inspect and revoke it without dup
  assert.deepEqual((await f.request('/agent-permissions')).permissions,[]);
  assert.equal((await send()).status,'awaiting_approval');
  assert.equal((await f.request('/records')).total,2);
+});
+
+test('Ask Agent searches past the seed, verifies exact originals and keeps question sessions isolated',async t=>{
+ const calls=[];
+ let chosen;
+ const f=await fixture(t,{configOverrides:{TORMIE_DEFAULT_TORMIE_NOTE_ACCESS:'true',TORMIE_CONTEXT_INPUT_BYTES:'60000'},fetchImpl:async(_,init)=>{
+   const body=JSON.parse(init.body);calls.push(body);
+   const seen=body.messages.filter(m=>m.role==='tool').map(m=>JSON.parse(m.content));
+   if(!seen.some(x=>x.result?.items?.some(item=>item.ref?.record_id===chosen.id)))
+     return toolReply('tormie_notes_search',{query:'每次'});
+   if(!seen.some(x=>x.tool==='tormie_notes_read'))return toolReply('tormie_notes_read',{record_id:chosen.id,version:1});
+   return say('修伞师傅会留一把红伞。[原文](#tormie-source/'+chosen.id+'/1/original_text)');
+ }});
+ const {conversation:topic}=await f.post('/conversations',{kind:'topic',agent_id:'tormie',title:'Synthetic research'});
+ const main=f.app.agents.sharedConversation(f.owner);
+ f.app.store.createMessage(f.owner,{text:'SECRET_MAIN',conversation_id:main.id},'main');
+ const add=(text,tag='#Market',date='2026-12-01T02:00:00Z')=>f.app.store.createRecord(f.owner,{text,tags:[tag],captured_at:date},randomUUID());
+ chosen=add('修伞师傅每次收摊都留一把小红伞。');
+ add('每次 SECRET_WRONG_TAG','#Other');
+ add('每次 SECRET_WRONG_DATE','#Market','2026-10-09T00:00:00Z');
+ const scope={q:'我观察过哪些人？',mode:'question',tag:'#Market',captured_from:'2026-11-01T00:00:00Z'};
+ const open={text:scope.q,conversation_id:topic.id,agent_id:'tormie',note_research:true,note_research_session:true,note_research_scope:scope,request_ai:true};
+ assert.equal((await f.request('/config')).capabilities.agent_note_search,true);
+ assert.equal((await f.post('/messages',{...open,conversation_id:main.id})).status,400);
+ assert.equal((await f.post('/messages',{...open,note_research_session:undefined})).status,400);
+ const headers={'Idempotency-Key':randomUUID()};
+ const first=await f.post('/messages',open,headers);
+ assert.equal(first.status,201,JSON.stringify(first.error));
+ assert.equal((await f.post('/messages',open,headers)).run.id,first.run.id);
+ const run=await f.waitForRun(first.run.id);
+ assert.equal(run.status,'complete',JSON.stringify(run.error));
+ assert.equal(run.research_progress.inspected,1,JSON.stringify(run.research_progress));
+ assert.equal(run.research_progress.candidates,1);
+ assert.equal(run.research_progress.searches,2);
+ assert.equal(run.grounding.state,'verified_sources');
+ assert.ok(run.research_progress.modules.includes('people'));
+ assert.equal(calls.length,3);
+ assert.equal((await f.post('/messages',{...open,note_research_scope:{...scope,tag:'#Other'}})).status,409);
+ assert.equal((await f.post('/messages',{...open,note_research_scope:{...scope,mode:undefined}})).status,409);
+ const next=await f.post('/messages',{...open,text:'他怎么做的？给我原话。',note_research_scope:{...scope,sort:'oldest'}});
+ assert.equal(next.status,201,JSON.stringify(next.error));
+ const second=await f.waitForRun(next.run.id);
+ assert.equal(second.status,'complete',JSON.stringify(second.error));
+ assert.equal(second.research_progress.inspected,1);
+ assert.ok(second.research_progress.modules.includes('exact'));
+ assert.ok(calls[3].messages.some(m=>m.role==='assistant'&&m.content?.includes('修伞师傅')));
+ for(const body of calls){
+  assert.match(body.messages[0].content,/Notes research · .*\nAnswer the current question/);
+  assert.doesNotMatch(body.messages[0].content,/我观察过哪些人/);
+  assert.ok(body.tools.length>0&&body.tools.every(t=>t.function.name.startsWith('tormie_notes_')));
+  assert.doesNotMatch(JSON.stringify(body),/SECRET_/);
+ }
+});
+
+test('Ask Agent opens a topic with its first message atomically, returning compact live progress and replaying one run',async t=>{
+ let saved,requests=0,release;
+ const gate=new Promise(resolve=>{release=resolve;});
+ t.after(()=>release());
+ const f=await fixture(t,{configOverrides:{TORMIE_DEFAULT_TORMIE_NOTE_ACCESS:'true',TORMIE_CONTEXT_INPUT_BYTES:'60000'},
+  fetchImpl:async(_,init)=>{
+   const body=JSON.parse(init.body);
+   const receipts=body.messages.filter(m=>m.role==='tool').map(m=>JSON.parse(m.content));
+   await gate;
+   assert.doesNotMatch(JSON.stringify(receipts),/OUT_OF_SCOPE/);
+   requests++;
+   if(!receipts.some(r=>r.tool==='tormie_notes_read'))return toolReply('tormie_notes_read',{record_id:saved.id,version:1});
+   return say('窗边。[出处](#tormie-source/'+saved.id+'/1/original_text)');
+  }});
+ assert.equal((await f.request('/config')).capabilities.agent_search_start,true);
+ saved=f.app.store.createRecord(f.owner,{text:'我看见她坐在窗边。',tags:['#Cafe']},randomUUID());
+ f.app.store.createRecord(f.owner,{text:'我看见 OUT_OF_SCOPE',tags:['#Else']},randomUUID());
+ const scope={q:'我观察过哪些人？',mode:'question',tag:'#Cafe'};
+ const id=randomUUID(),headers={'Idempotency-Key':randomUUID()};
+ const open={id:randomUUID(),agent_id:'tormie',text:scope.q,conversation_id:id,request_ai:true,note_research:true,
+   note_research_scope:scope,start_note_research:true,note_research_session:true};
+ const main=f.app.agents.sharedConversation(f.owner);
+ assert.equal((await f.post('/messages',{...open,conversation_id:main.id})).status,409);
+ assert.equal((await f.post('/messages',{...open,text:'another question'})).status,400);
+ assert.equal((await f.post('/messages',{...open,note_research_session:false})).status,400);
+ assert.equal((await f.post('/messages',{...open,note_research_scope:{...scope,mode:undefined}})).status,400);
+ const invalid=await f.post('/messages',{...open,id:'bad-id'});
+ assert.equal(invalid.status,400);
+ const count=table=>f.app.store.db.prepare('SELECT COUNT(*) n FROM '+table+' WHERE '+(table==='conversations'?'id':'conversation_id')+'=?').get(id).n;
+ assert.equal(count('conversations'),0);
+ const first=await f.post('/messages',open,headers);
+ assert.equal(first.status,201,JSON.stringify(first.error));
+ assert.equal(first.conversation.id,id);
+ assert.equal(first.conversation.kind,'topic');
+ release();
+ assert.equal(first.run.research_progress.candidates,1,JSON.stringify(first.run.research_progress));
+ assert.equal(first.run.tool_requests[0].status,'complete');
+ assert.ok(!first.run.tool_requests[0].result);
+ const replay=await f.post('/messages',open,headers);
+ assert.equal(replay.run.id,first.run.id);
+ assert.equal(replay.message.id,open.id);
+ assert.equal((await f.post('/messages',{...open,id:randomUUID()})).status,409);
+ const run=await f.waitForRun(first.run.id);
+ assert.equal(run.status,'complete',JSON.stringify(run.error));
+ assert.equal(run.tool_requests[0].result.items[0].ref.record_id,saved.id);
+ assert.ok(run.metrics.stages_ms.research_candidates>=run.metrics.stages_ms.research_start);
+ assert.equal(count('runs'),1);
+ assert.equal(count('messages'),2);
+ assert.equal(requests,2);
+});
+
+test('Ask Agent prefetch respects the exact batch schema, list permission, exclusions, offsets and resumed turns',async()=>{
+ const {RunTools}=await import('../../server/run-tools.mjs');
+ const {cardToolDefinitions}=await import('../../packages/knowledge/card-schema.mjs');
+ const refs=Array.from({length:3},()=>({record_id:randomUUID(),version:1}));
+ const grant={},scope={kind:'library'},excluded=[{record_id:randomUUID(),version:1}];
+ const read=cardToolDefinitions.find(d=>d.name==='tormie_notes_read');
+ const batch=read.inputSchema.properties.requests.maxItems;
+ async function probe({eligible=3,list=true,q='我观察过哪些人？',auto=true}={}){
+  const filter={mode:'question',q,tag:'#Market'};
+  const input={execution_engine:'dsh',agent_id:'tormie',card_tool_grant:grant,note_research_scope:filter,excluded_sources:excluded};
+  const tools=cardToolDefinitions.filter(d=>list||d.name!=='tormie_notes_list').map(d=>({...d,function_name:d.name}));
+  let enumerated=false;
+  const service={current:()=>true,timings:new Map(),store:{db:{prepare:()=>({get:()=>null})}},
+   cardTools:{searchTools:()=>tools,scopedResearchReadPolicy(user,agent,frozen){
+    assert.equal(frozen,grant);
+    return {scope};
+   },executor:{scopedResearchCandidates(user,bound,query,hidden,limit){
+    assert.equal(bound,scope);
+    assert.equal(query,filter);
+    assert.equal(hidden,excluded);
+    assert.equal(limit,batch);
+    enumerated=true;
+    return {total:refs.length,refs};
+   }}}};
+  const runtime=new RunTools(service,{user_id:randomUUID()},input);
+  const hit={...refs[0],offset:5200,length:1200};
+  runtime.authorize=()=>{};
+  runtime.policy=r=>({auto_approved:r.tool!=='tormie_notes_read'||auto});
+  runtime.dispatch=async r=>{
+   r.status='complete';
+   r.result=r.tool==='tormie_notes_search'?{coverage:{eligible_revisions:eligible},items:[{ref:refs[0],read_args:hit}]}:{};
+  };
+  const signal=new AbortController().signal;
+  await runtime.prepareResearch(120000,signal);
+  const count=runtime.state.requests.length;
+  await runtime.prepareResearch(120000,signal);
+  assert.equal(runtime.state.requests.length,count);
+  const requests=runtime.state.requests[1]?.arguments.requests;
+  if(auto)assert.deepEqual(requests,enumerated?refs:[hit]);
+  else assert.equal(count,1);
+  return enumerated;
+ }
+ assert.ok(await probe());
+ assert.ok(!await probe({eligible:batch+1}));
+ assert.ok(!await probe({list:false}));
+ assert.ok(!await probe({q:'我看见阿禾在哪儿？'}));
+ await probe({auto:false});
+});
+
+test('Ask Agent supplies counted second-hop evidence before generation and can follow a third concept',async t=>{
+ const calls=[];
+ const f=await fixture(t,{configOverrides:{TORMIE_DEFAULT_TORMIE_NOTE_ACCESS:'true',TORMIE_CONTEXT_INPUT_BYTES:'60000'},
+  fetchImpl:async(_,init)=>{
+   const body=JSON.parse(init.body);
+   calls.push(body);
+   const receipts=body.messages.filter(m=>m.role==='tool').map(m=>JSON.parse(m.content));
+   if(calls.length===1)return toolReply('tormie_notes_word_links',{topic:'金边'});
+   if(calls.length===2){
+    const item=receipts.at(-1).result.items.find(i=>i.via.term==='渡轮');
+    return toolReply('tormie_notes_read',item.read_args);
+   }
+   return say('金边的渡轮改了班次。[码头](#tormie-source/'+second.id+'/1/original_text) [新班次](#tormie-source/'+third.id+'/1/original_text)');
+  }});
+ const add=(text,tag='#Trip')=>f.app.store.createRecord(f.owner,{text,tags:[tag]},randomUUID());
+ const first=add('柬埔寨。金边。柬埔寨。');
+ const second=add('金边。渡轮。');
+ const third=add('渡轮。改了班次。');
+ add('金边。渡轮。SECRET_TRIP','#Other');
+ const q='柬埔寨';
+ const sent=await f.post('/messages',{text:q,conversation_id:randomUUID(),start_note_research:true,agent_id:'tormie',
+   note_research:true,note_research_session:true,request_ai:true,note_research_scope:{q,mode:'question',tag:'#Trip'}});
+ const run=await f.waitForRun(sent.run.id);
+ assert.equal(run.status,'complete',JSON.stringify(run.error));
+ assert.equal(calls.length,3);
+ const seen=calls[0].messages.filter(m=>m.role==='tool').map(m=>JSON.parse(m.content));
+ const links=seen.find(r=>r.tool==='tormie_notes_word_links').result;
+ assert.deepEqual([links.stats.hits,links.stats.notes,links.items[0].via.term],[2,1,'金边']);
+ assert.deepEqual(seen.find(r=>r.tool==='tormie_notes_read').result.items.map(i=>i.ref.record_id),[first.id,second.id]);
+ assert.match(calls[0].messages[0].content,/second hop/);
+ assert.doesNotMatch(calls[0].messages[0].content,/80 English words|search_tools discovery/);
+ assert.doesNotMatch(JSON.stringify(calls),/SECRET_TRIP/);
+ assert.equal(run.research_progress.inspected,3);
+ assert.equal(run.grounding.state,'verified_sources');
+});
+
+test('Ask Agent keeps both layers in the default provider window with many direct matches',async t=>{
+ const calls=[];
+ const f=await fixture(t,{configOverrides:{TORMIE_DEFAULT_TORMIE_NOTE_ACCESS:'true'},fetchImpl:async(_,init)=>{
+   calls.push(JSON.parse(init.body));
+   return say('金边的渡轮。[渡轮](#tormie-source/'+linked.id+'/1/original_text)');
+ }});
+ const add=(text,day)=>f.app.store.createRecord(f.owner,{text,captured_at:'2026-11-'+String(day).padStart(2,'0')+'T10:00:00Z'},randomUUID());
+ const original=add('柬埔寨。金边。',1);
+ const linked=add('金边。渡轮。',2);
+ for(let i=3;i<=20;i++)add('柬埔寨。'+i,i);
+ const q='我写过哪些关于柬埔寨的笔记？';
+ const sent=await f.post('/messages',{text:q,conversation_id:randomUUID(),start_note_research:true,agent_id:'tormie',
+   note_research:true,note_research_session:true,request_ai:true,note_research_scope:{q,mode:'question'}});
+ const run=await f.waitForRun(sent.run.id);
+ assert.equal(run.status,'complete',JSON.stringify(run.error));
+ assert.equal(calls.length,1);
+ const receipts=calls[0].messages.filter(m=>m.role==='tool').map(m=>JSON.parse(m.content));
+ assert.equal(receipts.find(item=>item.tool==='tormie_notes_word_links').result.stats.notes,19);
+ const read=receipts.find(item=>item.tool==='tormie_notes_read').result;
+ assert.deepEqual(read.items.slice(0,2).map(item=>item.text),[original.text,linked.text]);
+ assert.ok(run.metrics.context_input_bytes<=36000);
+});
+
+test('research compacts only covered previews and retains the unmodified tool receipts',async()=>{
+ const {researchReceipts}=await import('../../server/notes-research.mjs');
+ const ref={record_id:randomUUID(),version:1,coordinate:'original_text',source_hash:'v1'};
+ const hit={ref,preview:'文字',range_codepoints:[0,2],matched_terms:['文字'],via:{term:'文字',ref}};
+ const items=[hit,{...hit,ref:{...ref,version:2}},{...hit,ref:{...ref,coordinate:'derived_transcript'}},
+  {...hit,ref:{...ref,source_hash:'v2'}},{...hit,range_codepoints:[1,3]}];
+ const receipts=[
+   {tool:'tormie_notes_word_links',status:'complete',result:{items,next_offset:5,revision:'next'}},
+   {tool:'tormie_notes_read',status:'complete',result:{items:[{ref,text:'文字',range_codepoints:[0,2]}]}}
+ ];
+ const before=structuredClone(receipts);
+ const [links,read]=researchReceipts(receipts);
+ assert.deepEqual(receipts,before);
+ assert.equal(links.result.items[0].preview,undefined);
+ assert.deepEqual(links.result.items[0].via,hit.via);
+ assert.deepEqual(links.result.items.slice(1),items.slice(1));
+ assert.equal(links.result.next_offset,5);
+ assert.deepEqual(read,receipts[1]);
+});
+
+test('Ask Agent honors narrow tool grants and skips automatic expansion for literal quotations',async t=>{
+ const {researchTopic,researchSkill}=await import('../../server/notes-research.mjs');
+ const topic=q=>researchTopic(q,researchSkill(q,q));
+ assert.equal(topic('“柬埔寨”的原话'),undefined);
+ assert.equal(topic('What did I write about Cambodia?'),'cambodia');
+ assert.equal(topic('我观察过哪些人？'),undefined);
+ const f=await fixture(t,{fetchImpl:async(_,init)=>{
+   const body=JSON.parse(init.body);
+   assert.ok(body.tools.every(t=>['tormie_notes_search','tormie_notes_read'].includes(t.function.name)));
+   if(!body.messages.some(m=>m.role==='tool'&&JSON.parse(m.content).tool==='tormie_notes_read'))
+     return toolReply('tormie_notes_read',{record_id:note.id,version:1});
+   return say('记录了金边。[出处](#tormie-source/'+note.id+'/1/original_text)');
+ }});
+ const note=f.app.store.createRecord(f.owner,{text:'柬埔寨。金边。'},randomUUID());
+ f.app.store.createRecord(f.owner,{text:'金边。渡轮。'},randomUUID());
+ const policy=await f.request('/agents/tormie/card-tools',{method:'PATCH',body:{expected_generation:0,enabled:true,
+   scope:{kind:'library'},tools:['tormie_notes_search','tormie_notes_read']}});
+ assert.equal(policy.status,200);
+ const q='柬埔寨';
+ const sent=await f.post('/messages',{text:q,conversation_id:randomUUID(),start_note_research:true,agent_id:'tormie',
+   note_research:true,note_research_session:true,request_ai:true,note_research_scope:{q,mode:'question'}});
+ const run=await f.waitForRun(sent.run.id);
+ assert.equal(run.status,'complete',JSON.stringify(run.error));
+ assert.deepEqual(run.tool_requests.map(r=>r.tool),['tormie_notes_search','tormie_notes_read']);
 });

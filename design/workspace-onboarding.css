@@ -5,7 +5,7 @@
 .connected-app .onboarding-guide p { margin: 8px 0 16px; font-size: 16px; line-height: 1.65; }
 .connected-app .onboarding-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 16px 0; }
 .connected-app .onboarding-guide .onboarding-aside, .connected-app .onboarding-connection-card p { color: #66736b; font-size: 14px; }
-.connected-app .onboarding-skip { margin-top: 12px; color: #66736b; }
+.connected-app .onboarding-skip { margin-left: auto; flex-shrink: 0; color: #66736b; }
 .connected-app .onboarding-guide label { display: block; margin: 16px 0 8px; font-size: 14px; }
 .connected-app .onboarding-guide textarea { display: block; box-sizing: border-box; width: 100%; min-height: 120px; padding: 12px; border: 1px solid #d9e0d9; border-radius: 12px; background: #fff; color: #252a28; font: inherit; line-height: 1.65; resize: vertical; }
 .connected-app .onboarding-connection-card { margin: 24px 0; padding: 20px; border: 1px solid #e3e8e3; border-radius: 14px; background: #f5f7f5; }

@@ -1,3 +1,4 @@
+import { observationConcept } from './notes-research.mjs';
 import { randomUUID } from 'node:crypto';
 import { fail, sha, validateID } from './store.mjs';
 import { normalizeTag } from './tags.mjs';
@@ -46,9 +47,13 @@ const fields = new Set(['captured_at', 'created_at', 'updated_at']);
 const kinds = new Set(['text', 'audio', 'image', 'video', 'file']);
 const MAX_REFS = 20;
 const MAX_TEXT_POINTS = 20000;
-import { CARD_TOOL_NAMES } from '../packages/knowledge/card-schema.mjs';
+import { WordIndex } from './word-index.mjs';
+import { z } from 'zod';
+import { CARD_TOOL_NAMES, WORD_TOOLS, cardToolDefinitions } from '../packages/knowledge/card-schema.mjs';
 export { CARD_TOOL_NAMES, cardToolDefinitions, cardToolBudget } from '../packages/knowledge/card-schema.mjs';
 
+const wordInputs = new Map(cardToolDefinitions.filter(t=>WORD_TOOLS.includes(t.name))
+  .map(t=>[t.name,z.fromJSONSchema(t.inputSchema)]));
 function boundedText(value, label, maximum, empty = true) {
   if (typeof value !== 'string' || points(value).length > maximum || (!empty && !value.trim())) fail(400, 'invalid_card_arguments', `${label} must be a bounded string.`);
   return value;
@@ -164,6 +169,7 @@ export class CardTools {
   searchCache = new Map();
   constructor(store) {
     this.store = store;
+    store.words ??= new WordIndex(store,user=>this.wordManifest(user,{kind:'library'},[],{}));
     store.db.function('tormie_card_fold', { deterministic: true }, fold);
     store.db.function('tormie_card_tag', { deterministic: true }, value => normalizeTag(value));
     store.db.exec(`CREATE TABLE IF NOT EXISTS card_collections(id TEXT PRIMARY KEY,user_id TEXT NOT NULL,title TEXT NOT NULL,revision INTEGER NOT NULL,created_at TEXT NOT NULL,updated_at TEXT NOT NULL);
@@ -212,6 +218,7 @@ export class CardTools {
     if (!CARD_TOOL_NAMES.includes(name)) fail(404, 'unknown_card_tool', 'Unknown card tool.');
     if (!plain(args) || bytes(args) > 64000) fail(400, 'invalid_card_arguments', 'Use bounded card-tool arguments.');
     budget = integer(budget, 4000, 512, 32768);
+    if (wordInputs.has(name)) return this.words(user,name,args,scope,budget,excludedSources,signal);
     let result;
     switch (name) {
       case 'tormie_notes_search': result = this.search(user, args, scope, budget, excludedSources); break;
@@ -316,12 +323,97 @@ export class CardTools {
       CASE WHEN ${bodyDerived} THEN NULL WHEN json_type(v.snapshot,'$.meta.transcript.derived')='true' AND json_type(v.snapshot,'$.meta.transcript.text')='text' THEN json_extract(v.snapshot,'$.meta.transcript.text') END AS transcript_text,
       json_extract(v.snapshot,'$.tags') AS tags,json_extract(v.snapshot,'$.kind') AS kind,json_extract(v.snapshot,'$.captured_at') AS captured_at,json_extract(v.snapshot,'$.created_at') AS created_at,json_extract(v.snapshot,'$.updated_at') AS updated_at FROM records r JOIN revisions v ON v.record_id=r.id AND v.user_id=r.user_id WHERE r.user_id=? AND v.user_id=? AND r.deleted_at IS NULL AND ${this.store.agentSourcePredicate('r')} AND ${selected}`, parameters };
   }
+  filterRows(filters,where,parameters) {
+    for (const field of fields) if (filters[field]) for (const bound of ['gte', 'lt']) if (filters[field][bound]) { where.push(`${field}${bound === 'gte' ? '>=' : '<'}?`); parameters.push(filters[field][bound]); }
+    for (const tag of filters.tags || []) { where.push("EXISTS(SELECT 1 FROM json_each(tags) t WHERE tormie_card_tag(t.value)=? COLLATE BINARY OR substr(tormie_card_tag(t.value),1,length(?)+1)=?||'/' COLLATE BINARY)"); parameters.push(tag, tag, tag); }
+    if (filters.kinds?.length) { where.push(`kind IN (${filters.kinds.map(() => '?').join(',')})`); parameters.push(...filters.kinds); }
+  }
+  wordManifest(user,scope,hidden,filters) {
+    const {sql,parameters}=this.eligible(user,scope,hidden), where=[];
+    this.filterRows(filters,where,parameters);
+    const rows=this.store.db.prepare(`SELECT id,version,hash FROM (${sql})
+      ${where.length?'WHERE '+where.join(' AND '):''} ORDER BY id`).all(...parameters);
+    if(scope.kind==='selected'){
+      const grants=new Map(scope.refs.map(ref=>[ref.record_id,ref]));
+      if(grants.size!==scope.refs.length)fail(400,'ambiguous_word_scope','Select one version and layer per note.');
+      for(const row of rows){
+        const ref=grants.get(row.id);
+        if(ref.source_hash && ref.source_hash!==row.hash)fail(409,'source_hash_mismatch','The source changed.');
+        if(ref.coordinate)row.layer=ref.coordinate;
+      }
+    }
+    return rows;
+  }
+  async words(user,name,input,scope,budget,excludedSources,signal) {
+    const parsed=wordInputs.get(name).safeParse(input);
+    if(!parsed.success)fail(400,'invalid_card_arguments','Check the word, dates, sort order and page fields.');
+    const args=parsed.data;
+    const filters=normalizeFilters(args.filters), hidden=referenceList(excludedSources,{empty:true,max:100});
+    args.timezone??=filters.timezone??'UTC';
+    timezoneFormatter(args.timezone);
+    for(const field of ['term','contains','topic'])if(args[field]!==undefined){
+      args[field]=fold(args[field].trim());
+      if(!/^(?:\p{Script=Han}+|\p{Script=Latin}[\p{Script=Latin}\p{M}\d]*)$/u.test(args[field]))
+        fail(400,'invalid_card_arguments','Choose a Han phrase or one Latin word.');
+    }
+    if(args.term && args.contains)fail(400,'invalid_card_arguments','Choose a term or a contains filter.');
+    if(name===WORD_TOOLS[2] && ([args.query,args.seed,args.topic].filter(x=>x!==undefined).length!==1 ||
+        args.query?.trim()===''))fail(400,'invalid_card_arguments','Provide one topic, query or seed.');
+    if(args.seed)args.seed=reference(args.seed);
+    args.action=name===WORD_TOOLS[0]?'stats':'cards';
+    let override=false;
+    if(args.seed?.coordinate){
+      const grant=scope.kind==='selected' && scope.refs.find(ref=>recordIdentity(ref)===recordIdentity(args.seed));
+      if(grant?.coordinate && grant.coordinate!==args.seed.coordinate)
+        fail(403,'card_out_of_scope','The selected layer does not include this seed.');
+      const {record,coordinate}=this.resolve(user,args.seed,scope);
+      const body=recordTextLayer(record);
+      const fallback=!body.text.trim() && record.meta?.transcript?.derived===true && typeof record.meta.transcript.text==='string';
+      override=coordinate!==(fallback?'derived_transcript':body.coordinate);
+    }
+    const getRows=()=>{
+      const rows=this.wordManifest(user,scope,hidden,filters);
+      if(override)for(const row of rows)if(row.id===args.seed.record_id)row.layer=args.seed.coordinate;
+      return rows;
+    };
+    // An unfiltered question admits the same current versions as Words. Never
+    // reuse the owner index for a restricted feed, even for aggregate counts.
+    const research=scope.noteResearchScope;
+    const wholeQuestion=research?.mode==='question' && Object.keys(research).every(k=>['mode','sort','q'].includes(k));
+    const shared=!override && scope.kind==='library' && (!scope[researchFeed] || wholeQuestion) && !hidden.length &&
+      !Object.keys(filters).some(key=>key!=='timezone');
+    const result=await this.store.words.query(user,getRows,canonical(args),shared,signal);
+    result.scope=scope.kind;
+    result.filtered=!!(scope[researchFeed] || hidden.length || Object.keys(filters).length);
+    if(result.items && args.action==='cards'){
+      for(const item of result.items){
+        const {text}=this.resolve(user,item.ref,scope);
+        const literal=args.term?[args.term]:item.matched_terms;
+        const match=matchCardLayer(text,[],{literal},true);
+        Object.assign(item,cardExcerpt(text,match?.matches,150));
+        item.read_args={...item.ref,offset:item.range_codepoints[0],length:1200};
+        if(item.via){
+          const origin=this.resolve(user,item.via.ref,scope);
+          const clue=matchCardLayer(origin.text,[],{literal:[item.via.term]},true);
+          const offset=cardExcerpt(origin.text,clue?.matches,150).range_codepoints[0];
+          if(offset)item.via.offset=offset;
+        }
+      }
+    }
+    while(result.items?.length>1 && bytes(result)>budget){
+      result.items.pop();
+      result.next_offset=(args.offset??0)+result.items.length;
+    }
+    return requireFits(result,budget);
+  }
   query(user, args, scope, budget, extra = {}) {
     const mode = args.mode ?? (extra.seedRefs ? 'literal' : 'auto');
     if (!['auto', 'literal', 'fuzzy', 'semantic', 'hybrid'].includes(mode)) fail(400, 'invalid_card_arguments', 'Unknown search mode.');
     const rawQuery = extra.words?.join(' ') ?? args.query ?? args.q ?? '';
     const hybrid = mode === 'hybrid' || mode === 'semantic';
-    const concept = hybrid && !extra.words ? conceptQuery(rawQuery) : null;
+    const observation=mode==='hybrid'&&!extra.words&&scope.noteResearchScope?.mode==='question'&&
+      scope.noteResearchScope.q===rawQuery?observationConcept(rawQuery):null;
+    const concept = observation??(hybrid && !extra.words ? conceptQuery(rawQuery) : null);
     const effectiveMode = mode === 'semantic' && !concept ? 'literal' : mode;
     const literalWords = extra.words ?? queryWords(rawQuery, { allowQuestion: hybrid });
     const plan = extra.words
@@ -339,9 +431,7 @@ export class CardTools {
     if (!['relevance', 'captured_desc', 'captured_asc'].includes(sort)) fail(400, 'invalid_card_arguments', 'Unknown card sort order.');
     const hidden = referenceList(extra.excludedSources ?? [], { empty: true, max: 100 });
     const eligible = this.eligible(user, scope, hidden), where = [], parameters = [...eligible.parameters];
-    for (const field of fields) if (filters[field]) for (const bound of ['gte', 'lt']) if (filters[field][bound]) { where.push(`${field}${bound === 'gte' ? '>=' : '<'}?`); parameters.push(filters[field][bound]); }
-    for (const tag of filters.tags || []) { where.push("EXISTS(SELECT 1 FROM json_each(tags) t WHERE tormie_card_tag(t.value)=? COLLATE BINARY OR substr(tormie_card_tag(t.value),1,length(?)+1)=?||'/' COLLATE BINARY)"); parameters.push(tag, tag, tag); }
-    if (filters.kinds?.length) { where.push(`kind IN (${filters.kinds.map(() => '?').join(',')})`); parameters.push(...filters.kinds); }
+    this.filterRows(filters,where,parameters);
     const dataRevision = this.store.db.prepare("SELECT COALESCE(MAX(seq),0) AS revision FROM changes WHERE user_id=? AND entity='record'").get(user).revision;
     const signature = fingerprint({ user, scope, mode, sort, query: fold(rawQuery).trim(), words: literalWords, filters, hidden, dataRevision, related: extra.seedRefs ?? null });
     let after;
@@ -351,7 +441,7 @@ export class CardTools {
     }
     const seedIDs = new Set(extra.seedRefs?.map(ref => ref.record_id)), seedTexts = new Set(extra.seedTexts);
     const excluded = { self: 0, duplicates: 0 };
-    const relaxed = effectiveMode === 'hybrid' && !concept && plan.terms.length >= 2 &&
+    const relaxed = effectiveMode === 'hybrid' && (!concept||observation) && plan.terms.length >= 2 &&
       (/[?？]/u.test(rawQuery) || plan.terms.length >= 5);
     const partialTerms = relaxed ? partialCardQueryTerms(rawQuery, plan.terms) : [];
     const partialPlan = { literal: partialTerms, segmented: false };
@@ -420,6 +510,7 @@ export class CardTools {
     const result = { items: [], next_cursor: null, effective_mode: effectiveMode, semantic_available: hybrid, ...(hybrid ? { semantic_method: 'local_concepts' } : {}),
       query_info: { terms: (plan.segmented ? plan.terms : plan.literal).slice(0, 20).map(term => points(term).slice(0, 80).join('')), ...((plan.segmented ? plan.terms : plan.literal).some(term => points(term).length > 80) ? { terms_truncated: true } : {}), sort, ...(effectiveMode === 'literal' && mode === 'semantic' ? { fallback_reason: 'no_supported_concept' } : {}) },
       coverage: { eligible_revisions: eligibleCount, filtered_revisions: filteredCount, matched_revisions: rows.length, indexed_revisions: indexMatch ? filteredCount : 0, exhaustive: false },
+      ...(observation?{expanded_terms:observation.groups[0]}:{}),
       ...(extra.seedRefs ? { excluded, relationships_inferred: false } : {}), ...(extra.resolved_bounds ? { resolved_bounds: extra.resolved_bounds } : {}) };
     const cursorFor = row => Buffer.from(JSON.stringify({ s: signature, t: row.captured_at, i: row.id, v: row.version, r: row.score })).toString('base64url');
     for (const row of remaining.slice(0, limit)) {

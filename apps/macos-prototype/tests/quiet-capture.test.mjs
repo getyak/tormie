@@ -3,6 +3,132 @@ import assert from 'node:assert/strict';
 import {webkit} from 'playwright';
 import {fixture} from './helpers/mac-surface.mjs';
 
+test('Notes grows with the draft and only scrolls the document when the pane fills',async t=>{
+ const {page,errors}=await fixture(t,webkit,{signedIn:true,native:true,desktop:true});
+ const writer=page.locator('#captureForm');
+ const editor=writer.getByRole('textbox',{name:'New record',exact:true});
+ const measure=()=>writer.evaluate(form=>{
+  const body=form.querySelector('.capture-document');
+  return {height:form.clientHeight,overflow:body.scrollHeight-body.clientHeight,
+   saveBottom:form.querySelector('.capture-save').getBoundingClientRect().bottom,
+   feed:document.querySelector('[data-mac-notes-scroll]').clientHeight};
+ });
+ await editor.fill('Synthetic');
+ const short=await measure();
+ await page.keyboard.insertText('沿着河边走一段，路过咖啡馆和书店。'.repeat(24));
+ const wrapped=await measure();
+ assert.ok(wrapped.height>short.height+180);
+ assert.equal(wrapped.overflow,0);
+ await page.setViewportSize({width:760,height:1000});
+ const narrow=await measure();
+ assert.ok(narrow.height>wrapped.height);
+ assert.equal(narrow.overflow,0);
+ await page.setViewportSize({width:760,height:420});
+ const compact=await measure();
+ assert.ok(compact.overflow>0 && compact.saveBottom<=420 && compact.feed>0);
+ await page.setViewportSize({width:1200,height:820});
+ assert.deepEqual(await measure(),wrapped);
+ await editor.press('Enter');
+ await page.keyboard.insertText('第二段');
+ await editor.press('Meta+a');
+ await editor.press('Backspace');
+ await writer.locator('[data-writing-empty]').waitFor();
+ assert.equal((await measure()).height,short.height);
+ assert.deepEqual(errors,[]);
+});
+
+test('a long paste follows the caret but leaves manual scrolling alone until typing resumes',async t=>{
+ const {page,errors}=await fixture(t,webkit,{signedIn:true,native:true,desktop:true});
+ const writer=page.locator('#captureForm');
+ const editor=writer.getByRole('textbox',{name:'New record',exact:true});
+ await editor.focus();
+ await editor.evaluate(node=>{
+  const clipboardData=new DataTransfer();
+  clipboardData.setData('text/plain','Synthetic long paragraph.\n\n'.repeat(40)+'End');
+  node.dispatchEvent(new ClipboardEvent('paste',{clipboardData,bubbles:true,cancelable:true}));
+ });
+ const caretVisible=()=>{
+  const body=document.querySelector('#captureForm .capture-document');
+  const range=getSelection().getRangeAt(0).getBoundingClientRect();
+  const box=body.getBoundingClientRect();
+  return body.scrollTop>0 && range.height>0 && range.top>=box.top && range.bottom<=box.bottom;
+ };
+ await page.waitForFunction(caretVisible);
+ await page.setViewportSize({width:680,height:430});
+ await page.waitForFunction(caretVisible);
+ const body=writer.locator('.capture-document');
+ // Let the resize observer finish its scheduled layout before scrolling by hand.
+ const settle=()=>page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+ await settle();
+ await body.evaluate(node=>{node.scrollTop=0;});
+ await settle();
+ assert.equal(await body.evaluate(node=>node.scrollTop),0);
+ await page.keyboard.insertText('继续输入');
+ await page.waitForFunction(caretVisible);
+ await editor.press('Meta+a');
+ await editor.press('Backspace');
+ await writer.locator('[data-writing-empty]').waitFor();
+ assert.equal(await body.evaluate(node=>node.scrollHeight-node.clientHeight),0);
+ assert.deepEqual(errors,[]);
+});
+
+test('Float this draft keeps the mounted Mac writer, selection and attachment through expansion',async t=>{
+ const {page,errors,mutations}=await fixture(t,webkit,{signedIn:true,native:true,desktop:true,
+  capabilities:{voice_jobs:true,voice:true},account:{configuration:{voice:{live_captions:true}}},
+  initScript:()=>{
+   window.writerRequests=[];
+   window.tormieDeviceCaptions=true;
+   window.webkit={messageHandlers:{tormie:{postMessage(message){
+    const result={id:message.id,ok:true,shortcuts:[]};
+    if(message.kind==='window'){
+     window.writerRequests.push(message.action);
+     const quickNote=message.action==='floatWriter';
+     dispatchEvent(new CustomEvent('tormie-window-state',{detail:{quickNote,pinned:quickNote,focusCapture:true,compact:quickNote}}));
+    }
+    queueMicrotask(()=>dispatchEvent(new CustomEvent('tormie-native-result',{detail:result})));
+   }}}};
+  }});
+ const writer=page.locator('#captureForm');
+ const editor=writer.getByRole('textbox',{name:'New record',exact:true});
+ const float=page.getByRole('button',{name:'Float this draft'});
+ await page.route('**/api/client-drafts/assets/*',route=>route.fulfill({json:{saved:true}}));
+ await writer.getByLabel('Choose original files').setInputFiles({name:'synthetic.txt',mimeType:'text/plain',buffer:Buffer.from('Synthetic attachment')});
+ const file=writer.getByText('synthetic.txt',{exact:true});
+ await file.waitFor();
+ await editor.fill('Synthetic draft.');
+ await editor.evaluate(node=>{
+  window.mountedWriter=node;
+  const text=document.createTreeWalker(node,NodeFilter.SHOW_TEXT).nextNode();
+  getSelection().setBaseAndExtent(text,10,text,15);
+ });
+ await float.click();
+ await page.locator('.shell.quick-note').waitFor();
+ await page.setViewportSize({width:420,height:262});
+ assert.equal(await float.isVisible(),false);
+ assert.equal(await editor.evaluate(node=>node===window.mountedWriter&&node===document.activeElement),true);
+ assert.equal(await page.evaluate(()=>getSelection().toString()),'draft');
+ await page.keyboard.insertText('writing');
+ await file.waitFor();
+ const more=writer.getByLabel('More tools',{exact:true});
+ await more.click();
+ const local=writer.getByRole('button',{name:'Record audio with live text'});
+ assert.equal(await local.isVisible(),false);
+ await writer.getByRole('button',{name:'Recording options'}).click();
+ assert.match(await local.innerText(),/on this Mac/);
+ assert.match(await writer.getByRole('button',{name:'Record video with live captions'}).innerText(),/Sends audio to Doubao/);
+ await page.keyboard.press('Escape');
+ await page.keyboard.press('Escape');
+ await page.setViewportSize({width:1200,height:820});
+ await page.evaluate(()=>dispatchEvent(new CustomEvent('tormie-window-state',{detail:{quickNote:false,pinned:false,compact:false}})));
+ await float.waitFor();
+ assert.equal(await editor.evaluate(node=>node===window.mountedWriter),true);
+ assert.equal(await editor.innerText(),'Synthetic writing.');
+ assert.equal(await file.isVisible(),true);
+ assert.deepEqual(await page.evaluate(()=>window.writerRequests),['floatWriter']);
+ assert.equal(mutations.includes('/api/records'),false);
+ assert.deepEqual(errors,[]);
+});
+
 test('Mac Notes reveals its tools on demand and restores the same draft',async t=>{
  const {page,errors}=await fixture(t,webkit,{signedIn:true,desktop:true,openCapture:false});
  const idle=page.getByRole('button',{name:'Write a note',exact:true});
@@ -111,6 +237,8 @@ test('Mac location picker keeps the note usable through failed fixes and saves t
  const editor=page.getByRole('textbox',{name:'New record',exact:true});
  const original='Synthetic original.\n';
  await editor.fill(original.trimEnd());
+ const more=toolbar.getByLabel('More tools',{exact:true});
+ await more.click();
  for(const name of ['Add a tag','Bold','Bulleted list','Numbered list','Code block','Add files','Record voice','Photo','Record video','Add location']){
   assert.equal(await toolbar.getByRole('button',{name,exact:true}).isVisible(),true,name);
  }
@@ -120,6 +248,7 @@ test('Mac location picker keeps the note usable through failed fixes and saves t
  const useCurrent=picker.getByRole('button',{name:'Use current location'});
  const remove=page.getByRole('button',{name:'Remove location',exact:true});
  await open.click();
+ assert.equal(await toolbar.locator('.capture-more-panel').isVisible(),false);
  assert.equal(await address.evaluate(node=>node===document.activeElement),true);
  assert.equal(await page.evaluate(()=>fixRequests),0);
  await useCurrent.click();
@@ -144,6 +273,7 @@ test('Mac location picker keeps the note usable through failed fixes and saves t
  assert.equal(await editor.isVisible(),true);
  await remove.click();
  await remove.waitFor({state:'hidden'});
+ await more.click();
  await open.click();
  await useCurrent.click();
  await page.getByRole('button',{name:'Change location, Synthetic City',exact:true}).waitFor();
@@ -457,13 +587,15 @@ test('Mac Notes pins the writer and a blank composer exits without saving',async
    scrollableDraft:documentBody.scrollHeight>documentBody.clientHeight,
    footerVisible:footer.getBoundingClientRect().bottom<=pane.getBoundingClientRect().top,
    availableFeedHeight:pane.clientHeight,
+   writingHeight:documentBody.clientHeight,
   };
  });
  assert.equal(layout.writerMoves,0);
  assert.equal(layout.cardMoves,140);
  assert.equal(layout.scrollableDraft,true);
  assert.equal(layout.footerVisible,true);
- assert.ok(layout.availableFeedHeight>180);
+ assert.ok(layout.availableFeedHeight>=40,'the next note remains reachable');
+ assert.ok(layout.writingHeight>260,'a long draft can use the remaining pane');
  assert.deepEqual(await heading.boundingBox(),headingBefore);
  await heading.getByRole('button',{name:'Notes, filter notes'}).click();
  const filters=page.getByRole('dialog',{name:'Filter notes'});
@@ -643,8 +775,9 @@ test('Mac Notes uses live Markdown for typing, code and empty-line selections',a
  assert.deepEqual(errors,[]);
 });
 
-test('Mac code block keeps the selection between its original paragraphs',async t=>{
+for(const width of [1200,375])test('Mac code block keeps the selection between its original paragraphs at '+width+'px',async t=>{
  const {page,errors}=await fixture(t,webkit,{signedIn:true,desktop:true});
+ await page.setViewportSize({width,height:680});
  const editor=page.getByRole('textbox',{name:'New record',exact:true});
  await editor.click();
  await page.keyboard.insertText('前文 abc 后文');
@@ -652,7 +785,10 @@ test('Mac code block keeps the selection between its original paragraphs',async 
   const text=document.createTreeWalker(el,NodeFilter.SHOW_TEXT).nextNode();
   window.getSelection().setBaseAndExtent(text,3,text,6);
  });
- await page.getByRole('group',{name:'Formatting'}).getByRole('button',{name:'Code block',exact:true}).click();
+ const tools=page.getByRole('group',{name:'Note tools',exact:true});
+ if(width===375)await tools.getByLabel('More tools',{exact:true}).click();
+ await tools.getByRole('button',{name:'Code block',exact:true}).click();
+ await tools.locator('.capture-more-panel').waitFor({state:'hidden'});
  assert.deepEqual(await editor.locator(':scope > *').evaluateAll(nodes=>nodes.map(n=>(n.querySelector('pre code')||n).textContent.trim())),['前文','abc','后文']);
  assert.deepEqual(errors,[]);
 });

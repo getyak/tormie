@@ -98,8 +98,7 @@ export class ConversationContexts {
    return {record_id,version,coordinate:'original_text'};
   return null;
  }
- create(user,agent,kind,title,anchor=null,sources=null,space=null,branch=false) {
-  const id=randomUUID();
+ create(user,agent,kind,title,anchor=null,sources=null,space=null,branch=false,id=randomUUID()) {
   const workspaceRevision = ['card', 'topic'].includes(kind) ? this.agentWorkspace?.current(user,agent,{paths:[],metadataOnly:true})?.revision ?? null : null;
   this.db.prepare('INSERT INTO conversations VALUES(?,?,?,?,0)').run(id,user,title,now());
   this.db.prepare('INSERT INTO agent_conversations VALUES(?,?,?)').run(user,agent,id);
@@ -220,11 +219,11 @@ export class ConversationContexts {
   }
   fail(409,'space_version_conflict','Instruction settings changed. Review the latest version.');
  }
- topic(user,agent,input) {
+ topic(user,agent,input,id) {
   if(input.kind && input.kind!=='topic') fail(400,'invalid_kind','Choose a topic conversation.');
   const space=this.spaces.get(user,agent);
   this.checkSpaceChoice(user,agent,input,space);
-  return this.create(user,agent,'topic',String(input.title||'With Tormie').slice(0,200),null,this.selected(user,input.sources??[],null),space);
+  return this.create(user,agent,'topic',String(input.title||'With Tormie').slice(0,200),null,this.selected(user,input.sources??[],null),space,false,id);
  }
  state(user,id) {
   const conversation=this.get(user,id);

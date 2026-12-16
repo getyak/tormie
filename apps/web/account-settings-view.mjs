@@ -164,7 +164,8 @@ export function accountSettingsMarkup({profile=profileValue(),accountEmail,previ
  const localAccount=!user&&section==='account';
  let body='';
  if(localAccount){
-  body=account()+`<div class="ac-recovery" role="status"><span>${loading?t('prefs.openingYourSettings'):t('prefs.accountUnavailable')}</span>${loading?'':retry()}</div>
+  body=account()+`
+   <div class="ac-recovery" role="status"><span>${loading?t('prefs.openingYourSettings'):t('prefs.accountUnavailable')}</span>${loading?'':retry()}</div>
    ${device?`<section class="as-group">${syncMarkup(device,t,lang)}</section>`:''}
    ${hasSignOut?`<footer class="as-account-footer">${button(t('prefs.signOut'),'data-settings-signout')}</footer>`:''}`;
  }else if(!user&&section!=='general'&&section!=='advanced'){
@@ -193,7 +194,7 @@ export function accountSettingsMarkup({profile=profileValue(),accountEmail,previ
  }else if(section==='privacy'){
   body=privacyMarkup(privacyState,t);
  }else if(section==='devices'){
-  body=devicesMarkup(devicesState,t,lang);
+  body=(config?.capabilities?.phone_code_v1 ? '<p><a class="as-link" target="_blank" rel="noopener noreferrer" href="/pair/">'+(lang?.startsWith('zh')?'连接 iPhone':'Connect iPhone')+'</a></p>' : '')+devicesMarkup(devicesState,t,lang);
  }else if(section==='developer'){
   body=developerMarkup(t,lang,user,developerState);
  }else if(section==='library'){

@@ -1,16 +1,16 @@
-# Tormie Pi macOS prototype
+# Tormie for Mac
 
-A runnable macOS preview for the built-in account Tormie, shared-account records and the record → personal Agent → reply → file → follow-up flow. It uses real Pi RPC, a shared HTML/CSS/ES-module interface and a small native AppKit/WebKit window. No new package dependencies or production API/database migrations are included.
+AppKit hosts the [shared desktop](../../docs/structure.md) in WebKit. A loopback helper owns account isolation, the local archive, drafts and local Agent sessions. The directory name and installed identity remain stable for upgrades.
 
 ## Run
 
-Requirements: macOS 14+, Xcode command-line tools, Node 22+ and an installed Pi, Codex or Claude Code with a working model configured. Pi is required for the file and service-tool workflow. The implementation was exercised with Pi 0.87.1. The bundle uses this Mac’s installed Node and Pi paths; it is a local prototype, not a portable/notarized distribution.
+Use macOS 14+, Xcode command-line tools, Node 22+ and the Rust CLI toolchain. The app packages its Node runtime. Install and authenticate a local client only when using that client. Pi uses RPC. A local build does not publish or notarize a release.
 
 Build a bundle, then open it:
 
 ```sh
-bash apps/macos-prototype/build.sh '/absolute/output/Tormie Pi Prototype.app'
-open '/absolute/output/Tormie Pi Prototype.app'
+bash apps/macos-prototype/build.sh '/absolute/output/Tormie.app'
+open '/absolute/output/Tormie.app'
 ```
 
 The default dedicated data directory is `~/Library/Application Support/Tormie Pi Prototype`. Override `TORMIE_PROTO_DATA` while building to use another independent local dataset. Do not run two helpers against the same data directory at once. For browser development, launch `node apps/macos-prototype/server.mjs` and open the loopback URL it prints.
@@ -19,7 +19,7 @@ The default dedicated data directory is `~/Library/Application Support/Tormie Pi
 
 The Mac interface opens as a lightweight note stream, with the composer first and Agent discussion on request. Click a real reply preview to open its discussion; ordinary save and card selection keep the note surface primary. The `#` and formatting controls edit the unsent draft. Original authored line breaks are retained in note presentation.
 
-Quick note shrinks the native window to 420×340; manual resizing can reach 380×280. Expand restores the previous normal frame and the same draft and selection. Keep on top is a reversible native window option. Use Command-Shift-N for Quick note, Command-1 for Expand, Command-2 for Medium, Command-Shift-P for Keep on top, and Command-Return to save. A narrow normal window exposes navigation and account actions in the sidebar drawer. No new system-wide keyboard listener is installed.
+In the Notes writer, click **Float this draft** beside Close to keep writing in a 420 × 308 window above other apps. Drag the title bar to move it. Click the pin to turn off Keep on top without expanding. Expand workspace restores the previous frame and window level. The editor, selection and attachments stay mounted until you save. The global Quick Note shortcut (Control-Shift-N by default) opens a separate recoverable draft, with its own pin. See Settings → Keyboard Shortcuts for the active bindings.
 
 The signed-in feed opens with the newest 80 account records and automatically loads earlier records in batches of 60 as scrolling approaches the end. Search and tagged notes continue the same way. The current reading anchor, mounted originals and unsent draft stay in place; a failed page offers explicit retry. Its status shows the number currently displayed and the full cached account total. Search is labeled Search results and has a Show all notes control; selecting Notes also clears search/review filters without touching the unsent draft. A preview `q` parameter is consumed once and removed from the address, so refreshing cannot silently restore a QA filter. See [continuous browsing and verification](../../docs/macos-continuous-notes-2026-11-11.md).
 
@@ -49,26 +49,23 @@ Photos and attachments already on this Mac open from local bytes. macOS creates 
 
 New captures and explicit edits are saved locally before upload. An edit can change text and attachments together. Its queued changes appear immediately, and the service applies the edit against its expected version. A conflict keeps the draft available for review with the newer saved version. A rejected capture or remotely removed original can be explicitly saved as a new card while preserving its earlier original and failed request. That recovery saves only. Stale windows, delayed requests, search responses and native callbacks are rejected by workspace and session generation. Each account has separate records, cursor, outbox, local Agents and conversations.
 
-Synchronization, restoration and remote/imported records never invoke Pi, capture feedback or transcription. Only an explicit invitation or this Mac’s later capture receiving rules can do so. Example records remain in a separate workspace and are not copied into a signed-in account. The optional `q` preview URL parameter starts with a filtered view for synthetic-only acceptance screenshots.
+Synchronization, restoration and remote/imported records never invoke Pi, capture feedback or transcription. Only an explicit invitation or this Mac’s later capture receiving rules can do so. Older labeled examples remain with their original owners. A fresh installation writes no sample workspace. An existing unowned archive is recoverable separately from signed-in accounts.
 
 ## Connect and chat
 
-Add an Agent checks Pi RPC and the installed Codex / Claude Code sign-in independently. Each available client has its own Continue button. Creating a contact opens its empty conversation; clicking a contact in the sidebar or Agents list opens that contact’s chat. Agent details is a separate entrance for setup and abilities. Opening does not invoke a model.
-
-Direct conversations keep their own durable messages and independent unsent drafts while switching contacts. They do not create a source note. Codex and Claude Code currently support chat and selected instruction Skills; file and service tools remain with Pi. Their adapters send only the current Tormie thread, keep existing CLI sessions separate, and require a successful terminal result and process exit before confirming a reply. See [implementation and verification](../../docs/macos-agent-connect-chat-2026-11-11.md).
+Discovery checks the local clients. Creating a contact opens its profile. Open Chat opens an editor without sending, making a note or running the Agent. Direct chats keep their own history and drafts. A discussion attached to a note retains the selected version.
 
 Main Chat opens its most recently cached message page while it checks for newer messages. Its composer retains unsent text and staged files. Older pages, live model runs and current approvals use the service.
 
-## Try the complete flow
+## Verify the flow in a test workspace
 
-1. Open Agents → Add an Agent → Continue with Pi, Codex or Claude Code. The file workflow below uses Pi.
-2. Give the contact a name, choose its workspace, and leave receiving set to When invited. Setup exposes the model, read/write/edit tool choices, Quiet planning and an optional selected SKILL.md file. After creation, Abilities manages the contact’s versioned Skills and individual tool grants. Pi keeps its existing credentials and global default; per-contact model selection does not change it. After successful runs, new contacts prefer the last model that worked here.
-3. Create the contact and choose Try a record. The synthetic reading example is shared with Pi as an immutable versioned source. Actual public text and tool events stream into its discussion.
-4. Open the file row to inspect a read-back, hashed, immutable local preview. Reveal on My Mac opens the actual verified file through the native bridge. Files are local; no phone/cloud synchronization is claimed.
-5. Ask for a 45-minute version as a follow-up. The same record/Agent thread keeps its Pi session and original version. A second named Pi contact can use different instructions, tools, Skills and routing.
-6. Set automatic reception to all new records or exact selected tags. Existing records and imports are not replayed. The capture picker can override the rules with Save only or one selected Agent.
+1. Connect Pi and create a contact. Check that no note, run, output file or planning Skill appears. Leave receiving set to When invited.
+2. Open Chat, enter a draft and switch away. Return to the same contact and verify that the draft is still unsent.
+3. Save a synthetic note yourself. Open it, select its exact version and invite the Agent explicitly. Verify one run. Reopening the reference must not repeat it.
+4. For a file test, grant the intended workspace tool in Abilities and request a file in a new discussion. Compare its read-back with the local artifact. Nothing here synchronizes the file to a phone.
+5. Test subsequent capture rules separately. Enabling a rule does not replay imports or earlier records.
 
-Stop remains Stopping until Pi settles. A failed or interrupted run retains its partial reply and confirmed file writes. Changing a contact applies to new conversations, while existing threads retain their environment revision. Editing a record preserves old versions and does not run an Agent automatically. Reopening or re-inviting an already admitted conversation reuses its receipt; Ask again is a deliberate new run. Existing Pi conversations are not read. Signed-in originals come from the selected owned Tormie account; the explicit example workspace remains local.
+Stop remains Stopping until Pi settles. A failed or interrupted run retains its partial reply and confirmed file writes. Changing a contact applies to new conversations, while existing threads retain their environment revision. Editing a record preserves old versions and does not run an Agent automatically. Reopening or re-inviting an already admitted conversation reuses its receipt; Ask again is a deliberate new run. Existing Pi conversations are not read. Signed-in originals come from the verified account. A recovered local archive stays separate.
 
 ## Built-in account Tormie
 
@@ -101,7 +98,7 @@ npm run check
 
 The focused tests cover path normalization/traversal and symlinks, protected original/storage paths, immutable sources, uncertain recovery, Host/Origin boundaries, duplicate invitation, one active run, environment revision ownership, same-session follow-up, exact tag reception, Save only, cancellation before dispatch and while running, verified partial outputs, and failed model-initialization recovery. Their Pi fixture performs no network/model requests. Real-provider acceptance is recorded separately from fixture checks.
 
-The latest November 9 run, including the note-list filter fix, passed all 112 Mac prototype tests. Repository-wide `npm run check` passed, and `npm test` passed 471 checks with one existing owner-private resident-overlay check skipped. Real-provider/native acceptance and the fresh review findings are recorded in [the delivery record](../../docs/macos-capability-library-2026-11-09.md).
+See the [November 9 delivery record](../../docs/macos-capability-library-2026-11-09.md) for earlier provider and native acceptance evidence.
 
 ## Account-bound collaboration source — November 11
 

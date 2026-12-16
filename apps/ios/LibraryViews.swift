@@ -23,30 +23,38 @@ private enum LibraryObjectFilter: String, CaseIterable, Identifiable {
 
   var id: Self { self }
   var type: String? { self == .all ? nil : rawValue }
-  var title: String {
+  var title: InterfaceMessage {
     switch self {
-    case .all: "All objects"
-    case .film: "Films"
-    case .person: "People"
-    case .book: "Books"
+    case .all: .iosLibraryAll
+    case .film: .iosLibraryFilms
+    case .person: .iosLibraryPeople
+    case .book: .iosLibraryBooks
     }
   }
-  static func name(for type: String) -> String {
+  static func symbol(for type: String) -> String {
     switch type {
-    case "film": "Film"
-    case "person": "Person"
-    case "book": "Book"
+    case "film": "film"
+    case "person": "person"
+    case "book": "book"
+    default: "square.stack"
+    }
+  }
+  static func name(for type: String, language: InterfaceLanguage) -> String {
+    switch type {
+    case "film": language.text(.iosLibraryFilm)
+    case "person": language.text(.iosLibraryPerson)
+    case "book": language.text(.iosLibraryBook)
     default: "Object"
     }
   }
 }
 
 private extension LibraryEntry {
-  var eventLabel: String {
+  func eventLabel(_ language: InterfaceLanguage) -> String {
     switch type {
-    case "film.watch": "Watched"
-    case "person.observation": "Observation"
-    case "book.reading": "Reading"
+    case "film.watch": language.text(.iosLibraryWatch)
+    case "person.observation": language.text(.iosLibraryObservation)
+    case "book.reading": language.text(.iosLibraryRead)
     default: "Library entry"
     }
   }
@@ -55,16 +63,17 @@ private extension LibraryEntry {
     let participants = Dictionary(grouping: entities.filter { $0.role == "participant" && $0.type != primary }, by: \.type)
     return [primary] + participants.keys.filter { participants[$0]?.count == 1 }.sorted()
   }
-  var recordedDate: String? {
+  func recordedDate(_ language: InterfaceLanguage) -> String? {
     if let day = fields?.occurredOn { return day }
     guard let occurredAt else { return nil }
     let label = RecordTimestamp.date(occurredAt)?.formatted(date: .abbreviated, time: .omitted) ?? occurredAt
-    return fields?.datePrecision == "capture" ? "Captured \(label)" : label
+    return fields?.datePrecision == "capture"
+      ? language.text(.iosLibraryCaptured).replacingOccurrences(of: "{date}", with: label) : label
   }
-  var evidenceLabel: String? {
+  func evidenceLabel(_ language: InterfaceLanguage) -> String? {
     switch evidenceKind {
-    case "direct_experience": "Direct experience"
-    case "self_report": "Self-reported"
+    case "direct_experience": language.text(.iosLibraryDirect)
+    case "self_report": language.text(.iosLibraryReported)
     default: nil
     }
   }
@@ -78,7 +87,7 @@ struct SharedLibrarySheet: View {
     NavigationStack {
       if access.isCurrent {
         LibraryFeed(access: access)
-          .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } } }
+          .toolbar { ToolbarItem(placement: .cancellationAction) { WorkspaceCloseButton { dismiss() } } }
       }
     }.tint(liveGreen)
       .onChange(of: access.isCurrent, initial: true) { _, current in if !current { dismiss() } }
@@ -93,6 +102,8 @@ private struct LibraryFeed: View {
   }
   let access: LibraryAccess
   var entity: LibraryEntity? = nil
+  @Environment(\.interfaceLanguage) private var language
+  @Environment(\.dynamicTypeSize) private var typeSize
   @State private var query = ""
   @State private var filter: LibraryObjectFilter = .all
   @State private var reload = 0
@@ -118,38 +129,47 @@ private struct LibraryFeed: View {
   }
 
   private var searchBar: some View {
-    TormieSearchBar(prompt: "Search the Library", query: $query, identifier: "library-search")
+    TormieSearchBar(prompt: language.text(.iosLibraryQuery), query: $query, identifier: "library-search", background: notesCanvas)
+  }
+
+  private var showObjectPicker: Bool {
+    if filter != .all || !scope.query.isEmpty { return true }
+    guard let result else { return false }
+    return !result.entities.isEmpty || !result.entries.isEmpty
+  }
+
+  private var objectPicker: some View {
+    Picker(language.text(.iosLibraryType), selection: $filter) {
+      ForEach(LibraryObjectFilter.allCases) { Text(language.text($0.title)).tag($0) }
+    }
+    .accessibilityIdentifier("library-object-filter")
   }
 
   private var results: some View {
     List {
+      if entity == nil, showObjectPicker {
+        if typeSize >= .xxLarge {
+          objectPicker.pickerStyle(.menu)
+        } else {
+          objectPicker.pickerStyle(.segmented)
+            .listRowInsets(EdgeInsets()).listRowBackground(Color.clear)
+        }
+      }
       if let result, presentedScope == scope {
         if !result.entities.isEmpty {
-          Section("Objects") {
+          Section {
             ForEach(result.entities) { object in
               NavigationLink { LibraryFeed(access: access, entity: object) } label: { LibraryObjectRow(entity: object) }
             }
           }
         }
         if !result.entries.isEmpty {
-          Section("Timeline") {
+          Section(language.text(.iosLibraryTimeline)) {
             LibraryEntryLinks(access: access, entries: result.entries, onChange: { reload += 1 })
           }
         }
         if result.entities.isEmpty && result.entries.isEmpty {
-          if entity != nil {
-            ContentUnavailableView("No entries for this object", systemImage: "books.vertical")
-          } else if scope.query.isEmpty && filter == .all {
-            ContentUnavailableView("No Library entries yet", systemImage: "books.vertical",
-              description: Text("When a new note has something to organize, its entries appear here."))
-          } else {
-            ContentUnavailableView {
-              Label("No matching entries", systemImage: "magnifyingglass")
-            } actions: {
-              Button("Show all entries") { query = ""; filter = .all }
-                .buttonStyle(.bordered).tint(liveGreen).controlSize(.large)
-            }
-          }
+          emptyResults.listRowBackground(Color.clear).padding(.vertical, 32)
         }
         if result.nextCursor != nil {
           if let moreError { Text(moreError).font(.footnote).foregroundStyle(.secondary) }
@@ -164,24 +184,37 @@ private struct LibraryFeed: View {
         ProgressView("Loading Library…")
       }
     }
-    .listStyle(.insetGrouped)
-    .navigationTitle(entity?.name ?? "Library")
+    .workspaceList()
+    .scrollDismissesKeyboard(.interactively)
+    .navigationTitle(entity?.name ?? language.text(.navLibrary))
     .navigationBarTitleDisplayMode(.inline)
     .toolbar {
       if entity == nil {
         ToolbarItem(placement: .topBarTrailing) {
-          Menu {
-            Picker("Object type", selection: $filter) {
-              ForEach(LibraryObjectFilter.allCases) { Text($0.title).tag($0) }
-            }
-            Button("Organization settings", systemImage: "gearshape") { showSettings = true }
-          } label: { Label("Library options", systemImage: "ellipsis.circle") }
+          Button(language.text(.iosLibraryManage), systemImage: "gearshape") { showSettings = true }
+            .labelStyle(.iconOnly).accessibilityIdentifier("library-settings")
         }
       }
     }
     .navigationDestination(isPresented: $showSettings) { LibraryOrganizationSettings(access: access) }
     .task(id: scope) { await load(scope, debounce: !scope.query.isEmpty) }
     .refreshable { await load(scope) }
+  }
+
+  @ViewBuilder private var emptyResults: some View {
+    if entity != nil {
+      ContentUnavailableView("No entries for this object", systemImage: "books.vertical")
+    } else if scope.query.isEmpty && filter == .all {
+      ContentUnavailableView(language.text(.iosLibraryEmpty), systemImage: "books.vertical",
+        description: Text(language.text(.iosLibraryEmptyHint)))
+    } else {
+      ContentUnavailableView {
+        Label(language.text(.iosLibraryNoResults), systemImage: "magnifyingglass")
+      } actions: {
+        Button(language.text(.iosLibraryReset)) { query = ""; filter = .all }
+          .buttonStyle(.bordered).tint(liveGreen).controlSize(.large)
+      }
+    }
   }
 
   private func fetch(_ scope: Scope, cursor: String? = nil) async throws -> LibrarySearchPage {
@@ -233,13 +266,21 @@ private struct LibraryFeed: View {
 }
 
 private struct LibraryObjectRow: View {
+  @Environment(\.interfaceLanguage) private var language
   let entity: LibraryEntity
   var body: some View {
-    VStack(alignment: .leading, spacing: 4) {
-      Text(entity.name).font(.body)
-      let type = LibraryObjectFilter.name(for: entity.type)
-      Text(entity.qualifier.map { type + " · " + $0 } ?? type).font(.caption).foregroundStyle(.secondary)
-    }.padding(.vertical, 5).frame(minHeight: 44, alignment: .leading)
+    HStack(spacing: 12) {
+      Image(systemName: LibraryObjectFilter.symbol(for: entity.type))
+        .font(.body.weight(.medium)).foregroundStyle(liveGreen)
+        .frame(width: 26).accessibilityHidden(true)
+      LabeledContent {
+        let type = LibraryObjectFilter.name(for: entity.type, language: language)
+        Text(entity.qualifier.map { type + " · " + $0 } ?? type)
+          .font(.footnote).foregroundStyle(liveReadingAnnotation)
+      } label: {
+        Text(entity.name).font(.body.weight(.medium))
+      }
+    }.frame(minHeight: 36, alignment: .leading)
   }
 }
 
@@ -256,24 +297,25 @@ private struct LibraryEntryLinks: View {
         VStack(alignment: .leading, spacing: 5) {
           Text(entry.summary).font(.body)
           LibraryEntryDate(entry: entry)
-        }.padding(.vertical, 5).frame(minHeight: 44, alignment: .leading)
-      }
+        }.padding(.vertical, 3).frame(minHeight: 44, alignment: .leading)
+      }.accessibilityIdentifier("library-entry-" + entry.id)
     }
   }
 }
 
 private struct LibraryEntryDate: View {
+  @Environment(\.interfaceLanguage) private var language
   let entry: LibraryEntry
   var body: some View {
-    VStack(alignment: .leading, spacing: 3) {
-      Text(entry.eventLabel)
-      if let evidence = entry.evidenceLabel { Text(evidence) }
-      if let date = entry.recordedDate { Text(date).monospacedDigit() }
-    }.font(.caption).foregroundStyle(.secondary)
+    VStack(alignment: .leading, spacing: 2) {
+      Text([entry.eventLabel(language), entry.evidenceLabel(language)].compactMap { $0 }.joined(separator: " · "))
+      if let date = entry.recordedDate(language) { Text(date).monospacedDigit() }
+    }.font(.footnote).foregroundStyle(liveReadingAnnotation)
   }
 }
 
 private struct LibraryEntryDetail: View {
+  @Environment(\.interfaceLanguage) private var language
   let access: LibraryAccess
   let entry: LibraryEntry
   let onChange: () -> Void
@@ -286,11 +328,13 @@ private struct LibraryEntryDetail: View {
     if access.isCurrent {
       List {
         Section {
-          Text(entry.summary).font(.body).textSelection(.enabled)
-          LibraryEntryDate(entry: entry)
+          VStack(alignment: .leading, spacing: 10) {
+            Text(entry.summary).font(.title3.weight(.medium)).textSelection(.enabled)
+            LibraryEntryDate(entry: entry)
+          }.padding(.vertical, 6)
         } header: { Text("Interpretation") }
         if !entry.entities.isEmpty {
-          Section("Objects") {
+          Section(language.text(.iosLibraryObjects)) {
             ForEach(entry.entities) { object in
               NavigationLink { LibraryFeed(access: access, entity: object) } label: { LibraryObjectRow(entity: object) }
             }
@@ -306,15 +350,14 @@ private struct LibraryEntryDetail: View {
             }
           }.accessibilityIdentifier("library-entry-source")
         }
-        Section {
-          Button("Share this entry", systemImage: "square.and.arrow.up") { share = .libraryEntry(entry) }
-            .accessibilityIdentifier("library-entry-share")
-        }
       }
+      .workspaceList()
       .navigationTitle("Library entry")
       .navigationBarTitleDisplayMode(.inline)
       .toolbar {
-        ToolbarItem(placement: .topBarTrailing) {
+        ToolbarItemGroup(placement: .topBarTrailing) {
+          Button("Share this entry", systemImage: "square.and.arrow.up") { share = .libraryEntry(entry) }
+            .labelStyle(.iconOnly).accessibilityIdentifier("library-entry-share")
           Menu {
             Button("Correct interpretation", systemImage: "pencil") { change = .correct }
             if !entry.relinkTypes.isEmpty { Button("Change linked object", systemImage: "link") { change = .relink } }
@@ -443,6 +486,7 @@ struct LibraryOrganizationDetail: View {
           }
         }
       }
+      .workspaceList()
       .navigationTitle("Library organization")
       .navigationBarTitleDisplayMode(.inline)
       .task(id: "\(phase)-\(record.version)-\(retry)") {
@@ -484,6 +528,7 @@ struct LibraryOrganizationDetail: View {
 }
 
 private struct LibraryOrganizationSettings: View {
+  @Environment(\.interfaceLanguage) private var language
   let access: LibraryAccess
   @State private var settings: LibrarySettings?
   @State private var saving = false
@@ -497,7 +542,7 @@ private struct LibraryOrganizationSettings: View {
           if let settings {
             Toggle(isOn: Binding(get: { settings.enabled }, set: { value in Task { await save(.organization, enabled: value) } })) {
               VStack(alignment: .leading, spacing: 4) {
-                Text(settings.organization == nil ? "Organize new notes" : "Organize new text notes with Tormie")
+                Text(settings.organization == nil ? "Organize new notes" : language.text(.prefsOrganizeNewTextNotesWithTormie))
                 if let organization = settings.organization {
                   Text(organizationDetail(organization))
                     .font(.footnote)
@@ -507,11 +552,11 @@ private struct LibraryOrganizationSettings: View {
             }
             .disabled(saving || (!settings.enabled && settings.organization.map { !$0.supported || !$0.aiAllowed } == true))
             if let agentReadEnabled = settings.agentReadEnabled {
-              Toggle("Use Library in Agent replies", isOn: Binding(get: { agentReadEnabled }, set: { value in Task { await save(.agentReplies, enabled: value) } }))
+              Toggle(language.text(.prefsUseLibraryInAgentReplies), isOn: Binding(get: { agentReadEnabled }, set: { value in Task { await save(.agentReplies, enabled: value) } }))
                 .disabled(saving)
             }
           } else if error == nil {
-            ProgressView("Loading settings…")
+            ProgressView(language.text(.prefsReadingLibrarySettings))
           }
           if let error {
             WorkspaceStateView(kind: .error, title: "Couldn’t update Library settings", message: error,
@@ -519,7 +564,8 @@ private struct LibraryOrganizationSettings: View {
           }
         } footer: { Text("These settings apply across devices signed into this account.") }
       }
-      .navigationTitle("Organization settings")
+      .workspaceList()
+      .navigationTitle(language.text(.iosLibraryManage))
       .navigationBarTitleDisplayMode(.inline)
       .task(id: reload) {
         guard let client = access.client else { return }
@@ -534,9 +580,9 @@ private struct LibraryOrganizationSettings: View {
   }
 
   private func organizationDetail(_ organization: LibrarySettings.Organization) -> String {
-    guard organization.supported else { return "Library organization needs an AI provider." }
-    guard organization.aiAllowed else { return "Allow AI processing in Privacy to use Library organization." }
-    return "Tormie sends text from new notes to \(organization.provider) to find Library entries."
+    guard organization.supported else { return language.text(.prefsLibraryNeedsProvider) }
+    guard organization.aiAllowed else { return language.text(.prefsAllowAiProcessingInPrivacyToUse) }
+    return language.text(.prefsTormieSendsTextFromNewNotesTo).replacingOccurrences(of: "{provider}", with: organization.provider)
   }
 
   private func save(_ preference: LibrarySettings.Preference, enabled: Bool) async {
@@ -557,6 +603,7 @@ extension LibraryChange.Operation: Identifiable {
 }
 
 private struct LibraryChangeReview: View {
+  @Environment(\.interfaceLanguage) private var language
   private struct ObjectLookup: Equatable {
     var query: String
     var type: String?
@@ -630,7 +677,7 @@ private struct LibraryChangeReview: View {
                 } else {
                   if let types = entry?.relinkTypes, types.count > 1 {
                     Picker("Replace", selection: $relinkType) {
-                      ForEach(types, id: \.self) { Text(LibraryObjectFilter.name(for: $0)).tag(Optional($0)) }
+                      ForEach(types, id: \.self) { Text(LibraryObjectFilter.name(for: $0, language: language)).tag(Optional($0)) }
                     }
                   }
                   TextField("Search objects", text: $query)

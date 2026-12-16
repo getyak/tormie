@@ -18,10 +18,10 @@ final class RecordReplyUITests: XCTestCase {
     let recordID = String(indicator.identifier.dropFirst("record-replies-".count))
     let card = app.descendants(matching: .any).matching(identifier: "record-card-" + recordID).firstMatch
     let height = card.frame.height
-    app.buttons["workspace-menu"].tap(); app.buttons["Open conversation"].tap()
+    app.buttons["workspace-menu"].tap(); app.buttons["workspace-menu-chat"].tap()
     let composer = app.textViews.firstMatch
     XCTAssertTrue(composer.waitForExistence(timeout: 8)); composer.tap(); composer.typeText("A newer unsent draft")
-    app.buttons["workspace-menu"].tap(); app.buttons["Back to records"].tap()
+    app.buttons["workspace-menu"].tap(); app.buttons["workspace-menu-notes"].tap()
     indicator.tap()
     XCTAssertTrue(app.navigationBars["Replies"].waitForExistence(timeout: 8))
     XCTAssertTrue(app.staticTexts["Maybe keep those ten minutes unplanned tomorrow."].waitForExistence(timeout: 5))

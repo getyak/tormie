@@ -62,6 +62,27 @@ struct TormiePressStyle: ButtonStyle {
   }
 }
 
+/// Root sheets dismiss directly. Pushed pages keep the system back button.
+struct WorkspaceCloseButton: View {
+  @Environment(\.interfaceLanguage) private var language
+  let action: () -> Void
+
+  var body: some View {
+    Button(language.text(.settingsClose), systemImage: "xmark", action: action)
+      .labelStyle(.iconOnly)
+  }
+}
+
+extension View {
+  func workspaceList() -> some View {
+    listStyle(.insetGrouped)
+      .listSectionSpacing(16)
+      .contentMargins(.top, 12, for: .scrollContent)
+      .scrollContentBackground(.hidden)
+      .background(notesCanvas)
+  }
+}
+
 /// The system bottom search field draws no background on this OS build, so list rows
 /// stayed visible underneath it and collided with its placeholder. Every directory
 /// list uses this opaque bar instead: it reserves its own space below the content.
@@ -268,87 +289,86 @@ struct AccountSignIn: View {
   @State private var password = ""
   @State private var register = false
   @State private var showEmail = false
-  @State private var appeared = false
   @State private var authenticating = false
   @State private var oauth = NativeOAuth()
   @FocusState private var signInField: SignInField?
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   private enum SignInField { case email, password }
   private var busy: Bool { store.busy || store.discoveringConfiguration || authenticating }
-  private var providers: [String: Bool] { store.config?.auth.providers ?? [:] }
+  private var providers: [String: Bool] {
+    if store.welcomeOffersHostedLogin {
+      if store.serverAddress == ProductionEndpoint.production, let config = store.config { return config.auth.providers }
+      return ["apple":true, "google":true, "email":true]
+    }
+    return store.config?.auth.providers ?? [:]
+  }
   var body: some View {
     NavigationStack {
-      ScrollView {
-        VStack(alignment: .leading, spacing: 32) {
-          TormieCompanion(state: .wave, size: 104)
-            .modifier(SignInEntrance(appeared: appeared, delay: 0, reduceMotion: reduceMotion))
-          VStack(alignment: .leading, spacing: 12) {
-            Text("Tormie").font(.largeTitle.weight(.semibold)).accessibilityAddTraits(.isHeader)
-            Text(language.text(.authMobile)).font(.title3)
-              .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-          }.modifier(SignInEntrance(appeared: appeared, delay: 0.1, reduceMotion: reduceMotion))
-          VStack(spacing: 16) {
-            if store.showsProductionWorkspaceNotice {
-              WorkspaceStateView(kind: .notice, title: "A fresh workspace",
-                message: "Sign in or create an account here. Your earlier notes stay with the previous workspace.",
-                compact: true, actionTitle: "Got it", action: { store.dismissProductionWorkspaceNotice() })
-                .accessibilityIdentifier("auth-fresh-workspace-notice")
-            }
-            if store.config != nil {
+      GeometryReader { frame in
+        ScrollView {
+          VStack(spacing: 0) {
+            Spacer(minLength: 14)
+            WelcomeMoment()
+            Spacer(minLength: 32)
+            VStack(spacing: 13) {
+              if store.showsProductionWorkspaceNotice {
+                WorkspaceStateView(kind: .notice, title: "A fresh workspace",
+                  message: "Sign in or create an account here. Your earlier notes stay with the previous workspace.",
+                  compact: true, actionTitle: "Got it", action: { store.dismissProductionWorkspaceNotice() })
+                  .accessibilityIdentifier("auth-fresh-workspace-notice")
+              }
               if providers["apple"] == true {
                 AppleSignInControl(enabled: !busy, reduceMotion: reduceMotion) { signIn(provider: "apple") }
-                  .frame(height: 52).accessibilityIdentifier("auth-apple")
+                  .frame(height: 55).accessibilityIdentifier("auth-apple")
               }
               if providers["google"] == true {
-                Button(language.text(.authGoogle)) { signIn(provider: "google") }
-                  .font(.body.weight(.medium)).frame(maxWidth: .infinity, minHeight: 52)
-                  .background(liveSurface, in: RoundedRectangle(cornerRadius: 12))
-                  .buttonStyle(TormiePressStyle()).disabled(busy).accessibilityIdentifier("auth-google")
+                Button { signIn(provider: "google") } label: {
+                  HStack(spacing: 10) {
+                    GoogleSignInMark().frame(width: 20, height: 20).accessibilityHidden(true)
+                    Text(language.text(.authGoogle))
+                  }.font(.body.weight(.semibold)).frame(maxWidth: .infinity, minHeight: 55)
+                    .contentShape(Rectangle()).overlay(RoundedRectangle(cornerRadius: 16).stroke(Color.secondary.opacity(0.44), lineWidth: 1))
+                }.foregroundStyle(.primary).buttonStyle(TormiePressStyle()).disabled(busy).accessibilityIdentifier("auth-google")
               }
               if providers["email"] == true {
-                if providers["apple"] != true && providers["google"] != true {
-                  emailForm
-                } else if showEmail {
+                if showEmail || providers["apple"] != true && providers["google"] != true {
                   emailForm
                 } else {
-                  // Same weight and surface as the other two sign-in choices, so the
-                  // three read as one family instead of two buttons plus a text row.
                   Button {
                     withAnimation(reduceMotion ? nil : .smooth(duration: 0.22)) { showEmail = true }
                   } label: {
-                    Text("Continue with email").font(.body.weight(.medium))
-                      .frame(maxWidth: .infinity, minHeight: 52)
-                  }.background(liveSurface, in: RoundedRectangle(cornerRadius: 12))
-                    .buttonStyle(TormiePressStyle()).disabled(busy)
+                    Label(language.pair("Continue with email","使用邮箱登录","使用電子郵件登入","メールで続ける"), systemImage:"envelope")
+                      .font(.body.weight(.semibold)).frame(maxWidth: .infinity, minHeight: 55)
+                  }.background(PairStyle.wash, in: RoundedRectangle(cornerRadius: 16))
+                    .foregroundStyle(.primary).buttonStyle(TormiePressStyle()).disabled(busy)
                 }
               }
-              if authenticating {
-                WorkspaceStateView(kind: .loading, title: "Signing in…", compact: true)
+              if authenticating || store.discoveringConfiguration {
+                ProgressView().accessibilityLabel("Signing in…")
               }
-              if providers.values.allSatisfy({ !$0 }), store.error == nil {
-                WorkspaceStateView(kind: .error, title: "Sign-in is unavailable",
-                  message: "Please try again in a little while.", compact: true,
-                  actionTitle: "Try again", action: { Task { await store.configure() } })
+              if let error = store.error {
+                WorkspaceStateView(kind: .error, title: "Couldn’t sign in", message: signInMessage(error), compact: true)
+                  .accessibilityIdentifier("auth-error")
               }
-            } else if store.busy || store.discoveringConfiguration {
-              WorkspaceStateView(kind: .loading, title: "Getting ready…", compact: true)
+              if let notice = store.notice {
+                WorkspaceStateView(kind: .notice, title: notice, compact: true)
+              }
+              NavigationLink {
+                PhoneConnectionView(store: store)
+              } label: {
+                HStack(spacing: 13) {
+                  PairRule()
+                  Label(language.phoneTitle, systemImage:"server.rack").layoutPriority(2)
+                  Image(systemName:"chevron.right").font(.caption).fixedSize()
+                  PairRule()
+                }.font(.subheadline.weight(.medium)).foregroundStyle(liveGreen).frame(minHeight: 48).contentShape(Rectangle())
+              }.buttonStyle(.plain).padding(.top, 9).disabled(busy).accessibilityIdentifier("auth-self-host")
             }
-            if let error = store.error {
-              WorkspaceStateView(kind: .error,
-                title: store.config == nil ? "Couldn’t connect" : "Couldn’t sign in",
-                message: signInMessage(error), compact: true,
-                actionTitle: store.config == nil ? "Try again" : nil,
-                action: store.config == nil ? { Task { await store.configure() } } : nil)
-                .accessibilityIdentifier("auth-error")
-            }
-            if let notice = store.notice {
-              WorkspaceStateView(kind: .notice, title: notice, compact: true)
-            }
-          }.modifier(SignInEntrance(appeared: appeared, delay: 0.2, reduceMotion: reduceMotion))
-        }.padding(.horizontal, 24).padding(.top, 48).padding(.bottom, 32)
-          .frame(maxWidth: 440).frame(maxWidth: .infinity)
-      }.scrollDismissesKeyboard(.interactively).background(Color(.systemBackground))
-        .task { appeared = true; await store.discoverConfiguration() }
+            Spacer(minLength: 12).frame(maxHeight: 46)
+          }.padding(.horizontal, 27).frame(maxWidth: 460).frame(maxWidth: .infinity, minHeight: frame.size.height)
+        }.scrollDismissesKeyboard(.interactively).background(Color(.systemBackground))
+      }
+      .toolbar(.hidden, for: .navigationBar)
     }
   }
   private var emailForm: some View {
@@ -381,6 +401,8 @@ struct AccountSignIn: View {
     guard !busy, !email.isEmpty, !password.isEmpty else { return }
     signInField = nil
     Task {
+      await store.prepareHostedLogin()
+      guard store.config?.auth.providers["email"] == true else { return }
       await store.login(email: email, password: password, register: register)
       password = ""
     }
@@ -393,7 +415,8 @@ struct AccountSignIn: View {
     Task {
       defer { authenticating = false }
       do {
-        guard let url = URL(string: store.serverAddress) else { throw WorkspaceError.invalidServer }
+        await store.prepareHostedLogin()
+        guard store.config?.auth.providers[provider] == true, let url = URL(string: store.serverAddress) else { throw WorkspaceError.invalidServer }
         let code = try await oauth.code(baseURL: url, provider: provider)
         await store.exchange(code: code)
       } catch {
@@ -416,23 +439,88 @@ struct AccountSignIn: View {
     return error
   }
 }
-private struct SignInEntrance: ViewModifier {
-  let appeared: Bool
-  let delay: Double
-  let reduceMotion: Bool
-  func body(content: Content) -> some View {
-    content.opacity(appeared ? 1 : 0).offset(y: appeared || reduceMotion ? 0 : 12)
-      .animation(reduceMotion ? .easeOut(duration: 0.16)
-        : .spring(duration: 0.24, bounce: 0).delay(delay), value: appeared)
-  }
-}
 // Keep gesture accumulation outside SwiftUI observation to avoid rebuilding
 // the mounted pages during a reading gesture.
 @MainActor private final class ReadingControlsTracker {
   var editIntent = RecordEditIntent()
 }
 
+private struct WorkspaceMenuRows<Content: View>: View {
+  @ViewBuilder let content: () -> Content
+
+  var body: some View {
+    VStack(spacing: 0, content: content)
+      .labelStyle(WorkspaceMenuLabel())
+      .buttonStyle(TormiePressStyle())
+      .padding(.horizontal, 24)
+      .padding(.bottom, 12)
+  }
+}
+
+private struct WorkspaceMenuSheet<Content: View>: View {
+  @Environment(\.dismiss) private var dismiss
+  @Environment(\.interfaceLanguage) private var language
+  @Environment(\.dynamicTypeSize) private var typeSize
+  @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
+  @State private var compactHeight: CGFloat = 360
+  @ViewBuilder let content: () -> Content
+
+  var body: some View {
+    let needsBar = typeSize.isAccessibilitySize || voiceOver
+    return NavigationStack {
+      ScrollView {
+        WorkspaceMenuRows(content: content)
+          .padding(.top, needsBar ? 8 : 28)
+          // Measure the rows, independent of the scroll viewport. Extra recovery
+          // actions can raise the resting height without hiding Settings.
+          .onGeometryChange(for: CGFloat.self, of: { ceil($0.size.height) }) { compactHeight = $0 }
+      }
+      .scrollBounceBehavior(.basedOnSize)
+      .navigationTitle(language.text(.iosMenu))
+      .navigationBarTitleDisplayMode(.inline)
+      .toolbar(needsBar ? .visible : .hidden, for: .navigationBar)
+      .toolbar {
+        ToolbarItem(placement: .cancellationAction) {
+          Button(role: .close) { dismiss() }
+        }
+      }
+      .accessibilityAction(.escape) { dismiss() }
+    }
+    .presentationDetents(needsBar ? [.large] : [.height(compactHeight), .large])
+    .presentationDragIndicator(.visible)
+    .presentationBackground(livePaper)
+  }
+}
+
+private struct WorkspaceMenuLabel: LabelStyle {
+  var prominent = false
+  @ScaledMetric(relativeTo: .body) private var iconWidth = 26.0
+
+  func makeBody(configuration: Configuration) -> some View {
+    if prominent {
+      VStack(spacing: 8) {
+        configuration.icon.font(.title2.weight(.medium)).foregroundStyle(liveGreen)
+          .frame(width: iconWidth * 2, height: iconWidth * 2)
+          .background(liveGreen.opacity(0.09), in: Circle())
+        configuration.title.font(.subheadline.weight(.medium)).foregroundStyle(liveInk)
+          .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
+      }.frame(maxWidth: .infinity).contentShape(Rectangle())
+    } else {
+      HStack(spacing: 14) {
+        configuration.icon.font(.title3).dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+          .foregroundStyle(liveReadingAnnotation).frame(width: min(iconWidth, 38))
+        configuration.title.font(.body).foregroundStyle(liveInk)
+          .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
+      }
+      .padding(.vertical, 6)
+      .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
+      .contentShape(Rectangle())
+    }
+  }
+}
+
 private struct WorkspacePageSwitch: View {
+  var hasUpdate = false
   @Environment(\.interfaceLanguage) private var language
   let selection: Int
   let select: (Int) -> Void
@@ -462,7 +550,11 @@ private struct WorkspacePageSwitch: View {
         .padding(.horizontal, 10)
         .frame(minWidth: 44, minHeight: 44)
         .contentShape(Rectangle())
+        .overlay(alignment: .topTrailing) {
+          if page == 1 && hasUpdate { Circle().fill(liveGreen).frame(width: 6, height: 6).padding(.top, 9) }
+        }
     }.buttonStyle(TormiePressStyle())
+      .accessibilityValue(page == 1 && hasUpdate ? language.text(.modeUpdate) : "")
       .accessibilityLabel(Text(title))
       .accessibilityAddTraits(selected ? .isSelected : [])
       .accessibilityIdentifier(id)
@@ -496,6 +588,19 @@ private struct SystemRecordingPresentation: Identifiable {
   let startsRecording: Bool
   var destination: SystemRecordingDestination = .notes
   var delivery: SystemRecordingDelivery? = nil
+}
+
+// The pager mounts each page in its own UIHostingController. Forward the
+// account preferences and service capabilities across both hosting roots.
+private struct WorkspacePageStyle: ViewModifier {
+  let language: InterfaceLanguage
+  let capabilities: ServiceConfig.Capabilities?
+  func body(content: Content) -> some View {
+    content.environment(\.interfaceLanguage, language)
+      .environment(\.voiceWaveformsEnabled, capabilities?.voiceWaveforms == true)
+      .environment(\.sharedVoiceJobsEnabled, capabilities?.voiceJobs == true)
+      .tint(liveGreen)
+  }
 }
 
 struct AccountWorkspace: View {
@@ -609,7 +714,7 @@ struct AccountWorkspace: View {
   private var workspaceNavigation: some View {
     NavigationStack {
       WorkspacePager(selection: Binding(get: { tab }, set: { changePage($0) }), reduceMotion: reduceMotion) {
-        recordsPage
+        recordsPage.modifier(WorkspacePageStyle(language: language, capabilities: store.config?.capabilities))
       } conversation: {
         LiveConversation(store: store, setupAssistant: setupAssistant, isActive: tab == 1, latestRequest: chatLatestRequest, onCapture: { action in
           switch action {
@@ -638,6 +743,7 @@ struct AccountWorkspace: View {
           .id(store.conversationPresentationKey)
           .accessibilityElement(children: .contain).accessibilityIdentifier("workspace-conversation").environment(\.dynamicTypeSize, typeSize)
           .environment(\.beforeOriginalPresentation, stopVoiceForNavigation)
+          .modifier(WorkspacePageStyle(language: language, capabilities: store.config?.capabilities))
       }
         // A sheet's keyboard must not resize the background List and pager.
         // Chat still avoids the keyboard when it is the active workspace page.
@@ -698,6 +804,13 @@ struct AccountWorkspace: View {
     .onChange(of:store.setupAssistantContext){_,_ in setupAssistant.retire()}
     .onChange(of:store.requestedProcessingPrivacy) { _, requested in
       if requested { stopVoiceForNavigation();sheet = .privacy;store.requestedProcessingPrivacy=false }
+    }
+    .onChange(of: store.requestedPersonalReplies) { _, requested in
+      if requested {
+        store.requestedPersonalReplies = false
+        stopVoiceForNavigation()
+        sheet = .personalReplies
+      }
     }
     .sheet(item: $sheet, onDismiss: { consumePendingEntry() }) { workspaceSheet($0) }
     .sheet(isPresented: $showingMenu, onDismiss: finishMenuDismissal) { workspaceMenuSheet }
@@ -800,9 +913,13 @@ struct AccountWorkspace: View {
     case .voice: LiveVoiceSheet(store: store)
     case .settings: LiveSettings(store: store).environment(\.dynamicTypeSize, typeSize)
     case .syncSettings:
-      NavigationStack { DevicesSyncSettings(store: store) }
+      NavigationStack { DevicesSyncSettings(store: store, isRoot: true) }.tint(liveGreen)
         .environment(\.closeSettings, { sheet = nil })
     case .privacy: NavigationStack { PrivacyAccountSettings(store: store, processingOnly: true) }
+    case .personalReplies:
+      PersonalReplySetup(store: store, reviewPermissions: { sheet = .privacy })
+        .presentationDetents(typeSize.isAccessibilitySize ? [.large] : [.medium, .large])
+        .presentationDragIndicator(.visible)
     case .trash: RecordTrashSheet(store: store)
     case .calendar(let epoch):
       NoteCalendarSheet(store: store, epoch: epoch) { day in
@@ -875,6 +992,7 @@ struct AccountWorkspace: View {
     let request = RecordShareRequest(document: document, owner: owner, session: session)
     if request.isCurrent(in: store) { recordShare = request }
   }
+  private var hasSyncNotice: Bool { store.syncIssue != nil || store.savedPendingCount > 0 }
   private var workspaceHeader: some View {
     HStack(spacing: 8) {
       Button {
@@ -883,7 +1001,7 @@ struct AccountWorkspace: View {
         showingMenu = true
       } label: {
         headerSymbol("line.3.horizontal").overlay(alignment: .topTrailing) {
-          if store.syncIssue != nil || store.savedPendingCount > 0 {
+          if hasSyncNotice {
             Image(systemName: store.syncIssue == nil ? "clock.fill" : "arrow.triangle.2.circlepath")
               .font(.system(size: 10, weight: .medium)).foregroundStyle(.secondary)
               .padding(3).background(.regularMaterial, in: .circle)
@@ -892,10 +1010,10 @@ struct AccountWorkspace: View {
         }
       }
         .buttonStyle(.plain).frame(width: 44, height: 44)
-        .accessibilityLabel("Open menu")
+        .accessibilityLabel(language.text(.iosMenu))
         .accessibilityValue(store.syncIssue != nil ? "Sync will retry" : store.savedPendingCount > 0 ? "Saved items waiting to sync" : "")
         .accessibilityIdentifier("workspace-menu")
-      WorkspacePageSwitch(selection: tab, select: changePage)
+      WorkspacePageSwitch(hasUpdate: store.onboarding.hasProactiveUpdate, selection: tab, select: changePage)
         .frame(maxWidth: .infinity)
       if tab == 1 {
         Button { sheet = .identityButton(onChat: true, agentID: store.selectedConversationAgentID) } label: {
@@ -914,80 +1032,102 @@ struct AccountWorkspace: View {
       }
     }.padding(.horizontal, 16)
   }
-  /// A sheet, not a popover menu: a long menu is clipped by the keyboard and
-  /// cannot scroll, so its lower destinations become unreachable.
   private var workspaceMenuSheet: some View {
-    NavigationStack {
-      List {
-        Section {
-          Button(tab == 0 ? language.text(.iosOpenChat) : language.text(.iosBack),
-            systemImage: tab == 0 ? "bubble.left.and.bubble.right" : "rectangle.stack") {
-            closeMenu { changePage(tab == 0 ? 1 : 0) }
-          }
-          if tab == 1 {
-            Button(language.text(.iosSearch), systemImage: "magnifyingglass") { closeMenu { sheet = .search } }
-              .keyboardShortcut("f", modifiers: .command)
-            Button(language.text(.iosSetup), systemImage: "slider.horizontal.3") {
-              guard let context = store.setupAssistantContext else { return }
-              closeMenu { setupAssistant.start(context: context) }
-            }.disabled(store.setupAssistantContext == nil || store.savingMessage || store.preparingChatMedia || chatVoice.active || chatVoice.finishing)
-              .accessibilityIdentifier("conversation-setup")
-          }
-        }
-        Section {
-          NavigationLink {
-            captureMenuPage
-          } label: {
-            Label(language.text(.captureInput), systemImage: "square.and.pencil")
-          }
-          if let epoch = store.connectionOwnerEpoch {
-            Button(language.text(.navCalendar), systemImage: "calendar") {
-              closeMenu { sheet = .calendar(epoch) }
-            }.accessibilityIdentifier("workspace-calendar")
-          }
-          if !SystemRecordingCoordinator.shared.drafts.isEmpty {
-            Button(language.text(.iosRecordings), systemImage: "waveform") {
-              closeMenu { systemRecording = .init(startsRecording: false) }
-            }
-          }
-          if !store.recoverableCaptures.isEmpty {
-            Button(language.text(.iosUnsent), systemImage: "tray") { closeMenu { sheet = .captureDrafts } }
-          }
-        }
-        Section {
-          if tab == 0, store.config?.capabilities.notePlaces == true, let epoch = store.connectionOwnerEpoch {
-            Button(language.text(.navPlaces), systemImage: "map") { closeMenu { sheet = .places(epoch) } }
-              .accessibilityIdentifier("workspace-places")
-          }
-          if store.config?.capabilities.sharedLibrary == true, let epoch = store.connectionOwnerEpoch {
-            Button(language.text(.navLibrary), systemImage: "books.vertical") { closeMenu { sheet = .library(epoch) } }
-              .accessibilityIdentifier("workspace-library")
-          }
-          if store.supportsRecordTrash {
-            Button(language.text(.navTrash), systemImage: "trash") { closeMenu { sheet = .trash } }
-              .accessibilityIdentifier("workspace-trash")
-          }
-          Button(language.text(.iosAgent), systemImage: "person.crop.circle") {
-            closeMenu { sheet = .identityButton(onChat: tab == 1, agentID: store.selectedConversationAgentID) }
-          }
-          Button(language.text(.iosSettings), systemImage: "gearshape") { closeMenu { sheet = .settings } }
-          Button(language.text(.iosSync), systemImage: "arrow.triangle.2.circlepath") { closeMenu { sheet = .syncSettings } }
-          Button(language.text(.iosRefresh), systemImage: "arrow.clockwise") {
-            closeMenu {
-              Task { await store.refresh() }
-            }
-          }
-        }
+    WorkspaceMenuSheet {
+      menuDestinations
+      menuDivider
+      menuNotes
+      menuDivider
+      menuPreferences
+    }
+  }
+
+  private var menuDivider: some View {
+    Divider().padding(.vertical, 8)
+  }
+
+  private var menuDestinations: some View {
+    let canOpenLibrary = store.config?.capabilities.sharedLibrary == true
+    let canOpenPlaces = store.config?.capabilities.notePlaces == true
+    let epoch = store.connectionOwnerEpoch
+    let stack = typeSize.isAccessibilitySize || epoch == nil || !(canOpenLibrary || canOpenPlaces)
+    let layout = stack ? AnyLayout(VStackLayout(spacing: 0)) : AnyLayout(HStackLayout(spacing: 8))
+    let onChat = tab == 1
+    return layout {
+      Button(language.text(onChat ? .navNotes : .navConversation),
+        systemImage: onChat ? "rectangle.stack" : "bubble.left.and.bubble.right") {
+        closeMenu { changePage(onChat ? 0 : 1) }
+      }.accessibilityIdentifier(onChat ? "workspace-menu-notes" : "workspace-menu-chat")
+      if let epoch, canOpenLibrary {
+        Button(language.text(.navLibrary), systemImage: "books.vertical") {
+          closeMenu { sheet = .library(epoch) }
+        }.accessibilityIdentifier("workspace-library")
       }
-      .navigationTitle(language.text(.iosMenu)).navigationBarTitleDisplayMode(.inline)
-      .toolbar {
-        ToolbarItem(placement: .confirmationAction) { Button(language.text(.iosDone)) { showingMenu = false } }
+      if let epoch, canOpenPlaces {
+        Button(language.text(.navPlaces), systemImage: "map") {
+          closeMenu { sheet = .places(epoch) }
+        }.accessibilityIdentifier("workspace-places")
       }
     }
-    .presentationDetents([.large]).presentationDragIndicator(.visible)
-      // Opaque: on the default material the blurred notes behind bled through the rows.
-      .presentationBackground(notesCanvas)
+    .labelStyle(WorkspaceMenuLabel(prominent: !stack))
+    .padding(.bottom, stack ? 0 : 10)
   }
+
+  @ViewBuilder private var menuNotes: some View {
+    if tab == 1 {
+      Button(language.text(.iosSearch), systemImage: "magnifyingglass") { closeMenu { sheet = .search } }
+        .keyboardShortcut("f", modifiers: .command)
+        .accessibilityIdentifier("workspace-menu-search")
+    }
+    NavigationLink {
+      captureMenuPage
+    } label: {
+      HStack {
+        Label(language.text(.notesNew), systemImage: "square.and.pencil")
+        Image(systemName: "chevron.forward").font(.footnote.weight(.semibold))
+          .foregroundStyle(.tertiary).accessibilityHidden(true)
+      }.contentShape(Rectangle())
+    }.accessibilityIdentifier("workspace-menu-new-note")
+    if let epoch = store.connectionOwnerEpoch {
+      Button(language.text(.navCalendar), systemImage: "calendar") {
+        closeMenu { sheet = .calendar(epoch) }
+      }.accessibilityIdentifier("workspace-calendar")
+    }
+    if !SystemRecordingCoordinator.shared.drafts.isEmpty {
+      Button(language.text(.iosRecordings), systemImage: "waveform") {
+        closeMenu { systemRecording = .init(startsRecording: false) }
+      }
+    }
+    if !store.recoverableCaptures.isEmpty {
+      Button(language.text(.iosUnsent), systemImage: "tray") { closeMenu { sheet = .captureDrafts } }
+    }
+    if store.supportsRecordTrash {
+      Button(language.text(.navTrash), systemImage: "trash") { closeMenu { sheet = .trash } }
+        .accessibilityIdentifier("workspace-trash")
+    }
+  }
+
+  @ViewBuilder private var menuPreferences: some View {
+    if tab == 0 {
+      Button(language.text(.iosAgent), systemImage: "person.crop.circle") {
+        closeMenu { sheet = .identityButton(onChat: false) }
+      }.accessibilityIdentifier("workspace-menu-agent")
+    } else if store.config?.capabilities.setupSuggestions == true, let context = store.setupAssistantContext {
+      // Chat already has a direct route to the current Agent Space in its header.
+      Button(language.text(.iosSetup), systemImage: "slider.horizontal.3") {
+        closeMenu { setupAssistant.start(context: context) }
+      }.disabled(store.savingMessage || store.preparingChatMedia || chatVoice.active || chatVoice.finishing)
+        .accessibilityIdentifier("conversation-setup")
+    }
+    if hasSyncNotice {
+      Button(language.text(.iosSync), systemImage: "arrow.triangle.2.circlepath") {
+        closeMenu { sheet = .syncSettings }
+      }.accessibilityIdentifier("workspace-menu-sync")
+    }
+    Button(language.text(.navSettings), systemImage: "gearshape") { closeMenu { sheet = .settings } }
+      .accessibilityIdentifier("workspace-menu-settings")
+  }
+
   private func closeMenu(_ action: @escaping () -> Void) {
     guard showingMenu, menuAction == nil else { return }
     let session = store.writingSessionID
@@ -1035,17 +1175,20 @@ struct AccountWorkspace: View {
     Image(systemName: symbol).font(.system(size: 16, weight: .medium)).foregroundStyle(liveInk)
       .frame(width: 44, height: 44).contentShape(Rectangle())
   }
-  /// A drill-down, not a nested Menu: inside the sheet the submenu never opened,
-  /// and a NavigationLink also shows the chevron that marks a deeper level.
+  // A pushed page keeps every capture type available with a customized dock.
   private var captureMenuPage: some View {
-    List {
-      Button("Write a record", systemImage: "keyboard") { closeMenu { sheet = .capture } }
-      Button("Voice recording", systemImage: "mic") { closeMenu { openShortcut(.voice) } }
-      Button("Choose a photo or video", systemImage: "photo.on.rectangle") { closeMenu { sheet = .photos } }
-      Button("Record a video diary", systemImage: "video") { closeMenu { sheet = .video } }
-      Button("Files", systemImage: "folder") { closeMenu { sheet = .attachment } }
+    ScrollView {
+      WorkspaceMenuRows {
+        Button(language.text(.navCapture), systemImage: "keyboard") { closeMenu { sheet = .capture } }
+        Button(language.text(.iosNoteVoice), systemImage: "mic") { closeMenu { openShortcut(.voice) } }
+          .accessibilityIdentifier("workspace-menu-voice")
+        Button(language.text(.iosNoteMedia), systemImage: "photo.on.rectangle") { closeMenu { sheet = .photos } }
+        Button(language.text(.iosNoteVideo), systemImage: "video") { closeMenu { sheet = .video } }
+        Button(language.text(.iosNoteFiles), systemImage: "folder") { closeMenu { sheet = .attachment } }
+      }.padding(.top, 8)
     }
-    .navigationTitle("New record").navigationBarTitleDisplayMode(.inline)
+    .scrollBounceBehavior(.basedOnSize)
+    .navigationTitle(language.text(.notesNew)).navigationBarTitleDisplayMode(.inline)
   }
   private var captureDock: some View {
     let shortcuts = CaptureShortcuts.decode(storedShortcuts)
@@ -1312,7 +1455,7 @@ struct LiveRecords: View {
           .swipeActions(edge: .leading, allowsFullSwipe: true) {
             if !pending {
               Button { onReference(item.record) } label: {
-                Label("Reference", systemImage: "quote.bubble")
+                Label(language.text(.iosReference), systemImage: "quote.bubble")
               }.tint(liveGreen).accessibilityIdentifier("record-reference-" + item.id)
             }
           }
@@ -1642,6 +1785,7 @@ struct PendingVideoPlayer: View {
   }
 }
 private struct RecordListPlaceholder: View {
+  @Environment(\.interfaceLanguage) private var language
   @Bindable var store: WorkspaceStore
   var body: some View {
       if store.recordFeed.isEmpty && store.pending.isEmpty {
@@ -1650,8 +1794,8 @@ private struct RecordListPlaceholder: View {
         } else if !store.hasLoadedRecordPage {
           ProgressView().accessibilityLabel("Opening your notes")
         } else {
-          WorkspaceStateView(kind: .empty, title: "Your originals belong here",
-            message: "Write a thought or keep a voice recording.")
+          WorkspaceStateView(kind: .empty, title: language.text(.iosNotesEmpty),
+            message: language.text(.iosNotesStart))
         }
       }
   }
@@ -1690,6 +1834,7 @@ private struct ChatRowInput: Equatable {
 }
 
 struct LiveConversation: View {
+  @Environment(\.interfaceLanguage) private var language
   @Bindable var store: WorkspaceStore
   @Bindable var setupAssistant: SetupAssistantModel
   var isActive = true
@@ -1724,7 +1869,7 @@ struct LiveConversation: View {
       if preparedOwner == store.identity?.storageKey, preparedOwner != nil {
         ScrollViewReader { proxy in conversationContent(proxy, showsLatest: showsLatest) }
       } else {
-        WorkspaceStateView(kind: .loading, title: "Opening your conversation…")
+        WorkspaceStateView(kind: .loading, title: language.text(.iosChatOpening))
       }
       }
     }.task(id:isActive) {
@@ -1902,8 +2047,9 @@ struct LiveConversation: View {
               }
             }, onGenerate: { suggestion in Task { await store.generateFirstRecordSuggestion(suggestion) } })
         }
-        if !store.selectedConversationAgentIsMac, store.config?.capabilities.ai != true, !store.messages.isEmpty {
-          Text("\(store.selectedConversationAgentName) can’t reply right now. Your messages are still saved.")
+        if !store.selectedConversationAgentIsMac, store.config?.capabilities.ai == false,
+          !store.savesPersonalChatWithoutReplies, !store.messages.isEmpty {
+          Text(language.text(.iosChatUnavailable).replacingOccurrences(of: "{name}", with: store.selectedConversationAgentName))
             .font(.footnote).foregroundStyle(.secondary)
         }
       }.listRowInsets(EdgeInsets(top: 0, leading: 12, bottom: 8, trailing: 12))
@@ -1952,15 +2098,30 @@ struct LiveConversation: View {
         if (!store.hasLoadedConversationPage && store.workspaceRefreshIssue != nil) || store.conversationHistoryIssue != nil {
           WorkspaceRetryControl(title: "Reload conversation", symbol: "icloud.slash") { Task { await store.refresh() } }
         } else if !store.hasLoadedConversationPage {
-          ProgressView().accessibilityLabel("Opening your conversation")
-        } else if store.messageDraft.isEmpty {
-          VStack(spacing: 12) {
+          ProgressView().accessibilityLabel(language.text(.iosChatOpening))
+        } else if store.messageDraft.isEmpty && store.references.isEmpty && store.chatMedia.isEmpty {
+          let name = store.selectedConversationAgentName
+          let savingOnly = store.savesPersonalChatWithoutReplies
+          VStack(spacing: 10) {
             ConversationAgentMark(agentID: store.selectedConversationAgentID, name: store.selectedConversationAgentName, kind: store.selectedConversationAgent?.kind, size: 48)
-            Text("Message \(store.selectedConversationAgentName)").font(.title3.weight(.semibold)).foregroundStyle(liveInk)
-            Text(store.conversationSendDisabledReason ?? (store.selectedConversationCanReply ? "Write a thought or ask a question."
-              : "Your messages are saved here. \(store.selectedConversationAgentName) can’t reply right now."))
-              .font(.subheadline).foregroundStyle(liveGreen).multilineTextAlignment(.center)
-          }.padding(24).allowsHitTesting(false)
+            Text(savingOnly ? name : language.text(.iosChatTo).replacingOccurrences(of: "{name}", with: name))
+              .font(.title3.weight(.semibold)).foregroundStyle(liveInk)
+            if store.conversationSendDisabledReason == nil {
+              let copy: InterfaceMessage = savingOnly ? .iosChatStorage : (store.selectedConversationCanReply ? .iosChatStart : .iosChatUnavailable)
+              Text(language.text(copy).replacingOccurrences(of: "{name}", with: name))
+                .font(.subheadline).foregroundStyle(liveReadingAnnotation)
+                .frame(maxWidth: 282).fixedSize(horizontal: false, vertical: true)
+            }
+            if savingOnly {
+              Button(language.text(.iosSetupReplies)) { store.requestedPersonalReplies = true }
+                .buttonStyle(.bordered).controlSize(.large).tint(liveGreen)
+                .accessibilityIdentifier("chat-setup-replies")
+            } else if store.config?.capabilities.phoneCodeV1 == true, !store.selectedConversationAgentIsMac,
+              !store.aiProcessingAllowed {
+              Button(language.text(.iosReviewProcessing)) { store.requestedProcessingPrivacy = true }
+                .buttonStyle(.bordered).controlSize(.large).tint(liveGreen)
+            }
+          }.multilineTextAlignment(.center).padding(24)
         }
       }
     }
@@ -2141,6 +2302,7 @@ extension SourceReference: Identifiable { var id: String { contextKey } }
 
 /// A source stays a source: never render a selected original as a sent message.
 struct ReferencePreviewContent: View {
+  @Environment(\.interfaceLanguage) private var language
   @Bindable var store: WorkspaceStore
   let reference: SourceReference
   var draft = false
@@ -2152,8 +2314,8 @@ struct ReferencePreviewContent: View {
   }
   var body: some View {
     VStack(alignment: .leading, spacing: 8) {
-      Text(noteUpdate ? "Note update · version \(reference.version)"
-        : draft ? "Reference · version \(reference.version) · not sent" : "From your record · version \(reference.version)")
+      let label: InterfaceMessage = noteUpdate ? .iosReferenceUpdate : draft ? .iosReferenceDraft : .iosReferenceSent
+      Text(language.text(label).replacingOccurrences(of: "{version}", with: String(reference.version)))
         .font(.caption.weight(.medium)).foregroundStyle(.secondary)
       if compact {
         HStack(alignment: .center, spacing: 12) {
@@ -2273,6 +2435,7 @@ struct LiveMessageBubble: View {
     VStack(alignment: .trailing, spacing: 0) {
       ChatMessageSurface(fromUser: fromUser) { bubbleContent }
       if fromUser, let state = store.sentReplyState(message),
+        !store.waitingOnlyForNoteReview(store.sentReplyRun(message)),
         state == .attention || (state == .working && !store.hasLiveReply(for: message)) {
         replyStatus(state)
       }
@@ -2387,6 +2550,12 @@ private struct LiveAssistantBubble: View {
   var body: some View {
     let text = message?.text ?? partialText ?? ""
     let readingWidth = text.prefix(241).count > 240 || text.contains(where: \.isNewline)
+    let reviewing = store.waitingOnlyForNoteReview(runID)
+    if !reviewing || message != nil || !text.isEmpty || failure != nil {
+      assistantSurface(text: text, readingWidth: readingWidth, reviewing: reviewing)
+    }
+  }
+  @ViewBuilder private func assistantSurface(text: String, readingWidth: Bool, reviewing: Bool) -> some View {
     ChatMessageSurface(fromUser: false, readingWidth: readingWidth) {
       let author = message.map(store.messageAuthor) ?? store.runAuthor(runID)
       if author != "Tormie" || store.selectedConversationAgentID != "tormie" {
@@ -2418,7 +2587,7 @@ private struct LiveAssistantBubble: View {
           }
         } else {
           if store.conversationToolRuns[runID]?.status == "awaiting_approval" {
-            Label("Waiting for permission", systemImage: "hand.raised").font(.footnote)
+            if !reviewing { Label("Waiting for permission", systemImage: "hand.raised").font(.footnote) }
           } else if store.activeRuns.contains(runID) {
             HStack(spacing: 8) {
               if text.isEmpty { ChatTypingDots(author: author, active: isActive) }
@@ -2480,5 +2649,57 @@ private struct ChatTypingDots: View {
       }
     }.accessibilityElement(children: .ignore).accessibilityLabel(label)
       .accessibilityIdentifier("chat-replying")
+  }
+}
+
+private struct PersonalReplySetup: View {
+  let store: WorkspaceStore
+  let reviewPermissions: () -> Void
+  @Environment(\.interfaceLanguage) private var language
+  @Environment(\.dismiss) private var dismiss
+  @State private var checking = false
+  @State private var issue: InterfaceMessage?
+
+  var body: some View {
+    NavigationStack {
+      ScrollView {
+        VStack(alignment: .leading, spacing: 18) {
+          Label(language.text(.iosMacSetup), systemImage: "macbook")
+          Text("node scripts/self-host.mjs ai")
+            .font(.callout.monospaced()).textSelection(.enabled)
+            .padding(12).frame(maxWidth: .infinity, alignment: .leading)
+            .background(liveSurface, in: RoundedRectangle(cornerRadius: 12))
+          Label(language.text(.iosKeyHint), systemImage: "key")
+          if let issue { Text(language.text(issue)).font(.footnote).foregroundStyle(.secondary) }
+        }.font(.subheadline).labelStyle(.titleAndIcon).padding(22)
+      }
+      .safeAreaInset(edge: .bottom) {
+        Button {
+          guard !checking else { return }
+          checking = true
+          issue = nil
+          Task {
+            defer { checking = false }
+            do {
+              guard try await store.checkPersonalReplies() else { issue = .iosNoProvider; return }
+              if store.aiProcessingAllowed { dismiss() } else { reviewPermissions() }
+            } catch is CancellationError { return }
+            catch { issue = .iosSetupOffline }
+          }
+        } label: {
+          Group {
+            if checking { ProgressView() }
+            else { Text(language.text(.iosCheckReplies)).inverseFilledLabel() }
+          }.frame(maxWidth: .infinity, minHeight: 32)
+        }.buttonStyle(.borderedProminent).tint(liveGreen).disabled(checking)
+          .padding(.horizontal, 22).padding(.bottom, 12).accessibilityIdentifier("chat-check-replies")
+      }
+      .navigationTitle(language.text(.iosSetupReplies)).navigationBarTitleDisplayMode(.inline)
+      .toolbar {
+        ToolbarItem(placement: .cancellationAction) {
+          Button(language.text(.iosNoteClose), systemImage: "xmark") { dismiss() }.labelStyle(.iconOnly)
+        }
+      }
+    }
   }
 }

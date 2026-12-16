@@ -1,4 +1,6 @@
+import {localArchive} from './helpers/local-archive.mjs';
 import test from 'node:test';
+import {MovingDayState} from '../onboarding-state.mjs';
 import assert from 'node:assert/strict';
 import {chromium,webkit} from 'playwright';
 import {spawn} from 'node:child_process';
@@ -10,7 +12,8 @@ import {once} from 'node:events';
 async function fixture(t,engine,{reducedMotion='no-preference',webgl=true}={}){
  const root=mkdtempSync(join(tmpdir(),'tormie-paper-'));
  const remote=http.createServer((_q,r)=>{r.writeHead(200,{'Content-Type':'application/json'});r.end(JSON.stringify({auth:{providers:{email:true}},capabilities:{}}));});remote.listen(0,'127.0.0.1');await once(remote,'listening');
- const child=spawn(process.execPath,['apps/macos-prototype/server.mjs'],{env:{...process.env,TORMIE_PROTO_DATA:root,TORMIE_SERVICE_URL:'http://127.0.0.1:'+remote.address().port,TORMIE_START_DEMO:'1',TORMIE_PI_BIN:'/missing/pi',TORMIE_CODEX_BIN:'/missing/codex',TORMIE_CLAUDE_BIN:'/missing/claude'},stdio:['ignore','pipe','pipe']});
+ new MovingDayState(root);
+ const child=spawn(process.execPath,['apps/macos-prototype/server.mjs'],{env:{...process.env,TORMIE_PROTO_DATA:localArchive(root),TORMIE_SERVICE_URL:'http://127.0.0.1:'+remote.address().port,TORMIE_PI_BIN:'/missing/pi',TORMIE_CODEX_BIN:'/missing/codex',TORMIE_CLAUDE_BIN:'/missing/claude'},stdio:['ignore','pipe','pipe']});
  let ready='';const url=await new Promise((resolve,reject)=>{const timer=setTimeout(()=>reject(new Error('Local fixture did not start')),10000);child.stdout.on('data',b=>{ready+=b;const line=ready.split('\n').find(l=>l.startsWith('{"ready":true'));if(line){clearTimeout(timer);resolve(JSON.parse(line).url);}});child.once('exit',()=>{clearTimeout(timer);reject(new Error('Local fixture exited'));});});
  const browser=await engine.launch({headless:true,...(engine===chromium&&!webgl?{args:['--disable-webgl']}:{} )});
  const page=await browser.newPage({viewport:{width:1180,height:820},reducedMotion});

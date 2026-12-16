@@ -19,8 +19,8 @@ export function inWorkspace(root, target) {
 }
 
 export function validateWorkspace(workspace, dataRoot, runtimeRoot, allowedWorkspaces = resolve(dataRoot, 'workspaces')) {
-  if (inWorkspace(workspace, dataRoot) || inWorkspace(workspace, runtimeRoot) || inWorkspace(runtimeRoot, workspace)) return 'Choose a dedicated folder outside the prototype’s data and runtime.';
-  if (inWorkspace(dataRoot, workspace) && (!inWorkspace(allowedWorkspaces, workspace) || canonicalPath(workspace) === canonicalPath(allowedWorkspaces))) return 'Choose a dedicated workspace, not prototype storage.';
+  if (inWorkspace(workspace, dataRoot) || inWorkspace(workspace, runtimeRoot) || inWorkspace(runtimeRoot, workspace)) return 'Choose a dedicated folder outside Tormie’s data and runtime.';
+  if (inWorkspace(dataRoot, workspace) && (!inWorkspace(allowedWorkspaces, workspace) || canonicalPath(workspace) === canonicalPath(allowedWorkspaces))) return 'Choose a dedicated workspace, outside Tormie storage.';
   return null;
 }
 

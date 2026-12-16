@@ -3,6 +3,7 @@ import { agentIdentityMarkup } from './mentions.mjs';
 
 const esc = value => String(value ?? '').replace(/[&<>"']/g, char => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
 const pending = new Set(['queued','starting','running','awaiting_approval','waiting_for_agent','cancel_requested']);
+export const active = run => pending.has(run?.status);
 export const workStatus = status => ({queued:'Waiting',starting:'Connecting',running:'Working',awaiting_approval:'Needs your approval',waiting_for_agent:'Waiting for another Agent',completed:'Completed',failed:'Couldn’t finish',cancelled:'Stopped',cancel_requested:'Stopping…',interrupted:'Needs checking'})[status] || status || 'Status unavailable';
 
 export function requestErrorDetails(run) {
@@ -35,20 +36,26 @@ export function workIdentity(author, run) {
 
 // Receipts are supplied by the existing tool renderer. This view never invokes a
 // tool, changes permissions or substitutes a current original for an old source.
-export function workCard({run, thread, author, record, text, preview, receipts = ''}) {
-  const id = esc(run.id), sources = workSources(run,thread,record);
+export function workCard({run, thread, author, record, text, preview, discussing = false, receipts = ''}) {
+  const id = esc(run.id);
+  const step = active(run) ? run.activity?.at(-1)?.label : null;
+  const header = `<button id="record-work-${id}" class="record-feedback" data-action="show-discussion" data-id="${esc(record.id)}" data-thread="${esc(thread.id)}" aria-label="Open ${esc(author?.name || 'Agent')} reply">
+      <span class="feedback-meta">${workIdentity(author,run)}${icon('right',14)}</span>
+      ${thread.recordVersion !== record.version ? `<span class="work-source-version">Based on version ${esc(thread.recordVersion)}</span>` : ''}
+      ${!discussing && (step || preview) ? `<span class="feedback-preview">${esc(step || preview)}</span>` : ''}
+    </button>`;
+  // The inspector already owns the evidence, tool decisions and result for this thread.
+  if (discussing) {
+    return `<div class="record-work-item work-card discussion-current" data-record-run="${id}" data-status="${esc(run.status)}">${header}</div>`;
+  }
+  const sources = workSources(run,thread,record);
   const sourceMarkup=sources.map((ref,index)=>`<div class="work-source"><p class="work-source-label">${esc(ref.label)} · version ${esc(ref.version)}</p><p class="work-source-excerpt">${esc(ref.text?.slice(0,240) ?? 'This earlier original is not available in this view.')}${ref.text?.length>240?'…':''}</p><button class="text-button" id="work-inspect-${id}-${index}" data-action="work-source" data-run-id="${id}" data-source-index="${index}">Inspect source</button></div>`).join('');
   const approval = run.toolRequests?.find(item => item.status === 'awaiting_approval');
-  const step = pending.has(run.status) ? run.activity?.at(-1)?.label : null;
   const activities = (run.activity || []).map(item => `<div class="work-step" data-status="${esc(item.status)}"><span class="work-step-mark" aria-hidden="true"></span><div><strong>${esc(item.label)}</strong>${item.detail ? `<p>${esc(item.detail)}</p>` : ''}</div></div>`).join('');
   const artifacts = (run.artifacts || []).map(file => `<button class="artifact" data-action="artifact" data-id="${esc(file.id)}"><span class="file-icon">${icon('file',20)}</span><div><strong>${esc(file.name)}</strong><span>Saved in ${esc(file.workspaceLabel || 'your workspace')}</span></div>${icon('open',15)}</button>`).join('');
   const result = text ? `<button class="read-result" id="read-result-${id}" data-action="read-record-result" data-run-id="${id}">${pending.has(run.status) ? 'Read partial reply' : 'Read result'} ${icon('open',13)}</button>` : '';
   return `<div class="record-work-item work-card" data-record-run="${id}" data-status="${esc(run.status)}">
-    <button id="record-work-${id}" class="record-feedback" data-action="show-discussion" data-id="${esc(record.id)}" data-thread="${esc(thread.id)}" aria-label="Open ${esc(author?.name || 'Agent')} reply">
-      <span class="feedback-meta">${workIdentity(author,run)}${icon('right',14)}</span>
-      ${thread.recordVersion !== record.version ? `<span class="work-source-version">Based on version ${esc(thread.recordVersion)}</span>` : ''}
-      ${step || preview ? `<span class="feedback-preview">${esc(step || preview)}</span>` : ''}
-    </button>
+    ${header}
     ${approval ? `<div class="work-decision"><span>${esc(approval.connectionName || 'Tool request')}</span><button class="button primary" id="work-approval-${id}" data-cap-action="review-tool" data-run-id="${id}" data-request-id="${esc(approval.id)}">Review tool call</button></div>` : ''}
     ${run.error ? `<p class="work-next-step">${esc(run.error)}</p>` : ''}
     ${requestRecovery(run,author)}

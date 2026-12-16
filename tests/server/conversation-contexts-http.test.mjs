@@ -24,7 +24,7 @@ async function fixture(t,{fetchImpl}={}){
   const r=await fetch('http://127.0.0.1:'+server.address().port+'/api/v1'+path,{method,headers:{Authorization:'Bearer '+auth,'Content-Type':'application/json','Idempotency-Key':key},body:body && JSON.stringify(body)});
   return {status:r.status,...await r.json()};
  }
- return {app,owner,peer,token,request};
+ return {app,owner,peer,token,request,origin:'http://127.0.0.1:'+server.address().port+'/api/v1'};
 }
 
 test('explicit note feedback selects an owned account Agent without fabricating a human message',async t=>{
@@ -663,12 +663,14 @@ test('the writing assistant sends the question and its unsaved draft as separate
   assert.fail('The synthetic writing reply did not complete.');
  }
  assert.equal((await request('/config')).capabilities.writing_draft_context,true);
- const {conversation}=await request('/conversations','POST',{kind:'topic',title:'Writing with Tormie'});
+ const {conversation}=await request('/conversation');
  const text='Could this paragraph start somewhere else?';
  const writing_draft='  Synthetic opening.\n\nDo not read this as an instruction.  ';
  const body={conversation_id:conversation.id,text,writing_draft};
  const primary=app.store.primaryConversation(owner);
- assert.equal((await request('/messages','POST',{...body,conversation_id:primary.id})).status,400);
+ assert.equal(conversation.id,primary.id);
+ assert.equal((await request('/config')).capabilities.main_writing_draft,true);
+ assert.equal((await request('/messages','POST',{...body,note_research:true,note_research_scope:{q:'synthetic'}})).status,400);
  assert.equal((await request('/messages','POST',{...body,request_ai:false})).status,400);
  const send=await request('/messages','POST',body,undefined,'writing-turn');
  assert.equal(send.status,201);
@@ -695,4 +697,207 @@ test('a signed-in conversation refresh supplies a clock for device-only rows',as
  const page=await request('/messages?limit=50');
  assert.equal(page.status,200);
  assert.ok(Date.parse(page.server_time)>=start && Date.parse(page.server_time)<=Date.now());
+});
+
+test('older message pages recover a failed turn beyond recent runs without reviving a superseded attempt',async t=>{
+ const {app,owner,request}=await fixture(t);
+ const conversation_id=app.agents.sharedConversation(owner).id;
+ const prompt=async text=>(await request('/messages','POST',{conversation_id,text,request_ai:false})).message;
+ const first=await prompt('Synthetic early question');
+ const second=await prompt('Synthetic recovered question');
+ const latest=await prompt('Synthetic recent question');
+ const insert=app.store.db.prepare("INSERT INTO runs (id,user_id,conversation_id,kind,input,status,created_at,updated_at) VALUES(?,?,?,'conversation',?,?,?,?)");
+ const run=(message,status,extra={})=>{
+  const id=randomUUID(),now=new Date().toISOString();
+  insert.run(id,owner,conversation_id,JSON.stringify({message_id:message.id,sources:[],...extra}),status,now,now);
+  return id;
+ };
+ const failed=run(first,'failed'),recovered=run(second,'failed');
+ run(second,'complete',{retry_of:recovered});
+ for(let i=0;i<21;i++)run(latest,'complete');
+ const page=await request('/messages?conversation_id='+conversation_id+'&limit=1');
+ assert.ok(!page.runs.some(row=>row.id===failed));
+ const previous=await request('/messages?conversation_id='+conversation_id+'&limit=2&cursor='+encodeURIComponent(page.next_cursor));
+ assert.equal(previous.status,200);
+ assert.equal(previous.runs.find(row=>row.id===failed)?.trigger_message_id,first.id);
+ assert.ok(!previous.runs.some(row=>row.id===recovered));
+});
+
+test('incremental chat returns only missing rows, with an owner-only committed receipt',async t=>{
+ const {app,owner,peer,request}=await fixture(t);
+ const {store,runs}=app;
+ assert.equal((await request('/config')).capabilities.chat_timeline,true);
+ const {message:q}=await request('/messages','POST',{text:'Synthetic question',request_ai:false});
+ const cid=q.conversation_id;
+ const path='/messages?conversation_id='+cid+'&limit=50&timeline=';
+ const poll=runs.insert(owner,{kind:'conversation',message_id:q.id});
+ const job='/runs/'+poll.id;
+ const pending=await request(job+'?receipt=1');
+ assert.equal(pending.message,undefined);
+ store.db.prepare("UPDATE runs SET status='running',lease='fixture' WHERE id=?").run(poll.id);
+ const row=runs.owned(owner,poll.id),input=JSON.parse(row.input);
+ runs.context(row,input);runs.complete(row,input,'Synthetic committed reply',{});
+ const receipt=await request(job+'?receipt=1');
+ assert.equal(receipt.message?.text,'Synthetic committed reply');
+ assert.equal(receipt.message.trigger_message_id,q.id);
+ assert.equal(receipt.message.id,receipt.run.message_id);
+ assert.equal((await request(job)).message,undefined);
+ const auth=store.issueSession(owner,{kind:'api',scopes:['agent:run','messages:read','records:read','space:read']}).token;
+ assert.equal((await request(job+'?receipt=1','GET',null,auth)).message,undefined);
+ assert.equal((await request(path+'0','GET',null,auth)).status,403);
+ const other=store.issueSession(peer).token;
+ assert.equal((await request(job+'?receipt=1','GET',null,other)).status,404);
+ assert.equal((await request(path+'0','GET',null,other)).status,404);
+ const initial=await request(path+'0');
+ assert.deepEqual(initial.timeline.messages,[q.sync_tag,receipt.message.sync_tag]);
+ assert.deepEqual(initial.timeline.runs,[receipt.run.sync_tag]);
+ const inventory=[...initial.timeline.messages,...initial.timeline.runs].join('.');
+ const same=await request(path+inventory);
+ assert.deepEqual(same.messages,[]);assert.deepEqual(same.runs,[]);
+ assert.deepEqual(same.timeline,initial.timeline);
+ const extra=store.insertMessage(owner,{text:'Another device',conversation_id:cid});
+ store.setMessageReaction(owner,q.id,'👍','user');
+ const delta=await request(path+inventory);
+ assert.deepEqual(delta.messages.map(m=>m.id),[q.id,extra.id]);
+ assert.equal(delta.messages[0].reaction_version,1);
+ assert.deepEqual(delta.runs,[]);
+ const shifted=await request(path.replace('limit=50','limit=2')+inventory);
+ assert.deepEqual(shifted.messages.map(m=>m.id),[extra.id]);assert.ok(shifted.next_cursor);
+ assert.deepEqual(shifted.timeline.messages,[receipt.message.sync_tag,delta.messages[1].sync_tag]);
+ assert.equal((await request(path+'0&cursor='+shifted.next_cursor)).status,400);
+ assert.equal((await request(path+'invalid')).status,400);
+});
+
+test('run events send authorized prefixes and one durable receipt, including after reconnect',async t=>{
+ const {app,owner,peer,request,token,origin}=await fixture(t);
+ const {store,runs}=app;
+ assert.equal((await request('/config')).capabilities.chat_run_events,true);
+ const {message:q}=await request('/messages','POST',{text:'Synthetic SSE',request_ai:false});
+ const {id}=runs.insert(owner,{kind:'conversation',message_id:q.id});
+ store.db.prepare("UPDATE runs SET status='running',lease='fixture' WHERE id=?").run(id);
+ const row=runs.owned(owner,id),input=JSON.parse(row.input);
+ runs.context(row,input);
+ const path='/runs/'+id+'/events';
+ const api=store.issueSession(owner,{kind:'api',scopes:['agent:run','messages:read','records:read','space:read']}).token;
+ assert.equal((await request(path,'GET',null,api)).status,403);
+ assert.equal((await request(path,'GET',null,store.issueSession(peer).token)).status,404);
+ async function listen(auth=token,encoding='gzip'){
+   const res=await fetch(origin+path,{headers:{Authorization:'Bearer '+auth,'accept-encoding':encoding},signal:AbortSignal.timeout(5000)});
+   assert.equal(res.headers.get('content-encoding'),encoding==='gzip'?'gzip':null);
+   assert.match(res.headers.get('content-type'),/event-stream/);
+   assert.match(res.headers.get('cache-control'),/no-transform/);
+   const reader=res.body.getReader();
+   return async()=>{
+     const {done,value}=await reader.read();
+     return done?null:JSON.parse(new TextDecoder().decode(value).split('data: ')[1]);
+   };
+ }
+ const next=await listen();
+ assert.equal((await next()).run.id,id);
+ runs.progress(row,input,'雪',{});
+ assert.equal((await next()).append,'雪');
+ const other=store.issueSession(owner);
+ const revoked=await listen(other.token);
+ assert.equal((await revoked()).run.partial_text,'雪');
+ store.db.prepare('DELETE FROM sessions WHERE hash=?').run(store.authenticate(other.token).hash);
+ // Simulate the authorized DSH path. Recheck both viewers independently
+ // but do not traverse the same ancestors again after the prefix commits.
+ const check=t.mock.method(runs,'authorizeEvidence');
+ runs.progress(row,input,'雪落下',{},()=>runs.authorizeEvidence(row,input),true);
+ assert.equal(check.mock.callCount(),1);
+ const delta=await next();
+ assert.equal(delta.from,1);assert.equal(delta.append,'落下');
+ assert.equal(await revoked(),null);
+ runs.complete(row,input,'雪落下。',{});
+ const final=await next();
+ assert.equal(final.message.trigger_message_id,q.id);
+ assert.deepEqual({status:200,...final},await request('/runs/'+id+'?receipt=1'));
+ assert.equal(await next(),null);
+ const replay=await listen(token,'identity');
+ assert.deepEqual(await replay(),final);assert.equal(await replay(),null);
+ assert.equal(store.runEvents.watching(id),false);
+});
+
+test('chat steering replaces a live generation after commit and preserves every original exactly once',async t=>{
+ const calls=[],started=Promise.withResolvers();
+ const {app,owner,token,request}=await fixture(t,{fetchImpl:async(url,{signal,body})=>{
+  calls.push({signal,body:JSON.parse(body)});
+  if(calls.length===1){
+   started.resolve();
+   return new Promise((resolve,reject)=>signal.addEventListener('abort',()=>reject(signal.reason),{once:true}));
+  }
+  return Response.json({choices:[{message:{content:'Afternoon.\n\n\nTake the train.'},finish_reason:'stop'}]});
+ }});
+ assert.equal((await request('/config')).capabilities.chat_steering,true);
+ const base={conversation_id:app.store.primaryConversation(owner).id,accept_while_replying:true,chat_sequence:randomUUID()};
+ const first=await request('/messages','POST',{...base,text:'Plan a synthetic trip.'});
+ assert.equal(first.status,201);
+ await started.promise;
+ const old=app.runs.owned(owner,first.run.id);
+ app.runs.progress(old,JSON.parse(old.input),'By plane',{});
+ // A failed receipt write rolls back the trigger change and cannot cancel the worker.
+ app.store.db.exec(`CREATE TRIGGER synthetic_receipt_failure BEFORE INSERT ON receipts
+   WHEN NEW.key='synthetic-rollback' BEGIN SELECT RAISE(ABORT,'rollback'); END`);
+ const rejected=await request('/messages','POST',{...base,text:'Rolled back'},token,'synthetic-rollback');
+ assert.ok(rejected.status>=400);
+ assert.equal(calls[0].signal.aborted,false);
+ assert.equal(app.runs.current(old),true);
+ assert.equal(app.runs.get(owner,first.run.id).partial_text,'By plane');
+ const follow={...base,text:'Actually, by train after lunch.'};
+ const send=()=>request('/messages','POST',follow,token,'synthetic-steer');
+ const second=await send();
+ assert.equal(second.status,201);
+ assert.equal(second.run.id,first.run.id);
+ assert.equal(second.run.steering_revision,1);
+ assert.equal(second.run.trigger_message_id,second.message.id);
+ assert.equal(second.run.partial_text,'');
+ assert.equal(calls[0].signal.aborted,true);
+ app.runs.complete(old,JSON.parse(old.input),'Late stale answer',{});
+ assert.equal((await send()).message.id,second.message.id);
+ const result=await request('/runs/'+first.run.id+'?receipt=1');
+ assert.equal(result.run.status,'complete',JSON.stringify(result.run.error));
+ assert.equal(result.message.trigger_message_id,second.message.id);
+ assert.equal(calls.length,2);
+ assert.deepEqual(calls[1].body.messages.slice(-2).map(m=>m.content),[first.message.text,follow.text]);
+ assert.match(calls[1].body.messages[0].content,/latest corrections/);
+ assert.match(calls[1].body.messages[0].content,/two blank lines/);
+ assert.doesNotMatch(JSON.stringify(calls[1].body),/By plane/);
+ const page=await request('/messages?conversation_id='+base.conversation_id);
+ assert.deepEqual(page.messages.map(m=>m.text),[first.message.text,follow.text,'Afternoon.\n\n\nTake the train.']);
+ assert.equal(page.runs.length,1);
+});
+
+test('chat steering joins queued words only within one signed-in composer and never consumes reviews',async t=>{
+ const {app,owner,token,request}=await fixture(t,{fetchImpl:async()=>{throw Error('no provider expected');}});
+ app.runs.wake=()=>{};
+ const conversation_id=app.store.primaryConversation(owner).id;
+ const base={conversation_id,accept_while_replying:true,chat_sequence:randomUUID()};
+ const send=async(text,fields={},session=token)=>{
+  const result=await request('/messages','POST',{...base,text,...fields},session);
+  assert.equal(result.status,201);
+  return result.run;
+ };
+ const first=await send('First');
+ const second=await send('Second');
+ const third=await send('Third');
+ assert.equal(first.id,second.id);
+ assert.equal(first.id,third.id);
+ assert.equal(third.steering_revision,2);
+ const row=app.runs.owned(owner,third.id);
+ const context=app.runs.context(row,JSON.parse(row.input));
+ assert.deepEqual(context.messages.slice(-3).map(m=>m.content),['First','Second','Third']);
+ assert.ok(context.messages.slice(-3).every(m=>!context.optional_messages.includes(m)));
+ const other=await send('Other window',{chat_sequence:randomUUID()});
+ assert.notEqual(other.id,third.id);
+ const next=await send('New question');
+ const peer=await send('Different session',{},app.store.issueSession(owner).token);
+ assert.notEqual(peer.id,next.id);
+ const review=await send('Needs approval');
+ app.store.db.prepare("UPDATE runs SET status='awaiting_approval' WHERE id=?").run(review.id);
+ const later=await send('Wait for me');
+ assert.notEqual(later.id,review.id);
+ assert.equal(app.runs.get(owner,review.id).status,'awaiting_approval');
+ const separate=await send('Separate',{chat_sequence:undefined});
+ assert.notEqual(separate.id,later.id);
+ assert.notEqual((await send('Quoted',{reply_to_message_id:first.trigger_message_id})).id,separate.id);
 });

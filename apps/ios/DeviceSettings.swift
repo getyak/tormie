@@ -151,6 +151,7 @@ private enum DeviceSignOut {
 }
 
 struct PrivacyAccountSettings: View {
+  @Environment(\.interfaceLanguage) private var language
   private struct PermissionRequest {
     let kind: String
     let epoch: UUID
@@ -219,7 +220,7 @@ struct PrivacyAccountSettings: View {
       }
       }
     }
-    .navigationTitle(processingOnly ? "Providers & processing" : "Privacy & data").navigationBarTitleDisplayMode(.inline)
+    .navigationTitle(processingOnly ? "Providers & processing" : language.text(.iosPrivacy)).navigationBarTitleDisplayMode(.inline)
     .accessibilityIdentifier("privacy-settings").settingsDone()
     .toolbar { if showsDone { ToolbarItem(placement:.topBarTrailing) { Button("Done") { dismiss() } } } }
     .task(id:sessionEpoch) { boundSession=sessionEpoch;value=nil;error=nil;pendingPermission=nil;deleteEpoch=nil;busy=false;await load() }

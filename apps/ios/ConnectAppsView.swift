@@ -29,20 +29,20 @@ struct ConnectAppsView:View {
   List {
    if bound {
     Section {
-     VStack(alignment:.leading,spacing:12){
+     VStack(alignment:.leading,spacing:6){
       directoryHeader
       ScrollView(.horizontal){
        HStack(spacing:8){ForEach(ConnectAppCategory.allCases){item in
         Button{category=item}label:{Text(item.label).font(.subheadline).padding(.horizontal,14).padding(.vertical,8)
-         .background(category==item ? Color.primary:Color(uiColor:.secondarySystemBackground),in:Capsule())
-         .foregroundStyle(category==item ? Color(uiColor:.systemBackground):Color.primary).frame(minHeight:44).contentShape(Rectangle())}
+         .background(category == item ? liveGreen : livePaper,in:Capsule())
+         .foregroundStyle(category == item ? Color(uiColor:.systemBackground) : liveInk).frame(minHeight:44).contentShape(Rectangle())}
          .buttonStyle(.plain)
          .accessibilityAddTraits(category==item ? .isSelected:[])
          .accessibilityIdentifier("connect-category-"+item.rawValue)
        }}
       }.scrollIndicators(.hidden)
      }.padding(.vertical,4)
-    }.listRowInsets(EdgeInsets(top:4,leading:16,bottom:4,trailing:16)).listRowSeparator(.hidden)
+    }.listRowInsets(EdgeInsets()).listRowBackground(Color.clear).listRowSeparator(.hidden)
     if let error=model.error{ConnectAppsError(message:error){Task{await model.reload()}}}
     if !query.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty && !matchingConnections.isEmpty {
      Section("Your connections"){ForEach(matchingConnections){connection in
@@ -63,7 +63,7 @@ struct ConnectAppsView:View {
           select(preset,group:group,existing:existing)
          }.listRowInsets(EdgeInsets(top:8,leading:16,bottom:8,trailing:16))
         }
-       }header:{Text(group.label).font(.title3).fontWeight(.regular).foregroundColor(Color(uiColor:.label)).textCase(nil)}
+       } header: { Text(group.label) }
       }
      }
     }else if model.presetsError==nil && !model.loading {
@@ -82,9 +82,9 @@ struct ConnectAppsView:View {
       .accessibilityIdentifier("mcp-add")
     }footer:{Text("Connecting makes a service available to your account. Agent access is selected separately.")}
    }else{Section{ProgressView("Checking account…")}}
-  }.listStyle(.plain).listSectionSpacing(12).contentMargins(.top,0,for:.scrollContent).scrollContentBackground(.hidden).background(Color(uiColor:.systemBackground))
+  }
    .tint(settingsTint).navigationTitle("Connect Apps").navigationBarTitleDisplayMode(.inline).settingsDone()
-   .safeAreaInset(edge:.bottom){TormieSearchBar(prompt:"Search apps and services",query:$query,identifier:"connect-apps-search",background:Color(uiColor:.systemBackground))}
+   .safeAreaInset(edge:.bottom){TormieSearchBar(prompt:"Search apps and services",query:$query,identifier:"connect-apps-search",background:notesCanvas)}
    .refreshable{await model.reload()}
    .navigationDestination(isPresented:$connectedApps){ConnectedAppsView(store:store,model:model,presetID:managedPresetID)}
    .navigationDestination(item:$destination){route in ConnectedAppDetail(store:store,model:model,connectionID:route.id)}
@@ -129,9 +129,10 @@ struct ConnectAppsView:View {
  }
  private var connectedButton:some View {
   Button{managedPresetID=nil;connectedApps=true}label:{
-   Text(model.hasConnectionSnapshot ? "\(ConnectAppsCatalog.connectedCount(model.connections)) connected":"Connections").font(.caption).monospacedDigit()
-    .padding(.horizontal,10).padding(.vertical,8)
-    .background(Color(uiColor:.secondarySystemBackground),in:Capsule())
+   let count = ConnectAppsCatalog.connectedCount(model.connections)
+   Text(model.hasConnectionSnapshot && count > 0 ? "\(count) connected" : "Connections")
+    .font(.subheadline).monospacedDigit().padding(.horizontal, 12).padding(.vertical, 8)
+    .background(liveGreen.opacity(0.09), in: Capsule())
     .frame(minHeight:44).contentShape(Rectangle())
   }.buttonStyle(.plain).foregroundStyle(settingsTint).accessibilityIdentifier("connect-apps-connected")
  }
@@ -151,8 +152,8 @@ private struct ConnectAppDirectoryRow:View {
     ConnectAppMark(name:preset.name,presetID:preset.icon ?? preset.id,mark:preset.mark)
     VStack(alignment:.leading,spacing:4){
      Text(preset.name).font(.body.weight(.medium))
-     Text(preset.description).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
-     if let summary=preset.accessSummary{Text(summary).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)}
+     Text(preset.description).font(.footnote).foregroundStyle(liveReadingAnnotation).fixedSize(horizontal:false,vertical:true)
+     if let summary=preset.accessSummary{Text(summary).font(.caption).foregroundStyle(liveReadingAnnotation).fixedSize(horizontal:false,vertical:true)}
     }
     if !textSize.isAccessibilitySize{Spacer(minLength:0);actionButton}
    }
@@ -162,8 +163,9 @@ private struct ConnectAppDirectoryRow:View {
  }
  private var actionButton:some View {
   Button(action:action){Text(!preset.available && existing.isEmpty ? "Unavailable":actionLabel).font(.subheadline).fixedSize(horizontal:!textSize.isAccessibilitySize,vertical:true)
-   .padding(.horizontal,12).frame(minHeight:44).background(Color(uiColor:.tertiarySystemFill),in:Capsule()).contentShape(Rectangle())}
-   .buttonStyle(.plain).foregroundStyle(existing.contains(where:\.isConnected) ? settingsTint:Color.primary)
+   .padding(.horizontal,12).padding(.vertical,8).background(liveGreen.opacity(0.1),in:Capsule())
+   .frame(minWidth:44,minHeight:44).contentShape(Rectangle())}
+   .buttonStyle(.plain).foregroundStyle(settingsTint)
    .disabled(busy || (!preset.available && existing.isEmpty))
    .accessibilityLabel((!preset.available && existing.isEmpty ? "Unavailable":actionLabel)+" "+preset.name)
    .accessibilityIdentifier("connect-app-"+preset.id)

@@ -9,7 +9,7 @@ import {Client} from '@modelcontextprotocol/sdk/client/index.js';
 import {InMemoryTransport} from '@modelcontextprotocol/sdk/inMemory.js';
 import {createApplication} from '../../server/http.mjs';
 import {configuration} from '../../server/config.mjs';
-import {RunTools} from '../../server/run-tools.mjs';
+import {RunTools,readNoteCounts} from '../../server/run-tools.mjs';
 import {sha} from '../../server/store.mjs';
 import {TormieClient} from '../../packages/cli/client.mjs';
 import {createTormieMcp} from '../../packages/mcp/index.mjs';
@@ -120,11 +120,53 @@ test('Tormie Agent page actions require live and frozen access, including the DS
   app.store.db.prepare("UPDATE runs SET status='running',lease='synthetic' WHERE id=?").run(row.id);
   row.lease='synthetic';row.status='running';
   const call={id:'walk-1',type:'function',function:{name:'tormie_page_create',arguments:JSON.stringify(example)}};
+  const malformed={title:'Walks',format:'blocks',content:'[{"type":"heading","text":"Walks","level":1}]'};
+  await tools.acceptCall([{...call,id:'bad-block',function:{...call.function,arguments:JSON.stringify(malformed)}}],'',new AbortController().signal);
+  const feedback=JSON.parse(tools.state.turns.at(-1).content);
+  assert.equal(feedback.saved,false);
+  assert.match(feedback.message,/block 1/);
+  assert.equal(tools.state.page_actions?.length??0,0);
+  assert.equal((await post(user,'list',{})).items.length,0);
   await tools.acceptCall([call],'',new AbortController().signal);
+  assert.equal(tools.state.page_actions.length,1);
   assert.equal((await post(user,'list',{})).items[0].actor,'agent');
   await post(user,'access',{mode:'read'});
-  assert.equal(tools.pageDefinitions().length,3);
+  assert.equal(tools.pageDefinitions().length,0,'a permission change invalidates the in-flight grant');
+  assert.equal(runtime().pageDefinitions().length,3,'a new turn picks up read-only permissions');
   await assert.rejects(tools.acceptCall([{...call,id:'walk-2'}],'',new AbortController().signal),{status:403});
+});
+
+test('Space reports count distinct exact reads across batches using local capture months',()=>{
+  const read=(id,date)=>({connection_id:'tormie_cards',tool:'tormie_notes_read',status:'complete',
+    result:{items:[{ref:{record_id:id},metadata:{local_captured_at:date}}]}});
+  const july=read('one','2026-07-01T01:00:00');
+  const counts=readNoteCounts([july,july,read('two','2026-08-01T00:00:00'),
+    {...read('hit','2026-09-01'),tool:'tormie_notes_search'},
+    {...read('hidden','2026-10-01'),evidence_withheld:true},
+    {...read('other','2026-11-01'),connection_id:'other'},
+    {...read('unavailable','2026-12-01'),status:'failed'}]);
+  assert.equal(counts.distinct_notes,2);
+  assert.deepEqual(counts.by_local_capture_month,{'2026-07':1,'2026-08':1});
+});
+
+test('Space tool results have room for Notes without expanding ordinary history or overriding explicit budgets',async t=>{
+  const {app,owner,connect}=await fixture(t);
+  const user=connect(owner);
+  grantSyntheticProcessing(app,owner);
+  await post(user,'access',{mode:'edit'});
+  const ai=overrides=>configuration({TORMIE_AI_PROVIDER:'deepseek',DEEPSEEK_API_KEY:'synthetic-key',...overrides}).ai;
+  const message=app.store.createMessage(owner.id,{text:'Chart my last six months.'},randomUUID());
+  const job=app.runs.insert(owner.id,{kind:'conversation',message_id:message.id,tools_authorized:true,agent_id:'tormie',tool_session_hash:sha(user.token)});
+  const row=app.runs.owned(owner.id,job.id);
+  const tools=new RunTools(app.runs,row,JSON.parse(row.input));
+  app.config.ai.page_tool_input_budget=ai().page_tool_input_budget;
+  const large='x'.repeat(40000);
+  assert.throws(()=>tools.checkBudget({messages:[{role:'user',content:large}]}),{code:'context_too_large'});
+  tools.state.turns.push({role:'assistant',tool_calls:[{id:'notes',type:'function',function:{name:'tormie_notes_search',arguments:'{}'}}]},
+    {role:'tool',tool_call_id:'notes',content:large});
+  assert.equal(tools.checkBudget({messages:[]}).messages.at(-1).content,large);
+  app.config.ai.page_tool_input_budget=ai({TORMIE_CONTEXT_INPUT_BYTES:'36000'}).page_tool_input_budget;
+  assert.throws(()=>tools.checkBudget({messages:[]}),{code:'context_too_large'});
 });
 
 test('Signed-in chat with a synthetic provider can create and revise a page in one turn',async t=>{
@@ -160,4 +202,115 @@ test('Signed-in chat with a synthetic provider can create and revise a page in o
   const page=await post(user,'read',{id});
   assert.equal(page.title,'Synthetic city walk');
   assert.equal(page.revision,2);
+  const path='/messages?conversation_id='+result.conversation_id;
+  const receipt=(await user.request(path)).messages.find(m=>m.id===result.message_id);
+  assert.deepEqual(receipt.spaces.map(s=>[s.id,s.revision,s.title]),[[id,2,page.title]]);
+  assert.equal(receipt.spaces[0].content,undefined);
+  const tokenHistory=await connect(owner,['messages:read','records:read','space:read']).request(path);
+  assert.equal(tokenHistory.messages.find(m=>m.id===result.message_id).spaces,undefined);
+  const other=await post(user,'create',{...example,title:'Unrelated'});
+  await assert.rejects(user.request('/messages',{method:'POST',headers:{'X-Tormie-Chat-Tools':'1'},body:{
+    text:'Edit the other page',conversation_id:result.conversation_id,reply_to_message_id:receipt.id,reply_space_id:other.id
+  }}),{code:'space_unavailable'});
+});
+
+test('Only owner opens affect recent Spaces, independently of edits, pinning and API reads',async t=>{
+  const {connect,owner,peer}=await fixture(t);
+  const user=connect(owner),api=connect(owner,scopes);
+  const a=await post(user,'create',example);
+  const b=await post(user,'create',{...example,title:'Other'});
+  const open='read?full=1&view=1';
+  await post(user,open,{id:a.id});
+  await post(user,'read?full=1',{id:b.id});
+  await post(api,open,{id:b.id});
+  await assert.rejects(post(connect(peer),open,{id:a.id}),{status:404});
+  await post(user,'update',{id:b.id,expected_revision:1,pinned:true});
+  const {items}=await post(user,'list',{});
+  assert.equal(items[0].id,a.id);
+  assert.equal(items[0].revision,1);
+  assert.ok(items[0].viewed_at);
+  assert.equal(items[1].viewed_at,null);
+  assert.equal((await post(user,'list?pins=1',{})).items[0].id,b.id);
+  await post(user,open,{id:b.id});
+  await post(user,'update',{id:a.id,expected_revision:1,title:'New name'});
+  const rows=(await post(user,'list',{})).items;
+  assert.equal(rows[0].id,b.id);
+  assert.equal(rows[1].viewed_at,items[0].viewed_at);
+});
+
+test('Agent proposes a paused monthly Space refresh and the approved digest revises only that Space',async t=>{
+  let id,step=0;
+  const calls=[];
+  const {app,connect,owner}=await fixture(t,async(_,options)=>{
+    const body=JSON.parse(options.body);
+    calls.push(body);
+    const message=step===0?{content:null,tool_calls:[{id:randomUUID(),type:'function',function:{
+      name:'tormie_page_monthly',arguments:JSON.stringify({id,month_day:31,hour:9,minute:0,timezone:'UTC',prompt:'Update the walking report.'})}}]}:
+      step===1?{content:'Review the paused update in Tasks.'}:{content:JSON.stringify({
+        decision:'send',text:'Added the river walk.',sources:[1],content:'<h1>Two synthetic walks</h1>'})};
+    step++;
+    return Response.json({choices:[{message,finish_reason:message.tool_calls?'tool_calls':'stop'}]});
+  });
+  const user=connect(owner);
+  grantSyntheticProcessing(app,owner);
+  await post(user,'access',{mode:'edit'});
+  id=(await post(user,'create',example)).id;
+  const m=app.store.createMessage(owner.id,{text:'Refresh the walking report monthly.'},randomUUID());
+  const job=app.runs.insert(owner.id,{kind:'conversation',agent_id:'tormie',message_id:m.id,tools_authorized:true,tool_session_hash:sha(user.token)});
+  const settle=async runID=>{
+    for(;;){
+      const run=app.runs.get(owner.id,runID);
+      if(!['pending','running','queued'].includes(run.status))return run;
+      await new Promise(resolve=>setTimeout(resolve,10));
+    }
+  };
+  app.runs.start();
+  const proposed=await settle(job.id);
+  assert.equal(proposed.status,'complete',JSON.stringify(proposed.error));
+  assert.equal(app.library.pages.attachments(owner.id,proposed.message_id)[0].id,id);
+  const [task]=app.tasks.list(owner.id);
+  assert.equal(task.enabled,false);
+  const activate={...task,enabled:true,expected_version:task.version};
+  assert.throws(()=>app.tasks.save(owner.id,activate,'unreviewed'),{code:'invalid_task_trigger'});
+  const active=app.tasks.save(owner.id,{...activate,review_space_update:true},'reviewed');
+  const {nextOccurrence}=await import('../../server/agent-tasks.mjs');
+  assert.equal(nextOccurrence(active,'2027-02-01T00:00:00Z').at,'2027-02-28T09:00:00.000Z');
+  app.store.createRecord(owner.id,{text:'Synthetic river walk',meta:{source:'web'},task_capture:'new'},randomUUID(),{interactive:true});
+  app.tasks.tick(active.next_run_at);
+  app.tasks.tick(active.next_run_at);
+  const history=app.tasks.history(owner.id,task.id);
+  assert.equal(history.length,1);
+  const updated=await settle(history[0].run.id);
+  assert.equal(updated.status,'complete',JSON.stringify(updated.error));
+  assert.ok(JSON.stringify(calls.at(-1)).includes(example.content));
+  assert.equal(app.library.pages.attachments(owner.id,updated.message_id)[0].id,id);
+  const current=await post(user,'read',{id});
+  assert.equal(current.content,'<h1>Two synthetic walks</h1>');
+  assert.equal(current.revision,2);
+  await post(user,'access',{mode:'read'});
+  assert.equal(app.tasks.get(owner.id,task.id).enabled,false);
+});
+
+test('custom Agents have independent Space access and only see the permitted actions',async t=>{
+ const {app,owner,peer,connect}=await fixture(t);
+ const user=connect(owner);
+ grantSyntheticProcessing(app,owner);
+ const agent=app.agents.create(owner.id,{name:'Synthetic writer'},'synthetic-writer');
+ await assert.rejects(post(connect(peer),'access',{agent_id:agent.id,mode:'write'}),{status:404});
+ await post(user,'access',{agent_id:agent.id,mode:'write'});
+ const conversation=app.agents.conversation(owner.id,agent.id);
+ const message=app.store.createMessage(owner.id,{conversation_id:conversation.id,text:'Save document AB.'},randomUUID());
+ const run=app.runs.insert(owner.id,{kind:'conversation',conversation_id:conversation.id,message_id:message.id,
+  tools_authorized:true,agent_id:agent.id,tool_session_hash:sha(user.token)});
+ const row=app.runs.owned(owner.id,run.id),tools=new RunTools(app.runs,row,JSON.parse(row.input));
+ assert.equal(app.library.pages.access(owner.id),'off');
+ const names=tools.prepareDshTools().map(t=>t.name);
+ assert.ok(names.includes('tormie_page_create')&&names.includes('tormie_page_update'));
+ assert.ok(!names.includes('tormie_page_delete')&&!names.includes('tormie_page_monthly'));
+ tools.checkBudget({messages:[]});
+ app.store.db.prepare("UPDATE runs SET status='running',lease='synthetic' WHERE id=?").run(row.id);
+ row.status='running';row.lease='synthetic';
+ const call={id:'one',type:'function',function:{name:'tormie_page_create',arguments:JSON.stringify(example)}};
+ await tools.acceptCall([call],'',new AbortController().signal);
+ assert.equal((await post(user,'list',{})).items[0].actor,'agent:'+agent.id);
 });

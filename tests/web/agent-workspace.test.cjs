@@ -168,3 +168,78 @@ test('profile opens while the directory is pending and loads schedules only on d
  await page.getByRole('button',{name:'Retry tasks',exact:true}).click();
  await page.getByRole('button',{name:'New task',exact:true}).waitFor();
 });
+
+test('new-note and digest triggers show their scope, hide irrelevant clocks and keep activation explicit',async t=>{
+ const {page}=await fixture(t);
+ await page.addStyleTag({url:'/agent-workspace.css'});
+ await page.evaluate(async()=>{
+  const {createAgentWorkspace}=await import('/agent-workspace.mjs');
+  workspace.dispose();
+  window.workspace=createAgentWorkspace({root:document.querySelector('#root'),macSettings:true,getIdentity:()=>identity,drafts,request,capabilities:{agent_task_triggers:true}});
+  await workspace.open({tab:'tasks'});
+ });
+ await page.getByRole('button',{name:'New task',exact:true}).click();
+ const trigger=page.locator('[name=trigger]');
+ await trigger.selectOption('digest.weekly');
+ await page.getByLabel('Day of week').selectOption('5');
+ assert.equal(await page.getByLabel('Task title').inputValue(),'Weekly review');
+ await page.getByLabel('Task prompt').fill('Find the next step in my synthetic notes.');
+ await trigger.selectOption('digest.daily');
+ assert.equal(await page.getByLabel('Day of week').count(),0);
+ assert.equal(await page.getByLabel('Task prompt').inputValue(),'Find the next step in my synthetic notes.');
+ await trigger.selectOption('note.created');
+ assert.equal(await page.getByLabel('Hour').count(),0);
+ await page.getByText(/Enabling shares new Mac and Web text notes/).waitFor();
+ await page.getByRole('button',{name:'Save task',exact:true}).click();
+ await page.getByText('Task saved.',{exact:true}).waitFor();
+ assert.deepEqual(await page.evaluate(()=>[tasks[0].enabled,tasks[0].trigger]),[false,'note.created']);
+ assert.equal(await page.getByRole('button',{name:'Run now'}).count(),0);
+ await page.getByRole('button',{name:'Enable task',exact:true}).click();
+ await page.getByRole('button',{name:'Pause task'}).waitFor();
+ assert.deepEqual(await page.evaluate(()=>[tasks[0].enabled,tasks[0].trigger]),[true,'note.created']);
+ await page.getByRole('button',{name:'New task',exact:true}).click();
+ await trigger.selectOption('digest.weekly');
+ await page.getByLabel('Day of week').selectOption('3');
+ await page.setViewportSize({width:840,height:800});
+ if(process.env.TORMIE_TRIGGER_PROOF)await page.screenshot({path:process.env.TORMIE_TRIGGER_PROOF});
+ await page.getByRole('button',{name:'Save task',exact:true}).click();
+ await page.waitForFunction(()=>tasks.length===2);
+ assert.deepEqual(await page.evaluate(()=>[tasks[1].trigger,tasks[1].weekdays]),['digest.weekly',[3]]);
+});
+
+test('Mac shows one switch on the built-in Agent only and recovers from a concurrent update',async t=>{
+ const {page}=await fixture(t);
+ await page.addStyleTag({url:'/agent-workspace.css'});
+ await page.addStyleTag({url:'/account-settings.css'});
+ await page.route('**/design/assets/tormie/idle.png',route=>route.fulfill({path:join(__dirname,'../../design/assets/tormie/idle.png')}));
+ await page.addStyleTag({content:'body{margin:0}#root{height:100vh}'});
+ await page.evaluate(async()=>{
+  const {createAgentWorkspace}=await import('/agent-workspace.mjs');
+  workspace.dispose();
+  const service=async(path,options={})=>{
+   if(path==='/onboarding'){
+    if(options.method)throw Object.assign(new Error('Recheck your preference.'),{status:409});
+    return {onboarding:{version:1,proactive:{enabled:true,configured:true,cards:false,start:'',end:'',timezone:'UTC'}}};
+   }
+   const result=await request(path,options);
+   if(result.runtime)result.runtime.proactive_mode=true;
+   return result;
+  };
+  window.workspace=createAgentWorkspace({root:document.querySelector('#root'),macSettings:true,getIdentity:()=>identity,drafts,request:service});
+  await workspace.open();
+ });
+ const toggle=page.getByRole('switch',{name:'Proactive Mode'});
+ assert.equal(await toggle.isChecked(),true);
+ assert.equal(await page.locator('[data-mode]').count(),1);
+ assert.equal((await toggle.boundingBox()).width,38);
+ if(process.env.TORMIE_MAC_MODE_PREVIEW){
+  await page.locator('.aw-settings-title img').evaluate(img=>img.decode());
+  await page.screenshot({path:process.env.TORMIE_MAC_MODE_PREVIEW});
+ }
+ await toggle.click();
+ await page.getByRole('button',{name:'Try again'}).click();
+ await toggle.waitFor();
+ assert.equal(await toggle.isChecked(),true);
+ await page.evaluate(()=>workspace.open({agentID:'custom'}));
+ assert.equal(await toggle.count(),0);
+});

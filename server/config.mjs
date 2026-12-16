@@ -89,7 +89,7 @@ export function configuration(values = environment()) {
       if (manifest.name !== '@deepseek-ai/dsh' || manifest.version !== DSH_VERSION || !statSync(resolved[2]).isDirectory())
         throw new Error();
       accessSync(resolved[2], constants.W_OK | constants.X_OK);
-      dsh = { node: resolved[0], bin: resolved[1], artifact: resolved[2] };
+      dsh = { node: resolved[0], bin: resolved[1], artifact: resolved[2], prewarm: process.platform==='linux' && !/^(0|false)$/i.test(values.TORMIE_DSH_PREWARM||'') };
     } catch {
       throw new Error('Install the pinned DSH SDK and create a writable isolated scratch directory before enabling DSH.');
     }
@@ -107,13 +107,18 @@ export function configuration(values = environment()) {
     directory: resolve(values.TORMIE_DATA_DIR || '.private/data'),
     // Deployments explicitly expose dedicated folders for SQL reference sources.
     sql_source_roots: (values.TORMIE_SQL_SOURCE_ROOTS || '').split(',').map(x => x.trim()).filter(Boolean).map(x => resolve(x)),
+    personal_server: values.TORMIE_PERSONAL_SERVER === '1',
     public_url: values.TORMIE_PUBLIC_URL || null,
     web_url: webURL,
     website_preview_url: websitePreviewURL,
     trust_cloudflare_proxy: values.TORMIE_TRUST_CLOUDFLARE_PROXY === '1',
     shared_service_url: sharedServiceURL,
     port: number('TORMIE_PORT', 4173, 1, 65535), host: values.TORMIE_HOST || '127.0.0.1',
-    ai: { ...ai, ...(dsh ? { dsh } : {}), enabled: !!ai.key, provider, tool_namespaces: /^(1|true)$/i.test(values.TORMIE_TOOL_NAMESPACES_ENABLED ?? (dsh ? '1' : '0')), vision: !!ai.key && provider === 'deepseek' && ['deepseek-flash','deepseek-v4-flash','deepseek-v4-flash-vision-exp'].includes(ai.model) && new URL(ai.base_url).origin === 'https://api.deepseek.com', timeout_ms: number('TORMIE_AI_TIMEOUT_MS', 180000, 100, 3600000), input_budget: number('TORMIE_CONTEXT_INPUT_BYTES', 36000, 2000, 200000), terminal_input_budget: number('TORMIE_CONTEXT_INPUT_BYTES', 54000, 2000, 200000), output_tokens: number('TORMIE_AI_OUTPUT_TOKENS', 768, 64, 4096), concurrency: number('TORMIE_AI_CONCURRENCY', 2, 1, 8), max_pending_per_user: number('TORMIE_AI_QUEUE_PER_USER', 16, 1, 100) },
+    ai: { ...ai, ...(dsh ? { dsh } : {}), enabled: !!ai.key, provider, tool_namespaces: /^(1|true)$/i.test(values.TORMIE_TOOL_NAMESPACES_ENABLED ?? (dsh ? '1' : '0')), vision: !!ai.key && provider === 'deepseek' && ['deepseek-flash','deepseek-v4-flash','deepseek-v4-flash-vision-exp'].includes(ai.model) && new URL(ai.base_url).origin === 'https://api.deepseek.com', timeout_ms: number('TORMIE_AI_TIMEOUT_MS', 180000, 100, 3600000), input_budget: number('TORMIE_CONTEXT_INPUT_BYTES', 36000, 2000, 200000),
+      // Preserve the ordinary history budget. Only expanded Space tool results need the extra room.
+      page_tool_input_budget: provider === 'deepseek' && new URL(ai.base_url).origin === 'https://api.deepseek.com'
+        ? number('TORMIE_CONTEXT_INPUT_BYTES', 128000, 2000, 200000) : undefined,
+      terminal_input_budget: number('TORMIE_CONTEXT_INPUT_BYTES', 54000, 2000, 200000), output_tokens: number('TORMIE_AI_OUTPUT_TOKENS', 768, 64, 4096), page_output_tokens: number('TORMIE_AI_OUTPUT_TOKENS', 4096, 64, 4096), concurrency: number('TORMIE_AI_CONCURRENCY', 2, 1, 8), max_pending_per_user: number('TORMIE_AI_QUEUE_PER_USER', 16, 1, 100) },
     heif_convert_path: values.TORMIE_HEIF_CONVERT_PATH ?? (process.platform === 'linux' ? '/usr/bin/heif-convert' : ''),
     voice: { provider: values.TORMIE_TRANSCRIPTION_PROVIDER || values.VOICE_ASR_PROVIDER || 'whisper', ffmpeg_path: values.TORMIE_FFMPEG_PATH || '', key: values.OPENAI_WHISPER_API_KEY || values.OPENAI_API_KEY || '', base_url: values.TORMIE_TRANSCRIPTION_BASE_URL || 'https://api.openai.com/v1', model: values.TORMIE_TRANSCRIPTION_MODEL || 'whisper-1', timeout_ms: 60000,
       doubao: { app_id: values.DOUBAO_ASR_APP_ID || '', access_token: values.DOUBAO_ASR_ACCESS_TOKEN || '', secret_key: values.DOUBAO_ASR_SECRET_KEY || '', resource_id: values.DOUBAO_ASR_RESOURCE_ID || 'volc.bigasr.auc_turbo', streaming_resource_id: streamingResource(values.DOUBAO_ASR_STREAMING_RESOURCE_ID) } },

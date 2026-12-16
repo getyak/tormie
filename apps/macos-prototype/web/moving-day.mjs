@@ -15,7 +15,7 @@ export function createMovingDay({request,onContinue,getState}){
  function dispose(){generation++;settled=false;const old=theatre;theatre=null;root?.remove();root=null;const app=document.getElementById('app');if(app)app.inert=false;old?.dispose();}
  return {
   present(state,{again=false}={}){
-   if(!again&&!greeted&&state?.movingDay?.returning&&['signed_in','demo'].includes(state.account?.status)){
+   if(!again&&!greeted&&state?.movingDay?.returning&&['signed_in','local_archive'].includes(state.account?.status)){
     greeted=true;const greeting=document.createElement('aside');greeting.className='moving-day-return';greeting.setAttribute('role','status');
     greeting.innerHTML='<img src="/design/assets/tormie/wave.png" alt=""><div><strong>Welcome back.</strong><span>'+ (state.movingDay.returning==='fresh'?'Your account is here. Review this Mac’s local access in Connections.':'Your desk is right where you left it.')+'</span></div>';
     document.body.append(greeting);setTimeout(()=>greeting.remove(),4200);void request('account/moving-day/return',{}).catch(()=>{});

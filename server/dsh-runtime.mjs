@@ -1,3 +1,4 @@
+import {historyReducer,continuityExcerpts,preserveSummaryExcerpts} from './context-recovery.mjs';
 import {observeStep} from './run-progress.mjs';
 import {spawn} from 'node:child_process';
 import {randomUUID} from 'node:crypto';
@@ -15,7 +16,7 @@ import {StreamableHTTPServerTransport} from '@modelcontextprotocol/sdk/server/st
 import {Fault} from './store.mjs';
 import {DSH_VERSION} from './config.mjs';
 import {dshLinuxCommand, dshLinuxRelay, dshLinuxRelayPort} from './dsh-linux.mjs';
-import {dshUserPrompt} from './dsh-prompt.mjs';
+import {dshUserPrompt,compactDshTurns,checkpointUserTurns,separateCurrentRequest} from './dsh-prompt.mjs';
 import {tormieProfile} from './dsh-profile.mjs';
 import {MAX_REQUEST_BYTES} from './model-transport.mjs';
 
@@ -119,7 +120,7 @@ function workerTransport(child, signal, sessionID, setCompacting,onTodos){
 }
 
 /** One isolated SDK session. Tormie owns all provider requests and tool decisions. */
-export async function runDsh({runtime, context, model, tools, invoke, authorize, dispatch, signal, checkpoint, persist = false, maxTokens, maxRequests, profile={}}){
+export async function runDsh({runtime, context, model, tools, invoke, authorize, dispatch, signal, checkpoint, persist = false, maxTokens, maxRequests, profile={},timing,standby}){
   const linux = process.platform === 'linux';
   if(!linux && process.platform!=='darwin')throw new Fault(503,'dsh_platform','The isolated DSH worker is unavailable on this platform.');
   signal.throwIfAborted();
@@ -127,12 +128,45 @@ export async function runDsh({runtime, context, model, tools, invoke, authorize,
   const manifest=JSON.parse(await readFile(join(dirname(dirname(bin)),'package.json'),'utf8'));
   if(manifest.name!=='@deepseek-ai/dsh' || manifest.version!==(runtime.version ?? DSH_VERSION))
     throw new Fault(403,'dsh_version','The DSH package does not match its approved version.');
-  const directory=await mkdtemp(join(artifact,'dsh-attempt-'));
+
   const brokerKey=randomUUID(), modelKey=randomUUID(), sessionID=checkpoint?.id ?? randomUUID();
-  const sessions=join(directory,'sessions');
-  let child, closed, requests=0, gatewayError, toolQueue=Promise.resolve();
+
+  let requests=0, gatewayError, toolQueue=Promise.resolve();
   let compacting=false;
   const requestProgress={};
+  let summarized=false, restoredRequest=false;
+  const sendSummary=body=>{
+    signal.throwIfAborted();
+    authorize();
+    requests++;
+    return dispatch(body,signal,true);
+  };
+  const reducer=historyReducer({model,send:sendSummary,signal,authorize});
+  // A cold checkpoint replay used to be one indivisible user message. Reduce
+  // only earlier chat turns, never selected evidence, steering or the new turn.
+  const history=new Set(profile.historyTurns||[]);
+  const previous=context.slice(1,-1).filter(m=>history.has(m));
+  let earlier=checkpoint?undefined:previous;
+  const allowance=Math.floor((runtime.contextWindow??DSH_CONTEXT_WINDOW)*0.75);
+  if(maxRequests===undefined&&previous.length&&Buffer.byteLength(JSON.stringify(previous))>allowance){
+    // Keep a verbatim tail as well as the newest request. Only collapse an
+    // older prefix so summaries do not displace the most recent correction.
+    let tail=0, cut=previous.length;
+    while(cut>0){
+      const cost=Buffer.byteLength(JSON.stringify(previous[cut-1]))+1;
+      if(tail+cost>allowance*0.16)break;
+      tail+=cost;
+      cut--;
+    }
+    const prefix=previous.slice(0,cut);
+    const reduced=await reducer.rebuild(prefix,Math.floor(allowance/2));
+    reduced.content+=continuityExcerpts(prefix);
+    const index=context.indexOf(prefix[0]),remove=new Set(prefix);
+    context=context.filter(m=>!remove.has(m));
+    context.splice(index,0,reduced);
+    profile.onReduced?.(prefix.length,Buffer.byteLength(JSON.stringify(prefix)),Buffer.byteLength(JSON.stringify([reduced])));
+  }
+  const prompt=dshUserPrompt(context);
   const groups=nativeGroups(tools);
   const endpoints=new Map(groups.map(group=>['/mcp/'+group.serverName,group]));
   const resources=groups.some(group=>group.resources.length);
@@ -206,9 +240,39 @@ export async function runDsh({runtime, context, model, tools, invoke, authorize,
       requests++;
       if(maxRequests!==undefined && requests>maxRequests)
         throw new Fault(413,'tool_loop_limit','The DSH turn exceeded the model step limit.');
-      const outbound={model,messages,system,tools:definitions,thinking,tool_choice,stream:true,max_tokens:summary?summaryTokens:maxTokens};
+      // The SDK can fold the entire current envelope into a checkpoint on
+      // overflow. Reattach the exact request at user priority, not as a tool
+      // result or a new session turn. Keep calls paired with their receipts.
+      if(!summary && summarized){
+        const missing=!messages.some(m=>m.role==='user'&&m.content?.some?.(b=>b.type==='text'&&b.text===prompt));
+        const current=context.at(-1);
+        if(missing && current?.role==='user' && typeof current.content==='string'){
+          restoredRequest=true;
+          const reminder={type:'text',text:dshUserPrompt([context[0],current])};
+          const index=messages.findIndex(m=>m.role==='user'&&m.content?.some?.(b=>b.type==='text')&&!m.content.some(b=>b.type==='tool_result'));
+          if(index>=0)messages[index]={...messages[index],content:[...messages[index].content,reminder]};
+          else messages.unshift({role:'user',content:[reminder]});
+        }
+      }
+      const turns=summary?messages:separateCurrentRequest(messages,context,profile.currentRequest);
+      const rendered=profile.compactUser && !summary ? compactDshTurns(turns) : turns;
+      const outbound={model,messages:rendered,system,tools:definitions,thinking,tool_choice,stream:true,max_tokens:summary?summaryTokens:maxTokens};
       authorize();
-      const upstream=await dispatch(outbound,signal,summary);
+      const pending=dispatch(outbound,signal,summary);
+      void standby?.fill();
+      let upstream=await pending;
+      if(summary&&maxRequests===undefined){
+        upstream=await reducer.recover(outbound,upstream);
+        if(upstream.ok){
+          // Re-read the authorized log only when needed. The live model input
+          // may already contain a lossy summary from a previous compaction.
+          signal.throwIfAborted();
+          authorize();
+          earlier??=checkpointUserTurns(await decompress(checkpoint.log));
+          upstream=await preserveSummaryExcerpts(upstream,earlier,signal,authorize);
+          summarized=true;
+        }
+      }
       try{signal.throwIfAborted();authorize();}
       catch(error){await upstream.body?.cancel().catch(()=>{});throw error;}
       if ([400,413].includes(upstream.status)) {
@@ -231,7 +295,12 @@ export async function runDsh({runtime, context, model, tools, invoke, authorize,
       else response.destroy();
     });
   });
+  const slot=linux && standby?.take({node,bin,artifact});
+  let child=slot?.child, closed=slot?.closed;
+  const directory=slot?.directory ?? await mkdtemp(join(artifact,'dsh-attempt-'));
+  const sessions=join(directory,'sessions');
   try{
+    timing?.mark(slot?'worker_warm':'worker_cold');
     if(checkpoint){
       if(!/^[a-f0-9-]{36}$/.test(sessionID) || !/^--[a-zA-Z0-9._~-]+--$/.test(checkpoint.project) ||
          !/^session(?:\.v\d+)?\.jsonl$/.test(checkpoint.file))throw resumeFailure();
@@ -242,7 +311,7 @@ export async function runDsh({runtime, context, model, tools, invoke, authorize,
     }
     const namespace = linux ? dshLinuxCommand({ node, bin, directory }) : null;
     if (namespace) {
-      await writeFile(join(directory, 'relay.mjs'), dshLinuxRelay, { mode: 0o600 });
+      if(!slot)await writeFile(join(directory, 'relay.mjs'), dshLinuxRelay, { mode: 0o600 });
       server.listen(namespace.socket);
     } else server.listen(0,'127.0.0.1');
     await once(server,'listening',{signal});
@@ -270,12 +339,13 @@ export async function runDsh({runtime, context, model, tools, invoke, authorize,
     const command = namespace?.command ?? '/usr/bin/sandbox-exec';
     const args = namespace?.args ?? ['-p',dshSandboxProfile({node,bin,directory,port}),
       node,bin,'--profile','sdk-minimal','--patch',patch];
-    child=spawn(command,args,{
+    if(slot)slot.release({timeZone:profile.timeZone||'UTC',prompt:context[0].content,key:modelKey});
+    else child=spawn(command,args,{
       cwd:directory,stdio:['pipe','pipe','ignore'],
       env:{PATH:namespace ? '/runtime' : '/usr/bin:/bin',HOME:inside,DSH_HOME:inside,TMPDIR:inside,
         TZ:profile.timeZone || 'UTC',DSH_SYSTEM_PROMPT:context[0].content,DEEPSEEK_API_KEY:modelKey}
     });
-    closed=once(child,'close').catch(()=>{});
+    closed??=once(child,'close').catch(()=>{});
     const worker=workerTransport(child,signal,sessionID,value=>{compacting=value;},profile.onTodos);
     const identity=await worker.rpc('initialize',{cwd:namespace?.directory ?? dirname(bin),provider:'deepseek-official',model,maxTokens}).catch(()=>{
       if (gatewayError) throw gatewayError;
@@ -287,19 +357,24 @@ export async function runDsh({runtime, context, model, tools, invoke, authorize,
       signal.throwIfAborted();
       throw resumeFailure();
     });
-    const prompt=dshUserPrompt(context);
+    timing?.mark('worker_ready');
     await worker.rpc('session/prompt',{sessionId:sessionID,contentBlocks:[{type:'text',text:prompt}]});
     await worker.rpc('session/wait',{sessionId:sessionID});
+    if(timing){ timing.mark('worker_done'); timing.phase='finish'; }
     if(gatewayError)throw gatewayError;
     const text=worker.result();
     authorize();
     await worker.rpc('shutdown');
-    if(!persist)return {text,requests};
+    timing?.mark('worker_shutdown');
+    // A broker-only reminder is absent from the worker log. Rebuild from
+    // original messages next turn instead of caching a lossy checkpoint.
+    if(!persist||restoredRequest)return {text,requests};
     const files=await readdir(sessions,{recursive:true});
     const path=files.find(name=>name.includes('/'+sessionID+'/') && /\/session(?:\.v\d+)?\.jsonl$/.test(name));
     if(!path)throw protocolFailure();
     const [project,,file]=path.split('/');
     const log=await compress(await readFile(join(sessions,path)),{level:1});
+    timing?.mark('checkpoint_ready');
     return {text,requests,checkpoint:{id:sessionID,project,file,log}};
   }catch(error){
     if (gatewayError) throw gatewayError;
@@ -311,6 +386,8 @@ export async function runDsh({runtime, context, model, tools, invoke, authorize,
     server.closeAllConnections();
     await new Promise(resolve=>server.close(resolve));
     await rm(directory,{recursive:true,force:true});
+    timing?.mark('worker_cleaned');
+    void standby?.fill();
   }
 }
 

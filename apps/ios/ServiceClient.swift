@@ -1,4 +1,5 @@
 import CryptoKit
+import Security
 import Foundation
 #if canImport(UIKit)
 import UIKit
@@ -37,7 +38,7 @@ struct ServiceSession: Codable, Sendable {
   }
 }
 struct AuthResponse: Decodable, Sendable {
-  struct Session: Decodable, Sendable { var expiresAt: String? }
+  struct Session: Decodable, Sendable { var expiresAt: String?; var realm: String? = nil }
   var user: ServiceUser?
   var accessToken: String?
   var expiresAt: String?
@@ -53,6 +54,7 @@ struct ServiceConfig: Decodable, Sendable {
     var nativeIdentityLinking: Bool? = nil
   }
   struct Capabilities: Decodable, Sendable {
+    var phoneCodeV1: Bool? = nil
     var ai: Bool
     var voice: Bool
     var sync: Bool
@@ -91,6 +93,8 @@ struct ServiceConfig: Decodable, Sendable {
     var agentMarkdownWorkspace: Bool? = nil
     var agentMarkdownMemorySafeEdits: Bool? = nil
   }
+  var product: String? = nil
+  var apiVersion: String? = nil
   var auth: Auth
   var capabilities: Capabilities
   struct Voice: Decodable, Sendable { var provider: String; var recordTranscript: Bool?; var liveCaptions: Bool? = nil }
@@ -698,7 +702,39 @@ struct NoteResearchCoverage: Decodable, Sendable {
   var suppliedRecords: Int?
 }
 
+struct ChatContextMetrics: Decodable, Sendable {
+  var contextInputLimit: Int?
+  var lastInputTokens: Int?
+  var historyCompacted: Bool?
+  var historyOmitted: Int?
+  var contextCompacting: Bool?
+  var contextRecoveryFailed: Bool?
+  var contextReductions: Int?
+  var summarizedMessages: Int?
+  var retainedTurns: Int?
+  var pagedReadResults: Int?
+
+  func label(status: String) -> String? {
+    if contextRecoveryFailed == true && status == "failed" { return "History compression interrupted" }
+    if contextCompacting == true && status == "running" { return "Condensing history…" }
+    var parts: [String] = []
+    if let used = lastInputTokens, used > 0, let limit = contextInputLimit, limit > 0 {
+      let percent = min(100, Int((100 * Double(used) / Double(limit)).rounded()))
+      parts.append("Last input " + (percent == 0 ? "<1" : String(percent)) + "%")
+      if Double(used) >= Double(limit) * 0.9 { parts.append("Near input limit") }
+    }
+    if historyCompacted == true || (contextReductions ?? 0) > 0 || (summarizedMessages ?? 0) > 0 {
+      parts.append("History condensed")
+    }
+    if let omitted = historyOmitted, omitted > 0 { parts.append("\(omitted) omitted") }
+    if (pagedReadResults ?? 0) > 0 { parts.append("Earlier results paged out") }
+    if parts.isEmpty, let retainedTurns, retainedTurns > 0 { return "Context usage unavailable" }
+    return parts.isEmpty ? nil : parts.joined(separator: " · ")
+  }
+}
+
 struct ServiceRun: Decodable, Sendable {
+  var metrics: ChatContextMetrics? = nil
   var id: String?
   var status: String
   var kind: String? = nil
@@ -716,7 +752,11 @@ struct ServiceRun: Decodable, Sendable {
   var retryOf: String? = nil
   var canRetry: Bool? = nil
   var analysisCoverage: NoteResearchCoverage? = nil
+  var taskTrigger: String? = nil
+  var delivery: String? = nil
+  var updatedAt: String? = nil
   enum CodingKeys: String, CodingKey {
+    case metrics, taskTrigger, delivery, updatedAt
     case id, status, kind, contextMode, partialText, memorySources, agentName, spaceVersion, toolRequests, retryOf, canRetry, analysisCoverage
     case conversationID = "conversationId"
     case triggerMessageID = "triggerMessageId"
@@ -801,15 +841,23 @@ struct ServiceClient: Sendable {
   static let recordPageSize = 30
   // Authentication belongs to each URLRequest. This pool retains connections,
   // never credentials, cookies, cached responses or account-owned client state.
-  private static let transport: URLSession = {
+  private static let standardTransport = newTransport(NoRedirects())
+  fileprivate static func newTransport(_ delegate: NoRedirects) -> URLSession {
     let config = URLSessionConfiguration.ephemeral
     config.httpShouldSetCookies = false
+    // The first request can overlap both Local Network and wireless-data prompts.
+    if delegate.pin != nil {
+      config.waitsForConnectivity = true
+      config.timeoutIntervalForResource = 90
+    }
     config.httpCookieStorage = nil
     config.urlCredentialStorage = nil
     config.urlCache = nil
     config.requestCachePolicy = .reloadIgnoringLocalCacheData
-    return URLSession(configuration: config, delegate: NoRedirects(), delegateQueue: nil)
-  }()
+    return URLSession(configuration: config, delegate: delegate, delegateQueue: nil)
+  }
+  private let transport: URLSession
+  private let certificatePin: String?
   let baseURL: URL
   var token: String? = nil
   private let expectedUserID: UUID?
@@ -820,8 +868,10 @@ struct ServiceClient: Sendable {
     return value
   }
   init(baseURL: URL, token: String? = nil, expectedUserID: UUID? = nil,
-    onAuthenticationFailure: (@Sendable () async -> Void)? = nil) throws {
+    pairingPin: String? = nil, onAuthenticationFailure: (@Sendable () async -> Void)? = nil) throws {
     _ = try WorkspaceIdentity(baseURL: baseURL, userID: UUID())
+    self.certificatePin = pairingPin ?? PhoneInvitation.savedPin(baseURL)
+    self.transport = certificatePin.map { PinnedTransport.shared.session(baseURL, $0) } ?? Self.standardTransport
     self.baseURL = baseURL
     self.token = token
     self.expectedUserID = expectedUserID
@@ -869,7 +919,7 @@ struct ServiceClient: Sendable {
         forHTTPHeaderField: "X-Filename")
     }
     if let sha256 { req.setValue(sha256, forHTTPHeaderField: "X-Content-SHA256") }
-    let (data, response) = try await Self.transport.data(for: req)
+    let (data, response) = try await transport.data(for: req)
     guard let http = response as? HTTPURLResponse else { throw WorkspaceError.invalidResponse }
     try await checkAuthentication(status: http.statusCode, data: data)
     guard (200...299).contains(http.statusCode) else {
@@ -1080,6 +1130,9 @@ struct ServiceClient: Sendable {
       "kind": capture.kind ?? "text", "captured_at": capture.createdAt,
       "meta": metadata,
     ]
+    if capture.kind == "text" || capture.kind == nil {
+      value["task_capture"] = capture.askFeedback == true ? "digest" : "new"
+    }
     let extraOriginals = capture.additionalMedia ?? []
     let extraAssets = extraOriginals.compactMap(\.asset)
     guard extraAssets.count == extraOriginals.count, extraAssets.isEmpty || capture.asset != nil else {
@@ -1353,7 +1406,7 @@ struct ServiceClient: Sendable {
     request.setValue(owner.userID.uuidString.lowercased(), forHTTPHeaderField: "X-Tormie-User-ID")
     request.setValue(clientID.uuidString.lowercased(), forHTTPHeaderField: "X-Tormie-Caption-Client")
     request.setValue(String(attempt), forHTTPHeaderField: "X-Tormie-Caption-Attempt")
-    return Self.transport.webSocketTask(with: request)
+    return transport.webSocketTask(with: request)
   }
   func transcribe(record: ServiceRecord, id: UUID) async throws -> RecordResponse {
     try await request("records/" + record.id + "/transcript", method: "POST",
@@ -1402,7 +1455,7 @@ struct ServiceClient: Sendable {
     request.setValue("bytes=\(start)-\(end)", forHTTPHeaderField: "Range")
     let configuration = URLSessionConfiguration.ephemeral
     configuration.urlCache = nil; configuration.httpCookieStorage = nil; configuration.urlCredentialStorage = nil
-    let session = URLSession(configuration: configuration, delegate: NoRedirects(), delegateQueue: nil)
+    let session = URLSession(configuration: configuration, delegate: NoRedirects(origin: baseURL, pin: certificatePin), delegateQueue: nil)
     // Keep the session valid while Foundation creates the request task. A
     // cancellation handler may run before, or concurrently with, its operation.
     defer { session.invalidateAndCancel() }
@@ -1443,7 +1496,7 @@ struct ServiceClient: Sendable {
     var request = URLRequest(url: url)
     if let token { request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization") }
     if let expectedUserID { request.setValue(expectedUserID.uuidString.lowercased(), forHTTPHeaderField: "X-Tormie-User-ID") }
-    let (data, response) = try await Self.transport.data(for: request)
+    let (data, response) = try await transport.data(for: request)
     guard let status = (response as? HTTPURLResponse)?.statusCode else { throw WorkspaceError.invalidResponse }
     try await checkAuthentication(status: status, data: data)
     guard (200...299).contains(status) else { throw WorkspaceError.invalidResponse }
@@ -1460,7 +1513,7 @@ struct ServiceClient: Sendable {
     var request = URLRequest(url: baseURL.appendingPathComponent("api/v1/assets/" + asset.id))
     if let token { request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization") }
     if let expectedUserID { request.setValue(expectedUserID.uuidString.lowercased(), forHTTPHeaderField: "X-Tormie-User-ID") }
-    let (file, response) = try await Self.transport.download(for: request)
+    let (file, response) = try await transport.download(for: request)
     defer { try? FileManager.default.removeItem(at: file) }
     guard let http = response as? HTTPURLResponse else { throw WorkspaceError.invalidResponse }
     if !(200...299).contains(http.statusCode) {
@@ -1519,7 +1572,7 @@ struct ServiceClient: Sendable {
     request.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
     if let token { request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization") }
     if let expectedUserID { request.setValue(expectedUserID.uuidString.lowercased(), forHTTPHeaderField: "X-Tormie-User-ID") }
-    let session = Self.transport
+    let session = transport
     try Task.checkCancellation()
     let (stream, response) = try await session.bytes(for: request)
     defer { stream.task.cancel() }
@@ -1587,7 +1640,130 @@ struct PreviewByteBudget {
     data.append(byte)
   }
 }
+enum PhoneConnectionError: Error {
+  case address, invitation, incompatible
+}
+
+struct PhoneInvitation: Sendable {
+  let origin: URL
+  let code: String
+  let pin: String?
+  static func trustKey(_ origin: URL) -> String { "tormie.phone.trust." + origin.absoluteString }
+  static func savedPin(_ origin: URL) -> String? { UserDefaults.standard.string(forKey: trustKey(origin)) }
+  static func scan(_ text: String) throws -> Self {
+    struct Payload: Decodable { let type, server, code: String; let pin: String? }
+    guard text.utf8.count <= 1024, let value = try? JSONDecoder().decode(Payload.self, from: Data(text.utf8)),
+      value.type == "tormie-phone-v1", value.server.hasPrefix("https://"), !value.server.contains("!")
+    else { throw PhoneConnectionError.invitation }
+    return try Self(server: value.server, code: value.code, pin: value.pin)
+  }
+  init(server: String, code: String, pin: String? = nil) throws {
+    let pieces = server.trimmingCharacters(in: .whitespacesAndNewlines).components(separatedBy: "!")
+    let name = pieces[0].lowercased()
+    let raw = name.hasPrefix("https://") ? String(name.dropFirst(8)) : name
+    guard pieces.count == 1 || (pieces.count == 2 && pin == nil),
+      raw.utf8.count < 261, raw.range(of: "^[a-z0-9.-]+(:[0-9]{1,5})?$", options: .regularExpression) != nil,
+      let url = URL(string: "https://" + raw), let host = url.host, host.contains("."),
+      host != "localhost", !host.hasSuffix(".localhost"), !host.hasPrefix("127."), host != "0.0.0.0",
+      (1...65535).contains(url.port ?? 443),
+      host.components(separatedBy: ".").allSatisfy({ !$0.isEmpty && $0.count < 64 && !$0.hasPrefix("-") && !$0.hasSuffix("-") }),
+      host + (url.port.map { ":" + String($0) } ?? "") == raw
+    else { throw PhoneConnectionError.address }
+    let ip = host.components(separatedBy: ".")
+    if ip.last?.first?.isNumber == true {
+      guard ip.count == 4, ip.allSatisfy({ UInt8($0).map(String.init) == $0 }) else { throw PhoneConnectionError.address }
+    }
+    guard code.utf8.count == 6, code.range(of: "^[0-9]{6}$", options: .regularExpression) != nil else { throw PhoneConnectionError.invitation }
+    let presented = pieces.count == 2 ? pieces[1] : pin
+    if let presented {
+      guard presented.utf8.count == 64, presented.range(of: "^[0-9a-f]{64}$", options: .regularExpression) != nil,
+        host.hasSuffix(".local") || (ip.count == 4 && ip.allSatisfy({ UInt8($0) != nil }) &&
+          (ip[0] == "10" || host.hasPrefix("192.168.") || (ip[0] == "172" && (16...31).contains(Int(ip[1]) ?? 0))))
+      else { throw PhoneConnectionError.invitation }
+    }
+    self.origin = url
+    self.code = code
+    self.pin = presented ?? Self.savedPin(url)
+  }
+  func connect(proof: String) async throws -> (ServiceConfig, AuthResponse) {
+    let service = try ServiceClient(baseURL: origin, pairingPin: pin)
+    let config: ServiceConfig
+    do { config = try await service.config() }
+    catch let error as URLError where [.notConnectedToInternet, .cannotFindHost, .cannotConnectToHost, .networkConnectionLost].contains(error.code) {
+      try await Task.sleep(for: .seconds(1))
+      config = try await service.config()
+    }
+    guard config.product == "Tormie", config.apiVersion == "1", config.capabilities.phoneCodeV1 == true else {
+      throw PhoneConnectionError.incompatible
+    }
+    try Task.checkCancellation()
+    let body = try service.json(["code": code, "proof": proof])
+    let claim: () async throws -> AuthResponse = {
+      try await service.request("auth/phone/redeem", method: "POST", body: body, timeout: 10)
+    }
+    let result: AuthResponse
+    do { result = try await claim() }
+    catch let error as URLError where [.timedOut, .networkConnectionLost].contains(error.code) {
+      try Task.checkCancellation()
+      result = try await claim()
+    }
+    guard result.session?.realm == origin.absoluteString, let user = result.user,
+      let token = result.accessToken, token.hasPrefix("tms_"), result.effectiveExpiresAt != nil else {
+      throw PhoneConnectionError.incompatible
+    }
+    let session = try await ServiceClient(baseURL: origin, token: token, expectedUserID: user.id, pairingPin: pin).session()
+    guard session.session?.realm == origin.absoluteString, session.user?.id == user.id,
+      let address = ServiceSession.normalizedEmail(user.email),
+      address == ServiceSession.normalizedEmail(session.user?.email) else { throw PhoneConnectionError.incompatible }
+    return (config, result)
+  }
+  func cancel(proof: String) async {
+    guard let service = try? ServiceClient(baseURL: origin, pairingPin: pin) else { return }
+    let _: EmptyResponse? = try? await service.request("auth/phone/cancel", method: "POST",
+      body: service.json(["code": code, "proof": proof]), timeout: 8)
+  }
+}
+
+// Keep a local server's trust decision out of system trust and out of every
+// other origin. The invitation is used only for this connection until verified.
+private final class PinnedTransport: @unchecked Sendable {
+  static let shared = PinnedTransport()
+  private let lock = NSLock()
+  private var pool: [String: URLSession] = [:]
+  func session(_ origin: URL, _ pin: String) -> URLSession {
+    let key = origin.absoluteString + "|" + pin
+    lock.lock()
+    defer { lock.unlock() }
+    if let saved = pool[key] { return saved }
+    if pool.count >= 8, let oldest = pool.keys.first {
+      pool.removeValue(forKey: oldest)?.finishTasksAndInvalidate()
+    }
+    let created = ServiceClient.newTransport(NoRedirects(origin: origin, pin: pin))
+    pool[key] = created
+    return created
+  }
+}
+
 private final class NoRedirects: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+  let origin: URL?
+  let pin: String?
+  init(origin: URL? = nil, pin: String? = nil) { self.origin = origin; self.pin = pin }
+  func urlSession(_ session: URLSession, didReceive challenge: URLAuthenticationChallenge,
+    completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
+    let space = challenge.protectionSpace
+    guard let pin, let origin, space.authenticationMethod == NSURLAuthenticationMethodServerTrust
+    else { completionHandler(.performDefaultHandling, nil); return }
+    guard space.host.lowercased() == origin.host, space.port == (origin.port ?? 443),
+      let trust = space.serverTrust,
+      let leaf = (SecTrustCopyCertificateChain(trust) as? [SecCertificate])?.first,
+      SHA256.hash(data: SecCertificateCopyData(leaf) as Data).map({ String(format:"%02x", $0) }).joined() == pin,
+      SecTrustSetPolicies(trust, SecPolicyCreateSSL(true, space.host as CFString)) == errSecSuccess,
+      SecTrustSetAnchorCertificates(trust, [leaf] as CFArray) == errSecSuccess,
+      SecTrustSetAnchorCertificatesOnly(trust, true) == errSecSuccess,
+      SecTrustEvaluateWithError(trust, nil)
+    else { completionHandler(.cancelAuthenticationChallenge, nil); return }
+    completionHandler(.useCredential, URLCredential(trust: trust))
+  }
   func urlSession(
     _ session: URLSession, task: URLSessionTask,
     willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,

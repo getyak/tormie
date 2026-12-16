@@ -8,6 +8,7 @@ const manifestName='runtime-manifest.json';
 const sourceRoots=['server','packages','apps/web','design','scripts'];
 const publicPortraits=['pi','codex','claude'].map(kind=>'apps/website/public/assets/agents/'+kind+'.png');
 const entryPoints=['scripts/serve.mjs','scripts/ops/backup-production.mjs'];
+const matcher='packages/knowledge/word-matcher.wasm';
 const extensions=new Set(['.mjs','.js','.cjs','.json','.css','.html','.png','.webp','.jpg','.jpeg','.gif','.svg','.woff2','.woff','.ttf','.txt','.md','.py','.xml']);
 const excluded=new Set(['node_modules','build','tests','Tests','__pycache__','assistant-ui']);
 const digest=bytes=>createHash('sha256').update(bytes).digest('hex');
@@ -23,7 +24,7 @@ async function regularSource(root,path){
   if((await lstat(current)).isSymbolicLink())throw new Error('Runtime source cannot contain symbolic links: '+name);
   if(dirname(current)===root)break;
  }
- if(!(await lstat(path)).isFile()||!extensions.has(extname(path)))throw new Error('Unsupported runtime source: '+name);
+ if(!(await lstat(path)).isFile()||!(extensions.has(extname(path))||name===matcher))throw new Error('Unsupported runtime source: '+name);
  return name;
 }
 async function inventory(root){
@@ -38,6 +39,12 @@ async function inventory(root){
   }
  }
  for(const directory of sourceRoots)await walk(directory);
+ // readFileSync(new URL(...)) is outside the JS import graph. Include only
+ // the shipped matcher and fail before activation if either asset is missing.
+ if(files.has('packages/knowledge/word-matcher.mjs')){
+  files.add(matcher);
+  files.add('packages/knowledge/word-matcher-MIT.txt');
+ }
  // Parse the actual runtime graph. Cross-directory imports are discovered,
  // rather than relying on another manually maintained Mac-helper allowlist.
  const {build}=await import('esbuild');

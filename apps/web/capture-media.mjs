@@ -964,14 +964,25 @@ export function createCaptureMedia({ request, getIdentity, onChange = () => {}, 
       const automatic = captureVoice?.available();
       if (automatic || canUseLiveText || provider(true)) {
         const option = element('div', '', { className: macChat ? 'conversation-caption-actions' : 'capture-live-caption-option' });
+        function noteOption(control, symbol, label, detail) {
+          const hint = element('small', detail, {id:liveCaptionDescription+'-'+control.dataset.mediaAction});
+          control.setAttribute('aria-label',label);
+          control.setAttribute('aria-describedby',hint.id);
+          control.replaceChildren(element('span',label),hint);
+          control.insertAdjacentHTML('afterbegin',toolbar.icon(symbol,18));
+          option.append(control);
+        }
         if (automatic) {
           const audioOnly = button('Record audio only', () => {
             void startRecording({ audioOnly: true, live: false });
             toolbar.onSecondaryRecording?.();
           }, !idle || cannotCapture);
           audioOnly.dataset.mediaAction = 'voice';
-          if (macChat) audioOnly.insertAdjacentHTML('afterbegin',toolbar.icon('mic',18));
-          option.append(audioOnly);
+          if (toolbar.noteTools) noteOption(audioOnly,'mic','Record audio only','No transcription');
+          else {
+            if (macChat) audioOnly.insertAdjacentHTML('afterbegin',toolbar.icon('mic',18));
+            option.append(audioOnly);
+          }
         }
         if (provider(true)) {
           const local = button('Live text on this Mac', () => {
@@ -980,7 +991,8 @@ export function createCaptureMedia({ request, getIdentity, onChange = () => {}, 
           }, !idle || cannotCapture);
           local.dataset.mediaAction = 'voice-device';
           local.title = 'Preview using an installed dictation language. Choose Use text to keep a copy.';
-          if(macChat){
+          if(toolbar.noteTools)noteOption(local,'laptop','Record audio with live text','Preview on this Mac with dictation');
+          else if(macChat){
             local.insertAdjacentHTML('afterbegin',toolbar.icon('annotation',18));
             local.title = 'Uses an installed dictation language. No audio is sent for this preview.';
             local.setAttribute('aria-description',local.title);
@@ -996,11 +1008,15 @@ export function createCaptureMedia({ request, getIdentity, onChange = () => {}, 
               toolbar.onSecondaryRecording?.();
             }, !idle || cannotCapture);
             live.dataset.mediaAction = key + '-live';
-            live.setAttribute('aria-describedby', liveCaptionDescription);
-            if (macChat) live.insertAdjacentHTML('afterbegin',toolbar.icon(key==='video'?'video':'mic',18));
-            option.append(live);
+            const symbol=key==='video'?'video':'mic';
+            if(toolbar.noteTools)noteOption(live,symbol,label,'Sends audio to Doubao for captions');
+            else {
+              live.setAttribute('aria-describedby', liveCaptionDescription);
+              if (macChat) live.insertAdjacentHTML('afterbegin',toolbar.icon(symbol,18));
+              option.append(live);
+            }
           }
-          option.append(description);
+          if(!toolbar.noteTools)option.append(description);
         }
         if (macChat && (automatic || canUseLiveText)) {
           const modes = element('details', '', {className:'conversation-recording-modes'});

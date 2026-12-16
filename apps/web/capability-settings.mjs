@@ -6,7 +6,7 @@ import {authorizationActions,connectionStates,pluginCatalogMarkup,pluginDetailsM
 const list=value=>Array.isArray(value)?value:[];
 const empty=()=>({connections:[],skills:[],links:[]});
 const bytes=value=>new TextEncoder().encode(value).length;
-const toolLabel=tool=>({tormie_notes_stats:'Count notes',tormie_notes_search:'Find notes',tormie_notes_list:'Browse notes',tormie_notes_read:'Read an original',tormie_notes_on_date:'Find by date',tormie_collection_save:'Save a reviewed collection'}[tool.name]||tool.description||tool.name);
+const toolLabel=tool=>({tormie_notes_stats:'Count notes',tormie_notes_words:'Count word mentions',tormie_notes_word_cards:'Find notes by word',tormie_notes_word_links:'Find shared words',tormie_notes_search:'Find notes',tormie_notes_list:'Browse notes',tormie_notes_read:'Read an original',tormie_notes_on_date:'Find by date',tormie_collection_save:'Save a reviewed collection'}[tool.name]||tool.description||tool.name);
 const requiredReview=tool=>tool.requiresConfirmation===true||tool.requires_confirmation===true||['gmail_send_message','tormie_collection_save'].includes(tool.name);
 const newEditor=()=>({name:'',description:'',instructions:'',requires:[],resources:[]});
 const setupControlAttributes=['data-tool','data-auto','data-skill','data-skill-version','data-host-local'];

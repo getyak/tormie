@@ -24,7 +24,7 @@ test('filtered Notes analysis restricts listing, stats and exact reads to the cu
  const noteResearchScope={q:'coastal',tag:'#Trips/Coast',captured_from:'2026-10-30T00:00:00.000Z',
   captured_before:'2026-10-31T00:00:00.000Z',sort:'oldest'};
  const frozen=cardTools.save(user,'tormie',{expected_generation:0,enabled:true,
-  tools:['tormie_notes_list','tormie_notes_search','tormie_notes_read','tormie_notes_stats'],scope:{kind:'library'}},'grant');
+  tools:['tormie_notes_list','tormie_notes_search','tormie_notes_read','tormie_notes_stats','tormie_notes_words','tormie_notes_word_cards','tormie_notes_word_links'],scope:{kind:'library'}},'grant');
  const invoke=(name,args,excludedSources)=>cardTools.invokeTool({user,name,arguments:args,frozen,noteResearchScope,excludedSources});
  const ordinary=store.listRecords(user,{...noteResearchScope,match:'keywords'}).records.map(note=>note.id);
  assert.deepEqual(ordinary,[second.id,tie.id,first.id]);
@@ -35,6 +35,15 @@ test('filtered Notes analysis restricts listing, stats and exact reads to the cu
  const search=await invoke('tormie_notes_search',{query:'coastal',limit:5});
  assert.deepEqual(new Set(search.items.map(item=>item.ref.record_id)),new Set(ordinary));
  assert.equal((await invoke('tormie_notes_stats',{})).count,ordinary.length);
+ const stats=await invoke('tormie_notes_words',{term:'synthetic'});
+ assert.equal(stats.stats.notes,3);
+ const input={note_grounding:true,note_research:true,agent_id:'tormie',card_tool_grant:frozen,note_research_scope:noteResearchScope,
+  tool_state:{requests:[{connection_id:CARD_CONNECTION_ID,tool:'tormie_notes_words',status:'complete',result:stats}]}};
+ const reply=prepareGroundedReply({store,user,cardTools,input,text:'Three notes mention synthetic.'});
+ assert.equal(reply.text,'Three notes mention synthetic.');
+ const matching=await invoke('tormie_notes_word_cards',{term:'coastal'});
+ assert.deepEqual(new Set(matching.items.map(x=>x.ref.record_id)),new Set(ordinary));
+ assert.equal((await invoke('tormie_notes_word_links',{query:'synthetic'})).total,3);
  const exact=await invoke('tormie_notes_read',{record_id:first.id,version:1});
  assert.match(JSON.stringify(exact),/Synthetic coastal plan/);
  for(const note of outside)await assert.rejects(invoke('tormie_notes_read',{record_id:note.id,version:1}),error=>error.code==='card_out_of_scope');
@@ -221,4 +230,25 @@ test('grounding checks every reference beyond the display window and the former 
  assert.equal(receipt.omitted_sources,100);
  sources.at(-1).source_hash='invalid';
  assert.throws(reply,{code:'source_hash_mismatch'});
+});
+
+test('inherited notes do not become new reply sources or crowd out current evidence', t=>{
+ const f=fixture(t);
+ const notes=Array.from({length:71},(_,index)=>{
+  const text='Synthetic historical note '+index;
+  const record=f.store.createRecord(f.user,{text},text);
+  return f.store.validateSources(f.user,[{record_id:record.id,version:1,quote:''}])[0];
+ });
+ const input={note_grounding:true,history_sources:notes,context_sources:notes,citation_context_sources:[notes[65]]};
+ const reply=(text,extra)=>prepareGroundedReply({...f,input:{...input,...extra},text});
+ const prose=reply('Write another verse.');
+ assert.equal(prose.receipt.state,'not_required');
+ assert.deepEqual(prose.sources,[]);
+ const link=ref=>'[Original](#tormie-source/'+ref.record_id+'/1/original_text)';
+ const example=link(notes[65]);
+ assert.deepEqual(reply('\x60'+example+'\x60\n\n!'+example).sources,[]);
+ assert.deepEqual(reply(link(notes[65])+' '+link(notes[2])).sources.map(ref=>ref.record_id),[notes[65].record_id]);
+ assert.deepEqual(reply('Current evidence',{sources:[notes[70]]}).sources.map(ref=>ref.record_id),[notes[70].record_id]);
+ const invalid=structuredClone(notes);invalid[68].source_hash='wrong';
+ assert.throws(()=>reply('Other prose',{context_sources:invalid,history_sources:invalid}),{code:'source_hash_mismatch'});
 });

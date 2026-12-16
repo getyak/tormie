@@ -261,3 +261,14 @@ test('Mac no longer forwards legacy project board requests',async()=>{
  }
  assert.equal(f.calls.length,0);
 });
+
+test('conversation delta and reply receipts use read-only versioned routes',async()=>{
+ const f=fixture();
+ const read=path=>handleAccountAPI({...f,path});
+ await read('/messages?conversation_id='+id+'&limit=50&timeline='+['x'.repeat(22),'y'.repeat(22)].join('.'));
+ await read('/runs/'+id+'?receipt=1');
+ await assert.rejects(read('/messages?timeline=bad'),{status:400});
+ await assert.rejects(read('/runs/'+id+'?receipt=2'),{status:400});
+ await assert.rejects(handleAccountAPI({...f,path:'/runs/'+id+'?receipt=1',method:'DELETE'}),{status:400});
+ assert.equal(f.calls.length,2);
+});

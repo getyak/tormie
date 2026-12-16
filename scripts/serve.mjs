@@ -13,7 +13,7 @@ const root = fileURLToPath(new URL('../', import.meta.url));
 // Shared desktop resources are also bundled by Mac and cached by the Web worker.
 const webFiles = [
   ...desktopApplicationFiles,
-  'app.js', 'assistant-ui.generated.mjs', 'boot.js', 'brand-shell.css',
+  'assistant-ui.generated.mjs', 'boot.js', 'brand-shell.css',
   'browser-workspace-host.mjs', 'companion-preview.css', 'companion-preview.html', 'companion-preview.js',
   'companion.css', 'companion.js', 'components.css', 'finishing.css',
   'index.html', 'outbox.mjs', 'product-feedback.mjs', 'shell.css',
@@ -30,7 +30,7 @@ for (const name of mapAssetFiles.keys()) routes.set('/vendor/maplibre/' + name, 
 routes.set('/', routes.get('/index.html'));
 routes.set('/design/tokens.css', resolve(root, 'design/tokens.css'));
 routes.set('/design/workspace.css', resolve(root, 'design/workspace.css'));
-for (const name of ['chat', 'layout', 'records', 'composer', 'quiet', 'auth', 'demo', 'motion', 'feedback', 'cards', 'record-work', 'onboarding']) routes.set(`/design/workspace-${name}.css`, resolve(root, `design/workspace-${name}.css`));
+for (const name of ['chat', 'layout', 'records', 'composer', 'quiet', 'auth', 'motion', 'feedback', 'cards', 'record-work', 'onboarding']) routes.set(`/design/workspace-${name}.css`, resolve(root, `design/workspace-${name}.css`));
 routes.set('/companion/', resolve(root, 'apps/web/companion-preview.html'));
 for (const name of ['app-icon', 'idle', 'wave', 'listening', 'thinking', 'saved', 'rest', 'photo', 'scan-seal']) {
   routes.set(`/design/assets/tormie/${name}.png`, resolve(root, `design/assets/tormie/${name}.png`));
@@ -44,12 +44,18 @@ routes.set('/brand/', specimen);
 const mime = { html: 'text/html', js: 'text/javascript', mjs: 'text/javascript', css: 'text/css', png: 'image/png', webp: 'image/webp', woff2: 'font/woff2', txt: 'text/plain' };
 
 // A fixed route table prevents serving repository files or following URL paths on disk.
-export function createPreviewServer({ application = null } = {}) {
-  const server = createServer(async (request, response) => {
+export function createPreviewServer({ application = null, serverFactory = createServer } = {}) {
+  const server = serverFactory(async (request, response) => {
     response.setHeader('Cache-Control', 'no-store');
     response.setHeader('X-Content-Type-Options', 'nosniff');
     response.setHeader('Referrer-Policy', 'no-referrer');
     const pathname = new URL(request.url, 'http://localhost').pathname;
+    if (application?.config.personal_server && pathname === '/brand/') return response.writeHead(404).end();
+    if (pathname === '/pair/' && application?.config.personal_server && request.method === 'GET') {
+      response.setHeader('Content-Type','text/html; charset=utf-8');
+      response.setHeader('Content-Security-Policy', "default-src 'none'; frame-ancestors 'none'; connect-src 'self'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'");
+      return response.end(await readFile(resolve(root, 'apps/web/pair-phone.html')));
+    }
     if (pathname.startsWith('/api/v1/') && application) {
       await application.handle(request, response);
       return;

@@ -179,6 +179,11 @@ export class CardToolRoutes {
       let score = allCards || definition.name === intent ? terms.reduce((count, term) => count + (text.includes(term) ? 1 : 0), 0) : 0;
       // English boosts need word boundaries: an unrelated, encoded or ordinary
       // request must not select a tool whose name only appears inside a word.
+      if(allCards || /\bword frequency\b|词频/u.test(intent)){
+        if(definition.name==='tormie_notes_words' && /\b(word frequency|frequent words|recurring terms|vocabulary|occurrences|mentions)\b|词频|高频词|常用词|提到几次|出现[了过]*多少次/u.test(intent))score+=12;
+        if(definition.name==='tormie_notes_word_cards' && /\b(containing|contain|mentioning|mention)\b|包含|提到|出现在哪/u.test(intent))score+=6;
+        if(definition.name==='tormie_notes_word_links' && /shared words|word links|related notes|关联|相同词|共同词/u.test(intent))score+=6;
+      }
       if(definition.name==='tormie_notes_stats'&&/\b(count|total|stats|how many)\b|统计|多少|总数/u.test(intent))score+=8;
       if(definition.name==='tormie_eval'&&/\b(?:eval\w*|calculat\w*|comput\w*|codes?)\b|统计|计算|代码|算个|算数|算一下|算算/u.test(intent))score+=4;
       // A generic listing request only reaches the note list when it also
@@ -277,6 +282,7 @@ export class CardToolRoutes {
       const frozen = this.snapshot(user, agent);
       result = await this.invokeTool({ user, agent, name: input.name, arguments: input.arguments, frozen, scope: input.scope, key: key(request), approved: saving && input.approved === true,excludedSources:input.excluded_sources??[] });
     }
+    request.assertActive?.();
     json(response, 200, { result }); return true;
   }
 }

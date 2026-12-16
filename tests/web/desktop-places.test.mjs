@@ -104,7 +104,7 @@ test('Web and Mac Notes place browsing and edits share an account and open its o
   await Promise.all([copyFile('apps/macos-prototype/tests/fake-pi.mjs', pi), copyFile('apps/macos-prototype/tests/fixture-vault.mjs', vault)]);
   await Promise.all([chmod(pi, 0o700), chmod(vault, 0o700)]);
   helper = spawn(process.execPath, ['apps/macos-prototype/server.mjs'], {
-    env: { ...process.env, PORT: '0', TORMIE_START_DEMO: '0', TORMIE_PROTO_DATA: join(directory, 'mac'),
+    env: { ...process.env, PORT: '0', TORMIE_PROTO_DATA: join(directory, 'mac'),
       TORMIE_PI_BIN: pi, TORMIE_KEYCHAIN_HELPER: vault, TORMIE_FIXTURE_VAULT: join(directory, 'mac-credentials.json'), TORMIE_SERVICE_URL: origin },
     stdio: ['ignore', 'pipe', 'pipe'],
   });

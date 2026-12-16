@@ -71,7 +71,7 @@ test('Mac notes, exact original photos, saved Chat and queued attachment edits s
   });
   async function startHost(){
     child=spawn(process.execPath,['apps/macos-prototype/server.mjs'],{env:{...process.env,
-      PORT:'0',TORMIE_START_DEMO:'0',TORMIE_SERVICE_URL:origin,TORMIE_PROTO_DATA:data,
+      PORT:'0',TORMIE_SERVICE_URL:origin,TORMIE_PROTO_DATA:data,
       TORMIE_KEYCHAIN_HELPER:vault,TORMIE_FIXTURE_VAULT:join(root,'session.json'),
       TORMIE_PI_BIN:join(root,'unused-pi'),TORMIE_CODEX_BIN:join(root,'unused-codex'),TORMIE_CLAUDE_BIN:join(root,'unused-claude')},
       stdio:['ignore','pipe','ignore'],
@@ -100,6 +100,7 @@ test('Mac notes, exact original photos, saved Chat and queued attachment edits s
   assert.equal(identity.origin,origin);
   assert.equal(identity.userId,user.id);
   assert.equal((await mac.request('shared/conversation')).status,200);
+  assert.equal((await mac.request('shared/conversations/'+conversation.id+'/context')).status,200);
   const conversationQuery='messages?conversation_id='+conversation.id+'&limit=50';
   assert.equal((await mac.request('shared/'+conversationQuery)).status,200);
   const getMedia=(assetID,record,version,size)=>mac.request('account/assets/'+assetID+(size?'/preview':'')+'?'+new URLSearchParams({
@@ -153,8 +154,34 @@ test('Mac notes, exact original photos, saved Chat and queued attachment edits s
   assert.equal(cachedChat.data.messages.at(-1).text,'Synthetic history already delivered');
   await page.getByRole('button',{name:'Chat',exact:true}).first().click();
   await page.getByText('Synthetic history already delivered',{exact:true}).waitFor();
+  const input=page.getByRole('textbox',{name:'Message',exact:true});
+  const offlineWords='Synthetic local send before quitting';
+  await input.fill(offlineWords);
+  await page.getByRole('button',{name:'Send',exact:true}).click({timeout:4500});
+  const waiting=page.locator('[data-pending-message-id]').filter({hasText:offlineWords});
+  await waiting.waitFor({timeout:4500});
+  await page.waitForFunction(()=>document.querySelector('textarea[name=message]')?.matches(':enabled'));
+  const id=await waiting.getAttribute('data-pending-message-id');
+  const silent=async()=>assert.doesNotMatch(await page.locator('.account-conversation').innerText(),
+    /Loading conversation|Showing conversation saved|Couldn’t refresh|Sending…|Waiting to retry|Waiting for connection|Checking delivery|Retry delivery/);
+  await silent();
+  await page.goto('about:blank');
+  await stopHost();
+  mac=await startHost();
+  await until(mac.status,value=>value.status==='signed_in'&&!value.configurationLoading);
+  await page.goto(mac.url);
+  await page.getByRole('button',{name:'Chat',exact:true}).first().click();
+  await waiting.waitFor({timeout:4500});
+  assert.equal(await waiting.getAttribute('data-pending-message-id'),id);
+  await silent();
 
   offline=false;
+  await page.evaluate(()=>window.dispatchEvent(new Event('online')));
+  await page.locator('[data-message-id="'+id+'"]').waitFor({timeout:12000});
+  assert.equal(await page.getByText(offlineWords,{exact:true}).count(),1);
+  const synced=await (await service(conversationQuery)).json();
+  assert.deepEqual(synced.messages.filter(m=>m.text===offlineWords).map(m=>m.id),[id]);
+  await silent();
   app.store.updateRecord(user.id,imageNote.id,{text:'Synthetic peer edit picked up by timer',expected_version:1},'peer-change');
   const changed=await until(()=>app.store.getRecord(user.id,editedNote.id).record,value=>value.version===2);
   assert.equal(changed.text,updatedText);

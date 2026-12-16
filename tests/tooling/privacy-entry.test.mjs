@@ -18,7 +18,7 @@ test('shipping Web entry serves the complete settings privacy import graph',asyn
 test('shipping Mac entry serves the complete settings privacy import graph',async t=>{
  const directory=mkdtempSync(join(tmpdir(),'tormie-private-entry-'));
  const fakeVault=join(directory,'vault');copyFileSync(new URL('../../apps/macos-prototype/tests/fixture-vault.mjs',import.meta.url),fakeVault);chmodSync(fakeVault,0o700);
- const child=spawn(process.execPath,['apps/macos-prototype/server.mjs'],{env:{...process.env,PORT:'0',TORMIE_START_DEMO:'0',TORMIE_PROTO_DATA:join(directory,'data'),TORMIE_PI_BIN:join(directory,'absent-pi'),TORMIE_KEYCHAIN_HELPER:fakeVault,TORMIE_FIXTURE_VAULT:join(directory,'synthetic-session.json'),TORMIE_SERVICE_URL:'http://127.0.0.1:1'},stdio:['ignore','pipe','pipe']});
+ const child=spawn(process.execPath,['apps/macos-prototype/server.mjs'],{env:{...process.env,PORT:'0',TORMIE_PROTO_DATA:join(directory,'data'),TORMIE_PI_BIN:join(directory,'absent-pi'),TORMIE_KEYCHAIN_HELPER:fakeVault,TORMIE_FIXTURE_VAULT:join(directory,'synthetic-session.json'),TORMIE_SERVICE_URL:'http://127.0.0.1:1'},stdio:['ignore','pipe','pipe']});
  t.after(async()=>{child.kill('SIGTERM');await Promise.race([once(child,'exit'),new Promise(r=>setTimeout(r,2000))]);rmSync(directory,{recursive:true,force:true});});
  const origin=await new Promise((resolve,reject)=>{let text='';child.stdout.on('data',chunk=>{text+=chunk;if(text.includes('\n')){try{resolve(JSON.parse(text.split('\n')[0]).url);}catch(error){reject(error);}}});child.once('exit',()=>reject(new Error('Synthetic Mac entry stopped')));});
  const entry=await fetch(origin);const cookie=entry.headers.get('set-cookie').split(';')[0];await graph(origin,cookie);

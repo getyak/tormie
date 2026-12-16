@@ -123,7 +123,7 @@ export function calendarPartialAnswer({store,user,analysis,cited}){
   return {sources,receipt,text:[notice,...entries].join('\n\n')};
 }
 
-async function bestPassage(text, terms, checkpoint) {
+async function bestPassage(text, terms, checkpoint, focus) {
   if(!text.trim())return null;
   const points=[...text];
   let best;
@@ -137,15 +137,22 @@ async function bestPassage(text, terms, checkpoint) {
       if(normalized.includes(term))score+=Math.min(term.length,12);
       else if(term.length>=7 && hasSpellingMatch(quote,term))score+=Math.min(term.length,12)/2;
     }
-    if(quote.trim() && (!best || score>best.score))best={start,end,quote,score};
+    // A generated overview question adds common words like "source" and
+    // "summarize". Rank passages containing the original search terms first.
+    const hits=focus.reduce((count,term)=>count+Number(normalized.includes(term)),0);
+    if(quote.trim() && (!best || hits>best.hits || hits===best.hits && score>best.score))
+      best={start,end,quote,score,hits};
     if(end===points.length)break;
   }
   return best;
 }
 
-export async function extractScopedPassages({store,user,plan,question,query,budget,measure,authorize,signal}) {
+export async function extractScopedPassages({store,user,plan,question,query,prioritizeQuery=false,budget,measure,authorize,signal}) {
   const {selection,tools}=plan;
-  const terms=[...new Set([...noteFilterTerms(question),...noteFilterTerms(query)])];
+  const queryTerms=noteFilterTerms(query);
+  const terms=[...new Set([...noteFilterTerms(question),...queryTerms])];
+  const focus=prioritizeQuery?queryTerms:[];
+  const byRelevance=(a,b)=>b.hits-a.hits||b.score-a.score;
   const candidates=[];
   let scanned=0,batches=0,failedBatches=0;
   const checkpoint=async()=>{
@@ -174,19 +181,19 @@ export async function extractScopedPassages({store,user,plan,question,query,budg
 
       checkpointBytes+=textBytes;scanned++;
       for(const layer of card.layers){
-        const passage=await bestPassage(layer.text,terms,checkpoint);
+        const passage=await bestPassage(layer.text,terms,checkpoint,focus);
         if(!passage)continue;
-        const {start,end,quote,score}=passage;
+        const {start,end,quote,score,hits}=passage;
         batch.push({ref:{...ref,coordinate:layer.coordinate,range_codepoints:[start,end]},
-          row:[ref.record_id,ref.version,layer.coordinate,card.capturedAt,start,quote],score});
+          row:[ref.record_id,ref.version,layer.coordinate,card.capturedAt,start,quote],score,hits});
       }
     }
-    batch.sort((left,right)=>right.score-left.score);
+    batch.sort(byRelevance);
     candidates.push(...(selection.total<=PAGE_SIZE?batch:batch.slice(0,4)).map((item,rank)=>({...item,rank})));
     if(failed)failedBatches++;
     await yieldToService(undefined,{signal});
   }
-  candidates.sort((left,right)=>right.score-left.score||left.rank-right.rank);
+  candidates.sort((left,right)=>byRelevance(left,right)||left.rank-right.rank);
   const rows=[],inspected=[];
   for(const candidate of candidates){
     rows.push(candidate.row);

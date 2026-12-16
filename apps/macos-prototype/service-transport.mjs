@@ -9,6 +9,10 @@ export class ServiceError extends Error {
 }
 
 const knownCauses = {
+  research_scope_changed:'Start a new Notes search for the changed filters.',
+  invalid_note_research_scope:'Check your Notes search and filters, then try again.',
+  invalid_note_research_session:'Open a new research conversation from Notes.',
+  card_tool_denied:'Allow Tormie to search and read your notes in Agent settings.',
   ai_consent_required: 'AI processing is off. Review AI processing in Settings > Privacy & account before requesting a reply.',
   voice_consent_required: 'Audio transcription is off. Review audio transcription in Settings > Privacy & account.',
   privacy_request_expired: 'Processing permissions changed after this request. Review the message and send it again explicitly.',
@@ -37,17 +41,35 @@ export function serviceOrigin(value) {
   return url.origin;
 }
 
-export function serviceRequest(origin, path, { method = 'GET', body, token, owner, receipt, signal, binary = false, streaming = false, range, ifNoneMatch, chatTools = false, filename, contentType, sha256, timeout } = {}) {
+export function serviceRequest(origin,path,options={}){
+  // Race a stalled socket only for these idempotent authorization checks.
+  // The lease check uses POST but cannot dispatch tools. Never race /call.
+  const privacy=path==='privacy'&&(options.method??'GET')==='GET'&&options.body===undefined;
+  const lease=options.method==='POST'&&/^agent-hosts\/[0-9a-f-]+\/chats\/[0-9a-f-]+\/tools\/check$/.test(path)
+    && typeof options.body?.lease_id==='string'&&typeof options.body?.runtime_id==='string'
+    && Object.keys(options.body).length===2;
+  if(!(privacy||lease)||!options.owner||!options.token)return requestOnce(origin,path,options);
+  const stop=new AbortController();
+  const signal=options.signal?AbortSignal.any([options.signal,stop.signal]):stop.signal;
+  const read=fresh=>requestOnce(origin,path,{...options,signal},fresh);
+  let timer;
+  const backup=new Promise((resolve,reject)=>{
+    timer=setTimeout(()=>read(true).then(resolve,reject),lease?650:1250);
+  });
+  return Promise.race([read(false),backup]).finally(()=>{clearTimeout(timer);stop.abort();});
+}
+
+function requestOnce(origin, path, { method = 'GET', body, token, owner, receipt, signal, binary = false, streaming = false, events = false, range, ifNoneMatch, chatTools = false, filename, contentType, sha256, timeout } = {}, fresh=false) {
   if (!/^[a-z][a-z0-9_/-]*(?:\?[^#]*)?$/i.test(path)) return Promise.reject(new Error('Invalid service path.'));
   const url = new URL('/api/v1/' + path, serviceOrigin(origin));
   const raw = Buffer.isBuffer(body) || body instanceof Uint8Array;
   const bytes = body === undefined ? null : raw ? Buffer.from(body) : Buffer.from(JSON.stringify(body));
   if (bytes?.length > 32 * 1024 * 1024) return Promise.reject(new ServiceError(413, 'too_large', 'Choose an original file up to 32 MB.'));
   return new Promise((resolve, reject) => {
-    const headers = { Accept: binary ? '*/*' : 'application/json', 'X-Tormie-Client': 'macos' };
+    const headers = { Accept: events ? 'text/event-stream' : binary ? '*/*' : 'application/json', 'X-Tormie-Client': 'macos' };
     // Compressed transfers cut large note pages by about four times on slow links.
     // Streamed originals keep their exact bytes and ranges, so they are never negotiated.
-    if (!streaming) headers['Accept-Encoding'] = 'gzip, deflate, br';
+    if (!streaming) headers['Accept-Encoding'] = events ? 'gzip' : 'gzip, deflate, br';
     if (bytes) { headers['Content-Type'] = raw ? (contentType || 'application/octet-stream') : 'application/json'; headers['Content-Length'] = bytes.length; }
     if (raw && filename !== undefined) headers['X-Filename'] = filename;
     if (raw && sha256 !== undefined) headers['X-Content-SHA256'] = sha256;
@@ -58,7 +80,29 @@ export function serviceRequest(origin, path, { method = 'GET', body, token, owne
     if (ifNoneMatch && /^\"[a-f0-9]{64}\"$/i.test(ifNoneMatch)) headers['If-None-Match'] = ifNoneMatch;
     if (chatTools === true) headers['X-Tormie-Chat-Tools'] = '1';
     const transport = url.protocol === 'https:' ? https : http;
-    const request = transport.request(url, { method, headers, signal }, response => {
+    const request = transport.request(url, { method, headers, signal, ...(fresh?{agent:false}:{}) }, response => {
+      if(events && response.statusCode===200){
+        if(!/^text\/event-stream(?:;|$)/i.test(response.headers['content-type']||'')){
+          response.destroy();
+          reject(new ServiceError(502,'invalid_response','Expected a reply stream.'));
+          return;
+        }
+        response.on('error',()=>{});
+        const encoding=String(response.headers['content-encoding']||'identity').trim().toLowerCase();
+        if(encoding==='identity'){resolve({stream:response});return;}
+        if(encoding!=='gzip'){
+          response.destroy();
+          reject(new ServiceError(502,'invalid_response','Unexpected reply encoding.'));
+          return;
+        }
+        const stream=zlib.createGunzip();
+        stream.on('error',()=>{});
+        response.on('error',error=>stream.destroy(error));
+        stream.once('close',()=>response.destroy());
+        response.pipe(stream);
+        resolve({stream});
+        return;
+      }
       if(binary&&streaming&&[200,206,...(ifNoneMatch?[304]:[])].includes(response.statusCode)){
         response.pause();response.on('error',()=>{});
         const safe=Object.fromEntries(['content-type','content-length','content-range','accept-ranges','etag'].filter(name=>response.headers[name]!==undefined).map(name=>[name,response.headers[name]]));

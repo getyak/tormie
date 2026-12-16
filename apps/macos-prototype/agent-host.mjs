@@ -8,6 +8,15 @@ const chatFailures=new Map([
   ['access_failed','The Mac could not reach the access service.'],
   ['session_failed','The Mac could not start the Agent session. Check its setup.'],
   ['protocol_invalid','The Agent returned an unreadable reply.'],
+  ['model_auth','The model rejected the Mac Agent’s credentials. Check the selected provider on the Mac.'],
+  ['model_busy','The selected model is rate limited or out of quota. Check its usage on the Mac.'],
+  ['context_limit','The conversation exceeded the available context. Narrow the request or start a new conversation.'],
+  ['tool_delivery_failed','The Agent did not load its selected tools. Check its setup on the Mac.'],
+  ['source_changed','A source no longer matches the requested version. Refresh the note and try again.'],
+  ['tool_failed','A tool could not confirm its result. Check its status before retrying.'],
+  ['evidence_missing','The Agent did not verify the requested notes. Try a more specific note search.'],
+  ['reply_too_large','The reply was too long to deliver. Ask for a shorter summary.'],
+  ['agent_timeout','The Agent stopped making progress. Check the Mac connection before trying again.'],
   ['agent_failed','The Mac Agent stopped before completing its reply.'],
 ]);
 const active=new Set(['queued','starting','running','cancel_requested','awaiting_approval','waiting_for_agent']);
@@ -20,8 +29,8 @@ const settingsFor=agent=>({schema_version:1,prompt:boundedText(safeSettingsText(
 
 /** Outbound, account-bound adapter. Its native credential never enters Pi. */
 export class AgentHost {
-  constructor({account,getStore,getHost,getHarnesses,admit,admitChat,cancel,onSettingsApplied,remoteReady,flushOutcomes,now=()=>Date.now(),pollMs=2000}) {
-    Object.assign(this,{account,getStore,getHost,getHarnesses,admit,admitChat,cancel,onSettingsApplied,remoteReady,flushOutcomes,now,pollMs});
+  constructor({account,getStore,getHost,getHarnesses,admit,admitChat,cancel,onSettingsApplied,remoteReady,flushOutcomes,resumeReview,now=()=>Date.now(),pollMs=2000}) {
+    Object.assign(this,{account,getStore,getHost,getHarnesses,admit,admitChat,cancel,onSettingsApplied,remoteReady,flushOutcomes,resumeReview,now,pollMs});
     this.registered=null;this.lastHeartbeat=0;this.fingerprint='';this.busy=false;this.closed=false;
   }
   current(store,epoch){return !this.closed&&this.account.status==='signed_in'&&this.account.store===store&&this.account.current(epoch,store);}
@@ -121,7 +130,21 @@ export class AgentHost {
           store.save();
         }
         if(!receipt.result)continue;
-        try{await request('/'+hostID+'/'+(receipt.transport==='chat'?'chats':'tasks')+'/'+taskID+'/result',receipt.result);}
+        try{
+          // Keep the terminal model receipt stable across reconnects. Only the
+          // signed-in original Mac can reclaim an undispatched, approved call.
+          const remote=run?.remoteChat;
+          const recover=this.resumeReview&&remote?.review_recovery&&remote.host_id===hostID&&remote.runtime_id&&
+            ['failed','uncertain'].includes(receipt.result.status);
+          const reply=await request('/'+hostID+'/'+(receipt.transport==='chat'?'chats':'tasks')+'/'+taskID+'/result',
+            recover?{...receipt.result,review_runtime:remote.runtime_id}:receipt.result);
+          if(!this.current(store,epoch))return;
+          if(recover&&reply?.task?.status==='suspended'&&reply.task.id===taskID){
+            receipt.parked=true;store.save();
+            if(reply.task.resume)await this.resumeReview(store,epoch,run,reply.task.resume);
+            continue;
+          }
+        }
         catch(error){
           if(receipt.transport==='chat'||!['task_outcome_closed','task_outcome_expired'].includes(error.code))throw error;
           const remote=await this.account.signedInRequest('agent-delegations/'+taskID,{},epoch);
@@ -132,7 +155,7 @@ export class AgentHost {
         receipt.acknowledged=true;store.save();
       }
       if(await this.settings(store,epoch,hostID,request)||!this.current(store,epoch))return;
-      if(!agents.some(agent=>agent.enabled&&agent.ready)||store.data.runs.some(run=>run.profile?.kind!=='tormie'&&active.has(run.status)&&!suspended(run))||Object.values(store.data.agentTaskReceipts).some(receipt=>!receipt.acknowledged&&!suspended(store.data.runs.find(run=>run.id===receipt.runId))))return;
+      if(!agents.some(agent=>agent.enabled&&agent.ready)||store.data.runs.some(run=>run.profile?.kind!=='tormie'&&active.has(run.status)&&!suspended(run))||Object.values(store.data.agentTaskReceipts).some(receipt=>!receipt.acknowledged&&!receipt.parked&&!suspended(store.data.runs.find(run=>run.id===receipt.runId))))return;
       let task,transport='delegation';
       if(agents.some(agent=>agent.kind==='pi'&&agent.enabled&&agent.ready))({task}=await request('/'+hostID+'/claim'));
       if(!this.current(store,epoch))return;

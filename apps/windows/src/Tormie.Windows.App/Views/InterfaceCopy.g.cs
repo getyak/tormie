@@ -62,7 +62,7 @@ public sealed class InterfaceCopy
     public string AuthContinue => new string[] { "Continue with email","使用邮箱登录","使用電子郵件登入","メールで続ける" }[column];
     public string AuthWelcome => new string[] { "Welcome to Tormie","欢迎使用 Tormie","歡迎使用 Tormie","Tormie へようこそ" }[column];
     public string AuthDescription => new string[] { "Sign in to keep your notes, photos, and voice memos together across devices.","登录后，在不同设备上查看你的笔记、照片和录音。","登入後，在不同裝置上查看你的筆記、照片與錄音。","ログインすると、どの端末からでもノート、写真、音声メモを確認できます。" }[column];
-    public string AuthDemo => new string[] { "Explore an example workspace","体验示例工作空间","探索範例工作區","サンプルを試す" }[column];
+    public string AuthLocalArchive => new string[] { "Open earlier local workspace","打开以前的本地工作区","打開先前的本機工作區","以前のローカルワークスペースを開く" }[column];
     public string AuthRetry => new string[] { "Try again","重试","再試一次","再試行" }[column];
     public string AuthInvalid => new string[] { "Check your details, then try again.","请检查登录信息后重试。","請確認登入資訊後再試一次。","入力内容を確認して、もう一度お試しください。" }[column];
     public string AuthCancelLogin => new string[] { "Cancel sign-in","取消登录","取消登入","ログインをキャンセル" }[column];

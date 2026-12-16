@@ -10,9 +10,16 @@ import { clearLibraryBrowseCache, hasLibraryBrowseCache } from './library-browse
 const normalizedEmail = value => typeof value === 'string' ? value.trim().toLowerCase() : '';
 const equalIdentity = (a, b) => a?.id === b?.id && normalizedEmail(a?.email) && normalizedEmail(a?.email) === normalizedEmail(b?.email);
 const failure = (message, status = 400) => Object.assign(new Error(message), { status });
-const offlineCapabilityNames = ['desktop_application','shared_library','image_previews','exact_record_versions','record_version_pages','note_attachment_edits','note_image_removal','note_capture_place_edits','conversation_context_management','focused_card_discussions','shared_agent_conversation','typed_replies'];
+const offlineCapabilityNames = ['desktop_application','shared_library','library_pages','library_collections','note_words','image_previews','exact_record_versions','record_version_pages','note_attachment_edits','note_image_removal','note_capture_place_edits','conversation_context_management','focused_card_discussions','shared_agent_conversation','typed_replies'];
 function durableCapabilities(configuration) {
-  return Object.fromEntries(offlineCapabilityNames.filter(key => configuration?.capabilities?.[key] === true).map(key => [key,true]));
+  const caps = configuration?.capabilities || {};
+  const offline = Object.fromEntries(offlineCapabilityNames.filter(key => caps[key] === true).map(key => [key,true]));
+  // Preserve the service's send contract on restart, including AI explicitly
+  // disabled. These describe supported features, never the owner's consent.
+  for (const name of ['ai','privacy_consent','continuous_chat','note_create_review','calendar_note_search','dsh_interactions']) {
+    if (typeof caps[name] === 'boolean') offline[name] = caps[name];
+  }
+  return offline;
 }
 const hash = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const validUUID = value => typeof value === 'string' && /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(value);
@@ -58,28 +65,31 @@ export function mergeRemoteRecord(store, remote, seq = null, {authoritative=fals
 }
 
 export class AccountSync {
-  constructor({ directory, activate, changed, checked = async () => {}, removed = async () => {}, vault, origin, request, startDemo = false }) {
+  constructor({ directory, activate, changed, checked = async () => {}, removed = async () => {}, vault, origin, request }) {
     this.directory = directory; this.activate = activate; this.changed = changed; this.checked = checked; this.removed = removed; this.origin = serviceOrigin(origin || process.env.TORMIE_SERVICE_URL || defaultServiceOrigin);
     this.request = request || serviceRequest; this.vault = vault || new SessionVault(process.env.TORMIE_KEYCHAIN_HELPER, this.origin, {namespace:process.env.TORMIE_SESSION_NAMESPACE});
-    this.settingsPath = join(directory, 'account-state.json'); this.settings = existsSync(this.settingsPath) ? JSON.parse(readFileSync(this.settingsPath, 'utf8')) : { mode: startDemo ? 'demo' : 'signed_out', requiresSignIn: false };
+    this.settingsPath = join(directory, 'account-state.json'); this.settings = existsSync(this.settingsPath) ? JSON.parse(readFileSync(this.settingsPath, 'utf8')) : { mode: 'signed_out', requiresSignIn: false };
     this.epoch = 0; this.session = null; this.store = null; this.controller = new AbortController(); this.vaultQueue = Promise.resolve();
-    this.providers = {}; this.configurationLoading = true; this.status = this.settings.mode === 'demo' ? 'demo' : 'restoring'; this.syncStatus = 'idle'; this.error = null; this.oauthAttempt = null;
+    this.providers = {}; this.configurationLoading = true; this.status = 'restoring'; this.syncStatus = 'idle'; this.error = null; this.oauthAttempt = null;
   }
   saveSettings() { mkdirSync(this.directory, { recursive: true, mode: 0o700 }); writeFileSync(this.settingsPath, JSON.stringify(this.settings), { mode: 0o600 }); }
-  get workspaceKey() { return this.status === 'demo' ? 'demo' : this.session && this.store ? 'account:' + createHash('sha256').update(this.origin + '\n' + this.session.user.id).digest('hex').slice(0, 32) : 'signed-out'; }
+  // Keep the old owner key so saved drafts and receipts remain isolated.
+  get hasLocalArchive() { return existsSync(join(this.directory, 'workspace.json')); }
+  get workspaceKey() { return this.status === 'local_archive' ? 'demo' : this.session && this.store ? 'account:' + createHash('sha256').update(this.origin + '\n' + this.session.user.id).digest('hex').slice(0, 32) : 'signed-out'; }
   get syncing() { return this.syncFlight?.epoch === this.epoch; }
   public() {
     const capabilities = this.configuration ? this.configuration.capabilities || {}
       : { ...(hasLibraryBrowseCache(this.store) ? { desktop_application: true, shared_library: true } : {}),
         ...this.store?.data.offlineCapabilities };
-    return { origin: this.origin, user: this.session?.user || null, userId: this.session?.user.id || null, id: this.session?.user.id || null, configuration: this.configuration || null, capabilities, status: this.status, workspaceKey: this.workspaceKey, generation: this.epoch, email: this.session?.user.email || null, lastEmail: this.settings.lastEmail || '', providers: this.providers, restoreBlocked:this.restoreBlocked===true, configurationLoading: this.configurationLoading,
+    return { hasLocalArchive: this.status === 'signed_out' && this.hasLocalArchive, origin: this.origin, user: this.session?.user || null, userId: this.session?.user.id || null, id: this.session?.user.id || null, configuration: this.configuration || null, capabilities, status: this.status, workspaceKey: this.workspaceKey, generation: this.epoch, email: this.session?.user.email || null, lastEmail: this.settings.lastEmail || '', providers: this.providers, restoreBlocked:this.restoreBlocked===true, configurationLoading: this.configurationLoading,
     syncStatus: this.syncStatus, error: this.error, total: this.store?.data.cloudSync?.total || 0, loaded: this.store?.data.records.length || 0,
     pendingUploads: this.store?.data.outbox?.filter(item => item.status !== 'conflict').length || 0, needsReview: this.store?.data.outbox?.filter(item => item.status === 'conflict').length || 0, lastSyncedAt: this.store?.data.cloudSync?.lastSyncedAt || null };
   }
   notify() { this.changed(); }
   current(epoch, store = this.store) { return this.epoch === epoch && (!store || store === this.store); }
-  async discover() {
-    this.configurationLoading = true; this.notify();
+  async discover({ background = false } = {}) {
+    this.configurationLoading = true;
+    if (!background) this.notify();
     try {
       const result = await this.request(this.origin, 'config');
       this.configuration = result;
@@ -91,8 +101,8 @@ export class AccountSync {
         }
       }
     }
-    catch { this.error = 'Couldn’t connect to Tormie. Check your connection and try again.'; }
-    finally { this.configurationLoading = false; this.notify(); }
+    catch { if (!background) this.error = 'Couldn’t connect to Tormie. Check your connection and try again.'; }
+    finally { this.configurationLoading = false; if (!background || this.configuration) this.notify(); }
   }
   async vaultAction(action, value, epoch) {
     const operation = this.vaultQueue.then(() => this.epoch === epoch ? this.vault[action](value) : null);
@@ -102,12 +112,16 @@ export class AccountSync {
     this.restoreBlocked=false;this.epoch++; this.controller.abort(); this.controller = new AbortController(); this.oauthAttempt = null;
     clearLibraryBrowseCache(this.store);
     this.status = status; this.session = null; this.store = null; this.error = null; this.syncStatus = 'idle';
-    this.settings.mode = status === 'demo' ? 'demo' : 'signed_out'; this.settings.requiresSignIn = true; this.saveSettings();
+    this.settings.mode = 'signed_out'; this.settings.requiresSignIn = true; this.saveSettings();
     const epoch = this.epoch; await this.activate(null, epoch); if (epoch === this.epoch) this.notify(); return epoch;
   }
   async start() {
     void this.discover();
-    if (this.settings.mode === 'demo') { await this.demo(); return; }
+    if (['local_archive', 'demo'].includes(this.settings.mode) && this.hasLocalArchive) {
+      // A damaged archive cannot block the sign-in screen.
+      await this.openLocalArchive().catch(() => {});
+      return;
+    }
     if (this.settings.mode !== 'account' || this.settings.requiresSignIn) { this.status = 'signed_out'; this.notify(); return; }
     const epoch = this.epoch;
     try {
@@ -137,7 +151,7 @@ export class AccountSync {
     if (persistSession) await this.vaultAction('save', session, epoch); if (!this.current(epoch)) return;
     const cacheKey = createHash('sha256').update(this.origin + '\n' + session.user.id).digest('hex');
     const directory = join(this.directory, 'accounts', cacheKey); mkdirSync(directory, { recursive: true, mode: 0o700 });
-    const store = new LocalStore(directory, { seed: false, owner: { origin: this.origin, id: session.user.id, email: session.user.email } });
+    const store = new LocalStore(directory, { owner: { origin: this.origin, id: session.user.id, email: session.user.email } });
     store.data.owner = { origin: this.origin, id: session.user.id, email: session.user.email };
     store.data.cloudSync ||= { cursor: '0', total: 0, ready: false }; store.data.outbox ||= [];
     if(this.configuration)store.data.offlineCapabilities=durableCapabilities(this.configuration);
@@ -184,9 +198,24 @@ export class AccountSync {
     if (old) void this.request(this.origin, 'auth/logout', { method: 'POST', body: {}, token: old.token, owner: old.user.id }).catch(() => {});
     if (!this.current(epoch)) throw failure('The workspace changed before sign-out finished.', 409);
   }
-  async demo() {
+  async openLocalArchive() {
+    if (!this.hasLocalArchive || !(this.status === 'signed_out' || (this.status === 'restoring' && ['local_archive','demo'].includes(this.settings.mode)))) throw failure('No earlier local workspace is available.', 404);
     const epoch = await this.begin('restoring'); if (!this.current(epoch)) throw failure('The workspace changed.', 409);
-    this.settings.mode = 'demo'; this.saveSettings(); await this.activate('demo', epoch); if (!this.current(epoch)) throw failure('The workspace changed.', 409); this.status = 'demo'; this.notify();
+    try {
+      await this.activate('local_archive', epoch);
+      if (!this.current(epoch)) throw failure('The workspace changed.', 409);
+      this.settings.mode = 'local_archive';
+      this.saveSettings();
+      this.status = 'local_archive';
+      this.notify();
+    } catch (error) {
+      if (this.current(epoch)) {
+        this.status = 'signed_out';
+        this.error = 'The earlier workspace could not be opened. Its files are kept.';
+        this.notify();
+      }
+      throw error;
+    }
   }
   async verifySession(epoch = this.epoch, force = false) {
     const session = this.session;
@@ -315,6 +344,12 @@ export class AccountSync {
         const changed = this.syncStatus !== 'synced' || this.error !== null;
         this.syncStatus = 'synced'; this.error = null;
         if (changed) this.notify();
+        // A failed startup config read must not hide Spaces until the next launch.
+        // Retry only after a successful sync and keep a failing endpoint off the hot poll path.
+        if (!this.configuration && !this.configurationLoading && Date.now() >= (this.nextDiscoveryAt ?? 0)) {
+          this.nextDiscoveryAt = Date.now() + 30000;
+          void this.discover({ background: true });
+        }
         // Account capability freshness has its own bounded read path. It must
         // not depend on broadcasting an unchanged record workspace.
         await this.checked(store, epoch);
@@ -355,11 +390,11 @@ export class AccountSync {
     if (historical.length) current.versions.push(...historical.map(note => normalizeRecord(note)));
     if (incoming.length || historical.length) this.persist(store);
   }
-  queueCapture(record, source = 'macos', organizeInLibrary = false, { deferSync = false } = {}) {
+  queueCapture(record, source = 'macos', organizeInLibrary = false, { deferSync = false, taskCapture } = {}) {
     if (!this.store || !this.session) return;
     record.cloud = true; record.syncState = 'pending';
     const captureContext=record.meta?.capture_context;
-    const payload = { id: record.id, text: record.text, kind: 'text', captured_at: record.createdAt, tags: record.tags || [], assets: [], meta: { source, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone, ...(captureContext?{capture_context:captureContext}:{}) } };
+    const payload = { id: record.id, text: record.text, ...(taskCapture ? { task_capture:taskCapture } : {}), kind: 'text', captured_at: record.createdAt, tags: record.tags || [], assets: [], meta: { source, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone, ...(captureContext?{capture_context:captureContext}:{}) } };
     this.store.data.outbox.push({ id: randomUUID(), kind: 'create', recordId: record.id, receipt: 'mac-create-' + record.id, payload, status: 'pending', ...(organizeInLibrary ? { organizeInLibrary:true } : {}) });
     this.store.save();
     if (!deferSync) { this.notify(); void this.synchronize(); }

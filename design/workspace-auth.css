@@ -66,7 +66,6 @@
 .auth-provider-only .provider-button.solid-button { background: var(--tormie-action); color: #fff; }
 .auth-service-feedback { padding: 14px; border-radius: 10px; background: #f7f3f1; }
 .auth-service-feedback #retryBoot { display: block; width: 100%; margin-top: 16px; }
-.auth-screen .auth-card .auth-scope { margin: 24px 0 0; color: var(--tormie-muted); font-size: 12px; line-height: 1.65; text-align: center; }
 @keyframes auth-feedback-in { from { opacity: 0; transform: translateY(-3px); } to { opacity: 1; transform: translateY(0); } }
 @media (max-width: 480px) {
   .auth-screen .auth-card { width: min(380px, calc(100% - 40px)); margin-top: 28px; margin-bottom: max(28px, env(safe-area-inset-bottom)); }

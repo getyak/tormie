@@ -1,3 +1,5 @@
+import {searchBinding} from './notes-research.mjs';
+import {RunEvents} from './run-events.mjs';
 import { recordTextLayer } from './record-text.mjs';
 import {CapabilityLibrary} from './capability-library.mjs';
 import {capabilityRoute} from './capability-routes.mjs';
@@ -8,8 +10,10 @@ import {clientAddress} from './client-address.mjs';
 import {RemoteAgentTools} from './remote-agent-tools.mjs';
 import {replyExcerpt} from '../apps/web/reply-excerpt.mjs';
 import { NativeLinkTickets } from './native-link.mjs';
+import { phonePairing } from './phone-pairing.mjs';
 import { CliDeviceLogin } from './cli-device.mjs';
 import { FeedbackService } from './feedback/service.mjs';
+import { stamped, timelineDelta } from './chat-timeline.mjs';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { mkdir, readFile, writeFile, unlink } from 'node:fs/promises';
 import {renameSync} from 'node:fs';
@@ -90,6 +94,9 @@ const key = request => request.headers['idempotency-key'] || null;
 export function createApplication({ config = configuration(), store = null, fetchImpl = fetch, ...options } = {}) {
   const apiOrigin = config.public_url ? new URL(config.public_url).origin : null;
   const webOrigin = config.web_url ? new URL(config.web_url) : null;
+  if (config.personal_server && (!apiOrigin?.startsWith('https://') || config.public_url !== apiOrigin || webOrigin || config.shared_service_url)) {
+    throw new Error('A personal server requires one exact HTTPS origin.');
+  }
   const releaseInstance = acquireInstance(config.directory);
   const ownsStore = store == null;
   let connections;
@@ -127,6 +134,7 @@ function assembleApplication({
   const cliDevices = new CliDeviceLogin(store);
   const onboarding = new OnboardingStore(store);
   const cardTools = new CardToolRoutes({ store, agents, defaultTormieAccess: config.default_tormie_note_access !== false });
+  library.words = cardTools.executor;
   const conversationTools=new ConversationTools(store,agents);
   const capabilities = new CapabilityLibrary({store,agents,connections,cardTools,conversationTools});
   capabilities.linkImport=createLinkImport({config,fetchImpl,skills:capabilities.skills,previewMCP:url=>connections.previewTools(url)});
@@ -143,6 +151,7 @@ function assembleApplication({
   const webTools = new WebSearchTools({config,fetchImpl});
   const spaces = agents.spaces;
   const imagePreviews = new ImagePreviewService(store, { heifConvertPath: config.heif_convert_path });
+  store.runEvents = new RunEvents();
   runs ||= new RunService({ store, config, fetchImpl, spaces, agents, onboarding, connections, cardTools, conversationTools, agentTools, webTools, capabilities, imagePreviews });
   agentTools.setRuns(runs);
   runs.connectionManagement=connectionManagement;
@@ -167,6 +176,7 @@ function assembleApplication({
     workspace.conversationEvidence = conversationTools.evidence;
     workspace.onHeartbeatChange = (user, agent, file) => tasks.reconcileWorkspaceHeartbeat(user, agent, file);
   }
+  const phone = config.personal_server ? phonePairing(store, apiOrigin, { pin: config.local_certificate_pin }) : null;
   const discoverSharedSignIn = !config.public_url && config.shared_service_url ? sharedSignIn(config.shared_service_url, fetchImpl) : null;
   // Warm only the public configuration while the local preview starts.
   if (discoverSharedSignIn) void discoverSharedSignIn();
@@ -208,6 +218,7 @@ function assembleApplication({
   const trashCleanup=new TrashCleanupService(store);
   try {
     if (startBackgroundWork) {
+      store.words.start();
       library.start(); panels.start(); trashCleanup.start(); runs.start(); tasks.start(); voiceJobs.start(); agentTools.start(); remoteChat.start();
     }
   } catch (error) {
@@ -260,6 +271,8 @@ function assembleApplication({
   privacy.onRevoke = (user, { ai, voice, modelChanged }) => {
     if(modelChanged && !ai) runs.cancelActiveForOwner(user);
     if (ai) {
+      tasks.inbox.revoke(user);
+      store.proactive.clear(user);
       setupSuggestions.revoke(user);
       panels.revoke(user);
       library.setSettings(user, { enabled:false });
@@ -282,6 +295,10 @@ function assembleApplication({
   const memoryItemsView = (session, items) => session.kind==='api' ?
     items.filter(item=>!hasExcludedSource(session.user_id,[item.sources||[]])) : items;
   const provenanceView=(session,value)=>{
+    if(session.kind==='session' && value?.role==='assistant'){
+      const spaces=library.pages.attachments(session.user_id,value.id);
+      if(spaces.length)return {...value,spaces};
+    }
     if(value?.reply_to_message_id && session.kind==='session'){
       let quoted=store.db.prepare('SELECT role,text FROM messages WHERE user_id=? AND conversation_id=? AND id=?')
         .get(session.user_id,value.conversation_id,value.reply_to_message_id) || agents.contexts.hiddenFeedback(session.user_id,value.reply_to_message_id);
@@ -295,7 +312,10 @@ function assembleApplication({
       if(quoted){
         const author=quoted.role==='user'?'You':store.db.prepare('SELECT name FROM message_agent_authors WHERE user_id=? AND message_id=?')
           .get(session.user_id,value.reply_to_message_id)?.name||'Tormie';
-        return {...value,reply_to:{message_id:value.reply_to_message_id,role:quoted.role,author,quote:replyExcerpt(quoted.text)}};
+        const selected=store.db.prepare("SELECT json_extract(evidence,'$.reply_space_id') id FROM message_replies WHERE user_id=? AND message_id=?").get(session.user_id,value.id);
+        const space=selected?.id && library.pages.attachments(session.user_id,value.reply_to_message_id).find(item=>item.id===selected.id);
+        return {...value,reply_to:{message_id:value.reply_to_message_id,role:quoted.role,author,
+          ...(space?{space_id:space.id}:{}),quote:space?'Space · '+space.title:replyExcerpt(quoted.text)}};
       }
     }
     if(session.kind!=='api'||!value)return value;
@@ -334,6 +354,8 @@ function assembleApplication({
   }):items;
   const taskView=(session,task)=>{
     if(session.kind!=='api')return task;
+    if(task.trigger==='space.monthly'&&!['records:read','library:read','pages:read'].every(name=>session.scopes.includes(name)))
+      return {id:task.id,enabled:task.enabled,version:task.version,output_redacted:true};
     if(!session.scopes.includes('records:read')){const {sources,...metadata}=task;task=metadata;}
     const latest=task.last_run;
     if(latest&&session.scopes.includes('messages:read')&&session.scopes.includes('records:read'))
@@ -367,7 +389,7 @@ function assembleApplication({
         voice: config.voice.provider === 'doubao' ? !!(config.voice.doubao?.app_id && config.voice.doubao?.access_token) : !!config.voice.key,
         sync: true, voice_sentence_timing: supportsSentenceTiming(config.voice), exact_record_versions: true,
         record_version_pages: true, record_text_restoration: true, related_note_sources: true,
-        notes_page_revisions: true, note_edit_proposals: true, continuous_chat: true, note_research_scope: true, verbatim_note_research: true, note_research_sessions: true, scoped_note_research_sessions: true,
+        notes_page_revisions: true, note_edit_proposals: true, continuous_chat: true, chat_steering: true, note_research_scope: true, verbatim_note_research: true, note_research_sessions: true, scoped_note_research_sessions: true, agent_note_search: true, agent_search_start: true,
         card_vision: !!config.ai.vision, image_tools: !!config.ai.vision, card_text_layers: true, reference_day_context: true,
         note_places: true, note_create_review: true, external_note_actions: true, agent_markdown_workspace: !!workspace, agent_markdown_memory_safe_edits: !!workspace,
         message_only_chat: true, writing_draft_context: true,
@@ -376,7 +398,9 @@ function assembleApplication({
         // Appended, never inserted: existing capability keys keep their order.
         link_import: true, writing_references: true, agent_harness: 1, action_permissions: true,
         dsh_interactions:!!config.ai.dsh, memory_history:true, terminal_dsh:!!config.ai.dsh,
-        library_pages:true,
+        library_pages:true, library_collections:true, main_writing_draft:true,
+        ...(phone ? { phone_code_v1: true } : {}),
+        chat_timeline:true, chat_run_events:true, proactive_mode:true, agenda:true, agent_task_triggers:true, note_words:true,
       },
     };
   }
@@ -466,7 +490,7 @@ function assembleApplication({
     if (method === 'GET' && noteActionPath?.[2] === 'review') return noteReviewPage(response);
     if(method==='GET'&&/^\/connection-requests\/[0-9a-f-]{36}\/review$/.test(path))return connectionManagement.reviewPage(response);
     if (method === 'GET' && path === '/health') return json(response, 200, { status: 'ok', product: 'Tormie', storage: 'sqlite-wal', version: '1', server_time: date() });
-    if (method === 'GET' && path === '/config') return json(response, 200, { product: 'Tormie', api_version: '1', auth: { mode: 'server', providers: { email: true, google: oauth.isConfigured('google'), apple: oauth.isConfigured('apple') }, identity_linking: true, native_identity_linking: true, identity_policy: 'email-scoped-v1', ...(discoverSharedSignIn ? { shared_sign_in: await discoverSharedSignIn() } : {}) }, ...workspaceConfiguration(), limits: { record_page: 100, message_page: 100, trash_retention_days: TRASH_RETENTION_DAYS }, privacy: { imported_history_ai: false, disclosure:privacy.disclosure() } });
+    if (method === 'GET' && path === '/config') return json(response, 200, { product: 'Tormie', api_version: '1', auth: { mode: 'server', providers: { email: true, google: !phone && oauth.isConfigured('google'), apple: !phone && oauth.isConfigured('apple') }, identity_linking: true, native_identity_linking: true, identity_policy: 'email-scoped-v1', ...(discoverSharedSignIn ? { shared_sign_in: await discoverSharedSignIn() } : {}) }, ...workspaceConfiguration(), limits: { record_page: 100, message_page: 100, trash_retention_days: TRASH_RETENTION_DAYS }, privacy: { imported_history_ai: false, disclosure:privacy.disclosure() } });
     // Connection OAuth is bound to its own state, flow cookie and initiating session.
     // A stale unrelated browser login must not override a valid native flow.
     if(path.startsWith('/connections/oauth/')&&await connections.handle(request,response,{path,method,session:null,origin,url,json,data,key}))return;
@@ -489,6 +513,9 @@ function assembleApplication({
         }
       }
       return json(response, 200, { signed_in: signedIn });
+    }
+    if (phone && /^\/auth\/(?:email\/register|google|apple|callback|link|exchange)(?:\/|$)/.test(path)) {
+      fail(403, 'private_server', 'Registration is closed on this personal server.');
     }
     const publicAuth = publicCliDevice || ['/auth/link/native/start', '/auth/session', '/auth/email/login', '/auth/email/register', '/auth/exchange', '/auth/callback'].includes(path)
       || (/^\/auth\/(google|apple)\/start$/.test(path) && url.searchParams.get('link') !== 'true');
@@ -536,6 +563,15 @@ function assembleApplication({
     }
     // Callback POST is the sole cross-origin exception; the broker checks one-use state, nonce and its flow cookie.
     if (!['GET', 'HEAD'].includes(method) && request.headers.origin && request.headers.origin !== origin) fail(403, 'origin_denied', 'This request came from another origin.');
+    if (phone && method === 'POST' && ['/auth/phone/redeem', '/auth/phone/cancel'].includes(path)) {
+      if (supplied || request.headers.origin) fail(403, 'native_only', 'Connect from a signed-out phone.');
+      limitRate(request, 'phone-proof', 24);
+      limitRate(request, 'phone-server', 60, origin);
+      const input = await data(request, 1024);
+      if (path.endsWith('/cancel')) return json(response, 200, phone.cancel(input));
+      const token = phone.redeem(input, deviceMetadata(request.headers, 'native'), id => privacy.assertOpen(id));
+      return json(response, 200, sessionResult(store.authenticate(token.token).user, token, origin, 'native'));
+    }
     if (publicCliDevice) {
       if (cliDeviceAction === 'start') {
         limitRate(request, 'cli-device-start', 12);
@@ -570,6 +606,16 @@ function assembleApplication({
     }
     requireIdentityContext(request, session, path, url);
     if (!session) fail(401, 'unauthorized', 'Sign in to continue.');
+    if (phone && method === 'POST' && ['/auth/phone/issue', '/auth/phone/status'].includes(path)) {
+      sessionOnly(session);
+      if (!request.headers.authorization?.startsWith('Bearer ') && request.headers.origin !== origin) fail(403, 'origin_denied', 'Open Devices on your own server.');
+      const input = await data(request, 1024);
+      request.assertActive();
+      if (path.endsWith('/status')) return json(response, 200, phone.status(session, input.id));
+      limitRate(request, 'phone-issue', 6, session.user_id);
+      limitRate(request, 'phone-issuer', 12);
+      return json(response, 201, await phone.issue(session));
+    }
     if (cliDeviceAction === 'inspect' || cliDeviceAction === 'approve') {
       sessionOnly(session);
       if (!request.headers.authorization?.startsWith('Bearer ') && request.headers.origin !== origin) fail(403, 'origin_denied', 'Open CLI authorization from your signed-in workspace.');
@@ -621,7 +667,7 @@ function assembleApplication({
       return json(response, 200, result);
     }
     if (await panelRoute(panels, request, response, { path, method, session, json, data, key, sessionOnly, reauth: () => store.authenticate(supplied) })) return;
-    if (await libraryRoute(library, request, response, { path, method, session, origin, url, json, data, key, scope, sessionOnly, reauth:() => store.authenticate(supplied), appOrigin: webOrigin?.origin })) return;
+    if (await libraryRoute(library, request, response, { pageAgents:()=>[...agents.list(user),...remoteChat.list(user)], path, method, session, origin, url, json, data, key, scope, sessionOnly, reauth:() => store.authenticate(supplied), appOrigin: webOrigin?.origin })) return;
     if(await collaborationRoute(agentTools,request,response,{path,method,session,json,data,remoteChat}))return;
     if(method==='POST'&&['/link-import/preview','/connections/preview','/skills/import'].includes(path)){
       sessionOnly(session);
@@ -677,10 +723,19 @@ function assembleApplication({
     if(await connections.handle(request,response,{path,method,session,origin,url,json,data,key}))return;
     if (path === '/auth/link/native/complete' && method === 'POST') { sessionOnly(session); return json(response, 200, nativeLinks.complete(session, await data(request), origin)); }
     if (path === '/auth/link/native' && method === 'POST') { sessionOnly(session); limitRate(request, 'oauth'); return json(response, 201, nativeLinks.issue(session, await data(request), origin)); }
+    if(path==='/agenda'&&method==='GET'){
+      sessionOnly(session);
+      const agenda=store.proactive.agenda;
+      return json(response,200,url.searchParams.has('record_id')?{plan:agenda.item(user,url.searchParams.get('record_id'))}:agenda.list(user));
+    }
+    if(path==='/agenda'&&method==='PUT'){
+      sessionOnly(session);
+      return json(response,200,store.proactive.agenda.save(user,await data(request),key(request)));
+    }
     if(path==='/onboarding'&&method==='GET') {sessionOnly(session);return json(response,200,{onboarding:onboarding.get(user)});}
     if(path==='/onboarding'&&method==='PUT') {sessionOnly(session);return json(response,200,{onboarding:onboarding.save(user,await data(request),key(request))});}
     if(path==='/privacy'&&['GET','PUT'].includes(method)){sessionOnly(session);return json(response,200,method==='GET'?privacy.read(user):privacy.update(user,await data(request)));}
-    if(path==='/auth/account'&&method==='DELETE'){sessionOnly(session);const input=await data(request);if(input.confirmation!=='DELETE')fail(400,'deletion_confirmation_required','Type DELETE to permanently delete this account.');privacy.assertIdle(user,{voiceBusy:(voiceOwners.get(user)||0)>0,runs});privacy.deleting.add(user);try{await oauth.revokeApple(user);store.authenticate(supplied);privacy.assertIdle(user,{voiceBusy:(voiceOwners.get(user)||0)>0,runs});const result=privacy.erase(user);recordPlaces.discovery.clear(user);setCookie(response,origin,'',new Date(0).toISOString());return json(response,200,result);}finally{privacy.deleting.delete(user);}}
+    if(path==='/auth/account'&&method==='DELETE'){sessionOnly(session);const input=await data(request);if(input.confirmation!=='DELETE')fail(400,'deletion_confirmation_required','Type DELETE to permanently delete this account.');privacy.assertIdle(user,{voiceBusy:(voiceOwners.get(user)||0)>0,runs});privacy.deleting.add(user);try{await oauth.revokeApple(user);store.authenticate(supplied);privacy.assertIdle(user,{voiceBusy:(voiceOwners.get(user)||0)>0,runs});const result=privacy.erase(user);store.words.forget(user);recordPlaces.discovery.clear(user);setCookie(response,origin,'',new Date(0).toISOString());return json(response,200,result);}finally{privacy.deleting.delete(user);}}
     if (method === 'POST' && path === '/auth/logout') {
       store.revoke(supplied);
       if (session.kind === 'session') {
@@ -730,7 +785,7 @@ function assembleApplication({
       return json(response, input.action === 'feedback_draft' ? 201 : 200, result);
     }
     if (path === '/conversation' && method === 'GET') {scope(session,'messages:read');return json(response,200,{conversation:agents.sharedConversation(user)});}
-    if (path === '/conversation-agents' && method === 'GET') {sessionOnly(session);return json(response,200,{agents:[...agents.list(user),...remoteChat.list(user)]});}
+    if (path === '/conversation-agents' && method === 'GET') {sessionOnly(session);return json(response,200,{agents:[...agents.list(user),...remoteChat.list(user)],proactive_notice:store.proactive.notice(user)});}
     if (path === '/agents' && method === 'GET') {scope(session,'space:read');return json(response,200,{agents:agents.list(user)});}
     if (path === '/agents' && method === 'POST') {sessionOnly(session);return json(response,201,{agent:agents.create(user,await data(request),key(request))});}
     if(agentPath) {
@@ -759,7 +814,7 @@ function assembleApplication({
       }
       const document=agents.readSpace(user,agentID);
       if(document.memory.some(item=>item.sources.length)) scope(session,'records:read');
-      return json(response, 200, {space: {...document,memory:memoryItemsView(session,document.memory)}, runtime: {configured: !!config.ai.enabled, provider: config.ai.provider || 'none', model: config.ai.model || null, behavior_version: personalityVersion, skills_mode: 'instructions', external_tools: !!config.ai.enabled, tool_discovery:config.ai.tool_namespaces?'load_tool_namespace':'search_tools', scheduled_tasks:true, agent_collaboration:true, web_search:webTools.available}});
+      return json(response, 200, {space: {...document,memory:memoryItemsView(session,document.memory)}, runtime: {configured: !!config.ai.enabled, provider: config.ai.provider || 'none', model: config.ai.model || null, behavior_version: personalityVersion, skills_mode: 'instructions', external_tools: !!config.ai.enabled, tool_discovery:config.ai.tool_namespaces?'load_tool_namespace':'search_tools', scheduled_tasks:true, proactive_mode:true, agent_task_triggers:true, agent_collaboration:true, web_search:webTools.available}});
     }
     if (path === '/agent-space' && method === 'PUT') {
       sessionOnly(session); const input = await data(request);
@@ -866,7 +921,7 @@ function assembleApplication({
     }
     if (path === '/records' && method === 'POST') {
       scope(session, 'records:write'); const input = await data(request); checkAssetReferences([input]);
-      const record = store.createRecord(user, input, key(request), { organizePanel: session.kind === 'session' }); agentSource(record.id);
+      const record = store.createRecord(user, input, key(request), { organizePanel: session.kind === 'session', interactive: session.kind === 'session' }); agentSource(record.id);
       return json(response, 201, { record, feedback: { status: 'not_requested', text: null } });
     }
     if (path === '/records/import' && method === 'POST') {
@@ -942,8 +997,26 @@ function assembleApplication({
         fail(400, 'invalid_version', 'Choose an exact saved note version.');
       }
       const seed = { record_id: recordID, version: Number(version), ...(coordinate === null ? {} : { coordinate }) };
-      const { items } = cardTools.executor.related(user, { seeds: [seed], sort: 'relevance', limit: 8 },
-        { kind: 'library', includeAttachments: false }, 8192, { allowEmpty: true });
+      // The same action works for historical versions and tag-only notes.
+      // Prefer older vocabulary matches for current cards, then fill gaps with
+      // the original tag and keyword retrieval. A save alone never invokes AI.
+      const granted={kind:'library',includeAttachments:false};
+      const executor=cardTools.executor;
+      const original=executor.resolve(user,seed,granted);
+      let earlier=[];
+      if(store.getCurrentRecord(user,recordID).version===seed.version){
+        try {
+          const linked=await executor.execute(user,'tormie_notes_word_links',{seed,limit:8},{scope:granted,budget:10000});
+          earlier=linked.items.filter(item=>executor.resolve(user,item.ref,granted).text!==original.text);
+        } catch(error) {
+          if(error.code!=='word_index_unavailable')throw error;
+        }
+        request.assertActive();
+      }
+      const others=earlier.length>=8 ? [] : executor.related(user,{seeds:[seed],sort:'relevance',limit:8},
+        granted,8192,{allowEmpty:true}).items;
+      const seen=new Set(earlier.map(item=>item.ref.record_id));
+      const items=[...earlier,...others.filter(item=>!seen.has(item.ref.record_id))].slice(0,8);
       return json(response, 200, { items: items.map(({ ref, captured_at, preview, matched_terms }) => ({ ref, captured_at, preview, matched_terms })) });
     }
     const recordVersionsPath = path.match(/^\/records\/([0-9a-f-]+)\/versions$/i);
@@ -966,7 +1039,7 @@ function assembleApplication({
       const input = await data(request);
       if (!Object.hasOwn(input, 'restore_text_from_version')) fail(400, 'invalid_restoration', 'Choose one earlier version to restore its written text.');
       agentSource(id);
-      return json(response, 200, { record: store.updateRecord(user, id, input, key(request)) });
+      return json(response, 200, { record: store.updateRecord(user, id, input, key(request), {interactive:session.kind==='session'}) });
     }
     const noteEditPath = path.match(/^\/records\/([0-9a-f-]+)\/note-edit$/i);
     if (noteEditPath && method === 'POST') {
@@ -1035,7 +1108,7 @@ function assembleApplication({
         if (['restore_text_from_version', 'apply_note_edit_message_id'].some(field => Object.hasOwn(input, field))) fail(400, 'invalid_edit', 'Use the dedicated version update endpoint.');
         if (['transcript_text', 'append_asset_ids', 'remove_image_asset_ids', 'metadata_tags', 'capture_place'].some(field => Object.hasOwn(input, field))) scope(session, 'records:read');
         if (Object.hasOwn(input, 'append_asset_ids')) checkAssetReferences([{ assets: input.append_asset_ids }]);
-        return json(response, 200, { record: store.updateRecord(user, id, input, key(request)) });
+        return json(response, 200, { record: store.updateRecord(user, id, input, key(request), {interactive:session.kind==='session'}) });
       }
       if (method === 'DELETE' && !recordPath[2]) {
         scope(session, 'records:write'); const input = await data(request); agentSource(id);
@@ -1185,6 +1258,12 @@ function assembleApplication({
       const ceiling=url.searchParams.get('scope_ceiling')?.split(',');
       const historySession=session.kind==='api'&&ceiling?{...session,scopes:session.scopes.filter(s=>ceiling.includes(s))}:session;
       scope(historySession, 'messages:read');
+      const inventory=url.searchParams.get('timeline');
+      if(inventory!==null){
+        sessionOnly(historySession);
+        if(url.searchParams.has('cursor') || url.searchParams.has('around') || url.searchParams.has('view'))
+          fail(400,'invalid_timeline','Only the latest conversation page supports incremental reads.');
+      }
       const result=store.listMessages(user,Object.fromEntries(url.searchParams));
       result.conversation=contexts.get(user,result.conversation_id);
       if(session.kind==='api'){
@@ -1204,7 +1283,7 @@ function assembleApplication({
         });
         return json(response,200,{messages:archived,conversation_id:result.conversation_id,next_cursor:result.next_cursor});
       }
-      result.work=historySession.kind==='session'||historySession.scopes.includes('records:read')?contexts.work(user,{conversationID:result.conversation_id},historySession.kind==='api'?historySession.scopes:null):[];
+      result.work=inventory===null && (historySession.kind==='session'||historySession.scopes.includes('records:read'))?contexts.work(user,{conversationID:result.conversation_id},historySession.kind==='api'?historySession.scopes:null):[];
       result.work=workView(historySession,result.work);
       result.messages=result.messages.map(message=>provenanceView(historySession,message));
       result.conversation=contextView(historySession,result.conversation);
@@ -1217,6 +1296,23 @@ function assembleApplication({
             SELECT id FROM runs WHERE user_id=? AND conversation_id=? AND (kind='conversation' OR ?)
             AND status NOT IN ('pending','running','awaiting_approval','waiting_for_agent') ORDER BY created_at DESC,rowid DESC LIMIT 20
           )) ORDER BY created_at DESC,rowid DESC`).all(user,conversation.id,allKinds,user,conversation.id,allKinds);
+        // A page can contain older unanswered prompts than the recent activity
+        // window. Recover their latest interruption only. A retry or a saved
+        // answer supersedes it, even if that answer is on a different page.
+        if(allKinds && recent.length>=20){
+          const pending=new Set(result.messages.filter(message=>message.role==='user').map(message=>message.id));
+          for(const message of result.messages)pending.delete(message.trigger_message_id);
+          for(const row of recent)pending.delete(JSON.parse(row.input).message_id);
+          if(pending.size){
+            const missed=store.db.prepare(`SELECT id,kind,input,status FROM runs
+              WHERE rowid IN (SELECT MAX(rowid) FROM runs WHERE user_id=? AND conversation_id=? AND kind='conversation'
+                AND created_at>=? AND json_extract(input,'$.message_id') IN (SELECT value FROM json_each(?))
+                GROUP BY json_extract(input,'$.message_id'))
+              AND status IN ('failed','cancelled') ORDER BY rowid DESC`)
+              .all(user,conversation.id,result.messages[0].created_at,JSON.stringify([...pending]));
+            recent.push(...missed);
+          }
+        }
         result.runs=recent.flatMap(row=>{
           try{requireRunRead(historySession,row,JSON.parse(row.input));}
           catch(error){if(error instanceof Fault&&error.status===403)return [];throw error;}
@@ -1224,6 +1320,7 @@ function assembleApplication({
         });
       }
       if(historySession.kind==='session')result.server_time=date();
+      if(inventory!==null)return json(response,200,timelineDelta(result,inventory));
       return json(response,200,result);
     }
     if (['/messages', '/agent/run', '/messages/message-only'].includes(path) && method === 'POST') {
@@ -1231,7 +1328,20 @@ function assembleApplication({
       agentRoom.runInput(agentRoomBinding, input, request);
       const useAI = path === '/agent/run' || input.request_ai !== false; if(useAI)privacy.require(user,'ai_processing');
       const messageOnly=path==='/messages/message-only';
+      if(Object.hasOwn(input,'reply_space_id')){
+        sessionOnly(session);
+        validateID(input.reply_space_id);
+        if(!useAI||messageOnly||agentRoomBinding||!input.reply_to_message_id||input.card_handoff)
+          fail(400,'invalid_space_reply','Reply to a saved Space in Chat.');
+      }
       const acceptWhileReplying = path !== '/agent/run' && input.accept_while_replying === true;
+      let chatSequence;
+      if(Object.hasOwn(input,'chat_sequence')){
+        sessionOnly(session);
+        if(path!=='/messages'||!acceptWhileReplying||!useAI||agentRoomBinding)
+          fail(400,'invalid_chat_sequence','Send a follow-up in the active conversation.');
+        chatSequence=sha(session.hash+':'+validateID(input.chat_sequence));
+      }
       if(Object.hasOwn(input,'context_mode'))fail(400,'invalid_message_only_context','Use the message-only endpoint to send only this message.');
       if(messageOnly && ((input.request_ai!==undefined&&input.request_ai!==true) ||
         typeof input.text!=='string' || !input.text.trim() ||
@@ -1247,10 +1357,24 @@ function assembleApplication({
       }
       if(Object.hasOwn(input,'card_context') && Object.hasOwn(input,'conversation_id')) fail(400,'ambiguous_context','Choose a card or an existing conversation.');
       if(input.card_context && Object.hasOwn(input.card_context,'space_version'))scope(session,'space:read');
-      const requested=input.conversation_id?contexts.get(user,input.conversation_id):null;
+      // Only allow a fresh, empty topic on the first Ask Agent message.
+      // Validate before creating it, and insert it inside the message receipt
+      // so a lost response replays the same topic, question and run.
+      const opening=input.start_note_research===true;
+      if(Object.hasOwn(input,'start_note_research')){
+        sessionOnly(session);
+        if(!opening||path!=='/messages'||!input.conversation_id||!input.note_research_session||
+            input.note_research_scope?.mode!=='question'||input.text!==input.note_research_scope.q||
+            Object.hasOwn(input,'context_revision')||remoteChat.binding(user,input.agent_id))
+          fail(400,'invalid_note_research_session','Start a new topic with the Notes question.');
+        validateID(input.conversation_id);
+      }
+      const requested=opening?{id:input.conversation_id,kind:'topic',agent_id:'tormie'}:
+        input.conversation_id?contexts.get(user,input.conversation_id):null;
       if(Object.hasOwn(input,'writing_draft')){
         sessionOnly(session);
-        if(path!=='/messages'||!useAI||requested?.kind!=='topic'||input.note_research_session===true||
+        if(path!=='/messages'||!useAI||!(requested?.kind==='topic'||requested?.is_primary)||input.note_research_session===true||
+           input.note_research_scope||input.note_edit_target||
            typeof input.text!=='string'||!input.text.trim()||typeof input.writing_draft!=='string'||
            !input.writing_draft.trim()||input.writing_draft.length>32000)
           fail(400,'invalid_writing_draft','Send a question with your current draft from the writing assistant.');
@@ -1293,19 +1417,20 @@ function assembleApplication({
       let calendarNoteSearch;
       if(Object.hasOwn(input,'note_research_scope')){
         const search=input.note_research_scope;
-        const keys=['q','tag','captured_from','captured_before','sort','match','kind'];
+        const keys=['q','tag','captured_from','captured_before','sort','match','kind','mode'];
         const responder=input.agent_id??requested?.agent_id??'tormie';
         const macResearch=session.kind==='session' && requested && remoteChat.binding(user,input.agent_id);
         if(!useAI||input.note_research!==true||input.note_edit_target||input.card_context||requested?.anchor||(macResearch&&requested.sources?.length)||
             input.reply_to_message_id||input.sources?.length||input.analyze_images===true||cardVision||cardTextLayers||responder!=='tormie'&&!macResearch||
             !search||typeof search!=='object'||Array.isArray(search)||Object.keys(search).some(key=>!keys.includes(key)||typeof search[key]!=='string')||
             !search.q?.trim()||search.q.length>500||
+            search.mode!==undefined&&(search.mode!=='question'||!researchSession||search.match==='literal'||request.headers['x-tormie-chat-tools']!=='1')||
             search.match!==undefined&&!['literal','keywords'].includes(search.match)||
             search.kind!==undefined&&!['text','image','audio','video'].includes(search.kind))
           fail(400,'invalid_note_research_scope','Choose the keyword, tag, date range and order for this Notes analysis.');
         const {q,responseScope}=store.recordFeedFilter(user,search);
         const {tag_scope,sort_scope,capture_scope}=responseScope;
-        noteResearchScope={q,sort:sort_scope,...(tag_scope?{tag:tag_scope}:{}),
+        noteResearchScope={q,sort:sort_scope,...(search.mode==='question'?{mode:'question'}:{}),...(tag_scope?{tag:tag_scope}:{}),
           ...(search.match==='literal'?{match:'literal'}:{}),...(search.kind?{kind:search.kind}:{}),
           ...(capture_scope?.from?{captured_from:capture_scope.from}:{}),...(capture_scope?.before?{captured_before:capture_scope.before}:{})};
       }else if(!messageOnly&&useAI&&!input.note_edit_target&&!input.card_context&&!requested?.anchor&&!input.reply_to_message_id&&
@@ -1335,10 +1460,21 @@ function assembleApplication({
       const terminalReadTools=useAI && !messageOnly && session.kind==='api' && request.headers['x-tormie-chat-tools']==='read';
       if(terminalReadTools)for(const required of terminalToolScopes)scope(session,required);
       const ensureResearchMode=()=>{
+        if(researchSession){
+          const prior=store.db.prepare(`SELECT json_extract(input,'$.note_research_scope') AS scope
+            FROM runs WHERE user_id=? AND conversation_id=? AND json_extract(input,'$.note_research_session')=1
+            ORDER BY rowid LIMIT 1`).get(user,requested.id);
+          const previous=prior?.scope?JSON.parse(prior.scope):null;
+          const deep=noteResearchScope?.mode==='question';
+          if(prior && (deep||previous?.mode==='question') && searchBinding(previous??{})!==searchBinding(noteResearchScope))
+            fail(409,'research_scope_changed','Start a new search for different Notes filters.');
+          if(deep&&!prior&&store.db.prepare('SELECT 1 FROM messages WHERE user_id=? AND conversation_id=? LIMIT 1').get(user,requested.id))
+            fail(409,'research_scope_changed','Start a new search in an empty topic.');
+        }
         if(requested?.is_note_research&&!researchSession)
           fail(409,'note_research_session_required','Continue this research from Notes using its research mode.');
       };
-      if(useAI && !input.card_context)runs.reconcileWaiting(user,requested?.id||store.primaryConversation(user).id);
+      if(useAI && !input.card_context && !opening)runs.reconcileWaiting(user,requested?.id||store.primaryConversation(user).id);
       if(remoteChat.binding(user,input.agent_id)){
         sessionOnly(session);if(!useAI)fail(400,'remote_reply_required','Send this message when the Mac Agent is online.');
         remoteChat.reconcile();const result=store.receipt(user,'messages:withrun',key(request),input,()=>{
@@ -1349,6 +1485,11 @@ function assembleApplication({
       }
       const receiptInput=messageOnly?{input,context_mode:'message_only'}:terminalReadTools?{input,terminal_read_tools:true}:input;
       const result = store.receipt(user, 'messages:withrun', key(request), receiptInput, () => {
+        if(opening){
+          if(store.db.prepare('SELECT 1 FROM conversations WHERE id=?').get(requested.id))
+            fail(409,'research_topic_exists','Reopen this Notes search to continue.');
+          contexts.topic(user,'tormie',{title:'Notes · '+[...noteResearchScope.q].slice(0,90).join('')},requested.id);
+        }
         ensureResearchMode();
         if(!(typeof input.text==='string' && input.text.trim()) && !input.sources?.length) fail(400,'invalid_message','Add a message or choose a source to send.');
         const agent=agents.resolve(user,input.agent_id||requested?.agent_id||'tormie');
@@ -1375,15 +1516,20 @@ function assembleApplication({
         const reply=input.card_handoff
           ? conversationTools.evidence.cardHandoff(user,conversation.id,input.reply_to_message_id,undefined,replyContext)
           : input.reply_to_message_id?conversationTools.evidence.reply(user,conversation.id,input.reply_to_message_id,session.kind==='api'?session.scopes:undefined,replyContext):null;
+        if(input.reply_space_id){
+          const target=library.pages.attachments(user,reply.target_id).find(item=>item.id===input.reply_space_id);
+          if(!target||target.deleted)fail(409,'space_unavailable','Choose an active Space from this reply.');
+          reply.evidence.reply_space_id=target.id;
+        }
         const message=store.insertMessage(user,{...input,sources,conversation_id:conversation.id},'user',reply);
         const signedIn=session.kind==='session';
         const canReadSources=signedIn||session.scopes.includes('records:read');
         const run=useAI?runs.insert(user,{
           dshClient:{goal:/^\/goal\s+\S/u.test(input.text||'')&&!input.note_research&&!input.writing_draft,timeZone:input.context_timezone,interactive:signedIn&&!agentRoomBinding&&input.dsh_interactive===true},
-          kind:'conversation',agent_id:agent.id,conversation_id:conversation.id,message_id:message.id,accept_while_replying:acceptWhileReplying,
+          kind:'conversation',agent_id:agent.id,conversation_id:conversation.id,message_id:message.id,accept_while_replying:acceptWhileReplying,chatSequence,
           ...(messageOnly?{context_mode:'message_only'}:{}),
           writing_draft:input.writing_draft,
-          sources:message.sources,reply_to_message_id:input.reply_to_message_id,reference_day:referenceDay,
+          sources:message.sources,reply_to_message_id:input.reply_to_message_id,reply_space_id:input.reply_space_id,reference_day:referenceDay,
           note_create_review:signedIn && input.note_create_review===true && !calendarNoteSearch, agentroom_connector: agentRoomBinding?.conversation_id || null,
           note_research:input.note_research===true||!!calendarNoteSearch,note_research_scope:noteResearchScope,calendar_note_search:calendarNoteSearch,note_edit_target:input.note_edit_target,analyze_images:input.analyze_images===true,analyze_card_images:cardVision,image_tools:imageTools,allow_reaction:!researchSession&&!input.note_edit_target&&!terminalReadTools&&input.allow_reaction===true,
           tools_authorized:!messageOnly&&(terminalReadTools||signedIn&&request.headers['x-tormie-chat-tools']==='1'),terminal_read_tools:terminalReadTools,
@@ -1394,10 +1540,35 @@ function assembleApplication({
         }):{id:null,status:'not_requested'};
         return {conversation:contexts.get(user,conversation.id),message,run,...(discussion_resolution?{discussion_resolution}:{})};
       });
+      // Only abort a displaced lease once the user message and receipt committed.
+      if(result.run?.steering_revision)runs.stopDisplacedLease(user,result.run.id);
       if(result.message?.sources?.length||result.conversation?.anchor||result.conversation?.sources?.length)scope(session,'records:read');
       if(result.run?.id){const row=runs.owned(user,result.run.id);requireRunRead(session,row,JSON.parse(row.input));}
-      runs.wake(); return json(response, 201, {...result,conversation:contextView(session,result.conversation),
-        message:provenanceView(session,result.message),run:provenanceView(session,result.run)});
+      runs.wake();
+      let admitted=result.run;
+      if(noteResearchScope?.mode==='question'&&admitted?.status==='pending'){
+        // The worker's local probe runs in microtasks. Include any receipts
+        // already available this tick, without waiting for the provider or SSE.
+        await new Promise(resolve=>setImmediate(resolve));
+        const row=runs.owned(user,admitted.id);
+        if(row.status==='running'){
+          requireRunRead(session,row,JSON.parse(row.input));
+          request.assertActive();
+          agentRoom.readRun(agentRoomBinding,row);
+          const progress=runs.get(user,admitted.id);
+          // Keep the acknowledgement light. Full arguments, sources and
+          // results follow on the authorized event stream or run read.
+          if(progress.tool_requests.length&&progress.tool_requests.every(item=>item.status==='complete')){
+            admitted={...admitted,status:progress.status,updated_at:progress.updated_at,
+              research_progress:progress.research_progress,
+              tool_requests:progress.tool_requests.map(({id,connection_id,service,tool,status})=>
+                ({id,connection_id,service,tool,status}))};
+          }
+        }
+      }
+      return json(response, 201, {...result,conversation:contextView(session,result.conversation),
+        message:session.kind==='session'?stamped(provenanceView(session,result.message)):provenanceView(session,result.message),
+        run:provenanceView(session,admitted)});
     }
     if(path==='/agent-permissions'&&method==='GET'){
       sessionOnly(session);
@@ -1434,11 +1605,32 @@ function assembleApplication({
         runs.interactions.answer(runs.owned(user,id),session.hash,answer,runs);
         return json(response,200,{accepted:true});
       }
-      if (method === 'GET' && path === '/runs/'+id) {
-        const run=provenanceView(session,runs.get(user,id));
-        if(session.kind==='session' && runInput.dsh_interactive && runInput.tool_session_hash===session.hash)
-          Object.assign(run,runs.interactions.view(row,session.hash));
-        return json(response,200,{run});
+      const events=path==='/runs/'+id+'/events';
+      if (method==='GET' && (events || path==='/runs/'+id)) {
+        if(events)sessionOnly(session);
+        const read=progress=>{
+          if(events)request.assertActive();
+          const current=events?runs.owned(user,id):row;
+          const input=events?JSON.parse(current.input):runInput;
+          if(events){
+            agentRoom.readRun(agentRoomBinding,current);
+            requireRunRead(session,current,input);
+          }
+          const fresh=events && progress?.id===id && current.status==='running' &&
+            current.updated_at===progress.updated_at && current.partial_text===progress.partial_text;
+          const run=provenanceView(session,fresh?{...progress}:runs.get(user,id));
+          if(session.kind==='session' && input.dsh_interactive && input.tool_session_hash===session.hash)
+            Object.assign(run,runs.interactions.view(current,session.hash));
+          if(session.kind==='session' && (events || url.searchParams.get('receipt')==='1') &&
+             run.status==='complete' && run.message_id){
+            const message=store.message(store.db.prepare(`SELECT * FROM messages
+              WHERE user_id=? AND conversation_id=? AND id=? AND role='assistant' AND status='complete'`)
+              .get(user,run.conversation_id,run.message_id));
+            if(message)return {run:stamped(run),message:stamped(provenanceView(session,message))};
+          }
+          return {run};
+        };
+        return events?store.runEvents.stream(id,response,read):json(response,200,read());
       }
       if ((method==='DELETE' && path==='/runs/'+id) || (method==='POST' && path==='/runs/'+id+'/cancel')) {
         const run=runs.cancel(user,id);if(runInput.remote_chat)remoteChat.reconcile();
@@ -1512,7 +1704,7 @@ function assembleApplication({
   let closed = false;
   return { handle, upgrade: voiceBridge.upgrade, store, library, panels, config, agents, runs, tasks, workspace, onboarding, capabilities, connections, connectionManagement, cardTools, conversationTools, agentTools, remoteChat, remoteSettings, remoteAgentTools, webTools, voiceJobs, waveforms,imagePreviews,trashCleanup,
     async close() {
-      if (closed) return; closed = true; setupSuggestions.close(); trashCleanup.close(); voiceShutdown.abort(); voiceBridge.close(); tasks.close(); agentTools.close(); remoteChat.close();
+      if (closed) return; closed = true; store.runEvents.close(); phone?.close(); setupSuggestions.close(); trashCleanup.close(); voiceShutdown.abort(); voiceBridge.close(); tasks.close(); agentTools.close(); remoteChat.close();
       try { await panels.stop(); await library.stop(); await imagePreviews.close(); await voiceJobs.close(); await waveforms.close(); await connections.close?.(); await runs.close(); }
       finally { store.close(); releaseInstance(); }
     } };

@@ -1,6 +1,6 @@
 const stopped=()=>new Error('This execution stopped before a slot was available.');
 
-/** Active work and bounded live approval suspension are separate resources. */
+/** Active work and independent approval waits are separate resources. */
 export class ExecutionSlots{
  constructor(){this.active=new Set();this.suspended=new Set();this.waiters=[];}
  acquire(id,{signal}={}){
@@ -12,7 +12,7 @@ export class ExecutionSlots{
   });
  }
  drain(){if(!this.active.size&&this.waiters.length)this.waiters.shift().resolve();}
- suspend(id){if(!this.active.has(id))throw stopped();if(this.suspended.size)throw new Error('This Mac is already holding one live approval review.');this.suspended.add(id);this.active.delete(id);this.drain();}
+ suspend(id){if(!this.active.has(id))throw stopped();this.suspended.add(id);this.active.delete(id);this.drain();}
  async resume(id,options){if(!this.suspended.has(id))throw stopped();await this.acquire(id,options);this.suspended.delete(id);}
  release(id){this.active.delete(id);this.suspended.delete(id);this.drain();}
 }

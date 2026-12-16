@@ -311,7 +311,7 @@ struct CaptureShortcutSettings: View {
   @AppStorage(CaptureShortcuts.key) private var stored = ""
   private var shortcuts: [CaptureShortcut] { CaptureShortcuts.decode(stored) }
   var body: some View {
-    Section("Capture shortcuts") {
+    Section {
       HStack(spacing: 4) {
         ForEach(Array(shortcuts.enumerated()), id: \.offset) { slot, action in
           Menu {
@@ -332,9 +332,8 @@ struct CaptureShortcutSettings: View {
             .accessibilityHint("Choose a different action")
             .accessibilityIdentifier("capture-preview-\(slot)")
         }
-      }.padding(4).background(.thinMaterial, in: Capsule())
-        .frame(maxWidth: .infinity).padding(.vertical, 12)
-        .listRowBackground(Color.clear)
+      }.padding(4).background(liveSurface, in: Capsule())
+        .frame(maxWidth: .infinity).padding(.vertical, 8)
       ForEach(0..<3) { slot in
         Picker(["Left", "Middle", "Right"][slot], selection: Binding(
           get: { shortcuts[slot] },
@@ -346,8 +345,10 @@ struct CaptureShortcutSettings: View {
         }.accessibilityIdentifier("capture-shortcut-\(slot)")
       }
       Button("Restore default shortcuts") { stored = CaptureShortcuts.encode(CaptureShortcuts.defaults) }
-      Text("Choose what each of the three buttons does. The middle button stays visible while reading; every action is also in the menu.")
-        .font(.footnote).foregroundStyle(.secondary)
+    } header: {
+      Text("Capture shortcuts")
+    } footer: {
+      Text("The middle shortcut stays visible while reading. All three actions are also available in the menu.")
     }
   }
 }

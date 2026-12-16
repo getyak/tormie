@@ -27,6 +27,7 @@ export class OnboardingStore {
   this.store.publicUser(user);
   this.store.db.prepare("INSERT OR IGNORE INTO onboarding_progress VALUES(?,0,'active','welcome',NULL,?)").run(user,new Date().toISOString());
   const {user_id,...progress}=this.store.db.prepare('SELECT * FROM onboarding_progress WHERE user_id=?').get(user);
+  if(this.store.proactive)progress.proactive=this.store.proactive.preference(user,progress.status==='active'&&progress.version===0);
   return progress;
  }
  snapshot(user) {
@@ -43,6 +44,12 @@ export class OnboardingStore {
   return this.store.receipt(user,'onboarding:update',key,input,()=>{
    const previous=this.get(user);
    if(previous.version!==input.expected_version)fail(409,'version_conflict','Your onboarding changed on another device. Reload it and try again.');
+   if(input.proactive!==undefined){
+    if(Object.keys(input).some(k=>!['expected_version','proactive'].includes(k)))fail(400,'invalid_progress','Save Proactive Mode separately.');
+    this.store.proactive.save(user,input.proactive);
+    this.store.db.prepare('UPDATE onboarding_progress SET version=version+1,updated_at=? WHERE user_id=?').run(new Date().toISOString(),user);
+    return this.get(user);
+   }
    if(previous.status!=='active'&&!input.restart)fail(409,'onboarding_finished','Open the guide explicitly to start it again.');
    let next={...previous,...(input.restart?{status:'active',step:'welcome',first_record_id:null}:{})};
    if(input.restart&&(input.status!==undefined||input.step!==undefined||input.first_record_id!==undefined))fail(400,'invalid_progress','Restart the guide before changing its steps.');
@@ -60,7 +67,7 @@ export class OnboardingStore {
    if(next.status!=='active')next.step='finish';
    next.version=previous.version+1;next.updated_at=new Date().toISOString();
    this.store.db.prepare('UPDATE onboarding_progress SET version=?,status=?,step=?,first_record_id=?,updated_at=? WHERE user_id=?').run(next.version,next.status,next.step,next.first_record_id,next.updated_at,user);
-   return next;
+   return this.get(user);
   });
  }
 }

@@ -138,7 +138,9 @@ import WebKit
         configuration.userContentController.add(delegate, name: "tormie")
         delegate.webView = WKWebView(frame: NSRect(x: 0, y: 0, width: 600, height: 500), configuration: configuration)
         delegate.webView.navigationDelegate = delegate
-        delegate.window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 600, height: 500), styleMask: [.titled], backing: .buffered, defer: false)
+        delegate.window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 600, height: 500), styleMask: [.titled, .closable], backing: .buffered, defer: false)
+        delegate.window.isReleasedWhenClosed = false
+        delegate.window.delegate = delegate
         delegate.window.contentView = delegate.webView
         delegate.webView.load(URLRequest(url: origin.appendingPathComponent("/")))
         let owner = delegate.recordWindowOwner
@@ -227,6 +229,39 @@ import WebKit
         precondition((javascript(delegate.webView, "'draft' in window.results.find(r=>r.id==='empty-capture')") as? Bool) == false)
         delegate.setWindowMode("expand", focus: false)
 
+        post(delegate.webView, "workspaceToolbar", extra: ",enabled:true", id: "show-toolbar")
+        wait { delegate.window.toolbar != nil }
+        delegate.window.center()
+        let frame = delegate.window.frame
+        let behavior = delegate.window.collectionBehavior
+        let screen = delegate.window.screen!.visibleFrame
+        let autosave = "Synthetic-Writer-" + UUID().uuidString
+        delegate.window.setFrameAutosaveName(autosave)
+        post(child, "window", extra: ",action:'floatWriter'", id: "foreign-writer")
+        wait { (javascript(child, "window.results.some(r=>r.id==='foreign-writer')") as? Bool) == true }
+        precondition(delegate.window.level == .normal && delegate.window.frame == frame)
+        post(delegate.webView, "window", extra: ",action:'floatWriter'", id: "float-writer")
+        wait { (javascript(delegate.webView, "window.results.find(r=>r.id==='float-writer')?.pinned") as? Bool) == true }
+        let writer = delegate.window.frame
+        precondition(delegate.window.level == .floating && !delegate.window.hidesOnDeactivate)
+        precondition(delegate.window.collectionBehavior.contains(.canJoinAllSpaces))
+        precondition(writer.size == NSSize(width: 420, height: 308) && screen.contains(writer))
+        precondition(screen.maxY - writer.maxY == 12 && screen.maxX - writer.maxX == 16)
+        precondition(delegate.window.frameAutosaveName.isEmpty)
+        precondition(delegate.window.toolbar?.items.map(\.label).contains("Expand workspace") == true)
+        delegate.toggleOnTop()
+        precondition(delegate.window.level == .normal && delegate.window.frame == writer)
+        precondition(delegate.window.toolbar?.items.map(\.label).contains("Keep on top") == true)
+        delegate.toggleOnTop()
+        precondition(delegate.window.level == .floating)
+        delegate.expandWorkspace()
+        precondition(delegate.window.frame == frame && delegate.window.level == .normal)
+        precondition(delegate.window.collectionBehavior == behavior && delegate.window.frameAutosaveName == autosave)
+        precondition(delegate.window.toolbar?.items.map(\.label).contains("New Note") == true)
+        delegate.window.setFrameAutosaveName("")
+        NSWindow.removeFrame(usingName: autosave)
+        print("Floating writer placement, pin control, ownership and frame restoration passed")
+
         if let phase = ProcessInfo.processInfo.environment["TORMIE_SIDEBAR_TEST"],
            let namespace = ProcessInfo.processInfo.environment["TORMIE_SESSION_NAMESPACE"], namespace.hasPrefix("sidebar-test-") {
             if phase == "save" {
@@ -263,6 +298,14 @@ import WebKit
         delegate.recordWindows.replaceOwner(delegate.recordWindowOwner)
         wait { opened != nil }
         precondition(opened?["cancelled"] as? Bool == true && delegate.recordWindows.count == 0)
+        let main = delegate.webView!
+        delegate.window.makeKeyAndOrderFront(nil)
+        precondition(delegate.window.isVisible)
+        delegate.window.performClose(nil)
+        precondition(!delegate.window.isVisible && !delegate.applicationShouldTerminateAfterLastWindowClosed(NSApp))
+        precondition(!delegate.applicationShouldHandleReopen(NSApp, hasVisibleWindows: false))
+        precondition(delegate.window.isVisible && delegate.webView === main)
+        precondition((javascript(main, "window.previewResult") as? String) == "loaded")
         delegate.window.close()
         print("Real WK bridge originating replies, child authority rejection, unavailable source and late generation gate passed")
     }

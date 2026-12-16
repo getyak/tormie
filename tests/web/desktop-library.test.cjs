@@ -32,6 +32,19 @@ async function openLibrary(page) {
   await page.getByRole('heading', { name: 'Library', exact: true }).waitFor();
 }
 
+test('collapsed navigation opens Library in one click and stays compact until toggled', async t => {
+  const { page } = await libraryWorkspace(t, { width: 1280, height: 800 }, async () => {});
+  const toggle = page.locator('#sidebar-toggle');
+  await toggle.click();
+  const rail = page.locator('.shell[data-sidebar-state=rail]');
+  await rail.waitFor();
+  await rail.locator('#sidebar-nav-library').click();
+  await page.getByRole('heading', { name: 'Library', exact: true }).waitFor();
+  assert.equal(await rail.isVisible(), true);
+  await toggle.click();
+  assert.equal(await page.locator('.shell').getAttribute('data-sidebar-state'), 'expanded');
+});
+
 test('Notes filters survive Library and each surface clears only its own search',async t=>{
  const {page}=await libraryWorkspace(t,{width:1280,height:800},async({context,records})=>{
   const original=records[0];

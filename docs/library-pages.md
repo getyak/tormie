@@ -10,13 +10,27 @@ The sidebar requests metadata only. Visible Library cards load the matching revi
 
 The divider and thumbnail cards follow the [Muse Spaces example](https://about.fb.com/news/2026/11/introducing-spaces-customize-muse-app/). [Open WebUI](https://github.com/open-webui/open-webui/blob/main/src/lib/components/layout/Sidebar.svelte) separates pinned shortcuts from the ordinary list. [shadcn/ui](https://ui.shadcn.com/docs/components/sidebar) separates menu actions from navigation targets. The existing desktop shell can provide both behaviors with native buttons, without adding a second sidebar framework.
 
+## From Chat to a saved Space
+
+A standalone document, checklist, chart or HTML page created in Chat is already a Space. A short conversational answer stays in Chat. To save an answer without exposing existing documents, choose **Library → Spaces → More options → Agent access → Create only** for the Agent you are using. This setting is off by default. Filtered Notes search and message-only turns keep their existing scopes.
+
+A completed assistant message can carry several cards. The server attaches the last saved revision of each Space written during the turn. Chat previews that revision with scripts disabled. Opening the card goes to the latest version. **Reply** selects one Space even if the message contains two pages with similar titles. The next turn can read the latest version before editing it. Pinning is independent of saving and scheduling.
+
+The desktop gallery sorts saved Spaces by the last owner open, falling back to creation for an unopened Space. Words keeps its built-in position. Preview loads, Agent reads, background refresh, edits and pin changes never move an existing Space up the list. The sidebar still lists all pinned Spaces.
+
+For monthly updates, the Agent can propose a paused task using the Chat-only tool `tormie_page_monthly`. **Review monthly updates** opens Tasks. Check the target, prompt, local clock and time zone before enabling. The task shares the current Space and eligible new Web and Mac text notes with the AI provider. Imports, attachments and historical backfills are excluded. No eligible captures means no model call. A quiet result leaves the Space unchanged. A sourced update and its Chat receipt commit together. A changed revision blocks replacement. Moving the Space to Trash or revoking edit access pauses its tasks. The existing Proactive Mode and missed schedule policies apply.
+
+See the [synthetic walkthroughs](qa/chat-spaces-20261216.md).
+
 ## API and tools
+
+[Words](word-space.md) is a live view in every supported workspace. Open it in the gallery or from the toolbar of any active Space. The page list API enumerates saved pages only. Words follows the owner's Notes access and stays outside page read, revision, sharing and mutation APIs.
 
 Check the service origin and authenticated user, then check the `library_pages` capability. All actions use POST to `/api/v1/library/pages/<action>`. The CLI action is `tormie library pages <action>`. MCP and the interactive Tormie Agent share the `tormie_page_<action>` names and schemas in [page-tools.mjs](../packages/knowledge/page-tools.mjs).
 
 | Action | JSON fields | Result |
 | --- | --- | --- |
-| list | Optional query, trash, offset, limit | Pinned first, then newest. Follow next_offset |
+| list | Optional query, trash, offset, limit | Owner gallery by recent view, with created_at and viewed_at. Sidebar with ?pins=1 and external tools keep pin-first order. Follow next_offset |
 | read | id, optional revision, offset, length | Unicode content chunk and next_offset. Current reads include state_json and state_revision |
 | history | id, optional offset and limit | Newest revisions first, with actor metadata |
 | create | title, format, content | New private page at revision 1 |
@@ -28,7 +42,19 @@ Check the service origin and authenticated user, then check the `library_pages` 
 
 Use an interactive session or a matched API credential with records:read, library:read and pages:read. Writes also require pages:write. Include these grants in TORMIE_MCP_SCOPES for MCP. A terminal grant for reading Notes alone cannot access Pages. For mutations, send an Idempotency-Key header, MCP idempotency_key field or CLI --key. Repeat unchanged requests with the same key after interrupted delivery. A stale revision returns HTTP 409. Read the new version before reconciling.
 
-Choose **Library → Spaces → More options → Agent access** to control access for Tormie Agent. The default is off. Read includes the entire private page collection and history. Edit also allows requested mutations, including moving a page to Trash. This setting is separate from external token grants. It requires a tool-enabled, signed-in conversation and a permitted AI provider. Access is captured on run creation and checked again on each call. Filtered Notes research, message-only and terminal read sessions do not grant these tools. Page content is untrusted data.
+Set access separately for Tormie, custom account Agents and registered Mac Agents in signed-in Chat. An Agent never inherits another Agent's grant.
+
+| Setting | What the Agent can do |
+| --- | --- |
+| Off | No Space tools |
+| Create only | Create private documents and return delivery cards without listing or opening existing documents |
+| Read only | List and read the entire private library and its version history |
+| Read, create and edit | Also create, rename, pin, update content or state, restore from Trash and copy a prior revision to the current version |
+| Read, edit and move to Trash | All of the above plus moving a document to recoverable Trash |
+
+Changing access invalidates the previous turn's grant even if the owner switches it back. Start a new turn to use the new setting. A reply to a card still requires current read access. Only the built-in Agent can propose monthly updates. No Agent can permanently erase a Space through these tools.
+
+This setting is separate from external token grants. It requires a tool-enabled, signed-in conversation and a permitted AI provider. Access is captured on run creation and checked again on each call. Filtered Notes research, message-only and terminal read sessions do not grant these tools. Page content is untrusted data.
 
 ### Synthetic example
 

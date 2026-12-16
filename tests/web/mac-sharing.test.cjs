@@ -356,14 +356,15 @@ test('Mac shares a HEIC photo when the preview conversion fails and the original
   const studio = page.locator('.share-studio');
   await page.waitForFunction(() => !document.querySelector('[data-share]').disabled);
   const preview = await studio.locator('canvas').evaluate(canvas => {
-    const green = [200, 950].every(y => {
-      const [r, g, b] = canvas.getContext('2d').getImageData(540, y, 1, 1).data;
+    // Two equally sized originals share the opening row. Its center is the gutter.
+    const green = [300, 780].every(x => {
+      const [r, g, b] = canvas.getContext('2d').getImageData(x, 220, 1, 1).data;
       return g > 140 && g > r + 60 && g > b + 60;
     });
     return { green, height: canvas.height, png: canvas.toDataURL().split(',')[1] };
   });
   assert.ok(preview.green, 'both HEIC photos contribute pixels to the card');
-  assert.ok(preview.height > 1350 && preview.height < 1920, 'Fit content uses a flexible height');
+  assert.ok(preview.height > 600 && preview.height < 1080, 'Fit content includes the pair, caption and footer without a square minimum');
   assert.deepEqual(requests, ids.flatMap(id => ['/api/account/assets/' + id + '/preview', '/api/account/assets/' + id]));
   await studio.getByRole('button', { name: 'Share image', exact: true }).click();
   await page.waitForFunction(() => Boolean(window.nativeShare));
@@ -373,4 +374,55 @@ test('Mac shares a HEIC photo when the preview conversion fails and the original
     await studio.screenshot({ path: path.join(process.env.TORMIE_SHARE_EVIDENCE, 'synthetic-heic-studio.png') });
     await writeFile(path.join(process.env.TORMIE_SHARE_EVIDENCE, 'synthetic-heic-card.png'), Buffer.from(preview.png, 'base64'));
   }
+});
+
+test('Mac Markdown sharing keeps the same pixels when fitting a long card and copies exact Markdown separately', async t => {
+  const { page } = await macSharing(t);
+  const source = '**Proactivity 一些思考**\n\n> 读 [说明](https://synthetic.invalid/private)\n\n' +
+    '![合成照片](https://synthetic.invalid/image)\n\n' + '去河边看看 **白鹭**。\n\n'.repeat(20);
+  const external = [];
+  await page.route('https://synthetic.invalid/**', route => { external.push(route.request().url()); return route.abort(); });
+  await page.evaluate(async text => {
+    const { createMacSharing } = await import('/sharing.mjs');
+    const paint = CanvasRenderingContext2D.prototype.fillText;
+    window.shares = [];
+    CanvasRenderingContext2D.prototype.fillText = function (words, ...args) {
+      if (this.canvas.closest('.share-studio')) window.shares.push({ words, font: this.font });
+      return paint.call(this, words, ...args);
+    };
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: {
+      writeText: async value => { window.shareSource = value; },
+    } });
+    const sharing = createMacSharing({
+      getIdentity: () => ({ origin: location.origin, userId: 'synthetic-owner', generation: 1 }),
+      nativeRequest: async (kind, payload) => { window.shareOutput = { kind, ...payload }; return { ok: true }; },
+    });
+    sharing.shareNote({ text });
+  }, source);
+  const studio = page.locator('.share-studio');
+  await studio.locator('[data-copy-image]:enabled').waitFor();
+  const samples = await studio.locator('.share-style-sample').allTextContents();
+  assert.equal(samples.length, 8);
+  assert.ok(samples.every(sample => sample.startsWith('Proactivity 一些思考') && !/[*#>]|synthetic.invalid/.test(sample)));
+  const draws = await page.evaluate(() => window.shares);
+  assert.ok(draws.some(({ words, font }) => words === 'Proactivity 一些思考' && /bold|700/.test(font)));
+  assert.ok(draws.some(({ words, font }) => words === '白鹭' && /bold|700/.test(font)));
+  assert.doesNotMatch(draws.map(d => d.words).join(''), /\*\*|synthetic.invalid/);
+  const canvas = studio.locator('canvas'), preview = studio.locator('.share-canvas-scroll');
+  const png = await canvas.evaluate(c => c.toDataURL().split(',')[1]);
+  assert.ok(await preview.evaluate(el => el.scrollHeight > el.clientHeight));
+  await preview.evaluate(el => { el.scrollTop = 180; });
+  await studio.getByRole('button', { name: 'Fit card' }).click();
+  assert.ok(await preview.evaluate(el => el.scrollHeight <= el.clientHeight + 1));
+  await studio.locator('[data-copy-image]').click();
+  await page.waitForFunction(() => !!window.shareOutput);
+  assert.deepEqual(await page.evaluate(() => window.shareOutput), { kind: 'copyShareCard', filename: 'Tormie-001.png', pngBase64: png });
+  await studio.getByRole('button', { name: 'Reading width' }).click();
+  assert.equal(await preview.evaluate(el => el.scrollTop), 180);
+  await studio.locator('.share-export-options > summary').click();
+  await studio.locator('[data-copy]').click();
+  assert.equal(await page.evaluate(() => window.shareSource), source);
+  await studio.locator('[data-edit-text]').click();
+  assert.equal(await studio.locator('textarea').inputValue(), source);
+  assert.deepEqual(external, []);
 });

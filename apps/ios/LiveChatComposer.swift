@@ -3,6 +3,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 struct LiveMessageComposer: View {
+  @Environment(\.interfaceLanguage) private var language
   @Bindable var store: WorkspaceStore
   @Bindable var chatVoice: ChatVoiceController
   @Bindable var setupAssistant: SetupAssistantModel
@@ -43,6 +44,10 @@ struct LiveMessageComposer: View {
   }
   private var composerContent: some View {
     VStack(alignment: .leading, spacing: 6) {
+      if !setupAssistant.active, let context = store.conversationContextLabel {
+        Text(context).font(.caption2.monospacedDigit()).foregroundStyle(.secondary)
+          .accessibilityIdentifier("conversation-context-usage")
+      }
       if let quote = ChatReplyText.split(store.messageDraft) {
         HStack(alignment: .top, spacing: 8) {
           ChatReplyPreview(quote: quote.quote, caption: "Replying to " + quote.author)
@@ -53,7 +58,7 @@ struct LiveMessageComposer: View {
       }
       referenceTray
       if store.canIncludeTodayWithReference {
-        Toggle("Include today's notes", isOn: $store.includeTodayWithReference)
+        Toggle(language.text(.iosReferenceToday), isOn: $store.includeTodayWithReference)
           .font(.footnote).padding(.horizontal, 8)
           .accessibilityIdentifier("chat-reference-today")
       }
@@ -63,6 +68,17 @@ struct LiveMessageComposer: View {
       if !store.conversationWaitingForReply, let reason = store.conversationSendDisabledReason {
         Text(reason).font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
           .accessibilityIdentifier("conversation-agent-send-unavailable")
+      } else if store.savesPersonalChatWithoutReplies, !setupAssistant.active,
+        !store.messages.isEmpty || !store.messageDraft.isEmpty || !store.references.isEmpty ||
+          !store.chatMedia.isEmpty || store.onboarding.isActive || !store.conversationPendingMessages.isEmpty {
+        Button { store.requestedPersonalReplies = true } label: {
+          HStack(spacing: 6) {
+            Text(language.text(.iosChatStorageShort))
+            Image(systemName: "chevron.right").imageScale(.small)
+          }.font(.footnote).foregroundStyle(liveGreen)
+            .frame(maxWidth: .infinity, minHeight: 44).multilineTextAlignment(.center).contentShape(Rectangle())
+        }.buttonStyle(.plain).accessibilityHint(language.text(.iosSetupReplies))
+          .accessibilityIdentifier("conversation-save-only")
       }
 
       if store.messageDraft.utf8.count > 256_000 {
@@ -208,7 +224,8 @@ struct LiveMessageComposer: View {
       // The draft can hold twenty sources. Only scroll their previews so that
       // editing, Send and the conversation stay reachable as the list grows.
       VStack(alignment: .leading, spacing: 4) {
-        Text("\(references.count) unsent references").font(.caption.weight(.medium))
+        Text(language.text(.iosReferenceCount).replacingOccurrences(of: "{count}", with: String(references.count)))
+          .font(.caption.weight(.medium))
           .foregroundStyle(.secondary).padding(.horizontal, 8)
         ScrollView {
           LazyVStack(spacing: 6) {
@@ -239,11 +256,11 @@ struct LiveMessageComposer: View {
       }
       .buttonStyle(.plain)
       .matchedTransitionSource(id: "draft:" + reference.citationKey, in: sourceZoom)
-      .accessibilityLabel(store.noteEditTarget?.matches(reference) == true
-        ? "Open note update target, version \(reference.version)" : "Open unsent reference, version \(reference.version)")
+      .accessibilityLabel(language.text(store.noteEditTarget?.matches(reference) == true ? .iosReferenceEdit : .iosReferenceOpen)
+        .replacingOccurrences(of: "{version}", with: String(reference.version)))
       .accessibilityValue(preview)
       Button { store.removeReference(reference) } label: { icon("xmark", size: 44) }
-        .buttonStyle(.plain).accessibilityLabel("Remove unsent reference")
+        .buttonStyle(.plain).accessibilityLabel(language.text(.iosReferenceRemove))
         .accessibilityValue(preview)
     }.padding(.leading, 12).padding(.trailing, 4).padding(.vertical, 8)
       .background(liveSurface, in: RoundedRectangle(cornerRadius: 14))
@@ -288,12 +305,15 @@ struct LiveMessageComposer: View {
     store.messageDraft.isEmpty && !focused && store.canRecordChatVoice
       && (!chatVoice.active || inputVoiceHeld)
   }
+  private var messageLabel: String {
+    language.text(.iosChatTo).replacingOccurrences(of: "{name}", with: store.selectedConversationAgentName)
+  }
   private var messagePrompt: String {
-    if typeSize.isAccessibilitySize { return "Message" }
-    return offersInputVoice ? "Type or hold to talk" : "Message \(store.selectedConversationAgentName)"
+    if typeSize.isAccessibilitySize { return language.text(.chatInput) }
+    return offersInputVoice ? language.text(.iosChatPrompt) : messageLabel
   }
   private var messageField: some View {
-    TextField("Message \(store.selectedConversationAgentName)", text: Binding(
+    TextField(messageLabel, text: Binding(
       get: { draftBody }, set: { value in
         store.messageDraft = ChatReplyText.split(store.messageDraft)?.replacingBody(value) ?? value
       }), selection: $textSelection, prompt: Text(messagePrompt)
@@ -307,7 +327,7 @@ struct LiveMessageComposer: View {
       .padding(.vertical, 10).padding(.horizontal, 4)
       .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).focused($focused)
       .submitLabel(.return).textInputAutocapitalization(.sentences)
-      .accessibilityLabel("Message \(store.selectedConversationAgentName)").accessibilityIdentifier("message-draft")
+      .accessibilityLabel(messageLabel).accessibilityIdentifier("message-draft")
       .background(ChatEmojiInputProbe(state: emojiInput, bodyText: draftBody).allowsHitTesting(false))
       .onChange(of: textSelection) { _, _ in
         if emojiInput.tracksDiagnostics { emojiInput.inspect(body: draftBody) }

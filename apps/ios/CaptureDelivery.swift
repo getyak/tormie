@@ -3,6 +3,7 @@ import SwiftUI
 
 struct CaptureDraftLibrary: View {
   @Environment(\.dismiss) private var dismiss
+  @Environment(\.interfaceLanguage) private var language
   @Bindable var store: WorkspaceStore
   @State private var selected: CaptureEditSelection?
   var body: some View {
@@ -10,28 +11,37 @@ struct CaptureDraftLibrary: View {
       List {
         ForEach(store.recoverableCaptures) { item in
           Button { selected = item } label: {
-            switch item {
-            case .record(let draft):
-              let kind = draft.kind ?? draft.localMedia?.kind
-              let title = switch kind {
-              case "text": "Writing draft"
-              case "audio": "Voice draft"
-              case "video": "Video draft"
-              case "image" where draft.recordOriginals.count > 1: "Photo draft · \(draft.recordOriginals.count) photos"
-              default: draft.localMedia?.filename ?? "Capture draft"
+            HStack(spacing: 12) {
+              switch item {
+              case .record(let draft):
+                let kind = draft.kind ?? draft.localMedia?.kind
+                let title = switch kind {
+                case "text": "Writing draft"
+                case "audio": "Voice draft"
+                case "video": "Video draft"
+                case "image" where draft.recordOriginals.count > 1: "Photo draft · \(draft.recordOriginals.count) photos"
+                default: draft.localMedia?.filename ?? "Capture draft"
+                }
+                let symbol = kind == "audio" ? "waveform" : (kind == "video" ? "video" : (kind == "image" ? "photo" : "doc"))
+                draftLabel(draft.text, detail: title, symbol: symbol)
+              case .message(let draft):
+                draftLabel(draft.displayText.isEmpty ? "Message draft" : draft.displayText,
+                  detail: "To " + store.recoveryRecipient(for: draft), symbol: "bubble.left")
               }
-              let symbol = kind == "audio" ? "waveform" : (kind == "video" ? "video" : (kind == "image" ? "photo" : "doc"))
-              Label(draft.text.isEmpty ? title : draft.text, systemImage: symbol).lineLimit(2).frame(minHeight: 44)
-            case .message(let draft):
-              VStack(alignment: .leading, spacing: 3) {
-                Text(verbatim: "To " + store.recoveryRecipient(for: draft)).font(.caption).foregroundStyle(.secondary)
-                Label(draft.displayText.isEmpty ? "Message draft" : draft.displayText, systemImage: "bubble.left").lineLimit(2)
-              }.frame(minHeight: 44)
-            }
+              Spacer(minLength: 0)
+              Image(systemName: "chevron.right").font(.caption.weight(.semibold))
+                .foregroundStyle(.tertiary).accessibilityHidden(true)
+            }.frame(minHeight: 44).contentShape(Rectangle())
+          }.buttonStyle(.plain)
+        }
+      }.workspaceList()
+        .navigationTitle(language.text(.iosUnsent)).navigationBarTitleDisplayMode(.inline)
+        .toolbar { ToolbarItem(placement: .topBarLeading) { WorkspaceCloseButton { dismiss() } } }
+        .overlay {
+          if store.recoverableCaptures.isEmpty {
+            ContentUnavailableView("No unsent captures", systemImage: "tray")
           }
         }
-      }.navigationTitle("Unsent captures")
-        .overlay { if store.recoverableCaptures.isEmpty { Text("Unsent captures stay here.").foregroundStyle(.secondary) } }
     }.sheet(item: $selected, onDismiss: {
       if store.recoverableCaptures.isEmpty { dismiss() }
     }) { selection in
@@ -44,7 +54,16 @@ struct CaptureDraftLibrary: View {
       .onChange(of: store.recoverableCaptures.count) { old, new in
         if old > 0, new == 0, selected == nil { dismiss() }
       }
+  }
 
+  private func draftLabel(_ text: String, detail: String, symbol: String) -> some View {
+    Group {
+      Image(systemName: symbol).frame(width: 26).foregroundStyle(liveGreen).accessibilityHidden(true)
+      VStack(alignment: .leading, spacing: 4) {
+        Text(verbatim: text.isEmpty ? detail : text).lineLimit(2).foregroundStyle(liveInk)
+        if !text.isEmpty { Text(verbatim: detail).font(.footnote).foregroundStyle(liveReadingAnnotation) }
+      }
+    }
   }
 }
 

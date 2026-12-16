@@ -28,13 +28,13 @@ export class MacLifecycleAPI{
   }finally{if(!this.updateHeld)this.agentHost.restartPaused=false;}
  }
  async handle(method,path,input,{store,epoch,native=false}){
-  const account=this.account,current=()=>this.getStore()===store&&account.epoch===epoch&&(account.status==='demo'||account.current(epoch,store));
+  const account=this.account,current=()=>this.getStore()===store&&account.epoch===epoch&&(account.status==='local_archive'||account.current(epoch,store));
   const signedOut=account.status==='signed_out'&&account.epoch===epoch&&this.getStore()===store;
   if(method==='POST'&&['/api/lifecycle/update-hold','/api/lifecycle/update-release'].includes(path)){
    if(!native)throw fail('Use this action in the Mac app.',403);
    const verifyOwner=()=>{
     if(!(account.status==='signed_out'&&account.epoch===epoch&&this.getStore()===store)
-      &&(!current()||!['signed_in','demo'].includes(account.status)))throw fail('The workspace changed.',409,'workspace_changed');
+      &&(!current()||!['signed_in','local_archive'].includes(account.status)))throw fail('The workspace changed.',409,'workspace_changed');
    };
    verifyOwner();
    if(path.endsWith('release'))return {released:this.releaseUpdate(input.hold)};
@@ -47,8 +47,8 @@ export class MacLifecycleAPI{
    return {hold:await this.holdUpdate(verifyIdle)};
   }
   if(signedOut){if(method==='GET'&&path==='/api/lifecycle/inventory')return {inspectionAvailable:false,account:null};if(method==='POST'&&path==='/api/lifecycle/prepare'&&native)return {kept:true,inspectionAvailable:false,activeRuns:0};}
-  if(!current()||!['demo','signed_in'].includes(account.status))throw fail('Sign in to inspect this Mac.',401);
-  if(method==='GET'&&path==='/api/lifecycle/inventory')return {...lifecycleSummary(store,account),demo:account.status==='demo',exportAvailable:account.status==='signed_in'};
+  if(!current()||!['local_archive','signed_in'].includes(account.status))throw fail('Sign in to inspect this Mac.',401);
+  if(method==='GET'&&path==='/api/lifecycle/inventory')return {...lifecycleSummary(store,account),localArchive:account.status==='local_archive',exportAvailable:account.status==='signed_in'};
   if(!native)throw fail('Use this action in the Mac app.',403);
   const keepDraft=()=>{
    if(input.draft!==undefined){
@@ -58,7 +58,7 @@ export class MacLifecycleAPI{
   };
   if(method==='POST'&&path==='/api/lifecycle/prepare'){keepDraft();store.save();if(input.intent==='uninstall')this.returning('kept');return {...lifecycleSummary(store,account),kept:true};}
   if(method==='POST'&&path==='/api/lifecycle/export'){
-   if(account.status!=='signed_in')throw fail('Sign in to export your account’s local desk. Examples stay separate.',401);
+   if(account.status!=='signed_in')throw fail('Sign in to export your account’s local desk. The local archive stays separate.',401);
    if(typeof input.destination!=='string'||input.destination.length>4096)throw fail('Choose a local archive destination.',400);
    keepDraft();store.save();const receipt=exportWorkspace(store.directory,input.destination);
    if(!current())throw fail('The account changed. Its archive is kept.');

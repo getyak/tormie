@@ -61,6 +61,8 @@ struct RecordTrashFeedback: View {
 struct RecordTrashSheet: View {
   @Bindable var store: WorkspaceStore
   @Environment(\.dismiss) private var dismiss
+  @Environment(\.interfaceLanguage) private var language
+  @Environment(\.dynamicTypeSize) private var typeSize
   @State private var owner: WorkspaceIdentity?
   var body: some View {
     NavigationStack {
@@ -77,39 +79,54 @@ struct RecordTrashSheet: View {
           }
           if store.loadingRecordTrash && store.trashRecords.isEmpty {
             ProgressView("Loading Trash…").frame(maxWidth: .infinity, minHeight: 88)
-          } else if store.hasLoadedRecordTrash && store.trashRecords.isEmpty {
-            ContentUnavailableView("Trash is empty", systemImage: "trash",
-              description: Text("Deleted notes can be restored here for 7 days."))
+          } else if store.hasLoadedRecordTrash && store.trashRecords.isEmpty && store.recordTrashError == nil {
+            ContentUnavailableView(language.text(.iosTrashEmpty), systemImage: "trash",
+              description: Text(language.text(.iosTrashHint)))
+              .padding(.vertical, 40).listRowBackground(Color.clear)
               .accessibilityIdentifier("trash-empty")
           }
           ForEach(store.trashRecords) { item in
-            VStack(alignment: .leading, spacing: 8) {
-              Text(item.record.text.isEmpty ? originalLabel(item.record) : item.record.text)
-                .font(.body).lineLimit(4).textSelection(.enabled)
-              if let date = RecordTimestamp.date(item.expiresAt) {
-                Text("Recover until \(date.formatted(date: .abbreviated, time: .shortened))")
-                  .font(.caption).foregroundStyle(.secondary)
-              } else { Text("Expiry unavailable").font(.caption).foregroundStyle(.secondary) }
-              Button {
-                guard let owner else { return }
-                Task { await store.restoreRecord(item.receipt, owner: owner) }
-              } label: {
-                HStack {
-                  Text("Restore")
-                  if store.recordTrashBusy.contains(item.id) { ProgressView().controlSize(.small) }
-                }.frame(minHeight: 44)
-              }.disabled(owner != store.state?.identity || store.recordTrashBusy.contains(item.id))
-                .accessibilityLabel("Restore note")
-                .accessibilityIdentifier("trash-restore-" + item.id)
-            }.padding(.vertical, 4).accessibilityElement(children: .contain)
+            Section {
+              VStack(alignment: .leading, spacing: 10) {
+                Text(item.record.text.isEmpty ? originalLabel(item.record) : item.record.text)
+                  .font(.body).lineLimit(typeSize.isAccessibilitySize ? nil : 4).textSelection(.enabled)
+                let layout = typeSize.isAccessibilitySize
+                  ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
+                  : AnyLayout(HStackLayout(spacing: 12))
+                layout {
+                  Group {
+                    if let date = RecordTimestamp.date(item.expiresAt) {
+                      Text(language.text(.iosTrashUntil).replacingOccurrences(of: "{date}",
+                        with: date.formatted(date: .abbreviated, time: .shortened)))
+                    } else { Text("Expiry unavailable") }
+                  }.font(.footnote).foregroundStyle(liveReadingAnnotation)
+                    .lineLimit(nil).fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                  Button {
+                    guard let owner else { return }
+                    Task { await store.restoreRecord(item.receipt, owner: owner) }
+                  } label: {
+                    HStack(spacing: 6) {
+                      if store.recordTrashBusy.contains(item.id) { ProgressView().controlSize(.small) }
+                      Text(language.text(.iosTrashRestore)).font(.subheadline.weight(.semibold))
+                    }.padding(.horizontal, 14).padding(.vertical, 8)
+                      .foregroundStyle(liveGreen).background(liveGreen.opacity(0.10), in: Capsule())
+                      .frame(minHeight: 44).contentShape(Rectangle())
+                  }.buttonStyle(.plain).fixedSize()
+                    .disabled(owner != store.state?.identity || store.recordTrashBusy.contains(item.id))
+                    .accessibilityLabel(language.text(.iosTrashRestoreNote))
+                    .accessibilityIdentifier("trash-restore-" + item.id)
+                }
+              }.padding(.top, 6).accessibilityElement(children: .contain)
+            }
           }
           if store.nextTrashCursor != nil {
             Button("Load more deleted notes") { Task { await store.loadRecordTrash(more: true) } }
               .disabled(store.loadingRecordTrash).frame(minHeight: 44)
           }
         }
-      }.navigationTitle("Trash").navigationBarTitleDisplayMode(.inline)
-        .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+      }.workspaceList().navigationTitle(language.text(.navTrash)).navigationBarTitleDisplayMode(.inline)
+        .toolbar { ToolbarItem(placement: .topBarLeading) { WorkspaceCloseButton { dismiss() } } }
         .refreshable { await store.loadRecordTrash() }
         .task { owner = store.state?.identity; await store.loadRecordTrash() }
         .onChange(of: store.state?.identity) { _, next in if next != owner { dismiss() } }

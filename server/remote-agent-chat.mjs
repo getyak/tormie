@@ -1,3 +1,4 @@
+import {fitHistory} from '../packages/capabilities/context-history.mjs';
 import {quotedWritingDraft} from './context.mjs';
 import {compactSources} from './conversation-evidence.mjs';
 import {messageCitationSources,projectCitationSources} from './citation-sources.mjs';
@@ -8,6 +9,22 @@ import {fail,validateID,sha} from './store.mjs';
 import {RunWorkspaceTools} from './run-workspace-tools.mjs';
 import {workspacePath} from './agent-workspace.mjs';
 
+// The Mac wire contract is 20 rows / 32 KB. Never split a citation or
+// change an exact quote. An excerpt can be re-read through granted history tools.
+function packHistory(history,input){
+ const fixed=history.filter(row=>row.kind);
+ const prior=history.filter(row=>!row.kind);
+ const fits=rows=>Buffer.byteLength(JSON.stringify([...rows,...fixed]))<=32000;
+ const kept=fitHistory(prior,fits,20-fixed.length,({role,text,message_id,agent_id,agent_name})=>
+   ({role,text,message_id,agent_id,agent_name,excerpt:true}));
+ if(kept!==prior){
+  input.history_compacted=true;
+  input.history_omitted=(input.history_omitted||0)+prior.length-kept.length;
+  history.splice(0,history.length,...kept,...fixed);
+ }
+ input.history_retained=kept.length;
+ input.citation_context_sources=compactSources(history.flatMap(message=>message.citation_sources||[]));
+}
 const live=new Set(['queued','running','suspended']);
 const excerpt=({record_id,version,quote,source_hash,coordinate})=>({record_id,version,quote,source_hash,coordinate});
 const workspaceActions=new Map([
@@ -74,11 +91,22 @@ export class RemoteAgentChat {
   if(sources.length>20||Buffer.byteLength(JSON.stringify(sources))>32000)fail(400,'invalid_sources','Select fewer quoted sources.');
   const conversation=owned;
   if(!acceptWhileReplying)this.agents.assertConversationIdle(user,conversation.id);
-  const admitted={agent_id:input.agent_id,workspace_history_authorized:true,...(this.capabilities?{capability_manifest:this.capabilities.resolve(user,input.agent_id)}:{}),context_revision:state.revision,context_anchor:state.anchor,selected_sources:state.sources,excluded_sources:state.excluded_sources,excluded_conversations:state.excluded_conversations,
+  const admitted={agent_id:input.agent_id,memory_manifest:[],workspace_history_authorized:true,...(this.capabilities?{capability_manifest:this.capabilities.resolve(user,input.agent_id)}:{}),context_revision:state.revision,context_anchor:state.anchor,selected_sources:state.sources,excluded_sources:state.excluded_sources,excluded_conversations:state.excluded_conversations,
    conversation_tool_grant:this.runs.conversationTools.snapshot(user,input.agent_id),daily_feedback_filter:conversation.is_primary===1};
+  const pages=this.runs.library?.pages;
+  if(!noteResearchScope&&admitted.capability_manifest?.mode!=='none'&&pages){
+   const grant=pages.grant(user,input.agent_id);
+   if(grant.mode!=='off')Object.assign(admitted,{page_access:grant.mode,page_generation:grant.generation});
+  }
   const history=noteResearchScope?[]:this.history(user,conversation.id,null,admitted);
   if(noteResearchScope)Object.assign(admitted,{note_research:true,note_research_scope:noteResearchScope});
   const reply=input.reply_to_message_id?this.runs.conversationTools.evidence.reply(user,conversation.id,input.reply_to_message_id,undefined,admitted):null;
+  if(input.reply_space_id){
+   if(!reply||!pages?.allows(user,admitted,'read'))fail(403,'pages_denied','Enable read access for this Agent in Spaces.');
+   const selected=pages.attachments(user,reply.target_id).find(item=>item.id===input.reply_space_id&&!item.deleted);
+   if(!selected)fail(409,'space_unavailable','The selected Space is unavailable.');
+   reply.evidence.reply_space_id=admitted.reply_space_id=selected.id;
+  }
   if(reply){admitted.reply_to_message_id=reply.target_id;this.appendQuote(user,admitted,history,reply);}
   const message=this.store.insertMessage(user,{...input,conversation_id:conversation.id,sources},'user',reply);
   const id=randomUUID(),runID=randomUUID(),stamp=this.stamp();
@@ -99,7 +127,7 @@ export class RemoteAgentChat {
   const saved=this.store.message(this.store.db.prepare('SELECT * FROM messages WHERE user_id=? AND id=?').get(user,quoted.id));
   const citation_sources=projectCitationSources({sources:reply.evidence.sources,input:{sources:messageCitationSources(saved)}})||[];
   history.push({role:quoted.role,text:replyExcerpt(quoted.text),kind:'referenced_message',message_id:quoted.id,sources:reply.evidence.sources.map(ref=>({...ref,quote:''})),citation_sources});
-  while(history.length>20 || (history.length>1&&Buffer.byteLength(JSON.stringify(history))>32000))history.shift();
+  packHistory(history,input);
   input.citation_context_sources=compactSources([...(input.citation_context_sources||[]),...citation_sources]);
   this.inherit(input,reply.evidence);
  }
@@ -129,10 +157,11 @@ export class RemoteAgentChat {
     try{quotes.push(excerpt(this.store.validateSources(user,[ref])[0]));}catch{/* A removed historical source grants no new context. */}
    }
    const citation_sources=projectCitationSources({sources:quotes,input:{sources:messageCitationSources(message)}})||[];
-   return [{role,text,...(quotes.length?{sources:quotes}:{}),citation_sources,...(role==='assistant'?{agent_id:agent_id||null,agent_name:agent_name||'Assistant'}:{})}];
+   return [{role,text,message_id:message.id,...(quotes.length?{sources:quotes}:{}),citation_sources,...(role==='assistant'?{agent_id:agent_id||null,agent_name:agent_name||'Assistant'}:{})}];
   });
-  while(Buffer.byteLength(JSON.stringify(history))>32000)history.shift();
-  input.citation_context_sources=compactSources(history.flatMap(message=>message.citation_sources));
+  delete input.history_compacted;
+  delete input.history_omitted;
+  packHistory(history,input);
   if(run)this.store.db.prepare('UPDATE runs SET input=? WHERE user_id=? AND id=?').run(JSON.stringify(input),user,run.id);
   return history;
  }
@@ -236,10 +265,15 @@ export class RemoteAgentChat {
      !this.workspace?.current(user,agent,{paths:[],metadataOnly:true})||this.capabilities?.resolve(user,agent)?.mode==='none')
    fail(409,'workspace_proposal_origin_unavailable','The Mac Agent proposal origin is unavailable.');
  }
- valid(row){
+ valid(row,{review=false}={}){
   this.hosts.session(row.user_id,row.session_hash);
   const contact=this.contact(row.user_id,{host_id:row.host_id,local_agent_id:row.local_agent_id});
-  if(!contact||!['online','busy'].includes(contact.status)||contact.revision!==row.revision)fail(409,'remote_agent_changed','This Mac Agent is offline or its setup changed.');
+  if(review){
+   const host=this.store.db.prepare('SELECT * FROM collaboration_hosts WHERE user_id=? AND id=? AND revoked=0').get(row.user_id,row.host_id);
+   if(!host||!JSON.parse(host.agents).some(a=>a.id===row.local_agent_id&&a.enabled&&a.revision===row.revision))fail(409,'remote_agent_changed','The original Mac Agent changed.');
+   this.hosts.session(row.user_id,host.session_hash);
+  }
+  if(!contact||(!review&&!['online','busy'].includes(contact.status))||contact.revision!==row.revision)fail(409,'remote_agent_changed','This Mac Agent is offline or its setup changed.');
   const payload=JSON.parse(row.payload),run=this.runs.owned(row.user_id,row.run_id);
   this.store.privacy?.requireRun(row.user_id,JSON.parse(run.input));
   this.runs.sources(run,JSON.parse(run.input));
@@ -280,6 +314,16 @@ export class RemoteAgentChat {
      this.tools?.closeTask(row.user_id,row.id);
      this.store.db.prepare("UPDATE remote_chat_tasks SET status='cancelled',stop_requested=? WHERE id=?").run(row.lease_id?1:0,row.id);released=true;continue;
     }
+    if(row.status==='suspended'){
+     const call=this.tools?.pending(row.user_id,row.id);
+     try{
+      if(!call||this.now()>=call.approval_deadline)throw Error('expired');
+      this.tools.task(row.user_id,row.id,{review:true});
+     }catch{
+      this.failTask(row,false,'This review expired or access changed. Nothing was dispatched. Review the action again.');released=true;
+     }
+     continue;
+    }
     try{if(this.now()>row.deadline_at)throw Error('expired');this.valid(row);}
     catch{this.failTask(row,!!row.lease_id,row.lease_id?'The Mac reply could not be confirmed. Inspect its local outcome before asking again.':'The Mac became unavailable before this message could run.');released=true;}
    }
@@ -317,9 +361,10 @@ export class RemoteAgentChat {
    if(frozen.writing_draft){
     const excerpt=quotedWritingDraft(frozen.writing_draft,6000);
     payload.history.push({role:'user',kind:'writing_draft',text:excerpt});
-    while(payload.history.length>20||Buffer.byteLength(JSON.stringify(payload.history))>32000)payload.history.shift();
+    packHistory(payload.history,frozen);
+    this.store.db.prepare('UPDATE runs SET input=? WHERE id=? AND user_id=?').run(JSON.stringify(frozen),run.id,user);
    }
-   return {task:{id:row.id,...(frozen.remote_tool_grant?{agent_id:row.agent_id}:{}),...(frozen.workspace_selection?{workspace_required:true}:{}),local_agent_id:row.local_agent_id,agent_revision:row.revision,lease_id:lease,deadline_at:row.deadline_at,...payload,conversation_id:run.conversation_id}};
+   return {task:{id:row.id,...(frozen.remote_tool_grant?{agent_id:row.agent_id,review_recovery:true}:{}),...(frozen.workspace_selection?{workspace_required:true}:{}),local_agent_id:row.local_agent_id,agent_revision:row.revision,lease_id:lease,deadline_at:row.deadline_at,...payload,conversation_id:run.conversation_id}};
   });
  }
  renew(user,host,leases){
@@ -333,10 +378,12 @@ export class RemoteAgentChat {
       renew.run(now+300000,lease.id,user,host,lease.lease_id,now);
   }
  }
- complete(user,session,host,id,payload){
+ complete(user,session,host,id,payload,reviewRuntime){
   this.hosts.host(user,session,host);const row=this.task(user,id);
   if(this.hosts.installation(user,row.host_id)!==this.hosts.installation(user,host))fail(404,'not_found','This request belongs to another Mac.');
   if(!row.lease_id||row.lease_id!==payload?.lease_id)fail(409,'task_lease_mismatch','This request belongs to another execution lease.');
+  if(reviewRuntime!==undefined&&(!reviewRuntime||reviewRuntime!==row.runtime_id||row.host_id!==host))
+   fail(409,'remote_runtime_mismatch','This review belongs to a different Mac runtime.');
   const result=this.hosts.outcome(payload),hash=sha(JSON.stringify(result));
   if(row.result_hash){if(row.result_hash!==hash)fail(409,'task_outcome_conflict','A different outcome was already confirmed.');return {id,status:row.status};}
   this.reconcile();const current=this.task(user,id);
@@ -346,6 +393,48 @@ export class RemoteAgentChat {
    }
    const run=this.runs.owned(user,row.run_id);
    const frozen=JSON.parse(run.input);
+   if(reviewRuntime&&['failed','uncertain'].includes(result.status)){
+    // Keep an undispatched proposal separate from the terminated model.
+    // Re-reading this result polls only the original call, even after restart.
+    if(current.status==='suspended'){
+     try{
+      const review=this.tools.recovery(current,reviewRuntime);
+      if(review){
+       const call=this.tools.pending(user,id);
+       if(!frozen.remote_review_id){
+        frozen.remote_review_id=call.approval_id;
+        this.store.db.prepare('UPDATE runs SET input=? WHERE user_id=? AND id=?').run(JSON.stringify(frozen),user,run.id);
+       }
+       if(frozen.remote_review_id===call.approval_id)return review;
+      }
+     }catch(error){
+      if(![403,409,410].includes(error.status))throw error;
+      result.status='failed';result.error='Access changed before this action was dispatched. Review it again.';
+     }
+    }else{
+     const request=frozen.tool_state?.requests?.find(item=>item.id===frozen.remote_review_id);
+     const saved=request&&this.store.db.prepare('SELECT * FROM remote_agent_tool_calls WHERE user_id=? AND task_id=? AND approval_id=?').get(user,id,request.id);
+     if(saved?.status==='complete'&&request.status==='complete'&&!request.evidence_withheld&&saved.decision){
+       result.status='complete';
+       result.text='The action completed. The Agent stopped before it could finish its reply. See the confirmed result below.';
+     }else if(saved?.status==='denied')result.status='cancelled';
+     else if(!frozen.remote_review_id){
+      // A standalone Space write commits before the model composes its reply.
+      // Deliver the saved card only for a confirmed final write. Never infer
+      // the outcome of a later tool or an interrupted external dispatch.
+      const last=frozen.tool_state?.requests?.at(-1);
+      if(last?.connection_id==='library-spaces'&&last.status==='complete'&&
+        ['tormie_page_create','tormie_page_update','tormie_page_restore','tormie_page_rollback'].includes(last.tool)){
+       const final=this.store.db.prepare('SELECT * FROM remote_agent_tool_calls WHERE user_id=? AND task_id=? ORDER BY rowid DESC LIMIT 1').get(user,id);
+       if(final?.approval_id===last.id&&final.status==='complete'&&final.name===last.tool&&
+          this.runs.library?.pages?.allows(user,frozen,last.tool.slice('tormie_page_'.length))){
+        result.status='complete';
+        result.text='The Space was saved. The Agent stopped before finishing its reply. Check the saved version below.';
+       }
+      }
+     }
+    }
+   }
    const missingWorkspace=result.status==='complete'&&frozen.workspace_selection&&!frozen.workspace_manifest;
    const confirmedStatus=missingWorkspace?'failed':result.status;
    if(confirmedStatus==='complete'){
@@ -359,6 +448,7 @@ export class RemoteAgentChat {
     }, messageID => {
       this.store.db.prepare("UPDATE runs SET status='complete',message_id=?,partial_text=?,input=?,updated_at=? WHERE id=?")
         .run(messageID, reply, JSON.stringify(frozen), this.stamp(), run.id);
+      this.runs.library?.pages?.attach(user,messageID,frozen.tool_state?.page_actions);
       this.runs.appendWorkspaceJournal(run, frozen, messageID, reply, sources);
       if (frozen.workspace_journal_status) this.store.db.prepare('UPDATE runs SET input=? WHERE id=? AND user_id=?').run(JSON.stringify(frozen), run.id, user);
     });

@@ -62,7 +62,6 @@
 .inspector .reply-hint { font-size:10px;line-height:1.5; }
 .inspector .send { flex:none;width:32px;height:30px;min-height:30px;border:0;border-radius:9px;background:#547a58;color:#fff; }
 .inspector .send:disabled { background:#e1e7db;color:#899580; }
-.record-work-item.discussion-current .feedback-preview,.record-work-item.discussion-current .read-result { display:none; }
 .record-work-item.discussion-current .record-feedback { background:transparent; }
 .record-work-item.discussion-current { border-radius:9px;box-shadow:inset 2px 0 #a7baa0; }
 .record.selected:not(.is-editing) { border:0;box-shadow:inset 0 0 0 1px #d3dfcd,0 2px 8px #22331c04; }

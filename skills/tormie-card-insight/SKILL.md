@@ -30,6 +30,9 @@ Use the actual advertised schemas; these names are not permission to enable a to
 | --- | --- |
 | Bounded candidates | `tormie_notes_search`; `tormie_notes_on_date` for calendar dates and timezone |
 | Exact version and text span | `tormie_notes_read` with `record_id`, `version` and the returned `coordinate` / `source_hash` when available |
+| Exact mentions, note counts or changes in wording | `tormie_notes_words` with a term, or omit it for frequent, recurring or rising terms |
+| Find original versions behind a word | `tormie_notes_word_cards` with a term, then use returned `read_args` for evidence |
+| Shared vocabulary | `tormie_notes_word_links` with a query or a saved seed. A seed finds earlier notes. Shared spelling alone cannot establish identity or importance. |
 | Literal clues or related candidates | `tormie_notes_terms`; `tormie_notes_related` with exact seeds and explicit expansions |
 | Propose a grouping | `tormie_groups_preview`; group titles and relationships remain interpretations |
 | Bounded exact excerpts and omissions | `tormie_context_build`; include contrary evidence and check what was omitted |
