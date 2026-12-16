@@ -62,7 +62,7 @@ final class WorkspaceInteractionUITests: XCTestCase {
   private func openAgentSpace(_ app: XCUIApplication) {
     XCTAssertTrue(app.buttons["workspace-menu"].wait(for: \.isHittable, toEqual: true, timeout: 10))
     app.buttons["workspace-menu"].tap()
-    app.buttons["Agent Space"].tap()
+    app.buttons["workspace-menu-agent"].tap()
   }
   private func drag(_ app: XCUIApplication, _ start: CGVector, _ end: CGVector) {
     app.coordinate(withNormalizedOffset: start).press(forDuration: 0.05,
@@ -122,6 +122,104 @@ final class WorkspaceInteractionUITests: XCTestCase {
     }
     XCTAssertTrue(pageButton(app, "Records").waitForExistence(timeout: 4))
   }
+  func testWorkspaceMenuDestinations() {
+    let app = workspace()
+    let menu = app.buttons["workspace-menu"]
+    let settings = app.buttons["workspace-menu-settings"]
+    let chat = app.buttons["workspace-menu-chat"]
+    let notes = app.buttons["workspace-menu-notes"]
+    func openMenu() {
+      XCTAssertTrue(menu.wait(for: \.isHittable, toEqual: true, timeout: 5))
+      menu.tap()
+      XCTAssertTrue(settings.wait(for: \.isHittable, toEqual: true, timeout: 5))
+      XCTAssertEqual(settings.label, "Settings")
+      XCTAssertFalse(app.buttons["Refresh"].exists)
+      XCTAssertFalse(app.buttons["workspace-menu-sync"].exists)
+    }
+    openMenu()
+    XCTAssertEqual(chat.label, "Chat")
+    XCTAssertFalse(notes.exists)
+    XCTAssertFalse(app.buttons["workspace-menu-search"].exists)
+    for id in ["workspace-menu-chat", "workspace-library", "workspace-places", "workspace-menu-new-note",
+               "workspace-trash", "workspace-menu-agent", "workspace-menu-settings"] {
+      let button = app.buttons[id]
+      XCTAssertTrue(button.isHittable, id)
+      XCTAssertGreaterThanOrEqual(button.frame.height, 44, id)
+    }
+    for (id, title) in [("workspace-library", "Library"), ("workspace-places", "Places"), ("workspace-trash", "Trash")] {
+      app.buttons[id].tap()
+      let bar = app.navigationBars[title]
+      XCTAssertTrue(bar.waitForExistence(timeout: 5))
+      let close = bar.buttons["Close"]
+      XCTAssertTrue(close.isHittable)
+      XCTAssertLessThan(close.frame.midX, bar.frame.midX)
+      if title == "Library" {
+        XCTAssertTrue(app.textFields["library-search"].exists)
+        bar.buttons["library-settings"].tap()
+        let settings = app.navigationBars["Organization settings"]
+        XCTAssertTrue(settings.waitForExistence(timeout: 5))
+        settings.buttons.element(boundBy: 0).tap()
+        XCTAssertTrue(close.wait(for: \.isHittable, toEqual: true, timeout: 5))
+      }
+      close.tap()
+      expectPage(app, "Records")
+      openMenu()
+    }
+    app.buttons["workspace-menu-new-note"].tap()
+    let newNote = app.navigationBars["New note"]
+    XCTAssertTrue(newNote.waitForExistence(timeout: 5))
+    XCTAssertTrue(app.buttons["workspace-menu-voice"].isHittable)
+    XCTAssertTrue(app.buttons["Write a note"].isHittable)
+    newNote.buttons.element(boundBy: 0).tap()
+    XCTAssertTrue(chat.wait(for: \.isHittable, toEqual: true, timeout: 5))
+    chat.tap()
+    expectPage(app, "Conversation")
+    let composer = app.descendants(matching: .any)["message-draft"].firstMatch
+    XCTAssertTrue(composer.waitForExistence(timeout: 5))
+    focusComposer(composer, app: app)
+    openMenu()
+    XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
+    XCTAssertEqual(notes.label, "Notes")
+    XCTAssertFalse(chat.exists)
+    XCTAssertTrue(app.buttons["workspace-menu-search"].isHittable)
+    XCTAssertFalse(app.buttons["conversation-setup"].exists, "The synthetic service has AI disabled")
+    settings.tap()
+    XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 5))
+    app.buttons["settings-done"].tap()
+    expectPage(app, "Conversation")
+    openMenu()
+    notes.tap()
+    expectPage(app, "Records")
+  }
+  func testSearchControlTargetsAndFilterRemoval() {
+    let app = workspace()
+    app.buttons["workspace-search"].tap()
+    let field = app.textFields["record-search-query"]
+    XCTAssertTrue(field.waitForExistence(timeout: 5))
+    field.typeText("Garden")
+    let close = app.buttons["record-search-done"]
+    let filters = app.buttons["record-search-filters"]
+    for button in [close, filters] {
+      XCTAssertTrue(button.isHittable)
+      XCTAssertGreaterThanOrEqual(button.frame.height, 44)
+      XCTAssertGreaterThanOrEqual(button.frame.width, 44)
+      XCTAssertFalse(button.frame.intersects(field.frame))
+    }
+    filters.tap()
+    let tag = app.textFields["record-search-filter-tag"]
+    XCTAssertTrue(tag.waitForExistence(timeout: 5))
+    tag.tap()
+    tag.typeText("Travel")
+    app.buttons["record-search-apply-filters"].tap()
+    let clear = app.buttons["record-search-clear-tag"]
+    XCTAssertTrue(clear.wait(for: \.isHittable, toEqual: true, timeout: 5))
+    clear.tap()
+    XCTAssertTrue(clear.waitForNonExistence(timeout: 5))
+    XCTAssertEqual(field.value as? String, "Garden")
+    close.tap()
+    expectPage(app, "Records")
+  }
+
   func testAgentSpaceAndAccountSettingsRemainDistinct() {
     let app = workspace()
     openAgentSpace(app)
@@ -149,13 +247,17 @@ final class WorkspaceInteractionUITests: XCTestCase {
       if !app.buttons["Activity"].isHittable { app.swipeDown() }
       app.buttons["Activity"].tap()
       XCTAssertTrue(app.buttons["agent-add-task"].waitForExistence(timeout: 5))
-      space.buttons["Done"].tap()
+      space.buttons["Close"].tap()
       XCTAssertTrue(app.buttons["workspace-menu"].wait(for: \.isHittable, toEqual: true, timeout: 5))
       app.buttons["workspace-menu"].tap()
-      app.buttons["App settings"].tap()
+      app.buttons["workspace-menu-settings"].tap()
       XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 5))
       XCTAssertTrue(app.descendants(matching: .any)["settings-interface-language"].exists)
-      app.navigationBars["Settings"].buttons["Done"].tap()
+      app.descendants(matching: .any)["settings-devices"].firstMatch.tap()
+      let sync = app.navigationBars["Devices & sync"]
+      XCTAssertTrue(sync.waitForExistence(timeout: 5))
+      XCTAssertTrue(app.buttons["settings-sync"].exists)
+      sync.buttons["settings-done"].tap()
       expectPage(app, "Records")
       return
     }
@@ -209,24 +311,24 @@ final class WorkspaceInteractionUITests: XCTestCase {
     XCTAssertTrue(task.waitForExistence(timeout: 5))
     XCTAssertTrue(task.label.contains("Paused"))
 
-    app.navigationBars["Agent Space"].buttons["Done"].tap()
+    app.navigationBars["Agent Space"].buttons["Close"].tap()
     openAgentSpace(app)
     XCTAssertTrue(space.waitForExistence(timeout: 5))
     app.buttons["agent-soul"].tap()
     XCTAssertTrue(soulEditor.waitForExistence(timeout: 4))
     XCTAssertEqual(soulEditor.value as? String, soul)
     app.navigationBars["Soul"].buttons["Cancel"].tap()
-    app.navigationBars["Agent Space"].buttons["Done"].tap()
+    app.navigationBars["Agent Space"].buttons["Close"].tap()
     app.buttons["workspace-menu"].tap()
-    app.buttons["App settings"].tap()
+    app.buttons["workspace-menu-settings"].tap()
     XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 5))
-    app.navigationBars["Settings"].buttons["Done"].tap()
+    app.navigationBars["Settings"].buttons["settings-done"].tap()
     expectPage(app, "Records")
   }
   func testInterfaceLanguageSwitchAndUndo() {
     let app = workspace()
     app.buttons["workspace-menu"].tap()
-    app.buttons["App settings"].tap()
+    app.buttons["workspace-menu-settings"].tap()
     let picker = app.descendants(matching: .any)["settings-interface-language"]
     XCTAssertTrue(picker.waitForExistence(timeout: 5))
     picker.tap()

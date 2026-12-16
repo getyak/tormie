@@ -144,7 +144,8 @@ test('Mac WebKit keeps words across a pause, accepts the final revision and can 
   await page.setViewportSize({width:390,height:610});
   await page.emulateMedia({colorScheme:'dark',reducedMotion:'reduce'});
   await snap('narrow');
-  await page.locator('summary[aria-label="Recording options"]').click();
+  await page.locator('summary[aria-label="More tools"]').click();
+  await action('Recording options').click();
   await action('Record audio only').click();
   await action('Pause recording').waitFor();
   assert.equal(await live.count(),0);

@@ -48,6 +48,7 @@ html.native #app.common-desktop-root .shell.quick-note :is(.mac-note-composer:no
   margin-block-end: 0;
 }
 html.native #app.common-desktop-root .shell.quick-note .capture-document {
+  flex: 1;
   min-block-size: 0;
   overflow: auto;
   overscroll-behavior: contain;
@@ -65,10 +66,9 @@ html.native #app.common-desktop-root .desktop-quick-heading {
   margin: 0 2px 8px;
 }
 html.native #app.common-desktop-root .desktop-quick-heading h1 { font-size: 14px; font-weight: 600; }
-html.native[data-native-workspace-toolbar] #app.common-desktop-root [data-expand-quick-note] { display: none; }
+html.native[data-native-workspace-toolbar] #app.common-desktop-root .desktop-quick-heading { display: none; }
 html.native body:has(#app.common-desktop-root .shell.quick-note) > .web-conversations-page,
 html.native .web-conversations-page[data-desktop-notes-search] { visibility: hidden; pointer-events: none; }
-html.native #app.common-desktop-root .shell.quick-note .mac-composer-close { display: none; }
 
 :root {
   --mac-sidebar: #f1f1f3;
@@ -603,13 +603,13 @@ html.native #app.common-desktop-root .shell.quick-note .mac-composer-close { dis
 }
 
 /* Library uses the window's existing appearance and native toolbar. */
-:root #app.common-desktop-root .desktop-library :is(.pg:has(.space-grid),.library-collections) {
+:root #app.common-desktop-root .desktop-library :is(.library-content:has(> .library-heading),.library-collections) {
   padding-block-start:clamp(20px,3vw,34px);
   padding-inline:clamp(18px,4vw,48px);
 }
 :root #app.common-desktop-root .desktop-library .pg.pg-wide:has(.space-toolbar) { padding:0; }
-:root #app.common-desktop-root .desktop-library :is(.spaces-heading,.library-collections > .library-title) { margin-block-end:20px; }
-:root #app.common-desktop-root .desktop-library :is(.spaces-heading,.library-collections > .library-title) h1 { font-size:clamp(25px,3vw,32px); letter-spacing:-.035em; }
+:root #app.common-desktop-root .desktop-library :is(.library-heading,.library-collections > .library-title) { margin-block-end:20px; }
+:root #app.common-desktop-root .desktop-library :is(.library-heading,.library-collections > .library-title) h1 { font-size:clamp(25px,3vw,32px); letter-spacing:-.035em; }
 :root #app.common-desktop-root .desktop-library :is(.space-toolbar,.space-edit-header) h1 { font-size:14px; letter-spacing:normal; }
 :root #app.common-desktop-root .desktop-library .space-toolbar { padding-block:7px; }
 :root #app.common-desktop-root .desktop-library .library-sections { gap:22px; margin-bottom:22px; }
@@ -623,10 +623,10 @@ html.native #app.common-desktop-root .shell.quick-note .mac-composer-close { dis
 :root #app.common-desktop-root .space-card [data-page=shortcut]:hover { background:var(--mac-accent-wash); }
 :root #app.common-desktop-root .space-menu > div { box-shadow:var(--mac-float); }
 :root #app.common-desktop-root .space-menu [data-page=delete] { color:var(--mac-failed-send-action); }
-:root #app.common-desktop-root .pg .pg-primary { background:var(--mac-accent); color:var(--mac-paper); }
-:root #app.common-desktop-root .pg .pg-primary:hover { background:var(--mac-accent-ink); }
-:root #app.common-desktop-root .spaces-heading :is(.space-icon,.space-menu summary) { background:var(--mac-control); color:var(--mac-ink); }
-:root #app.common-desktop-root .spaces-heading :is(.space-icon,.space-menu summary):hover { background:var(--mac-press); }
+:root #app.common-desktop-root :is(.pg .pg-primary,.library-tools .library-create) { background:var(--mac-accent); color:var(--mac-paper); }
+:root #app.common-desktop-root :is(.pg .pg-primary,.library-tools .library-create):hover { background:var(--mac-accent-ink); }
+:root #app.common-desktop-root .library-tools :is(.library-icon,.space-menu summary) { background:var(--mac-control); color:var(--mac-ink); }
+:root #app.common-desktop-root .library-tools :is(.library-icon:hover,.library-icon[aria-expanded=true],.space-menu summary:hover,.space-menu[open] summary) { background:var(--mac-press); }
 :root #app.common-desktop-root #workspace-sidebar .space-directory [data-space-id] { min-height:34px; font-size:13px; padding-block:5px; gap:8px; }
 :root #app.common-desktop-root #workspace-sidebar .space-directory [data-space-pin] { top:4px; }
 :root #app.common-desktop-root #workspace-sidebar .space-directory button > svg { color:var(--mac-secondary); }

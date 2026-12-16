@@ -1,3 +1,4 @@
+import {reviewedTrigger,TaskInbox} from './agent-initiative.mjs';
 import {randomUUID} from 'node:crypto';
 import {Fault,fail,sha,validateID} from './store.mjs';
 import {parseWorkspaceHeartbeat} from './agent-workspace.mjs';
@@ -36,9 +37,27 @@ export class AgentTaskService {
     store.db.exec(`CREATE TABLE IF NOT EXISTS agent_tasks(id TEXT PRIMARY KEY,user_id TEXT NOT NULL REFERENCES users(id),body TEXT NOT NULL,version INTEGER NOT NULL,enabled INTEGER NOT NULL,next_run_at TEXT,last_slot TEXT,updated_at TEXT NOT NULL);
       CREATE INDEX IF NOT EXISTS agent_tasks_due ON agent_tasks(enabled,next_run_at);
       CREATE TABLE IF NOT EXISTS agent_task_occurrences(task_id TEXT NOT NULL,user_id TEXT NOT NULL,slot TEXT NOT NULL,run_id TEXT NOT NULL,created_at TEXT NOT NULL,PRIMARY KEY(task_id,slot));`);
+    this.inbox=store.taskInbox=new TaskInbox(store,()=>this.wake(),()=>runs.inputBudget({}));
+    runs.onTaskSettled=()=>this.wake();
   }
-  start() { if(!this.timer) { this.timer=setInterval(()=>{try{this.tick();}catch{/* Retry from durable state; never log task text. */}},15000);this.timer.unref(); } }
-  close() { if(this.timer) clearInterval(this.timer);this.timer=null; }
+  start() { this.started=true; this.wake(); }
+  wake(delay=0) {
+    if(!this.started)return;
+    const deadline=Date.now()+delay;
+    if(this.timer && this.deadline<=deadline)return;
+    if(this.timer)clearTimeout(this.timer);
+    this.deadline=deadline;
+    this.timer=setTimeout(()=>{
+      this.timer=null;
+      try {
+        this.tick();
+        const next=this.store.db.prepare('SELECT min(next_run_at) at FROM agent_tasks WHERE enabled=1 AND next_run_at IS NOT NULL').get().at;
+        if(!this.timer)this.wake(next && this.runs.config.ai?.enabled ? Math.max(1,Math.min(15000,Date.parse(next)-Date.now())) : 15000);
+      } catch { this.wake(15000); } // Retry durable work without logging task or note content.
+    },delay);
+    this.timer.unref();
+  }
+  close() { this.started=false;if(this.timer)clearTimeout(this.timer);this.timer=null; }
   get(user,id) {
     validateID(id);const row=this.store.db.prepare('SELECT * FROM agent_tasks WHERE id=? AND user_id=?').get(id,user);
     if(!row) fail(404,'not_found','Task not found.');
@@ -65,12 +84,17 @@ export class AgentTaskService {
       if(existing&&(JSON.parse(existing.body).agent_id||'tormie')!==(input.agent_id||'tormie')) fail(400,'agent_task_mismatch','A task cannot move between agents.');
       const title=typeof input.title==='string'?input.title.trim():'';
       if(!title||title.length>100||typeof input.prompt!=='string'||!input.prompt.trim()||Buffer.byteLength(input.prompt)>8000) fail(400,'invalid_task','Give the task a short title and a bounded prompt.');
+      // Event-only definitions need no clock. Keep the saved fields readable by older task lists.
+      if(input.trigger==='note.created')input={timezone:'UTC',hour:0,minute:0,weekdays:[1,2,3,4,5,6,7],...input};
       formatter(input.timezone);
       const weekdays=input.weekdays;
       if(!Number.isInteger(input.hour)||input.hour<0||input.hour>23||!Number.isInteger(input.minute)||input.minute<0||input.minute>59||!Array.isArray(weekdays)||!weekdays.length||weekdays.length>7||weekdays.some(x=>!Number.isInteger(x)||x<1||x>7)) fail(400,'invalid_schedule','Choose a time and at least one weekday.');
       // Creation is always paused. Enable is a separate intentional edit.
       const enabled=(!!existing||!!heartbeat)&&input.enabled===true;
       const prior=existing?JSON.parse(existing.body):null;
+      if(prior?.archived)fail(409,'scheduled_task_changed','This task has been removed.');
+      const trigger=reviewedTrigger(input,prior,enabled);
+      if(trigger && enabled)this.store.privacy?.require(user,'ai_processing');
       let sources=prior?.sources;
       const selected=Object.hasOwn(input,'sources')?input.sources:enabled?sources:undefined;
       if(selected!==undefined) {
@@ -94,17 +118,24 @@ export class AgentTaskService {
       if(Object.hasOwn(input,'workspace_enabled')&&typeof input.workspace_enabled!=='boolean')
         fail(400,'invalid_workspace_task','Choose whether this task uses the Agent workspace.');
       const workspaceEnabled=input.workspace_enabled??prior?.workspace_enabled;
-      const task={...(sources?.length?{sources}:{}),...(watchID?{source_mode:sourceMode,watch_id:watchID}:{}),...(heartbeat?{workspace_heartbeat:heartbeat}:{}),
+      const task={...(trigger?{trigger}:{}),...(sources?.length?{sources}:{}),...(watchID?{source_mode:sourceMode,watch_id:watchID}:{}),...(heartbeat?{workspace_heartbeat:heartbeat}:{}),
         ...(workspaceEnabled!==undefined?{workspace_enabled:workspaceEnabled}:{}),
         id,agent_id:input.agent_id||'tormie',title,prompt:input.prompt,timezone:input.timezone,
         hour:input.hour,minute:input.minute,weekdays:[...new Set(weekdays)].sort(),created_at:prior?.created_at??at};
-      const next=enabled?nextOccurrence(task,at,existing?.last_slot):null;
+      const next=enabled&&trigger!=='note.created'?nextOccurrence(task,at,existing?.last_slot):null;
       this.store.db.prepare('INSERT INTO agent_tasks VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET body=excluded.body,version=excluded.version,enabled=excluded.enabled,next_run_at=excluded.next_run_at,updated_at=excluded.updated_at').run(id,user,JSON.stringify(task),(existing?.version||0)+1,enabled?1:0,next?.at||null,existing?.last_slot||null,at);
+      if(trigger && existing) {
+        // A clock-only edit keeps the current review window. A new purpose must not inherit old notes.
+        if(enabled && existing.enabled && prior.prompt===task.prompt && prior.workspace_enabled===task.workspace_enabled)
+          this.store.db.prepare('UPDATE agent_task_inbox SET task_version=? WHERE user_id=? AND task_id=?').run(existing.version+1,user,id);
+        else this.inbox.clear(user,id);
+      }
+      this.wake();
       return this.get(user,id);
   }
   remove(user,id,key) {
     return this.store.receipt(user,'agent-tasks:remove:'+id,key,{id},()=>{
-      this.get(user,id);
+      this.inbox.clear(user,id);
       // Keep past occurrence records for inspection, stop future dispatch.
       const task=this.get(user,id);
       if(task.workspace_heartbeat)fail(409,'workspace_heartbeat_managed','Remove this definition from the Agent workspace.');
@@ -173,8 +204,10 @@ export class AgentTaskService {
   insertRun(user,task,slot,at,{version=task.version,automatic=false}={}) {
     if(task.archived || task.workspace_heartbeat && !task.enabled && !automatic)
       fail(409,'scheduled_task_changed','This scheduled task was paused or archived.');
+    if(task.trigger && (!automatic || !task.sources?.length))
+      fail(409,'task_trigger_required','This task runs on new notes. Wait for the next eligible capture or review.');
     let sources=task.sources||[];
-    if(sources.length){
+    if(sources.length && !task.trigger){
       try{
         const checked=this.store.validateSources(user,sources);
         if(checked.some((source,index)=>source.source_hash!==sources[index].source_hash))
@@ -198,7 +231,7 @@ export class AgentTaskService {
     const agent=task.agent_id||'tormie';
     const includeWorkspace=!!(task.workspace_heartbeat || (task.workspace_enabled??this.runs.workspace?.configured?.(user,agent)));
     const run=this.runs.insert(user,{kind:'scheduled',task_id:task.id,task_title:task.title,task_prompt:task.prompt,
-      task_version:version,task_watch_id:task.watch_id,task_automatic:automatic,sources,agent_id:agent,include_space:true,include_workspace:includeWorkspace,
+      task_version:version,task_trigger:task.trigger,task_watch_id:task.watch_id,task_automatic:automatic,sources,agent_id:agent,include_space:true,include_workspace:includeWorkspace,
       task_workspace_proposals:task.workspace_heartbeat?.owner_agent,space_sources_authorized:!sources.length});
     this.store.db.prepare('INSERT INTO agent_task_occurrences VALUES(?,?,?,?,?)').run(task.id,user,slot,run.id,at);
     return run;
@@ -217,29 +250,63 @@ export class AgentTaskService {
   runNow(user,id,key) {
     const result=this.store.receipt(user,'agent-tasks:run:'+id,key,{id},()=>{
       const task=this.get(user,id);
-      const active=this.store.db.prepare("SELECT 1 FROM agent_task_occurrences o JOIN runs r ON r.id=o.run_id WHERE o.task_id=? AND o.user_id=? AND r.status IN ('pending','running')").get(id,user);
+      const active=this.active(user,id);
       if(active) fail(409,'task_active','This task already has an active run. Wait for it or cancel it before running again.');
       return this.insertRun(user,task,'manual:'+key,new Date().toISOString());
     });
     this.runs.wake();return result;
   }
+  active(user,id) {
+    return this.store.db.prepare(`SELECT 1 FROM agent_task_occurrences o JOIN runs r ON r.id=o.run_id AND r.user_id=o.user_id
+      WHERE o.task_id=? AND o.user_id=? AND r.status IN ('pending','running','awaiting_approval','waiting_for_agent') LIMIT 1`).get(id,user);
+  }
+  admit(row,task,slot,at) {
+    try {
+      return this.insertRun(row.user_id,task,slot,at,{version:row.version,automatic:true});
+    } catch(error) {
+      if(!(error instanceof Fault)||!['ai_consent_required','scheduled_source_unavailable'].includes(error.code))throw error;
+      this.skipRun(row.user_id,task,slot,at,error);
+    }
+  }
+  checkSchedule(row,at) {
+    const current=this.store.db.prepare('SELECT * FROM agent_tasks WHERE id=? AND user_id=? AND enabled=1 AND version=? AND next_run_at=?')
+      .get(row.id,row.user_id,row.version,row.next_run_at);
+    if(!current)return;
+    const task=JSON.parse(current.body);
+    const slot=slotOf(local(formatter(task.timezone),new Date(current.next_run_at)));
+    const missed=Date.parse(at)-Date.parse(current.next_run_at)>300000;
+    let run;
+    if(task.trigger) this.inbox.release(current,slot,missed);
+    else if(!missed && !this.active(row.user_id,row.id) &&
+      !this.store.db.prepare('SELECT 1 FROM agent_task_occurrences WHERE task_id=? AND slot=?').get(task.id,slot))
+      run=this.admit(current,task,slot,at);
+    const next=nextOccurrence(task,at,slot);
+    this.store.db.prepare('UPDATE agent_tasks SET next_run_at=?,last_slot=? WHERE id=? AND user_id=? AND enabled=1')
+      .run(next.at,slot,task.id,row.user_id);
+    return run;
+  }
+  drain({user_id,task_id},at) {
+    const row=this.store.db.prepare('SELECT * FROM agent_tasks WHERE id=? AND user_id=? AND enabled=1').get(task_id,user_id);
+    if(!row || this.active(user_id,task_id))return;
+    const task=JSON.parse(row.body);
+    if(!task.trigger || this.runs.admissionError(user_id))return;
+    const batch=this.inbox.take(row);
+    if(batch?.error)return this.skipRun(user_id,task,batch.slot,at,batch.error);
+    if(!batch?.sources.length)return;
+    return this.admit(row,{...task,sources:batch.sources},batch.slot,at);
+  }
   tick(at=new Date().toISOString()) {
-    if(!this.runs.config.ai?.enabled) return;
-    const due=this.store.db.prepare('SELECT * FROM agent_tasks WHERE enabled=1 AND next_run_at<=? ORDER BY next_run_at LIMIT 10').all(at);
-    let dispatched=false;
-    for(const row of due) this.store.transaction(()=>{
-      const current=this.store.db.prepare('SELECT * FROM agent_tasks WHERE id=? AND user_id=? AND enabled=1 AND version=? AND next_run_at=?').get(row.id,row.user_id,row.version,row.next_run_at);
-      if(!current) return;
-      const task=JSON.parse(current.body);const slot=slotOf(local(formatter(task.timezone),new Date(current.next_run_at)));
-      const already=this.store.db.prepare('SELECT 1 FROM agent_task_occurrences WHERE task_id=? AND slot=?').get(task.id,slot);
-      const active=this.store.db.prepare("SELECT 1 FROM agent_task_occurrences o JOIN runs r ON r.id=o.run_id WHERE o.task_id=? AND r.status IN ('pending','running')").get(task.id);
-      if(!already&&!active&&Date.parse(at)-Date.parse(current.next_run_at)<=300000) {
-        try {if(this.insertRun(row.user_id,task,slot,at,{version:current.version,automatic:true}))dispatched=true;}
-        catch(error) {if(!(error instanceof Fault)||!['ai_consent_required','scheduled_source_unavailable'].includes(error.code))throw error;this.skipRun(row.user_id,task,slot,at,error);}
-      }
-      const next=nextOccurrence(task,at,slot);
-      this.store.db.prepare('UPDATE agent_tasks SET next_run_at=?,last_slot=? WHERE id=? AND user_id=? AND enabled=1').run(next.at,slot,task.id,row.user_id);
-    });
-    if(dispatched) this.runs.wake();
+    if(!this.runs.config.ai?.enabled)return;
+    let dispatched=false, failure;
+    const processOne=work=>{
+      try { if(this.store.transaction(work))dispatched=true; }
+      catch(error){failure??=error;}
+    };
+    // Isolate a broken definition. Still admit and wake other owners' work.
+    const due=this.store.db.prepare('SELECT id,user_id,version,next_run_at FROM agent_tasks WHERE enabled=1 AND next_run_at<=? ORDER BY next_run_at,rowid').all(at);
+    for(const row of due)processOne(()=>this.checkSchedule(row,at));
+    for(const item of this.inbox.ready())processOne(()=>this.drain(item,at));
+    if(dispatched)this.runs.wake();
+    if(failure)throw failure;
   }
 }

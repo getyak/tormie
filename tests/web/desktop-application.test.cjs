@@ -586,7 +586,10 @@ test('Notes reads reply status for the final scroll position after a slow reques
 });
 
 async function captureSourceToggle(page){
- await page.locator('#captureForm').getByRole('button',{name:'Markdown source',exact:true}).click();
+ const writer=page.locator('#captureForm');
+ const source=writer.getByRole('button',{name:'Markdown source',exact:true});
+ if(!await source.isVisible())await writer.getByLabel('More tools',{exact:true}).click();
+ await source.click();
 }
 async function sourceInput(page){
  await page.locator('[data-capture-ready]').waitFor({state:'attached'});
@@ -598,12 +601,36 @@ async function sourceInput(page){
 }
 async function editSource(container){
  const source=container.getByRole('button',{name:'Markdown source',exact:true});
- await source.waitFor();
+ const more=container.locator('.capture-more-tools:has([data-source]) > summary');
+ await source.or(more).first().waitFor();
+ if(!await source.isVisible())await more.click();
  if(await source.getAttribute('aria-pressed')==='false')await source.click();
  const input=container.getByRole('textbox',{name:'Edit note Markdown source',exact:true});
  await input.waitFor();
  return input;
 }
+test('Notes fits multiline Markdown in either editing mode without nested scrollbars',async t=>{
+ const {page}=await current(t,{count:1,viewport:{width:1280,height:960}});
+ const source=await sourceInput(page);
+ const body=page.locator('#captureForm .capture-document');
+ const overflow=node=>node.scrollHeight-node.clientHeight;
+ const text=Array.from({length:16},(_,i)=>'Synthetic paragraph '+(i+1)).join('\n');
+ await source.fill(text);
+ assert.equal(await source.evaluate(overflow),0);
+ assert.equal(await body.evaluate(overflow),0);
+ await captureSourceToggle(page);
+ await page.getByRole('textbox',{name:'New record',exact:true}).waitFor();
+ assert.equal(await body.evaluate(overflow),0);
+ await page.setViewportSize({width:1280,height:400});
+ assert.ok(await body.evaluate(overflow)>0);
+ await captureSourceToggle(page);
+ assert.equal(await source.inputValue(),text);
+ assert.equal(await source.evaluate(overflow),0);
+ assert.ok(await body.evaluate(overflow)>0);
+ await source.fill('Short again');
+ assert.equal(await body.evaluate(overflow),0);
+});
+
 test('a compact Notes workspace keeps Save, media and search reachable without changing the draft',async t=>{
  const {page}=await current(t,{count:3,viewport:{width:320,height:640},hasTouch:true,capabilities:{conversation_context_management:true}});
  const save=page.locator('[data-capture-save]'),draft=await sourceInput(page);
@@ -1916,18 +1943,21 @@ test('Notes omits writing actions when the service does not support them', async
  assert.equal(await page.locator('#sidebar-nav-conversation').isVisible(),true);
 });
 
-test('clicking the writing assistant X releases the entire right column while the pointer stays there',async t=>{
+test('clicking the main chat X releases the entire right column while the pointer stays there',async t=>{
  const {page}=await current(t,{count:3,viewport:{width:1323,height:810},capabilities:{conversation_context_management:true}});
+ const id=require('node:crypto').randomUUID();
+ await page.route('**/api/v1/agents/tormie/conversation',route=>route.fulfill({json:{conversation:{id,is_primary:true}}}));
+ await page.route('**/api/v1/conversations/*/context',route=>route.fulfill({json:{context:{revision:1,sources:[]}}}));
  const notes=page.locator('.records-pane');
  const ask=page.getByRole('button',{name:'Ask Tormie',exact:true});
- const pane=page.getByRole('dialog',{name:'Writing assistant',exact:true});
+ const pane=page.getByRole('dialog',{name:'Main chat',exact:true});
  await ask.waitFor();
  const width=await notes.evaluate(el=>el.clientWidth);
  for(let turn=0;turn<2;turn++){
   await ask.click();
   // The loading header yields its close button to the conversation after mount.
   await pane.and(page.locator('[aria-busy="false"]')).waitFor();
-  const close=pane.getByRole('button',{name:'Close writing assistant',exact:true});
+  const close=pane.getByRole('button',{name:'Close main chat',exact:true});
   await close.waitFor();
   assert.equal(await notes.evaluate(el=>el.clientWidth),width-360);
   await close.click();
@@ -1946,19 +1976,19 @@ for(const draftContext of [true,false])test(draftContext
  const {randomUUID}=require('node:crypto');
  const sent=[],replies=[];
  const codex={id:randomUUID(),name:'Synthetic Codex',kind:'codex',location:'mac',status:'online'};
- let conversation,topicCount=0;
+ const conversation={id:randomUUID(),kind:'daily',is_primary:true,user_id:user.id,agent_id:'tormie'};
+ let topicCount=0;
+ await context.route('**/api/v1/conversation',route=>route.fulfill({json:{conversation}}));
  await context.route('**/api/v1/config',route=>route.fulfill({json:{
   auth:{providers:{email:true}},capabilities:{desktop_application:true,shared_workspace:true,
-   conversation_context_management:true,focused_card_discussions:true,remote_agent_chat:true,...(draftContext?{writing_draft_context:true}:{}),ai:true},
+   conversation_context_management:true,focused_card_discussions:true,shared_agent_conversation:true,remote_agent_chat:true,...(draftContext?{writing_draft_context:true,main_writing_draft:true}:{}),ai:true},
  }}));
  await context.route('**/api/v1/conversation-agents',route=>route.fulfill({json:{agents:[
   {id:'tormie',name:'Tormie',location:'cloud',status:'online'},codex,
  ]}}));
  await context.route('**/api/v1/conversations',route=>{
   topicCount++;
-  const {title,kind}=route.request().postDataJSON();
-  conversation={id:randomUUID(),kind,title,user_id:user.id,agent_id:'tormie',context_revision:1};
-  return route.fulfill({json:{conversation}});
+  return route.abort();
  });
  await context.route('**/api/v1/conversations/*/context',route=>route.fulfill({json:{context:{revision:1,sources:[]}}}));
  await context.route(/\/api\/v1\/messages(?:\?|$)/,route=>{
@@ -1974,7 +2004,7 @@ for(const draftContext of [true,false])test(draftContext
  await page.locator('[data-capture-rest]').click();
  const note=page.getByRole('textbox',{name:'New record',exact:true});
  const ask=page.locator('[data-writing-ai]');
- const pane=page.getByRole('dialog',{name:'Writing assistant',exact:true});
+ const pane=page.getByRole('dialog',{name:'Main chat',exact:true});
  const first='Synthetic outline, composed before the panel opens.';
  const latest='Synthetic second opening, revised after opening AI.';
  await note.fill(first);
@@ -1994,7 +2024,7 @@ for(const draftContext of [true,false])test(draftContext
  await question.fill('How could I open this?');
  if(draftContext){
   const divider=page.getByRole('separator',{name:'Discussion width'});
-  assert.equal(await pane.locator('.discussion-identity > span').innerText(),'Tormie');
+  assert.equal(await pane.locator('.discussion-identity > span').innerText(),'Main chat');
   assert.equal(await divider.getAttribute('aria-valuenow'),'360');
   await divider.press('ArrowLeft');
   assert.equal(await divider.getAttribute('aria-valuenow'),'376');
@@ -2012,6 +2042,9 @@ for(const draftContext of [true,false])test(draftContext
   assert.equal(await divider.getAttribute('aria-valuenow'),'400');
   assert.equal(await question.inputValue(),'How could I open this?');
  }
+ const include=pane.getByRole('checkbox',{name:draftContext?'Include current note draft':'Quote draft in chat history'});
+ assert.equal(await include.isChecked(),false);
+ await include.check();
  const responder=pane.getByRole('combobox',{name:'Choose responder'});
  await responder.selectOption(codex.id);
  assert.equal(await question.inputValue(),'How could I open this?');
@@ -2021,7 +2054,8 @@ for(const draftContext of [true,false])test(draftContext
  const payloadText=(question,words)=>draftContext?question:question+'\n\n用户正在输入过程中的文字如下：\n> '+words;
  assert.deepEqual(sent.map(({text,writing_draft})=>[text,writing_draft]),[[payloadText('How could I open this?',latest),draftContext?latest+'\n':undefined]]);
  assert.equal(Object.hasOwn(sent[0],'writing_draft'),draftContext);
- assert.equal(topicCount,1);
+ assert.equal(topicCount,0);
+ assert.equal(sent.at(-1).conversation_id,conversation.id);
  assert.equal(sent[0].agent_id,codex.id);
  assert.equal(await pane.locator('.message .author').count(),0);
  assert.equal(records.length,0);
@@ -2032,6 +2066,8 @@ for(const draftContext of [true,false])test(draftContext
  await pane.getByText(/How could I open this\?/).first().waitFor();
  assert.equal(await responder.inputValue(),codex.id);
  await responder.selectOption('tormie');
+ assert.equal(await include.isChecked(),false);
+ await include.check();
  const revised='Synthetic third opening.';
  await note.fill(revised);
  await question.fill('A second idea?');
@@ -2044,8 +2080,9 @@ for(const draftContext of [true,false])test(draftContext
  assert.equal(sent.at(-1).text,payloadText('A second idea?',revised));
  assert.equal(sent.at(-1).agent_id,'tormie');
  assert.equal(sent.at(-1).conversation_id,sent[0].conversation_id);
- assert.equal(topicCount,1);
- await note.fill('');
+ assert.equal(topicCount,0);
+ assert.equal(sent.at(-1).conversation_id,conversation.id);
+ await include.uncheck();
  await question.fill('A question with no draft.');
  const third=page.waitForRequest(request=>request.method()==='POST'&&new URL(request.url()).pathname==='/api/v1/messages');
  await pane.getByRole('button',{name:'Send',exact:true}).click();
@@ -2137,4 +2174,93 @@ test('sidebar choices survive reload, drag without navigating, and reset even wh
  await page.keyboard.press('ArrowLeft');
  await page.keyboard.press('Enter');
  assert.equal(await more.getAttribute('aria-expanded'),'false');
+});
+
+test('writing Main keeps earlier timeouts with their prompts, separates inherited notes and jumps to the requested turn',async t=>{
+ const {page,context,user}=await current(t,{count:0,viewport:{width:1340,height:820},capabilities:{
+  conversation_context_management:true,shared_agent_conversation:true,focused_card_discussions:true,ai:true,conversation_run_retry:true}});
+ const {randomUUID}=require('node:crypto');
+ const conversation={id:randomUUID(),kind:'daily',is_primary:true,user_id:user.id,agent_id:'tormie'};
+ const message=(role,text,day)=>({id:randomUUID(),conversation_id:conversation.id,role,status:'complete',text,created_at:'2026-12-'+day+'T06:00:00Z'});
+ const goal=message('user','整理最近三个月的笔记',13);
+ const earlier=message('user','笔记里提到过哪些人？',14);
+ const prompt=message('user','再写一首',15);
+ const refs=Array.from({length:20},()=>({record_id:randomUUID(),version:1,coordinate:'original_text'}));
+ const poem={...message('assistant','**初雪**\n\n路灯亮起来的时候，  \n第一片雪落在车筐里。\n\n我把手放在车铃上，  \n等它慢慢融化。',15),sources:refs,history_sources:refs,citation_sources:refs};
+ const events=[{kind:'started',at:goal.created_at},{kind:'plan_updated',at:goal.created_at}];
+ const run=(q,fields)=>({id:randomUUID(),conversation_id:conversation.id,trigger_message_id:q.id,kind:'conversation',
+    created_at:q.created_at,status:'failed',attempt:2,error:{code:'provider_timeout'},can_retry:true,...fields});
+ const older=run(earlier,{activity:[{kind:'started'},{kind:'tool_complete'}],tool_requests:[
+   {id:randomUUID(),connection_id:'tormie_cards',tool:'tormie_notes_search',status:'complete',result:{items:[]}},
+   {id:randomUUID(),connection_id:'tormie_cards',tool:'tormie_notes_read',status:'complete',result:{items:[]}}]});
+ const stale=run(earlier,{});
+ const runs=[run(prompt,{message_id:poem.id,status:'complete',can_retry:false,error:null,attempt:1}),
+   {...older,retry_of:stale.id},stale,run(goal,{goal:{state:'failed',events}}),run({id:randomUUID()}, {})];
+ await context.route('**/api/v1/conversation',route=>route.fulfill({json:{conversation}}));
+ await context.route('**/api/v1/conversations/*/context',route=>route.fulfill({json:{context:{revision:1,sources:[]}}}));
+ const messages=[goal,earlier,prompt,poem];
+ await context.route('**/api/v1/messages?*',route=>route.fulfill({json:{conversation,conversation_id:conversation.id,messages,runs}}));
+ await page.reload();
+ await page.locator('[data-capture-rest]').click();
+ await page.getByRole('textbox',{name:'New record',exact:true}).fill('Synthetic draft kept on this device.');
+ await page.locator('[data-writing-ai]').click();
+ const pane=page.getByRole('dialog',{name:'Main chat',exact:true});
+ await pane.getByText('初雪',{exact:true}).waitFor();
+ const body=pane.locator('[data-account-messages]');
+ const entries=await body.locator(':scope > *').evaluateAll(nodes=>nodes.map(n=>n.className));
+ assert.equal(await pane.locator('[data-run-action=retry]').count(),2,entries.join(','));
+ assert.equal(await body.locator('[data-message-id="'+earlier.id+'"] + .chat-turn-status [data-run-id="'+older.id+'"]').count(),1);
+ assert.equal(await body.locator('[data-message-id="'+goal.id+'"] + .chat-turn-status .dsh-goal').count(),1);
+ assert.equal(await body.locator('[data-message-id="'+prompt.id+'"] + .chat-turn-status:empty').count(),1);
+ assert.equal(await body.locator('.chat-tool-group').count(),1);
+ const explanation=body.locator('.chat-timeout').first();
+ await explanation.locator(':scope > summary').click();
+ await explanation.getByText(/The goal timed out after 2 attempts/).waitFor();
+ await explanation.locator(':scope > summary').click();
+ assert.equal(await pane.locator('.chat-note-activity, [data-source-preview]').count(),0);
+ assert.equal(await body.locator('article').last().getAttribute('data-message-id'),poem.id);
+ const more=pane.getByLabel('More',{exact:true});
+ const draft=pane.getByRole('textbox',{name:'Message',exact:true});
+ await draft.fill('再短一点，保留最后两行。');
+ const evidence=process.env.TORMIE_TURN_PROOF;
+ if(evidence){
+  await page.waitForFunction(()=>document.querySelector('.conversation-composer [type="submit"]:enabled'));
+  await pane.screenshot({path:evidence+'/panel.png'});
+ }
+ await more.click();
+ const jump=pane.locator('.chat-recent-activity').getByRole('button',{name:/笔记里提到过哪些人/});
+ await jump.waitFor();
+ assert.match(await jump.innerText(),/Timed out/);
+ assert.equal(await pane.locator('.chat-recent-activity button').count(),3);
+ if(evidence)await pane.screenshot({path:evidence+'/activity.png'});
+ await jump.click();
+ assert.equal(await page.evaluate(()=>document.activeElement.dataset.messageId),earlier.id);
+ await more.click();
+ await page.keyboard.press('Escape');
+ assert.equal(await jump.isVisible(),false);
+ await pane.getByRole('button',{name:'Context',exact:true}).click();
+ await pane.getByText('Earlier notes in context (20)',{exact:true}).waitFor();
+ assert.equal(await pane.locator('.chat-context-history[open]').count(),0);
+ await page.keyboard.press('Escape');
+ assert.equal(await draft.inputValue(),'再短一点，保留最后两行。');
+ await page.setViewportSize({width:340,height:700});
+ assert.ok(await pane.evaluate(n=>n.scrollWidth<=n.clientWidth+1));
+ if(evidence)await pane.screenshot({path:evidence+'/narrow.png'});
+ const next=message('user','我之前写过哪些跟初雪有关的片段？',15);
+ const live=run(next,{status:'running',error:null,attempt:1,can_retry:false,analysis_coverage:{inspected_records:6,matched_records:15}});
+ await context.route('**/api/v1/runs/'+live.id,route=>route.fulfill({json:{run:live}}));
+ messages.push(next);runs.unshift(live);
+ await more.click();
+ await pane.getByRole('button',{name:'Refresh',exact:true}).click();
+ const phase=pane.locator('.chat-turn-status .conversation-reply-activity').getByText('Reading notes · 6 / 15',{exact:true});
+ await phase.waitFor();
+ await phase.scrollIntoViewIfNeeded();
+ await pane.getByRole('button',{name:'Stop reply',exact:true}).waitFor();
+ assert.equal(await draft.inputValue(),'再短一点，保留最后两行。');
+ assert.ok(await pane.evaluate(n=>n.scrollWidth<=n.clientWidth+1));
+ if(evidence){
+  await pane.screenshot({path:evidence+'/progress.png'});
+  await page.emulateMedia({colorScheme:'dark'});
+  await pane.screenshot({path:evidence+'/dark.png'});
+ }
 });

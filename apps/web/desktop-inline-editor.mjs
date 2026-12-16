@@ -1,11 +1,8 @@
 import {createCaptureMedia} from './capture-media.mjs';
-import {createCaptureEditor} from './writing-editor.mjs';
+import {createCaptureEditor,canRenderNoteLive} from './writing-editor.mjs';
 import {mountNoteTools,mountNoteFormatting,noteVoiceTools} from './note-tools.mjs';
 import {capturePlaceContext} from './note-location.mjs';
 import {loadEditor} from './capture-workspace.mjs';
-
-// Saved Notes never load Markdown images or raw HTML as remote resources.
-const canRenderLive = text => !/!\[|<[!/]|<[a-z][\w-]*[\s/>]/i.test(text);
 
 // Unsent human edits remain distinct from the saved original and its versions.
 export function createInlineCardEditor({
@@ -139,7 +136,7 @@ export function createInlineCardEditor({
     const mediaSlot=draft.host.querySelector('[data-inline-media]');
     if(mediaSlot){
       mediaSlot.inert=!!(draft.saving||draft.closing||draft.loading||draft.restoreError);
-      for(const button of draft.host.querySelectorAll('.capture-media-tools button[data-media-action], .capture-caption-tools [data-media-action], [data-inline-attach]')){
+      for(const button of draft.host.querySelectorAll('.capture-tools [data-media-action], [data-inline-attach]')){
         const blocked=mediaSlot.inert||!draft.mediaOptions.canSave();
         if(!draft.recording&&!draft.pendingPermission)button.disabled=blocked;
       }
@@ -239,7 +236,7 @@ export function createInlineCardEditor({
       owner:()=>current(draft)?writerIdentity:null,
       inputID:'edit-note-'+draft.id,accessibilityName:'Edit note',
       sourceAccessibilityName:liveFormatting?'Edit note Markdown source':'Edit note',
-      placeholder:'',startInSource:!liveFormatting,canRenderLive,losslessSource:liveFormatting,loadRuntime:liveFormatting?loadEditor:undefined,
+      placeholder:'',startInSource:!liveFormatting,canRenderLive:canRenderNoteLive,losslessSource:liveFormatting,loadRuntime:liveFormatting?loadEditor:undefined,
       change:value=>change(draft,value),save:()=>void save(draft),
       modeChanged(sourceMode,initialized,canSwitchMode){
         if(source){

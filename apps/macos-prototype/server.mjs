@@ -1,3 +1,4 @@
+import {once} from 'node:events';
 import {AgentSession} from './acp-session.mjs';
 import {knowledgeGuidance} from '../../packages/knowledge/retrieval-guidance.mjs';
 import {nativeSecret} from './native-authority.mjs';
@@ -47,6 +48,7 @@ import { ClientDraftStore } from './client-drafts.mjs';
 import { DraftRetention } from './draft-retention.mjs';
 import { handleAccountAPI } from './account-api.mjs';
 import { readCachedChat } from './chat-read-cache.mjs';
+import { libraryHome } from './library-home-cache.mjs';
 import { readLibraryBrowseCache } from './library-browse-cache.mjs';
 import {AccountCapabilities} from './account-capabilities.mjs';
 import {connectionManagementConnection,invokeConnectionManagement} from './connection-management.mjs';
@@ -732,6 +734,7 @@ async function route(method, path, input, query, context) {
   }
   if (method === 'GET' && path === '/api/library/local-browse') {
     if (account.store !== store || !(Date.parse(account.session?.expiresAt) > Date.now())) throw error('Sign in to open your Library.', 401);
+    if(query.get('home')==='1')return {data:libraryHome(store,account.public().capabilities)};
     if (account.configuration && account.configuration.capabilities?.shared_library !== true) return { data: null };
     const type = query.get('type') || '';
     const entityID = query.get('entity') || '';
@@ -949,6 +952,7 @@ async function route(method, path, input, query, context) {
     const receipt = String(input.receipt || randomUUID());
     if(!receipt||receipt.length>150)throw error('Use a stable capture identity.');
     const organizeInLibrary = input.organizeInLibrary === true;
+    const taskCapture = ['new','digest'].includes(input.task_capture) ? input.task_capture : undefined;
     const tags = input.tags ?? [];
     if (!Array.isArray(tags) || tags.length > 200 || tags.some(tag=>typeof tag!=='string'||tag.length>200)) {
       throw error('Choose a bounded list of tags.');
@@ -959,7 +963,7 @@ async function route(method, path, input, query, context) {
     if((Object.hasOwn(input,'captureLocation')&&!captureLocation)||
       (Object.hasOwn(input,'captureContext')&&!captureContext))throw error('Use a valid place.');
     const capturePlace=capturePlaceContext({place: captureContext?.place,place_text: captureContext?.place_text,selected_place: captureContext?.selected_place});
-    const requestHash=createHash('sha256').update(JSON.stringify({text:input.text,...(tags.length?{tags}:{}),...(captureLocation?{captureLocation}:{}),...(capturePlace?{capturePlace}:{}),...(input.capture_intent==='feedback'?{capture_intent:'feedback'}:{}),...(organizeInLibrary?{organizeInLibrary:true}:{}),authored:authored?.envelope??null,reception:input.reception??null,agentIds:input.agentIds??[]})).digest('hex');
+    const requestHash=createHash('sha256').update(JSON.stringify({text:input.text,...(tags.length?{tags}:{}),...(captureLocation?{captureLocation}:{}),...(capturePlace?{capturePlace}:{}),...(input.capture_intent==='feedback'?{capture_intent:'feedback'}:{}),...(organizeInLibrary?{organizeInLibrary:true}:{}),...(taskCapture?{taskCapture}:{}),authored:authored?.envelope??null,reception:input.reception??null,agentIds:input.agentIds??[]})).digest('hex');
     const confirmed = record => compact
       ? { recordId:record.id, record:{id:record.id,text:input.text,version:1,createdAt:record.createdAt,...(record.meta ? {meta:record.meta} : {}),...(record.syncState ? {syncState:record.syncState} : {})} }
       : { recordId:record.id, state:snapshot() };
@@ -979,7 +983,7 @@ async function route(method, path, input, query, context) {
     // queueCapture commits the original and outbox before notifying. A local
     // capture needs that same durable boundary, once, before any Agent runs.
     try {
-      if (account.status === 'signed_in') account.queueCapture(record, 'macos', organizeInLibrary, {deferSync:compact});
+      if (account.status === 'signed_in') account.queueCapture(record, 'macos', organizeInLibrary, {deferSync:compact,taskCapture});
       else if(compact)store.save();else publish();
     } catch (failure) {
       store.data.records=store.data.records.filter(item=>item!==record);
@@ -1299,6 +1303,24 @@ const server = http.createServer(async (req, res) => {
       res.writeHead(200,{'Content-Type':'application/json','Cache-Control':'no-store'});res.end(JSON.stringify(result));return;
     }
     if (path.startsWith('/api/shared/')) {
+      if(req.method==='GET' && /^\/api\/shared\/runs\/[a-f\d-]{36}\/events$/i.test(path)){
+        const connection=new AbortController();
+        res.once('close',()=>connection.abort());
+        try{
+          await handleAccountAPI({account,store:requestStore,epoch:requestEpoch,
+            path:path.slice('/api/shared'.length)+requestURL.search,signal:connection.signal,
+            onEvent:async frame=>{
+              if(expected!==account.workspaceKey || requestEpoch!==account.epoch || requestStore!==store || res.destroyed)
+                throw error('The workspace changed.',409);
+              if(!res.headersSent)res.writeHead(200,{'Content-Type':'text/event-stream; charset=utf-8','Cache-Control':'private, no-store, no-transform'});
+              if(!res.write(frame?'data: '+JSON.stringify(frame)+'\n\n':': live\n\n'))
+                await once(res,'drain',{signal:connection.signal});
+            }});
+          if(!res.headersSent)throw error('The reply stream is unavailable.',502);
+          res.end();
+        }catch(failure){if(!res.headersSent)throw failure;res.destroy();}
+        return;
+      }
       const localMedia=path.match(/^\/api\/shared\/assets\/([a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12})(\/preview)?$/i);
       if(localMedia&&['GET','HEAD'].includes(req.method)&&ownedAsset(requestStore,localMedia[1])){
         const params=requestURL.searchParams;

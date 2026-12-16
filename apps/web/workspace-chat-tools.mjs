@@ -1,4 +1,6 @@
 import { icon } from './desktop-icons.mjs';
+import { agentNoteCard, mountNoteReview, validNote } from './agent-note-card.mjs';
+import { collectInspectedSources } from './insight-sources.mjs';
 
 // Only an explicit, standalone user command may interrupt a live reply.
 // Route it before dispatch so it never waits behind the work it cancels.
@@ -11,7 +13,6 @@ const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]
 const imageRead=item=>item.connection_id==='tormie-images'&&item.tool==='tormie_read_images';
 const noteReview=item=>item.tool==='tormie_create_note'&&item.connection_id==='tormie-note-review';
 const editableReview=item=>item.tool==='gmail_send_message'||noteReview(item);
-const validNote=text=>typeof text==='string'&&!!text.trim()&&new TextEncoder().encode(text).length<=16384;
 export function emailReview(value) {
  if(value?.type!=='email'||typeof value.from!=='string'||!value.from||typeof value.subject!=='string'||typeof value.body!=='string'||!Array.isArray(value.to)||!value.to.length||!Array.isArray(value.attachments)||value.attachments.length)return null;
  if(['to','cc','bcc'].some(key=>(!Array.isArray(value[key])||value[key].some(item=>typeof item!=='string'))))return null;
@@ -30,6 +31,9 @@ const noteTools = {
   tormie_notes_read: ['read notes', 'Read notes', 'book', 'Reading notes'],
   tormie_notes_list: ['browse notes', 'Browsed notes', 'records', 'Browsing notes'],
   tormie_notes_on_date: ['find notes by date', 'Looked up notes by date', 'search', 'Looking up notes by date'],
+  tormie_notes_words: ['count word mentions', 'Counted word mentions', 'hash', 'Counting word mentions'],
+  tormie_notes_word_cards: ['find notes by word', 'Found notes by word', 'search', 'Finding notes by word'],
+  tormie_notes_word_links: ['find notes with shared words', 'Checked shared words', 'link', 'Checking shared words'],
   tormie_notes_stats: ['count notes', 'Counted notes', 'hash', 'Counting notes'],
   tormie_notes_related: ['find related notes', 'Looked up related notes', 'link', 'Finding related notes'],
   tormie_context_build: ['gather note context', 'Gathered note context', 'book', 'Gathering note context']
@@ -62,14 +66,14 @@ function describeTool(item) {
     : active ? (present || actionTitle) + '…'
     : failed && notes ? 'Couldn’t ' + action : complete && past ? past : actionTitle;
   const state = pending ? 'approval' : failed ? 'error' : complete ? 'complete' : active ? 'active' : item.status;
-  const matches = item.connection_id === 'tormie_cards' && item.tool === 'tormie_notes_search' && Array.isArray(result?.items)
+  const matches = item.connection_id === 'tormie_cards' && ['tormie_notes_search','tormie_notes_list'].includes(item.tool) && Array.isArray(result?.items)
     ? result.items.length : null;
   const labels = { approval: item.service, error: notes ? '' : 'Failed', complete: '',
     active: present || item.status === 'approved' ? '' : item.service,
     cancelled: 'Cancelled', denied: 'Declined', uncertain: 'Outcome unconfirmed' };
   const partialResults = result?.next_cursor || result?.truncated || result?.coverage?.exhaustive === false;
   const caption = complete && matches !== null
-    ? partialResults ? matches + ' returned' : matches === 1 ? '1 match' : matches + ' matches'
+    ? partialResults || item.tool==='tormie_notes_list' ? matches + ' returned' : matches === 1 ? '1 match' : matches + ' matches'
     : labels[state] ?? 'Status unavailable';
   const query = notes && item.tool === 'tormie_notes_search' ? item.arguments?.query
     : complete && !past && item.service ? actionTitle : null;
@@ -90,7 +94,18 @@ function activityGroups(items) {
   return groups;
 }
 
-function groupSummary(steps, run) {
+function groupSummary(steps, run, t) {
+  const progress=run.research_progress;
+  if(progress && t && steps.every(({step})=>['complete','active'].includes(step.state))){
+    const active=run.status==='running'&&!run.partial_text&&!run.progressPaused;
+    const checking=progress.inspected>0||steps.at(-1).item.tool==='tormie_notes_read';
+    const unfinished=progress.failed>0||['failed','cancelled','interrupted'].includes(run.status);
+    const title=active?(checking?'notes.verifying':'notes.finding'):unfinished?'notes.unfinished':'notes.trace';
+    const caption=[!active&&progress.searches?t('notes.searches',{n:progress.searches}):'',
+      active&&progress.candidates?t('notes.found',{n:progress.candidates}):'',
+      progress.inspected?t('notes.read',{n:progress.inspected}):''].filter(Boolean).join(' · ');
+    return {state:active?'active':'complete',title:t(title),caption,symbol:checking?'book':'search',research:true};
+  }
   // Keep the same line while the model reads the results, before the first words.
   const reviewing = run.status === 'running' && !run.partial_text &&
     steps.at(-1).item === run.tool_requests.at(-1) && steps.every(({ step }) => step.state === 'complete');
@@ -151,14 +166,14 @@ function toolTrace(item, { pending, argumentsMarkup, actions, sources, error, st
 
 // External events are separate from messages and record sources. No secrets or
 // draft data are added to a decision; the service retains the frozen arguments.
-export function createChatTools({ root, request, isCurrent, onRun = () => {}, getDecisionKey, getRetainedNote, getRetainedScope, onOriginal, onChange, compactNoteReads = false, inlineActivity = false, readOnly = false }) {
+export function createChatTools({ root, translate, request, isCurrent, onRun = () => {}, getDecisionKey, getRetainedNote, getRetainedScope, onOriginal, onChange, compactNoteReads = false, inlineActivity = false, readOnly = false }) {
   const noteActivity = root.ownerDocument.createElement('details');
   noteActivity.className = 'chat-note-activity';
   const noteSummary = root.ownerDocument.createElement('summary');
   noteSummary.textContent = 'Note activity';
   noteActivity.append(noteSummary);
   const runs = new Map(), sections = new Map(), keys = new Map(), busy = new Set(), errors = new Map(), decisions = new Map();
-  const noteDrafts=new Map(), submittedNotes=new Map();
+  const reviews = new Map(), submittedNotes = new Map(), confirmedNotes = new Map();
   let disposed = false;
   const labels = { waiting_for_agent:'Waiting for delegated Agent…', pending: 'Permission needed', awaiting_approval: 'Permission needed', dispatching: 'Running on connected service…', approved: 'Allowed · waiting for service', running: 'Running on connected service…', complete: 'External result', cancelled: 'Cancelled · no further tool will run', denied: 'Declined · no tool was run', failed: 'Tool failed', uncertain: 'Outcome unconfirmed · check the external service before trying again' };
   const scopes=new Map();
@@ -181,11 +196,16 @@ export function createChatTools({ root, request, isCurrent, onRun = () => {}, ge
     const note = noteReview(item), mail = item.tool === 'gmail_send_message';
     const help = mail ? '<p>Send this exact email once. Changing its content requires a new review.</p>'
       : inlineActivity || note ? '' : `<p>Allow ${esc(run.agent_name || 'this agent')} to run this action on ${esc(item.service)}?</p>`;
+    if (note) return `<div class="chat-tool-actions">
+      ${allowButton(run,item,id,'always',valid)}
+      <button type="button" class="quiet-button" data-decision="decline" data-note-cancel
+        ${busy.has(id) || locked ? 'disabled' : ''}>Cancel</button>
+      ${allowButton(run,item,id,'once',valid)}</div>`;
     return `${help}<div class="chat-tool-actions">
       ${mail && !preview ? '' : allowButton(run,item,id,'once',valid)}
       ${allowButton(run,item,id,'always',valid)}
-      <button type="button" class="quiet-button" data-decision="decline" ${note ? 'data-note-cancel' : ''}
-        ${busy.has(id) || locked ? 'disabled' : ''}>${note ? 'Cancel' : mail ? 'Cancel send' : 'Decline'}</button></div>`;
+      <button type="button" class="quiet-button" data-decision="decline"
+        ${busy.has(id) ? 'disabled' : ''}>${mail ? 'Cancel send' : 'Decline'}</button></div>`;
   }
   function bindDecisions(card, id) {
     for (const button of card.querySelectorAll('[data-decision]')) {
@@ -202,14 +222,14 @@ export function createChatTools({ root, request, isCurrent, onRun = () => {}, ge
     const note=noteReview(item);
     let confirmation;
     if(approved&&note){
-      const text=submittedNotes.get(id)??getRetainedNote?.(run,item)??noteDrafts.get(id)??item.arguments?.text;
+      const text=submittedNotes.get(id)??getRetainedNote?.(run,item)??reviews.get(id)?.read();
       if(!validNote(text))return;
-      submittedNotes.set(id,text);
       confirmation={type:'note_create',text};
     }else if(approved&&mail&&preview)confirmation={type:'email_send',review_digest:item.review_digest};
     const retained = scopes.get(id) || getRetainedScope?.(run,item);
     if (approved && retained && scope !== retained) return;
     if (approved && scope !== 'once' && (mail || !['task','always'].includes(scope) || !item.permission_choices?.includes(scope))) return;
+    if (approved && note) submittedNotes.set(id, confirmation.text);
     if (approved) scopes.set(id,scope);
     const permission=approved && scope!=='once' ? scope : undefined;
     decisions.set(id,approved);
@@ -219,7 +239,14 @@ export function createChatTools({ root, request, isCurrent, onRun = () => {}, ge
       if(getDecisionKey)keys.set(identity,await getDecisionKey(run,item,approved,note?confirmation:undefined,permission));else if(!keys.has(identity))keys.set(identity,crypto.randomUUID());
       if(disposed||!isCurrent())return;
       const result=await request('/runs/'+encodeURIComponent(run.id)+'/tools/'+encodeURIComponent(item.id)+'/decision',{method:'POST',body:{approved,...(permission?{permission}:{}),...(confirmation?{confirmation}:{})},idempotencyKey:keys.get(identity)});
-      if(!disposed&&isCurrent()) { if(result.run?.id!==run.id)throw new Error('The service returned a different tool run. Refresh before deciding again.');accept(result.run);await onRun(result.run); }
+      if(!disposed&&isCurrent()) {
+        if(result.run?.id!==run.id)throw new Error('The service returned a different tool run. Refresh before deciding again.');
+        if (approved && note && result.run.tool_requests?.some(entry => entry.id === item.id && entry.status === 'complete')) {
+          confirmedNotes.set(id, confirmation.text);
+        }
+        accept(result.run);
+        await onRun(result.run);
+      }
     } catch(error) {
       if(!disposed&&isCurrent())errors.set(id,error.message+' Refresh to check the current decision. Retrying reuses this decision.');
     } finally { busy.delete(id);render(); }
@@ -262,8 +289,8 @@ export function createChatTools({ root, request, isCurrent, onRun = () => {}, ge
       const section = sectionFor(run);
       const groups = new Map([...section.querySelectorAll('[data-tool-group]')].map(node => [node.dataset.toolGroup, node]));
       for (const { steps } of activityGroups(items)) {
-        const summary = groupSummary(steps, run);
-        if (steps.length === 1) {
+        const summary = groupSummary(steps, run, translate);
+        if (steps.length === 1 && !summary.research) {
           yield { item: steps[0].item, step: summary, container: section };
           continue;
         }
@@ -279,6 +306,7 @@ export function createChatTools({ root, request, isCurrent, onRun = () => {}, ge
           container.open = steps.some(({ item }) => cards.get(run.id + ':' + item.id)?.querySelector('.chat-trace-disclosure[open]'));
         }
         groups.delete(key);
+        container.toggleAttribute('data-note-research',!!summary.research);
         const heading = traceHeading(summary);
         if (container._heading !== heading) {
           container.firstElementChild.innerHTML = heading;
@@ -304,32 +332,44 @@ export function createChatTools({ root, request, isCurrent, onRun = () => {}, ge
       const parent = container || (quietRead ? noteActivity : sectionFor(run));
       if (quietRead) hasNoteActivity = true;
       let card = cards.get(id);
-      if (!card) { card = root.ownerDocument.createElement('article'); card.className = useTrace ? 'chat-tool-trace' : 'chat-tool-event'; card.dataset.chatTool = id; }
+      if (!card) { card = root.ownerDocument.createElement(noteReview(item) ? 'div' : 'article'); card.className = useTrace ? 'chat-tool-trace' : 'chat-tool-event'; card.dataset.chatTool = id; }
       const resultOpen = card.parentElement === parent ? card.querySelector('.chat-tool-result')?.open : undefined;
       if (container) place(parent, card);
       else if (card.parentElement !== parent) parent.append(card);
       if(noteReview(item)){
         const retained=submittedNotes.get(id)??getRetainedNote?.(run,item),locked=retained!==undefined;
-        const value=retained??noteDrafts.get(id)??item.arguments?.text??'';
+        const value=retained??(typeof item.arguments?.text === 'string' ? item.arguments.text : '');
         const status=item.status==='complete'?'Saved to Notes':item.status==='denied'?'Note cancelled':labels[item.status];
-        const markup=(pending ? '<h3>Review new note</h3>' : '') +
-          (!pending || readOnly ? `<p class="chat-tool-state" role="status">${esc(status||'Status unavailable')}</p>` : '')+
-          (pending&&!readOnly?`<label>Note text<textarea class="chat-note-review-text" rows="5" data-note-review ${locked?'readonly':''}></textarea></label>${reviewActions(run,item,id,{valid:validNote(value),locked})}`:'')+
-          (item.status==='complete'&&onOriginal&&sources.length?'<button type="button" class="quiet-button" data-open-saved-note>Open saved note</button>':'')+
-          (errors.has(id)?`<p class="inline-error" role="alert">${esc(errors.get(id))}</p>`:'');
-        if(card._markup===markup)continue;
+        const decisions = pending && !readOnly ? reviewActions(run,item,id,{valid:validNote(value),locked}) : '';
+        const openButton = item.status==='complete' && onOriginal && sources.length
+          ? '<button type="button" class="quiet-button" data-open-saved-note>Open saved note</button>' : '';
+        // The original proposal may differ from the committed text. Historical
+        // receipts without a confirmed local decision link to the exact version.
+        const saved = item.status === 'complete' && !item.evidence_withheld && sources.length && confirmedNotes.get(id);
+        const signature = JSON.stringify([status, decisions, locked, errors.get(id), sources, saved, pending && value]);
+        if (card._markup === signature) continue;
         changed = true;
-        card.innerHTML=markup;card._markup=markup;
-        bindDecisions(card,id);
-        const editor=card.querySelector('[data-note-review]');
-        if (editor) {
-          editor.value=value;
-          editor.oninput=()=>{
-            noteDrafts.set(id,editor.value);
-            for (const button of card.querySelectorAll('[data-decision="allow"]:not([data-locked])')) {
-              button.disabled=busy.has(id)||!validNote(editor.value);
-            }
-          };
+        const previous = reviews.get(id);
+        const draft = retained ?? previous?.read() ?? value;
+        previous?.dispose();
+        reviews.delete(id);
+        card._markup = signature;
+        if (decisions) {
+          reviews.set(id, mountNoteReview(card, {value: draft, locked: locked || busy.has(id), decisions, isCurrent}));
+          bindDecisions(card,id);
+        } else if (saved) {
+          card.replaceChildren(agentNoteCard(saved, status, {symbol:'check', actions:openButton}));
+        } else {
+          card.innerHTML = `<p class="chat-tool-state" role="status">${esc(status||'Status unavailable')}</p>` + openButton;
+        }
+        if (errors.has(id)) {
+          const alert = root.ownerDocument.createElement('p');
+          alert.className = 'inline-error';
+          alert.role = 'alert';
+          alert.textContent = errors.get(id);
+          const actions = card.querySelector('.chat-tool-actions');
+          if (actions) actions.before(alert);
+          else card.append(alert);
         }
         const open=card.querySelector('[data-open-saved-note]');if(open)open.onclick=async()=>{
           if(disposed||!isCurrent())return;
@@ -361,6 +401,21 @@ export function createChatTools({ root, request, isCurrent, onRun = () => {}, ge
       const active = root.ownerDocument.activeElement;
       const focusedSummary = card.contains(active) && summaryControls.find(selector=>active.matches(selector));
       card.innerHTML = markup; card._markup = markup;
+      if (item.tool === 'tormie_notes_read' && !item.evidence_withheld && !item.error) {
+        const disclosure = card.querySelector('.chat-trace-disclosure, .chat-tool-result');
+        const showNotes = () => {
+          if (!disclosure.open) return;
+          disclosure.removeEventListener('toggle', showNotes);
+          const target = disclosure.querySelector('.chat-trace-body') || disclosure;
+          for (const ref of collectInspectedSources([], [item])) {
+            if (!ref.quote?.trim()) continue;
+            const layer = ref.coordinate === 'derived_transcript' ? 'Transcript' : 'Note';
+            const label = layer + (ref.quote_truncated ? ' excerpt' : '') + ' · Version ' + ref.version;
+            target.insertBefore(agentNoteCard(ref.quote, label), target.querySelector(':scope > .chat-trace-inspect, :scope > pre'));
+          }
+        };
+        disclosure?.addEventListener('toggle', showNotes);
+      }
       if (traceOpen !== undefined && card.querySelector('.chat-trace-disclosure')) card.querySelector('.chat-trace-disclosure').open = traceOpen;
       if (opened !== undefined && card.querySelector('.chat-tool-arguments')) card.querySelector('.chat-tool-arguments').open = opened;
       if (resultOpen !== undefined && card.querySelector('.chat-tool-result')) card.querySelector('.chat-tool-result').open = resultOpen;
@@ -368,7 +423,11 @@ export function createChatTools({ root, request, isCurrent, onRun = () => {}, ge
       bindDecisions(card,id);
       card.querySelectorAll('[data-tool-source]').forEach(button=>button.onclick=async()=>{if(disposed||!isCurrent())return;try{await onOriginal(structuredClone(sources[Number(button.dataset.toolSource)]));}catch(error){if(!disposed&&isCurrent()){errors.set(id,error.message||'The source did not open.');render();}}});
     }
-    for (const [id, card] of cards) if (!ids.has(id)) { card.remove(); noteDrafts.delete(id); submittedNotes.delete(id); changed = true; }
+    for (const [id, card] of cards) if (!ids.has(id)) {
+      reviews.get(id)?.dispose();
+      reviews.delete(id); submittedNotes.delete(id); confirmedNotes.delete(id);
+      card.remove(); changed = true;
+    }
     for (const [id, section] of sections) {
       if (!usedSections.has(id)) { section.remove(); sections.delete(id); }
       else if (!section.isConnected) root.append(section);
@@ -388,6 +447,11 @@ export function createChatTools({ root, request, isCurrent, onRun = () => {}, ge
     decide,
     update(run) { if (run?.id) { accept(run); return render(); } },
     replace(values) {const keep=new Set();for (const run of values || []) if (run.id){keep.add(run.id);accept(run);}for(const id of runs.keys())if(!keep.has(id))runs.delete(id);render(true);},
+    activeHeading(id) {
+      const section=sections.get(id);
+      if(!inlineActivity || !section?.isConnected || section.querySelector('[data-state="approval"], [data-note-review]'))return null;
+      return section.querySelector('[data-state="active"] > summary.chat-trace-heading');
+    },
     progressLabel(id) {
       const section = sections.get(id);
       if (!inlineActivity || !section?.isConnected) return '';
@@ -396,6 +460,13 @@ export function createChatTools({ root, request, isCurrent, onRun = () => {}, ge
         (runs.get(id)?.partial_text ? 'Replying…' : '');
     },
     activity() { return [...sections].map(([id, row]) => ({ run: runs.get(id), row })); },
-    dispose() { disposed = true; runs.clear(); keys.clear(); errors.clear(); decisions.clear(); scopes.clear(); noteDrafts.clear(); submittedNotes.clear(); for (const section of sections.values()) section.remove(); sections.clear(); root.replaceChildren(); }
+    dispose() {
+      disposed = true;
+      for (const review of reviews.values()) review.dispose();
+      reviews.clear(); submittedNotes.clear(); confirmedNotes.clear();
+      runs.clear(); keys.clear(); errors.clear(); decisions.clear(); scopes.clear();
+      for (const section of sections.values()) section.remove();
+      sections.clear(); root.replaceChildren();
+    }
   };
 }

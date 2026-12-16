@@ -11,8 +11,8 @@ import {connectionManagementDefinitions,connectionManagementNames,connectionMana
 import {inspectedNoteReads} from './citation-sources.mjs';
 
 const object=value=>value&&typeof value==='object'&&!Array.isArray(value);
-const scopedNoteReads=new Set(['tormie_notes_search','tormie_notes_list','tormie_notes_read','tormie_notes_stats']);
-const readNames=new Set(['tormie_notes_stats','tormie_notes_search','tormie_notes_list','tormie_notes_read','tormie_notes_on_date','tormie_notes_terms','tormie_notes_related','tormie_groups_preview','tormie_context_build','tormie_eval','tormie_notes_compare_versions']);
+const scopedNoteReads=new Set(['tormie_notes_search','tormie_notes_list','tormie_notes_read','tormie_notes_stats','tormie_notes_words','tormie_notes_word_cards','tormie_notes_word_links']);
+const readNames=new Set(['tormie_notes_stats','tormie_notes_search','tormie_notes_list','tormie_notes_read','tormie_notes_on_date','tormie_notes_terms','tormie_notes_related','tormie_groups_preview','tormie_context_build','tormie_eval','tormie_notes_compare_versions','tormie_notes_words','tormie_notes_word_cards','tormie_notes_word_links']);
 const canonical=value=>Array.isArray(value)?value.map(canonical):object(value)?Object.fromEntries(Object.keys(value).sort().map(key=>[key,canonical(value[key])])):value;
 const confirmed=new Set(['complete','tool_error']);
 const historyNames=new Set(conversationDefinitions.map(tool=>tool.name));
@@ -88,7 +88,8 @@ export class RemoteAgentTools{
     if(call.name==='tormie_notes_read'){
      readDependencies.push(...found);
      refs.push(...inspectedNoteReads(value).map(({ref,quote})=>({...ref,quote})));
-    }else refs.push(...found);
+    }else if(call.name.startsWith('tormie_notes_word'))readDependencies.push(...found);
+    else refs.push(...found);
    }
    if(call.name==='tormie_collection_save'){this.cardTools.toolPolicy(row.user_id,row.agent_id,call.name,grant);this.cardTools.validateEvidence(row.user_id,row.agent_id,grant,value);refs.push(...references(value));}
    if(historyNames.has(call.name)){this.runs.conversationTools.toolPolicy(row.user_id,row.agent_id,call.name,input.conversation_tool_grant);this.runs.conversationTools.evidence.validate(row.user_id,resultReferences(value).map(ref=>({...ref,tool_name:call.name})),undefined,input);}
@@ -102,7 +103,7 @@ export class RemoteAgentTools{
   const setup=calls.filter(call=>connectionManagementNames.has(call.name)&&call.metadata_receipt).map(call=>JSON.parse(call.metadata_receipt));
   if(setup.length&&!this.connectionManagement)fail(409,'connection_metadata_unavailable','Connection metadata is unavailable.');
   const setup_metadata=setup.length?this.connectionManagement.metadataEvidence(row.user_id,row.agent_id,input.tool_session_hash,grant.capability_manifest,setup):0;
-  return {setup_metadata,tool_errors:all.filter(call=>call.status==='tool_error'||call.result&&JSON.parse(call.result)?.isError===true).length,history_results:calls.filter(call=>historyNames.has(call.name)&&resultReferences(JSON.parse(call.result)).length).length,metadata_results:calls.filter(call=>call.name==='tormie_notes_stats').length,refs:[...unique.values()],authorizationRefs,retrieved:calls.some(call=>readNames.has(call.name)||historyNames.has(call.name)),external_results:calls.filter(call=>!readNames.has(call.name)&&!historyNames.has(call.name)&&call.name!=='tormie_agents_list'&&!skillTools.some(tool=>tool.name===call.name)&&!connectionManagementNames.has(call.name)).length};
+  return {setup_metadata,tool_errors:all.filter(call=>call.status==='tool_error'||call.result&&JSON.parse(call.result)?.isError===true).length,history_results:calls.filter(call=>historyNames.has(call.name)&&resultReferences(JSON.parse(call.result)).length).length,metadata_results:calls.filter(call=>['tormie_notes_stats','tormie_notes_words'].includes(call.name)).length,refs:[...unique.values()],authorizationRefs,retrieved:calls.some(call=>readNames.has(call.name)||historyNames.has(call.name)),external_results:calls.filter(call=>!readNames.has(call.name)&&!historyNames.has(call.name)&&call.name!=='tormie_agents_list'&&!skillTools.some(tool=>tool.name===call.name)&&!connectionManagementNames.has(call.name)).length};
  }
  check(user,session,hostID,id,payload){
   this.authorize(user,session,hostID,id,payload,['lease_id']);

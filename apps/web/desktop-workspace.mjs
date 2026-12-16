@@ -186,7 +186,8 @@ export function createDesktopWorkspace(options) {
     }
     const available=typeof options.capabilities==='function'?options.capabilities():options.capabilities;
     const writing=next==='conversation'&&!!detail.writingSession;
-    const sharedMacChat=!writing&&source==='macos' && next==='conversation' && !detail.card && options.hostNavigation===true &&
+    const research=next==='conversation'&&typeof detail.askNotes==='object'&&!!detail.askNotes;
+    const sharedMacChat=!writing&&!research&&source==='macos' && next==='conversation' && !detail.card && options.hostNavigation===true &&
       available?.conversation_context_management===true && available.shared_agent_conversation===true && !options.hasConversationDirectory?.();
     const nextKey=annotationSource?'note-annotation:'+annotationSource.record_id+':'+annotationSource.version:next==='conversation'?'conversation:'+(writing?'writing':detail.card?'card':detail.askNotes&&!sharedMacChat?'ask-notes':'page'):next;
     const token=++generation;
@@ -278,12 +279,16 @@ export function createDesktopWorkspace(options) {
     const back=dialog.querySelector('[data-workspace-close]');
     if(side){
       back.innerHTML=writing||asking||related?icon('left',16):icon('file',15);
-      back.append(writing?'Close writing assistant':asking?'Back to Notes':'Back to note');
+      back.append(writing?'Close main chat':asking?'Back to Notes':'Back to note');
     }else back.textContent='Close';
-    back.setAttribute('aria-label',side?(writing?'Close writing assistant':asking?'Back to Notes':'Back to note'):'Close workspace');
+    back.setAttribute('aria-label',side?(writing?'Close main chat':asking?'Back to Notes':'Back to note'):'Close workspace');
     if(owner!==expected){close();throw new Error('The account changed. Reopen your workspace.');}
-    dialog.setAttribute('aria-busy','true');dialog.dataset.workspaceKind=next;dialog.setAttribute('aria-label',next==='settings'?'Settings':related?'Related notes':side?(writing?'Writing assistant':asking?'Ask AI':'Note discussion'):'Tormie workspace');dialog.querySelector('[data-workspace-title]').textContent=next==='settings'?'Settings':workspacePage?'Conversations':'Tormie';
-    if(controllerKey!==nextKey){disposeController();controllerKey=nextKey;content.innerHTML='<p role="status">Opening…</p>';}
+    dialog.setAttribute('aria-busy','true');dialog.dataset.workspaceKind=next;dialog.setAttribute('aria-label',next==='settings'?'Settings':related?'Related notes':side?(writing?'Main chat':asking?(detail.askNotes?.mode==='question'?'Ask Agent':'Ask AI'):'Note discussion'):'Tormie workspace');dialog.querySelector('[data-workspace-title]').textContent=next==='settings'?'Settings':workspacePage?'Conversations':'Tormie';
+    if(controllerKey!==nextKey){
+      disposeController();controllerKey=nextKey;
+      if(next==='conversation' && options.readLocalChat) content.replaceChildren();
+      else content.innerHTML='<p role="status">Opening…</p>';
+    }
     dialog.querySelectorAll('[data-workspace-page]').forEach(button=>button.setAttribute('aria-current',button.dataset.workspacePage===next?'page':'false'));
     dialog.querySelector('[data-workspace-signout]').hidden=true;
     dialog.querySelector('[data-workspace-more]').hidden=true;
@@ -338,7 +343,7 @@ export function createDesktopWorkspace(options) {
     dialog.setAttribute('aria-busy','false');
     if(pageMount&&(document.activeElement===document.body||document.activeElement===dialog))content.querySelector('h1')?.focus({preventScroll:true});
     if(related&&document.activeElement===document.body)back.focus({preventScroll:true});
-    else if(writing && !content.contains(document.activeElement))
+    else if(writing && !(source==='macos' && available?.shared_agent_conversation) && !content.contains(document.activeElement))
       content.querySelector('textarea[name=message]')?.focus({preventScroll:true});
     else if(side&&[document.body,back].includes(document.activeElement))
       content.querySelector('.account-conversation-heading .conversation-back')?.focus({preventScroll:true});
@@ -349,7 +354,7 @@ export function createDesktopWorkspace(options) {
     const selected=fingerprint(identity);if(!selected || selected!==fingerprint(getIdentity()))return;
     const available=typeof options.capabilities==='function'?options.capabilities():options.capabilities;
     if(available?.conversation_context_management&&!available.focused_card_discussions)return open('conversation',{card:source});
-    const destination=available?.focused_card_discussions && controllerKey?.startsWith('conversation:') && controller
+    const destination=available?.focused_card_discussions && controllerKey!=='conversation:ask-notes' && controllerKey?.startsWith('conversation:') && controller
       ?controller:await open('conversation',{daily:true});
     if(selected===fingerprint(getIdentity()))await destination?.reference(source,{identity});
     return destination;

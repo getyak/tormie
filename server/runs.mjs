@@ -1,6 +1,10 @@
+import {agentSearch,researchSkill,researchProgress} from './notes-research.mjs';
 import {scanRequested,scanStep,scanCoverage,newScan,scanPrompt} from './note-scan.mjs';
 import {retryPlan,observeStep} from './run-progress.mjs';
-import {openAIStream} from './openai-dsh.mjs';
+import {openAIStream,promptCacheKey} from './openai-dsh.mjs';
+import {initiativeDecision,initiativePrompt,taskSources} from './agent-initiative.mjs';
+import {DshStandby} from './dsh-standby.mjs';
+import {RunTiming} from './run-timing.mjs';
 import {ActionPermissions} from './action-permissions.mjs';
 import { createAiTracing } from './ai-tracing.mjs';
 import {prepareGroundedReply} from './note-grounding.mjs';
@@ -56,7 +60,7 @@ function publicRun(row) {
   const workspace_manifest = workspace && { agent_id: workspace.agent_id, revision: workspace.revision,
     instruction_revision: workspace.instruction_revision, purpose: workspace.purpose, files: workspace.files };
   const reviews=input.tool_state?.setup_receipts?.filter(item=>item.name==='tormie_connection_propose'&&item.request_id).map(item=>item.request_id);
-  return { ...(input.activity?{activity:input.activity.events}:{}), ...(input.goal?{goal:goalView(input.goal,row.status)}:{}), ...(reviews?.length&&row.status==='complete'?{connection_reviews:[...new Set(reviews)]}:{}),trigger_message_id:input.message_id??null,retry_of:input.retry_of??null,can_retry:canRetryConversation(row,input), ...(input.harness?{harness:input.harness}:{}), grounding:input.note_grounding_receipt || null,...(input.context_mode?{context_mode:input.context_mode}:{}),...(input.scoped_analysis?{analysis_coverage:input.scoped_analysis.coverage}:input.research?{analysis_coverage:scanCoverage(input.research)}:{}),agent_name:input.agent_name||null,...(input.context_requires_space?{context_requires_space:true}:{}),...(workspace_manifest?{workspace_manifest}:{}),context_revision:admittedRunContextRevision(input)??null,memory_space_version:input.memory_space_version??null,history_sources:row.status==='complete'?(input.history_sources||[]):[],conversation_sources:input.conversation_sources||[],memory_manifest:input.memory_manifest||[],memory_sources:input.memory_sources || [], agent_id:input.agent_id||'tormie',space_version:input.space_version ?? null, id: row.id, conversation_id: row.conversation_id, kind: row.kind, status: row.status, attempt: row.attempt, error: row.error ? JSON.parse(row.error) : null, message_id: row.message_id, partial_text: row.partial_text || '', tool_requests: publicToolRequests(input), metrics: JSON.parse(row.metrics), created_at: row.created_at, updated_at: row.updated_at };
+  return { ...(input.task_trigger?{task_trigger:input.task_trigger,delivery:input.delivery}:{}), ...(input.activity?{activity:input.activity.events}:{}), ...(input.goal?{goal:goalView(input.goal,row.status)}:{}), ...(reviews?.length&&row.status==='complete'?{connection_reviews:[...new Set(reviews)]}:{}),trigger_message_id:input.message_id??null,retry_of:input.retry_of??null,can_retry:canRetryConversation(row,input), ...(input.harness?{harness:input.harness}:{}), grounding:input.note_grounding_receipt || null,...(input.context_mode?{context_mode:input.context_mode}:{}),...(input.scoped_analysis?{analysis_coverage:input.scoped_analysis.coverage}:input.research?{analysis_coverage:scanCoverage(input.research)}:{}),agent_name:input.agent_name||null,...(input.context_requires_space?{context_requires_space:true}:{}),...(workspace_manifest?{workspace_manifest}:{}),context_revision:admittedRunContextRevision(input)??null,memory_space_version:input.memory_space_version??null,history_sources:row.status==='complete'?(input.history_sources||[]):[],conversation_sources:input.conversation_sources||[],memory_manifest:input.memory_manifest||[],memory_sources:input.memory_sources || [], agent_id:input.agent_id||'tormie',space_version:input.space_version ?? null, id: row.id, conversation_id: row.conversation_id, kind: row.kind, status: row.status, attempt: row.attempt, error: row.error ? JSON.parse(row.error) : null, message_id: row.message_id, partial_text: row.partial_text || '', ...researchProgress(input),tool_requests: publicToolRequests(input), metrics: JSON.parse(row.metrics), created_at: row.created_at, updated_at: row.updated_at };
 }
 export class RunService {
   interactions=new DshInteractions();
@@ -84,6 +88,7 @@ export class RunService {
     this.fetch = fetchImpl;
     this.tracing = tracing;
     this.active = new Map();
+    this.timings = new Map();
     this.closed = false;
     this.scheduled = false;
     this.started = false;
@@ -101,12 +106,10 @@ export class RunService {
       const input=JSON.parse(row.input);
       try{
         this.store.privacy?.requireRun(user,input);
-        this.sources(row,input);
-        if(input.tools_authorized){
-          const tools=new RunTools(this,row,input);
-          tools.authorize();
-          tools.validateEvidence();
-        }
+        const timing=this.timings.get(id);
+        const check=()=>this.authorizeEvidence(row,input,input.tools_authorized ? new RunTools(this,row,input) : null);
+        if(timing)timing.during('poll',check);
+        else check();
       }catch{
         run.partial_text='';
         run.evidence_withheld=true;
@@ -117,7 +120,7 @@ export class RunService {
 
   // This method intentionally does not open a transaction. The HTTP caller
   // inserts the durable user message and this run in one store.receipt.
-  insert(user, { kind, dshClient, conversation_id, message_id, context_mode, writing_draft, accept_while_replying = false, reply_to_message_id, reference_day, note_create_review = false, history_sources_authorized = true, history_space_authorized = true, sources = [], record_id, retry_run_id, include_transcript = false, analyze_images = false, analyze_card_images = false, image_tools = false, note_research = false, note_research_session = false, note_research_scope, calendar_note_search, note_edit_target, allow_reaction = false, include_space = false, include_workspace = false, include_onboarding = false, task_id, task_title, task_prompt, task_version, task_watch_id, task_automatic = false, task_workspace_proposals = null, agent_id = 'tormie', agentroom_connector = null, space_sources_authorized = false, tools_authorized = false, terminal_read_tools = false, builtin_tools_only = false, tool_session_hash = null, tool_origin = null } = {}) {
+  insert(user, { kind, dshClient, conversation_id, message_id, context_mode, writing_draft, accept_while_replying = false, reply_to_message_id, reference_day, note_create_review = false, history_sources_authorized = true, history_space_authorized = true, sources = [], record_id, retry_run_id, include_transcript = false, analyze_images = false, analyze_card_images = false, image_tools = false, note_research = false, note_research_session = false, note_research_scope, calendar_note_search, note_edit_target, allow_reaction = false, include_space = false, include_workspace = false, include_onboarding = false, task_id, task_title, task_prompt, task_version, task_trigger, task_watch_id, task_automatic = false, task_workspace_proposals = null, agent_id = 'tormie', agentroom_connector = null, space_sources_authorized = false, tools_authorized = false, terminal_read_tools = false, builtin_tools_only = false, tool_session_hash = null, tool_origin = null } = {}) {
     if (!['conversation', 'feedback', 'scheduled', 'delegation'].includes(kind)) fail(400, 'invalid_run_kind', 'Unknown AI request kind.');
     if (!Array.isArray(sources)) fail(400, 'invalid_sources', 'Use a bounded list of source references.');
     const messageOnly=context_mode==='message_only';
@@ -137,9 +140,10 @@ export class RunService {
       if (kind === 'delegation' && !conversation_id) conversation_id = this.agents.isolatedConversation(user, agent_id).id;
       conversation = this.agents.conversation(user, agent_id, conversation_id);
       const latest = this.store.db.prepare("SELECT COALESCE(MAX(rowid),0) AS seq FROM messages WHERE user_id=? AND conversation_id=? AND role='user'").get(user, conversation.id).seq;
-      input = {task_id, task_title, task_prompt, context_sequence:Number(latest), sources:this.store.validateSources(user,sources)};
+      input = {task_id, task_title, task_prompt, context_sequence:Number(latest), sources:taskSources(this.store,user,sources,task_trigger)};
       if(kind==='scheduled' && Number.isSafeInteger(task_version))
         Object.assign(input,{task_version,task_automatic:task_automatic===true});
+      if(kind==='scheduled' && task_trigger)input.task_trigger=task_trigger;
       if(kind==='scheduled' && task_watch_id)input.task_watch_id=validateID(task_watch_id);
     } else if (kind === 'feedback') {
       const { record } = this.store.getRecord(user, record_id);
@@ -175,6 +179,8 @@ export class RunService {
         fail(400,'invalid_message_only_context','Send plain text to Tormie in Main to use only this message.');
       input = { allow_reaction: !messageOnly && allow_reaction === true, analyze_images: analyze_images === true, message_id, message_sequence: Number(message.sequence), sources: this.store.validateSources(user, sources.length ? sources : savedSources) };
       if (messageOnly) input.context_mode=context_mode;
+      if(note_research_session && note_research_scope?.mode==='question')
+        input.research_skill=researchSkill(note_research_scope.q,message.text);
       if (image_tools && tools_authorized && !terminal_read_tools) input.image_tools = true;
       if (analyze_card_images === true) input.analyze_card_images = true;
       if (reference_day) input.reference_day = reference_day;
@@ -236,6 +242,8 @@ export class RunService {
     if (!messageOnly && kind==='conversation' && tools_authorized && agent_id==='tormie' && !terminal_read_tools && !builtin_tools_only && !note_research && !note_research_scope && !note_research_session && !note_edit_target) {
       const mode=this.library?.pages?.access(user);
       if(mode && mode!=='off')input.page_access=mode;
+      const collectionMode=this.library?.collections?.settings(user).mode;
+      if(collectionMode&&collectionMode!=='off')input.collection_access=collectionMode;
     }
     if (!messageOnly && kind === 'conversation' && tools_authorized === true && this.connections) Object.assign(input, { tools_authorized: true,...(terminal_read_tools===true?{terminal_read_tools:true}:{}),builtin_tools_only:builtin_tools_only===true, tool_session_hash, tool_origin, conversation_tool_grant:this.conversationTools.snapshot(user,agent_id), card_tool_grant: this.cardTools?.snapshot(user, agent_id, {sources: input.sources || sources}) });
     if(input.tools_authorized&&this.capabilities)input.capability_manifest=this.capabilities.resolve(user,agent_id);
@@ -326,15 +334,20 @@ export class RunService {
     return selection;
   }
 
-  invocationWorkspace(user, input, budget) {
+  invocationWorkspace(user, input, budget, proof) {
     if (!this.workspace || !input.workspace_selection) return null;
     const permitted = input.workspace_source_ceiling;
-    return this.workspace.context(user, input.agent_id, {
+    const key=proof?.workspaces && JSON.stringify([user,input.agent_id,input.workspace_selection,
+      budget,input.space_sources_authorized===true,permitted,input.excluded_sources]);
+    if(key && proof.workspaces.has(key))return proof.workspaces.get(key);
+    const workspace=this.workspace.context(user, input.agent_id, {
       ...input.workspace_selection, paths: coreWorkspacePaths, budget,
       allowSources: input.space_sources_authorized === true,
       sourceAllowed: refs => contextAllows(input, refs) && !refs.some(ref=>this.library?.isExcluded(user,ref.record_id)) && (!permitted || refs.every(ref=>permitted.some(source=>
         ref.record_id===source.record_id&&ref.version===source.version&&ref.coordinate===source.coordinate&&ref.source_hash===source.source_hash)))
     });
+    if(key)proof.workspaces.set(key,workspace);
+    return workspace;
   }
 
   admissionError(user) {
@@ -415,6 +428,10 @@ export class RunService {
   start() {
     if (this.closed || this.started) return;
     this.started = true;
+    if(this.config.ai?.dsh?.prewarm){
+      this.standby=new DshStandby(this.config.ai.dsh);
+      void this.standby.fill();
+    }
     const recovered = [];
     this.store.transaction(() => {
       for (const row of this.store.db.prepare("SELECT * FROM runs WHERE status IN ('running','pending')").all()) {
@@ -485,6 +502,7 @@ export class RunService {
           // logged with user input; its running lease is reconciled at restart.
         }).finally(() => {
           if (this.active.get(claimed.id) === active) this.active.delete(claimed.id);
+          if (claimed.kind==='scheduled') this.onTaskSettled?.();
           this.wake();
         });
       }
@@ -518,12 +536,25 @@ export class RunService {
     // Native DSH already handles model pressure by compaction. Its wire
     // allowance must not shrink to the initial scoped-research budget.
     if(nativeConversation(input))return MAX_REQUEST_BYTES;
-    if(input.exhaustive_notes && !route?.maxInput)return Math.floor(DSH_CONTEXT_WINDOW*0.75);
+    // Multi-hop research carries several discovery and exact-read receipts
+    // into the first native turn. Use the same window as a full Notes scan.
+    if((input.exhaustive_notes || (agentSearch(input) && input.execution_engine==='dsh')) && !route?.maxInput)
+      return Math.floor(DSH_CONTEXT_WINDOW*0.75);
     if(route?.maxInput && input.execution_engine==='dsh' && input.note_research_scope)
       return Math.min(MAX_REQUEST_BYTES,Math.floor(Math.min(route.maxInput,route.contextWindow-route.maxOutput)*0.9));
     return (input.terminal_read_tools?this.config.ai.terminal_input_budget:null) ?? (this.config.ai.input_budget||36000);
   }
+  authorizeEvidence(row,input,tools) {
+    // RunTools.authorize also validates the run's exact source revisions.
+    if(!tools)return this.sources(row,input);
+    tools.authorize();
+    tools.validateEvidence();
+  }
   sources(row,input) {
+    const timing=this.timings.get(row.id);
+    return timing ? timing.check(()=>this.validateRunSources(row,input)) : this.validateRunSources(row,input);
+  }
+  validateRunSources(row,input) {
     if(row.kind==='scheduled' && ['pending','running'].includes(row.status) &&
        this.store.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='agent_tasks'").get()){
       const task=this.store.db.prepare(`SELECT t.version,t.enabled,t.body,o.slot FROM agent_tasks t
@@ -543,13 +574,15 @@ export class RunService {
     this.validateWorkspaceEvidence(row,input);
     this.requireAllowed(input,[...(input.sources||[]),...(input.context_sources||[]),...(input.space_references||[]),...(input.conversation_record_sources||[]),...(input.card_record_sources||[])],input.conversation_sources);
     try {
-      const validated = this.store.validateSources(row.user_id, input.sources);
+      const validated = taskSources(this.store,row.user_id,input.sources,input.task_trigger);
       if (validated.some((source, index) => source.source_hash !== input.sources[index].source_hash || source.version !== input.sources[index].version || source.quote !== input.sources[index].quote)) throw new Error('Source changed.');
       if (!this.validReferences(row.user_id, input.context_sources || [])) throw new Error('Historical source changed.');
       if (!this.validReferences(row.user_id, input.space_references || [])) throw new Error('Memory source changed.');
       if (!memoryAvailable(this.spaces,row.user_id,input.memory_manifest||[])) throw new Error('Memory changed.');
       this.conversationTools.evidence.validate(row.user_id,input.conversation_sources||[],undefined,input);
-      this.conversationTools.evidence.validateCapabilitySources(row.user_id,input.capability_evidence?.sources||[],undefined,input);
+      const active=this.active.get(row.id);
+      const parsed=active && active.lease===row.lease ? (active.parsedHistory??=new Map()) : undefined;
+      this.conversationTools.evidence.validateCapabilitySources(row.user_id,input.capability_evidence?.sources||[],undefined,input,undefined,parsed);
       if(input.conversation_sources?.length){
         const frozen=input.conversation_tool_grant;
         for(const name of new Set(input.conversation_sources.map(ref=>ref.admission_tool_name||ref.tool_name).filter(Boolean)))
@@ -564,7 +597,7 @@ export class RunService {
   }
   validateWorkspaceEvidence(row,input,proof) {
     if (input.workspace_manifest) {
-      const checked = this.invocationWorkspace(row.user_id, input, input.workspace_admitted_budget);
+      const checked = this.invocationWorkspace(row.user_id, input, input.workspace_admitted_budget, proof);
       if (JSON.stringify(checked?.manifest) !== JSON.stringify(input.workspace_manifest))
         throw failure('workspace_context_changed', 'The workspace context granted to this run changed. Send again to use the latest permitted content.');
     }
@@ -718,6 +751,7 @@ export class RunService {
     const sources = this.sources(row, input);
     let history,referencedFeedback=null; let summary = { priorSummary: null, references: [], reused: false, coverage: 0 };
     if (row.kind === 'delegation') history = [{role:'user',text:'An owner-approved Agent delegated this bounded task. This is an Agent invocation, not a newly typed human message. Use only the supplied task, selected sources and saved preferences. Do not delegate again or take external actions. Task: ' + input.task_prompt}];
+    else if (row.kind === 'scheduled' && input.task_trigger) history = [{role:'user',text:initiativePrompt(input)}];
     else if (row.kind === 'scheduled') history = [{role:'user',text:'An owner-enabled scheduled task is due. This is a scheduled invocation, not a newly typed human message. Use only this task prompt, its selected sources and the supplied saved preferences. No automatic history search, media interpretation or external actions. Task: ' + input.task_prompt}];
     else if (row.kind === 'feedback') history = [{ role: 'user', text: 'Offer brief feedback on the explicitly selected original record.' }];
     else if (input.note_research_scope) {
@@ -727,7 +761,7 @@ export class RunService {
       history=[];
       if(input.note_research_session){
         const scope=this.historyScope(row,input);
-        const previous=this.store.db.prepare(scope.sql+'SELECT * FROM eligible WHERE id<>? ORDER BY causal_sequence DESC,role_rank DESC,sequence DESC LIMIT 2')
+        const previous=this.store.db.prepare(scope.sql+'SELECT * FROM eligible WHERE id<>? ORDER BY causal_sequence DESC,role_rank DESC,sequence DESC'+(agentSearch(input)?'':' LIMIT 2'))
           .all(...scope.args,trigger.id).reverse();
         for(const previousMessage of previous){
           const evidence=this.eligibleHistory(row,input,previousMessage);
@@ -735,7 +769,7 @@ export class RunService {
           candidates.set(previousMessage.id,evidence);
           const turn=this.store.message(previousMessage);
           // Keep the thread of the discussion. The active search supplies its evidence.
-          history.push({...turn,sources:[],text:[...turn.text].slice(0,320).join('')});
+          history.push({...turn,sources:[],text:agentSearch(input)?turn.text:[...turn.text].slice(0,320).join('')});
         }
       }
       history.push(this.store.message(trigger));
@@ -794,6 +828,8 @@ export class RunService {
       }
     }
     input.reply_note_evidence=!!(feedbackEvidence?.sources?.length||referencedFeedback?.sources?.length);
+    // A selected card handoff is current evidence, unlike ambient conversation history.
+    input.quoted_note_refs=this.references(referencedFeedback?.sources||[]);
     if(row.kind==='conversation' && sources.some(source=>source.purpose!=='attachment')){
       const trigger=history.find(message=>message.id===input.message_id);
       if(trigger && !trigger.text.trim())trigger.text='The user explicitly sent these exact note references. Respond to the selected versions.';
@@ -835,6 +871,8 @@ export class RunService {
     }
     const referenceDay=input.tool_state?.requests?.some(request=>request.reference_day_read&&request.tool==='tormie_notes_read'&&request.status==='complete') ? input.reference_day : null;
     const compiled = compileContext({ messages: history, sources, referencedFeedback, budget, mode, writingDraft:input.writing_draft, anchor:input.context_anchor, anchorMetadata, brief: row.kind === 'feedback', priorSummary: summary.priorSummary, imageReferences, turnImages:turnImages(input), agentSpace, workspace, reactionActions, onboardingContext:input.onboarding_context, responderName:input.agent_name, responderID:input.agent_id||'tormie', currentMessageID:input.message_id, noteGrounded:input.note_grounding === true,
+      scopedResearch:!agentSearch(input) && !!input.note_research_session && !!input.note_research_scope,
+      researchSkill:input.research_skill,
       verbatimNoteSearch:!!input.note_research_scope && history.at(-1)?.text===input.note_research_scope.q,
       publicNotesFallback:!input.note_research_scope || input.scoped_notes_empty===true, noteEditTarget:input.note_edit_target, knowledgeTools:input.card_tool_grant?.enabled === true || this.library?.settings(row.user_id).agent_read_enabled === true, toolsAvailable: !scopedAnalysis && input.tools_authorized === true && row.kind === 'conversation' && !!this.connections, toolDiscovery, searchEvidence:scopedAnalysis, referenceDay, referenceDayRequested:!!input.reference_day });
     if (compiled.harness) input.harness=compiled.harness;
@@ -847,7 +885,7 @@ export class RunService {
       mergeCapabilityEvidence(input,{tools:scopedAnalysis.tools});
     }
     if (input.note_edit_target) input.note_edit_target_admitted = compiled.note_edit_target_admitted === true;
-    if (input.note_research && !scopedAnalysis) {
+    if (input.note_research && !scopedAnalysis && !agentSearch(input)) {
       compiled.messages[0].content += input.note_edit_target_admitted
         ? '\nUse the complete selected original and any verified earlier decisions supplied here. Look up another note only to resolve a material evidence gap. Request short exact passages and cite the sources you inspected.'
         : '\nThis turn was explicitly sent from Notes search. Look up the question in available notes, verify exact versions for any findings and cite the sources. If no evidence is available, say so plainly.';
@@ -904,15 +942,26 @@ export class RunService {
     input.context_requires_space ||= dependencies.some(d=>d.requiresSpace);
     mergeCapabilityEvidence(input,{sources:dependencies.flatMap(d=>d.capability_evidence?.sources||[])});
   }
-  progress(row, input, text, metrics) {
-    this.store.transaction(() => {
+  progress(row, input, text, metrics, authorize, publish=false) {
+    const snapshot=this.store.transaction(() => {
       if (!this.current(row)) return;
-      this.sources(row, input);
+      if(authorize)authorize();
+      else this.sources(row, input);
       if(input.note_research&&!['verified_sources','verified_metadata'].includes(prepareGroundedReply({store:this.store,user:row.user_id,input:{...input,note_grounding:true},text,cardTools:this.cardTools,connectionManagement:this.connectionManagement}).receipt.state))return;
-      // Live readers poll the latest snapshot. Sync carries durable state
+      if(input.task_trigger)return; // Never stream a private delivery decision into Chat.
+      // Live readers observe the latest snapshot. Sync carries durable state
       // changes, so it does not accumulate a copy of every streamed prefix.
+      if(text)this.timings.get(row.id)?.first('first_partial');
       this.store.db.prepare("UPDATE runs SET partial_text=?,metrics=?,updated_at=? WHERE id=? AND status='running' AND lease=?").run(calendarCoverageNotice(input.scoped_analysis)??text, json(metrics), now(), row.id, row.lease);
+      if(!this.store.runEvents?.watching(row.id))return;
+      if(!publish || !authorize)return this.store.runEvents.changed(row.id);
+      return this.owned(row.user_id,row.id);
     });
+    // The DSH writer checked the session, lease, privacy, tools and source
+    // graph in this transaction. Hand the verified prefix directly to live
+    // readers after COMMIT, synchronously, before any other JS can run.
+    // No authority survives this stack frame, even under backpressure.
+    if(snapshot)this.store.runEvents.progress(snapshot.id,publicRun(snapshot));
   }
   complete(row, input, text, metrics, session) {
     const reactionTrace = input.reaction_action && this.tracing?.inline?.(row, 'reaction');
@@ -927,12 +976,27 @@ export class RunService {
         input.note_grounding_receipt=partial.receipt;
       }
       if(input.context_mode==='message_only')input.note_grounding_receipt={state:'not_required',response_basis:'message_only'};
-      const output = ['scheduled','delegation'].includes(row.kind) ? (row.kind === 'delegation' ? 'Delegated task · ' : 'Scheduled task · ') + input.task_title + '\n\n' + text : text;
+      if(row.kind==='scheduled' && input.task_trigger) {
+        this.store.privacy?.requireRun(row.user_id,input);
+        const decision=initiativeDecision(text,sources);
+        if(!decision)throw failure('invalid_task_result','The Agent returned an invalid review. Nothing was posted.');
+        input.delivery=decision.quiet?'quiet':'sent';
+        if(decision.quiet) {
+          this.store.db.prepare("UPDATE runs SET status='complete',lease=NULL,partial_text='',metrics=?,input=?,error=NULL,updated_at=? WHERE id=? AND status='running' AND lease=?")
+            .run(json(metrics),json(input),now(),row.id,row.lease);
+          this.store.event(row.user_id,'run',row.id,this.get(row.user_id,row.id));
+          return true;
+        }
+        text=decision.text;
+        sources=decision.sources;
+      }
+      const output = input.task_trigger ? input.task_title+'\n\n'+text : ['scheduled','delegation'].includes(row.kind) ? (row.kind === 'delegation' ? 'Delegated task · ' : 'Scheduled task · ') + input.task_title + '\n\n' + text : text;
       if (input.reaction_action) this.store.setMessageReaction(row.user_id,input.message_id,input.reaction_action.emoji,'assistant');
       this.store.insertAssistantResult(row.user_id, {
         conversation_id: row.conversation_id, text: output, sources,
         agent_id: input.agent_id || 'tormie', agent_name: input.agent_name || 'Tormie'
       }, messageID => {
+        this.timings.get(row.id)?.mark('message_written');
         this.store.db.prepare("UPDATE runs SET status='complete',lease=NULL,message_id=?,partial_text=?,metrics=?,input=?,error=NULL,updated_at=? WHERE id=? AND status='running' AND lease=?")
           .run(messageID, text, json(metrics), json(input), now(), row.id, row.lease);
         this.dshSessions?.commit(session,messageID);
@@ -976,8 +1040,12 @@ export class RunService {
   async execute(row, controller) {
     const began = Date.now(); const input = JSON.parse(row.input);
     const metrics = { attempt: row.attempt, started_at: now(), queued_ms: Math.max(0, began - Date.parse(row.created_at)), first_token_ms: null };
+    const timing=new RunTiming(metrics);
+    this.timings.set(row.id,timing);
     let goalDeadline, finishModel, modelStarted, modelHttpStatus, firstTokenMs;
+    let cachedInGeneration;
     const startModel = (body, round) => {
+      cachedInGeneration=undefined;
       if (!this.tracing) return;
       modelStarted = performance.now();
       modelHttpStatus = firstTokenMs = undefined;
@@ -987,7 +1055,7 @@ export class RunService {
       finishModel = (outcome, usage = {}, calls) => {
         finish({ outcome, calls, firstTokenMs, httpStatus: modelHttpStatus,
           promptTokens: usage.prompt_tokens, completionTokens: usage.completion_tokens,
-          cachedTokens: usage.prompt_cache_hit_tokens });
+          cachedTokens: cachedInGeneration ?? usage.prompt_cache_hit_tokens });
         finishModel = undefined;
       };
     };
@@ -1030,17 +1098,26 @@ export class RunService {
         progress();
         startModel(body, round);
         const options={
-          onProgress:progress, fetchImpl: (url, options) => this.fetch(url, options), endpoint: endpoint.href, key: this.config.ai.key,
+          onProgress:progress, fetchImpl: (url, options) => {
+            timing.first('first_dispatch');
+            timing.phase='stream';
+            return this.fetch(url, options);
+          }, endpoint: endpoint.href, key: this.config.ai.key,
           body, idempotencyKey, signal, protocol, reaction
         };
-        const status = code => { modelHttpStatus = code; };
+        const status = code => { modelHttpStatus = code; timing.first('first_headers'); };
         if(protocol==='anthropic' && route?.protocol==='openai-responses')
-          return openAIStream(route,options,status);
+          return openAIStream(route,{...options,cacheKey:promptCacheKey(row.user_id,input.agent_id??'tormie'),
+            cacheMetrics:metrics,onCacheRead:value=>{cachedInGeneration=value;}},status);
         return requestModel(options,status);
       };
       await toolRuntime?.prefetchReferenceDay(budget,controller.signal);
       let context;
-      if(canPrepareScopedNotes && toolRuntime && input.note_research_scope && this.cardTools &&
+      if(agentSearch(input)&&!input.exhaustive_notes){
+        if(!toolRuntime)fail(403,'card_tool_denied','Enable Notes tools to search.');
+        await toolRuntime.prepareResearch(budget,controller.signal);
+      }
+      if(canPrepareScopedNotes && (!agentSearch(input)||input.exhaustive_notes) && toolRuntime && input.note_research_scope && this.cardTools &&
         ['tormie_notes_list','tormie_notes_read'].every(name=>input.card_tool_grant?.enabled && input.card_tool_grant.tools.includes(name))){
         toolRuntime.authorize();
         try {
@@ -1119,6 +1196,7 @@ export class RunService {
                 return productionDsh?Math.max(cost,dshContextWireBytes(messages)):cost;
               };
               const analysis=await extractScopedPassages({store:this.store,user:row.user_id,plan,
+                prioritizeQuery:input.note_research_session && !base.messages.some(turn=>turn.role==='assistant'),
                 question:base.messages.at(-1).content,query:input.note_research_scope.q,budget,signal:controller.signal,measure,
                 authorize:()=>{if(!this.current(row))throw failure('aborted','The run was interrupted.');toolRuntime.authorize();progress();}});
               context=this.context(row,input,[],0,analysis);
@@ -1170,9 +1248,7 @@ export class RunService {
           if (!this.current(row)) throw failure('aborted', 'The run was interrupted.');
           this.store.privacy?.requireRun(row.user_id, input);
           if(session?.checkpoint || input.goal)this.dshSessions.check(session);
-          this.sources(row, input);
-          toolRuntime?.authorize();
-          toolRuntime?.validateEvidence();
+          this.authorizeEvidence(row,input,toolRuntime);
         };
         await toolRuntime?.resume(controller.signal);
         if (!this.current(row)) return;
@@ -1204,6 +1280,7 @@ export class RunService {
         if(skills.some(skill=>skill.hasResources))dshTools.push(skillResourceTool);
         if(interactive)context.messages[0].content+='\nUse ask_user_question only for missing information. An answer or skip never approves an action. Never ask for credentials. If no answer arrives, state what remains unknown.';
         const profile={
+          compactUser:!!session && !goal && !input.note_research && !images.parts.length && route?.model==='gpt-6.2-sol',
           skills,plans:!!session,timeZone:input.dsh_timezone || (input.workspace_selection && this.workspace?.current(row.user_id,input.agent_id,{paths:[],metadataOnly:true})?.settings?.timezone) || 'UTC',
           onTodos:todos=>{
             if(!this.current(row))return;
@@ -1226,7 +1303,9 @@ export class RunService {
             return {answers:[]};
           }:undefined
         };
+        timing.mark('worker_start');
         const result = await runDsh({
+          timing, standby:this.standby,
           profile,
           runtime, context: context.messages, model: route?.model??this.config.ai.model, tools: dshTools,
           signal: AbortSignal.any([controller.signal, stopWorker.signal]), checkpoint:session?.checkpoint,persist:!!session,
@@ -1304,16 +1383,16 @@ export class RunService {
                 if (Buffer.byteLength(visible) > (row.kind === 'feedback' ? 1200 : MAX_OUTPUT_BYTES))
                   throw failure('provider_output_limit', 'The reply exceeded the supported output size.');
                 metrics.first_token_ms ??= Date.now() - began;
-                if (Date.now() - lastFlush >= 250) {
-                  authorize();
+                if (Date.now() - lastFlush >= (this.store.runEvents?.watching(row.id)?110:250)) {
                   const grounded = input.note_grounding || toolRuntime?.usedNoteTools();
-                  this.progress(row, grounded ? { ...input, note_grounding: true } : input, visible, metrics);
+                  this.progress(row, grounded ? { ...input, note_grounding: true } : input, visible, metrics, authorize, true);
                   lastFlush = Date.now();
                 }
               }
               if (event.type === 'message_start') Object.assign(usage, event.message?.usage);
               if (event.type === 'message_delta') Object.assign(usage, event.usage);
               if (event.type === 'message_stop') {
+                timing.mark('last_stream_end');
                 const roundUsage = { prompt_tokens: usage.input_tokens, completion_tokens: usage.output_tokens,
                   prompt_cache_hit_tokens: usage.cache_read_input_tokens };
                 for (const [name, value] of Object.entries(roundUsage))
@@ -1381,7 +1460,7 @@ export class RunService {
             text += value;
             if (Buffer.byteLength(text) > (row.kind==='feedback'?1200:MAX_OUTPUT_BYTES)) throw failure('provider_output_limit', 'The reply exceeded the supported output size.');
             if (metrics.first_token_ms === null) metrics.first_token_ms = Date.now() - began;
-            if (Date.now() - lastFlush >= 250) { toolRuntime.authorize(); this.progress(row, input, text, metrics); lastFlush = Date.now(); }
+            if (Date.now() - lastFlush >= (this.store.runEvents?.watching(row.id)?110:250)) { this.progress(row,input,text,metrics,()=>toolRuntime.authorize()); lastFlush = Date.now(); }
           };
           let calls;
           const usage = {};
@@ -1443,7 +1522,7 @@ export class RunService {
           text += value;
           if (Buffer.byteLength(text) > (row.kind==='feedback'?1200:MAX_OUTPUT_BYTES)) throw failure('provider_output_limit', 'The reply exceeded the supported output size.');
           if (metrics.first_token_ms === null) metrics.first_token_ms = Date.now() - began;
-          if (Date.now() - lastFlush >= 250) { this.progress(row, input, text, metrics); lastFlush = Date.now(); }
+          if (Date.now() - lastFlush >= (this.store.runEvents?.watching(row.id)?110:250)) { this.progress(row, input, text, metrics); lastFlush = Date.now(); }
         };
         if (usesEventStream(response)) await readReactionSse(response, controller.signal, append, metrics, toolTurn);
         else await readReactionJson(response, controller.signal, append, metrics, toolTurn);
@@ -1473,6 +1552,7 @@ export class RunService {
         if (controller.signal.aborted || !this.current(row)) return;
       }
       Object.assign(metrics, { duration_ms: Date.now() - began, output_bytes: Buffer.byteLength(text), completed_at: now() });
+      timing.phase='save';
       this.complete(row, input, text, metrics,context?.session);
     } catch (error) {
       if (this.closed) return;
@@ -1487,6 +1567,7 @@ export class RunService {
       metrics.duration_ms = Date.now() - began;
       this.failed(row, safe, metrics);
     } finally {
+      if(this.timings.get(row.id)===timing)this.timings.delete(row.id);
       this.interactions.close(row);
       goalDeadline?.close();
       finishModel?.(controller.signal.aborted ? controller.signal.reason === 'timeout' ? 'timeout' : 'cancelled' : 'failed');
@@ -1538,6 +1619,6 @@ export class RunService {
       for (const [id, active] of this.active) this.store.db.prepare("UPDATE runs SET status='pending',lease=NULL,updated_at=? WHERE id=? AND status='running' AND lease=?").run(now(), id, active.lease);
     });
     for (const active of this.active.values()) active.controller.abort('shutdown');
-    return Promise.allSettled([...this.active.values()].map(active => active.promise)).then(() => this.tracing?.flush());
+    return Promise.allSettled([this.standby?.close(),...[...this.active.values()].map(active => active.promise)]).then(() => this.tracing?.flush());
   }
 }

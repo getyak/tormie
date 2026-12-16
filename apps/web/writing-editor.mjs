@@ -2,6 +2,9 @@ import {tagSpans} from './record-tags.mjs';
 import {hasSingleLineListItem} from './workspace-markdown.mjs';
 import {createWritingSelection, inlineMarkers, selectionTools, toggleBlock, toggleInline} from './writing-selection.mjs';
 
+// Saved Notes never load Markdown images or raw HTML as remote resources.
+export const canRenderNoteLive = text => !/!\[|<[!/]|<[a-z][\w-]*[\s/>]/i.test(text);
+
 const capturePlaceholder = 'What’s on your mind?';
 export const noteFormattingTools = [
   ['Add a tag', 'hash', 'tag'],
@@ -194,7 +197,13 @@ export function createCaptureEditor({
     // An empty PRE has no line box for WebKit to align the insertion point to.
     // A blank Vditor paragraph establishes the same first line as authored text.
     const first = input.firstChild;
-    if (!first || (input.childNodes.length === 1 && first.nodeName === 'BR')) {
+    // Deleting a multiline selection in WebKit can leave an empty trailing
+    // paragraph after the caret line. Keep intentional line breaks intact.
+    const deletedAll = current.inputType?.startsWith('delete') && input.childNodes.length === 2
+      && first.nodeName === 'P' && !first.textContent
+      && (!first.childElementCount || (first.childElementCount === 1 && first.firstElementChild.nodeName === 'BR'))
+      && input.lastChild.nodeName === 'P' && !input.lastChild.childElementCount && !input.lastChild.textContent;
+    if (!first || (input.childNodes.length === 1 && first.nodeName === 'BR') || deletedAll) {
       const line = document.createElement('p');
       line.dataset.block = '0';
       line.append(document.createElement('br'));

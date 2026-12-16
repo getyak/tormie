@@ -1,4 +1,5 @@
-import { rememberChatRead } from './chat-read-cache.mjs';
+import { runEventDecoder, beginChatRead, rememberChatContext, rememberChatReceipt } from './chat-read-cache.mjs';
+import { beginHomeRead } from './library-home-cache.mjs';
 import { clearLibraryBrowseCache, hasLibraryBrowseCache, rememberLibraryBrowse } from './library-browse-cache.mjs';
 
 // Only explicit shared-workspace routes can cross the native credential boundary.
@@ -16,6 +17,8 @@ const placeSearch = {
   saved: value => value === '1',
 };
 const routes = [
+  ['POST', /^library\/collections\/(?:browse|read|schema|define|put|remove|settings)$/],
+  ['GET|POST', /^library\/words$/],
   ['GET|POST', /^library\/pages\/access$/],
   ['POST', /^library\/pages\/read$/, ['full'], { values:{full:value=>value==='1'} }],
   ['POST', /^library\/pages\/(?:list|history|create|update|state|delete|restore|rollback)$/],
@@ -54,7 +57,8 @@ const routes = [
   ['GET', /^conversations$/, [...page, 'q', 'view', 'archived', 'activity', 'directory_scope'], {
     values: {directory_scope: value => ['chat', 'notes'].includes(value)}, error: 'Choose chats or note discussions.',
   }],
-  ['GET', /^messages$/, [...page, 'conversation_id', 'around']],
+  ['GET', /^messages$/, [...page, 'conversation_id', 'around', 'timeline'],
+    {values:{timeline:value=>value==='0'||/^[\w-]{22}(?:\.[\w-]{22}){0,99}$/.test(value)},error:'Invalid saved message versions.'}],
   ['POST', /^(records|assets|messages|agent\/run|conversations|agents|auth\/email\/password|auth\/link\/native(?:\/complete)?|voice\/transcribe)$/],
   ['POST', /^messages\/message-only$/, [], { chatTools: false, checkBody: validateMessageOnly }],
   ['GET', /^records\/trash$/, page],
@@ -109,7 +113,9 @@ const routes = [
   ['POST', new RegExp(`^(?:agent-space|agents/${id})/tasks/${uuid}/run$`, 'i')],
   ['GET', /^agent-permissions$/],
   ['DELETE', new RegExp(`^agent-permissions/${uuid}$`, 'i')],
-  ['GET|DELETE', new RegExp(`^runs/${uuid}$`, 'i')],
+  ['GET', new RegExp(`^runs/${uuid}/events$`, 'i'), [], {events:true}],
+  ['GET', new RegExp(`^runs/${uuid}$`, 'i'), ['receipt'], {values:{receipt:value=>value==='1'},error:'Invalid reply receipt.'}],
+  ['DELETE', new RegExp(`^runs/${uuid}$`, 'i')],
   ['POST', new RegExp(`^runs/${uuid}/(?:cancel|retry|answer|tools/${uuid}/decision)$`, 'i')],
 ];
 const fail = (message, status = 400) => Object.assign(new Error(message), { status });
@@ -171,7 +177,7 @@ function validateCitationRead(body) {
   }
 }
 
-export async function handleAccountAPI({ account, store, epoch, path, method = 'GET', body, headers = {} }) {
+export async function handleAccountAPI({ account, store, epoch, path, method = 'GET', body, headers = {}, signal, onEvent }) {
   const session = account.session;
   const pinned = () => session && account.session === session && account.current(epoch, store) && account.store === store;
   if (!pinned()) throw fail('The account changed. Open this workspace again.', 409);
@@ -212,15 +218,36 @@ export async function handleAccountAPI({ account, store, epoch, path, method = '
   }
   policy.checkBody?.(body);
   if (policy.binary) options.binary = true;
+  if (policy.events) {
+    if(typeof onEvent!=='function' || body!==undefined)throw fail('Use the reply stream.');
+    Object.assign(options,{events:true,signal,timeout:24000});
+  }
   const caps = account.configuration?.capabilities;
+  const finishHome=beginHomeRead(store,pathname,method,body);
   const rememberBrowse = pathname === 'library/search' && method === 'POST'
     && (account.configuration ? caps?.desktop_application === true && caps.shared_library === true : hasLibraryBrowseCache(store))
     ? rememberLibraryBrowse(store, body) : null;
+  const finishChatRead = method === 'GET' && beginChatRead(store,'/'+(policy.events?path.replace('/events','?receipt=1'):path));
   let result;
   try { result = await account.signedInRequest(path, options, epoch); }
   catch (error) {
+    if(pinned()&&[401,403,404].includes(error.status))finishHome?.(null,error.status);
+    if (finishChatRead && pinned()) finishChatRead(null,error.status);
     if (pathname === 'library/search' && pinned() && [401, 403, 404].includes(error.status)) clearLibraryBrowseCache(store);
     throw error;
+  }
+  if(policy.events){
+    const decode=runEventDecoder(pathname.split('/')[1]);
+    try{
+      for await(const chunk of result.stream){
+        for(const event of decode(chunk)){
+          if(!pinned() || signal?.aborted)throw fail('The account changed.',409);
+          if(event.result?.message)finishChatRead?.(event.result);
+          await onEvent(event.frame);
+        }
+      }
+    }finally{result.stream?.destroy();}
+    return;
   }
   if (!pinned()) throw fail('The account changed before this request finished.', 409);
   if (pathname === 'auth/link/native/complete') {
@@ -238,8 +265,10 @@ export async function handleAccountAPI({ account, store, epoch, path, method = '
   if (result?.authorization_url) validateHandoff(result.authorization_url, account.origin, '/api/v1/connections/oauth/start', 'state');
   if (pathname === 'auth/link/native' && result?.url) validateHandoff(result.url, account.origin, '/api/v1/auth/link/native/start', 'ticket');
   rememberBrowse?.(result);
+  if (finishChatRead) finishChatRead(result);
+  if (pathname === 'privacy' || (method !== 'GET' && pathname.endsWith('/context'))) rememberChatContext(store,pathname,result);
+  if (method === 'POST' && ['messages','messages/message-only'].includes(pathname)) rememberChatReceipt(store,body,result);
   if(method==='GET'){
-    rememberChatRead(store,'/'+path,result);
     const notePath=pathname.match(new RegExp(`^records/(${uuid})(?:/versions(?:/([0-9]+))?)?$`,'i'));
     try {
       if(pathname==='records'&&Array.isArray(result?.records))account.rememberNoteRead?.(store,epoch,{records:result.records});
@@ -251,6 +280,7 @@ export async function handleAccountAPI({ account, store, epoch, path, method = '
     } catch { /* A failed device cache write must not block a verified service read. */ }
   }
   if (method === 'POST' && /^library\/changes\/[^/]+\/confirm$/.test(pathname) && result?.status === 'applied') clearLibraryBrowseCache(store);
+  if(pinned())finishHome?.(result);
   return result;
 }
 function validateHandoff(value, origin, pathname, key) {

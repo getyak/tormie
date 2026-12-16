@@ -28,3 +28,36 @@ test('only a confirmed client-error response proves rejection; truncated respons
  assert.equal(typeof requestFailure({status:403,code:'constructor',responseReceived:true}).message,'string');
  assert.ok(!requestFailure({code:'SECRET_TOKEN <script>'}).message.includes('SECRET_TOKEN'));
 });
+
+test('the Mac receives a compressed prefix before the final receipt is available',async t=>{
+ const {RunEvents}=await import('../../../server/run-events.mjs');
+ const feed=new RunEvents(),run={id:'example',status:'running',partial_text:'雪'};
+ const server=http.createServer((req,res)=>feed.stream(run.id,res,()=>({run,message:run.status==='complete'?{text:'止'.repeat(20000)}:undefined})));
+ await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+ t.after(()=>{feed.close();server.close();});
+ const {stream}=await serviceRequest('http://127.0.0.1:'+server.address().port,'runs/example/events',{events:true,signal:AbortSignal.timeout(5000)});
+ const reader=stream[Symbol.asyncIterator]();
+ const initial=await reader.next();
+ assert.match(initial.value.toString(),/雪/);
+ run.status='complete';feed.changed(run.id);
+ const chunks=[];
+ for await(const chunk of reader)chunks.push(chunk);
+ assert.equal(JSON.parse(Buffer.concat(chunks).toString().slice(6)).message.text.length,20000);
+});
+
+test('only a stalled authenticated privacy read uses a fresh socket and a denial wins',async t=>{
+ let reads=0,writes=0;
+ const server=http.createServer((req,res)=>{
+   if(req.method==='POST'){writes++;res.end('{}');return;}
+   if(++reads===1)return;
+   res.writeHead(403,{'Content-Type':'application/json'}).end('{"error":{"code":"ai_consent_required"}}');
+ });
+ await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+ t.after(()=>{server.closeAllConnections();server.close();});
+ const origin='http://127.0.0.1:'+server.address().port;
+ const options={token:'synthetic',owner:'synthetic',signal:AbortSignal.timeout(6000)};
+ await assert.rejects(serviceRequest(origin,'privacy',options),{status:403});
+ assert.equal(reads,2);
+ await serviceRequest(origin,'privacy',{...options,method:'POST',body:{synthetic:true}});
+ assert.equal(writes,1);
+});

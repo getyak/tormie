@@ -1,6 +1,6 @@
 // Layout observes the retained writer; it never reads/writes its Markdown API,
 // replaces a document node, or changes the user's selection/composition.
-export function createCaptureLayout({ getIdentity }) {
+export function createCaptureLayout({ getIdentity, documentPane }) {
   let current, disposed = false;
   const owned = state => current === state && state.shell.isConnected && state.identity === getIdentity();
 
@@ -30,7 +30,7 @@ export function createCaptureLayout({ getIdentity }) {
 
   function revealCaret(state) {
     const input = state.document.activeElement;
-    if (!state.editor.contains(input)) return;
+    if (!state.editor.contains(input) || state.pane.scrollHeight <= state.pane.clientHeight) return;
     const rect = caretRect(state, input);
     if (!rect?.height) return;
     const pane = state.pane.getBoundingClientRect(), footer = state.footer?.getBoundingClientRect();
@@ -42,7 +42,7 @@ export function createCaptureLayout({ getIdentity }) {
   function measure(state) {
     if (!owned(state)) return;
     const raw = state.editor.querySelector(':scope > textarea');
-    if (raw && !raw.hidden && raw.getClientRects().length) {
+    if (raw && !raw.hidden && !state.nativeSizing && raw.getClientRects().length) {
       // Reset the measurement constraint so deletion can shrink as well as grow.
       // All writes are geometry only; the textarea value and range stay intact.
       const previous = raw.style.height, scrollTop = state.pane.scrollTop;
@@ -84,15 +84,22 @@ export function createCaptureLayout({ getIdentity }) {
 
   function attach(shell) {
     if (disposed) return;
-    if (current?.shell === shell && current.identity === getIdentity()) { shell.dataset.captureLayout='fluid';measure(current); return; }
+    if (current?.shell === shell && current.identity === getIdentity()) {
+      if (!documentPane) shell.dataset.captureLayout='fluid';
+      measure(current);
+      return;
+    }
     reset();
-    const editor = shell?.querySelector('.capture-editor'), pane = shell?.querySelector(shell?.dataset.capturePosition==='pinned'?'.capture-dock':'.records-pane');
+    const editor = shell?.querySelector('.capture-editor'), pane = documentPane || shell?.querySelector(shell?.dataset.capturePosition==='pinned'?'.capture-dock':'.records-pane');
     if (!editor || !pane) return;
     const document = shell.ownerDocument, window = document.defaultView;
     const state = current = { shell, pane, editor, footer: shell.querySelector('.capture-footer'), identity: getIdentity(), document, window, frame: 0, reveal: false, listeners: [] };
-    shell.dataset.captureLayout = 'fluid';
+    // The docked Notes writer already has a flex layout and a separate footer.
+    // Only older hosts need manual textarea measurement in that layout.
+    state.nativeSizing = documentPane && window.CSS.supports('field-sizing', 'content');
+    if (!documentPane) shell.dataset.captureLayout = 'fluid';
     const listen = (node, event, listener) => { node.addEventListener(event, listener); state.listeners.push([node, event, listener]); };
-    for (const event of ['input', 'keyup', 'focusin', 'compositionupdate', 'compositionend']) listen(editor, event, () => schedule(state, true));
+    for (const event of ['input', 'keyup', 'focusin', 'paste', 'compositionupdate', 'compositionend']) listen(editor, event, () => schedule(state, true));
     listen(window, 'resize', () => schedule(state, true));
     // Ignore style changes produced by textarea sizing. Vditor's asynchronous
     // block updates and raw/live visibility changes are the observed inputs.

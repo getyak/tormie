@@ -10,9 +10,16 @@ import { clearLibraryBrowseCache, hasLibraryBrowseCache } from './library-browse
 const normalizedEmail = value => typeof value === 'string' ? value.trim().toLowerCase() : '';
 const equalIdentity = (a, b) => a?.id === b?.id && normalizedEmail(a?.email) && normalizedEmail(a?.email) === normalizedEmail(b?.email);
 const failure = (message, status = 400) => Object.assign(new Error(message), { status });
-const offlineCapabilityNames = ['desktop_application','shared_library','image_previews','exact_record_versions','record_version_pages','note_attachment_edits','note_image_removal','note_capture_place_edits','conversation_context_management','focused_card_discussions','shared_agent_conversation','typed_replies'];
+const offlineCapabilityNames = ['desktop_application','shared_library','library_pages','library_collections','note_words','image_previews','exact_record_versions','record_version_pages','note_attachment_edits','note_image_removal','note_capture_place_edits','conversation_context_management','focused_card_discussions','shared_agent_conversation','typed_replies'];
 function durableCapabilities(configuration) {
-  return Object.fromEntries(offlineCapabilityNames.filter(key => configuration?.capabilities?.[key] === true).map(key => [key,true]));
+  const caps = configuration?.capabilities || {};
+  const offline = Object.fromEntries(offlineCapabilityNames.filter(key => caps[key] === true).map(key => [key,true]));
+  // Preserve the service's send contract on restart, including AI explicitly
+  // disabled. These describe supported features, never the owner's consent.
+  for (const name of ['ai','privacy_consent','continuous_chat','note_create_review','calendar_note_search','dsh_interactions']) {
+    if (typeof caps[name] === 'boolean') offline[name] = caps[name];
+  }
+  return offline;
 }
 const hash = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const validUUID = value => typeof value === 'string' && /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(value);
@@ -78,8 +85,9 @@ export class AccountSync {
   }
   notify() { this.changed(); }
   current(epoch, store = this.store) { return this.epoch === epoch && (!store || store === this.store); }
-  async discover() {
-    this.configurationLoading = true; this.notify();
+  async discover({ background = false } = {}) {
+    this.configurationLoading = true;
+    if (!background) this.notify();
     try {
       const result = await this.request(this.origin, 'config');
       this.configuration = result;
@@ -91,8 +99,8 @@ export class AccountSync {
         }
       }
     }
-    catch { this.error = 'Couldn’t connect to Tormie. Check your connection and try again.'; }
-    finally { this.configurationLoading = false; this.notify(); }
+    catch { if (!background) this.error = 'Couldn’t connect to Tormie. Check your connection and try again.'; }
+    finally { this.configurationLoading = false; if (!background || this.configuration) this.notify(); }
   }
   async vaultAction(action, value, epoch) {
     const operation = this.vaultQueue.then(() => this.epoch === epoch ? this.vault[action](value) : null);
@@ -315,6 +323,12 @@ export class AccountSync {
         const changed = this.syncStatus !== 'synced' || this.error !== null;
         this.syncStatus = 'synced'; this.error = null;
         if (changed) this.notify();
+        // A failed startup config read must not hide Spaces until the next launch.
+        // Retry only after a successful sync and keep a failing endpoint off the hot poll path.
+        if (!this.configuration && !this.configurationLoading && Date.now() >= (this.nextDiscoveryAt ?? 0)) {
+          this.nextDiscoveryAt = Date.now() + 30000;
+          void this.discover({ background: true });
+        }
         // Account capability freshness has its own bounded read path. It must
         // not depend on broadcasting an unchanged record workspace.
         await this.checked(store, epoch);
@@ -355,11 +369,11 @@ export class AccountSync {
     if (historical.length) current.versions.push(...historical.map(note => normalizeRecord(note)));
     if (incoming.length || historical.length) this.persist(store);
   }
-  queueCapture(record, source = 'macos', organizeInLibrary = false, { deferSync = false } = {}) {
+  queueCapture(record, source = 'macos', organizeInLibrary = false, { deferSync = false, taskCapture } = {}) {
     if (!this.store || !this.session) return;
     record.cloud = true; record.syncState = 'pending';
     const captureContext=record.meta?.capture_context;
-    const payload = { id: record.id, text: record.text, kind: 'text', captured_at: record.createdAt, tags: record.tags || [], assets: [], meta: { source, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone, ...(captureContext?{capture_context:captureContext}:{}) } };
+    const payload = { id: record.id, text: record.text, ...(taskCapture ? { task_capture:taskCapture } : {}), kind: 'text', captured_at: record.createdAt, tags: record.tags || [], assets: [], meta: { source, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone, ...(captureContext?{capture_context:captureContext}:{}) } };
     this.store.data.outbox.push({ id: randomUUID(), kind: 'create', recordId: record.id, receipt: 'mac-create-' + record.id, payload, status: 'pending', ...(organizeInLibrary ? { organizeInLibrary:true } : {}) });
     this.store.save();
     if (!deferSync) { this.notify(); void this.synchronize(); }

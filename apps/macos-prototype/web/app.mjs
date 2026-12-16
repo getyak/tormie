@@ -169,6 +169,7 @@ function accountWorkspace() {
       const record=await saveLocalCapture({text:frozen.body.text,receipt:frozen.key,capture_intent:'feedback',
         ...(frozen.body.tags?.length?{tags:frozen.body.tags}:{}),
         ...(frozen.body.meta?.capture_context?{captureContext:frozen.body.meta.capture_context}:{}),
+        ...(frozen.body.task_capture?{task_capture:frozen.body.task_capture}:{}),
         organizeInLibrary:frozen.organizeInLibrary===true,reception:intent.reception,agentIds:intent.recipient_agent_ids,
         ...(intent.reception==='rules'?{}:{recipient_agent_ids:intent.recipient_agent_ids,mentions:intent.mentions,dispatch_mode:intent.dispatch_mode})});
       return {record:{...record,captured_at:record.createdAt,pendingSync:record.syncState!=='synced'},scope:'device'};
@@ -1309,6 +1310,10 @@ function render() {
       onImportedDraftClosed:()=>checkCaptureLinks(commonDesktop),
       onDeviceTools:()=>openDeviceCapabilities(()=>{}),
       onPluginsChanged:()=>void api('state').then(updateState).catch(()=>{}),
+      onFloatWriter:macKeyboard?async()=>{
+        const result=await nativeRequest('window',{action:'floatWriter'});
+        if(!result?.ok)throw Error(result?.error||'Could not float this draft. Your editor is still open.');
+      }:undefined,
       onExpandQuickNote:native?async()=>{
         const result=await nativeRequest('window',{action:'expand'});
         if(!result?.ok)throw Error('The workspace window did not expand.');

@@ -45,8 +45,16 @@ extension ChatMediaStore {
         "Primary follows content, independently of send size/capability validation")
     }
     check(store.canRecordChatVoice, "Unknown configuration keeps signed-in local original recording available")
+    check(!store.savesPersonalChatWithoutReplies, "Loading capabilities is not a personal server without AI")
     store.config = ServiceConfig(auth: .init(mode: "server", providers: [:]), capabilities: .init(ai: false, voice: false, sync: true, chatMedia: false))
     check(!store.canRecordChatVoice, "Explicit unsupported chat-media capability does not advertise voice attachment")
+    check(!store.savesPersonalChatWithoutReplies, "Hosted downtime keeps the normal availability message")
+    store.config?.capabilities.phoneCodeV1 = true
+    check(store.savesPersonalChatWithoutReplies && !store.selectedConversationCanReply,
+      "A paired server with AI off saves messages without promising replies")
+    store.config?.capabilities.ai = true
+    check(!store.savesPersonalChatWithoutReplies && store.selectedConversationCanReply,
+      "Enabling a responder restores ordinary chat")
     store.config = nil
 
     var attempt = VoiceStartAttempt()

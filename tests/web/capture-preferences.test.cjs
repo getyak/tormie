@@ -3,9 +3,9 @@ const {test}=require('node:test'),assert=require('node:assert/strict');
 const {workspace}=require('./helpers/workspace.cjs');
 const path=require('node:path');
 const helperAgentID='20000000-0000-4000-8000-000000000047';
-async function current(t){
+async function current(t,triggers=false){
  const f=await workspace(t,{count:0});
- await f.context.route('**/api/v1/config',route=>route.fulfill({json:{auth:{providers:{email:true}},capabilities:{desktop_application:true,shared_workspace:true,ai:true}}}));
+ await f.context.route('**/api/v1/config',route=>route.fulfill({json:{auth:{providers:{email:true}},capabilities:{desktop_application:true,shared_workspace:true,ai:true,agent_task_triggers:triggers}}}));
  await f.context.route('**/api/v1/conversation-agents',route=>route.fulfill({json:{agents:[{id:'tormie',name:'Tormie',location:'cloud',status:'online'},{id:helperAgentID,name:'Synthetic helper',location:'cloud',status:'online'}]}}));
  await f.context.route('**/api/v1/record-work?*',route=>route.fulfill({json:{work:[]}}));
  await f.page.reload();await f.page.locator('[data-capture-rest]').waitFor();return f;
@@ -41,7 +41,7 @@ test('an acknowledged default survives a failed Settings write',async t=>{
 });
 
 test('selected @Agent replaces a configured default for one note and Save only remains contextual',async t=>{
- const {page,calls}=await current(t);await configure(page,'tormie');
+ const {page,calls}=await current(t,true);await configure(page,'tormie');
  await page.locator('[data-capture-rest]').click();
  const editor=page.getByRole('textbox',{name:'New record',exact:true});
  await editor.fill('Synthetic override ');await editor.press('End');await editor.press('@');
@@ -54,6 +54,7 @@ test('selected @Agent replaces a configured default for one note and Save only r
  await editor.fill('Synthetic save without a reply ');await editor.press('End');await editor.press('@');await page.locator('[data-action="save-only"]').press('Enter');
  const saved=page.waitForResponse(response=>new URL(response.url()).pathname==='/api/v1/records'&&response.request().method()==='POST');
  await page.locator('[data-capture-save]').click();assert.equal((await saved).ok(),true);
+ assert.equal((await saved).request().postDataJSON().task_capture,undefined);
  await page.waitForFunction(()=>document.querySelector('[data-capture-status]')?.textContent.includes('Saved to your account.'));
  await page.locator('.desktop-pending-delivery').waitFor({state:'hidden'});
  assert.equal(calls.filter(call=>call.endpoint.endsWith('/feedback')).length,1);
@@ -113,4 +114,14 @@ test('empty legacy post-save state follows a newly configured default',async t=>
 test('capture defaults stay with their account when the signed-in identity changes',async t=>{
  const {page,user}=await current(t);await configure(page,'tormie');const original=user.id;user.id=require('node:crypto').randomUUID();await page.reload();
  assert.equal(await (await settings(page)).inputValue(),'');user.id=original;await page.reload();assert.equal(await (await settings(page)).inputValue(),'tormie');
+});
+
+test('a new desktop text note can signal enabled tasks without requesting a brief reply',async t=>{
+ const {page,calls}=await current(t,true);
+ await page.locator('[data-capture-rest]').click();
+ await page.getByRole('textbox',{name:'New record',exact:true}).fill('Synthetic check input');
+ const saved=page.waitForResponse(r=>new URL(r.url()).pathname==='/api/v1/records'&&r.request().method()==='POST');
+ await page.locator('[data-capture-save]').click();
+ assert.equal((await saved).request().postDataJSON().task_capture,'new');
+ assert.equal(calls.filter(call=>call.endpoint.endsWith('/feedback')).length,0);
 });

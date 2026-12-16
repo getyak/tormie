@@ -215,15 +215,26 @@ export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraf
  let workSerial=0,workFlight=false,workRefreshQueued=false,workRange='';
  const current=()=>!disposed&&identity()===owner;
  const mac=host.source==='macos';
+ const agentMark='<svg width="17" height="17" viewBox="0 0 20 20" aria-hidden="true" fill="none"><circle cx="8.2" cy="11.4" r="5.8" stroke="currentColor" stroke-width="1.6"/><path d="M12.4 15.5 16 19" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/><path fill="currentColor" d="M14 0q.7 5 5.8 5.6Q14.7 6 14 11q-.5-5-5.7-5.4Q13.5 5 14 0Z"/></svg>';
+ const askShortcut=mac||/Mac|iPhone|iPad/.test(navigator.platform)?'⌘↩':'Ctrl ↵';
  searchRoot.innerHTML=`
   <div class="desktop-search-field">
    ${icon('search',16)}<input type="search" aria-label="Search Notes" aria-keyshortcuts="${mac?'Meta+K Meta+F Control+K':'Meta+K Control+K'}" maxlength="500" placeholder="${mac?'Search':'⌘K'}" title="Search Notes (${mac?'⌘K or ⌘F':'⌘K'})">
    <button type="button" data-clear-search aria-label="Clear search" title="Clear search" hidden>${icon('close',14)}</button>
+   <div class="notes-ask-actions" hidden>
+    <button type="button" data-ask-note-search aria-keyshortcuts="Meta+Enter Control+Enter">
+     ${agentMark}<span></span><kbd aria-hidden="true">${askShortcut}</kbd>
+    </button>
+    <button type="button" data-ask-options popovertarget="notes-ask-options">${icon('down',13)}</button>
+   </div>
+  </div>
+  <div popover="auto" id="notes-ask-options">
+   <button type="button" data-ask-related>${agentMark}<span></span></button>
+   <button type="button" data-ask-matches>${icon('search',17)}<span></span></button>
   </div>`;
  root.innerHTML=`<section class="desktop-notes-content">
   <div class="desktop-filter-bar">
    <div class="desktop-search-context" hidden><strong role="status">Search results</strong><span></span></div>
-   <button type="button" data-ask-note-search hidden>${icon('conversation',15)}Ask AI</button>
   </div>
   <p class="desktop-note-cache" data-note-cache role="status" hidden>On this Mac · cached notes only</p>
   <div class="desktop-note-scope desktop-save-context"><span data-note-saved-status role="status" hidden></span><button data-view-new-note class="text-button" type="button" hidden>View note</button></div>
@@ -322,7 +333,24 @@ export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraf
  document.addEventListener('pointerover',event=>{if(sidebar?.contains(event.target))closeFilters();},{signal:filterEvents.signal});
  document.addEventListener('focusin',event=>{if(!heading.contains(event.target))closeFilters();},{signal:filterEvents.signal});
  window.addEventListener('resize',positionFilters,{signal:filterEvents.signal});
- const ask=root.querySelector('[data-ask-note-search]');
+ const askActions=searchRoot.querySelector('.notes-ask-actions'),ask=searchRoot.querySelector('[data-ask-note-search]');
+ const optionsButton=searchRoot.querySelector('[data-ask-options]'),askMenu=searchRoot.querySelector('#notes-ask-options');
+ const askRelated=askMenu.querySelector('[data-ask-related]'),askMatches=askMenu.querySelector('[data-ask-matches]');
+ function updateAskLabels(){
+  const agent=ask.dataset.agent==='true',label=t(agent?'notes.askAgent':'notes.askAI');
+  ask.querySelector('span').textContent=label;
+  ask.setAttribute('aria-label',label);
+  ask.title=(agent?t('notes.agentHint'):t('notes.matchesOnly'))+' ('+askShortcut+')';
+  optionsButton.title=t('notes.inquiry')+' · '+t('nav.more');
+  optionsButton.setAttribute('aria-label',optionsButton.title);
+  askRelated.querySelector('span').textContent=t('notes.agentHint');
+  askMatches.querySelector('span').textContent=t('notes.matchesOnly');
+ }
+ optionsButton.onclick=()=>{
+  const rect=searchRoot.getBoundingClientRect();
+  askMenu.style.top=rect.bottom+6+'px';
+  askMenu.style.right=Math.max(8,document.documentElement.clientWidth-rect.right)+'px';
+ };
  const guide=root.querySelector('[data-mac-notes-guide]');
  let searchQuery='',searchComposing=false;
  const localDate=(date,days=0)=>{
@@ -364,7 +392,14 @@ export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraf
   const heading=searchContext.querySelector('strong');
   const label=checkingSpelling&&!pending?t('notes.checking'):searching?t('notes.searching'):error&&!pages?t('notes.unavailable'):t('notes.results');
   searchContext.hidden=!value;
-  ask.hidden=!value;
+  const agentSearch=host.capabilities?.()?.agent_note_search===true;
+  if(ask.dataset.agent!==String(agentSearch)){
+   ask.dataset.agent=String(agentSearch);
+   updateAskLabels();
+  }
+  askActions.hidden=!value;
+  optionsButton.hidden=!value||!agentSearch;
+  if(optionsButton.hidden&&askMenu.matches(':popover-open'))askMenu.hidePopover();
   root.querySelector('.desktop-filter-bar').hidden=!value;
   if(heading.textContent!==label)heading.textContent=label;
   const terms=searchContext.querySelector('span');
@@ -876,7 +911,9 @@ export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraf
  const searchHighlightPattern=terms=>{const source=[...new Set(terms)].filter(Boolean).map(term=>term.replace(/[.*+?^${}()|[\]\\$]/g,'\\$&')).join('|');return source?new RegExp(source,'giu'):null;};
  function paintSearchMatches(query){
   if(!globalThis.CSS?.highlights||!globalThis.Highlight)return;
-  const pattern=query?searchHighlightPattern(noteFilterTerms(query)):null;
+  const question=/[？?]$|哪些|什么|什麼|如何|哪位|为什么/u.test(query);
+  const pattern=query?searchHighlightPattern(noteFilterTerms(query).filter(term=>
+   !question||!/^(?:人|我|过|過|谁|誰|哪些|什么|什麼|的|了|是|在|哪|些)$/u.test(term))):null;
   if(!pattern){CSS.highlights.delete(SEARCH_HIGHLIGHT);return;}
   const ranges=new Highlight();
   for(const body of list.querySelectorAll('.record-body')){
@@ -1151,7 +1188,13 @@ export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraf
  searchClear.onclick=clearSearch;
  search.addEventListener('keydown',event=>{
   if(searchComposing||event.isComposing||event.keyCode===229)return;
-  if(event.key==='Enter'){
+  if(event.key==='Enter'&&!event.defaultPrevented){
+   if(event.metaKey||event.ctrlKey){
+    if(event.metaKey===event.ctrlKey||event.altKey||event.shiftKey)return;
+    event.preventDefault();event.stopPropagation();
+    if(!event.repeat)ask.click();
+    return;
+   }
    event.preventDefault();clearTimeout(searchTimer);
    if(searchQuery!==feed.summary().query)void openFilters();
   }
@@ -1191,14 +1234,17 @@ export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraf
   if(!dates.start&&!dates.end&&!feed.summary().tag)return;
   clearTimeout(searchTimer);dates={start:'',end:''};updateFilterStatus();onTagScope(null);void openFilters('');
  };
- ask.onclick=async()=>{
+ ask.onclick=()=>askSearch(ask.dataset.agent==='true');
+ askRelated.onclick=()=>{askMenu.hidePopover();return askSearch(true);};
+ askMatches.onclick=()=>{askMenu.hidePopover();return askSearch(false);};
+ async function askSearch(deep){
   const q=searchQuery;
-  if(!q||ask.disabled)return;
+  if(!current()||!q||searchComposing||ask.disabled)return;
   const {tag}=feed.summary(),{from,before,sort}=captureRange();
-  ask.disabled=true;
-  try { await onAskAI({q,sort,...(tag?{tag}:{}),...(from?{captured_from:from}:{}),...(before?{captured_before:before}:{})}); }
-  finally { ask.disabled=false; }
- };
+  ask.disabled=optionsButton.disabled=true;
+  try { await onAskAI({q,sort,...(deep?{mode:'question'}:{}),...(tag?{tag}:{}),...(from?{captured_from:from}:{}),...(before?{captured_before:before}:{})}); }
+  finally { ask.disabled=optionsButton.disabled=false; }
+ }
  const selectTag=async tag=>{
   if(!current())return;
   clearTimeout(searchTimer);
@@ -1400,6 +1446,7 @@ export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraf
   placeRecords:()=>current()?feed.snapshot().records:[],
   setLanguage(translate){
    t=translate;
+   updateAskLabels();
    updateFilterStatus();
    updateSearchContext(feed.summary());
    if(list.querySelector('.no-records'))render();

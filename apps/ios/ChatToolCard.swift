@@ -87,8 +87,6 @@ struct ChatToolCard:View {
  let request:ChatToolRequest
  let store:WorkspaceStore
  @State private var detailsExpanded: Bool?
- @State private var editedNote:String?
- @State private var showSavedNote=false
  private var identity:String{runID+":"+request.id}
  /// Several research cards in one run can share a title, so the searched words tell them apart.
  private var searchedWords:String?{
@@ -105,9 +103,15 @@ struct ChatToolCard:View {
    .buttonStyle(.bordered).accessibilityIdentifier("chat-tool-decline")
  }
  var body:some View {
+  if let proposal = request.noteProposal {
+   ChatNoteReviewCard(store: store, runID: runID, request: request, proposal: proposal)
+     .id(identity)
+  } else {
+   standardTool
+  }
+ }
+ private var standardTool: some View {
   VStack(alignment:.leading,spacing:12) {
-   if let proposal=request.noteProposal { noteReview(proposal) }
-   else {
     Text(request.noteReadingTitle ?? request.tool).font(.subheadline.weight(.semibold)).textSelection(.enabled)
     if let searchedWords{
      Text(searchedWords).font(.footnote).foregroundStyle(.secondary).lineLimit(2)
@@ -151,42 +155,91 @@ struct ChatToolCard:View {
       VStack(alignment:.leading) { decisionButtons }
      }.controlSize(.large).disabled(store.toolDecisionBusy.contains(identity))
     }
-   }
    if let error=store.toolDecisionErrors[identity]{Text(error).font(.footnote).foregroundStyle(.secondary)}
   }.padding(16).frame(maxWidth:.infinity,alignment:.leading)
    .background(liveSurface,in:RoundedRectangle(cornerRadius:16))
    .overlay(RoundedRectangle(cornerRadius:16).strokeBorder(Color.secondary.opacity(0.2)))
    .accessibilityElement(children:.contain).accessibilityIdentifier("chat-tool-card")
  }
- @ViewBuilder private func noteReview(_ proposal:String) -> some View {
-  let retained=store.submittedNoteReviews[identity]
-  let text=retained ?? editedNote ?? proposal
-  let busy=store.toolDecisionBusy.contains(identity)
-  if request.needsApproval {
-   Text("Review new note").font(.headline)
-   TextEditor(text:Binding(get:{ retained ?? editedNote ?? proposal },set:{ editedNote=$0 }))
-    .frame(minHeight:112,maxHeight:180).accessibilityLabel("Note text").accessibilityIdentifier("chat-note-review-text")
-    .disabled(busy || retained != nil)
-   let actions = Group {
-    Button {Task{await store.decideTool(runID:runID,requestID:request.id,approved:true,noteText:text)}} label: {Text("Save note").inverseFilledLabel()}
-     .buttonStyle(.borderedProminent).tint(liveGreen).accessibilityIdentifier("chat-note-save")
-     .disabled(busy || text.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty || text.utf8.count>16384)
-    Button("Cancel") {Task{await store.decideTool(runID:runID,requestID:request.id,approved:false)}}
-     .buttonStyle(.bordered).accessibilityIdentifier("chat-note-cancel").disabled(busy || retained != nil)
-   }
-   ViewThatFits(in: .horizontal) {
-    HStack { actions }.fixedSize(horizontal: true, vertical: false)
-    VStack(alignment: .leading) { actions }
-   }.controlSize(.large)
-  } else if let saved=request.savedNote {
-   Text("Saved to Notes").font(.headline)
-   // The conversation list applies .buttonStyle(.plain), which left this action as plain
-   // body text. It now carries the same bordered language as the card's other decisions.
-   Button("Open saved note") {showSavedNote=true}
-    .buttonStyle(.bordered).tint(liveGreen).controlSize(.large)
-    .sheet(isPresented:$showSavedNote) {LiveSourceSheet(store:store,source:saved,referencedAssets:[],presentedFromChat:true)}
-  } else {
-   Text(request.status=="denied" ? "Note cancelled" : request.statusLabel).font(.headline)
+}
+
+private struct ChatNoteReviewCard: View {
+  let store: WorkspaceStore
+  let runID: String
+  let request: ChatToolRequest
+  let proposal: String
+  @Environment(\.interfaceLanguage) private var language
+  @State private var editing = false
+  @State private var showingSource = false
+
+  private var key: String { runID + ":" + request.id }
+  private var text: String { store.submittedNoteReviews[key] ?? store.noteReviewDrafts[key] ?? proposal }
+  private var busy: Bool { store.toolDecisionBusy.contains(key) }
+
+  var body: some View {
+    if request.needsApproval {
+      Button { editing = true } label: {
+        VStack(alignment: .leading, spacing: 0) {
+          HStack(spacing: 6) {
+            Image(systemName: "note.text").font(.subheadline)
+            Text(language.text(.iosNoteDraft)).font(.caption.weight(.medium))
+            Spacer()
+          }.foregroundStyle(liveReadingAnnotation).frame(minHeight: 44)
+          if !text.isEmpty {
+            RecordTaggedText(text: text, previewLines: 5, proseFont: .subheadline)
+              .allowsHitTesting(false).accessibilityHidden(true)
+          }
+          HStack(spacing: 6) {
+            Image(systemName: "square.and.pencil")
+            Text(language.text(store.submittedNoteReviews[key] == nil ? .iosNoteEdit : .iosNoteRetry))
+            Spacer()
+            Image(systemName: "chevron.right").font(.caption.weight(.medium))
+          }.font(.subheadline.weight(.medium)).foregroundStyle(liveGreen).frame(minHeight: 44)
+          if let error = store.toolDecisionErrors[key] {
+            Text(store.submittedNoteReviews[key] == nil ? error : language.text(.iosNoteUnknown))
+              .font(.footnote).foregroundStyle(.secondary).padding(.bottom, 12)
+          }
+        }
+        .padding(.horizontal, 16).padding(.bottom, 2)
+        .noteCardSurface()
+      }.buttonStyle(.plain).disabled(busy)
+        .accessibilityLabel(language.text(.iosNoteReview)).accessibilityValue(String(text.prefix(300)))
+        .accessibilityIdentifier("chat-note-review")
+        .overlay(alignment: .topTrailing) {
+          if busy {
+            ProgressView().controlSize(.small).frame(width: 44, height: 44)
+          } else if store.submittedNoteReviews[key] == nil {
+            Menu {
+              Button(language.text(.iosNoteDiscard), systemImage: "trash", role: .destructive) {
+                Task { await store.decideTool(runID: runID, requestID: request.id, approved: false) }
+              }.accessibilityIdentifier("chat-note-cancel")
+            } label: {
+              Image(systemName: "ellipsis.circle").font(.body).frame(width: 44, height: 44)
+            }.buttonStyle(.borderless).tint(liveReadingAnnotation)
+              .accessibilityLabel(language.text(.iosNoteActions)).accessibilityIdentifier("chat-note-actions")
+              .padding(.trailing, 6)
+          }
+        }
+      .sheet(isPresented: $editing) {
+        NewNoteReviewEditor(store: store, runID: runID, requestID: request.id,
+          sessionID: store.writingSessionID, initialText: text)
+      }
+    } else if let saved = request.savedNote {
+      Button { showingSource = true } label: {
+        HStack(spacing: 8) {
+          Label(language.text(.iosGuideSaved), systemImage: "checkmark.circle")
+          Spacer()
+          Image(systemName: "chevron.right").font(.caption.weight(.medium))
+        }.font(.subheadline.weight(.medium)).foregroundStyle(liveGreen)
+          .padding(.horizontal, 16).frame(minHeight: 50).noteCardSurface()
+      }.buttonStyle(.plain).accessibilityLabel(language.text(.iosNoteOpen))
+        .accessibilityIdentifier("chat-note-open")
+        .sheet(isPresented: $showingSource) {
+          LiveSourceSheet(store: store, source: saved, referencedAssets: [], presentedFromChat: true)
+        }
+    } else {
+      Text(request.status == "denied" ? language.text(.iosNoteCancelled) : request.statusLabel)
+        .font(.footnote).foregroundStyle(.secondary)
+    }
   }
- }
 }

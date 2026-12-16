@@ -11,14 +11,18 @@ export function desktopSidebar({navigation='',utilities='',contacts='',footer=''
 }
 export function desktopCard({
  id,classes='',attributes='',timestamp,stampLabel=desktopCardTimestamp(timestamp),stampTitle,
- label='Note from '+stampLabel,badges='',actions='',
+ label='Note from '+stampLabel,heading='',badges='',actions='',
  writing='',attachments='',photoFirst=false,photoCopyLength='',editor=null,details='',
 }){
  const editing=editor!==null;
  const media=attachments?`<div class="record-media${editing?' desktop-edit-originals':''}"${editing?' aria-label="Saved attachments"':''}>${attachments}</div>`:'';
  const words=photoCopyLength&&writing?'<div class="note-card-writing">'+writing+'</div>':writing;
  const body=editing?editor+media:`<div class="record-body note-markdown"${photoCopyLength?' data-note-photo-copy="'+esc(photoCopyLength)+'"':''}>${photoFirst?media+words:words+media}</div>`;
- return `<article class="record note-card${editing?' is-editing':''} ${esc(classes)}" tabindex="0" data-record="${esc(id)}" aria-label="${esc(label)}" ${attributes}><div class="record-top card-record-header"><time class="card-record-time" datetime="${esc(timestamp)}" title="${esc(stampTitle)}">${esc(stampLabel)}</time>${badges}<div class="record-actions">${actions}</div></div>${body}${details}</article>`;
+ // An Agent proposal has a status instead of a capture time. It must not
+ // participate in feed navigation, shortcuts or record actions.
+ const record=id==null?'':` tabindex="0" data-record="${esc(id)}"`;
+ const title=heading||`<time class="card-record-time" datetime="${esc(timestamp)}" title="${esc(stampTitle)}">${esc(stampLabel)}</time>`;
+ return `<article class="record note-card${editing?' is-editing':''} ${esc(classes)}"${record} aria-label="${esc(label)}" ${attributes}><div class="record-top card-record-header">${title}${badges}<div class="record-actions">${actions}</div></div>${body}${details}</article>`;
 }
 export function desktopInsightButton(id,{local=false}={}){
  return `<button type="button" class="record-insight" ${local?'data-action="card-insight" data-id':'data-desktop-discuss'}="${esc(id)}" aria-label="Discuss with AI" title="Discuss with AI">${icon('insight',16)}</button>`;
@@ -46,12 +50,33 @@ export function desktopMoreMenu(items){
  </div></details>`;
 }
 
-export function desktopMarkdown(source,{id,tags=[]}={}){
+export function desktopMarkdown(source,{id,tags=[],interactiveTags=true}={}){
  const html=noteMarkdown(source);
  if(typeof document==='undefined')return html;
  const template=document.createElement('template');template.innerHTML=html;
- const walker=document.createTreeWalker(template.content,NodeFilter.SHOW_TEXT),nodes=[];while(walker.nextNode())nodes.push(walker.currentNode);
- for(const node of nodes){if(node.parentElement?.closest('a,button,code,pre'))continue;const spans=tagSpans(node.data,tags);if(!spans.length)continue;const fragment=document.createDocumentFragment();let offset=0;for(const span of spans){fragment.append(document.createTextNode(node.data.slice(offset,span.start)));const button=document.createElement('button');button.type='button';button.setAttribute('aria-label','Filter by '+span.tag);button.className='record-tag';button.dataset.action='record-tag';button.dataset.recordTag=span.tag;if(id)button.dataset.tagRecord=id;button.textContent=node.data.slice(span.start,span.end);fragment.append(button);offset=span.end;}fragment.append(document.createTextNode(node.data.slice(offset)));node.replaceWith(fragment);}
+ const walker=document.createTreeWalker(template.content,NodeFilter.SHOW_TEXT),nodes=[];
+ while(walker.nextNode())nodes.push(walker.currentNode);
+ for(const node of nodes){
+  if(node.parentElement?.closest('a,button,code,pre'))continue;
+  const spans=tagSpans(node.data,tags);
+  if(!spans.length)continue;
+  const fragment=document.createDocumentFragment();
+  let offset=0;
+  for(const span of spans){
+   fragment.append(document.createTextNode(node.data.slice(offset,span.start)));
+   const tag=document.createElement(interactiveTags?'button':'span');
+   if(interactiveTags){
+    tag.type='button';tag.setAttribute('aria-label','Filter by '+span.tag);
+    tag.dataset.action='record-tag';tag.dataset.recordTag=span.tag;if(id)tag.dataset.tagRecord=id;
+   }
+   tag.className='record-tag';
+   tag.textContent=node.data.slice(span.start,span.end);
+   fragment.append(tag);
+   offset=span.end;
+  }
+  fragment.append(document.createTextNode(node.data.slice(offset)));
+  node.replaceWith(fragment);
+ }
  return template.innerHTML;
 }
 

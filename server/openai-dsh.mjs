@@ -1,4 +1,4 @@
-import {randomUUID} from 'node:crypto';
+import {createHash,randomUUID} from 'node:crypto';
 import {encodeModelRequest,readEvents,requestModel} from './model-transport.mjs';
 import {failure} from './run-failure.mjs';
 
@@ -10,9 +10,23 @@ function text(content) {
   return blocks(content).map(b=>b.type==='text'?b.text:invalid()).join('\n');
 }
 
-export function openAIRequest(body, route) {
+// Use the same opaque routing hint across a user's chats with this agent.
+// Never put IDs, turn-specific data or content in the value sent upstream.
+export function promptCacheKey(owner,agent) {
+  return createHash('sha256').update(JSON.stringify(['tormie.sol.v1',owner,agent])).digest('hex');
+}
+
+export function openAIRequest(body, route, cacheKey) {
   const messages=[];
-  if(body.system) messages.push({role:'developer',content:text(body.system)});
+  // Keep implicit conversation caching and add a reusable boundary after
+  // the developer instructions. A new topic can miss the latest user turn
+  // and still match its tool definitions and developer prefix.
+  const cacheable=route.model==='gpt-6.2-sol' && /^[a-f0-9]{64}$/.test(cacheKey??'');
+  if(body.system) {
+    const developer=text(body.system);
+    messages.push({role:'developer',content:cacheable && developer ?
+      [{type:'input_text',text:developer,prompt_cache_breakpoint:{mode:'explicit'}}] : developer});
+  }
   for(const {role,content} of body.messages) {
     const parts=[], calls=[];
     for(const b of blocks(content)) {
@@ -38,6 +52,10 @@ export function openAIRequest(body, route) {
   }
   const request={model:route.model,input:messages,store:false,stream:true,
     reasoning:{effort:route.reasoningEffort},max_output_tokens:Math.min(body.max_tokens || route.maxOutput,route.maxOutput)};
+  if(cacheable) {
+    request.prompt_cache_key=cacheKey;
+    request.prompt_cache_options={mode:'implicit'};
+  }
   if(body.tools?.length) {
     request.tools=body.tools.map(t=>({type:'function',name:t.name,description:t.description,parameters:t.input_schema,strict:false}));
     const choice=body.tool_choice;
@@ -47,6 +65,26 @@ export function openAIRequest(body, route) {
   return request;
 }
 
+// Responses counts cache reads inside input_tokens. Keep these counters
+// separate from DSH's Anthropic usage, where reads are additive. Missing
+// counts must not turn into misses, even across multiple provider turns.
+function recordCache(metrics,usage) {
+  if(!metrics)return;
+  const input=usage.input_tokens, details=usage.input_tokens_details;
+  const read=details?.cached_tokens, written=details?.cache_write_tokens;
+  metrics.prompt_cache_requests=(metrics.prompt_cache_requests??0)+1;
+  metrics.prompt_cache_reported_requests??=0;
+  if(!Number.isSafeInteger(input)||input<0)return;
+  if(Number.isSafeInteger(written)&&written>=0&&written<=input)
+    metrics.prompt_cache_write_tokens=(metrics.prompt_cache_write_tokens??0)+written;
+  if(!Number.isSafeInteger(read)||read<0||read>input)return;
+  metrics.prompt_cache_reported_requests++;
+  metrics.prompt_cache_measured_tokens=(metrics.prompt_cache_measured_tokens??0)+input;
+  metrics.prompt_cache_hit_tokens=(metrics.prompt_cache_hit_tokens??0)+read;
+  metrics.prompt_cache_miss_tokens=(metrics.prompt_cache_miss_tokens??0)+input-read;
+  return read;
+}
+
 // DSH consumes Messages SSE. Forward text immediately, assemble fragmented calls
 // before emitting them, and let DSH authorize and execute every tool as usual.
 export async function openAIStream(route, options, status) {
@@ -54,7 +92,7 @@ export async function openAIStream(route, options, status) {
   const controller=new AbortController();
   const signal=AbortSignal.any([controller.signal,options.signal]);
   const response=await requestModel({...options,protocol:'openai-responses',key:route.key,endpoint:route.endpoint,
-    body:encodeModelRequest(openAIRequest(body,route)),signal},status);
+    body:encodeModelRequest(openAIRequest(body,route,options.cacheKey)),signal},status);
   if(!response.ok) {
     const error=await response.json().catch(()=>null);
     const overflow=error?.error?.code==='context_length_exceeded'||response.status===413;
@@ -77,6 +115,8 @@ export async function openAIStream(route, options, status) {
           const result=event.response;
           if(result.status!=='completed'||!Array.isArray(result.output))invalid();
           Object.assign(usage,result.usage);
+          const cached=recordCache(options.cacheMetrics,usage);
+          if(cached!==undefined)options.onCacheRead?.(cached);
           calls=result.output.filter(item=>item.type==='function_call');
           return true;
         }

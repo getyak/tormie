@@ -342,3 +342,52 @@ test('an edited recording retries consent against its acknowledged note version 
   assert.deepEqual(attempts,[expected,expected]);
   assert.deepEqual(store.data.noteEditTranscriptions,{});
 });
+
+test('only a fresh reviewed capture carries the task intent through the durable Mac outbox',async t=>{
+  const f=fixture(t),account=f.account;
+  await account.start();await account.login({email:'a@example.test',password:'synthetic'});await settled(account);
+  const note=()=>({id:randomUUID(),text:'Synthetic original',createdAt:new Date().toISOString(),version:1});
+  account.queueCapture(note(),'macos',true,{deferSync:true,taskCapture:'new'});
+  account.queueCapture(note(),'macos',true,{deferSync:true,taskCapture:'digest'});
+  account.queueCapture(note(),'macos',false,{deferSync:true});
+  assert.deepEqual(account.store.data.outbox.map(x=>x.payload.task_capture),['new','digest',undefined]);
+});
+
+test('Mac keeps confirmed Library shortcuts per account and rediscovers them after a failed startup read', async t => {
+  const f = fixture(t);
+  const caps = {desktop_application:true,shared_library:true,library_pages:true,note_words:true};
+  const respond = (origin,path,options) => path === 'config' ? {capabilities:caps} : f.request(origin,path,options);
+  f.account.request = respond;
+  await f.account.discover();
+  await f.account.login({email:'a@example.test',password:'synthetic'});
+  await settled(f.account);
+  f.account.close();
+
+  const retry = deferred();
+  let attempts = 0;
+  const restored = new AccountSync({
+    directory:f.directory, origin:f.account.origin, vault:f.vault,
+    changed:()=>{}, activate:async()=>{},
+    request:async(origin,path,options)=>{
+      if (path !== 'config') return f.request(origin,path,options);
+      if (++attempts === 1) throw new Error('Synthetic startup disconnect');
+      if (attempts === 2) return retry.promise;
+      return {capabilities:{}};
+    },
+  });
+  t.after(()=>restored.close());
+  await restored.start();
+  await tick();
+  await settled(restored);
+  assert.equal(attempts,2);
+  assert.equal(restored.public().capabilities.note_words,true);
+  assert.equal(restored.public().capabilities.library_pages,true);
+  await restored.synchronize();
+  assert.equal(attempts,2,'no duplicate requests during recovery');
+  retry.resolve({capabilities:caps});
+  await tick();
+  assert.equal(restored.configuration.capabilities.note_words,true);
+  await restored.discover();
+  assert.equal(restored.public().capabilities.note_words,undefined);
+  assert.equal(restored.store.data.offlineCapabilities.library_pages,undefined);
+});

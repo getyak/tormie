@@ -45,6 +45,11 @@ test('durable acknowledgement precedes streaming and completion publishes one so
   const completed = await until(() => { const r = f.service.get(f.user.id, run.id); return r.status === 'complete' && r; });
   assert.equal(completed.partial_text, 'Synthetic reply.');
   assert.ok(completed.metrics.first_token_ms >= 0);
+  const {stages_ms:stages,source_checks:checks}=completed.metrics;
+  assert.ok(stages.first_dispatch<=stages.first_headers && stages.first_headers<=stages.first_partial);
+  assert.ok(stages.first_partial<=stages.message_written);
+  assert.ok(checks.save.count>0 && checks.save.ms>=0);
+  assert.equal(f.service.timings.size,0);
   assert.equal(completed.attempt, 1);
   assert.ok(!('input' in completed)); assert.ok(!('lease' in completed));
   assert.equal(dispatched.stream, true); assert.equal(dispatched.max_tokens, 128); assert.ok(!('tools' in dispatched));

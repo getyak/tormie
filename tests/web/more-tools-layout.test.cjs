@@ -20,7 +20,7 @@ async function visibility(page){
  return page.locator('.capture-more-panel').evaluate(panel=>{
   const box=panel.getBoundingClientRect();
   return {box:box.toJSON(),anchor:panel.parentElement.querySelector('summary').getBoundingClientRect().toJSON(),viewport:{width:innerWidth,height:innerHeight},
-   controls:[...panel.querySelectorAll('button')].map(button=>{
+   controls:[...panel.querySelectorAll('button')].filter(button=>button.getClientRects().length).map(button=>{
     const r=button.getBoundingClientRect(),hit=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);
     return {name:button.getAttribute('aria-label'),visible:r.x>=0&&r.y>=0&&r.right<=innerWidth&&r.bottom<=innerHeight&&!!hit&&(button===hit||button.contains(hit))};
    }),ancestors:[...function*(node){for(let p=node.parentElement;p;p=p.parentElement)yield p;}(panel)].map(node=>({tag:node.tagName,classes:node.className,overflow:getComputedStyle(node).overflow,box:node.getBoundingClientRect().toJSON()}))};
@@ -33,6 +33,47 @@ async function evidence(page,label,metrics){
  await page.screenshot({path:path.join(dir,label+'.png')});
  await writeFile(path.join(dir,label+'.json'),JSON.stringify(metrics));
 }
+
+test('Notes toolbars keep full-size actions and Save on one row as the writing column changes',async t=>{
+ const {page,calls}=await current(t,{width:1280,height:800});
+ const writer=page.locator('#captureForm'),draft=writer.getByRole('textbox',{name:'New record',exact:true});
+ const more=writer.getByLabel('More tools',{exact:true});
+ await draft.fill('Synthetic draft');
+ await page.locator('[data-record] .record-body').first().dblclick();
+ await page.locator('.inline-edit-footer').waitFor();
+ for(const width of [1280,712,375,320,390,820,1280]){
+  await page.setViewportSize({width,height:800});
+  await page.waitForFunction(()=>document.querySelector('.shell').getAnimations().every(a=>a.playState!=='running'));
+  await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+  const rows=await page.locator('.capture-footer,.inline-edit-footer').evaluateAll(footers=>footers.map(footer=>{
+   const rect=footer.getBoundingClientRect();
+   const controls=[...footer.querySelectorAll('button,summary')].filter(button=>button.getClientRects().length&&!button.closest('[inert]'));
+   const save=controls.find(button=>button.matches('[data-capture-save],[data-inline-save]')).getBoundingClientRect();
+   const invalid=controls.filter(button=>{
+    const b=button.getBoundingClientRect();
+    return b.width<32||b.left<rect.left-1||b.right>rect.right+1||Math.abs(b.y+b.height/2-save.y-save.height/2)>1;
+   });
+   return {invalid:invalid.map(b=>b.getAttribute('aria-label')),labels:controls.map(b=>b.getAttribute('aria-label'))};
+  }));
+  assert.equal(rows.length,2);
+  for(const {invalid,labels} of rows){
+   assert.deepEqual(invalid,[],width+'px');
+   for(const label of ['Add files','Record voice'])assert.ok(labels.includes(label),width+'px '+label);
+   if(width<=375)assert.ok(labels.includes('More tools')&&!labels.includes('Add location'));
+   if(width===1280)assert.ok(labels.includes('Add location')&&!labels.includes('More tools'));
+  }
+  if(width===375){
+   await more.click();
+   for(const label of ['Photo','Record video','Add location','Markdown source']){
+    assert.equal(await writer.locator('.capture-more-panel').getByRole('button',{name:label,exact:true}).isVisible(),true,label);
+   }
+   await page.keyboard.press('Escape');
+   assert.equal(await more.evaluate(node=>node===document.activeElement),true);
+  }
+ }
+ assert.equal((await draft.innerText()).trim(),'Synthetic draft');
+ assert.equal(calls.filter(call=>call.method==='POST').length,0);
+});
 
 for(const viewport of [{width:1280,height:800},{width:820,height:320},{width:390,height:320}]){
  test(`Recording options remains clickable inside its scrolling dock at ${viewport.width}x${viewport.height}`,async t=>{
@@ -57,11 +98,25 @@ for(const viewport of [{width:1280,height:800},{width:820,height:320},{width:390
   assert.equal(await page.locator('.capture-more-panel').isVisible(),false,'clicking the entrance again closes it');
   await trigger.press('Enter');
   await page.keyboard.press('Tab');
-  assert.equal(await page.getByRole('button',{name:'Record audio only',exact:true}).evaluate(node=>node===document.activeElement),true);
+  assert.equal(await page.locator('.capture-more-panel button:enabled:visible').first().evaluate(node=>node===document.activeElement),true);
+  const modes=page.getByRole('button',{name:'Recording options',exact:true});
+  if(await modes.isVisible()){
+   assert.equal(await page.getByRole('button',{name:'Record audio only',exact:true}).isVisible(),false);
+   await modes.press('ArrowRight');
+   assert.deepEqual((await visibility(page)).controls.filter(control=>!control.visible),[]);
+   await page.keyboard.press('Escape');
+   assert.equal(await modes.evaluate(node=>node===document.activeElement),true);
+   await modes.click();
+  }
+  assert.equal(await page.getByRole('button',{name:'Record audio only',exact:true}).isVisible(),true);
+  if(await page.locator('.capture-more-panel[data-modes]').count())await page.keyboard.press('ArrowLeft');
   await page.keyboard.press('Escape');
   assert.equal(await trigger.evaluate(node=>node===document.activeElement),true);
   await trigger.click();
-  await draft.click();
+  // In a short viewport the popover sits left of the trigger, covering the
+  // first few words. Click the visible portion of the actual editor.
+  const field=await draft.boundingBox();
+  await draft.click({position:{x:field.width-12,y:field.height/2}});
   assert.equal(await page.locator('.capture-more-panel').isVisible(),false,'outside click closes the disclosure');
   const retained=(await draft.innerText()).replace(/\n\n\u200b$/u,'');
   assert.equal(retained,'Synthetic menu layout check.');

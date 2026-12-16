@@ -848,14 +848,13 @@
   min-width:0;
 }
 :is(#app,#application).common-desktop-root .desktop-notes-tools > [data-desktop-drafts] { flex:none; }
-:is(#app,#application).common-desktop-root .desktop-notes-search {
-  flex:0 1 4.8rem;
-  min-width:0;
-  width:4.8rem;
+.desktop-notes-search { container: notes-search / inline-size; }
+.desktop-notes-tools:has(.desktop-notes-search:is(:focus-within,[data-search-active])) {
+  flex:1 1 18rem;
 }
-:is(#app,#application).common-desktop-root .desktop-notes-search:has(.desktop-search-field):is(:focus-within,:has(input:not(:placeholder-shown))) {
-  flex-basis:min(28rem,55vw);
-  width:min(28rem,55vw);
+:is(#app,#application).common-desktop-root .desktop-notes-search:is(:focus-within,[data-search-active]) {
+  flex:1 1 auto;
+  max-width:32rem;
 }
 .desktop-filter-bar {
   display:flex;
@@ -867,8 +866,7 @@
 }
 .desktop-filter-bar .desktop-search-context { flex:1 1 8rem; min-width:0; }
 .desktop-date-filter { position:relative; }
-.desktop-date-filter > summary,
-.desktop-filter-bar [data-ask-note-search] {
+.desktop-date-filter > summary {
   display:flex;
   align-items:center;
   gap:6px;
@@ -882,8 +880,7 @@
   cursor:pointer;
 }
 .desktop-date-filter > summary { display:list-item; list-style-position:inside; }
-.desktop-date-filter[data-active] > summary,
-.desktop-filter-bar [data-ask-note-search] { color:var(--accent); }
+.desktop-date-filter[data-active] > summary { color:var(--accent); }
 .desktop-date-panel {
   position:absolute;
   z-index:4;
@@ -914,8 +911,7 @@
 .desktop-date-panel p { margin:0; }
 .desktop-filter-bar :is(button,summary,input):focus-visible { outline:2px solid var(--desktop-focus); outline-offset:2px; }
 @media (max-width:600px) {
-  .desktop-date-filter > summary,.desktop-filter-bar [data-ask-note-search] { min-height:40px; }
-  .desktop-filter-bar [data-ask-note-search] { margin-inline-start:auto; }
+  .desktop-date-filter > summary { min-height:40px; }
 }
 :is(#app,#application).common-desktop-root .desktop-search-context {
   display:flex;
@@ -966,26 +962,14 @@
   align-items:center;
   gap:4px;
   min-width:0;
-  min-height:34px;
-  padding-inline:10px 5px;
-  border:1px solid var(--hairline);
-  border-radius:999px;
-  background:var(--field);
-  color:var(--secondary);
 }
-:is(#app,#application).common-desktop-root .desktop-search-field:hover { border-color:var(--desktop-press); }
 :is(#app,#application).common-desktop-root .desktop-search-field > svg {
   flex:0 0 16px;
   width:16px;
   height:16px;
 }
-:is(#app,#application).common-desktop-root .desktop-search-field:focus-within {
-  background:var(--paper);
-  outline:2px solid var(--desktop-focus);
-  outline-offset:-1px;
-}
 :is(#app,#application).common-desktop-root .desktop-search-field input {
-  width:100%;
+  flex:1 1 0;
   min-width:0;
   min-height:32px;
   padding:4px 3px;
@@ -1004,6 +988,7 @@
   place-items:center;
   width:27px;
   height:27px;
+  padding:0;
   border:0;
   border-radius:50%;
   background:transparent;
@@ -1170,7 +1155,7 @@
   border-radius:12px;
   background:var(--field);
 }
-:is(#app,#application).common-desktop-root .desktop-notes-tools :is(.desktop-search-field,[data-mac-note-search],.desktop-other-drafts > summary) {
+:is(#app,#application).common-desktop-root .desktop-notes-tools :is([data-mac-note-search],.desktop-other-drafts > summary) {
   border-color:transparent;
   border-radius:8px;
   background:transparent;
@@ -1296,7 +1281,7 @@
   background-color:#ecf0c8;
   color:#303a25;
 }
-:is(#app,#application).common-desktop-root .record-tag {
+:is(#app.common-desktop-root,#application.common-desktop-root,.agent-note-surface) .record-tag {
   background:var(--accent-light);
   color:var(--accent);
   border-radius:3px;
@@ -1394,7 +1379,7 @@
 .desktop-note-heading :is(button,input):focus-visible { outline:2px solid var(--desktop-focus); outline-offset:2px; }
 .desktop-note-cache { margin:0 0 8px; color:var(--secondary); font-size:12px; }
 @media (max-width:600px) {
-  .desktop-note-heading { flex:0 1 47%; gap:5px; }
+  .desktop-note-heading { flex:none; gap:5px; }
   .desktop-feed-title { min-height:36px; }
   .desktop-note-filters :is(button,input) { min-height:40px; }
 }
@@ -1436,9 +1421,10 @@
 }
 :is(#app,#application).common-desktop-root :is(.desktop-writing-ai[hidden],.desktop-notes-search[data-search-active] + .desktop-writing-ai) { display:none; }
 @container note-column (max-width:360px) {
+  :is(#app,#application).common-desktop-root .feed-heading { gap:6px; }
+  :root :is(#app,#application).common-desktop-root [data-mac-notes] .feed-heading .wordmark { font-size:19px; }
   /* Keep the same toolbar height when filtering hides Ask Tormie. */
-  :is(#app,#application).common-desktop-root .desktop-search-field { min-height:40px; }
-  :is(#app,#application).common-desktop-root .desktop-notes-search { min-width:4rem; }
+  :root :is(#app,#application).common-desktop-root .desktop-notes-tools .desktop-search-field { min-height:40px; }
   :is(#app,#application).common-desktop-root .desktop-writing-ai {
     min-width:40px;
     min-height:40px;
@@ -1543,3 +1529,82 @@
 #application.common-desktop-root [data-desktop-navigation] > button,
 #application.common-desktop-root .desktop-more > summary { font-size:14px; min-height:39px; }
 #application.common-desktop-root [data-sidebar-state=rail] .space-link [data-space-id] { padding-inline:0; }
+
+/* Size the action against the space left by filters and the companion pane. */
+.notes-ask-actions {
+  display:flex;
+  flex:none;
+  border-radius:9px;
+  background:var(--mac-accent-wash);
+  color:var(--mac-accent-ink);
+  box-shadow:inset 0 0 0 1px color-mix(in srgb,currentColor 10%,transparent);
+}
+.notes-ask-actions button {
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  gap:6px;
+  min-height:28px;
+  padding:0 8px;
+  border:0;
+  border-radius:9px;
+  background:transparent;
+  color:inherit;
+  font:inherit;
+  font-size:12px;
+  font-weight:600;
+  white-space:nowrap;
+  cursor:pointer;
+}
+.notes-ask-actions [data-agent=true] { border-radius:9px 0 0 9px; }
+.notes-ask-actions [data-ask-options] {
+  min-width:26px;
+  padding:0 6px;
+  border-radius:0 9px 9px 0;
+  border-inline-start:1px solid color-mix(in srgb,currentColor 16%,transparent);
+}
+.notes-ask-actions kbd {
+  color:inherit;
+  padding:0 4px;
+  border:1px solid color-mix(in srgb,currentColor 16%,transparent);
+  border-radius:5px;
+  background:color-mix(in srgb,var(--mac-paper) 55%,transparent);
+  font:500 12px/16px system-ui,sans-serif;
+  letter-spacing:.04em;
+}
+.notes-ask-actions button:disabled { opacity:.65; cursor:progress; }
+@container notes-search (max-width:340px) {
+  .notes-ask-actions kbd { display:none; }
+}
+@container notes-search (max-width:282px) {
+  .notes-ask-actions [data-ask-note-search] > svg { display:none; }
+}
+@container notes-search (max-width:246px) {
+  .notes-ask-actions [data-agent=true] > span { display:none; }
+  .notes-ask-actions [data-agent=true] > svg { display:block; }
+}
+@container notes-search (max-width:190px) {
+  :root :is(#app,#application).common-desktop-root .desktop-notes-tools .desktop-search-field:has(.notes-ask-actions:not([hidden])) {
+    gap:1px;
+    padding-inline-start:5px;
+  }
+  :is(#app,#application).common-desktop-root .desktop-search-field:has(.notes-ask-actions:not([hidden])) > svg { display:none; }
+  .notes-ask-actions [data-ask-note-search] > span { display:none; }
+  .notes-ask-actions [data-ask-note-search] > svg { display:block; }
+}
+@media (pointer:coarse) {
+  .notes-ask-actions button { min-width:36px; min-height:36px; }
+  .notes-ask-actions [data-ask-options] { min-width:36px; }
+  .notes-ask-actions kbd { display:none; }
+}
+#notes-ask-options {
+  inset:auto; margin:0; padding:4px; border:1px solid var(--mac-line); border-radius:12px;
+  color:var(--mac-ink); background:var(--mac-paper); box-shadow:0 6px 24px #102d231a;
+  font-size:13px; max-width:calc(100vw - 16px);
+}
+#notes-ask-options button {
+  display:flex; align-items:center; gap:8px; font:inherit; min-height:36px; width:100%; text-align:start;
+  padding:6px 10px; border:0; background:none; color:inherit; border-radius:8px; cursor:pointer;
+}
+#notes-ask-options svg { flex:none; color:var(--mac-accent-ink); }
+#notes-ask-options button:hover { background:var(--mac-hover); }

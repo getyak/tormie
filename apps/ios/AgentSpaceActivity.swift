@@ -7,11 +7,19 @@ struct AgentSpaceActivity:View {
  var body:some View {
   VStack(alignment:.leading,spacing:16) {
    HStack{Text("Scheduled tasks").font(.headline);Spacer();Button{var value=AgentTaskDraft();value.agentID=model.agentID;onEdit(value)}label:{Label("Add",systemImage:"plus").frame(minHeight:44).contentShape(Rectangle())}.accessibilityIdentifier("agent-add-task")}
-   Text("New tasks start paused. Enable one when you want this agent to run it on the service.").font(.footnote).foregroundStyle(.secondary)
-   if model.tasks.isEmpty {VStack(alignment:.leading,spacing:8){Text("Nothing scheduled").font(.title3.weight(.medium));Text("A quiet check-in, a writing prompt, or something you want to return to.").font(.subheadline).foregroundStyle(.secondary)}.padding(20).frame(maxWidth:.infinity,alignment:.leading).background(Color(.secondarySystemBackground),in:RoundedRectangle(cornerRadius:20))}
+   if model.tasks.isEmpty {
+    VStack(spacing: 10) {
+     Image(systemName: "calendar.badge.clock").font(.largeTitle).foregroundStyle(liveGreen).accessibilityHidden(true)
+     Text("Nothing scheduled").font(.headline)
+     Text("New tasks start paused. You choose when to enable them.")
+      .font(.subheadline).foregroundStyle(liveReadingAnnotation).multilineTextAlignment(.center)
+    }.padding(24).frame(maxWidth:.infinity).background(livePaper,in:RoundedRectangle(cornerRadius:20))
+   } else {
+    Text("New tasks start paused. Enable one when you want this agent to run it on the service.").font(.footnote).foregroundStyle(.secondary)
+   }
    ForEach(model.tasks){item in
     NavigationLink{AgentTaskDetail(store:store,model:model,initial:item,agentID:item.agentID ?? model.agentID)}label:{SpaceRowLabel(symbol:item.enabled ? "clock":"pause.circle",title:item.title,detail:(item.enabled ? "Enabled":"Paused")+" · "+taskClock(item.hour,item.minute,item.timezone))}.buttonStyle(.plain)
-     .background(Color(.secondarySystemBackground),in:RoundedRectangle(cornerRadius:16))
+     .background(livePaper,in:RoundedRectangle(cornerRadius:16))
    }
   }.frame(maxWidth:.infinity,alignment:.leading)
  }

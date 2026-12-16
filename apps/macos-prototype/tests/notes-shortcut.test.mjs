@@ -290,7 +290,7 @@ test('Mac Notes guide opens real tools and Quick Note keeps its draft', async t 
  const recordingOptions=composer.locator('summary[aria-label="Recording options"]');
  const composerAudioOnly=composer.getByRole('button',{name:'Record audio only',exact:true});
  const liveVideo=composer.getByRole('button',{name:'Record video with live captions',exact:true});
- const cloudDisclosure=composer.getByText('Sends recording audio to Doubao for a live preview.');
+ const cloudDisclosure=composer.getByText('Sends audio to Doubao for captions');
  assert.equal(await composerAudioOnly.isVisible(),false);
  assert.equal(await liveVideo.isVisible(),false);
  assert.equal(await cloudDisclosure.isVisible(),false);
@@ -352,7 +352,10 @@ test('Mac Notes guide opens real tools and Quick Note keeps its draft', async t 
  assert.equal(await quick.getByRole('button',{name:'Record audio only'}).isVisible(),false);
  await more.click();
  const audioOnly=quick.getByRole('button',{name:'Record audio only'});
+ const modes=quick.getByRole('button',{name:'Recording options',exact:true});
+ await modes.click();
  await audioOnly.waitFor();
+ await quick.getByRole('button',{name:'Back to more tools'}).click();
  await quick.getByRole('button',{name:'Photo',exact:true}).waitFor();
  await quick.getByRole('button',{name:'Record video',exact:true}).waitFor();
  await quick.getByRole('button',{name:'Add location',exact:true}).click();
@@ -365,6 +368,7 @@ test('Mac Notes guide opens real tools and Quick Note keeps its draft', async t 
  assert.equal(await quick.isVisible(),true,'Native Escape dismisses More tools before Quick Note');
  await editor.fill('Synthetic Quick Note retained prior to sending.');
  await more.click();
+ await modes.click();
  await audioOnly.waitFor();
  await page.evaluate(()=>dispatchEvent(new Event('tormie-close-shortcut-capture')));
  await quick.waitFor({state:'detached'});

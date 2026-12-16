@@ -1,15 +1,32 @@
+import MarkdownIt from 'markdown-it';
+import {citationHref} from '../apps/web/card-citations.mjs';
 import {fail} from './store.mjs';
 import {CARD_CONNECTION_ID} from './card-tool-routes.mjs';
 import {LIBRARY_CONNECTION_ID} from '../packages/knowledge/library-tools.mjs';
 import {sameNoteEditTarget} from './note-edit-proposal.mjs';
-import {inspectedNoteReads} from './citation-sources.mjs';
+import {inspectedNoteReads,projectCitationSources} from './citation-sources.mjs';
 import {scopedCitedSources} from './scoped-notes-analysis.mjs';
 import {confirmedEmptyNotes,emptyNotesReply} from './note-search-outcome.mjs';
 import {WEB_CONNECTION_ID} from './web-search.mjs';
 
 const key=ref=>`${ref.record_id}:${ref.version}:${ref.coordinate||'original_text'}`;
-const reading=new Set(['tormie_notes_search','tormie_notes_list','tormie_notes_read','tormie_notes_on_date','tormie_notes_related','tormie_notes_terms','tormie_context_build','tormie_eval','tormie_notes_compare_versions']);
-const candidates=new Set(['tormie_notes_search','tormie_notes_list','tormie_notes_on_date','tormie_notes_related']);
+// Use the same Markdown link semantics as the client. IDs in code, images
+// or escaped examples cannot promote an earlier note to a new source.
+const markdown=new MarkdownIt({html:false});
+function linkedNotes(text){
+ const links=new Set();
+ if(!text.includes('#tormie-source/'))return links;
+ for(const block of markdown.parse(text,{})){
+  for(const token of block.children||[]){
+   if(token.type!=='link_open')continue;
+   const href=token.attrGet('href');
+   if(href?.startsWith('#tormie-source/'))links.add(href.toLowerCase());
+  }
+ }
+ return links;
+}
+const reading=new Set(['tormie_notes_word_links','tormie_notes_word_cards','tormie_notes_search','tormie_notes_list','tormie_notes_read','tormie_notes_on_date','tormie_notes_related','tormie_notes_terms','tormie_context_build','tormie_eval','tormie_notes_compare_versions']);
+const candidates=new Set(['tormie_notes_word_links','tormie_notes_word_cards','tormie_notes_search','tormie_notes_list','tormie_notes_on_date','tormie_notes_related']);
 const object=value=>value&&typeof value==='object'&&!Array.isArray(value);
 function quotedRefs(value,refs=[],depth=0){
  if(depth>40)fail(400,'invalid_note_evidence','The note evidence is too deeply nested.');
@@ -30,7 +47,10 @@ function prefix(value,budget){let result='',used=0;for(const char of value){cons
 export function prepareGroundedReply({store,user,input,text,cardTools,connectionManagement}){
  if(!input.note_grounding)return {text,sources:input.sources||[],receipt:{state:'not_required'}};
  const refs=quotedRefs(input.sources||[]);
- refs.push(...quotedRefs(input.context_sources||[]),...quotedRefs(input.history_sources||[]),...quotedRefs(input.conversation_record_sources||[]));
+ // Permission dependencies survive across turns, including candidates from old searches.
+ // Validate them, but only re-use inspected history that this answer cites explicitly.
+ const history=quotedRefs(input.context_sources||[]).concat(quotedRefs(input.history_sources||[]));
+ refs.push(...quotedRefs(input.conversation_record_sources||[]));
  refs.push(...quotedRefs(input.tool_state?.memory_sources||[]).filter(ref=>ref.quote));
  let retrieved=false,metadataResults=0,currentSources=0,nonemptyMetadata=false;
  let ambiguity;
@@ -39,10 +59,16 @@ export function prepareGroundedReply({store,user,input,text,cardTools,connection
   refs.push(...cited);currentSources+=cited.length;retrieved=true;
  }
  for(const request of input.tool_state?.requests||[]){
-  if(request.connection_id!==CARD_CONNECTION_ID||request.tool!=='tormie_notes_stats'||request.status!=='complete')continue;
+  if(request.connection_id!==CARD_CONNECTION_ID||!['tormie_notes_words','tormie_notes_stats'].includes(request.tool)||request.status!=='complete')continue;
   if(!cardTools)fail(403,'card_tools_unavailable','The note metadata cannot be verified.');
   cardTools.toolPolicy(user,input.agent_id||'tormie',request.tool,input.card_tool_grant);
   const result=request.result;
+  if(request.tool==='tormie_notes_words'){
+    if(!Number.isSafeInteger(result?.coverage?.analyzed)||!['library','selected'].includes(result.scope)||!Number.isFinite(Date.parse(result.as_of)))fail(409,'invalid_note_evidence','Missing word statistics.');
+    metadataResults++;
+    nonemptyMetadata ||= result.coverage.analyzed>0;
+    continue;
+  }
   if(!Number.isSafeInteger(result?.count)||result.count<0||!['library','selected'].includes(result.scope)||!Number.isFinite(Date.parse(result.as_of)))fail(409,'invalid_note_evidence','The note metadata receipt is incomplete.');
   metadataResults++;
   nonemptyMetadata ||= result.count>0;
@@ -57,7 +83,7 @@ export function prepareGroundedReply({store,user,input,text,cardTools,connection
   if(!cardTools)fail(403,'card_tools_unavailable','The note evidence cannot be verified.');
   cardTools.validateEvidence(user,input.agent_id||'tormie',input.card_tool_grant,{arguments:request.arguments,result:request.result});
   retrieved=true;
-  if(input.note_research && candidates.has(request.tool))continue;
+  if(request.tool.startsWith('tormie_notes_word_') || input.note_research && candidates.has(request.tool))continue;
   const current=request.tool==='tormie_notes_read'
    ? inspectedNoteReads(request.result).map(({ref,...passage})=>({...ref,...passage})) : quotedRefs(request.result);
   refs.push(...current);currentSources+=current.length;
@@ -84,8 +110,13 @@ export function prepareGroundedReply({store,user,input,text,cardTools,connection
  if(input.note_research&&!chosenEditSource&&!currentSources&&!metadataResults&&!ambiguity)
   return {text:retrieved?"I couldn't verify supporting notes for this search. Try another date or wording.":"I couldn't look up notes for this search. Try again or check Tormie's note access.",
     sources:[],receipt:{state:retrieved?'empty':'unavailable',checked_sources:0,included_sources:0,omitted_sources:0,truncated_quotes:0,retrieved}};
+ const cited=linkedNotes(text);
+ const isLinked=ref=>cited.has(citationHref(ref));
+ const inspected=cited.size ? projectCitationSources({sources:history,input:{sources:input.citation_context_sources||[]}})||[] : [];
+ const selected=[...(input.quoted_note_refs||[]),...(input.selected_sources||[]),...(input.context_anchor?[input.context_anchor]:[])];
+ const visible=new Set([...refs,...selected,...inspected.filter(isLinked)].map(key));
  const unique=new Map();
- for(const ref of refs){
+ for(const ref of [...refs,...history]){
   const old=unique.get(key(ref));
   const located=ref.range_codepoints!==undefined, oldLocated=old?.range_codepoints!==undefined;
   if(!old||(located&&!oldLocated)||(located===oldLocated&&ref.quote.length>old.quote.length))unique.set(key(ref),ref);
@@ -94,8 +125,10 @@ export function prepareGroundedReply({store,user,input,text,cardTools,connection
  for(const ref of unique.values()){
   const checked=store.validateSources(user,[ref],{includeInspectedRange:true})[0];
   if(ref.source_hash&&checked.source_hash!==ref.source_hash)fail(409,'source_hash_mismatch','The inspected note version could not be verified.');
-  validated.push({...checked,quote:ref.quote});
+  if(visible.has(key(ref)))validated.push({...checked,quote:ref.quote});
  }
+ // Exact inline citations take priority over other evidence in the saved source window.
+ validated.sort((a,b)=>Number(isLinked(b))-Number(isLinked(a)));
  let quoteBudget=12000,truncatedQuotes=0;
  const sources=validated.slice(0,20).map(({range_codepoints:range,...ref})=>{
   const quote=prefix(ref.quote,Math.min(2000,quoteBudget));
@@ -103,7 +136,7 @@ export function prepareGroundedReply({store,user,input,text,cardTools,connection
   quoteBudget-=Buffer.byteLength(quote);
   return {...ref,quote,...(range&&quote?{range_codepoints:[range[0],range[0]+[...quote].length]}:{})};
  });
- const receipt={state:sources.length?'verified_sources':metadataResults?'verified_metadata':retrieved?'empty':'unavailable',checked_sources:validated.length,included_sources:sources.length,omitted_sources:Math.max(0,validated.length-sources.length),truncated_quotes:truncatedQuotes,retrieved,...(metadataResults?{metadata_results:metadataResults}:{})};
+ const receipt={source_scope:'reply',state:sources.length?'verified_sources':metadataResults?'verified_metadata':retrieved?'empty':'unavailable',checked_sources:validated.length,included_sources:sources.length,omitted_sources:Math.max(0,validated.length-sources.length),truncated_quotes:truncatedQuotes,retrieved,...(metadataResults?{metadata_results:metadataResults}:{})};
  if(setupReceipts?.length){
   if(!connectionManagement)fail(409,'connection_metadata_unavailable','Connection metadata is unavailable.');
   const count=connectionManagement.metadataEvidence(user,input.agent_id||'tormie',input.tool_session_hash,input.capability_manifest,setupReceipts);

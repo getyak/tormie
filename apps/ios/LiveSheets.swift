@@ -1830,3 +1830,79 @@ private struct CapturePlaceSheet: View {
 private extension RecordCaptureContext {
   var recentPlaceID: String { selectedPlace?.id ?? "label:" + (savedLocationLabel ?? "") }
 }
+
+/// A proposed note has no record ID yet. Share the native writing surface but
+/// keep the approval bound to its tool request, separate from normal capture.
+struct NewNoteReviewEditor: View {
+  let store: WorkspaceStore
+  let runID: String
+  let requestID: String
+  let sessionID: UUID
+  let initialText: String
+  @Environment(\.dismiss) private var dismiss
+  @Environment(\.interfaceLanguage) private var language
+  @State private var focused = false
+  @State private var sourceMode = false
+  @State private var control = WritingEditorControl()
+  @State private var submitting = false
+  private var key: String { runID + ":" + requestID }
+  private var locked: Bool { store.submittedNoteReviews[key] != nil }
+  private var busy: Bool { submitting || store.toolDecisionBusy.contains(key) }
+  private var current: Bool {
+    store.writingSessionID == sessionID &&
+      store.conversationToolRuns[runID]?.toolRequests?.contains { $0.id == requestID && $0.needsApproval } == true
+  }
+  private var draft: Binding<String> {
+    Binding(get: { store.submittedNoteReviews[key] ?? store.noteReviewDrafts[key] ?? initialText },
+      set: { store.keepNoteReviewDraft(runID: runID, requestID: requestID, sessionID: sessionID, text: $0) })
+  }
+  var body: some View {
+    let text = draft.wrappedValue
+    NavigationStack {
+      RecordWritingSurface { height in
+        MarkdownEditor(text: draft, focused: $focused, sourceMode: sourceMode, control: control,
+          tagTint: liveVoiceTint, accessibilityName: language.text(.iosNoteDraft), accessibilityID: "chat-note-review-text")
+          .padding(.horizontal, 4).frame(height: max(88, height - 16))
+          .padding(.horizontal, 20).padding(.vertical, 8)
+          .disabled(locked || busy || !current)
+      } toolbar: {
+        if text.utf8.count > 16_384 {
+          Text(language.text(.iosNoteTooLong)).font(.footnote).foregroundStyle(.red).padding(.horizontal, 20)
+        } else if locked && !busy {
+          Text(language.text(.iosNoteUnknown)).font(.footnote).foregroundStyle(.secondary).padding(.horizontal, 20)
+        }
+        RecordWritingToolbar(control: control, sourceMode: $sourceMode) { EmptyView() }
+          .disabled(locked || busy)
+      }
+      .navigationTitle(language.text(.notesNew)).navigationBarTitleDisplayMode(.inline)
+      .toolbar {
+        ToolbarItem(placement: .cancellationAction) {
+          Button(language.text(.iosNoteClose), systemImage: "xmark") { dismiss() }
+            .labelStyle(.iconOnly).disabled(busy).accessibilityIdentifier("chat-note-back")
+        }
+        ToolbarItem(placement: .confirmationAction) {
+          Button {
+            guard current, !busy else { return }
+            focused = false
+            submitting = true
+            Task {
+              defer { submitting = false }
+              guard current else { return }
+              await store.decideTool(runID: runID, requestID: requestID, approved: true, noteText: text)
+              if !current { dismiss() }
+            }
+          } label: {
+            if busy { ProgressView() }
+            else { Text(language.text(locked ? .iosNoteRetry : .captureSave)).inverseFilledLabel() }
+          }.buttonStyle(.borderedProminent).tint(liveGreen)
+            .disabled(!current || busy || text.utf8.count > 16_384 || text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            .accessibilityIdentifier("chat-note-save")
+        }
+      }
+    }
+    .interactiveDismissDisabled(busy)
+    .presentationBackground(Color(.systemBackground))
+    .task { await Task.yield(); if current && !locked { focused = true } }
+    .onChange(of: current) { _, active in if !active { dismiss() } }
+  }
+}

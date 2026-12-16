@@ -548,3 +548,95 @@ test('Mac shared keywords, tag and dates retain a contiguous order through remot
  assert.ok(reads.some(read=>read.source==='device'&&Number(read.offset)===60&&read.sort==='newest'&&read.q==='coast review'&&read.tag==='#Trips/child'&&read.captured_from===from&&read.captured_before===before));
  assert.equal(await input.inputValue(),'coast review');assert.equal(await editor.innerText(),'Synthetic retained intersection draft');assert.deepEqual(errors,[]);
 });
+
+test('Mac Ask Agent sends the current search with Command-Return, renders real tool receipts and leaves the note editor untouched',async t=>{
+ const {createApplication}=await import('../../../server/http.mjs');
+ const {configuration}=await import('../../../server/config.mjs');
+ const {createServer}=await import('node:http');
+ const {mkdtemp,rm}=await import('node:fs/promises');
+ const {tmpdir}=await import('node:os');
+ const {join}=await import('node:path');
+ const {randomUUID}=await import('node:crypto');
+ const directory=await mkdtemp(join(tmpdir(),'mac-agent-search-'));
+ const config=configuration({TORMIE_DATA_DIR:directory,TORMIE_AI_PROVIDER:'none',TORMIE_DEFAULT_TORMIE_NOTE_ACCESS:'true'});
+ Object.assign(config.ai,{enabled:true,key:'synthetic-key',model:'synthetic',base_url:'https://provider.invalid/v1',timeout_ms:30000});
+ let finish,note;
+ const gate=new Promise(resolve=>{finish=resolve;});
+ const app=createApplication({config,fetchImpl:async(_,init)=>{
+  const calls=JSON.parse(init.body).messages.filter(m=>m.role==='tool').map(m=>JSON.parse(m.content));
+  const tool=(name,args)=>Response.json({choices:[{finish_reason:'tool_calls',message:{content:null,tool_calls:[
+   {id:randomUUID(),type:'function',function:{name,arguments:JSON.stringify(args)}}
+  ]}}]});
+  if(!calls.some(c=>c.result?.items?.some(i=>i.ref?.record_id===note.id)))return tool('tormie_notes_search',{query:'修伞'});
+  if(!calls.some(c=>c.tool==='tormie_notes_read'))return tool('tormie_notes_read',{record_id:note.id,version:1});
+  await gate;
+  const content='你留意过一位**修伞师傅**。每次收摊，他都会把一把小红伞留在门口，给放学遇到雨的孩子。[市集手记](#tormie-source/'+note.id+'/1/original_text)';
+  return Response.json({choices:[{finish_reason:'stop',message:{content}}]});
+ }});
+ const owner=app.store.createUser('ask-agent-mac@example.invalid','synthetic-passphrase').id;
+ app.store.privacy.update(owner,{ai_processing:true,voice_transcription:true,disclosure_version:app.store.privacy.disclosure().version});
+ note=app.store.createRecord(owner,{text:'修伞师傅每次收摊都把一把小红伞留给放学遇到雨的孩子。'},randomUUID());
+ const token=app.store.issueSession(owner).token;
+ const server=createServer(app.handle);
+ await new Promise(done=>server.listen(0,'127.0.0.1',done));
+ t.after(async()=>{finish();server.closeAllConnections();server.close();await app.close();await rm(directory,{recursive:true,force:true});});
+ const root='http://127.0.0.1:'+server.address().port+'/api/v1';
+ const {capabilities}=await (await fetch(root+'/config')).json();
+ const {page,errors,state}=await fixture(t,webkit,{signedIn:true,native:true,desktop:true,account:{userId:owner},capabilities,timeout:10000,
+  sync:({route,state})=>route.fulfill({json:state})});
+ const sent=[],problems=[];
+ await page.route('**/api/shared/**',async route=>{
+  const r=route.request(),url=new URL(r.url()),path=url.pathname.slice('/api/shared'.length);
+  if(path.startsWith('/records')||path==='/record-work'||path==='/tags')return route.fallback();
+  const headers={Authorization:'Bearer '+token,'Content-Type':'application/json'};
+  for(const k of ['idempotency-key','x-tormie-chat-tools'])if(r.headers()[k])headers[k]=r.headers()[k];
+  if(r.method()==='POST'&&path==='/messages')sent.push(r.postDataJSON());
+  const res=await fetch(root+path+url.search,{method:r.method(),headers,body:r.postData()||undefined});
+  if(!res.ok)problems.push([path,res.status]);
+  // The fixture cannot proxy a live event stream. End after the first
+  // receipt to exercise the Mac's authenticated read fallback.
+  if(path.endsWith('/events')&&res.ok){
+   const reader=res.body.getReader();
+   const {value}=await reader.read();
+   await reader.cancel();
+   return route.fulfill({contentType:'text/event-stream',body:Buffer.from(value)});
+  }
+  return route.fulfill({status:res.status,contentType:'application/json',body:await res.text()});
+ });
+ const shot=async name=>{if(process.env.ASK_SCREENSHOT)await page.screenshot({animations:'disabled',path:join(process.env.ASK_SCREENSHOT,'mac-'+name+'.png')});};
+ try{
+  state.threads=[];state.runs=[];
+  state.records[0].text='市集手记\n\n我观察过卖花人包花。她不急着裁纸，先把花枝最下面的刺剪掉。';
+  state.records[1].text='傍晚的街角\n\n修伞师傅收摊的时候，门口只挂着一把小红伞。';
+  await page.evaluate(v=>window.emitSyntheticState(v),state);
+  const draft=page.getByRole('textbox',{name:'New record',exact:true});
+  await draft.fill('散步时记下的小事');
+  const q='我观察过哪些人？';
+  const search=page.getByRole('searchbox',{name:'Search Notes'});
+  await search.fill(q);
+  const ask=page.getByRole('search').getByRole('button',{name:'Ask Agent',exact:true});
+  assert.equal(await ask.locator('kbd').innerText(),'⌘↩');
+  assert.equal(await ask.locator('kbd').isVisible(),true);
+  await search.press('Meta+Enter');
+  const pane=page.getByRole('dialog',{name:'Ask Agent',exact:true});
+  const summary=pane.locator('[data-note-research] > summary');
+  await summary.filter({hasText:'1 read'}).waitFor();
+  assert.equal(sent.length,1);
+  assert.equal(sent[0].text,q);
+  assert.equal(sent[0].note_research_scope.mode,'question');
+  assert.equal(sent[0].start_note_research,true);
+  assert.notEqual(sent[0].conversation_id,app.store.primaryConversation(owner).id);
+  assert.equal(await pane.locator('textarea[name=message]').inputValue(),'');
+  await shot('running');
+  await summary.click();await shot('trail');
+  finish();
+  await pane.getByRole('link',{name:'市集手记',exact:true}).first().waitFor();
+  await summary.filter({hasText:'Research trail'}).waitFor();
+  await summary.click();await shot('answer');
+  assert.equal(await draft.evaluate(node=>node.value??node.textContent),'散步时记下的小事');
+  assert.deepEqual(errors,[]);
+ }catch(error){
+  finish();await shot('failure');
+  console.error('Mac search diagnostics',errors,problems,sent.length);throw error;
+ }
+});

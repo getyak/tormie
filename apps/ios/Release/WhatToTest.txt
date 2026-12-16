@@ -1,7 +1,7 @@
-Tormie — Notes cards
+Tormie 1.0.33 — Recording drafts and Notes
 
-• Open Notes in light and dark mode. Each note should have a distinct rounded edge, with a narrow gap between notes and no full-width row separators.
-• Pull down to refresh, switch to Chat and return. Check that the card edges and spacing stay consistent.
-• Expand a long note, play a voice recording and swipe right on a saved note to reference it. Try a tag filter and check that notes still use the same layout.
+• Stop a recording, edit the preview and keep it as a draft. Reopen it and check that your edits and the original audio are still there.
+• Add a recording to a Chat draft. Check that you can edit the message before sending it.
+• Pick a day in Notes, open a note and return to the filtered list.
 
-If a card loses its outline, please tell us your device, appearance setting and the steps that led to it. Keep private content out of screenshots.
+If you run your own Tormie server, try connecting over private Wi-Fi from the sign-in screen. Keep pairing codes, private notes and credentials out of feedback.

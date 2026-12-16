@@ -16,6 +16,10 @@ async function fixture(t){
   'package-lock.json':'{"lockfileVersion":3}',
   'server/http.mjs':'export const synthetic=true;',
   'packages/conversation-tools/contract.mjs':'export const synthetic=true;',
+  'packages/knowledge/word-matcher.mjs':'export const synthetic=true;',
+  'packages/knowledge/word-matcher.wasm':'synthetic matcher',
+  'packages/knowledge/word-matcher-MIT.txt':'synthetic notice',
+  'packages/knowledge/unrelated.wasm':'not a runtime asset',
   'apps/web/index.html':'<p>Synthetic runtime surface</p>',
   'apps/website/public/assets/agents/pi.png':'synthetic Pi portrait',
   'apps/website/public/assets/agents/codex.png':'synthetic Codex portrait',
@@ -39,6 +43,9 @@ async function fixture(t){
 test('runtime payload discovers the actual editor and transitive transport imports without a helper allowlist',async t=>{
  const f=await fixture(t),packed=await packageRuntime({sourceRoot:f.source,destination:f.destination});
  const manifest=JSON.parse(await readFile(join(f.destination,'runtime-manifest.json'),'utf8'));
+ assert.ok(manifest.files['packages/knowledge/word-matcher.wasm']);
+ assert.ok(manifest.files['packages/knowledge/word-matcher-MIT.txt']);
+ assert.equal(manifest.files['packages/knowledge/unrelated.wasm'],undefined);
  for(const name of ['apps/macos-prototype/editor-assets.mjs','apps/macos-prototype/service-transport.mjs','apps/macos-prototype/transport-policy.mjs'])assert.match(manifest.files[name],/^[a-f0-9]{64}$/);
  for(const name of ['.env','server/.private/account.json','scripts/tests/private-fixture.mjs'])assert.equal(manifest.files[name],undefined);
  for(const kind of ['pi','codex','claude'])assert.match(manifest.files['apps/website/public/assets/agents/'+kind+'.png'],/^[a-f0-9]{64}$/);

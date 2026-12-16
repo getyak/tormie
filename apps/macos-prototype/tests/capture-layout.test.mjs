@@ -40,9 +40,9 @@ async function fixture(page, { legacy = false } = {}) {
           layout.attach(document.querySelector('.shell'));
         };render();window.ready=true;
       </script>` });
-    const file = path.startsWith('/vendor/vditor/')
-      ? new URL('../../../node_modules/vditor/' + path.slice('/vendor/vditor/'.length), import.meta.url)
-      : ['/writing-editor.mjs','/record-tags.mjs'].includes(path) || path.startsWith('/desktop-')
+    const file = /^\/vendor\/(vditor|markdown-it)\//.test(path)
+      ? new URL('../../../node_modules/' + path.slice('/vendor/'.length), import.meta.url)
+      : (path.endsWith('.mjs') && path!=='/capture-layout.mjs') || path.startsWith('/desktop-')
         ? new URL('../../web/'+path.slice(1), import.meta.url)
         : new URL('../web/' + path.slice(1), import.meta.url);
     try {
@@ -98,7 +98,7 @@ for (const [name, engine] of [['Chromium', chromium], ['WebKit', webkit]]) {
           serialized: writer.read()
         })), {
           hint: 'What’s on your mind?', line: '<p data-block="0"><br></p>',
-          selectionOnLine: true, serialized: '\n'
+          selectionOnLine: true, serialized: ''
         });
       };
       await editor.click({ position: { x: 14, y: 10 } });

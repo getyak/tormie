@@ -44,12 +44,18 @@ routes.set('/brand/', specimen);
 const mime = { html: 'text/html', js: 'text/javascript', mjs: 'text/javascript', css: 'text/css', png: 'image/png', webp: 'image/webp', woff2: 'font/woff2', txt: 'text/plain' };
 
 // A fixed route table prevents serving repository files or following URL paths on disk.
-export function createPreviewServer({ application = null } = {}) {
-  const server = createServer(async (request, response) => {
+export function createPreviewServer({ application = null, serverFactory = createServer } = {}) {
+  const server = serverFactory(async (request, response) => {
     response.setHeader('Cache-Control', 'no-store');
     response.setHeader('X-Content-Type-Options', 'nosniff');
     response.setHeader('Referrer-Policy', 'no-referrer');
     const pathname = new URL(request.url, 'http://localhost').pathname;
+    if (application?.config.personal_server && pathname === '/brand/') return response.writeHead(404).end();
+    if (pathname === '/pair/' && application?.config.personal_server && request.method === 'GET') {
+      response.setHeader('Content-Type','text/html; charset=utf-8');
+      response.setHeader('Content-Security-Policy', "default-src 'none'; frame-ancestors 'none'; connect-src 'self'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'");
+      return response.end(await readFile(resolve(root, 'apps/web/pair-phone.html')));
+    }
     if (pathname.startsWith('/api/v1/') && application) {
       await application.handle(request, response);
       return;

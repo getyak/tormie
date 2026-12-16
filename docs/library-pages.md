@@ -12,6 +12,8 @@ The divider and thumbnail cards follow the [Muse Spaces example](https://about.f
 
 ## API and tools
 
+[Words](word-space.md) is a live view in every supported workspace. Open it in the gallery or from the toolbar of any active Space. The page list API enumerates saved pages only. Words follows the owner's Notes access and stays outside page read, revision, sharing and mutation APIs.
+
 Check the service origin and authenticated user, then check the `library_pages` capability. All actions use POST to `/api/v1/library/pages/<action>`. The CLI action is `tormie library pages <action>`. MCP and the interactive Tormie Agent share the `tormie_page_<action>` names and schemas in [page-tools.mjs](../packages/knowledge/page-tools.mjs).
 
 | Action | JSON fields | Result |

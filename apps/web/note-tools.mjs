@@ -2,6 +2,97 @@ import {icon} from './desktop-icons.mjs';
 import {createCapturePlace} from './desktop-capture-place.mjs';
 import {noteFormattingTools} from './writing-editor.mjs';
 
+// The flex item already excludes Save, the count and (during edits) Cancel.
+// Move the original buttons so their selection, permissions and handlers survive.
+function fitNoteTools({tools,formatting,mediaTools,more,summary,panel,captionTools,positionTools}){
+ const overflow=document.createElement('div');
+ overflow.className='capture-overflow-tools';
+ panel.prepend(overflow);
+ const place=tools.querySelector('.capture-location-tool');
+ let formats=[],media=[];
+ function layout(){
+  const width=tools.getBoundingClientRect().width;
+  if(!width||mediaTools.querySelector('[data-active]'))return;
+  const style=getComputedStyle(tools);
+  const size=parseFloat(style.getPropertyValue('--note-tool-size'));
+  if(!size)return;
+  const gap=parseFloat(style.columnGap);
+  const separator=parseFloat(style.getPropertyValue('--note-tool-divider'));
+  const visibleFormats=formats.filter(button=>!button.hidden);
+  const [files,mic,...extra]=media;
+  const priority=[mic,files,...visibleFormats,...extra,place].filter(Boolean);
+  const capacity=space=>Math.floor((space+gap)/(size+gap));
+  // Files, microphone and More fit together without the formatting divider.
+  const slots=mic&&visibleFormats.length
+   ?Math.max(capacity(width-separator),Math.min(3,capacity(width)))
+   :capacity(width);
+  const hasOptions=captionTools.childElementCount>0;
+  const folded=slots<priority.length+Number(hasOptions);
+  const visible=new Set(priority.slice(0,folded?Math.max(1,slots-1):priority.length));
+  const active=document.activeElement;
+  const inMenu=panel.contains(active);
+  const hidden=[];
+  function distribute(group,items){
+   for(const [index,item] of items.entries()){
+    if(!item.hidden&&!visible.has(item))hidden.push(item);
+    else if(item.parentNode!==group){
+     const next=items.slice(index+1).find(other=>other.parentNode===group);
+     group.insertBefore(item,next||null);
+    }
+   }
+  }
+  distribute(formatting,formats);
+  distribute(mediaTools,media);
+  if(place)distribute(tools,[place]);
+  hidden.forEach((button,index)=>{
+   if(overflow.children[index]!==button)overflow.insertBefore(button,overflow.children[index]||null);
+  });
+  if(more.hasAttribute('data-overflow')!==folded){
+   // The wide toolbar opens recording choices directly. Do not strand focus
+   // on a page that disappears when the toolbar changes width.
+   if(more.open)more.open=false;
+   if(inMenu)summary.focus({preventScroll:true});
+   more.toggleAttribute('data-overflow',folded);
+   summary.title=folded?'More tools':'Recording options';
+   summary.setAttribute('aria-label',summary.title);
+   summary.innerHTML=folded?icon('more',18):icon('down',14);
+  }
+  if(!folded&&!hasOptions){
+   more.open=false;
+   if(active===summary)priority.at(-1)?.focus({preventScroll:true});
+  }
+  if(inMenu&&visible.has(active)){
+   more.open=false;
+   active.focus({preventScroll:true});
+  }else if(hidden.includes(active)){
+   (inMenu?active:summary).focus({preventScroll:true});
+  }
+  if(more.open)positionTools();
+  // Ignore the moves above. Media renders replace their buttons as a group.
+  changes.takeRecords();
+ }
+ const changes=new MutationObserver(records=>{
+  if(records.some(r=>r.type==='childList'&&r.target===formatting))formats=[...formatting.children];
+  if(records.some(r=>r.type==='childList'&&r.target===mediaTools)){
+   for(const node of media)if(node.parentNode===overflow)node.remove();
+   media=[...mediaTools.children];
+  }
+  layout();
+ });
+ changes.observe(formatting,{childList:true});
+ changes.observe(mediaTools,{childList:true});
+ changes.observe(captionTools,{childList:true});
+ changes.observe(tools,{subtree:true,attributes:true,attributeFilter:['hidden']});
+ const resize=new ResizeObserver(layout);
+ resize.observe(tools);
+ // Opening More must preserve the editor selection for a formatting command.
+ summary.addEventListener('mousedown',event=>{if(!event.button)event.preventDefault();});
+ overflow.addEventListener('click',event=>{
+  if(event.target.closest('button'))more.open=false;
+ });
+ return ()=>{changes.disconnect();resize.disconnect();};
+}
+
 // One tool order and disclosure for capture and inline edits.
 export function mountNoteTools({tools,locationRow,inputID,host,identity,canChangePlace,onPlaceChange}) {
  const mediaTools=document.createElement('div');
@@ -23,7 +114,7 @@ export function mountNoteTools({tools,locationRow,inputID,host,identity,canChang
  if(!compactMac)tools.append(formatting,mediaTools);
  tools.addEventListener('keydown',event=>{
   if(event.key!=='ArrowLeft'&&event.key!=='ArrowRight')return;
-  const buttons=[...tools.querySelectorAll('button:enabled, summary')].filter(button=>button.getClientRects().length);
+  const buttons=[...tools.querySelectorAll('button:enabled, summary')].filter(button=>!button.closest('[inert]')&&button.getClientRects().length);
   const index=buttons.indexOf(event.target);
   if(index<0)return;
   const step=event.key==='ArrowLeft'?-1:1;
@@ -33,6 +124,7 @@ export function mountNoteTools({tools,locationRow,inputID,host,identity,canChang
  captionTools.className='capture-caption-tools';
  more.className='capture-more-tools';
  more.toggleAttribute('data-recording-options',recordingOptions);
+ more.toggleAttribute('data-overflow',compactMac);
  more.innerHTML=recordingOptions
   ? '<summary aria-label="Recording options" title="Recording options">'+icon('down',14)+'</summary>'
   : '<summary aria-label="More tools" title="More tools">'+icon('more',18)+'</summary>';
@@ -43,12 +135,42 @@ export function mountNoteTools({tools,locationRow,inputID,host,identity,canChang
   secondaryMedia.className='capture-secondary-media';
   panel.append(formatting,secondaryMedia);
  }
- if(compactMac)panel.append(locationTools);
- panel.append(captionTools);
+ if(compactMac){
+  locationTools.className='capture-location-tools';
+  panel.append(locationTools);
+ }
+ const modes=document.createElement('button'),back=document.createElement('button');
+ modes.type=back.type='button';
+ modes.className='capture-options-next';
+ modes.innerHTML=icon('sliders',18)+'Recording options'+icon('right',14);
+ back.className='capture-options-back';
+ back.innerHTML=icon('left',16)+'Recording options';
+ back.setAttribute('aria-label','Back to more tools');
+ panel.append(modes,back,captionTools);
  more.append(panel);
  if(recordingOptions)tools.append(more);
  else tools.append(mediaTools,more);
  const summary=more.querySelector('summary');
+ function showModes(open){
+  panel.toggleAttribute('data-modes',open);
+  panel.scrollTop=0;
+  positionTools();
+  (open?captionTools.querySelector('button:enabled')||back:modes).focus({preventScroll:true});
+ }
+ modes.onclick=()=>showModes(true);
+ back.onclick=()=>showModes(false);
+ panel.addEventListener('keydown',event=>{
+  if(event.isComposing||event.keyCode===229)return;
+  if(event.key==='ArrowRight'&&event.target===modes)showModes(true);
+  else if(event.key==='ArrowLeft'&&panel.hasAttribute('data-modes'))showModes(false);
+  else if(['ArrowDown','ArrowUp','Home','End'].includes(event.key)){
+   const choices=[...panel.querySelectorAll('button:enabled')].filter(node=>node.getClientRects().length);
+   const index=choices.indexOf(event.target);
+   const next=event.key==='Home'?0:event.key==='End'?choices.length-1:index+(event.key==='ArrowDown'?1:-1);
+   choices.at(next%choices.length)?.focus();
+  }else return;
+  event.preventDefault();event.stopPropagation();
+ });
  // Position the disclosure above the viewport clip even in a short window.
  function positionTools(){
   if(!panel.matches(':popover-open'))return;
@@ -58,9 +180,26 @@ export function mountNoteTools({tools,locationRow,inputID,host,identity,canChang
   panel.style.maxWidth=Math.max(0,right-left)+'px';
   panel.style.maxHeight=Math.max(0,bottom-top)+'px';
   const anchor=summary.getBoundingClientRect(),box=panel.getBoundingClientRect();
-  const below=anchor.bottom+gap;
-  panel.style.left=Math.max(left,Math.min(anchor.left,right-box.width))+'px';
-  panel.style.top=Math.max(top,Math.min(below+box.height<=bottom?below:anchor.top-gap-box.height,bottom-box.height))+'px';
+  const below=anchor.bottom+gap,above=anchor.top-gap;
+  let x=anchor.left,y=below;
+  if(below+box.height>bottom){
+   if(above-box.height>=top)y=above-box.height;
+   else if(anchor.left-gap-box.width>=left||anchor.right+gap+box.width<=right){
+    // Short windows can fit the full list beside the writing toolbar.
+    x=anchor.left-gap-box.width>=left?anchor.left-gap-box.width:anchor.right+gap;
+    y=anchor.bottom-box.height;
+   }else if(compactMac){
+    // The global shortcut can be just 178 pt tall, with the footer occupying
+    // a third of it. Let the list use the viewport and scroll independently.
+    y=top;
+   }else{
+    const up=above-top>bottom-below;
+    panel.style.maxHeight=Math.max(0,up?above-top:bottom-below)+'px';
+    y=up?top:below;
+   }
+  }
+  panel.style.left=Math.max(left,Math.min(x,right-box.width))+'px';
+  panel.style.top=Math.max(top,Math.min(y,bottom-panel.getBoundingClientRect().height))+'px';
  }
  function syncTools(){
   if(!more.isConnected)return;
@@ -76,16 +215,23 @@ export function mountNoteTools({tools,locationRow,inputID,host,identity,canChang
  document.addEventListener('pointerdown',event=>{
   if(more.open&&!more.contains(event.target)){more.open=false;syncTools();}
  },{signal:moreEvents.signal});
+ // A mouse-opened toolbar can leave focus in the editor, which also handles Escape.
  document.addEventListener('keydown',event=>{
-  if(event.defaultPrevented||!more.open||event.key!=='Escape'||event.isComposing||(!compactMac&&document.querySelector('dialog[open]')))return;
+  if(event.defaultPrevented||!more.open||event.key!=='Escape'||event.isComposing||event.keyCode===229||(!compactMac&&document.querySelector('dialog[open]')))return;
   event.preventDefault();event.stopPropagation();
+  if(panel.hasAttribute('data-modes'))return showModes(false);
   more.open=false;syncTools();summary.focus({preventScroll:true});
- },{signal:moreEvents.signal});
+ },{capture:true,signal:moreEvents.signal});
  panel.addEventListener('beforetoggle',event=>{
-  if(event.newState==='closed')more.open=false;
+  if(event.newState==='closed'){
+   panel.removeAttribute('data-modes');
+   more.open=false;
+  }
  });
  window.addEventListener('resize',positionTools,{signal:moreEvents.signal});
- document.addEventListener('scroll',positionTools,{capture:true,signal:moreEvents.signal});
+ document.addEventListener('scroll',event=>{
+  if(!panel.contains(event.target))positionTools();
+ },{capture:true,signal:moreEvents.signal});
  window.visualViewport?.addEventListener('resize',positionTools,{signal:moreEvents.signal});
  window.visualViewport?.addEventListener('scroll',positionTools,{signal:moreEvents.signal});
  moreObserver=new ResizeObserver(positionTools);
@@ -97,9 +243,10 @@ export function mountNoteTools({tools,locationRow,inputID,host,identity,canChang
    openExternal:host.openExternal,canChange:canChangePlace,onChange:onPlaceChange});
  }
 
+ const stopLayout=!compactMac&&fitNoteTools({tools,formatting,mediaTools,more,summary,panel,captionTools,positionTools});
  return {formatting,placePicker,mediaTools,secondaryMedia,captionTools,
   onSecondaryRecording:()=>{more.open=false;},
-  dispose(){placePicker?.dispose();moreEvents.abort();moreObserver?.disconnect();}
+  dispose(){if(stopLayout)stopLayout();placePicker?.dispose();moreEvents.abort();moreObserver?.disconnect();}
  };
 }
 

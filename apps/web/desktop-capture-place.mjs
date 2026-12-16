@@ -47,6 +47,9 @@ export function createCapturePlace({tools,row,id,platform,openExternal,placeReco
  let selection=null,fixRequest=null;
  let recent=[],local=[],candidates=[],activeIndex=-1,composing=false,compositionEndedAt=-Infinity;
  let anchor=button;
+ // When the pin moves into More, its disclosure stays visible behind the picker.
+ const toolbarAnchor=()=>button.closest('.capture-more-tools[data-overflow]')?.querySelector('summary')||button;
+ const visibleAnchor=()=>anchor===edit&&!row.hidden?edit:toolbarAnchor();
 
  const isOpen=()=>panel.matches(':popover-open');
  function searchMessage(message='') {
@@ -87,7 +90,7 @@ export function createCapturePlace({tools,row,id,platform,openExternal,placeReco
  }
  function position() {
   if (!isOpen()) return;
-  const box=anchor.getBoundingClientRect();
+  const box=visibleAnchor().getBoundingClientRect();
   const view=window.visualViewport;
   const left=(view?.offsetLeft||0)+10, top=(view?.offsetTop||0)+10;
   const right=left+(view?.width||innerWidth)-20, bottom=top+(view?.height||innerHeight)-20;
@@ -178,7 +181,7 @@ export function createCapturePlace({tools,row,id,platform,openExternal,placeReco
  function close(restoreFocus=false) {
   if (!isOpen()) return;
   panel.hidePopover();
-  if(restoreFocus)(anchor===edit&&!row.hidden?edit:button).focus({preventScroll:true});
+  if(restoreFocus)visibleAnchor().focus({preventScroll:true});
  }
  function open(trigger) {
   if(!canChange())return;
@@ -211,7 +214,7 @@ export function createCapturePlace({tools,row,id,platform,openExternal,placeReco
  }
  button.onclick=()=>open(button);
  edit.onclick=()=>open(edit);
- row.querySelector('[data-place-remove]').onclick=()=>{apply(null);button.focus({preventScroll:true});};
+ row.querySelector('[data-place-remove]').onclick=()=>{apply(null);toolbarAnchor().focus({preventScroll:true});};
  input.addEventListener('input',event=>{
   retire();
   notify();

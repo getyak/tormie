@@ -123,7 +123,7 @@ export class Store {
     this.sessionDevices=new SessionDevices(this.db);
     this.recordTrash=new RecordTrash(this,options);
   }
-  close() { this.db.close(); }
+  close() { this.words?.close(); this.db.close(); }
   transaction(work) {
     this.db.exec('BEGIN IMMEDIATE');
     try {
@@ -137,7 +137,10 @@ export class Store {
       throw error;
     }
   }
-  event(user, entity, id, data, operation = 'upsert') { return Number(this.db.prepare('INSERT INTO changes(user_id,entity,id,operation,data,created_at) VALUES(?,?,?,?,?,?)').run(user, entity, id, operation, json(data), now()).lastInsertRowid); }
+  event(user, entity, id, data, operation = 'upsert') {
+    if(entity==='record')this.words?.changed(user);
+    if(entity==='run')this.runEvents?.changed(id);
+    return Number(this.db.prepare('INSERT INTO changes(user_id,entity,id,operation,data,created_at) VALUES(?,?,?,?,?,?)').run(user, entity, id, operation, json(data), now()).lastInsertRowid); }
   recordChangeSequence(user,id){return this.db.prepare("SELECT max(seq) seq FROM changes WHERE user_id=? AND entity='record' AND id=?").get(user,id).seq||0;}
   lookupReceipt(user, route, key, payload) {
     if (typeof key !== 'string' || !key || key.length > 200) fail(400, 'idempotency_required', 'A bounded Idempotency-Key is required.');
@@ -388,9 +391,11 @@ export class Store {
     if (refreshLibrary) this.library?.onRecordEdited(user, record);
     this.event(user, 'record', id, record); return record;
   }
-  createRecord(user, input, key, { organizePanel = false } = {}) {
+  createRecord(user, input, key, { organizePanel = false, interactive = false } = {}) {
     return this.receipt(user, 'records:create', key, input, () => {
       const record = this.insertRecord(user, input);
+      if (interactive) this.taskInbox?.capture(user, record, input.task_capture);
+      if (interactive) this.library?.collections?.track(user,record);
       if (organizePanel) this.panels?.enqueue(user, record);
       return record;
     });
@@ -528,6 +533,9 @@ export class Store {
     return filter;
   }
   noteResearchRecords(user, scope) {
+    // In an explicitly bound question session q is the seed, not a hard
+    // substring. The owner, grant, exclusions, kind, tag and dates still apply.
+    if(scope.mode==='question')scope={...scope,q:''};
     const {where,args} = this.addRecordFeedQuery(user, this.recordFeedFilter(user, scope, {agent:true}),
       scope.match === 'literal' ? '' : 'keywords');
     if (scope.kind === 'text') where.push("kind='text' AND json_array_length(assets)=0");
@@ -900,7 +908,10 @@ export class Store {
     }
     const citationSources=projectCitationSources({sources:message.sources,input,remotePayload,remoteCalls});
     if (completedNoteEdit(message.text, input, message.sources)) authored.note_edit_proposal = true;
-    return {...authored,...(input.scoped_analysis?{analysis_coverage:input.scoped_analysis.coverage}:{}),...(citationSources !== undefined ? {citation_sources:citationSources} : {}),context_revision:admittedRunContextRevision(input)??null,memory_space_version:input.memory_space_version??null,history_sources:input.history_sources||[],...(input.context_requires_space?{context_requires_space:true}:{}),conversation_sources:input.conversation_sources||[],memory_manifest:input.memory_manifest||[],agent_id:author?.agent_id || input.agent_id || 'tormie',agent_name:author?.name || input.agent_name || (input.agent_id && input.agent_id!=='tormie'?null:'Tormie'),space_version:input.space_version ?? null,memory_sources:input.memory_sources || []};
+    return {...authored,
+      ...(input.message_id ? {trigger_message_id:input.message_id} : {}),
+      ...(input.note_grounding_receipt?.source_scope==='reply' ? {source_scope:'reply'} : {}),
+      ...(input.scoped_analysis?{analysis_coverage:input.scoped_analysis.coverage}:{}),...(citationSources !== undefined ? {citation_sources:citationSources} : {}),context_revision:admittedRunContextRevision(input)??null,memory_space_version:input.memory_space_version??null,history_sources:input.history_sources||[],...(input.context_requires_space?{context_requires_space:true}:{}),conversation_sources:input.conversation_sources||[],memory_manifest:input.memory_manifest||[],agent_id:author?.agent_id || input.agent_id || 'tormie',agent_name:author?.name || input.agent_name || (input.agent_id && input.agent_id!=='tormie'?null:'Tormie'),space_version:input.space_version ?? null,memory_sources:input.memory_sources || []};
   }
   setMessageReaction(user, id, emoji, actor = 'user') {
     validateID(id); emoji = reactionEmoji(emoji);

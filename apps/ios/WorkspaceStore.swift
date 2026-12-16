@@ -12,6 +12,7 @@ enum WorkspaceSheet: Hashable, Identifiable {
   case calendar(UUID)
   case placeEditor(recordID: String, epoch: UUID)
   case agentSpace(String)
+  case personalReplies
   var id: Self { self }
   static func identityButton(onChat: Bool, agentID: String = "tormie") -> Self { .agentSpace(onChat ? agentID : "tormie") }
 }
@@ -46,11 +47,14 @@ private struct SavedVoiceTextKey: Hashable {
   var conversationEntryRevision = 0
   private var pendingConversationEntry: ConversationEntryIntent?
   var serverAddress: String
+  private let fixedService: Bool
+  var welcomeOffersHostedLogin: Bool { !fixedService && session == nil }
   private var productionWorkspaceNoticePending = false
   var showsProductionWorkspaceNotice: Bool {
     productionWorkspaceNoticePending && serverAddress == ProductionEndpoint.production
   }
   var requestedProcessingPrivacy = false
+  var requestedPersonalReplies = false
   var requestedConnectionSetup = false
   var processingPrivacy: ProcessingPrivacy? {
     didSet { rememberVoiceTranscriptionAvailability(); onVoiceProcessingPermissionChange?() }
@@ -245,6 +249,9 @@ private struct SavedVoiceTextKey: Hashable {
   }
   var selectedConversationCanReply: Bool {
     selectedConversationAgentIsMac ? selectedMacCanReply : config?.capabilities.ai == true
+  }
+  var savesPersonalChatWithoutReplies: Bool {
+    !selectedConversationAgentIsMac && config?.capabilities.phoneCodeV1 == true && config?.capabilities.ai == false
   }
   var canSwitchConversationAgent: Bool {
     activation == nil && !openingConversationDraft && state != nil && session != nil && !changingConversationAgent
@@ -486,6 +493,20 @@ private struct SavedVoiceTextKey: Hashable {
   private(set) var toolDecisionBusy: Set<String> = []
   private(set) var toolDecisionErrors: [String: String] = [:]
   private(set) var submittedNoteReviews: [String: String] = [:]
+  // Local edits belong to the pending tool request, never to the capture composer.
+  private(set) var noteReviewDrafts: [String: String] = [:]
+  func waitingOnlyForNoteReview(_ runID: String?) -> Bool {
+    guard let runID, let run = toolRuns[runID], run.status == "awaiting_approval",
+      let pending = run.toolRequests?.filter(\.needsApproval), !pending.isEmpty else { return false }
+    return pending.allSatisfy { $0.noteProposal != nil }
+  }
+  func keepNoteReviewDraft(runID: String, requestID: String, sessionID: UUID, text: String) {
+    let key = runID + ":" + requestID
+    guard sessionID == generation, submittedNoteReviews[key] == nil,
+      let request = toolRuns[runID]?.toolRequests?.first(where: { $0.id == requestID }),
+      request.needsApproval, request.noteProposal != nil else { return }
+    noteReviewDrafts[key] = text
+  }
   @ObservationIgnored private var toolDecisionKeys: [String: String] = [:]
   var runDrafts: [String: String] = [:]
   var replyRevision = 0
@@ -604,6 +625,7 @@ private struct SavedVoiceTextKey: Hashable {
     sessionVault: @escaping (String) -> any SessionPersistence = { SessionVault(origin: $0) }) {
     let endpoint = ProductionEndpoint.select(bundleID: endpointBundleID,
       environmentOverride: endpointOverride, defaults: endpointDefaults)
+    self.fixedService = endpointOverride != nil
     self.endpointDefaults = endpointDefaults
     self.serverAddress = endpoint.address
     self.productionWorkspaceNoticePending = endpoint.showWorkspaceNotice
@@ -1197,8 +1219,22 @@ private struct SavedVoiceTextKey: Hashable {
       if serverAddress == address, session == nil { self.error = friendly(error) }
     }
   }
+  func checkPersonalReplies() async throws -> Bool {
+    guard config?.capabilities.phoneCodeV1 == true, let client, let owner = identity else {
+      throw WorkspaceError.invalidServer
+    }
+    let stamp = generation
+    let next = try await client.config()
+    guard stamp == generation, owner == identity, next.capabilities.phoneCodeV1 == true else { throw CancellationError() }
+    let privacy = try await client.processingPrivacy()
+    try Task.checkCancellation()
+    guard stamp == generation, owner == identity, privacy.userId == session?.user.id else { throw CancellationError() }
+    processingPrivacy = privacy
+    config = next
+    return next.capabilities.ai
+  }
   func configure() async {
-    guard !configuring else { return }
+    guard !configuring, !pairingPhone else { return }
     configuring = true
     defer { configuring = false; restoringSession = false }
     guard let url = URL(string: serverAddress), (try? ServiceClient(baseURL: url)) != nil
@@ -1216,7 +1252,7 @@ private struct SavedVoiceTextKey: Hashable {
     do {
       // Explicit sign-out gates online restoration too, even if Keychain deletion failed.
       if !requiresSignIn { saved = try vault.read() }
-      UserDefaults.standard.set(serverAddress, forKey: "tormie.live.server")
+      if saved != nil && !fixedService { endpointDefaults.set(serverAddress, forKey: ProductionEndpoint.serverKey) }
       if requiresSignIn {
         if session != nil { await logout(revoke: false) }
         stamp = generation
@@ -1239,7 +1275,8 @@ private struct SavedVoiceTextKey: Hashable {
         return
       }
       restoringSession = false
-      await discoverConfiguration()
+      // A new or explicitly signed-out phone can choose private hosting offline.
+      if fixedService { await discoverConfiguration() }
     } catch {
       guard generation == stamp else { return }
       if case WorkspaceError.notAuthenticated = error {
@@ -1248,6 +1285,58 @@ private struct SavedVoiceTextKey: Hashable {
         if session != nil { await logout(revoke: false) }
       }
       self.error = friendly(error)
+    }
+  }
+  func prepareHostedLogin() async {
+    guard session == nil, !pairingPhone else { return }
+    if !fixedService && serverAddress != ProductionEndpoint.production {
+      serverAddress = ProductionEndpoint.production
+      config = nil
+    }
+    error = nil
+    await discoverConfiguration()
+  }
+  private(set) var pairingPhone = false
+  func connectPhone(_ invitation: PhoneInvitation) async throws {
+    guard session == nil, !busy, !pairingPhone, !configuring, !discoveringConfiguration else { throw CancellationError() }
+    pairingPhone = true
+    defer { pairingPhone = false }
+    let stamp = generation
+    let proof = SHA256.hash(data: Data((UUID().uuidString + UUID().uuidString).utf8)).map { String(format: "%02x", $0) }.joined()
+    let origin = invitation.origin.absoluteString
+    let previous = serverAddress, previousConfig = config
+    let pinKey = PhoneInvitation.trustKey(invitation.origin)
+    let oldPin = PhoneInvitation.savedPin(invitation.origin)
+    var installedToken: String?
+    do {
+      let (loaded, result) = try await invitation.connect(proof: proof)
+      try Task.checkCancellation()
+      guard generation == stamp, serverAddress == previous, session == nil, let user = result.user,
+        let token = result.accessToken else { throw CancellationError() }
+      let next = ServiceSession(user: user, accessToken: token, expiresAt: result.effectiveExpiresAt,
+        verifiedEmail: ServiceSession.normalizedEmail(user.email))
+      try sessionVault(origin).save(next)
+      installedToken = token
+      UserDefaults.standard.set(invitation.pin, forKey: pinKey)
+      serverAddress = origin
+      config = loaded
+      error = nil
+      notice = nil
+      try await activate(next)
+      guard session?.accessToken == token else { throw CancellationError() }
+      endpointDefaults.set(origin, forKey: ProductionEndpoint.serverKey)
+      UserDefaults.standard.removeObject(forKey: offlineAccessKey(invitation.origin))
+      await refresh()
+    } catch {
+      if let installedToken, serverAddress == origin && (session == nil || session?.accessToken == installedToken) {
+        if session != nil { await logout(revoke: false) }
+        try? sessionVault(origin).clear()
+        UserDefaults.standard.set(oldPin, forKey: pinKey)
+        serverAddress = previous
+        config = previousConfig
+      }
+      Task.detached { await invitation.cancel(proof: proof) }
+      throw error
     }
   }
   func login(email: String, password: String, register: Bool) async {
@@ -1280,6 +1369,7 @@ private struct SavedVoiceTextKey: Hashable {
     try sessionVault(url.absoluteString).save(next)
     try await activate(next)
     if session?.accessToken == token {
+      if !fixedService { endpointDefaults.set(serverAddress, forKey: ProductionEndpoint.serverKey) }
       UserDefaults.standard.removeObject(forKey: offlineAccessKey(url))
     }
   }
@@ -1440,6 +1530,7 @@ private struct SavedVoiceTextKey: Hashable {
     state = nil
     processingPrivacy = nil
     requestedProcessingPrivacy = false
+    requestedPersonalReplies = false
     requestedConnectionSetup = false
     onboarding.bind(owner: nil, service: nil)
     recordFeed = .empty
@@ -1470,6 +1561,7 @@ private struct SavedVoiceTextKey: Hashable {
     pollTasks = [:]
     activeRuns = []
     toolRuns = [:]; toolDecisionBusy = []; toolDecisionErrors = [:]; toolDecisionKeys = [:]; submittedNoteReviews = [:]
+    noteReviewDrafts = [:]
     runDrafts = [:]
     replyMessageIDs = [:]
     replyOrder = []; replyAnchors = [:]
@@ -1551,6 +1643,10 @@ private struct SavedVoiceTextKey: Hashable {
       if config == nil {
         await discoverConfiguration()
         guard stamp == generation else { return }
+      } else if config?.capabilities.phoneCodeV1 == true {
+        let next = try? await client.config()
+        guard stamp == generation else { return }
+        if let next, next.capabilities.phoneCodeV1 == true { config = next }
       }
       do {
         let privacy = try await client.processingPrivacy()
@@ -4126,6 +4222,7 @@ private struct SavedVoiceTextKey: Hashable {
       })
       toolDecisionErrors = toolDecisionErrors.filter { requestKeys.contains($0.key) }
       submittedNoteReviews = submittedNoteReviews.filter { requestKeys.contains($0.key) }
+      noteReviewDrafts = noteReviewDrafts.filter { requestKeys.contains($0.key) }
       toolDecisionKeys = toolDecisionKeys.filter { key, _ in
         requestKeys.contains(String(key.dropLast(key.hasSuffix(":true") ? 5 : 6)))
       }
@@ -4138,6 +4235,7 @@ private struct SavedVoiceTextKey: Hashable {
       runBelongsToSelection(runID), let request = toolRuns[runID]?.toolRequests?.first(where: { $0.id == requestID && $0.needsApproval }),
       !toolDecisionBusy.contains(identity) else { return }
     let confirmation: String?
+    if !approved, submittedNoteReviews[identity] != nil { return }
     if approved, request.noteProposal != nil {
       guard let exact = submittedNoteReviews[identity] ?? noteText,
         !exact.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, exact.utf8.count <= 16384 else { return }
@@ -4182,6 +4280,9 @@ private struct SavedVoiceTextKey: Hashable {
     if let conversationID { runConversationIDs[runID] = conversationID }
     guard agentID == "tormie" || conversationID != nil else { return }
     if config?.capabilities.chatTools == true, toolRuns[runID] != nil || !(run.toolRequests ?? []).isEmpty { toolRuns[runID] = run }
+    for request in run.toolRequests ?? [] where request.noteProposal != nil && !request.needsApproval {
+      noteReviewDrafts[runID + ":" + request.id] = nil
+    }
     // History can learn the final state before the dedicated poll. Release its
     // send exclusion immediately, retaining the tracked reply's own failure.
     if ["complete", "failed", "cancelled"].contains(run.status) {

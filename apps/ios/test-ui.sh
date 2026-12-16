@@ -3,7 +3,7 @@ set -euo pipefail
 
 usage() {
   printf 'Usage: %s <booted-simulator-UDID> [--performance|--composer]\n' "$0"
-  printf 'Default: four functional tests. --composer: typing, emoji and attachment flow only.\n'
+  printf 'Default: five functional tests. --composer: typing, emoji and attachment flow only.\n'
   printf '%s\n' '--performance: only the five-iteration scrolling test.'
   printf 'Uses a disposable 5000-note synthetic service on loopback port 4197; AI is disabled.\n'
 }
@@ -100,6 +100,7 @@ elif [[ "$mode" == --composer ]]; then
 else
   test_args+=(-only-testing:TormieInteractionUITests/WorkspaceInteractionUITests/testInterfaceLanguageSwitchAndUndo)
   test_args+=(-only-testing:TormieInteractionUITests/WorkspaceInteractionUITests/testReadingAndInteractivePaging)
+  test_args+=(-only-testing:TormieInteractionUITests/WorkspaceInteractionUITests/testWorkspaceMenuDestinations)
   test_args+=(-only-testing:TormieInteractionUITests/WorkspaceInteractionUITests/testAgentSpaceAndAccountSettingsRemainDistinct)
   test_args+=(-only-testing:TormieInteractionUITests/WorkspaceInteractionUITests/testPagingAndComposerDuringSync)
 fi

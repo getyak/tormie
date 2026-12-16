@@ -617,14 +617,14 @@ test('a DSH collection request waits for exact approval and a resumed worker can
     assert.equal(calls, 4);
   });
 
-test('PRODUCT-17 DSH receives every exact match when the full Notes corpus fits', {skip:!ready}, async t=>{
+for(const dedicated of [false,true])test('PRODUCT-17 DSH receives every exact match when the full Notes corpus fits, dedicated='+dedicated, {skip:!ready}, async t=>{
  const records=[],seen=[];
  const {app,user,request}=await fixture(t,async(url,{body})=>{
   assert.equal(String(url),'https://api.deepseek.com/anthropic/v1/messages');
   const input=JSON.parse(body);
   const context=JSON.stringify(input.messages);
   seen.push({count:records.filter(record=>context.includes(record.id)&&context.includes(record.text)).length,
-   tools:input.tools?.length||0});
+   research:JSON.stringify(input).includes('Notes research · v1'),tools:input.tools?.length||0});
   const anchor=records[20];
   return events({type:'text',text:'The final constraint is visible. [Constraint](#tormie-source/'+
    anchor.id+'/1/original_text)'},'end_turn');
@@ -635,7 +635,9 @@ test('PRODUCT-17 DSH receives every exact match when the full Notes corpus fits'
  const page=await request('/records?q=agent&match=keywords&limit=20&sort=oldest');
  assert.equal(page.status,200);
  assert.equal(page.records.length,20);
+ const topic=dedicated&&(await request('/conversations',{kind:'topic',title:'Synthetic Notes research'})).conversation;
  const sent=await request('/messages',{text:'Summarize the matching notes.',note_research:true,request_ai:true,
+  ...(dedicated?{conversation_id:topic.id,note_research_session:true}:{}),
   note_research_scope:{q:'agent',sort:'oldest'}});
  assert.equal(sent.status,201);
  let completed;
@@ -646,7 +648,7 @@ test('PRODUCT-17 DSH receives every exact match when the full Notes corpus fits'
  }
  assert.equal(completed.status,'complete',JSON.stringify(completed.error));
  assert.equal(completed.metrics.execution_engine,'dsh');
- assert.deepEqual(seen,[{count:24,tools:0}]);
+ assert.deepEqual(seen,[{count:24,research:dedicated,tools:0}]);
  assert.deepEqual(completed.analysis_coverage,{matched_records:24,inspected_records:24,batches:1,complete:true});
  assert.equal(completed.grounding.state,'verified_sources');
  assert.match(completed.partial_text,new RegExp(records[20].id));
@@ -1059,4 +1061,40 @@ test('Sol continues across 15 distinct Notes reads and a final answer',{skip:!re
     await new Promise(resolve=>setTimeout(resolve,40));
   }
   assert.fail('Sol did not finish');
+});
+
+test('Ask Agent DSH receives the direct and second-hop passages even when the bridge is beyond the hybrid page', {skip:!ready},async t=>{
+ const calls=[];
+ const {app,user,request}=await fixture(t,async(_url,{body})=>{
+   calls.push(JSON.parse(body));
+   return events({type:'text',text:'金边的渡轮改了班次。[码头](#tormie-source/'+linked.id+'/1/original_text)'},'end_turn');
+ });
+ const add=(text,day)=>app.store.createRecord(user,{text,captured_at:'2026-12-'+String(day).padStart(2,'0')+'T10:00:00Z'},randomUUID());
+ const origin=add('柬埔寨。金边。',1);
+ const linked=add('金边。渡轮改了班次。',2);
+ for(let i=3;i<=24;i++)add('柬埔寨。'+i,i);
+ const q='柬埔寨';
+ const sent=await request('/messages',{text:q,conversation_id:randomUUID(),start_note_research:true,agent_id:'tormie',
+   note_research:true,note_research_session:true,request_ai:true,note_research_scope:{q,mode:'question'}});
+ assert.equal(sent.status,201);
+ let run;
+ for(let i=0;i<200;i++){
+   ({run}=await request('/runs/'+sent.run.id));
+   if(['complete','failed'].includes(run.status))break;
+   await new Promise(resolve=>setTimeout(resolve,30));
+ }
+ assert.equal(run.status,'complete',JSON.stringify(run.error));
+ assert.equal(run.metrics.execution_engine,'dsh');
+ const [hybrid,links,read]=run.tool_requests;
+ assert.ok(hybrid.result.next_cursor);
+ assert.ok(!hybrid.result.items.some(item=>item.ref.record_id===origin.id));
+ assert.equal(links.result.stats.notes,23);
+ assert.deepEqual(read.result.items.slice(0,2).map(item=>item.ref.record_id),[origin.id,linked.id]);
+ assert.equal(run.research_progress.inspected,24);
+ assert.equal(run.tool_requests.filter(r=>r.tool==='tormie_notes_search').at(-1).result.next_cursor,null);
+ assert.equal(calls.length,1);
+ const input=JSON.stringify(calls[0]);
+ assert.ok(input.includes(origin.text)&&input.includes(linked.text));
+ assert.match(input,/second hop/);
+ assert.equal(run.grounding.state,'verified_sources');
 });

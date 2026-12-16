@@ -3,13 +3,13 @@ const bound = value => value ? JSON.stringify([value.origin,value.userId,value.g
 const changed = () => Object.assign(new Error('The account changed. Reopen this workspace.'),{status:409,code:'workspace_changed'});
 
 export function createMacRequest({getIdentity}) {
-  return async function request(path,{method='GET',body,headers={},idempotencyKey,expectedUserID,expectedOrigin,expectedGeneration,identity:expectedIdentity,signal}={}) {
+  return async function request(path,{method='GET',body,headers={},idempotencyKey,expectedUserID,expectedOrigin,expectedGeneration,identity:expectedIdentity,signal,responseType}={}) {
     const identity=getIdentity(),snapshot=bound(identity);
     if(!identity||!snapshot||(expectedIdentity&&bound(expectedIdentity)!==snapshot))throw changed();
     if((expectedUserID&&identity.userId!==expectedUserID)||(expectedOrigin&&identity.origin!==expectedOrigin)||(expectedGeneration!==undefined&&identity.generation!==expectedGeneration))throw changed();
     if(typeof path!=='string'||!path.startsWith('/')||path.startsWith('//'))throw new Error('Choose a shared account action.');
     const toolHeader = path === '/messages/message-only' ? {} : { 'X-Tormie-Chat-Tools': '1' };
-    return hostRequest('/api/shared'+path,{method,body,headers:{...toolHeader,...headers,...(idempotencyKey?{'Idempotency-Key':idempotencyKey}:{})},identity,snapshot,getIdentity,signal});
+    return hostRequest('/api/shared'+path,{method,body,headers:{...toolHeader,...headers,...(idempotencyKey?{'Idempotency-Key':idempotencyKey}:{})},identity,snapshot,getIdentity,signal,responseType});
   };
 }
 
@@ -22,8 +22,8 @@ export function createMacDeviceRequest({getIdentity}) {
 }
 
 export function createMacLibraryReader({ getIdentity }) {
-  return async ({ query = '', type = '', entityID = '', identity, signal }) => {
-    const params = new URLSearchParams({ q: query, type, entity: entityID });
+  return async ({ query = '', type = '', entityID = '', home=false, identity, signal }) => {
+    const params = new URLSearchParams(home?{home:'1'}:{ q: query, type, entity: entityID });
     const { data } = await hostRequest('/api/library/local-browse?' + params, { identity, getIdentity, signal });
     return data;
   };
@@ -105,6 +105,10 @@ async function hostRequest(path,options={}) {
   if(response.status===401&&response.headers.get('X-Tormie-Prototype-Session')==='required'&&!retried){
     try{await fetch('/',{credentials:'same-origin',cache:'no-store',signal});}catch(error){if(error.name==='AbortError')throw error;}
     return hostRequest(path,{...options,retried:true});
+  }
+  if(options.responseType==='events' && response.ok){
+    if(snapshot!==bound(getIdentity())){await response.body?.cancel();throw changed();}
+    return response;
   }
   const json=String(response.headers.get('content-type')||'').includes('json');
   const result=json?await response.json():await response.blob();

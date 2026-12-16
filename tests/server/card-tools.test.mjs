@@ -35,7 +35,7 @@ test('card tools deny absent scope and isolate every owned query', t => {
   assert.equal(found.coverage.indexed_revisions, 1);
   assert.equal(JSON.stringify(found).includes(alien.id), false);
   assert.throws(() => run('tormie_notes_read', { ...ref(alien) }), { status: 404 });
-  assert.equal(CARD_TOOL_NAMES.length, 12);
+  assert.equal(CARD_TOOL_NAMES.length, 15);
   assert.deepEqual(cardToolDefinitions.map(item => item.name), CARD_TOOL_NAMES);
 });
 

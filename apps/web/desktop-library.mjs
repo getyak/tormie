@@ -1,4 +1,6 @@
 import { escapeHTML as esc } from './api.mjs';
+import { mountCollections } from './desktop-collections.mjs';
+import { mountWords, wordCover } from './desktop-words.mjs';
 import { mountPages } from './desktop-pages.mjs';
 import { icon } from './desktop-icons.mjs';
 import { organizationLabel } from './library-status.mjs';
@@ -34,8 +36,8 @@ export function libraryRoute(search) {
   const query = new URLSearchParams(search);
   const id = query.get('library_change') || (query.get('view') === 'library' ? query.get('change') : '');
   if (UUID.test(id || '')) return { changeID: id };
-  if(['space','spaces'].includes(query.get('view')))return {showPages:true,pageID:UUID.test(query.get('id'))?query.get('id'):undefined};
-  if(query.get('view')==='library' && query.has('pages'))return {showPages:true,pageID:UUID.test(query.get('pages'))?query.get('pages'):undefined};
+  if(['space','spaces'].includes(query.get('view')))return {showPages:true,pageID:query.get('id')==='words'?'words':UUID.test(query.get('id'))?query.get('id'):undefined};
+  if(query.get('view')==='library' && query.has('pages'))return {showPages:true,pageID:query.get('pages')==='words'?'words':UUID.test(query.get('pages'))?query.get('pages'):undefined};
   return query.get('view') === 'library' ? {} : null;
 }
 
@@ -46,10 +48,19 @@ function appendPage(previous, response) {
   return { ...response, entities: unique(previous.entities, response.entities), entries: unique(previous.entries, response.entries) };
 }
 
-export function createDesktopLibrary({ root, pagesAvailable = () => false, onSpace=()=>{}, onSpaceChange=()=>{}, collectionsAvailable = () => true, getIdentity, request, readLocal, share, onOriginal, onSettings, onNotes, onChanged }) {
+export function createDesktopLibrary({ root, customCollections=()=>false, assetURL, wordsAvailable = () => false, pagesAvailable = () => false, onSpace=()=>{}, onSpaceChange=()=>{}, collectionsAvailable = () => true, getIdentity, request, readLocal, share, onOriginal, onSettings, onNotes, onChanged }) {
   const identity = workspaceIdentity(getIdentity()), owner = identityKey(identity);
   const current = () => !disposed && owner === identityKey(workspaceIdentity(getIdentity()));
+  const spacesAvailable = () => wordsAvailable() || pagesAvailable();
   const events = new AbortController();
+  // The cache belongs to this workspace instance, never to a process-wide module.
+  const cache=new Map();
+  if(readLocal)void readLocal({home:true,identity,signal:events.signal}).then(data=>{
+    if(!current()||!data)return;
+    for(const [key,value] of Object.entries(data)){
+      if((key==='gallery'||key==='collections'||key.startsWith('words:'))&&Array.isArray(value?.items)&&!cache.has(key))cache.set(key,value);
+    }
+  }).catch(()=>{});
   let pages;
   let disposed = false, active = false, stack = [], view, flight, pollTimer;
   let busy = false, loading = false, loadError = '', retryPage = false, message = '', edit = null, mutation = null;
@@ -81,13 +92,40 @@ export function createDesktopLibrary({ root, pagesAvailable = () => false, onSpa
       root.removeAttribute('aria-busy');
       root.setAttribute('aria-label','Library');
       onSpace(true,view.id);
-      pages=mountPages({root,call,current,sections:sections("pages"),pageID:view.id,newSpace:view.newSpace,onView:(id,items)=>onSpace(true,id,items),onChange:onSpaceChange});
+      // A single live view per signed-in owner. Saved pages receive no Notes
+      // data, including when the owner opens Words from an HTML reader.
+      const onWords=wordsAvailable()?returnID=>show({kind:'pages',id:'words',returnID},{remember:false}):undefined;
+      if(view.id==='words'){
+        if(onWords){
+          const id=view.returnID;
+          pages=mountWords({root,call,cache,current,onOriginal,backLabel:id?'Back to space':'Library',
+            onBack:()=>show({kind:'pages',id},{remember:false})});
+          return;
+        }
+        view.id=undefined;
+      }
+      if(!pagesAvailable() && onWords){
+        root.innerHTML=`<div class="library-content pg"><header class="library-title library-heading"><h1>Library</h1></header>
+          ${sections('pages')}<div class="pg-rows space-grid">${wordCover}</div></div>`;
+        root.querySelector('[data-page=words]').addEventListener('click',()=>onWords(),{once:true});
+        return;
+      }
+      pages=mountPages({root,call,cache,current,onWords,sections:sections("pages"),pageID:view.id,newSpace:view.newSpace,onView:(id,items)=>onSpace(true,id,items),onChange:onSpaceChange});
       return;
     }
     root.setAttribute('aria-label','Library');
     onSpace(false);
+    if(view.kind==='collections'){
+      pages=mountCollections({root,call,current,cache,assetURL,onOriginal,onSettings,sections:sections('browse'),
+        onLegacy:item=>item?.legacy_id?show({kind:'entity',id:item.legacy_id,entity:{id:item.legacy_id,name:item.title,type:item.category}}):
+          show({kind:'browse',type:'',query:''},{remember:false})});
+      return;
+    }
+    if(view.kind==='browse'&&!view.query&&!view.type&&!view.data&&cache.has('browse')){
+      view.data=cache.get('browse');view.cached=true;
+    }
     if (view.kind === 'entry' || view.data) render();
-    if (view.kind !== 'entry' && (!view.data || view.kind === 'record')) void load({ quiet: !!view.data });
+    if (view.kind !== 'entry' && (!view.data || view.cached || view.kind === 'record')) void load({ quiet: !!view.data,remoteOnly:!!view.cached });
     root.querySelector('h1')?.focus({ preventScroll: true });
   }
 
@@ -96,7 +134,7 @@ export function createDesktopLibrary({ root, pagesAvailable = () => false, onSpa
     active = true;
     view = null;
     stack = [];
-    if(pagesAvailable() && (showPages||(!record&&!changeID))){
+    if(spacesAvailable() && (showPages||(!record&&!changeID))){
       show({kind:'pages',id:pageID,newSpace},{remember:false});
     } else if (record && sourceIsExact({ record_id: record.id, version: record.version })) {
       show({ kind: 'record', record }, { remember: false });
@@ -164,6 +202,7 @@ export function createDesktopLibrary({ root, pagesAvailable = () => false, onSpa
       if (!valid()) return;
       if (selected.kind === 'record' && (data.record_id !== selected.record.id || !Number.isSafeInteger(data.version))) throw new Error('This note version could not be verified.');
       if ((selected.kind === 'entity' && data.entity?.id !== selected.id) || (selected.kind === 'change' && data.id !== selected.id)) throw new Error('The selected Library item could not be verified.');
+      if(selected.kind==='browse'&&!page&&!query&&!type)cache.set('browse',data);
       selected.data = page ? appendPage(selected.data, data) : data;
       selected.paged = page;
       selected.cached = false;
@@ -176,6 +215,7 @@ export function createDesktopLibrary({ root, pagesAvailable = () => false, onSpa
         return load();
       }
       if (selected.cached && [401, 403, 404].includes(error.status)) {
+        cache.delete('browse');
         selected.data = null;
         selected.cached = false;
       }
@@ -216,8 +256,9 @@ export function createDesktopLibrary({ root, pagesAvailable = () => false, onSpa
 
 
   function sections(selected){
-    if(!pagesAvailable()||!collectionsAvailable())return '';
-    const choices=[['pages','Spaces',pagesAvailable()],['browse','Collections',collectionsAvailable()]];
+    if(selected==='browse'&&view?.kind==='browse'&&customCollections())return button('‹ Collections','browse','class="library-back"');
+    if(!spacesAvailable()||!collectionsAvailable())return '';
+    const choices=[['pages','Spaces',spacesAvailable()],['browse','Collections',collectionsAvailable()]];
     return `<nav class="library-sections" aria-label="Library">${choices.filter(([, ,available])=>available).map(([key,name])=>
       button(name,key,selected===key?'aria-current="page"':'')).join('')}</nav>`;
   }
@@ -226,7 +267,7 @@ export function createDesktopLibrary({ root, pagesAvailable = () => false, onSpa
     const scope = [['', 'All'], ...Object.entries(kinds).map(([key, value]) => [key, value.plural])];
     const settings=button('Settings','settings','class="library-settings" aria-label="Library settings"','settings');
     return `${title('Library','<div class="library-destinations">'+settings+'</div>')}
-      ${pagesAvailable()?sections('browse'):''}
+      ${sections('browse')}
       <form class="library-search" data-library-search>${icon('search', 18)}<input aria-label="Search films, people, and books" type="search" name="query" maxlength="200" placeholder="Search films, people, and books" value="${esc(view.query)}"><button type="submit">Search</button>${view.query?button('Clear', 'clear-search', 'aria-label="Clear Library search"'):''}</form>
       <div class="library-filters" role="group" aria-label="Library collections">${scope.map(([value, label]) => button(label, 'filter', `data-id="${value}" aria-pressed="${view.type === value}"`)).join('')}
       </div>`;
@@ -349,7 +390,7 @@ export function createDesktopLibrary({ root, pagesAvailable = () => false, onSpa
       const results = browseResults() + status;
       const mounted = preserveScroll && root.querySelector('[data-library-browse-results]');
       if (mounted) mounted.innerHTML = results;
-      else root.innerHTML = `<div class="library-content${pagesAvailable()?' library-collections':''}">${browseControls()}<div data-library-browse-results>${results}</div></div>`;
+      else root.innerHTML = `<div class="library-content${spacesAvailable()?' library-collections':''}">${browseControls()}<div data-library-browse-results>${results}</div></div>`;
     } else {
       const content = view.kind === 'entity' ? entityMarkup() : view.kind === 'record' ? recordMarkup() : view.kind === 'entry' ? entryMarkup() : changeMarkup();
       root.innerHTML = `<div class="library-content">${content}${editMarkup()}${status}</div>`;
@@ -462,9 +503,10 @@ export function createDesktopLibrary({ root, pagesAvailable = () => false, onSpa
     const id = control.dataset.id;
     switch (control.dataset.libraryAction) {
       case 'pages':
-        if(view.kind!=='pages'&&pagesAvailable())show({kind:'pages'},{remember:false});
+        if(view.kind!=='pages'&&spacesAvailable()&&(!pages?.canLeave||pages.canLeave()))show({kind:'pages'},{remember:false});
         return;
       case 'browse':
+        if(customCollections()){if(view.kind!=='collections')show({kind:'collections'},{remember:false});return;}
         if(view.kind!=='browse'&&collectionsAvailable())show({kind:'browse',type:'',query:''},{remember:false});
         return;
       case 'notes': return onNotes();
@@ -556,7 +598,19 @@ export function createDesktopLibrary({ root, pagesAvailable = () => false, onSpa
   }, { signal: events.signal });
 
   function refresh() {
+    if(active&&view?.kind==='collections')return pages?.refresh();
     if (active && !flight && !busy && !view?.paged && ['browse', 'entity'].includes(view?.kind)) void load({quiet:!!view.data,remoteOnly:!!view.data});
   }
-  return { open, close, refresh, canLeave:()=>pages?.canLeave()??true, moved:row=>pages?.moved(row), dispose() { close(); disposed = true; events.abort(); root.replaceChildren(); } };
+  function syncSections() {
+    if (!current() || !active || view?.kind !== 'browse'||customCollections()) return;
+    const search = root.querySelector('[data-library-search]');
+    if (!search) return;
+    // Late configuration must not replace a focused search field or discard a query.
+    const tabs = root.querySelector('.library-sections');
+    const available = spacesAvailable() && collectionsAvailable();
+    if (available && !tabs) search.insertAdjacentHTML('beforebegin', sections('browse'));
+    if (!available) tabs?.remove();
+    search.closest('.library-content')?.classList.toggle('library-collections', available);
+  }
+  return { open, close, refresh, syncSections, canLeave:()=>pages?.canLeave()??true, moved:row=>pages?.moved(row), dispose() { close(); disposed = true; events.abort(); root.replaceChildren(); } };
 }

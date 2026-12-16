@@ -41,9 +41,10 @@ private extension NotePlace {
     return CLLocationCoordinate2DIsValid(value) ? value : nil
   }
   var symbol: String { precision == .area ? "circle.dotted" : "mappin" }
-  var precisionTitle: String { precision == .area ? "Approximate area" : "Place" }
-  var subtitle: String {
-    [detail, precisionTitle, coordinate == nil ? "Not on map" : ""].filter { !$0.isEmpty }.joined(separator: " · ")
+  var precisionTitle: InterfaceMessage { precision == .area ? .iosPlacesArea : .iosPlacesPoint }
+  func subtitle(_ language: InterfaceLanguage) -> String {
+    [detail, language.text(precisionTitle), coordinate == nil ? language.text(.iosPlacesUnmapped) : ""]
+      .filter { !$0.isEmpty }.joined(separator: " · ")
   }
 }
 
@@ -55,7 +56,7 @@ private enum NotesMapStyle: String, CaseIterable, Identifiable {
   var id: Self { self }
   var mapStyle: MapStyle {
     switch self {
-    case .standard: .standard
+    case .standard: .standard(emphasis: .muted, pointsOfInterest: .excludingAll)
     case .terrain: .standard(elevation: .realistic)
     case .satellite: .imagery
     }
@@ -72,11 +73,13 @@ struct NotePlacesSheet: View {
   let access: NotePlacesAccess
   @Environment(\.dismiss) private var dismiss
   @Environment(\.timeZone) private var timeZone
+  @Environment(\.interfaceLanguage) private var language
   @State private var page: NotePlacesPage?
   @State private var pageRevision = 0
   @State private var issue: String?
   @State private var loading = false
   @State private var selectedPlaceID: String?
+  @State private var markerSelection: String?
   @State private var camera: MapCameraPosition = .automatic
   @AppStorage("tormie.places.map-style") private var style: NotesMapStyle = .standard
   @State private var queryInput = ""
@@ -96,25 +99,31 @@ struct NotePlacesSheet: View {
     NavigationStack {
       Group {
         if access.isCurrent {
-          List {
-            if let issue {
-              WorkspaceStateView(kind: .error, title: "Couldn’t load Places", message: issue, compact: true,
-                actionTitle: "Try again", action: { Task { await load() } })
-            }
-            if let page {
-              places(page)
-            } else if issue == nil {
-              ProgressView("Loading Places…").frame(maxWidth: .infinity, minHeight: 88)
-            }
+          ScrollViewReader { reader in
+            List {
+              if let issue {
+                WorkspaceStateView(kind: .error, title: "Couldn’t load Places", message: issue, compact: true,
+                  actionTitle: "Try again", action: { Task { await load() } })
+              }
+              if let page {
+                places(page)
+              } else if issue == nil {
+                ProgressView("Loading Places…").frame(maxWidth: .infinity, minHeight: 88)
+              }
+            }.workspaceList()
+              .onChange(of: markerSelection) { _, id in
+                guard let id else { return }
+                reader.scrollTo(id, anchor: .center)
+                markerSelection = nil
+              }
           }
-          .listStyle(.insetGrouped)
-          .searchable(text: $queryInput, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search saved places")
+          .searchable(text: $queryInput, placement: .navigationBarDrawer(displayMode: .always), prompt: language.text(.iosPlacesQuery))
           .refreshable { await load() }
         }
       }
-      .navigationTitle("Places").navigationBarTitleDisplayMode(.inline)
+      .navigationTitle(language.text(.navPlaces)).navigationBarTitleDisplayMode(.inline)
       .toolbar {
-        ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } }
+        ToolbarItem(placement: .cancellationAction) { WorkspaceCloseButton { dismiss() } }
         if page?.places.contains(where: { $0.place.coordinate != nil }) == true {
           ToolbarItem(placement: .topBarTrailing) {
             Menu {
@@ -149,10 +158,11 @@ struct NotePlacesSheet: View {
       WorkspaceStateView(kind: .error, title: "Couldn’t search saved places", compact: true,
         actionTitle: "Try again", action: { searchRetry += 1 })
     } else if filtering && groups.isEmpty {
-      ContentUnavailableView.search(text: query.text)
+      ContentUnavailableView.search(text: query.text).listRowBackground(Color.clear)
     } else if groups.isEmpty {
-      ContentUnavailableView("No places yet", systemImage: "mappin.and.ellipse",
-        description: Text("Open a saved note and choose Manage Places to connect it to a place."))
+      ContentUnavailableView(language.text(.iosPlacesEmpty), systemImage: "mappin.and.ellipse",
+        description: Text(language.text(.iosPlacesHint)))
+        .listRowBackground(Color.clear)
     } else {
       let mapped = groups.filter { $0.place.coordinate != nil }
       if !mapped.isEmpty {
@@ -162,40 +172,45 @@ struct NotePlacesSheet: View {
             .listRowBackground(Color.clear)
         } footer: {
           if mapped.contains(where: { $0.place.precision == .area }) {
-            Label("Approximate area", systemImage: "circle.dotted").font(.footnote)
+            Label(language.text(.iosPlacesArea), systemImage: "circle.dotted").font(.footnote)
           }
-        }
-      }
-
-      if let selectedGroup = groups.first(where: { $0.id == selectedPlaceID }) {
-        Section {
-          Text(selectedGroup.place.subtitle).font(.caption).foregroundStyle(.secondary)
-          ForEach(selectedGroup.notes, id: \.self) { noteLink($0, showsRole: true) }
-        } header: {
-          Text(selectedGroup.place.label).accessibilityAddTraits(.isHeader)
         }
       }
 
       Section {
         ForEach(groups) { entry in
+          let expanded = selectedPlaceID == entry.id
           let count = Set(entry.notes.map(\.id)).count
           Button {
-            choose(entry, center: true)
+            if expanded {
+              selectedPlaceID = nil
+              camera = overview(of: mapped)
+            } else {
+              choose(entry, center: true)
+            }
           } label: {
-            HStack {
-              PlaceName(place: entry.place).foregroundStyle(.primary)
-              Spacer(minLength: 8)
-              if selectedPlaceID == entry.id {
-                Image(systemName: "checkmark").foregroundStyle(liveGreen).accessibilityHidden(true)
-              }
-              Text(count.formatted()).font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
+            HStack(spacing: 10) {
+              PlaceName(place: entry.place)
+              Spacer(minLength: 0)
+              Text(count.formatted()).font(.subheadline.monospacedDigit()).foregroundStyle(liveReadingAnnotation)
                 .accessibilityLabel(count == 1 ? "1 note" : "\(count) notes")
-            }.frame(minHeight: noteRowHeight)
-          }.accessibilityValue(selectedPlaceID == entry.id ? "Selected" : "")
+              Image(systemName: expanded ? "chevron.up" : "chevron.down")
+                .font(.caption.weight(.semibold)).foregroundStyle(liveGreen).accessibilityHidden(true)
+            }.frame(minHeight: noteRowHeight).contentShape(Rectangle())
+          }.buttonStyle(.plain)
+            .accessibilityValue(expanded ? "Expanded" : "Collapsed")
+            .accessibilityAddTraits(expanded ? .isSelected : [])
             .accessibilityIdentifier("places-saved-" + entry.id)
+            .id(entry.id)
+          if expanded {
+            ForEach(entry.notes, id: \.self) { note in
+              noteLink(note, showsRole: true).padding(.leading, 32)
+                .listRowBackground(liveSurface)
+            }
+          }
         }
       } header: {
-        Text("Saved places")
+        Text(language.text(.iosPlacesSaved))
       }
     }
 
@@ -203,7 +218,7 @@ struct NotePlacesSheet: View {
       Section {
         ForEach(page.unlocated, id: \.self) { noteLink($0, showsRole: false) }
       } header: {
-        Text("Recent notes without a place")
+        Text(language.text(.iosPlacesRecent))
       }
     }
   }
@@ -215,6 +230,7 @@ struct NotePlacesSheet: View {
           Annotation(group.place.label, coordinate: coordinate) {
             Button {
               choose(group, center: false)
+              markerSelection = group.id
             } label: {
               Image(systemName: group.place.symbol).font(.body.weight(.semibold))
                 .foregroundStyle(selectedPlaceID == group.id ? Color(.systemBackground) : liveGreen)
@@ -226,19 +242,19 @@ struct NotePlacesSheet: View {
                 .contentShape(Rectangle())
             }.buttonStyle(.plain)
               .accessibilityLabel(group.place.label)
-              .accessibilityValue(group.place.precisionTitle)
+              .accessibilityValue(language.text(group.place.precisionTitle))
               .accessibilityAddTraits(selectedPlaceID == group.id ? .isSelected : [])
-          }.annotationTitles(.hidden)
+          }.annotationTitles(groups.count == 1 ? .visible : .hidden)
         }
       }
     }
     .mapStyle(style.mapStyle)
     .mapControls { MapCompass(); MapScaleView() }
-    .frame(height: 320)
+    .frame(height: 232)
     .clipShape(.rect(cornerRadius: 20))
     .overlay(alignment: .topLeading) {
       Button {
-        camera = .automatic
+        camera = overview(of: groups)
         selectedPlaceID = nil
       } label: {
         Image(systemName: "viewfinder").font(.body.weight(.semibold))
@@ -262,19 +278,30 @@ struct NotePlacesSheet: View {
 
   private func choose(_ group: NotePlaceGroup, center: Bool) {
     selectedPlaceID = group.id
-    guard center, let coordinate = group.place.coordinate else { return }
-    let distance = group.place.precision == .area ? 24_000.0 : 2_400.0
-    camera = .region(MKCoordinateRegion(center: coordinate, latitudinalMeters: distance, longitudinalMeters: distance))
+    if center, group.place.coordinate != nil { camera = overview(of: [group]) }
+  }
+
+  // MapKit zooms a lone annotation down to a building, even for a city-level place.
+  private func overview(of groups: [NotePlaceGroup]) -> MapCameraPosition {
+    let mapped = groups.map(\.place).filter { $0.coordinate != nil }
+    guard let place = mapped.first, let coordinate = place.coordinate,
+      mapped.allSatisfy({ $0.latitude == place.latitude && $0.longitude == place.longitude })
+    else { return .automatic }
+    let distance = mapped.contains { $0.precision == .area } ? 24_000.0 : 2_400.0
+    return .region(MKCoordinateRegion(center: coordinate, latitudinalMeters: distance, longitudinalMeters: distance))
   }
 
   private func replacePage(_ result: NotePlacesPage) {
     guard access.isCurrent else { return }
+    let locationsChanged = page?.places.map(\.place) != result.places.map(\.place)
     pageRevision += 1
     page = result
     issue = nil
     if let selectedPlaceID, !result.places.contains(where: { $0.id == selectedPlaceID }) {
       self.selectedPlaceID = nil
-      camera = .automatic
+    }
+    if locationsChanged && selectedPlaceID == nil {
+      camera = overview(of: result.places)
     }
   }
 
@@ -299,7 +326,7 @@ struct NotePlacesSheet: View {
   private func search(_ request: SavedPlaceQuery) async {
     guard query == request, !Task.isCancelled else { return }
     guard !request.text.isEmpty else {
-      if !searchedQuery.isEmpty { camera = .automatic }
+      if !searchedQuery.isEmpty { camera = overview(of: page?.places ?? []); selectedPlaceID = nil }
       searchedQuery = ""
       searchMatchIDs = []
       searchIssue = false
@@ -314,7 +341,10 @@ struct NotePlacesSheet: View {
       try access.checkCurrent()
       guard query == request else { return }
       let matches = Set(results.places.map(\.id))
-      if matches != searchMatchIDs { camera = .automatic }
+      if matches != searchMatchIDs || searchedQuery != request.text {
+        selectedPlaceID = nil
+        camera = overview(of: (page?.places ?? []).filter { matches.contains($0.id) })
+      }
       searchMatchIDs = matches
       searchedQuery = request.text
       searchIssue = false
@@ -328,14 +358,15 @@ struct NotePlacesSheet: View {
 }
 
 private struct PlaceName: View {
+  @Environment(\.interfaceLanguage) private var language
   let place: NotePlace
   var body: some View {
     HStack(spacing: 10) {
       Image(systemName: place.symbol).font(.body).foregroundStyle(liveGreen)
         .frame(width: 22).accessibilityHidden(true)
       VStack(alignment: .leading, spacing: 4) {
-        Text(place.label).font(.body)
-        Text(place.subtitle).font(.caption).foregroundStyle(.secondary)
+        Text(place.label).font(.body.weight(.medium)).foregroundStyle(liveInk)
+        Text(place.subtitle(language)).font(.footnote).foregroundStyle(liveReadingAnnotation)
       }
     }.accessibilityElement(children: .combine)
   }

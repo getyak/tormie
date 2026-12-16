@@ -3,6 +3,7 @@ import {createCapturePreferences} from './capture-preferences.mjs';
 import {extractTags, normalizeTag, tagCompletion, rankTagCompletions} from './record-tags.mjs';
 import {loadEditor} from './capture-workspace.mjs';
 import {createCaptureEditor} from './writing-editor.mjs';
+import {createCaptureLayout} from './desktop-capture.mjs';
 import {mountNoteTools,mountNoteFormatting,noteVoiceTools} from './note-tools.mjs';
 import {createCaptureMedia} from './capture-media.mjs';
 import {WorkspaceDelivery} from './workspace-delivery.mjs';
@@ -243,8 +244,18 @@ export function createDesktopCapture({root,docked=false,draftRoot=root,outboxRoo
    mentionIndex=0;
    updateTagCompletion(info);
    renderPicker();
-  },save:()=>void submit(),modeChanged:(source,initialized)=>{if(initialized||!window.Vditor)root.dataset.editorReady='true';formatting.querySelector('[data-source]')?.setAttribute('aria-pressed',String(source));updateCharacterCount();}});
- const mountEditor=value=>{const anchor=document.createElement('div');slot.append(anchor);editor.mount(anchor,{key:owner,generation:identity.generation},value);editor.setTagCatalog(selectedTags);};
+  },save:()=>void submit(),modeChanged:(source,initialized)=>{if(initialized||!window.Vditor)root.dataset.editorReady='true';tools.querySelector('[data-source]')?.setAttribute('aria-pressed',String(source));updateCharacterCount();}});
+ const layout=docked?createCaptureLayout({
+  getIdentity:()=>current()?owner:null,
+  documentPane:root.querySelector('.capture-document')
+ }):null;
+ const mountEditor=value=>{
+  const anchor=document.createElement('div');
+  slot.append(anchor);
+  editor.mount(anchor,{key:owner,generation:identity.generation},value);
+  editor.setTagCatalog(selectedTags);
+  layout?.attach(root);
+ };
  function commitComposition(){if(!current()||!ready)return;commitText(editor.read()??text);mentionQuery=null;updateTagCompletion(editor.selectionInfo());renderPicker();}
  slot.addEventListener('compositionstart',()=>{composing=true;});
  slot.addEventListener('compositionend',()=>{composing=false;queueMicrotask(()=>{commitComposition();if(current())updateSaveState();});});
@@ -399,7 +410,7 @@ export function createDesktopCapture({root,docked=false,draftRoot=root,outboxRoo
  function renderPicker(){
   if(mentionQuery){
    picker.innerHTML=mentionPickerMarkup(choices(),mentionIndex,'capture',envelope.recipient_agent_ids);
-   if(recipient==='rules'||envelope.recipient_agent_ids.length){
+   if(recipient==='rules'||envelope.recipient_agent_ids.length||host.capabilities?.()?.agent_task_triggers===true){
     const only=document.createElement('button');only.type='button';only.className='mention-save-only';only.dataset.action='save-only';only.textContent='Save only for this note';picker.append(only);
    }
    return;
@@ -417,7 +428,7 @@ export function createDesktopCapture({root,docked=false,draftRoot=root,outboxRoo
   picker.append(results);
  }
  function choose(id){const agent=recipients.find(a=>a.id===id);if(!agent||!mentionQuery)return;const next=selectMention(text,mentionQuery,agent,routingOverride?envelope:{recipient_agent_ids:[],mentions:[],dispatch_mode:'none'}),value=editor.replaceMention(mentionQuery,next.replacement);if(value===null)return;envelope=reconcileMentions(next.text,value,next);text=value;envelope.dispatch_mode=envelope.recipient_agent_ids.length>1?'separate':'single';mentionQuery=null;recipient=envelope.recipient_agent_ids.length===1?envelope.recipient_agent_ids[0]:'';routingOverride=true;renderPicker();updateLabel();revision++;void persist();}
- picker.addEventListener('pointerdown',event=>{if(event.target.closest('[data-select-capture-tag]'))event.preventDefault();});
+ picker.addEventListener('pointerdown',event=>{if(event.target.closest('[data-select-capture-tag],[data-action="select-mention"],[data-action="save-only"]'))event.preventDefault();});
  picker.onclick=event=>{if(event.target.closest('[data-action="save-only"]')){event.preventDefault();event.stopPropagation();routingOverride=true;recipient='';envelope={recipient_agent_ids:[],mentions:[],dispatch_mode:'none'};mentionQuery=null;renderPicker();updateLabel();revision++;void persist();editor.focus();return;}const tag=event.target.closest('[data-select-capture-tag]');if(tag){chooseTag(tag.dataset.selectCaptureTag);return;}const button=event.target.closest('[data-action="select-mention"]');if(button){event.preventDefault();event.stopPropagation();choose(button.dataset.id);}};
  root.addEventListener('keydown',event=>{if(tagKeydown(event))return;if(!mentionQuery||event.isComposing||event.keyCode===229||composing)return;if(event.key!=='Escape'&&!editor.contains(event.target))return;const agents=choices();if(event.key==='Escape'){mentionQuery=null;renderPicker();event.preventDefault();event.stopPropagation();}else if(['ArrowDown','ArrowUp'].includes(event.key)){event.preventDefault();event.stopPropagation();mentionIndex=(mentionIndex+(event.key==='ArrowDown'?1:agents.length-1))%Math.max(agents.length,1);renderPicker();}else if(event.key==='Enter'&&agents[mentionIndex]){event.preventDefault();event.stopPropagation();choose(agents[mentionIndex].id);}},true);
  root.addEventListener('focusout',event=>{
@@ -439,7 +450,11 @@ export function createDesktopCapture({root,docked=false,draftRoot=root,outboxRoo
   placePicker?.close();
   saving=true;updateSaveState();let queued=false,localReceipt;
   try{
-   if(!submission){const tags=extractTags(value,selectedTags).filter(tag=>selectedTags.includes(tag));const attachments=media.attachments();const intent=validateMentionEnvelope(value,envelope,recipients);if(intent.recipient_agent_ids.some(id=>recipients.find(agent=>agent.id===id)?.enabled===false))throw Error('A selected Agent is unavailable. Choose another Agent or Save only.');if(attachments.length&&intent.recipient_agent_ids.some(id=>recipients.find(a=>a.id===id)?.location==='mac'))throw Error('Save these originals first, then invite the Mac Agent from their saved note.');submission={body:{id:crypto.randomUUID(),text:value,captured_at:new Date().toISOString(),...(tags.length?{tags}:{}),meta:{source:host.source||'web',...(draftLocation?{capture_context:draftLocation}:{})}},key:crypto.randomUUID(),media:attachments,organizeInLibrary:!importedDraft&&host.capabilities?.()?.shared_library===true&&!attachments.length&&!!value.trim(),askFeedback:!!value.trim()&&intent.recipient_agent_ids.length>0,feedbackAgents:intent.recipient_agent_ids,intent:{...intent,reception:recipient==='rules'?'rules':intent.recipient_agent_ids.length?'manual':'none'},targetRevision:revision};}
+   if(!submission){const tags=extractTags(value,selectedTags).filter(tag=>selectedTags.includes(tag));const attachments=media.attachments();const intent=validateMentionEnvelope(value,envelope,recipients);if(intent.recipient_agent_ids.some(id=>recipients.find(agent=>agent.id===id)?.enabled===false))throw Error('A selected Agent is unavailable. Choose another Agent or Save only.');if(attachments.length&&intent.recipient_agent_ids.some(id=>recipients.find(a=>a.id===id)?.location==='mac'))throw Error('Save these originals first, then invite the Mac Agent from their saved note.');// Explicit Save only, imported drafts and media never enter automatic checks.
+   const reviewable=host.capabilities?.()?.agent_task_triggers===true && !importedDraft && !attachments.length &&
+     !!value.trim() && !(routingOverride && !recipient && !intent.recipient_agent_ids.length);
+   const taskCapture=reviewable ? (recipient==='rules'||intent.recipient_agent_ids.length?'digest':'new') : null;
+   submission={body:{id:crypto.randomUUID(),text:value,...(taskCapture?{task_capture:taskCapture}:{}),captured_at:new Date().toISOString(),...(tags.length?{tags}:{}),meta:{source:host.source||'web',...(draftLocation?{capture_context:draftLocation}:{})}},key:crypto.randomUUID(),media:attachments,organizeInLibrary:!importedDraft&&host.capabilities?.()?.shared_library===true&&!attachments.length&&!!value.trim(),askFeedback:!!value.trim()&&intent.recipient_agent_ids.length>0,feedbackAgents:intent.recipient_agent_ids,intent:{...intent,reception:recipient==='rules'?'rules':intent.recipient_agent_ids.length?'manual':'none'},targetRevision:revision};}
    const frozen=submission;
    latestSubmission=frozen.body.id;
    announceReply('',{id:latestSubmission});
@@ -545,5 +560,5 @@ export function createDesktopCapture({root,docked=false,draftRoot=root,outboxRoo
    else await media.stopRecording();
    await media.settle();await writes;
   },
-  dispose(){disposed=true;noteTools.dispose();unsubscribePreference();if(!capturePreferences)preferences.dispose();recoveryEvents.abort();recoveryRoot.remove();queueRoot.remove();unbind();delivery.dispose();media.dispose();editor.dispose();root.replaceChildren();}};
+  dispose(){disposed=true;layout?.dispose();noteTools.dispose();unsubscribePreference();if(!capturePreferences)preferences.dispose();recoveryEvents.abort();recoveryRoot.remove();queueRoot.remove();unbind();delivery.dispose();media.dispose();editor.dispose();root.replaceChildren();}};
 }

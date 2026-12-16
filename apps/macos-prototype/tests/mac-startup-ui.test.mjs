@@ -47,3 +47,25 @@ test('Mac restores the account Notes workspace before service configuration and 
   assert.equal(await editor.innerText(),'Synthetic offline draft.');
   assert.deepEqual(errors,[]);
 });
+
+test('Spaces becomes available inside an open Library without losing the current search',async t=>{
+  const {page,state,errors}=await fixture(t,webkit,{
+    signedIn:true,native:true,desktop:true,openCapture:false,
+    capabilities:{shared_library:true},
+  });
+  await page.route('**/api/shared/library/pages/list',route=>route.fulfill({json:{items:[]}}));
+  await page.route('**/api/shared/library/pages/access',route=>route.fulfill({json:{mode:'off'}}));
+  await page.locator('#sidebar-nav-library').click();
+  const search=page.locator('[data-library-search] input');
+  await search.fill('Synthetic search');
+  assert.equal(await page.locator('.library-sections').count(),0);
+  const account={...state.account,capabilities:{...state.account.capabilities,library_pages:true,note_words:true}};
+  await page.evaluate(next=>window.emitSyntheticState(next),{...state,account});
+  const spaces=page.locator('[data-library-action=pages]');
+  await spaces.waitFor();
+  assert.equal(await search.inputValue(),'Synthetic search');
+  assert.equal(await search.evaluate(input=>input===document.activeElement),true);
+  await spaces.click();
+  await page.locator('.words-cover').waitFor();
+  assert.deepEqual(errors,[]);
+});

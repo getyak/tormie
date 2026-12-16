@@ -11,8 +11,8 @@ struct AppleSignInControl: UIViewRepresentable {
   var action: () -> Void
   func makeCoordinator() -> Coordinator { Coordinator(self) }
   func makeUIView(context: Context) -> ASAuthorizationAppleIDButton {
-    let button = ASAuthorizationAppleIDButton(type: .signIn, style: .black)
-    button.cornerRadius = 12
+    let button = ASAuthorizationAppleIDButton(type: .continue, style: .black)
+    button.cornerRadius = 16
     button.addTarget(context.coordinator, action: #selector(Coordinator.press(_:)), for: .touchDown)
     button.addTarget(context.coordinator, action: #selector(Coordinator.commit(_:)), for: .touchUpInside)
     button.addTarget(context.coordinator, action: #selector(Coordinator.releasePress(_:)),

@@ -1,5 +1,6 @@
 import {presentation} from './interface-language.mjs';
 import { imagePreviewURL } from './api.mjs';
+import { shareProjection } from './share-markdown.mjs';
 import { SHARE_STYLES, SHARE_FORMATS, cardSettings, layoutCards, documentText, shareMetadata, shareTemplate, defaultShareStyle, shareJourney, shareFooterLayout, shareDisplayName, shareTagFont } from './share-core.mjs';
 
 const fontLoads = new Map(), readyFonts = new Set();
@@ -17,6 +18,60 @@ export async function prepareShareTemplate(styleID, font = 'theme') {
     return fontLoads.get(font.name);
   }));
 }
+function drawMarkdownLine(ctx, line, geometry) {
+  const { left, contentWidth, alignment, style } = geometry;
+  const { size, y, height, indent, width } = line;
+  const spare = contentWidth - indent - width;
+  let x = left + indent + (alignment === 'center' ? spare / 2 : alignment === 'right' ? spare : 0);
+  const top = y + Math.round((height - size) * .32);
+  ctx.fillStyle = style.accent;
+  if (line.rule) {
+    ctx.globalAlpha = .4;
+    ctx.fillRect(left + indent, y + Math.floor(height / 2), contentWidth - indent, 2);
+    ctx.globalAlpha = 1;
+    return;
+  }
+  if (line.quote) {
+    ctx.globalAlpha = .55;
+    ctx.fillRect(left, y, 5, height);
+    ctx.globalAlpha = 1;
+  }
+  if (line.code) {
+    ctx.globalAlpha = .09;
+    ctx.fillRect(left + indent - 12, y, contentWidth - indent + 24, height);
+    ctx.globalAlpha = 1;
+  } else if (style.marker && width) {
+    ctx.fillStyle = style.marker;
+    ctx.fillRect(x - 4, top + size * .22, width + 8, size * .91);
+  }
+  for (const run of line.runs) {
+    if (run.code && !line.code) {
+      ctx.fillStyle = style.accent;
+      ctx.globalAlpha = .12;
+      ctx.fillRect(x, top, run.width, size * 1.14);
+      ctx.globalAlpha = 1;
+    }
+    ctx.font = run.font;
+    ctx.fillStyle = run.marker ? style.accent : style.ink;
+    const runY = top + (run.code && !line.code ? size * .08 : 0);
+    ctx.fillText(run.text, x, runY);
+    // WebKit can paint the single-weight Book and Letter faces unchanged
+    // even when the canvas font requests a bold weight.
+    if ((run.bold || line.heading) && run.font.includes('"Tormie ')) {
+      ctx.strokeStyle = style.ink;
+      ctx.lineWidth = size * .019;
+      ctx.lineJoin = 'round';
+      ctx.strokeText(run.text, x, runY);
+    }
+    if (run.strike) ctx.fillRect(x, top + size * .58, run.width, 2);
+    if (run.link) {
+      ctx.fillStyle = style.accent;
+      ctx.fillRect(x, top + size * 1.12, run.width, 2);
+    }
+    x += run.width;
+  }
+}
+
 export function renderCard(canvas, document, options, pages, index) {
   const page = pages[index];
   if (!page) throw new Error('Choose a card page to export.');
@@ -48,8 +103,14 @@ export function renderCard(canvas, document, options, pages, index) {
   const textX = g.alignment === 'center' ? g.left + g.contentWidth / 2 : g.alignment === 'right' ? g.left + g.contentWidth : g.left;
   ctx.textAlign = g.alignment;
   for (const label of page.labels) ctx.fillText(label.text, textX, label.y);
-  ctx.font = g.font; ctx.fillStyle = style.ink;
   for (const line of page.lines) {
+    if (line.runs) {
+      ctx.textAlign = 'left';
+      drawMarkdownLine(ctx, line, g);
+      continue;
+    }
+    ctx.textAlign = g.alignment;
+    ctx.font = g.font; ctx.fillStyle = style.ink;
     const lineX = textX + (line.indent || 0);
     if (style.marker && line.text.trim()) {
       ctx.fillStyle = style.marker;
@@ -83,7 +144,7 @@ export function renderCard(canvas, document, options, pages, index) {
   const footerY = g.height - g.footerHeight + 48;
   const centered = composition === 'center', x = centered ? 540 : g.left;
   ctx.fillStyle = style.accent;
-  if ((rows.length || options.showsSignature !== false) && ['editorial', 'journal', 'typewriter'].includes(style.id)) {
+  if ((rows.length || options.showsSignature !== false) && ['paper', 'editorial', 'journal', 'typewriter'].includes(style.id)) {
     ctx.globalAlpha = .3; ctx.fillRect(centered ? 510 : g.left, footerY - 22, centered ? 60 : g.contentWidth, 1); ctx.globalAlpha = 1;
   }
   ctx.textAlign = centered ? 'center' : 'left';
@@ -234,10 +295,12 @@ export function openShareStudio({ document: sourceDocument, isCurrent = () => tr
   }
   const dialog = doc.createElement('dialog'); dialog.className = note ? 'share-studio share-note-studio' : 'share-studio'; dialog.setAttribute('aria-labelledby', 'shareStudioTitle');
   dialog.innerHTML = `<header class="share-heading"><h2 id="shareStudioTitle">Share</h2><button type="button" class="quiet-button" data-close aria-label="Close sharing">Done</button></header>
-    <div class="share-workspace"><section class="share-proof" aria-label="Card preview"><div class="share-canvas-scroll"><canvas role="img" aria-label="${note?.images?.length ? 'Share card preview' : 'Selected words as a share card'}"></canvas></div>
+    <div class="share-workspace"><section class="share-proof" aria-label="Card preview"><div class="share-canvas-frame"><div class="share-canvas-scroll"><canvas role="img" aria-label="${note?.images?.length ? 'Share card preview' : 'Selected words as a share card'}"></canvas></div></div>
     <div class="share-photo-feedback" data-photo-feedback hidden><p data-photo-status role="status" class="share-scope"></p><ul data-photo-issues></ul><button type="button" class="quiet-button" data-text-only hidden>Continue without photos</button></div>
     ${note ? `<div class="share-paper-editor" hidden><textarea id="shareCardText" aria-label="Card text" placeholder="Write something for this card…" spellcheck="false"></textarea></div>
-    <div class="share-preview-tools"><button type="button" class="quiet-button" data-reset-text hidden>Reset text</button>
+    <div class="share-preview-tools"><span class="share-dimensions" hidden></span>
+    <button type="button" class="quiet-button" data-fit hidden>Fit card</button>
+    <button type="button" class="quiet-button" data-reset-text hidden>Reset text</button>
     <button type="button" class="quiet-button" data-edit-text aria-controls="shareCardText">Edit text</button></div>` : ''}
     <div class="share-pages"><button class="quiet-button" data-previous aria-label="Previous card page">Previous</button><output aria-live="polite"></output><button class="quiet-button" data-next aria-label="Next card page">Next</button></div></section>
     <section class="share-settings" aria-label="Share design">
@@ -259,7 +322,8 @@ export function openShareStudio({ document: sourceDocument, isCurrent = () => tr
   const copyImage = $('[data-copy-image]');
   const editor = $('#shareCardText'), reset = $('[data-reset-text]'), preview = $('.share-canvas-scroll');
   const proof = $('.share-proof'), paperEditor = $('.share-paper-editor'), editText = $('[data-edit-text]');
-  let composing = false, editing = false;
+  const fit = $('[data-fit]'), dimensions = $('.share-dimensions');
+  let composing = false, editing = false, fitCard = false, readingPosition = 0;
   let disposed = false, revision = 0, timer, busy = false, pages = [], index = 0, currentBlob = null, layoutDirty = false;
   // Keep the exported image in the language shown when its preview was opened.
   const {lang:language}=presentation({origin:preferenceScope||location.origin,userId:ownerID,workspaceKey});
@@ -334,12 +398,32 @@ export function openShareStudio({ document: sourceDocument, isCurrent = () => tr
   $('[data-images-label]').hidden = !attachments.length;
   const urls = new Set(), revokeTimers = new Set();
   const alive = () => !disposed && isCurrent();
+  const frame = $('.share-canvas-frame');
+  function readingProgress() {
+    if (!note || editing || fitCard || !pages.length) return;
+    const { scrollHeight, clientHeight, scrollTop } = preview;
+    const scrolls = scrollHeight > clientHeight + 1;
+    fit.hidden = !scrolls;
+    frame.classList.toggle('is-scrollable', scrolls && preview.clientWidth === preview.offsetWidth);
+    if (scrolls) {
+      frame.style.setProperty('--visible', clientHeight / scrollHeight * 100 + '%');
+      frame.style.setProperty('--read', Math.max(0, Math.min(scrollTop, scrollHeight - clientHeight)) / scrollHeight * 100 + '%');
+    }
+  }
   function previewMode() {
-    const isLong = Boolean(pages.length && canvas.height > 2000);
+    const canZoom = pages.length && canvas.height > canvas.width;
+    const isLong = note ? canZoom && !fitCard : pages.length && canvas.height > 2000;
     proof.classList.toggle('is-long', isLong);
-    preview.hidden = editing || !pages.length;
+    frame.hidden = editing || !pages.length;
+    frame.classList.remove('is-scrollable');
     $('.share-pages').hidden = editing || pages.length < 2;
     if (!editor) return;
+    proof.style.setProperty('--share-ratio', canvas.width / canvas.height);
+    dimensions.hidden = editing || !pages.length;
+    dimensions.textContent = canvas.width + ' × ' + canvas.height + ' px';
+    fit.hidden = editing || !canZoom;
+    fit.textContent = fitCard ? 'Reading width' : 'Fit card';
+    if (isLong) readingProgress();
     paperEditor.hidden = !editing;
     if (isLong) {
       preview.tabIndex = 0;
@@ -351,7 +435,12 @@ export function openShareStudio({ document: sourceDocument, isCurrent = () => tr
     reset.hidden = !editing;
     editText.textContent = editing ? 'Done editing' : 'Edit text';
   }
-  const status = text => { if (alive()) $('[data-status]').textContent = text; };
+  const status = text => {
+    if (!alive()) return;
+    const label = $('[data-status]');
+    label.classList.toggle('share-visually-hidden', text === 'Image copied.');
+    label.textContent = text;
+  };
   function dispose() {
     if (disposed) return;
     disposed = true; abort.abort(); for (const asset of attachments) { asset.bitmap?.close?.(); delete asset.bitmap; } revision++; clearTimeout(timer); revokeTimers.forEach(clearTimeout);
@@ -390,14 +479,26 @@ export function openShareStudio({ document: sourceDocument, isCurrent = () => tr
   $('.share-readable pre').textContent = documentText(sourceDocument);
   const segmenter = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
   function updateSamples() {
-    const excerpt = document.blocks.find(block => block.text.trim())?.text.trim() || 'Tormie';
-    let sampleText = '';
-    let length = 0;
-    for (const { segment } of segmenter.segment(excerpt)) {
-      if (length++ >= 64) break;
-      sampleText += segment;
+    const excerpt = document.blocks.find(block => block.text.trim());
+    const { title, text } = excerpt ? shareProjection(excerpt, !!note) : { title: '', text: 'Tormie' };
+    const body = text.slice(title.length).trim();
+    function shorten(text, limit) {
+      let sample = '';
+      for (const { segment } of segmenter.segment(text)) {
+        if (!limit--) break;
+        sample += segment;
+      }
+      return sample;
     }
-    for (const sample of dialog.querySelectorAll('.share-style-sample-text')) sample.textContent = sampleText;
+    const heading = shorten(title, 40), words = shorten(body, 96);
+    for (const sample of dialog.querySelectorAll('.share-style-sample-text')) {
+      sample.textContent = words;
+      if (heading) {
+        const strong = doc.createElement('strong');
+        strong.textContent = heading;
+        sample.prepend(strong);
+      }
+    }
   }
   function queueReflow() {
     layoutDirty = true;
@@ -408,6 +509,16 @@ export function openShareStudio({ document: sourceDocument, isCurrent = () => tr
     if (!composing) timer = setTimeout(() => update(true), 100);
   }
   if (editor) {
+    const resize = new ResizeObserver(readingProgress);
+    resize.observe(preview);
+    abort.signal.addEventListener('abort', () => resize.disconnect(), { once: true });
+    preview.addEventListener('scroll', readingProgress, { passive: true, signal: abort.signal });
+    fit.onclick = () => {
+      if (!fitCard) readingPosition = preview.scrollTop;
+      fitCard = !fitCard;
+      previewMode();
+      preview.scrollTop = fitCard ? 0 : readingPosition;
+    };
     function toggleEditor() {
       if (!alive() || busy || composing) return;
       editing = !editing;
@@ -513,8 +624,8 @@ export function openShareStudio({ document: sourceDocument, isCurrent = () => tr
     } finally { statsLoading = false; }
   }
   $('[data-retry-stats]').onclick = prepareStatistics;
-  $('[data-previous]').onclick = () => { index--; preview.scrollTop = 0; update(); };
-  $('[data-next]').onclick = () => { index++; preview.scrollTop = 0; update(); };
+  $('[data-previous]').onclick = () => { index--; readingPosition = preview.scrollTop = 0; update(); };
+  $('[data-next]').onclick = () => { index++; readingPosition = preview.scrollTop = 0; update(); };
   function controls() {
     for (const action of dialog.querySelectorAll('.share-actions button:not([data-copy])')) action.disabled = editing || busy || loadingFont || photosBlocked() || !pages.length || !currentBlob;
     $('[data-copy]').disabled = composing || !documentText(document).trim();
@@ -557,17 +668,16 @@ export function openShareStudio({ document: sourceDocument, isCurrent = () => tr
       loadingFont = false;
       if (reflow || layoutDirty || !pages.length) {
         const ctx = canvas.getContext('2d'); if (!ctx) throw new Error('Image rendering is unavailable.');
-        ctx.font = geometry.font;
         const hasText = documentText(document).trim();
         const hasPhotos = options.includesImages && attachments.some(asset => !asset.excluded);
-        const measureTag = value => {
-          ctx.font = shareTagFont(geometry);
-          const width = ctx.measureText(value).width;
-          ctx.font = geometry.font;
-          return width;
+        let activeFont;
+        const measure = (value, font) => {
+          if (activeFont !== font) { ctx.font = font; activeFont = font; }
+          return ctx.measureText(value).width;
         };
-        pages = hasText || hasPhotos ? layoutCards(document, options, value => ctx.measureText(value).width, measureTag) : [];
+        pages = hasText || hasPhotos ? layoutCards(document, options, measure, value => measure(value, shareTagFont(geometry))) : [];
         index = keepPage ? Math.min(index, Math.max(0, pages.length - 1)) : 0;
+        if (!keepPage) readingPosition = preview.scrollTop = 0;
         layoutDirty = false;
       }
       $('[data-all]').hidden = pages.length < 2;

@@ -21,6 +21,7 @@ struct LiveSettings: View {
 }
 
 private struct SettingsHome: View {
+  @Environment(\.dynamicTypeSize) private var typeSize
   @Environment(\.interfaceLanguage) private var language
   @Bindable var store: WorkspaceStore
   var close: () -> Void
@@ -28,44 +29,66 @@ private struct SettingsHome: View {
     List {
       Section {
         NavigationLink { AccountSettings(store: store, close: close) } label: {
-          SettingsRow(language.text(.iosAccount), detail: store.session?.user.email ?? language.text(.iosSecurity), symbol: "person.crop.circle")
+          HStack(spacing: 14) {
+            if !typeSize.isAccessibilitySize {
+              Image(systemName: "person.fill").font(.title2).foregroundStyle(settingsTint)
+                .frame(width: 48, height: 48).background(settingsTint.opacity(0.11), in: Circle())
+                .accessibilityHidden(true)
+            }
+            VStack(alignment: .leading, spacing: 4) {
+              Text(language.text(.iosAccount)).font(.headline)
+              Text(store.session?.user.email ?? language.text(.iosSecurity))
+                .font(.subheadline).foregroundStyle(liveReadingAnnotation).privacySensitive()
+                .fixedSize(horizontal: false, vertical: true)
+            }
+          }.padding(.vertical, 6)
         }.accessibilityIdentifier("settings-account")
       }
       Section(language.text(.iosPersonal)) {
         NavigationLink { InterfaceLanguagePicker() } label: {
-          SettingsRow(language.text(.languageUi), detail: language.name, symbol: "globe")
+          LabeledContent {
+            Text(language.name)
+          } label: {
+            SettingsRow(language.text(.languageUi), symbol: "globe")
+          }
         }.accessibilityIdentifier("settings-interface-language")
         NavigationLink { AISettings(store: store) } label: {
-          SettingsRow(language.text(.iosAi), detail: language.text(.iosAiDetail), symbol: "sparkles")
+          SettingsRow(language.text(.iosAi), symbol: "sparkles")
+            .accessibilityHint(language.text(.iosAiDetail))
         }.accessibilityIdentifier("settings-ai")
         if store.config?.capabilities.unifiedCapabilities == true {
           NavigationLink { AccountConnectionsLibraryView(store: store) } label: {
-            SettingsRow(language.text(.iosConnected), detail: language.text(.iosServiceDetail), symbol: "link")
+            SettingsRow(language.text(.iosConnected), symbol: "link")
+              .accessibilityHint(language.text(.iosServiceDetail))
           }.accessibilityIdentifier("settings-connect-apps")
         } else if store.config?.capabilities.mcpConnections == true {
           NavigationLink { AgentConnectionsView(store: store) } label: {
-            SettingsRow(language.text(.iosServices), detail: language.text(.iosMcp), symbol: "link")
+            SettingsRow(language.text(.iosServices), symbol: "link")
+              .accessibilityHint(language.text(.iosMcp))
           }.accessibilityIdentifier("settings-connect-apps")
         }
         NavigationLink { CaptureSettings(store: store) } label: {
-          SettingsRow(language.text(.iosCapture), detail: language.text(.iosCaptureDetail), symbol: "mic")
+          SettingsRow(language.text(.iosCapture), symbol: "mic")
+            .accessibilityHint(language.text(.iosCaptureDetail))
         }.accessibilityIdentifier("settings-capture")
       }
       Section(language.text(.iosApp)) {
         NavigationLink { DevicesSyncSettings(store: store) } label: {
-          SettingsRow(language.text(.iosDevices), detail: language.text(.iosDeviceDetail), symbol: "iphone.and.arrow.forward")
+          SettingsRow(language.text(.iosDevices), symbol: "iphone.and.arrow.forward")
+            .accessibilityHint(language.text(.iosDeviceDetail))
         }.accessibilityIdentifier("settings-devices")
         NavigationLink { PrivacyAccountSettings(store: store, showsDone: false) } label: {
-          SettingsRow(language.text(.iosPrivacy), detail: language.text(.iosPrivacyDetail), symbol: "hand.raised")
+          SettingsRow(language.text(.iosPrivacy), symbol: "hand.raised")
+            .accessibilityHint(language.text(.iosPrivacyDetail))
         }.accessibilityIdentifier("settings-privacy")
         NavigationLink { HelpSettings(store: store, close: close) } label: {
-          SettingsRow(language.text(.iosHelp), detail: language.text(.iosHelpDetail), symbol: "questionmark.circle")
+          SettingsRow(language.text(.iosHelp), symbol: "questionmark.circle")
+            .accessibilityHint(language.text(.iosHelpDetail))
         }.accessibilityIdentifier("settings-help")
       }
-    }.listStyle(.insetGrouped)
-      .navigationTitle(language.text(.navSettings)).navigationBarTitleDisplayMode(.large)
+    }.navigationTitle(language.text(.navSettings)).navigationBarTitleDisplayMode(.inline)
       .accessibilityIdentifier("settings-home")
-      .settingsDone()
+      .settingsDone(isRoot: true)
   }
 }
 
@@ -73,9 +96,9 @@ struct SettingsRow: View {
   @Environment(\.dynamicTypeSize) private var typeSize
   @ScaledMetric(relativeTo: .title3) private var symbolWidth = 28.0
   let title: String
-  let detail: String
+  let detail: String?
   let symbol: String
-  init(_ title: String, detail: String, symbol: String) {
+  init(_ title: String, detail: String? = nil, symbol: String) {
     self.title = title; self.detail = detail; self.symbol = symbol
   }
   var body: some View {
@@ -87,10 +110,12 @@ struct SettingsRow: View {
       VStack(alignment: .leading, spacing: 4) {
         Text(title).font(.body).foregroundStyle(.primary)
           .fixedSize(horizontal: false, vertical: true)
-        Text(detail).font(.caption).foregroundStyle(.secondary)
-          .fixedSize(horizontal: false, vertical: true)
+        if let detail {
+          Text(detail).font(.footnote).foregroundStyle(liveReadingAnnotation)
+            .fixedSize(horizontal: false, vertical: true)
+        }
       }
-    }.padding(.vertical, 5).frame(minHeight: 44)
+    }.padding(.vertical, detail == nil ? 0 : 4).frame(minHeight: 44)
       .accessibilityElement(children: .combine)
   }
 }
@@ -101,14 +126,16 @@ struct SettingsScope: View {
   var body: some View {
     Section {
       VStack(alignment: .leading, spacing: 5) {
-        Text(title).font(.subheadline.weight(.medium))
-        Text(detail).font(.footnote).foregroundStyle(.secondary)
-      }.padding(.vertical, 3)
+        Text(title).font(.headline).accessibilityAddTraits(.isHeader)
+        Text(detail).font(.subheadline).foregroundStyle(liveReadingAnnotation)
+      }.padding(.vertical, 3).listRowBackground(Color.clear)
+        .listRowInsets(EdgeInsets(top: 4, leading: 4, bottom: 0, trailing: 4))
     }
   }
 }
 
 struct AISettings: View {
+  @Environment(\.interfaceLanguage) private var language
   @Bindable var store: WorkspaceStore
   var body: some View {
     Form {
@@ -154,11 +181,12 @@ struct AISettings: View {
           SettingsRow("Providers & processing", detail: "Review providers and account-wide consent", symbol: "hand.raised")
         }.accessibilityIdentifier("settings-processing")
       } footer: { Text("Turning processing on permits the disclosed provider to process data. It does not grant access to your whole note library or enable external tools.") }
-    }.navigationTitle("AI & permissions").navigationBarTitleDisplayMode(.inline).settingsDone()
+    }.navigationTitle(language.text(.iosAi)).navigationBarTitleDisplayMode(.inline).settingsDone()
   }
 }
 
 struct CaptureSettings: View {
+  @Environment(\.interfaceLanguage) private var language
   @Bindable var store: WorkspaceStore
   var body: some View {
     Form {
@@ -187,28 +215,34 @@ struct CaptureSettings: View {
           SettingsRow("Replies after saving", detail: "Choose whether new captures request a brief reply", symbol: "bubble.left")
         }
       } footer: { Text("Original audio, transcripts and AI replies remain separate. Opening settings does not request transcription or AI work.") }
-    }.navigationTitle("Capture & voice").navigationBarTitleDisplayMode(.inline).settingsDone()
+    }.navigationTitle(language.text(.iosCapture)).navigationBarTitleDisplayMode(.inline).settingsDone()
       .accessibilityIdentifier("capture-settings")
   }
 }
 
 struct DevicesSyncSettings: View {
+  @Environment(\.interfaceLanguage) private var language
   @Bindable var store: WorkspaceStore
+  var isRoot = false
   var body: some View {
     Form {
       Section {
         NavigationLink { DeviceSettings(store: store) } label: {
-          SettingsRow("Signed-in devices", detail: "Account sessions and recent sign-ins", symbol: "desktopcomputer.and.iphone")
+          SettingsRow("Signed-in devices", detail: "Account sessions and recent sign-ins", symbol: "laptopcomputer.and.iphone")
         }.accessibilityIdentifier("settings-device-sessions")
       } footer: { Text("Signing out another device affects that session. This iPhone stays signed in.") }
       Section {
-        LabeledContent("Notes waiting on this iPhone", value: String(store.pending.count))
-        LabeledContent("Messages waiting on this iPhone", value: String(store.pendingMessages.count))
+        if !store.pending.isEmpty {
+          LabeledContent("Notes waiting", value: store.pending.count.formatted())
+        }
+        if !store.pendingMessages.isEmpty {
+          LabeledContent("Messages waiting", value: store.pendingMessages.count.formatted())
+        }
         Button {
           Task { await store.refresh() }
         } label: {
           HStack(spacing: 10) {
-            if store.refreshing { ProgressView() }
+            if store.refreshing { ProgressView() } else { Image(systemName: "arrow.triangle.2.circlepath") }
             Text(store.refreshing ? "Syncing…" : "Sync now")
           }
         }.disabled(store.refreshing || store.session == nil).accessibilityIdentifier("settings-sync")
@@ -228,12 +262,13 @@ struct DevicesSyncSettings: View {
       } header: { Text("Sync · This iPhone") }
 
       WatchSettings(store: store)
-    }.navigationTitle("Devices & sync").navigationBarTitleDisplayMode(.inline).settingsDone()
+    }.navigationTitle(language.text(.iosDevices)).navigationBarTitleDisplayMode(.inline).settingsDone(isRoot: isRoot)
       .accessibilityIdentifier("devices-sync-settings")
   }
 }
 
 struct HelpSettings: View {
+  @Environment(\.interfaceLanguage) private var language
   @Bindable var store: WorkspaceStore
   var close: () -> Void
   var body: some View {
@@ -263,15 +298,15 @@ struct HelpSettings: View {
         } header: { Text("Getting started") } footer: { Text("Return to the conversation guide. Your records and connections stay in place.") }
       }
       Section("Help") {
-        Link(destination: URL(string: "https://tormie.com/support/")!) { Label("Contact support", systemImage: "questionmark.circle") }
-        Link(destination: URL(string: "https://tormie.com/app-privacy/")!) { Label("Privacy policy", systemImage: "hand.raised") }
+        Link(destination: URL(string: "https://tormie.com/support/")!) { Label(language.text(.prefsContactSupport), systemImage: "questionmark.circle") }
+        Link(destination: URL(string: "https://tormie.com/app-privacy/")!) { Label(language.text(.prefsPrivacyPolicy), systemImage: "hand.raised") }
       }
       Section("About Tormie") {
         LabeledContent("Version", value: version)
         LabeledContent("Service", value: URL(string: store.serverAddress)?.host ?? "Not available")
           .textSelection(.enabled)
       }
-    }.navigationTitle("Help & about").navigationBarTitleDisplayMode(.inline).settingsDone()
+    }.navigationTitle(language.text(.iosHelp)).navigationBarTitleDisplayMode(.inline).settingsDone()
       .task(id: store.connectionOwnerEpoch) {
         guard store.connectionOwnerEpoch != nil, store.config?.capabilities.onboarding == true,
           store.onboarding.progress == nil, !store.onboarding.loading else { return }
@@ -322,7 +357,7 @@ private struct InterfaceLanguagePicker: View {
           self.previous = nil
         }
       }
-    }.navigationTitle(language.text(.languageUi)).navigationBarTitleDisplayMode(.inline)
+    }.workspaceList().navigationTitle(language.text(.languageUi)).navigationBarTitleDisplayMode(.inline)
   }
 
   private func option(_ code: String, _ label: String) -> some View {

@@ -2,6 +2,7 @@ import {translator} from './interface-language.mjs';
 import {noteCopyLength} from './record-text-layer.mjs';
 import {noteLocation} from './note-location.mjs';
 import { normalizeTag } from './record-tags.mjs';
+import { shareProjection, wrapShareRows } from './share-markdown.mjs';
 
 const cursiveFonts = [
   { name: 'Tormie Cursive', asset: '/design/fonts/TormieCursive-Regular.woff2' },
@@ -9,7 +10,7 @@ const cursiveFonts = [
 ];
 const cursiveFamily = '"Tormie Cursive", "Tormie Letter", cursive';
 export const SHARE_STYLES = [
-  { id: 'paper', title: 'Paper', paper: '#fffdf8', ink: '#282d29', accent: '#71796a', leading: 1.55, left: 128, right: 128, top: 140, sizes: [72, 60, 50] },
+  { id: 'paper', title: 'Paper', paper: '#fffdf8', ink: '#282d29', accent: '#64715f', leading: 1.62, left: 108, right: 108, top: 112, sizes: [72, 56, 46] },
   { id: 'editorial', title: 'Book', paper: '#fbf7ed', ink: '#302d29', accent: '#776a56', serif: true, leading: 1.7, left: 140, right: 140, top: 152, sizes: [68, 58, 50], fonts: [{ name: 'Tormie Book', asset: '/design/fonts/TormieBook-Regular.woff2' }], family: '"Tormie Book", "Songti SC", Georgia, serif' },
   { id: 'botanical', title: 'Marker', paper: '#f9fbf3', ink: '#2e3529', accent: '#66744f', marker: '#e5edc9', leading: 1.7 },
   { id: 'midnight', title: 'Night', paper: '#28303b', ink: '#f1efe9', accent: '#abb6c5', serif: true, leading: 1.7, left: 140, right: 140, top: 152, fonts: [{ name: 'Tormie Book', asset: '/design/fonts/TormieBook-Regular.woff2' }], family: '"Tormie Book", "Songti SC", Georgia, serif' },
@@ -41,7 +42,11 @@ export function noteDocument(body, { derived = false, date, assets = [], tags = 
 }
 export function defaultShareStyle(document) {
   if (document.blocks.some(block => block.images?.length)) return 'postcard';
-  return document.kind === 'note' && Array.from(documentText(document)).length <= 180 ? 'editorial' : 'paper';
+  return document.kind === 'note' && visibleLength(document) <= 180 ? 'editorial' : 'paper';
+}
+function visibleLength(document) {
+  return document.blocks.reduce((total, block) =>
+    total + Array.from(shareProjection(block, document.kind === 'note').text).length, 0);
 }
 export function documentText(document) {
   return document.blocks.map(block => (block.author ? block.author + '\n' : '') + block.text).join('\n\n');
@@ -80,7 +85,7 @@ export function shareFooterHeight(options = {}) {
 export function cardSettings(options = {}, document) {
   const style = shareTemplate(options.style, options.font);
   const format = SHARE_FORMATS.find(format => format.id === options.format) || SHARE_FORMATS[0];
-  const length = document ? Array.from(documentText(document)).length : 200;
+  const length = document ? visibleLength(document) : 200;
   const sizes = style.sizes || [64, 56, 48];
   const automaticSize = sizes[length <= 56 ? 0 : length <= 180 ? 1 : 2];
   const fontSize = options.autoSize === false || Number(options.textSize) > 0 ? Math.max(32, Math.min(72, Number(options.textSize) || 48)) : automaticSize;
@@ -101,14 +106,14 @@ function canBreakBetween(before, after) {
 
 export function wrapText(text, width, measure) {
   const units = Array.from(graphemes.segment(text), item => item.segment), lines = [];
-  let offset = 0;
+  let offset = 0, start = 0;
   while (offset < units.length) {
     let end = offset, candidate = '', lastBreak = -1;
     while (end < units.length) {
       const next = units[end];
       if (/^[\r\n]+$/.test(next)) { end++; break; }
       // A trailing space can stay in the source without taking up space on the card.
-      if (candidate && !breakableSpace.test(next) && measure(candidate + next) > width) {
+      if (candidate && !breakableSpace.test(next) && measure(candidate + next, start) > width) {
         if (lastBreak > offset) end = lastBreak;
         // Move the preceding character with closing punctuation to the next line.
         while (end > offset + 1 && (closing.test(units[end] || '') || opening.test(units[end - 1] || ''))) end--;
@@ -120,11 +125,14 @@ export function wrapText(text, width, measure) {
     if (end === offset) end++;
     const raw = units.slice(offset, end).join('');
     lines.push({ raw, text: raw.replace(/[ \t\u3000\r\n]+$/u, '') }); offset = end;
+    start += raw.length;
   }
   if (!lines.length || /[\r\n]$/.test(text)) lines.push({ raw: '', text: '' });
   // Rebalance short Chinese paragraph endings at a valid break that still fits.
+  start = 0;
   for (let i = 1; i < lines.length; i++) {
     const line = lines[i], previous = lines[i - 1];
+    start += previous.raw.length;
     if (i < lines.length - 1 && !/[\r\n]$/u.test(line.raw)) continue;
     const tail = Array.from(graphemes.segment(line.text), item => item.segment);
     if (!/[\p{Script=Han}]/u.test(line.text) || tail.length > 3 || !line.text.trim() || /[\r\n]$/.test(previous.raw)) continue;
@@ -134,7 +142,8 @@ export function wrapText(text, width, measure) {
       const end = prior.length - count;
       if (!canBreakBetween(prior[end - 1], prior[end])) continue;
       const moved = prior.slice(end).join('');
-      if (measure(moved + line.text) > width) break;
+      if (measure(moved + line.text, start - moved.length) > width) break;
+      start -= moved.length;
       previous.raw = prior.slice(0, end).join('');
       previous.text = previous.raw.replace(/[ \t\u3000]+$/u, '');
       line.raw = moved + line.raw;
@@ -207,9 +216,15 @@ function sharePhotoRows(images, options, geometry) {
 }
 
 export function layoutCards(document, options = {}, measure, measureTag) {
-  let geometry = cardSettings(options, document);
-  const measuredBlocks = document.blocks.map(block => document.kind === 'note'
-    ? wrapCardText(block.text, geometry, measure) : wrapText(block.text, geometry.contentWidth, measure));
+  const geometry = cardSettings(options, document);
+  const plainMeasure = value => measure(value, geometry.font);
+  const measuredBlocks = document.blocks.map(block => {
+    const isNote = document.kind === 'note';
+    const { rows } = shareProjection(block, isNote);
+    if (rows) return wrapShareRows(rows, geometry, measure, wrapText);
+    const lines = isNote ? wrapCardText(block.text, geometry, plainMeasure) : wrapText(block.text, geometry.contentWidth, plainMeasure);
+    return lines.map(line => ({ ...line, height: line.text ? geometry.lineHeight : Math.round(geometry.fontSize * .56) }));
+  });
   const pages = [];
   let current, y;
   const fresh = () => { current = { lines: [], labels: [], images: [], tags: [], geometry }; y = geometry.top; };
@@ -234,22 +249,28 @@ export function layoutCards(document, options = {}, measure, measureTag) {
       y += height + row.gap;
     };
     // Lead with one photo row only when its caption can stay on the page.
-    if (rows.length && lines.length && document.kind === 'note' && noteCopyLength(block.text) === 'short') {
-      const available = geometry.bottom - y - lines.length * geometry.lineHeight - labelHeight - photoGap;
+    if (rows.length && lines.length && document.kind === 'note' && noteCopyLength(shareProjection(block, true).text) === 'short') {
+      const captionHeight = lines.reduce((sum, line) => sum + line.height + (line.gap || 0), 0);
+      const available = geometry.bottom - y - captionHeight - labelHeight - photoGap;
       const height = Math.min(rows[0].height, available);
       if (height >= rows[0].height * 0.67) {
         placeRow(rows.shift(), height);
         y += photoGap - 24;
       }
     }
-    if (lines.length && y + labelHeight + geometry.lineHeight > geometry.bottom) nextPage();
+    const required = i => {
+      const line = lines[i], next = lines[i + 1];
+      // Keep a heading with at least one following line, when space permits.
+      return line.height + (line.heading && next ? (next.gap || 0) + next.height : 0);
+    };
+    if (lines.length && y + labelHeight + required(0) > geometry.bottom) nextPage();
     if (labelHeight) { current.labels.push({ text: label, y }); y += labelHeight; }
-    for (const line of lines) {
-      if (y + geometry.lineHeight > geometry.bottom) {
+    for (const [i, line] of lines.entries()) {
+      if (y + (line.gap || 0) + required(i) > geometry.bottom) {
         nextPage();
         if (block.author) { current.labels.push({ text: block.author + ', continued', y }); y += 52; }
-      }
-      current.lines.push({ ...line, block: blockIndex, y, height: geometry.lineHeight }); y += geometry.lineHeight;
+      } else y += line.gap || 0;
+      current.lines.push({ ...line, block: blockIndex, y }); y += line.height;
     }
     if (rows.length && lines.length) y += photoGap;
     for (const row of rows) placeRow(row);

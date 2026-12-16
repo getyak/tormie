@@ -89,7 +89,7 @@ export function configuration(values = environment()) {
       if (manifest.name !== '@deepseek-ai/dsh' || manifest.version !== DSH_VERSION || !statSync(resolved[2]).isDirectory())
         throw new Error();
       accessSync(resolved[2], constants.W_OK | constants.X_OK);
-      dsh = { node: resolved[0], bin: resolved[1], artifact: resolved[2] };
+      dsh = { node: resolved[0], bin: resolved[1], artifact: resolved[2], prewarm: process.platform==='linux' && !/^(0|false)$/i.test(values.TORMIE_DSH_PREWARM||'') };
     } catch {
       throw new Error('Install the pinned DSH SDK and create a writable isolated scratch directory before enabling DSH.');
     }
@@ -107,6 +107,7 @@ export function configuration(values = environment()) {
     directory: resolve(values.TORMIE_DATA_DIR || '.private/data'),
     // Deployments explicitly expose dedicated folders for SQL reference sources.
     sql_source_roots: (values.TORMIE_SQL_SOURCE_ROOTS || '').split(',').map(x => x.trim()).filter(Boolean).map(x => resolve(x)),
+    personal_server: values.TORMIE_PERSONAL_SERVER === '1',
     public_url: values.TORMIE_PUBLIC_URL || null,
     web_url: webURL,
     website_preview_url: websitePreviewURL,

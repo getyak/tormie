@@ -1,0 +1,116 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { beginChatRead, readCachedChat, rememberChatContext, rememberChatRead, rememberChatReceipt } from '../chat-read-cache.mjs';
+
+const path = id => '/messages?conversation_id='+id+'&limit=50';
+function fixture(t) {
+  const directory = mkdtempSync(join(tmpdir(),'tormie-chat-cache-'));
+  t.after(() => rmSync(directory,{recursive:true,force:true}));
+  const owner = {id:randomUUID(),origin:'https://synthetic.invalid'};
+  const store = {directory,data:{owner}}, id = randomUUID();
+  const message = text => ({id:randomUUID(),user_id:owner.id,conversation_id:id,role:'user',status:'complete',text});
+  rememberChatRead(store,'/conversation',{conversation:{id,user_id:owner.id,is_primary:true}});
+  rememberChatRead(store,path(id),{messages:[message('Original')],runs:[{approval:'never replay'}]});
+  return {store,id,owner,message};
+}
+
+test('Main survives restart with the newest receipt and no replayable tool decisions',t=>{
+  const {store,id,message,owner}=fixture(t);
+  const context='/conversations/'+id+'/context';
+  beginChatRead(store,context)({context:{revision:4}});
+  rememberChatContext(store,'privacy',{user_id:owner.id,ai_processing:true});
+  const stale=beginChatRead(store,path(id));
+  const sent=message('Queued locally');
+  rememberChatReceipt(store,sent,{message:sent});
+  rememberChatReceipt(store,sent,{message:sent});
+  stale({messages:[]});
+  const restarted={...store};
+  const main=readCachedChat(restarted,'/conversation');
+  assert.equal(main.revision,4);
+  assert.equal(main.previousAI,true);
+  assert.deepEqual(main.latest.messages.map(m=>m.text),['Original','Queued locally']);
+  assert.equal(main.latest.runs,undefined);
+  const late=beginChatRead(restarted,path(id));
+  beginChatRead(restarted,context)(null,403);
+  late({messages:[sent]});
+  assert.equal(readCachedChat({...store},'/conversation'),null);
+  assert.equal(readCachedChat({...store},path(id)),null);
+});
+
+test('a live owner or service change cannot reuse the previous conversation or an in-flight response',t=>{
+  const {store,id,owner,message}=fixture(t);
+  const late=beginChatRead(store,path(id));
+  rememberChatRead(store,path(id),{messages:[{...message('Wrong owner'),user_id:randomUUID()}]});
+  rememberChatReceipt(store,message('Wrong ID'),{message:message('Wrong ID')});
+  store.data.owner={...owner,id:randomUUID()};
+  assert.equal(readCachedChat(store,'/conversation'),null);
+  store.data.owner={...owner,origin:'https://other.invalid'};
+  assert.equal(readCachedChat(store,path(id)),null);
+  store.data.owner=owner;
+  late({messages:[]});
+  assert.deepEqual(readCachedChat(store,path(id)).messages.map(m=>m.text),['Original']);
+});
+
+test('only complete recent messages fit the byte budget and secondary chats never evict Main',t=>{
+  const {store,id,message}=fixture(t);
+  const messages=Array.from({length:49},()=>message('x'.repeat(8000)));
+  messages.push(message('Newest'));
+  rememberChatRead(store,path(id),{messages});
+  for(let i=0;i<10;i++)rememberChatRead(store,path(randomUUID()),{messages:[]});
+  const latest=readCachedChat({...store},'/conversation').latest;
+  assert.ok(latest.messages.length>1 && latest.messages.length<50);
+  assert.equal(latest.messages.at(-1).text,'Newest');
+  assert.equal(latest.messages[0].text.length,8000);
+  assert.equal(readCachedChat(store,path(id)+'&cursor=unrelated'),null);
+});
+
+test('reply receipts survive restart, stale reads, duplicate polls and incremental reactions',t=>{
+  const {store,id,message}=fixture(t);
+  const q={...message('Question'),sync_tag:'q'.repeat(22)};
+  const a={...message('Committed'),role:'assistant',trigger_message_id:q.id,sync_tag:'a'.repeat(22)};
+  const run={id:randomUUID(),conversation_id:id,message_id:a.id,trigger_message_id:q.id,status:'complete'};
+  const poll=()=>beginChatRead(store,'/runs/'+run.id+'?receipt=1');
+  rememberChatRead(store,path(id),{messages:[q]});
+  const stale=beginChatRead(store,path(id)+'&timeline='+q.sync_tag);
+  poll()({message:a,run});poll()({message:a,run});
+  stale({messages:[]});
+  const latest=()=>readCachedChat({...store},'/conversation').latest.messages;
+  assert.deepEqual(latest().map(m=>m.text),['Question','Committed']);
+  const updated={...a,sync_tag:'b'.repeat(22),reaction_version:1};
+  beginChatRead(store,path(id)+'&timeline='+[q.sync_tag,a.sync_tag].join('.'))({
+    conversation_id:id,timeline:{messages:[q.sync_tag,updated.sync_tag]},messages:[updated]
+  });
+  poll()({message:a,run});
+  assert.deepEqual(latest(),[q,updated]);
+  for (const bad of [{user_id:randomUUID()},{conversation_id:randomUUID()},{role:'user'},{trigger_message_id:randomUUID()},{id:randomUUID()}])
+    poll()({message:{...a,...bad,reaction_version:3},run});
+  assert.deepEqual(latest(),[q,updated]);
+  const revoked=poll();
+  beginChatRead(store,path(id)+'&timeline=0')(null,403);
+  revoked({message:a,run});
+  assert.equal(readCachedChat({...store},'/conversation'),null);
+});
+
+test('Mac run push only caches a confirmed receipt and drops a switched workspace',async t=>{
+ const {handleAccountAPI}=await import('../account-api.mjs');
+ const {Readable}=await import('node:stream');
+ const {store,id,owner,message}=fixture(t);
+ const runID=randomUUID(),prompt=message('Synthetic prompt');
+ rememberChatReceipt(store,prompt,{message:prompt});
+ const result={...message('Confirmed'),role:'assistant',trigger_message_id:prompt.id};
+ const run={id:runID,conversation_id:id,status:'running',trigger_message_id:prompt.id,partial_text:'Partial'};
+ const frames=[{run},{run:{...run,status:'complete',message_id:result.id},message:result}];
+ const account={store,session:{user:owner},epoch:1,current(epoch,target){return target===store&&this.epoch===epoch;},
+   async signedInRequest(path,options){assert.equal(options.events,true);return {stream:Readable.from(frames.map(x=>Buffer.from('data: '+JSON.stringify(x)+'\n\n')))};}};
+ const call=onEvent=>handleAccountAPI({account,store,path:'/runs/'+runID+'/events',epoch:1,onEvent});
+ await assert.rejects(call(()=>account.epoch++),{status:409});
+ const texts=()=>readCachedChat({...store},path(id)).messages.map(m=>m.text);
+ assert.deepEqual(texts(),['Original','Synthetic prompt']);
+ account.epoch=1;
+ await call(()=>{});await call(()=>{});
+ assert.deepEqual(texts(),['Original','Synthetic prompt','Confirmed']);
+});

@@ -5,6 +5,20 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-
 const LAYERS = new Set(['original_text', 'derived_transcript']);
 const PREFIX = '#tormie-source/';
 
+// A streaming fragment may stop anywhere inside an internal link. Keep
+// its label readable until the normal Markdown + evidence checks can bind it.
+// Never modify the saved message or construct a link from incomplete data.
+export function pendingCitationText(text) {
+  const start=text.lastIndexOf('](');
+  if(start<0)return text;
+  const target=text.slice(start+2);
+  if(!PREFIX.startsWith(target)&&!target.startsWith(PREFIX))return text;
+  if(/[)\s]/u.test(target))return text;
+  const label=text.lastIndexOf('[',start);
+  if(label<0||/[\]\n]/u.test(text.slice(label+1,start)))return text;
+  return text.slice(0,label)+text.slice(label+1,start);
+}
+
 export function normalizeCitation(value) {
   if (!value || !UUID.test(value.record_id || '') || !Number.isSafeInteger(value.version) || value.version < 1) return null;
   const coordinate = value.coordinate ?? 'original_text';

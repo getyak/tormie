@@ -1,3 +1,4 @@
+import { collectionTools } from '../packages/knowledge/collection-tools.mjs';
 import { pageTools } from '../packages/knowledge/page-tools.mjs';
 import { fail, validateID } from './store.mjs';
 import { libraryReadScopes, libraryWriteScopes, librarySearchInput, libraryRecallInput, libraryChangeInput, libraryReadInput } from '../packages/knowledge/library-tools.mjs';
@@ -26,6 +27,36 @@ export async function libraryRoute(library, request, response, context) {
   const read = async schema => parse(schema, await data(request, 16000));
   const ownerView = session.kind === 'session';
 
+  if (path === '/library/words' && ['GET','POST'].includes(method)) {
+    sessionOnly(session);
+    const changeToken=()=>new Date().toISOString().slice(0,10)+'/'+library.db.prepare(
+      "SELECT COALESCE(MAX(seq),0) AS seq FROM changes WHERE user_id=? AND entity='record'").get(user).seq;
+    if(method==='GET')return send(200,{change_token:changeToken()});
+    const args=await data(request,16000);
+    requireLive();
+    const result=await library.words.execute(user,args?.term?'tormie_notes_word_cards':'tormie_notes_words',args,{
+      scope:{kind:'library'},budget:32768
+    });
+    requireLive();
+    return send(200,{...result,change_token:changeToken()});
+  }
+  if(path==='/library/collections/settings'&&method==='POST'){
+    sessionOnly(session);
+    const settings=await data(request,1024);
+    requireLive();
+    if(!settings||Object.keys(settings).some(k=>!['mode','automatic'].includes(k)))fail(400,'invalid_collection','Check preferences.');
+    return send(200,library.collections.settings(user,settings));
+  }
+  if(method==='POST'&&path.startsWith('/library/collections/')){
+    const tool=collectionTools.find(item=>path==='/library/collections/'+item.action);
+    if(!tool)fail(404,'not_found','Choose a collection operation.');
+    tool.scopes.forEach(value=>scope(session,value));
+    const input=await data(request,128000);
+    requireLive();
+    if(!ownerView&&!tool.readOnly&&library.collections.settings(user).mode!=='edit')
+      fail(403,'collection_edit_denied','Enable collection editing in Library first.');
+    return send(200,library.collections.execute(user,tool,input,{actor:ownerView?'owner':'api',key:tool.readOnly?undefined:requireKey(key(request))}));
+  }
   if (path === '/library/pages/access') {
     sessionOnly(session);
     if (method==='GET') return send(200,{mode:library.pages.access(user)});

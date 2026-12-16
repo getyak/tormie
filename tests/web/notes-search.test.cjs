@@ -6,10 +6,23 @@ const { join } = require('node:path');
 const sharp = require('sharp');
 const { workspace } = require('./helpers/workspace.cjs');
 
+async function researchTopic(context,user,messages){
+  const conversation={id:randomUUID(),user_id:user.id,agent_id:'tormie',kind:'topic',context_revision:1,is_note_research:true};
+  await context.route('**/api/v1/conversations',route=>{
+    assert.equal(route.request().method(),'POST');
+    assert.equal(route.request().postDataJSON().kind,'topic');
+    return route.fulfill({json:{conversation}});
+  });
+  await context.route('**/api/v1/conversations/'+conversation.id+'/context',route=>route.fulfill({json:{context:{revision:1,sources:[]}}}));
+  await context.route('**/api/v1/messages?*',route=>route.fulfill({json:{conversation,messages}}));
+  return conversation.id;
+}
+
 for (const width of [1440, 390, 375]) {
   test(`Notes filtering preserves the editor, cards and Ask AI at ${width}px`, async t => {
-    const { page, context, records, calls } = await workspace(t, { count: 4, viewport: { width, height: 860 } });
+    const { page, context, records, calls, user, messages } = await workspace(t, { count: 4, viewport: { width, height: 860 } });
     const { noteFilterTerms } = await import('../../apps/web/note-filter-terms.mjs');
+    const topicID=await researchTopic(context,user,messages);
     const conversationID = randomUUID();
     records[0].text = '合成笔记：北京旅行 #Trips/China';
     records[0].tags = ['#Trips/China'];
@@ -21,7 +34,7 @@ for (const width of [1440, 390, 375]) {
     records[3].text = 'Synthetic unrelated note';
     await context.route('**/api/v1/config', route => route.fulfill({ json: {
       auth: { providers: { email: true } },
-      capabilities: { desktop_application: true, shared_workspace: true, ai: true, record_tags: true, conversation_context_management: true, focused_card_discussions: true, shared_agent_conversation: true, note_research_scope: true },
+      capabilities: { desktop_application: true, shared_workspace: true, ai: true, record_tags: true, conversation_context_management: true, focused_card_discussions: true, shared_agent_conversation: true, note_research_scope: true, scoped_note_research_sessions: true },
     } }));
     await context.route('**/api/v1/conversation-agents', route => route.fulfill({ json: { agents: [{ id: 'tormie', name: 'Tormie', location: 'cloud', status: 'online' }] } }));
     await context.route('**/api/v1/record-work?*', route => route.fulfill({ json: { work: [] } }));
@@ -74,6 +87,11 @@ for (const width of [1440, 390, 375]) {
     await prompt.waitFor();
     const firstSent = (await firstQuestion).postDataJSON();
     assert.equal(firstSent.note_research, true);
+    assert.equal(firstSent.conversation_id,topicID);
+    assert.notEqual(topicID,conversationID);
+    assert.equal(firstSent.note_research_session,true);
+    assert.equal(firstSent.allow_reaction,false);
+    assert.equal(await assistant.getByRole('combobox',{name:'Choose responder'}).count(),0);
     assert.match(firstSent.text, /北京旅行/);
     assert.deepEqual(firstSent.note_research_scope, {
       q: '帮我找一下关于北京旅行的笔记', tag: '#Trips/China',
@@ -88,14 +106,17 @@ for (const width of [1440, 390, 375]) {
     await prompt.press('Escape');
     await assistant.waitFor({ state: 'hidden' });
     await page.getByRole('button', { name: 'Ask AI', exact: true }).click();
-    await assistant.getByRole('button', { name: 'Ask about this search' }).waitFor();
+    await prompt.and(page.locator(':enabled')).waitFor();
     assert.equal(await prompt.inputValue(), 'Synthetic existing chat draft.');
-    await prompt.fill('');
+    assert.equal(calls.filter(call=>call.method==='POST'&&call.endpoint==='/messages').length,1);
+    await prompt.fill('What changed since then?');
     const posted = page.waitForRequest(request => request.method() === 'POST' && new URL(request.url()).pathname === '/api/v1/messages');
-    await assistant.getByRole('button', { name: 'Ask about this search' }).click();
+    await assistant.getByRole('button', {name:'Send',exact:true}).click();
     const sent = (await posted).postDataJSON();
     assert.equal(sent.note_research, true);
-    assert.match(sent.text, /北京旅行/);
+    assert.equal(sent.note_research_session,true);
+    assert.equal(sent.conversation_id,topicID);
+    assert.equal(sent.text,'What changed since then?');
     assert.deepEqual(sent.sources, []);
     assert.deepEqual(sent.note_research_scope, {
       q: '帮我找一下关于北京旅行的笔记', tag: '#Trips/China',
@@ -239,7 +260,8 @@ test('Product 10 uses the ordinary note cards for text and media after applying 
 });
 
 test('Product 11 keeps the current Notes range and reading position while analysis is in flight', async t => {
-  const { page, context, records, messages } = await workspace(t, { count: 28 });
+  const { page, context, records, messages, user } = await workspace(t, { count: 28 });
+  const topicID=await researchTopic(context,user,messages);
   const tag = '#Coast', conversationID = randomUUID();
   for (const [index, note] of records.entries()) {
     note.text = `Synthetic coastal review ${index + 1}. ` + 'Keep the original field observation and its conditions readily available. '.repeat(4) + tag;
@@ -250,7 +272,7 @@ test('Product 11 keeps the current Notes range and reading position while analys
   records[2].text = 'Synthetic mountain plan ' + tag;
   await context.route('**/api/v1/config', route => route.fulfill({ json: { auth: { providers: { email: true } }, capabilities: {
     desktop_application: true, shared_workspace: true, record_tags: true, ai: true, conversation_context_management: true,
-    focused_card_discussions: true, shared_agent_conversation: true, note_research_scope: true, verbatim_note_research: true,
+    focused_card_discussions: true, shared_agent_conversation: true, note_research_scope: true, scoped_note_research_sessions: true, verbatim_note_research: true,
   } } }));
   await context.route('**/api/v1/conversation-agents', route => route.fulfill({ json: {
     agents: [{ id: 'tormie', name: 'Tormie', location: 'cloud', status: 'online' }],
@@ -298,7 +320,9 @@ test('Product 11 keeps the current Notes range and reading position while analys
   const prompt = pane.getByRole('textbox', { name: 'Message', exact: true });
   await prompt.waitFor();
   const sent = (await started).postDataJSON();
-  assert.equal(sent.text, 'coastal');
+  assert.match(sent.text,/my notes.*coastal.*source/);
+  assert.equal(sent.conversation_id,topicID);
+  assert.equal(sent.note_research_session,true);
   assert.deepEqual(sent.note_research_scope, { q: 'coastal', tag, sort: 'oldest',
     captured_from: '2026-10-29T16:00:00.000Z', captured_before: '2026-10-30T16:00:00.000Z' });
   const scroller = page.locator('[data-desktop-feed]');
@@ -386,14 +410,20 @@ test('PRODUCT-17 Ask AI reports and cites all 120 matches while Notes has the fi
   return nodes.length===ids.length&&nodes.every((node,index)=>node.dataset.record===ids[index]);
  },shown);
  const sent=page.waitForResponse(response=>response.request().method()==='POST'&&new URL(response.url()).pathname==='/api/v1/messages');
- await page.getByRole('button',{name:'Ask AI',exact:true}).click();
+ await page.locator('[data-ask-options]').click();
+ await page.locator('[data-ask-matches]').click();
  const pane=page.getByRole('dialog',{name:'Ask AI',exact:true});
  const response=await sent;
  assert.equal(response.status(),201,await response.text());
  const delivery=await response.json();
- assert.deepEqual(response.request().postDataJSON().sources,[]);
+ const request=response.request().postDataJSON();
+ assert.deepEqual(request.sources,[]);
+ assert.equal(request.note_research_session,true);
+ assert.notEqual(request.conversation_id,app.store.primaryConversation(owner).id);
+ assert.match(request.text,/my notes.*agent.*source/);
  await pane.getByText('Analyzed 120 of 120 matching notes',{exact:true}).waitFor();
  assert.equal(modelInputs.length,1);
+ assert.match(modelInputs[0].messages[0].content,/Notes research · v1/);
  assert.equal(await cards.count(),20);
  for(const [position,fact] of Object.entries(facts)){
   assert.ok((await pane.locator('[data-account-messages]').innerText()).includes(fact));
@@ -420,6 +450,7 @@ test('Web capture shows recent locations before a remote response and can remove
   await page.locator('[data-record]').first().waitFor({timeout:8000});
   await page.locator('[data-capture-rest]').click();
   await page.getByRole('textbox',{name:'New record',exact:true}).fill('Synthetic location check');
+  await page.locator('#captureForm').getByLabel('More tools',{exact:true}).click();
   await page.getByRole('button',{name:'Add location',exact:true}).click({timeout:5000});
   const panel=page.getByRole('dialog',{name:'Choose a place'});
   const input=panel.locator('input');
@@ -436,4 +467,126 @@ test('Web capture shows recent locations before a remote response and can remove
   await page.getByRole('button',{name:'Change location, 上海书店'}).waitFor({timeout:3000});
   await page.getByRole('button',{name:'Remove location'}).click();
   assert.equal(await page.locator('[data-capture-place]').first().isVisible(),false);
+});
+
+test('Ask Agent starts an isolated investigation in one click and keeps a follow-up draft', {timeout:45000}, async t=>{
+ const {chromium}=require('playwright');
+ const {mkdtemp,rm}=require('node:fs/promises');
+ const {tmpdir}=require('node:os');
+ const [{createPreviewServer,closePreviewServer},{createApplication},{configuration},{grantSyntheticProcessing}]=await Promise.all([
+  import('../../scripts/serve.mjs'),import('../../server/http.mjs'),import('../../server/config.mjs'),import('../helpers/privacy.mjs')
+ ]);
+ const directory=await mkdtemp(join(tmpdir(),'ask-agent-search-'));
+ const config=configuration({TORMIE_DATA_DIR:directory,TORMIE_AI_PROVIDER:'none',TORMIE_DEFAULT_TORMIE_NOTE_ACCESS:'true'});
+ Object.assign(config.ai,{enabled:true,key:'synthetic-key',model:'synthetic',base_url:'https://provider.invalid/v1',timeout_ms:30000});
+
+ let note,finish;
+ const gate=new Promise(resolve=>{finish=resolve;});
+ t.after(()=>finish());
+ const app=createApplication({config,fetchImpl:async(_,init)=>{
+  const messages=JSON.parse(init.body).messages;
+  const seen=messages.filter(m=>m.role==='tool').map(m=>JSON.parse(m.content));
+  const call=(name,args)=>Response.json({choices:[{finish_reason:'tool_calls',message:{content:null,tool_calls:[
+   {id:randomUUID(),type:'function',function:{name,arguments:JSON.stringify(args)}}
+  ]}}]});
+  if(!seen.some(x=>x.result?.items?.some(item=>item.ref?.record_id===note.id)))return call('tormie_notes_search',{query:'收摊'});
+  if(!seen.some(x=>x.tool==='tormie_notes_read'))return call('tormie_notes_read',{record_id:note.id,version:1});
+  await gate;
+  const content='你写过一位**修伞师傅**。每次收摊，他都把一把小红伞挂在门口，留给放学遇到雨的孩子。[市集手记](#tormie-source/'+note.id+'/1/original_text)';
+  return Response.json({choices:[{finish_reason:'stop',message:{content}}]});
+ }});
+ const server=createPreviewServer({application:app});
+ let browser;
+ t.after(async()=>{
+  await browser?.close();server.closeAllConnections();
+  await closePreviewServer(server,app);
+  await rm(directory,{recursive:true,force:true});
+ });
+ await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+ const origin='http://127.0.0.1:'+server.address().port;
+ const owner=app.store.createUser('ask-agent@example.invalid','synthetic-password').id;
+ grantSyntheticProcessing(app,owner);
+ const guide=app.onboarding.get(owner);
+ app.onboarding.save(owner,{expected_version:guide.version,status:'skipped',step:'finish'},randomUUID());
+ note=app.store.createRecord(owner,{text:'市集手记\n修伞师傅每次收摊都把一把小红伞挂在门口，留给放学碰到雨的孩子。'},randomUUID());
+ app.store.createRecord(owner,{text:'今天的观察\n沿河散步，看到卖花人把纸袋叠好。'},randomUUID());
+ app.store.createRecord(owner,{text:'我观察过哪些人？\n上次散步时，路过了市集。'},randomUUID());
+ browser=await chromium.launchPersistentContext(join(directory,'profile'),{viewport:{width:1230,height:820},serviceWorkers:'block'});
+ await browser.addCookies([{name:'tormie_session',value:app.store.issueSession(owner).token,url:origin}]);
+
+ const page=await browser.newPage(),sent=[],errors=[];
+ page.on('pageerror',error=>errors.push(error.message));
+ page.on('request',r=>{if(r.method()==='POST'&&new URL(r.url()).pathname==='/api/v1/messages')sent.push(r.postDataJSON());});
+ page.setDefaultTimeout(8000);
+ const shot=async name=>{if(process.env.ASK_SCREENSHOT)await page.screenshot({animations:'disabled',path:join(process.env.ASK_SCREENSHOT,name+'.png')});};
+ try{
+  await page.goto(origin);
+  const query='我观察过哪些人？';
+  const search=page.getByRole('searchbox',{name:'Search Notes'});
+  const field=page.locator('.desktop-search-field');
+  const ask=field.getByRole('button',{name:'Ask Agent',exact:true});
+  await search.fill('   ');
+  await search.press('Meta+Enter');
+  assert.equal(await ask.isVisible(),false);
+  await search.fill(query);
+  assert.equal(await ask.getAttribute('aria-keyshortcuts'),'Meta+Enter Control+Enter');
+  assert.equal(await ask.locator('kbd').isVisible(),true);
+  await search.press('Enter');
+  await search.dispatchEvent('compositionstart');
+  await search.press('Meta+Enter');
+  await search.dispatchEvent('compositionend');
+  for(const init of [{repeat:true},{isComposing:true},{keyCode:229},{shiftKey:true},{altKey:true},{ctrlKey:true}]){
+   await search.dispatchEvent('keydown',{key:'Enter',metaKey:true,...init});
+  }
+  await field.locator('[data-ask-options]').click();
+  await page.locator('[data-ask-related]').waitFor();
+  await page.keyboard.press('Escape');
+  assert.equal(sent.length,0);
+  for(const width of [320,375,390,1230]){
+   await page.setViewportSize({width,height:820});
+   await page.waitForFunction(()=>document.querySelector('.desktop-search-field input').clientWidth>=48);
+   const box=await field.boundingBox(),button=await field.locator('[data-ask-options]').boundingBox();
+   assert.ok(box.x+box.width<=width&&button.x+button.width<=box.x+box.width);
+  }
+  await ask.click();
+  const pane=page.getByRole('dialog',{name:'Ask Agent',exact:true});
+  const track=pane.locator('[data-note-research]').first();
+  await track.locator('summary').first().filter({hasText:'1 read'}).waitFor();
+  assert.equal(sent.length,1);
+  assert.equal(sent[0].text,query);
+  assert.equal(sent[0].note_research_scope.mode,'question');
+  assert.equal(sent[0].start_note_research,true);
+  assert.notEqual(sent[0].conversation_id,app.store.primaryConversation(owner).id);
+  await pane.getByText(query,{exact:true}).first().waitFor();
+  const input=pane.locator('textarea[name=message]');
+  assert.equal(await input.inputValue(),'');
+  await shot('search');
+  await track.locator('summary').first().click();
+  await shot('trail');
+  await input.fill('这是一条还没发的追问');
+  await pane.getByRole('button',{name:'Back to Notes',exact:true}).click();
+  await search.press('Control+Enter');
+  await page.locator('dialog[aria-label="Ask Agent"][aria-busy=false]').waitFor();
+  await pane.locator('[data-note-research][data-state=active]').first().waitFor();
+  assert.equal(await pane.locator('.message.user').count(),1);
+  assert.equal(sent.length,1);
+  assert.equal(await input.inputValue(),'这是一条还没发的追问');
+  finish();
+  await pane.getByRole('link',{name:'市集手记',exact:true}).first().waitFor();
+  await pane.locator('[data-note-research][data-state=complete]').first().waitFor();
+  assert.equal(await pane.locator('.message.user').count(),1);
+  await shot('answer');
+  await pane.getByRole('button',{name:'Back to Notes',exact:true}).click();
+  await ask.click();
+  await pane.getByRole('link',{name:'市集手记',exact:true}).nth(1).waitFor();
+  assert.equal(sent.length,2);
+  assert.equal(sent[1].text,query);
+  assert.equal(sent[0].conversation_id,sent[1].conversation_id);
+  assert.equal(sent[1].start_note_research,undefined);
+  assert.equal(await input.inputValue(),'这是一条还没发的追问');
+  assert.deepEqual(errors,[]);
+ }catch(e){
+  finish();await shot('failure');
+  console.error('Search diagnostics',errors,sent.length,await page.locator('dialog[open]').innerText({timeout:400}).catch(()=>''));throw e;
+ }
 });

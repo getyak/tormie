@@ -30,6 +30,7 @@ function parser(breaks, linkify = false) {
       const first = inline.children[0]; const match = first.content.match(/^\[([ xX])\]\s+/); if (!match) continue;
       first.content = first.content.slice(match[0].length); item.attrJoin('class', 'task-list-item');
       const box = new state.Token('html_inline', '', 0);
+      box.meta = { checked: match[1] !== ' ' };
       box.content = '<input class="markdown-task" type="checkbox" disabled tabindex="-1" aria-label="' + (match[1] === ' ' ? 'Not completed' : 'Completed') + '"' + (match[1] === ' ' ? '' : ' checked') + '> ';
       inline.children.unshift(box);
     }
@@ -41,6 +42,13 @@ function parser(breaks, linkify = false) {
 }
 const ordinary = parser(false); const authored = parser(true);
 const note = parser(true, true);
+const tooDeep = /^(?:[ \t]*>[ \t]*){20}/m;
+// Canvas consumers need the same structure as the reader, without creating DOM
+// nodes or resolving links, citations or embedded media.
+export function markdownTokens(source, { isNote = false } = {}) {
+  if (tooDeep.test(source)) return [];
+  return (isNote ? note : authored).parse(source, {});
+}
 export function hasSingleLineListItem(source, line, marker) {
   // Source line maps distinguish list markers from numbered lines inside code.
   const tokens = [];
@@ -59,6 +67,6 @@ export function noteMarkdown(text) {
 function render(md, text, sources) {
   const source = String(text || '');
   // Keep pathological nesting visible instead of dropping text at the parser's limit.
-  if (/^(?:[ \t]*>[ \t]*){20}/m.test(source)) return '<pre><code>' + ordinary.utils.escapeHtml(source) + '</code></pre>';
+  if (tooDeep.test(source)) return '<pre><code>' + ordinary.utils.escapeHtml(source) + '</code></pre>';
   return md.render(source, { sources }).trim().replace(/>\n</g, '><');
 }

@@ -54,6 +54,7 @@ struct LocalRecordActions {
 }
 
 struct LiveRecordRow: View {
+  @Environment(\.interfaceLanguage) private var language
   let item: RecordCardItem
   var client: ServiceClient? = nil
   var identity: WorkspaceIdentity? = nil
@@ -209,7 +210,7 @@ struct LiveRecordRow: View {
           attachedWords
           if showsDisclosure {
             Button { setExpansion(!expanded) } label: {
-              Text(expanded ? "Collapse" : "Show More")
+              Text(language.text(expanded ? .iosNotesLess : .iosNotesMore))
                 .font(.caption).foregroundStyle(liveVoiceTint)
                 // The lower inset belongs to the hit target, not another row of padding.
                 .padding(.bottom, 8)

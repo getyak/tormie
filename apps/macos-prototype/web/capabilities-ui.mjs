@@ -122,7 +122,7 @@ function skillChoice(skill, agent, index, isBusy) {
 
 function libraryConnectionName(id, connections) { return list(connections).find(item => item.id === id)?.name || id; }
 
-const cardToolLabel={tormie_notes_search:'Find cards',tormie_notes_read:'Read an original',tormie_notes_on_date:'Find by date',tormie_notes_terms:'Extract literal terms',tormie_notes_related:'Find related cards',tormie_groups_preview:'Preview topic groups',tormie_context_build:'Build sourced context',tormie_collection_save:'Save a reviewed topic'};
+const cardToolLabel={tormie_notes_words:'Count word mentions',tormie_notes_word_cards:'Find notes by word',tormie_notes_word_links:'Find shared words',tormie_notes_search:'Find cards',tormie_notes_read:'Read an original',tormie_notes_on_date:'Find by date',tormie_notes_terms:'Extract literal terms',tormie_notes_related:'Find related cards',tormie_groups_preview:'Preview topic groups',tormie_context_build:'Build sourced context',tormie_collection_save:'Save a reviewed topic'};
 function toolChoices(connection, grant, index, isBusy) {
   const tools = [...list(connection.tools)];
   for (const name of list(grant?.tools)) if (!tools.some(tool => tool.name === name)) tools.push({ name, unavailable: true });

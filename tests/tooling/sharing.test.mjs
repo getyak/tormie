@@ -242,3 +242,70 @@ test('photo-count and text-length combinations keep every selected original and 
     }
   }
 });
+
+test('share cards compose Markdown from visible runs while keeping exact source for copying', () => {
+  const source = [
+    '**Proactivity 一些思考**', '', '把 **重点** 留给 *明天* 和 ~~昨天~~。', '',
+    '## 细节', '> 读 [说明](https://example.invalid/private-path)', '',
+    '- [x] 记录', '- [ ] 再读', '', '![一张照片](https://example.invalid/private-image)',
+    '', '~~~', '**literal**', '~~~', '', '| A | B |', '| --- | --- |', '| 一 | 二 |',
+  ].join('\r\n');
+  const doc = module.noteDocument(source);
+  const pages = module.layoutCards(doc, { style: 'paper' }, text => text.length * 24);
+  const lines = pages.flatMap(page => page.lines);
+  assert.equal(module.documentText(doc), source);
+  assert.equal(lines.map(line => line.raw).join(''), source);
+  assert.equal(lines[0].text, 'Proactivity 一些思考');
+  assert.ok(lines[0].size > lines[2].size && lines[2].size > lines[1].size);
+  assert.match(lines[0].runs[0].font, /700 /);
+  assert.equal(lines[1].text, '把 重点 留给 明天 和 昨天。');
+  assert.deepEqual(lines[1].runs.filter(r => r.bold).map(r => r.text), ['重点']);
+  assert.ok(lines[1].runs.some(r => r.italic && r.text === '明天'));
+  assert.ok(lines[1].runs.some(r => r.strike && r.text === '昨天'));
+  assert.ok(lines[3].quote && lines[3].runs.some(r => r.link && r.text === '说明'));
+  assert.deepEqual(lines.slice(4, 7).map(line => line.text), ['☑ 记录', '☐ 再读', 'Image: 一张照片']);
+  assert.ok(lines[7].code && lines[7].text === '**literal**');
+  assert.ok(lines[8].runs[0].bold && lines[9].text.includes('二'));
+  assert.doesNotMatch(lines.map(line => line.text).join(''), /private-/);
+  assert.equal(pages[0].images.length, 0);
+});
+
+test('Markdown line breaks measure actual styled runs and keep headings off the last line', () => {
+  const source = ('正文\n'.repeat(6) + '\n## 小节\n\n- **地图与山路**' + '👩🏽‍🚀一起散步'.repeat(12) + '\n\n').repeat(5);
+  const measure = (text, font) => [...new Intl.Segmenter().segment(text)].length * (font.includes('700 ') ? 68 : 38);
+  for (const alignment of ['left', 'center', 'right']) {
+    const pages = module.layoutCards(module.noteDocument(source), { format: 'square', textSize: 64, alignment }, measure);
+    assert.ok(pages.length > 1);
+    assert.equal(pages.flatMap(page => page.lines).map(line => line.raw).join(''), source);
+    for (const { lines, geometry } of pages) {
+      assert.ok(!lines.at(-1).heading);
+      for (const line of lines) {
+        assert.equal(line.runs.map(run => run.text).join(''), line.text);
+        assert.equal(line.width, line.runs.reduce((sum, run) => sum + measure(run.text, run.font), 0));
+        assert.ok(line.indent + line.width <= geometry.contentWidth);
+        assert.ok(line.y + line.height <= geometry.bottom);
+        assert.doesNotMatch(line.text, /^[🏽‍🚀]/u);
+      }
+    }
+  }
+});
+
+test('a chat reply keeps its author and inline formatting without promoting bold prose', () => {
+  const doc = module.conversationDocument([{id:'a', role:'assistant', agent_name:'Synthetic', text:'**Ready**\nNext step.'}], new Set(['a']));
+  const [page] = module.layoutCards(doc, {}, text => text.length * 24);
+  assert.equal(page.labels[0].text, 'Synthetic');
+  assert.equal(page.lines[0].text, 'Ready');
+  assert.equal(page.lines[0].size, page.lines[1].size);
+  assert.ok(page.lines[0].runs[0].bold);
+});
+
+test('a Markdown heading preserves loose numbered notes and hidden destinations do not shrink a short card', () => {
+  const doc = module.noteDocument('**题目**\n\n1.\n**观察**\n2.再看一遍\n\n[说明](https://example.invalid/' + 'x'.repeat(300) + ')');
+  const [page] = module.layoutCards(doc, {}, text => text.length * 24);
+  assert.equal(module.defaultShareStyle(doc), 'editorial');
+  assert.equal(page.geometry.fontSize, 72);
+  assert.deepEqual(page.lines.map(line => line.text), ['题目', '1. 观察', '2. 再看一遍', '说明']);
+  assert.equal(page.lines.map(line => line.raw).join(''), doc.blocks[0].text);
+  doc.blocks[0].text = '新内容';
+  assert.equal(module.layoutCards(doc, {}, text => text.length * 24)[0].lines[0].text, '新内容');
+});

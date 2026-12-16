@@ -107,10 +107,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
     private weak var workspaceDragRegion: WindowDragRegion?
     private weak var workspaceSidebarMenuItem: NSMenuItem?
     private weak var refreshNotesMenuItem: NSMenuItem?
+    private weak var pinMenuItem: NSMenuItem?
+    private weak var shortcutPin: NSButton?
     private var notesScrollMonitor: Any?
     private static let sidebarToolbarItem = NSToolbarItem.Identifier("workspace.sidebar")
     private static let searchToolbarItem = NSToolbarItem.Identifier("workspace.search")
     private static let composeToolbarItem = NSToolbarItem.Identifier("workspace.compose")
+    private static let pinToolbarItem = NSToolbarItem.Identifier("writer.pin")
+    private lazy var writingToolbar: NSToolbar = {
+        let toolbar = NSToolbar(identifier: "TormieWriter")
+        toolbar.delegate = self
+        return toolbar
+    }()
     private lazy var workspaceToolbar: NSToolbar = {
         let toolbar = NSToolbar(identifier: "TormieWorkspace")
         toolbar.delegate = self
@@ -156,6 +164,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
     private var keyboardWorkspaceReady = false
 
     private var quickNoteActive = false
+    private var writerReturn: (level: NSWindow.Level, behavior: NSWindow.CollectionBehavior, autosave: String)?
+    private var pendingWriter: ((Bool) -> Void)?
     private var companionFrame: (session: String, original: NSRect, expanded: NSRect)?
     private var companionManuallyResized = false
     private var resolvingCommandW = false
@@ -186,6 +196,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         let available = NSScreen.main?.visibleFrame.size ?? NSSize(width: 1440, height: 900)
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: min(1200, available.width - 80), height: min(820, available.height - 70)), styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
         window.title = "Tormie"
+        window.isReleasedWhenClosed = false
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
         window.isMovableByWindowBackground = true
@@ -215,7 +226,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
             window.styleMask.remove(.fullSizeContentView)
             window.toolbarStyle = .unifiedCompact
             window.titlebarSeparatorStyle = .automatic
-            window.toolbar = workspaceToolbar
+            window.toolbar = quickNoteActive ? writingToolbar : workspaceToolbar
         } else {
             window.toolbar = nil
             window.styleMask.insert(.fullSizeContentView)
@@ -228,7 +239,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
     }
 
     func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        [Self.sidebarToolbarItem, .flexibleSpace, Self.searchToolbarItem, Self.composeToolbarItem]
+        if toolbar === writingToolbar { return [Self.sidebarToolbarItem, .flexibleSpace, Self.pinToolbarItem] }
+        return [Self.sidebarToolbarItem, .flexibleSpace, Self.searchToolbarItem, Self.composeToolbarItem]
     }
 
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
@@ -244,6 +256,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
             (label, symbol, action) = ("Search Notes", "magnifyingglass", #selector(searchWorkspaceNotes))
         case Self.composeToolbarItem:
             (label, symbol, action) = ("New Note", "square.and.pencil", #selector(composeWorkspaceNote))
+        case Self.pinToolbarItem:
+            (label, symbol, action) = ("Keep on top", "pin", #selector(toggleOnTop))
         default:
             return nil
         }
@@ -255,7 +269,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         item.target = self
         item.action = action
         if identifier == Self.sidebarToolbarItem { configureWorkspaceToolbarItem(item) }
+        if identifier == Self.pinToolbarItem { configurePin(item) }
         return item
+    }
+
+    private func configurePin(_ item: NSToolbarItem) {
+        let pinned = window.level == .floating
+        let label = pinned ? "Stop keeping on top" : "Keep on top"
+        item.label = label
+        item.toolTip = label
+        item.image = NSImage(systemSymbolName: pinned ? "pin.fill" : "pin", accessibilityDescription: label)
     }
 
     private func configureWorkspaceToolbarItem(_ item: NSToolbarItem) {
@@ -267,6 +290,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
     }
 
     private func refreshWorkspaceToolbar() {
+        if window.toolbar != nil {
+            let toolbar = quickNoteActive ? writingToolbar : workspaceToolbar
+            if window.toolbar !== toolbar { window.toolbar = toolbar }
+        }
+        pinMenuItem?.state = (capturePanel?.level ?? window.level) == .floating ? .on : .off
+        if let item = window.toolbar?.items.first(where: { $0.itemIdentifier == Self.pinToolbarItem }) {
+            configurePin(item)
+        }
         workspaceSidebarMenuItem?.isEnabled = window.toolbar != nil && window.isKeyWindow && !quickNoteActive
         refreshNotesMenuItem?.isEnabled = workspaceSidebarMenuItem?.isEnabled == true
         if let item = window.toolbar?.items.first(where: { $0.itemIdentifier == Self.sidebarToolbarItem }) {
@@ -338,7 +369,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         addShortcutItem(.voice, to: windowMenu)
         windowMenu.addItem(withTitle: "Expand workspace", action: #selector(expandWorkspace), keyEquivalent: "")
         windowMenu.addItem(withTitle: "Medium window", action: #selector(mediumWindow), keyEquivalent: "")
-        windowMenu.addItem(withTitle: "Keep on top", action: #selector(toggleOnTop), keyEquivalent: "")
+        pinMenuItem = windowMenu.addItem(withTitle: "Keep on top", action: #selector(toggleOnTop), keyEquivalent: "")
         windowMenu.addItem(.separator())
         let closeOrMinimize = windowMenu.addItem(withTitle: "Close or Minimize", action: #selector(handleCommandW(_:)), keyEquivalent: "w")
         closeOrMinimize.target = self
@@ -487,6 +518,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         panel.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
         panel.delegate = self
         capturePanel = panel; captureHost = host
+        let accessory = NSTitlebarAccessoryViewController()
+        accessory.layoutAttribute = .right
+        let pin = NSButton(image: NSImage(systemSymbolName: "pin", accessibilityDescription: "Keep on top")!, target: self, action: #selector(toggleOnTop))
+        pin.isBordered = false
+        pin.toolTip = "Keep on top"
+        pin.frame = NSRect(x: 0, y: 0, width: 36, height: 24)
+        accessory.view = pin
+        panel.addTitlebarAccessoryViewController(accessory)
+        shortcutPin = pin
         webView.isHidden = true
         webView.removeFromSuperview()
         panel.contentView?.addSubview(webView)
@@ -506,7 +546,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
     private func dismissShortcutCapture() {
         guard let panel = capturePanel, let host = captureHost else { return }
         let front = returnApp
-        capturePanel = nil; captureHost = nil; returnApp = nil
+        capturePanel = nil; captureHost = nil; returnApp = nil; shortcutPin = nil
+        refreshWorkspaceToolbar()
         webView.removeFromSuperview()
         webView.frame = host.bounds
         host.addSubview(webView, positioned: .below, relativeTo: workspaceDragRegion)
@@ -524,6 +565,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
     }
 
     func windowShouldClose(_ sender: NSWindow) -> Bool {
+        if sender === window, webView.microphoneCaptureState != .none || webView.cameraCaptureState != .none {
+            let alert = NSAlert()
+            alert.messageText = "Finish or cancel recording before closing this window."
+            alert.beginSheetModal(for: sender)
+            return false
+        }
         guard sender === capturePanel else { return true }
         sendKeyboardEvent("tormie-close-shortcut-capture")
         return false
@@ -551,9 +598,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
-        guard let window, window.isMiniaturized,
-              !sender.windows.contains(where: { $0.isVisible && !$0.isMiniaturized }) else { return true }
-        window.deminiaturize(nil)
+        guard let window, capturePanel == nil, !window.isVisible || window.isMiniaturized else { return true }
+        if window.isMiniaturized {
+            guard !sender.windows.contains(where: { $0.isVisible && !$0.isMiniaturized }) else { return true }
+            window.deminiaturize(nil)
+        }
         window.makeKeyAndOrderFront(nil)
         return false
     }
@@ -609,7 +658,35 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
     }
     @objc func expandWorkspace() { setWindowMode("expand", focus: true) }
     @objc func mediumWindow() { setWindowMode("medium", focus: true) }
-    @objc func toggleOnTop() { setWindowMode("pin", focus: false) }
+    @objc func toggleOnTop() {
+        guard let panel = capturePanel else { setWindowMode("pin", focus: false); return }
+        let pinned = panel.level != .floating
+        panel.hidesOnDeactivate = !pinned
+        panel.level = pinned ? .floating : .normal
+        panel.collectionBehavior = pinned ? Self.floatingBehavior : [.moveToActiveSpace, .fullScreenAuxiliary]
+        let label = pinned ? "Stop keeping on top" : "Keep on top"
+        shortcutPin?.toolTip = label
+        shortcutPin?.image = NSImage(systemSymbolName: pinned ? "pin.fill" : "pin", accessibilityDescription: label)
+        refreshWorkspaceToolbar()
+    }
+
+    private static let floatingBehavior: NSWindow.CollectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .canJoinAllApplications]
+
+    func windowDidExitFullScreen(_ notification: Notification) {
+        guard notification.object as? NSWindow === window else { return }
+        finishWriterTransition(true)
+    }
+
+    func windowDidFailToExitFullScreen(_ window: NSWindow) {
+        guard window === self.window else { return }
+        finishWriterTransition(false)
+    }
+
+    private func finishWriterTransition(_ ready: Bool) {
+        let present = pendingWriter
+        pendingWriter = nil
+        present?(ready)
+    }
 
     // Only borrow space on the current display, leaving other windows untouched.
     private func freeCompanionSpace(_ strip: NSRect) -> Bool {
@@ -672,14 +749,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
     }
 
     func setWindowMode(_ action: String, focus: Bool) {
+        guard capturePanel == nil else { return }
+        let enteringWriter = action == "floatWriter"
+        let compact = enteringWriter || action == "quick"
         if action != "pin" { companionFrame = nil }
-        if action == "pin" { window.level = window.level == .floating ? .normal : .floating }
+        if action == "pin" {
+            window.level = window.level == .floating ? .normal : .floating
+            if let saved = writerReturn {
+                window.collectionBehavior = window.level == .floating ? Self.floatingBehavior : saved.behavior
+            }
+            refreshWorkspaceToolbar()
+        }
         else {
             let screen = window.screen?.visibleFrame ?? NSScreen.main!.visibleFrame
             var target: NSRect
-            if action == "quick" {
+            if compact {
                 if !quickNoteActive { regularFrame = window.frame }
-                target = NSRect(x: window.frame.maxX - 420, y: window.frame.maxY - 340, width: 420, height: 340)
+                if enteringWriter {
+                    if writerReturn == nil {
+                        writerReturn = (window.level, window.collectionBehavior, window.frameAutosaveName)
+                        // Keep the last full workspace frame if the app quits in the small window.
+                        window.setFrameAutosaveName("")
+                    }
+                    window.level = .floating
+                    window.collectionBehavior = Self.floatingBehavior
+                    target = NSRect(x: screen.maxX - 436, y: screen.maxY - 320, width: 420, height: 308)
+                } else {
+                    target = NSRect(x: window.frame.maxX - 420, y: window.frame.maxY - 340, width: 420, height: 340)
+                }
             } else if action == "medium" {
                 if !quickNoteActive { regularFrame = window.frame }
                 target = NSRect(x: window.frame.midX - 410, y: window.frame.maxY - min(760, screen.height), width: 820, height: min(760, screen.height))
@@ -690,13 +787,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
             target.origin.x = min(max(target.minX, screen.minX), screen.maxX - target.width)
             target.origin.y = min(max(target.minY, screen.minY), screen.maxY - target.height)
             // Let Notes remember the full-width reading position before Quick Note reflows it.
-            if action == "quick" && !quickNoteActive {
+            if compact && !quickNoteActive {
                 quickNoteActive = true
                 refreshWorkspaceToolbar()
                 reportWindow(force: true)
             }
+            if !compact, let saved = writerReturn {
+                window.level = saved.level
+                window.collectionBehavior = saved.behavior
+            }
             window.setFrame(target, display: true, animate: !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
-            quickNoteActive = action == "quick"
+            if !compact, let saved = writerReturn {
+                writerReturn = nil
+                if !saved.autosave.isEmpty { window.setFrameAutosaveName(saved.autosave) }
+            }
+            quickNoteActive = compact
             refreshWorkspaceToolbar()
             if quickNoteActive && focus {
                 window.makeKeyAndOrderFront(nil)
@@ -882,6 +987,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
                   let generation = body["generation"] as? Int, generation >= 0 else { return }
             if workspaceKey != key || workspaceGeneration != generation {
                 dismissShortcutCapture()
+                pendingWriter = nil
+                if writerReturn != nil { setWindowMode("expand", focus: false) }
                 keyboardWorkspaceReady = false
                 shortcuts.editing = false
                 setWorkspaceToolbar(enabled: false)
@@ -1113,6 +1220,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
                 self.workspaceServices.cancelReminder(reminder,workspace:key); respond(["ok":true])
             } else if kind == "openExternal", let value=body["url"] as? String, let url=URL(string:value), url.scheme == "https", url.user == nil, url.password == nil {
                 NSWorkspace.shared.open(url); respond(["ok":true])
+            } else if kind == "window", sender === self.webView, body["action"] as? String == "floatWriter" {
+                guard owner.isReady, self.capturePanel == nil, !self.quickNoteActive, self.pendingWriter == nil else {
+                    respond(["ok": false]); return
+                }
+                let present = { [weak self] (ready: Bool) in
+                    guard let self, ready, isCurrent(), self.capturePanel == nil else { respond(["cancelled": true]); return }
+                    self.setWindowMode("floatWriter", focus: true)
+                    respond(["ok": true, "compact": self.isCompact, "pinned": self.window.level == .floating])
+                }
+                if self.window.styleMask.contains(.fullScreen) {
+                    self.pendingWriter = present
+                    self.window.toggleFullScreen(nil)
+                } else { present(true) }
             } else if kind == "window", sender === self.webView, let action = body["action"] as? String, ["quick", "expand", "pin"].contains(action) {
                 self.setWindowMode(action, focus: action != "pin")
                 respond(["ok": true, "compact": self.isCompact, "pinned": self.window.level == .floating])
@@ -1279,7 +1399,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         return .terminateNow
         #endif
     }
-    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { capturePanel == nil }
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
     func applicationWillTerminate(_ notification: Notification) { if let notesScrollMonitor { NSEvent.removeMonitor(notesScrollMonitor) }; authentication?.cancel(); activeShareSave?.cancel(nil); activeShare?.cancel(); activePicker?.cancel(nil); recordWindows.closeAll(); helper?.terminate() }
 }
 
