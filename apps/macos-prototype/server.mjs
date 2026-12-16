@@ -629,6 +629,9 @@ async function execute(run, ownerStore) {
       }
       if (event.type === 'agent_settled') {
         if (!accepted) { accepted = true; } // The settled event itself follows an admitted run.
+        // Shutdown interrupts the process. Its late abort is not a user
+        // cancellation and must not discard an undispatched review.
+        if (run.status === 'interrupted') { finish(error('The Mac stopped before the reply was confirmed.')); return; }
         if (run.status === 'cancel_requested' || lastMessage?.stopReason === 'aborted') { run.status = 'cancelled'; finish(); }
         else if (!lastMessage || lastMessage.stopReason === 'error' || !(stageReply?stagedText:run.text).trim()) finish(error(run.contextError||localModelFailure(harnessName(agent.kind),lastMessage?.errorMessage)));
         else finish();

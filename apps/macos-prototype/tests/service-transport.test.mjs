@@ -61,3 +61,21 @@ test('only a stalled authenticated privacy read uses a fresh socket and a denial
  await serviceRequest(origin,'privacy',{...options,method:'POST',body:{synthetic:true}});
  assert.equal(writes,1);
 });
+
+test('a stalled remote authorization check can use a fresh socket but dispatch never races',async t=>{
+ let checks=0,calls=0;
+ const server=http.createServer((req,res)=>{
+  req.resume();
+  if(req.url.endsWith('/check')){if(++checks===1)return;res.end('{"valid":true}');return;}
+  calls++;setTimeout(()=>res.end('{}'),900);
+ });
+ await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+ t.after(()=>{server.closeAllConnections();server.close()});
+ const origin='http://127.0.0.1:'+server.address().port;
+ const options={method:'POST',owner:'test',token:'test',body:{lease_id:'lease',runtime_id:'runtime'},signal:AbortSignal.timeout(6000)};
+ const prefix='agent-hosts/a1/chats/b2/tools/';
+ assert.equal((await serviceRequest(origin,prefix+'check',options)).valid,true);
+ assert.equal(checks,2);
+ await serviceRequest(origin,prefix+'call',options);
+ assert.equal(calls,1);
+});

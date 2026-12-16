@@ -1420,6 +1420,9 @@ export class RunService {
             metrics.reduced_history_bytes_before=before;
             metrics.reduced_history_bytes_after=after;
           },
+          currentRequest:row.kind==='conversation' && input.page_access && !input.note_research && !goal && !images.parts.length
+            ? this.store.db.prepare("SELECT text FROM messages WHERE user_id=? AND conversation_id=? AND id=? AND role='user' AND status='complete'")
+              .get(row.user_id,row.conversation_id,input.message_id)?.text : undefined,
           compactUser:!!session && !goal && !input.note_research && !images.parts.length && route?.model==='gpt-6.2-sol',
           skills,plans:!!session,timeZone:input.dsh_timezone || (input.workspace_selection && this.workspace?.current(row.user_id,input.agent_id,{paths:[],metadataOnly:true})?.settings?.timezone) || 'UTC',
           onTodos:todos=>{

@@ -16,7 +16,7 @@ import {StreamableHTTPServerTransport} from '@modelcontextprotocol/sdk/server/st
 import {Fault} from './store.mjs';
 import {DSH_VERSION} from './config.mjs';
 import {dshLinuxCommand, dshLinuxRelay, dshLinuxRelayPort} from './dsh-linux.mjs';
-import {dshUserPrompt,compactDshTurns,checkpointUserTurns} from './dsh-prompt.mjs';
+import {dshUserPrompt,compactDshTurns,checkpointUserTurns,separateCurrentRequest} from './dsh-prompt.mjs';
 import {tormieProfile} from './dsh-profile.mjs';
 import {MAX_REQUEST_BYTES} from './model-transport.mjs';
 
@@ -254,7 +254,8 @@ export async function runDsh({runtime, context, model, tools, invoke, authorize,
           else messages.unshift({role:'user',content:[reminder]});
         }
       }
-      const rendered=profile.compactUser && !summary ? compactDshTurns(messages) : messages;
+      const turns=summary?messages:separateCurrentRequest(messages,context,profile.currentRequest);
+      const rendered=profile.compactUser && !summary ? compactDshTurns(turns) : turns;
       const outbound={model,messages:rendered,system,tools:definitions,thinking,tool_choice,stream:true,max_tokens:summary?summaryTokens:maxTokens};
       authorize();
       const pending=dispatch(outbound,signal,summary);

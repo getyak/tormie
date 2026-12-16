@@ -42,17 +42,19 @@ export function serviceOrigin(value) {
 }
 
 export function serviceRequest(origin,path,options={}){
-  // The owner check is on the critical path. A stalled reused connection
-  // must not stall a foreground send. Only this bodyless, idempotent read
-  // may race a fresh socket. Reject on denial and abort the losing read.
-  if(path!=='privacy' || (options.method??'GET')!=='GET' || options.body!==undefined ||
-      !options.owner || !options.token)return requestOnce(origin,path,options);
+  // Race a stalled socket only for these idempotent authorization checks.
+  // The lease check uses POST but cannot dispatch tools. Never race /call.
+  const privacy=path==='privacy'&&(options.method??'GET')==='GET'&&options.body===undefined;
+  const lease=options.method==='POST'&&/^agent-hosts\/[0-9a-f-]+\/chats\/[0-9a-f-]+\/tools\/check$/.test(path)
+    && typeof options.body?.lease_id==='string'&&typeof options.body?.runtime_id==='string'
+    && Object.keys(options.body).length===2;
+  if(!(privacy||lease)||!options.owner||!options.token)return requestOnce(origin,path,options);
   const stop=new AbortController();
   const signal=options.signal?AbortSignal.any([options.signal,stop.signal]):stop.signal;
   const read=fresh=>requestOnce(origin,path,{...options,signal},fresh);
   let timer;
   const backup=new Promise((resolve,reject)=>{
-    timer=setTimeout(()=>read(true).then(resolve,reject),1250);
+    timer=setTimeout(()=>read(true).then(resolve,reject),lease?650:1250);
   });
   return Promise.race([read(false),backup]).finally(()=>{clearTimeout(timer);stop.abort();});
 }
