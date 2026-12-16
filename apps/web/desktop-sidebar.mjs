@@ -15,7 +15,7 @@ export function createSidebarLayout({ getIdentity = () => null, defaultWidth = D
     }
   } catch { /* Geometry remains usable when storage is unavailable. */ }
   let shell, sidebar, separator, scrim, win, observer, listeners = [];
-  let mode, attachedOwner, peek = false, open = false, drag, enterTimer, leaveTimer, leaveDeadline, trigger, triggerOwner;
+  let mode, attachedOwner, peek = false, open = false, drag, leaveTimer, leaveDeadline, trigger, triggerOwner;
   const covered = new Map();
   const identity = () => JSON.stringify(getIdentity());
   const persist = () => {
@@ -23,7 +23,7 @@ export function createSidebarLayout({ getIdentity = () => null, defaultWidth = D
     if (sidebarPreferences) return sidebarPreferences.save({geometry});
     try { localStorage.setItem(STORAGE_KEY, JSON.stringify(geometry)); } catch { /* Device preference is optional. */ }
   };
-  const clearTimers = () => { clearTimeout(enterTimer); clearTimeout(leaveTimer); enterTimer = leaveTimer = leaveDeadline = undefined; };
+  const cancelLeave = () => { clearTimeout(leaveTimer); leaveTimer = leaveDeadline = undefined; };
   // Temporarily growing the window for a discussion must not also open navigation.
   let drawerHeld = false;
   function holdDrawer(value) {
@@ -111,19 +111,19 @@ export function createSidebarLayout({ getIdentity = () => null, defaultWidth = D
   function syncMode() {
     if (!shell) return;
     const next = getMode();
-    if (next !== mode) { clearTimers(); peek = open = false; settle(); mode = next; }
+    if (next !== mode) { cancelLeave(); peek = open = false; settle(); mode = next; }
     paint();
   }
-  function dismiss() { clearTimers(); peek = open = false; settle(); paint(); }
+  function dismiss() { cancelLeave(); peek = open = false; settle(); paint(); }
   function revealRail() {
     if (mode !== 'desktop' || !collapsed || drag || peek) return;
-    clearTimers(); peek = true; paint();
+    cancelLeave(); peek = true; paint();
   }
-  function reset() { clearTimers(); peek = open = false; trigger = triggerOwner = undefined; settle(); paint(false); }
+  function reset() { cancelLeave(); peek = open = false; trigger = triggerOwner = undefined; settle(); paint(false); }
   function toggle() {
     if (!shell) return;
     syncMode(); if (mode === 'hidden') return;
-    clearTimers(); settle(); peek = false;
+    cancelLeave(); settle(); peek = false;
     if (mode === 'drawer') {
       if (!open) {
         const control = toggleControl();
@@ -136,17 +136,9 @@ export function createSidebarLayout({ getIdentity = () => null, defaultWidth = D
     else { collapsed = !collapsed; persist(); paint(); }
   }
   const compactControl = target => target?.closest?.('.sidebar-more,.sidebar-bottom,.desktop-app-titlebar');
-  function enter(event) {
-    clearTimeout(leaveTimer); leaveTimer = leaveDeadline = undefined;
-    const target=event&&Number.isFinite(event.clientX)?shell.ownerDocument.elementFromPoint(event.clientX,event.clientY):event?.target;
-    if(compactControl(target)||sidebar.querySelector('.sidebar-more[open]')){clearTimeout(enterTimer);enterTimer=undefined;return;}
-    if (mode !== 'desktop' || !collapsed || drag || peek || enterTimer) return;
-    const owner = identity();
-    enterTimer = setTimeout(() => { enterTimer = undefined; if (owner === identity() && mode === 'desktop' && collapsed && !drag) { peek = true; paint(); } }, 140);
-  }
-  function leave() { scheduleLeave(220); }
+  function leave() { if (peek) scheduleLeave(220); }
   function scheduleLeave(delay) {
-    clearTimeout(enterTimer); enterTimer = undefined; clearTimeout(leaveTimer);
+    clearTimeout(leaveTimer);
     const owner = identity();
     leaveDeadline = win.performance.now() + delay;
     leaveTimer = setTimeout(() => {
@@ -154,11 +146,11 @@ export function createSidebarLayout({ getIdentity = () => null, defaultWidth = D
       if (owner === identity() && !sidebar.matches(':hover') && !sidebar.contains(shell.ownerDocument.activeElement)) { peek = false; paint(); }
     }, delay);
   }
-  function focusIn(event) { if(compactControl(event?.target)){clearTimers();return;} if (mode === 'desktop' && collapsed && !drag && event?.target?.matches(':focus-visible')) { clearTimers(); peek = true; paint(); } }
+  function focusIn(event) { if(compactControl(event?.target)){cancelLeave();return;} if (mode === 'desktop' && collapsed && !drag && event?.target?.matches(':focus-visible')) { cancelLeave(); peek = true; paint(); } }
   function pointerDown(event) {
     if (event.button !== 0 || event.isPrimary === false || mode !== 'desktop' || drag) return;
     // Prevent the separator from stealing the editor's focus or native selection.
-    event.preventDefault(); clearTimers(); peek = false;
+    event.preventDefault(); cancelLeave(); peek = false;
     const body = shell.ownerDocument.body;
     drag = { owner: identity(), pointerId: event.pointerId, startX: event.clientX, startWidth: collapsed ? RAIL_WIDTH : width,
       geometry: { width, collapsed }, userSelect: body.style.userSelect, webkitUserSelect: body.style.webkitUserSelect, cursor: body.style.cursor };
@@ -176,7 +168,7 @@ export function createSidebarLayout({ getIdentity = () => null, defaultWidth = D
   function pointerCancel(event) { if (drag && event.pointerId === drag.pointerId) settle(); }
   function resizeKey(event) {
     if (mode !== 'desktop' || !['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
-    event.preventDefault(); clearTimers(); settle(); peek = false;
+    event.preventDefault(); cancelLeave(); settle(); peek = false;
     if (event.key === 'Home') collapsed = true;
     else if (event.key === 'End') { width = MAX_WIDTH; collapsed = false; }
     else if (collapsed) { if (event.key === 'ArrowRight') collapsed = false; }
@@ -207,7 +199,7 @@ export function createSidebarLayout({ getIdentity = () => null, defaultWidth = D
   }
   function on(target, name, listener) { target.addEventListener(name, listener); listeners.push(() => target.removeEventListener(name, listener)); }
   function detach() {
-    clearTimers(); settle(); observer?.disconnect(); observer = undefined;
+    cancelLeave(); settle(); observer?.disconnect(); observer = undefined;
     for (const remove of listeners) remove(); listeners = [];
   }
   function attach(nextShell) {
@@ -233,10 +225,9 @@ export function createSidebarLayout({ getIdentity = () => null, defaultWidth = D
     attachedOwner = owner;
     on(separator, 'pointerdown', pointerDown); on(separator, 'pointermove', pointerMove); on(separator, 'pointerup', pointerUp);
     on(separator, 'pointercancel', pointerCancel); on(separator, 'lostpointercapture', pointerCancel); on(separator, 'keydown', resizeKey);
-    on(sidebar, 'pointerenter', enter); on(sidebar, 'pointerleave', leave); on(sidebar, 'focusin', focusIn); on(sidebar, 'focusout', leave);
-    // Pointer focus must not move the pressed rail control before its click.
-    on(sidebar, 'pointerdown', clearTimers);
-    on(sidebar, 'pointermove', event=>{if(compactControl(event.target)){clearTimeout(enterTimer);enterTimer=undefined;}});
+    // Hover can keep an explicitly opened preview visible, never open it.
+    on(sidebar, 'pointerenter', cancelLeave); on(sidebar, 'pointerleave', leave); on(sidebar, 'focusin', focusIn); on(sidebar, 'focusout', leave);
+    on(sidebar, 'pointerdown', cancelLeave);
     on(scrim, 'click', dismiss); on(win, 'resize', syncMode); on(win, 'blur', dismiss); on(shell.ownerDocument, 'keydown', escape); on(shell.ownerDocument, 'keydown', drawerTab);
     observer = new MutationObserver(syncMode); observer.observe(shell, { attributes: true, attributeFilter: ['class'] });
     paint();

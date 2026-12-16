@@ -1,3 +1,4 @@
+import {localArchive} from './helpers/local-archive.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -24,9 +25,9 @@ test('real helper card endpoints preserve exact sources, pin all paging, safe sh
   return app.handle(req,res);
  });await new Promise(r=>service.listen(0,'127.0.0.1',r));
  const user=app.store.createUser('synthetic-card@example.test','synthetic-pass');const record=app.store.createRecord(user.id,{text:'  Shared original #books\n',meta:{source:'synthetic-test'}},'shared-create');app.store.updateRecord(user.id,record.id,{text:'Shared latest #books',expected_version:1},'shared-edit');
- const local=new LocalStore(join(directory,'data'),{seed:false});local.data.records=Array.from({length:145},(_,i)=>({id:randomUUID(),text:'Synthetic card '+i+' #books',version:1,versions:[],synthetic:true,createdAt:new Date(2000000000000-i*1000).toISOString()}));local.data.records.at(-1).tags=['#Travel Notes/Tormie'];local.data.records[0].text+=' #ImportedOnly';local.data.records[0].tags=['#books'];local.data.records[0].meta={source:'flomo'};local.save();const first=local.data.records[0],last=local.data.records.at(-1);
+ const local=new LocalStore(join(directory,'data'));local.data.records=Array.from({length:145},(_,i)=>({id:randomUUID(),text:'Synthetic card '+i+' #books',version:1,versions:[],synthetic:true,createdAt:new Date(2000000000000-i*1000).toISOString()}));local.data.records.at(-1).tags=['#Travel Notes/Tormie'];local.data.records[0].text+=' #ImportedOnly';local.data.records[0].tags=['#books'];local.data.records[0].meta={source:'flomo'};local.save();const first=local.data.records[0],last=local.data.records.at(-1);
  const fake=join(directory,'pi'),vault=join(directory,'vault');for(const [name,path] of [['fake-pi.mjs',fake],['fixture-vault.mjs',vault]]){copyFileSync(new URL('./'+name,import.meta.url),path);chmodSync(path,0o700);}
- const child=spawn(process.execPath,['apps/macos-prototype/server.mjs'],{env:{...process.env,PORT:'0',TORMIE_START_DEMO:'1',TORMIE_PROTO_DATA:join(directory,'data'),TORMIE_PI_BIN:fake,TORMIE_KEYCHAIN_HELPER:vault,TORMIE_FIXTURE_VAULT:join(directory,'vault.json'),TORMIE_SERVICE_URL:'http://127.0.0.1:'+service.address().port},stdio:['ignore','pipe','pipe']});
+ const child=spawn(process.execPath,['apps/macos-prototype/server.mjs'],{env:{...process.env,PORT:'0',TORMIE_PROTO_DATA:localArchive(join(directory,'data')),TORMIE_PI_BIN:fake,TORMIE_KEYCHAIN_HELPER:vault,TORMIE_FIXTURE_VAULT:join(directory,'vault.json'),TORMIE_SERVICE_URL:'http://127.0.0.1:'+service.address().port},stdio:['ignore','pipe','pipe']});
  t.after(async()=>{child.kill('SIGTERM');await Promise.race([once(child,'exit'),pause(4500)]);service.closeAllConnections();await new Promise(r=>service.close(r));await app.close();rmSync(directory,{recursive:true,force:true});});
  const ready=await new Promise((resolve,reject)=>{let out='';child.stdout.on('data',bytes=>{out+=bytes;for(const line of out.split('\n'))try{const value=JSON.parse(line);if(value.ready)resolve(value);}catch{}});child.once('error',reject);});
  const home=await fetch(ready.url),cookie=home.headers.get('set-cookie').split(';')[0];let account;

@@ -286,6 +286,7 @@ html.native .web-conversations-page[data-desktop-notes-search] { visibility: hid
   color: var(--mac-ink);
 }
 :root [data-workspace-navigation="host"] [data-chat-page] .conversation-directory[open] {
+  @media (prefers-reduced-motion: no-preference) { animation: mac-chat-rise 180ms ease-out; }
   border-color: var(--mac-line);
   border-radius: 16px;
   background: var(--mac-paper);
@@ -525,14 +526,14 @@ html.native .web-conversations-page[data-desktop-notes-search] { visibility: hid
 .journal-login .auth-email-disclosure[open] summary svg:last-child { transform: rotate(180deg); }
 .journal-login .auth-field { min-width: 0; }
 .journal-login .auth-switch { font-size: 14px; }
-.journal-login .demo-entry {
+.journal-login .archive-entry {
   margin: 30px auto 0;
   min-height: 36px;
   font-size: 13px;
   font-weight: 500;
   color: #456a56;
 }
-.journal-login .demo-entry:hover { text-decoration: underline; text-underline-offset: 4px; }
+.journal-login .archive-entry:hover { text-decoration: underline; text-underline-offset: 4px; }
 .journal-login :is(.auth-provider, summary):hover:not(:disabled) { filter: brightness(.96); }
 .journal-login .apple:hover:not(:disabled) { background: #304338; }
 
@@ -591,7 +592,7 @@ html.native .web-conversations-page[data-desktop-notes-search] { visibility: hid
   .login-panel:has(details[open]) { padding-block: 14px; }
   .journal-login:has(details[open]) .sign-in-message { display: none; }
   .journal-login:has(details[open]) :is(.auth-entrances, #sign-in-form) { gap: 8px; }
-  .journal-login:has(details[open]) .demo-entry { margin-top: 6px; }
+  .journal-login:has(details[open]) .archive-entry { margin-top: 6px; }
 }
 @media (max-width: 680px), (max-aspect-ratio: 1/1) {
   .journal-login { display: block; overflow: auto; padding-inline: 12px; }
@@ -599,7 +600,7 @@ html.native .web-conversations-page[data-desktop-notes-search] { visibility: hid
   .paper-flight { display: none; }
   .login-panel { padding: 20px 8px; overflow: visible; }
   .journal-login .sign-in-message { margin-bottom: 22px; }
-  .journal-login .demo-entry { margin-top: 18px; }
+  .journal-login .archive-entry { margin-top: 18px; }
 }
 
 /* Library uses the window's existing appearance and native toolbar. */

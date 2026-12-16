@@ -1,3 +1,4 @@
+import {localArchive} from './helpers/local-archive.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {mkdtempSync,copyFileSync,chmodSync,existsSync,writeFileSync,readFileSync,rmSync} from 'node:fs';
@@ -12,8 +13,8 @@ const pause=ms=>new Promise(r=>setTimeout(r,ms));
 async function fixture(t,{deleted=false}={}){
  const directory=mkdtempSync(join(tmpdir(),'pi-history-evidence-')),fake=join(directory,'pi');
  copyFileSync(new URL('./fake-pi.mjs',import.meta.url),fake);chmodSync(fake,0o700);
- if(deleted){const seed=new LocalStore(join(directory,'data'));Object.assign(seed.data.records[0],{remoteDeleted:true,syncState:'conflict',pendingEdit:{text:'Retained draft',status:'conflict'}});seed.save();}
- const child=spawn(process.execPath,[new URL('../server.mjs',import.meta.url).pathname],{env:{...process.env,TORMIE_START_DEMO:'1',TORMIE_PROTO_DATA:join(directory,'data'),TORMIE_PI_BIN:fake,TORMIE_FIXTURE_GATE:directory,PORT:'0'},stdio:['ignore','pipe','pipe']});
+ if(deleted){const seed=new LocalStore(localArchive(join(directory,'data')));Object.assign(seed.data.records[0],{remoteDeleted:true,syncState:'conflict',pendingEdit:{text:'Retained draft',status:'conflict'}});seed.save();}
+ const child=spawn(process.execPath,[new URL('../server.mjs',import.meta.url).pathname],{env:{...process.env,TORMIE_PROTO_DATA:localArchive(join(directory,'data')),TORMIE_PI_BIN:fake,TORMIE_FIXTURE_GATE:directory,PORT:'0'},stdio:['ignore','pipe','pipe']});
  const exit=once(child,'exit');t.after(async()=>{child.kill('SIGTERM');await exit;rmSync(directory,{recursive:true,force:true});});
  let output='';
  const origin=await new Promise((res,rej)=>{child.stdout.on('data',chunk=>{output+=chunk;const ready=output.split('\n').find(l=>l.startsWith('{"ready"'));if(ready)res(JSON.parse(ready).url);});child.once('exit',()=>rej(Error('App stopped')));});
@@ -23,7 +24,7 @@ async function fixture(t,{deleted=false}={}){
  const request=async(path,body,method=body?'POST':'GET')=>{const res=await fetch(origin+'/api/'+path,{method,headers,body:body?JSON.stringify(body):undefined});const value=await res.json();assert.ok(res.ok,JSON.stringify(value));return value;};
  const until=async pred=>{for(let i=0;i<220;i++){const s=await request('state');if(pred(s))return s;await pause(20);}throw Error('Fixture did not settle');};
  await until(s=>s.host.connected);
- const agent=(await request('agents',{name:'Synthetic reader',quietPlanning:false})).agentId;
+ const agent=(await request('agents',{name:'Synthetic reader'})).agentId;
  const grant=async connections=>{const a=(await request('state')).agents.find(a=>a.id===agent);await request('agents/'+agent+'/capabilities',{expectedRevision:a.revision,skills:[],connections},'PATCH');};
  const invite=async text=>{const {recordId}=await request('records',{text,reception:'none',receipt:crypto.randomUUID()});return (await request('records/'+recordId+'/invite',{agentId:agent,expectedVersion:1,receipt:crypto.randomUUID()})).runId;};
  const disk=()=>JSON.parse(readFileSync(join(directory,'data/workspace.json'),'utf8'));

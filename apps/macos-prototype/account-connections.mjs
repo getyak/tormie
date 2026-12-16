@@ -1,7 +1,8 @@
+import {requiresSingleApproval} from '../../packages/capabilities/action-operation.mjs';
 import {randomUUID} from 'node:crypto';
 const fail=message=>Object.assign(new Error(message),{status:409,code:'connection_stale'});
 const array=value=>Array.isArray(value)?value:[];
-export const requiresReview=tool=>tool?.name==='gmail_send_message'||tool?.requiresConfirmation===true||tool?.requires_confirmation===true;
+export const requiresReview=tool=>requiresSingleApproval(tool)||tool?.requiresConfirmation===true||tool?.requires_confirmation===true;
 
 /** Credential-free account projection. Provider credentials stay in the service. */
 export class AccountConnections {

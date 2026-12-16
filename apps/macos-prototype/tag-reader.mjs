@@ -16,16 +16,16 @@ export function cachedRecordHasTag(record, tag) {
     return path !== null && (path === tag || path.startsWith(tag + '/'));
   });
 }
-function exampleRows({account,store,epoch}) {
-  if(account.status!=='demo'||account.session||account.store||store.data.owner||!account.current(epoch))throw fail('The workspace changed before these tags opened.',409);
+function archiveRows({account,store,epoch}) {
+  if(account.status!=='local_archive'||account.session||account.store||store.data.owner||!account.current(epoch))throw fail('The workspace changed before these tags opened.',409);
   return orderedRecords(store).map(record=>({record,tags:extractTags(record.text,record.tags || [])}));
 }
 function validatePage(tag,query,cursor) {
   if(!pathOK(tag)||typeof query!=='string'||query.length>500||cursor!==null&&(typeof cursor!=='string'||cursor.length>2000))throw fail('Choose a valid tag and search.',400);
 }
-function examplePage(context) {
+function archivePage(context) {
   const {tag,query='',cursor=null,store}=context;validatePage(tag,query,cursor);
-  const rows=exampleRows(context),needle=query.trim().toLocaleLowerCase();
+  const rows=archiveRows(context),needle=query.trim().toLocaleLowerCase();
   const records=rows.filter(({record,tags})=>tags.some(path=>path===tag||path.startsWith(tag+'/'))&&(!needle||record.text.toLocaleLowerCase().includes(needle))).map(({record})=>record);
   const stamp=createHash('sha256').update(JSON.stringify([tag,query,cacheStamp(store),rows.map(({record})=>record.id)])).digest('hex');
   let start=0;
@@ -77,9 +77,9 @@ function localTagPage(context){
   return {tag_scope:tag,records:page,total:matches.length,next_cursor:start+page.length<matches.length?localCursorPrefix+Buffer.from(JSON.stringify({stamp,offset:start+page.length})).toString('base64url'):null,source:'local',complete:store.data.cloudSync?.ready===true};
 }
 export async function readTagCatalog(context) {
-  if(context.account.status==='demo') {
+  if(context.account.status==='local_archive') {
     const counts=new Map();
-    for(const {tags} of exampleRows(context)) {
+    for(const {tags} of archiveRows(context)) {
       const paths=new Set();for(const tag of tags){const parts=tag.split('/');for(let count=1;count<=parts.length;count++)paths.add(parts.slice(0,count).join('/'));}
       for(const path of paths)counts.set(path,(counts.get(path)||0)+1);
     }
@@ -99,7 +99,7 @@ export async function readTagCatalog(context) {
   return {tags:result.tags.map(tag=>({path:tag.path,name:tag.path.slice(tag.path.lastIndexOf('/')+1).replace(/^#/,''),parent:tag.path.includes('/')?tag.path.slice(0,tag.path.lastIndexOf('/')):null,count:tag.count,last_used_at:tag.last_used_at})),source:'service',complete:true};
 }
 export async function readTagPage(context) {
-  if(context.account.status==='demo')return examplePage(context);
+  if(context.account.status==='local_archive')return archivePage(context);
   const ensure=guard(context),{tag,query='',cursor=null,account,store,epoch}=context;
   validatePage(tag,query,cursor);
   if(cursor?.startsWith(localCursorPrefix)){

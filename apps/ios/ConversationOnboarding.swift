@@ -4,13 +4,22 @@ import Observation
 
 enum OnboardingStatus: String, Codable, Sendable { case active, completed, skipped }
 enum OnboardingStep: String, Codable, Sendable { case welcome, record, connections, finish }
+struct ProactivePreference: Codable, Equatable, Sendable {
+ var enabled:Bool
+ var start:String
+ var end:String
+ var timezone:String
+ var cards:Bool
+ var configured:Bool
+}
 struct OnboardingProgress: Codable, Equatable, Sendable {
  var version:Int
  var status:OnboardingStatus
  var step:OnboardingStep
  var firstRecordID:String?
  var updatedAt:String?
- enum CodingKeys:String,CodingKey {case version,status,step,updatedAt;case firstRecordID="firstRecordId"}
+ var proactive:ProactivePreference?=nil
+ enum CodingKeys:String,CodingKey {case version,status,step,updatedAt,proactive;case firstRecordID="firstRecordId"}
 }
 struct OnboardingUpdate:Encodable,Sendable {
  var expectedVersion:Int
@@ -18,7 +27,8 @@ struct OnboardingUpdate:Encodable,Sendable {
  var status:OnboardingStatus?=nil
  var firstRecordID:String?=nil
  var restart:Bool?=nil
- enum CodingKeys:String,CodingKey {case expectedVersion="expected_version",step,status,restart;case firstRecordID="first_record_id"}
+ var proactive:ProactivePreference?=nil
+ enum CodingKeys:String,CodingKey {case expectedVersion="expected_version",step,status,restart,proactive;case firstRecordID="first_record_id"}
 }
 
 struct FirstRecordSuggestion: Equatable {
@@ -106,6 +116,7 @@ extension ServiceClient:OnboardingService {
  private(set) var loading=false
  private(set) var busy=false
  private(set) var reopened=false
+ private(set) var hasProactiveUpdate=false
  private var pendingFirstRecordID:String?
  var error:String?
  private var owner:WorkspaceIdentity?
@@ -115,9 +126,19 @@ extension ServiceClient:OnboardingService {
  var awaitingFirstOriginal:Bool {isActive && progress?.firstRecordID == nil}
  func bind(owner:WorkspaceIdentity?,service:(any OnboardingService)?) {
   generation=UUID();self.owner=owner;self.service=service
-  progress=nil;page=nil;error=nil;pendingFirstRecordID=nil;busy=false;reopened=false;loading=owner != nil
+  latestUpdate=nil;hasProactiveUpdate=false;progress=nil;page=nil;error=nil;pendingFirstRecordID=nil;busy=false;reopened=false;loading=owner != nil
  }
- func choosePage(_ page:Int) {self.page=page==1 ? 1:0}
+ func choosePage(_ page:Int) {
+  self.page=page==1 ? 1:0
+  if page==1 {hasProactiveUpdate=false}
+ }
+ private var latestUpdate:String?
+ func receivedUpdate(_ timestamp:String) {
+  guard let mode=progress?.proactive,mode.enabled,!timestamp.isEmpty else{return}
+  if let latestUpdate, timestamp <= latestUpdate {return}
+  latestUpdate=timestamp
+  if page==0 {hasProactiveUpdate=true}
+ }
  func allowOfflineEntry(){if page==nil{page=0};loading=false}
  func resolveDefaultEntry(){if page==nil,let progress{page=progress.status == .active ? 1:0}}
  func load(available:Bool,resolveEntry:Bool=true)async {
@@ -143,6 +164,12 @@ extension ServiceClient:OnboardingService {
   let saved=await update(OnboardingUpdate(expectedVersion:progress.version,step:.connections,firstRecordID:id))
   if saved{pendingFirstRecordID=nil}
   return saved
+ }
+ func setProactive(_ value:ProactivePreference) async {
+  guard let progress,progress.proactive != nil else{return}
+  var mode=value
+  if !mode.configured {mode.timezone=TimeZone.current.identifier}
+  if await update(OnboardingUpdate(expectedVersion:progress.version,proactive:mode)),!mode.enabled {hasProactiveUpdate=false}
  }
  func retry()async {
   if let id=pendingFirstRecordID,progress?.firstRecordID==nil{_=await recordSaved(id)}else{await load(available:true)}

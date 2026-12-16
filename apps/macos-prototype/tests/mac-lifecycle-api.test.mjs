@@ -30,7 +30,7 @@ test('native prepare keeps an unsent capture without creating a note or tool run
  const f=fixture();try{const value=await f.api.handle('POST','/api/lifecycle/prepare',{draft:{text:'Synthetic unsent thought',envelope:{recipient_agent_ids:[]}}},f.context);assert(value.kept);assert.equal(f.store.data.reinstallDraft.text,'Synthetic unsent thought');assert.equal(f.store.data.records.length,0);assert.equal(f.store.data.runs.length,0);}finally{rmSync(f.root,{recursive:true,force:true});}
 });
 test('example mode cannot export the shared data root or another account cache',async()=>{
- const f=fixture();try{f.account.status='demo';await assert.rejects(f.api.handle('POST','/api/lifecycle/export',{destination:join(f.root,'example-archive')},f.context),/Sign in/);assert.equal(existsSync(join(f.root,'example-archive')),false);}finally{rmSync(f.root,{recursive:true,force:true});}
+ const f=fixture();try{f.account.status='local_archive';await assert.rejects(f.api.handle('POST','/api/lifecycle/export',{destination:join(f.root,'example-archive')},f.context),/Sign in/);assert.equal(existsSync(join(f.root,'example-archive')),false);}finally{rmSync(f.root,{recursive:true,force:true});}
 });
 
 test('unsupported store is rejected before any authority or Keychain side effect',async()=>{

@@ -317,12 +317,33 @@ export function createWritingSelection({host, input: getInput, source: isSource,
     }
   }
 
+  // Empty paragraphs created by Return have no text range for the caret.
+  // Keep its coordinates on the host, outside the Markdown and undo snapshots.
+  function blankLine(field) {
+    const selection = doc.getSelection();
+    const line = selection?.anchorNode;
+    if (!selection?.isCollapsed || line?.parentNode !== field ||
+        !line?.matches?.('p:empty, p:has(> br:only-child)') || field.hasAttribute('data-writing-empty')) return;
+    const box = line.getBoundingClientRect(), origin = field.getBoundingClientRect();
+    return {top: box.top - origin.top, left: box.left - origin.left};
+  }
+
   function paint() {
     frame = 0;
     if (disposed) return;
     const field = getInput();
     const active = doc.activeElement;
     const inside = !!field && (active === field || field.contains?.(active) || bar.contains(active));
+    const line = field && active === field && !isSource() && !composing && blankLine(field);
+    if (line) {
+      host.style.setProperty('--writing-line-top', line.top + 'px');
+      host.style.setProperty('--writing-line-left', line.left + 'px');
+      host.dataset.writingLine = '';
+    } else if (host.hasAttribute('data-writing-line')) {
+      delete host.dataset.writingLine;
+      host.style.removeProperty('--writing-line-top');
+      host.style.removeProperty('--writing-line-left');
+    }
     if (!supported || !field || !host.isConnected || !inside) return clear();
     let built, formats;
     if (isSource()) {
@@ -394,6 +415,9 @@ export function createWritingSelection({host, input: getInput, source: isSource,
     target.addEventListener(type, handler, options);
     listeners.push([target, type, handler, options]);
   };
+  let composing = false;
+  listen(host, 'compositionstart', () => { composing = true; schedule(); }, true);
+  listen(host, 'compositionend', () => { composing = false; schedule(); }, true);
   listen(doc, 'selectionchange', schedule);
   listen(view, 'resize', schedule);
   listen(view, 'scroll', schedule, true);

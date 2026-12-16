@@ -37,6 +37,8 @@ function checkConversationReceipt(item, result, owner) {
     throw fail('delivery_ack','The service did not confirm the selected conversation.');
   if(body.reply_to_message_id && message.reply_to_message_id!==body.reply_to_message_id)
     throw fail('delivery_ack','The service did not confirm the selected reply. Your original delivery is kept.');
+  if(body.reply_space_id && message.reply_to?.space_id!==body.reply_space_id)
+    throw fail('delivery_ack','The service did not confirm the selected Space. Your original delivery is kept.');
   if(body.card_handoff && message.card_handoff!==true)
     throw fail('delivery_ack','The service did not confirm the card reply in Main. Your original delivery is kept.');
   const card=body.card_context;
@@ -137,7 +139,7 @@ export function WorkspaceDelivery({ drafts, request, getIdentity, supportsTypedR
     if (messageOnly && (typeof given.text !== 'string' || !given.text.trim() || input.media?.length ||
         Object.keys(given).some(name => !['id','text','conversation_id','accept_while_replying'].includes(name))))
       throw fail('delivery_input', 'Send a text-only message without a reply quote or attachments.');
-    const allowed = kind === 'record' ? ['text','kind','assets','meta','captured_at','tags','task_capture'] : ['text','sources','reply_to_message_id','card_handoff','conversation_id','card_context','context_revision','agent_id','request_ai','accept_while_replying','allow_reaction','analyze_images','analyze_card_images','image_tools','include_card_text_layers','note_research','note_research_session','start_note_research','note_research_scope','note_edit_target','note_create_review','context_timezone','dsh_interactive','writing_draft'];
+    const allowed = kind === 'record' ? ['text','kind','assets','meta','captured_at','tags','task_capture'] : ['text','sources','reply_to_message_id','reply_space_id','card_handoff','conversation_id','card_context','context_revision','agent_id','request_ai','accept_while_replying','chat_sequence','allow_reaction','analyze_images','analyze_card_images','image_tools','include_card_text_layers','note_research','note_research_session','start_note_research','note_research_scope','note_edit_target','note_create_review','context_timezone','dsh_interactive','writing_draft'];
     const body = Object.fromEntries(allowed.filter(name => given[name] !== undefined).map(name => [name, copy(given[name])]));
     body.id = given.id || input.id || uuid(); body.text ??= '';
     if (!UUID.test(body.id) || typeof body.text !== 'string') throw fail('delivery_input', 'This save needs original text and a valid identity.');
@@ -146,6 +148,8 @@ export function WorkspaceDelivery({ drafts, request, getIdentity, supportsTypedR
     if(body.writing_draft!==undefined && (!body.request_ai || !body.text.trim() ||
         typeof body.writing_draft!=='string' || !body.writing_draft.trim() || body.writing_draft.length>32000))
       throw fail('delivery_writing_draft','Send a question with your current writing draft.');
+    if(body.reply_space_id!==undefined && (!UUID.test(body.reply_space_id)||!body.reply_to_message_id))
+      throw fail('delivery_reply','Choose a Space from the selected message.');
     if(body.reply_to_message_id!==undefined){
       if(!UUID.test(body.reply_to_message_id))throw fail('delivery_reply','Choose an existing message to reply to.');
       if(!supportsTypedReplies())throw fail('typed_reply_unsupported','This service cannot save the selected reply. Your draft is kept.');
@@ -171,7 +175,7 @@ export function WorkspaceDelivery({ drafts, request, getIdentity, supportsTypedR
         body.analyze_images=false;delete body.analyze_card_images;delete body.image_tools;delete body.include_card_text_layers;body.allow_reaction=false;
       }
       body.request_ai ??= false;
-      if (!body.request_ai) {delete body.accept_while_replying;delete body.analyze_card_images;delete body.image_tools;delete body.include_card_text_layers;delete body.note_create_review;delete body.context_timezone;delete body.dsh_interactive;}
+      if (!body.request_ai) {delete body.accept_while_replying;delete body.chat_sequence;delete body.analyze_card_images;delete body.image_tools;delete body.include_card_text_layers;delete body.note_create_review;delete body.context_timezone;delete body.dsh_interactive;}
     }
     // Older tabs can drain the same queue. Its legacy body must not contain
     // any text that an older build could submit to the ordinary Notes route.

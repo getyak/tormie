@@ -895,15 +895,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
                     if let row = try? JSONSerialization.jsonObject(with: line) as? [String: Any], let ready = row["ready"] as? Bool, ready, let text = row["url"] as? String, let url = URL(string: text), url.host == "127.0.0.1" {
                         self.origin = url
                         self.openPendingRecordLinks()
-                        var query = [URLQueryItem(name: "native", value: "1")]
-                        if let search = settings["initialSearch"], !search.isEmpty { query.append(URLQueryItem(name: "q", value: search)) }
+                        let query = [URLQueryItem(name: "native", value: "1")]
                         self.webView.load(URLRequest(url: url.appendingPathComponent("/").appending(queryItems: query)))
                     }
                 }
             }
         }
         process.terminationHandler = { [weak self] _ in
-            DispatchQueue.main.async { if NSApp.isRunning, self?.origin == nil { self?.fail("The local connection did not start. Your saved originals remain in the prototype’s data folder.") } }
+            DispatchQueue.main.async { if NSApp.isRunning, self?.origin == nil { self?.fail("The local connection did not start. Your saved originals remain in Tormie’s data folder.") } }
         }
         do { try process.run(); helper = process } catch { fail("The bundled runtime could not start. Your saved desk has not been removed.") }
     }
@@ -1214,6 +1213,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
                 else { respond(["error": "Only a record window can close itself."]) }
             } else if kind == "location" {
                 self.workspaceServices.location(resolvePlace:body["resolvePlace"] as? Bool == true,isCurrent:{isCurrent()}) { respond($0) }
+            } else if kind == "openCalendar" {
+                guard let title = body["title"] as? String, !title.isEmpty,
+                      let from = body["start"] as? String, let to = body["end"] as? String,
+                      let start = try? Date(from, strategy: .iso8601.time(includingFractionalSeconds: true)),
+                      let end = try? Date(to, strategy: .iso8601.time(includingFractionalSeconds: true)),
+                      end > start, isCurrent() else { respond(["error":"Choose a title, start and end."]); return }
+                CalendarImport.open(title: title, start: start, end: end) { ok in
+                    respond(ok ? ["ok":true] : ["error":"Calendar could not open this event."])
+                }
             } else if kind == "scheduleReminder" {
                 self.workspaceServices.schedule(body,workspace:key,isCurrent:{isCurrent()}) { respond($0) }
             } else if kind == "cancelReminder", let reminder=body["reminderId"] as? String, UUID(uuidString:reminder) != nil {
@@ -1401,6 +1409,44 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
     }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
     func applicationWillTerminate(_ notification: Notification) { if let notesScrollMonitor { NSEvent.removeMonitor(notesScrollMonitor) }; authentication?.cancel(); activeShareSave?.cancel(nil); activeShare?.cancel(); activePicker?.cancel(nil); recordWindows.closeAll(); helper?.terminate() }
+}
+
+// Only a user-selected title and interval leave Tormie. Calendar handles
+// destination selection and confirmation without giving us access to its store.
+private enum CalendarImport {
+    static func open(title: String, start: Date, end: Date, completion: @escaping (Bool) -> Void) {
+        guard let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.iCal") else {
+            completion(false); return
+        }
+        let date = ISO8601DateFormatter()
+        func stamp(_ time: Date) -> String {
+            date.string(from: time).replacingOccurrences(of: "-", with: "").replacingOccurrences(of: ":", with: "")
+        }
+        let safe = title.components(separatedBy: .controlCharacters.union(.newlines)).joined(separator: " ")
+            .replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: ",", with: "\\,").replacingOccurrences(of: ";", with: "\\;")
+        var summary = "SUMMARY:", bytes = summary.utf8.count
+        for ch in safe.unicodeScalars {
+            let size = ch.utf8.count
+            if bytes + size > 75 { summary += "\r\n "; bytes = 1 }
+            summary.unicodeScalars.append(ch); bytes += size
+        }
+        let uid = UUID().uuidString
+        let body = ["BEGIN:VCALENDAR","VERSION:2.0","PRODID:-//Tormie//Schedule//EN","BEGIN:VEVENT",
+                    "UID:\(uid)@tormie","DTSTAMP:"+stamp(Date()),"DTSTART:"+stamp(start),"DTEND:"+stamp(end),
+                    summary,"END:VEVENT","END:VCALENDAR",""].joined(separator: "\r\n")
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(uid, isDirectory: true)
+        let url = dir.appendingPathComponent("Tormie.ics")
+        do {
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+            try Data(body.utf8).write(to: url, options: .atomic)
+            NSWorkspace.shared.open([url], withApplicationAt: app, configuration: .init()) { _, error in
+                DispatchQueue.main.async {
+                    completion(error == nil)
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 300) { try? FileManager.default.removeItem(at: dir) }
+                }
+            }
+        } catch { try? FileManager.default.removeItem(at: dir); completion(false) }
+    }
 }
 
 @main struct TormieMacApp {

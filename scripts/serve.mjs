@@ -13,7 +13,7 @@ const root = fileURLToPath(new URL('../', import.meta.url));
 // Shared desktop resources are also bundled by Mac and cached by the Web worker.
 const webFiles = [
   ...desktopApplicationFiles,
-  'app.js', 'assistant-ui.generated.mjs', 'boot.js', 'brand-shell.css',
+  'assistant-ui.generated.mjs', 'boot.js', 'brand-shell.css',
   'browser-workspace-host.mjs', 'companion-preview.css', 'companion-preview.html', 'companion-preview.js',
   'companion.css', 'companion.js', 'components.css', 'finishing.css',
   'index.html', 'outbox.mjs', 'product-feedback.mjs', 'shell.css',
@@ -30,7 +30,7 @@ for (const name of mapAssetFiles.keys()) routes.set('/vendor/maplibre/' + name, 
 routes.set('/', routes.get('/index.html'));
 routes.set('/design/tokens.css', resolve(root, 'design/tokens.css'));
 routes.set('/design/workspace.css', resolve(root, 'design/workspace.css'));
-for (const name of ['chat', 'layout', 'records', 'composer', 'quiet', 'auth', 'demo', 'motion', 'feedback', 'cards', 'record-work', 'onboarding']) routes.set(`/design/workspace-${name}.css`, resolve(root, `design/workspace-${name}.css`));
+for (const name of ['chat', 'layout', 'records', 'composer', 'quiet', 'auth', 'motion', 'feedback', 'cards', 'record-work', 'onboarding']) routes.set(`/design/workspace-${name}.css`, resolve(root, `design/workspace-${name}.css`));
 routes.set('/companion/', resolve(root, 'apps/web/companion-preview.html'));
 for (const name of ['app-icon', 'idle', 'wave', 'listening', 'thinking', 'saved', 'rest', 'photo', 'scan-seal']) {
   routes.set(`/design/assets/tormie/${name}.png`, resolve(root, `design/assets/tormie/${name}.png`));

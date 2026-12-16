@@ -702,7 +702,39 @@ struct NoteResearchCoverage: Decodable, Sendable {
   var suppliedRecords: Int?
 }
 
+struct ChatContextMetrics: Decodable, Sendable {
+  var contextInputLimit: Int?
+  var lastInputTokens: Int?
+  var historyCompacted: Bool?
+  var historyOmitted: Int?
+  var contextCompacting: Bool?
+  var contextRecoveryFailed: Bool?
+  var contextReductions: Int?
+  var summarizedMessages: Int?
+  var retainedTurns: Int?
+  var pagedReadResults: Int?
+
+  func label(status: String) -> String? {
+    if contextRecoveryFailed == true && status == "failed" { return "History compression interrupted" }
+    if contextCompacting == true && status == "running" { return "Condensing history…" }
+    var parts: [String] = []
+    if let used = lastInputTokens, used > 0, let limit = contextInputLimit, limit > 0 {
+      let percent = min(100, Int((100 * Double(used) / Double(limit)).rounded()))
+      parts.append("Last input " + (percent == 0 ? "<1" : String(percent)) + "%")
+      if Double(used) >= Double(limit) * 0.9 { parts.append("Near input limit") }
+    }
+    if historyCompacted == true || (contextReductions ?? 0) > 0 || (summarizedMessages ?? 0) > 0 {
+      parts.append("History condensed")
+    }
+    if let omitted = historyOmitted, omitted > 0 { parts.append("\(omitted) omitted") }
+    if (pagedReadResults ?? 0) > 0 { parts.append("Earlier results paged out") }
+    if parts.isEmpty, let retainedTurns, retainedTurns > 0 { return "Context usage unavailable" }
+    return parts.isEmpty ? nil : parts.joined(separator: " · ")
+  }
+}
+
 struct ServiceRun: Decodable, Sendable {
+  var metrics: ChatContextMetrics? = nil
   var id: String?
   var status: String
   var kind: String? = nil
@@ -720,7 +752,11 @@ struct ServiceRun: Decodable, Sendable {
   var retryOf: String? = nil
   var canRetry: Bool? = nil
   var analysisCoverage: NoteResearchCoverage? = nil
+  var taskTrigger: String? = nil
+  var delivery: String? = nil
+  var updatedAt: String? = nil
   enum CodingKeys: String, CodingKey {
+    case metrics, taskTrigger, delivery, updatedAt
     case id, status, kind, contextMode, partialText, memorySources, agentName, spaceVersion, toolRequests, retryOf, canRetry, analysisCoverage
     case conversationID = "conversationId"
     case triggerMessageID = "triggerMessageId"
@@ -1094,6 +1130,9 @@ struct ServiceClient: Sendable {
       "kind": capture.kind ?? "text", "captured_at": capture.createdAt,
       "meta": metadata,
     ]
+    if capture.kind == "text" || capture.kind == nil {
+      value["task_capture"] = capture.askFeedback == true ? "digest" : "new"
+    }
     let extraOriginals = capture.additionalMedia ?? []
     let extraAssets = extraOriginals.compactMap(\.asset)
     guard extraAssets.count == extraOriginals.count, extraAssets.isEmpty || capture.asset != nil else {

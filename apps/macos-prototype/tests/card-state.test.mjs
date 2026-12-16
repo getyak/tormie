@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { LocalStore } from '../local-store.mjs';
 
-function fixture(t) { const directory=mkdtempSync(join(tmpdir(),'tormie-card-state-'));t.after(()=>rmSync(directory,{recursive:true,force:true}));return {directory,store:new LocalStore(directory,{seed:false})}; }
+function fixture(t) { const directory=mkdtempSync(join(tmpdir(),'tormie-card-state-'));t.after(()=>rmSync(directory,{recursive:true,force:true}));return {directory,store:new LocalStore(directory)}; }
 
 test('pin is persistent local presentation; every snapshot projects the same ordering without changing originals', async t=>{
  const {directory,store}=fixture(t);const {setPinned,orderedRecords}=await import('../card-state.mjs');
@@ -15,7 +15,7 @@ test('pin is persistent local presentation; every snapshot projects the same ord
  setPinned(store,last.id,{pinned:true,expectedVersion:1});store.save();
  assert.equal(JSON.stringify(store.data.records),raw);assert.notEqual(store.recordsRevision,before);
  assert.equal(store.snapshot({}).records[0].id,last.id);assert.equal(store.snapshot({}).records[0].pinned,true);
- assert.equal(new LocalStore(directory,{seed:false}).snapshot({}).records[0].id,last.id);
+ assert.equal(new LocalStore(directory).snapshot({}).records[0].id,last.id);
  assert.deepEqual(orderedRecords(store).map(x=>x.id),store.snapshot({}).records.concat(orderedRecords(store).slice(80)).map(x=>x.id));
  assert.throws(()=>setPinned(store,last.id,{pinned:true,expectedVersion:2}),{status:409});
 });
@@ -43,7 +43,7 @@ test('deletion refuses unsynced originals, edits, active work, changed versions 
 test('uncertain deletion identity survives restart, appears in projections, and blocks new work without changing the original',async t=>{
  const {directory,store}=fixture(t);const {readCard,assertNotDeleting,orderedRecords}=await import('../card-state.mjs');const record={id:randomUUID(),text:'  Synthetic retained original\n',version:2,versions:[{text:'Earlier synthetic',version:1}],meta:{source:'synthetic'}};store.data.records=[record];
  store.data.cardState={pins:{},deleted:{},deleteReceipts:{},deleteIntents:{'caller-retry-identity':{id:record.id,version:2}}};store.save();
- const restarted=new LocalStore(directory,{seed:false}),pending={receipt:'caller-retry-identity',expectedVersion:2};
+ const restarted=new LocalStore(directory),pending={receipt:'caller-retry-identity',expectedVersion:2};
  assert.deepEqual(readCard(restarted,record.id,2).pendingDeletion,pending);assert.deepEqual(orderedRecords(restarted)[0].pendingDeletion,pending);assert.deepEqual(restarted.data.records[0],record);assert.throws(()=>assertNotDeleting(restarted,record.id),{status:409});
 });
 

@@ -12,17 +12,17 @@ The built-in image generation tool made the state illustrations using the same f
 
 `apps/web/companion.js` defines a presentation-only custom element. It accepts seven fixed states, `motion="none|once|loop"` and an optional `label`. Unknown states use idle, and asset URLs come from a fixed state list. Without a label the character is decorative; readable text still describes storage and service state.
 
-The character appears in the App identity, conversation authorship, profile, empty conversation and input feedback. Demo capture only shows saved after browser storage succeeds. Connected capture follows service confirmation. Actual voice recording and the synthetic voice demo remain distinguishable in their existing adjacent text. Referencing, saving and sending keep their previous separate actions.
+The character appears in the App identity, conversation authorship, profile, empty conversation and input feedback. Referencing, saving and sending keep their previous separate actions.
 
-The interactive `/companion/` specimen offers seven expressions, controlled motion, 24/32/48/64px samples and synthetic conversation/source/image/first-visit scenes. It does not save a record or contact a model. `/?demo=1` opens the explicit synthetic App; the normal account entry stays separate.
+The interactive `/companion/` specimen offers seven expressions, controlled motion, 24/32/48/64px samples and synthetic conversation/source/image/first-visit scenes. It does not save a record or contact a model. Its App link opens the account entry.
 
-The preview server allowlists the component, specimen and eight image paths. Asset prompts and repository files are not public routes. The demo offline shell includes its identity resources; other expressions are cached on use. Private account records are not added to the offline shell.
+The preview server allowlists the component, specimen and eight image paths. Asset prompts and repository files are not public routes. The offline shell includes its identity resources; other expressions are cached on use. Private account records are not added to the offline shell.
 
 ## Native integration
 
 `apps/ios/TormieCompanion.swift` loads the same PNGs from the `TormieAssets` bundle folder. The simulator build copies the shared assets and derives launcher-sized icons. The native component supports finite entry motion and system Reduce Motion. It is decorative, with actual state supplied by neighboring labels.
 
-Identity, conversation, profile and preview surfaces use the same character in both the synthetic demo and connected UI. This visual work does not change authentication, storage, model requests or source relationships.
+Identity, conversation, profile and preview surfaces use the same character in the account UI and the specimen. This visual work does not change authentication, storage, model requests or source relationships.
 
 ## Acceptance boundary
 

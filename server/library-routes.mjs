@@ -59,11 +59,20 @@ export async function libraryRoute(library, request, response, context) {
   }
   if (path === '/library/pages/access') {
     sessionOnly(session);
-    if (method==='GET') return send(200,{mode:library.pages.access(user)});
-    if (method==='POST') {
+    if(method==='GET'){
+      const agents=context.pageAgents().filter(a=>a.id!=='tormie').map(a=>({
+        id:a.id,name:a.name,host_name:a.host_name,mode:library.pages.access(user,undefined,a.id)
+      }));
+      return send(200,{mode:library.pages.access(user),agents});
+    }
+    if(method==='POST'){
       const input=await data(request,1024);
       requireLive();
-      return send(200,{mode:library.pages.access(user,input.mode)});
+      const agent=input.agent_id??'tormie';
+      if(agent!=='tormie'&&!context.pageAgents().some(a=>a.id===agent))
+        fail(404,'agent_not_found','Choose an Agent from this account.');
+      if(!input.mode)fail(400,'invalid_page','Choose the Space access for this Agent.');
+      return send(200,{mode:library.pages.access(user,input.mode,agent)});
     }
   }
   if (method==='POST' && path.startsWith('/library/pages/')) {
@@ -74,6 +83,8 @@ export async function libraryRoute(library, request, response, context) {
     requireLive();
     return send(200,library.pages.execute(user,tool,input,{
       actor:ownerView?'owner':'api',key:tool.readOnly?undefined:requireKey(key(request)),
+      recent:ownerView && url.searchParams.get('pins')!=='1',
+      view:ownerView && url.searchParams.get('view')==='1',
       full:ownerView && url.searchParams.get('full')==='1'
     }));
   }

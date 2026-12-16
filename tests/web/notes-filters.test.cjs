@@ -97,14 +97,16 @@ for(const width of [1280,390])test(`active filter buttons clear the range and so
  await page.waitForFunction(()=>document.querySelectorAll('#saved-notes [data-record]').length===3);
 });
 
-test('a quick Tags click on the collapsed rail reveals the directory even when previously expanded',async t=>{
+test('hover keeps the rail collapsed and one Tags click opens or reopens the directory',async t=>{
  const {page}=await notes(t);
  await page.locator('#sidebar-toggle').click();
  const tags=page.locator('#sidebar-nav-tags');
  for(const attempt of ['first','reopen']){
   await page.locator('.shell[data-sidebar-state=rail]').waitFor();
-  // Click without a preceding hover so the delayed peek cannot open the rail first.
-  await tags.evaluate(node=>node.click());
+  await tags.hover();
+  await page.waitForTimeout(300);
+  assert.equal(await page.locator('.shell').getAttribute('data-sidebar-state'),'rail',attempt);
+  await tags.click();
   await page.locator('.shell[data-sidebar-state=peek] #tag-query').waitFor();
   assert.equal(await tags.getAttribute('aria-expanded'),'true',attempt);
   await page.keyboard.press('Escape');

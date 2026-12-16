@@ -48,43 +48,6 @@ enum LatestScrollThreshold {
  }
 }
 
-struct ReplyJob: Codable, Equatable {
- var parts:[String]
- var noteID:String?
- var sourceQuote:String?=nil
-}
-struct ReplyQueue: Codable, Equatable {
- var jobs:[ReplyJob]=[]
- mutating func enqueue(_ text:String,noteID:String?,sourceQuote:String?=nil) {
-  guard !text.isEmpty else{return}
-  jobs.append(ReplyJob(parts:ReplyText.chunks(text),noteID:noteID,sourceQuote:sourceQuote))
- }
- mutating func next()->(String,String?,String?)? {
-  guard !jobs.isEmpty,!jobs[0].parts.isEmpty else{return nil}
-  let part=jobs[0].parts.removeFirst(),note=jobs[0].noteID,quote=jobs[0].sourceQuote
-  if jobs[0].parts.isEmpty{jobs.removeFirst()}
-  return (part,note,quote)
- }
- var isEmpty:Bool{jobs.isEmpty}
-}
-enum ReplyText {
- static func chunks(_ text:String)->[String] {
-  let characters=Array(text)
-  let endings:Set<Character>=["。","！","？","!","?","\n"]
-  let closings:Set<Character>=["”","’","」","』","）",")","】","]","\""]
-  var parts:[String]=[],part=""
-  for (i,c) in characters.enumerated() {
-   part.append(c)
-   let last=i==characters.count-1
-   let next=last ? nil:characters[i+1]
-   let periodEnd=c == "." && (next.map{$0.isWhitespace || closings.contains($0)} ?? true)
-   let quotedPeriod=closings.contains(c) && part.dropLast().last == "." && (next.map{$0.isWhitespace} ?? true)
-   let terminal=endings.contains(c) || periodEnd || quotedPeriod || (closings.contains(c) && part.dropLast().last.map{endings.contains($0) || closings.contains($0)} == true)
-   if last || (terminal && next.map{!closings.contains($0) && !endings.contains($0)} == true){parts.append(part);part=""}
-  }
-  return parts
- }
-}
 struct ChatFollowPolicy {
  var following=true
  var userScrolling=false
@@ -171,9 +134,6 @@ struct DockPolicy {
  }
  mutating func resetTravel(){travel=0;direction=0}
  mutating func restore(){guard !holdsPosition else{return};collapsed=false;travel=0;direction=0}
-}
-enum CaptureDraft {
- static func merge(existing:String,capture:String)->String {existing.isEmpty ? capture:existing+"\n"+capture}
 }
 enum RecordSwipeDirection {
  static func prioritizesRow(x:Double,y:Double,revealed:Bool,rightToLeft:Bool=false)->Bool {

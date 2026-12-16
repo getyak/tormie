@@ -59,6 +59,12 @@ private struct AgentSpaceWorkspace:View {
      case .overview: overview.disabled(contentUnavailable)
      case .connections: connections.disabled(contentUnavailable)
      case .activity:
+      if isTormie && store.onboarding.progress?.proactive != nil {
+       NavigationLink { TormieAgenda(store: store) } label: {
+        Label(language.text(.agendaTitle), systemImage: "calendar.badge.clock")
+         .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+       }.accessibilityIdentifier("proactive-agenda")
+      }
       if isRemoteSpace {Text("Conversation work stays in your conversation. Scheduled tasks are managed on this Mac.").font(.subheadline).foregroundStyle(.secondary).frame(maxWidth:.infinity,alignment:.leading)}
       else{AgentSpaceActivity(store:store,model:model,onEdit:{editor = .task($0)}).disabled(contentUnavailable)}
      }
@@ -91,6 +97,11 @@ private struct AgentSpaceWorkspace:View {
     .interactiveDismissDisabled(model.busy)
   }.tint(liveGreen)
    .task(id:(store.identity?.storageKey ?? "")+":"+agentID){await model.activate(owner:store.identity,client:store.client,agentID:agentID)}
+   .task(id: agentID) {
+    if agentID == "tormie", store.config?.capabilities.onboarding == true {
+     await store.onboarding.load(available: true, resolveEntry: false)
+    }
+   }
    .task {
     while !Task.isCancelled {
      store.updateConversationPresence();await store.refreshConversationAgents()
@@ -106,6 +117,7 @@ private struct AgentSpaceWorkspace:View {
   }.accessibilityIdentifier("agent-space-sections")
  }
 
+ private var isTormie: Bool { agentID == "tormie" && !isRemoteSpace }
  private var isRemoteSpace:Bool {inspectedAgent?.isMac == true || model.isRemote}
  private var canOpenMarkdownDocuments: Bool {
   store.config?.capabilities.agentMarkdownWorkspace == true && store.client != nil && store.connectionOwnerEpoch != nil
@@ -220,6 +232,18 @@ private struct AgentSpaceWorkspace:View {
      HStack{Text("Instructions").font(.subheadline).foregroundStyle(.secondary);Spacer();if model.runtime?.editableFields?.contains("prompt") == true{Button("Edit"){editor = .prompt}.frame(minHeight:44)}}
      Text(model.document.prompt.isEmpty ? "No shared instructions.":model.document.prompt).font(.system(size:readingSize)).lineSpacing(5).frame(maxWidth:.infinity,alignment:.leading).textSelection(.enabled)
      Text("Changes wait for acknowledgement from this Mac. New replies use its acknowledged settings.").font(.footnote).foregroundStyle(.secondary)
+    }
+   }
+   if isTormie && store.config?.capabilities.onboarding == true {
+    if store.onboarding.progress?.proactive != nil || store.onboarding.error != nil {
+     VStack(alignment: .leading, spacing: 8) {
+      ProactiveControls(model: store.onboarding)
+      if let error = store.onboarding.error {
+       Text(error).font(.footnote).foregroundStyle(.secondary)
+       Button("Try again") { Task { await store.onboarding.load(available: true, resolveEntry: false) } }
+        .disabled(store.onboarding.loading || store.onboarding.busy)
+      }
+     }.padding(16).background(livePaper, in: RoundedRectangle(cornerRadius: 20))
     }
    }
    if canOpenMarkdownDocuments || !isRemoteSpace { mindCards }

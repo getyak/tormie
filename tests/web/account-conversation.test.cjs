@@ -1182,7 +1182,8 @@ test('Main can send without Notes and retries only that route after a server dow
       syntheticMessages.push(message);
       return {message,run:{id:ids.run,status:'complete',context_mode:'message_only'}};
     };
-    await makeChat({chatPage:true,capabilities:{ai:true,shared_agent_conversation:true,message_only_chat:true,note_create_review:true,calendar_note_search:true}}).open();
+    await makeChat({chatPage:true,capabilities:{ai:true,shared_agent_conversation:true,message_only_chat:true,note_create_review:true,calendar_note_search:true,main_writing_draft:true,writing_draft_context:true},
+      target:{writing:true,readWritingDraft:()=>{window.readWriting=true;return '';}}}).open();
   });
   const input=page.getByRole('textbox',{name:'Message',exact:true});
   const message='Synthetic: suggest a name for a fictional tree.';
@@ -1195,6 +1196,7 @@ test('Main can send without Notes and retries only that route after a server dow
   assert.equal(staged.text,'');
   assert.equal(staged.messageOnlyDraftText,message);
   assert.equal(staged.prepared.messageOnly,true);
+  assert.equal(await page.evaluate(()=>window.readWriting),undefined);
   await page.evaluate(()=>releaseMessageOnlyQueue());
   const retry=page.getByRole('button',{name:'Retry unchanged delivery',exact:true});
   await retry.waitFor();
@@ -2226,7 +2228,9 @@ test('Mac Writing explains AI permission inline and copying never leaves a compo
     window.syntheticMessages=[];
     window.attempts=0;
     await makeChat({source:'macos',chatPage:true,target:{writing:true,readWritingDraft:()=> 'Synthetic excerpt'},
+      capabilities:{ai:true,main_writing_draft:true,writing_draft_context:true},
       request:async(path,options)=>{
+        if(path==='/config')return {capabilities:{main_writing_draft:true,writing_draft_context:true}};
         if(path==='/messages'){
           attempts++;
           throw Object.assign(new Error('Synthetic denial'),{code:'ai_consent_required',status:403});
@@ -2235,9 +2239,7 @@ test('Mac Writing explains AI permission inline and copying never leaves a compo
       }}).open();
   });
   const input=page.locator('.conversation-composer textarea');
-  const draft=page.getByRole('checkbox',{name:'Quote draft in chat history'});
-  assert.equal(await draft.isChecked(),false);
-  await draft.check();
+  assert.equal(await page.locator('.conversation-composer .chat-draft-option').count(),0);
   await input.fill('hi');
   await input.press('Enter');
   const disclosure=page.locator('.conversation-ai-permission');
@@ -2693,4 +2695,157 @@ for(const mode of ['complete','disconnect','cancel','account','stall'])test('liv
    assert.equal(await page.locator('.partial-reply').count(),0);
  }else assert.equal(await page.getByText('雪花飘落。',{exact:true}).count(),0);
  assert.deepEqual(await page.evaluate(()=>trace),{reads:1,streams:1,posts:0,polls:['disconnect','stall'].includes(mode)?1:0,stopped:true});
+});
+
+for(const source of ['web','macos'])test('chat bubbles grow at intentional breaks and reconcile once on '+source,async t=>{
+  const {page}=await fixture(t);
+  await page.setViewportSize({width:390,height:680});
+  await page.addStyleTag({content:'body{margin:0;font:15px system-ui}*{box-sizing:border-box}#chat{height:100vh}'});
+  await page.evaluate(async source=>{
+    const prompt={id:crypto.randomUUID(),role:'user',text:'昨晚又熬到两点。'};
+    const later={id:crypto.randomUUID(),role:'user',text:'今天就想早点睡。'};
+    window.syntheticMessages=[prompt,later];
+    window.live={id:ids.run,kind:'conversation',conversation_id:ids.conversation,trigger_message_id:later.id,
+      steering_revision:1,status:'running',partial_text:'那今晚就先把闹钟往前挪。'};
+    syntheticMessages.forEach(m=>{m.conversation_id=ids.conversation;m.status='complete';});
+    window.syntheticRuns=[live];
+    const transport=request;
+    await makeChat({source,chatPage:true,capabilities:{ai:true,continuous_chat:true,chat_steering:true},
+      request:async(path,opts)=>path.startsWith('/runs/')?{run:structuredClone(live)}:transport(path,opts)}).open();
+  },source);
+  const live=page.locator('.partial-reply .message-body');
+  await live.waitFor();
+  const first=await live.boundingBox();
+  await page.evaluate(()=>{live.partial_text+='\n\n\n**睡前半小时**响，提醒自己收工。';});
+  const pieces=live.locator('.reply-piece');
+  await pieces.nth(1).waitFor();
+  assert.equal(await live.evaluate(el=>getComputedStyle(el).backgroundColor),'rgba(0, 0, 0, 0)');
+  const top=await pieces.first().boundingBox(),bottom=await pieces.last().boundingBox();
+  assert.equal(top.x,first.x);
+  assert.equal(top.width,first.width);
+  assert.ok(bottom.y>=top.y+top.height+4);
+  assert.equal(await pieces.last().locator('strong').innerText(),'睡前半小时');
+  await page.evaluate(()=>{
+    live.status='complete';live.message_id=ids.message;
+    syntheticMessages.push({id:ids.message,role:'assistant',text:live.partial_text,status:'complete',
+      conversation_id:ids.conversation,trigger_message_id:live.trigger_message_id});
+  });
+  const saved=page.locator('.assistant[data-message-id] .reply-piece');
+  await saved.nth(1).waitFor();
+  await live.waitFor({state:'detached'});
+  await page.evaluate(()=>chat.refresh());
+  assert.equal(await saved.count(),2);
+  assert.equal(await page.locator('.assistant[data-message-id] .conversation-message-menu').count(),1);
+  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+  if(process.env.TORMIE_UI_EVIDENCE_DIR){
+    const edge=await saved.last().boundingBox();
+    await page.screenshot({path:join(process.env.TORMIE_UI_EVIDENCE_DIR,'chat-synthetic-'+source+'.png'),
+      clip:{x:0,y:0,width:390,height:Math.ceil(edge.y+edge.height+16)}});
+  }
+});
+
+test('chat bubbles preserve ordinary paragraphs, fenced code, nested lists and Markdown links',async()=>{
+  const {chatReplyMarkdown,markdown}=await import('../../apps/web/workspace-markdown.mjs');
+  for(const source of ['One.\n\nTwo.','First.\nSecond.','~~~js\nfoo\n\n\nbar\n~~~',
+    '- first\n\n\n  still inside\n- second','a | b\n---|---\n1 | 2\n\n\nAfter table.']){
+    assert.equal(chatReplyMarkdown(source),markdown(source));
+  }
+  const joined=chatReplyMarkdown('See [this][link].\n\n\nNext.\n\n[link]: https://example.invalid/');
+  assert.match(joined,/href="https:\/\/example.invalid\//);
+  assert.equal(joined.match(/class="reply-piece"/g).length,2);
+});
+
+test('quick plain sends share one composer sequence only on a steering service',async t=>{
+  const {page}=await fixture(t);
+  await page.evaluate(async()=>{
+    window.syntheticMessages=[];
+    await makeChat({chatPage:true,capabilities:{ai:true,continuous_chat:true,chat_steering:true}}).open();
+  });
+  const input=page.getByRole('textbox',{name:'Message',exact:true});
+  for(const text of ['Synthetic trip','By train']){
+    await input.fill(text);
+    await input.press('Enter');
+    await page.waitForFunction(text=>calls.some(c=>c.path==='/messages'&&c.body.text===text),text);
+  }
+  const sends=await page.evaluate(()=>calls.filter(c=>c.path==='/messages').map(c=>c.body));
+  assert.equal(sends.length,2);
+  assert.ok(sends[0].chat_sequence && sends[0].accept_while_replying);
+  assert.equal(sends[1].chat_sequence,sends[0].chat_sequence);
+  assert.notEqual(sends[0].id,sends[1].id);
+});
+
+test('a live follow-up moves the existing SSE reply and ignores the previous revision in flight',async t=>{
+  const {page}=await fixture(t);
+  await page.evaluate(async()=>{
+    window.syntheticMessages=[];
+    window.connections=0;
+    const transport=request;
+    await makeChat({chatPage:true,capabilities:{ai:true,continuous_chat:true,chat_steering:true,chat_run_events:true,chat_timeline:true},
+      request:async(path,opts)=>{
+        if(path==='/messages'){
+          const {message}=await transport(path,opts);
+          syntheticMessages.push(message);
+          const run={id:ids.run,kind:'conversation',status:'running',conversation_id:message.conversation_id,
+            trigger_message_id:message.id,partial_text:'',steering_revision:syntheticMessages.length-1};
+          window.syntheticRuns=[run];
+          return {message,run};
+        }
+        if(path==='/runs/'+ids.run+'/events'){
+          connections++;
+          const stream=new ReadableStream({start(controller){
+            const first=syntheticRuns[0];
+            const emit=data=>controller.enqueue(new TextEncoder().encode('data: '+JSON.stringify(data)+'\n\n'));
+            emit({run:{...first,partial_text:'An early flight'}});
+            window.late=()=>emit({id:ids.run,from:15,append:' is available'});
+            window.resume=()=>{
+              emit({run:syntheticRuns[0]});
+              emit({id:ids.run,from:0,append:'By train.\n\n\nAfter lunch.'});
+            };
+          }});
+          return new Response(stream,{headers:{'Content-Type':'text/event-stream'}});
+        }
+        return transport(path,opts);
+      }}).open();
+  });
+  const input=page.getByRole('textbox',{name:'Message',exact:true});
+  const send=async text=>{await input.fill(text);await input.press('Enter');};
+  await send('Plan a synthetic trip');
+  await page.getByText('An early flight',{exact:true}).waitFor();
+  await send('Take the train after lunch');
+  await page.waitForFunction(()=>syntheticMessages.length===2);
+  const trigger=await page.evaluate(()=>syntheticMessages[1].id);
+  const current=page.locator('[data-message-id="'+trigger+'"] + .chat-turn-status');
+  await current.locator('.conversation-reply-activity').waitFor();
+  await page.evaluate(async()=>{late();await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));});
+  assert.doesNotMatch(await page.locator('#chat').innerText(),/early flight/);
+  await page.evaluate(()=>resume());
+  await current.locator('.reply-piece').nth(1).waitFor();
+  assert.equal(await page.locator('.partial-reply').count(),1);
+  assert.equal(await page.evaluate(()=>connections),1);
+  await page.evaluate(()=>chat.dispose());
+});
+
+test('context status uses the last model input and separates excerpts from usage',async t=>{
+  const {page}=await fixture(t);
+  await page.evaluate(async()=>{
+    window.syntheticRuns=[{id:ids.run,agent_id:'tormie',kind:'conversation',status:'complete',
+      conversation_id:ids.conversation,message_id:ids.message,metrics:{last_input_tokens:250,context_input_limit:1000,
+        prompt_tokens:12000,context_input_bytes:60000,context_reductions:1}}];
+    await makeChat().open();
+  });
+  const info=page.locator('.conversation-context-usage');
+  await info.locator('summary').waitFor({state:'visible',timeout:5000});
+  assert.equal(await info.locator('summary').textContent(),'Last input 25% · History condensed');
+  await info.locator('summary').click();
+  assert.match(await info.innerText(),/250 of 1,000 input tokens/);
+  await page.setViewportSize({width:390,height:844});
+  assert.ok(await info.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+  const states=await page.evaluate(async()=>{
+    const {contextStatus}=await import('/account-conversation.mjs');
+    const failure=contextStatus({kind:'conversation',status:'failed',metrics:{context_recovery_failed:true}});
+    return [failure.label,...[{context_compacting:true},{history_compacted:true,retained_turns:8,history_omitted:2},
+      {retained_turns:20,context_token_upper_bound:2000},{last_input_tokens:910,context_input_limit:1000}]
+      .map(metrics=>contextStatus({kind:'conversation',status:'running',metrics}).label)];
+  });
+  assert.deepEqual(states,['History compression interrupted','Condensing history…','History condensed · 2 omitted','Context usage unavailable','Last input 91% · Near input limit']);
 });

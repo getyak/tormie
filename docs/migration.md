@@ -1,5 +1,7 @@
 # Prototype migration
 
+Historical import inventory. The [current entry points](structure.md#client-entry-points-and-agent-authority) supersede these runtime and resource lists.
+
 Date: October 30, 2026 (Asia/Singapore).
 
 ## Source and selection

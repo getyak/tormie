@@ -145,3 +145,197 @@ struct ReminderOriginalView<AssetContent: View>: View {
     }
   }
 }
+
+import EventKit
+import EventKitUI
+
+private struct CalendarSuggestion: Codable, Sendable {
+  let title: String
+  let start: String
+  let end: String?
+}
+private struct AgendaPlan: Decodable, Identifiable, Sendable {
+  let record: String
+  let stamp: String
+  let title: String
+  let enrolled: Bool
+  let checks: [String]
+  let event: CalendarSuggestion?
+  var id: String { record }
+}
+private struct AgendaResults: Decodable, Sendable {
+  var plans: [AgendaPlan]?
+  var plan: AgendaPlan?
+  var paused: Bool?
+}
+private func agendaTime(_ value: String) -> Date? {
+  try? Date(value, strategy: .iso8601.time(includingFractionalSeconds: true))
+}
+
+struct TormieAgenda: View {
+  @Bindable var store: WorkspaceStore
+  var recordID: String? = nil
+  @State private var result: AgendaResults?
+  @State private var error: String?
+  @State private var selected: AgendaPlan?
+  @State private var owner: WorkspaceIdentity?
+  @Environment(\.dismiss) private var dismiss
+  @Environment(\.interfaceLanguage) private var language
+  var body: some View {
+    List {
+      if let error {
+        Text(error).foregroundStyle(.secondary)
+        Button("Retry") { Task { await load() } }
+      } else if let result {
+        if result.paused == true { Text("Automatic follow-ups are paused.").foregroundStyle(.secondary) }
+        if let plan = result.plan {
+          PlanEditor(store: store, plan: plan, owner: owner, onSave: { dismiss() }).id(plan.stamp)
+        } else if let plans = result.plans, !plans.isEmpty {
+          ForEach(plans) { plan in
+            Button { selected = plan } label: {
+              VStack(alignment: .leading, spacing: 6) {
+                Text(plan.event?.title ?? plan.title).font(.headline).foregroundStyle(.primary).lineLimit(2)
+                if let event = plan.event, let date = agendaTime(event.start) {
+                  Label(date.formatted(), systemImage: "calendar").font(.subheadline)
+                }
+                ForEach(plan.checks, id: \.self) { time in
+                  if let date = agendaTime(time) {
+                    Label("Tormie · " + date.formatted(), systemImage: "clock").font(.subheadline).foregroundStyle(.secondary)
+                  }
+                }
+              }.padding(.vertical, 4)
+            }
+          }
+        } else {
+          ContentUnavailableView(language.text(.agendaEmpty), systemImage: "calendar")
+        }
+      } else { ProgressView() }
+    }
+    .navigationTitle(language.text(.agendaTitle))
+    .navigationBarTitleDisplayMode(.inline)
+    .task { await load() }
+    .refreshable { if recordID == nil { await load() } }
+    .onChange(of: store.identity) { _, _ in selected = nil; result = nil; dismiss() }
+    .sheet(item: $selected, onDismiss: { Task { await load() } }) { plan in
+      NavigationStack {
+        Form { PlanEditor(store: store, plan: plan, owner: owner, onSave: { selected = nil }) }
+          .navigationTitle(language.text(.agendaTitle)).navigationBarTitleDisplayMode(.inline)
+          .toolbar { ToolbarItem(placement: .cancellationAction) { Button(language.text(.prefsCancel)) { selected = nil } } }
+      }
+    }
+  }
+  private func load() async {
+    guard let client = store.client, let identity = store.identity else { error = "Sign in to see your plans."; return }
+    owner = identity; error = nil
+    do {
+      let response: AgendaResults = try await client.request("agenda", query: recordID.map { [URLQueryItem(name:"record_id",value:$0)] } ?? [])
+      if store.identity == identity { result = response }
+    } catch { if store.identity == identity { self.error = error.localizedDescription } }
+  }
+}
+
+private struct PlanEditor: View {
+  let store: WorkspaceStore
+  let plan: AgendaPlan
+  let owner: WorkspaceIdentity?
+  let onSave: () -> Void
+  @Environment(\.interfaceLanguage) private var language
+  @State private var title: String
+  @State private var start: Date
+  @State private var end: Date
+  @State private var checks: [Date]
+  @State private var hasEvent: Bool
+  @State private var saving = false
+  @State private var calendar = false
+  @State private var added = false
+  @State private var error: String?
+  init(store: WorkspaceStore, plan: AgendaPlan, owner: WorkspaceIdentity?, onSave: @escaping () -> Void) {
+    self.store = store; self.plan = plan; self.owner = owner; self.onSave = onSave
+    let eventDate = plan.event.flatMap { agendaTime($0.start) } ?? Date()
+    _start = State(initialValue: eventDate)
+    _end = State(initialValue: plan.event?.end.flatMap(agendaTime) ?? eventDate.addingTimeInterval(3600))
+    _checks = State(initialValue: plan.checks.compactMap(agendaTime))
+    _hasEvent = State(initialValue: plan.event != nil)
+    _title = State(initialValue: plan.event?.title ?? plan.title)
+  }
+  var body: some View {
+    Section {
+      Text(plan.title).foregroundStyle(.secondary).lineLimit(4)
+      Toggle(language.text(.agendaEvent), isOn: $hasEvent)
+      if hasEvent {
+        TextField(language.text(.agendaName), text: $title)
+        DatePicker(language.text(.modeStart), selection: $start)
+          .onChange(of: start) { old, new in end = new.addingTimeInterval(end.timeIntervalSince(old)) }
+        DatePicker(language.text(.modeEnd), selection: $end, in: start...)
+        Button(added ? language.text(.agendaAdded) : language.text(.agendaAdd), systemImage: "calendar.badge.plus") {
+          if store.identity == owner { calendar = true }
+        }.disabled(!validEvent || added)
+        Text(language.text(.agendaCopy)).font(.footnote).foregroundStyle(.secondary)
+      }
+    }
+      .sheet(isPresented: $calendar) {
+        SystemEventEditor(title: title, start: start, end: end) { saved in
+          added = saved; calendar = false
+        }.ignoresSafeArea()
+      }
+    if plan.enrolled {
+      Section {
+        ForEach(checks.indices, id: \.self) { index in
+          HStack {
+            DatePicker(language.text(.agendaFollow), selection: Binding(get: { checks.indices.contains(index) ? checks[index] : Date() },
+              set: { if checks.indices.contains(index) { checks[index] = $0 } })).labelsHidden()
+            Spacer()
+            Button(role: .destructive) { checks.remove(at: index) } label: {
+              Image(systemName: "minus.circle").accessibilityLabel("Remove")
+            }.buttonStyle(.borderless)
+          }
+        }
+        Button(language.text(.agendaNew), systemImage: "plus") { checks.append(Date().addingTimeInterval(3600)) }
+      } header: { Text(language.text(.agendaFollow)) } footer: {
+        Text(language.text(.agendaHelp))
+      }
+      Button(language.text(.agendaSave)) { Task { await save() } }
+        .disabled(saving || (hasEvent && !validEvent))
+      if let error { Text(error).foregroundStyle(.red) }
+    }
+  }
+  private var validEvent: Bool { !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && end > start }
+  private func save() async {
+    guard !saving, let client = store.client, store.identity == owner else { return }
+    saving = true; error = nil
+    defer { saving = false }
+    do {
+      let fmt = Date.ISO8601FormatStyle(includingFractionalSeconds: true)
+      var body: [String: Any] = ["record":plan.record,"stamp":plan.stamp,"checks":checks.map { $0.formatted(fmt) }]
+      if hasEvent { body["event"] = ["title":title, "start":start.formatted(fmt), "end":end.formatted(fmt)] }
+      let _: AgendaResults = try await client.request("agenda", method:"PUT", body:client.json(body),idempotency:UUID().uuidString)
+      if store.identity == owner { onSave() }
+    } catch { self.error = error.localizedDescription }
+  }
+}
+
+private struct SystemEventEditor: UIViewControllerRepresentable {
+  let title: String
+  let start: Date
+  let end: Date
+  let completion: (Bool) -> Void
+  final class Coordinator: NSObject, EKEventEditViewDelegate {
+    let store = EKEventStore()
+    let completion: (Bool) -> Void
+    init(_ completion: @escaping (Bool) -> Void) { self.completion = completion }
+    func eventEditViewController(_ controller: EKEventEditViewController, didCompleteWith action: EKEventEditViewAction) {
+      completion(action == .saved)
+    }
+  }
+  func makeCoordinator() -> Coordinator { Coordinator(completion) }
+  func makeUIViewController(context: Context) -> EKEventEditViewController {
+    let editor = EKEventEditViewController()
+    let event = EKEvent(eventStore: context.coordinator.store)
+    event.title = title; event.startDate = start; event.endDate = end
+    editor.eventStore = context.coordinator.store
+    editor.event = event
+    editor.editViewDelegate = context.coordinator
+    return editor
+  }
+  func updateUIViewController(_ controller: EKEventEditViewController, context: Context) {}
+}

@@ -6,7 +6,7 @@ import {fileURLToPath} from 'node:url';
 import {chromium} from 'playwright';
 
 async function fixture(page,{records=false,many=false}={}) {
- const account={status:'demo',generation:1,workspaceKey:'synthetic:mentions'},requests=[],errors=[],preferenceRequests=[],invitations=[],flags={failPreferenceOnce:false};
+ const account={status:'local_archive',generation:1,workspaceKey:'synthetic:mentions'},requests=[],errors=[],preferenceRequests=[],invitations=[],flags={failPreferenceOnce:false};
  const agents=[
   {id:'tormie',name:'Tormie',kind:'tormie',description:'A little perspective, grounded in your own words.',enabled:true,revision:1,accountSetup:{status:'ready'},tags:[]},
   {id:'pi-reading',name:'Pi',kind:'pi',description:'Read closely. Find the connections worth keeping.',enabled:true,revision:1,tags:[]},
@@ -65,7 +65,7 @@ test('real Vditor authors explicit mentions with exact ranges and deliberate ind
  try {
   const page=await browser.newPage({viewport:{width:1280,height:900}}),errors=[],requests=[];page.setDefaultTimeout(7000);
   page.on('pageerror',error=>errors.push(error.message));
-  const account={status:'demo',generation:1,workspaceKey:'synthetic:mentions'};
+  const account={status:'local_archive',generation:1,workspaceKey:'synthetic:mentions'};
   const state={account,workspaceKey:account.workspaceKey,recordsRevision:'synthetic',recordsTotal:0,records:[],threads:[],runs:[],host:{connected:true,checking:false},harnesses:[],library:{skills:[],connections:[]},agents:[{id:'tormie',name:'Tormie',kind:'tormie',enabled:true,revision:1,accountSetup:{status:'ready'},tags:[]},{id:'pi-reading',name:'Pi',kind:'pi',enabled:true,revision:1,tags:[]}]};
   await page.route('http://localhost:57961/**',async route=>{
    const url=new URL(route.request().url()),path=url.pathname;

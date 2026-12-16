@@ -1055,6 +1055,8 @@ test('Sol continues across 15 distinct Notes reads and a final answer',{skip:!re
     if(result.status==='complete'){
       assert.equal(result.tool_requests.length,15);
       assert.equal(round,16);
+      assert.equal(result.metrics.last_input_tokens,42);
+      assert.equal(result.metrics.context_input_limit,922000);
       assert.equal(result.grounding.state,'verified_sources');
       return;
     }
@@ -1097,4 +1099,64 @@ test('Ask Agent DSH receives the direct and second-hop passages even when the br
  assert.ok(input.includes(origin.text)&&input.includes(linked.text));
  assert.match(input,/second hop/);
  assert.equal(run.grounding.state,'verified_sources');
+});
+
+test('cold and resumed overflow split the summary, preserve the active question and never dispatch tools', {skip:!ready},async()=>{
+ const {runDsh}=await import('../../server/dsh-runtime.mjs');
+ const runtime={node,bin,artifact};
+ const common={runtime,tools:[],authorize:()=>{},signal:new AbortController().signal,maxTokens:4096,model:'deepseek-flash',persist:true};
+ const system={role:'system',content:'Synthetic conversation.'};
+ const old=Array.from({length:31},(_,i)=>({role:i%2?'assistant':'user',content:'synthetic-'+i+' '+'中'.repeat(1000)}));
+ const answer=text=>events({type:'text',text},'end_turn');
+ old[0].content='Initial goal: SYNTHETIC_GOAL '+old[0].content;
+ old[12].content+=' Correction: use SYNTHETIC_REVISION_7.';
+ const seed=await runDsh({...common,context:[system,{role:'user',content:old.map(row=>row.content).join(' ')}],dispatch:async()=>answer('Prior answer')});
+ for(const checkpoint of [undefined,seed.checkpoint]){
+  const rounds=[];
+  const context=[system,...(checkpoint?[]:old),{role:'user',content:'LAST_QUESTION_🧪'}];
+  const result=await runDsh({...common,context,checkpoint,profile:{historyTurns:checkpoint?[]:old},dispatch:async(body,_signal,summary)=>{
+   rounds.push({body,summary});
+   if(Buffer.byteLength(JSON.stringify(body.messages))>90000)
+    return Response.json({error:{type:'invalid_request_error',message:'maximum context length exceeded'}},{status:400});
+   if(summary)assert.equal(body.tools.length,0);
+   return answer(summary?'SYNTHETIC_PARTIAL_SUMMARY':'Recovered.');
+  }});
+  assert.equal(result.text,'Recovered.');
+  assert.ok(rounds.filter(r=>r.summary).length>=4);
+  const retry=JSON.stringify(rounds.at(-1).body.messages);
+  assert.match(retry,/SYNTHETIC_PARTIAL_SUMMARY/);
+  assert.match(retry,/SYNTHETIC_GOAL/);
+  assert.match(retry,/SYNTHETIC_REVISION_7/);
+  assert.equal(retry.split('LAST_QUESTION_🧪').length,2);
+ }
+});
+
+test('large cold replay condenses only eligible earlier history before sending and keeps the latest correction', {skip:!ready},async()=>{
+ const {runDsh}=await import('../../server/dsh-runtime.mjs');
+ const runtime={node,bin,artifact};
+ const history=Array.from({length:12},(_,i)=>({role:i%2?'assistant':'user',content:'中'.repeat(24000)}));
+ history[0].content='Initial task: retain SYNTHETIC_ORIGIN.';
+ history[6].content+=' Correction: refer to SYNTHETIC_SOURCE_12.';
+ history.push({role:'user',content:'Correction: use the Wednesday version.'});
+ const current={role:'user',content:'CURRENT_REQUEST'};
+ const rows=[{role:'system',content:'Synthetic only'},...history,current];
+ const original=JSON.stringify(rows);
+ let chunks=0,final=0;
+ const result=await runDsh({runtime,tools:[],authorize:()=>{},signal:new AbortController().signal,
+   maxTokens:4096,model:'deepseek-flash',context:rows,profile:{historyTurns:history},
+   dispatch:async(body,_signal,summary)=>{
+     const wire=JSON.stringify(body.messages);
+     assert.ok(Buffer.byteLength(wire)<750000);
+     if(summary){
+       chunks++;assert.equal(body.tools.length,0);
+       assert.doesNotMatch(wire,/CURRENT_REQUEST|Wednesday/);
+     }else{
+       final++;assert.match(wire,/Wednesday/);assert.match(wire,/CURRENT_REQUEST/);
+       assert.match(wire,/SYNTHETIC_ORIGIN/);assert.match(wire,/SYNTHETIC_SOURCE_12/);
+       assert.match(wire,/SYNTHETIC_DIGEST/);
+     }
+     return events({type:'text',text:summary?'SYNTHETIC_DIGEST':'Done'},'end_turn');
+   }});
+ assert.equal(result.text,'Done');
+ assert.equal(JSON.stringify(rows),original);assert.ok(chunks>=2);assert.equal(final,1);
 });

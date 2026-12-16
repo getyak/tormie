@@ -15,12 +15,12 @@ after(async () => {
   if (server) await new Promise(resolve => server.close(resolve));
 });
 
-test('serves only the prototype and design resources, never repository files', async () => {
-  for (const path of ['/AGENTS.md', '/.git/config', '/package.json', '/docs/product.md', '/%2e%2e%2fREADME.md', '/apps/ios/Info.plist']) {
+test('serves only the workspace and design resources, never repository files', async () => {
+  for (const path of ['/app.js', '/design/workspace-demo.css', '/AGENTS.md', '/.git/config', '/package.json', '/docs/product.md', '/%2e%2e%2fREADME.md', '/apps/ios/Info.plist']) {
     const response = await fetch(origin + path);
     assert.equal(response.status, 404, path);
   }
-  assert.equal((await fetch(origin + '/app.js')).headers.get('content-type'), 'text/javascript; charset=utf-8');
+  assert.equal((await fetch(origin + '/boot.js')).headers.get('content-type'), 'text/javascript; charset=utf-8');
   assert.match(await (await fetch(origin + '/')).text(), /Tormie/);
 });
 

@@ -11,7 +11,6 @@ const text = (value,label,max,optional=false) => {
 };
 const unique = (values,max,label) => {if(!Array.isArray(values)||values.length>max||new Set(values).size!==values.length||values.some(x=>typeof x!=='string'||x.length>160))fail('Choose valid '+label+'.');return [...values];};
 const fileTools=['read','write','edit'].map(name=>({name,description:({read:'Read files in the selected workspace',write:'Create files in the selected workspace',edit:'Edit files in the selected workspace'})[name],inputSchema:{type:'object'},schemaHash:hash('workspace-files:'+name+':1')}));
-const quietInstructions='Help turn an intention into a useful next step. Keep plans easy to begin, preserve the person’s stated constraints, and leave room to change their mind. Use files only when they help. Mention a result file only after it was actually created. Do not change the original record.';
 function skillVersion(skill,version) {return skill?.versions.find(item=>item.version===version);}
 function findSkill(store,id) {return store.data.capabilityLibrary.skills.find(x=>x.id===id)||fail('This Skill was not found.',404);}
 export function findConnection(store,id) {return store.data.capabilityLibrary.connections.find(x=>x.id===id)||fail('This connection was not found.',404);}
@@ -22,7 +21,7 @@ function parseSkill(source,fallback) {
 }
 export function initializeCapabilities(store) {
  const data=store.data;
- data.capabilityLibrary ||= {format:1,skills:[{id:'quiet-planning',kind:'instruction',versions:[{version:1,name:'Quiet planning',description:'Turn a thought into a gentle, practical next step.',instructions:quietInstructions,requires:[],updatedAt:stamp()}]}],connections:[]};
+ data.capabilityLibrary ||= {format:1,skills:[],connections:[]};
  if(!data.capabilityLibrary.connections.some(x=>x.id==='workspace-files'))data.capabilityLibrary.connections.unshift({id:'workspace-files',name:'Workspace files',kind:'workspace',location:'local',authType:'none',status:'connected',generation:1,tools:fileTools,checkedAt:stamp()});
  for(const agent of data.agents) {
   if(agent.capabilities)continue;

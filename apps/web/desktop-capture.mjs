@@ -9,7 +9,12 @@ export function createCaptureLayout({ getIdentity, documentPane }) {
       const selection = state.window.getSelection();
       if (!selection?.isCollapsed || !input.contains(selection.anchorNode)) return;
       const range = selection.getRangeAt(0);
-      return [...range.getClientRects()].at(-1) || range.getBoundingClientRect();
+      const rect = [...range.getClientRects()].at(-1) || range.getBoundingClientRect();
+      // Return can leave the range on an empty block with no text rectangle.
+      if (!rect.height && selection.anchorNode.matches?.('p:empty, p:has(> br:only-child)')) {
+        return selection.anchorNode.getBoundingClientRect();
+      }
+      return rect;
     }
     if (input.selectionStart !== input.selectionEnd) return;
     // Textarea has no Range API. A transient, inert text measurement preserves
@@ -39,6 +44,23 @@ export function createCaptureLayout({ getIdentity, documentPane }) {
     else if (rect.top < top) state.pane.scrollTop -= top - rect.top;
   }
 
+  function settleLine(state) {
+    const { slot, previousHeight, pane, window } = state;
+    state.previousHeight = undefined;
+    const height = state.editor.getBoundingClientRect().height;
+    // Sample the visible height so a second Return or Backspace can interrupt
+    // the previous movement. Never clip the new line to finish an animation.
+    const from = Math.max(0, previousHeight - height);
+    if (Math.abs(slot.getBoundingClientRect().height - previousHeight) < .5) return;
+    state.motion?.cancel();
+    // Once the document scrolls the footer is stationary. Don't animate the
+    // scroll range or let a multiline deletion hold open a large empty space.
+    const space = parseFloat(window.getComputedStyle(slot).paddingBottom);
+    if (!space || from > space * 2 + 1 || pane.scrollHeight > pane.clientHeight || !height) return;
+    state.motion = slot.animate([{paddingBottom: from + 'px'}, {paddingBottom: space + 'px'}],
+      {duration: 155, easing: 'cubic-bezier(.25,.55,.25,1)'});
+  }
+
   function measure(state) {
     if (!owned(state)) return;
     const raw = state.editor.querySelector(':scope > textarea');
@@ -60,6 +82,7 @@ export function createCaptureLayout({ getIdentity, documentPane }) {
       // naturally to the new content extent.
       state.pane.scrollTop = scrollTop;
     }
+    if (state.previousHeight !== undefined) settleLine(state);
     if (state.reveal) { state.reveal = false; revealCaret(state); }
   }
 
@@ -77,8 +100,9 @@ export function createCaptureLayout({ getIdentity, documentPane }) {
     const state = current; current = undefined;
     if (!state) return;
     state.observer.disconnect(); state.resize?.disconnect();
+    state.motion?.cancel();
     state.window.cancelAnimationFrame(state.frame);
-    for (const [node, event, listener] of state.listeners) node.removeEventListener(event, listener);
+    for (const [node, event, listener, capture] of state.listeners) node.removeEventListener(event, listener, capture);
     if (state.shell.dataset.captureLayout === 'fluid') delete state.shell.dataset.captureLayout;
   }
 
@@ -98,7 +122,27 @@ export function createCaptureLayout({ getIdentity, documentPane }) {
     // Only older hosts need manual textarea measurement in that layout.
     state.nativeSizing = documentPane && window.CSS.supports('field-sizing', 'content');
     if (!documentPane) shell.dataset.captureLayout = 'fluid';
-    const listen = (node, event, listener) => { node.addEventListener(event, listener); state.listeners.push([node, event, listener]); };
+    const listen = (node, event, listener, capture = false) => {
+      node.addEventListener(event, listener, capture);
+      state.listeners.push([node, event, listener, capture]);
+    };
+    state.slot = documentPane && editor.closest('[data-capture-editor]');
+    if (state.slot) listen(state.slot, 'click', event => {
+      if (event.target === state.slot && owned(state) && window.getSelection()?.isCollapsed) {
+        editor.querySelector('textarea:not([hidden]), .capture-live:not([hidden]) [contenteditable=true]')?.focus({preventScroll:true});
+      }
+    });
+    if (state.slot?.animate) {
+      const reduced = window.matchMedia('(prefers-reduced-motion: reduce)');
+      listen(editor, 'keydown', event => {
+        if (!owned(state) || reduced.matches || event.isComposing || event.keyCode === 229 ||
+            event.metaKey || event.ctrlKey || event.altKey || event.defaultPrevented ||
+            !['Enter', 'Backspace', 'Delete'].includes(event.key)) return;
+        state.previousHeight ??= state.slot.getBoundingClientRect().height;
+        schedule(state, true);
+      }, true);
+      listen(reduced, 'change', () => { state.motion?.cancel(); state.previousHeight = undefined; });
+    }
     for (const event of ['input', 'keyup', 'focusin', 'paste', 'compositionupdate', 'compositionend']) listen(editor, event, () => schedule(state, true));
     listen(window, 'resize', () => schedule(state, true));
     // Ignore style changes produced by textarea sizing. Vditor's asynchronous

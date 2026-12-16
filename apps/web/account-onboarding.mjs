@@ -1,3 +1,4 @@
+import {presentation} from './interface-language.mjs';
 import { escapeHTML as esc } from './api.mjs';
 import { identityKey, workspaceIdentity } from './workspace-drafts.mjs';
 
@@ -23,8 +24,15 @@ export function createAccountOnboarding({root,request,getIdentity,drafts,onNavig
   const options=()=>({identity,expectedUserID:identity.userId,expectedOrigin:identity.origin,expectedGeneration:identity.generation});
   function render(){
     if(!valid())return;
-    root.className='account-settings';
-    root.innerHTML='<h2>Getting started</h2>'+(progress?progress.status!=='active'?'<p>Your guide is finished. You can restart it in Account.</p><button data-guide="settings">Open account</button>':progress.first_record_id?'<p>Your first note is saved. Its original is available in Records.</p><button data-guide="connections">Connect a service</button><button data-guide="records">See your records</button><button data-guide="finish">Keep chatting</button>':'<p>Keep a thought, a voice note or a photo. Your original stays separate from the conversation.</p><p>The note editor keeps an unfinished draft on this device. Saving and asking for an AI response are separate actions.</p><button data-guide="capture">Write or record my first note</button>':'<p>Opening your guide…</p>')+(progress?.status==='active'?'<button data-guide="skip">Skip for now</button>':'')+'<p role="status">'+esc(message)+'</p>';
+    const {t}=presentation(identity);
+    root.className='account-settings account-guide';
+    root.innerHTML='<h2>'+esc(t('prefs.gettingStarted'))+'</h2>'+(progress?progress.status!=='active'?'<p>Your guide is finished. You can restart it in Account.</p><button data-guide="settings">Open account</button>':progress.first_record_id?'<p>Your first note is saved. Its original is available in Records.</p><button data-guide="connections">Connect a service</button><button data-guide="records">See your records</button><button data-guide="finish">Keep chatting</button>':'<p>'+esc(t('mode.opening'))+'</p><button class="as-primary" data-guide="capture">'+esc(t('mode.write'))+'</button>':'<p>Opening your guide…</p>')+(progress?.status==='active'?'<button data-guide="skip">'+esc(t('ios.guideSkip'))+'</button>':'')+'<p role="status">'+esc(message)+'</p>';
+    if(progress?.status==='active'&&progress.proactive){
+      root.querySelector('button[data-guide]')?.insertAdjacentHTML('beforebegin',proactiveMarkup(progress,presentation(identity).t,{busy}));
+      root.querySelectorAll('[data-mode]').forEach(field=>field.onchange=()=>{
+        void act('mode',modeChange(progress.proactive,field));
+      });
+    }
     root.querySelectorAll('button').forEach(button=>{button.disabled=busy;button.addEventListener('click',()=>act(button.dataset.guide));});
   }
   async function update(input,token){
@@ -36,16 +44,35 @@ export function createAccountOnboarding({root,request,getIdentity,drafts,onNavig
     if(!valid(token))return;
     progress=result.onboarding;await storage.remove(key);
   }
-  async function act(action){
+  async function act(action,input){
     if(busy||!valid())return;
     const token=revision;busy=true;message='';render();
     try{
-      if(action==='capture'){await update({step:'record'},token);if(valid(token))onNavigate('capture');}
+      if(action==='mode')await update(input,token);
+      else if(action==='capture'){await update({step:'record'},token);if(valid(token))onNavigate('capture');}
       else if(action==='connections'){await update({step:'connections'},token);if(valid(token))onNavigate('agent',{tab:'connections'});}
       else if(action==='settings')onNavigate('settings');
       else{await update({status:action==='skip'?'skipped':'completed',step:'finish'},token);if(valid(token))onNavigate(action==='records'?'records':'conversation',action==='records'?{record:progress.first_record_id}:{});}
     }catch(error){if(valid(token)){message=error.status===409?'Your guide changed on another device. The latest progress is shown; try again.':error.message;try{const result=await request('/onboarding',options());if(valid(token))progress=result.onboarding;}catch{}}}
     finally{if(valid(token)){busy=false;render();}}
   }
-  return {async open(){identity=workspaceIdentity(getIdentity());storage=drafts.forIdentity?.(identity)||drafts;const token=++revision;progress=null;message='';render();try{const result=await request('/onboarding',options());if(valid(token)){progress=result.onboarding;render();}}catch(error){if(valid(token)){message=error.message;render();}}},dispose(){disposed=true;revision++;root.replaceChildren();}};
+  return {async open(){identity=workspaceIdentity(getIdentity());storage=drafts.forIdentity?.(identity)||drafts;const token=++revision;progress=null;message='';render();try{const result=await request('/onboarding',options());if(valid(token)){
+      progress=result.onboarding;render();
+      if(progress.status==='active'&&progress.proactive?.enabled&&!progress.proactive.configured)
+        await act('mode',modeChange(progress.proactive));
+    }}catch(error){if(valid(token)){message=error.message;render();}}},dispose(){disposed=true;revision++;root.replaceChildren();}};
+}
+
+export function proactiveMarkup(progress,t,{busy=false}={}){
+  const mode=progress?.proactive;
+  if(!mode)return '';
+  return `<section class="as-group proactive-mode">
+    <label><span>${esc(t('mode.title'))}</span><input type="checkbox" role="switch" data-mode="enabled" ${mode.enabled?'checked':''} ${busy?'disabled':''}></label>
+    <p class="as-note">${esc(t(mode.enabled?'mode.description':'mode.off'))}</p></section>`;
+}
+
+export function modeChange(mode,field){
+  const {start,end,cards}=mode;
+  const timezone=mode.configured?mode.timezone:Intl.DateTimeFormat().resolvedOptions().timeZone;
+  return {proactive:{enabled:field?.checked??mode.enabled,start,end,timezone,cards}};
 }

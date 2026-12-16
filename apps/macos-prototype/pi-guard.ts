@@ -11,6 +11,8 @@ export default function (pi: any) {
   const endpoint = process.env.TORMIE_TOOL_BROKER_URL;
   const token = process.env.TORMIE_TOOL_BROKER_TOKEN;
   let runId: string | null = null;
+  // Pi checks pressure before before_agent_start. Bind the new run first.
+  pi.on('input', async (event: any) => { runId = /^\[Tormie run: ([a-f\d-]{36})\]\n/.exec(event.text || '')?.[1] || null; });
   pi.on('before_agent_start', async (event: any) => { runId = /^\[Tormie run: ([a-f\d-]{36})\]\n/.exec(event.prompt || '')?.[1] || null; });
   async function broker(input: any, signal?: AbortSignal) {
     if (!endpoint || !token || !runId) throw new Error('This Tormie run is no longer active.');
@@ -21,8 +23,10 @@ export default function (pi: any) {
     return result;
   }
   // Pi compaction uses a separate model path, outside context_with_system.
-  // Research sessions remain bounded; start a fresh thread with selected context.
-  pi.on('session_before_compact',async()=>({cancel:true}));
+  pi.on('session_before_compact',async(event:any,context:any)=>{
+    try { await broker({operation:'context-check'},event.signal); }
+    catch { try { context.abort(); } catch {} return {cancel:true}; }
+  });
   if(endpoint&&token)pi.on('context_with_system',async(event:any,context:any)=>guardProviderContext({authorize:()=>broker({operation:'context-check'},context.signal),abort:()=>context.abort(),messages:event.messages}));
   if (services.length && endpoint && token) pi.registerTool({
     name: 'tormie_service', label: 'Connected service',

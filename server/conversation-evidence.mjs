@@ -267,9 +267,21 @@ export class ConversationEvidence {
   const workspaceUse=!!(run.workspace_manifest||run.workspace_tool_reads?.length);
   if(workspaceUse&&(!scopes.includes('workspace:history')||context?.workspace_history_authorized===false))return {state:'scope_required'};
   if(workspaceUse&&!this.workspaceEvidenceAllows?.(user,message,run,context,proof))return unavailable;
+  // A delivery card identifies the saved revision. A response that read a
+  // private Space may re-enter context only with current read access.
+  const pages=run.tool_state?.page_actions||[];
+  if(pages.length){
+   const agent=context?.agent_id;
+   // Historical delivery cards remain usable when a new turn gains read
+   // access. The originating turn itself remains bound to its grant generation.
+   const mode=agent&&this.store.library?.pages?.access(user,undefined,agent);
+   if(!mode||mode==='off'||agent!==run.agent_id||
+     (mode==='create'&&pages.some(a=>a.name!=='tormie_page_create')))return unavailable;
+  }
   // Historical external tool payloads have no owned source contract. Only the
   // canonical conversation adapter can bind external excerpts to messages.
   if(run.tool_state?.requests?.some(req=>req.status==='complete'&&req.connection_id!==LIBRARY_CONNECTION_ID&&req.connection_id!=='tormie_conversations'&&
+    !(req.connection_id==='library-spaces'&&pages.some(a=>a.name===req.tool))&&
     !(req.connection_id==='tormie_cards'&&Array.isArray(run.card_record_sources))))return unavailable;
   const recalled=libraryRequests(run);
   if(!this.libraryEvidenceAvailable(user,recalled,context))return unavailable;

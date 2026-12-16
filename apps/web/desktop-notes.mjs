@@ -534,6 +534,7 @@ export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraf
    if(action==='original')return onOriginal(source(note));
    if(action==='related')return onRelated({source:source(note),nearby:()=>feed.snapshot().records});
    if(action==='annotate')return onAnnotate(source(note));
+   if(action==='agenda')return (await import('./agenda.mjs')).openAgenda({request:host.request,getIdentity:host.getIdentity,record:note.id,openCalendar:host.platformActions?.openCalendar});
    if(action==='reminder')return onReminder(source(note));
    if(action==='delete'){if(inline.isEditing(note.id))throw Error('Save or discard this edit before deleting it.');return host.trash.remove(note);}
    if(action==='pin'){const next={...pins};if(next[note.id])delete next[note.id];else next[note.id]=true;await storage.save('desktop-pins-v1',next);if(current()){pins=next;render();}return;}

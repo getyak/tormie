@@ -12,8 +12,9 @@ import { WorkspaceDrafts, workspaceIdentity, identityKey } from './workspace-dra
 import { WorkspaceDelivery, discussionReceiptKey } from './workspace-delivery.mjs';
 import { chatAttachment } from './chat-attachment.mjs';
 import { createCaptureMedia } from './capture-media.mjs';
-import { markdown } from './workspace-markdown.mjs';
+import { chatReplyMarkdown, markdown } from './workspace-markdown.mjs';
 import { createChatTools, isStopReplyCommand } from './workspace-chat-tools.mjs';
+import {chatSpacePreview} from './desktop-pages.mjs';
 import {agentNoteCard} from './agent-note-card.mjs';
 import { createCardCitations, citationFromHref, pendingCitationText } from './card-citations.mjs';
 import { collectMessageCitationSources, replySources } from './insight-sources.mjs';
@@ -62,6 +63,11 @@ const replyOrbit = `<svg viewBox="0 0 24 24" width="22" height="22" aria-hidden=
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const composerWrites = new Map();
+function writingExcerpt(draft) {
+  const tail=draft.slice(-32000);
+  return (tail.trim()?tail:draft.trimEnd().slice(-32000)).replace(/^[\uDC00-\uDFFF]/u,'');
+}
+// Previously prepared sends may already have quoted the draft in the message.
 function outgoingQuestion(draft) {
   const prepared=draft.prepared;
   if(!prepared?.writingDraftInMessage||!prepared.writingDraft?.trim())return draft.text;
@@ -142,6 +148,36 @@ export async function readNoteUpdateDraft(storage, scope) {
 }
 const textOf = message => String(message.text ?? message.content ?? '');
 const authorOf = message => message.role === 'assistant' ? message.agent_name || (message.agent_id && message.agent_id !== 'tormie' ? 'Agent' : 'Tormie') : 'You';
+// Last provider input and history coverage are different facts. Never use
+// cumulative billing counters or a byte estimate for a window percentage.
+export function contextStatus(run){
+  const m=run?.metrics;
+  if(!m||run.kind!=='conversation')return;
+  if(run.status==='failed'&&m.context_recovery_failed)return {label:'History compression interrupted',detail:'Originals are saved. Retry or start a new conversation with the sources you need.'};
+  if(run.status==='running'&&m.context_compacting)return {label:'Condensing history…',detail:'Your original messages stay in this conversation.'};
+  const used=m.last_input_tokens,limit=m.context_input_limit;
+  const measured=Number.isSafeInteger(used)&&used>0&&Number.isSafeInteger(limit)&&limit>0;
+  const parts=[],details=[];
+  if(measured){
+    const percent=Math.min(100,Math.round(100*used/limit));
+    parts.push('Last input '+(percent||'<1')+'%');
+    if(used>=limit*0.9)parts.push('Near input limit');
+    details.push(used.toLocaleString()+' of '+limit.toLocaleString()+' input tokens on the last model request.');
+  }
+  if(m.context_reductions||m.history_compacted||m.summarized_messages||m.compacted_context_messages){
+    parts.push('History condensed');
+    details.push('Earlier messages may be represented by excerpts or summaries. Originals are unchanged.');
+  }
+  if(m.history_omitted>0)parts.push(m.history_omitted+' omitted');
+  if(m.paged_read_results>0)parts.push('Earlier results paged out');
+  if(!measured&&!parts.length&&!Number.isInteger(m.retained_turns)&&run.status!=='complete')return;
+  if(!measured)details.push('The model did not report its current input usage.');
+  if(m.history_compacted&&Number.isInteger(m.retained_turns)&&!m.dsh_context_window)
+    details.push(m.retained_turns+' earlier messages represented.');
+  if(m.context_reductions)details.push('Compression steps this turn: '+m.context_reductions+'.');
+  return {label:parts.join(' · ')||'Context usage unavailable',detail:details.join(' ')};
+}
+
 function node(tag, text, className) {
   const result = document.createElement(tag); if (text !== undefined) result.textContent = text;
   if (className) result.className = className; return result;
@@ -188,7 +224,7 @@ function replyFailure(run){
  * transport, Blob-capable WorkspaceDrafts and sharing. onOriginal receives
  * an exact source object {record_id,version,quote,...}. Opening/referencing never sends a message.
  */
-export function createAccountConversation({ root, request, openExternal, agentBridge, onManageLocalAgents, readLocalChat, getIdentity, drafts, sharing = {}, onOriginal = () => {}, onSaved = () => {}, onAgentSpace = () => {}, media: suppliedMedia, readPastedImage, liveCaptions, target=null, onResolved=()=>{}, onInspect=null, onReviewContext=null, onReviewNoteEdit=null, onReviewNoteTarget=null, headerActions=null, contextBar=null, chatPage=false, source, onBack=null, onBackToMain=null, prepareContext=null, capabilities = {} } = {}) {
+export function createAccountConversation({ root, request, onOpenSpace, onSpacesChanged, openExternal, agentBridge, onManageLocalAgents, readLocalChat, getIdentity, drafts, sharing = {}, onOriginal = () => {}, onSaved = () => {}, onAgentSpace = () => {}, media: suppliedMedia, readPastedImage, liveCaptions, target=null, onResolved=()=>{}, onInspect=null, onReviewContext=null, onReviewNoteEdit=null, onReviewNoteTarget=null, headerActions=null, contextBar=null, chatPage=false, source, onBack=null, onBackToMain=null, prepareContext=null, capabilities = {} } = {}) {
   const macDiscussion=source==='macos'&&contextBar&&target?.kind==='card';
   const localChat = source === 'macos' && !!readLocalChat && (chatPage || !!prepareContext);
   let mainSnapshot=null, previousAI=false, accessLost=false;
@@ -204,7 +240,7 @@ export function createAccountConversation({ root, request, openExternal, agentBr
   let disposed = false, epoch = 0, bound = null, agentID = 'tormie', conversationID = null;
   let messages = [], selected = new Set(), nextCursor = null, cursor = null, loading = 0, sending = false, captureBusy = false;
   let failedPage = null;
-  let pendingDelivery = [];
+  let pendingDelivery = [], chatSequence;
   const confirmedDeliveryIDs = new Set();
   const replyInk = new Map();
   let serverClock=null;
@@ -247,7 +283,6 @@ export function createAccountConversation({ root, request, openExternal, agentBr
   let unbindCaptureInput;
   let agentName = 'Tormie';
   const research = target?.researchScope;
-  const includeDraft = () => ui.includeDraft?.checked && !composer.noteResearchScope && !composer.noteEditTarget;
   const shared = () => capability('shared_agent_conversation') === true && !target?.draftScope && !target?.cardContext && !target?.prepareTopic;
   const needsDiscussionReceipt = () => !!target?.activateSettings || (!conversationID && !!(target?.cardContext||target?.researchStart));
   const focused = () => capability('focused_card_discussions')===true && !!(target?.conversationID || target?.cardContext) &&
@@ -325,7 +360,7 @@ export function createAccountConversation({ root, request, openExternal, agentBr
     if (!ui.send) return;
     const stop=requestedStop();
     const blocked = sending || chatKeyboard.composing || ui.input.disabled || ui.fields?.disabled ||
-      !canSend() || !hasContent() || (includeDraft()&&(!replyAvailable()||!composer.text.trim())) || captureBusy ||
+      !canSend() || !hasContent() || captureBusy ||
       (stop ? activeRunActions.has(stop.id) : replyBlocksSend() || (remoteSelected() && !replyAvailable()));
     const retainedMode = composer.prepared?.messageOnly === true;
     const available = !stop && canSendWithoutNotes() && (!composer.prepared || retainedMode);
@@ -476,7 +511,69 @@ export function createAccountConversation({ root, request, openExternal, agentBr
     mcpDialog=openMcpReview({id,origin:owner.origin,agent:agentID,openExternal,
       call:(path,options)=>call(path,options,owner,token)});
   }
+  let spaceObserver;
+  async function loadSpacePreview(art){
+    const id=art.dataset.spaceId,revision=Number(art.dataset.revision);
+    try{
+      const doc=await call('/library/pages/read?full=1',{method:'POST',body:{id,revision}});
+      if(!current()||!art.isConnected||doc.id!==id||doc.revision!==revision)return;
+      const frame=node('iframe');
+      frame.setAttribute('sandbox','');
+      frame.inert=true;
+      frame.tabIndex=-1;
+      frame.referrerPolicy='no-referrer';
+      frame.title=doc.title;
+      frame.srcdoc=chatSpacePreview(doc);
+      art.replaceChildren(frame);
+    }catch{if(art.isConnected)art.textContent='Preview unavailable';}
+  }
+  function spaceCard(message,space){
+    const card=node('section',undefined,'chat-space');
+    const open=button('',()=>{
+      if(current())onOpenSpace?.(space.id);
+    },'chat-space-open');
+    open.disabled=!!space.deleted;
+    open.setAttribute('aria-label','Open '+space.title+' in Library');
+    if(!space.deleted){
+      const art=node('span','Loading preview…','chat-space-art');
+      art.setAttribute('aria-hidden','true');
+      art.dataset.spaceId=space.id;
+      art.dataset.revision=space.revision;
+      open.append(art);
+      spaceObserver??=new IntersectionObserver(entries=>{
+        for(const entry of entries)if(entry.isIntersecting){
+          spaceObserver.unobserve(entry.target);
+          void loadSpacePreview(entry.target);
+        }
+      });
+      spaceObserver.observe(art);
+    }
+    const caption=node('span',undefined,'chat-space-caption');
+    caption.append(node('strong',space.title),node('small',space.deleted?'Space in Trash':
+      (space.format==='html'?'Web page':'Document')+' · Space · v'+space.revision));
+    open.append(caption);
+    card.append(open);
+    if(!space.deleted&&!research&&!target?.researchHistory&&capability('typed_replies')){
+      const reply=button('',runAction(async()=>{
+        if(!current()||sending)return;
+        composer.reply={messageID:message.id,spaceID:space.id,quote:'Space · '+space.title,author:authorOf(message)};
+        composer.prepared=null;
+        await saveDraft();
+        if(current()){renderContexts();ui.input.focus();}
+      }),'chat-space-reply');
+      reply.innerHTML=icon('reply',16);
+      reply.append('Reply');
+      reply.setAttribute('aria-label','Reply to '+space.title);
+      card.append(reply);
+    }
+    if(space.monthly&&!space.deleted&&agentID==='tormie'){
+      const tasks=button('Review monthly updates',runAction(()=>onAgentSpace({agentID,tab:'tasks'})),'chat-space-tasks');
+      card.append(tasks);
+    }
+    return card;
+  }
   function clearWork() {
+    spaceObserver?.disconnect();
     mcpDialog?.close();mcpDialog=null;
     questionForms.clear();retryPolls.clear();
     ui.switcher?.close();
@@ -485,7 +582,7 @@ export function createAccountConversation({ root, request, openExternal, agentBr
     failedPage = null;
     foregroundPageSerial = null;
     refreshAfterPage = false;
-    pendingDelivery=[];
+    pendingDelivery=[];chatSequence=undefined;
     confirmedDeliveryIDs.clear();
     replyInk.clear();
     serverClock=null;
@@ -1024,15 +1121,6 @@ export function createAccountConversation({ root, request, openExternal, agentBr
     if(!contextBar){options.append(ui.replyAvailability);ui.replyOptions=options;}
     if(capability('vision')&&!capability('image_tools')){const visionLabel=node('label',undefined,'conversation-vision-option');ui.vision=node('input');ui.vision.type='checkbox';visionLabel.append(ui.vision,document.createTextNode('Let Tormie inspect these attached images'));attachmentPanel.append(visionLabel);}
     const cardOptions=node('div');
-    if(target?.readWritingDraft){
-      const option=node('label',undefined,'conversation-vision-option chat-draft-option');
-      ui.includeDraft=node('input');ui.includeDraft.type='checkbox';
-      ui.includeDraft.addEventListener('change',edited);
-      const caption=translateUI(capability('main_writing_draft')?'notes.includeDraft':'notes.quoteDraft');
-      option.append(ui.includeDraft,node('span',caption));
-      option.title=caption;
-      cardOptions.append(option);
-    }
     if(capability('card_text_layers') && target?.anchorHasTwoTextLayers){
       const label=node('label',undefined,'conversation-vision-option');
       ui.cardTextLayers=node('input');ui.cardTextLayers.type='checkbox';
@@ -1110,6 +1198,10 @@ export function createAccountConversation({ root, request, openExternal, agentBr
     actions.append(...(research?[]:[ui.attachments]),ui.emojiToggle,...(directVoice?[ui.voice]:[]),...(responderControl?[responderControl]:[]),
       ...(contextBar?[]:[options]),ui.send);
     ui.status=node('p','', 'conversation-status');ui.status.setAttribute('role','status');
+    ui.contextUsage=node('details',undefined,'conversation-context-usage');
+    ui.contextUsage.hidden=true;
+    ui.contextUsage.append(node('summary'),node('div'));
+    ui.form.append(ui.contextUsage);
     ui.fields=node('fieldset',undefined,'conversation-fields');ui.fields.append(ui.contexts,label,ui.input,...(ui.cardOptions?[ui.cardOptions]:[]),actions,ui.emoji);ui.form.append(ui.fields,...(contextBar?[ui.replyAvailability]:[]),ui.status);
     if (!suppliedMedia && !research) label.before(ui.media);
     if (directVoice) actions.before(ui.live);
@@ -1309,6 +1401,7 @@ export function createAccountConversation({ root, request, openExternal, agentBr
   }
   // Show observable work only. Never fabricate progress from elapsed time.
   function replyPhase(run){
+    if(run.metrics?.context_compacting&&run.status==='running')return 'Condensing history…';
     if(run.question)return 'Waiting for your answer';
     if(run.status==='pending'&&run.metrics?.retry_at)return 'Reconnecting…';
     if(run.status==='pending')return 'Queued…';
@@ -1500,7 +1593,10 @@ export function createAccountConversation({ root, request, openExternal, agentBr
       }
     }
     selected=new Set([...selected].filter(id=>visible.has(id)));
-    for(const id of messageRows.keys())if(!visible.has(id))messageRows.delete(id);
+    for(const [id,entry] of messageRows)if(!visible.has(id)){
+      entry.row.querySelectorAll('.chat-space-art').forEach(el=>spaceObserver?.unobserve(el));
+      messageRows.delete(id);
+    }
     let previousDay=null,previousMessage=null;
     const retainedDays=inlineTurns?new Map([...ui.list.querySelectorAll('.chat-date')].map(row=>[row.dataset.day,row])):null;
     const followsTrigger = message => message.role==='assistant'&&userIDs.has(replyAnchors.get(message.id));
@@ -1604,8 +1700,16 @@ export function createAccountConversation({ root, request, openExternal, agentBr
       const closeMenu=()=>{menu.open=false;more.focus({preventScroll:true});};
       menu.addEventListener('keydown',event=>{if(event.key==='Escape'&&menu.open){event.preventDefault();event.stopPropagation();closeMenu();}});
       const check=node('input');check.type='checkbox';check.checked=selected.has(message.id);check.setAttribute('aria-label','Select message by '+authorOf(message));check.onchange=()=>{if(!current())return;if(check.checked)selected.add(message.id);else selected.delete(message.id);closeMenu();renderSelection();};
-      const body=node('div',undefined,'message-body');body.innerHTML=markdown(textOf(message),{preserveLineBreaks:message.role!=='assistant',sources:trustedSources});
+      const body=node('div',undefined,'message-body');
+      body.innerHTML=inlineTurns && message.role==='assistant' && !message.note_edit_proposal && !research
+        ? chatReplyMarkdown(textOf(message),trustedSources)
+        : markdown(textOf(message),{preserveLineBreaks:message.role!=='assistant',sources:trustedSources});
       row.append(byline);if(message.reply_to?.quote)row.append(node('blockquote',message.reply_to.quote));row.append(body);
+      if(onOpenSpace&&message.role==='assistant'&&Array.isArray(message.spaces)){
+        if(!retained&&run?.status==='complete'&&replyInk.has(run.id))onSpacesChanged?.();
+        retained?.row.querySelectorAll('.chat-space-art').forEach(el=>spaceObserver?.unobserve(el));
+        for(const space of message.spaces)if(UUID.test(space.id))row.append(spaceCard(message,space));
+      }
       const links=[...body.querySelectorAll('a.card-citation')].map(link=>citationFromHref(link.getAttribute('href'),trustedSources));
       renderSources(row,replySources(message,run,links));
       renderSources(row,message.memory_sources,true);
@@ -2138,7 +2242,24 @@ export function createAccountConversation({ root, request, openExternal, agentBr
     questionForms.set(batch.id,panel);
     return panel;
   }
+  function updateContextUsage(){
+    const el=ui.contextUsage;
+    if(!el)return;
+    let last;
+    for(const run of [...citationRuns.values(),...runs.values()]){
+      if(run.kind!=='conversation'||(run.agent_id||'tormie')!==agentID||
+        (run.conversation_id&&run.conversation_id!==conversationID))continue;
+      if(!last||(run.updated_at||'')>=(last.updated_at||''))last=run;
+    }
+    const status=!cursor&&contextStatus(last);
+    el.hidden=!status;
+    if(!status||el.dataset.agent!==agentID)el.open=false;
+    el.dataset.agent=agentID;
+    el.firstElementChild.textContent=status?.label||'';
+    el.lastElementChild.textContent=status?.detail||'';
+  }
   function renderPartials(){
+    updateContextUsage();
     const active=document.activeElement;
     const focusedControl=root.contains(active)&&active.closest('[data-run-id]')?active:null;
     const focusedRun=focusedControl?.closest('[data-run-id]')?.dataset.runId;
@@ -2199,7 +2320,9 @@ export function createAccountConversation({ root, request, openExternal, agentBr
       }
       const fragment=run.partial_text||'';
       const body=node('div',undefined,'message-body');
-      body.innerHTML=markdown(streaming?pendingCitationText(fragment):fragment,{sources:sourcesFor(null,run)});
+      const words=streaming?pendingCitationText(fragment):fragment;
+      const sources=sourcesFor(null,run);
+      body.innerHTML=inlineTurns && !research ? chatReplyMarkdown(words,sources) : markdown(words,{sources});
       if(streaming){
         const ink=revealReply(body,replyInk.get(run.id));
         ink.signature=signature;
@@ -2265,6 +2388,9 @@ export function createAccountConversation({ root, request, openExternal, agentBr
   function rememberRunUpdate(run){
     const previous=citationRuns.get(run.id);
     if(previous?.status==='complete'&&run.status!=='complete')return false;
+    // A send receipt and an older event for the same run can cross in flight.
+    if((previous?.steering_revision||0)>(run.steering_revision||0))return false;
+    if((run.steering_revision||0)>(previous?.steering_revision||0))replyInk.delete(run.id);
     const viewport=captureViewport();
     const changed=tools?.update(run);citationRuns.set(run.id,run);
     if(changed||run.trigger_message_id!==previous?.trigger_message_id||run.message_id!==previous?.message_id)renderMessages(viewport);
@@ -2272,6 +2398,12 @@ export function createAccountConversation({ root, request, openExternal, agentBr
   }
   function watchRun(initial){
     if(!initial.id||!current()||supersededRuns.has(initial.id))return;
+    // A recovered draft only knows a run ID. Never replace the live tool
+    // progress and context metrics with that placeholder on reopen.
+    if(initial.status==='pending'&&!initial.kind){
+      if(runTimers.has(initial.id))return;
+      initial=citationRuns.get(initial.id)??initial;
+    }
     retireRun(initial.retry_of);
     if(!rememberRunUpdate(initial))return;
     if(terminalReply(initial)){
@@ -2287,6 +2419,7 @@ export function createAccountConversation({ root, request, openExternal, agentBr
       const run=result.run;if(run?.id!==id||(run.conversation_id&&run.conversation_id!==conversationID))throw problem('conversation_scope','The reply belongs to a different conversation.');
       if(!runTimers.has(id) || (runs.has(id)&&terminalReply(runs.get(id))&&!terminalReply(run)))return;
       const previous=runs.get(id);
+      if((previous?.steering_revision||0)>(run.steering_revision||0))return;
       if(previous?.status==='running' && run.status==='running' && !previous.progressPaused &&
         (run.question||run.todos||run.partial_text) && JSON.stringify(previous)===JSON.stringify(run)){
         return;
@@ -2411,7 +2544,9 @@ export function createAccountConversation({ root, request, openExternal, agentBr
         void reader?.cancel().catch(()=>{});
         if(runStreams.get(id)===controller){
           runStreams.delete(id);
-          if(watching())void poll();
+          // WebKit also ends a stream as the document unloads. Schedule the
+          // fallback like a non-streaming watch so teardown can cancel it.
+          if(watching())runTimers.set(id,setTimeout(poll,100));
         }
       }
     };
@@ -2537,7 +2672,6 @@ export function createAccountConversation({ root, request, openExternal, agentBr
     if(replyBlocksSend())throw problem('conversation_busy','Wait for the current reply to finish. Your draft is kept.');if(remoteSelected()&&!replyAvailable())throw problem('agent_unavailable','This Mac Agent is not available to reply. Your draft is kept.');if(captureBusy)throw problem('conversation_recording','Wait for the attachment or finish recording before sending.');if(!canSend())throw problem('conversation_loading','Wait for this conversation to load, then send.');
     const owner=bound,token=epoch,recipient=agentID;const attachments=copy(capture.attachments());
     if(!hasContent(attachments))return;
-    if(includeDraft()&&(!replyAvailable()||!composer.text.trim()))return;
     if(remoteSelected()&&attachments.length)
       throw problem('remote_text_only','Choose Tormie to send these attachments. This Mac responder accepts text and quoted notes.');
     if(messageOnly && (!canSendWithoutNotes(attachments) || composer.prepared && !composer.prepared.messageOnly))
@@ -2572,27 +2706,24 @@ export function createAccountConversation({ root, request, openExternal, agentBr
     try{
       dismissPermission();
       const requestsAI=messageOnly || (ask && (composer.text.trim() || composer.references.some(ref=>ref.purpose!=='attachment')));
+      // Snapshot only at Send. Never turn unsaved writing into chat history on older services.
+      const writingDraft=composer.prepared ? composer.prepared.writingDraft :
+        ask && !messageOnly && composer.text.trim() && !composer.noteResearchScope && !composer.noteEditTarget &&
+        target?.readWritingDraft && capability('main_writing_draft') && capability('writing_draft_context')
+          ? writingExcerpt(target.readWritingDraft()) : '';
       // The last permission is a staging hint only. Recheck the live owner
       // and consent in the outbox before any queued words leave this Mac.
       const backgroundText = localChat && !!prepareContext && recipient==='tormie' && !attachments.length &&
         !composer.references.length && !composer.reply && !composer.noteEditTarget && !composer.noteResearch &&
-        !includeDraft() && !messageOnly && Number.isSafeInteger(target?.revision);
+        !writingDraft && !messageOnly && Number.isSafeInteger(target?.revision);
       const checkPrivacy = requestsAI && capability('privacy_consent')===true;
       const verifyBeforeDelivery = !!(checkPrivacy && backgroundText);
       if(checkPrivacy && Date.now()>=aiAllowedUntil && !(verifyBeforeDelivery && previousAI)){
-        if(!await askPermission(()=>send(messageOnly),{messageOnly,writing:includeDraft() && !messageOnly}))return;
+        if(!await askPermission(()=>send(messageOnly),{messageOnly,writing:!!writingDraft}))return;
         if(!current(owner,token))return;
       }
-      composer.prepared ||= {id:crypto.randomUUID(),key:crypto.randomUUID(),...(messageOnly?{messageOnly:true}:{})};
-      if(includeDraft()&&ask&&!messageOnly&&composer.prepared.writingDraft===undefined){
-        const inMessage=capability('main_writing_draft')!==true;
-        const draft=target.readWritingDraft();
-        // The text-only service counts the excerpt as part of the question's input.
-        const limit=inMessage?2000:32000;
-        const excerpt=draft.slice(-limit);
-        composer.prepared.writingDraft=(excerpt.trim()?excerpt:draft.trimEnd().slice(-limit)).replace(/^[\uDC00-\uDFFF]/u,'');
-        composer.prepared.writingDraftInMessage=inMessage;
-      }
+      composer.prepared ||= {id:crypto.randomUUID(),key:crypto.randomUUID(),...(messageOnly?{messageOnly:true}:{}),
+        ...(writingDraft?{writingDraft}:{})};
       composer.prepared.mediaIDs=attachments.map(original => original.id);
       retainedComposer=copy(composer);
       // Freeze the entire send intent before storage yields. Choosing the next
@@ -2621,7 +2752,7 @@ export function createAccountConversation({ root, request, openExternal, agentBr
       if(!frozen.conversationID && target?.prepareTopic){frozen.conversationID=await target.prepareTopic(retainedComposer.text);if(!current(owner,token))return;conversationID=frozen.conversationID;updateAgentIdentity();frozen.revision=target.revision;bindTools();}
       const message={id:retainedComposer.prepared.id,text:retainedComposer.text};
       const body=messageOnly ? {...message,conversation_id:frozen.conversationID}
-        : {...message,...(retainedComposer.reply?{reply_to_message_id:retainedComposer.reply.messageID}:{}),...(retainedComposer.reply?.cardHandoff?{card_handoff:true}:{}),sources:copy(retainedComposer.references),...(frozen.conversationID&&!frozen.activateSettings?{conversation_id:frozen.conversationID,...(frozen.revision?{context_revision:frozen.revision}:{})}:{card_context:frozen.cardContext,...(frozen.revision?{context_revision:frozen.revision}:{})}),agent_id:recipient,request_ai:ask&&(hasText||retainedComposer.references.some(source=>source.purpose!=='attachment')),allow_reaction:ask&&hasText,analyze_images:frozen.vision&&hasText,...(frozen.imageTools&&ask&&hasText?{image_tools:true}:{}),...(frozen.cardTextLayers&&ask&&hasText?{include_card_text_layers:true}:{}),...((retainedComposer.noteResearch===true||retainedComposer.noteEditTarget)&&notesResponder&&ask&&hasText?{note_research:true}:{}),...(retainedComposer.noteEditTarget?{note_edit_target:retainedComposer.noteEditTarget}:{})};
+        : {...message,...(retainedComposer.reply?{reply_to_message_id:retainedComposer.reply.messageID}:{}),...(retainedComposer.reply?.spaceID?{reply_space_id:retainedComposer.reply.spaceID}:{}),...(retainedComposer.reply?.cardHandoff?{card_handoff:true}:{}),sources:copy(retainedComposer.references),...(frozen.conversationID&&!frozen.activateSettings?{conversation_id:frozen.conversationID,...(frozen.revision?{context_revision:frozen.revision}:{})}:{card_context:frozen.cardContext,...(frozen.revision?{context_revision:frozen.revision}:{})}),agent_id:recipient,request_ai:ask&&(hasText||retainedComposer.references.some(source=>source.purpose!=='attachment')),allow_reaction:ask&&hasText,analyze_images:frozen.vision&&hasText,...(frozen.imageTools&&ask&&hasText?{image_tools:true}:{}),...(frozen.cardTextLayers&&ask&&hasText?{include_card_text_layers:true}:{}),...((retainedComposer.noteResearch===true||retainedComposer.noteEditTarget)&&notesResponder&&ask&&hasText?{note_research:true}:{}),...(retainedComposer.noteEditTarget?{note_edit_target:retainedComposer.noteEditTarget}:{})};
       if(body.request_ai&&retainedComposer.prepared.writingDraft?.trim()){
         if(retainedComposer.prepared.writingDraftInMessage)body.text=outgoingQuestion(retainedComposer);
         else body.writing_draft=retainedComposer.prepared.writingDraft;
@@ -2638,6 +2769,11 @@ export function createAccountConversation({ root, request, openExternal, agentBr
         body.dsh_interactive=true;
       if(body.request_ai&&hasText&&!body.note_research&&capability('note_create_review')===true)body.note_create_review=true;
       if ((messageOnly || body.request_ai) && acceptsFollowUp) body.accept_while_replying = true;
+      if(body.accept_while_replying && !messageOnly && recipient==='tormie' && capability('chat_steering')===true &&
+          !attachments.length && !body.sources.length && !body.reply_to_message_id && !body.card_context &&
+          !body.note_research && !body.writing_draft && !retainedComposer.prepared.writingDraft){
+        body.chat_sequence=chatSequence??=crypto.randomUUID();
+      }
       queued=await delivery.enqueueMessage({body,orderAt:provisional.orderAt,draftScope:target?.draftScope,media:attachments,key,automaticRetry:chatPage||backgroundText,messageOnly,backgroundText,verifyBeforeDelivery});if(!current(owner,token))return;
       if (body.card_context && needsDiscussionReceipt()) pendingNewDiscussion=queued.id;
       nextComposer=composer={...emptyComposer(),responder:composer.responder,pendingRuns:composer.pendingRuns,reactionIntents:composer.reactionIntents,toolDecisions:composer.toolDecisions};
@@ -2665,6 +2801,7 @@ export function createAccountConversation({ root, request, openExternal, agentBr
     }
   }
   function updateAgentIdentity(){
+    updateContextUsage();
     const title=shared()||!target?.title?'With '+agentName:target.title;
     ui.title.textContent=source==='macos'&&ui.responderPicker&&shared()?'Chat':title;
     if(target?.writing&&ui.discussionLabel)ui.discussionLabel.textContent=translateUI('notes.main');
@@ -2689,7 +2826,7 @@ export function createAccountConversation({ root, request, openExternal, agentBr
       ui.responderPicker.value=agentID;
       ui.responderMark.innerHTML=agentPortrait(selectedContact()||selected);
     }
-    if(ui.cardOptions)ui.cardOptions.hidden=!ui.includeDraft&&remoteSelected();
+    if(ui.cardOptions)ui.cardOptions.hidden=remoteSelected();
     updateReplyAvailability();
   }
   async function selectAgent(agent){
@@ -2979,7 +3116,10 @@ export function createAccountConversation({ root, request, openExternal, agentBr
     if(replyID){
       const quoted=messages.find(message=>message.id===replyID) || (await call('/messages/'+replyID+'/inspection',{})).message;
       if (quoted?.id !== replyID) throw problem('conversation_reply','Reopen the original reply before restoring this draft.');
-      reply={messageID:replyID,quote:replyExcerpt(textOf(quoted)),author:authorOf(quoted),...(retained.deliveryBody.card_handoff?{cardHandoff:true}:{})};
+      const spaceID=retained.deliveryBody.reply_space_id;
+      const space=spaceID&&quoted.spaces?.find(item=>item.id===spaceID&&!item.deleted);
+      if(spaceID&&!space)throw problem('conversation_reply','Reopen the Space before restoring this draft.');
+      reply={messageID:replyID,...(space?{spaceID}:{}),quote:space?'Space · '+space.title:replyExcerpt(textOf(quoted)),author:authorOf(quoted),...(retained.deliveryBody.card_handoff?{cardHandoff:true}:{})};
     }
     if (!canRestore()) return;
     if (retained.status === 'failed') await delivery.withdraw(item.id);

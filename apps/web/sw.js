@@ -1,16 +1,16 @@
 const PREFIX='tormie-web-v1:'+new URL(self.registration.scope).pathname+':';
-const CACHE=PREFIX+'20261216-library-header-1';
+const CACHE=PREFIX+'20261216-workspace-4';
 // The manifest supplies the shared desktop. Only browser shell resources belong here.
 const ASSETS = [
   './', './index.html', './desktop-assets.json', './browser-workspace-host.mjs',
   './style.css', './shell.css', './brand-shell.css', './components.css', './finishing.css',
-  './boot.js', './app.js', './workspace.mjs', './outbox.mjs', './companion.js', './companion.css',
+  './boot.js', './workspace.mjs', './outbox.mjs', './companion.js', './companion.css',
   './workspace-record-work.mjs', './workspace-onboarding.mjs', './workspace-connections.mjs',
   './workspace-cards.mjs', './workspace-motion.mjs', './workspace-feedback.mjs', './product-feedback.mjs',
   './workspace-quiet.mjs', './workspace-layout.mjs', './workspace-composer.mjs', './workspace-chat-attachments.mjs',
   '/design/tokens.css', '/design/workspace.css', '/design/assets/tormie/opening.webp',
   '/design/assets/tormie/app-icon.png', '/design/assets/tormie/idle.png', '/design/assets/tormie/scan-seal.png',
-  ...['record-work', 'onboarding', 'sharing', 'cards', 'auth', 'demo', 'motion', 'feedback',
+  ...['record-work', 'onboarding', 'sharing', 'cards', 'auth', 'motion', 'feedback',
       'quiet', 'layout', 'records', 'composer', 'chat'].map(name => `/design/workspace-${name}.css`),
   '/vendor/markdown-it/dist/browser/markdown-it.esm.min.mjs',
   ...['dist/index.min.js', 'dist/index.css', 'dist/js/lute/lute.min.js', 'dist/js/i18n/en_US.js']

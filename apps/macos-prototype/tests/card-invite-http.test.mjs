@@ -1,3 +1,4 @@
+import {localArchive} from './helpers/local-archive.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
@@ -17,13 +18,13 @@ if(process.argv.includes('--version')){console.log('1.2.3');process.exit(0);}
 if(process.argv.includes('status')){console.log('Logged in using synthetic fixture');process.exit(0);}
 process.stdin.resume();process.stdin.on('end',()=>{console.log(JSON.stringify({type:'item.completed',item:{type:'agent_message',text:'Synthetic local reply.'}}));console.log(JSON.stringify({type:'turn.completed'}));});
 `);chmodSync(cli,0o700);
- const local=new LocalStore(data,{seed:false}),agent={id:randomUUID(),kind:'codex',name:'Synthetic reader',revision:1,enabled:true,routing:'manual',tags:[],workspace:directory,tools:[],skillPaths:[],instructions:'',capabilities:{skills:[],connections:[]}};
+ const local=new LocalStore(data),agent={id:randomUUID(),kind:'codex',name:'Synthetic reader',revision:1,enabled:true,routing:'manual',tags:[],workspace:directory,tools:[],skillPaths:[],instructions:'',capabilities:{skills:[],connections:[]}};
  const record={id:randomUUID(),version:1,text:'Synthetic original caption.',sourceLayer:'original_text',versions:[]},feedbackRecord={id:randomUUID(),version:1,text:'Synthetic feedback original.',versions:[]},legacyRecord={id:randomUUID(),version:1,text:'Synthetic older original.',versions:[]};
  local.data.agents.push(agent);local.data.records.push(record,feedbackRecord,legacyRecord);
  const thread={id:randomUUID(),recordId:record.id,recordVersion:1,sourceLayer:'derived_transcript',originalText:'Synthetic earlier spoken transcript.',agentId:agent.id,agentRevision:1,profile:freezeCapabilities(local,agent),messages:[],sessionFile:null};
  const legacyThread={...structuredClone(thread),id:randomUUID(),recordId:legacyRecord.id,originalText:legacyRecord.text};delete legacyThread.sourceLayer;
  local.data.threads.push(thread,legacyThread);local.save();
- const child=spawn(process.execPath,[new URL('../server.mjs',import.meta.url).pathname],{env:{...process.env,PORT:'0',TORMIE_START_DEMO:'1',TORMIE_PROTO_DATA:data,TORMIE_SERVICE_URL:'http://127.0.0.1:9',TORMIE_PI_BIN:join(directory,'missing-pi'),TORMIE_CODEX_BIN:cli,TORMIE_CLAUDE_BIN:join(directory,'missing-claude')},stdio:['ignore','pipe','pipe']});
+ const child=spawn(process.execPath,[new URL('../server.mjs',import.meta.url).pathname],{env:{...process.env,PORT:'0',TORMIE_PROTO_DATA:localArchive(data),TORMIE_SERVICE_URL:'http://127.0.0.1:9',TORMIE_PI_BIN:join(directory,'missing-pi'),TORMIE_CODEX_BIN:cli,TORMIE_CLAUDE_BIN:join(directory,'missing-claude')},stdio:['ignore','pipe','pipe']});
  t.after(async()=>{child.kill('SIGTERM');if(child.exitCode===null)await Promise.race([once(child,'exit'),pause(4000)]);rmSync(directory,{recursive:true,force:true});});
  const origin=await new Promise((resolve,reject)=>{let output='';child.stdout.on('data',chunk=>{output+=chunk;for(const line of output.split('\n'))try{const value=JSON.parse(line);if(value.ready)resolve(value.url);}catch{}});child.once('error',reject);child.once('exit',code=>reject(new Error('Synthetic server exited '+code)));});
  const page=await fetch(origin),cookie=page.headers.get('set-cookie').split(';')[0];

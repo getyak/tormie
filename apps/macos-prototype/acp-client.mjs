@@ -12,11 +12,15 @@ export class ACPClient {
   buffer='';
   text='';
   state='connecting';
-  constructor({executable,args=[],env={},timeout=20000,profile,broker,onActivity}){
+  constructor({executable,args=[],env={},timeout=20000,profile,broker,onActivity,onProgress}){
     this.directory=realpathSync(mkdtempSync(join(tmpdir(),'tormie-acp-')));
     this.timeout=timeout;
     if(profile?.local){this.broker=broker;this.onActivity=onActivity;}
-    this.limit=profile?159000:32000;
+    // Scoped turns carry only the admitted question and source context.
+    // The host owns inactivity timeouts while the native runtime uses tools.
+    this.scoped=!!profile?.scopedTools;
+    if(this.scoped)this.onProgress=onProgress;
+    this.limit=this.scoped?Infinity:profile?159000:32000;
     const child=this.child=spawn(executable,args,{cwd:this.directory,env,shell:false,
       detached:process.platform!=='win32',stdio:['pipe','pipe','ignore',profile?'pipe':'ignore']});
     this.exited=new Promise(resolve=>child.once('close',resolve));
@@ -33,6 +37,7 @@ export class ACPClient {
   }
   touch(){
     clearTimeout(this.expiry);
+    if(this.scoped&&this.state==='running')return;
     this.expiry=setTimeout(()=>this.close('Session expired. Reconnect to start again.'),15*60*1000);
     this.expiry.unref();
   }
@@ -43,7 +48,7 @@ export class ACPClient {
     if(this.closed)return Promise.reject(fail(this.error||disconnected));
     const id=++this.counter;
     return new Promise((resolve,reject)=>{
-      const timer=setTimeout(()=>this.close('Agent timed out. Check its sign-in and try again.'),timeout);
+      const timer=timeout===null?null:setTimeout(()=>this.close('Agent timed out. Check its sign-in and try again.'),timeout);
       this.pending.set(id,{resolve,reject,timer});
       this.write({id,method,params});
     });
@@ -77,6 +82,7 @@ export class ACPClient {
             this.denied=true;
           }else this.write({id,error:{code:-32601,message:'Unsupported client method'}});
         }else if(this.state==='running'&&params?.sessionId===this.sessionId){
+          if(method==='_tormie/progress')this.onProgress?.();
           if(method==='_tormie/activity'&&this.onActivity){
             const {event}=params;
             if(event?.type==='model_error')this.localError=event.errorMessage;
@@ -94,6 +100,7 @@ export class ACPClient {
       const call=this.pending.get(id);
       if(!call)continue;
       clearTimeout(call.timer);this.pending.delete(id);
+      if(['context_limit','model_auth','model_busy'].includes(event.error?.data?.reason))this.failureCode=event.error.data.reason;
       if(event.error)call.reject(fail(event.error.code===-32000?'Sign in with the Agent on this Mac, then reconnect.':'The Agent declined this request. Check its setup and sign-in.'));
       else call.resolve(event.result);
     }
@@ -109,13 +116,14 @@ export class ACPClient {
   }
   prompt(message){
     if(this.closed || !['ready','complete'].includes(this.state))throw fail('This session is not ready.');
+    if(typeof message==='string'&&message.length>this.limit)this.failureCode='context_limit';
     if(typeof message!=='string'||!message.trim()||message.length>this.limit)throw fail('Enter a message of up to '+this.limit.toLocaleString('en-US')+' characters.');
-    this.touch();this.state='running';this.localError=undefined;this.text='';this.denied=false;
-    return this.request('session/prompt',{sessionId:this.sessionId,prompt:[{type:'text',text:message}]},170000)
+    this.state='running';this.touch();this.localError=undefined;this.text='';this.denied=false;
+    return this.request('session/prompt',{sessionId:this.sessionId,prompt:[{type:'text',text:message}]},this.scoped?null:170000)
       .then(result=>{
         if(this.closed)return;
         if(result?.stopReason!=='end_turn'||!this.text.trim())return this.close(this.denied?'A tool request was declined. Try a text-only question.':'The Agent stopped without completing its reply.');
-        this.state='complete';
+        this.state='complete';this.touch();
       }).catch(error=>this.close(error.message));
   }
   snapshot(){

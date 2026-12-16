@@ -4,7 +4,7 @@ import {icon} from './desktop-icons.mjs';
 const key = date => [date.getFullYear(), String(date.getMonth()+1).padStart(2,'0'), String(date.getDate()).padStart(2,'0')].join('-');
 const first = (date,offset=0) => new Date(date.getFullYear(),date.getMonth()+offset,1);
 
-export function createNoteMonth({root,request,current,choose,jump,signal}){
+export function createNoteMonth({root,request,current,choose,jump,signal,schedule}){
  const element=document.createElement('section');
  element.className='note-month';
  let month=first(new Date()),today=key(new Date()),selected='',counts=null,serial=0,revision,failed=false;
@@ -59,7 +59,9 @@ export function createNoteMonth({root,request,current,choose,jump,signal}){
    ${control('next',t('calendar.next'),icon('right',14))}</div>
    <div class="month-grid">${Array.from({length:7},(_,i)=>'<small>'+week.format(new Date(2024,0,i+1))+'</small>').join('')}
    ${'<i></i>'.repeat(offset)}${days.join('')}</div>
-   <div class="month-meta"><span>${caption}</span></div>`;
+   <div class="month-meta"><span>${caption}</span>${schedule?'<button type="button" data-month-schedule>'+t('agenda.title')+'</button>':''}</div>`;
+  const open=element.querySelector('[data-month-schedule]');
+  if(open)open.onclick=schedule;
   if(selected.startsWith(key(month).slice(0,7))&&entries.length){
    const agenda=document.createElement('div');
    agenda.className='month-agenda';

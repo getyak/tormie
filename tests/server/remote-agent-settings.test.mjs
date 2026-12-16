@@ -90,7 +90,7 @@ test('an applying settings lease advertises busy and blocks delegated execution 
 });
 test('the real outbound Mac host applies and confirms a synthetic queued edit through the service contract',async t=>{
  const f=prepared(t),directory=mkdtempSync(join(tmpdir(),'tormie-settings-roundtrip-'));t.after(()=>rmSync(directory,{recursive:true,force:true}));
- const local=new LocalStore(directory,{seed:false});local.data.owner={id:f.user,email:'settings@synthetic.invalid',origin:'https://synthetic.invalid'};
+ const local=new LocalStore(directory);local.data.owner={id:f.user,email:'settings@synthetic.invalid',origin:'https://synthetic.invalid'};
  local.data.agentHostID=f.host;local.data.agentInstallationID=f.installation;
  local.data.agents=[{id:f.local,name:'Synthetic Codex',kind:'codex',revision:4,enabled:true,instructions:'Synthetic instructions',provider:'synthetic',model:'small',workspace:'/Users/synthetic/untouched'}];local.save();
  f.settings.update(f.user,f.session,f.agent,f.body(),'roundtrip');
@@ -105,7 +105,7 @@ test('the real outbound Mac host applies and confirms a synthetic queued edit th
  await host.tick();const confirmed=f.settings.read(f.user,f.agent);
  assert.equal(confirmed.space.version,5);assert.equal(confirmed.space.prompt,'New synthetic instructions');assert.equal(confirmed.pending_update.status,'applied');
  assert.equal(local.data.agents[0].revision,5);assert.equal(local.data.agents[0].workspace,'/Users/synthetic/untouched');assert.equal(local.data.runs.length,0);
- assert.equal(new LocalStore(directory,{seed:false}).data.agentSettingsReceipts[confirmed.pending_update.id].acknowledged,true);
+ assert.equal(new LocalStore(directory).data.agentSettingsReceipts[confirmed.pending_update.id].acknowledged,true);
 });
 test('a lost update acknowledgement cannot overwrite a newer Mac edit or block its durable receipt',t=>{
  const f=prepared(t);f.settings.update(f.user,f.session,f.agent,f.body(),'racing-edit');const command=f.settings.claim(f.user,f.session,f.host).command;

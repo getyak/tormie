@@ -40,8 +40,11 @@ test('Web keeps the sidebar toggle out of the content row across modules, rail a
  await page.locator('[data-sidebar-state=rail]').waitFor();
  await desktop();
  await page.locator('#sidebar-nav-library').click();
- await page.locator('.library-title').waitFor();
- assert.ok((await page.locator('.library-title').boundingBox()).y<=32);
+ // The loading header is replaced when the library resolves. Measure a live frame.
+ await page.waitForFunction(()=>{
+  const title=document.querySelector('.library-title');
+  return title?.offsetHeight>0 && title.getBoundingClientRect().y<=32;
+ });
  await desktop();
  await page.setViewportSize({width:390,height:760});
  await page.locator('#application > .desktop-app-titlebar #sidebar-toggle').waitFor();
@@ -609,6 +612,65 @@ async function editSource(container){
  await input.waitFor();
  return input;
 }
+test('Return puts the caret on the new line before the Notes toolbar settles',async t=>{
+ const {page}=await current(t,{count:3});
+ await page.emulateMedia({reducedMotion:'no-preference'});
+ await page.locator('[data-capture-rest]').click();
+ const field=page.getByRole('textbox',{name:'New record',exact:true});
+ await field.focus();
+ await page.keyboard.insertText('第一行');
+ // Scrub the actual movement instead of sampling a timer on a busy test host.
+ await field.evaluate(input=>{
+  const slot=input.closest('[data-capture-editor]');
+  window.lineMotions=[];
+  slot.animate=(...args)=>{
+   const motion=Element.prototype.animate.apply(slot,args);
+   motion.pause();
+   window.lineMotions.push(motion);
+   return motion;
+  };
+ });
+ const measure=progress=>field.evaluate((input,progress)=>{
+  const motion=window.lineMotions.at(-1);
+  if(motion && progress!=null)motion.currentTime=motion.effect.getTiming().duration*progress;
+  const top=node=>node.getBoundingClientRect().top;
+  const caret=getComputedStyle(input,'::after');
+  return {first:top(input.firstElementChild),line:top(input.lastElementChild),
+   caret:top(input)+parseFloat(caret.top)+parseFloat(caret.height)/2,
+   lineHeight:parseFloat(getComputedStyle(input).lineHeight),
+   footer:top(document.querySelector('#captureForm .capture-footer')),
+   card:top(document.querySelector('.note-card'))};
+ },progress);
+ const start=await measure(null);
+ await field.press('Enter');
+ await page.waitForFunction(()=>window.lineMotions.length && document.querySelector('[data-writing-line]'));
+ const first=await measure(0),middle=await measure(.35),end=await measure(1);
+ assert.ok(Math.abs(start.footer-first.footer)<1);
+ assert.ok(first.footer<middle.footer && middle.footer<end.footer);
+ for(const frame of [first,middle,end]){
+  assert.equal(frame.first,start.first);
+  assert.equal(frame.line,end.line);
+  assert.ok(Math.abs(frame.caret-frame.line-frame.lineHeight/2)<1);
+  assert.ok(frame.line+frame.lineHeight<=frame.footer);
+  assert.ok(Math.abs((frame.card-start.card)-(frame.footer-start.footer))<1);
+ }
+ await page.keyboard.insertText('第二行');
+ await page.locator('[data-writing-line]').waitFor({state:'detached'});
+ assert.deepEqual(await field.locator('p').allTextContents(),['第一行','第二行']);
+ await page.emulateMedia({reducedMotion:'reduce'});
+ await field.press('Enter');
+ await page.locator('[data-writing-line]').waitFor();
+ assert.equal(await page.evaluate(()=>window.lineMotions.length),1);
+ await page.setViewportSize({width:680,height:420});
+ for(let i=0;i<12;i++)await field.press('Enter');
+ await page.waitForFunction(()=>{
+  const input=document.activeElement,body=input.closest('.capture-document');
+  return body?.scrollTop>0 && input.lastElementChild.getBoundingClientRect().bottom<=body.getBoundingClientRect().bottom;
+ });
+ await page.keyboard.insertText('末行');
+ assert.equal(await field.locator('p').last().textContent(),'末行');
+});
+
 test('Notes fits multiline Markdown in either editing mode without nested scrollbars',async t=>{
  const {page}=await current(t,{count:1,viewport:{width:1280,height:960}});
  const source=await sourceInput(page);
@@ -1971,7 +2033,7 @@ test('clicking the main chat X releases the entire right column while the pointe
 
 for(const draftContext of [true,false])test(draftContext
  ?'Ask Tormie keeps the desktop note open and attaches the live draft on each send'
- :'Ask Tormie quotes the live draft with services that lack a draft field',async t=>{
+ :'Ask Tormie keeps unsaved writing out of chat history on older services',async t=>{
  const {page,context,user,records}=await current(t,{count:0,viewport:{width:1440,height:920}});
  const {randomUUID}=require('node:crypto');
  const sent=[],replies=[];
@@ -2042,17 +2104,15 @@ for(const draftContext of [true,false])test(draftContext
   assert.equal(await divider.getAttribute('aria-valuenow'),'400');
   assert.equal(await question.inputValue(),'How could I open this?');
  }
- const include=pane.getByRole('checkbox',{name:draftContext?'Include current note draft':'Quote draft in chat history'});
- assert.equal(await include.isChecked(),false);
- await include.check();
+ const draftOption=pane.getByRole('checkbox',{name:/Include current note draft|Quote draft in chat history/});
+ assert.equal(await draftOption.count(),0);
  const responder=pane.getByRole('combobox',{name:'Choose responder'});
  await responder.selectOption(codex.id);
  assert.equal(await question.inputValue(),'How could I open this?');
  await pane.getByRole('button',{name:'Send',exact:true}).click();
  await pane.getByText(/How could I open this\?/).first().waitFor();
  await page.waitForFunction(()=>!document.querySelector('.conversation-pending'));
- const payloadText=(question,words)=>draftContext?question:question+'\n\n用户正在输入过程中的文字如下：\n> '+words;
- assert.deepEqual(sent.map(({text,writing_draft})=>[text,writing_draft]),[[payloadText('How could I open this?',latest),draftContext?latest+'\n':undefined]]);
+ assert.deepEqual(sent.map(({text,writing_draft})=>[text,writing_draft]),[['How could I open this?',draftContext?latest+'\n':undefined]]);
  assert.equal(Object.hasOwn(sent[0],'writing_draft'),draftContext);
  assert.equal(topicCount,0);
  assert.equal(sent.at(-1).conversation_id,conversation.id);
@@ -2066,8 +2126,7 @@ for(const draftContext of [true,false])test(draftContext
  await pane.getByText(/How could I open this\?/).first().waitFor();
  assert.equal(await responder.inputValue(),codex.id);
  await responder.selectOption('tormie');
- assert.equal(await include.isChecked(),false);
- await include.check();
+ assert.equal(await draftOption.count(),0);
  const revised='Synthetic third opening.';
  await note.fill(revised);
  await question.fill('A second idea?');
@@ -2077,12 +2136,12 @@ for(const draftContext of [true,false])test(draftContext
  await page.waitForFunction(()=>!document.querySelector('.conversation-pending'));
  assert.equal(sent.at(-1).writing_draft,draftContext?revised+'\n':undefined);
  assert.equal(Object.hasOwn(sent.at(-1),'writing_draft'),draftContext);
- assert.equal(sent.at(-1).text,payloadText('A second idea?',revised));
+ assert.equal(sent.at(-1).text,'A second idea?');
  assert.equal(sent.at(-1).agent_id,'tormie');
  assert.equal(sent.at(-1).conversation_id,sent[0].conversation_id);
  assert.equal(topicCount,0);
  assert.equal(sent.at(-1).conversation_id,conversation.id);
- await include.uncheck();
+ await note.fill('');
  await question.fill('A question with no draft.');
  const third=page.waitForRequest(request=>request.method()==='POST'&&new URL(request.url()).pathname==='/api/v1/messages');
  await pane.getByRole('button',{name:'Send',exact:true}).click();

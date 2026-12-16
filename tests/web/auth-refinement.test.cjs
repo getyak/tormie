@@ -19,7 +19,7 @@ test('email is one primary action and unavailable providers do not occupy the si
   assert.equal(await page.locator('link[href="/design/workspace-auth.css"]').count(), 1);
   assert.equal(await page.locator('#authSubmit').innerText(), 'Sign in');
   assert.equal(await page.getByRole('button', { name: 'Create an account', exact: true }).isVisible(), true);
-  assert.equal(await page.getByRole('link', { name: 'synthetic demo', exact: true }).getAttribute('href'), '/?demo=1');
+  assert.equal(await page.locator('a[href*=demo], #startup-demo').count(), 0);
   // Under load the finite welcome animation can finish before these controls are inspected.
   assert.ok(['once', 'none'].includes(await page.locator('.auth-card tormie-companion').getAttribute('motion')));
 });
@@ -490,12 +490,12 @@ test('pending boot can be canceled and its late session cannot replace a later s
   assert.equal(await page.locator('#retryBoot').count(), 0);
 });
 
-test('no configured entrance offers an honest retry and the separate synthetic demo', async t => {
+test('no configured entrance offers an honest retry without sample accounts', async t => {
   const { page } = await signIn(t, { email: false, google: false, apple: false });
   await page.getByRole('alert').filter({ hasText: 'Sign-in is not available on this service yet.' }).waitFor();
   assert.equal(await page.locator('#authForm, [data-provider]').count(), 0);
   assert.equal(await page.getByRole('button', { name: 'Try again', exact: true }).isEnabled(), true);
-  assert.equal(await page.getByRole('link', { name: 'synthetic demo', exact: true }).getAttribute('href'), '/?demo=1');
+  assert.equal(await page.locator('a[href*=demo], #startup-demo').count(), 0);
   await page.route('**/api/v1/config', route => route.fulfill({ contentType: 'application/json', body: JSON.stringify({ auth: { providers: { email: true } } }) }));
   await page.getByRole('button', { name: 'Try again', exact: true }).click();
   await page.locator('#authForm').waitFor();

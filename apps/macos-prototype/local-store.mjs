@@ -6,10 +6,27 @@ import { join } from 'node:path';
 import { randomUUID, createHash } from 'node:crypto';
 
 
-export const readingRecord = 'I want two quiet hours to read this weekend, but I usually keep checking my phone. Help me make a plan that feels easy to start.';
+// Only the unchanged, single-version built-in was preselected by setup.
+// Preserve edited methods, custom imports, historical profiles and receipts.
+function retireBundledPlanning(data) {
+  const library = data.capabilityLibrary;
+  const method = library?.skills.find(skill => skill.id === 'quiet-planning');
+  if (method?.kind !== 'instruction' || method.versions.length !== 1) return;
+  const [original] = method.versions;
+  if (original.version !== 1 || original.name !== 'Quiet planning' ||
+      createHash('sha256').update(original.instructions || '').digest('hex') !==
+        '6ece65ac4e16b0859e4d94f15f2d879de480d3a454c1902b287e34da7c32ef97') return;
+  library.skills = library.skills.filter(item => item !== method);
+  for (const agent of data.agents) {
+    const grants = agent.capabilities?.skills;
+    if (!grants?.some(item => item.id === method.id)) continue;
+    agent.capabilities.skills = grants.filter(item => item.id !== method.id);
+    agent.revision = (agent.revision || 0) + 1;
+  }
+}
 
 export class LocalStore {
-  constructor(directory, { seed = true, owner = null } = {}) {
+  constructor(directory, { owner = null, archive = false } = {}) {
     this.directory = directory;
     mkdirSync(directory, { recursive: true, mode: 0o700 });
     this.path = join(directory, 'workspace.json');
@@ -17,11 +34,9 @@ export class LocalStore {
     this.diskHash=saved?createHash('sha256').update(saved).digest('hex'):null;
     this.data = saved ? JSON.parse(saved.toString('utf8')) : {
       format: 1, agents: [], threads: [], runs: [], receipts: {},
-      records: (seed ? [readingRecord, 'A quieter place to write. A better way to come back.', 'Come back to the reading demo this weekend.'] : []).map((text, index) => ({
-        id: randomUUID(), text, version: 1, versions: [], synthetic: true,
-        createdAt: new Date(Date.now() - index * 14 * 60000).toISOString()
-      }))
+      records: []
     };
+    if (archive && (!saved || this.data.owner)) throw new Error('Open this workspace through its verified account.');
     if (owner && this.data.owner && (this.data.owner.id !== owner.id || this.data.owner.origin !== owner.origin || this.data.owner.email?.trim().toLowerCase() !== owner.email?.trim().toLowerCase())) throw new Error('The saved workspace belongs to another account.');
     for (const run of this.data.runs) {
       if (['running', 'starting', 'cancel_requested', 'queued', 'awaiting_approval', 'waiting_for_agent'].includes(run.status)) {
@@ -36,6 +51,7 @@ export class LocalStore {
         (thread.unboundReplyDrafts||=[]).push(thread.replyDraft);delete thread.replyDraft;
       }
     }
+    retireBundledPlanning(this.data);
     initializeCapabilities(this);
     for (const run of this.data.runs) for (const request of run.toolRequests || []) { if (request.status === 'dispatching') request.status = 'uncertain'; else if (['awaiting_approval', 'approved'].includes(request.status)) request.status = 'interrupted'; }
     this.save();
@@ -79,7 +95,7 @@ export class LocalStore {
   snapshot(host) {
     const records = orderedRecords(this);
     return {
-      localPrototype: true, host, library: publicLibrary(this), preferences:readPreferences(this.data.preferences),
+      host, library: publicLibrary(this), preferences:readPreferences(this.data.preferences),
       agents: this.data.agents.map(({ skillPaths, ...agent }) => ({ ...agent, skills: agent.kind === 'tormie' ? (agent.accountSetup?.skills || []).filter(x => x.enabled).map(x => x.name) : agentAbilities(this, agent).skills.filter(x => x.enabled).map(x => x.name), abilities: agentAbilities(this, agent), skillCount: agent.kind === 'tormie' ? (agent.accountSetup?.skills || []).filter(x => x.enabled).length : agent.capabilities?.skills.filter(x => x.enabled).length ?? skillPaths?.length ?? 0 })),
       recordsRevision: this.recordsRevision, records: records.slice(0, 80), recordsTotal: records.length, hasMoreRecords: records.length > 80,
       threads: this.data.threads.map(({ sessionFile, previousSessions, unboundReplyDrafts, profile, ...thread }) => {

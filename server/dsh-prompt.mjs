@@ -29,6 +29,23 @@ function plainTurn(block) {
   return {workspace,text:rows.at(-1).content};
 }
 
+// Read only actual user-origin events in the authorized checkpoint. SDK
+// summary messages also use the user role, but must never become originals.
+export function checkpointUserTurns(log){
+  const turns=[];
+  for(const line of log.toString('utf8').split('\n')){
+    if(!line.includes('"user/message"'))continue;
+    let row;
+    try{row=JSON.parse(line);}catch{continue;}
+    const data=row?.data;
+    if(row?.type!=='user/message'||data?.role!=='user'||data?.source?.kind!=='user'||
+      !Array.isArray(data.content)||data.content.length!==1)continue;
+    const turn=plainTurn(data.content[0]);
+    if(turn)turns.push({role:'user',content:turn.text});
+  }
+  return turns;
+}
+
 // The first copy stays at user priority and explicitly marked as quoted
 // data. Compare only within this authorized outbound request. A compacted
 // history or changed profile necessarily supplies its first copy again.

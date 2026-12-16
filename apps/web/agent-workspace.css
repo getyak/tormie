@@ -205,3 +205,12 @@
 }
 
 .mac-agent-settings [data-agent-plugins] { display:inline-flex; align-items:center; gap:6px; }
+
+.agent-workspace [data-mode-panel]:empty { display:none; }
+.agent-workspace .proactive-mode {
+ margin:0 0 20px; padding:0 0 16px; border-bottom:1px solid var(--agent-line,#80888038);
+}
+.agent-workspace .proactive-mode > label { margin:0; flex-direction:row; font-size:15px; color:inherit; cursor:pointer; }
+.agent-workspace .proactive-mode .as-note { margin:0; color:var(--agent-muted,#65716b); font-size:13px; line-height:1.5; }
+.agent-workspace .proactive-mode input[role=switch] { margin:0; box-shadow:none; }
+.agent-workspace .proactive-mode input[role=switch]:focus-visible { outline:2px solid currentColor; outline-offset:3px; }

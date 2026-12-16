@@ -194,7 +194,7 @@ export function createCaptureWorkspace({ root, request, getIdentity, drafts, sha
         if (location && text.includes(`](${locationURL(location.latitude, location.longitude)})`)) context.location = location;
         meta.capture_context = {format:'markdown',writing_started_at:startedAt,timezone:Intl.DateTimeFormat().resolvedOptions().timeZone,locale:navigator.language,...context};
       }
-      submission={body:{id:crypto.randomUUID(),text,kind,meta,captured_at:new Date().toISOString()},key:crypto.randomUUID(),media:currentMedia,askFeedback:!annotationSource&&!!text.trim()&&feedback.checked,targetRevision:revision};
+      submission={body:{id:crypto.randomUUID(),text,kind,meta,...(capabilities.proactive_mode&&!annotationSource&&!currentMedia.length?{task_capture:feedback.checked?'digest':'new'}:{}),captured_at:new Date().toISOString()},key:crypto.randomUUID(),media:currentMedia,askFeedback:!annotationSource&&!!text.trim()&&feedback.checked,targetRevision:revision};
     }
     const frozen=submission,submittedText=frozen.body.text,submittedRevision=frozen.targetRevision,originals=frozen.media;
     try {

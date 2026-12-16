@@ -79,15 +79,19 @@ for (const engine of [chromium, webkit]) {
     assert.equal(await page.locator('.shell').getAttribute('data-sidebar-dragging'), null);
     assert.deepEqual(await page.evaluate(() => settlements), [null, null, null, null]);
   });
-  test(`${engine.name()}: rail preview waits for hover, floats without moving main, and respects focus/modal Escape`, async t => {
+  test(`${engine.name()}: hover keeps the rail compact and keyboard preview respects focus/modal Escape`, async t => {
     const page = await fixture(t, engine, { preference: JSON.stringify({ width: 300, collapsed: true }) });
     const before = await mainBounds(page);
-    await page.mouse.move(25, 70); assert.equal(await state(page), 'rail');
-    await page.waitForTimeout(180); assert.equal(await state(page), 'peek');
+    const first = page.getByRole('button', { name: 'Synthetic navigation 0', exact: true });
+    await first.hover();
+    await page.waitForTimeout(300);
+    assert.equal(await state(page), 'rail');
+    assert.equal(Math.round((await page.locator('.sidebar').boundingBox()).width), 60);
+    await page.mouse.move(600, 100);
+    await first.focus();
+    assert.equal(await state(page), 'peek');
     assert.deepEqual(await mainBounds(page), before);
     assert.equal(Math.round((await page.locator('.sidebar').boundingBox()).width), 300);
-    await page.mouse.move(600, 100); await page.waitForTimeout(270); assert.equal(await state(page), 'rail');
-    await page.getByRole('button', { name: 'Synthetic navigation 0', exact: true }).focus(); assert.equal(await state(page), 'peek');
     await page.mouse.move(20, 70); await page.mouse.move(600, 100); await page.waitForTimeout(270); assert.equal(await state(page), 'peek');
     await page.evaluate(() => { const dialog = document.createElement('dialog'); dialog.innerHTML='<button>Dialog</button>'; document.body.append(dialog); dialog.showModal(); });
     await page.keyboard.press('Escape'); assert.equal(await state(page), 'peek');
@@ -155,7 +159,7 @@ for (const engine of [chromium, webkit]) {
     assert.equal(await state(page), 'closed');
     await page.setViewportSize({ width: 1000, height: 540 }); await page.waitForFunction(() => shell.dataset.sidebarMode === 'desktop');
     await page.getByRole('button', { name: 'Outside', exact: true }).focus();
-    await page.mouse.move(25, 70); await page.waitForTimeout(180); assert.equal(await state(page), 'peek');
+    await page.mouse.move(25, 70); await page.evaluate(() => layout.revealRail()); assert.equal(await state(page), 'peek');
     const bounds = await mainBounds(page);
     await page.evaluate(() => replaceShell());
     assert.equal(await state(page), 'peek'); assert.deepEqual(await mainBounds(page), bounds);
@@ -172,13 +176,13 @@ for (const engine of [chromium, webkit]) {
       };
     });
     await page.getByRole('button', { name: 'Outside', exact: true }).focus();
-    await page.mouse.move(25, 70); await page.waitForTimeout(180); assert.equal(await state(page), 'peek');
+    await page.mouse.move(25, 70); await page.evaluate(() => layout.revealRail()); assert.equal(await state(page), 'peek');
     await page.mouse.move(600, 100); await page.waitForTimeout(50);
     await page.evaluate(() => refreshSidebar()); assert.equal(await state(page), 'peek');
     await page.waitForTimeout(90); await page.evaluate(() => refreshSidebar());
     await page.waitForTimeout(120); assert.equal(await state(page), 'rail');
     // Replacing a node beneath the actual pointer must keep its preview open.
-    await page.mouse.move(25, 70); await page.waitForTimeout(180);
+    await page.mouse.move(25, 70); await page.evaluate(() => layout.revealRail());
     await page.evaluate(() => refreshSidebar()); await page.waitForTimeout(300);
     assert.equal(await state(page), 'peek');
     assert.equal(await page.locator('.sidebar').evaluate(node => node.matches(':hover')), true);

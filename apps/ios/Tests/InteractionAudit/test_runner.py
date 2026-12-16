@@ -203,7 +203,6 @@ struct WorkspaceStore {
             (ios / 'Nested').mkdir()
             (ios / 'Core.swift').write_text('struct HistoricalCore {}\n')
             (ios / 'HistoricalOnly.swift').write_text('struct HistoricalOnly {}\n')
-            (ios / 'Tormie.swift').write_text('struct ExcludedEntry {}\n')
             (ios / 'TormieReleaseApp.swift').write_text('struct ExcludedReleaseEntry {}\n')
             (ios / 'Nested/Ignored.swift').write_text('struct NestedFile {}\n')
             (ios / 'Release/Info.plist').write_bytes(plistlib.dumps({'CFBundleIdentifier': 'synthetic.invalid'}))

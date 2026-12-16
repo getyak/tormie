@@ -1,5 +1,21 @@
 # Decisions
 
+## 2026-12-16 — Include current writing in Ask Tormie
+
+The owner requested automatic context in the Notes pane on Mac and Web, superseding the December 15 opt-in. Remove the checkbox. At Send, pass nonempty writing as quoted context for the selected Agent to use when relevant. Opening the pane and typing do not send anything. Preserve AI consent, message-only sends and the boundaries of scoped searches and note edits.
+
+## 2026-12-16 — Keep remote approvals independent of model lifetime
+
+Persist a published review until a decision, cancellation, change in authority or expiry of either session. A disconnected Mac may reclaim the approved operation through the original lease and runtime. If the model ended, the user gets a receipt for that operation. Never restart the entire turn to deliver a write. An operation whose dispatch is uncertain requires inspection.
+
+Keep document access independent for every Agent. Creating a private Space need not expose the existing library. Preserve revision checks and use recoverable Trash. For external tools, explicit destructive hints and recognized sending, publishing, deletion or financial operations require a fresh decision. These checks can only restrict existing grants.
+
+## 2026-12-16 — Keep the active request and make history loss visible
+
+Use the current Agent and conversation as the scope for input pressure. Only measured input and its effective limit support a percentage. Mac handoff has a separate 20-row, 32 KB boundary. Share the available space across authorized messages, preserve original IDs, and keep explicit references intact. Local CLI adapters fit prior turns before adding the current request. Excerpts can miss corrections. The conversation remains the source of truth.
+
+[Pi](https://github.com/earendil-works/pi-mono/blob/main/packages/coding-agent/docs/compaction.md) can compact before a turn starts, so bind the active run before that check and validate access again before summarizing. [DSH](https://github.com/deepseek-ai/deepseek-harness/blob/master/packages/compaction/compaction-basic/README.md) handles routine compaction. For large cold replays we keep a recent tail, user excerpts and the current request outside the summary. If a summary itself exceeds capacity, split earlier text into smaller quoted fragments without callable tools. Preserve the original receipts. When the current request must be restored outside the SDK log, rebuild from authorized originals on the next turn. No summary grants access or stands in for an approval.
+
 ## 2026-12-15 — Edit a recording preview directly on iPhone
 
 This supersedes the December 10 foreground review layout. Keep the waveform and remove the second title, device transcription step, post-save switch and bottom action stack. [WhisperAX](https://github.com/argmaxinc/argmax-oss-swift/blob/main/Examples/WhisperAX/WhisperAX/Views/ContentView.swift) distinguishes provisional results from confirmed words. [FSNotes](https://github.com/glushchenko/fsnotes) centers its writing experience on Markdown. Keep the distinction in local storage and use the existing Notes editor on a single surface.
@@ -444,3 +460,7 @@ Acceptance on Mac uses trusted Return to first visible assistant text and to the
 An item groups dated entries by category and normalized title in one private workspace. Each linked entry cites a specific note version. The original note remains editable independently. Rules examine new interactive captures without invoking a model or reprocessing an import. Owners can disable matching and choose separate read or edit permissions for the Tormie Agent. Category and entry templates accept inert formatting.
 
 Opening a warm Library view paints cached results immediately, then revalidates them. First screens can survive a Mac restart within the same verified account. See [Library Collections](library-collections.md) for the API and correction paths.
+
+## 2026-12-16 — Proactive Mode
+
+The owner selected one account switch, visible and on at first use, with quiet decisions for most inputs. Show this switch in the introduction and the built-in Tormie Agent overview. Keep existing availability and reflection choices, with their controls hidden for now. A diary can support a reflection linked to older notes. A specific open matter may warrant a later question. Silence alone is not evidence that the owner needs attention. The [local implementation](proactive-mode.md) uses Chat delivery. The owner chose Agent-controlled timing, frequency and follow-up. Free time is an optional preference and starts blank. Both quiet and visible actions can schedule future checks. Switching off suspends the agenda. Current evidence, user consent and the separate reflection-card permission remain enforceable.

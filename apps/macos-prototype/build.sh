@@ -2,7 +2,7 @@
 set -euo pipefail
 export MACOSX_DEPLOYMENT_TARGET=14.0
 source_root="$(cd "$(dirname "$0")" && pwd)"
-bundle_path="${1:-$source_root/../../outputs/Tormie Pi Prototype.app}"
+bundle_path="${1:-$source_root/../../outputs/Tormie.app}"
 source_commit="$(git -C "$source_root" rev-parse --verify HEAD 2>/dev/null || true)"
 source_dirty=false
 if [[ -n "$source_commit" && -n "$(git -C "$source_root" status --porcelain --untracked-files=normal)" ]]; then
@@ -40,9 +40,17 @@ fi
 swiftc -swift-version 5 -O ${sparkle_flags[@]+"${sparkle_flags[@]}"} -framework Cocoa -framework WebKit -framework Carbon -framework AuthenticationServices -framework CoreLocation -framework UserNotifications "$source_root/MacLifecycleActions.swift" "$source_root/MacUpdates.swift" "$source_root/InstallationLifecycle.swift" "$source_root/TormieMac.swift" "$source_root/MacShortcuts.swift" "$source_root/ShareCardExport.swift" "$source_root/NativeWorkspaceServices.swift" "$source_root/MacDeviceCaptions.swift" "$source_root/../ios/LiveCaptionCore.swift" "$source_root/../ios/LiveCaptionAudio.swift" "$source_root/RecordWindows.swift" -o "$bundle_path/Contents/MacOS/TormiePiPrototype"
 swiftc -swift-version 5 -O -framework Security "$source_root/SessionVault.swift" -o "$bundle_path/Contents/Resources/TormieSessionVault"
 swiftc -swift-version 5 -O -parse-as-library -framework Cocoa "$source_root/UninstallHelper.swift" "$uninstall_sources/SystemPackageLifecycle.swift" -o "$bundle_path/Contents/Resources/TormieUninstall"
-cp "$source_root/"*.mjs "$source_root/pi-guard.ts" "$bundle_path/Contents/Resources/prototype/"
+helper="$bundle_path/Contents/Resources/prototype"
+# Rebuilding an older output must also retire the previous bundled method and packagers.
+rm -f "$helper"/package-*.mjs "$helper/skills/quiet-planning/SKILL.md"
+rmdir "$helper/skills/quiet-planning" 2>/dev/null || true
+for module in "$source_root/"*.mjs; do
+  case "${module##*/}" in package-*.mjs) continue ;; esac
+  cp "$module" "$helper/"
+done
+cp "$source_root/pi-guard.ts" "$helper/"
 "$node_path" "$source_root/package-shared-capabilities.mjs" "$bundle_path/Contents/packages/capabilities"
-cp -R "$source_root/acp-catalog" "$source_root/web" "$source_root/skills" "$bundle_path/Contents/Resources/prototype/"
+cp -R "$source_root/acp-catalog" "$source_root/web" "$bundle_path/Contents/Resources/prototype/"
 "$node_path" "$source_root/package-cards.mjs" "$bundle_path/Contents/Resources/prototype/card-tool-catalog.json"
 "$node_path" "$source_root/package-desktop.mjs" "$bundle_path/Contents/Resources/prototype/web/"
 mkdir -p "$bundle_path/Contents/Resources/prototype/web/design"

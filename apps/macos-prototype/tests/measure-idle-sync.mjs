@@ -13,7 +13,7 @@ const { LocalStore } = await import(new URL('local-store.mjs', source));
 const directory = mkdtempSync(join(tmpdir(), 'tormie-idle-sync-'));
 let account;
 try {
-  const store = new LocalStore(directory, { seed: false });
+  const store = new LocalStore(directory);
   store.data.records = Array.from({ length: 5_000 }, (_, i) => ({
     id: randomUUID(), text: `Synthetic note ${i}. ` + 'Long note with 中文 and emoji 🙂. '.repeat(20),
     version: 1, createdAt: new Date(1794355200000 - i * 60000).toISOString(),

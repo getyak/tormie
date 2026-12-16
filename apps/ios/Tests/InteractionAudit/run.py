@@ -160,7 +160,7 @@ def source_names(revision):
         names = subprocess.check_output(['git', 'ls-tree', '-z', '--name-only', f'{revision}:apps/ios'], cwd=REPO).decode().split('\0')
     else:
         names = [path.name for path in (REPO / 'apps/ios').glob('*.swift')]
-    return sorted(name for name in names if name.endswith('.swift') and name not in ['Tormie.swift', 'TormieReleaseApp.swift'])
+    return sorted(name for name in names if name.endswith('.swift') and name != 'TormieReleaseApp.swift')
 
 
 def prepare(root, revision, phase, *, product04=False):

@@ -9,7 +9,7 @@ export async function fixture(t, engine = chromium, options = {}) {
   const accountDesktop=advertisedDesktop||options.signedIn&&options.native;
   page.setDefaultNavigationTimeout(30000);
   page.on('pageerror',error=>errors.push(error.message));page.setDefaultTimeout(options.timeout||6000);
-  const account=options.signedIn?{status:'signed_in',workspaceKey:'synthetic:work',generation:1,userId:'11111111-1111-4111-8111-111111111111',origin:'https://synthetic.example.invalid',email:'qa@example.invalid',syncStatus:'synced'}:{status:'demo',workspaceKey:'synthetic:work',generation:1};
+  const account=options.signedIn?{status:'signed_in',workspaceKey:'synthetic:work',generation:1,userId:'11111111-1111-4111-8111-111111111111',origin:'https://synthetic.example.invalid',email:'qa@example.invalid',syncStatus:'synced'}:{status:'local_archive',workspaceKey:'synthetic:work',generation:1};
   if(advertisedDesktop||options.capabilities)account.capabilities={...(advertisedDesktop?{desktop_application:true}:{}),...options.capabilities};
   Object.assign(account,options.account);
   const drafts=new Map(),writes=[];

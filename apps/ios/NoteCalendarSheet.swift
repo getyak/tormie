@@ -50,6 +50,12 @@ struct NoteCalendarSheet: View {
             }
           }.dynamicTypeSize(...DynamicTypeSize.xxxLarge)
           summary
+          if store.onboarding.progress?.proactive != nil {
+            NavigationLink { TormieAgenda(store: store) } label: {
+              Label(language.text(.agendaTitle), systemImage: "calendar.badge.clock")
+                .frame(maxWidth: .infinity, minHeight: 44)
+            }.accessibilityIdentifier("calendar-agenda")
+          }
         }.padding(.horizontal, 12).padding(.bottom, 12)
       }
       .scrollBounceBehavior(.basedOnSize)

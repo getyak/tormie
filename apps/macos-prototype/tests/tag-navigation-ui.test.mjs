@@ -7,6 +7,20 @@ for(const engine of [chromium,webkit]){
 }
 for(const engine of [chromium,webkit]){
  test(`${engine.name()}: clearing tags restores the previous search and native inline edit`,async t=>{const {page,state,errors}=await setup(t,engine);await page.locator('[data-record="ordinary"] .record-body').dblclick();const editor=page.getByRole('textbox',{name:'Edit note',exact:true});await editor.waitFor();await editor.fill('Synthetic retained inline draft');await page.getByRole('textbox',{name:'Search your records',exact:true}).fill('synthetic');await page.locator('[data-record="note"]').waitFor();await page.getByRole('button',{name:'Tags',exact:true}).click();await page.getByRole('button',{name:'#Life, 1 note',exact:true}).click();await page.locator('[data-record="tagged-0"]').waitFor();await page.getByRole('button',{name:'Clear tag filter',exact:true}).click();await page.getByRole('textbox',{name:'Edit note',exact:true}).waitFor();assert.equal(await page.getByRole('textbox',{name:'Edit note',exact:true}).inputValue(),'Synthetic retained inline draft');assert.equal(await page.getByRole('textbox',{name:'Search your records',exact:true}).inputValue(),'synthetic');assert.equal(await page.getByRole('dialog').count(),0);assert.deepEqual(errors,[]);});
+ test(`${engine.name()}: one click opens Tags from the collapsed Mac sidebar, including after Escape`,async t=>{
+  const {page,errors}=await setup(t,engine);
+  await page.getByRole('button',{name:'Toggle sidebar',exact:true}).click();
+  const tags=page.getByRole('button',{name:'Tags',exact:true});
+  for(const attempt of ['first','reopen']){
+   await tags.hover();
+   await page.waitForTimeout(300);
+   assert.equal(await page.locator('.shell').getAttribute('data-sidebar-state'),'rail',attempt);
+   await tags.click();
+   assert.equal(await page.getByRole('searchbox',{name:'Find a tag'}).isVisible(),true,attempt);
+   await page.keyboard.press('Escape');
+  }
+  assert.deepEqual(errors,[]);
+ });
  test(`${engine.name()}: tag directory fits narrow drawers and collapsed sidebar peeks`,async t=>{const {page,errors}=await setup(t,engine);await page.setViewportSize({width:380,height:280});await page.getByRole('button',{name:'Toggle sidebar',exact:true}).click();await page.getByRole('button',{name:'Tags',exact:true}).click();await page.getByRole('button',{name:'#Life, 1 note',exact:true}).click();await page.locator('[data-record="tagged-0"]').waitFor();assert.equal(await page.locator('.shell').getAttribute('data-sidebar-state'),'closed');const box=await page.getByRole('button',{name:'Clear tag filter',exact:true}).boundingBox();assert.ok(box.x>=0&&box.x+box.width<=380&&box.y>=0&&box.y+box.height<=280);assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);await page.setViewportSize({width:1200,height:820});await page.locator('#sidebar-resize').focus();await page.locator('#sidebar-resize').press('Home');await page.getByRole('button',{name:'Tags',exact:true}).focus();await page.getByRole('button',{name:'Tags',exact:true}).press('Enter');await page.getByRole('button',{name:'Tags',exact:true}).press('Enter');await page.getByRole('searchbox',{name:'Find a tag',exact:true}).waitFor();assert.equal(await page.getByRole('dialog').count(),0);assert.deepEqual(errors,[]);});
 }
 test('clearing a tag restores the actual reading anchor and Notes remains a separate navigation destination',async t=>{

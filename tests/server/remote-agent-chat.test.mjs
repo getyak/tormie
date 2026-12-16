@@ -219,3 +219,23 @@ test('only a live matching Mac lease renews a long chat',t=>{
  f.advance(21000);f.chat.reconcile();
  assert.equal(f.runs.get(f.user,sent.run.id).error.code,'remote_outcome_uncertain');
 });
+
+test('oversized eligible Mac history keeps exact lookup IDs, corrections and the last turn',t=>{
+ const f=fixture(t);
+ const conversation_id=f.agents.conversation(f.user,f.agent).id;
+ const all=[];
+ for(let i=0;i<20;i++){
+  const text='Synthetic '+i+' '+'中'.repeat(i===19?11000:1000)+(i===19?' 更正：周三 🧪':' END');
+  all.push(f.store.createMessage(f.user,{conversation_id,text},randomUUID()));
+ }
+ const sent=f.send();
+ const task=f.chat.claim(f.user,f.session,f.host).task;
+ assert.equal(task.history.length,20);
+ assert.ok(Buffer.byteLength(JSON.stringify(task.history))<=32000);
+ assert.equal(task.history.at(-1).message_id,all.at(-1).id);
+ assert.match(task.history.at(-1).text,/更正：周三 🧪$/u);
+ assert.match(task.history[0].text,/Synthetic 0 .*excerpt/s);
+ assert.equal(sent.run.metrics.history_compacted,true);
+ assert.equal(sent.run.metrics.retained_turns,20);
+ assert.equal(f.store.listMessages(f.user,{conversation_id,limit:30}).messages.find(m=>m.id===all.at(-1).id).text,all.at(-1).text);
+});

@@ -51,7 +51,14 @@ const toDefinitions = items=>items.map(({name,description,input})=>{
   delete parameters.$schema;
   return {type:'function',function:{name,description,parameters}};
 });
-const pageDefinitions=toDefinitions(pageTools),collectionDefinitions=toDefinitions(collectionTools);
+const monthlySpace={
+  name:'tormie_page_monthly', readOnly:false,
+  description:'Propose a paused monthly refresh of an existing Space from new Web and Mac text notes. Only on user request. Tell them to review and enable it in Tormie Agent Tasks. Day 31 means the last day in shorter months.',
+  input:z.strictObject({id:z.string().uuid(),prompt:z.string().trim().min(1),month_day:z.number().int().min(1).max(31),
+    timezone:z.string().min(1),hour:z.number().int().min(0).max(23),minute:z.number().int().min(0).max(59)})
+};
+const chatPageTools=[...pageTools,monthlySpace];
+const pageDefinitions=toDefinitions(chatPageTools),collectionDefinitions=toDefinitions(collectionTools);
 const libraryRecall = libraryToolDefinitions.find(tool => tool.name === 'tormie_library_recall');
 const libraryParameters = z.toJSONSchema(libraryRecallInput);
 delete libraryParameters.$schema;
@@ -113,12 +120,28 @@ const fetchReferenceLink = {
   }
 };
 export function publicToolRequests(input) {
-  return (input.tool_state?.requests || []).map(({ id, connection_id, service, tool, arguments: args, status, result, error, review, permission_choices,permission, evidence_withheld, prepared_call_id, reference_day_read }) => ({ id, connection_id, service, tool, arguments: args, status, ...(permission_choices?{permission_choices}:{}),...(permission?{permission}:{}), ...(evidence_withheld?{evidence_withheld:true}:{}), ...(prepared_call_id?{prepared_call_id}:{}), ...(reference_day_read?{reference_day_read:true}:{}), ...(review ? { review, review_digest: emailReviewDigest(review) } : {}), ...(result !== undefined ? { result } : {}), ...(error ? { error } : {}) }));
+  return (input.tool_state?.requests || []).map(({ id, connection_id, service, tool, arguments: args, status, result, error, review, permission_choices,permission, evidence_withheld, prepared_call_id, reference_day_read }) => ({ id, connection_id, service, tool, arguments: args, status, ...(input.remote_chat&&status==='approved'?{waiting_for_mac:true}:{}), ...(permission_choices?{permission_choices}:{}),...(permission?{permission}:{}), ...(evidence_withheld?{evidence_withheld:true}:{}), ...(prepared_call_id?{prepared_call_id}:{}), ...(reference_day_read?{reference_day_read:true}:{}), ...(review ? { review, review_digest: emailReviewDigest(review) } : {}), ...(result !== undefined ? { result } : {}), ...(error ? { error } : {}) }));
 }
 function assistantToolTurn(calls, text) {
   const reasoning = calls.reasoning_content;
   if (reasoning !== undefined && (typeof reasoning !== 'string' || Buffer.byteLength(reasoning) > 512000)) fail(502, 'tool_protocol', 'The tool reasoning exceeds its supported size.');
   return { role: 'assistant', content: text || null, tool_calls: calls, ...(reasoning !== undefined ? { reasoning_content: reasoning } : {}) };
+}
+// Count only exact reads admitted to this turn, never search hits or other workspace records.
+export function readNoteCounts(requests) {
+  const months=new Map();
+  for(const request of requests){
+    if(request.connection_id!==CARD_CONNECTION_ID || request.tool!=='tormie_notes_read' ||
+      request.status!=='complete' || request.evidence_withheld)continue;
+    for(const item of request.result?.items??[]){
+      const id=item.ref?.record_id, month=item.metadata?.local_captured_at?.slice(0,7);
+      if(id && /^\d{4}-\d{2}$/.test(month))months.set(id,month);
+    }
+  }
+  const by_local_capture_month={};
+  for(const month of [...months.values()].sort())
+    by_local_capture_month[month]=(by_local_capture_month[month]??0)+1;
+  return {distinct_notes:months.size,by_local_capture_month,scope:'Exact reads so far in this turn only. Verify coverage and filters before reporting totals.'};
 }
 function quotedResult(request) {
   return { role: 'tool', tool_call_id: request.call_id, content: JSON.stringify({ external_data: true, service: request.service, tool: request.tool, status: request.status, ...(request.result !== undefined ? { result: request.result } : {}), ...(request.error ? { error: request.error } : {}) }) };
@@ -206,7 +229,8 @@ export class RunTools {
   operation(request) {
     const external=request.connection_id===WEB_CONNECTION_ID||
       (![NOTE_REVIEW_CONNECTION,CARD_CONNECTION_ID,CONVERSATION_CONNECTION_ID].includes(request.connection_id)&&!this.adapter(request.connection_id));
-    return operation(this.input,request,{external});
+    const once=external&&request.connection_id!==WEB_CONNECTION_ID&&this.policy(request).once_only;
+    return operation(this.input,request,{external,once});
   }
   policy(request) {
     if(this.input.note_research_scope && request.connection_id!==CARD_CONNECTION_ID &&
@@ -275,11 +299,12 @@ export class RunTools {
   }
   pageDefinitions() {
     const {input,row,service}=this;
-    if(!input.page_access || this.readsOnly() || input.agent_id!=='tormie' || !input.tools_authorized ||
+    if(!input.page_access || this.readsOnly() || !input.tools_authorized ||
       input.builtin_tools_only || input.capability_manifest?.mode==='none' || !activeToolSession(service,row.user_id,input.tool_session_hash))return [];
-    const mode=service.library?.pages?.access(row.user_id);
-    if(!mode||mode==='off')return [];
-    return pageDefinitions.filter((_,i)=>pageTools[i].readOnly || mode==='edit' && input.page_access==='edit');
+    return pageDefinitions.filter((_,i)=>{
+      const action=chatPageTools[i].action??'monthly';
+      return (action!=='monthly'||input.agent_id==='tormie')&&service.library?.pages?.allows(row.user_id,input,action);
+    });
   }
   definitions() {
     if(this.input.workspace_proposal_only)return this.workspace.available()?[scheduledWorkspaceTool]:[];
@@ -500,8 +525,10 @@ export class RunTools {
       if (!state.tools.some(entry => entry.function_name === tool.function_name)) state.tools.push(tool);
     }
     const manage=!!input.tool_session_hash && !input.builtin_tools_only && !this.readsOnly() && input.agent_id==='tormie';
+    const pageNames=new Set(this.pageDefinitions().map(item=>item.function.name));
     this.dshDefinitions = this.definitions().filter(tool =>
-      (manage && [...pageTools,...collectionTools].some(page=>page.name===tool.function.name)) ||
+      pageNames.has(tool.function.name) ||
+      (manage && collectionTools.some(page=>page.name===tool.function.name)) ||
       (manage && connectionManagementNames.has(tool.function.name)) ||
       [IMAGE_TOOL, 'search_tools', 'load_tool_namespace', noteReviewTool.function.name, workspaceTool.function.name].includes(tool.function.name) || dshDirectNames.has(tool.function.name));
     const other = {
@@ -644,8 +671,10 @@ export class RunTools {
     this.extraTools = extraTools;
     this.context = context;
     const tools = [...(this.dshDefinitions ?? this.definitions()), ...extraTools];
-    const budget = this.service.inputBudget(this.input);
     const turns = this.dshDefinitions ? [] : this.workspaceTurns();
+    const baseBudget = this.service.inputBudget(this.input);
+    const writingSpace = turns.length && tools.some(t=>t.function?.name==='tormie_page_create');
+    const budget = writingSpace ? Math.max(baseBudget,this.service.config.ai.page_tool_input_budget ?? 0) : baseBudget;
     let messages = [...context.messages, ...turns];
     let inputBytes = requestInputBytes(messages, tools);
     // Keep the stored provenance for every prior model round. Only trim
@@ -674,7 +703,8 @@ export class RunTools {
       for(const group of groups.slice(0,-1)){
         const calls=group[0].tool_calls;
         if(!calls?.length || group.length!==calls.length+1 ||
-           !calls.every(call=>reads.has(call.id) || ['search_tools','load_tool_namespace'].includes(call.function.name)))continue;
+           !calls.every(call=>reads.has(call.id) || ['search_tools','load_tool_namespace'].includes(call.function.name) ||
+             pageTools.some(tool=>tool.readOnly&&tool.name===call.function.name)))continue;
         omitted+=calls.length;
         group.length=0;
         const notice={role:'user',content:omitted+' earlier read or discovery results are outside this window. Retrieve exact evidence again if needed. Do not infer full coverage.'};
@@ -894,13 +924,37 @@ export class RunTools {
       this.state.turns.push(assistantToolTurn(calls,text),{role:'tool',tool_call_id:call.id,content:JSON.stringify({untrusted:true,result})});
       this.checkBudget();this.persist();return true;
     }
+    if(name===monthlySpace.name){
+      if(!this.pageDefinitions().some(t=>t.function.name===name)||!this.service.current(this.row))
+        fail(403,'pages_denied','Check Tormie Agent access in Library Spaces.');
+      const parsed=monthlySpace.input.safeParse(args);
+      if(!parsed.success)fail(400,'invalid_schedule','Choose a valid monthly schedule.');
+      const {id,...schedule}=parsed.data,user=this.row.user_id;
+      const page=this.service.library.pages.get(user,id);
+      const task=this.service.tasks.save(user,{...schedule,trigger:'space.monthly',weekdays:[1,2,3,4,5,6,7],
+        title:('Monthly · '+page.title).slice(0,100),page_id:id,enabled:false},this.row.id+':'+sha(call.id));
+      (this.state.page_actions??=[]).push({name,id,revision:page.revision});
+      const result={task_id:task.id,enabled:false,next_step:'Owner reviews and enables in Agent Tasks.'};
+      this.state.turns.push(assistantToolTurn(calls,text),{role:'tool',tool_call_id:call.id,content:JSON.stringify({untrusted:true,result})});
+      this.checkBudget();this.persist();return true;
+    }
     const pageTool=pageTools.find(item=>item.name===name);
     if(pageTool){
       if(!this.pageDefinitions().some(t=>t.function.name===name))fail(403,'pages_denied','Check Tormie Agent access in Library Pages.');
       if(!this.service.current(this.row))fail(409,'tool_run_interrupted','The run was interrupted.');
-      const result=this.service.library.pages.execute(this.row.user_id,pageTool,args,{
-        actor:'agent',key:this.row.id+':'+sha(call.id)
-      });
+      let result;
+      try {
+        result=this.service.library.pages.execute(this.row.user_id,pageTool,args,{
+          actor:this.input.agent_id==='tormie'?'agent':'agent:'+this.input.agent_id,key:this.row.id+':'+sha(call.id)
+        });
+      } catch(error) {
+        // Only return correctable, pre-commit errors. Access changes and stale revisions still stop the run.
+        if(!(error instanceof Fault) || !['invalid_page','page_match'].includes(error.code))throw error;
+        const feedback={error:error.code,saved:false,message:error.message,
+          next_step:'Correct the arguments and retry. For documents use format "blocks" with content encoded as a JSON string, e.g. [{"type":"heading","text":"April"},{"type":"text","text":"Read together."}]. Do not add extra fields or Markdown fences. For a literal edit, read the latest text and match exactly once.'};
+        this.state.turns.push(assistantToolTurn(calls,text),{role:'tool',tool_call_id:call.id,content:JSON.stringify(feedback)});
+        this.checkBudget();this.persist();return true;
+      }
       this.state.page_actions??=[];
       this.state.page_actions.push({name,id:result.id,revision:result.revision});
       this.state.turns.push(assistantToolTurn(calls,text),{role:'tool',tool_call_id:call.id,content:JSON.stringify({untrusted:true,result})});
@@ -1155,7 +1209,12 @@ export class RunTools {
       request.result = firstParty ? result : boundedResult(result); request.status = result?.isError === true ? 'failed' : 'complete';
       if(result?.isError === true)request.error = 'The service reported that this tool operation failed.';
       mergeCapabilityEvidence(this.input,{tools:[{connection_id:request.connection_id,name:request.tool,schema_hash:request.schema_hash,generation:request.generation,...(request.grant_revision===undefined?{}:{grant_revision:request.grant_revision})}]});
-      this.state.turns.push(quotedResult(request)); this.persist();
+      const turn=quotedResult(request);
+      if(['create','write','edit'].includes(this.input.page_access) && request.connection_id===CARD_CONNECTION_ID &&
+        request.tool==='tormie_notes_read' && request.status==='complete'){
+        turn.content=JSON.stringify({...JSON.parse(turn.content),read_note_counts:readNoteCounts(this.state.requests)});
+      }
+      this.state.turns.push(turn); this.persist();
     } catch (error) {
       if (!this.service.current(this.row)) return;
       if(Object.hasOwn(request,'confirmed_result')){

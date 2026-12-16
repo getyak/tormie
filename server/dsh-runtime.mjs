@@ -1,3 +1,4 @@
+import {historyReducer,continuityExcerpts,preserveSummaryExcerpts} from './context-recovery.mjs';
 import {observeStep} from './run-progress.mjs';
 import {spawn} from 'node:child_process';
 import {randomUUID} from 'node:crypto';
@@ -15,7 +16,7 @@ import {StreamableHTTPServerTransport} from '@modelcontextprotocol/sdk/server/st
 import {Fault} from './store.mjs';
 import {DSH_VERSION} from './config.mjs';
 import {dshLinuxCommand, dshLinuxRelay, dshLinuxRelayPort} from './dsh-linux.mjs';
-import {dshUserPrompt,compactDshTurns} from './dsh-prompt.mjs';
+import {dshUserPrompt,compactDshTurns,checkpointUserTurns} from './dsh-prompt.mjs';
 import {tormieProfile} from './dsh-profile.mjs';
 import {MAX_REQUEST_BYTES} from './model-transport.mjs';
 
@@ -133,6 +134,39 @@ export async function runDsh({runtime, context, model, tools, invoke, authorize,
   let requests=0, gatewayError, toolQueue=Promise.resolve();
   let compacting=false;
   const requestProgress={};
+  let summarized=false, restoredRequest=false;
+  const sendSummary=body=>{
+    signal.throwIfAborted();
+    authorize();
+    requests++;
+    return dispatch(body,signal,true);
+  };
+  const reducer=historyReducer({model,send:sendSummary,signal,authorize});
+  // A cold checkpoint replay used to be one indivisible user message. Reduce
+  // only earlier chat turns, never selected evidence, steering or the new turn.
+  const history=new Set(profile.historyTurns||[]);
+  const previous=context.slice(1,-1).filter(m=>history.has(m));
+  let earlier=checkpoint?undefined:previous;
+  const allowance=Math.floor((runtime.contextWindow??DSH_CONTEXT_WINDOW)*0.75);
+  if(maxRequests===undefined&&previous.length&&Buffer.byteLength(JSON.stringify(previous))>allowance){
+    // Keep a verbatim tail as well as the newest request. Only collapse an
+    // older prefix so summaries do not displace the most recent correction.
+    let tail=0, cut=previous.length;
+    while(cut>0){
+      const cost=Buffer.byteLength(JSON.stringify(previous[cut-1]))+1;
+      if(tail+cost>allowance*0.16)break;
+      tail+=cost;
+      cut--;
+    }
+    const prefix=previous.slice(0,cut);
+    const reduced=await reducer.rebuild(prefix,Math.floor(allowance/2));
+    reduced.content+=continuityExcerpts(prefix);
+    const index=context.indexOf(prefix[0]),remove=new Set(prefix);
+    context=context.filter(m=>!remove.has(m));
+    context.splice(index,0,reduced);
+    profile.onReduced?.(prefix.length,Buffer.byteLength(JSON.stringify(prefix)),Buffer.byteLength(JSON.stringify([reduced])));
+  }
+  const prompt=dshUserPrompt(context);
   const groups=nativeGroups(tools);
   const endpoints=new Map(groups.map(group=>['/mcp/'+group.serverName,group]));
   const resources=groups.some(group=>group.resources.length);
@@ -206,12 +240,38 @@ export async function runDsh({runtime, context, model, tools, invoke, authorize,
       requests++;
       if(maxRequests!==undefined && requests>maxRequests)
         throw new Fault(413,'tool_loop_limit','The DSH turn exceeded the model step limit.');
+      // The SDK can fold the entire current envelope into a checkpoint on
+      // overflow. Reattach the exact request at user priority, not as a tool
+      // result or a new session turn. Keep calls paired with their receipts.
+      if(!summary && summarized){
+        const missing=!messages.some(m=>m.role==='user'&&m.content?.some?.(b=>b.type==='text'&&b.text===prompt));
+        const current=context.at(-1);
+        if(missing && current?.role==='user' && typeof current.content==='string'){
+          restoredRequest=true;
+          const reminder={type:'text',text:dshUserPrompt([context[0],current])};
+          const index=messages.findIndex(m=>m.role==='user'&&m.content?.some?.(b=>b.type==='text')&&!m.content.some(b=>b.type==='tool_result'));
+          if(index>=0)messages[index]={...messages[index],content:[...messages[index].content,reminder]};
+          else messages.unshift({role:'user',content:[reminder]});
+        }
+      }
       const rendered=profile.compactUser && !summary ? compactDshTurns(messages) : messages;
       const outbound={model,messages:rendered,system,tools:definitions,thinking,tool_choice,stream:true,max_tokens:summary?summaryTokens:maxTokens};
       authorize();
       const pending=dispatch(outbound,signal,summary);
       void standby?.fill();
-      const upstream=await pending;
+      let upstream=await pending;
+      if(summary&&maxRequests===undefined){
+        upstream=await reducer.recover(outbound,upstream);
+        if(upstream.ok){
+          // Re-read the authorized log only when needed. The live model input
+          // may already contain a lossy summary from a previous compaction.
+          signal.throwIfAborted();
+          authorize();
+          earlier??=checkpointUserTurns(await decompress(checkpoint.log));
+          upstream=await preserveSummaryExcerpts(upstream,earlier,signal,authorize);
+          summarized=true;
+        }
+      }
       try{signal.throwIfAborted();authorize();}
       catch(error){await upstream.body?.cancel().catch(()=>{});throw error;}
       if ([400,413].includes(upstream.status)) {
@@ -296,7 +356,6 @@ export async function runDsh({runtime, context, model, tools, invoke, authorize,
       signal.throwIfAborted();
       throw resumeFailure();
     });
-    const prompt=dshUserPrompt(context);
     timing?.mark('worker_ready');
     await worker.rpc('session/prompt',{sessionId:sessionID,contentBlocks:[{type:'text',text:prompt}]});
     await worker.rpc('session/wait',{sessionId:sessionID});
@@ -306,7 +365,9 @@ export async function runDsh({runtime, context, model, tools, invoke, authorize,
     authorize();
     await worker.rpc('shutdown');
     timing?.mark('worker_shutdown');
-    if(!persist)return {text,requests};
+    // A broker-only reminder is absent from the worker log. Rebuild from
+    // original messages next turn instead of caching a lossy checkpoint.
+    if(!persist||restoredRequest)return {text,requests};
     const files=await readdir(sessions,{recursive:true});
     const path=files.find(name=>name.includes('/'+sessionID+'/') && /\/session(?:\.v\d+)?\.jsonl$/.test(name));
     if(!path)throw protocolFailure();

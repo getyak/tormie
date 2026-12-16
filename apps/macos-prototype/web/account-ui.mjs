@@ -4,7 +4,7 @@ import { desktopAccountContents } from './desktop-view.mjs';
 import { readPreferences, replyLanguages } from './preferences.mjs';
 const esc = value => String(value ?? '').replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]);
 export function syncLabel(account) {
-  if (!account || account.status === 'demo') return 'Example workspace';
+  if (!account || account.status === 'local_archive') return 'Local archive';
   if (account.syncStatus === 'offline') return 'Showing saved records';
   if (account.needsReview) return account.needsReview + (account.needsReview === 1 ? ' record needs review' : ' records need review');
   if (account.pendingUploads) return account.pendingUploads + (account.pendingUploads === 1 ? ' record waiting to sync' : ' records waiting to sync');
@@ -17,11 +17,11 @@ export function syncLabel(account) {
   return 'Up to date';
 }
 export function accountRow(account) {
-  const email = account.email || 'Example workspace';
-  const name = account.email?.split('@')[0] || 'Example workspace';
+  const email = account.email || 'Local archive';
+  const name = account.email?.split('@')[0] || 'Local archive';
   const status = syncLabel(account);
   const label = email + ' · ' + status;
-  const contents=desktopAccountContents({email,name,status,avatar:account.status==='demo'?icon('logo',22):undefined});
+  const contents=desktopAccountContents({email,name,status,avatar:account.status==='local_archive'?icon('logo',22):undefined});
   return '<button id="sidebar-account" class="account-row" data-action="account" aria-label="Open Settings" title="' + esc(label) + ' — Settings (⌘ ,)">' + contents + '</button>';
 }
 
@@ -61,14 +61,14 @@ export function loginView(account, auth, native, gate = false) {
           ${account.error || auth.error ? `<p class="auth-error" role="alert">${esc(auth.error || account.error)}</p>` : ''}
           ${!account.configurationLoading && !Object.values(providers).some(Boolean) ? '<button class="text-button" data-action="retry-account">Try again</button>' : ''}
         </div>
-        <button class="demo-entry" data-action="open-demo">${esc(t('auth.demo'))} ${icon('right', 14)}</button>
+        ${account.hasLocalArchive ? `<button class="archive-entry" data-action="open-local-archive">${esc(t('auth.localArchive'))} ${icon('right', 14)}</button>` : ''}
       </div>
     </div>
   </main>`;
 }
 export function accountDetails(account,preferences={},status={}) {
-  const demo = account.status === 'demo';
-  return languageSettings(preferences,status)+'<section class="settings-section settings-account" aria-labelledby="settings-account-heading"><h3 id="settings-account-heading">Account</h3><div class="account-details"><div class="account-identity"><span class="account-avatar">' + (demo ? icon('logo', 22) : esc((account.email || 'T')[0].toUpperCase())) + '</span><div><strong>' + esc(account.email || 'Example workspace') + '</strong><p class="small muted">' + (demo ? 'Examples stay on this Mac.' : 'The same Tormie account as on iPhone.') + '</p></div></div><div class="detail-row"><label>Records</label><p>' + Number(account.total || 0).toLocaleString() + '</p></div><div class="detail-row"><label>Synchronization</label><p>' + esc(syncLabel(account)) + '</p>' + (account.error ? '<p class="small muted">' + esc(account.error) + '</p>' : '') + (account.lastSyncedAt ? '<p class="small muted">Last synced ' + new Date(account.lastSyncedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) + '</p>' : '') + '</div>' + (account.needsReview ? '<button class="button" data-action="review-sync">Review ' + account.needsReview + ' records</button>' : '') + (demo ? '<p class="helper">Sign in to see your own records. These examples will remain separate.</p>' : '<p class="helper">Originals and edits sync with your account. Local Pi replies and files stay on this Mac for now.</p>') + '</div></section>';
+  const localArchive = account.status === 'local_archive';
+  return languageSettings(preferences,status)+'<section class="settings-section settings-account" aria-labelledby="settings-account-heading"><h3 id="settings-account-heading">Account</h3><div class="account-details"><div class="account-identity"><span class="account-avatar">' + (localArchive ? icon('logo', 22) : esc((account.email || 'T')[0].toUpperCase())) + '</span><div><strong>' + esc(account.email || 'Local archive') + '</strong><p class="small muted">' + (localArchive ? 'This archive stays on this Mac.' : 'The same Tormie account as on iPhone.') + '</p></div></div><div class="detail-row"><label>Records</label><p>' + Number(account.total || 0).toLocaleString() + '</p></div><div class="detail-row"><label>Synchronization</label><p>' + esc(syncLabel(account)) + '</p>' + (account.error ? '<p class="small muted">' + esc(account.error) + '</p>' : '') + (account.lastSyncedAt ? '<p class="small muted">Last synced ' + new Date(account.lastSyncedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) + '</p>' : '') + '</div>' + (account.needsReview ? '<button class="button" data-action="review-sync">Review ' + account.needsReview + ' records</button>' : '') + (localArchive ? '<p class="helper">Sign in to see your own records. This local archive will remain separate.</p>' : '<p class="helper">Originals and edits sync with your account. Local Pi replies and files stay on this Mac for now.</p>') + '</div></section>';
 }
 
 export function languageSettings(preferences,status={}) {

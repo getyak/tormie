@@ -53,6 +53,7 @@ struct OnboardingGuidance: View {
     VStack(alignment: .leading, spacing: 6) {
       Text(language.text(.iosGuideOpening))
         .accessibilityIdentifier("onboarding-opening")
+      ProactiveControls(model: model, welcome: true)
       Button(language.text(.iosGuideVoice), systemImage: "mic") { onCapture(.voice) }
         .fontWeight(.semibold).frame(minHeight: 44)
         .accessibilityIdentifier("onboarding-voice")
@@ -100,5 +101,34 @@ struct OnboardingGuidance: View {
     Button(title) { Task { _ = await model.finish(skipped: false) } }
       .font(.footnote).foregroundStyle(.secondary).frame(minHeight: 44)
       .accessibilityIdentifier("onboarding-chat")
+  }
+}
+
+struct ProactiveControls: View {
+  @Environment(\.interfaceLanguage) private var language
+  @Bindable var model: ConversationOnboardingModel
+  var welcome = false
+
+  var body: some View {
+    if let mode = model.progress?.proactive {
+      VStack(alignment: .leading, spacing: 8) {
+        Toggle(language.text(.modeTitle), isOn: binding(mode, \.enabled))
+          .accessibilityIdentifier("proactive-mode")
+        Text(language.text(mode.enabled ? .modeDescription : .modeOff))
+          .font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+      }
+      .disabled(model.busy || model.loading)
+      .task {
+        if welcome && mode.enabled && !mode.configured { await model.setProactive(mode) }
+      }
+    }
+  }
+
+  private func binding<T>(_ mode: ProactivePreference, _ key: WritableKeyPath<ProactivePreference,T>) -> Binding<T> {
+    Binding(get: { mode[keyPath: key] }, set: { value in
+      var next = mode
+      next[keyPath: key] = value
+      Task { await model.setProactive(next) }
+    })
   }
 }

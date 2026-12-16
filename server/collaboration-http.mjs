@@ -21,7 +21,8 @@ export async function collaborationRoute(tools,request,response,{path,method,ses
   const chat=path.match(/^\/agent-hosts\/([^/]+)\/chats\/(claim|([^/]+)\/result)$/);
   if(chat&&method==='POST'&&remoteChat){
     validateID(chat[1]);const input=await data(request);
-    json(response,200,chat[2]==='claim'?remoteChat.claim(user,hash,chat[1]):{task:remoteChat.complete(user,hash,chat[1],validateID(chat[3]),input)});return true;
+    const {review_runtime,...result}=input;
+    json(response,200,chat[2]==='claim'?remoteChat.claim(user,hash,chat[1]):{task:remoteChat.complete(user,hash,chat[1],validateID(chat[3]),result,review_runtime)});return true;
   }
   const host=path.match(/^\/agent-hosts\/([^/]+)(?:\/(heartbeat|claim|tasks\/([^/]+)\/result))?$/);
   if(host){

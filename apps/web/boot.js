@@ -19,18 +19,7 @@ async function loadOpeningStyles() {
 
 async function startWorkspace() {
   await loadOpeningStyles();
-  if (new URLSearchParams(location.search).get('demo') === '1') {
-    await import('./workspace-motion.mjs');
-    const demo = document.getElementById('startup-demo');
-    document.body.replaceChildren(demo.content);
-    document.body.className = 'demo-ready';
-    const script = document.createElement('script');
-    script.src = './app.js';
-    script.onerror = showStartupFailure;
-    document.body.append(script);
-  } else {
-    await import('./workspace.mjs');
-  }
+  await import('./workspace.mjs');
 }
 
 function showStartupFailure() {

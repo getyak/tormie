@@ -13,6 +13,27 @@ import Foundation
   check(config.capabilities.onboarding==true && config.capabilities.mcpConnections==true,"The actual service advertises onboarding and remote connection capabilities")
   let model=ConversationOnboardingModel();model.bind(owner:owner,service:client);await model.load(available:true)
   check(model.progress?.version==0 && model.page==1,"A newly registered native account receives initial Chat progress over HTTP")
+  guard var mode = model.progress?.proactive else { fatalError("Proactive Mode unavailable") }
+  check(mode.enabled && !mode.configured,"The first visit shows the default, without granting AI processing")
+  check(mode.start.isEmpty && mode.end.isEmpty,"No availability is assumed on first use")
+  mode.enabled=false
+  await model.setProactive(mode)
+  let otherSession = try await client.onboardingProgress()
+  check(otherSession.proactive?.enabled == false && otherSession.proactive?.configured == true,"Another client sees the same opt-out")
+  mode.enabled=true
+  mode.start="22:15"
+  mode.end="01:30"
+  await model.setProactive(mode)
+  let reloaded = try await client.onboardingProgress()
+  check(reloaded.proactive?.start == "22:15" && reloaded.proactive?.end == "01:30","A window can cross midnight")
+  model.choosePage(0)
+  model.receivedUpdate("2026-12-16T12:30:00.000Z")
+  check(model.hasProactiveUpdate,"An Agent delivery is visible regardless of preferred hours")
+  model.choosePage(1)
+  model.choosePage(0)
+  model.receivedUpdate("2026-12-16T12:30:00.000Z")
+  check(!model.hasProactiveUpdate,"Replaying a seen receipt keeps the indicator clear")
+  model.choosePage(1)
   _=try await client.send(text:"A synthetic onboarding question.",sources:[],requestAI:false,id:UUID())
   check(try await client.records().total==0,"An ordinary question never silently creates an original")
   let original=try await client.create(QueuedCapture(text:"A synthetic first original.",createdAt:"2026-10-31T10:00:00Z"))

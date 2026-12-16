@@ -17,7 +17,7 @@ async function macHost(directory,serviceOrigin){
  await chmod(vault,0o700);
  const child=spawn(process.execPath,[join(base,'server.mjs')],{env:{
   PATH:[dirname(process.execPath),'/usr/bin','/bin'].join(delimiter),TMPDIR:directory,PORT:'0',
-  TORMIE_START_DEMO:'0',TORMIE_PROTO_DATA:join(directory,'mac-workspace'),TORMIE_SERVICE_URL:serviceOrigin,
+  TORMIE_PROTO_DATA:join(directory,'mac-workspace'),TORMIE_SERVICE_URL:serviceOrigin,
   TORMIE_KEYCHAIN_HELPER:vault,TORMIE_FIXTURE_VAULT:join(directory,'mac-session.json'),
   NVM_DIR:join(directory,'empty-nvm'),TORMIE_PI_BIN:join(directory,'unused-pi'),
   TORMIE_CODEX_BIN:join(directory,'unused-codex'),TORMIE_CLAUDE_BIN:join(directory,'unused-claude'),
@@ -1327,12 +1327,12 @@ for (const [engine,mac] of [[chromium,false],[webkit,true]]) {
   const picker=composer.getByLabel('Choose original files',{exact:true});
   const caption='这家书店适合办读书会吗？';
   await input.fill(caption);
-  const photo=await require('sharp')('apps/ios/Resources/bookshop.png').resize(360,640).png().toBuffer();
+  const photo=await require('sharp')({create:{width:360,height:640,channels:3,background:'#99b7cc'}}).png().toBuffer();
   const name='Reading club — December 2026.pdf';
   await picker.setInputFiles([
    {name:'bookshop.png',mimeType:'image/png',buffer:photo},
    {name,mimeType:'application/pdf',buffer:Buffer.alloc(184320,65)},
-   {name:'window.mp4',mimeType:'video/mp4',buffer:require('node:fs').readFileSync('apps/ios/Resources/window.mp4')},
+   {name:'window.mp4',mimeType:'video/mp4',buffer:require('node:fs').readFileSync(join(__dirname,'fixtures','synthetic-blue.mp4'))},
   ]);
   const rail=composer.locator('.chat-attachment-list');
   await rail.locator('img').evaluate(img=>img.decode());

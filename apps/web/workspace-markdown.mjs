@@ -58,6 +58,31 @@ export function hasSingleLineListItem(source, line, marker) {
   // Blank separator lines can be included in the item map.
   return !!item && source.split('\n', item.map[1]).slice(line + 1).every(text => !text.trim());
 }
+// A deliberate extra blank line between top-level prose blocks is a chat
+// break. Parse once so that code, nested lists and reference links keep their
+// original Markdown semantics, including while the last paragraph is growing.
+export function chatReplyMarkdown(text, sources) {
+  if(!/\n[ \t\r]*\n[ \t\r]*\n/.test(text) || tooDeep.test(text))return markdown(text,{sources});
+  const env={sources};
+  const tokens=ordinary.parse(text,env);
+  const breaks=[];
+  let previous;
+  for(const [index,token] of tokens.entries()){
+    if(token.level!==0 || !token.map)continue;
+    if(previous?.type==='paragraph_open' && token.type==='paragraph_open' &&
+       token.map[0]-previous.map[1]>=2)breaks.push(index);
+    previous=token;
+  }
+  const html=group=>ordinary.renderer.render(group,ordinary.options,env).trim().replace(/>\n</g,'><');
+  if(!breaks.length)return html(tokens);
+  let start=0;
+  return [...breaks,tokens.length].map(end=>{
+    const piece=html(tokens.slice(start,end));
+    start=end;
+    return '<div class="reply-piece">'+piece+'</div>';
+  }).join('');
+}
+
 export function markdown(text, { preserveLineBreaks = false, sources = [] } = {}) {
   return render(preserveLineBreaks ? authored : ordinary, text, sources);
 }

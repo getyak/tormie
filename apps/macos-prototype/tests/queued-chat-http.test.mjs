@@ -1,3 +1,4 @@
+import {localArchive} from './helpers/local-archive.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {mkdtempSync,writeFileSync,chmodSync,readFileSync,rmSync} from 'node:fs';
@@ -19,14 +20,14 @@ else if(c.type==='get_available_models')response({models:[{provider:'fixture',id
 else if(c.type==='prompt'){if(busy){emit({type:'response',id:c.id,success:false,error:'Overlapping prompt'});continue;}busy=true;const turn=++sequence;appendFileSync(${JSON.stringify(log)},JSON.stringify({pid:process.pid,message:c.message})+'\\n');response({});emit({type:'agent_start'});const finish=()=>{if(turn!==sequence)return;if(c.message.includes('FIRST')&&!existsSync(${JSON.stringify(gate)})){setTimeout(finish,20);return;}busy=false;emit({type:'message_end',message:{role:'assistant',stopReason:c.message.includes('FIRST')&&${failure}?'error':'stop',content:[{type:'text',text:'Synthetic answer '+(c.message.includes('FIRST')?'first':'second')}]}});emit({type:'agent_end'});emit({type:'agent_settled'});};setTimeout(finish,30);}
 else if(c.type==='abort'){sequence++;busy=false;response({});emit({type:'message_end',message:{role:'assistant',stopReason:'aborted',content:[]}});emit({type:'agent_settled'});}else response({});}});
 process.stdin.on('end',()=>process.exit(0));`);chmodSync(fake,0o700);
- const child=spawn(process.execPath,[new URL('../server.mjs',import.meta.url).pathname],{env:{...process.env,PORT:'0',TORMIE_START_DEMO:'1',TORMIE_PROTO_DATA:join(directory,'data'),TORMIE_PI_BIN:fake,TORMIE_CODEX_BIN:join(directory,'missing'),TORMIE_CLAUDE_BIN:join(directory,'missing')},stdio:['ignore','pipe','pipe']});
+ const child=spawn(process.execPath,[new URL('../server.mjs',import.meta.url).pathname],{env:{...process.env,PORT:'0',TORMIE_PROTO_DATA:localArchive(join(directory,'data')),TORMIE_PI_BIN:fake,TORMIE_CODEX_BIN:join(directory,'missing'),TORMIE_CLAUDE_BIN:join(directory,'missing')},stdio:['ignore','pipe','pipe']});
  t.after(async()=>{child.kill('SIGTERM');await Promise.race([once(child,'exit'),pause(4500)]);rmSync(directory,{recursive:true,force:true});});
  const url=await new Promise((resolve,reject)=>{let output='';child.stdout.on('data',bytes=>{output+=bytes;for(const line of output.split('\n'))try{const item=JSON.parse(line);if(item.ready)resolve(item.url);}catch{}});child.once('error',reject);});
  const cookie=(await fetch(url)).headers.get('set-cookie').split(';')[0];
  const request=async(path,body)=>{const response=await fetch(url+'/api/'+path,{method:body?'POST':'GET',headers:{Cookie:cookie,Origin:url,'Content-Type':'application/json','X-Tormie-Prototype':'1','X-Tormie-Workspace':'demo','X-Tormie-Epoch':'1'},body:body?JSON.stringify(body):undefined});return {status:response.status,data:await response.json()};};
  async function until(predicate){const deadline=Date.now()+12000;while(Date.now()<deadline){const state=(await request('state')).data;if(predicate(state))return state;await pause(30);}assert.fail('Expected queue state did not arrive.');}
  await until(state=>state.host.connected);
- const created=await request('agents',{name:'Queue fixture',tools:[],quietPlanning:false});assert.equal(created.status,200);
+ const created=await request('agents',{name:'Queue fixture',tools:[]});assert.equal(created.status,200);
  const opened=await request('agents/'+created.data.agentId+'/chat',{}),thread=opened.data.threadId;
  const send=(text,receipt=text)=>request('threads/'+thread+'/messages',{text,receipt});
  const first=await send('FIRST');assert.equal(first.status,200);

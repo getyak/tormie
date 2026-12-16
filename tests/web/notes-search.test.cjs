@@ -544,9 +544,13 @@ test('Ask Agent starts an isolated investigation in one click and keeps a follow
   assert.equal(sent.length,0);
   for(const width of [320,375,390,1230]){
    await page.setViewportSize({width,height:820});
-   await page.waitForFunction(()=>document.querySelector('.desktop-search-field input').clientWidth>=48);
-   const box=await field.boundingBox(),button=await field.locator('[data-ask-options]').boundingBox();
-   assert.ok(box.x+box.width<=width&&button.x+button.width<=box.x+box.width);
+   await page.waitForFunction(w=>innerWidth===w&&document.querySelector('.desktop-search-field input').clientWidth>=48,width);
+   // Measure both edges in the same frame after responsive layout settles.
+   const edges=await field.evaluate(async el=>{
+    await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+    return [el.getBoundingClientRect().right,el.querySelector('[data-ask-options]').getBoundingClientRect().right];
+   });
+   assert.ok(edges[0]<=width&&edges[1]<=edges[0]);
   }
   await ask.click();
   const pane=page.getByRole('dialog',{name:'Ask Agent',exact:true});

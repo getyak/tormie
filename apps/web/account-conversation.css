@@ -1358,9 +1358,9 @@
     position: relative;
     animation: reply-ink-arrive 130ms both;
   }
-  .account-conversation[data-chat-turns]:has(.reply-writing > p:last-child) {
+  .account-conversation[data-chat-turns]:has(.reply-writing > p:last-child, .reply-writing > .reply-piece:last-child > p:last-child) {
     & .conversation-reply-activity[data-motion="writing"] { display: none; }
-    & .reply-writing > p:last-child::after {
+    & .reply-writing > p:last-child::after, & .reply-writing > .reply-piece:last-child > p:last-child::after {
       content: "";
       position: absolute;
       width: 4px;
@@ -1637,7 +1637,7 @@
     border-radius: 0;
     background: transparent;
     max-width: min(calc(100% - 30px), 650px);
-    & > .message-body:not(:empty) {
+    & > .message-body:not(:empty):not(:has(> .reply-piece)) {
       box-sizing: border-box;
       width: fit-content;
       max-width: 100%;
@@ -2126,24 +2126,6 @@ dialog.chat-source-reader {
     border-color: color-mix(in srgb, var(--conversation-action) 70%, var(--conversation-paper));
     box-shadow: 0 0 0 2px color-mix(in srgb, var(--conversation-action) 8%, transparent);
   }
-  & .conversation-fields .chat-draft-option {
-    display: flex;
-    align-items: center;
-    gap: 7px;
-    width: fit-content;
-    max-width: 100%;
-    min-height: 28px;
-    margin: 0;
-    padding: 3px 7px;
-    font-size: 12px;
-    line-height: 1.35;
-    color: var(--turn-muted);
-    cursor: pointer;
-    border-radius: 7px;
-  }
-  & .chat-draft-option input { flex: none; margin: 0; width: 14px; height: 14px; accent-color: var(--conversation-action); }
-  & .chat-draft-option:hover { background: var(--conversation-incoming); }
-  & .chat-draft-option:has(:checked) { color: var(--conversation-action); background: var(--conversation-outgoing); }
   & .message[data-message-id]:focus-visible { outline: 2px solid var(--mac-focus, #668971); outline-offset: 3px; }
   & .message-body { overflow-wrap: anywhere; }
   /* Markdown already inserts breaks for hard line endings. */
@@ -2205,7 +2187,16 @@ dialog.chat-source-reader {
     box-shadow: none;
     width: max-content;
     max-width: min(calc(100% - 30px), 650px);
-    & > .message-body:not(:empty,.chat-interruption):not(:has(> .agent-note-surface)) {
+    & > .message-body:has(> .reply-piece) {
+      display: grid;
+      gap: 5px;
+      min-width: 0;
+      & > .reply-piece > :first-child { margin-block-start: 0; }
+      & > .reply-piece > :last-child { margin-block-end: 0; }
+    }
+    & > .message-body:not(:empty,.chat-interruption):not(:has(> .agent-note-surface, > .reply-piece)),
+    & > .message-body > .reply-piece {
+      min-width: 0;
       box-sizing: border-box;
       width: fit-content;
       max-width: 100%;
@@ -2330,3 +2321,56 @@ dialog.chat-source-reader {
   }
   @keyframes search-trail { to { background-position:0 0; } }
 }
+
+/* Saved Spaces stay separate from the assistant's prose and tool history. */
+.account-conversation .chat-space {
+  width: min(400px, 100%);
+  box-sizing: border-box;
+  position: relative;
+  overflow: hidden;
+  border: 1px solid color-mix(in srgb, currentColor 16%, transparent);
+  border-radius: 15px;
+  margin-block: 9px 2px;
+}
+.account-conversation .chat-space-open {
+  display: block; width: 100%; text-align: start;
+  background: transparent; color: inherit; padding: 0; border: none;
+  border-radius: inherit; overflow: hidden; outline-offset: -3px;
+}
+.account-conversation .chat-space-open:not(:disabled):hover,
+.account-conversation .chat-space-reply:hover { background: color-mix(in srgb, currentColor 6%, transparent); }
+.chat-space-art {
+  display: grid; place-items: center; justify-items: start; grid-template-columns: 100%;
+  overflow: hidden; height: 148px; background: white; color: #536259; font-size: 13px;
+  border-bottom: 1px solid #e3e7e2;
+}
+.chat-space-art iframe {
+  display: block; width: 142.857%; height: 212px; max-width: none;
+  border: 0; transform-origin: top left; transform: scale(.7); pointer-events: none;
+}
+.chat-space-caption { display: grid; padding: 10px 14px; gap: 3px; line-height: 1.4; }
+.chat-space:has(.chat-space-reply) .chat-space-caption { padding-inline-end: 100px; }
+.account-conversation .chat-space-tasks {
+  display: block; width: 100%; height: 42px; padding-inline: 14px;
+  text-align: start; border: none; border-radius: 0; font-size: 13px;
+  background: color-mix(in srgb, currentColor 5%, transparent); color: inherit;
+}
+.account-conversation .chat-space-tasks:hover { text-decoration: underline; }
+.chat-space-caption strong { font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.chat-space-caption small { font-size: 12px; opacity: .72; }
+.account-conversation .chat-space-reply {
+  display: inline-flex; align-items: center; gap: 5px; padding: 0 10px;
+  position: absolute; inset-inline-end: 6px; top: 156px; height: 44px;
+  border: none; border-radius: 10px; background: transparent; color: inherit; font-size: 13px;
+}
+
+.account-conversation .conversation-context-usage {
+  color: var(--conversation-muted, #596869);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.5;
+  padding: 0 4px 4px;
+  overflow-wrap: anywhere;
+}
+.conversation-context-usage > summary { cursor: pointer; width: fit-content; }
+.conversation-context-usage[open] > div { padding-block: 4px; max-width: 66ch; }

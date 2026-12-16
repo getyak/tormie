@@ -26,7 +26,7 @@ export class DshSessions {
       session_id TEXT, project TEXT, file TEXT, snapshot BLOB, PRIMARY KEY(user_id,conversation_id))`);
     const policies=['account_privacy','agent_module_spaces','agent_workspace_heads',
       'agent_card_tool_policies','agent_conversation_tool_policies','agent_connections',
-      'connection_grants','markdown_workspace_grants','library_settings','library_page_access','collection_settings','conversation_contexts',
+      'connection_grants','markdown_workspace_grants','library_settings','library_page_access','agent_page_grants','collection_settings','conversation_contexts',
       'agent_capability_selection','portable_skills','portable_skill_versions'];
     for(const table of [...policies,'records','messages']){
       if(!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(table))continue;

@@ -1,7 +1,6 @@
 import SwiftUI
 
-/// The signed app has only the connected workspace. Historical demos keep their
-/// separate simulator build and never become a TestFlight launch mode.
+/// Development and distribution builds share one account workspace.
 @main struct TormieReleaseApp: App {
   @UIApplicationDelegateAdaptor(TormieSystemDelegate.self) private var systemDelegate
   var body: some Scene {

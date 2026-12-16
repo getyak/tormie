@@ -164,7 +164,8 @@ export function accountSettingsMarkup({profile=profileValue(),accountEmail,previ
  const localAccount=!user&&section==='account';
  let body='';
  if(localAccount){
-  body=account()+`<div class="ac-recovery" role="status"><span>${loading?t('prefs.openingYourSettings'):t('prefs.accountUnavailable')}</span>${loading?'':retry()}</div>
+  body=account()+`
+   <div class="ac-recovery" role="status"><span>${loading?t('prefs.openingYourSettings'):t('prefs.accountUnavailable')}</span>${loading?'':retry()}</div>
    ${device?`<section class="as-group">${syncMarkup(device,t,lang)}</section>`:''}
    ${hasSignOut?`<footer class="as-account-footer">${button(t('prefs.signOut'),'data-settings-signout')}</footer>`:''}`;
  }else if(!user&&section!=='general'&&section!=='advanced'){

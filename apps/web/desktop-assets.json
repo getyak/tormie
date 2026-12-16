@@ -4,6 +4,7 @@
   "account-devices.css",
   "account-devices.mjs",
   "account-onboarding.mjs",
+  "agenda.mjs",
   "account-privacy.mjs",
   "account-records.css",
   "account-records.mjs",

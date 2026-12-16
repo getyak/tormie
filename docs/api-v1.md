@@ -39,7 +39,7 @@ The account can retain consent across routine model revisions at the same provid
 
 ## Desktop writing assistant
 
-Services advertising `writing_draft_context` accept `writing_draft` on an authenticated interactive `POST /messages` that asks the selected Agent a text question in an owned topic. With `main_writing_draft`, Main also accepts this field for an explicit draft inclusion. Scoped searches and note edits cannot include a writing draft. A Mac Harness receives the draft as quoted data in its existing bounded conversation context. The draft is an unsaved text snapshot at Send. The request can carry up to 32,000 UTF-16 code units. Long drafts send an excerpt from the end, which the model context may shorten further to fit its budget. The snapshot is quoted data for the current run, retained with that run for retries. The question remains the chat message. The draft has no saved-note identity or citation, and it grants no tools or permissions.
+Services advertising `writing_draft_context` accept `writing_draft` on an authenticated interactive `POST /messages` that asks the selected Agent a text question in an owned topic. With `main_writing_draft`, Main also accepts this field. The desktop Notes pane includes nonempty writing by default when sending a text question to an Agent. It omits the field for message-only sends and never appends the draft to chat text on older services. Scoped searches and note edits cannot include a writing draft. A Mac Harness receives the draft as quoted data in its existing bounded conversation context. The draft is an unsaved text snapshot at Send. The request can carry up to 32,000 UTF-16 code units. Long drafts send an excerpt from the end, which the model context may shorten further to fit its budget. The snapshot is quoted data for the current run, retained with that run for retries. The question remains the chat message. The draft has no saved-note identity or citation, and it grants no tools or permissions.
 
 ## Built-in Tormie insights and chat
 
@@ -48,6 +48,10 @@ When hosted model selection is enabled, `GET /privacy` includes account `chat_mo
 When `GET /config.capabilities.deepseek_harness` is enabled, new built-in Tormie conversation and card feedback Runs use the isolated DSH SDK. Existing Run, context, approval, source and retry endpoints are unchanged. Completed DSH runs report `metrics.execution_engine: "dsh"`. A saved tool decision resumes the same run with its admitted receipts.
 
 DSH runs report `metrics.dsh_resumed` and `metrics.dsh_context_window` (tokens). Optional `metrics.dsh_compactions` counts internal summary requests, not assistant replies. The worker session identifier, JSONL checkpoint and internal summary are never returned. `context_input_bytes` measures Tormie's admitted payload, not the size of the resumed model history. After upgrading, clients should show the updated AI disclosure before requesting renewed consent.
+
+Conversation Run metrics may include `last_input_tokens` and `context_input_limit` for the last measured model input and its effective limit. Never substitute cumulative usage, serialized bytes or a previous Agent's measurement. Clients flag a measured input at or above 90% as near the limit. This display threshold does not restrict execution.
+
+`context_compacting` signals an active summary. `context_reductions` counts transitions back to answering after summary work. `context_recovery_failed` marks interrupted compression. A cold replay may report `reduced_turns`, `reduced_history_bytes_before` and `reduced_history_bytes_after` for the replaced prefix only. `history_compacted` includes deterministic excerpts. `history_omitted` counts whole eligible turns dropped from the selected window for space. Neither field counts records excluded by permissions. For Mac handoff, `retained_turns` counts earlier messages represented within the handoff, excluding explicit references.
 
 For hosted Sol, Run metrics count successful Responses completions in `prompt_cache_requests`. A valid `input_tokens_details.cached_tokens` field contributes one `prompt_cache_reported_requests`, the request's full input length to `prompt_cache_measured_tokens`, and its cached and remaining input to `prompt_cache_hit_tokens` and `prompt_cache_miss_tokens`. Cache writes are part of the input and counted separately as `prompt_cache_write_tokens` when supplied. Sum hits and divide by summed measured input for a token-weighted rate. Display request coverage alongside it. A reported zero is a miss, while an absent or invalid count is unknown. A zero denominator has no rate. These counters cover this attempt, including additional completed Sol calls such as compaction. Session resumption and worker prewarming are separate.
 
@@ -101,6 +105,8 @@ the grounding basis `public_web`. A scoped Notes run makes built-in web
 research available after its authorized search range is confirmed empty.
 
 ## Agent connection setup and external tool reviews
+
+A remote chat claim with `review_recovery: true` allows the original Mac to include `review_runtime` with a failed or uncertain model receipt on the chat result route. A `suspended` task retains its review while both sessions and the original grants remain valid. A decision records consent only. An approved request has `waiting_for_mac: true` until dispatch. Poll with the same receipt. Only a `resume` payload authorizes the host to return the exact call to the broker for its final permission check. The original lease, runtime and host remain mandatory. A `defer_dispatch: true` tool poll must match an existing review and cannot start a call. Never replay an uncertain dispatch.
 
 Service and scoped external Agents share the owned connection library. The
 service model loop and Pi/Codex/Claude capability bridges expose metadata-only
@@ -344,6 +350,7 @@ On services advertising `reference_day_context`, a cloud AI message with a selec
 
 When `note_create_review` is advertised, interactive cloud chat clients that implement an editable review can send `note_create_review: true`. The `tormie_create_note` tool submits a draft with up to 16 KiB of UTF-8 text and pauses the run. The tool decision endpoint accepts `{ "approved": true, "confirmation": { "type": "note_create", "text": "exact reviewed wording" } }` or `{ "approved": false }`. The approval commits one owned original and its decision receipt together. The service completes the run without another model request. Exact retries can return the completed receipt after the owner signs in again. A later decision to save different text for that same reviewed proposal receives a conflict.
   Services advertising `continuous_chat` accept `accept_while_replying: true` on new messages. Each message is saved immediately with its own idempotency key. Cloud and Mac replies follow admission order in the same conversation and use that turn's pinned context. Existing requests without the flag retain their admission behavior.
+  With `chat_steering`, an interactive client can add a random per-composer `chat_sequence` UUID to ordinary Tormie text sent with `accept_while_replying: true`. Freeze it in the outbox. An eligible consecutive message keeps its own ID and advances the current run's `trigger_message_id` and `steering_revision` (absent means zero). A new run ID indicates normal admission. Treat a higher revision as a replacement snapshot, discard provisional text from the preceding revision and ignore late lower revisions. Observe the existing run for its authorized tool details and final receipt. See [follow-up behavior](chat-steering.md).
 - `GET /runs/:id` -> `{ "run": { "id": "uuid", "status": "pending|running|complete|failed|cancelled", "error": null, "message_id": null, "metrics": {} } }`.
 - `POST /runs/:id/cancel` stops the owned active attempt. The execution lease must still be current before a partial or final result can be published.
 - With `conversation_run_retry` enabled, an interactive session can `POST /runs/:id/retry` for an owned conversation run with `can_retry: true`. The response is `202` with one successor per predecessor, including on receipt replay. The successor keeps `conversation_id`, `trigger_message_id`, the original responder and sources, and sets `retry_of`. An expired source or revised discussion context requires review. Previously claimed Mac work and known or uncertain dispatched effects require inspection before another request.
@@ -652,3 +659,27 @@ The read-only card tools `tormie_notes_words`, `tormie_notes_word_cards` and `to
 For a single Han phrase or Latin token, `tormie_notes_word_links({topic})` counts literal matches across the authorized scope in `stats.hits` and `stats.notes`. Its `total` counts additional distinct cards reached through other terms. Each item includes `read_args` and a `via` object with the connecting term, hits, distinct notes, `shared_notes` within the direct set, and an example direct `ref` with an optional passage `offset`. Verify both ends before citing a connection. A zero additional count can coexist with many direct matches.
 
 On the opening Ask Agent turn the service can issue this lookup alongside hybrid retrieval and batch exact passages before the first model call. It uses existing grants, automatic approval, filters and result budgets. Follow-ups can use the same tools. Reopening a saved answer does not run a new search. The results-only path retains its original membership.
+
+## Proactive Mode
+
+With `capabilities.proactive_mode`, an interactive session reads `onboarding.proactive` from `GET /onboarding`. Save it separately with an idempotent `PUT /onboarding`, using the current `expected_version` even after the guide has finished.
+
+```json
+{"expected_version":0,"proactive":{"enabled":true,"start":"19:00","end":"21:00","timezone":"Asia/Singapore","cards":false}}
+```
+
+The returned `configured` flag distinguishes the welcome default from an account choice. A stale write returns 409. Each time is an optional local HH:mm string in a valid time zone. Both start empty. Either end can stay empty and populated endpoints must differ. These are soft preferences for the Agent. Changing them never grants AI processing.
+
+The built-in Agent accepts interactive text with `task_capture` set to `new` or `digest` on supported Web, Mac and iPhone paths. This extends the built-in mode independently of custom new-note task triggers. Scheduled run receipts use `proactive.note` for saves or edits and `proactive.checkin` for Agent-scheduled follow-ups. Existing receipts may also contain `proactive.review`. Only a sent decision produces a Chat message. The interactive conversation directory may include `proactive_notice`, an ISO timestamp without message content. See [Proactive Mode](proactive-mode.md).
+
+When `capabilities.agenda` is true, signed-in interactive clients can read `GET /agenda` for `{plans,paused}` or `GET /agenda?record_id=<UUID>` for one `{plan}`. A plan contains the record ID in `record`, source `version`, first-line `title`, optional `event`, array of follow-up instants in `checks`, eligibility in `enrolled` and an opaque `stamp`.
+
+Use an idempotent `PUT /agenda` with `{record,stamp,event,checks}` to replace an enrolled plan. An event is null or an object with a title, start and optional end. Supply ISO timestamps with offsets. Set checks to an empty array to cancel all follow-ups. On a 409, reload the plan before retrying. The service never writes to the owner's system calendar.
+
+## Chat Spaces
+
+An owner session can use `GET /library/pages/access` to read the built-in Agent's `mode` and the other Agents in `agents`. Use `POST /library/pages/access` with `mode` and an optional `agent_id` (defaults to `tormie`). Modes are `off`, `create` (create only), `read`, `write` (read and edit without moving to Trash) and `edit` (including Trash). Each change invalidates the prior grant. Mac calls use the task tool route. A repeated call ID must match the original arguments and returns the committed receipt.
+
+A signed-in owner's assistant messages can contain `spaces` with id, delivered revision, title, format, deleted and monthly flags. No HTML or block body is embedded in message history. A tool-enabled chat may send `reply_space_id` alongside `reply_to_message_id`. The selected Space must be active and attached to the quoted message. The reply receipt includes `reply_to.space_id`. A missing or invalid reference never silently selects a different page.
+
+Use `POST /library/pages/read?full=1&view=1` for an intentional open of the current Space. Omit `view` for thumbnails and polling. Only owner sessions record views. The owner list is ordered by last view with creation as the fallback. `?pins=1` retains pin-first pagination for the sidebar. See [private Spaces](library-pages.md) for rendering and monthly updates.

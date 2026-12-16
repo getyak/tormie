@@ -734,6 +734,7 @@ struct LiveVoiceSheet: View {
 
 }
 struct LiveRecordDetail: View {
+  @Environment(\.interfaceLanguage) private var agendaLanguage
   @Bindable var store: WorkspaceStore
   let record: ServiceRecord
   @Environment(\.dismiss) private var dismiss
@@ -914,6 +915,11 @@ struct LiveRecordDetail: View {
               .frame(minHeight: 44).accessibilityIdentifier("record-library-organization")
           }
           if let owner = detailOwner, owner == store.identity {
+            if current.version > 0, store.onboarding.progress?.proactive != nil {
+              NavigationLink { TormieAgenda(store: store, recordID: current.id) } label: {
+                Label(agendaLanguage.text(.agendaTitle), systemImage: "calendar.badge.plus")
+              }.frame(minHeight: 44).accessibilityIdentifier("record-agenda")
+            }
             Button("Remind me", systemImage: "bell") {
               if let account = try? SystemCaptureAccount(origin: owner.origin, userID: owner.userID) {
                 reminderTarget = ReminderEditorTarget(account: account, recordID: current.id, version: current.version)

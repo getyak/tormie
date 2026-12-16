@@ -126,7 +126,7 @@ test('Mac Library shows local content and search before slow service results and
   });
   async function startHost() {
     host = spawn(process.execPath, ['apps/macos-prototype/server.mjs'], {
-      env: { ...process.env, PORT: '0', TORMIE_START_DEMO: '0', TORMIE_PROTO_DATA: data, TORMIE_SERVICE_URL: serviceURL,
+      env: { ...process.env, PORT: '0', TORMIE_PROTO_DATA: data, TORMIE_SERVICE_URL: serviceURL,
         TORMIE_PI_BIN: join(directory, 'unused-pi'), TORMIE_CODEX_BIN: join(directory, 'unused-codex'),
         TORMIE_CLAUDE_BIN: join(directory, 'unused-claude'), TORMIE_KEYCHAIN_HELPER: vault, TORMIE_FIXTURE_VAULT: join(directory, 'session.json') },
       stdio: ['ignore', 'pipe', 'pipe'],

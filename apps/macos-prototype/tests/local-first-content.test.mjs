@@ -71,7 +71,7 @@ test('Mac notes, exact original photos, saved Chat and queued attachment edits s
   });
   async function startHost(){
     child=spawn(process.execPath,['apps/macos-prototype/server.mjs'],{env:{...process.env,
-      PORT:'0',TORMIE_START_DEMO:'0',TORMIE_SERVICE_URL:origin,TORMIE_PROTO_DATA:data,
+      PORT:'0',TORMIE_SERVICE_URL:origin,TORMIE_PROTO_DATA:data,
       TORMIE_KEYCHAIN_HELPER:vault,TORMIE_FIXTURE_VAULT:join(root,'session.json'),
       TORMIE_PI_BIN:join(root,'unused-pi'),TORMIE_CODEX_BIN:join(root,'unused-codex'),TORMIE_CLAUDE_BIN:join(root,'unused-claude')},
       stdio:['ignore','pipe','ignore'],

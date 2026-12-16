@@ -38,17 +38,27 @@ function preview(page) {
   return head+template.innerHTML;
 }
 
-function blockHTML(content) {
+function blockHTML(content,thumbnail=false) {
   const blocks=JSON.parse(content);
   const max=blocks.reduce((v,b)=>b.type==='bar'?Math.max(v,b.value):v,1);
   return blocks.map((b,i)=>{
     const text=esc(b.text);
     if(b.type==='heading')return `<h2>${text}</h2>`;
     if(b.type==='detail')return `<details><summary>${esc(b.label)}</summary><p>${text}</p></details>`;
+    if(b.type==='check'&&thumbnail)return `<div>${b.checked?'☑':'☐'} ${text}</div>`;
+    if(b.type==='bar'&&thumbnail)return `<div>${text} <strong>${b.value}</strong><div style="height:6px;border-radius:3px;background:#709e85;width:${b.value/max*100}%"></div></div>`;
     if(b.type==='check')return `<label><input type="checkbox" data-check="${i}" ${b.checked?'checked':''}> ${text}</label>`;
     if(b.type==='bar')return `<div class="pg-bar">${text} <strong>${b.value}</strong><meter value="${b.value}" max="${max}"></meter></div>`;
     return `<p>${text}</p>`;
   }).join('');
+}
+
+// Chat shows the exact delivered revision. It never grants script or state access.
+export function chatSpacePreview(page){
+  const content=page.format==='blocks'?
+    '<style>body{font:16px/1.55 system-ui;color:#24352f;padding:10px 24px}h2{font-size:21px;margin:6px 0}p{white-space:pre-wrap;margin:6px 0}label,meter{display:block}meter{width:100%}</style>'+blockHTML(page.content,true):
+    page.content;
+  return preview({content,reviewed:false})+'<style>html,body{overflow:hidden!important}*{animation:none!important;transition:none!important}</style>';
 }
 
 export function mountPages({root,call,cache=new Map(),current,pageID,onWords,sections='',newSpace=false,onView=()=>{},onChange=()=>{}}) {
@@ -91,7 +101,7 @@ export function mountPages({root,call,cache=new Map(),current,pageID,onWords,sec
       const doc=old?.revision===row.revision&&old.state_revision===row.state_revision?old:await call('/library/pages/read?full=1',{method:'POST',body:{id:row.id},signal:stop});
       if(!valid()||stop.aborted||!art.isConnected||doc.revision!==row.revision)return;
       if(!doc.reviewed&&doc.content.length<128000&&cache.size<64)cache.set('preview:'+row.id,doc);
-      const content=doc.format==='blocks'?`<style>body{padding:40px 56px;font:25px/1.55 system-ui;color:#25342d}label,meter{display:block}p{white-space:pre-wrap}</style>${blockHTML(doc.content)}`:doc.content;
+      const content=doc.format==='blocks'?`<style>body{padding:40px 56px;font:25px/1.55 system-ui;color:#25342d}label,meter{display:block}p{white-space:pre-wrap}</style>${blockHTML(doc.content,true)}`:doc.content;
       const reviewed=doc.format==='html'&&doc.reviewed===true;
       const html=preview({content,reviewed});
       if(!reviewed){
@@ -146,10 +156,26 @@ export function mountPages({root,call,cache=new Map(),current,pageID,onWords,sec
     if(actions){actions.open=false;actions.querySelector('summary').focus();e.stopPropagation();}
     else if(!e.isComposing&&get('form[data-search]:not([hidden])')){e.preventDefault();e.stopPropagation();void run(toggleSearch);}
   },{signal});
+  let agentGrants=[];
+  const accessRows=(current,agents)=>[{id:'tormie',name:'Tormie Agent',mode:current},...agents].map(agent=>{
+    const name=agent.name+(agent.host_name?' · '+agent.host_name:'');
+    return `<label class="pg-access"><span>${esc(name)} access</span>
+      <select aria-label="${esc(name)} access" data-agent-id="${esc(agent.id)}" data-mode="${esc(agent.mode||'off')}">
+       ${[['off','Off'],['create','Create only'],['read','Read only'],['write','Read, create and edit'],['edit','Read, edit and move to Trash']]
+         .map(([key,label])=>`<option value="${key}" ${key===agent.mode?'selected':''}>${label}</option>`).join('')}
+      </select></label>`;
+  }).join('');
+  function loadGrants(access){
+    agentGrants=access.agents||[];
+    cache.set('spaceAgents',agentGrants);
+    const rows=get('[data-space-agents]');
+    if(rows&&get('.space-permissions')?.hidden)rows.innerHTML=accessRows(access.mode,agentGrants);
+  }
   const listSnapshot=data=>JSON.stringify([query,trash,offset,data]);
   async function list(){
     const [result,access]=await Promise.all([request('list',{trash,offset,...(query?{query}:{})}),call('/library/pages/access',{signal})]);
     if(!valid())return;
+    loadGrants(access);
     if(!query&&!offset&&!trash){cache.set('gallery',result);cache.set('galleryMode',access.mode);}
     if(!page && get('.space-grid') && snapshot===listSnapshot(result) && mode===access.mode)return;
     drawList(result,access.mode);
@@ -163,27 +189,29 @@ export function mountPages({root,call,cache=new Map(),current,pageID,onWords,sec
     const builtIn=onWords && !trash && !offset && 'words'.includes(query.toLowerCase()) ? wordCover : '';
     const cards=builtIn+result.items.map(row=>{
       const pinLabel=row.pinned?'Unpin from sidebar':'Pin to sidebar';
-      const date=new Date(row.updated_at).toLocaleDateString(undefined,{month:'short',day:'numeric',year:'numeric'});
+      const displayDate=date(row.viewed_at||row.created_at||row.updated_at);
       return `<div class="space-card">${button('open',`<span class="space-art">${spaceCover(row)}</span>
-        <span class="space-caption">${stamp(row)}<span><strong>${esc(row.title)}</strong><small>Space · ${date}</small></span></span>`,`data-id="${esc(row.id)}" title="${esc(row.title)}"`)}
+        <span class="space-caption">${stamp(row)}<span><strong>${esc(row.title)}</strong><small>${row.viewed_at?'Viewed':row.created_at?'Created':'Space'} · ${displayDate}</small></span></span>`,`data-id="${esc(row.id)}" title="${esc(row.title)}"`)}
         ${trash?'':button('shortcut',icon('pin',16),`data-id="${esc(row.id)}" data-revision="${row.revision}" aria-pressed="${row.pinned}" aria-label="${pinLabel} · ${esc(row.title)}" title="${pinLabel}"`)}</div>`;
     }).join('');
     const options=menu(button('access',icon('settings',16)+'Agent access')+(!trash?button('trash',icon('trash',16)+'Trash'):''));
     paint(`${libraryHeader({section:'spaces',sections,query,options,trash})}
-      <section class="space-permissions" hidden><label class="pg-access">Tormie Agent access <select aria-label="Tormie Agent access">${[['off','Off'],['read','Read'],['edit','Read, edit and move to Trash']].map(([key,label])=>`<option value="${key}" ${key===mode?'selected':''}>${label}</option>`).join('')}</select></label>
-      <small>Applies to saved spaces, including history and Trash. Words uses Notes access. Access allows Tormie to use this content in AI conversations.</small></section>
-      <div class="pg-rows space-grid">${cards||`<div class="library-empty"><span>${glyph('spaces',24)}</span><h2>${query?'No matching spaces':trash?'Trash is empty':'Create your first space'}</h2>
+      <section class="space-permissions" hidden>
+        <div data-space-agents>${accessRows(mode,agentGrants)}</div>
+        <small>Create only lets an Agent save a new private document without reading other Spaces. Read access includes history and Trash. Words uses separate Notes permissions.</small>
+      </section>
+      <div class="pg-rows space-grid" aria-label="${trash?'Trash':'Spaces by recent views'}">${cards||`<div class="library-empty"><span>${glyph('spaces',24)}</span><h2>${query?'No matching spaces':trash?'Trash is empty':'Create your first space'}</h2>
         ${!trash&&!query?'<p>Start with a note, a checklist or a saved webpage.</p>'+button('new','Create a space'):''}</div>`}</div>
       ${pager(offset,result.next_offset)}`);
     if(!trash)showPreviews(result.items);
   }
   const back=()=>button('list',icon('left',17)+(trash?'Trash':'Library'),'class="library-back"');
-  async function open(id){
+  async function open(id,track=true){
     const slot='preview:'+id;
     const cached=cache.get(slot);
     if(cached&&!cached.deleted&&!cached.reviewed&&cached.id===id)drawPage(cached);
     let result;
-    try{result=await request('read?full=1',{id});}
+    try{result=await request(track?'read?full=1&view=1':'read?full=1',{id});}
     catch(error){
       if(valid()&&[401,403,404,410].includes(error.status)){
         cache.delete(slot);cache.delete('gallery');page=undefined;
@@ -318,8 +346,17 @@ export function mountPages({root,call,cache=new Map(),current,pageID,onWords,sec
           get('.space-version').textContent=version(page);
         }catch(error){field.checked=!field.checked;throw error;}
       }else if(field.matches('.pg-access select')){
-        try{mode=(await request('access',{mode:field.value})).mode;}
-        catch(error){field.value=mode;throw error;}
+        const id=field.dataset.agentId||'tormie';
+        try{
+          const saved=await request('access',{mode:field.value,...(id==='tormie'?{}:{agent_id:id})});
+          if(!valid())return;
+          field.dataset.mode=field.value=saved.mode;
+          if(id==='tormie'){mode=saved.mode;cache.set('galleryMode',mode);}
+          else{
+            agentGrants=agentGrants.map(agent=>agent.id===id?{...agent,mode:saved.mode}:agent);
+            cache.set('spaceAgents',agentGrants);
+          }
+        }catch(error){field.value=field.dataset.mode||'off';throw error;}
       }
     });
   },{signal});
@@ -392,11 +429,13 @@ export function mountPages({root,call,cache=new Map(),current,pageID,onWords,sec
   },{signal});
   const warm=!newSpace&&!pageID&&cache.get('gallery');
   if(warm){
+    agentGrants=cache.get('spaceAgents')||[];
     drawList(warm,cache.get('galleryMode'));
     // A pending refresh must never make the already visible cards unclickable.
     const rows=get('.space-grid');
     void Promise.all([request('list',{trash:false,offset:0}),call('/library/pages/access',{signal})]).then(([result,access])=>{
       if(!valid()||busy||rows!==get('.space-grid')||query||trash||offset)return;
+      loadGrants(access);
       cache.set('gallery',result);cache.set('galleryMode',access.mode);
       if(!mode){mode=access.mode;get('.pg-access select').value=mode;}
       if(snapshot===listSnapshot(result)&&mode===access.mode)return;
@@ -434,7 +473,7 @@ export function mountPages({root,call,cache=new Map(),current,pageID,onWords,sec
         if(before.format==='blocks' && data.format==='blocks'){
           const expanded=[...container.querySelectorAll('details')].map(d=>d.open);
           const scroll=root.scrollTop;
-          await run(()=>open(before.id));
+          await run(()=>open(before.id,false));
           container.querySelectorAll('details').forEach((d,i)=>{d.open=!!expanded[i];});
           root.scrollTop=scroll;
         }else if(!get('[data-page=reload]')){

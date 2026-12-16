@@ -1,3 +1,4 @@
+import {localArchive} from './helpers/local-archive.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, copyFileSync, chmodSync, readFileSync, rmSync, existsSync } from 'node:fs';
@@ -12,7 +13,7 @@ test('real HTTP library, isolated Agent bindings and a synthetic MCP service com
  const directory=mkdtempSync(join(tmpdir(),'tormie-cap-http-')),fake=join(directory,'pi');copyFileSync(new URL('./fake-pi.mjs',import.meta.url),fake);chmodSync(fake,0o700);
  const vault=join(directory,'vault');copyFileSync(new URL('./fixture-vault.mjs',import.meta.url),vault);chmodSync(vault,0o700);
  const vaultData=join(directory,'vault-data.json');
- const child=spawn(process.execPath,[new URL('../server.mjs',import.meta.url).pathname],{env:{...process.env,TORMIE_START_DEMO:'1',TORMIE_PROTO_DATA:join(directory,'data'),TORMIE_PI_BIN:fake,TORMIE_KEYCHAIN_HELPER:vault,TORMIE_FIXTURE_VAULT:vaultData,PORT:'0'},stdio:['ignore','pipe','pipe']});
+ const child=spawn(process.execPath,[new URL('../server.mjs',import.meta.url).pathname],{env:{...process.env,TORMIE_PROTO_DATA:localArchive(join(directory,'data')),TORMIE_PI_BIN:fake,TORMIE_KEYCHAIN_HELPER:vault,TORMIE_FIXTURE_VAULT:vaultData,PORT:'0'},stdio:['ignore','pipe','pipe']});
  t.after(async()=>{child.kill('SIGTERM');await Promise.race([once(child,'exit'),pause(4000)]);rmSync(directory,{recursive:true,force:true});});
  let output='';const origin=await new Promise((resolve,reject)=>{child.stdout.on('data',chunk=>{output+=chunk;const line=output.split('\n').find(x=>x.startsWith('{"ready"'));if(line)resolve(JSON.parse(line).url);});child.once('exit',()=>reject(new Error('App stopped before ready.')));});
  const page=await fetch(origin);const cookie=page.headers.get('set-cookie').split(';')[0];let context;
@@ -22,9 +23,9 @@ test('real HTTP library, isolated Agent bindings and a synthetic MCP service com
   return {status:response.status,data:await response.json()};
  }
  async function until(predicate){for(let n=0;n<160;n++){const result=await request('state');if(predicate(result.data))return result.data;await pause(25);}throw new Error('App did not settle');}
- await until(s=>s.account.status==='demo'&&s.host.connected);
- const a=(await request('agents',{name:'Reader A',quietPlanning:false})).data.agentId;
- const b=(await request('agents',{name:'Reader B',quietPlanning:false})).data.agentId;
+ await until(s=>s.account.status==='local_archive'&&s.host.connected);
+ const a=(await request('agents',{name:'Reader A'})).data.agentId;
+ const b=(await request('agents',{name:'Reader B'})).data.agentId;
  let state=(await request('library/skills',{name:'Short reading',description:'Synthetic method',instructions:'Plan twenty minutes and save one useful file.',requires:['workspace-files']})).data;
  const skill=state.library.skills.find(x=>x.name==='Short reading');
  const selected={expectedRevision:1,skills:[{id:skill.id,version:1,enabled:true}],connections:[{id:'workspace-files',tools:['read','write'],autoApprovedTools:[]}]};

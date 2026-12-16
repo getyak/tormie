@@ -37,12 +37,6 @@ dialog::backdrop { background: #18251e30; backdrop-filter: blur(3px); -webkit-ba
   margin: 0;
 }
 .connected-app .quiet-composer #liveCaptureCompanion:is([data-pose="listening"], [data-pose="saved"], [data-pose="thinking"]) { visibility: visible; }
-body.demo-ready .capture-companion { visibility: hidden; --companion-size: 30px; margin: 0; }
-body.demo-ready .capture-companion:is([data-pose="listening"], [data-pose="saved"]) {
-  visibility: visible;
-  margin: 0;
-  pointer-events: none;
-}
 /* Press feedback stays on the control itself; it cannot change a hit target. */
 button:active { transform: none; }
 :where(.quiet-button, .iconbutton, .solid-button, .send-button, .voice-button):active { filter: brightness(.97); }

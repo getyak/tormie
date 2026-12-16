@@ -48,7 +48,7 @@ textarea::placeholder, input::placeholder { color: var(--tormie-muted); opacity:
   *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
 }
 
-/* Account workspace: the same date, original, conversation hierarchy as the demo. */
+/* Account workspace, originals and conversations. */
 .connected-app { background: #fff; }
 .connected-app a { color: var(--tormie-action); text-underline-offset: 3px; }
 .visually-hidden { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; border: 0; }
@@ -68,7 +68,6 @@ textarea::placeholder, input::placeholder { color: var(--tormie-muted); opacity:
 .auth-card label, #importForm label, #editForm label { display: block; font-size: 13px; }
 .auth-card input { height: 44px; border: 1px solid var(--tormie-line); border-radius: 6px; padding: 10px 12px; background: #fff; margin-bottom: 8px; width: 100%; }
 .auth-card .solid-button { margin-top: 8px; min-height: 44px; font-size: 14px; }
-.auth-card .auth-scope { font-size: 12px; margin-top: 28px; line-height: 1.65; }
 .inline-error { color: var(--tormie-error, #8c413b); font-size: 13px; line-height: 1.65; white-space: pre-wrap; overflow-wrap: anywhere; }
 .connection-state { color: var(--tormie-muted); font-size: 12px; max-width: 280px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .connected-app #workspace { --record-width: 61fr; --chat-width: 39fr; grid-template-columns: minmax(0,var(--record-width)) 16px minmax(330px,var(--chat-width)); }

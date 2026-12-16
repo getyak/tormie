@@ -44,6 +44,10 @@ struct LiveMessageComposer: View {
   }
   private var composerContent: some View {
     VStack(alignment: .leading, spacing: 6) {
+      if !setupAssistant.active, let context = store.conversationContextLabel {
+        Text(context).font(.caption2.monospacedDigit()).foregroundStyle(.secondary)
+          .accessibilityIdentifier("conversation-context-usage")
+      }
       if let quote = ChatReplyText.split(store.messageDraft) {
         HStack(alignment: .top, spacing: 8) {
           ChatReplyPreview(quote: quote.quote, caption: "Replying to " + quote.author)

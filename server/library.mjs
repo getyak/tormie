@@ -217,7 +217,11 @@ export class Library {
     }
     const receipt = this.store.receipt(user,'library:capture',key,input,() => {
       const record = this.store.insertRecord(user,input);
-      if (ownerView) this.store.taskInbox?.capture(user, record, input.task_capture);
+      if(this.store.proactive?.paused(user))return {id:record.id,version:record.version,organization:{status:'not_requested'}};
+      if(ownerView){
+        this.store.taskInbox?.capture(user,record,input.task_capture);
+        this.store.proactive?.capture(user,record,input.task_capture);
+      }
       if (ownerView) this.store.panels?.enqueue(user, record);
       if(canOrganize)this.collections.track(user,record);
       const consent = canOrganize && this.isOriginalText(record) && this.organizationConsent(user);
@@ -746,6 +750,7 @@ export class Library {
       if (row.requester && !verifyRequester(row.requester)) fail(403,'scope_denied','The requesting connection is no longer authorized. Create a new proposal.');
       const record = this.currentRecord(user,row.record_id);
       if (row.operation === 'exclude_source') {
+        if(this.store.proactive)this.db.prepare('DELETE FROM proactive_notes WHERE user_id=? AND record_id=?').run(user,row.record_id);
         this.db.prepare('INSERT INTO library_exclusions VALUES(?,?,?)').run(user,row.record_id,this.clock().toISOString());
         this.db.prepare(`UPDATE library_jobs SET status='not_requested',lease=NULL,lease_until=NULL
           WHERE user_id=? AND record_id=? AND status IN ('queued','processing')`).run(user,row.record_id);

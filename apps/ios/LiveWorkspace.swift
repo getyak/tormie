@@ -520,6 +520,7 @@ private struct WorkspaceMenuLabel: LabelStyle {
 }
 
 private struct WorkspacePageSwitch: View {
+  var hasUpdate = false
   @Environment(\.interfaceLanguage) private var language
   let selection: Int
   let select: (Int) -> Void
@@ -549,7 +550,11 @@ private struct WorkspacePageSwitch: View {
         .padding(.horizontal, 10)
         .frame(minWidth: 44, minHeight: 44)
         .contentShape(Rectangle())
+        .overlay(alignment: .topTrailing) {
+          if page == 1 && hasUpdate { Circle().fill(liveGreen).frame(width: 6, height: 6).padding(.top, 9) }
+        }
     }.buttonStyle(TormiePressStyle())
+      .accessibilityValue(page == 1 && hasUpdate ? language.text(.modeUpdate) : "")
       .accessibilityLabel(Text(title))
       .accessibilityAddTraits(selected ? .isSelected : [])
       .accessibilityIdentifier(id)
@@ -1008,7 +1013,7 @@ struct AccountWorkspace: View {
         .accessibilityLabel(language.text(.iosMenu))
         .accessibilityValue(store.syncIssue != nil ? "Sync will retry" : store.savedPendingCount > 0 ? "Saved items waiting to sync" : "")
         .accessibilityIdentifier("workspace-menu")
-      WorkspacePageSwitch(selection: tab, select: changePage)
+      WorkspacePageSwitch(hasUpdate: store.onboarding.hasProactiveUpdate, selection: tab, select: changePage)
         .frame(maxWidth: .infinity)
       if tab == 1 {
         Button { sheet = .identityButton(onChat: true, agentID: store.selectedConversationAgentID) } label: {

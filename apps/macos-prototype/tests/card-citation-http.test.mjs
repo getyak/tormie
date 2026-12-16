@@ -1,3 +1,4 @@
+import {localArchive} from './helpers/local-archive.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
@@ -36,7 +37,7 @@ test('Mac exact-source route preserves layers, hashes and real tool length, reje
   const pi=join(directory,'pi'),vault=join(directory,'vault');
   copyFileSync(new URL('./fake-pi.mjs',import.meta.url),pi);chmodSync(pi,0o700);
   copyFileSync(new URL('./fixture-vault.mjs',import.meta.url),vault);chmodSync(vault,0o700);
-  const child=spawn(process.execPath,['apps/macos-prototype/server.mjs'],{env:{...process.env,PORT:'0',TORMIE_START_DEMO:'1',TORMIE_PROTO_DATA:join(directory,'data'),TORMIE_PI_BIN:pi,TORMIE_KEYCHAIN_HELPER:vault,TORMIE_FIXTURE_VAULT:join(directory,'session.json'),TORMIE_SERVICE_URL:'http://127.0.0.1:'+remote.address().port},stdio:['ignore','pipe','pipe']});
+  const child=spawn(process.execPath,['apps/macos-prototype/server.mjs'],{env:{...process.env,PORT:'0',TORMIE_PROTO_DATA:localArchive(join(directory,'data')),TORMIE_PI_BIN:pi,TORMIE_KEYCHAIN_HELPER:vault,TORMIE_FIXTURE_VAULT:join(directory,'session.json'),TORMIE_SERVICE_URL:'http://127.0.0.1:'+remote.address().port},stdio:['ignore','pipe','pipe']});
   t.after(async()=>{releaseRead();child.kill('SIGTERM');await Promise.race([once(child,'exit'),new Promise(resolve=>setTimeout(resolve,4500))]);await new Promise(resolve=>remote.close(resolve));await new Promise(resolve=>upstream.close(resolve));await service.close();rmSync(directory,{recursive:true,force:true});});
   let output='';const url=await new Promise((resolve,reject)=>{child.stdout.on('data',chunk=>{output+=chunk;for(const line of output.split('\n'))try{const message=JSON.parse(line);if(message.ready)resolve(message.url);}catch{}});child.once('error',reject);child.once('exit',code=>reject(Error('Mac server exited '+code)));});
   const initial=await fetch(url),cookie=initial.headers.get('set-cookie').split(';')[0];

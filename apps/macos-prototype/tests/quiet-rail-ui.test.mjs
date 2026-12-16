@@ -223,12 +223,15 @@ test('native account capture keeps the full toolbar reachable in a compact windo
   await editor.fill('A synthetic draft that stays in place.');
   const toolbar=capture.getByRole('group',{name:'Note tools'});
   const names=['Add a tag','Bold','Bulleted list','Numbered list','Code block','Add files','Record voice','Photo','Record video','Add location'];
+  const more=toolbar.getByLabel('More tools',{exact:true});
+  await more.click();
   for(const name of names){
     const tool=toolbar.getByRole('button',{name,exact:true});
     assert.equal(await tool.isVisible(),true,name);
     const bounds=await tool.boundingBox();
     assert.ok(bounds.x>=0&&bounds.y>=0&&bounds.x+bounds.width<=380&&bounds.y+bounds.height<=280,name);
   }
+  await more.click();
   const saveBounds=await capture.getByRole('button',{name:'Save',exact:true}).boundingBox();
   const firstToolBounds=await toolbar.getByRole('button',{name:'Add a tag',exact:true}).boundingBox();
   assert.ok(Math.abs(saveBounds.y-firstToolBounds.y)<2,'Save shares the toolbar row at the minimum window width');

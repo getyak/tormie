@@ -13,7 +13,7 @@ test('a tag response started before remote deletion cannot resurrect an original
 
 function exampleFixture(){
  const f=fixture();delete f.store.data.owner;
- Object.assign(f.account,{status:'demo',session:null,store:null,current(epoch,store=this.store){return epoch===this.epoch&&store===this.store;}});
+ Object.assign(f.account,{status:'local_archive',session:null,store:null,current(epoch,store=this.store){return epoch===this.epoch&&store===this.store;}});
  return f;
 }
 test('example tags filter original text and slash descendants without a signed-in service',async()=>{

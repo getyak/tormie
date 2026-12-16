@@ -62,6 +62,7 @@ function describeTool(item) {
   const actionTitle = action.charAt(0).toUpperCase() + action.slice(1);
   const title = complete && !past && item.service ? 'Used ' + item.service
     : item.status === 'waiting_for_agent' ? 'Waiting for agent…'
+    : item.waiting_for_mac ? 'Approved · Waiting for Mac'
     : item.status === 'approved' ? 'Waiting for ' + (item.service || 'service') + '…'
     : active ? (present || actionTitle) + '…'
     : failed && notes ? 'Couldn’t ' + action : complete && past ? past : actionTitle;
@@ -390,7 +391,7 @@ export function createChatTools({ root, translate, request, isCurrent, onRun = (
       const error = (item.error ? `<p class="inline-error">${esc(typeof item.error === 'string' ? item.error : item.error.message || 'The service could not confirm this tool result.')}</p>` : '') +
         (errors.has(id) ? `<p class="inline-error" role="alert">${esc(errors.get(id))}</p>` : '');
       const markup = useTrace ? toolTrace(item, { pending, step: step || describeTool(item), argumentsMarkup, actions, sources: sourceMarkup, error }) :
-        `<p class="chat-tool-eyebrow">Connected service · ${esc(item.service)}</p><h3>${esc(mail?'Review email':item.tool)}</h3><p class="chat-tool-state" role="status">${esc(labels[item.status] || 'Status unavailable')}</p>${argumentsMarkup}${actions}${resultMarkup}${sourceMarkup}${error}`;
+        `<p class="chat-tool-eyebrow">Connected service · ${esc(item.service)}</p><h3>${esc(mail?'Review email':item.tool)}</h3><p class="chat-tool-state" role="status">${esc(item.waiting_for_mac?'Approved · Waiting for Mac':labels[item.status] || 'Status unavailable')}</p>${argumentsMarkup}${actions}${resultMarkup}${sourceMarkup}${error}`;
       if (card._markup === markup && card._reviewDigest === item.review_digest) continue;
       changed = true;
       card._reviewDigest = item.review_digest;

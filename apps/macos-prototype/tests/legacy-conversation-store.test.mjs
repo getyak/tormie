@@ -20,11 +20,51 @@ test('opening a format-1 account example preserves its record, profile, session,
  const run={id:randomUUID(),recordId:record.id,agentId:'tormie',threadId:remote.id,remoteRequest:request,status:'running',text:'Older partial reply'};
  const receipts={['mac-tormie-message-'+run.id]:request.id};
  writeFileSync(join(dir,'workspace.json'),JSON.stringify({format:1,owner,records:[record],threads:[local,remote],agents:[pi,accountAgent],runs:[run],receipts}));
- const store=new LocalStore(dir,{owner,seed:false});
+ const store=new LocalStore(dir,{owner});
  assert.deepEqual(store.data.owner,owner);assert.deepEqual(store.data.records,[record]);assert.deepEqual(store.data.threads,[local,remote]);
  assert.deepEqual(store.data.agents.map(agent=>agent.exampleRecordId),[record.id,record.id]);
  assert.deepEqual(store.data.receipts,receipts);
  assert.deepEqual(store.data.runs,[{...run,status:'interrupted',error:'The app closed before this run was confirmed. Review the result before asking again.'}]);
  const before=readFileSync(store.path);readLocalConversationTool(store,'tormie_conversations_list',{});
  assert.deepEqual(readFileSync(store.path),before);assert.equal(readFileSync(sessionFile,'utf8'),'{"synthetic":true}\n');
+});
+
+test('retiring a bundled method preserves user edits, receipts and frozen history', t => {
+  const dir=mkdtempSync(join(tmpdir(),'local-method-'));
+  t.after(()=>rmSync(dir,{recursive:true,force:true}));
+  const store=new LocalStore(dir);
+  const method={id:'quiet-planning',kind:'instruction',versions:[{
+    version:1,name:'Quiet planning',instructions:'Help turn an intention into a useful next step. Keep plans easy to begin, preserve the person’s stated constraints, and leave room to change their mind. Use files only when they help. Mention a result file only after it was actually created. Do not change the original record.'
+  }]};
+  const binding={id:method.id,version:1,enabled:true};
+  const agent={id:'fixture',revision:1,capabilities:{skills:[binding],connections:[]}};
+  store.data.capabilityLibrary.skills.push(method);
+  store.data.agents.push(agent);
+  store.data.threads.push({id:'previous',profile:structuredClone(agent),messages:[]});
+  store.data.receipts.test='historical';
+  store.save();
+  const reopened=new LocalStore(dir);
+  assert.deepEqual(reopened.data.capabilityLibrary.skills,[]);
+  assert.deepEqual(reopened.data.agents[0].capabilities.skills,[]);
+  assert.deepEqual(reopened.data.threads[0].profile,agent);
+  assert.equal(reopened.data.receipts.test,'historical');
+  assert.equal(new LocalStore(dir).data.agents[0].revision,2);
+  method.versions.push({version:2,name:'My method',instructions:'Synthetic custom instruction'});
+  reopened.data.capabilityLibrary.skills.push(method);
+  reopened.data.agents[0].capabilities.skills.push(binding);
+  reopened.save();
+  const edited=new LocalStore(dir);
+  assert.deepEqual(edited.data.capabilityLibrary.skills,[method]);
+  assert.deepEqual(edited.data.agents[0].capabilities.skills,[binding]);
+});
+
+test('archive recovery never creates a desk or opens an account as local', t => {
+  const dir=mkdtempSync(join(tmpdir(),'local-archive-'));
+  t.after(()=>rmSync(dir,{recursive:true,force:true}));
+  assert.throws(()=>new LocalStore(dir,{archive:true}));
+  const file=join(dir,'workspace.json');
+  const bytes=JSON.stringify({owner:{id:randomUUID()},records:[],threads:[],agents:[],runs:[]});
+  writeFileSync(file,bytes);
+  assert.throws(()=>new LocalStore(dir,{archive:true}),/verified account/);
+  assert.equal(readFileSync(file,'utf8'),bytes);
 });

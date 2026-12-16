@@ -388,15 +388,18 @@ export class Store {
     this.indexTags(record);
     const snapshot = contentSnapshot(record);
     this.db.prepare('INSERT INTO revisions VALUES(?,?,?,?,?)').run(id, user, version, json(snapshot), sha(json(snapshot)));
-    if (refreshLibrary) this.library?.onRecordEdited(user, record);
+    if (refreshLibrary && !this.proactive?.paused(user)) this.library?.onRecordEdited(user, record);
     this.event(user, 'record', id, record); return record;
   }
   createRecord(user, input, key, { organizePanel = false, interactive = false } = {}) {
     return this.receipt(user, 'records:create', key, input, () => {
       const record = this.insertRecord(user, input);
-      if (interactive) this.taskInbox?.capture(user, record, input.task_capture);
-      if (interactive) this.library?.collections?.track(user,record);
-      if (organizePanel) this.panels?.enqueue(user, record);
+      if(interactive && !this.proactive?.paused(user)){
+        this.taskInbox?.capture(user,record,input.task_capture);
+        this.proactive?.capture(user,record,input.task_capture);
+      }
+      if (interactive && !this.proactive?.paused(user)) this.library?.collections?.track(user,record);
+      if (organizePanel && !this.proactive?.paused(user)) this.panels?.enqueue(user, record);
       return record;
     });
   }
@@ -649,8 +652,12 @@ export class Store {
       search_stage:'spelling',next_search_stage:hasMore ? 'spelling' : null,
       ...(notesRevision ? { notes_revision:notesRevision } : {}) };
   }
-  updateRecord(user, id, input, key) {
-    return this.receipt(user, 'records:edit:' + id, key, input, () => this.updateRecordInTransaction(user, id, input));
+  updateRecord(user, id, input, key, {interactive=false}={}) {
+    return this.receipt(user, 'records:edit:' + id, key, input, () => {
+      const record=this.updateRecordInTransaction(user,id,input);
+      if(interactive)this.proactive?.capture(user,record);
+      return record;
+    });
   }
   updateRecordInTransaction(user, id, input) {
     if (!this.db.isTransaction) throw new Error('Record updates require an active transaction.');

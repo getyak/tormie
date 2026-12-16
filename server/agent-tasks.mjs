@@ -1,3 +1,4 @@
+import {ProactiveMode} from './proactive.mjs';
 import {reviewedTrigger,TaskInbox} from './agent-initiative.mjs';
 import {randomUUID} from 'node:crypto';
 import {Fault,fail,sha,validateID} from './store.mjs';
@@ -23,10 +24,12 @@ export function nextOccurrence(task,after,lastSlot=null) {
   const formatClock=new Intl.DateTimeFormat('en-US',{timeZone:task.timezone,...clockFields}).format;
   // Visit every UTC minute so gaps, folds and historical offsets keep the
   // same ordering. Only matching wall-clock minutes need calendar parts.
-  for(let at=Math.floor(began/60000)*60000+60000,end=at+22*86400000;at<end;at+=60000) {
+  for(let at=Math.floor(began/60000)*60000+60000,end=at+(task.month_day?65:22)*86400000;at<end;at+=60000) {
     if(formatClock(at)!==targetClock) continue;
     const parts=local(format,at);const slot=slotOf(parts);
-    if(Number(parts.hour)===task.hour&&Number(parts.minute)===task.minute&&task.weekdays.includes(days[parts.weekday])&&slot!==lastSlot) return {at:new Date(at).toISOString(),slot};
+    const applies=task.month_day ? Number(parts.day)===Math.min(task.month_day,new Date(Date.UTC(+parts.year,+parts.month,0)).getUTCDate())
+      : task.weekdays.includes(days[parts.weekday]);
+    if(Number(parts.hour)===task.hour&&Number(parts.minute)===task.minute&&applies&&slot!==lastSlot) return {at:new Date(at).toISOString(),slot};
   }
   fail(400,'invalid_schedule','No future occurrence was found.');
 }
@@ -34,10 +37,12 @@ export function nextOccurrence(task,after,lastSlot=null) {
 export class AgentTaskService {
   constructor({store,runs}) {
     this.store=store;this.runs=runs;this.timer=null;
+    runs.tasks=this;
     store.db.exec(`CREATE TABLE IF NOT EXISTS agent_tasks(id TEXT PRIMARY KEY,user_id TEXT NOT NULL REFERENCES users(id),body TEXT NOT NULL,version INTEGER NOT NULL,enabled INTEGER NOT NULL,next_run_at TEXT,last_slot TEXT,updated_at TEXT NOT NULL);
       CREATE INDEX IF NOT EXISTS agent_tasks_due ON agent_tasks(enabled,next_run_at);
       CREATE TABLE IF NOT EXISTS agent_task_occurrences(task_id TEXT NOT NULL,user_id TEXT NOT NULL,slot TEXT NOT NULL,run_id TEXT NOT NULL,created_at TEXT NOT NULL,PRIMARY KEY(task_id,slot));`);
     this.inbox=store.taskInbox=new TaskInbox(store,()=>this.wake(),()=>runs.inputBudget({}));
+    store.proactive=new ProactiveMode(store,runs,()=>this.wake());
     runs.onTaskSettled=()=>this.wake();
   }
   start() { this.started=true; this.wake(); }
@@ -51,7 +56,10 @@ export class AgentTaskService {
       this.timer=null;
       try {
         this.tick();
-        const next=this.store.db.prepare('SELECT min(next_run_at) at FROM agent_tasks WHERE enabled=1 AND next_run_at IS NOT NULL').get().at;
+        const next=this.store.db.prepare(`SELECT min(at) at FROM (
+          SELECT min(next_run_at) at FROM agent_tasks WHERE enabled=1 AND next_run_at IS NOT NULL
+          UNION ALL SELECT min(wake_at) at FROM proactive_schedule WHERE wake_at>?
+        )`).get(new Date().toISOString()).at;
         if(!this.timer)this.wake(next && this.runs.config.ai?.enabled ? Math.max(1,Math.min(15000,Date.parse(next)-Date.now())) : 15000);
       } catch { this.wake(15000); } // Retry durable work without logging task or note content.
     },delay);
@@ -94,6 +102,19 @@ export class AgentTaskService {
       const prior=existing?JSON.parse(existing.body):null;
       if(prior?.archived)fail(409,'scheduled_task_changed','This task has been removed.');
       const trigger=reviewedTrigger(input,prior,enabled);
+      let destination;
+      if(trigger==='space.monthly'){
+        const pageID=validateID(input.page_id??prior?.page_id);
+        if(heartbeat || (input.agent_id||'tormie')!=='tormie' || prior && pageID!==prior.page_id ||
+           !Number.isInteger(input.month_day)||input.month_day<1||input.month_day>31 ||
+           enabled && (input.page_id!==pageID || input.review_space_update!==true))
+          fail(400,'invalid_task_trigger','Review the monthly Space update and its note access.');
+        const pages=this.runs.library.pages;
+        const page=pages.get(user,pageID);
+        if((enabled||!prior) && (pages.access(user)!=='edit'||page.deleted))
+          fail(403,'pages_denied','Choose an active Space and enable Space editing.');
+        destination={page_id:pageID,page_title:page.title,month_day:input.month_day};
+      }
       if(trigger && enabled)this.store.privacy?.require(user,'ai_processing');
       let sources=prior?.sources;
       const selected=Object.hasOwn(input,'sources')?input.sources:enabled?sources:undefined;
@@ -118,7 +139,7 @@ export class AgentTaskService {
       if(Object.hasOwn(input,'workspace_enabled')&&typeof input.workspace_enabled!=='boolean')
         fail(400,'invalid_workspace_task','Choose whether this task uses the Agent workspace.');
       const workspaceEnabled=input.workspace_enabled??prior?.workspace_enabled;
-      const task={...(trigger?{trigger}:{}),...(sources?.length?{sources}:{}),...(watchID?{source_mode:sourceMode,watch_id:watchID}:{}),...(heartbeat?{workspace_heartbeat:heartbeat}:{}),
+      const task={...destination,...(trigger?{trigger}:{}),...(sources?.length?{sources}:{}),...(watchID?{source_mode:sourceMode,watch_id:watchID}:{}),...(heartbeat?{workspace_heartbeat:heartbeat}:{}),
         ...(workspaceEnabled!==undefined?{workspace_enabled:workspaceEnabled}:{}),
         id,agent_id:input.agent_id||'tormie',title,prompt:input.prompt,timezone:input.timezone,
         hour:input.hour,minute:input.minute,weekdays:[...new Set(weekdays)].sort(),created_at:prior?.created_at??at};
@@ -230,8 +251,15 @@ export class AgentTaskService {
     }
     const agent=task.agent_id||'tormie';
     const includeWorkspace=!!(task.workspace_heartbeat || (task.workspace_enabled??this.runs.workspace?.configured?.(user,agent)));
-    const run=this.runs.insert(user,{kind:'scheduled',task_id:task.id,task_title:task.title,task_prompt:task.prompt,
-      task_version:version,task_trigger:task.trigger,task_watch_id:task.watch_id,task_automatic:automatic,sources,agent_id:agent,include_space:true,include_workspace:includeWorkspace,
+    let update;
+    if(task.trigger==='space.monthly'){
+      const pages=this.runs.library.pages;
+      const page=pages.get(user,task.page_id);
+      if(page.deleted||pages.access(user)!=='edit')fail(409,'scheduled_source_unavailable','Space editing is unavailable.');
+      update={id:page.id,revision:page.revision};
+    }
+    const run=this.runs.insert(user,{kind:'scheduled',task_space:update,task_id:task.id,task_title:task.title,task_prompt:task.prompt,
+      task_version:version,task_trigger:task.trigger,task_watch_id:task.watch_id,task_automatic:automatic,sources,agent_id:agent,include_space:!update,include_workspace:!update&&includeWorkspace,
       task_workspace_proposals:task.workspace_heartbeat?.owner_agent,space_sources_authorized:!sources.length});
     this.store.db.prepare('INSERT INTO agent_task_occurrences VALUES(?,?,?,?,?)').run(task.id,user,slot,run.id,at);
     return run;
@@ -274,7 +302,7 @@ export class AgentTaskService {
     if(!current)return;
     const task=JSON.parse(current.body);
     const slot=slotOf(local(formatter(task.timezone),new Date(current.next_run_at)));
-    const missed=Date.parse(at)-Date.parse(current.next_run_at)>300000;
+    const missed=this.store.proactive.paused(row.user_id)||Date.parse(at)-Date.parse(current.next_run_at)>300000;
     let run;
     if(task.trigger) this.inbox.release(current,slot,missed);
     else if(!missed && !this.active(row.user_id,row.id) &&
@@ -306,6 +334,7 @@ export class AgentTaskService {
     const due=this.store.db.prepare('SELECT id,user_id,version,next_run_at FROM agent_tasks WHERE enabled=1 AND next_run_at<=? ORDER BY next_run_at,rowid').all(at);
     for(const row of due)processOne(()=>this.checkSchedule(row,at));
     for(const item of this.inbox.ready())processOne(()=>this.drain(item,at));
+    this.store.proactive.tick(at,processOne);
     if(dispatched)this.runs.wake();
     if(failure)throw failure;
   }

@@ -45,6 +45,9 @@ test('new Pi setup keeps the advertised default instead of silently overriding a
  await page.getByRole('button',{name:'Continue with Pi',exact:true}).click();
  await page.getByRole('heading',{name:'Set up Pi',exact:true}).waitFor();
  assert.equal(await page.locator('#model-select').inputValue(),'');
+ assert.equal(await page.locator('input[name="tool"]:checked, #quiet-planning').count(),0);
+ assert.equal(await page.locator('#instructions').inputValue(),'');
+ assert.doesNotMatch(await page.locator('.setup').innerText(),/test record|Reading workspace|Quiet planning/);
  assert.match(await page.locator('#model-select option:checked').textContent(),/Use Tormie default · Chosen model/);
  await page.locator('details.environment summary').click();
  await page.locator('#model-select').selectOption('working/flash');

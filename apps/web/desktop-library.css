@@ -167,7 +167,10 @@
 .pg .space-menu [data-page=delete] { color:#ad4639; }
 .pg small.space-version { display:block; border-top:1px solid var(--library-rule); margin:5px 7px; padding:8px 4px 0; font-size:12px; }
 .pg .space-permissions { margin-block:20px; padding:16px; background:var(--library-surface); border-radius:12px; }
-.space-permissions .pg-access { margin-top:0; }
+.space-permissions .pg-access { margin:0 0 10px; justify-content:space-between; }
+.space-permissions .pg-access span { overflow-wrap:anywhere; }
+.space-permissions .pg-access select { max-width:100%; }
+.space-permissions [data-space-agents] { max-height:46vh; overflow:auto; padding:3px; }
 .desktop-library :is(.library-content:has(> .library-heading),.library-collections) { max-width:1250px; }
 .library-sections { display:flex; align-items:center; gap:26px; border-bottom:1px solid var(--library-rule); margin:0 0 26px; }
 .library-sections button { padding:0 0 12px; border:0; background:none; color:var(--library-muted); font-size:15px; font-weight:580; position:relative; }

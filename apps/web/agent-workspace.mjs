@@ -1,3 +1,5 @@
+import {modeChange,proactiveMarkup} from './account-onboarding.mjs';
+import {presentation} from './interface-language.mjs';
 import {icon} from './desktop-icons.mjs';
 import {agentPortrait} from './agent-identity.mjs';
 import {createCapabilitySettings} from './capability-settings.mjs';
@@ -13,11 +15,43 @@ function safeLink(value) {
  try { const url=new URL(value);const forbidden=/^(token|access_token|api_key|secret|password|authorization)$/i;
  return url.protocol==='https:'&&!url.username&&!url.password&&url.href.length<=2000&&![...url.searchParams.keys(),...new URLSearchParams(url.hash.slice(1).replaceAll('?','&')).keys()].some(key=>forbidden.test(key)); } catch{return false;}
 }
-export function createAgentWorkspace({root,request,getIdentity,drafts,sharing,onConversation=()=>{},onManageLocalAgents,getSelectedAgent=()=>null,onPreviousConversation=()=>{},capabilities={},macSettings=false,onPlugins,onOriginal=()=>{},openExternal=url=>window.open(url,'_blank','noopener,noreferrer')}) {
+export function createAgentWorkspace({root,openCalendar,request,getIdentity,drafts,sharing,onConversation=()=>{},onManageLocalAgents,getSelectedAgent=()=>null,onPreviousConversation=()=>{},capabilities={},macSettings=false,onPlugins,onOriginal=()=>{},openExternal=url=>window.open(url,'_blank','noopener,noreferrer')}) {
  let disposed=false,revision=0,owner='',agentID='tormie',tab='overview',baseline=null,document=null,incoming=null,runtime=null,agents=[],tasks=[],taskDraft=null,taskIncoming=null,history=[],spaceHistory=null,connections=[],presets=[],message='',busy=false,keys={},writeQueue=Promise.resolve(),readRevision=0;
  let rosterRead=0,rosterError=false,spaceError=false,taskRead=0,taskStatus='idle',pendingTaskSource=null,draftReadError='';
  let pendingUpdate=null,cardGrant=null,cardDefinitions=[],policyDraft=null,policyConflict=false;
  const volatileKeys=new Map();
+ let progress=null,modeBusy=false,modeError='';
+ const isTormie=()=>agentID==='tormie'&&!remote();
+ function modePanel(){
+  if(!isTormie()||!runtime?.proactive_mode)return '';
+  const {t}=presentation(getIdentity());
+  if(modeError)return `<div class="aw-note" role="alert">${esc(modeError)} <button type="button" data-mode-retry>${esc(t('auth.retry'))}</button></div>`;
+  return proactiveMarkup(progress,t,{busy:modeBusy});
+ }
+ async function syncMode(field){
+  if(!valid()||!isTormie()||modeBusy||!runtime?.proactive_mode)return;
+  const token=revision;
+  modeBusy=true;
+  if(field)field.disabled=true;
+  try{
+   const options=field?{method:'PUT',idempotencyKey:uuid(),body:{expected_version:progress.version,...modeChange(progress.proactive,field)}}:{};
+   const result=await request('/onboarding',options);
+   if(!valid(token))return;
+   progress=result.onboarding;modeError='';
+  }catch(error){
+   if(!valid(token))return;
+   modeError=error.message||'Could not confirm Proactive Mode.';
+  }finally{
+   if(valid(token)){
+    modeBusy=false;
+    const panel=root.querySelector('[data-mode-panel]');
+    if(panel){
+     panel.innerHTML=modePanel();
+     if(field)panel.querySelector('input,button')?.focus({preventScroll:true});
+    }
+   }
+  }
+ }
  const newTask=source=>({
   id:uuid(),version:0,title:'',prompt:'',timezone:Intl.DateTimeFormat().resolvedOptions().timeZone||'UTC',
   hour:9,minute:0,weekdays:[1,2,3,4,5],enabled:false,
@@ -136,12 +170,13 @@ export function createAgentWorkspace({root,request,getIdentity,drafts,sharing,on
  }
  function scheduleEditor(task){
   if(task.trigger==='note.created')return '';
-  const days=task.trigger==='digest.daily'?'':task.trigger==='digest.weekly'
+  const days=task.trigger==='space.monthly'?field('Day of month','month_day',task.month_day,{type:'number',extra:'min="1" max="31" required'}):task.trigger==='digest.daily'?'':task.trigger==='digest.weekly'
    ?`<label>Day of week<select name="weeklyDay">${weekdays.map((day,i)=>`<option value="${i+1}" ${task.weekdays.includes(i+1)?'selected':''}>${day}</option>`).join('')}</select></label>`
    :`<fieldset><legend>Weekdays</legend>${weekdays.map((d,i)=>check(d,'day'+(i+1),task.weekdays.includes(i+1))).join('')}</fieldset>`;
   return days+field('Time zone','timezone',task.timezone,{extra:'required'})+`<div class="aw-grid">${field('Hour','hour',task.hour,{type:'number',extra:'min="0" max="23" required'})}${field('Minute','minute',task.minute,{type:'number',extra:'min="0" max="59" required'})}</div>`;
  }
  function taskScope(task){
+  if(task.trigger==='space.monthly')return `<p class="aw-note">Update “${esc(task.page_title)}” in place. Enabling shares this Space and new Web and Mac text notes with the AI provider. Months without a matching day use the last day. No new notes means no update.</p>`;
   if(!task.trigger)return '';
   return `<p class="aw-note">${task.trigger==='note.created'?'Checks each new text note unless you already requested a reply.':'Reviews new text notes since the previous check.'} Enabling shares new Mac and Web text notes with the AI provider. Imports and attachments stay out. Only useful findings appear in Chat.</p>`;
  }
@@ -161,7 +196,7 @@ export function createAgentWorkspace({root,request,getIdentity,drafts,sharing,on
   const label=taskTypes[item.trigger]?.label;
   if(item.trigger==='note.created')return label;
   const time=String(item.hour).padStart(2,'0')+':'+String(item.minute).padStart(2,'0');
-  const days=item.trigger==='digest.daily'?'':item.weekdays.map(day=>weekdays[day-1]?.slice(0,3)).join(', ');
+  const days=item.trigger==='space.monthly'?'Monthly on day '+item.month_day:item.trigger==='digest.daily'?'':item.weekdays.map(day=>weekdays[day-1]?.slice(0,3)).join(', ');
   return [label,days,time,item.timezone].filter(Boolean).join(' · ');
  }
  function taskCard(item,i){
@@ -169,6 +204,7 @@ export function createAgentWorkspace({root,request,getIdentity,drafts,sharing,on
   const last=item.last_run?.run;
   return `<article><h3>${esc(item.title)}</h3><p>${item.enabled?'Enabled':'Paused'} · ${esc(taskSummary(item))}</p>
    ${!item.enabled?taskScope(item):''}
+   ${item.trigger==='space.monthly'&&!item.enabled?'<p>'+esc(item.prompt)+'</p>':''}
    ${item.trigger&&last?`<p class="aw-note">${esc(last.delivery==='quiet'?'Last check found nothing to send':last.delivery==='sent'?'Last update sent to Chat':last.error?.message||last.status)}</p>`:''}
    <div class="aw-actions"><button type="button" data-edit-task="${i}">Edit task</button>
     <button type="button" data-toggle-task="${i}" ${!item.enabled&&blocked?'disabled':''}>${item.enabled?'Pause task':'Enable task'}</button>
@@ -181,6 +217,7 @@ export function createAgentWorkspace({root,request,getIdentity,drafts,sharing,on
   if(taskStatus==='error')return '<h2>Scheduled tasks</h2><p role="alert">Could not load scheduled tasks.</p><button type="button" data-retry-tasks>Retry tasks</button>';
   if(taskStatus!=='ready')return '<h2>Scheduled tasks</h2><p role="status">Loading scheduled tasks…</p>';
   return `<h2>${supportsTriggers()?'Tasks':'Scheduled tasks'}</h2><p>${runtime?.configured?'Tasks run on the shared service, even when this window is closed.':'Runtime unavailable. You can still save a paused task.'}</p>
+   ${isTormie()&&capability('agenda')?`<button type="button" data-agenda>${esc(presentation(getIdentity()).t('agenda.title'))}</button>`:''}
    <button type="button" data-new-task>New task</button>${taskEditor()}${tasks.map(taskCard).join('')}
    <section aria-label="Run history">${history.map((item,index)=>`<article><h3>${esc(item.run.status)}</h3><p>${esc(item.created_at)}</p>
     <pre>${esc(item.run.delivery==='quiet'?'No update needed. Nothing was sent to Chat.':item.run.partial_text||item.run.output?.text||(item.run.output?JSON.stringify(item.run.output,null,2):item.run.error?.message||''))}</pre>
@@ -294,15 +331,16 @@ export function createAgentWorkspace({root,request,getIdentity,drafts,sharing,on
   let tabs=remote()?[['overview','Overview'],['tools','Tools'],['activity','Activity']]:[['overview','Overview'],['tools','Tools'],['tasks','Tasks'],['connections','Connections'],['activity','Activity']];
   if(macSettings){
    if(onPlugins&&capability('unified_capabilities'))tabs=tabs.filter(([id])=>!['tools','connections'].includes(id));
-   tabs[0]=['overview','Runtime'];
+   if(!isTormie())tabs[0]=['overview','Runtime'];
   }
   if(capability('agent_markdown_workspace'))tabs.splice(1,0,['workspace','Workspace']);
+  const mode=tab==='overview'&&isTormie()&&runtime?.proactive_mode?`<div data-mode-panel>${modePanel()}</div>`:'';
   const content=tab==='workspace'&&capability('agent_markdown_workspace')?'<div data-markdown-workspace></div>':document?comparison()+(tab==='overview'?overview():tab==='tools'?noteToolsView():remote()?`<h2>Mac activity</h2><p>${esc(pendingMessage()||'No pending settings change.')}</p><p>Confirmed version ${baseline.version}</p>`:tab==='tasks'?tasksView():tab==='connections'?connectionsView():`<h2>Space history</h2><p>Current saved version ${baseline.version}. Earlier versions are read-only.</p><form data-version>${field('Space version','version',baseline.version,{type:'number',extra:`min="0" max="${baseline.version}" required`})}<button>Inspect space version</button></form>${spaceHistory?`<pre>${esc(JSON.stringify(spaceHistory,null,2))}</pre>`:''}`):spaceError?'':'<p>Loading Agent space…</p>';
   if(macSettings){
-   const body=tab==='overview'?runtimeSummary()+content:content;
+   const body=tab==='overview'?mode+runtimeSummary()+content:content;
    root.innerHTML=macMarkup(tabs,body,statusText);
    for(const key of disclosures)root.querySelector('[data-profile-disclosure="'+key+'"]')?.setAttribute('open','');
-  }else root.innerHTML=`<header><h1>Agent space</h1><div class="aw-roster" role="group" aria-label="Agents" hidden></div><div class="aw-actions aw-header-actions"><button type="button" data-chat></button>${onManageLocalAgents?'<button type="button" data-manage-local-agents>Configure Mac Agents</button>':''}<button type="button" data-previous-conversation>Previous conversation</button><button type="button" data-refresh aria-label="Refresh space">Refresh</button></div>${!remote()?`<details><summary>Create shared Agent</summary><form data-create-agent>${field('New Agent name','name','',{extra:'required maxlength="120"'})}<button>Create Agent</button></form></details>`:''}<nav aria-label="Agent space sections">${tabs.map(([id,label])=>`<button type="button" data-tab="${id}" aria-pressed="${tab===id}">${label}</button>`).join('')}</nav></header><p role="status" aria-live="polite" data-space-status>${esc(statusText)}</p><div class="aw-content">${content}</div>`;
+  }else root.innerHTML=`<header><h1>Agent space</h1><div class="aw-roster" role="group" aria-label="Agents" hidden></div><div class="aw-actions aw-header-actions"><button type="button" data-chat></button>${onManageLocalAgents?'<button type="button" data-manage-local-agents>Configure Mac Agents</button>':''}<button type="button" data-previous-conversation>Previous conversation</button><button type="button" data-refresh aria-label="Refresh space">Refresh</button></div>${!remote()?`<details><summary>Create shared Agent</summary><form data-create-agent>${field('New Agent name','name','',{extra:'required maxlength="120"'})}<button>Create Agent</button></form></details>`:''}<nav aria-label="Agent space sections">${tabs.map(([id,label])=>`<button type="button" data-tab="${id}" aria-pressed="${tab===id}">${label}</button>`).join('')}</nav></header><p role="status" aria-live="polite" data-space-status>${esc(statusText)}</p><div class="aw-content">${mode}${content}</div>`;
   wire();
   const workspaceMount=root.querySelector('[data-markdown-workspace]');
   if(workspaceMount)markdownPanel.mount(workspaceMount,agentID);else markdownPanel.unmount();
@@ -331,12 +369,22 @@ export function createAgentWorkspace({root,request,getIdentity,drafts,sharing,on
   const result=await request(url,{method,body,idempotencyKey});if(!valid(token))throw new Error('Account changed.');if(durable)delete keys[signature];else volatileKeys.delete(signature);return result;
  }
  async function saveSpace(){await action(async token=>{if(incoming)return;for(const item of document.links)if(!safeLink(item.url))throw new Error('Use HTTPS links without credentials or access tokens.');const value=copy(document);try{const result=await mutation(path()+'/space','PUT',{...value,expected_version:baseline.version});if(!valid(token))return;runtime=result.runtime||runtime;pendingUpdate=result.pending_update||null;if(!remote()||!pendingUpdate||pendingUpdate.status==='applied'){baseline=copy(result.space);if(same(document,value))document=copy(result.space);}incoming=null;await persist();render();status(pendingMessage()||'Space saved.');}catch(error){if(valid(token)&& (error.status===409||error.code==='version_conflict')){const result=await request(path()+'/space');if(!valid(token))return;incoming=result.space;render();}throw error;}});}
- async function saveTask(value){await action(async token=>{const snapshot=copy(value),existed=!!value.version;try{if(snapshot.trigger&&!supportsTriggers())throw new Error('Reconnect to a service that supports this trigger.');if(snapshot.enabled&&!runtime?.configured)throw new Error('Runtime unavailable. Save this task paused.');const result=await mutation(path()+'/tasks'+(existed?'/'+value.id:''),existed?'PUT':'POST',{...snapshot,agent_id:agentID,expected_version:value.version||0,enabled:existed&&value.enabled===true});if(!valid(token))return;taskRead++;taskStatus='ready';tasks=tasks.filter(x=>x.id!==result.task.id);tasks.unshift(result.task);if(same(taskDraft,snapshot))taskDraft=null;taskIncoming=null;await persist();render();status('Task saved.');}catch(error){if(valid(token)&&(error.status===409||error.code==='version_conflict')){taskDraft=copy(value);const result=await request(path()+'/tasks/'+value.id);if(!valid(token))return;taskIncoming=result.task;await persist();render();}throw error;}});}
+ async function saveTask(value){await action(async token=>{const snapshot=copy(value),existed=!!value.version;try{if(snapshot.trigger&&!supportsTriggers())throw new Error('Reconnect to a service that supports this trigger.');if(snapshot.enabled&&!runtime?.configured)throw new Error('Runtime unavailable. Save this task paused.');const result=await mutation(path()+'/tasks'+(existed?'/'+value.id:''),existed?'PUT':'POST',{...snapshot,...(snapshot.trigger==='space.monthly'?{review_space_update:true}:{}),agent_id:agentID,expected_version:value.version||0,enabled:existed&&value.enabled===true});if(!valid(token))return;taskRead++;taskStatus='ready';tasks=tasks.filter(x=>x.id!==result.task.id);tasks.unshift(result.task);if(same(taskDraft,snapshot))taskDraft=null;taskIncoming=null;await persist();render();status('Task saved.');}catch(error){if(valid(token)&&(error.status===409||error.code==='version_conflict')){taskDraft=copy(value);const result=await request(path()+'/tasks/'+value.id);if(!valid(token))return;taskIncoming=result.task;await persist();render();}throw error;}});}
  async function loadConnections(){const token=revision;const results=await Promise.all([request(path()+'/connections'),request(path()+'/connection-presets')]);if(!valid(token))return;connections=results[0].connections||[];presets=results[1].presets||[];render();}
  function authorization(value){if(!value)return;let url;try{url=new URL(value,getIdentity().origin);if(url.origin!==new URL(getIdentity().origin).origin||url.pathname!=='/api/v1/connections/oauth/start'||url.username||url.password||url.hash)throw new Error();}catch{throw new Error('The authorization link was not accepted. Reconnect the service.');}const target=root.querySelector('[data-authorization]');if(!target)return;const button=documentNode('button','Continue authorization');button.type='button';button.onclick=()=>{if(valid())openExternal(url.href);};target.replaceChildren(button);}
  function documentNode(tag,text){const node=root.ownerDocument.createElement(tag);node.textContent=text;return node;}
  async function connect(payload){const token=revision;try{const result=await mutation(path()+'/connections','POST',payload,{durable:false});if(!valid(token))return;await loadConnections();if(valid(token))authorization(result.authorization_url);}finally{payload=null;}}
  function wire(){
+  const panel=root.querySelector('[data-mode-panel]');
+  if(panel){
+   panel.onchange=event=>{if(event.target.matches('[data-mode=enabled]'))void syncMode(event.target)};
+   panel.onclick=event=>{if(event.target.closest('[data-mode-retry]'))void syncMode()};
+  }
+  bind('[data-agenda]','click',async()=>{
+   const token=revision;
+   const {openAgenda}=await import('./agenda.mjs');
+   if(valid(token)&&isTormie())await openAgenda({request,getIdentity,openCalendar});
+  });
   bind('[data-tab]','click',async(_,node)=>{
    if(!macSettings&&capability('unified_capabilities')&&['tools','connections'].includes(node.dataset.tab)){
     await persist();
@@ -344,7 +392,7 @@ export function createAgentWorkspace({root,request,getIdentity,drafts,sharing,on
     await unifiedSettings.open({agentId:agentID});return;
    }
    if(tab===node.dataset.tab)return;
-   tab=node.dataset.tab;render({resetScroll:true});await loadSection();
+   tab=node.dataset.tab;render({resetScroll:true});if(tab==='overview')await syncMode();await loadSection();
   });
   if(onPlugins)bind('[data-agent-plugins]','click',()=>onPlugins({agentId:agentID,section:'connections'}));
   bind('[data-compact-agent]','change',(_,node)=>selectAgent(node.value));
@@ -390,7 +438,7 @@ export function createAgentWorkspace({root,request,getIdentity,drafts,sharing,on
   bind('[data-task]','input',(_,form)=>{
    const fields=form.elements;
    for(const key of ['title','prompt','timezone'])if(fields[key])taskDraft[key]=fields[key].value;
-   for(const key of ['hour','minute'])if(fields[key])taskDraft[key]=Number(fields[key].value);
+   for(const key of ['hour','minute','month_day'])if(fields[key])taskDraft[key]=Number(fields[key].value);
    if(fields.day1)taskDraft.weekdays=[1,2,3,4,5,6,7].filter(day=>fields['day'+day].checked);
    if(fields.weeklyDay)taskDraft.weekdays=[Number(fields.weeklyDay.value)];
    taskDraft.enabled=!!fields.enabled?.checked;changed();
@@ -488,6 +536,7 @@ export function createAgentWorkspace({root,request,getIdentity,drafts,sharing,on
    }
   }
   render();
+  if(!poll&&tab==='overview'&&isTormie())await syncMode();
   if(!poll&&tab==='tasks')await loadTasks({reload:true});
  }
  async function open(options={}){
@@ -501,7 +550,7 @@ export function createAgentWorkspace({root,request,getIdentity,drafts,sharing,on
   owner=nextOwner;
   if(!owner){root.textContent='Sign in to open Agent space.';return;}
   const nextAgent=options.agentID||'tormie';
-  agentID=nextAgent;
+  agentID=nextAgent;progress=null;modeBusy=false;modeError='';
   tab=options.tab||'overview';
   if(macSettings&&onPlugins&&capability('unified_capabilities')&&['tools','connections'].includes(tab))tab='overview';
   baseline=null;document=null;incoming=null;runtime=null;pendingUpdate=null;spaceError=false;rosterError=false;

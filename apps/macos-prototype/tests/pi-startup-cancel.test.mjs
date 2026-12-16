@@ -1,3 +1,4 @@
+import {localArchive} from './helpers/local-archive.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
@@ -10,7 +11,7 @@ const pause=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 test('Stop during slow Pi initialization terminates only its process before any model prompt', {timeout:60000}, async t=>{
  const directory=mkdtempSync(join(tmpdir(),'tormie-pi-startup-')),fake=join(directory,'pi');
  copyFileSync(new URL('./fake-pi.mjs',import.meta.url),fake);chmodSync(fake,0o700);
- const child=spawn(process.execPath,[new URL('../server.mjs',import.meta.url).pathname],{env:{...process.env,PORT:'0',TORMIE_START_DEMO:'1',TORMIE_PROTO_DATA:join(directory,'data'),TORMIE_PI_BIN:fake,TORMIE_FAKE_PI_INIT_DELAY_MS:'30000'},stdio:['ignore','pipe','pipe']});
+ const child=spawn(process.execPath,[new URL('../server.mjs',import.meta.url).pathname],{env:{...process.env,PORT:'0',TORMIE_PROTO_DATA:localArchive(join(directory,'data')),TORMIE_PI_BIN:fake,TORMIE_FAKE_PI_INIT_DELAY_MS:'30000'},stdio:['ignore','pipe','pipe']});
  t.after(async()=>{child.kill('SIGTERM');await Promise.race([once(child,'exit'),pause(4500)]);rmSync(directory,{recursive:true,force:true});});
  const url=await new Promise((resolve,reject)=>{let buffer='';child.stdout.on('data',bytes=>{buffer+=bytes;for(const line of buffer.split('\n'))try{const value=JSON.parse(line);if(value.ready)resolve(value.url);}catch{}});child.once('error',reject);});
  const root=await fetch(url),cookie=root.headers.get('set-cookie').split(';')[0];

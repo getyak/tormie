@@ -270,6 +270,19 @@ private struct SavedVoiceTextKey: Hashable {
   private var runAgentNames: [String: String] = [:]
   @ObservationIgnored private var runAgentIDs: [String: String] = [:]
   @ObservationIgnored private var runConversationIDs: [String: String] = [:]
+  private var contextLabels: [String: (time: String, label: String)] = [:]
+  var conversationContextLabel: String? {
+    guard let selectedConversationID else { return nil }
+    return contextLabels[selectedConversationID + "/" + selectedConversationAgentID]?.label
+  }
+  private func rememberContext(_ run: ServiceRun) {
+    guard let thread = run.conversationID, let agent = run.agentID,
+          run.kind == "conversation", let time = run.updatedAt else { return }
+    let key = thread + "/" + agent
+    if let existing = contextLabels[key], existing.time > time { return }
+    if let label = run.metrics?.label(status: run.status) { contextLabels[key] = (time, label) }
+    else if run.status == "complete" { contextLabels[key] = (time, "Context usage unavailable") }
+  }
   var conversationActiveRuns: Set<String> { activeRuns.filter { runBelongsToSelection($0) } }
   var conversationReplyOrder: [String] { replyOrder.filter { runBelongsToSelection($0) } }
   var conversationToolRuns: [String: ServiceRun] { toolRuns.filter { runBelongsToSelection($0.key) } }
@@ -377,6 +390,7 @@ private struct SavedVoiceTextKey: Hashable {
     return message
   }
   private func updateSentReplyStatus(_ run: ServiceRun, after messageID: String? = nil) {
+    rememberContext(run)
     guard let runID = run.id, run.status != "not_requested",
       let id = (messageID ?? run.triggerMessageID)?.lowercased() ?? sentReplyStatuses.first(where: { $0.value.runID == runID })?.key
     else { return }
@@ -1560,6 +1574,7 @@ private struct SavedVoiceTextKey: Hashable {
     pollTasks.values.forEach { $0.cancel() }
     pollTasks = [:]
     activeRuns = []
+    contextLabels = [:]
     toolRuns = [:]; toolDecisionBusy = []; toolDecisionErrors = [:]; toolDecisionKeys = [:]; submittedNoteReviews = [:]
     noteReviewDrafts = [:]
     runDrafts = [:]
@@ -4526,6 +4541,10 @@ private struct SavedVoiceTextKey: Hashable {
       try await prepareMessagePresentation(incomingMessages, client: client, generation: stamp)
       try checkRecordTrashSync(stamp, mutation: mutation)
       for run in page.changes.compactMap(\.run) {
+        if run.status == "complete", run.delivery == "sent", run.taskTrigger?.hasPrefix("proactive.") == true,
+           let timestamp = run.updatedAt, let id = run.messageID, !deletedMessages.contains(id) {
+          onboarding.receivedUpdate(timestamp)
+        }
         if run.status == "complete", let id = run.id, let messageID = run.messageID, activeRuns.contains(id) {
           replyMessageIDs[messageID.lowercased()] = id
         }

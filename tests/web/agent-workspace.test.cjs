@@ -206,3 +206,40 @@ test('new-note and digest triggers show their scope, hide irrelevant clocks and 
  await page.waitForFunction(()=>tasks.length===2);
  assert.deepEqual(await page.evaluate(()=>[tasks[1].trigger,tasks[1].weekdays]),['digest.weekly',[3]]);
 });
+
+test('Mac shows one switch on the built-in Agent only and recovers from a concurrent update',async t=>{
+ const {page}=await fixture(t);
+ await page.addStyleTag({url:'/agent-workspace.css'});
+ await page.addStyleTag({url:'/account-settings.css'});
+ await page.route('**/design/assets/tormie/idle.png',route=>route.fulfill({path:join(__dirname,'../../design/assets/tormie/idle.png')}));
+ await page.addStyleTag({content:'body{margin:0}#root{height:100vh}'});
+ await page.evaluate(async()=>{
+  const {createAgentWorkspace}=await import('/agent-workspace.mjs');
+  workspace.dispose();
+  const service=async(path,options={})=>{
+   if(path==='/onboarding'){
+    if(options.method)throw Object.assign(new Error('Recheck your preference.'),{status:409});
+    return {onboarding:{version:1,proactive:{enabled:true,configured:true,cards:false,start:'',end:'',timezone:'UTC'}}};
+   }
+   const result=await request(path,options);
+   if(result.runtime)result.runtime.proactive_mode=true;
+   return result;
+  };
+  window.workspace=createAgentWorkspace({root:document.querySelector('#root'),macSettings:true,getIdentity:()=>identity,drafts,request:service});
+  await workspace.open();
+ });
+ const toggle=page.getByRole('switch',{name:'Proactive Mode'});
+ assert.equal(await toggle.isChecked(),true);
+ assert.equal(await page.locator('[data-mode]').count(),1);
+ assert.equal((await toggle.boundingBox()).width,38);
+ if(process.env.TORMIE_MAC_MODE_PREVIEW){
+  await page.locator('.aw-settings-title img').evaluate(img=>img.decode());
+  await page.screenshot({path:process.env.TORMIE_MAC_MODE_PREVIEW});
+ }
+ await toggle.click();
+ await page.getByRole('button',{name:'Try again'}).click();
+ await toggle.waitFor();
+ assert.equal(await toggle.isChecked(),true);
+ await page.evaluate(()=>workspace.open({agentID:'custom'}));
+ assert.equal(await toggle.count(),0);
+});

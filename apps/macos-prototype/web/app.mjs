@@ -28,7 +28,7 @@ import { validateMentionEnvelope, findMentionQuery, selectMention, reconcileMent
 import { agentReadiness, harnessPresentation, localConnection, capabilityReadiness } from './agent-readiness.mjs';
 import { libraryPage, abilitiesPage, capabilityModal } from './capabilities-ui.mjs';
 import { tormieProfile, agentIdentity } from './tormie-agent-ui.mjs';
-import { workCard, sourceSnapshot, workSources, requestErrorDetails, requestRecovery } from './work-card.mjs';
+import { workCard, active, workStatus as label, sourceSnapshot, workSources, requestErrorDetails, requestRecovery } from './work-card.mjs';
 import { cardInsightTarget } from './card-insight.mjs';
 import { createChatKeyboard } from '/chat-keyboard.mjs';
 import { isStopReplyCommand } from '/workspace-chat-tools.mjs';
@@ -40,12 +40,10 @@ import {createMacRequest} from './host-adapters.mjs';
 
 const $ = value => document.querySelector(value);
 const esc = value => String(value ?? '').replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]);
-const active = run => run && ['queued', 'starting', 'running', 'cancel_requested', 'awaiting_approval', 'waiting_for_agent'].includes(run.status);
 const canQueueReply = thread => !!thread && ['pi','codex','claude'].includes(agent(thread.agentId)?.kind);
-const label = status => ({ queued: 'Waiting', starting: 'Connecting', running: 'Working', awaiting_approval: 'Needs your approval', waiting_for_agent: 'Waiting for another Agent', completed: 'Completed', failed: 'Couldn’t finish', cancelled: 'Stopped', cancel_requested: 'Stopping…', interrupted: 'Needs checking' })[status] || status;
 const time = value => new Date(value).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: false });
 const date=value=>desktopTimestamp(value);
-const app = { state: null, page: 'records', selectedRecord: null, selectedThread: null, selectedAgent: null, profileTab: 'overview', capture: '', recipient: 'none', reply: '', search: '', modal: null, newlyCreated: false, setup: null, busy: false, hideInspector: true, quickNote: false, pinned: false, formatting: false };
+const app = { state: null, page: 'records', selectedRecord: null, selectedThread: null, selectedAgent: null, profileTab: 'overview', capture: '', recipient: 'none', reply: '', search: '', modal: null, setup: null, busy: false, hideInspector: true, quickNote: false, pinned: false, formatting: false };
 app.captureEnvelope = {recipient_agent_ids:[],mentions:[],dispatch_mode:'none'};
 app.replyEnvelope = {recipient_agent_ids:[],mentions:[],dispatch_mode:'none'};
 app.mentionQuery = null; app.mentionIndex = 0;
@@ -105,13 +103,6 @@ function resolveReplyDraft(useMine){
  render();
 }
 const auth = { email: '', showEmail: false, register: false, busy: false, error: null };
-const startupParameters = new URLSearchParams(location.search);
-let initialSearch = startupParameters.get('q') || '';
-if (startupParameters.has('q')) {
-  startupParameters.delete('q');
-  const query = startupParameters.toString();
-  history.replaceState(null, '', location.pathname + (query ? '?' + query : '') + location.hash);
-}
 let viewRequest = 0; let recordsRevision; let lastRenderedState;
 let events,eventRecovery; let workspaceGate = false; let authGeneration = 0; let searchGeneration = 0;
 const draftOwners = new Map();
@@ -212,7 +203,7 @@ if(native){
   const owner=cardOwner(),status=app.state?.account?.status,root=$('#app');
   const busy=()=>composingInput||composing||auth.busy||app.busy||app.captureSaving||app.mediaSaving||app.replySending
    ||document.querySelector('.share-studio[open], #mac-shortcut-capture[open], .inline-editor, [data-focus-key="finish-recording"]');
-  if(!root||heldDesk||busy()||!['signed_in','signed_out','demo'].includes(status)
+  if(!root||heldDesk||busy()||!['signed_in','signed_out','local_archive'].includes(status)
     ||commonDesktop&&!commonDesktop.canRestart())return false;
   heldDesk={root,wasInert:root.inert};root.inert=true;
   releaseTimer=setTimeout(window.tormieReleaseUpdateDesk,15000);
@@ -344,10 +335,15 @@ async function sendInsightDraft(thread){
 }
 function localStopTarget(thread) {
   if(!thread || !isStopReplyCommand(app.reply) || app.replyEnvelope.researchRefs?.length || app.replyEnvelope.mentions?.length)return;
-  const live=app.state.runs.filter(run=>run.threadId===thread.id && active(run));
-  return live.find(run=>run.status!=='queued') || live[0];
+  const run=runForThread(thread.id);
+  return active(run)?run:undefined;
 }
-function runForThread(id) { return app.state.runs.filter(run => run.threadId === id).at(-1); }
+// A follow-up can already be visible while the previous turn is still running.
+function runForThread(id) {
+  const runs = app.state.runs.filter(run => run.threadId === id);
+  return runs.find(run => active(run) && run.status !== 'queued')
+    || runs.find(active) || runs.at(-1);
+}
 function dot(run, sage = false) { return '<span class="dot ' + (run?.status === 'failed' ? 'failed' : active(run) ? 'running' : sage ? 'sage' : '') + '"></span>'; }
 function button(action, text, cls = '', extra = '') { return '<button class="button ' + cls + '" data-action="' + action + '" ' + extra + '>' + text + '</button>'; }
 function iconButton(action, name, title, extra = '') { return '<button class="icon-button" data-action="' + action + '" aria-label="' + title + '" title="' + title + '" ' + extra + '>' + icon(name, 18) + '</button>'; }
@@ -357,7 +353,7 @@ const cardOwner=()=>JSON.stringify([app.state?.workspaceKey,app.state?.account?.
 
 function macNoteSearch() {
   if (!noteSearch) {
-    const demoHistory = new Map();
+    const archiveHistory = new Map();
     noteSearch = createMacNoteSearch({
       getOwner:cardOwner,
       getCached:()=>app.state?.records || [],
@@ -397,8 +393,8 @@ function macNoteSearch() {
         return '/api/account/assets/'+encodeURIComponent(asset.id)+'?'+params;
       },
       storageFor:()=>app.state.account.status==='signed_in' ? accountWorkspace().voiceDrafts : {
-        async read(key) { return demoHistory.get(cardOwner()+key); },
-        async save(key,value) { demoHistory.set(cardOwner()+key,value); },
+        async read(key) { return archiveHistory.get(cardOwner()+key); },
+        async save(key,value) { archiveHistory.set(cardOwner()+key,value); },
       },
     });
   }
@@ -424,15 +420,15 @@ function citationSources(anchor) {
 }
 async function readInsightSource(source,{signal,offset=0,length=1600}={}) {
   if(signal?.aborted)throw new DOMException('This source preview closed.','AbortError');
-  if(app.state?.account?.status==='demo') {
-    if(typeof source.quote!=='string')throw new Error('This example source is unavailable.');
+  if(app.state?.account?.status==='local_archive') {
+    if(typeof source.quote!=='string')throw new Error('This archived source is unavailable.');
     const chars=[...source.quote],text=chars.slice(offset,offset+length).join('');
     return {ref:source,text,coordinate:source.coordinate,range_codepoints:[offset,Math.min(chars.length,offset+length)],total_codepoints:chars.length,text_truncated:source.quote_truncated===true||offset+length<chars.length,next_offset:offset+length<chars.length?offset+length:null,captured_at:source.captured_at};
   }
   const response=await api('research/read',{record_id:source.record_id,version:source.version,coordinate:source.coordinate,...(source.source_hash?{source_hash:source.source_hash}:{}),offset,length},'POST',{signal});
   return validateInsightRead(source,response.result);
 }
-const cardCitations=createCardCitations({root:document,getOwner:()=>!workspaceGate&&['demo','signed_in'].includes(app.state?.account?.status)?cardOwner():null,
+const cardCitations=createCardCitations({root:document,getOwner:()=>!workspaceGate&&['local_archive','signed_in'].includes(app.state?.account?.status)?cardOwner():null,
   resolveSource:anchor=>resolveInsightCitation(anchor,citationSources(anchor)),loadSource:readInsightSource,onOpenSource:source=>openResearchSource(source)});
 const recordTrash=createRecordTrash({getOwner:cardOwner,request:(path,options={})=>{
   if(options.method==='DELETE')return api(path.slice(1),{expectedVersion:options.body.expected_version,receipt:options.idempotencyKey},'DELETE');
@@ -861,7 +857,8 @@ function recordWorkMarkup(item) {
   if (!entries.length&&!remote) return '';
   return `<section class="record-work" aria-label="Agent work on this note">${entries.map(entry => {
     const {thread,run} = entry, author = agent(thread.agentId), text = workText(entry), preview = workExcerpt(text);
-    return workCard({run, thread, author, record:item, text, preview, receipts:serviceReceipts(run, true, 'work-')}).replace('record-work-item work-card','record-work-item work-card'+(!app.hideInspector&&app.page==='records'&&app.selectedRecord===item.id&&currentThread()?.id===thread.id?' discussion-current':''));
+    const discussing = !run.delegation && !app.hideInspector && app.page === 'records' && app.selectedRecord === item.id && currentThread()?.id === thread.id;
+    return workCard({run, thread, author, record:item, text, preview, discussing, receipts:discussing ? '' : serviceReceipts(run, true, 'work-')});
   }).join('')}${remote}</section>`;
 }
 function recordCard(item) {
@@ -999,7 +996,7 @@ function applyVoiceRecord(record){
 }
 function recordsPane() {
   const records=displayedRecords();
-  return `<section class="records-pane" aria-label="Notes"><div class="feed-column"><div class="capture-dock">${usesHeaderSearch()?'<div class="mac-notes-heading">'+noteFilterMarkup()+macSearchButton()+'</div><div id="mac-note-search-slot" data-desktop-mount></div>':noteFilterMarkup()}${tagNavigation.scopeMarkup()}${captureMarkup()}</div><div id="saved-notes" class="record-scroll" role="region" aria-label="Saved notes" tabindex="0" data-read-key="${esc(recordReadKey())}"><div class="records-list" data-note-card-list>${records.length?records.map(recordCard).join(''):tagNavigation.state.scope?(!tagNavigation.state.loading&&!tagNavigation.state.error?'<div class="no-records" role="status" aria-live="polite">No notes in this tag match your search.</div>':''):`<div class="no-records" role="status" aria-live="polite">${app.noteFilterError?`<p>${esc(app.noteFilterError)}</p><button class="text-button" data-action="filter-notes" data-filter="review">Try again</button>`:app.viewRefreshing?'Loading notes…':app.reviewMode?'Nothing needs review.':app.search?'No notes match this search.':'Leave your first thought above.'}</div>`}</div>${tagNavigation.resultMarkup()}${app.reviewMode&&app.searchNext!=null?'<button class="load-records" data-action="load-records">More notes</button>':''}${recordContinuationMarkup()}</div><div class="quick-footer"><span>${app.state.account.status==='signed_in'?esc(app.state.account.email):'Example workspace'}</span><button data-action="expand-workspace">Recent notes ${icon('right',13)}</button></div></div></section>`;
+  return `<section class="records-pane" aria-label="Notes"><div class="feed-column"><div class="capture-dock">${usesHeaderSearch()?'<div class="mac-notes-heading">'+noteFilterMarkup()+macSearchButton()+'</div><div id="mac-note-search-slot" data-desktop-mount></div>':noteFilterMarkup()}${tagNavigation.scopeMarkup()}${captureMarkup()}</div><div id="saved-notes" class="record-scroll" role="region" aria-label="Saved notes" tabindex="0" data-read-key="${esc(recordReadKey())}"><div class="records-list" data-note-card-list>${records.length?records.map(recordCard).join(''):tagNavigation.state.scope?(!tagNavigation.state.loading&&!tagNavigation.state.error?'<div class="no-records" role="status" aria-live="polite">No notes in this tag match your search.</div>':''):`<div class="no-records" role="status" aria-live="polite">${app.noteFilterError?`<p>${esc(app.noteFilterError)}</p><button class="text-button" data-action="filter-notes" data-filter="review">Try again</button>`:app.viewRefreshing?'Loading notes…':app.reviewMode?'Nothing needs review.':app.search?'No notes match this search.':'Leave your first thought above.'}</div>`}</div>${tagNavigation.resultMarkup()}${app.reviewMode&&app.searchNext!=null?'<button class="load-records" data-action="load-records">More notes</button>':''}${recordContinuationMarkup()}</div><div class="quick-footer"><span>${app.state.account.status==='signed_in'?esc(app.state.account.email):'Local archive'}</span><button data-action="expand-workspace">Recent notes ${icon('right',13)}</button></div></div></section>`;
 }
 
 function activityMarkup(run) {
@@ -1034,7 +1031,9 @@ function messageMarkup(message, thread) {
   const approval = run?.toolRequests?.find(item => item.status === 'awaiting_approval');
   const approvalMarkup = approval ? '<div class="cap-pending-call"><p><strong>' + esc(approval.connectionName) + '</strong> · ' + esc(approval.name) + '</p><button class="button primary" data-cap-action="review-tool" data-run-id="' + run.id + '" data-request-id="' + approval.id + '">Review tool call</button><p class="small muted">Waiting for your decision. This tool call has not been sent.</p></div>' : '';
   const memory = run?.memorySources?.length ? '<button class="text-button" data-action="account-memory-sources" data-run-id="'+run.id+'">Account Memory · '+run.memorySources.length+' sources</button>' : run?.memorySourcesRedacted ? '<p class="small muted">Account Memory sources are unavailable in this session.</p>' : '';
-  const details = run ? '<details class="message-details" data-keep="message-details-'+esc(run.id)+'"><summary id="discussion-details-'+esc(run.id)+'" aria-label="Reply details">Details'+icon('right',12)+'</summary><div>'+requestErrorDetails(run)+accountVersion+memory+serviceReceipts(run)+activityMarkup(run)+'</div></details>' : '';
+  const hasDetails = run && (run.status !== 'queued' || run.activity?.length || run.toolRequests?.length || run.requestError || accountVersion || memory);
+  const contextDetail=run?.activity?.some(step=>step.label==='History condensed')?'History condensed · original messages saved':'Context usage unavailable';
+  const details = hasDetails ? '<details class="message-details" data-keep="message-details-'+esc(run.id)+'"><summary id="discussion-details-'+esc(run.id)+'" aria-label="Reply details">Details'+icon('right',12)+'</summary><div>'+requestErrorDetails(run)+accountVersion+memory+serviceReceipts(run)+activityMarkup(run)+'<small>'+contextDetail+'</small>'+'</div></details>' : '';
   return '<article class="message assistant" aria-label="Reply from '+esc(author?.name||'Agent')+'" data-reply-run="'+esc(message.runId||'')+'" data-citation-run="'+esc(message.runId||'')+'"><div class="message-head"><span class="reply-author">'+esc(author?.name||'Agent')+'</span><time>'+time(message.at)+'</time>'+status+'</div>'+approvalMarkup+(message.text?'<div class="markdown">'+markdown(message.text,{sources:insightSources(run,thread)})+'</div>':'')+researchSourcesMarkup(run)+(run?.error?'<div class="notice error">'+esc(run.error)+requestRecovery(run,author)+'</div>':'')+(run?.status==='cancelled'?'<p class="notice">Stopped.</p>':'')+(run?.artifacts||[]).map(file=>'<button class="artifact" data-action="artifact" data-id="'+file.id+'"><span class="file-icon">'+icon('file',24)+'</span><div><strong>'+esc(file.name)+'</strong><span>Saved in '+esc(file.workspaceLabel)+'</span></div><span class="arrow">'+icon('open',17)+'</span></button>').join('')+details+'</article>';
 }
 
@@ -1117,7 +1116,7 @@ let chatNavigation=0;
 function inspectLocalAgent(id){
   if(!agent(id))return;
   chatNavigation++;
-  app.selectedAgent=id;app.page='profile';app.profileTab='overview';app.modal=null;app.newlyCreated=false;
+  app.selectedAgent=id;app.page='profile';app.profileTab='overview';app.modal=null;
   render();
   const heading=$('.profile-header h1');heading?.setAttribute('tabindex','-1');heading?.focus({preventScroll:true});
 }
@@ -1144,7 +1143,7 @@ async function openAgentChat(id,threadId=null,{isCurrent=()=>true,onOpen}={}){
   }
   if(!current())return;
   onOpen?.();
-  app.state=result.state;app.selectedAgent=id;app.selectedThread=result.threadId;app.page='chat';app.modal=null;app.hideInspector=true;app.newlyCreated=false;render();$('#reply')?.focus({preventScroll:true});
+  app.state=result.state;app.selectedAgent=id;app.selectedThread=result.threadId;app.page='chat';app.modal=null;app.hideInspector=true;render();$('#reply')?.focus({preventScroll:true});
 }
 function directChatPage(){
   const item=agent(app.selectedAgent),thread=currentThread();if(!item||!thread)return '<section class="full-pane"><p>Opening conversation…</p></section>';
@@ -1177,8 +1176,8 @@ function setupPage() {
   const draft = app.setup; const editing = !!draft.agentId;
   if(draft.kind&&draft.kind!=='pi')return cliSetupPage(draft,editing);
   const chosenModel = app.state.host.models?.find(model => model.provider + '/' + model.id === draft.modelKey);
-  const environmentLabel = (chosenModel?.name || 'Pi default model') + ' · ' + draft.tools.map(tool => tool[0].toUpperCase() + tool.slice(1)).join(' & ') + ' · ' + (draft.quietPlanning ? '1 skill' : 'No skills');
-  return '<section class="setup"><div class="setup-main"><button class="back" data-action="cancel-setup">' + icon('left', 16) + 'Agents</button><h1>' + (editing ? 'Edit ' + esc(draft.name) : 'Set up Pi') + '</h1><p class="setup-subtitle">Use the Pi already on your Mac.</p><form id="agent-form"><div class="form-row"><label for="agent-name">Name</label><input class="field" id="agent-name" data-setup="name" value="' + esc(draft.name) + '" required maxlength="80"></div><div class="form-row"><span class="row-label">Workspace</span><div><div class="folder-field">' + icon('folder', 19) + '<span id="workspace-label">' + esc(draft.workspaceLabel || 'Tormie / Reading') + '</span><button type="button" data-action="pick-folder" ' + (editing ? 'disabled' : '') + '>Choose…</button></div><p class="helper">' + (editing ? 'Existing conversations keep their original environment.' : 'Files stay in this folder.') + '</p></div></div><div class="form-row"><span class="row-label">Receive records</span><div><div class="segmented"><button type="button" data-action="routing" data-value="manual" class="' + (draft.routing === 'manual' ? 'active' : '') + '">When invited</button><button type="button" data-action="routing" data-value="all" class="' + (draft.routing !== 'manual' ? 'active' : '') + '">Automatically</button></div><p class="helper">' + (draft.routing === 'manual' ? 'You can invite Pi from any record.' : 'Applies to new records after you save this setup.') + '</p>' + (draft.routing !== 'manual' ? '<select id="routing-scope" class="field" style="margin-top:9px"><option value="all" ' + (draft.routing === 'all' ? 'selected' : '') + '>All new records</option><option value="tags" ' + (draft.routing === 'tags' ? 'selected' : '') + '>Only records with these tags</option></select>' + (draft.routing === 'tags' ? '<input class="field" data-setup="tags" aria-label="Receiving tags" style="margin-top:8px" placeholder="#reading #ideas" value="' + esc(draft.tags) + '">' : '') : '') + '</div></div><div class="form-row"><label for="instructions">Instructions</label><div><textarea class="field" id="instructions" data-setup="instructions">' + esc(draft.instructions) + '</textarea><p class="helper">Describe how you want Pi to work, in your own words.</p></div></div><details class="environment" data-keep="setup-environment"><summary><span class="chevron">' + icon('right', 14) + '</span><strong>Environment</strong><span class="summary-end">' + esc(environmentLabel) + '</span></summary><div class="environment-body"><div class="env-row"><label for="model-select">Model</label><select id="model-select" class="field" style="width:65%"><option value="">Use Tormie default · ' + esc(app.state.host.modelName || 'Local default') + '</option>' + (app.state.host.models || []).map(model => '<option value="' + esc(model.provider + '/' + model.id) + '" ' + (draft.modelKey === model.provider + '/' + model.id ? 'selected' : '') + '>' + esc(model.name) + ' · ' + esc(model.provider.replace(/^cc-switch-/, '')) + '</option>').join('') + '</select></div><p class="helper">Uses your existing Pi sign-in. This Agent’s model does not change Pi’s default.</p><div class="env-row"><span>Tools</span><div class="check-group">' + ['read', 'write', 'edit'].map(tool => '<label><input type="checkbox" name="tool" value="' + tool + '" ' + (draft.tools.includes(tool) ? 'checked' : '') + (editing ? ' disabled' : '') + '>' + tool[0].toUpperCase() + tool.slice(1) + '</label>').join('') + '</div></div><div class="env-row"><label><input type="checkbox" id="quiet-planning" ' + (draft.quietPlanning ? 'checked' : '') + (editing ? ' disabled' : '') + '>Quiet planning skill</label><span class="muted">For this Agent</span></div>' + (!editing ? '<div class="env-row"><span>' + esc(draft.skillName || 'Another Skill') + '</span><button type="button" class="text-button" data-action="pick-skill">' + (draft.skillPath ? 'Change…' : 'Add SKILL.md…') + '</button></div>' : '') + '<p class="helper">Shared tools and Skills are managed in Connections & Skills. File access stays on this Mac.</p></div></details><div class="form-footer"><p class="helper">Changes apply to ' + (editing ? 'new conversations for ' : '') + 'this Agent only.</p>' + button('cancel-setup', 'Cancel', '', 'type="button"') + '<button class="button primary" type="submit" ' + (app.busy || !draft.name.trim() ? 'disabled' : '') + '>' + (editing ? 'Save setup' : 'Create ' + esc(draft.name || 'Pi')) + '</button></div></form></div><aside class="agent-preview"><p class="eyebrow">YOUR AGENT</p><div class="preview-identity">' + dot() + '<div><h2 id="preview-name">' + esc(draft.name || 'Pi') + '</h2><p>On My Mac</p></div></div><div class="preview-lines"><p>' + icon('invite', 20) + (draft.routing === 'manual' ? 'Only when invited' : draft.routing === 'all' ? 'All new records' : 'Selected tags') + '</p><p>' + icon('folder', 20) + esc(draft.workspaceLabel || 'Reading workspace') + '</p><p>' + icon('circleCheck', 20) + 'Ready for a test record</p></div><p class="preview-foot">Your Pi sign-in stays on this Mac.</p></aside></section>';
+  const environmentLabel = (chosenModel?.name || 'Pi default model') + ' · ' + (draft.tools.map(tool => tool[0].toUpperCase() + tool.slice(1)).join(' & ') || 'No file access');
+  return '<section class="setup"><div class="setup-main"><button class="back" data-action="cancel-setup">' + icon('left', 16) + 'Agents</button><h1>' + (editing ? 'Edit ' + esc(draft.name) : 'Set up Pi') + '</h1><p class="setup-subtitle">Use the Pi already on your Mac.</p><form id="agent-form"><div class="form-row"><label for="agent-name">Name</label><input class="field" id="agent-name" data-setup="name" value="' + esc(draft.name) + '" required maxlength="80"></div><div class="form-row"><span class="row-label">Workspace</span><div><div class="folder-field">' + icon('folder', 19) + '<span id="workspace-label">' + esc(draft.workspaceLabel || 'Tormie / Agent workspace') + '</span><button type="button" data-action="pick-folder" ' + (editing ? 'disabled' : '') + '>Choose…</button></div><p class="helper">' + (editing ? 'Existing conversations keep their original environment.' : 'Files stay in this folder.') + '</p></div></div><div class="form-row"><span class="row-label">Receive records</span><div><div class="segmented"><button type="button" data-action="routing" data-value="manual" class="' + (draft.routing === 'manual' ? 'active' : '') + '">When invited</button><button type="button" data-action="routing" data-value="all" class="' + (draft.routing !== 'manual' ? 'active' : '') + '">Automatically</button></div><p class="helper">' + (draft.routing === 'manual' ? 'You can invite Pi from any record.' : 'Applies to new records after you save this setup.') + '</p>' + (draft.routing !== 'manual' ? '<select id="routing-scope" class="field" style="margin-top:9px"><option value="all" ' + (draft.routing === 'all' ? 'selected' : '') + '>All new records</option><option value="tags" ' + (draft.routing === 'tags' ? 'selected' : '') + '>Only records with these tags</option></select>' + (draft.routing === 'tags' ? '<input class="field" data-setup="tags" aria-label="Receiving tags" style="margin-top:8px" placeholder="#reading #ideas" value="' + esc(draft.tags) + '">' : '') : '') + '</div></div><div class="form-row"><label for="instructions">Instructions</label><div><textarea class="field" id="instructions" data-setup="instructions">' + esc(draft.instructions) + '</textarea><p class="helper">Describe how you want Pi to work, in your own words.</p></div></div><details class="environment" data-keep="setup-environment"><summary><span class="chevron">' + icon('right', 14) + '</span><strong>Environment</strong><span class="summary-end">' + esc(environmentLabel) + '</span></summary><div class="environment-body"><div class="env-row"><label for="model-select">Model</label><select id="model-select" class="field" style="width:65%"><option value="">Use Tormie default · ' + esc(app.state.host.modelName || 'Local default') + '</option>' + (app.state.host.models || []).map(model => '<option value="' + esc(model.provider + '/' + model.id) + '" ' + (draft.modelKey === model.provider + '/' + model.id ? 'selected' : '') + '>' + esc(model.name) + ' · ' + esc(model.provider.replace(/^cc-switch-/, '')) + '</option>').join('') + '</select></div><p class="helper">Uses your existing Pi sign-in. This Agent’s model does not change Pi’s default.</p><div class="env-row"><span>Tools</span><div class="check-group">' + ['read', 'write', 'edit'].map(tool => '<label><input type="checkbox" name="tool" value="' + tool + '" ' + (draft.tools.includes(tool) ? 'checked' : '') + (editing ? ' disabled' : '') + '>' + tool[0].toUpperCase() + tool.slice(1) + '</label>').join('') + '</div></div>' + (!editing ? '<div class="env-row"><span>' + esc(draft.skillName || 'Skill') + '</span><button type="button" class="text-button" data-action="pick-skill">' + (draft.skillPath ? 'Change…' : 'Add SKILL.md…') + '</button></div>' : '') + '<p class="helper">Shared tools and Skills are managed in Connections & Skills. File access stays on this Mac.</p></div></details><div class="form-footer"><p class="helper">Changes apply to ' + (editing ? 'new conversations for ' : '') + 'this Agent only.</p>' + button('cancel-setup', 'Cancel', '', 'type="button"') + '<button class="button primary" type="submit" ' + (app.busy || !draft.name.trim() ? 'disabled' : '') + '>' + (editing ? 'Save setup' : 'Create ' + esc(draft.name || 'Pi')) + '</button></div></form></div><aside class="agent-preview"><p class="eyebrow">YOUR AGENT</p><div class="preview-identity">' + dot() + '<div><h2 id="preview-name">' + esc(draft.name || 'Pi') + '</h2><p>On My Mac</p></div></div><div class="preview-lines"><p>' + icon('invite', 20) + (draft.routing === 'manual' ? 'Only when invited' : draft.routing === 'all' ? 'All new records' : 'Selected tags') + '</p><p>' + icon('folder', 20) + esc(draft.workspaceLabel || 'Agent workspace') + '</p><p>' + icon('circleCheck', 20) + 'Ready to chat</p></div><p class="preview-foot">Your Pi sign-in stays on this Mac.</p></aside></section>';
 }
 
 function profilePage() {
@@ -1192,9 +1191,9 @@ function profilePage() {
     const connection=localConnection(item,app.state);
     body='<div class="profile-grid"><div><div class="detail-row"><label>Execution</label><p>'+esc(harnessTitle(item.kind)+(connection.version?' '+connection.version:'')+' · On this Mac')+'</p><p class="small muted">Uses the sign-in and configuration for '+esc(harnessTitle(item.kind))+' on this Mac.</p></div></div></div>';
   }
-  else if (app.profileTab === 'environment') body = '<div class="profile-grid"><div><div class="detail-row"><label>Execution</label><p>Pi ' + esc(app.state.host.version) + ' · My Mac</p><p class="small muted">Model and sign-in from your existing Pi configuration.</p></div><div class="detail-row"><label>Model</label><p>' + esc(item.model) + '</p></div><div class="detail-row"><label>Workspace</label><p>' + esc(item.workspaceLabel) + '</p><p class="small muted">' + esc(item.workspace) + '</p></div><div class="detail-row"><label>Enabled tools</label><p>' + item.tools.map(esc).join(' · ') + '</p></div><div class="detail-row"><label>Selected Skills</label><p>' + (item.skills.map(esc).join(' · ') || 'No Skills selected') + '</p></div><div class="detail-row"><label>Other services</label><p class="small muted">Global Pi extensions are not loaded in this prototype. Create another contact to try a different workspace or Skill.</p></div></div></div>';
+  else if (app.profileTab === 'environment') body = '<div class="profile-grid"><div><div class="detail-row"><label>Execution</label><p>Pi ' + esc(app.state.host.version) + ' · My Mac</p><p class="small muted">Model and sign-in from your existing Pi configuration.</p></div><div class="detail-row"><label>Model</label><p>' + esc(item.model) + '</p></div><div class="detail-row"><label>Workspace</label><p>' + esc(item.workspaceLabel) + '</p><p class="small muted">' + esc(item.workspace) + '</p></div><div class="detail-row"><label>Enabled tools</label><p>' + item.tools.map(esc).join(' · ') + '</p></div><div class="detail-row"><label>Selected Skills</label><p>' + (item.skills.map(esc).join(' · ') || 'No Skills selected') + '</p></div><div class="detail-row"><label>Other services</label><p class="small muted">Global Pi extensions stay disabled. Manage tools and Skills in Abilities.</p></div></div></div>';
   else if (app.profileTab === 'activity') body = runsTable(runs);
-  else body = '<div class="profile-grid"><div>' + (app.newlyCreated ? '<div class="test-banner"><h3>' + esc(item.name) + ' is connected</h3><p>Try the example reading record. Pi will use its real model and tools; the result stays on this Mac.</p>' + button('try-record', 'Try a record', 'primary') + '</div>' : '') + '<div class="detail-row"><label>Instructions</label><p>' + esc(item.instructions || 'Use your environment to help with each invited record.') + '</p></div><div class="detail-row"><label>Receives</label><p>' + (item.routing === 'manual' ? 'Only when invited' : item.routing === 'all' ? 'All new records' : item.tags.map(tag => '#' + esc(tag)).join(' ')) + '</p><p class="small muted">Existing records are only processed when you invite this Agent.</p></div><div class="detail-row"><label>Workspace</label><p>' + esc(item.workspaceLabel) + '</p></div><div class="detail-row"><label>Conversation environment</label><p class="small muted">Each record keeps the setup it started with. Updates apply to new conversations.</p></div></div><aside class="profile-side"><p class="eyebrow">ON THIS MAC</p><div class="run-status"><span class="dot ' + readiness.tone + '"></span>' + esc(readiness.text) + '</div><p class="small muted">' + esc(item.model) + '</p><p class="small muted" style="margin-top:14px">' + runs.filter(run => run.status === 'completed').length + ' confirmed replies</p></aside></div>';
+  else body = '<div class="profile-grid"><div><div class="detail-row"><label>Instructions</label><p>' + esc(item.instructions || 'No custom instructions.') + '</p></div><div class="detail-row"><label>Receives</label><p>' + (item.routing === 'manual' ? 'Only when invited' : item.routing === 'all' ? 'All new records' : item.tags.map(tag => '#' + esc(tag)).join(' ')) + '</p><p class="small muted">Existing records are only processed when you invite this Agent.</p></div><div class="detail-row"><label>Workspace</label><p>' + esc(item.workspaceLabel) + '</p></div><div class="detail-row"><label>Conversation environment</label><p class="small muted">Each record keeps the setup it started with. Updates apply to new conversations.</p></div></div><aside class="profile-side"><p class="eyebrow">ON THIS MAC</p><div class="run-status"><span class="dot ' + readiness.tone + '"></span>' + esc(readiness.text) + '</div><p class="small muted">' + esc(item.model) + '</p><p class="small muted" style="margin-top:14px">' + runs.filter(run => run.status === 'completed').length + ' confirmed replies</p></aside></div>';
   return '<section class="full-pane"><button class="back" data-action="nav" data-page="agents">' + icon('left', 15) + 'Agents</button><div class="profile-header"><span class="agent-avatar">' + localAgentPortrait(item) + '</span><div><h1>' + esc(item.name) + '</h1><p class="small muted" style="margin-top:6px">'+esc(agentIdentity(item))+(capabilityReadiness(item)?' · '+esc(capabilityReadiness(item)):'')+'</p></div><div class="actions">' + button('agent-chat',hasSharedChat()?'Open Chat':'Open local conversation','primary')+button('pause-agent', item.enabled ? 'Pause Agent' : 'Resume Agent', 'subtle') + button('edit-agent', icon('edit', 14) + ' Edit setup') + '</div></div><nav class="tabs" aria-label="Agent details">' + ['overview', 'abilities', 'environment', 'activity'].map(tab => '<button data-action="profile-tab" data-tab="' + tab + '" class="' + (app.profileTab === tab ? 'active' : '') + '">' + tab[0].toUpperCase() + tab.slice(1) + '</button>').join('') + '</nav>' + body + '</section>';
 }
 
@@ -1361,7 +1360,7 @@ function render() {
   reinstallPanel.observe();
   if (composing || document.querySelector('.shell')?.dataset?.sidebarDragging==='true' || document.querySelector('.workspace')?.dataset?.discussionDragging==='true') { deferredRender = true; return; }
   if (!app.state) { $('#app').innerHTML = '<div class="loading">Opening your local workspace…</div>'; return; }
-  if (workspaceGate || !['demo', 'signed_in'].includes(app.state.account?.status)) {
+  if (workspaceGate || !['local_archive', 'signed_in'].includes(app.state.account?.status)) {
     cardCitations.reset();
     const password = document.querySelector('#auth-password')?.value || '';
     const focusedAuth = document.activeElement?.id;
@@ -1516,8 +1515,8 @@ function renderModal() {
   } else if (value.type === 'path') {
     title = value.kind === 'folder' ? 'Choose a workspace' : 'Add a Skill'; body = '<p class="muted">' + (native ? 'Choose a path on this Mac.' : 'For browser testing, enter an absolute path on this Mac.') + '</p><input id="local-path" class="field" style="margin-top:20px" value="' + esc(value.pathText || '') + '" placeholder="' + (value.kind === 'folder' ? '/Users/you/Documents/Reading' : '/path/to/SKILL.md') + '">'; footer = button('use-path', 'Use this ' + (value.kind === 'folder' ? 'folder' : 'Skill'), 'primary');
   } else if (value.type === 'account') {
-    const details = app.state.account.status === 'demo' ? {...app.state.account,total:app.state.recordsTotal} : app.state.account;
-    title = 'Settings'; body = accountDetails(details,app.state.preferences,value); footer = app.state.account.status === 'demo' ? button('show-sign-in', 'Sign in', 'primary') : button('sync-now', 'Sync now') + button('sign-out', 'Sign out', 'subtle');
+    const details = app.state.account.status === 'local_archive' ? {...app.state.account,total:app.state.recordsTotal} : app.state.account;
+    title = 'Settings'; body = accountDetails(details,app.state.preferences,value); footer = app.state.account.status === 'local_archive' ? button('show-sign-in', 'Sign in', 'primary') : button('sync-now', 'Sync now') + button('sign-out', 'Sign out', 'subtle');
   } else if (value.type === 'host') {
     title = 'On this Mac'; body = harnessCards()+'<div class="detail-row"><label>Connection</label><p>' + (app.state.host.connected ? 'RPC connection checked' : 'Not connected') + '</p></div><div class="detail-row"><label>Pi version</label><p>' + esc(app.state.host.version || 'Not found') + '</p></div><div class="detail-row"><label>Selected model</label><p>' + esc(app.state.host.modelName || 'Unavailable') + '</p></div><p class="helper">Connection checked means Pi responds. A confirmed reply requires a successful model run. Pi replies and files remain local to this workspace.</p>';
     footer = button('discover-again', 'Check connection', 'primary', app.state.host.checking ? 'disabled' : '');
@@ -1671,15 +1670,15 @@ async function handleCapabilityAction(control) {
 
 function startSetup(existing,kind='pi') {
   sidebarLayout.dismiss();
-  app.setup = existing ? { kind:existing.kind,agentId: existing.id, name: existing.name, workspace: existing.workspace, workspaceLabel: existing.workspaceLabel, routing: existing.routing, tags: existing.tags.join(' '), instructions: existing.instructions, tools: existing.tools, modelKey: existing.provider + '/' + existing.model, quietPlanning: existing.skills.includes('Quiet planning') } : { name: 'Pi', workspace: '', workspaceLabel: '', routing: 'manual', tags: '', instructions: 'Help me turn thoughts into useful next steps. Use your tools when they help.', tools: ['read', 'write'], quietPlanning: true };
-  if(!existing){app.setup.kind=kind;if(kind!=='pi'){app.setup.name=kind==='codex'?'Codex':'Claude Code';app.setup.tools=[];app.setup.quietPlanning=false;}}
+  app.setup = existing ? { kind:existing.kind,agentId: existing.id, name: existing.name, workspace: existing.workspace, workspaceLabel: existing.workspaceLabel, routing: existing.routing, tags: existing.tags.join(' '), instructions: existing.instructions, tools: existing.tools, modelKey: existing.provider + '/' + existing.model } : { name: 'Pi', workspace: '', workspaceLabel: '', routing: 'manual', tags: '', instructions: '', tools: [] };
+  if(!existing){app.setup.kind=kind;if(kind!=='pi'){app.setup.name=kind==='codex'?'Codex':'Claude Code';}}
   app.page = 'setup'; app.modal = null; render();
 }
 async function inviteAgent(id, again = false, requestText = undefined) {
   if (app.viewRefreshing) throw new Error('The record is updating. Review it again in a moment.');
   if (app.busy) return; app.busy = true;
   const selected=app.modal?.source||record();
-  try { const result = await api('records/' + selected.id + (again ? '/again' : '/invite'), { agentId: id, receipt: crypto.randomUUID(), expectedVersion: selected.version, ...(requestText ? {text:requestText} : {}) }); app.state = result.state; app.selectedThread = result.threadId; app.revealReply = result.runId; app.modal = null; app.hideInspector = false; app.page = 'records'; app.newlyCreated = false; }
+  try { const result = await api('records/' + selected.id + (again ? '/again' : '/invite'), { agentId: id, receipt: crypto.randomUUID(), expectedVersion: selected.version, ...(requestText ? {text:requestText} : {}) }); app.state = result.state; app.selectedThread = result.threadId; app.revealReply = result.runId; app.modal = null; app.hideInspector = false; app.page = 'records'; }
   finally { app.busy = false; render(); }
 }
 async function saveReplyLanguage(replyLanguage) {
@@ -1693,7 +1692,7 @@ async function saveReplyLanguage(replyLanguage) {
   } catch(failure) {if(app.modal===modal)modal.preferenceError=failure.message;}
   finally {if(app.modal===modal){modal.preferenceSaving=false;renderModal();$('#reply-language')?.focus?.({preventScroll:true});}}
 }
-function openSettings() {if(app.state?.account?.status==='signed_in'){void openAccountWorkspace('settings',{section:'account'});return;}if(app.state?.account?.status==='demo'){app.modal={type:'account'};renderModal();}}
+function openSettings() {if(app.state?.account?.status==='signed_in'){void openAccountWorkspace('settings',{section:'account'});return;}if(app.state?.account?.status==='local_archive'){app.modal={type:'account'};renderModal();}}
 const nativeRequests = new Map();
 const macKeyboard=native&&window.webkit?.messageHandlers?.tormie?mountMacKeyboard({
  request:nativeRequest,getDesktop:()=>commonDesktop,
@@ -1821,7 +1820,6 @@ document.addEventListener('change', event => {
   if (input.id === 'capture-recipient') { app.recipient=input.value; app.captureEnvelope={recipient_agent_ids:['none','rules','mentions'].includes(input.value)?[]:[input.value],mentions:[],dispatch_mode:['none','rules','mentions'].includes(input.value)?'none':'single'}; app.mentionQuery=null; refreshRouting(); refreshMentionPicker(); }
   if (input.id === 'routing-scope') { app.setup.routing = input.value; render(); }
   if (input.id === 'model-select') app.setup.modelKey = input.value;
-  if (input.id === 'quiet-planning') app.setup.quietPlanning = input.checked;
   if (input.name === 'tool') app.setup.tools = [...document.querySelectorAll('input[name=tool]:checked')].map(el => el.value);
   if (input.id === 'thread-select') { app.selectedThread = input.value; render(); }
 });
@@ -1840,8 +1838,8 @@ document.addEventListener('submit', async event => {
   if (event.target.id !== 'agent-form') return; event.preventDefault(); if (app.busy) return; app.busy = true; render();
   try {
     const draft = app.setup;
-    if (draft.agentId) { app.state = await api('agents/' + draft.agentId, { name: draft.name, instructions: draft.instructions, routing: draft.routing, tags: draft.tags, modelKey: draft.modelKey }, 'PATCH'); app.selectedAgent = draft.agentId; app.newlyCreated = false; }
-    else { const result = await api('agents', draft); app.state = result.state; app.selectedAgent = result.agentId; app.newlyCreated = true; }
+    if (draft.agentId) { app.state = await api('agents/' + draft.agentId, { name: draft.name, instructions: draft.instructions, routing: draft.routing, tags: draft.tags, modelKey: draft.modelKey }, 'PATCH'); app.selectedAgent = draft.agentId; }
+    else { const result = await api('agents', draft); app.state = result.state; app.selectedAgent = result.agentId; }
     app.page = 'profile'; app.profileTab = 'overview'; toast(draft.agentId ? 'Setup saved for new conversations.' : draft.name+' is ready. Open a conversation when you want to chat.');
   } catch (failure) { toast(failure.message); }
   finally { app.busy = false; render(); }
@@ -1948,7 +1946,7 @@ document.addEventListener('click', async event => {
     if (action === 'review-sync') { const result = await api('records/review'); app.reviewMode = true; app.search = ''; app.searchResult = result.records; app.searchNext = null; app.modal = null; app.page = 'records'; render(); }
     if (action === 'sync-now') { const result = await api('account/sync', {}); updateState(result); }
     if (action === 'sign-out' || action === 'show-sign-in') { await sharedWorkspaceHost?.prepareBoundary();await inlineEditor.prepareClose();authGeneration++; const result = await api('account/logout', {}); app.modal = null; await adoptWorkspace(result.account); }
-    if (action === 'open-demo') { authGeneration++; const result = await api('account/demo', {}); await adoptWorkspace(result.account); }
+    if (action === 'open-local-archive') { authGeneration++; const result = await api('account/local-archive', {}); await adoptWorkspace(result.account); }
     if (action === 'adopt-workspace') { const result = await api('account/status'); await adoptWorkspace(result.account); }
     if (action === 'oauth') await signInProvider(control.dataset.provider);
     if(action==='toggle-sidebar-more'){if(app.sidebarMoreOpen)closeSidebarMore(true);else{app.sidebarMoreOpen=true;app.sidebarMoreOwner=cardOwner();render();$('#sidebar-more-menu [role="menuitem"]')?.focus({preventScroll:true});}return;}
@@ -1964,10 +1962,17 @@ document.addEventListener('click', async event => {
     if (action === 'clear-note-filter') {if(tagNavigation.state.scope){app.search='';clearTimeout(app.searchTimer);void tagNavigation.load();return;} clearRecordFilter(); render(); $('#search')?.focus(); }
     if (action === 'shared-capture') { await openAccountWorkspace('capture',{text:captureEditor.read()??app.capture});return; }
     if (action === 'share-note') {const value=findRecord(control.dataset.id);if(value)accountWorkspace().shareNote(value);return;}
-    if(action==='nav'&&control.dataset.page==='tags'){app.page='records';tagNavigation.toggle();return;}
+    if(action==='nav'&&control.dataset.page==='tags'){
+      app.page='records';
+      const collapsed=control.closest('.shell')?.dataset.sidebarState==='rail';
+      if(collapsed&&tagNavigation.state.open)render();
+      else tagNavigation.toggle();
+      sidebarLayout.revealRail();
+      return;
+    }
     if (action === 'nav' && ['conversation','account-agent'].includes(control.dataset.page)) {await openAccountWorkspace(control.dataset.page==='conversation'?'conversation':control.dataset.page==='account-agent'?'agent':'records');return;}
     if(action==='nav'&&control.dataset.page==='library'&&app.state.account?.capabilities?.unified_capabilities){await openUnifiedSettings();return;}
-    if (action === 'nav') { await sharedWorkspaceHost?.close(); if (control.dataset.page === 'records') { tagNavigation.state.open=false; clearRecordFilter(); app.hideInspector = true; } app.page = control.dataset.page; app.modal = null; app.newlyCreated = false; render(); }
+    if (action === 'nav') { await sharedWorkspaceHost?.close(); if (control.dataset.page === 'records') { tagNavigation.state.open=false; clearRecordFilter(); app.hideInspector = true; } app.page = control.dataset.page; app.modal = null; render(); }
     if(action==='open-tormie-conversation')await openAccountWorkspace('conversation',{shortcutAgent:{id:'tormie',name:'Tormie',location:'cloud'}});
     if(action==='agent-chat')await openAgentChat(control.dataset.id||app.selectedAgent);
     if(action==='connect-harness')startSetup(null,control.dataset.kind);
@@ -1985,7 +1990,6 @@ document.addEventListener('click', async event => {
     if (action === 'discover-again') { await api('discover', {}); }
     if (action === 'edit-agent') startSetup(agent(app.selectedAgent));
     if (action === 'pause-agent') { const item = agent(app.selectedAgent); app.state = await api('agents/' + item.id, { enabled: !item.enabled }, 'PATCH'); render(); }
-    if (action === 'try-record') { const result = await api('agents/' + app.selectedAgent + '/try', {}); app.state = result.state; app.selectedRecord = result.recordId; app.selectedThread = result.threadId; app.page = 'records'; app.hideInspector = false; app.newlyCreated = false; render(); }
     if (action === 'invite') { if (!app.state.agents.filter(item => item.enabled).length) { app.modal = { type: 'discover' }; } else app.modal = { type: 'invite' }; renderModal(); }
     if (action === 'invite-agent') await inviteAgent(control.dataset.id);
     if (action === 'account-memory-sources') { app.modal={type:'account-memory-sources',runId:control.dataset.runId}; renderModal(); }
@@ -2099,7 +2103,7 @@ window.addEventListener('resize',()=>{cardMenuRequest++;closeSidebarMore();if(ap
 document.addEventListener('mousedown',event=>{if(event.button===0&&event.target.closest('[data-mac-note-search]'))event.preventDefault();});
 document.addEventListener('paste',event=>{if(event.target.id==='reply'){app.mentionQuery=null;refreshMentionPicker();}});
 function openLocalNotesSearch(target){
-  if(!['demo','signed_in'].includes(app.state?.account?.status)||app.modal||target.closest('dialog,[role=dialog],[role=menu]'))return false;
+  if(!['local_archive','signed_in'].includes(app.state?.account?.status)||app.modal||target.closest('dialog,[role=dialog],[role=menu]'))return false;
   if(app.page!=='records'||target.closest('#reply,.discussion-pane'))return false;
   const focusSearch=()=>{if(usesHeaderSearch())openLocalSearch();else $('#search')?.focus();};
   if(app.quickNote)void changeWindow('expand').then(focusSearch).catch(error=>toast(error.message));else focusSearch();
@@ -2284,7 +2288,6 @@ async function adoptWorkspace(account) {
   if(!opened)throw new Error('The workspace is still opening. Reopen Tormie to retry.');
   if(app.state.account.status==='signed_in'&&!app.capture){try{const saved=await accountWorkspace().restoreWritingDraft();if(saved&&!app.capture){app.capture=saved.text||'';if(saved.envelope)app.captureEnvelope=saved.envelope;}}catch(error){toast(error.message);}}
   if(!app.capture&&app.state.reinstallDraft?.text){app.capture=app.state.reinstallDraft.text;app.captureEnvelope=app.state.reinstallDraft.envelope||app.captureEnvelope;}
-  if(initialSearch&&['signed_in','demo'].includes(app.state.account.status)){app.search=initialSearch;initialSearch='';}
   connectEvents();render();
   const readyAccount=app.state.account;
   window.webkit?.messageHandlers?.tormie?.postMessage({kind:'installationWorkspaceReady',workspaceKey:readyAccount.workspaceKey,generation:readyAccount.generation,id:crypto.randomUUID()});
