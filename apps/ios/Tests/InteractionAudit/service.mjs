@@ -190,7 +190,7 @@ const server = createServer(async (req, res) => {
         finish_reason:message.tool_calls?'tool_calls':'stop'}]}));
       return;
     }
-    if (latest?.content === 'SYNTHETIC GET-366 SHORT') {
+    if (latest?.content === 'SYNTHETIC GET-366 SHORT' || latest?.content === 'What do my notes say about “SYNTHETIC GET-366 SHORT”?') {
       const note = fixtures.find(item => item.index === 2);
       const evidence = messages.find(message => message.content?.startsWith?.('Saved Notes from the active search'));
       if (!evidence?.content.includes(note.id) || input.tools?.length) {
