@@ -17,7 +17,11 @@ extension WorkspaceDisk {
 @main @MainActor struct CaptureDeliveryTests {
   static func main() async throws {
     var checks = 0
-    func check(_ value: Bool, _ message: String) { checks += 1; if !value { fatalError(message) } }
+    func check(_ value: Bool, _ message: String) {
+      checks += 1
+      if !value { fatalError(message) }
+      if message.hasPrefix("RECEIPT-") || message.hasPrefix("LANE-") { print("PASS " + message) }
+    }
     let root = FileManager.default.temporaryDirectory.appendingPathComponent("synthetic-undo-" + UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: root) }
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
@@ -106,12 +110,129 @@ extension WorkspaceDisk {
     let slowID = UUID()
     let queue = Task { await slow.queueMediaCapture(input, owner: owner, mime: "audio/mp4", id: slowID, createdAt: "2026-11-03T00:00:00Z", timezone: "UTC", undoWindow: 5) }
     while slow.pending.isEmpty { await Task.yield() }
+    let same = Task { await slow.queueMediaCapture(input, owner: owner, mime: "audio/mp4", id: slowID,
+      createdAt: "2026-11-03T00:00:00Z", timezone: "UTC", undoWindow: 5) }
+    check(!(await slow.queueMediaCapture(input, owner: owner, mime: "audio/mp4", id: slowID,
+      createdAt: "2026-11-03T00:00:00Z", timezone: "UTC", text: "Synthetic mismatch", undoWindow: 5)),
+      "A different submission cannot borrow a pending receipt")
     try await Task.sleep(for: .milliseconds(5100))
     await slow.flush()
     check(slow.pending[0].asset == nil && !slow.pending[0].canUndo(at: .now), "A slow uncommitted journal cannot send or show a spent Undo window")
     release.signal(); await hold.value
     check(await queue.value && slow.pending[0].notBefore!.timeIntervalSinceNow > 4.8, "The full five-second window begins after durable local capture")
+    check(await same.value && slow.pending.count == 1, "Identical callbacks share one successful local commit")
     _ = await slow.undoCapture(slowID)
+    // Hold the physical write after enqueue. Both callers must see the same failed receipt.
+    let badDisk = WorkspaceDisk(cache: WorkspaceCache(root: blockedPath))
+    let bad = WorkspaceStore(cache: badDisk, chatFiles: files)
+    bad.state = CachedWorkspace(identity: owner)
+    let blocked = AsyncStream<Void>.makeStream(), unblock = DispatchSemaphore(value: 0)
+    let blocker = Task.detached { await badDisk.holdReceipt(ready: blocked.continuation, release: unblock) }
+    var gate = blocked.stream.makeAsyncIterator(); _ = await gate.next()
+    let duplicateID = UUID()
+    func submit() async -> Bool {
+      await bad.queueMediaCapture(input, owner: owner, mime: "audio/mp4", id: duplicateID,
+        createdAt: "2026-11-03T00:00:00Z", timezone: "UTC")
+    }
+    let first = Task { await submit() }
+    while bad.pending.isEmpty { await Task.yield() }
+    var duplicateResult: Bool?
+    let duplicate = Task { duplicateResult = await submit() }
+    bad.recordDraft = "Synthetic earlier draft"
+    let rejected = Task { await bad.saveRecord() }
+    while bad.pending.count < 2 { await Task.yield() }
+    bad.recordDraft = "Synthetic newer draft"
+    try await Task.sleep(for: .milliseconds(30))
+    let early = duplicateResult
+    unblock.signal(); await blocker.value; await duplicate.value
+    check(early == nil, "An in-memory duplicate cannot claim a durable receipt")
+    check(!(await first.value) && duplicateResult == false, "RECEIPT-01 Duplicate waiters share the failed receipt")
+    check(!(await rejected.value) && bad.pending.isEmpty && bad.state?.writingDraft?.text == bad.recordDraft,
+      "A failed earlier save cannot roll back later typing")
+
+    let editorDisk = WorkspaceDisk(cache: WorkspaceCache(root: root.appendingPathComponent("editor")))
+    let editor = WorkspaceStore(cache: editorDisk, chatFiles: files)
+    editor.state = CachedWorkspace(identity: owner)
+    let delayed = AsyncStream<Void>.makeStream(), resume = DispatchSemaphore(value: 0)
+    let held = Task.detached { await editorDisk.holdReceipt(ready: delayed.continuation, release: resume) }
+    var waiting = delayed.stream.makeAsyncIterator(); _ = await waiting.next()
+    editor.recordDraft = "Synthetic consumed draft"
+    let saving = Task { await editor.saveRecord() }
+    while editor.pending.isEmpty { await Task.yield() }
+    try await Task.sleep(for: .milliseconds(350))
+    let consumed = editor.state?.writingDraft == nil
+    let backgroundSave = Task { await editor.saveWritingDraft() }
+    await Task.yield()
+    resume.signal(); await held.value; _ = await backgroundSave.value
+    check(await saving.value && consumed && editor.recordDraft.isEmpty, "Autosave cannot resurrect a submitted draft")
+    let reopened = try await editorDisk.load(identity: owner)
+    check(reopened?.writingDraft == nil && reopened?.pending.items.count == 1, "RECEIPT-02 Immediate reopen sees only the original")
+
+    let writing = AsyncStream<Void>.makeStream(), finish = DispatchSemaphore(value: 0)
+    let paused = Task.detached { await editorDisk.holdReceipt(ready: writing.continuation, release: finish) }
+    var next = writing.stream.makeAsyncIterator(); _ = await next.next()
+    editor.recordDraft = "Synthetic identical words"
+    let saveAgain = Task { await editor.saveRecord() }
+    while editor.pending.count < 2 { await Task.yield() }
+    editor.recordDraft = ""
+    editor.recordDraft = "Synthetic identical words"
+    finish.signal(); await paused.value
+    check(await saveAgain.value && editor.recordDraft == "Synthetic identical words", "Retyping identical words is a new revision")
+    check(await editor.saveWritingDraft(), "The newer revision can be checkpointed")
+    check(try await editorDisk.load(identity: owner)?.writingDraft?.text == editor.recordDraft, "RECEIPT-03 The new draft survives reopen")
+
+    let lanes = WorkspaceStore(cache: WorkspaceDisk(cache: WorkspaceCache(root: root.appendingPathComponent("lanes"))), chatFiles: files)
+    lanes.serverAddress = url.absoluteString; lanes.session = store.session
+    lanes.state = CachedWorkspace(identity: owner)
+    let note = QueuedCapture(text: "Synthetic held note", createdAt: "2026-11-03T00:00:00Z")
+    lanes.state?.pending.enqueue(note)
+    let free = QueuedMessage(text: "Synthetic independent chat", sources: [], requestAI: false, createdAt: note.createdAt)
+    let dependent = QueuedMessage(text: "Synthetic dependent chat", sources: [
+      SourceReference(recordID: note.id.uuidString.lowercased(), version: 1, quote: note.text)
+    ], requestAI: false, createdAt: note.createdAt)
+    lanes.state?.pendingMessages = [free, dependent]
+    let delivery = Task { await lanes.flush() }
+    // Keep fixture barriers process-local even when multiple test binaries run together.
+    let control = URLSession(configuration: .ephemeral)
+    defer { control.invalidateAndCancel() }
+    func signal(_ path: String) async throws -> Bool {
+      let (data, _) = try await control.data(from: url.appendingPathComponent(path))
+      return try JSONDecoder().decode(Bool.self, from: data)
+    }
+    func waitFor(_ path: String) async throws {
+      for _ in 0..<300 {
+        if try await signal(path) { return }
+        try await Task.sleep(for: .milliseconds(10))
+      }
+      fatalError("Fixture did not reach " + path)
+    }
+    try await waitFor("qa-held")
+    await lanes.synchronize()
+    for _ in 0..<200 where lanes.pendingMessages.contains(where: { $0.id == free.id }) {
+      try await Task.sleep(for: .milliseconds(10))
+    }
+    let independent = lanes.pendingMessages.map(\.id) == [dependent.id] && lanes.lastSuccessfulSync != nil
+    let referencedEarly = try await signal("qa-release")
+    await delivery.value
+    check(independent && !referencedEarly, "LANE-01 A held note permits unrelated chat and pull but blocks its citation")
+    check(lanes.pending.first?.frozenBody != nil && lanes.syncDeliveryIssue != nil, "LANE-02 503 keeps the exact request for retry")
+    // A newer version arrived through another device before the old create acknowledgement.
+    var newer = note.localRecord
+    newer.version = 2
+    newer.text = "Synthetic newer version"
+    lanes.state?.records = [newer]
+    let retry = Task { await lanes.flush() }
+    try await waitFor("qa-citing")
+    let later = QueuedCapture(text: "Synthetic later note", createdAt: note.createdAt)
+    lanes.state?.pending.enqueue(later)
+    await lanes.flush()
+    let laterDelivered = lanes.pending.isEmpty
+    _ = try await signal("qa-release-chat")
+    await retry.value
+    check(lanes.records.first(where: { $0.id == newer.id })?.text == newer.text,
+      "LANE-03 A late create receipt cannot overwrite a newer synced edit")
+    check(laterDelivered, "A citation in flight does not retain the note delivery lane")
+    check(lanes.pending.isEmpty && lanes.pendingMessages.isEmpty, "The acknowledged original releases its citation")
     let other = try WorkspaceIdentity(baseURL: url, userID: UUID())
     store.state = CachedWorkspace(identity: other)
     check(!(await store.queueMediaCapture(input, owner: owner, mime: "audio/mp4", id: UUID(), createdAt: "2026-11-03T00:00:00Z", timezone: "UTC", undoWindow: 5)), "A stale recording callback cannot assign its original to a new account")

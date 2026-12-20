@@ -44,7 +44,14 @@ enum WatchRoute: Hashable, Identifiable {
     recorder.onSaved = { [weak self] capture in
       guard let self else { return }
       if self.binding?.account != capture.binding.account { self.recorder.resetReceipt() }
-      self.reload(); self.queueOriginals()
+      self.reload()
+      if self.previewCapture?.id == capture.id, let drain = self.previewTask {
+        Task {
+          await drain.value
+          if self.previewCapture?.id == capture.id { self.stopPreview() }
+          self.queueOriginals()
+        }
+      } else { self.queueOriginals() }
     }
     restore()
   }
@@ -166,6 +173,7 @@ enum WatchRoute: Hashable, Identifiable {
       })
       var slots = max(0, 2 - outstanding.count)
       for item in try journal.pending(binding: binding) where !outstanding.contains(item.id) {
+        if item.id == previewCapture?.id && previewTask != nil { continue }
         guard slots > 0 else { break }
         if Date().timeIntervalSince(lastTransfers[item.id] ?? .distantPast) < 15 { continue }
         let file = journal.audioURL(item), actual = try WatchJournal.fingerprint(file)
@@ -195,15 +203,15 @@ enum WatchRoute: Hashable, Identifiable {
     guard binding?.isValid() == true, binding?.allowsLiveText(for: capture) == true, let queue, !queue.isClosed else {
       queue?.close(); captionPhase = .paused; return
     }
-    stream(capture, queue: queue, prefix: "")
+    stream(capture, queue: queue, prefix: "", fromStart: true)
   }
   func retryPreview() {
     guard captionPhase == .paused, reachable, let active = recorder.active,
       binding?.allowsLiveText(for: active) == true, let queue = recorder.restartPreview() else { return }
     stopPreview(keepingWords: true)
-    stream(active, queue: queue, prefix: captionText)
+    stream(active, queue: queue, prefix: captionText, fromStart: false)
   }
-  private func stream(_ capture: WatchCaptureManifest, queue: LivePCMQueue, prefix: String) {
+  private func stream(_ capture: WatchCaptureManifest, queue: LivePCMQueue, prefix: String, fromStart: Bool) {
     guard binding?.isValid() == true, binding?.allowsLiveText(for: capture) == true else { queue.close(); return }
     let attempt = UUID()
     previewAttempt = attempt; previewCapture = capture; previewQueue = queue; captionPhase = .connecting
@@ -211,8 +219,8 @@ enum WatchRoute: Hashable, Identifiable {
       guard let self else { return }
       var accepted = WatchCaptionPreview(captureID: capture.id, attempt: attempt)
       @MainActor func apply(_ update: WatchCaptionUpdate?) throws {
-        guard self.previewAttempt == attempt, self.recorder.active?.id == capture.id, self.binding?.isValid() == true,
-          self.recorder.policy.phase == .recording, self.binding?.allowsLiveText(for: capture) == true else { throw CancellationError() }
+        guard self.previewAttempt == attempt, self.binding?.isValid() == true,
+          self.recorder.active?.id == capture.id || self.recorder.saved?.id == capture.id, self.binding?.allowsLiveText(for: capture) == true else { throw CancellationError() }
         guard let update, update.captureID == capture.id, update.attempt == attempt else { throw WatchCaptureError.damaged }
         try update.validate()
         if accepted.accept(captureID: update.captureID, attempt: update.attempt, sequence: update.sequence, text: update.text) {
@@ -236,6 +244,12 @@ enum WatchRoute: Hashable, Identifiable {
             let response = try await self.request(.init(kind: .audio, binding: capture.binding, captureID: capture.id,
               attempt: attempt, sequence: sequence, pcm: packet))
             try apply(response.caption)
+          } else if queue.isDrained, let saved = self.recorder.saved, saved.id == capture.id {
+            guard fromStart, !saved.wasRecovered, self.previewAttempt == attempt else { break }
+            _ = try await self.request(.init(kind: .endText, binding: capture.binding,
+              captureID: capture.id, attempt: attempt, sequence: sequence, capture: saved))
+            if self.previewAttempt == attempt { self.previewAttempt = nil }
+            return
           } else { try await Task.sleep(for: .milliseconds(50)) }
         }
         // The audio converter may close without overflowing. A finished or
@@ -275,11 +289,30 @@ enum WatchRoute: Hashable, Identifiable {
           } catch { result.resolve(.failure(error)) }
         }, errorHandler: { _ in result.resolve(.failure(WatchCaptureError.unavailable)) })
         Task {
-          try? await Task.sleep(for: .seconds(3))
+          let seconds = request.kind == .correctText ? 15 : request.kind == .endText && request.capture != nil ? 7 : 3
+          try? await Task.sleep(for: .seconds(seconds))
           result.resolve(.failure(WatchCaptureError.unavailable))
         }
       }
     } onCancel: { result.resolve(.failure(CancellationError())) }
+  }
+
+  func correct(_ item: WatchCaptureManifest, version: Int, text: String) async -> Bool {
+    guard let binding, item.displayedTextPhase(binding: binding) == .ready,
+      item.phase == .synced, item.recordVersion == version, item.transcript != text else { return false }
+    var edit = WatchRequest(kind: .correctText, binding: binding, captureID: item.id)
+    edit.expectedVersion = version
+    edit.correction = text
+    do {
+      try edit.validate()
+      let response = try await request(edit)
+      guard self.binding == binding, let receipt = response.receipt, receipt.captureID == item.id,
+        receipt.scope == .service, receipt.recordVersion == version + 1,
+        receipt.transcript == text, receipt.textPhase == .ready else { return false }
+      try journal.apply(receipt)
+      reload()
+      return true
+    } catch { return false }
   }
 
   // MARK: One phone-owned reminder authority

@@ -2,7 +2,9 @@ import faulthandler,sys
 faulthandler.enable()
 faulthandler.dump_traceback_later(10)
 print('Chat send HTTP fixture: importing modules.',file=sys.stderr,flush=True)
-import hashlib,json,uuid,time
+import hashlib,json,uuid,time,threading
+citing=threading.Event();chat_release=threading.Event()
+held=threading.Event();release=threading.Event();early_reference=threading.Event()
 from http.server import BaseHTTPRequestHandler
 from fixture_server import LoopbackHTTPServer
 print('Chat send HTTP fixture: imports ready.',file=sys.stderr,flush=True)
@@ -16,6 +18,10 @@ class Handler(BaseHTTPRequestHandler):
  def reply(self,status,value):
   b=json.dumps(value).encode();self.send_response(status);self.send_header('Content-Type','application/json');self.send_header('Content-Length',str(len(b)));self.end_headers();self.wfile.write(b)
  def do_GET(self):
+  if self.path=='/qa-citing':return self.reply(200,citing.is_set())
+  if self.path=='/qa-release-chat':chat_release.set();return self.reply(200,True)
+  if self.path=='/qa-held':return self.reply(200,held.is_set())
+  if self.path=='/qa-release':release.set();return self.reply(200,early_reference.is_set())
   if self.path==f'/api/v1/records/{EDIT_RECORD}':return self.reply(200,{'record':edit_record})
   if self.path.endswith('/qa-counts'):return self.reply(200,counts)
   if '/assets/' in self.path:
@@ -31,6 +37,12 @@ class Handler(BaseHTTPRequestHandler):
    a['url']='/api/v1/assets/'+a['id'];assets[a['id']]=a;asset_bytes[a['id']]=raw;return self.reply(200,{'asset':a})
   if route.endswith('/feedback'):counts['feedback']+=1;return self.reply(422,{'error':{'message':'Attachment feedback must not run'}})
   value=json.loads(raw)
+  if route.endswith('/records') and value.get('text')=='Synthetic held note' and not held.is_set():
+   held.set();release.wait(15);return self.reply(503,{'error':{'message':'Synthetic note unavailable'}})
+  if value.get('text')=='Synthetic dependent chat' and not release.is_set():
+   early_reference.set();return self.reply(422,{'error':{'message':'Premature citation'}})
+  if value.get('text')=='Synthetic dependent chat':
+   citing.set();chat_release.wait(15)
   if route.endswith('/voice/transcribe'):
    counts['transcriptions']+=1;time.sleep(0.4);a=assets[value['asset_id']]
    if 'fail' in a['filename']:return self.reply(502,{'error':{'message':'Explicit synthetic provider failure'}})
@@ -56,12 +68,12 @@ class Handler(BaseHTTPRequestHandler):
     return self.reply(200,dict(prior[1],run={k:v for k,v in prior[1]['run'].items() if k!='context_mode'}))
    return self.reply(200,prior[1])
   if route.endswith('/records'):
-   counts['records']+=1;r=dict(value,version=1,user_id=USER,assets=[assets[a['id']] for a in value['assets']]);records[r['id']]=r;result={'record':r}
+   counts['records']+=1;r=dict(value,version=1,user_id=USER,assets=[assets[a['id']] for a in value.get('assets',[])]);records[r['id']]=r;result={'record':r}
   elif route.endswith('/messages'):
    counts['messages']+=1;refs=[]
    for source in value['sources']:
-    r=records[source['record_id']];ref=dict(source,assets=r['assets'],kind=r['kind'],coordinate='derived_transcript' if r['meta'].get('transcript') else 'original_text')
-    if r['meta'].get('viewing_copy'):ref['viewing_asset']=assets[r['meta']['viewing_copy']['asset_id']]
+    r=records[source['record_id']];ref=dict(source,assets=r['assets'],kind=r['kind'],coordinate='derived_transcript' if r.get('meta',{}).get('transcript') else 'original_text')
+    if r.get('meta',{}).get('viewing_copy'):ref['viewing_asset']=assets[r['meta']['viewing_copy']['asset_id']]
     refs.append(ref)
    m=dict(value,role='user',created_at='2026-10-31T01:00:00Z',sources=refs,status='complete');messages[m['id']]=m;result={'message':m,'run':{'status':'not_requested'}}
   elif route.endswith('/messages/message-only'):
@@ -71,6 +83,8 @@ class Handler(BaseHTTPRequestHandler):
    result={'message':m,'run':run}
   else:return self.reply(404,{'error':{'message':'Unknown synthetic route'}})
   receipts[(route,key)]=(raw,result)
+  if value.get('text') in ('Synthetic independent chat','Synthetic dependent chat','Synthetic held note','Synthetic later note'):
+   return self.reply(200,result)
   # Simulate a lost acknowledgement after committing each durable step once.
   return self.reply(503,{'error':{'message':'Synthetic acknowledgement lost'}})
 server=LoopbackHTTPServer(('127.0.0.1',0),Handler)

@@ -129,7 +129,7 @@ public sealed class QuickCaptureViewModel : ObservableObject
     private async Task SaveAsync()
     {
         if (!OwnsDraft()) return;
-        if (string.IsNullOrWhiteSpace(Text))
+        if (string.IsNullOrWhiteSpace(Text) && !Attachments.Any(a => a.Asset.Voice != null))
         {
             StatusText = "Write something before saving.";
             return;

@@ -8,6 +8,12 @@ function entryAt(thread,index){
  return {message,index,id:alias(thread,message,index)};
 }
 const failure=()=>fault(409,'local_history_changed','This local history or its original is no longer available.');
+function atTurn(thread,run){
+ if(!run?.recordVersion||run.recordVersion===thread.recordVersion)return thread;
+ const saved=thread.priorAnchors?.[run.recordVersion];
+ if(!saved)throw failure();
+ return {...thread,...saved};
+}
 function anchor(store,thread){
  if(!thread.recordId)return [];
  const record=store.data.records.find(r=>r.id===thread.recordId);
@@ -17,6 +23,7 @@ function anchor(store,thread){
  return [{record_id:thread.recordId,version:thread.recordVersion,coordinate:thread.sourceLayer||revision.sourceLayer||'original_text',text_hash:digest(revision.text),location:record.cloud?'account':'local'}];
 }
 export function snapshotIdentity(store,thread,run){
+ thread=atTurn(thread,run);
  return {
   workspace_hash:digest(JSON.stringify([store.directory,store.data.owner?.origin,store.data.owner?.id])),
   conversation_id:thread.id,run_id:run.id,record_id:thread.recordId,version:thread.recordVersion,
@@ -26,15 +33,16 @@ export function snapshotIdentity(store,thread,run){
 }
 function sourcesFor(store,thread,entry,visited=new Set()){
  if(entry.message.status&&!['complete','completed'].includes(entry.message.status))throw failure();
- const refs=anchor(store,thread);
- if(entry.message.role==='user')return refs;
  const run=store.data.runs.find(r=>r.id===entry.message.runId&&r.threadId===thread.id);
+ const refs=anchor(store,atTurn(thread,run));
+ if(entry.message.role==='user')return refs;
  if(run?.status!=='completed'||entry.message.text!==run.text)throw failure();
  // Pi sessions retain earlier tool results. Legacy non-history receipts cannot
  // prove the inputs to a later answer. Keep those messages visible in the UI.
  // Fresh contexts retire those inputs; validate the target answer's generation.
  const priorIDs=new Set(thread.messages.slice(0,entry.index+1).map(m=>m.runId));
  for(const prior of store.data.runs.filter(r=>r.threadId===thread.id&&(r.runtimeGeneration||0)===(run.runtimeGeneration||0)&&priorIDs.has(r.id))){
+  if(prior.recordVersion!==run.recordVersion)refs.push(...anchor(store,atTurn(thread,prior)));
   if((prior.toolRequests||[]).some(req=>req.status==='completed'&&req.connectionId!=='local-conversations'))throw failure();
   for(const activity of prior.activity||[]){
    if(activity.label!=='Reading context')continue;

@@ -276,6 +276,9 @@
                   Click="OnAttachClick"
                   AutomationProperties.AutomationId="Tormie.Notes.AttachAdd"
                   AutomationProperties.Name="Attach a file" />
+              <Button Content="Record voice" Click="OnVoiceClick"
+                  Style="{StaticResource TormieQuietButton}"
+                  AutomationProperties.AutomationId="Tormie.Notes.Voice" />
             </StackPanel>
             <ListView
                 x:Name="AttachmentList"

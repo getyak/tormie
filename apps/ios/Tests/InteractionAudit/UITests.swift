@@ -79,18 +79,73 @@ import XCTest
     return element
   }
 
+  func testNoteViewOptions() {
+    launch()
+    let notes = pageButton("Records")
+    let voice = app.buttons["notes-type-voice"]
+    let oldest = app.buttons["notes-sort-oldest"]
+    tapAndWait(notes, for: voice)
+    XCTAssertTrue(oldest.isHittable)
+    snapshot("notes-options")
+    let clearType = app.buttons["record-type-clear"]
+    tapAndWait(voice, for: clearType)
+    XCTAssertTrue(firstCard.waitForNonExistence(timeout: 8))
+    snapshot("notes-voice")
+    tapAndWait(clearType, for: firstCard)
+    let entry = app.buttons["workspace-calendar"]
+    tapAndWait(app.buttons["workspace-menu"], for: entry)
+    let today = app.buttons["calendar-today"]
+    tapAndWait(entry, for: today)
+    let clearDay = app.buttons["record-day-clear"]
+    tapAndWait(today, for: clearDay)
+    XCTAssertTrue(firstCard.waitForExistence(timeout: 8))
+    let line = firstCard.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "SYNTHETIC walk")).firstMatch
+    XCTAssertTrue(line.waitForExistence(timeout: 8))
+    line.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 20, dy: 9)).tap()
+    let clearTag = app.buttons["record-tag-clear"]
+    XCTAssertTrue(clearTag.waitForExistence(timeout: 8))
+    tapAndWait(notes, for: voice)
+    tapAndWait(voice, for: clearType)
+    XCTAssertTrue(app.staticTexts["record-tag-empty"].waitForExistence(timeout: 8))
+    XCTAssertTrue(clearDay.isHittable && clearTag.isHittable)
+    snapshot("notes-empty")
+    tapAndWait(clearType, for: firstCard)
+    tapAndWait(notes, for: oldest)
+    let resetSort = app.buttons["record-sort-reset"]
+    tapAndWait(oldest, for: resetSort)
+    XCTAssertTrue(firstCard.waitForExistence(timeout: 8))
+    snapshot("notes-oldest")
+    tapAndWait(app.buttons["record-filters-clear"], for: clearTag, toAppear: false)
+    XCTAssertFalse(clearDay.exists)
+    XCTAssertTrue(resetSort.isHittable)
+    tapAndWait(resetSort, for: resetSort, toAppear: false)
+    XCTAssertTrue(firstCard.waitForExistence(timeout: 8))
+  }
+
   func testNoteCalendar() {
     launch()
-    func openCalendar() {
+    func openCalendar(drag: Bool = false) {
       let entry = app.buttons["workspace-calendar"]
       tapAndWait(app.buttons["workspace-menu"], for: entry)
-      entry.tap()
+      if drag {
+        snapshot("note-week")
+        // swipeUp() on a 44 pt button only travels ~32 pt, inside the sheet's snap-back range.
+        let start = entry.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        start.press(forDuration: 0.08, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -310)))
+      } else { entry.tap() }
       XCTAssertTrue(app.staticTexts["calendar-summary"].waitForExistence(timeout: 8))
     }
-    openCalendar()
+    openCalendar(drag: true)
     XCTAssertTrue(app.buttons["calendar-day-1"].isHittable)
     XCTAssertTrue(app.buttons["calendar-day-28"].isHittable)
     snapshot("note-calendar")
+    let title = app.buttons["workspace-calendar"]
+    let handle = title.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+    handle.press(forDuration: 0.08, thenDragTo: handle.withOffset(CGVector(dx: 0, dy: 290)))
+    XCTAssertTrue(app.staticTexts["calendar-summary"].waitForNonExistence(timeout: 5))
+    XCTAssertTrue(title.isHittable)
+    title.tap()
+    XCTAssertTrue(app.staticTexts["calendar-summary"].waitForExistence(timeout: 5))
     app.buttons["calendar-previous"].tap()
     XCTAssertTrue(app.staticTexts["calendar-summary"].waitForExistence(timeout: 8))
     app.buttons["calendar-today"].tap()
@@ -99,6 +154,27 @@ import XCTest
     XCTAssertTrue(firstCard.waitForExistence(timeout: 8))
     XCTAssertGreaterThanOrEqual(clear.frame.minY, app.buttons["workspace-menu"].frame.maxY - 1)
     snapshot("note-day")
+    if config["calendar"] as? Bool == true {
+      let removeTag = app.buttons["record-tag-clear"]
+      func tapInlineTag() {
+        let line = firstCard.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "SYNTHETIC walk")).firstMatch
+        XCTAssertTrue(line.waitForExistence(timeout: 8))
+        line.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 20, dy: 9)).tap()
+      }
+      tapInlineTag()
+      XCTAssertTrue(removeTag.waitForExistence(timeout: 8))
+      XCTAssertTrue(clear.isHittable)
+      XCTAssertTrue(firstCard.waitForExistence(timeout: 8))
+      snapshot("note-combined")
+      removeTag.tap()
+      XCTAssertTrue(removeTag.waitForNonExistence(timeout: 5))
+      XCTAssertTrue(clear.isHittable)
+      tapInlineTag()
+      XCTAssertTrue(removeTag.waitForExistence(timeout: 8))
+      tapInlineTag()
+      XCTAssertTrue(removeTag.waitForNonExistence(timeout: 5))
+      XCTAssertTrue(clear.isHittable)
+    }
     openCalendar()
     let selected = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'calendar-day-' AND selected == true")).firstMatch
     XCTAssertTrue(selected.waitForExistence(timeout: 5))
@@ -106,6 +182,15 @@ import XCTest
     selected.tap()
     XCTAssertTrue(clear.waitForNonExistence(timeout: 5))
     XCTAssertTrue(firstCard.waitForExistence(timeout: 8))
+
+    let entry = app.buttons["workspace-calendar"]
+    tapAndWait(app.buttons["workspace-menu"], for: entry)
+    let preview = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'calendar-day-'"))
+    XCTAssertEqual(preview.count, 7 - app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'calendar-adjacent-'")).count)
+    preview.firstMatch.tap()
+    XCTAssertTrue(clear.waitForExistence(timeout: 8))
+    clear.tap()
+    XCTAssertTrue(clear.waitForNonExistence(timeout: 5))
 
     launch(reduced: true, dark: true, accessibility: true, requireFirstFixture: false)
     openCalendar()
@@ -531,12 +616,12 @@ import XCTest
       withVelocity: XCUIGestureVelocity(rawValue: short ? 30 : 300),
       thenHoldForDuration: short ? 0.5 : 0.2)
   }
-  func revealFirstReference() {
+  func revealInsight() {
     firstCard.coordinate(withNormalizedOffset: CGVector(dx: 0.15, dy: 0.4))
       .press(forDuration: 0.05,
         thenDragTo: firstCard.coordinate(withNormalizedOffset: CGVector(dx: 0.50, dy: 0.4)),
         withVelocity: .slow, thenHoldForDuration: 0.2)
-    XCTAssertTrue(app.buttons["record-reference-" + firstID].waitForExistence(timeout: 5))
+    XCTAssertTrue(app.buttons["record-insight-" + firstID].waitForExistence(timeout: 5))
     waitPage("Records", target: firstCard)
   }
   func currentRunEvents() throws -> [[String: Any]] {
@@ -716,7 +801,7 @@ import XCTest
     waitPage("Records", target: firstCard)
     pageFromRecordGutter(short: true)
     waitPage("Records", target: firstCard)
-    revealFirstReference()
+    revealInsight()
     snapshot("baseline-row-action")
     firstCard.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.3)).tap()
     waitPage("Records", target: firstCard)
@@ -970,7 +1055,7 @@ import XCTest
         thenDragTo: firstCard.coordinate(withNormalizedOffset: CGVector(dx: 0.69, dy: 0.4)),
         withVelocity: XCUIGestureVelocity(rawValue: 30), thenHoldForDuration: 0.6)
     waitPage("Records", target: firstCard)
-    XCTAssertFalse(app.buttons["record-reference-" + firstID].isHittable)
+    XCTAssertFalse(app.buttons["record-insight-" + firstID].isHittable)
     XCTAssertTrue(try referenceSelections().isEmpty, "A short canceled drag must not select a reference")
     snapshot("baseline-canceled-reveal")
     pageFromRecordCard()
@@ -1099,12 +1184,12 @@ import XCTest
     XCTAssertFalse(app.buttons["Remove unsent reference"].exists)
     records()
     waitPage("Records", target: firstCard)
-    revealFirstReference()
+    revealInsight()
     // Reverse the partial leading reveal over the card body, not its action.
     let y = firstCard.frame.midY / app.frame.height
     drag(from: CGVector(dx: 0.8, dy: y), to: CGVector(dx: 0.3, dy: y))
     waitPage("Records", target: firstCard)
-    XCTAssertFalse(app.buttons["record-reference-" + firstID].isHittable)
+    XCTAssertFalse(app.buttons["record-insight-" + firstID].isHittable)
     XCTAssertTrue(try referenceSelections().isEmpty, "Reversing a partial reveal must close it without selection")
     pageFromRecordCard()
     waitPage("Conversation", target: app.textFields["Message Tormie"])
@@ -1633,7 +1718,7 @@ import XCTest
     let started = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label BEGINSWITH 'Pause'"), object: play)
     XCTAssertEqual(XCTWaiter.wait(for: [started], timeout: 12), .completed)
     XCTAssertEqual(app.staticTexts["qa-shared-page"].label, "Records", "Waveform dragging must win over card paging")
-    XCTAssertFalse(app.buttons["Reference"].exists, "Waveform seeking cannot reveal the native record action")
+    XCTAssertFalse(app.buttons["Insight"].exists, "Waveform seeking cannot reveal the native record action")
     let commits = try sharedVoiceEvents().filter { $0["event"] as? String == "waveform-commit" }
     XCTAssertEqual(commits.count, 1)
     XCTAssertEqual((commits.first?["seconds"] as? NSNumber)?.doubleValue ?? -1, 7.8, accuracy: 1.0)
@@ -2204,23 +2289,26 @@ import XCTest
     wait(for: [readback], timeout: 5)
   }
 
-  func test28PartialNativeReferenceStaysUnsent() async throws {
+  func test28PartialInsightAndOpeningChatStayUnsent() async throws {
     launch(requireFirstFixture: false)
     try revealExactReferenceCard("partial-reference")
     let before = try await referenceStatus()
-    revealFirstReference()
+    revealInsight()
     XCTAssertTrue(try referenceSelections().isEmpty, "Partial reveal alone cannot select or send")
     try await assertNoReferenceDispatch(since: before)
     snapshot("reference-partial-native-action")
-    app.buttons["record-reference-" + firstID].tap()
-    waitPage("Conversation", target: app.textFields["Message Tormie"])
-    let selections = try referenceSelections()
-    XCTAssertEqual(selections.count, 1)
-    XCTAssertEqual(selections.first?["id"] as? String, firstID)
-    try assertExactUnsentSource(before)
+    firstCard.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: 0.3)).tap()
+    app.buttons["record-replies-" + firstID].tap()
+    XCTAssertTrue(app.buttons["discussion-source"].waitForExistence(timeout: 6))
+    XCTAssertFalse(app.navigationBars["Replies"].exists)
+    XCTAssertTrue(app.textFields["discussion-draft"].exists)
     try await assertNoReferenceDispatch(since: before)
-    snapshot("reference-partial-selected-unsent")
-    app.buttons["Remove unsent reference"].tap()
+    snapshot("note-discussion-reference")
+  }
+
+  func referenceFirstNoteInMain() {
+    app.buttons["record-more-" + firstID].tap()
+    app.buttons["Reference in conversation"].tap()
   }
 
   func revealExactReferenceCard(_ prefix: String) throws {
@@ -2293,7 +2381,29 @@ import XCTest
     snapshot("\(prefix)-target-visible")
   }
 
-  func test29FullNativeReferenceOncePreservesDraft() async throws {
+  func test29FullInsightStaysInNotes() async throws {
+    launch(requireFirstFixture: false)
+    try revealExactReferenceCard("insight")
+    let before = try await referenceStatus()
+    let count = try XCTUnwrap(before["runs"] as? Int)
+    firstCard.coordinate(withNormalizedOffset: CGVector(dx: 0.08, dy: 0.4))
+      .press(forDuration: 0.05, thenDragTo: firstCard.coordinate(withNormalizedOffset: CGVector(dx: 0.97, dy: 0.4)),
+        withVelocity: .slow, thenHoldForDuration: 0.2)
+    waitPage("Records", target: firstCard)
+    var after = try await referenceStatus()
+    let deadline = Date().addingTimeInterval(10)
+    while after["runs"] as? Int == count && Date() < deadline {
+      try await Task.sleep(for: .milliseconds(100))
+      after = try await referenceStatus()
+    }
+    XCTAssertEqual(after["runs"] as? Int, count + 1)
+    XCTAssertTrue(try referenceSelections().isEmpty)
+    app.buttons["record-replies-" + firstID].tap()
+    XCTAssertTrue(app.buttons["discussion-source"].waitForExistence(timeout: 6))
+    try await assertNoReferenceDispatch(since: after)
+  }
+
+  func test29MainReferenceOncePreservesDraft() async throws {
     launch(requireFirstFixture: false); conversation()
     let input = app.textFields["Message Tormie"]
     if app.buttons["Remove unsent reference"].exists { app.buttons["Remove unsent reference"].tap() }
@@ -2306,15 +2416,12 @@ import XCTest
     let before = try await referenceStatus()
     let initialSelections = try referenceSelections().count
     for attempt in 1...2 {
-      firstCard.coordinate(withNormalizedOffset: CGVector(dx: 0.08, dy: 0.4))
-        .press(forDuration: 0.05,
-          thenDragTo: firstCard.coordinate(withNormalizedOffset: CGVector(dx: 0.97, dy: 0.4)),
-          withVelocity: .slow, thenHoldForDuration: 0.2)
+      referenceFirstNoteInMain()
       waitPage("Conversation", target: input)
       XCTAssertEqual(input.value as? String, draft, "Reference must preserve the typed draft")
       let selections = try referenceSelections()
       XCTAssertEqual(selections.count, initialSelections + attempt,
-        "Each native full swipe must invoke Reference exactly once")
+        "Each explicit Main reference must select exactly once")
       XCTAssertEqual(selections.last?["id"] as? String, firstID)
       let source = try XCTUnwrap(before["source"] as? [String: Any])
       XCTAssertEqual(selections.last?["version"] as? Int, source["version"] as? Int)
@@ -2381,6 +2488,7 @@ import XCTest
     let replyBadge = app.buttons["record-replies-" + firstID]
     XCTAssertTrue(replyBadge.waitForExistence(timeout: 10))
     replyBadge.tap()
+    tapAndWait(app.buttons["discussion-replies"], for: app.navigationBars["Replies"])
     XCTAssertTrue(app.navigationBars["Replies"].waitForExistence(timeout: 6))
     XCTAssertTrue(reply.waitForExistence(timeout: 8))
     snapshot("read-reply-from-original-card")
@@ -2434,7 +2542,7 @@ import XCTest
     snapshot("product22-restored-reading-position")
   }
 
-  func testProduct23SwipedReferenceUsesGrantedTodayAndSpaceContext() async throws {
+  func testProduct23MainReferenceUsesGrantedTodayAndSpaceContext() async throws {
     let todayStart = Calendar.current.startOfDay(for: Date())
     control("product23-reference", ["today_start_ms": Int64(todayStart.timeIntervalSince1970 * 1_000)])
     launch(requireFirstFixture: false)
@@ -2448,10 +2556,7 @@ import XCTest
     records(requireFirstFixture: false)
     try revealExactReferenceCard("product23-reference")
     let before = try await referenceStatus()
-    firstCard.coordinate(withNormalizedOffset: CGVector(dx: 0.08, dy: 0.4))
-      .press(forDuration: 0.05,
-        thenDragTo: firstCard.coordinate(withNormalizedOffset: CGVector(dx: 0.97, dy: 0.4)),
-        withVelocity: .slow, thenHoldForDuration: 0.2)
+    referenceFirstNoteInMain()
     waitPage("Conversation", target: input)
     XCTAssertEqual(input.value as? String, prompt)
     try assertExactUnsentSource(before)
@@ -3037,8 +3142,7 @@ import XCTest
     let recordList = app.descendants(matching: .any)["workspace-records"].firstMatch
     records(requireFirstFixture: false); waitPage("Records", target: recordList)
     try revealExactReferenceCard("emoji-reference")
-    revealFirstReference()
-    app.buttons["record-reference-" + firstID].tap()
+    referenceFirstNoteInMain()
     waitPage("Conversation", target: input)
     let target = app.descendants(matching: .any).matching(identifier: "chat-message-" + id).firstMatch
     showReplyActions(target); target.press(forDuration: 0.65)

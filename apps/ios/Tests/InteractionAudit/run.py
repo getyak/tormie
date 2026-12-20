@@ -476,8 +476,8 @@ def run(args):
     if config_path.exists(): config_path.rename(root / f'synthetic-config-before-{args.phase}-{time.time_ns()}.json')
     focused_fixture = len(only) == 1 and only[0] in {
         PRODUCT04_TEST, 'testPRODUCT05CaptureRetriesAreIdempotent', 'testPRODUCT07OfflineLocalSharing',
-        'testNoteCalendar', 'testProduct22CitationsReturnToSameReadingPosition',
-        'testProduct23SwipedReferenceUsesGrantedTodayAndSpaceContext',
+        'testNoteCalendar', 'testNoteViewOptions', 'testProduct22CitationsReturnToSameReadingPosition',
+        'testProduct23MainReferenceUsesGrantedTodayAndSpaceContext',
         'testProduct24ReviewsEditsAndSavesOneNote',
     }
     if only and set(only) <= {'test54RecordingReviewEditsAndDiscardsTheLocalDraft', 'test55RecordingReviewFinishesWhileEditing'}:
@@ -491,6 +491,7 @@ def run(args):
         server = subprocess.Popen(
             ['node', str(HERE / 'service.mjs'), str(REPO), str(root)], cwd=REPO,
             env={**os.environ, 'TORMIE_FFMPEG_PATH': ffmpeg, 'TORMIE_QA_PRODUCT04': '1' if product04 else '0',
+                 'TORMIE_QA_CALENDAR': '1' if only in (['testNoteCalendar'], ['testNoteViewOptions']) else '0',
                  'TORMIE_QA_SEED_RECORDS': '24' if focused_fixture else '5000'},
             stdout=server_log, stderr=subprocess.STDOUT,
         )

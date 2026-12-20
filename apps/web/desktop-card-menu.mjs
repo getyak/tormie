@@ -16,10 +16,10 @@ export function countWords(text){
  }
  return words.trim().split(/\s+/u).filter(Boolean).length;
 }
-const groups=record=>[
+const groups=(record,canFloat)=>[
  [['share','Share','share'],['edit','Edit','edit']],
  record.discussionEntry ? [['discuss','Discuss','reply'],...(record.legacyReference?[['reference','Reference in conversation','conversation']]:[])] : [['reference','Reference in conversation','reply'],['ask','Ask an Agent','agents']],
- [['open-window','Open in new window','window'],['pin',record.pinned?'Unpin':'Pin','pin'],['floating','Floating window','floating']],
+ [['open-window','Open in new window','window'],['pin',record.pinned?'Unpin':'Pin','pin'],...(canFloat?[['floating','Floating window','floating']]:[])],
  [['related','Related notes','search'],['annotate','Add annotation','annotation'],['copy-link','Copy link','link']],
  [['more','More','more']],
  [['delete','Delete','trash']],
@@ -27,7 +27,7 @@ const groups=record=>[
 const more=[['original','Original and versions','records'],['agenda','Schedule','calendar'],['reminder','Remind me','bell'],['copy-text','Copy text','copy'],['export-markdown','Export Markdown','file']];
 
 /** A transient source-bound menu, separate from the page's mounted editors. */
-export function createCardMenu({getIdentity,onAction,icon=()=>'',unavailable=()=>null}){
+export function createCardMenu({getIdentity,onAction,icon=()=>'',canFloat=true,unavailable=()=>null}){
  let scrollAnchors=new Map();
  let main=null,sub=null,anchor=null,owner=null,record=null,timer=null,moreButton=null,resolveAnchor=null,wordCountFrame=0;
  const stamp=value=>typeof value==='string'?value:JSON.stringify(value??null);
@@ -107,7 +107,7 @@ export function createCardMenu({getIdentity,onAction,icon=()=>'',unavailable=()=
  function open({anchor:entrance,record:value,resolveAnchor:resolve}){
   if(main&&anchor===entrance)return close({focus:true});close();if(!entrance?.isConnected||!value)return;
   anchor=entrance;resolveAnchor=resolve;owner=stamp(getIdentity());record=structuredClone(value);main=document.createElement('div');main.className='card-menu';main.dataset.recordId=record.id;main.dataset.version=record.version;main.role='menu';main.hidden=true;main.setAttribute('aria-label','Note actions');main.addEventListener('keydown',keydown);
-  for(const [index,group]of groups(record).entries()){if(index){const divider=document.createElement('div');divider.role='separator';main.append(divider);}main.append(...group.map(item));}
+  for(const [index,group]of groups(record,canFloat).entries()){if(index){const divider=document.createElement('div');divider.role='separator';main.append(divider);}main.append(...group.map(item));}
   const meta=document.createElement('footer'),count=document.createElement('span');
   meta.className='card-menu-meta';
   const text = String(record.text || ''), version = 'Version ' + record.version;

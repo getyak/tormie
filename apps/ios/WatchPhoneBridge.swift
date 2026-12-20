@@ -17,6 +17,7 @@ import WatchConnectivity
   @ObservationIgnored private var draining = false
   @ObservationIgnored private var drainAgain = false
   @ObservationIgnored private var caption: WatchPhoneCaption?
+  @ObservationIgnored private var completedCaption: (capture: WatchCaptureManifest, text: String)?
   @ObservationIgnored private let captionClientID = UUID()
   @ObservationIgnored private var captionAttempt = 0
   @ObservationIgnored private var relayOrder = WatchRelayOrder()
@@ -37,13 +38,13 @@ import WatchConnectivity
       self.refreshConnection()
     }
     let changed = self.context != context
-    if changed { stopCaption(); error = nil; notice = nil; pendingCount = 0; retryCount = 0; sentReceipts = [:] }
+    if changed { completedCaption = nil; stopCaption(); error = nil; notice = nil; pendingCount = 0; retryCount = 0; sentReceipts = [:] }
     self.context = context
     refreshConnection()
     if changed { Task { await resume() } }
   }
   func refreshConnection() {
-    if store?.canUseLiveCaptions != true { stopCaption() }
+    if store?.canUseLiveCaptions != true { completedCaption = nil; stopCaption() }
     guard WCSession.isSupported() else { connected = false; connectionState = .unsupported; return }
     let session = WCSession.default
     let signedIn = context.map(accepts) ?? false
@@ -70,6 +71,7 @@ import WatchConnectivity
   }
   func invalidate() {
     store?.onVoiceProcessingPermissionChange = nil
+    completedCaption = nil
     context = nil; store = nil; connected = false; connectionState = .signedOut; pendingCount = 0
     stopCaption(); retry?.cancel(); retry = nil; notice = nil
     do { try inbox.deactivate(); publish(nil) }
@@ -123,13 +125,24 @@ import WatchConnectivity
           guard measured.isFinite, measured > 0, measured <= 305,
             abs(measured - item.capture.duration) < 2 || item.capture.wasRecovered else { throw WatchCaptureError.damaged }
           let journal = try SystemCaptureJournal.live()
+          var final: String?
+          if let completedCaption, completedCaption.capture.id == item.id,
+            completedCaption.capture.binding == item.capture.binding,
+            completedCaption.capture.sha256 == item.capture.sha256,
+            completedCaption.capture.bytes == item.capture.bytes,
+            !item.capture.wasRecovered, store.canUseLiveCaptions,
+            try inbox.allowsText(for: item.capture, context: expected) {
+            final = completedCaption.text
+          }
+          let voice = final.map { SystemVoiceCapture(duration: measured, onDeviceText: $0, transcribe: false, streamFinal: true) }
           _ = try await Task.detached(priority: .utility) {
-            try journal.stage(id: item.id, context: expected, text: "", channel: "watch",
+            try journal.stage(id: item.id, context: expected, text: voice?.onDeviceText ?? "", channel: "watch",
               files: [.init(url: file, filename: item.id.uuidString.lowercased() + ".m4a", mime: "audio/mp4")],
-              capturedAt: item.capture.createdAt, timezone: item.capture.timezone)
+              capturedAt: item.capture.createdAt, timezone: item.capture.timezone, voice: voice)
           }.value
           guard accepts(expected) else { return }
           try inbox.markStaged(id: item.id, context: expected)
+          if completedCaption?.capture.id == item.id { completedCaption = nil }
           sendReceipt(item, context: expected)
         }
       }
@@ -273,7 +286,40 @@ import WatchConnectivity
         if caption.buffer.overflowed { throw WatchCaptureError.unavailable }
       case .endText:
         relayOrder.end(request)
-        if caption?.gate.capture.id == request.captureID && caption?.gate.attempt == request.attempt { stopCaption() }
+        if let relay = caption, relay.gate.capture.id == request.captureID, relay.gate.attempt == request.attempt {
+          if let saved = relay.gate.completed(request, current: binding), store?.canUseLiveCaptions == true,
+            try inbox.allowsText(for: saved, context: expected),
+            let words = await relay.session.finishTranscript(), caption === relay, accepts(expected),
+            store?.canUseLiveCaptions == true, try inbox.allowsText(for: saved, context: expected) {
+            completedCaption = (saved, words)
+          }
+          if caption === relay { stopCaption() }
+        }
+      case .correctText:
+        guard let id = request.captureID, let version = request.expectedVersion, let text = request.correction,
+          let client = store?.client,
+          let item = try inbox.originals(context: expected).first(where: { $0.id == id }),
+          item.phase == .synced, item.textPhase == .ready, !item.capture.wasRecovered,
+          item.capture.binding.generation == expected.generation else { throw WatchCaptureError.conflict }
+        let original = try await client.record(id.uuidString.lowercased()).record
+        guard accepts(expected), original.id == id.uuidString.lowercased(), original.bodyIsDerivedTranscript,
+          original.assets?.contains(where: { $0.sha256 == item.capture.sha256 && $0.sizeBytes == item.capture.bytes }) == true
+        else { throw WatchCaptureError.conflict }
+        // A truncated Watch preview must never replace the full transcript.
+        let saved: ServiceRecord
+        if original.version == version + 1, original.text == text, original.meta?.transcript?.edited == true {
+          saved = original
+        } else {
+          guard original.version == version, item.version == version, original.text == item.transcript,
+            original.text != text else { throw WatchCaptureError.conflict }
+          saved = try await client.edit(original, text: text, idempotency: request.id).record
+        }
+        guard accepts(expected), saved.id == original.id, saved.version == version + 1,
+          saved.bodyIsDerivedTranscript, saved.text == text else { throw WatchCaptureError.conflict }
+        try inbox.setText(id: id, context: expected, phase: .ready, text: text, version: saved.version)
+        reply.receipt = try inbox.receipt(id: id, context: expected)
+        sendReceipt(item, context: expected)
+        Task { if accepts(expected) { await store?.refresh() } }
       case .review, .snooze, .reviewed:
         reply.reminder = try await handleReminder(request, expected: expected)
       }

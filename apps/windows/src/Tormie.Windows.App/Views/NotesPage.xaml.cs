@@ -19,6 +19,7 @@ public sealed partial class NotesPage : Page, IWorkspacePage
     private readonly IWorkspaceController _controller;
     private readonly IntPtr _ownerHandle;
     private bool _ready;
+    private bool _recording;
     private bool _syncingEditor;
     private bool _narrow;
     private bool _showingDetail;
@@ -222,6 +223,30 @@ public sealed partial class NotesPage : Page, IWorkspacePage
         }
 
         _viewModel.ToggleSortCommand.Execute(null);
+    }
+
+    private async void OnVoiceClick(object sender, RoutedEventArgs e)
+    {
+        if (_recording || !_viewModel.CanChangeNote || _viewModel.IsComposing) return;
+        if (_viewModel.SelectedNote != null || _viewModel.EditorText.Length != 0 || _viewModel.Attachments.Count != 0)
+        {
+            _viewModel.StatusText = "Start a new note to record voice.";
+            return;
+        }
+        var generation = _viewModel.EditorGeneration;
+        _recording = true;
+        try
+        {
+            var asset = await VoiceCaptureDialog.RecordAsync(RootGrid, _controller);
+            if (asset == null || generation != _viewModel.EditorGeneration || !_viewModel.CanChangeNote) return;
+            await _viewModel.AddAttachmentAsync(asset);
+            _viewModel.EditorText = asset.Voice?.FinalText ?? "";
+            _viewModel.NotifyEditorChanged();
+            await _viewModel.SaveDraftAsync();
+            Editor.Focus(FocusState.Programmatic);
+        }
+        catch (Exception) { _viewModel.StatusText = "Check microphone access and live text permission, or try Audio only."; }
+        finally { _recording = false; }
     }
 
     private void OnEditorTextChanged(object sender, TextChangedEventArgs e)

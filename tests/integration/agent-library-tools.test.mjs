@@ -14,7 +14,7 @@ import { runKnowledgeCli } from '../fixtures/cli-before-rust/knowledge.mjs';
 import { RunTools } from '../../server/run-tools.mjs';
 import { LIBRARY_CONNECTION_ID } from '../../packages/knowledge/library-tools.mjs';
 import { randomUUID } from 'node:crypto';
-import { libraryAgentFetch, quietHarbour as example } from '../fixtures/library-agent.mjs';
+import { libraryAgentFetch, organizerResponse, quietHarbour as example } from '../fixtures/library-agent.mjs';
 
 const reflection = '但世界似乎需要更多独立作品。';
 
@@ -67,7 +67,7 @@ test('Library classification follows the Agent result after account enrollment',
       evidence_kind: 'direct_experience', summary: example, quote: example,
       fields: { title: 'The Quiet Harbour' }, date: 'Tonight'
     }] : [];
-    return Response.json({ choices: [{ finish_reason: 'stop', message: { content: JSON.stringify({ entries }) } }] });
+    return organizerResponse({entries});
   };
   const { app, account, connect } = await fixture(t, { provider });
   const owner = connect(account);
@@ -214,7 +214,7 @@ test('Library history is shared across eligible Agents and stops replaying throu
   await owner.request('/library/settings',{method:'PATCH',body:{agent_read_enabled:true}});
   await owner.request('/library/captures',{method:'POST',body:{text:example},key:'history-capture'});
   await app.library.processNext();
-  const result = app.library.recall(user,{question:'What films have I watched?'},{includeOriginals:false});
+  const result = app.library.recall(user,{question:'What films have I watched?',entry_types:['film.watch']},{includeOriginals:false});
   assert.ok(result.evidence.length);
   const evidence = app.runs.conversationTools.evidence;
   const save = (text, input) => {

@@ -261,6 +261,11 @@
 #mac-shortcut-capture :is(.capture-editor > textarea,.capture-live .vditor-reset) { color: var(--quick-ink); }
 #mac-shortcut-capture [data-capture-media]:has(.capture-audio-draft) { max-height: calc(100dvh - 118px); }
 #mac-shortcut-capture .capture-media-originals:has(.capture-audio-draft) { margin: 4px 0; }
-#mac-shortcut-capture .capture-audio-draft .capture-media-transcript { max-height: 3.1em; }
+#mac-shortcut-capture .capture:has([data-dictation],.capture-live-words[data-saving]) .capture-speech-words {
+  height: auto;
+  min-height: 2lh;
+  max-height: clamp(2lh, 100dvh - 210px, 12lh);
+}
+#mac-shortcut-capture .capture-audio-draft .capture-media-transcript { max-height: clamp(2lh, 100dvh - 230px, 10lh); }
 #mac-shortcut-capture:has(.capture-voice-slot[data-active]) .capture-media-tools { flex-wrap: nowrap; }
 #mac-shortcut-capture .capture-recording-panel button:focus-visible { outline-offset: -3px; }

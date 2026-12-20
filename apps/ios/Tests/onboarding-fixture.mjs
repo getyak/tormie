@@ -1,3 +1,5 @@
+import {randomUUID} from 'node:crypto';
+import {grantSyntheticProcessing} from '../../../tests/helpers/privacy.mjs';
 import {createServer} from 'node:http';
 import {writeFileSync,mkdtempSync,rmSync} from 'node:fs';
 import {join} from 'node:path';
@@ -24,9 +26,21 @@ const remote=createServer(async(req,res)=>{
 });
 await new Promise(resolve=>remote.listen(0,'127.0.0.1',resolve));
 const remoteURL=`http://127.0.0.1:${remote.address().port}/mcp`;
-const app=createApplication({config:{...configuration({TORMIE_DATA_DIR:directory,TORMIE_AI_PROVIDER:'none'}),connections:{timeout_ms:2000,test_network:{allow_loopback:true}}}});
+const discussionTest=process.argv.includes('--discussion');
+const app=createApplication({startBackgroundWork:false,fetchImpl:async(url,options)=>new URL(url).hostname==='127.0.0.1'?fetch(url,options):Response.json({choices:[{
+ message:{content:JSON.stringify({decision:'send',text:'Synthetic note connection.',sources:[1]})},finish_reason:'stop'
+}]}),config:{...configuration({TORMIE_DATA_DIR:directory,...(discussionTest?{DEEPSEEK_API_KEY:'synthetic'}:{TORMIE_AI_PROVIDER:'none'})}),connections:{timeout_ms:2000,test_network:{allow_loopback:true}}}});
 app.store.createUser('native@synthetic.invalid','synthetic-only-pass');
-const server=createServer((req,res)=>{
+const server=createServer(async(req,res)=>{
+ if(discussionTest&&req.url==='/api/v1/__fixture_discussion'){
+  const {user_id:user}=app.store.authenticate(String(req.headers.authorization||'').replace(/^Bearer /,''));
+  grantSyntheticProcessing(app,user);
+  const note=app.store.createRecord(user,{text:'Synthetic note for discussion',task_capture:'new'},randomUUID(),{interactive:true});
+  app.tasks.tick();
+  while(app.store.db.prepare("SELECT 1 FROM runs WHERE user_id=? AND status IN ('pending','running')").get(user))
+   await new Promise(done=>setTimeout(done,10));
+  res.writeHead(200,{'Content-Type':'application/json'}).end(JSON.stringify({record_id:note.id}));return;
+ }
  if(['/api/v1/__fixture_register_host','/api/v1/__fixture_advance_host_catalog'].includes(req.url)){
   const session=app.store.authenticate(String(req.headers.authorization||'').replace(/^Bearer /,''));
   const advancing=req.url.endsWith('advance_host_catalog'),revision=advancing?2:1;

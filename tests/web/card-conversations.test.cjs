@@ -114,10 +114,11 @@ for(const [name,engine,width] of [['Chromium',chromium,1360],['WebKit',webkit,39
   await notes();
   app.store.updateRecord(owner,record.id,{text:'Revised field observation',expected_version:1},randomUUID());
   await globalChat();await showList();await page.getByLabel('Conversation filter').selectOption('All');await page.locator('.conversation-directory').getByRole('button',{name:'First draft',exact:true}).click();
-  await page.getByText('Based on an earlier version',{exact:true}).waitFor();await page.getByRole('button',{name:'View source',exact:true}).click();
-  await page.locator('.discussion-inspection').getByText('Synthetic field observation',{exact:true}).waitFor();assert.equal(providerCalls,3);
+  await page.getByRole('button',{name:'View source',exact:true}).click();
+  await page.locator('.discussion-inspection').getByText('Revised field observation',{exact:true}).waitFor();assert.equal(providerCalls,3);
   if(process.env.TORMIE_CARD_SCREENSHOTS)await page.screenshot({path:join(process.env.TORMIE_CARD_SCREENSHOTS,'discussion-'+name+'.png')});
-  await page.getByRole('button',{name:'Discuss latest'}).click();await page.getByRole('button',{name:'Start new discussion'}).click();await page.getByRole('heading',{name:'Discuss note'}).waitFor();await composerReady();assert.equal(await message.inputValue(),'');
+  assert.equal(await page.getByRole('button',{name:'Discuss latest'}).count(),0);
+  assert.equal((await readContext()).context.anchor.version,2);
   await notes();
   const requested=new Promise(resolve=>started=resolve);holdResponse=new Promise(resolve=>releaseHeld=resolve);failNext=true;await capture.fill('Recover failed feedback');await page.locator('#askAfterSave').check();await page.locator('#saveCapture').click();
   await requested;
@@ -339,7 +340,10 @@ test('historical work opens its own settings-bound discussion and layer after th
  f.saveSettings('Updated configuration');
  const second=await f.request('/messages','POST',{text:'Current transcript discussion',card_context:{...card,space_version:1},request_ai:true});
  const written=await f.request('/messages','POST',{text:'Caption discussion',card_context:{...card,coordinate:'original_text'},request_ai:true});
- assert.equal(new Set([first.conversation.id,second.conversation.id,written.conversation.id]).size,3);
+ assert.notEqual(first.conversation.id,second.conversation.id);
+ assert.equal(second.conversation.id,written.conversation.id);
+ assert.equal(written.message.sources[0].coordinate,'original_text');
+ assert.equal(second.message.sources[0].coordinate,'derived_transcript');
  const {work}=await f.request('/record-work?record_ids='+note.id);
  assert.equal(work.find(r=>r.run_id===first.run.id).coordinate,'derived_transcript');
  assert.equal(work.find(r=>r.run_id===written.run.id).coordinate,'original_text');
@@ -501,20 +505,63 @@ test('the desktop note menu attaches a draft to the primary conversation without
  assert.deepEqual(f.writes[0].body.sources.map(source=>[source.record_id,source.version]),[[f.a.id,1],[f.b.id,1]]);
 });
 
-test('pinning the latest note from the version chooser resumes the prior card discussion',async t=>{
+test('opening an edited note resumes its discussion without a chooser or a write',async t=>{
  const f=await reviewWorkspace(t);
  const first=await f.request('/messages','POST',{text:'Original discussion',card_context:{record_id:f.a.id,version:1},request_ai:false});
  await f.request('/records/'+f.a.id,'PATCH',{text:'New synthetic version',expected_version:1});
  await f.page.reload();
  await f.page.locator('[data-card-menu="'+f.a.id+'"]').click();
  await f.page.getByRole('menuitem',{name:'Discuss',exact:true}).click();
- await f.page.getByText('The existing discussion is anchored to version 1. You opened version 2.').waitFor();
- assert.equal(f.writes.length,0);
- await f.page.getByRole('button',{name:'Pin version 2 in existing discussion'}).click();
  await f.page.locator('[data-account-messages]').getByText('Original discussion',{exact:true}).waitFor();
  const {context}=await f.request('/conversations/'+first.conversation.id+'/context');
- assert.equal(context.anchor.version,1);
- assert.deepEqual(context.sources.map(source=>source.version),[2]);
+ assert.equal(context.anchor.version,2);
+ assert.deepEqual(context.sources,[]);
  assert.equal(f.writes.length,0);
  assert.equal(f.app.store.db.prepare("SELECT count(*) n FROM conversation_contexts WHERE kind='card'").get().n,1);
+});
+
+test('one voice card keeps its first reply after two corrections and uses the latest transcript on follow-up',async t=>{
+ const calls=[];
+ const provider=async(_url,{body})=>{
+  calls.push(JSON.parse(body));
+  const content=calls.length===1
+   ? JSON.stringify({decision:'send',text:'Synthetic original voice response.',sources:[1]})
+   : 'Synthetic response after corrections.';
+  return Response.json({choices:[{message:{content},finish_reason:'stop'}]});
+ };
+ const f=await reviewWorkspace(t,{desktop:true,provider});
+ const {page,app,owner}=f;
+ app.onboarding.save(owner,{expected_version:app.onboarding.get(owner).version,
+  proactive:{enabled:true,timezone:'UTC',start:'',end:'',cards:false}},randomUUID());
+ const id=randomUUID();
+ app.store.db.prepare('INSERT INTO assets VALUES(?,?,?,?,?,?,?,?)').run(id,owner,require('node:crypto').createHash('sha256').update(id).digest('hex'),
+  'synthetic.wav','audio/wav',64,'/synthetic/voice.wav',new Date().toISOString());
+ const {record}=await f.request('/records','POST',{kind:'audio',text:'Synthetic voice one',assets:[id],task_capture:'new',
+  meta:{source:'web',text_layer:'derived_transcript',transcript:{original_asset_id:id,provider:'doubao',derived:true}}});
+ app.tasks.tick();
+ await page.reload();
+ const card=page.locator('[data-record="'+record.id+'"]');
+ const preview=card.locator('[data-desktop-work]');
+ await preview.waitFor();
+ const first=app.agents.contexts.lookupCard(owner,'tormie',{record_id:record.id,version:1}).conversation;
+ for(const version of [1,2])
+  await f.request('/records/'+record.id,'PATCH',{expected_version:version,text:'Synthetic corrected voice '+(version+1)});
+ app.tasks.tick();
+ await page.reload();
+ await preview.waitFor();
+ assert.equal(await preview.count(),1);
+ assert.match(await preview.getAttribute('aria-label'),/Based on version 1/);
+ await preview.click();
+ const pane=page.getByRole('dialog',{name:'Note discussion',exact:true});
+ await pane.getByText('Synthetic original voice response.',{exact:true}).waitFor();
+ assert.equal(calls.length,1);
+ assert.equal(f.writes.length,0);
+ await pane.getByRole('textbox',{name:'Message',exact:true}).fill('Synthetic follow-up question');
+ await pane.getByRole('button',{name:'Send',exact:true}).click();
+ await pane.getByText('Synthetic response after corrections.',{exact:true}).waitFor();
+ assert.equal(calls.length,2);
+ assert.match(JSON.stringify(calls[1].messages),/Synthetic corrected voice 3/);
+ assert.match(JSON.stringify(calls[1].messages),/Synthetic original voice response/);
+ assert.equal(f.writes[0].body.conversation_id,first.id);
+ assert.equal(app.store.db.prepare("SELECT count(*) n FROM conversation_contexts WHERE record_id=? AND kind='card'").get(record.id).n,1);
 });

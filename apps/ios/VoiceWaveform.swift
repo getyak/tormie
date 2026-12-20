@@ -125,6 +125,29 @@ actor VoiceWaveformCache {
   }
 }
 
+/// Keep the time under the finger fixed as the full track becomes a 30-second window.
+struct VoiceDetailWindow: Equatable {
+  let origin: CGPoint
+  let width: CGFloat
+  let start: Double
+  var end: Double { start + 30 }
+  init(origin: CGPoint, width: CGFloat, duration: Double) {
+    self.origin = origin
+    self.width = max(1, width)
+    start = min(1, max(0, origin.x / self.width)) * (duration - 30)
+  }
+  func seconds(at point: CGPoint) -> Double {
+    start + min(1, max(0, point.x / width)) * 30
+  }
+  func shouldCancel(at point: CGPoint) -> Bool {
+    let vertical = abs(point.y - origin.y)
+    return vertical > 44 || (vertical > 10 && vertical > abs(point.x - origin.x))
+  }
+  func shouldCommit(at point: CGPoint) -> Bool {
+    !shouldCancel(at: point) && abs(point.x - origin.x) >= 4
+  }
+}
+
 struct VoiceWaveformSeek: UIViewRepresentable {
   let waveform: VoiceWaveform?
   let duration: Double
@@ -136,8 +159,10 @@ struct VoiceWaveformSeek: UIViewRepresentable {
   var playbackTime: (() -> Double?)? = nil
   var onPreview: (Double?) -> Void
   var onCommit: (Double) -> Void
+  var onDetail: ((VoiceDetailWindow?) -> Void)?
   func makeUIView(context: Context) -> VoiceWaveformControl { VoiceWaveformControl() }
   func updateUIView(_ view: VoiceWaveformControl, context: Context) {
+    view.onDetail = onDetail
     view.configure(waveform: waveform, duration: duration, position: position, start: start, end: end,
       compact: compact, advancing: advancing, playbackTime: playbackTime)
     view.onPreview = onPreview; view.onCommit = onCommit
@@ -171,11 +196,14 @@ final class VoiceWaveformControl: UIView, UIGestureRecognizerDelegate {
   private let playhead = CALayer()
   private var previousSize = CGSize.zero
   private var pan: UIPanGestureRecognizer!
+  private var hold: UILongPressGestureRecognizer!
+  private var detail: VoiceDetailWindow?
   private var advancing = false
   private var playbackTime: (() -> Double?)?
   private var displayLink: CADisplayLink?
   var onPreview: ((Double?) -> Void)?
   var onCommit: ((Double) -> Void)?
+  var onDetail: ((VoiceDetailWindow?) -> Void)?
   override init(frame: CGRect) {
     super.init(frame: frame)
     isAccessibilityElement = true; accessibilityTraits = [.adjustable]
@@ -185,7 +213,13 @@ final class VoiceWaveformControl: UIView, UIGestureRecognizerDelegate {
     layer.addSublayer(playhead); playhead.cornerRadius = 1
     pan = UIPanGestureRecognizer(target: self, action: #selector(drag(_:)))
     pan.delegate = self; addGestureRecognizer(pan)
+    hold = UILongPressGestureRecognizer(target: self, action: #selector(held(_:)))
+    hold.minimumPressDuration = 0.35
+    hold.allowableMovement = 8
+    hold.delegate = self
+    addGestureRecognizer(hold)
     let tap = UITapGestureRecognizer(target: self, action: #selector(tapped(_:)))
+    tap.require(toFail: hold)
     tap.require(toFail: pan); tap.delegate = self; addGestureRecognizer(tap)
     addGestureRecognizer(UIHoverGestureRecognizer(target: self, action: #selector(hovered(_:))))
     registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (view: VoiceWaveformControl, _: UITraitCollection) in view.rebuild() }
@@ -199,6 +233,8 @@ final class VoiceWaveformControl: UIView, UIGestureRecognizerDelegate {
     self.advancing = advancing; self.playbackTime = playbackTime
     if advancing, let seconds = playbackTime?(), seconds.isFinite { self.position = min(duration, max(0, seconds)) }
     isUserInteractionEnabled = duration > 0
+    let allowsDetail = duration > 90 && onDetail != nil
+    if hold.isEnabled != allowsDetail { hold.isEnabled = allowsDetail }
     if changed { rebuild() }
     updatePosition()
     reconcilePlayheadUpdates()
@@ -211,7 +247,11 @@ final class VoiceWaveformControl: UIView, UIGestureRecognizerDelegate {
   }
   override func didMoveToWindow() { super.didMoveToWindow(); reconcilePlayheadUpdates() }
   override func didMoveToSuperview() { super.didMoveToSuperview(); reconcilePlayheadUpdates() }
-  func tearDown() { advancing = false; playbackTime = nil; stopPlayheadUpdates() }
+  func tearDown() {
+    onPreview = nil; onCommit = nil; onDetail = nil
+    hold.isEnabled = false
+    advancing = false; playbackTime = nil; stopPlayheadUpdates()
+  }
   private var canAdvancePlayhead: Bool {
     guard advancing, pendingPosition == nil, duration > 0, let window,
       window.windowScene?.activationState == .foregroundActive,
@@ -259,11 +299,11 @@ final class VoiceWaveformControl: UIView, UIGestureRecognizerDelegate {
     played.fillColor = UIColor(liveVoiceTint).resolvedColor(with: traitCollection).cgColor
     playedMask.backgroundColor = UIColor.black.cgColor
     playhead.backgroundColor = compact ? played.fillColor : UIColor.label.resolvedColor(with: traitCollection).cgColor
-    if compact && peaks.isEmpty {
+    if compact && peaks.isEmpty && detail == nil {
       playhead.bounds.size = CGSize(width: 6, height: 6)
       playhead.cornerRadius = 3
     } else {
-      playhead.bounds.size = CGSize(width: 2, height: compact ? 16 : 24)
+      playhead.bounds.size = CGSize(width: 2, height: compact && detail == nil ? 16 : 24)
       playhead.cornerRadius = 1
     }
     CATransaction.commit()
@@ -286,9 +326,33 @@ final class VoiceWaveformControl: UIView, UIGestureRecognizerDelegate {
     becomeFirstResponder(); onCommit?(seconds(at: gesture.location(in: self)))
   }
   @objc private func hovered(_ gesture: UIHoverGestureRecognizer) {
+    guard detail == nil else { return }
     switch gesture.state {
     case .began, .changed: pendingPosition = seconds(at: gesture.location(in: self)); onPreview?(pendingPosition)
     default: pendingPosition = nil; onPreview?(nil)
+    }
+    updatePosition()
+    reconcilePlayheadUpdates()
+  }
+  @objc private func held(_ gesture: UILongPressGestureRecognizer) {
+    let point = gesture.location(in: self)
+    if gesture.state == .began {
+      guard duration > 90, let onDetail else { return }
+      detail = VoiceDetailWindow(origin: point, width: bounds.width, duration: duration)
+      onDetail(detail)
+      UISelectionFeedbackGenerator().selectionChanged()
+    }
+    guard let window = detail else { return }
+    if (gesture.state == .began || gesture.state == .changed) && !window.shouldCancel(at: point) {
+      pendingPosition = window.seconds(at: point)
+      onPreview?(pendingPosition)
+    } else {
+      detail = nil
+      pendingPosition = nil
+      onDetail?(nil)
+      if gesture.state == .ended && window.shouldCommit(at: point) {
+        onCommit?(window.seconds(at: point))
+      }
     }
     updatePosition()
     reconcilePlayheadUpdates()

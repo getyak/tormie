@@ -103,6 +103,8 @@ try {
   const since = '2026-11-27T00:00:00+08:00';
   await run(['library', 'recall', '--question', '  Synthetic question  ', '--occurred-from', since]);
   assert.deepEqual(calls.at(-1).body, { question: 'Synthetic question', occurred_from: since });
+  await run(['library', 'recall', '--question', 'Synthetic viewing', '--entry-types', '["film.watch"]', '--terms', '[" The Quiet Harbour "]']);
+  assert.deepEqual(calls.at(-1).body, { question: 'Synthetic viewing', entry_types: ['film.watch'], terms: ['The Quiet Harbour'] });
   const exact = ['--id', record, '--version', '1'];
   assert.equal((await run(['attachments', 'list', ...exact])).attachments[0].filename, '合成.bin');
   const output = join(directory, 'original.bin');

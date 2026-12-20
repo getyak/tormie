@@ -14,7 +14,13 @@ test('an existing exact-version discussion reopens without choosing another Agen
   const input=state(),thread={id:'existing',recordId:record.id,recordVersion:2,sourceLayer:'original_text',agentId:'codex',messages:[]};input.threads.push(thread);
   assert.equal(cardInsightTarget(input,record),thread);
 });
-test('earlier versions, direct chats and different text layers cannot replace the selected card',()=>{
+test('a revision reopens its existing local discussion without dispatch',()=>{
+ const input=state(),previous={id:'existing',recordId:record.id,recordVersion:1,sourceLayer:'original_text',agentId:'codex',messages:[]};
+ input.threads.push(previous);
+ assert.equal(cardInsightTarget(input,record),previous);
+ assert.equal(previous.recordVersion,1);
+});
+test('unavailable recipients, direct chats and different text layers cannot replace the selected card',()=>{
   const input=state();input.threads=[{id:'old',recordId:record.id,recordVersion:1},{id:'direct',direct:true,recordId:record.id,recordVersion:2},{id:'transcript',recordId:record.id,recordVersion:2,sourceLayer:'derived_transcript'}];
   assert.equal(cardInsightTarget(input,record).provisional,true);
 });

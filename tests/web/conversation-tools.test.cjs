@@ -151,3 +151,58 @@ test('tool activity stays in the turn that ran it instead of trailing later mess
   const order = await page.evaluate(() => [...document.querySelectorAll('#chat [data-message-id],[data-chat-tool]')].map(node => node.dataset.messageId || 'tool'));
   assert.deepEqual(order, ['60000000-0000-4000-8000-000000000001', '60000000-0000-4000-8000-000000000002', 'tool', '60000000-0000-4000-8000-000000000003']);
 });
+
+test('web approval keeps exact outgoing searches and every available decision visible without opening details', async t => {
+  const {page}=await fixture(t);
+  const queries=['December 16 2026 today world news headlines Reuters AP','2026年12月16日 今日 新闻 新加坡 联合早报'];
+  await page.evaluate(async queries=>{
+    const {createChatTools}=await import('/workspace-chat-tools.mjs');
+    const root=document.querySelector('#chat');
+    root.className='account-conversation desktop-chat';
+    document.body.setAttribute('data-chat-page','');
+    const controller=createChatTools({root,inlineActivity:true,isCurrent:()=>true,request:async(path,options)=>{
+      decisions.push(options.body);
+      return {run:{id:'review',tool_requests:[{...item,permission:options.body.permission,status:'complete'}]}};
+    }});
+    const item={id:'web',connection_id:'tormie-web',tool:'web_search',service:'DeepSeek web',
+      status:'awaiting_approval',arguments:{queries},permission_choices:['once','task','always']};
+    window.refreshTool=changes=>controller.update({id:'review',tool_requests:[{...item,...changes}]});
+    refreshTool();
+  },queries);
+  const card=page.locator('[data-chat-tool]');
+  assert.deepEqual(await card.locator('li bdi').allTextContents(),queries);
+  assert.equal(await card.locator('pre').isVisible(),false);
+  for(const width of [700,360,290]){
+    await page.locator('#chat').evaluate((el,w)=>el.style.width=w+'px',width);
+    assert.deepEqual(await card.locator('button:visible').allTextContents(),['Allow once','Allow for task','Always allow','Decline']);
+    assert.ok(await card.evaluate(el=>el.scrollWidth<=el.clientWidth+1 && el.clientWidth>200));
+  }
+  await card.locator('summary').click();
+  assert.deepEqual(JSON.parse(await card.locator('pre').innerText()),{queries});
+  await card.locator('summary').click();
+  await page.evaluate(()=>refreshTool({arguments:{queries:['<img src=x>','X'.repeat(128)]},permission_choices:['once']}));
+  assert.equal(await card.locator('img').count(),0);
+  assert.equal(await card.locator('button').count(),2);
+  assert.ok(await card.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+  await page.evaluate(()=>refreshTool({tool:'web_fetch',arguments:{url:'https://example.invalid/synthetic?q=rain&day=1'}}));
+  assert.equal(await card.locator('li bdi').textContent(),'https://example.invalid/synthetic?q=rain&day=1');
+  assert.equal(await card.locator('pre').isVisible(),false);
+  await page.evaluate(()=>refreshTool({connection_id:'third-party'}));
+  assert.equal(await card.locator('.web-approval').count(),0);
+  assert.equal(await card.locator('pre').isVisible(),true);
+  await page.evaluate(()=>refreshTool());
+  await page.evaluate(()=>refreshTool({arguments:{queries:['synthetic'],extra:'must be visible'}}));
+  assert.match(await card.innerText(),/must be visible/);
+  await page.evaluate(()=>refreshTool());
+  assert.deepEqual(await page.evaluate(()=>decisions),[]);
+  assert.equal(await card.locator('[data-scope=task]').count(),1);
+  await page.evaluate(()=>refreshTool({permission_choices:['once','task','always','tool_task','tool_always'],permission_target:'search'}));
+  assert.match(await card.innerText(),/new searches by Tormie/);
+  assert.equal(await card.locator('button').count(),4);
+  assert.equal(await card.locator('[data-scope=always]').count(),0);
+  await card.locator('[data-scope=tool_task]').click();
+  await card.locator('[data-state=complete]').waitFor();
+  assert.deepEqual(await page.evaluate(()=>decisions),[{approved:true,permission:'tool_task'}]);
+  assert.match(await card.innerText(),/This task only/);
+  assert.equal(await card.locator('details[open]').count(),0);
+});

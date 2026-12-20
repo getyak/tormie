@@ -43,6 +43,13 @@ async function macHost(directory,serviceOrigin){
  finally{clearTimeout(startup);lines.close();child.stdout.resume();}
 }
 
+// Manual questions use Discuss. The sparkle initiates its own turn.
+async function composeOnCard(page,id){
+ await page.locator('[data-record="'+id+'"]').hover();
+ await page.locator('[data-desktop-menu="'+id+'"]').click();
+ await page.getByRole('menuitem',{name:'Discuss',exact:true}).click();
+}
+
 async function fixture(t,engine,{enableAI=false,provider,providerTimeout=5000,mac=false,needCapture=true,beforeNavigation}={}){
  const [{createApplication},{configuration},{createPreviewServer,closePreviewServer}]=await Promise.all([import('../../server/http.mjs'),import('../../server/config.mjs'),import('../../scripts/serve.mjs')]);
  const directory=await mkdtemp(join(tmpdir(),'conversation-layout-'));
@@ -187,6 +194,24 @@ test('Mac Ask Tormie reopens the Main draft and sends without waiting for remote
  assert.equal(app.store.listMessages(user.id,{conversation_id}).messages.filter(m=>m.text==='Synthetic message from Notes').length,1);
 });
 
+test('Mac sparkle explores directly while proactive replies and Library reads are off',async t=>{
+ const calls=[];
+ const provider=async(_url,{body})=>{
+  calls.push(JSON.parse(body));
+  return Response.json({choices:[{message:{content:'Synthetic Mac reflection.'}}]});
+ };
+ const {page,app,user}=await fixture(t,webkit,{mac:true,needCapture:false,provider});
+ const card=page.locator('#saved-notes [data-record]').first();
+ await card.hover();
+ await card.locator('[data-desktop-discuss]').click();
+ const pane=page.getByRole('dialog',{name:'Note discussion',exact:true});
+ await pane.getByText('Synthetic Mac reflection.',{exact:true}).waitFor();
+ assert.equal(calls.length,1);
+ assert.match(JSON.stringify(calls[0].messages),/## Deep Reflection/);
+ assert.doesNotMatch(JSON.stringify(calls[0]),/tormie_library_recall/);
+ assert.equal(app.store.listMessages(user.id).messages.length,0);
+});
+
 test('Mac Main reads and queues locally while all remote Chat requests are stalled',async t=>{
  let replies=0;
  const provider=async()=>Response.json({choices:[{message:{content:'Synthetic response '+(++replies)}}]});
@@ -231,6 +256,88 @@ test('Mac Main reads and queues locally while all remote Chat requests are stall
  assert.equal(app.store.listMessages(user.id,{conversation_id}).messages.filter(m=>m.text===message).length,1);
 });
 
+test('Mac Chat actions stay open during navigation and preserve named drafts with notes',async t=>{
+ const {page,app,user}=await fixture(t,webkit,{mac:true,needCapture:false});
+ const topic=app.agents.contexts.topic(user.id,'tormie',{title:'Synthetic prepared topic'});
+ app.store.insertMessage(user.id,{conversation_id:topic.id,text:'Synthetic existing chat'},'user');
+ await openAgent(page,'Chat');
+ const menu=page.locator('.conversation-header-tools summary');
+ const header=page.locator('.account-conversation-heading');
+ const title=page.locator('.chat-identity h2');
+ const drawer=page.locator('.conversation-directory');
+ const panel=page.locator('.discussion-inspection');
+ const history=page.locator('.side-chats-toggle');
+ await history.click();
+ await drawer.getByRole('button',{name:topic.title}).click();
+ await title.filter({hasText:topic.title}).waitFor();
+ await menu.click();
+ await header.getByRole('button',{name:'Archive chat'}).click();
+ await history.click();
+ await drawer.getByLabel('Conversation filter').selectOption('Archived');
+ // Reopening the same topic keeps the same title. Wait for the old
+ // header to unmount before interacting with the newly loaded chat.
+ const previousHeader=await header.elementHandle();
+ await drawer.getByRole('button',{name:topic.title}).click();
+ await page.waitForFunction(previous=>!previous.isConnected,previousHeader);
+ await previousHeader.dispose();
+ await title.filter({hasText:topic.title}).waitFor();
+ await menu.click();
+ await header.getByRole('button',{name:'Restore chat'}).click();
+ await header.locator('.chat-actions-menu').getByText('Archive chat').waitFor({state:'attached'});
+ await menu.click();
+ await header.getByRole('button',{name:'New chat with notes'}).click();
+ await panel.getByRole('textbox',{name:'Chat title'}).fill('Synthetic named conversation');
+ await panel.getByText('Add notes (optional)').click();
+ await panel.getByRole('checkbox').first().check();
+ await panel.getByRole('button',{name:'Start chat'}).click();
+ await title.filter({hasText:'Synthetic named conversation'}).waitFor();
+ await page.locator('.chat-header-icon').click();
+ await panel.getByText('Synthetic note for a separate discussion').waitFor();
+ assert.equal(app.store.listMessages(user.id,{conversation_id:topic.id}).messages.length,1);
+ await page.keyboard.press('Escape');
+ await page.getByRole('button',{name:'Back to main chat'}).click();
+ await history.click();
+ await drawer.getByLabel('Conversation filter').selectOption('All');
+ await drawer.getByRole('button',{name:'Resume draft · Synthetic named conversation'}).waitFor();
+ await drawer.getByRole('button',{name:topic.title}).waitFor();
+});
+
+test('Chat reads only visible historical note previews on demand and opens the cited version',async t=>{
+ const {page,app,user}=await fixture(t,webkit);
+ const conversation_id=app.agents.sharedConversation(user.id).id;
+ const reply=app.store.insertMessage(user.id,{conversation_id,text:'Synthetic reply with earlier notes.'},'assistant');
+ const refs=Array.from({length:74},(_,i)=>{
+  const note=app.store.createRecord(user.id,{text:'Synthetic earlier note '+i},randomUUID());
+  return {record_id:note.id,version:1,coordinate:'original_text'};
+ });
+ const stamp=new Date().toISOString();
+ app.store.db.prepare("INSERT INTO runs(id,user_id,conversation_id,kind,input,status,message_id,created_at,updated_at) VALUES(?,?,?,'conversation',?,'complete',?,?,?)")
+  .run(randomUUID(),user.id,conversation_id,JSON.stringify({agent_id:'tormie',history_sources:refs}),reply.id,stamp,stamp);
+ await openAgent(page);
+ await page.getByText('Synthetic reply with earlier notes.',{exact:true}).first().waitFor();
+ const reads=[];
+ page.on('request',request=>{if(request.url().endsWith('/versions/1'))reads.push(request.url());});
+ const panel=page.locator('.discussion-inspection[data-sources]');
+ await page.locator('.chat-header-icon').click();
+ const summary=panel.getByText('Earlier notes (74)',{exact:true});
+ await summary.waitFor();
+ assert.equal(await panel.locator('.chat-source-row').count(),0);
+ assert.equal(reads.length,0);
+ await summary.click();
+ await panel.getByText('Synthetic earlier note 0',{exact:true}).waitFor();
+ assert.ok(reads.length>0&&reads.length<74);
+ assert.equal(await panel.locator('[aria-label="Remove from chat"]').count(),0);
+ const last=panel.locator('.chat-source-row').last();
+ await last.scrollIntoViewIfNeeded();
+ await last.getByText('Synthetic earlier note 73',{exact:true}).click();
+ await page.locator('.chat-source-reader').getByText('Synthetic earlier note 73',{exact:true}).waitFor();
+ await page.keyboard.press('Escape');
+ assert.equal(await last.evaluate(row=>row.contains(document.activeElement)),true);
+ assert.equal(await panel.locator('details').evaluate(node=>node.open),true);
+ await page.keyboard.press('Escape');
+ assert.equal(await page.locator('.chat-header-icon').getAttribute('aria-expanded'),'false');
+});
+
 test('Mac account Chat passes both directory scopes through its signed-in bridge',async t=>{
  const {page,app,user}=await fixture(t,chromium,{mac:true,needCapture:false});
  const note=app.store.createRecord(user.id,{text:'Synthetic original for directory'},randomUUID());
@@ -242,7 +349,7 @@ test('Mac account Chat passes both directory scopes through its signed-in bridge
  const drawer=page.locator('.conversation-directory');
  const ordinary=drawer.getByRole('button',{name:topic.title,exact:true});
  const discussion=drawer.getByRole('button',{name:card.title,exact:true});
- await page.getByRole('button',{name:'Side chats',exact:true}).click();
+ await page.getByRole('button',{name:'Chat history',exact:true}).click();
  await ordinary.waitFor();
  assert.equal(await discussion.count(),0);
  await drawer.getByRole('button',{name:'Note discussions',exact:true}).click();
@@ -578,8 +685,7 @@ for(const [engine,mac] of [[chromium,false],[webkit,false],[webkit,true]]){
    note=app.store.createRecord(user.id,{kind:'image',text:'Synthetic photo experiment.',
     assets:[{id:asset.id}]},randomUUID());
   }});
-  await page.locator('[data-record="'+note.id+'"]').hover();
-  await page.locator('[data-desktop-discuss="'+note.id+'"]').click();
+  await composeOnCard(page,note.id);
   const pane=page.getByRole('dialog',{name:'Note discussion',exact:true});
   if(!mac)await pane.getByRole('heading',{name:'Discuss note',exact:true}).waitFor();
   const consent=pane.getByRole('checkbox',{name:'Include images from this note',exact:true});
@@ -625,8 +731,7 @@ for(const engine of [chromium,webkit]){
   const transcript='Synthetic transcript recommends two weeks of observation.';
   const note=app.store.createRecord(user.id,{kind:'audio',text:caption,
    meta:{text_layer:'original_text',transcript:{derived:true,text:transcript}}},randomUUID());
-  await page.locator('[data-record="'+note.id+'"]').hover();
-  await page.locator('[data-desktop-discuss="'+note.id+'"]').click();
+  await composeOnCard(page,note.id);
   const pane=page.getByRole('dialog',{name:'Note discussion',exact:true});
   await pane.getByRole('heading',{name:'Discuss note',exact:true}).waitFor();
   const consent=pane.getByRole('checkbox',{name:'Include both the saved caption and transcript',exact:true});
@@ -790,27 +895,19 @@ for(const engine of [chromium,webkit]){
   const [fromAgent,fromUser]=await Promise.all([incoming.boundingBox(),outgoing.boundingBox()]);
   assert.ok(fromAgent.x<fromUser.x,'Incoming and outgoing bubbles align to opposite edges');
   await actions.click();
-  await pane.getByRole('button',{name:'New discussion',exact:true}).waitFor();
+  assert.equal(await pane.getByRole('button',{name:'New discussion',exact:true}).count(),0);
+  await pane.getByRole('button',{name:'Archive',exact:true}).waitFor();
   await actions.press('Escape');
-  assert.equal(await pane.getByRole('button',{name:'New discussion',exact:true}).isVisible(),false);
+  assert.equal(await pane.getByRole('button',{name:'Archive',exact:true}).isVisible(),false);
   await message.fill('Let’s keep that. Can you make it shorter?');
   if(evidence){
    await page.screenshot({path:join(evidence,engine.name()+'-discussion-narrow.png')});
    await page.setViewportSize({width:1150,height:740});
    await page.screenshot({path:join(evidence,engine.name()+'-discussion.png')});
   }
-  let releaseContext;
-  const contextGate=new Promise(resolve=>{releaseContext=resolve;});
-  await page.route('**/api/v1/conversations/card-context?*',async route=>{
-   await contextGate;
-   await route.continue();
-  },{times:1});
-  try{
-   await actions.click();
-   await pane.getByRole('button',{name:'New discussion',exact:true}).click();
-   const fallback=pane.locator('.desktop-workspace-heading').getByRole('button',{name:'Back to note',exact:true});
-   await fallback.waitFor();
-  }finally{releaseContext();}
+  await actions.click();
+  await heading.getByRole('button',{name:'Refresh',exact:true}).click();
+  assert.equal(await message.inputValue(),'Let’s keep that. Can you make it shorter?');
   await heading.getByRole('button',{name:'Back to note',exact:true}).waitFor();
  });
  test(`${engine.name()}: Agent, navigation and Escape agree on the current page and retain both drafts`,async t=>{
@@ -837,14 +934,14 @@ for(const engine of [chromium,webkit]){
   const frame=await page.locator('.card-main-frame').boundingBox(),dialog=await page.locator('.web-conversations-page').boundingBox();
   assert.ok(Math.abs(dialog.y-frame.y)<=1,'conversation starts below the host titlebar');
   assert.ok(dialog.y+dialog.height<=900+1,'conversation fits the viewport');
-  assert.equal(await page.locator('.account-conversation-heading').getByRole('button',{name:'Context',exact:true}).isVisible(),true);
-  await page.getByRole('button',{name:'Side chats',exact:true}).click();
-  await page.getByRole('searchbox',{name:'Search side chats'}).waitFor();
-  assert.ok((await page.getByRole('searchbox',{name:'Search side chats',exact:true}).boundingBox()).width>=170);
-  await page.getByRole('searchbox',{name:'Search side chats',exact:true}).fill('unmatched synthetic');
-  await Promise.all([page.waitForResponse(response=>new URL(response.url()).pathname==='/api/v1/conversations'&&new URL(response.url()).searchParams.get('q')==='unmatched synthetic'),page.getByRole('searchbox',{name:'Search side chats',exact:true}).press('Enter')]);
-  await page.getByRole('searchbox',{name:'Search side chats',exact:true}).fill('');
-  await Promise.all([page.waitForResponse(response=>new URL(response.url()).pathname==='/api/v1/conversations'&&new URL(response.url()).searchParams.get('q')===''),page.getByRole('searchbox',{name:'Search side chats',exact:true}).press('Enter')]);
+  assert.equal(await page.locator('.account-conversation-heading').getByRole('button',{name:'Sources',exact:true}).isVisible(),true);
+  await page.getByRole('button',{name:'Chat history',exact:true}).click();
+  await page.getByRole('searchbox',{name:'Search chats'}).waitFor();
+  assert.ok((await page.getByRole('searchbox',{name:'Search chats',exact:true}).boundingBox()).width>=170);
+  await page.getByRole('searchbox',{name:'Search chats',exact:true}).fill('unmatched synthetic');
+  await Promise.all([page.waitForResponse(response=>new URL(response.url()).pathname==='/api/v1/conversations'&&new URL(response.url()).searchParams.get('q')==='unmatched synthetic'),page.getByRole('searchbox',{name:'Search chats',exact:true}).press('Enter')]);
+  await page.getByRole('searchbox',{name:'Search chats',exact:true}).fill('');
+  await Promise.all([page.waitForResponse(response=>new URL(response.url()).pathname==='/api/v1/conversations'&&new URL(response.url()).searchParams.get('q')===''),page.getByRole('searchbox',{name:'Search chats',exact:true}).press('Enter')]);
   await page.keyboard.press('Escape');
   await page.getByRole('textbox',{name:'Message',exact:true}).fill('Synthetic draft across window sizes');
   await page.locator('.conversation-attachments summary').click();
@@ -955,7 +1052,7 @@ test('a failed card draft blocks promotion to a full conversation without changi
  await page.evaluate(()=>window.failCardWrite=false);await message.fill('Synthetic recovered card draft');
  await page.locator('.conversation-status').getByText('Draft kept on this device · not sent.',{exact:true}).waitFor();
  await openAgent(page);
- assert.equal(await page.locator('.account-conversation-heading').getByRole('button',{name:'Context',exact:true}).isVisible(),true);
+ assert.equal(await page.locator('.account-conversation-heading').getByRole('button',{name:'Sources',exact:true}).isVisible(),true);
 });
 
 test('a delayed original cannot replace a later source in the full conversation', async t => {
@@ -1062,12 +1159,12 @@ for(const engine of [chromium,webkit]){
   await openAgent(page);
   const editor=page.getByRole('textbox',{name:'Message',exact:true});
   await editor.fill('Synthetic main draft stays');
-  await page.getByRole('button',{name:'Side chats',exact:true}).click();
+  await page.getByRole('button',{name:'Chat history',exact:true}).click();
   const drawer=page.locator('.conversation-directory');
   await drawer.getByRole('button',{name:topic.title,exact:true}).waitFor();
   assert.equal(await drawer.getByRole('button',{name:note.title,exact:true}).count(),0);
   assert.equal(await drawer.getByRole('button',{name:research.title,exact:true}).count(),0);
-  const scope=drawer.getByRole('group',{name:'Conversation type'});
+  const scope=drawer.getByRole('group',{name:'Switch chats'});
   assert.equal(await scope.getByRole('button',{name:'Chats',exact:true}).getAttribute('aria-pressed'),'true');
   const notes=scope.getByRole('button',{name:'Note discussions',exact:true});
   await notes.click();
@@ -1079,7 +1176,7 @@ for(const engine of [chromium,webkit]){
   await discussion.click();
   await page.locator('.message-scroller').getByText('Synthetic note discussion question',{exact:true}).waitFor();
   await page.waitForFunction(title=>document.activeElement?.matches('.chat-identity h2')&&document.activeElement.textContent===title,note.title);
-  await page.getByRole('button',{name:'Side chats',exact:true}).click();
+  await page.getByRole('button',{name:'Chat history',exact:true}).click();
   await notes.click();
   await drawer.getByRole('button',{name:research.title,exact:true}).click();
   await page.getByText('Synthetic research question',{exact:true}).waitFor();
@@ -1088,10 +1185,57 @@ for(const engine of [chromium,webkit]){
   await page.getByRole('button',{name:'Back to main chat',exact:true}).click();
   await page.waitForFunction(()=>document.querySelector('.conversation-composer textarea')?.value==='Synthetic main draft stays');
  });
+ test(`${engine.name()}: Chat history and Sources share the corner without moving messages or losing drafts`,async t=>{
+  const {page,app,user}=await fixture(t,engine);
+  for(let n=0;n<16;n++){
+   const topic=app.agents.contexts.topic(user.id,'tormie',{title:'Synthetic long conversation '+n+' · '+ '历史'.repeat(14)});
+   app.store.insertMessage(user.id,{conversation_id:topic.id,text:'Synthetic chat'},'user');
+  }
+  await openAgent(page);
+  const message=page.getByRole('textbox',{name:'Message',exact:true});
+  await message.fill('Synthetic retained draft');
+  const header=page.locator('.account-conversation-heading');
+  const history=header.getByRole('button',{name:'Chat history',exact:true});
+  const sources=header.getByRole('button',{name:'Sources',exact:true});
+  const drawer=page.locator('.conversation-directory');
+  const panel=page.locator('.discussion-inspection[data-sources]');
+  const top=await header.boundingBox();
+  await sources.click();
+  await panel.getByRole('button',{name:'Add notes'}).click();
+  await panel.getByRole('checkbox',{name:'Synthetic note for a separate discussion'}).check();
+  await panel.getByRole('button',{name:'Add selected'}).click();
+  await panel.getByText('Synthetic note for a separate discussion',{exact:true}).waitFor();
+  assert.deepEqual(await header.boundingBox(),top);
+  await history.click();
+  await drawer.locator('time').first().waitFor();
+  assert.equal(await panel.count(),0);
+  assert.equal(await sources.getAttribute('aria-expanded'),'false');
+  assert.equal(await drawer.locator('[aria-current=page]').innerText(),'Main chat');
+  const search=drawer.getByRole('searchbox');
+  const searchTop=(await search.boundingBox()).y;
+  await drawer.locator('.chat-history-row').last().scrollIntoViewIfNeeded();
+  assert.equal((await search.boundingBox()).y,searchTop);
+  await search.fill('conversation 13');
+  await drawer.getByText(/conversation 13/).waitFor();
+  await page.waitForFunction(()=>document.querySelectorAll('.chat-history-row').length===1);
+  await sources.click();
+  assert.equal(await drawer.isVisible(),false);
+  await panel.getByRole('button',{name:'Remove from chat'}).click();
+  await panel.getByText(/Add notes for the assistant/).waitFor();
+  await page.keyboard.press('Escape');
+  assert.equal(await sources.evaluate(node=>document.activeElement===node),true);
+  await header.getByLabel('Chat actions').click();
+  await header.getByRole('button',{name:'New chat with notes'}).click();
+  await panel.getByRole('textbox',{name:'Chat title'}).waitFor();
+  await message.click();
+  assert.equal(await panel.count(),0);
+  assert.equal(await message.inputValue(),'Synthetic retained draft');
+  assert.equal(await page.locator('.message.user').count(),0);
+ });
  test(`${engine.name()}: the main chat keeps side chats out of the way and retains a side-chat draft`,async t=>{
   const {page,app}=await fixture(t,engine);await openAgent(page);
   const drawer=page.locator('.conversation-directory');
-  const toggle=page.getByRole('button',{name:'Side chats',exact:true});
+  const toggle=page.getByRole('button',{name:'Chat history',exact:true});
   const message=page.getByRole('textbox',{name:'Message',exact:true});
   assert.equal(await drawer.isVisible(),false);
   await message.fill('Synthetic primary draft');
@@ -1100,21 +1244,21 @@ for(const engine of [chromium,webkit]){
   assert.equal(await drawer.evaluate(node=>getComputedStyle(node.parentElement).display),'flex');
   await page.keyboard.press('Escape');assert.equal(await drawer.isVisible(),false);
   assert.equal(await toggle.evaluate(node=>node===document.activeElement),true);
-  await toggle.click();await drawer.getByRole('button',{name:'New side chat',exact:true}).click();
-  await page.getByRole('heading',{name:'New side chat',exact:true}).waitFor();
+  await toggle.click();await drawer.getByRole('button',{name:'New chat',exact:true}).click();
+  await page.getByRole('heading',{name:'New chat',exact:true}).waitFor();
   assert.equal(await message.inputValue(),'');
   await message.fill('Explore the field notes together');
   await page.getByRole('button',{name:'Back to main chat',exact:true}).click();
   await page.waitForFunction(()=>document.querySelector('.conversation-composer textarea')?.value==='Synthetic primary draft');
   assert.equal(app.store.db.prepare("SELECT count(*) n FROM conversation_contexts WHERE kind='topic'").get().n,0);
-  await toggle.click();await drawer.getByRole('button',{name:'New side chat',exact:true}).click();
-  await page.getByRole('heading',{name:'New side chat',exact:true}).waitFor();await message.fill('A different unsent side chat');
+  await toggle.click();await drawer.getByRole('button',{name:'New chat',exact:true}).click();
+  await page.getByRole('heading',{name:'New chat',exact:true}).waitFor();await message.fill('A different unsent side chat');
   await page.getByRole('button',{name:'Back to main chat',exact:true}).click();
   await page.waitForFunction(()=>document.querySelector('.conversation-composer textarea')?.value==='Synthetic primary draft');
   await page.route('**/api/v1/conversations?**',route=>route.fulfill({status:503,json:{error:{code:'unavailable'}}}),{times:1});
-  await toggle.click();await drawer.getByRole('button',{name:'Retry side chats',exact:true}).waitFor();
-  await drawer.getByRole('button',{name:'Resume draft: A different unsent side chat',exact:true}).waitFor();
-  await drawer.getByRole('button',{name:'Resume draft: Explore the field notes together',exact:true}).click();
+  await toggle.click();await drawer.getByRole('button',{name:'Retry',exact:true}).waitFor();
+  await drawer.getByRole('button',{name:'Resume draft · A different unsent side chat',exact:true}).waitFor();
+  await drawer.getByRole('button',{name:'Resume draft · Explore the field notes together',exact:true}).click();
   await page.waitForFunction(()=>document.querySelector('.conversation-composer textarea')?.value==='Explore the field notes together');
   const words='Explore the field notes together';
   const [response]=await Promise.all([
@@ -1182,8 +1326,7 @@ for(const engine of [chromium,webkit]){
   const pane=page.getByRole('dialog',{name:'Note discussion',exact:true});
   for(const key of ['A','B'])notes[key]=app.store.createRecord(user.id,{text:'SYNTHETIC CARD '+key+' EVIDENCE'},randomUUID());
   const show=async key=>{
-   await page.locator('[data-record="'+notes[key].id+'"]').hover();
-   await page.locator('[data-desktop-discuss="'+notes[key].id+'"]').click();
+   await composeOnCard(page,notes[key].id);
    await pane.getByRole('textbox',{name:'Message',exact:true}).waitFor();
   };
   const back=async()=>{
@@ -1327,6 +1470,10 @@ for (const [engine,mac] of [[chromium,false],[webkit,true]]) {
   const picker=composer.getByLabel('Choose original files',{exact:true});
   const caption='这家书店适合办读书会吗？';
   await input.fill(caption);
+  const selectionError=page.getByText('This file is empty. Choose another original.',{exact:true});
+  await picker.setInputFiles({name:'empty.png',mimeType:'image/png',buffer:Buffer.alloc(0)});
+  await composer.locator('.capture-media-status').filter({hasText:'This file is empty'}).waitFor();
+  assert.equal(await selectionError.count(),1);
   const photo=await require('sharp')({create:{width:360,height:640,channels:3,background:'#99b7cc'}}).png().toBuffer();
   const name='Reading club — December 2026.pdf';
   await picker.setInputFiles([
@@ -1336,6 +1483,8 @@ for (const [engine,mac] of [[chromium,false],[webkit,true]]) {
   ]);
   const rail=composer.locator('.chat-attachment-list');
   await rail.locator('img').evaluate(img=>img.decode());
+  await composer.locator('.capture-media-status.capture-status-sr').filter({hasText:'Draft kept'}).waitFor();
+  assert.equal(await selectionError.count(),0);
   assert.doesNotMatch(await rail.innerText(),/Download original|Remove|bookshop.png|not sent/);
   assert.match(await rail.innerText(),/PDF · 180 KB/);
   const evidence=process.env.TORMIE_UI_EVIDENCE_DIR;

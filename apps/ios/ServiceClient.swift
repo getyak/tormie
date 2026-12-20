@@ -81,6 +81,9 @@ struct ServiceConfig: Decodable, Sendable {
     var recordActivity: Bool? = nil
     var feedbackRunRetry: Bool? = nil
     var focusedCardDiscussions: Bool? = nil
+    var cardReflection: Bool? = nil
+    var sharedCardDiscussions: Bool? = nil
+    var imageTools: Bool? = nil
     var conversationRunRetry: Bool? = nil
     var feedbackQuotation: Bool? = nil
     var noteResearch: Bool? = nil
@@ -314,6 +317,7 @@ struct RecordPage: Decodable, Sendable {
   }
   var captureScope: CaptureScope? = nil
   var tagScope: String? = nil
+  var sortScope: String? = nil
   var replySummaries: [RecordReplySummary]? = nil
 }
 
@@ -559,6 +563,16 @@ struct MessageReaction: Codable, Equatable, Sendable {
   var updatedAt: String
 }
 struct MessageReactionResponse: Decodable, Sendable { var message: ServiceMessage }
+struct ChatScheduleCard: Codable, Equatable, Identifiable, Sendable {
+  var id: String
+  var title: String
+  var timezone: String
+  var rrule: String
+  var version: Int
+  var state: String
+  var scheduledAt: String?
+}
+
 struct ServiceMessage: Codable, Equatable, Identifiable, Sendable {
   var id: String
   var conversationID: String?
@@ -579,6 +593,7 @@ struct ServiceMessage: Codable, Equatable, Identifiable, Sendable {
     var quote: String
   }
   var replyTo: Reply? = nil
+  var scheduleCards: [ChatScheduleCard]? = nil
   var noteEditProposal: Bool? = nil
   var createdAt: String
   var status: String?
@@ -586,7 +601,7 @@ struct ServiceMessage: Codable, Equatable, Identifiable, Sendable {
     case id
     case conversationID = "conversationId"
     case agentID = "agentId"
-    case role, text, sources, memorySources, citationSources, agentName, spaceVersion, reactions, reactionVersion, replyTo, noteEditProposal, createdAt, status
+    case role, text, sources, scheduleCards, memorySources, citationSources, agentName, spaceVersion, reactions, reactionVersion, replyTo, noteEditProposal, createdAt, status
   }
 }
 // Shared conversation identities must remain available to lightweight client
@@ -631,36 +646,6 @@ enum ConversationAgentAvailability: String, Sendable {
     }
   }
 }
-// A completed native strip drag can select only one neighboring identity. A
-// stale drag has no authority after the account/composer presentation changes.
-struct ConversationAgentSwipeSelection {
-  private var originID: String?
-  private var presentationKey: String?
-  mutating func begin(selectedID: String, presentationKey: String) {
-    originID = selectedID; self.presentationKey = presentationKey
-  }
-  mutating func finish(visibleID: String?, selectedID: String, presentationKey: String,
-    orderedIDs: [String], canSwitch: Bool) -> String? {
-    defer { originID = nil; self.presentationKey = nil }
-    guard canSwitch, originID == selectedID, self.presentationKey == presentationKey,
-      let visibleID, let from = orderedIDs.firstIndex(of: selectedID),
-      let to = orderedIDs.firstIndex(of: visibleID), from != to else { return nil }
-    return orderedIDs[from + (to > from ? 1 : -1)]
-  }
-  mutating func finish(horizontalTranslation: Double, verticalTranslation: Double,
-    completed: Bool, rightToLeft: Bool = false, selectedID: String, presentationKey: String,
-    orderedIDs: [String], canSwitch: Bool) -> String? {
-    var destination: String?
-    if completed, horizontalTranslation.isFinite, verticalTranslation.isFinite,
-      abs(horizontalTranslation) >= 60, abs(horizontalTranslation) > abs(verticalTranslation) * 1.2,
-      let current = orderedIDs.firstIndex(of: selectedID) {
-      let step = (horizontalTranslation < 0 ? 1 : -1) * (rightToLeft ? -1 : 1)
-      if orderedIDs.indices.contains(current + step) { destination = orderedIDs[current + step] }
-    }
-    return finish(visibleID: destination, selectedID: selectedID, presentationKey: presentationKey,
-      orderedIDs: orderedIDs, canSwitch: canSwitch)
-  }
-}
 struct AgentListResponse: Decodable, Sendable { var agents: [AgentIdentity] }
 struct AgentIdentityResponse: Decodable, Sendable { var agent: AgentIdentity }
 struct AgentConversation: Decodable, Identifiable, Sendable {
@@ -668,6 +653,46 @@ struct AgentConversation: Decodable, Identifiable, Sendable {
   var title: String? = nil
 }
 struct AgentConversationResponse: Decodable, Sendable { var conversation: AgentConversation }
+
+// Looking up a card is read-only. Its first explicit turn creates the thread.
+struct NoteDiscussionBinding: Decodable, Sendable {
+  let anchor: NoteDiscussionPage.Thread.Anchor
+  var conversation: NoteDiscussionPage.Thread?
+  let latestSpaceVersion: Int
+  let messageCount: Int
+  var reuseAcrossAgents = false
+  enum CodingKeys: String, CodingKey { case anchor, conversation, latestSpaceVersion, messageCount }
+}
+
+struct NoteDiscussionPage: Decodable, Sendable {
+  struct Thread: Decodable, Sendable {
+    struct Anchor: Decodable, Sendable {
+      let recordId: String
+      let version: Int
+      let coordinate: String?
+      func matches(_ record: ServiceRecord) -> Bool {
+        recordId == record.id && version == record.version &&
+          coordinate == (record.bodyIsDerivedTranscript ? "derived_transcript" : "original_text")
+      }
+    }
+    let id: String
+    let kind: String
+    let anchor: Anchor
+    let contextRevision: Int
+    let archivedAt: String?
+  }
+  let conversation: Thread
+  let messages: [ServiceMessage]
+  let runs: [ServiceRun]
+  let nextCursor: String?
+
+  func matches(_ work: RecordFeedbackWork) -> Bool {
+    conversation.kind == "card" && conversation.id == work.conversationID &&
+      conversation.anchor.recordId == work.recordID && conversation.anchor.version == work.version &&
+      messages.allSatisfy { $0.conversationID == conversation.id } &&
+      runs.allSatisfy { $0.conversationID == conversation.id }
+  }
+}
 
 struct MessagePage: Decodable, Sendable {
   var messages: [ServiceMessage]
@@ -753,10 +778,12 @@ struct ServiceRun: Decodable, Sendable {
   var canRetry: Bool? = nil
   var analysisCoverage: NoteResearchCoverage? = nil
   var taskTrigger: String? = nil
+  var proactiveRecordID: String? = nil
   var delivery: String? = nil
   var updatedAt: String? = nil
   enum CodingKeys: String, CodingKey {
     case metrics, taskTrigger, delivery, updatedAt
+    case proactiveRecordID = "proactiveRecordId"
     case id, status, kind, contextMode, partialText, memorySources, agentName, spaceVersion, toolRequests, retryOf, canRetry, analysisCoverage
     case conversationID = "conversationId"
     case triggerMessageID = "triggerMessageId"
@@ -909,6 +936,9 @@ struct ServiceClient: Sendable {
     req.setValue(deviceClient, forHTTPHeaderField: "X-Tormie-Client")
     #endif
     if chatTools { req.setValue("1", forHTTPHeaderField: "X-Tormie-Chat-Tools") }
+    if chatTools && path == "messages" && method == "POST" {
+      req.setValue("1", forHTTPHeaderField: "X-Tormie-Schedule-Cards")
+    }
     if body != nil { req.setValue(contentType, forHTTPHeaderField: "Content-Type") }
     if let token { req.setValue("Bearer " + token, forHTTPHeaderField: "Authorization") }
     if let expectedUserID { req.setValue(expectedUserID.uuidString.lowercased(), forHTTPHeaderField: "X-Tormie-User-ID") }
@@ -969,9 +999,11 @@ struct ServiceClient: Sendable {
   func logout() async throws {
     let _: EmptyResponse = try await request("auth/logout", method: "POST", body: json([:]))
   }
-  func records(cursor: String? = nil, query: String = "", tag: String? = nil, day: DateInterval? = nil, includeReplies: Bool = true,
+  func records(cursor: String? = nil, query: String = "", tag: String? = nil, day: DateInterval? = nil,
+    oldestFirst: Bool = false, includeReplies: Bool = true,
     timeout: TimeInterval = 60) async throws -> RecordPage {
     var items = [URLQueryItem(name: "limit", value: String(Self.recordPageSize))]
+    if oldestFirst { items.append(URLQueryItem(name: "sort", value: "oldest")) }
     if includeReplies { items.append(URLQueryItem(name: "include_replies", value: "true")) }
     if let cursor { items.append(URLQueryItem(name: "cursor", value: cursor)) }
     if !query.isEmpty { items.append(URLQueryItem(name: "q", value: query)) }
@@ -981,6 +1013,7 @@ struct ServiceClient: Sendable {
       items.append(URLQueryItem(name: "captured_before", value: day.end.ISO8601Format()))
     }
     let page: RecordPage = try await request("records", query: items, timeout: timeout)
+    if oldestFirst && page.sortScope != "oldest" { throw WorkspaceError.invalidResponse }
     if let day {
       guard let scope = page.captureScope, let from = scope.from, let before = scope.before,
         RecordTimestamp.date(from) == day.start, RecordTimestamp.date(before) == day.end
@@ -1116,6 +1149,7 @@ struct ServiceClient: Sendable {
     if let provider = capture.transcriptProvider {
       metadata["transcript"] = [
         "provider": provider, "derived": true, "original_asset_id": capture.asset?.id ?? "",
+        "edited": provider.hasSuffix("-edited"),
       ]
     }
     if capture.localMedia?.transcriptionFailed == true { metadata["transcription_failed"] = true }
@@ -1130,7 +1164,12 @@ struct ServiceClient: Sendable {
       "kind": capture.kind ?? "text", "captured_at": capture.createdAt,
       "meta": metadata,
     ]
-    if capture.kind == "text" || capture.kind == nil {
+    // Only a Notes recording carries the capture choice. Chat attachments
+    // and older recovered audio without that choice never start a review.
+    let voiceNote = capture.kind == "audio" && capture.askFeedback != nil &&
+      capture.reviewVoiceNote == true &&
+      (capture.transcriptProvider != nil || capture.localMedia?.transcribeOnSend == true)
+    if capture.kind == "text" || capture.kind == nil || voiceNote {
       value["task_capture"] = capture.askFeedback == true ? "digest" : "new"
     }
     let extraOriginals = capture.additionalMedia ?? []
@@ -1304,13 +1343,74 @@ struct ServiceClient: Sendable {
     if let conversationID { items.append(URLQueryItem(name: "conversation_id", value: conversationID)) }
     return try await request("messages", query: items)
   }
+  func discussionBinding(_ record: ServiceRecord, shared: Bool) async throws -> NoteDiscussionBinding {
+    var query = [URLQueryItem(name: "record_id", value: record.id),
+      URLQueryItem(name: "version", value: String(record.version)),
+      URLQueryItem(name: "coordinate", value: record.bodyIsDerivedTranscript ? "derived_transcript" : "original_text"),
+      URLQueryItem(name: "agent_id", value: "tormie")]
+    if shared { query.append(URLQueryItem(name: "reuse_across_agents", value: "true")) }
+    var binding: NoteDiscussionBinding = try await request("conversations/card-context", query: query)
+    guard binding.anchor.matches(record) else { throw WorkspaceError.invalidResponse }
+    if let thread = binding.conversation {
+      guard thread.kind == "card", UUID(uuidString: thread.id) != nil,
+        thread.anchor.matches(record) else { throw WorkspaceError.invalidResponse }
+      if thread.archivedAt != nil { binding.conversation = nil }
+    }
+    binding.reuseAcrossAgents = shared
+    return binding
+  }
+
+  func discussionBody(_ binding: NoteDiscussionBinding, text: String, id: UUID, insight: Bool,
+    imageTools: Bool, noteCreateReview: Bool) throws -> Data {
+    var payload: [String: Any] = ["id": id.uuidString.lowercased(), "text": text, "sources": [],
+      "agent_id": "tormie", "request_ai": true, "context_timezone": TimeZone.current.identifier]
+    let first = binding.conversation == nil || (insight && binding.messageCount == 0)
+    if !first, let thread = binding.conversation {
+      payload["conversation_id"] = thread.id
+      payload["context_revision"] = thread.contextRevision
+    } else {
+      var card: [String: Any] = ["record_id": binding.anchor.recordId, "version": binding.anchor.version,
+        "coordinate": binding.anchor.coordinate ?? "original_text", "space_version": binding.latestSpaceVersion,
+        "match_initial_sources": true, "require_version_choice": true]
+      if binding.reuseAcrossAgents { card["reuse_across_agents"] = true }
+      payload["card_context"] = card
+    }
+    if insight { payload["card_reflection"] = first ? "start" : "further" }
+    else if noteCreateReview { payload["note_create_review"] = true }
+    if imageTools { payload["image_tools"] = true }
+    return try json(payload)
+  }
+
+  func discussionPage(_ thread: NoteDiscussionPage.Thread, cursor: String? = nil) async throws -> NoteDiscussionPage {
+    var query = [URLQueryItem(name: "conversation_id", value: thread.id)]
+    if let cursor { query.append(URLQueryItem(name: "cursor", value: cursor)) }
+    let page: NoteDiscussionPage = try await request("messages", query: query)
+    guard page.conversation.kind == "card", page.conversation.id == thread.id,
+      page.conversation.anchor.recordId == thread.anchor.recordId,
+      page.conversation.anchor.version == thread.anchor.version,
+      page.conversation.anchor.coordinate == thread.anchor.coordinate,
+      page.messages.allSatisfy({ $0.conversationID == thread.id }),
+      page.runs.allSatisfy({ $0.conversationID == thread.id }) else { throw WorkspaceError.invalidResponse }
+    return page
+  }
+
+  func discussionPage(_ work: RecordFeedbackWork, cursor: String? = nil) async throws -> NoteDiscussionPage {
+    guard work.kind == "conversation", let id = work.conversationID, UUID(uuidString: id) != nil else {
+      throw WorkspaceError.invalidResponse
+    }
+    var query = [URLQueryItem(name: "conversation_id", value: id)]
+    if let cursor { query.append(URLQueryItem(name: "cursor", value: cursor)) }
+    let page: NoteDiscussionPage = try await request("messages", query: query)
+    guard page.matches(work) else { throw WorkspaceError.invalidResponse }
+    return page
+  }
   func react(messageID: String, emoji: String?, id: UUID) async throws -> ServiceMessage {
     let payload: [String: Any] = ["emoji": emoji.map { $0 as Any } ?? NSNull()]
     let result: MessageReactionResponse = try await request("messages/" + messageID + "/reaction",
       method: "PUT", body: json(payload), idempotency: id.uuidString)
     return result.message
   }
-  func messageBody(text: String, sources: [SourceReference], requestAI: Bool, id: UUID, analyzeImages: Bool = false, allowReaction: Bool = false, agentID: String? = nil, conversationID: String? = nil, replyTo: String? = nil, noteResearch: Bool = false, acceptWhileReplying: Bool = false, referenceDay: ChatReferenceDay? = nil, noteCreateReview: Bool = false, noteEditTarget: NoteEditTarget? = nil) throws -> Data {
+  func messageBody(text: String, sources: [SourceReference], requestAI: Bool, id: UUID, analyzeImages: Bool = false, allowReaction: Bool = false, agentID: String? = nil, conversationID: String? = nil, replyTo: String? = nil, noteResearch: Bool = false, acceptWhileReplying: Bool = false, referenceDay: ChatReferenceDay? = nil, noteCreateReview: Bool = false, noteEditTarget: NoteEditTarget? = nil, contextRevision: Int? = nil) throws -> Data {
     let refs = sources.map {
       var value: [String: Any] = ["record_id": $0.recordID, "version": $0.version, "quote": $0.quote]
       if let purpose = $0.purpose { value["purpose"] = purpose }
@@ -1321,6 +1421,7 @@ struct ServiceClient: Sendable {
     var value: [String: Any] = ["id": id.uuidString.lowercased(), "text": text, "sources": refs, "request_ai": requestAI]
     if let agentID { value["agent_id"] = agentID }
     if let conversationID { value["conversation_id"] = conversationID }
+    if let contextRevision { value["context_revision"] = contextRevision }
     if let replyTo { value["reply_to_message_id"] = replyTo }
     if analyzeImages { value["analyze_images"] = true }
     if allowReaction { value["allow_reaction"] = true }

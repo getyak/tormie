@@ -156,10 +156,11 @@ struct SystemVoiceCapture: Codable, Equatable, Sendable {
   let transcribe: Bool
   // Optional for older journals. A deliberately cleared draft is still reviewed.
   var reviewed: Bool? = nil
-  var provider: String { reviewed == true ? "user-edited" : "apple-on-device" }
+  var streamFinal: Bool? = nil
+  var provider: String { reviewed == true ? "user-edited" : streamFinal == true ? "doubao" : "apple-on-device" }
 
   var withoutAutomaticTranscription: Self {
-    .init(duration: duration, onDeviceText: onDeviceText, transcribe: false, reviewed: reviewed)
+    .init(duration: duration, onDeviceText: onDeviceText, transcribe: false, reviewed: reviewed, streamFinal: streamFinal)
   }
 }
 struct SystemCaptureReceipt: Codable, Identifiable, Sendable {
@@ -199,7 +200,7 @@ struct SystemCaptureReceipt: Codable, Identifiable, Sendable {
       metadata["audio_duration_seconds"] = voice.duration
       if voice.onDeviceText != nil {
         metadata["text_layer"] = "derived_transcript"
-        metadata["transcript"] = ["provider": voice.provider, "derived": true, "original_asset_id": assetID]
+        metadata["transcript"] = ["provider": voice.provider, "derived": true, "original_asset_id": assetID, "edited": voice.reviewed == true]
       }
     }
     return try JSONSerialization.data(withJSONObject: [
@@ -290,6 +291,26 @@ struct SystemCaptureJournal: Sendable {
       return next
     }
   }
+  // A pending deletion may complete after another account has taken over.
+  // Serialize with extension admission and revoke only the matching context.
+  func erase(_ account: SystemCaptureAccount) throws {
+    try locked {
+      let fm = FileManager.default
+      let directory = root.appendingPathComponent(account.key)
+      if fm.fileExists(atPath: directory.path) { try fm.removeItem(at: directory) }
+      if fm.fileExists(atPath: contextURL.path),
+         try read(SystemCaptureContext.self, at: contextURL).account == account {
+        if fm.fileExists(atPath: generationURL.path) { try fm.removeItem(at: generationURL) }
+        try fm.removeItem(at: contextURL)
+      }
+      let target = root.appendingPathComponent("routes.json")
+      if fm.fileExists(atPath: target.path) {
+        let routes = try read([SystemCaptureRoute].self, at: target)
+        let remaining = routes.filter { $0.context.account != account }
+        if remaining.count != routes.count { try write(remaining, to: target) }
+      }
+    }
+  }
   func deactivate() throws {
     // Revocation cannot wait behind an extension copying files. Its final
     // generation check observes this atomic unlink and rejects the save.
@@ -311,7 +332,7 @@ struct SystemCaptureJournal: Sendable {
       files.count <= 20, sourceURLs.count <= 20 else { throw SystemCaptureError.tooLarge }
     guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !files.isEmpty else { throw SystemCaptureError.empty }
     if let voice {
-      guard channel == "voice", files.count == 1, files[0].mime.lowercased().hasPrefix("audio/"),
+      guard channel == "voice" || (channel == "watch" && voice.streamFinal == true && !voice.transcribe && !text.isEmpty), files.count == 1, files[0].mime.lowercased().hasPrefix("audio/"),
         voice.duration.isFinite, voice.duration > 0, text == (voice.onDeviceText ?? "") else { throw SystemCaptureError.unsupported }
     }
     guard ["shortcut", "share", "voice", "quick-editor", "watch"].contains(channel), sourceURLs.allSatisfy({ raw in

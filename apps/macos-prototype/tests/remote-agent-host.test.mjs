@@ -116,6 +116,13 @@ test('a restarted Mac only resumes the reviewed call from its original persisted
   assert.equal(prior.id,run.id);assert.deepEqual(input,review);recovered++;
  }});
  t.after(()=>host.close());
+ let checking=true;
+ host.getHost=()=>({checking});
+ host.getHarnesses=()=>checking?[]:f.options.getHarnesses();
+ await host.tick();
+ assert.equal(host.registered,null);
+ assert.equal(polls,0);
+ checking=false;
  await host.tick();
  assert.equal(f.store.data.agentTaskReceipts[task.id].acknowledged,false);
  await host.tick();await host.tick();await host.tick();

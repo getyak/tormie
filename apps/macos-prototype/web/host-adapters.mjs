@@ -91,8 +91,8 @@ export function createMacChatReader({getIdentity}) {
 }
 
 export function createMacNoteEditor({getIdentity}) {
- return (id, {text,expectedVersion,receipt,files=[],removed=[],capturePlace,identity=getIdentity()})=>
-  hostRequest('/api/records/'+encodeURIComponent(id)+'/queue-edit',{method:'POST',body:{text,expectedVersion,receipt,files,removed,...(capturePlace!==undefined?{capturePlace}:{})},identity,getIdentity});
+ return (id, {text,expectedVersion,receipt,files=[],removed=[],capturePlace,voiceCorrection,identity=getIdentity()})=>
+  hostRequest('/api/records/'+encodeURIComponent(id)+'/queue-edit',{method:'POST',body:{text,expectedVersion,receipt,files,removed,...(voiceCorrection?{voiceCorrection}:{}),...(capturePlace!==undefined?{capturePlace}:{})},identity,getIdentity});
 }
 
 async function hostRequest(path,options={}) {
@@ -174,14 +174,24 @@ export function createMacDraftAdapter({getIdentity}) {
       async read(key,{retain=false}={}){
         const identity=pinned||getIdentity();keyFor(key,identity);const state=ownerState(identity);
         if(!active(identity)){if(!state.drafts.has(key))throw changed();return structuredClone(state.drafts.get(key).value);}
-        const result=await hostRequest(query(key,retain),{identity,getIdentity});const value=await decode(result.value,identity,state);state.drafts.set(key,{value:structuredClone(value),retention:result.retention});return value;
+        const result=await hostRequest(query(key,retain),{identity,getIdentity});
+        // Renew the owner-bound grant on each take. Reuse already materialized
+        // originals only if the helper returned exactly the same manifest.
+        const cached=state.drafts.get(key);
+        if(retain && cached?.manifest && cached.manifest===JSON.stringify(result.value)){
+          cached.retention=result.retention;
+          return structuredClone(cached.value);
+        }
+        const value=await decode(result.value,identity,state);
+        state.drafts.set(key,{value:structuredClone(value),retention:result.retention,manifest:JSON.stringify(result.value)});
+        return value;
       },
       async save(key,value){
         const identity=pinned||getIdentity();keyFor(key,identity);const state=ownerState(identity),entry=state.drafts.get(key);const encoded=await encode(value,identity,state,entry);
         let result;
         if(active(identity))try{result=await hostRequest(query(key),{method:'PUT',body:{value:encoded},identity,getIdentity});}catch(error){if(active(identity)||!entry?.retention)throw error;}
         if(!result){if(!entry?.retention)throw changed();result=await retained('',{body:{key,value:encoded},token:entry.retention});}
-        state.drafts.set(key,{value:structuredClone(value),retention:result.retention||entry?.retention});
+        state.drafts.set(key,{value:structuredClone(value),retention:result.retention||entry?.retention,manifest:JSON.stringify(encoded)});
       },
       async remove(key,options={}){const identity=pinned||getIdentity();keyFor(key,identity);if(!active(identity))throw changed();const result=await hostRequest(query(key),{method:'DELETE',...(Object.hasOwn(options,'expectedKey')?{body:{expectedKey:options.expectedKey}}:{}),identity,getIdentity});if(result.removed!==false)ownerState(identity).drafts.delete(key);return result;},
     };

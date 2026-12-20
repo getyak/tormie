@@ -75,7 +75,11 @@ export class WorkspaceDrafts {
     const context=this.context(prefix),raw=this.adapter?(this.adapter.keys?await this.adapter.keys():[]):await this.execute('readonly',store=>store.getAllKeys());this.check(context.identity);
     const scope=JSON.parse(context.key);return raw.flatMap(value=>{try{const key=JSON.parse(value);return key.length===5&&key[0]===scope[0]&&key[1]===scope[1]&&key[2]===scope[2]&&key[4]===scope[4]&&typeof key[3]==='string'&&key[3].startsWith(prefix)?[key[3]]:[];}catch{return [];}});
   }
-  prepareRetention(key) { return this.read(key, { retain: true }); }
+  prepareRetention(key) {
+    // The adapter keeps the pinned snapshot. Recording only needs the grant,
+    // not another copy of every attachment in that snapshot.
+    return this.read(key, { retain: true, project: this.adapter?.prepareRetention ? () => null : undefined });
+  }
   async read(key, { retain = false, project, metadataOnly = false } = {}) {
     const context = this.context(key);
     let value;

@@ -146,3 +146,21 @@ test('remote reads continue past six rounds while the cursor advances',async()=>
  assert.equal(reads,15);
  assert.equal(events.find(e=>e.type==='message_end').message.stopReason,'stop');
 });
+
+test('scoped Space history and content can be read together, never alongside a mutation',async()=>{
+ const names=['tormie_page_history','tormie_page_read','tormie_page_list'];
+ const definition=name=>({name,annotations:{readOnlyHint:true,destructiveHint:false}});
+ const tools=[...names.map(definition),definition('tormie_page_restore')],calls=[];
+ const broker={discover:async()=>({tools,grounding:{needs_retrieval:false}}),
+  call:async input=>{calls.push(input.name);return {status:'complete',result:{revision:4}};}};
+ const outputs=()=>[batch(names.map((name,i)=>batchRead('r'+i,name))),final()];
+ const {events}=await execute(outputs(),broker);
+ assert.deepEqual(calls,names);
+ assert.equal(events.find(e=>e.type==='message_end').message.stopReason,'stop');
+ calls.length=0;
+ await execute([batch([batchRead('a',names[0]),batchRead('b','tormie_page_restore')])],broker);
+ assert.deepEqual(calls,[]);
+ tools[1].annotations.readOnlyHint=false;
+ await execute(outputs(),broker);
+ assert.deepEqual(calls,[]);
+});

@@ -1,10 +1,3 @@
-@import url('/desktop-mentions.css');
-@import url('/desktop-application-base.css');
-@import url('/desktop-sidebar.css');
-@import url('/desktop-writing.css');
-@import url('/desktop-tags.css');
-@import url('/desktop-surface.css');
-@import url('/writing-editor.css');
 /* Host styles load independently. These rules own the shared account surface. */
 :is(#app,#application).common-desktop-root {
   --paper:#fff;
@@ -752,19 +745,6 @@
   font-size:11px;
 }
 :is(#app,#application).common-desktop-root .capture-tools [aria-pressed=true] { background:var(--accent-light); color:var(--accent); }
-:is(#app,#application).common-desktop-root .capture .desktop-capture-recipient {
-  position:relative;
-  display:flex;
-  align-items:center;
-  gap:5px;
-  min-width:0;
-  margin:0;
-  color:var(--secondary);
-  font-size:11px;
-  white-space:nowrap;
-}
-:is(#app,#application).common-desktop-root .capture .desktop-capture-recipient > span { display:none; }
-#application.common-desktop-root .capture .desktop-capture-recipient > span { display:inline; }
 #application.common-desktop-root [data-capture-reply-status] {
   margin:0;
   color:var(--desktop-muted);
@@ -772,37 +752,6 @@
   line-height:1.4;
 }
 #application.common-desktop-root [data-capture-reply-status]:not(:empty) { margin-top:3px; }
-@media (max-width:600px) {
-  #application.common-desktop-root .capture .desktop-capture-recipient > span { display:none; }
-}
-:is(#app,#application).common-desktop-root .capture .desktop-capture-recipient:has(select:not([hidden]))::after {
-  content:"";
-  position:absolute;
-  inset-inline-end:7px;
-  width:5px;
-  height:5px;
-  border:solid currentColor;
-  border-width:0 1px 1px 0;
-  transform:translateY(-1px) rotate(45deg);
-  pointer-events:none;
-}
-:is(#app,#application).common-desktop-root .capture .desktop-capture-recipient select {
-  min-width:0;
-  max-width:100%;
-  height:32px;
-  min-height:0;
-  margin:0;
-  padding-inline:5px 17px;
-  border:0;
-  border-radius:var(--desktop-control-radius);
-  background:transparent;
-  color:var(--secondary);
-  font-size:12px;
-  text-overflow:ellipsis;
-  appearance:none;
-  box-shadow:none;
-  width:136px;
-}
 :is(#app,#application).common-desktop-root .capture .capture-save {
   margin:0;
   min-width:49px;
@@ -1103,10 +1052,10 @@
 :is(#app,#application).common-desktop-root :is(#sidebar-toggle,[data-desktop-navigation] > button,.desktop-more summary,.desktop-more button,.account-row,.agent-nav,.capture-tools button,.capture-save,.record-actions button,[data-clear-search],[data-clear-scope]) {
   transition:background-color 130ms ease-out, color 130ms ease-out;
 }
-:is(#app,#application).common-desktop-root :is(#sidebar-toggle,[data-desktop-navigation] > button:not(.selected),.desktop-more summary,.desktop-more button,.account-row,.agent-nav,.capture-tools button,.record-actions button,[data-clear-search]):is(:hover,:focus-visible):not(:disabled) {
+:is(#app,#application).common-desktop-root :is(#sidebar-toggle,[data-desktop-navigation] > button:not(.selected),.desktop-more summary,.desktop-more button,.account-row,.agent-nav,.capture-tools button:not(:where([data-dictation] button)),.record-actions button,[data-clear-search]):is(:hover,:focus-visible):not(:disabled) {
   background:var(--desktop-hover);
 }
-:is(#app,#application).common-desktop-root :is(#sidebar-toggle,[data-desktop-navigation] > button,.desktop-more summary,.desktop-more button,.account-row,.agent-nav,.capture-tools button,.record-actions button,[data-clear-search],[data-clear-scope]):active:not(:disabled) {
+:is(#app,#application).common-desktop-root :is(#sidebar-toggle,[data-desktop-navigation] > button,.desktop-more summary,.desktop-more button,.account-row,.agent-nav,.capture-tools button:not(:where([data-dictation] button)),.record-actions button,[data-clear-search],[data-clear-scope]):active:not(:disabled) {
   background:var(--desktop-press);
   transition:none;
 }
@@ -1116,10 +1065,6 @@
   outline-offset:-2px;
 }
 
-@container note-column (max-width:34rem) {
-  :is(#app,#application).common-desktop-root .capture .desktop-capture-recipient select { width:104px; }
-  :is(#app,#application).common-desktop-root .capture .desktop-capture-recipient select:has(option:checked[value=""]) { width:78px; }
-}
 @container note-column (max-width:22rem) {
   :is(#app,#application).common-desktop-root .desktop-other-drafts > summary { padding-inline:8px; }
   :is(#app,#application).common-desktop-root .desktop-other-drafts > summary > span { display:none; }
@@ -1132,9 +1077,7 @@
   :is(#app,#application).common-desktop-root :is(#sidebar-toggle,[data-desktop-navigation] > button,.desktop-more summary,.desktop-more button) { min-height:42px; }
   :is(#app,#application).common-desktop-root .desktop-search-field input,
   :is(#app,#application).common-desktop-root .capture-editor > textarea,
-  :is(#app,#application).common-desktop-root .capture-live .vditor-reset,
-  :is(#app,#application).common-desktop-root .capture .desktop-capture-recipient select { font-size:16px; }
-  :is(#app,#application).common-desktop-root .capture .desktop-capture-recipient select:has(option:checked[value=""]) { min-width:96px; }
+  :is(#app,#application).common-desktop-root .capture-live .vditor-reset { font-size:16px; }
 }
 @media (max-height:470px) {
   :is(#app,#application).common-desktop-root .records-pane { padding-top:10px; }
@@ -1169,39 +1112,6 @@
 }
 :is(#app,#application).common-desktop-root .desktop-notes-tools :is(button,summary):hover {
   background:var(--desktop-hover);
-}
-:is(#app,#application).common-desktop-root [data-capture-media] .capture-media-originals:has([data-capture-photo]) {
-  display:flex;
-  align-items:flex-start;
-  gap:6px;
-  overflow-x:auto;
-  margin-block:4px 8px;
-}
-:is(#app,#application).common-desktop-root [data-capture-media] [data-capture-photo] {
-  flex:0 0 min(180px,90%);
-  display:grid;
-  grid-template-columns:minmax(0,1fr) auto;
-  gap:4px 6px;
-  padding:6px;
-}
-:is(#app,#application).common-desktop-root [data-capture-media] [data-capture-photo] img {
-  grid-column:1/-1;
-  width:100%;
-  height:72px;
-  border-radius:5px;
-}
-:is(#app,#application).common-desktop-root [data-capture-media] [data-capture-photo] .capture-media-filename {
-  grid-column:1/-1;
-  overflow:hidden;
-  text-overflow:ellipsis;
-  white-space:nowrap;
-  font-size:11px;
-}
-:is(#app,#application).common-desktop-root [data-capture-media] [data-capture-photo] :is(button,a) {
-  min-height:28px;
-  padding-inline:4px;
-  font-size:11px;
-  white-space:nowrap;
 }
 :is(#app,#application).common-desktop-root .desktop-edit-originals { margin-top:8px; }
 :is(#app,#application).common-desktop-root .desktop-edit-originals:empty { display:none; }

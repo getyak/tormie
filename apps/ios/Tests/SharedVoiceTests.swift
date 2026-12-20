@@ -51,6 +51,17 @@ import Foundation
     }
     let store = makeStore(); store.config = try await store.client!.config()
     let audio = record.assets!.first!
+    var voice = QueuedCapture(text: "Spoken note", createdAt: "2026-12-20T00:00:00Z", kind: "audio",
+      asset: audio, transcriptProvider: "doubao", askFeedback: false)
+    func reviewIntent(_ value: QueuedCapture) throws -> String? {
+      let body = try store.client!.captureBody(value)
+      return (try JSONSerialization.jsonObject(with: body) as? [String: Any])?["task_capture"] as? String
+    }
+    check(try reviewIntent(voice) == nil, "A detached audio asset has no new-note intent")
+    voice.reviewVoiceNote = true
+    check(try reviewIntent(voice) == "new", "A new recording enters normal note review")
+    voice.askFeedback = true
+    check(try reviewIntent(voice) == "digest", "An explicit reply suppresses a second response")
     let range = try await store.client!.audioRange(asset: audio, owner: owner, start: 3, end: 7)
     check(range.data == Data("34567".utf8) && range.totalBytes == 10, "Native streaming requests authenticated bounded ranges at exact original byte offsets")
     let request = try store.client!.audioPlaybackRequest(asset: audio, owner: owner)
@@ -339,6 +350,7 @@ import Foundation
       "PRODUCT-02 a new recording saves on a cold offline start")
     guard let pendingOffline = try await reconnectDisk.load(identity: owner)?.pending.items.first(where: { $0.id == recordingID }),
       let offlineMedia = pendingOffline.localMedia else { fatalError("PRODUCT-02 local recording did not reach durable storage") }
+    check(try reviewIntent(pendingOffline) != nil, "A queued recording retains review intent until transcription")
     check(offlineMedia.transcribeOnSend == true, "PRODUCT-02 cold offline recording retains the previously enabled transcription intent")
     let originalBytes = try Data(contentsOf: input)
     check(try await files.bytes(offlineMedia, owner: owner) == originalBytes,

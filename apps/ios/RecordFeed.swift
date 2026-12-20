@@ -1,5 +1,32 @@
 import Foundation
 
+/// A mixed note belongs to every media type it contains. Text is text-only.
+enum NoteMediaKind: String, CaseIterable, Identifiable, Sendable {
+  case all = "Any type", text = "Text", photo = "Photos", audio = "Voice", video = "Video"
+  var id: Self { self }
+  var symbol: String {
+    switch self {
+    case .all: "square.stack"
+    case .text: "doc.text"
+    case .photo: "photo"
+    case .audio: "waveform"
+    case .video: "play.rectangle"
+    }
+  }
+  func matches(_ record: ServiceRecord) -> Bool {
+    func contains(_ media: String) -> Bool {
+      record.kind == media || record.assets?.contains { $0.mimeType?.lowercased().hasPrefix(media + "/") == true } == true
+    }
+    switch self {
+    case .all: return true
+    case .text: return record.kind == "text" && record.assets?.isEmpty != false
+    case .photo: return record.kind == "photo" || contains("image")
+    case .video: return contains("video")
+    case .audio: return contains("audio")
+    }
+  }
+}
+
 extension ServiceRecord {
   var hasOriginalAudio: Bool {
     assets?.contains(where: { $0.mimeType?.lowercased().hasPrefix("audio/") == true }) == true

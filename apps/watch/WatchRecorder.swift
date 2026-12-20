@@ -97,7 +97,9 @@ import WatchKit
     guard let draft = active, policy.finish(draft.id) else { return }
     let writeFailed = sink?.failed == true
     self.interrupted = self.interrupted || interrupted || writeFailed
-    stopAudio(); onStopping?()
+    if !self.interrupted { sink?.detachCaptions() }
+    stopAudio()
+    if self.interrupted { onStopping?() }
     do {
       let file = journal.audioURL(draft), audio = try AVAudioFile(forReading: file)
       let duration = Double(audio.length) / audio.processingFormat.sampleRate
@@ -111,6 +113,7 @@ import WatchKit
       WKInterfaceDevice.current().play(.success)
       onSaved?(result)
     } catch {
+      onStopping?()
       policy.saved(draft.id, success: false)
       try? journal.needsRecovery(draft.id)
       self.error = "Not saved yet. Keep Tormie open and try saving again."

@@ -96,6 +96,9 @@ export class AgentHost {
     try{
       store.data.agentHostID ||= randomUUID();store.data.agentInstallationID ||= store.data.agentHostID;store.data.agentTaskReceipts ||= {};store.data.agentSettingsReceipts ||= {};
       const hostID=store.data.agentHostID,registration=epoch+':'+hostID;
+      // Startup probes run alongside account restore. Publishing an empty
+      // harness list would make the first recovery look like revoked access.
+      if(this.registered!==registration&&this.getHost()?.checking)return;
       const request=(suffix,body={})=>this.account.signedInRequest('agent-hosts'+suffix,{method:'POST',body},epoch);
       const agents=this.metadata(store),catalog=hostCapabilityPublication(store,{displayName:safeSettingsText}),metadata={agents,...(catalog?{capability_catalog:catalog}:{})},fingerprint=JSON.stringify(metadata);
       let heartbeat;

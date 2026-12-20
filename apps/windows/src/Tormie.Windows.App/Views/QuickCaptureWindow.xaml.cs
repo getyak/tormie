@@ -13,6 +13,8 @@ namespace Tormie.Windows.App.Views;
 public sealed partial class QuickCaptureWindow : Window
 {
     private readonly QuickCaptureViewModel _viewModel;
+    private readonly IWorkspaceController _controller;
+    private bool _capturing;
     private bool _closed;
     private bool _editingStarted;
 
@@ -21,6 +23,7 @@ public sealed partial class QuickCaptureWindow : Window
         InitializeComponent();
         WindowSizer.SetSizeInDips(this, 520, 470);
 
+        _controller = controller;
         _viewModel = new QuickCaptureViewModel(controller);
         _viewModel.Saved += (_, _) => Finish();
         RootGrid.DataContext = _viewModel;
@@ -38,6 +41,7 @@ public sealed partial class QuickCaptureWindow : Window
         {
             if (_closed || !_editingStarted || _viewModel.Retired || !controller.State.SignedIn) return;
             args.Cancel = true;
+            if (_capturing) return;
             if (_viewModel.CanEdit) DispatcherQueue.TryEnqueue(async () => await KeepAndCloseAsync());
         };
 
@@ -66,10 +70,35 @@ public sealed partial class QuickCaptureWindow : Window
 
     internal async Task KeepAndCloseAsync()
     {
-        if (!_editingStarted || _viewModel.Retired || await _viewModel.KeepDraftAsync()) Finish();
+        if (!_capturing && (!_editingStarted || _viewModel.Retired || await _viewModel.KeepDraftAsync())) Finish();
     }
 
     private async void OnCancelClick(object sender, RoutedEventArgs e) => await KeepAndCloseAsync();
+
+    private async void OnVoiceClick(object sender, RoutedEventArgs e)
+    {
+        if (_capturing || !_viewModel.CanEdit) return;
+        if (_viewModel.Text.Length != 0 || _viewModel.Attachments.Count != 0)
+        {
+            _viewModel.StatusText = "Save the current draft first to start a voice note.";
+            return;
+        }
+        _capturing = true;
+        try
+        {
+            var asset = await VoiceCaptureDialog.RecordAsync(RootGrid, _controller);
+            if (_closed || asset is null || !_viewModel.CanEdit) return;
+            _viewModel.Attachments.Add(new QuickCaptureAttachment(asset));
+            _viewModel.Text = asset.Voice?.FinalText ?? "";
+            if (!await _viewModel.KeepDraftAsync()) return;
+            await _viewModel.LoadAsync();
+            if (_closed || !_viewModel.CanEdit) return;
+            _viewModel.StatusText = "Review the recording and edit the words before saving.";
+            Editor.Focus(FocusState.Programmatic);
+        }
+        catch (Exception) { _viewModel.StatusText = "Check microphone access and live text permission, or try Audio only."; }
+        finally { _capturing = false; }
+    }
 
     private async void OnAttachClick(object sender, RoutedEventArgs e)
     {

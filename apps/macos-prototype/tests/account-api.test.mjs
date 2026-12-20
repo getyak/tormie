@@ -272,3 +272,23 @@ test('conversation delta and reply receipts use read-only versioned routes',asyn
  await assert.rejects(handleAccountAPI({...f,path:'/runs/'+id+'?receipt=1',method:'DELETE'}),{status:400});
  assert.equal(f.calls.length,2);
 });
+
+test('saved permission changes cross the Mac bridge with the current account and receipt',async()=>{
+ const f=fixture(),path='/agent-permissions/'+id,body={revision:1,mode:'hour'};
+ await handleAccountAPI({...f,path:'/agent-permissions',method:'GET'});
+ await handleAccountAPI({...f,path,method:'PATCH',body,headers:{'Idempotency-Key':'policy-edit'}});
+ await handleAccountAPI({...f,path,method:'DELETE'});
+ assert.deepEqual(f.calls[1],{path:path.slice(1),options:{method:'PATCH',body,receipt:'policy-edit',chatTools:false},epoch:7});
+ await assert.rejects(handleAccountAPI({...f,path,method:'POST',body}),{status:404});
+ await assert.rejects(handleAccountAPI({...f,path,method:'PATCH',epoch:6,body}));
+ assert.equal(f.calls.length,3);
+});
+
+test('Mac forwards transcript review decisions only through the signed-in POST route',async()=>{
+ const f=fixture(),path='/records/'+id+'/transcript-review';
+ const body={action:'apply',job_id:id,proposal_id:'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'};
+ await handleAccountAPI({...f,path,method:'POST',body,headers:{'idempotency-key':'synthetic-review'}});
+ assert.deepEqual(f.calls[0],{path:path.slice(1),options:{method:'POST',body,receipt:'synthetic-review',chatTools:false},epoch:7});
+ await assert.rejects(handleAccountAPI({...f,path,method:'GET'}),{status:404});
+ assert.equal(f.calls.length,1);
+});

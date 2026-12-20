@@ -1,5 +1,7 @@
+import {mountPermissions} from './saved-permissions.mjs';
 import {createAccountConversation, readNoteUpdateDraft} from './account-conversation.mjs';
 import {workspaceIdentity,identityKey} from './workspace-drafts.mjs';
+import {presentation} from './interface-language.mjs';
 import {icon} from './desktop-icons.mjs';
 import {citationPassageOffset} from './card-citations.mjs';
 import {agentNoteCard} from './agent-note-card.mjs';
@@ -130,6 +132,8 @@ export function createConversationWorkspace(options) {
   const macDiscussion=cardPane&&options.source==='macos';
   const chatPage=managed && !cardPane && options.composeConversationHeader===true && !options.hasConversationDirectory?.();
   const scopedDirectory=chatPage&&options.capabilities?.conversation_directory_scopes===true;
+  const {lang,t}=presentation(getIdentity());
+  const filterLabels={'All':t('chat.all'),'Active':t('chat.active'),'Needs attention':t('chat.attention'),'Archived':t('chat.archived')};
   let directoryScope='chat';
   let panelOpener=null,panelRequest=0,discussionSource=null;
   let serial=0,listSerial=0,chat=null,chatReady=false,disposed=false,target=null,context=null,selection={},search='',filter='All',cursor=null,directoryTouched=false;
@@ -141,13 +145,14 @@ export function createConversationWorkspace(options) {
   if(chatPage){
     shelf.id='side-chats-'+crypto.randomUUID();
     summary.hidden=true;
-    directory.setAttribute('aria-label','Side chats');
+    directory.setAttribute('aria-label',t('chat.history'));
     root.dataset.chatPage='';
   }
-  let drawerButton;
+  let drawerButton,sourceToggle,previewObserver;
   const tools=element('div'),headerTools=element('div'),panel=element('section'),detail=element('div');
   headerTools.className='discussion-toolbar conversation-header-tools';
   tools.className='discussion-toolbar';panel.className='discussion-inspection';detail.className='discussion-detail';
+  if(chatPage)panel.id='chat-sources-'+crypto.randomUUID();
   root.classList.add('discussion-workspace');root.append(shelf,tools,status,panel,detail);
   summary.addEventListener('click',()=>{directoryTouched=true;});
   const directoryWidth=matchMedia('(min-width:1120px)');
@@ -198,8 +203,14 @@ export function createConversationWorkspace(options) {
   function setDrawer(open,{restoreFocus=false}={}) {
     shelf.open=open;
     drawerButton?.setAttribute('aria-expanded',String(open));
-    if(open && chatPage)shelf.querySelector('.side-chats-close')?.focus({preventScroll:true});
+    if(open && chatPage){directoryControls();directory.querySelector('input').focus({preventScroll:true});}
     if(restoreFocus)drawerButton?.focus({preventScroll:true});
+  }
+  // The header mounts before history finishes loading on Mac. Don't move
+  // focus out of a control the user has already opened in the new chat.
+  function canFocusAfterOpen(opening){
+    return live(opening)&&!shelf.open&&!panel.firstChild&&!headerTools.querySelector('details[open]')&&
+      !detail.contains(document.activeElement);
   }
   async function openSideDraft(saved){
     const token=serial;
@@ -208,7 +219,7 @@ export function createConversationWorkspace(options) {
     assertLive(token);
     const opening=serial+1;
     await open(value.conversationID?{conversationID:value.conversationID,sideDraftID:value.topic.id}:value);
-    if(live(opening))detail.querySelector('textarea[name=message]')?.focus({preventScroll:true});
+    if(canFocusAfterOpen(opening))detail.querySelector('textarea[name=message]')?.focus({preventScroll:true});
   }
   function sideChatLabel(text){
     const label=text.replace(/\s+/gu,' ').trim();
@@ -253,21 +264,38 @@ export function createConversationWorkspace(options) {
     assertLive(token);
     return displayed.filter(Boolean);
   }
+  function action(label,glyph,fn){
+    const node=button(label,fn);
+    node.insertAdjacentHTML('afterbegin',icon(glyph,16));
+    return node;
+  }
+  function closeControl(fn){
+    const close=button('',fn);
+    close.className='chat-popover-close';
+    close.innerHTML=icon('close',16);
+    close.setAttribute('aria-label',t('settings.close'));
+    return close;
+  }
   function openDrawer(){
+    if(panel.hasAttribute('data-sources'))closePanel({restore:false});
     if(!directory.firstChild){
-      const title=element('h3','Side chats');
-      const close=button('Close side chats',()=>setDrawer(false,{restoreFocus:true}));
-      close.className='side-chats-close';close.innerHTML=icon('close',16);close.setAttribute('aria-label','Close side chats');
-      const heading=element('header');heading.className='side-chats-heading';heading.append(title,close);
+      const create=action(t('chat.new'),'plus',async()=>{
+        create.disabled=true;
+        try{await openSideDraft();}finally{create.disabled=false;}
+      });
+      create.className='side-chats-create';
+      const heading=element('header');heading.className='chat-popover-heading';
+      heading.append(element('h3',t('chat.history')),create,closeControl(()=>setDrawer(false,{restoreFocus:true})));
       directory.append(heading);
     }
+    search=directory.querySelector('input')?.value??search;
     setDrawer(true);
   }
   async function choose(row) {
     const value=row?.is_primary?{daily:true}:row?{conversationID:row.id,agentID:row.agent_id}: {daily:true};
     const opening=serial+1;
     await open({...value,rememberSelection:true});
-    if(chatPage&&live(opening)){
+    if(chatPage&&canFocusAfterOpen(opening)){
       const title=detail.querySelector('.chat-identity h2');
       if(title){title.tabIndex=-1;title.focus({preventScroll:true});}
     }
@@ -275,13 +303,14 @@ export function createConversationWorkspace(options) {
   function directoryControls() {
     let form=directory.querySelector('form'),select=directory.querySelector('select');
     if(!form){
+      const input=element('input');input.type='search';input.value=search;
       if(scopedDirectory){
         const group=element('div');group.className='side-chats-scope';
-        group.setAttribute('role','group');group.setAttribute('aria-label','Conversation type');
-        for(const [scope,title] of [['chat','Chats'],['notes','Note discussions']]){
+        group.setAttribute('role','group');group.setAttribute('aria-label',t('chat.switch'));
+        for(const [scope,title] of [['chat',t('chat.chats')],['notes',t('chat.discussions')]]){
           const choice=button(title,()=>{
             if(directoryScope===scope)return;
-            directoryScope=scope;
+            directoryScope=scope;search=input.value;
             return list();
           });
           choice.dataset.directoryScope=scope;
@@ -289,41 +318,78 @@ export function createConversationWorkspace(options) {
         }
         directory.append(group);
       }
-      const input=element('input');input.type='search';input.value=search;
-      const submit=button('Search',()=>{search=input.value;return list();});submit.className='conversation-search-submit';submit.setAttribute('aria-label','Search');submit.innerHTML=icon('search',16);
+      const submit=button(t('notes.placeholder'),()=>{search=input.value;return list();});submit.className='conversation-search-submit';submit.setAttribute('aria-label',t('notes.placeholder'));submit.innerHTML=icon('search',16);
       form=element('form');form.append(input,submit);form.onsubmit=event=>{event.preventDefault();submit.click();};
-      select=element('select');select.setAttribute('aria-label','Conversation filter');
-      for(const value of ['All','Active','Needs attention','Archived'])select.append(element('option',value));
-      select.onchange=()=>{const token=serial;filter=select.value;void list().catch(error=>{if(live(token))status.textContent=error.message;});};
+      select=element('select');select.setAttribute('aria-label',t('chat.filter'));
+      for(const [value,label] of Object.entries(filterLabels))select.append(new Option(label,value));
+      select.onchange=()=>{const token=serial;filter=select.value;search=input.value;void list().catch(error=>{if(live(token))status.textContent=error.message;});};
       if(chatPage){
-        const controls=element('div');controls.className='side-chats-controls';controls.append(form,select);directory.append(controls);
+        const controls=element('div');controls.className='side-chats-controls';
+        const filterControl=element('label');filterControl.innerHTML=icon('sliders',16);filterControl.append(select);
+        controls.append(form,filterControl);directory.append(controls);
+        let timer;
+        const schedule=()=>{
+          clearTimeout(timer);
+          timer=setTimeout(()=>{if(input.isConnected&&shelf.open&&input.value!==search)submit.click();},200);
+        };
+        input.addEventListener('compositionstart',()=>clearTimeout(timer));
+        input.addEventListener('compositionend',schedule);
+        input.addEventListener('input',event=>{if(!event.isComposing)schedule();});
       }else directory.append(form,select);
     }
     select.value=filter;
     const input=form.querySelector('input');
-    const searchLabel=directoryScope==='notes'?'Search note discussions':chatPage?'Search side chats':'Search conversations';
+    if(chatPage){
+      select.parentElement.dataset.filtered=String(filter!=='All');
+      select.parentElement.title=t('chat.filter')+' · '+filterLabels[filter];
+      directory.querySelector('.side-chats-create').hidden=directoryScope==='notes';
+    }
+    const searchLabel=directoryScope==='notes'?t('chat.searchNotes'):chatPage?t('chat.search'):'Search conversations';
     input.placeholder=searchLabel;input.setAttribute('aria-label',searchLabel);
     form.querySelector('button').title=searchLabel;
     for(const choice of directory.querySelectorAll('[data-directory-scope]'))
       choice.setAttribute('aria-pressed',String(choice.dataset.directoryScope===directoryScope));
     if(shelf.dataset.focusSearch){delete shelf.dataset.focusSearch;input.focus({preventScroll:true});}
   }
-  function renderLocalSideDrafts(pending) {
-    directory.querySelector('.side-chats-local')?.remove();
-    const local=element('div');local.className='side-chats-local';
-    const create=button('New side chat',async()=>{
-      create.disabled=true;
-      try{await openSideDraft();}finally{create.disabled=false;}
+  function chatRow(label,glyph,fn,current,updated){
+    const item=button('',fn);
+    item.className='chat-history-row';
+    item.setAttribute('aria-current',current?'page':'false');
+    item.setAttribute('aria-label',label);
+    item.innerHTML=icon(glyph,16);
+    const name=element('span',label);
+    item.append(name);
+    item.addEventListener('pointerenter',()=>{
+      if(name.scrollWidth>name.clientWidth)item.title=label;
+      else item.removeAttribute('title');
     });
-    create.className='side-chats-create';create.innerHTML=icon('plus',16);create.append('New side chat');local.append(create);
-    for(const draft of pending){
-      const title=draft.topic.title||draft.preview;
-      const label=title?'Resume draft: '+title:'Resume side chat draft';
-      const resume=button(label,()=>openSideDraft(draft));resume.className='side-chats-resume';local.append(resume);
+    if(current)item.insertAdjacentHTML('beforeend',icon('check',16));
+    else if(updated&&Number.isFinite(Date.parse(updated))){
+      const date=new Date(updated),now=new Date();
+      const format=date.toDateString()===now.toDateString()?{hour:'numeric',minute:'2-digit'}:
+        {month:'short',day:'numeric',...(date.getFullYear()!==now.getFullYear()?{year:'numeric'}:{})};
+      const time=element('time',date.toLocaleString(lang,format));
+      time.dateTime=updated;time.title=date.toLocaleString(lang);
+      item.append(time);
+      item.setAttribute('aria-description',time.title);
     }
-    const more=element('details');more.className='side-chats-options';
-    more.append(element('summary','More options'),button('New topic with notes',()=>pickSources(true)));local.append(more);
-    directory.insertBefore(local,directory.querySelector('.side-chats-results'));
+    return item;
+  }
+  function renderLocalSideDrafts(pending) {
+    const results=directory.querySelector('.side-chats-results');
+    results.querySelector('.side-chats-local')?.remove();
+    const visible=pending.filter(draft=>filter==='All'&&(!search||
+      (draft.topic.title||draft.preview||'').toLowerCase().includes(search.toLowerCase())));
+    if(!visible.length)return;
+    const local=element('div');local.className='side-chats-local';
+    local.append(element('h4',t('chat.drafts')));
+    for(const draft of visible){
+      const title=draft.topic.title||draft.preview||t('chat.resume');
+      const resume=chatRow(title,'edit',()=>openSideDraft(draft),draft.topic.id===selection.topic?.id);
+      resume.setAttribute('aria-label',t('chat.resume')+' · '+title);
+      local.append(resume);
+    }
+    results.prepend(local);
   }
   async function list(more=false) {
     const ticket=++listSerial,view=serial;
@@ -340,11 +406,11 @@ export function createConversationWorkspace(options) {
     if(!results){results=element('div');results.className='side-chats-results';directory.append(results);}
     let pending=[];
     if(!more){
-      const loading=element('p','Loading '+directoryName+'…');
+      const loading=element('p',chatPage?t('chat.loading'):'Loading '+directoryName+'…');
       loading.className='side-chats-loading';loading.setAttribute('role','status');
       results.replaceChildren(loading);
-      if(notes)directory.querySelector('.side-chats-local')?.remove();
-      else if(chatPage){
+      results.scrollTop=0;
+      if(chatPage&&!notes){
         pending=await localSideDrafts(view);
         if(!currentList())return;
         renderLocalSideDrafts(pending);
@@ -355,44 +421,52 @@ export function createConversationWorkspace(options) {
     catch(error){
       if(!currentList())return;
       if(!chatPage||more)throw error;
-      results.replaceChildren(element('p',notes?'Note discussions could not be loaded.':'Side chats could not be loaded.'),button('Retry '+directoryName,()=>list()));return;
+      results.querySelector('.side-chats-loading')?.replaceWith(element('p',t('chat.failed')),button(t('windows.retry'),()=>list()));return;
     }
     if(!currentList())return;
     if(!more){
       results.replaceChildren();
       if(!chatPage)results.append(button('New topic',()=>pickSources(true)));
       if(!notes&&!search&&filter==='All'){
-        const daily=button(chatPage?'Main chat':'With Tormie',()=>choose(null));
-        daily.setAttribute('aria-current',target?.kind==='daily'?'page':'false');results.append(daily);
+        const current=target?.kind==='daily'||target?.kind==='primary';
+        const daily=chatPage?chatRow(t('notes.main'),'conversation',()=>choose(null),current):button('With Tormie',()=>choose(null));
+        daily.setAttribute('aria-current',current?'page':'false');results.append(daily);
       }
       if(chatPage){
         const delivered=pending.filter(draft=>result.conversations.some(row=>row.id===draft.conversationID));
         if(delivered.length){
-          renderLocalSideDrafts(pending.filter(draft=>!delivered.includes(draft)));
+          pending=pending.filter(draft=>!delivered.includes(draft));
           void Promise.all(delivered.map(draft=>drafts.remove(sideDraftKey(draft.topic.id)))).catch(()=>{});
         }
-        const label=element('h4',search?'Search results':filter==='All'?'Recent':filter);label.className='side-chats-list-label';results.append(label);
+        renderLocalSideDrafts(pending);
+        if(result.conversations.some(row=>!row.is_primary)||search||filter!=='All')
+          results.append(element('h4',filter!=='All'?filterLabels[filter]:search?t('notes.results'):t('chat.recent')));
       }
     }
     results.querySelector('[data-more]')?.remove();
     const rows=result.conversations.filter(row=>!row.is_primary||search||filter!=='All');
     for(const row of rows){
-      const item=button(row.is_primary?(chatPage?'Main chat':'With Tormie'):row.title,()=>choose(row));
+      if(chatPage){
+        const glyph=row.is_note_research?'search':row.kind==='card'?'records':'conversation';
+        results.append(chatRow(row.is_primary?t('notes.main'):row.title,glyph,()=>choose(row),row.id===target?.conversationID,row.updated_at));
+        continue;
+      }
+      const item=button(row.is_primary?'With Tormie':row.title,()=>choose(row));
       item.title=row.title;item.setAttribute('aria-current',row.id===target?.conversationID?'page':'false');results.append(item);
     }
     const workRows=!more&&['Needs attention','Active'].includes(filter)
       ?result.note_work.filter(row=>filter==='Active'?row.status!=='failed':['failed','awaiting_approval'].includes(row.status))
       :[];
     if(workRows.length){
-      results.append(element('h3','Note work'));
-      for(const work of workRows)results.append(button((work.status==='failed'?'Needs attention':'In progress')+' · '+(work.text||'Note feedback'),()=>open(workTarget(work))));
+      results.append(element('h3',chatPage?t('chat.work'):'Note work'));
+      for(const work of workRows)results.append(button(t(['failed','awaiting_approval'].includes(work.status)?'chat.attention':'chat.active')+' · '+(work.text||t('chat.feedback')),()=>open(workTarget(work))));
     }
     if(chatPage&&!more&&!rows.length&&!workRows.length){
-      const empty=element('p',search?'No '+directoryName+' match your search.':filter==='All'?'No '+directoryName+' yet.':'Nothing here yet.');
+      const empty=element('p',t(search||filter!=='All'?'chat.noMatch':notes?'chat.emptyNotes':'chat.empty'));
       empty.className='side-chats-empty';results.append(empty);
     }
     cursor=result.next_cursor;
-    if(cursor){const next=button('More conversations',()=>list(true));next.dataset.more='';results.append(next);}
+    if(cursor){const next=button(t('chat.more'),()=>list(true));next.dataset.more='';results.append(next);}
   }
   root.addEventListener('keydown',event=>{
     if(chatPage&&shelf.open&&event.key==='Escape'&&!event.isComposing&&event.keyCode!==229){
@@ -411,13 +485,21 @@ export function createConversationWorkspace(options) {
     if(shelf.open&&managed)void list().catch(error=>{if(live(token))status.textContent=error.message;});
   };
   if(chatPage){
-    const dismiss=event=>{if(shelf.open&&!shelf.contains(event.target)&&!drawerButton?.contains(event.target))setDrawer(false);};
+    const dismiss=event=>{
+      if(reader?.dialog.contains(event.target))return;
+      if(shelf.open&&!shelf.contains(event.target)&&!drawerButton?.contains(event.target))setDrawer(false);
+      if(panel.hasAttribute('data-sources')&&!panel.contains(event.target)&&!sourceToggle?.contains(event.target))
+        closePanel({restore:false});
+      const menu=headerTools.querySelector('details[open]');
+      if(menu&&!menu.contains(event.target))menu.open=false;
+    };
     root.addEventListener('pointerdown',dismiss);
     root.addEventListener('focusin',dismiss);
   }
   let reader;
   function dismissReader(restore=true) {
     if (!reader) return;
+    ++panelRequest;
     const {dialog,opener}=reader;
     reader=null;
     chat?.holdFocus(opener);
@@ -428,7 +510,12 @@ export function createConversationWorkspace(options) {
   function closePanel({restore=true,toComposer=false}={}){
     ++panelRequest;
     dismissReader(restore&&!toComposer);
+    previewObserver?.disconnect();
+    const sourcesOpen=panel.hasAttribute('data-sources');
+    delete panel.dataset.sources;
+    sourceToggle?.setAttribute('aria-expanded','false');
     panel.replaceChildren();
+    if(sourcesOpen&&restore&&!toComposer)sourceToggle?.focus({preventScroll:true});
     delete panel.dataset.resultOrigin;
     if (!cardPane && restore && toComposer) {
       chat?.restoreFocus(detail.querySelector('textarea[name=message]'));
@@ -449,6 +536,12 @@ export function createConversationWorkspace(options) {
   function renderPanel(nodes, heading){
     dismissReader(false);
     ++panelRequest;
+    if(chatPage){
+      if(shelf.open)setDrawer(false);
+      previewObserver?.disconnect();
+      delete panel.dataset.sources;
+      sourceToggle?.setAttribute('aria-expanded','false');
+    }
     const fromNote=panel.dataset.resultOrigin==='notes';
     const back=button('Close details',()=>fromNote?options.onClose():closePanel());
     if(!cardPane){panel.replaceChildren(back,...(heading?[heading]:[]),...nodes);return;}
@@ -462,7 +555,7 @@ export function createConversationWorkspace(options) {
   }
   const showPanel=(...nodes)=>renderPanel(nodes);
   panel.addEventListener('keydown',event=>{
-    if(!cardPane||event.key!=='Escape'||event.isComposing||event.keyCode===229)return;
+    if((!cardPane&&!panel.hasAttribute('data-sources'))||event.key!=='Escape'||event.isComposing||event.keyCode===229)return;
     event.preventDefault();event.stopPropagation();
     if(panel.dataset.resultOrigin==='notes')void options.onClose();else closePanel();
   });
@@ -507,7 +600,7 @@ export function createConversationWorkspace(options) {
     let index=0;
     const previous=control('Previous source','left',()=>select(index-1));
     const next=control('Next source','right',()=>select(index+1));
-    const close=control('Close details','close',()=>closePanel());
+    const close=control('Close details','close',()=>dismissReader());
     close.autofocus=true;
     meta.setAttribute('aria-live','polite');
     header.append(meta);
@@ -551,22 +644,23 @@ export function createConversationWorkspace(options) {
         content.replaceChildren(element('p','Couldn’t load this source.'),button('Try again',()=>select(i)));
       }
     }
-    dialog.oncancel=event=>{event.preventDefault();closePanel();};
+    dialog.oncancel=event=>{event.preventDefault();dismissReader();};
     dialog.onclick=event=>{
       const bounds=dialog.getBoundingClientRect();
-      if(event.target===dialog&&(event.clientX<bounds.left||event.clientX>bounds.right||event.clientY<bounds.top||event.clientY>bounds.bottom))closePanel();
+      if(event.target===dialog&&(event.clientX<bounds.left||event.clientX>bounds.right||event.clientY<bounds.top||event.clientY>bounds.bottom))dismissReader();
     };
     dialog.onkeydown=event=>{
       if(event.isComposing||event.altKey||event.metaKey||event.ctrlKey||event.shiftKey)return;
       if(event.key==='Escape'){
-        event.preventDefault();event.stopPropagation();closePanel();return;
+        event.preventDefault();event.stopPropagation();dismissReader();return;
       }
       if(event.key==='ArrowLeft'||event.key==='ArrowRight'){
         event.preventDefault();
         void select(index+(event.key==='ArrowLeft'?-1:1));
       }
     };
-    closePanel({restore:false});
+    // A note opened from Sources returns to the same row and scroll position.
+    if(!panel.contains(opener))closePanel({restore:false});
     reader={dialog,opener};
     root.append(dialog);
     dialog.showModal();
@@ -709,46 +803,121 @@ export function createConversationWorkspace(options) {
     await open(selection);inspectContext();
   }
   async function replaceSources(sources,excluded=context.excluded_conversations){
-    const id=target.conversationID,body={expected_revision:context.revision,sources,excluded_conversations:excluded};
-    try{context=(await write('/conversations/'+id+'/context','PATCH',body)).context;target.revision=context.revision;inspectContext();}
+    const active=panelRequest,id=target.conversationID,body={expected_revision:context.revision,sources,excluded_conversations:excluded};
+    try{context=(await write('/conversations/'+id+'/context','PATCH',body)).context;target.revision=context.revision;if(active===panelRequest)inspectContext();}
     catch(error){if(error.status===409 && live(serial) && target.conversationID===id){showPanel(element('p','Context changed on another device.'),button('Review latest context',async()=>{context=(await call('/conversations/'+id+'/context')).context;target.revision=context.revision;inspectContext();}));}else throw error;}
   }
-  async function inspectPermissions(){
-    const token=serial;
-    const pending=element('p','Loading permissions…');
-    showPanel(pending);
-    const {permissions}=await call('/agent-permissions',{},token);
-    if(!live(token)||!panel.contains(pending))return;
-    const list=element('section');
-    list.className='chat-permissions';
-    const title=element('header');
-    title.append(element('h3','Saved permissions'),button('Back to context',inspectContext));
-    list.append(title);
-    for(const rule of permissions){
-      const row=element('article'),description=element('div');
-      const label=rule.effect==='create_note'?'Create new notes':rule.tool.replaceAll('_',' ');
-      description.append(element('strong',label),element('small',rule.agent+' · '+rule.service));
-      if(rule.arguments){
-        const details=element('details');
-        details.append(element('summary','Exact arguments'),element('pre',JSON.stringify(rule.arguments,null,2)));
-        description.append(details);
-      }
-      row.append(description,button('Ask every time',async()=>{
-        await call('/agent-permissions/'+encodeURIComponent(rule.id),{method:'DELETE'},token);
-        if(live(token)&&panel.contains(list))await inspectPermissions();
-      }));
-      list.append(row);
+  function showSources(title,content,back){
+    setDrawer(false);
+    ++panelRequest;
+    previewObserver?.disconnect();
+    panel.dataset.sources='';
+    sourceToggle?.setAttribute('aria-expanded','true');
+    const header=element('header');header.className='chat-popover-heading';
+    if(back){
+      const previous=action(t('chat.sources'),'left',back);
+      previous.className='chat-source-back';
+      header.append(previous);
     }
-    if(!permissions.length)list.append(element('p','No saved permissions. You can remember a choice when you review an action.'));
-    showPanel(list);
+    const close=closeControl(()=>closePanel());
+    header.append(element('h3',title),close);
+    content.classList.add('chat-sources-body');
+    panel.replaceChildren(header,content);
+    close.focus({preventScroll:true});
+  }
+  function inspectPermissions(){
+    const token=serial;
+    const list=element('section'),body=element('div');
+    list.className='chat-permissions';
+    if(!chatPage){
+      const title=element('header');
+      title.append(element('h3',t('settings.permissions')),button('Back to context',inspectContext));
+      list.append(title);
+    }
+    list.append(element('p',t('approval.intro')),body);
+    if(chatPage)showSources(t('settings.permissions'),list,inspectContext);
+    else showPanel(list);
+    return mountPermissions(body,(path,opts)=>call(path,opts,token),t);
+  }
+  function chatSources(anchor,sources){
+    const body=element('div'),section=element('section');
+    const add=action(t('chat.add'),'plus',()=>pickSources(false));
+    const heading=element('header');
+    heading.append(element('h4',t('chat.added')),add);
+    section.append(heading);
+    // The service only sends IDs for inherited notes. Read exact versions
+    // as they become visible, leaving a collapsed history completely idle.
+    const pending=new WeakMap(),token=serial;
+    async function loadPreview(node,ref){
+      const {saved}=await readSnapshot(ref,token);
+      if(!saved||saved.id!==ref.record_id||saved.version!==ref.version)return;
+      if(ref.source_hash&&options.capabilities?.exact_record_versions&&await digest(JSON.stringify(saved))!==ref.source_hash)return;
+      if(!live(token)||!panel.contains(node))return;
+      const text=layerText(saved,ref.coordinate)?.trim()||saved.assets?.[0]?.filename;
+      if(text)node.textContent=text.slice(0,160);
+    }
+    const observer=new IntersectionObserver(entries=>{
+      for(const {target:node,isIntersecting} of entries){
+        if(!isIntersecting||!panel.contains(node))continue;
+        observer.unobserve(node);
+        void loadPreview(node,pending.get(node)).catch(()=>{}); // The reader still offers retry.
+      }
+    },{root:body});
+    function source(ref,removable=false,index){
+      const row=element('div');row.className='chat-source-row';
+      const label=ref.quote?.trim()||ref.assets?.[0]?.filename||(ref===anchor&&discussionSource?.preview);
+      const preview=element('span',label||[t('chat.view'),index].join(' ').trim());
+      const view=action('','records',()=>openReader(ref,view));
+      view.append(preview,element('small','v'+ref.version));
+      if(!label){pending.set(preview,ref);observer.observe(preview);}
+      row.append(view);
+      if(removable){
+        const remove=closeControl(()=>editSelection(sources.filter(item=>item!==ref)));
+        remove.title=t('chat.remove');remove.setAttribute('aria-label',remove.title);
+        row.append(remove);
+      }
+      return row;
+    }
+    if(anchor)section.append(element('small',t('chat.anchor')),source(anchor));
+    for(const ref of sources)section.append(source(ref,true));
+    if(!anchor&&!sources.length)section.append(element('p',t('chat.hint')));
+    body.append(section);
+    const reply=chat?.visibleReply();
+    if(reply?.history_sources?.length||reply?.conversation_sources?.length||reply?.memory_manifest?.length){
+      const last=element('section');
+      last.append(element('h4',t('chat.last')));
+      if(reply.history_sources?.length){
+        const history=element('details');
+        const summary=element('summary',t('chat.earlier',{count:reply.history_sources.length}));
+        summary.insertAdjacentHTML('afterbegin',icon('right',15));
+        history.append(summary);
+        history.addEventListener('toggle',()=>{
+          if(history.open&&history.childElementCount===1)
+            history.append(...reply.history_sources.map((ref,i)=>source(ref,false,i+1)));
+        });
+        last.append(history);
+      }
+      reply.conversation_sources?.forEach((ref,i)=>last.append(action(t('chat.reference',{n:i+1}),'conversation',()=>onEvidence(ref))));
+      if(reply.memory_manifest?.length)last.append(action(t('chat.memory'),'book',()=>inspectResult({...reply,id:reply.message_id||reply.id,text:reply.partial_text||reply.text})));
+      body.append(last);
+    }
+    if(options.capabilities?.action_permissions){
+      const footer=element('footer');
+      const permissions=action(t('settings.permissions'),'shield',inspectPermissions);
+      permissions.insertAdjacentHTML('beforeend',icon('right',15));
+      footer.append(permissions);body.append(footer);
+    }
+    showSources(t('chat.sources'),body);
+    previewObserver=observer;
   }
   function inspectContext(){
     const anchor=context?.anchor||target.cardContext,sources=context?.sources||[];
+    if(chatPage)return chatSources(anchor,sources);
     const nodes=[element('h3','Selected notes')];
     if(anchor)nodes.push(element('small','Discussion anchor'),sourceButton(anchor,inspectContext));
     for(const ref of sources)nodes.push(sourceButton(ref,inspectContext),button('Remove source',()=>editSelection(sources.filter(item=>item!==ref))));
     nodes.push(button('Add notes',()=>pickSources(false)));
-    if(options.capabilities?.action_permissions)nodes.push(button('Saved permissions',inspectPermissions));
+    if(options.capabilities?.action_permissions)nodes.push(button(presentation(getIdentity()).t('settings.permissions'),inspectPermissions));
     const reply=chat?.visibleReply();
     if(reply?.history_sources?.length){
       const history=element('details');
@@ -766,8 +935,8 @@ export function createConversationWorkspace(options) {
   }
   async function pickSources(topic) {
     const token=serial,form=element('form'),name=element('input'),picked=new Map();
-    if(topic){name.placeholder='Topic title';name.setAttribute('aria-label','Topic title');form.append(name);}
-    const query=element('input'),choices=element('div'),pages=element('div');query.type='search';query.placeholder='Find notes';query.setAttribute('aria-label','Find notes');
+    if(topic){name.placeholder=chatPage?t('chat.titleField'):'Topic title';name.setAttribute('aria-label',name.placeholder);form.append(name);}
+    const query=element('input'),choices=element('div'),pages=element('div');query.type='search';query.placeholder=chatPage?t('notes.search'):'Find notes';query.setAttribute('aria-label',query.placeholder);
     let queryText='',requestNumber=0;
     async function load(pageCursor=null){
       const number=++requestNumber,params=new URLSearchParams({limit:'30',q:queryText});
@@ -782,18 +951,26 @@ export function createConversationWorkspace(options) {
         check.onchange=()=>{if(check.checked)picked.set(id,ref);else picked.delete(id);};
         label.append(check,document.createTextNode(record.text?.slice(0,100)||'Original attachment'));choices.append(label);
       }
-      pages.replaceChildren();if(next_cursor)pages.append(button('More notes',()=>load(next_cursor)));
+      if(chatPage&&!choices.childElementCount&&!next_cursor)choices.append(element('p',t('notes.empty')));
+      pages.replaceChildren();if(next_cursor)pages.append(button(t('chat.moreNotes'),()=>load(next_cursor)));
     }
     const searchNotes=()=>{queryText=query.value;return load();};
     const noteFields=element(topic?'details':'div');
-    if(topic){noteFields.className='topic-optional-notes';noteFields.append(element('summary','Add notes (optional)'));noteFields.addEventListener('toggle',()=>{if(noteFields.open&&!noteFields.dataset.loaded){noteFields.dataset.loaded='true';void load().catch(error=>{delete noteFields.dataset.loaded;if(live(token))status.textContent=error.message;});}});}
-    noteFields.append(query,button('Find notes',searchNotes),choices,pages);form.append(noteFields);
+    if(topic){noteFields.className='topic-optional-notes';noteFields.append(element('summary',t('chat.optional')));noteFields.addEventListener('toggle',()=>{if(noteFields.open&&!noteFields.dataset.loaded){noteFields.dataset.loaded='true';void load().catch(error=>{delete noteFields.dataset.loaded;if(live(token))status.textContent=error.message;});}});}
+    if(chatPage&&topic)noteFields.querySelector('summary').insertAdjacentHTML('afterbegin',icon('right',15));
+    const find=button(chatPage?t('notes.placeholder'):'Find notes',searchNotes);
+    if(chatPage){
+      const searchBar=element('div');searchBar.className='chat-find-notes';
+      searchBar.append(query,find);noteFields.append(searchBar);
+      choices.className='chat-note-choices';
+    }else noteFields.append(query,find);
+    noteFields.append(choices,pages);form.append(noteFields);
     const key=crypto.randomUUID();
     form.onsubmit=e=>{e.preventDefault();if(document.activeElement===query)void searchNotes().catch(error=>{if(live(token))status.textContent=error.message;});else start.click();};
-    const start=button(topic?'Start topic':'Add selected',async()=>{
+    const start=button(chatPage?t(topic?'chat.start':'chat.selected'):topic?'Start topic':'Add selected',async()=>{
       const refs=[...picked.values()];
       if(topic){
-        if(!name.value.trim())throw new Error('Enter a topic title.');
+        if(!name.value.trim())throw new Error(chatPage?t('chat.titleRequired'):'Enter a topic title.');
         const value={agentID:selection.agentID||'tormie',topic:{id:key,title:name.value.trim(),sources:refs,...(Number.isInteger(context?.latest_space_version)?{space_version:context.latest_space_version}:{})}};
         await drafts.save(chatPage?sideDraftKey(value.topic.id):remembered,value);await open(value);
       }
@@ -801,7 +978,15 @@ export function createConversationWorkspace(options) {
       else {for(const ref of refs)await chat.reference(ref,{identity:owner});closePanel({toComposer:true});}
     });form.append(start);
     form.addEventListener('keydown',event=>{if(event.key!=='Enter'||event.isComposing||event.keyCode===229||![name,query].includes(event.target))return;event.preventDefault();if(event.target===name)start.click();else void searchNotes().catch(error=>{if(live(token))status.textContent=error.message;});});
-    setDrawer(false);showPanel(element('h3',topic?'New topic':'Select notes'),form);(topic?name:query).focus();if(!topic)await load();
+    if(chatPage){
+      if(topic)name.required=true;
+      else {
+        start.disabled=true;
+        choices.addEventListener('change',()=>{start.disabled=!picked.size;});
+      }
+      showSources(t(topic?'chat.withNotes':'chat.add'),form,topic?null:inspectContext);
+    }else {setDrawer(false);showPanel(element('h3',topic?'New topic':'Select notes'),form);}
+    (topic?name:query).focus();if(!topic)await load();
   }
   function noteResultSource(version,preview){
     const source=element('section');
@@ -1073,21 +1258,26 @@ export function createConversationWorkspace(options) {
     const group=element('div');group.dataset.contextAction='';
     if(cardPane)headerTools.append(group);
     else (options.composeConversationHeader?headerTools:tools).prepend(group);
-    const contextButton=button('Context',inspectContext);
+    const contextButton=button('Context',()=>chatPage&&panel.hasAttribute('data-sources')?closePanel():inspectContext());
     if(options.source==='macos'&&(chatPage||target.writing)&&target.kind==='daily'){
       contextButton.dataset.mainChatContext='';
       contextButton.disabled=!context;
     }
     if(chatPage){
       if(target.kind!=='daily'&&target.kind!=='primary'){
-        const main=button('Back to main chat',()=>choose(null));
-        main.className='main-chat-return';main.innerHTML=icon('left',16);main.append('Main chat');main.setAttribute('aria-label','Back to main chat');
+        const main=button(t('chat.back'),()=>choose(null));
+        main.className='main-chat-return';main.innerHTML=icon('left',16);main.append(t('notes.main'));main.setAttribute('aria-label',t('chat.back'));
         group.append(main);
       }
-      contextButton.className='chat-header-icon';contextButton.innerHTML=icon('book',17);contextButton.setAttribute('aria-label','Context');contextButton.title='Context';
-      drawerButton=button('Side chats',()=>shelf.open?setDrawer(false,{restoreFocus:true}):openDrawer());
-      drawerButton.className='side-chats-toggle';drawerButton.innerHTML=icon('floating',17);drawerButton.append(element('span','Side chats'));
-      drawerButton.setAttribute('aria-label','Side chats');drawerButton.title='Side chats';
+      sourceToggle=contextButton;
+      contextButton.className='chat-header-icon';contextButton.innerHTML=icon('book',17);
+      contextButton.append(element('span',t('chat.sources')));
+      contextButton.setAttribute('aria-label',t('chat.sources'));contextButton.title=t('chat.sources');
+      contextButton.setAttribute('aria-controls',panel.id);contextButton.setAttribute('aria-expanded',String(panel.hasAttribute('data-sources')));
+      drawerButton=button('',()=>shelf.open?setDrawer(false,{restoreFocus:true}):openDrawer());
+      drawerButton.className='side-chats-toggle';drawerButton.innerHTML=icon('history',17);
+      drawerButton.append(element('span',t('chat.history')));
+      drawerButton.setAttribute('aria-label',t('chat.history'));drawerButton.title=t('chat.switch');
       drawerButton.setAttribute('aria-controls',shelf.id);drawerButton.setAttribute('aria-expanded',String(shelf.open));
       group.append(drawerButton);
     }
@@ -1095,19 +1285,23 @@ export function createConversationWorkspace(options) {
     if(!target.researchHistory && !target.researchScope && context?.configuration_changed && (context.anchor || target.kind==='topic')){
       const warning=element('div');warning.dataset.configurationWarning='';warning.append(element('span','Assistant settings changed'),button('Use updated settings',()=>context.anchor?open({card:context.anchor,agentID:selection.agentID,updated:true}):startUpdatedTopic()));tools.append(warning);
     }
-    const newDiscussion=focused&&target?.conversationID&&context?.anchor
-      ?button('New discussion',()=>open({card:context.anchor,agentID:chat?.selectedAgent()?.id||selection.agentID,newDiscussion:true}))
-      :null;
-    if(newDiscussion&&!cardPane)group.append(newDiscussion);
     const canArchive=target?.conversationID&&target.kind&&!['daily','primary'].includes(target.kind);
-    if(!cardPane&&!canArchive)return;
+    if(!cardPane&&!chatPage&&!canArchive)return;
     const more=element('details'),summary=element('summary','More');
-    const archive=canArchive?button(target.archived?'Restore':'Archive',async()=>{
+    const archive=canArchive?button(chatPage?t(target.archived?'chat.restore':'chat.archive'):target.archived?'Restore':'Archive',async()=>{
       await write('/conversations/'+target.conversationID,'PATCH',{archived:!target.archived});target.archived=!target.archived;toolbar();if(shelf.open)await list();
     }):null;
     more.append(summary);
-    if(chatPage){summary.innerHTML=icon('more',17);summary.setAttribute('aria-label','More');summary.title='Chat actions';}
-    if(cardPane){
+    if(chatPage){
+      summary.innerHTML=icon('more',17);summary.setAttribute('aria-label',t('chat.actions'));summary.title=t('chat.actions');
+      const actions=element('div');actions.className='chat-actions-menu';
+      actions.append(action(t('chat.withNotes'),'records',()=>pickSources(true)),action(t('prefs.refresh'),'refresh',()=>chat?.refresh()));
+      if(archive){archive.insertAdjacentHTML('afterbegin',icon(target.archived?'history':'folder',16));actions.append(archive);}
+      actions.addEventListener('click',event=>{
+        if(event.target.closest('button')){more.open=false;summary.focus({preventScroll:true});}
+      },true);
+      more.append(actions);
+    }else if(cardPane){
       summary.innerHTML=icon('more',18);summary.setAttribute('aria-label','More');
       summary.title=target.writing?'Chat activity and actions':'Discussion actions';
       if(target.writing){
@@ -1116,13 +1310,18 @@ export function createConversationWorkspace(options) {
       }
       const actions=element('div');actions.className='discussion-more-actions';
       if(!target.researchScope && !target.writing)actions.append(contextButton);
+      if(options.capabilities?.card_reflection && options.capabilities.ai!==false && target.kind==='card' && !target.archived){
+        const label=presentation(getIdentity()).t(target.conversationID?'reflection.further':'reflection.start');
+        const explore=button(label,()=>chat?.reflect());
+        explore.dataset.exploreNote='';
+        actions.append(explore);
+      }
       actions.append(button('Refresh',()=>chat?.refresh()));
       const source=context?.anchor||selection.card;
       if(macDiscussion&&source)actions.append(button('Activity',()=>openDiscussionActivity(source)));
-      if(newDiscussion)actions.append(newDiscussion);
       if(archive)actions.append(archive);
-      const symbols={Context:'book',Refresh:'refresh',Activity:'history','New discussion':'conversation',Archive:'folder',Restore:'history'};
-      for(const action of actions.children)action.insertAdjacentHTML('afterbegin',icon(symbols[action.textContent]||'more',15));
+      const symbols={Context:'book',Refresh:'refresh',Activity:'history',Archive:'folder',Restore:'history'};
+      for(const action of actions.children)action.insertAdjacentHTML('afterbegin',icon(action.hasAttribute('data-explore-note')?'insight':symbols[action.textContent]||'more',15));
       if(target.writing){
         const recent=element('section');
         recent.className='chat-recent-activity';
@@ -1171,7 +1370,7 @@ export function createConversationWorkspace(options) {
     await chat?.prepareClose?.();if(!live(token))return;
     ++listSerial;chat?.dispose();chat=null;target=null;context=null;discussionSource=null;
     tools.replaceChildren();headerTools.replaceChildren();root.insertBefore(tools,status);closePanel({restore:false});detail.replaceChildren();directory.replaceChildren();shelf.open=false;shelf.hidden=cardPane||!managed||!!options.hasConversationDirectory?.();status.textContent='';directoryTouched=false;
-    const {resumeRecent,rememberSelection,...explicit}=detailOptions;
+    const {resumeRecent,rememberSelection,transcriptReview,...explicit}=detailOptions;
     let value=explicit,rememberRecent=false;
     if(chatPage&&!Object.keys(value).length)value={daily:true};
     if(managed&&!Object.keys(value).length){
@@ -1234,12 +1433,39 @@ export function createConversationWorkspace(options) {
         :{...value,topic:{id:session.id,title:'Notes · '+[...q].slice(0,90).join(''),sources:[]}};
     }
     let conversation,card=value.card,result;
+    if(cardPane && card && transcriptReview){
+      // Only the explicit recording action sends. Keep the ordinary Chat draft intact.
+      const path='/records/'+encodeURIComponent(card.record_id)+'/transcript-review';
+      status.textContent='Sending transcription request…';
+      let receipt;
+      for(;;){
+        try{
+          receipt=await call(path,{method:'POST',idempotencyKey:transcriptReview.key,
+            body:{action:'chat',asset_id:transcriptReview.assetID,expected_version:card.version}},token);
+          break;
+        }catch(error){
+          assertLive(token);
+          if(error.code==='connection_timeout')continue;
+          if(error.code!=='version_conflict')throw error;
+          const {record}=await call('/records/'+encodeURIComponent(card.record_id),{},token);
+          if(record.id!==card.record_id||record.version===card.version)throw error;
+          card={...card,version:record.version};
+        }
+      }
+      if(!receipt.conversation_id || receipt.record?.id!==card.record_id || receipt.job?.asset_id!==transcriptReview.assetID)
+        throw Error('Could not confirm this recording in Chat.');
+      transcriptReview.onRecord(receipt.record);
+      card={...card,version:receipt.record.version,coordinate:coordinate(receipt.record)};
+      value={...value,card,conversationID:receipt.conversation_id};
+      selection=value;
+      status.textContent='';
+    }
     const openingSource=macDiscussion&&card?readSnapshot(card,token).then(original=>({original}),error=>({error})):null;
     if(value.topic){
       if(!managed){status.textContent='Topics require an updated service.';return;}
       const topic=value.topic;
       context={sources:topic.sources,anchor:null,excluded_conversations:[],latest_space_version:topic.space_version};
-      target={title:topic.title||'New side chat',kind:'topic',draftAgentID:agentID,draftScope:'topic:'+topic.id,
+      target={title:topic.title||t('chat.new'),kind:'topic',draftAgentID:agentID,draftScope:'topic:'+topic.id,
         ...(research?.mode==='question'&&options.capabilities?.agent_search_start===true?
           {researchStart:{id:topic.id,key:researchKey}}:{}),
         async prepareTopic(text){
@@ -1275,36 +1501,11 @@ export function createConversationWorkspace(options) {
       if(value.updated){params.set('space_version',result.latest_space_version);ref.space_version=result.latest_space_version;result=await call('/conversations/card-context?'+params,{},token);}
       conversation=focused&&result.conversation?.archived_at?null:result.conversation;context=conversation?result.context:null;
       ref.coordinate=result.anchor?.coordinate||ref.coordinate;
-      if(focused && !value.newDiscussion && result.discussion_status==='version_choice_required'){
-        if(value.work?.kind==='feedback'){await workView(value.work);return;}
-        const previous=result.alternate;
-        showPanel(element('h3','Discuss note'),element('p','The existing discussion is anchored to version '+previous.anchor.version+'. You opened version '+ref.version+'.'),
-          button('View original anchor',()=>sourceView(previous.anchor,()=>open(value))),
-          button('Pin version '+ref.version+' in existing discussion',async()=>{
-            const available=(await call('/conversations/'+previous.conversation.id+'/context',{},token)).context;
-            if(!available.sources.some(item=>item.record_id===ref.record_id&&item.version===ref.version&&item.coordinate===ref.coordinate))
-              await write('/conversations/'+previous.conversation.id+'/context','PATCH',{expected_revision:available.revision,sources:[...available.sources,exact(ref)],excluded_conversations:available.excluded_conversations});
-            assertLive(token);await open({conversationID:previous.conversation.id,recoveryItem:value.recoveryItem});
-          }),
-          button('Start new discussion',()=>open({...value,newDiscussion:true})));
-        return;
-      }
-      let branchKey;
-      if(focused && value.newDiscussion){
-        conversation=null;context=null;
-        ref.force_new_conversation=true;
-        branchKey='unsent-discussion:'+agentID+':'+await provisionalScope(ref,value.updated,result.latest_configuration_key);
-      }
       if(!conversation){ref.space_version=result.latest_space_version;ref.match_initial_sources=true;}
       if(focused)ref.require_version_choice=true;
-      let scope=conversation?'id:'+conversation.id:await provisionalScope(ref,value.updated,result.latest_configuration_key);
-      if(branchKey){
-        const retained=await drafts.read(branchKey);
-        scope=retained?.scope||scope+':branch:'+crypto.randomUUID();
-        if(!retained)await drafts.save(branchKey,{scope});
-      }
+      const scope=conversation?'id:'+conversation.id:await provisionalScope(ref,value.updated,result.latest_configuration_key);
       assertLive(token);
-      target={cardContext:ref,branchKey,draftAgentID:agentID,activateSettings:!!value.updated && !!conversation,draftScope:scope,title:conversation?.title||'Discuss note',kind:'card'};
+      target={cardContext:ref,draftAgentID:agentID,activateSettings:!!value.updated && !!conversation,draftScope:scope,title:conversation?.title||'Discuss note',kind:'card'};
     }else if(value.conversationID){
       if(!managed){status.textContent='This discussion requires an updated service.';return;}
       const params=new URLSearchParams({conversation_id:value.conversationID,limit:'1'});
@@ -1319,13 +1520,18 @@ export function createConversationWorkspace(options) {
       const alias=await drafts.read('conversation-draft-scope:'+conversation.id);assertLive(token);
       if(alias?.scope){target.draftScope=alias.scope;if(alias.agentID)target.draftAgentID=alias.agentID;}
       else if(conversation.kind==='card' && context.saved_configuration_key){
-        const ref=exact(context.anchor),scope=await provisionalScope(ref,value.updated,context.saved_configuration_key);assertLive(token);
+        const ref=exact(context.anchor),scope=await provisionalScope(transcriptReview?detailOptions.card:ref,value.updated,context.saved_configuration_key);assertLive(token);
         if(await hasLocalDraft(agentID,scope,token)){
           // A peer can win while this device still owns only the original draft.
           // Restore its local files and preserve the original first-send guard.
-          target.draftScope=scope;target.activateSettings=true;
-          target.cardContext={...ref,match_initial_sources:true,space_version:context.space_version};
-          status.textContent='Another device started this discussion. Your draft keeps its original source selection.';
+          target.draftScope=scope;
+          if(transcriptReview){
+            await drafts.save('conversation-draft-scope:'+conversation.id,{scope,agentID});assertLive(token);
+          }else{
+            target.activateSettings=true;
+            target.cardContext={...ref,match_initial_sources:true,space_version:context.space_version};
+            status.textContent='Another device started this discussion. Your draft keeps its original source selection.';
+          }
         }
       }
       if(conversation.anchor)target.anchor=exact(conversation.anchor);
@@ -1430,7 +1636,6 @@ export function createConversationWorkspace(options) {
       }
       target.kind='card';target.archived=!!row.archived_at;
       if(focused)drafts.save('conversation-draft-scope:'+row.id,{scope:target.draftScope,agentID:target.draftAgentID})
-        .then(()=>target?.branchKey&&live(token)?drafts.remove(target.branchKey):null)
         .catch(error=>{if(live(token))status.textContent=error.message;});
       context={...context,anchor:target.cardContext,revision:target.revision,sources:context?.sources||[],excluded_conversations:context?.excluded_conversations||[]};
       toolbar();
@@ -1441,7 +1646,28 @@ export function createConversationWorkspace(options) {
     const composedHeader=managed&&options.composeConversationHeader===true;
     root.dataset.composedHeader=String(composedHeader);
     const sideDraftID=value.sideDraftID||value.topic?.id;
+    if(transcriptReview)target.transcriptionRequested=true;
     chat=createAccountConversation({...options,root:detail,target,chatPage,
+      onTranscriptRecord(saved){
+        if(!live(token))return;
+        (transcriptReview?.onRecord||options.onTranscriptRecord)?.(saved);
+        if(context?.anchor?.record_id!==saved.id || context.anchor.version>=saved.version || !target.conversationID)return;
+        // Only follow an anchor advance. Changes to the other sources still
+        // require the same context review as an ordinary message.
+        const revision=target.revision;
+        call('/conversations/'+target.conversationID+'/context',{},token).then(({context:next})=>{
+          if(!live(token)||target.revision!==revision||next?.revision!==revision+1||
+            next.anchor?.record_id!==saved.id||next.anchor.version!==saved.version||
+            JSON.stringify(next.sources)!==JSON.stringify(context.sources)||
+            JSON.stringify(next.excluded_conversations)!==JSON.stringify(context.excluded_conversations))return;
+          context=next;target.revision=next.revision;target.anchor=exact(next.anchor);
+          if(target.cardContext)Object.assign(target.cardContext,target.anchor);
+          Object.assign(ref,target.anchor);
+          discussionSource={...target.anchor,preview:layerText(saved,next.anchor.coordinate)?.trim().slice(0,320)};
+          const source=headerTools.querySelector('.discussion-source-link');
+          if(source)source.title='View source · v'+saved.version;
+        }).catch(()=>{}); // A stale Send still uses the service's context guard.
+      },
       prepareContext:openMacMain?()=>loadInitialContext(target.conversationID):null,onSaved(receipt,item){
       if(chatPage&&sideDraftID&&target?.conversationID&&receipt.message?.conversation_id===target.conversationID){
         void drafts.remove(sideDraftKey(sideDraftID)).catch(error=>{if(live(token))status.textContent=error.message;});
@@ -1466,6 +1692,14 @@ export function createConversationWorkspace(options) {
     };
     await chat.open(responder);
     assertLive(token);
+    // Consume a sparkle click once. Refresh, review, history navigation and
+    // reopening an existing thread never carry an instruction to send.
+    if(value.explore){
+      delete value.explore;
+      if((!conversation || result?.message_count===0) && target.cardContext && target.kind==='card' && !value.updated)
+        await chat.reflect({initial:true});
+      assertLive(token);
+    }
     if(value.askNotes&&(research?.mode==='question'||!(research&&conversation)))await useNotesSearch(value.askNotes);
     assertLive(token);
     if(rememberRecent)resumeRecent.value=value;
@@ -1498,5 +1732,5 @@ export function createConversationWorkspace(options) {
   }
   return {open,useNotesSearch,canSwitchMainResponder:()=>sharedMain && chatReady && chat?.isShowingMain() && !!target && !target.draftScope && !target.cardContext && !target.prepareTopic,
     switchMainResponder(agent){closePanel({restore:false});return chat.selectAgent(agent);},
-    selectedAgent:()=>chat?.selectedAgent?.()||{id:selection.agentID||'tormie',name:'Tormie'},focusAgent:()=>chat?.focusAgent?.(),selectAgent:agent=>target?.researchScope?undefined:focused && (target?.conversationID || target?.cardContext) ?chat?.selectAgent?.(agent):context?.anchor?open({card:context.anchor,agentID:agent.id}):target?.kind==='topic'?open({agentID:agent.id,topic:{id:crypto.randomUUID(),title:target.title,sources:context?.sources||[]}}):chat?.selectAgent?.(agent),newTopic:()=>managed&&pickSources(true),prepareClose:()=>chat?.prepareClose?.(),async reference(...args){if(!chat)await open({daily:true});return chat?.reference(...args);},refresh:()=>chat?.refresh(),dispose(){disposed=true;serial++;directoryWidth.removeEventListener('change',resizeDirectory);chat?.dispose();root.replaceChildren();}};
+    selectedAgent:()=>chat?.selectedAgent?.()||{id:selection.agentID||'tormie',name:'Tormie'},focusAgent:()=>chat?.focusAgent?.(),selectAgent:agent=>target?.researchScope?undefined:focused && (target?.conversationID || target?.cardContext) ?chat?.selectAgent?.(agent):context?.anchor?open({card:context.anchor,agentID:agent.id}):target?.kind==='topic'?open({agentID:agent.id,topic:{id:crypto.randomUUID(),title:target.title,sources:context?.sources||[]}}):chat?.selectAgent?.(agent),newTopic:()=>managed&&pickSources(true),prepareClose:()=>chat?.prepareClose?.(),async reference(...args){if(!chat)await open({daily:true});return chat?.reference(...args);},refresh:()=>chat?.refresh(),dispose(){disposed=true;serial++;previewObserver?.disconnect();directoryWidth.removeEventListener('change',resizeDirectory);chat?.dispose();root.replaceChildren();}};
 }

@@ -52,11 +52,18 @@ export function serviceRequest(origin,path,options={}){
   const stop=new AbortController();
   const signal=options.signal?AbortSignal.any([options.signal,stop.signal]):stop.signal;
   const read=fresh=>requestOnce(origin,path,{...options,signal},fresh);
-  let timer;
+  let timer,fallback;
+  const freshRead=()=>fallback??=read(true);
   const backup=new Promise((resolve,reject)=>{
-    timer=setTimeout(()=>read(true).then(resolve,reject),lease?650:1250);
+    timer=setTimeout(()=>freshRead().then(resolve,reject),lease?650:1250);
   });
-  return Promise.race([read(false),backup]).finally(()=>{clearTimeout(timer);stop.abort();});
+  const first=read(false).catch(error=>{
+    // A stale pooled socket can reset before the fallback timer fires.
+    // Never retry a server decision, cancellation or tool dispatch.
+    if(lease&&!signal.aborted&&!error.status&&error.code==='ECONNRESET')return freshRead();
+    throw error;
+  });
+  return Promise.race([first,backup]).finally(()=>{clearTimeout(timer);stop.abort();});
 }
 
 function requestOnce(origin, path, { method = 'GET', body, token, owner, receipt, signal, binary = false, streaming = false, events = false, range, ifNoneMatch, chatTools = false, filename, contentType, sha256, timeout } = {}, fresh=false) {

@@ -81,6 +81,8 @@ targets:
       - path: ServiceClient.swift
       - path: SecureSession.swift
       - path: WorkspaceStore.swift
+      - path: WorkspaceCleanup.swift
+      - path: DeviceAccountStores.swift
       - path: SyncDrain.swift
       - path: AudioDraftStore.swift
       - path: NativeOAuth.swift

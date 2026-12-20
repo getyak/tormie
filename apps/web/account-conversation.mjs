@@ -1,3 +1,5 @@
+import {reviewTranscript} from './transcript-review.mjs';
+import {ruleParts,scheduleDate} from './task-schedule.mjs';
 import {presentation,translator} from './interface-language.mjs';
 import {openMcpReview} from './chat-mcp.mjs';
 import {agentSwitcher} from './agent-switcher.mjs';
@@ -224,7 +226,7 @@ function replyFailure(run){
  * transport, Blob-capable WorkspaceDrafts and sharing. onOriginal receives
  * an exact source object {record_id,version,quote,...}. Opening/referencing never sends a message.
  */
-export function createAccountConversation({ root, request, onOpenSpace, onSpacesChanged, openExternal, agentBridge, onManageLocalAgents, readLocalChat, getIdentity, drafts, sharing = {}, onOriginal = () => {}, onSaved = () => {}, onAgentSpace = () => {}, media: suppliedMedia, readPastedImage, liveCaptions, target=null, onResolved=()=>{}, onInspect=null, onReviewContext=null, onReviewNoteEdit=null, onReviewNoteTarget=null, headerActions=null, contextBar=null, chatPage=false, source, onBack=null, onBackToMain=null, prepareContext=null, capabilities = {} } = {}) {
+export function createAccountConversation({ root, request, onOpenSpace, onSpacesChanged, openExternal, agentBridge, onManageLocalAgents, readLocalChat, getIdentity, drafts, sharing = {}, onOriginal = () => {}, onSaved = () => {}, onAgentSpace = () => {}, media: suppliedMedia, readPastedImage, liveCaptions, target=null, onResolved=()=>{}, onInspect=null, onReviewContext=null, onTranscriptRecord=()=>{}, onReviewNoteEdit=null, onReviewNoteTarget=null, headerActions=null, contextBar=null, chatPage=false, source, onBack=null, onBackToMain=null, prepareContext=null, capabilities = {} } = {}) {
   const macDiscussion=source==='macos'&&contextBar&&target?.kind==='card';
   const localChat = source === 'macos' && !!readLocalChat && (chatPage || !!prepareContext);
   let mainSnapshot=null, previousAI=false, accessLost=false;
@@ -475,6 +477,7 @@ export function createAccountConversation({ root, request, onOpenSpace, onSpaces
       reactionIntents:draft.reactionIntents,toolDecisions:draft.toolDecisions};
     ui.input.value = ''; if (ui.vision) ui.vision.checked = false; if (ui.cardTextLayers) ui.cardTextLayers.checked = false;
     resizeInput(); renderContexts();
+    capture.dismissSelectionError?.();
     if (originals.length && capture.removeMany) await capture.removeMany(originals.map(original => original.id));
     else for (const original of originals) {
       if (!current(owner, token)) return;
@@ -612,7 +615,7 @@ export function createAccountConversation({ root, request, onOpenSpace, onSpaces
   function captureChanged(items, details = {}) {
     const wasBusy = captureBusy;
     captureBusy = !!(details.recording || details.pendingPermission || details.pendingPaste); updateSendAvailability(); if(ui.attachmentsLabel){
-      const label=details.pendingPaste?'Reading image…':captureBusy?'Recording…':items.length?'Attachments ('+items.length+')':toolsLabel();
+      const label=details.finalizing?'Finishing transcript…':details.pendingPaste?'Reading image…':captureBusy?'Recording…':items.length?'Attachments ('+items.length+')':toolsLabel();
       // Keep the icon mounted in every host. A text label would overflow the tool column.
       ui.attachmentsLabel.setAttribute('aria-label',label);
       ui.attachmentsLabel.title=label;
@@ -669,7 +672,6 @@ export function createAccountConversation({ root, request, onOpenSpace, onSpaces
       draftKey: key, deferTranscription: capability('voice_jobs') === true, exportFile: sharing?.exportFile,
       liveCaptions: bridge, captureVoice: { root: live, available },
       onChange: (items, details) => { if (isActive()) captureChanged(items, details); },
-      onError: error => { if (isActive()) announce(error.message, true); },
     });
     return { ...media, live, toolbar };
   }
@@ -933,7 +935,7 @@ export function createAccountConversation({ root, request, onOpenSpace, onSpaces
       if(event.animationName==='reply-draft-start')ui.avatar.removeAttribute('data-draft-start');
     });
     if(onBack||onBackToMain){
-      const label=target?.writing?'Close main chat':research?'Back to Notes':onBackToMain?'Back to main chat':contextBar?'Back to note':'Back to notes';
+      const label=target?.writing?'Close main chat':research?'Back to Notes':onBackToMain?translateUI('chat.back'):contextBar?'Back to note':'Back to notes';
       const back=button(label,runAction(onBackToMain||onBack),'conversation-back');
       back.setAttribute('aria-label',label);back.title=label;back.innerHTML=icon(target?.writing?'close':'left',18);
       if(contextBar)back.classList.add('conversation-icon-control');
@@ -957,7 +959,7 @@ export function createAccountConversation({ root, request, onOpenSpace, onSpaces
     }
     if(headerActions)headerControls.append(headerActions);
     const refreshButton=button('Refresh',runAction(refresh));
-    if(!contextBar)headerControls.append(refreshButton);
+    if(!contextBar&&!(chatPage&&headerActions))headerControls.append(refreshButton);
     if(chatPage)iconControl(refreshButton,'refresh','Refresh');
     if(chatPage){
       const identity=node('div',undefined,'chat-identity');
@@ -1414,6 +1416,7 @@ export function createAccountConversation({ root, request, onOpenSpace, onSpaces
     if(coverage?.complete)return 'Preparing your answer…';
     if(Number.isSafeInteger(coverage?.inspected_records) && Number.isSafeInteger(coverage.matched_records))
       return 'Reading notes · '+coverage.inspected_records+' / '+coverage.matched_records;
+    if(run.card_reflection)return translateUI('reflection.working');
     return deepSearch?translateUI('notes.finding'):research?'Reviewing matching notes…':'Thinking…';
   }
   // Only list runs we can navigate to on this page. Never infer ownership
@@ -1705,6 +1708,37 @@ export function createAccountConversation({ root, request, onOpenSpace, onSpaces
         ? chatReplyMarkdown(textOf(message),trustedSources)
         : markdown(textOf(message),{preserveLineBreaks:message.role!=='assistant',sources:trustedSources});
       row.append(byline);if(message.reply_to?.quote)row.append(node('blockquote',message.reply_to.quote));row.append(body);
+      const action=message.transcript_action;
+      if(action && capability('transcript_chat') && action.record_id===(target?.anchor||target?.cardContext)?.record_id){
+        const view=node('section',undefined,'transcript-review');
+        row.append(view);
+        if(action.status==='review'){
+          const owner=bound,token=epoch;
+          queueMicrotask(()=>{
+            const live=()=>current(owner,token)&&ui.list.contains(view);
+            if(live())reviewTranscript({view,action,current:live,request:call,onRecord:onTranscriptRecord,
+              refresh:()=>loadMessages(null,{quiet:true}),reveal:()=>{if(live()&&message.id===messages.at(-1)?.id&&!cursor)view.scrollIntoView({block:'nearest'});}});
+          });
+        }else{
+          view.setAttribute('role','status');
+          view.textContent=action.status==='checking'?'Checking your edits…':'Transcribing the recording…';
+        }
+      }
+      if(message.role==='assistant'&&Array.isArray(message.schedule_cards)){
+        for(const card of message.schedule_cards){
+          if(!UUID.test(card?.id)||!card.rrule)continue;
+          const control=button('',runAction(()=>onAgentSpace({agentID:'tormie',tab:'tasks',taskID:card.id})),'chat-schedule-card');
+          control.dataset.scheduleId=card.id;
+          const label=({draft:'Needs review',active:'Enabled',paused:'Paused',ended:'Ended'})[card.state]||'Scheduled task';
+          const head=node('span',label);
+          head.insertAdjacentHTML('afterbegin',icon('clock',16));
+          const when=card.state==='ended'?'':scheduleDate(card.scheduled_at);
+          control.append(head,node('strong',card.title),
+            node('span',[ruleParts(card.rrule).repeat,when&&when+' local time'].filter(Boolean).join(' · ')),
+            node('b',card.state==='draft'?'Review and enable':'Manage task'));
+          row.append(control);
+        }
+      }
       if(onOpenSpace&&message.role==='assistant'&&Array.isArray(message.spaces)){
         if(!retained&&run?.status==='complete'&&replyInk.has(run.id))onSpacesChanged?.();
         retained?.row.querySelectorAll('.chat-space-art').forEach(el=>spaceObserver?.unobserve(el));
@@ -1926,7 +1960,16 @@ export function createAccountConversation({ root, request, onOpenSpace, onSpaces
       tools?.replace(pageRuns);
       citationRuns.clear();
       for(const run of pageRuns)citationRuns.set(run.id,run);
+      const wasTranscribing=messages.some(m=>m.transcript_action && m.role==='user');
       messages=(result.messages||[]).slice(-50);
+      const anchor=target?.anchor||target?.cardContext;
+      if(anchor && !result.cached && (wasTranscribing || target.transcriptionRequested) &&
+          !messages.some(m=>m.transcript_action && m.role==='user')){
+        target.transcriptionRequested=false;
+        void call('/records/'+encodeURIComponent(anchor.record_id)+'/transcription',{},owner,token)
+          .then(({record})=>{if(current(owner,token)&&record?.id===anchor.record_id)onTranscriptRecord(record);})
+          .catch(()=>{}); // Normal Notes sync also delivers the saved version.
+      }
       cursor=pageCursor;
       nextCursor=result.next_cursor||null;
       renderMessages(viewport);
@@ -2779,6 +2822,7 @@ export function createAccountConversation({ root, request, onOpenSpace, onSpaces
       nextComposer=composer={...emptyComposer(),responder:composer.responder,pendingRuns:composer.pendingRuns,reactionIntents:composer.reactionIntents,toolDecisions:composer.toolDecisions};
       if(ui.vision)ui.vision.checked=false;if(ui.cardTextLayers)ui.cardTextLayers.checked=false;
       renderContexts();
+      capture.dismissSelectionError?.();
       const originalIDs=attachments.map(original=>original.id);
       const removeOriginals=async()=>{
         if(!originalIDs.length)return;
@@ -2803,7 +2847,7 @@ export function createAccountConversation({ root, request, onOpenSpace, onSpaces
   function updateAgentIdentity(){
     updateContextUsage();
     const title=shared()||!target?.title?'With '+agentName:target.title;
-    ui.title.textContent=source==='macos'&&ui.responderPicker&&shared()?'Chat':title;
+    ui.title.textContent=source==='macos'&&ui.responderPicker&&shared()?translateUI('nav.conversation'):title;
     if(target?.writing&&ui.discussionLabel)ui.discussionLabel.textContent=translateUI('notes.main');
     ui.avatar.removeAttribute('data-draft-start');
     ui.avatar.innerHTML=agentPortrait(selectedContact()||{id:agentID,name:agentName});
@@ -2960,7 +3004,7 @@ export function createAccountConversation({ root, request, onOpenSpace, onSpaces
       }
       const result=target?.conversationID?{conversation:{id:target.conversationID}}:shared()?{conversation:{id:conversationID}}:await call('/agents/'+encodeURIComponent(agentID)+'/conversation',{},owner,token);if(!current(owner,token))return;
       if(!UUID.test(result.conversation?.id||''))throw problem('conversation_missing','This Agent conversation is unavailable.');conversationID=result.conversation.id;updateSendAvailability();if(!tools)bindTools();
-      const position=localPosition?await localPosition:target?await pinnedDrafts(owner).read('conversation-reading:'+conversationID):null;
+      const position=target?.transcriptionRequested?null:localPosition?await localPosition:target?await pinnedDrafts(owner).read('conversation-reading:'+conversationID):null;
       if(!current(owner,token))return;
       // Once the owner-bound draft is restored, typing need not wait for
       // network history. Keep Send gated until context and delivery reconcile.
@@ -3087,7 +3131,8 @@ export function createAccountConversation({ root, request, onOpenSpace, onSpaces
     // Leave peer reconciliation to the idle timeline or explicit refresh.
     if(runStreams.size || messageFlights.size)return;
     const waiting=waitingOnReply();
-    const peerAge=hasTimeline() && waiting ? 15000 : conversationPollAge(activityAge(),waiting);
+    const transcribing=messages.some(m=>m.role==='user' && m.transcript_action);
+    const peerAge=transcribing ? 800 : hasTimeline() && waiting ? 15000 : conversationPollAge(activityAge(),waiting);
     if(opened&&conversationID&&current()&&!cursor&&!loading&&!sending&&!document.hidden&&root.isConnected&&root.getClientRects().length&&Date.now()-lastPeerCheck>=peerAge){lastPeerCheck=Date.now();void loadMessages(null,{quiet:true});}
   },400);
   function dispose(){if(disposed)return;disposed=true;epoch++;window.removeEventListener('online',reconnect);document.removeEventListener('visibilitychange',reconnect);messageMenuEvents.abort();chatKeyboard.reset();clearInterval(monitor);clearWork();ui.switcher?.dispose();citations.dispose();unbindCaptureInput?.();capture.dispose();if(messageFlights.size)void Promise.allSettled(messageFlights).then(()=>delivery.dispose());else delivery.dispose();root.replaceChildren();}
@@ -3235,6 +3280,63 @@ export function createAccountConversation({ root, request, onOpenSpace, onSpaces
       }else delivery.releaseMessagePermission(support);
     }
   }
+  // An explicit action has its own receipt. Never submit, clear or replace a
+  // typed draft, attachments, quoted material or the selected next responder.
+  async function reflect({initial=false,attempt}={}) {
+    if(!current() || !opened || sending || !capability('card_reflection') || target?.kind!=='card' ||
+       target.archived || !canSend() || failedPage || currentVisibleReply() || stagedMessage ||
+       (initial && messages.length) || pendingDelivery.some(({item})=>!confirmedDeliveryIDs.has(item.id)))return;
+    if(capability('ai')===false || agentID!=='tormie'){
+      announce(translateUI('notes.agentOff'),true);
+      return;
+    }
+    const owner=bound,token=epoch;
+    const mode=initial || !conversationID?'start':'further';
+    const intent=attempt||{key:crypto.randomUUID(),body:{
+      id:crypto.randomUUID(),text:translateUI('reflection.'+mode),card_reflection:mode,
+      agent_id:'tormie',request_ai:true,sources:[],context_timezone:Intl.DateTimeFormat().resolvedOptions().timeZone,
+      dsh_interactive:capability('dsh_interactions')===true,
+      ...(target.anchorImageCount && capability('image_tools')?{image_tools:true}:{}),
+      ...(mode==='further'?{conversation_id:conversationID,context_revision:target.revision}:{card_context:copy(target.cardContext)})
+    }};
+    const retry=()=>current(owner,token)&&reflect({initial,attempt:intent});
+    sending=true;updateSendAvailability();
+    try{
+      if(capability('privacy_consent')===true && !await askPermission(retry))return;
+      if(!current(owner,token) || currentVisibleReply() || (initial&&messages.length))return;
+      announce(translateUI('reflection.starting'));
+      const receipt=await call('/messages',{method:'POST',body:intent.body,idempotencyKey:intent.key},owner,token);
+      const thread=receipt.conversation;
+      if(thread?.kind!=='card'||thread.id!==receipt.message?.conversation_id||thread.id!==receipt.run?.conversation_id||
+         (conversationID && conversationID!==thread.id))throw problem('invalid_reflection','Could not confirm this discussion.');
+      if(!conversationID)bindDiscussion(thread);
+      invalidateMessageRefresh();
+      messages=mergeMessageReceipt(messages,receipt.message);
+      renderMessages();
+      ui.scroller.scrollTop=ui.scroller.scrollHeight;
+      announce('');
+      watchRun(receipt.run);
+      if(receipt.run.status==='complete')await loadMessages(null);
+    }catch(error){
+      if(!current(owner,token))return;
+      if(error.code==='reflection_exists'){
+        try{
+          if(conversationID){announce('');await loadMessages(null);return;}
+          const ref=target.cardContext;
+          const query=new URLSearchParams({record_id:ref.record_id,version:ref.version,coordinate:ref.coordinate,agent_id:'tormie',reuse_across_agents:'true'});
+          const result=await call('/conversations/card-context?'+query,{},owner,token);
+          if(result.conversation){bindDiscussion(result.conversation);announce('');await loadMessages(null);return;}
+        }catch(lookupError){
+          if(!current(owner,token))return;
+          error=lookupError;
+        }
+      }
+      announce(error.message||'Could not confirm this exploration.',true);
+      ui.status.append(' ',button(translateUI('auth.retry'),runAction(retry)));
+    }finally{
+      if(current(owner,token)){sending=false;updateSendAvailability();}
+    }
+  }
   async function askNotesSearch(search) {
     if(deepSearch && search?.mode==='question'){
       await submitInquiry({id:crypto.randomUUID(),key:crypto.randomUUID()});
@@ -3269,5 +3371,18 @@ export function createAccountConversation({ root, request, onOpenSpace, onSpaces
       await send();
     return true;
   }
-  return {open,quote,reference,refresh,dispose,turnActivity,revealTurn,askNotesSearch,draftNoteEdit,prepareClose,recover,selectAgent,restoreFocus:citations.restoreFocus,holdFocus:citations.holdFocus,reconcileSources:citations.reconcile,isShowingMain:()=>!previousEditor,selectedAgent:()=>({id:agentID,name:agentName}),focusAgent:()=>ui.avatar.focus(),visibleReply:()=>current()?copy(messages.findLast(message=>message.role==='assistant')||null):null};
+  function updateTaskCard(task){
+    if(!current())return;
+    for(const message of messages){
+      if(!Array.isArray(message.schedule_cards))continue;
+      message.schedule_cards=message.schedule_cards.flatMap(card=>{
+        if(card.id!==task.id||card.version>task.version)return [card];
+        return task.archived?[]:[{id:task.id,title:task.title,version:task.version,rrule:task.rrule,
+          timezone:task.timezone,scheduled_at:task.next_run_at??task.scheduled_at,
+          state:task.ended?'ended':task.enabled?'active':task.pending_review?'draft':'paused'}];
+      });
+    }
+    renderMessages();
+  }
+  return {updateTaskCard,open,reflect,quote,reference,refresh,dispose,turnActivity,revealTurn,askNotesSearch,draftNoteEdit,prepareClose,recover,selectAgent,restoreFocus:citations.restoreFocus,holdFocus:citations.holdFocus,reconcileSources:citations.reconcile,isShowingMain:()=>!previousEditor,selectedAgent:()=>({id:agentID,name:agentName}),focusAgent:()=>ui.avatar.focus(),visibleReply:()=>current()?copy(messages.findLast(message=>message.role==='assistant')||null):null};
 }

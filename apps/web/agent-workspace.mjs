@@ -1,6 +1,8 @@
+import {scheduleDate,ruleParts,initialRule,ruleEditor,readRule,taskGroups} from './task-schedule.mjs';
 import {modeChange,proactiveMarkup} from './account-onboarding.mjs';
 import {presentation} from './interface-language.mjs';
 import {icon} from './desktop-icons.mjs';
+import {createChatModelControl,fixedRuntime} from './agent-runtime.mjs';
 import {agentPortrait} from './agent-identity.mjs';
 import {createCapabilitySettings} from './capability-settings.mjs';
 import {createAgentMarkdownPanel} from './agent-markdown-panel.mjs';
@@ -15,18 +17,21 @@ function safeLink(value) {
  try { const url=new URL(value);const forbidden=/^(token|access_token|api_key|secret|password|authorization)$/i;
  return url.protocol==='https:'&&!url.username&&!url.password&&url.href.length<=2000&&![...url.searchParams.keys(),...new URLSearchParams(url.hash.slice(1).replaceAll('?','&')).keys()].some(key=>forbidden.test(key)); } catch{return false;}
 }
-export function createAgentWorkspace({root,openCalendar,request,getIdentity,drafts,sharing,onConversation=()=>{},onManageLocalAgents,getSelectedAgent=()=>null,onPreviousConversation=()=>{},capabilities={},macSettings=false,onPlugins,onOriginal=()=>{},openExternal=url=>window.open(url,'_blank','noopener,noreferrer')}) {
+export function createAgentWorkspace({root,onTaskChange,openCalendar,request,getIdentity,drafts,sharing,onConversation=()=>{},onManageLocalAgents,getSelectedAgent=()=>null,onPreviousConversation=()=>{},capabilities={},macSettings=false,onPlugins,onOriginal=()=>{},openExternal=url=>window.open(url,'_blank','noopener,noreferrer')}) {
  let disposed=false,revision=0,owner='',agentID='tormie',tab='overview',baseline=null,document=null,incoming=null,runtime=null,agents=[],tasks=[],taskDraft=null,taskIncoming=null,history=[],spaceHistory=null,connections=[],presets=[],message='',busy=false,keys={},writeQueue=Promise.resolve(),readRevision=0;
  let rosterRead=0,rosterError=false,spaceError=false,taskRead=0,taskStatus='idle',pendingTaskSource=null,draftReadError='';
+ let tasksSuspended=false,historyTask='';
  let pendingUpdate=null,cardGrant=null,cardDefinitions=[],policyDraft=null,policyConflict=false;
  const volatileKeys=new Map();
+ let modelControl=null;
  let progress=null,modeBusy=false,modeError='';
  const isTormie=()=>agentID==='tormie'&&!remote();
  function modePanel(){
   if(!isTormie()||!runtime?.proactive_mode)return '';
   const {t}=presentation(getIdentity());
   if(modeError)return `<div class="aw-note" role="alert">${esc(modeError)} <button type="button" data-mode-retry>${esc(t('auth.retry'))}</button></div>`;
-  return proactiveMarkup(progress,t,{busy:modeBusy});
+  return proactiveMarkup(progress,t,{busy:modeBusy})+(progress?.proactive&&capability('agent_markdown_workspace')
+   ? `<button type="button" class="quiet-button" data-mode-guide>${icon('edit',13)} ${esc(t('mode.guide'))}</button>`:'');
  }
  async function syncMode(field){
   if(!valid()||!isTormie()||modeBusy||!runtime?.proactive_mode)return;
@@ -37,7 +42,14 @@ export function createAgentWorkspace({root,openCalendar,request,getIdentity,draf
    const options=field?{method:'PUT',idempotencyKey:uuid(),body:{expected_version:progress.version,...modeChange(progress.proactive,field)}}:{};
    const result=await request('/onboarding',options);
    if(!valid(token))return;
+   const firstChoice=field&&!progress.proactive.configured;
    progress=result.onboarding;modeError='';
+   if(progress?.proactive?.configured){
+    tasksSuspended=!progress.proactive.enabled;
+    const info=root.querySelector('[data-open-schedules] small');
+    if(info)info.textContent=taskOverview().info;
+   }
+   if(firstChoice)await refresh({poll:true});
   }catch(error){
    if(!valid(token))return;
    modeError=error.message||'Could not confirm Proactive Mode.';
@@ -86,7 +98,13 @@ export function createAgentWorkspace({root,openCalendar,request,getIdentity,draf
   getOwner:()=>!disposed&&owner&&stamp(getIdentity())===owner ? owner+':'+revision : null,
   onOpenSource:async source=>{try{if(valid())await onOriginal(copy(source));}catch(error){if(valid())status(error.message||'The original could not be opened.');}},
  });
- function status(text){message=text;const node=root.querySelector('[data-space-status]');if(node)node.textContent=text;}
+ function status(text){
+  const draft=root.querySelector('[data-space-bar]:not([hidden]) span');
+  if(draft&&['Keeping draft…','Draft saved on this device.'].includes(text)){
+   draft.textContent=text==='Keeping draft…'?'Saving draft…':'Draft on this device';
+   text='';
+  }
+  message=text;const node=root.querySelector('[data-space-status]');if(node)node.textContent=text;}
  function persist() {
   const token=revision,key=draftKey(),value=copy({baseline,document,taskDraft,keys,policyDraft});
   // A malformed link can include a pasted credential. Never retain it on disk.
@@ -94,11 +112,94 @@ export function createAgentWorkspace({root,openCalendar,request,getIdentity,draf
   writeQueue=writeQueue.catch(()=>{}).then(async()=>{if(!valid(token))return;await drafts.save(key,value);if(valid(token))status('Draft saved on this device.');});
   return writeQueue.catch(error=>{if(valid(token))status(error.message||'Draft could not be saved. Keep this editor open.');throw error;});
  }
- function changed(){status('Keeping draft…');persist().catch(()=>{});}
+ function updateEditor(){
+  const bar=root.querySelector('[data-space-bar]');
+  if(!bar)return;
+  bar.querySelector('span').textContent='Unsaved edits';
+  bar.hidden=same(document,baseline);
+  for(const name of ['profile','instructions','memory','skills','links']){
+   const row=root.querySelector('[data-profile-disclosure="'+name+'"]');
+   if(!row)continue;
+   row.querySelector('small').textContent=summary(name);
+   row.classList.toggle('aw-edited',!same(section(document,name),section(baseline,name)));
+  }
+ }
+ function changed(){updateEditor();status('Keeping draft…');persist().catch(()=>{});}
  function bind(selector,type,handler){root.querySelectorAll(selector).forEach(node=>node.addEventListener(type,event=>{if(!valid())return;try{Promise.resolve(handler(event,node)).catch(error=>{if(valid())status(error.message||'The action did not finish.');});}catch(error){if(valid())status(error.message||'The action did not finish.');}}));}
  const field=(label,name,value,{area=false,type='text',extra=''}={})=>`<label>${label}${area?`<textarea aria-label="${esc(label)}" name="${name}" rows="4" ${extra}>${esc(value)}</textarea>`:`<input aria-label="${esc(label)}" name="${name}" type="${type}" value="${esc(value)}" ${extra}>`}</label>`;
  const check=(label,name,value)=>`<label class="aw-check"><input type="checkbox" name="${name}" ${value?'checked':''}>${label}</label>`;
- function sourceFields(item,index) {return `<details><summary>Original sources (${item.sources.length})</summary>${item.sources.map((_,i)=>`<div class="aw-source"><span data-memory-preview="${index}:${i}"></span><button type="button" data-remove-source="${index}:${i}">Remove source</button></div>`).join('')}<div data-source-editor="${index}">${field('Original record ID','record_id','')}${field('Exact version','version',1,{type:'number',extra:'min="1" step="1"'})}${field('Exact excerpt (optional)','quote','',{area:true})}<button type="button" data-add-source="${index}" ${item.sources.length>=4?'disabled':''}>Link exact original</button></div></details>`;}
+ function sourceFields(item,index){
+  const full=item.sources.length>=4;
+  const manual=`<div data-source-editor="${index}">${field('Original record ID','record_id','')}${field('Exact version','version',1,{type:'number',extra:'min="1" step="1"'})}${field('Exact excerpt (optional)','quote','',{area:true})}<button type="button" data-add-source="${index}" ${full?'disabled':''}>Link exact original</button></div>`;
+  const lookup=full?'<p class="aw-note">Remove a source before adding another.</p>':`
+   <div class="aw-find-source" data-find-source="${index}">
+    <div><input type="search" placeholder="Find a note" aria-label="Find a note"><button type="button">Search</button></div>
+    <div data-note-results></div>
+   </div><details><summary>Link by ID or earlier version</summary>${manual}</details>`;
+  return `<details ${macSettings?`data-profile-disclosure="sources-${esc(item.id)}"`:''}>
+   <summary>Original sources (${item.sources.length})</summary>
+   ${item.sources.map((_,i)=>`<div class="aw-source"><span data-memory-preview="${index}:${i}"></span><button type="button" data-remove-source="${index}:${i}">Remove source</button></div>`).join('')}
+   ${macSettings?lookup:manual}</details>`;
+ }
+ function wireSourceSearch(container){
+  const item=document.memory[Number(container.dataset.findSource)],token=revision;
+  const query=container.querySelector('input'),results=container.querySelector('[data-note-results]');
+  let sequence=0;
+  const live=number=>valid(token)&&root.contains(container)&&number===sequence;
+  async function search(cursor){
+   if(!live(sequence))return;
+   const number=++sequence;
+   const params=new URLSearchParams({q:query.value.trim(),limit:'10'});
+   if(cursor)params.set('cursor',cursor);
+   if(!cursor)results.replaceChildren();
+   const loading=documentNode('p','Searching…');loading.setAttribute('role','status');results.append(loading);
+   try{
+    const {records,next_cursor}=await request('/records?'+params);
+    if(!live(number))return;
+    loading.remove();
+    for(const note of records){
+     const linked=item.sources.some(ref=>ref.record_id===note.id&&ref.version===note.version);
+     const button=documentNode('button',note.text?.slice(0,130)||'Original attachment');
+     button.type='button';button.disabled=linked;
+     const date=note.captured_at?new Date(note.captured_at).toLocaleDateString():'';
+     button.append(documentNode('small',[date,'Version '+note.version,linked?'Linked':'Link this version'].filter(Boolean).join(' · ')));
+     button.onclick=()=>{
+      if(!valid(token)||!root.contains(button)||item.sources.length>=4||item.sources.some(ref=>ref.record_id===note.id&&ref.version===note.version))return;
+      sourceAttempts.delete(item);
+      item.sources.push({record_id:note.id,version:note.version,quote:''});
+      changed();render();
+      root.querySelector('[data-memory-preview="'+container.dataset.findSource+':'+(item.sources.length-1)+'"] button')?.focus();
+     };
+     results.append(button);
+    }
+    if(next_cursor){
+     const more=documentNode('button','More notes');more.type='button';
+     more.onclick=()=>{more.remove();void search(next_cursor);};results.append(more);
+    }else if(!results.children.length)results.append(documentNode('p','No matching notes.'));
+   }catch{if(live(number))loading.textContent='Could not load notes. Try searching again.';}
+  }
+  container.querySelector('button').onclick=()=>search();
+  query.onkeydown=event=>{if(event.key==='Enter'&&!event.isComposing){event.preventDefault();void search();}};
+  query.oninput=event=>{event.stopPropagation();sequence++;results.replaceChildren();};
+ }
+ function section(value,key){
+  if(key==='profile')return [value.profile.name,value.profile.tagline,value.profile.pose];
+  if(key==='instructions')return [value.profile.role,value.soul,value.prompt];
+  return value[key];
+ }
+ function summary(key){
+  const {profile,memory,skills,links}=document;
+  if(key==='profile')return profile.tagline||profile.name;
+  if(key==='instructions')return profile.role||'Role, personality and prompt';
+  if(key==='memory')return memory.length?memory.filter(m=>m.enabled&&m.source_available!==false).length+' of '+memory.length+' in use':'Add a memory';
+  if(key==='skills')return skills.length?skills.filter(s=>s.enabled).length+' of '+skills.length+' enabled':'Add a skill';
+  if(key==='links')return links.length?links.map(link=>link.label||'Untitled').join(', '):'Add a link';
+ }
+ function editorRow(key,title,symbol,body){
+  return `<details data-profile-disclosure="${key}" class="aw-editor">
+   <summary>${icon(symbol,17)}<strong>${title}</strong><small>${esc(summary(key))}</small>${icon('right',15)}</summary>
+   <div class="aw-fields">${body}</div></details>`;
+ }
  function overview(){
   const {profile}=document;
   if(remote()){
@@ -115,36 +216,56 @@ export function createAgentWorkspace({root,openCalendar,request,getIdentity,draf
     <span>Confirmed version ${baseline.version}</span></div>
    </form>`;
   }
-  const instructions=`${field('Role','role',profile.role,{area:true})}
-   <label>Pose<select name="pose">${['idle','wave','rest','thinking'].map(pose=>`<option ${profile.pose===pose?'selected':''}>${pose}</option>`).join('')}</select></label>
-   ${field('Soul','soul',document.soul,{area:true})}${field('Prompt','prompt',document.prompt,{area:true})}`;
-  const memory=`<p class="aw-note">Your interpretation stays separate from its original sources.</p>
-   ${document.memory.map((item,i)=>`<fieldset data-memory="${i}"><legend>Memory ${i+1}</legend>
+  const poses=['idle','wave','rest','thinking'];
+  const pose=macSettings&&isTormie()?`<fieldset class="aw-poses"><legend>Portrait</legend>
+    ${poses.map(key=>`<label><input type="radio" name="pose" value="${key}" ${(profile.pose||'idle')===key?'checked':''}>
+     <img width="42" height="42" alt="" src="/design/assets/tormie/${key}.png">${key[0].toUpperCase()+key.slice(1)}</label>`).join('')}
+   </fieldset>`:`
+   <label>Pose<select name="pose">${poses.map(pose=>`<option ${profile.pose===pose?'selected':''}>${pose}</option>`).join('')}</select></label>`;
+  const instructions=macSettings?`
+   ${field('Role','role',profile.role,{area:true,extra:'maxlength="4000" placeholder="What should this Agent help you with?"'})}
+   ${field('Personality and tone · SOUL.md','soul',document.soul,{area:true,extra:'maxlength="12000" placeholder="How should replies sound?"'})}
+   ${field('Instructions · AGENTS.md','prompt',document.prompt,{area:true,extra:'maxlength="12000" placeholder="What should the Agent do or avoid?"'})}`
+   :`${field('Role','role',profile.role,{area:true})}${pose}${field('Soul','soul',document.soul,{area:true})}${field('Prompt','prompt',document.prompt,{area:true})}`;
+  function itemEditor(group,item,title,fields){
+   if(!macSettings)return fields;
+   const state=item.source_available===false?'Review sources':group==='links'?'':item.enabled?'On':'Off';
+   return `<details class="aw-item" data-profile-disclosure="${group}-${esc(item.id)}">
+    <summary><strong>${esc(title)}</strong><small>${state}</small>${icon('right',14)}</summary>${fields}</details>`;
+  }
+  const memory=`<p class="aw-note">Edit what the Agent remembers. The source notes stay unchanged.</p>
+   ${document.memory.map((item,i)=>itemEditor('memory',item,item.title||"New memory",`<fieldset data-memory="${i}"><legend>${esc(item.title||"New memory")}</legend>
     ${field('Memory title','title',item.title)}
     ${field('Memory text','text',item.text,{area:true})}
     ${check('Use this Memory','enabled',item.enabled)}
     ${item.source_available===false?'<p>Original unavailable. This Memory will not be used until reviewed.</p>':''}
     ${sourceFields(item,i)}<button type="button" data-remove="memory:${i}">Remove Memory</button>
-   </fieldset>`).join('')}<button type="button" data-add="memory">Add Memory</button>`;
-  const skills=`<p class="aw-note">These instructions shape future replies. Local Pi Skills and connections are configured separately.</p>
-   ${document.skills.map((item,i)=>`<fieldset data-skills="${i}"><legend>Skill ${i+1}</legend>
+   </fieldset>`)).join('')}<button type="button" data-add="memory">Add Memory</button>`;
+  const skills=`<p class="aw-note">Skills guide replies. They do not grant access to tools or accounts.</p>
+   ${document.skills.map((item,i)=>itemEditor('skills',item,item.name||"New skill",`<fieldset data-skills="${i}"><legend>${esc(item.name||"New skill")}</legend>
     ${field('Skill name','name',item.name)}${field('Instructions','instructions',item.instructions,{area:true})}
     ${check('Enable instruction Skill','enabled',item.enabled)}
     <button type="button" data-remove="skills:${i}">Remove Skill</button>
-   </fieldset>`).join('')}<button type="button" data-add="skills">Add instruction Skill</button>`;
-  const links=`${document.links.map((item,i)=>`<fieldset data-links="${i}"><legend>Link ${i+1}</legend>
+   </fieldset>`)).join('')}<button type="button" data-add="skills">Add instruction Skill</button>`;
+  const links=`${document.links.map((item,i)=>itemEditor('links',item,item.label||"New link",`<fieldset data-links="${i}"><legend>${esc(item.label||"New link")}</legend>
     ${field('Link label','label',item.label)}${field('HTTPS link','url',item.url,{type:'url'})}
     <button type="button" data-open-link="${i}">Open link</button><button type="button" data-remove="links:${i}">Remove link</button>
-   </fieldset>`).join('')}<button type="button" data-add="links">Add link</button>`;
-  const disclosure=(id,label,body,webLabel=label)=>macSettings?
-   `<details data-profile-disclosure="${id}"><summary>${label}</summary>${body}</details>`:
-   `${webLabel?`<h2>${webLabel}</h2>`:''}${body}`;
-  return `<form data-space><h2>${macSettings?'Profile':'Identity'}</h2>
-   <div class="aw-grid">${field('Name','name',profile.name,{extra:'required maxlength="120"'})}${field('Tagline','tagline',profile.tagline)}</div>
-   ${disclosure('instructions','Instructions and appearance',instructions,'')}
-   ${disclosure('memory','Curated Memory',memory)}
-   ${disclosure('skills','Agent-specific instruction Skills',skills,'Instruction Skills')}
-   ${disclosure('links','Agent-specific links',links,'Links')}
+   </fieldset>`)).join('')}<button type="button" data-add="links">Add link</button>`;
+  const identity=`<div class="aw-grid">${field('Name','name',profile.name,{extra:'required maxlength="120"'})}${field('Tagline','tagline',profile.tagline)}</div>`;
+  if(macSettings)return `<form data-space>
+   <h2>Personalization</h2><div class="aw-group">
+    ${editorRow('profile','Profile','person',identity+pose)}
+    ${editorRow('instructions','Instructions','annotation',instructions)}
+    ${editorRow('memory','Memory','book',memory)}
+    ${editorRow('skills','Skills','sliders',skills)}
+    ${editorRow('links','Links','link',links)}
+   </div>
+   <div class="aw-actions" data-space-bar hidden><span>Unsaved edits</span>
+    <button type="button" data-reset-space ${busy||incoming?'disabled':''}>Discard edits</button>
+    <button type="submit" ${busy||incoming?'disabled':''}>Save changes</button></div>
+  </form>`;
+  return `<form data-space><h2>Identity</h2>${identity}${instructions}
+   <h2>Curated Memory</h2>${memory}<h2>Instruction Skills</h2>${skills}<h2>Links</h2>${links}
    <div class="aw-actions"><button type="submit" ${busy||incoming?'disabled':''}>Save space</button><span>Version ${baseline.version}</span></div>
   </form>`;
  }
@@ -159,16 +280,25 @@ export function createAgentWorkspace({root,openCalendar,request,getIdentity,draf
  function chooseTrigger(trigger){
   const before=taskTypes[taskDraft.trigger],next=taskTypes[trigger];
   for(const key of ['title','prompt'])if(!taskDraft[key]||taskDraft[key]===before?.[key])taskDraft[key]=next?.[key]||'';
+  if(trigger==='rule'){
+   delete taskDraft.trigger;
+   taskDraft.timezone=Intl.DateTimeFormat().resolvedOptions().timeZone||'UTC';
+   taskDraft.rrule=initialRule(taskDraft.timezone);
+   return;
+  }
+  delete taskDraft.rrule;
   if(trigger)taskDraft.trigger=trigger;else delete taskDraft.trigger;
   taskDraft.weekdays=trigger==='digest.weekly'?[7]:trigger?[1,2,3,4,5,6,7]:[1,2,3,4,5];
  }
  function triggerEditor(task){
-  if(task.sources?.length||!supportsTriggers())return '';
+  const rules=isTormie()&&runtime?.schedule_rules;
+  if(task.sources?.length||(!supportsTriggers()&&!rules))return '';
   if(task.version)return task.trigger?`<p>${esc(taskTypes[task.trigger]?.label)}</p>`:'';
-  return `<label>When to run<select name="trigger"><option value="">On a schedule</option>${Object.entries(taskTypes).map(([value,type])=>
+  return `<label>When to run<select name="trigger"><option value="">On selected weekdays</option>${rules?`<option value="rule" ${task.rrule?'selected':''}>Once or repeating from a date</option>`:''}${Object.entries(supportsTriggers()?taskTypes:{}).map(([value,type])=>
    `<option value="${value}" ${task.trigger===value?'selected':''}>${type.label}</option>`).join('')}</select></label>`;
  }
  function scheduleEditor(task){
+  if(task.rrule)return ruleEditor(task,field,esc);
   if(task.trigger==='note.created')return '';
   const days=task.trigger==='space.monthly'?field('Day of month','month_day',task.month_day,{type:'number',extra:'min="1" max="31" required'}):task.trigger==='digest.daily'?'':task.trigger==='digest.weekly'
    ?`<label>Day of week<select name="weeklyDay">${weekdays.map((day,i)=>`<option value="${i+1}" ${task.weekdays.includes(i+1)?'selected':''}>${day}</option>`).join('')}</select></label>`
@@ -193,32 +323,62 @@ export function createAgentWorkspace({root,openCalendar,request,getIdentity,draf
    <div class="aw-actions"><button type="submit" ${busy||taskIncoming?'disabled':''}>Save task</button><button type="button" data-task-close>Close task editor</button></div></form>`;
  }
  function taskSummary(item){
+  if(item.rrule)return ruleParts(item.rrule).repeat+' · '+item.timezone;
   const label=taskTypes[item.trigger]?.label;
   if(item.trigger==='note.created')return label;
   const time=String(item.hour).padStart(2,'0')+':'+String(item.minute).padStart(2,'0');
   const days=item.trigger==='space.monthly'?'Monthly on day '+item.month_day:item.trigger==='digest.daily'?'':item.weekdays.map(day=>weekdays[day-1]?.slice(0,3)).join(', ');
   return [label,days,time,item.timezone].filter(Boolean).join(' · ');
  }
+ function taskOverview(){
+  const summary=taskStatus==='ready'?{
+   total:tasks.filter(t=>!t.ended).length,paused:tasks.filter(t=>!t.enabled&&!t.ended).length,
+   next:tasks.filter(t=>t.enabled&&t.next_run_at).map(t=>t.next_run_at).sort()[0]
+  }:runtime.task_summary;
+  const info=[tasksSuspended&&summary.total?'On hold':summary.next&&'Next '+scheduleDate(summary.next),summary.paused&&summary.paused+' paused'].filter(Boolean).join(' · ');
+  return {total:summary.total,info:info||'View tasks'};
+ }
+ function taskShortcut(){
+  if(!isTormie()||!runtime?.task_summary)return '';
+  const {total,info}=taskOverview();
+  return `<button type="button" data-open-schedules class="aw-schedule-link">${icon('clock',18)}<span>${total?total+' scheduled task'+(total===1?'':'s'):'Scheduled tasks'}</span><small>${esc(info)}</small>›</button>`;
+ }
  function taskCard(item,i){
   const blocked=!runtime?.configured||item.trigger&&!supportsTriggers();
   const last=item.last_run?.run;
-  return `<article><h3>${esc(item.title)}</h3><p>${item.enabled?'Enabled':'Paused'} · ${esc(taskSummary(item))}</p>
-   ${!item.enabled?taskScope(item):''}
-   ${item.trigger==='space.monthly'&&!item.enabled?'<p>'+esc(item.prompt)+'</p>':''}
-   ${item.trigger&&last?`<p class="aw-note">${esc(last.delivery==='quiet'?'Last check found nothing to send':last.delivery==='sent'?'Last update sent to Chat':last.error?.message||last.status)}</p>`:''}
-   <div class="aw-actions"><button type="button" data-edit-task="${i}">Edit task</button>
-    <button type="button" data-toggle-task="${i}" ${!item.enabled&&blocked?'disabled':''}>${item.enabled?'Pause task':'Enable task'}</button>
+  const when=item.enabled&&!tasksSuspended?scheduleDate(item.next_run_at):'';
+  const late=!item.enabled&&!item.ended&&item.rrule&&Date.parse(item.scheduled_at)<=Date.now();
+  const head=`<span class="aw-time-icon">${icon(item.trigger==='note.created'?'file':item.rrule&&ruleParts(item.rrule).repeat==='Once'?'clock':'calendar',19)}</span>
+    <span class="aw-task-label"><strong role="heading" aria-level="4">${esc(item.title)}</strong>
+     <small>${esc(taskSummary(item))}</small></span>
+    <span class="aw-task-date">${esc(when||(item.ended?'Ended':!item.enabled?'Paused':tasksSuspended?'On hold':item.trigger==='note.created'?'On save':'Enabled'))}</span>`;
+  const outcome=last?.error?.message||({quiet:'No update needed',sent:'Sent to Chat'})[last?.delivery]||last?.status;
+  const controls=`<div class="aw-actions"><button type="button" data-edit-task="${i}">Edit task</button>
+    ${item.ended?'':`<button type="button" data-toggle-task="${i}" ${!item.enabled&&blocked?'disabled':''}>${item.enabled?'Pause task':'Enable task'}</button>`}
     ${item.trigger?'':`<button type="button" data-run-task="${i}" ${blocked?'disabled':''}>Run now</button>`}
-    <button type="button" data-task-history="${i}">Run history</button><button type="button" data-delete-task="${i}">Remove task</button>
-   </div></article>`;
+    <button type="button" data-task-history="${i}">Run history</button><button type="button" data-delete-task="${i}">Remove task</button></div>`;
+  const detail=`${!item.enabled?taskScope(item):''}
+    ${item.rrule||item.trigger==='space.monthly'&&!item.enabled?'<p class="aw-instruction">'+esc(item.prompt)+'</p>':''}
+    ${item.rrule?`<p class="aw-note">Main chat · No tool access${!item.enabled&&!item.ended?' · '+(late?'Review the start date before enabling':'Scheduled for '+esc(scheduleDate(item.scheduled_at))):''}</p>
+    <details><summary>Schedule rule</summary><pre>${esc(item.rrule)}</pre></details>`:''}
+    ${last?`<p class="aw-note">Last run · ${esc(scheduleDate(item.last_run.created_at))} · ${esc(outcome)}</p>`:''}${controls}`;
+  return item.rrule?`<details class="aw-scheduled" data-schedule="${esc(item.id)}"><summary>${head}</summary><div>${detail}</div></details>`:
+   `<article class="aw-scheduled"><div class="aw-task-head">${head}</div>${detail}</article>`;
  }
  function tasksView(){
   if(spaceError||runtime?.scheduled_tasks===false)return '<h2>Scheduled tasks</h2><p>Scheduled tasks are unavailable for this Agent.</p>';
-  if(taskStatus==='error')return '<h2>Scheduled tasks</h2><p role="alert">Could not load scheduled tasks.</p><button type="button" data-retry-tasks>Retry tasks</button>';
-  if(taskStatus!=='ready')return '<h2>Scheduled tasks</h2><p role="status">Loading scheduled tasks…</p>';
-  return `<h2>${supportsTriggers()?'Tasks':'Scheduled tasks'}</h2><p>${runtime?.configured?'Tasks run on the shared service, even when this window is closed.':'Runtime unavailable. You can still save a paused task.'}</p>
+  const warning=taskStatus==='error'?'<p role="alert">Could not load scheduled tasks.</p><button type="button" data-retry-tasks>Retry tasks</button>':'';
+  if(taskStatus!=='ready'&&!tasks.length&&(!taskDraft||!warning))return '<h2>Scheduled tasks</h2>'+(warning||'<p role="status">Loading scheduled tasks…</p>');
+  const groups=taskGroups(tasks);
+  return `<div class="aw-schedule-title"><h2>Scheduled tasks</h2><button type="button" data-new-task ${taskDraft?'hidden':''}>New task</button></div>
+   ${warning}${taskStatus==='error'&&tasks.length?'<p class="aw-note">Showing the last saved list. Retry to see changes.</p>':''}${tasksSuspended?'<p role="status">Proactive Mode is off. Automatic runs are on hold.</p>':''}
+   ${runtime?.schedule_rules&&groups.length?'<p class="aw-note">Next runs are shown in your local time. Chat schedules need your review before they run.</p>':''}
+   ${!runtime?.configured?'<p>Runtime unavailable. You can still save a paused task.</p>':''}
    ${isTormie()&&capability('agenda')?`<button type="button" data-agenda>${esc(presentation(getIdentity()).t('agenda.title'))}</button>`:''}
-   <button type="button" data-new-task>New task</button>${taskEditor()}${tasks.map(taskCard).join('')}
+   ${taskEditor()}
+   ${groups.length?groups.map(([name,rows])=>`<section class="aw-schedule-group"><h3>${name} <small>${rows.length}</small></h3>${rows.map(({item,index})=>taskCard(item,index)).join('')}</section>`).join(''):
+    !taskDraft?`<p class="aw-note">${runtime?.schedule_rules&&capability('dsh_interactions')?'Ask Tormie in Main to schedule a task, then review and enable it here.':'No scheduled tasks yet.'}</p>`:''}
+   ${historyTask?`<h3 data-history-title tabindex="-1">Run history · ${esc(tasks.find(t=>t.id===historyTask)?.title)}</h3>${!history.length?'<p>No runs yet.</p>':''}`:''}
    <section aria-label="Run history">${history.map((item,index)=>`<article><h3>${esc(item.run.status)}</h3><p>${esc(item.created_at)}</p>
     <pre>${esc(item.run.delivery==='quiet'?'No update needed. Nothing was sent to Chat.':item.run.partial_text||item.run.output?.text||(item.run.output?JSON.stringify(item.run.output,null,2):item.run.error?.message||''))}</pre>
     <div data-run-sources="${index}"></div>${['pending','running'].includes(item.run.status)?`<button type="button" data-cancel-run="${esc(item.run.id)}">Cancel active run</button>`:''}</article>`).join('')}</section>`;
@@ -248,9 +408,13 @@ export function createAgentWorkspace({root,openCalendar,request,getIdentity,draf
   const list=root.querySelector('.aw-roster');
   if(!list)return;
   const focused=root.ownerDocument.activeElement?.dataset.inspectAgent,scrollLeft=list.scrollLeft,scrollTop=list.scrollTop;
-  list.innerHTML=agents.map(agent=>{
+  const ordered=macSettings?[...agents.filter(a=>a.location!=='mac'),...agents.filter(a=>a.location==='mac')]:agents;
+  list.innerHTML=ordered.map((agent,index)=>{
    const name=esc(agent.name),label=esc(availabilityLabel(agent)),state=esc(availability(agent));
-   return `<button type="button" data-inspect-agent="${esc(agent.id)}" aria-pressed="${agent.id===agentID}" aria-label="Inspect ${name} · ${label}" title="${name} · ${label}" data-availability="${state}"><span class="aw-agent-mark" aria-hidden="true">${agentPortrait(agent,24)}</span><strong>${name}</strong>${macSettings?`<small>${esc(agent.location==='mac'?agent.host_name||'Mac Agent':'Account Agent')}</small>`:''}<span class="aw-agent-state" aria-hidden="true"></span></button>`;
+   const group=agent.location==='mac'?'Mac Agents':'Account Agents';
+   const heading=macSettings&&(!index||agent.location==='mac'&&ordered[index-1].location!=='mac')?
+    `<h3>${group}</h3>`:'';
+   return heading+`<button type="button" data-inspect-agent="${esc(agent.id)}" aria-pressed="${agent.id===agentID}" aria-label="Inspect ${name} · ${label}" title="${name} · ${label}" data-availability="${state}"><span class="aw-agent-mark" aria-hidden="true">${agentPortrait(agent,24)}</span><strong>${name}</strong>${macSettings&&agent.location==='mac'?`<small>${esc(agent.host_name||'Mac')}</small>`:''}<span class="aw-agent-state" aria-hidden="true"></span></button>`;
   }).join('')+(rosterError?'<button type="button" data-retry-roster>Retry Agent list</button>':'');
   list.hidden=!list.children.length;
   list.scrollLeft=scrollLeft;list.scrollTop=scrollTop;
@@ -280,68 +444,92 @@ export function createAgentWorkspace({root,openCalendar,request,getIdentity,draf
   button.disabled=!current&&!canContinue();
   button.textContent=macSettings?(current?'Back to Chat':'Open Chat'):current?'Back to conversation':!runtime?(spaceError?'Conversation unavailable':'Loading Agent…'):canContinue()?'Continue with '+name:name+' is '+availabilityLabel(responderState()).toLowerCase();
  }
- function runtimeSummary(){
+ function runtimeSummary(mode){
   if(!runtime)return '';
-  const details=[
-   ['Runs on',remote()?selected()?.host_name||'Mac':'Tormie service'],
-   ['Provider',runtime.provider],
-   ['Model',runtime.model],
-   ['Last seen',remote()&&runtime.last_seen_at?new Date(runtime.last_seen_at).toLocaleString():null],
-  ].filter(([,value])=>value);
-  return `<section class="aw-runtime" aria-label="Runtime"><h2>Runtime</h2><dl>${details.map(([label,value])=>`<div><dt>${label}</dt><dd>${esc(value)}</dd></div>`).join('')}</dl></section>`;
+  const routes=modelControl?`<div data-chat-routes>${modelControl.markup(runtime)}</div>`
+   :fixedRuntime(runtime,remote()?selected()?.host_name||'Mac':'Tormie service');
+  return `<section class="aw-runtime" aria-label="Runtime"><h2>${modelControl?'Models':'Runtime'}</h2>
+   <div class="aw-group">${routes}</div></section>${mode}`;
  }
  function settingsIdentity(){
   const contact=selected()||{id:agentID,name:document?.profile.name||(agentID==='tormie'?'Tormie':'Agent'),location:runtime?.location};
-  const name=document?.profile.name||contact.name;
-  return `<span class="aw-settings-mark" aria-hidden="true">${agentPortrait(contact,44)}</span>
-   <div><h1 tabindex="-1">${esc(name)}</h1><p><span class="aw-agent-state" data-state="${esc(availability(contact))}" aria-hidden="true"></span>${esc(availabilityLabel(contact))} <span aria-hidden="true">·</span> ${esc(contact.location==='mac'?contact.host_name||'Mac Agent':'Account Agent')}</p></div>`;
+  const name=baseline?.profile.name||contact.name;
+  const pose=baseline?.profile.pose;
+  const portrait=isTormie()&&['wave','rest','thinking'].includes(pose)
+   ? `<img alt="" src="/design/assets/tormie/${pose}.png">` : agentPortrait(contact,44);
+  return `<span class="aw-settings-mark" aria-hidden="true">${portrait}</span>
+   <div><h1 tabindex="-1">${esc(name)}</h1><p><span class="aw-agent-state" data-state="${esc(availability(contact))}" aria-hidden="true"></span>${esc(availabilityLabel(contact))} <span aria-hidden="true">·</span> ${esc(contact.location==='mac'?contact.host_name||'Mac Agent':'Tormie service')}</p></div>`;
  }
  function macMarkup(tabs,content,statusText){
   const manage=onManageLocalAgents?`<button type="button" data-manage-local-agents>${icon('laptop',16)} Configure Mac Agents</button>`:'';
   const create=`<details data-profile-disclosure="create"><summary>${icon('plus',16)} New shared Agent</summary><form data-create-agent>${field('Name','name','',{extra:'required maxlength="120"'})}<button type="submit">Create Agent</button></form></details>`;
-  const symbols={overview:'settings',connections:'link',workspace:'folder',tasks:'clock',activity:'history',tools:'records'};
-  const nav=tabs.map(([id,label])=>`<button type="button" data-tab="${id}" aria-pressed="${tab===id}">${icon(symbols[id],15)}<span>${label}</span></button>`).join('');
+  const nav=tabs.map(([id,label])=>`<button type="button" data-tab="${id}" aria-pressed="${tab===id}"><span>${label}</span></button>`).join('');
   return `<aside class="aw-sidebar" aria-label="Agent directory">
    <h2>Agents</h2><label class="aw-compact-agent" hidden><span>Agent</span><select data-compact-agent aria-label="Choose Agent"></select></label><div class="aw-roster" role="group" aria-label="Agents" hidden></div>
    <div class="aw-directory-actions">${create}${manage}</div>
   </aside><div class="aw-settings-pane">
    <header class="aw-settings-header">
     <div class="aw-settings-title"></div>
-    <div class="aw-settings-actions">${onPlugins&&capability('unified_capabilities')?`<button type="button" data-agent-plugins>${icon('plugins',15)} Plugins</button>`:''}<button type="button" data-chat>Open Chat</button><button type="button" data-refresh aria-label="Refresh Agent settings" title="Refresh Agent settings">${icon('refresh',16)}</button></div>
+    <div class="aw-settings-actions">${onPlugins&&capability('unified_capabilities')?`<button type="button" data-agent-plugins aria-label="Plugins" title="Plugins">${icon('plugins',15)} Plugins</button>`:''}<button type="button" data-chat>Open Chat</button><button type="button" data-refresh aria-label="Refresh Agent settings" title="Refresh Agent settings">${icon('refresh',16)}</button></div>
    </header>
    <nav class="aw-section-nav" aria-label="Agent settings sections">${nav}</nav>
-   <div class="aw-settings-scroll"><div class="aw-settings-body">
+   <div class="aw-settings-scroll"><div class="aw-settings-body" data-section="${tab}">
     <p role="status" aria-live="polite" data-space-status>${esc(statusText)}</p>
     <div class="aw-content">${content}</div>
     ${tab==='overview'?`<footer><button type="button" data-previous-conversation>${icon('history',15)} Previous conversation</button></footer>`:''}
    </div></div>
   </div>`;
  }
+ function versionView(){
+  const header=`<h2>Space history</h2><p>Current saved version ${baseline.version}. Earlier versions are read-only.</p>
+   <form data-version>${field('Space version','version',spaceHistory?.version??baseline.version,{type:'number',extra:`min="0" max="${baseline.version}" required`})}<button>Inspect space version</button></form>`;
+  if(!spaceHistory)return header;
+  const raw=`<pre>${esc(JSON.stringify(spaceHistory,null,2))}</pre>`;
+  if(!macSettings)return header+raw;
+  const {profile,soul,prompt,memory=[],skills=[],links=[],version,updated_at}=spaceHistory;
+  const rows=[['Name',profile.name],['Tagline',profile.tagline],['Role',profile.role],['Personality',soul],['Instructions',prompt],
+   ['Memory',memory.map(m=>m.title||'Untitled').join(', ')],['Skills',skills.map(s=>s.name||'Untitled').join(', ')],['Links',links.map(l=>l.label||'Untitled').join(', ')]];
+  return header+`<section class="aw-group aw-snapshot"><h3>Version ${esc(version)}</h3>
+   ${updated_at?`<p class="aw-note">${esc(new Date(updated_at).toLocaleString())}</p>`:''}
+   <dl>${rows.filter(([,value])=>value).map(([title,value])=>`<dt>${title}</dt><dd>${esc(value)}</dd>`).join('')}</dl>
+   <details><summary>Full version data</summary>${raw}</details></section>`;
+ }
  function render({resetScroll=false}={}){
   if(!valid())return;
   const active=root.ownerDocument.activeElement,focused=active?.dataset?.inspectAgent,activeTab=active?.dataset.tab,scroll=root.querySelector('.aw-roster')?.scrollLeft||0;
-  const inputFocus=root.contains(active)&&active?.name?{name:active.name,start:active.selectionStart,end:active.selectionEnd}:null;
+  const inputFocus=!resetScroll&&root.contains(active)&&active?.name?{name:active.name,start:active.selectionStart,end:active.selectionEnd}:null;
   const scrollTop=root.querySelector('.aw-settings-scroll')?.scrollTop||0;
   const rosterTop=root.querySelector('.aw-roster')?.scrollTop||0;
-  const disclosures=[...root.querySelectorAll('[data-profile-disclosure][open]')].map(node=>node.dataset.profileDisclosure);
+  const openSchedules=resetScroll?[]:[...root.querySelectorAll('[data-schedule][open]')].map(n=>n.dataset.schedule);
+  const disclosures=resetScroll?[]:[...root.querySelectorAll('[data-profile-disclosure][open]')].map(node=>node.dataset.profileDisclosure);
   sourcePreviews.reset();
   root.classList.add('agent-workspace');
   root.classList.toggle('mac-agent-settings',macSettings);
   const statusText=pendingMessage()||message;
   let tabs=remote()?[['overview','Overview'],['tools','Tools'],['activity','Activity']]:[['overview','Overview'],['tools','Tools'],['tasks','Tasks'],['connections','Connections'],['activity','Activity']];
-  if(macSettings){
-   if(onPlugins&&capability('unified_capabilities'))tabs=tabs.filter(([id])=>!['tools','connections'].includes(id));
-   if(!isTormie())tabs[0]=['overview','Runtime'];
-  }
+  if(macSettings&&onPlugins&&capability('unified_capabilities'))tabs=tabs.filter(([id])=>!['tools','connections'].includes(id));
   if(capability('agent_markdown_workspace'))tabs.splice(1,0,['workspace','Workspace']);
   const mode=tab==='overview'&&isTormie()&&runtime?.proactive_mode?`<div data-mode-panel>${modePanel()}</div>`:'';
-  const content=tab==='workspace'&&capability('agent_markdown_workspace')?'<div data-markdown-workspace></div>':document?comparison()+(tab==='overview'?overview():tab==='tools'?noteToolsView():remote()?`<h2>Mac activity</h2><p>${esc(pendingMessage()||'No pending settings change.')}</p><p>Confirmed version ${baseline.version}</p>`:tab==='tasks'?tasksView():tab==='connections'?connectionsView():`<h2>Space history</h2><p>Current saved version ${baseline.version}. Earlier versions are read-only.</p><form data-version>${field('Space version','version',baseline.version,{type:'number',extra:`min="0" max="${baseline.version}" required`})}<button>Inspect space version</button></form>${spaceHistory?`<pre>${esc(JSON.stringify(spaceHistory,null,2))}</pre>`:''}`):spaceError?'':'<p>Loading Agent space…</p>';
+  function contentView(){
+   if(tab==='workspace'&&capability('agent_markdown_workspace'))return '<div data-markdown-workspace></div>';
+   if(!document)return spaceError?'':'<p>Loading Agent space…</p>';
+   if(tab==='overview')return taskShortcut()+overview();
+   if(tab==='tools')return noteToolsView();
+   if(remote())return `<h2>Mac activity</h2><p>${esc(pendingMessage()||'No pending settings change.')}</p><p>Confirmed version ${baseline.version}</p>`;
+   if(tab==='tasks')return tasksView();
+   if(tab==='connections')return connectionsView();
+   return versionView();
+  }
+  const content=(document&&tab!=='workspace'?comparison():'')+contentView();
   if(macSettings){
-   const body=tab==='overview'?mode+runtimeSummary()+content:content;
+   const body=tab==='overview'?runtimeSummary(mode)+content:content;
    root.innerHTML=macMarkup(tabs,body,statusText);
-   for(const key of disclosures)root.querySelector('[data-profile-disclosure="'+key+'"]')?.setAttribute('open','');
+   for(const node of root.querySelectorAll('[data-profile-disclosure]')){
+    if(disclosures.includes(node.dataset.profileDisclosure))node.open=true;
+   }
   }else root.innerHTML=`<header><h1>Agent space</h1><div class="aw-roster" role="group" aria-label="Agents" hidden></div><div class="aw-actions aw-header-actions"><button type="button" data-chat></button>${onManageLocalAgents?'<button type="button" data-manage-local-agents>Configure Mac Agents</button>':''}<button type="button" data-previous-conversation>Previous conversation</button><button type="button" data-refresh aria-label="Refresh space">Refresh</button></div>${!remote()?`<details><summary>Create shared Agent</summary><form data-create-agent>${field('New Agent name','name','',{extra:'required maxlength="120"'})}<button>Create Agent</button></form></details>`:''}<nav aria-label="Agent space sections">${tabs.map(([id,label])=>`<button type="button" data-tab="${id}" aria-pressed="${tab===id}">${label}</button>`).join('')}</nav></header><p role="status" aria-live="polite" data-space-status>${esc(statusText)}</p><div class="aw-content">${mode}${content}</div>`;
-  wire();
+  wire();updateEditor();modelControl?.bind();
+  for(const node of root.querySelectorAll('[data-schedule]'))node.open=openSchedules.includes(node.dataset.schedule);
   const workspaceMount=root.querySelector('[data-markdown-workspace]');
   if(workspaceMount)markdownPanel.mount(workspaceMount,agentID);else markdownPanel.unmount();
   renderRoster();
@@ -359,7 +547,7 @@ export function createAgentWorkspace({root,openCalendar,request,getIdentity,draf
   if(active?.matches('[data-compact-agent]'))root.querySelector('[data-compact-agent]')?.focus({preventScroll:true});
   if(activeTab)root.querySelector('[data-tab="'+activeTab+'"]')?.focus({preventScroll:true});
  }
- async function action(operation){if(busy||!valid())return;const token=revision;busy=true;try{await operation(token);}catch(error){if(valid(token))status(error.message||'The action did not finish.');}finally{if(valid(token)){busy=false;root.querySelector('[data-space] button[type=submit]')?.toggleAttribute('disabled',!!incoming);root.querySelector('[data-task] button[type=submit]')?.toggleAttribute('disabled',!!taskIncoming);root.querySelector('[data-note-policy] button[type=submit]')?.toggleAttribute('disabled',policyConflict);root.querySelector('[data-remote-space] button[type=submit]')?.toggleAttribute('disabled',!!incoming||!runtime?.editable_fields?.length||['queued','applying'].includes(pendingUpdate?.status));}}}
+ async function action(operation){if(busy||!valid())return;const token=revision;busy=true;try{await operation(token);}catch(error){if(valid(token))status(error.message||'The action did not finish.');}finally{if(valid(token)){busy=false;root.querySelector('[data-reset-space]')?.toggleAttribute('disabled',!!incoming);root.querySelector('[data-space] button[type=submit]')?.toggleAttribute('disabled',!!incoming);root.querySelector('[data-task] button[type=submit]')?.toggleAttribute('disabled',!!taskIncoming);root.querySelector('[data-note-policy] button[type=submit]')?.toggleAttribute('disabled',policyConflict);root.querySelector('[data-remote-space] button[type=submit]')?.toggleAttribute('disabled',!!incoming||!runtime?.editable_fields?.length||['queued','applying'].includes(pendingUpdate?.status));}}}
  async function mutation(url,method,body,{durable=true}={}) {
   if(!valid())throw new Error('Account changed.');const token=revision;
   // Retry an uncertain payload with its original key, including after relaunch.
@@ -368,18 +556,84 @@ export function createAgentWorkspace({root,openCalendar,request,getIdentity,draf
   if(durable)await persist();if(!valid(token))throw new Error('Account changed.');
   const result=await request(url,{method,body,idempotencyKey});if(!valid(token))throw new Error('Account changed.');if(durable)delete keys[signature];else volatileKeys.delete(signature);return result;
  }
- async function saveSpace(){await action(async token=>{if(incoming)return;for(const item of document.links)if(!safeLink(item.url))throw new Error('Use HTTPS links without credentials or access tokens.');const value=copy(document);try{const result=await mutation(path()+'/space','PUT',{...value,expected_version:baseline.version});if(!valid(token))return;runtime=result.runtime||runtime;pendingUpdate=result.pending_update||null;if(!remote()||!pendingUpdate||pendingUpdate.status==='applied'){baseline=copy(result.space);if(same(document,value))document=copy(result.space);}incoming=null;await persist();render();status(pendingMessage()||'Space saved.');}catch(error){if(valid(token)&& (error.status===409||error.code==='version_conflict')){const result=await request(path()+'/space');if(!valid(token))return;incoming=result.space;render();}throw error;}});}
- async function saveTask(value){await action(async token=>{const snapshot=copy(value),existed=!!value.version;try{if(snapshot.trigger&&!supportsTriggers())throw new Error('Reconnect to a service that supports this trigger.');if(snapshot.enabled&&!runtime?.configured)throw new Error('Runtime unavailable. Save this task paused.');const result=await mutation(path()+'/tasks'+(existed?'/'+value.id:''),existed?'PUT':'POST',{...snapshot,...(snapshot.trigger==='space.monthly'?{review_space_update:true}:{}),agent_id:agentID,expected_version:value.version||0,enabled:existed&&value.enabled===true});if(!valid(token))return;taskRead++;taskStatus='ready';tasks=tasks.filter(x=>x.id!==result.task.id);tasks.unshift(result.task);if(same(taskDraft,snapshot))taskDraft=null;taskIncoming=null;await persist();render();status('Task saved.');}catch(error){if(valid(token)&&(error.status===409||error.code==='version_conflict')){taskDraft=copy(value);const result=await request(path()+'/tasks/'+value.id);if(!valid(token))return;taskIncoming=result.task;await persist();render();}throw error;}});}
+ async function saveSpace(){
+  await action(async token=>{
+   if(incoming)return;
+   for(const [i,item] of document.links.entries()){
+    if(safeLink(item.url))continue;
+    const field=root.querySelector('[data-links="'+i+'"] input[name=url]');
+    field?.closest('.aw-editor')?.setAttribute('open','');
+    field?.closest('.aw-item')?.setAttribute('open','');
+    field?.focus();
+    throw new Error('Use HTTPS links without credentials or access tokens.');
+   }
+   const value=copy(document);
+   for(const button of root.querySelectorAll('[data-space-bar] button'))button.disabled=true;
+   try{
+    const result=await mutation(path()+'/space','PUT',{...value,expected_version:baseline.version});
+    if(!valid(token))return;
+    runtime=result.runtime||runtime;
+    pendingUpdate=result.pending_update||null;
+    if(!remote()||!pendingUpdate||pendingUpdate.status==='applied'){
+     baseline=copy(result.space);
+     if(same(document,value))document=copy(result.space);
+     else document.version=baseline.version;
+     if(selected())selected().name=baseline.profile.name;
+    }
+    incoming=null;
+    await persist();
+    if(!valid(token))return;
+    render();
+    status(pendingMessage()||(same(document,baseline)?'Space saved.':'Saved. Newer edits are still in your draft.'));
+   }catch(error){
+    if(valid(token)&&(error.status===409||error.code==='version_conflict')){
+     const result=await request(path()+'/space');
+     if(!valid(token))return;
+     incoming=result.space;
+     render();
+    }
+    throw error;
+   }
+  });
+ }
+ async function saveTask(value){await action(async token=>{const snapshot=copy(value),existed=!!value.version;try{if(snapshot.trigger&&!supportsTriggers())throw new Error('Reconnect to a service that supports this trigger.');if(snapshot.enabled&&!runtime?.configured)throw new Error('Runtime unavailable. Save this task paused.');const result=await mutation(path()+'/tasks'+(existed?'/'+value.id:''),existed?'PUT':'POST',{...snapshot,...(snapshot.trigger==='space.monthly'?{review_space_update:true}:{}),agent_id:agentID,expected_version:value.version||0,enabled:existed&&value.enabled===true});if(!valid(token))return;taskRead++;taskStatus='ready';tasks=tasks.filter(x=>x.id!==result.task.id);tasks.unshift(result.task);if(result.task.rrule)onTaskChange?.(result.task);if(same(taskDraft,snapshot))taskDraft=null;taskIncoming=null;await persist();render();status('Task saved.');}catch(error){if(valid(token)&&(error.status===409||error.code==='version_conflict')){taskDraft=copy(value);const result=await request(path()+'/tasks/'+value.id);if(!valid(token))return;taskIncoming=result.task;await persist();render();}throw error;}});}
  async function loadConnections(){const token=revision;const results=await Promise.all([request(path()+'/connections'),request(path()+'/connection-presets')]);if(!valid(token))return;connections=results[0].connections||[];presets=results[1].presets||[];render();}
  function authorization(value){if(!value)return;let url;try{url=new URL(value,getIdentity().origin);if(url.origin!==new URL(getIdentity().origin).origin||url.pathname!=='/api/v1/connections/oauth/start'||url.username||url.password||url.hash)throw new Error();}catch{throw new Error('The authorization link was not accepted. Reconnect the service.');}const target=root.querySelector('[data-authorization]');if(!target)return;const button=documentNode('button','Continue authorization');button.type='button';button.onclick=()=>{if(valid())openExternal(url.href);};target.replaceChildren(button);}
  function documentNode(tag,text){const node=root.ownerDocument.createElement(tag);node.textContent=text;return node;}
  async function connect(payload){const token=revision;try{const result=await mutation(path()+'/connections','POST',payload,{durable:false});if(!valid(token))return;await loadConnections();if(valid(token))authorization(result.authorization_url);}finally{payload=null;}}
+ function confirmEdit(anchor,title,actionLabel,apply){
+  const token=revision;
+  const dialog=root.ownerDocument.createElement('dialog');
+  dialog.className='aw-confirm';
+  dialog.setAttribute('aria-label',title);
+  dialog.innerHTML=`<p>${esc(title)}</p><div class="aw-actions"><button type="button" autofocus>Cancel</button><button type="button" data-accept>${esc(actionLabel)}</button></div>`;
+  dialog.onkeydown=event=>{if(event.key==='Escape')event.stopPropagation();};
+  dialog.onclick=event=>{
+   if(!event.target.matches('button'))return;
+   dialog.close(event.target.hasAttribute('data-accept')?'accept':'cancel');
+  };
+  dialog.onclose=async()=>{
+   dialog.remove();
+   if(!valid(token)||!root.contains(anchor))return;
+   anchor.focus({preventScroll:true});
+   if(dialog.returnValue==='accept'){
+    try{await apply();}catch(error){if(valid(token))status(error.message||'The change could not be saved.');}
+   }
+  };
+  root.append(dialog);dialog.showModal();
+ }
  function wire(){
   const panel=root.querySelector('[data-mode-panel]');
   if(panel){
    panel.onchange=event=>{if(event.target.matches('[data-mode=enabled]'))void syncMode(event.target)};
-   panel.onclick=event=>{if(event.target.closest('[data-mode-retry]'))void syncMode()};
+   panel.onclick=event=>{
+    if(event.target.closest('[data-mode-retry]'))void syncMode();
+    if(event.target.closest('[data-mode-guide]')&&isTormie()){
+     tab='workspace';render({resetScroll:true});void markdownPanel.openGuide();
+    }
+   };
   }
+  bind('[data-open-schedules]','click',()=>root.querySelector('[data-tab="tasks"]')?.click());
   bind('[data-agenda]','click',async()=>{
    const token=revision;
    const {openAgenda}=await import('./agenda.mjs');
@@ -392,7 +646,10 @@ export function createAgentWorkspace({root,openCalendar,request,getIdentity,draf
     await unifiedSettings.open({agentId:agentID});return;
    }
    if(tab===node.dataset.tab)return;
-   tab=node.dataset.tab;render({resetScroll:true});if(tab==='overview')await syncMode();await loadSection();
+   const fromWorkspace=tab==='workspace';
+   tab=node.dataset.tab;render({resetScroll:true});
+   if(tab==='overview'&&fromWorkspace)return refresh();
+   if(tab==='overview')await Promise.all([syncMode(),modelControl?.load()]);await loadSection();
   });
   if(onPlugins)bind('[data-agent-plugins]','click',()=>onPlugins({agentId:agentID,section:'connections'}));
   bind('[data-compact-agent]','change',(_,node)=>selectAgent(node.value));
@@ -410,10 +667,52 @@ export function createAgentWorkspace({root,openCalendar,request,getIdentity,draf
   bind('[data-remote-space]','input',(_,form)=>{document.profile.name=form.elements.name.value;document.prompt=form.elements.prompt.value;changed();});
   bind('[data-remote-space]','submit',event=>{event.preventDefault();return saveSpace();});
   bind('[data-create-agent]','submit',async(event,form)=>{event.preventDefault();const data=new FormData(form);await action(async token=>{const name=data.get('name'),key='create-agent-id:'+name;keys[key] ||= uuid();const result=await mutation('/agents','POST',{id:keys[key],name});if(valid(token)){delete keys[key];await persist();await open({agentID:result.agent.id});}});});
-  bind('[data-space]','input',(event,form)=>{const row=event.target.closest('[data-memory]');if(row){const item=document.memory[Number(row.dataset.memory)];if(item)sourceAttempts.delete(item);}for(const name of ['name','tagline','role','pose'])document.profile[name]=form.querySelector(`[name="${name}"]`).value;for(const name of ['soul','prompt'])document[name]=form.elements[name].value;for(const group of ['memory','skills','links'])form.querySelectorAll(`[data-${group}]`).forEach(container=>{const item=document[group][Number(container.dataset[group])];for(const input of container.querySelectorAll(':scope > label > input, :scope > label > textarea')){item[input.name]=input.type==='checkbox'?input.checked:input.value;}});changed();});
+  bind('[data-reset-space]','click',(_,node)=>{
+   if(busy||incoming||!baseline)return;
+   confirmEdit(node,'Discard all unsaved personalization edits for this Agent?','Discard edits',async()=>{
+    if(busy||incoming)return;
+    const token=revision;document=copy(baseline);render();await persist();if(valid(token))status('Edits discarded.');
+   });
+  });
+  bind('.aw-editor','toggle',(_,node)=>{
+   if(!node.open||!root.contains(node))return;
+   for(const other of root.querySelectorAll('.aw-editor[open]'))if(other!==node)other.open=false;
+   node.querySelector('summary').scrollIntoView({block:'nearest'});
+  });
+  bind('[data-space]','input',event=>{
+   const input=event.target;
+   const row=input.closest('[data-memory],[data-skills],[data-links]');
+   if(row){
+    const group=['memory','skills','links'].find(key=>row.hasAttribute('data-'+key));
+    const item=document[group][Number(row.dataset[group])];
+    if(!item)return;
+    if(group==='memory')sourceAttempts.delete(item);
+    // Search text and manually entered source IDs are never part of a saved draft.
+    if(!input.matches('label > input,label > textarea')||input.parentElement.parentElement!==row)return;
+    item[input.name]=input.type==='checkbox'?input.checked:input.value;
+    const editor=row.closest('.aw-item');
+    if(editor){
+     if(['title','name','label'].includes(input.name))editor.querySelector('strong').textContent=input.value||'Untitled';
+     if(input.name==='enabled'&&item.source_available!==false)editor.querySelector('small').textContent=input.checked?'On':'Off';
+    }
+   }else if(['name','tagline','role','pose'].includes(input.name)){
+    document.profile[input.name]=input.value;
+   }else if(['soul','prompt'].includes(input.name)){
+    document[input.name]=input.value;
+   }else return;
+   changed();
+  });
+  for(const input of root.querySelectorAll('[data-space] input'))input.addEventListener('invalid',()=>{
+   input.closest('.aw-editor')?.setAttribute('open','');input.closest('.aw-item')?.setAttribute('open','');
+  });
   bind('[data-space]','submit',event=>{event.preventDefault();return saveSpace();});
-  bind('[data-add]','click',(_,node)=>{const group=node.dataset.add;const limit={memory:32,skills:16,links:16}[group];if(document[group].length>=limit)throw new Error('This space has reached its item limit.');document[group].push(group==='memory'?{id:uuid(),title:'',text:'',enabled:true,sources:[]}:group==='skills'?{id:uuid(),name:'',instructions:'',enabled:false}:{id:uuid(),label:'',url:''});changed();render();});
-  bind('[data-remove]','click',(_,node)=>{const [group,index]=node.dataset.remove.split(':');document[group].splice(Number(index),1);changed();render();});
+  bind('[data-add]','click',(_,node)=>{const group=node.dataset.add;const limit={memory:32,skills:16,links:16}[group];if(document[group].length>=limit)throw new Error('This space has reached its item limit.');document[group].push(group==='memory'?{id:uuid(),title:'',text:'',enabled:true,sources:[]}:group==='skills'?{id:uuid(),name:'',instructions:'',enabled:false}:{id:uuid(),label:'',url:''});changed();render();
+   const input=root.querySelector('[data-'+group+'="'+(document[group].length-1)+'"] input');
+   input?.closest('.aw-item')?.setAttribute('open','');
+   input?.focus();
+  });
+  bind('[data-remove]','click',(_,node)=>{const [group,index]=node.dataset.remove.split(':');document[group].splice(Number(index),1);changed();render();
+   root.querySelector('[data-add="'+group+'"]')?.focus();});
   for (const slot of root.querySelectorAll('[data-memory-preview]')) {
    const [i,j]=slot.dataset.memoryPreview.split(':').map(Number);
    const reference=document.memory[i].sources[j];
@@ -426,32 +725,61 @@ export function createAgentWorkspace({root,openCalendar,request,getIdentity,draf
    const trigger=sourcePreviews.sourceTrigger(run.memory_sources,{heading:'Memory evidence',label:'Memory evidence'});
    if(trigger)slot.append(trigger);
   }
+  root.querySelectorAll('[data-find-source]').forEach(wireSourceSearch);
   bind('[data-remove-source]','click',(_,node)=>{const [i,j]=node.dataset.removeSource.split(':').map(Number);document.memory[i].sources.splice(j,1);changed();render();});
-  bind('[data-add-source]','click',async(_,node)=>{const token=revision,item=document.memory[Number(node.dataset.addSource)],spaceVersion=baseline.version,attempt={},container=node.parentElement,id=container.querySelector('[name=record_id]').value.trim(),version=Number(container.querySelector('[name=version]').value),quote=container.querySelector('[name=quote]').value;if(!/^[0-9a-f-]{36}$/i.test(id)||!Number.isSafeInteger(version)||version<1)throw new Error('Enter an original record ID and exact version.');if(!item)return;const itemID=item.id,itemValue=copy(item);sourceAttempts.set(item,attempt);const response=await request('/records/'+id);if(!valid(token))return;if(baseline.version!==spaceVersion||!document.memory.some(value=>value===item&&value.id===itemID)||!same(item,itemValue)||sourceAttempts.get(item)!==attempt){status('Memory or source selection changed. Link the exact original again.');return;}sourceAttempts.delete(item);const original=(response.versions||[]).find(x=>x.version===version)|| (response.record?.version===version?response.record:null);if(!original||!original.text.includes(quote))throw new Error('That excerpt or original version is unavailable.');const refs=item.sources;if(!refs||refs.length>=4)return;refs.push({record_id:id,version,quote});changed();render();});
+  bind('[data-add-source]','click',async(_,node)=>{const token=revision,item=document.memory[Number(node.dataset.addSource)],spaceVersion=baseline.version,attempt={},container=node.parentElement,id=container.querySelector('[name=record_id]').value.trim(),version=Number(container.querySelector('[name=version]').value),quote=container.querySelector('[name=quote]').value;if(!/^[0-9a-f-]{36}$/i.test(id)||!Number.isSafeInteger(version)||version<1)throw new Error('Enter an original record ID and exact version.');if(!item)return;const itemID=item.id,itemValue=copy(item);sourceAttempts.set(item,attempt);const response=await request('/records/'+id);if(!valid(token))return;if(baseline.version!==spaceVersion||!document.memory.some(value=>value===item&&value.id===itemID)||!same(item,itemValue)||sourceAttempts.get(item)!==attempt){status('Memory or source selection changed. Link the exact original again.');return;}sourceAttempts.delete(item);const original=(response.versions||[]).find(x=>x.version===version)|| (response.record?.version===version?response.record:null);if(!original||!(original.text||'').includes(quote))throw new Error('That excerpt or original version is unavailable.');const refs=item.sources;if(!refs||refs.length>=4)return;refs.push({record_id:id,version,quote});changed();render();});
   bind('[data-open-link]','click',(_,node)=>{const url=document.links[Number(node.dataset.openLink)].url;if(!safeLink(url))throw new Error('Use an HTTPS link without credentials or access tokens.');openExternal(url);});
   bind('[data-latest]','click',async()=>{document=copy(incoming);baseline=copy(incoming);incoming=null;await persist();render();});
   bind('[data-keep]','click',async()=>{baseline=copy(incoming);document.version=incoming.version;incoming=null;await persist();render();});
   bind('[data-version]','submit',async(event,form)=>{event.preventDefault();const token=revision,result=await request(path()+'/space/versions/'+Number(form.elements.version.value));if(valid(token)){spaceHistory=result.space;render();}});
   bind('[data-new-task]','click',()=>{taskDraft=newTask();taskIncoming=null;changed();render();});
-  bind('[data-edit-task]','click',(_,node)=>{taskDraft=copy(tasks[Number(node.dataset.editTask)]);taskIncoming=null;changed();render();});
+  bind('[data-edit-task]','click',(_,node)=>{
+   const edit=()=>{
+    taskDraft=copy(tasks[Number(node.dataset.editTask)]);taskIncoming=null;changed();render();
+    root.querySelector('[data-task] input[name=title]')?.focus();
+   };
+   if(taskDraft)confirmEdit(node,'Discard the current task draft and edit this task?','Discard draft',edit);
+   else edit();
+  });
   bind('[data-task] select[name="trigger"]','change',(_,input)=>{chooseTrigger(input.value);changed();render();});
-  bind('[data-task]','input',(_,form)=>{
+  bind('[data-task]','input',(event,form)=>{
    const fields=form.elements;
    for(const key of ['title','prompt','timezone'])if(fields[key])taskDraft[key]=fields[key].value;
+   if(fields.rule_start&&['rule_start','rule_repeat','rule_zone'].includes(event.target.name)){
+    taskDraft.rrule=readRule(fields);
+    form.querySelector('[data-rule-preview]').textContent=taskDraft.rrule;
+   }
    for(const key of ['hour','minute','month_day'])if(fields[key])taskDraft[key]=Number(fields[key].value);
    if(fields.day1)taskDraft.weekdays=[1,2,3,4,5,6,7].filter(day=>fields['day'+day].checked);
    if(fields.weeklyDay)taskDraft.weekdays=[Number(fields.weeklyDay.value)];
    taskDraft.enabled=!!fields.enabled?.checked;changed();
   });
   bind('[data-task] select[name="source_mode"]','change',(_,input)=>{taskDraft.source_mode=input.value;changed();});
-  bind('[data-task]','submit',event=>{event.preventDefault();if(!taskDraft.weekdays.length)throw new Error('Choose at least one weekday.');return saveTask(taskDraft);});
-  bind('[data-task-close]','click',async()=>{taskDraft=null;taskIncoming=null;await persist();render();});
+  bind('[data-task]','submit',event=>{event.preventDefault();if(!taskDraft.rrule&&!taskDraft.weekdays.length)throw new Error('Choose at least one weekday.');return saveTask(taskDraft);});
+  bind('[data-task-close]','click',(_,node)=>{
+   const close=async()=>{const token=revision;taskDraft=null;taskIncoming=null;await persist();if(valid(token))render();};
+   if(macSettings&&!tasks.some(task=>same(task,taskDraft)))confirmEdit(node,'Discard this task draft?','Discard draft',close);
+   else return close();
+  });
   bind('[data-task-latest]','click',async()=>{taskDraft=copy(taskIncoming);taskIncoming=null;await persist();render();});
   bind('[data-task-keep]','click',async()=>{taskDraft.version=taskIncoming.version;taskIncoming=null;await persist();render();});
   bind('[data-toggle-task]','click',(_,node)=>{const value=copy(tasks[Number(node.dataset.toggleTask)]);value.enabled=!value.enabled;return saveTask(value);});
-  bind('[data-delete-task]','click',(_,node)=>action(async token=>{const value=tasks[Number(node.dataset.deleteTask)];await mutation(path()+'/tasks/'+value.id,'DELETE');if(valid(token)){taskRead++;taskStatus='ready';tasks=tasks.filter(x=>x.id!==value.id);render();}}));
-  bind('[data-task-history]','click',async(_,node)=>{const token=revision;const result=await request(path()+'/tasks/'+tasks[Number(node.dataset.taskHistory)].id+'/runs');if(valid(token)){history=result.history||[];render();}});
-  bind('[data-run-task]','click',(_,node)=>action(async token=>{if(!runtime?.configured)throw new Error('Runtime unavailable.');const id=tasks[Number(node.dataset.runTask)].id;await mutation(path()+'/tasks/'+id+'/run','POST',{});if(!valid(token))return;const result=await request(path()+'/tasks/'+id+'/runs');if(valid(token)){history=result.history||[];await persist();render();status('Run requested.');}}));
+  bind('[data-delete-task]','click',(_,node)=>{
+   const value=tasks[Number(node.dataset.deleteTask)];
+   const remove=()=>action(async token=>{
+    await mutation(path()+'/tasks/'+value.id,'DELETE');
+    if(!valid(token))return;
+    taskRead++;taskStatus='ready';tasks=tasks.filter(x=>x.id!==value.id);
+    if(value.rrule)onTaskChange?.({...value,archived:true});
+    if(historyTask===value.id){historyTask='';history=[];}
+    if(taskDraft?.id===value.id){taskDraft=null;taskIncoming=null;await persist();}
+    if(valid(token))render();
+   });
+   if(macSettings||value.rrule)confirmEdit(node,'Remove “'+value.title+'” and stop future runs?','Remove task',remove);
+   else return remove();
+  });
+  bind('[data-task-history]','click',async(_,node)=>{const token=revision,id=tasks[Number(node.dataset.taskHistory)].id;const result=await request(path()+'/tasks/'+id+'/runs');if(valid(token)&&tab==='tasks'){historyTask=id;history=result.history||[];render();root.querySelector('[data-history-title]')?.focus();}});
+  bind('[data-run-task]','click',(_,node)=>action(async token=>{if(!runtime?.configured)throw new Error('Runtime unavailable.');const {id,rrule,version}=tasks[Number(node.dataset.runTask)];await mutation(path()+'/tasks/'+id+'/run','POST',rrule?{expected_version:version}:{});if(!valid(token))return;const result=await request(path()+'/tasks/'+id+'/runs');if(valid(token)){historyTask=id;history=result.history||[];await persist();render();root.querySelector('[data-history-title]')?.focus();status('Run requested.');}}));
   bind('[data-cancel-run]','click',(_,node)=>action(async token=>{const result=await mutation('/runs/'+node.dataset.cancelRun,'DELETE');if(valid(token)){history=history.map(x=>x.run.id===result.run.id?{...x,run:result.run}:x);render();}}));
   bind('[data-connections-refresh]','click',loadConnections);
   const connectionForm=root.querySelector('[data-connect]');if(connectionForm){connectionForm.elements.token.closest('label').hidden=true;}
@@ -484,7 +812,7 @@ export function createAgentWorkspace({root,openCalendar,request,getIdentity,draf
   try{
    const result=await request(path()+'/tasks');
    if(!valid(token)||read!==taskRead)return;
-   tasks=result.tasks||[];
+   tasks=[...(result.tasks||[]),...(result.schedules||[])];tasksSuspended=result.paused===true;
    taskStatus='ready';
   }catch{
    if(!valid(token)||read!==taskRead)return;
@@ -493,7 +821,7 @@ export function createAgentWorkspace({root,openCalendar,request,getIdentity,draf
   if(tab==='tasks')render();
  }
  function loadSection(){
-  if(tab==='tasks'&&!remote())return loadTasks();
+  if(tab==='tasks'&&!remote())return loadTasks({reload:true});
   if(tab==='connections'&&!remote())return loadConnections();
   if(tab==='tools')return loadNoteTools();
  }
@@ -536,7 +864,7 @@ export function createAgentWorkspace({root,openCalendar,request,getIdentity,draf
    }
   }
   render();
-  if(!poll&&tab==='overview'&&isTormie())await syncMode();
+  if(!poll&&tab==='overview'&&isTormie())await Promise.all([syncMode(),modelControl?.load()]);
   if(!poll&&tab==='tasks')await loadTasks({reload:true});
  }
  async function open(options={}){
@@ -555,9 +883,13 @@ export function createAgentWorkspace({root,openCalendar,request,getIdentity,draf
   if(macSettings&&onPlugins&&capability('unified_capabilities')&&['tools','connections'].includes(tab))tab='overview';
   baseline=null;document=null;incoming=null;runtime=null;pendingUpdate=null;spaceError=false;rosterError=false;
   cardGrant=null;cardDefinitions=[];policyDraft=null;policyConflict=false;
-  tasks=[];taskStatus='idle';taskDraft=null;taskIncoming=null;pendingTaskSource=null;draftReadError='';history=[];spaceHistory=null;
+  tasksSuspended=false;historyTask='';tasks=[];taskStatus='idle';taskDraft=null;taskIncoming=null;pendingTaskSource=null;draftReadError='';history=[];spaceHistory=null;
   connections=[];presets=[];keys={};volatileKeys.clear();busy=false;message='';
   const token=revision;
+  modelControl=macSettings&&isTormie()?createChatModelControl({
+   request,owner:getIdentity().userId,current:()=>valid(token)&&isTormie()&&runtime,
+   mount:()=>root.querySelector('[data-chat-routes]')
+  }):null;
   render({resetScroll:true});
   try{
    const saved=await drafts.read(draftKey());
@@ -575,7 +907,16 @@ export function createAgentWorkspace({root,openCalendar,request,getIdentity,draf
   if(!valid(token)||options.isCurrent?.()===false)return;
   if(options.taskSource&&!draftReadError)pendingTaskSource={source:options.taskSource,isCurrent:options.isCurrent};
   await refresh();
-  if(valid(token)&&options.isCurrent?.()!==false&&tab!=='tasks')await loadSection();
+  if(!valid(token)||options.isCurrent?.()===false)return;
+  if(tab!=='tasks')await loadSection();
+  else if(options.taskID){
+    const match=[...root.querySelectorAll('[data-schedule]')].find(el=>el.dataset.schedule===options.taskID);
+    if(match){
+      match.open=true;
+      match.querySelector('summary')?.focus({preventScroll:true});
+      match.scrollIntoView({block:'center'});
+    }else if(taskStatus==='ready')status('This task is no longer available.');
+  }
  }
  const poll=setInterval(()=>{
   if(!disposed&&valid()&&['queued','applying','uncertain'].includes(pendingUpdate?.status)&&!busy&&root.isConnected&&root.getClientRects().length)void refresh({poll:true});

@@ -42,7 +42,7 @@ async function fixture(t, fetchImpl, loopback=false, extra={}) {
     const response = await fetch('http://127.0.0.1:' + host.address().port + '/api/v1' + path, {
       method,
       headers: { Authorization: 'Bearer ' + (terminalToken || token), 'Content-Type': 'application/json',
-        'Idempotency-Key': randomUUID(), 'X-Tormie-Chat-Tools': terminalToken ? 'read' : '1' },
+        'Idempotency-Key': randomUUID(), ...(extra.TEST_CARDS?{'X-Tormie-Schedule-Cards':'1'}:{}), 'X-Tormie-Chat-Tools': terminalToken ? 'read' : '1' },
       body: body && JSON.stringify(body)
     });
     return { status: response.status, ...await response.json() };
@@ -1159,4 +1159,122 @@ test('large cold replay condenses only eligible earlier history before sending a
    }});
  assert.equal(result.text,'Done');
  assert.equal(JSON.stringify(rows),original);assert.ok(chunks>=2);assert.equal(final,1);
+});
+
+test('a replacement DSH worker reuses only the approved web search scope', {skip:!ready}, async t=>{
+ const sent=[];
+ let step=0,query='synthetic first day';
+ const {app,request,user}=await fixture(t,async(endpoint,{body})=>{
+  if(String(endpoint).endsWith('/v1/tools/search')){
+   sent.push(JSON.parse(body).query);
+   return Response.json({results:[]});
+  }
+  step++;
+  if(step===1)return events({type:'tool_use',id:'discover',name:'mcp__tormie__search_tools',
+   input:{query:'web_search'}},'tool_use');
+  if(step===2)return events({type:'tool_use',id:'lookup',name:'mcp__tormie__tormie_call_tool',
+   input:{name:'web_search',arguments_json:JSON.stringify({queries:[query]})}},'tool_use');
+  return events({type:'text',text:'Synthetic lookup complete.'},'end_turn');
+ });
+ app.config.web_search.enabled=true;
+ const conversation_id=app.agents.sharedConversation(user).id;
+ async function settle(id){
+  for(let i=0;i<400;i++){
+   const {run}=await request('/runs/'+id);
+   if(['awaiting_approval','failed','complete'].includes(run.status))return run;
+   await new Promise(resolve=>setTimeout(resolve,50));
+  }
+  assert.fail('DSH web lookup did not settle');
+ }
+ async function lookup(text){
+  step=0;
+  const result=await request('/messages',{text,conversation_id,dsh_interactive:true});
+  assert.equal(result.status,201,JSON.stringify(result.error));
+  return settle(result.run.id);
+ }
+ const first=await lookup('Search the public web for today’s news.');
+ assert.equal(first.status,'awaiting_approval',JSON.stringify(first.error));
+ assert.deepEqual(sent,[]);
+ const review=first.tool_requests[0];
+ assert.equal(review.permission_target,'search');
+ const approval=await request('/runs/'+first.id+'/tools/'+review.id+'/decision',{approved:true,permission:'tool_always'});
+ assert.equal(approval.status,200);
+ const done=await settle(first.id);
+ assert.equal(done.status,'complete',JSON.stringify(done.error));
+ query='synthetic second day';
+ const next=await lookup('Search the web for the next day too.');
+ assert.equal(next.status,'complete',JSON.stringify(next.error));
+ assert.equal(next.tool_requests[0].permission,'tool_always');
+ assert.deepEqual(sent,['synthetic first day','synthetic second day']);
+});
+
+for(const mobile of [false,true]) test('Main creates a paused RRULE through the official DSH plugin and delivers one reviewed occurrence after restart'+(mobile?' (mobile)':''),{skip:!ready},async t=>{
+ const bodies=[];
+ const rrule='DTSTART;TZID=Asia/Shanghai:20991201T090000\nRRULE:FREQ=DAILY;COUNT=1';
+ const {app,user,peer,request,restart}=await fixture(t,async(_url,{body})=>{
+  bodies.push(JSON.parse(body));
+  if(bodies.length===1)return events({type:'tool_use',id:'draft',name:'schedule_create',
+    input:{title:'Synthetic review',prompt:'Offer a synthetic writing exercise',rrule,target:'this_session'}},'tool_use');
+  if(bodies.length===2)return events({type:'text',text:'Review the paused draft.'},'end_turn');
+  return Response.json({choices:[{message:{content:'Synthetic exercise.'},finish_reason:'stop'}]});
+ },false,mobile?{TEST_CARDS:true}:{});
+ const conversation_id=app.store.primaryConversation(user).id;
+ const sent=await request('/messages',{text:'Schedule one synthetic exercise.',conversation_id,dsh_interactive:!mobile});
+ assert.equal(sent.status,201,JSON.stringify(sent.error));
+ async function complete(id){
+  const signal=AbortSignal.timeout(30000);
+  for(;;){
+   signal.throwIfAborted();
+   const {run}=await request('/runs/'+id);
+   if(!['running','pending'].includes(run.status)){
+    assert.equal(run.status,'complete',JSON.stringify(run.error));
+    return run;
+   }
+   await new Promise(resolve=>setTimeout(resolve,40));
+  }
+ }
+ await complete(sent.run.id);
+ if(mobile)assert.ok(!bodies[0].tools.some(t=>t.name==="ask_user_question"));
+ assert.ok(bodies[0].tools.some(t=>t.name==='schedule_create'));
+ assert.match(JSON.stringify(bodies[1].messages),/paused/);
+ const list=await request('/agents/tormie/tasks');
+ const draft=list.schedules[0];
+ const readCards=async token=>(await request('/messages?conversation_id='+conversation_id,undefined,'GET',token)).messages.filter(x=>x.role==='assistant').flatMap(x=>x.schedule_cards||[]);
+ const [card]=await readCards();
+ assert.equal(card.id,draft.id);
+ assert.equal(card.state,'draft');
+ assert.equal(card.prompt,undefined);
+ const changes=(await request('/sync?cursor=0')).changes;
+ assert.ok(changes.some(c=>c.entity==='message'&&c.data?.schedule_cards?.some(x=>x.id===draft.id&&x.state==='draft')));
+ assert.equal(card.rrule,rrule);
+ assert.equal(draft.enabled,false);
+ assert.equal(list.tasks.length,0);
+ assert.equal(app.tasks.list(peer).length,0);
+ const api=app.store.issueSession(user,{kind:'api',scopes:['space:read','messages:read','records:read']}).token;
+ const limited=await request('/agents/tormie/tasks',undefined,'GET',api);
+ assert.equal(limited.status,200);
+ assert.equal(limited.schedules,undefined);
+ assert.deepEqual(await readCards(api),[]);
+ assert.equal(limited.tasks.length,0);
+ assert.equal((await request('/agents/tormie/tasks/'+draft.id,undefined,'GET',api)).status,403);
+ assert.equal((await request('/agents/tormie/tasks/'+draft.id+'/run',{expected_version:0})).status,409);
+ const {task}=await request('/agents/tormie/tasks/'+draft.id,{...draft,enabled:true,expected_version:1},'PUT');
+ assert.equal(task.next_run_at,'2099-12-01T01:00:00.000Z');
+ const next=await restart();
+ next.tasks.tick(task.next_run_at);
+ next.tasks.tick(task.next_run_at);
+ const history=next.tasks.history(user,task.id);
+ assert.equal(history.length,1);
+ const run=await complete(history[0].run.id);
+ assert.equal(run.conversation_id,conversation_id);
+ assert.ok(!bodies.at(-1).tools?.some(t=>t.name.startsWith('schedule_')));
+ assert.equal(next.tasks.get(user,task.id).ended,true);
+ assert.deepEqual((await readCards()).map(c=>c.state),['ended','ended']);
+ const manual=await request('/agents/tormie/tasks/'+task.id+'/run',{expected_version:task.version});
+ assert.equal(manual.status,202);
+ await complete(manual.run.id);
+ assert.equal(next.tasks.history(user,task.id).length,2);
+ assert.equal(next.tasks.get(user,task.id).next_run_at,null);
+ await request('/agents/tormie/tasks/'+task.id,undefined,'DELETE');
+ assert.deepEqual(await readCards(),[]);
 });

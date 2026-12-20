@@ -241,15 +241,17 @@ actor MediaPreviewCache {
   private func cachedThumbnail(_ key: MediaPreviewKey) -> MediaThumbnail? {
     if let memory = cached(key) { return memory }
     guard diskBudget > 0 else { return nil }
-    if let disk = readDisk(diskURL(key, directory: diskDirectory)) {
-      retain(disk, for: key)
-      return disk
+    let current = diskURL(key, directory: diskDirectory)
+    for directory in [diskDirectory, legacyDirectory] {
+      guard let binary = diskURL(key, directory: directory) else { continue }
+      for url in [binary, binary.deletingPathExtension().appendingPathExtension("json")] {
+        guard let thumbnail = readDisk(url) else { continue }
+        if url != current, writeDisk(thumbnail, for: key) { try? FileManager.default.removeItem(at: url) }
+        retain(thumbnail, for: key)
+        return thumbnail
+      }
     }
-    let legacy = diskURL(key, directory: legacyDirectory)
-    guard let thumbnail = readDisk(legacy) else { return nil }
-    if writeDisk(thumbnail, for: key), let legacy { try? FileManager.default.removeItem(at: legacy) }
-    retain(thumbnail, for: key)
-    return thumbnail
+    return nil
   }
   private func retain(_ thumbnail: MediaThumbnail, for key: MediaPreviewKey) {
     guard thumbnail.data.count <= byteBudget else { return }
@@ -299,21 +301,25 @@ actor MediaPreviewCache {
   }
   private func diskURL(_ key: MediaPreviewKey, directory: URL?) -> URL? {
     directory?.appendingPathComponent(digest(key.ownerKey), isDirectory: true)
-      .appendingPathComponent(digest(key.assetID + ":" + key.versionHash) + ".json")
+      .appendingPathComponent(digest(key.assetID + ":" + key.versionHash) + ".plist")
   }
   private func readDisk(_ url: URL?) -> MediaThumbnail? {
     guard let url, let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize,
       size > 0, size <= Self.maximumDiskEntryBytes,
       let data = try? Data(contentsOf: url),
-      let value = try? JSONDecoder().decode(MediaThumbnail.self, from: data),
+      let value = try? (url.pathExtension == "json"
+        ? JSONDecoder().decode(MediaThumbnail.self, from: data)
+        : PropertyListDecoder().decode(MediaThumbnail.self, from: data)),
       let verified = try? MediaPreviewDecoder.thumbnail(from: value.data),
       verified.pixelWidth == value.pixelWidth, verified.pixelHeight == value.pixelHeight else { return nil }
     try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: url.path)
     return value
   }
   private func writeDisk(_ thumbnail: MediaThumbnail, for key: MediaPreviewKey) -> Bool {
+    let encoder = PropertyListEncoder()
+    encoder.outputFormat = .binary
     guard let diskDirectory, let url = diskURL(key, directory: diskDirectory),
-      let data = try? JSONEncoder().encode(thumbnail),
+      let data = try? encoder.encode(thumbnail),
       data.count <= min(diskBudget, Self.maximumDiskEntryBytes) else { return false }
     let manager = FileManager.default
     do {
@@ -346,14 +352,19 @@ actor MediaPreviewCache {
       if (try? FileManager.default.removeItem(at: file.0)) != nil { total -= file.1 }
     }
   }
-  func clear(ownerKey: String) {
+  func clear(ownerKey: String) { try? erase(ownerKey: ownerKey) }
+  func erase(ownerKey: String) throws {
     ownerGenerations[ownerKey, default: 0] &+= 1
     for key in entries.keys.filter({ $0.ownerKey == ownerKey }) {
       if let value = entries.removeValue(forKey: key) { totalBytes -= value.thumbnail.data.count }
     }
+    var failed = false
     for root in [diskDirectory, legacyDirectory].compactMap({ $0 }) {
-      try? FileManager.default.removeItem(at: root.appendingPathComponent(digest(ownerKey), isDirectory: true))
+      do { try FileManager.default.removeItem(at: root.appendingPathComponent(digest(ownerKey), isDirectory: true)) }
+      catch CocoaError.fileNoSuchFile { }
+      catch { failed = true }
     }
+    if failed { throw WorkspaceError.storage }
   }
 }
 

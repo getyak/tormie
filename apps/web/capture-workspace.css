@@ -7,11 +7,30 @@
 .capture-workspace button:focus-visible,.capture-workspace input:focus-visible { outline:2px solid #4e6d5b; outline-offset:3px; }
 .capture-workspace-tools,.capture-workspace-actions { display:flex; flex-wrap:wrap; align-items:center; gap:8px; }
 .capture-workspace-tools { margin-bottom:12px; }
-.capture-workspace .capture-editor { min-width:0; margin:0 0 12px; }
-.capture-workspace .capture-editor textarea { box-sizing:border-box; width:100%; min-height:180px; resize:vertical; padding:12px; color:inherit; background:#fff; border:1px solid #e3e8e3; border-radius:8px; font:16px/1.65 ui-monospace,monospace; }
+.capture-workspace .capture-editor {
+  box-sizing:border-box;
+  min-width:0;
+  margin:0 0 12px;
+  padding:10px 12px;
+  border:1px solid #e3e8e3;
+  border-radius:8px;
+  background:#fff;
+  box-shadow:none;
+}
+.capture-workspace .capture-editor:focus-within { border-color:#749180; box-shadow:0 0 0 2px #375a4b12; }
+.capture-workspace .capture-editor .capture-live,
+.capture-workspace .capture-editor .capture-live .vditor-reset { min-height:96px !important; font-size:16px; }
+.capture-workspace .capture-editor textarea { box-sizing:border-box; width:100%; min-height:96px; resize:vertical; padding:0; color:inherit; background:#fff; border:0; font:16px/1.65 ui-monospace,monospace; }
 .capture-workspace .capture-editor textarea[hidden] { display:none; }
 .capture-workspace .capture-media { margin:12px 0; }
 .capture-workspace-actions { margin-top:16px; }
+.capture-workspace-actions .capture-media-tools { display:flex; align-items:center; gap:4px; min-width:0; }
+.capture-workspace-actions .capture-media-tools:has([data-active]) { flex:1 1 100%; }
+.capture-workspace-actions .capture-media-tools:has([data-active]) > button { display:none; }
+.capture-workspace-actions .icon-button { display:grid; place-items:center; width:32px; height:32px; padding:0; border:0; background:transparent; }
+.capture-workspace-actions .icon-button:hover { background:var(--surface,#f5f7f5); }
+.capture-workspace-actions .capture-mic { touch-action:none; user-select:none; -webkit-touch-callout:none; }
+.capture-workspace-captions:empty, .capture-workspace-actions label[hidden] { display:none; }
 .capture-workspace-actions label { font-size:14px; display:flex; align-items:center; gap:6px; }
 .capture-workspace .capture-workspace-save { margin-left:auto; background:#375a4b; color:#fff; border-color:#375a4b; min-width:80px; }
 .capture-workspace-status,.capture-workspace-pending { font-size:14px; overflow-wrap:anywhere; color:#66736b; }
@@ -19,5 +38,4 @@
 .capture-workspace-pending p { margin:8px 0; }
 @media(max-width:480px) { .capture-workspace {padding:12px;} .capture-workspace-actions label {width:100%;} }
 .capture-workspace .vditor-toolbar { display:none; }
-.capture-workspace .vditor-ir .vditor-reset { min-height:180px; padding:12px; }
 .capture-workspace .capture-live { border-radius:8px; border-color:#e3e8e3; }

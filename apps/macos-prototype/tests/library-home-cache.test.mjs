@@ -27,6 +27,13 @@ test('Mac restores first screens without sharing queries or crossing verified ac
   assert.ok(!readFileSync(join(directory,'library-home-v1.json'),'utf8').includes('secret'));
   assert.deepEqual(libraryHome(open('other'),caps),{});
   assert.deepEqual(libraryHome(open(),{}),{});
+  await request('collections/films',{status:'Watching',query:'private title'},{items:[{title:'private title'}]});
+  assert.deepEqual(libraryHome(open(),caps).collections,data);
+  const pending=beginHomeRead(store,'library/collections/browse','POST',{});
+  await request('collections/log_film',{title:'North Wind',status:'Watched'},{id:'updated'});
+  pending(data);
+  assert.equal(libraryHome(open(),caps).collections,undefined);
+  await assert.rejects(request('collections/films/export',{},{}),{status:404});
   const stale=beginHomeRead(store,'library/pages/list','POST',{});
   beginHomeRead(store,'library/pages/update','POST',{})({id:'updated'});
   stale(data);

@@ -90,7 +90,6 @@ export function mountLanguage(root,host,current,signal,refreshCapture){
   if(account?.hasAttribute('aria-label'))account.setAttribute('aria-label',t('nav.open'));
   const hidden=account?.querySelector('.sr-only');
   if(hidden)hidden.textContent=t('nav.open');
-  control('[data-mac-compose]','notes.new','span');
   control('[data-writing-ai]','notes.ask','span');
   const search=root.querySelector('.desktop-notes-search input');
   if(search){

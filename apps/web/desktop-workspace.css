@@ -296,3 +296,17 @@
   }
   @keyframes discussion-enter { from { opacity:.55; } to { opacity:1; } }
 }
+
+/* Embedded writers share the dialog heading, scroll area and close action. */
+.desktop-workspace-dialog:is([data-workspace-kind=annotation],[data-workspace-kind=capture]) {
+  width:min(820px,calc(100vw - 24px));
+  height:fit-content;
+  font-size:14px;
+  max-height:calc(100dvh - 24px);
+  border-radius:16px;
+}
+:is([data-workspace-kind=annotation],[data-workspace-kind=capture]) .desktop-workspace-heading { min-height:48px; padding:4px 18px; }
+:is([data-workspace-kind=annotation],[data-workspace-kind=capture]) .desktop-workspace-heading strong { display:block; font-size:16px; }
+:is([data-workspace-kind=annotation],[data-workspace-kind=capture]) [data-workspace-close] { margin-inline-start:auto; }
+:is([data-workspace-kind=annotation],[data-workspace-kind=capture]) .desktop-workspace-content { padding:0; height:auto; max-height:calc(100dvh - 88px); }
+.desktop-workspace-content .capture-workspace { border:0; border-radius:0; }

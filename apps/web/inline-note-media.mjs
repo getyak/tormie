@@ -1,3 +1,4 @@
+import { chatAttachment as attachmentTile } from './chat-attachment.mjs';
 import { createCaptureMedia } from './capture-media.mjs';
 import { workspaceIdentity, identityKey } from './workspace-drafts.mjs';
 
@@ -14,7 +15,7 @@ export function createInlineNoteMedia({ getIdentity, drafts, request, readPasted
   if (typeof getIdentity !== 'function' || typeof request !== 'function' || !drafts?.save || !delivery?.enqueueRecord || !delivery?.flush) throw new TypeError('Inline originals require account drafts and delivery.');
   const submissionKey = draftKey + '-submission';
   let identity = workspaceIdentity(getIdentity()), epoch = 0, disposed = false, submission = null, saveFlight = null, restoreFlight = null;
-  let panel = null, feedback = null, status = '', pendingPaste = false;
+  let panel = null, feedback = null, status = '', pendingPaste = false, mediaFailed = false;
   const owner = () => workspaceIdentity(getIdentity());
   const current = (bound, generation) => !disposed && epoch === generation && identityKey(bound) === identityKey(owner());
   const storage = bound => drafts.forIdentity?.(bound) || drafts;
@@ -28,12 +29,12 @@ export function createInlineNoteMedia({ getIdentity, drafts, request, readPasted
   function notify(items = capture.attachments(), announce = true) {
     refreshIdentity();
     if (feedback) { feedback.textContent = pendingPaste ? 'Reading pasted image…' : status; feedback.hidden = !feedback.textContent; }
-    if (panel) panel.hidden = !items.length && !submission && !saveFlight && !pendingPaste && !status;
+    if (panel) panel.hidden = !items.length && !submission && !saveFlight && !pendingPaste && !mediaFailed && !status;
     if (!disposed && announce) onChange(items, { hasMedia: !!(items.length || submission || pendingPaste), saving: !!saveFlight || pendingPaste, pending: !!submission, status, identity });
   }
   function report(error) { if (!disposed) { status = error.message || 'This original is kept. Try saving again.'; notify(); onError(error); } }
-  const capture = createCaptureMedia({ getIdentity, drafts, request, readPastedImage, draftKey, compact: true,
-    onChange: (items, details) => { pendingPaste = details.pendingPaste; notify(items); }, onError: report });
+  const capture = createCaptureMedia({ getIdentity, drafts, request, readPastedImage, draftKey, compact: true, attachmentTile,
+    onChange: (items, details) => { pendingPaste = details.pendingPaste; mediaFailed = details.failed; notify(items); } });
   function attachments() { refreshIdentity(); return capture.attachments(); }
   // An uncertain Save remains actionable even if its draft cleanup completed.
   function hasMedia() { return !!(attachments().length || submission || pendingPaste); }

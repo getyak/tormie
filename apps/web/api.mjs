@@ -49,7 +49,18 @@ export class TormieAPI {
       }
       const result = responseType === 'blob' && response.ok ? await response.blob() : contentType.includes('json') ? await response.json() : {};
       if (binding !== this.binding || userID !== this.userID) throw new APIError('The account changed. Reopen the requested item.', 0, 'user_context_stale');
-      if (!response.ok) { const error = new APIError(result.error?.message || result.message || (response.status === 401 ? 'Your session ended. Sign in again.' : 'The request did not finish. Try again.'), response.status, result.error?.code || result.code, result.asset); error.retryable = result.error?.retryable; throw error; }
+      if (!response.ok) {
+        const error = new APIError(result.error?.message || result.message ||
+          (response.status === 401 ? 'Your session ended. Sign in again.' : 'The request did not finish. Try again.'),
+          response.status, result.error?.code || result.code, result.asset);
+        error.retryable = result.error?.retryable;
+        const retryAfter = response.headers.get('Retry-After');
+        if (retryAfter) {
+          const delay = /^\d+$/.test(retryAfter) ? Number(retryAfter) * 1000 : Date.parse(retryAfter) - Date.now();
+          if (Number.isSafeInteger(delay) && delay > 0) error.retryAfterMs = delay;
+        }
+        throw error;
+      }
       if (result.csrfToken) this.csrf = result.csrfToken;
       return result;
     } catch (error) {

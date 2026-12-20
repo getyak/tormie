@@ -23,6 +23,7 @@ public sealed class FakeApiClient : ITormieApiClient
     public SessionInfo? BoundSession { get; private set; }
 
     public bool Reachable { get; set; } = true;
+    public NoteCreateInput? LastCreate { get; private set; }
     public int CreateCalls { get; private set; }
     public int UpdateCalls { get; private set; }
     public int UploadCalls { get; private set; }
@@ -135,6 +136,7 @@ public sealed class FakeApiClient : ITormieApiClient
     public Task<(NoteRecord Record, string FeedbackStatus)> CreateNoteAsync(NoteCreateInput input, string idempotencyKey, CancellationToken ct = default)
     {
         EnsureReachable();
+        LastCreate = input;
         CreateCalls++;
         IdempotencyKeys.Add(idempotencyKey);
         if (Receipts.TryGetValue(idempotencyKey, out var existing))

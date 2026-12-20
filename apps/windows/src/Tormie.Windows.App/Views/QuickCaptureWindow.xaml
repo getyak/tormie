@@ -60,10 +60,9 @@
           </Grid.ColumnDefinitions>
           <Button Content="Attach file" Style="{StaticResource TormieQuietButton}"
               Click="OnAttachClick" AutomationProperties.AutomationId="Tormie.QuickCapture.Attach" />
-          <TextBlock Grid.Column="1" VerticalAlignment="Center"
-              Text="To add voice, attach an audio file."
-              Style="{StaticResource TormieMetaText}"
-              AutomationProperties.AutomationId="Tormie.QuickCapture.VoiceReason" />
+          <Button Grid.Column="1" Content="Record voice" Click="OnVoiceClick"
+              Style="{StaticResource TormieQuietButton}"
+              AutomationProperties.AutomationId="Tormie.QuickCapture.Voice" />
         </Grid>
       </StackPanel>
     </ScrollViewer>

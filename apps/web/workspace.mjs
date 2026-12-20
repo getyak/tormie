@@ -1197,7 +1197,7 @@ function renderRecords() {
     const work=(state.recordWork||[]).filter(row=>row.record_id===recordID(record));
     const related=work.map(row=>`<section class="record-work" aria-label="Note work"><small>${row.agent_id==='tormie'?'Tormie':esc(row.agent_name||'Agent')} · ${row.kind==='feedback'?'Brief reply':'Discussion'} · ${esc(row.status)}${row.version!==version(record)?' · based on an earlier version':''}</small>${row.text?'<p>'+esc(row.text)+'</p>':''}<button type="button" data-note-work="${token(row.run_id)}">${row.status==='complete'?'Read result':'Inspect'}</button><button type="button" data-work-discuss="${token(row.run_id)}">Discuss</button></section>`).join('');
     const editing=webInlineEditor?.isEditing(recordID(record));
-    const writing=editing?'':`${record.meta?.derived_from?.message_id?'<span class="record-origin">Saved from a reply</span>':''}${derived?'<span class="record-origin">Derived transcript</span>':''}${content?desktopMarkdown(content,{id:recordID(record),tags:record.tags||[]}):''}${voiceRecordMarkup({...record,id:recordID(record)})}${record.inlineUnavailable?`<div class="inline-recovery">Original unavailable in this view · your edit is kept <button type="button" data-resume-inline="${token(recordID(record))}" aria-label="Resume unsent edit">Resume edit</button></div>`:''}`;
+    const writing=editing?'':`${record.meta?.derived_from?.message_id?'<span class="record-origin">Saved from a reply</span>':''}${derived?'<span class="record-origin sr-only">Derived transcript</span>':''}${content?desktopMarkdown(content,{id:recordID(record),tags:record.tags||[]}):''}${voiceRecordMarkup({...record,id:recordID(record)})}${record.inlineUnavailable?`<div class="inline-recovery">Original unavailable in this view · your edit is kept <button type="button" data-resume-inline="${token(recordID(record))}" aria-label="Resume unsent edit">Resume edit</button></div>`:''}`;
     return desktopCard({
       id:recordID(record),label:unavailableLabel,classes:'record-row card-record',
       attributes:'id="record-'+token(recordID(record))+'"',timestamp:stamp,stampLabel:unavailableLabel,
@@ -1464,7 +1464,7 @@ function clearPreviousCaptureStatus(){
   if($('#captureStatus'))$('#captureStatus').replaceChildren();
 }
 async function saveCapture() {
-  if (state.saving || state.transcribing || !state.user || (legacyVoice && !voiceBlob)) return;
+  if (state.saving || state.transcribing || !state.user || (legacyVoice && (!voiceBlob || legacyVoice.state==='pending'))) return;
   const original = $('#captureInput').value;
   if (!original.trim() && !voiceBlob && !selectedMedia.length) return;
   const owner = state.user.id, epoch = state.epoch,captureHost=commonWorkspace(),draftLease=captureHost.writingDraftLease(original);
@@ -1479,10 +1479,10 @@ async function saveCapture() {
     if (!state.captureMutation || state.captureMutation.text !== original || state.captureMutation.blob !== voiceBlob || state.captureMutation.filesIdentity !== filesIdentity||state.captureMutation.transcriptionRequested!==(voiceDerived?.transcriptionRequested===true)) state.captureMutation = { text: original, blob: voiceBlob, filesIdentity, id: crypto.randomUUID(), key: crypto.randomUUID(), capturedAt: new Date().toISOString(), assetKey: crypto.randomUUID(), voiceId: crypto.randomUUID(), asset: voiceDerived?.asset || null, transcript: voiceDerived?.transcript || null,transcriptionRequested:voiceDerived?.transcriptionRequested===true };
     const mutation = state.captureMutation;
     const media = selectedMedia.map(({ id, key, filename, mime, blob }) => ({ id, key, filename, mime, blob }));
-    if (voiceBlob && !mutation.asset) media.push({ id: mutation.voiceId, key: mutation.assetKey, filename: 'voice-note.' + (voiceBlob.type.includes('mp4') ? 'm4a' : 'webm'), mime: voiceBlob.type, blob: voiceBlob,transcriptionRequested:mutation.transcriptionRequested });
+    if (voiceBlob && !mutation.asset) media.push({ id: mutation.voiceId, key: mutation.assetKey, filename: 'voice-note.' + (voiceBlob.type.includes('mp4') ? 'm4a' : 'webm'), mime: voiceBlob.type, blob: voiceBlob,...(mutation.transcript?.stream?{streamVoice:true}:{}),transcriptionRequested:mutation.transcriptionRequested });
     const kinds = new Set([...media.map(item => mediaKind(item.mime)), ...(mutation.asset ? ['audio'] : [])]);
     const kind = kinds.size === 1 ? [...kinds][0] : kinds.size > 1 ? 'file' : 'text';
-    const body = { id: mutation.id, text: original, ...(state.config?.capabilities?.proactive_mode&&kind==='text'?{task_capture:$('#askAfterSave').checked?'digest':'new'}:{}), captured_at: mutation.capturedAt, kind, assets: mutation.asset ? [mutation.asset] : [], meta: { source: 'web', ...(mutation.transcript ? { transcript: mutation.transcript } : {}) } };
+    const body = { id: mutation.id, text: !original && mutation.transcript?.stream ? mutation.transcript.text : original, ...(state.config?.capabilities?.proactive_mode&&(kind==='text'||(voiceBlob&&!selectedMedia.length&&(mutation.transcript?.stream||mutation.transcriptionRequested)))?{task_capture:$('#askAfterSave').checked&&original.trim()?'digest':'new'}:{}), captured_at: mutation.capturedAt, kind, assets: mutation.asset ? [mutation.asset] : [], meta: { source: 'web', ...(mutation.transcript ? { transcript: mutation.transcript, ...(!original&&mutation.transcript.stream?{text_layer:'derived_transcript'}:{}) } : {}) } };
     await outbox.enqueue(owner, { id: mutation.id, key: mutation.key, kind: 'record', body, media,transcriptionRequested:mutation.transcriptionRequested,transcriptionAssetIDs:mutation.transcriptionRequested&&mutation.asset?[mutation.asset.id]:[], askFeedback: !!original.trim() && $('#askAfterSave').checked });
     if (!state.user || state.epoch !== epoch) return;
     state.lastCapturedId = mutation.id;
@@ -1944,8 +1944,25 @@ function recordVoice() {
           reviewVoice(items[0].blob);
         }
         const words = $('#voiceWords');
-        words.textContent = items[0].liveCaption || '';
-        words.hidden = !words.textContent;
+        session.state = details.finalizing ? 'pending' : 'inactive';
+        if (!session.reviewed && !voiceDerived?.asset && !voiceDerived?.transcriptionRequested) {
+          if (items[0].transcript?.stream) voiceDerived = { transcript: items[0].transcript };
+          words.textContent = items[0].liveCaption || '';
+          words.hidden = !words.textContent;
+        }
+        if (!details.finalizing && !words.hidden) {
+          words.contentEditable = 'plaintext-only';
+          words.oninput = () => {
+            session.reviewed = true;
+            state.captureMutation = null;
+            voiceDerived = { transcript: { text: words.innerText, provider: 'user-edited', stream:true, derived:true, edited:true } };
+          };
+        }
+        $('#transcribeVoice').disabled = !!details.finalizing;
+        if (voiceDerived?.transcript?.stream) {
+          $('#transcribeVoice').textContent = 'Transcribe again';
+          $('#transcriptionScope').textContent = 'Edit the words above. The original audio is retained.';
+        }
       } else {
         discardVoice();
         $('#captureStatus').textContent = details.status;

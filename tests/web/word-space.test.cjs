@@ -79,7 +79,8 @@ test('Words is built in for an empty workspace and reopens exact sources as note
   await p.goto(origin+'/?view=space&id=words');
   await p.locator('[data-term]').first().waitFor();
   await p.setViewportSize({width:390,height:810});
-  // Wait for the two-line container layout after collapsing the sidebar.
+  // The two-line rule also matches while the desktop rail still takes space.
+  await p.locator('[data-sidebar-mode="drawer"] .word-space').waitFor();
   await p.waitForFunction(()=>{
     const row=document.querySelector('.word-space [data-term]');
     return row && row.querySelector('.word-plot').getBoundingClientRect().top>=row.querySelector('strong').getBoundingClientRect().bottom;

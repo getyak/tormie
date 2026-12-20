@@ -38,6 +38,26 @@ test('a slow conversation preserves its order without holding a different conver
  assert.deepEqual(await delivery.list(), []);
 });
 
+test('offline questions on consecutive revisions are delivered in card order with their own evidence', async t => {
+ const identity={origin:'https://synthetic.example.invalid',userId:crypto.randomUUID(),generation:1};
+ const record_id=crypto.randomUUID(),conversation_id=crypto.randomUUID(),calls=[];
+ let queue;
+ const drafts=new WorkspaceDrafts({getIdentity:()=>identity,adapter:{
+  read:async()=>structuredClone(queue),save:async(_,value)=>{queue=structuredClone(value);}
+ }});
+ const delivery=WorkspaceDelivery({drafts,getIdentity:()=>identity,request:async(path,{body})=>{
+  calls.push(body.card_context.version);
+  return {message:{...body,user_id:identity.userId,conversation_id,sources:[body.card_context]}};
+ }});
+ t.after(()=>delivery.dispose());
+ const enqueue=version=>delivery.enqueueMessage({body:{text:'Question '+version,card_context:{record_id,version,coordinate:'original_text'}}});
+ await enqueue(1);
+ const second=await enqueue(2);
+ await delivery.flushMessages(second.id);
+ assert.deepEqual(calls,[1,2]);
+ assert.deepEqual(await delivery.list(),[]);
+});
+
 test('delivery checks and claims the next durable original in one queue read', async t => {
  const identity = { origin: 'https://synthetic.example.invalid', userId: crypto.randomUUID(), generation: 1 };
  let queue, reads = 0, readsBeforeClaim, measuring = false;

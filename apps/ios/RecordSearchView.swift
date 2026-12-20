@@ -8,6 +8,7 @@ private struct NoteSearchRequest: Hashable, Sendable {
 
   static func == (lhs: Self, rhs: Self) -> Bool {
     lhs.filter.kind == rhs.filter.kind && lhs.filter.age == rhs.filter.age
+      && lhs.filter.day == rhs.filter.day && lhs.filter.oldestFirst == rhs.filter.oldestFirst
       && RecordTags.same(lhs.filter.tag ?? "", rhs.filter.tag ?? "")
       && RecordTags.same(lhs.query, rhs.query)
   }
@@ -15,6 +16,8 @@ private struct NoteSearchRequest: Hashable, Sendable {
   func hash(into hasher: inout Hasher) {
     hasher.combine(filter.kind)
     hasher.combine(filter.age)
+    hasher.combine(filter.day)
+    hasher.combine(filter.oldestFirst)
     hasher.combine(Data((filter.tag ?? "").utf8))
     hasher.combine(Data(query.utf8))
   }
@@ -117,6 +120,11 @@ struct LiveSearch: View {
     .onAppear {
       if !initializedScope {
         filter.tag = visibleTag
+        if !choosingSource {
+          filter.day = store.recordTagScope.selectedDay
+          filter.kind = store.recordTagScope.kind
+          filter.oldestFirst = store.recordTagScope.oldestFirst
+        }
         initializedScope = true
       }
       queuedDuringSearch = Set(queuedRecords.map(\.id))
@@ -229,7 +237,8 @@ struct LiveSearch: View {
       case .video: "video"
       }
       questionSeed = NoteResearchScope(q: request.query, tag: request.filter.tag,
-        capturedFrom: request.filter.cutoff(in: searchCalendar).map { ISO8601DateFormatter().string(from: $0) }, kind: kind)
+        capturedFrom: (request.filter.day?.start ?? request.filter.cutoff(in: searchCalendar))?.ISO8601Format(), kind: kind,
+        capturedBefore: request.filter.day?.end.ISO8601Format())
     } label: {
       Label(language.text(.notesAskAI), systemImage: "sparkles")
         .font(.subheadline.weight(.semibold)).frame(minHeight: 44)
@@ -368,7 +377,7 @@ struct LiveSearch: View {
     } else if waitingForRemote && matches.isEmpty {
       progress
     } else if !waitingForRemote, pages.cursor != nil {
-      WorkspaceRetryControl(title: matches.isEmpty ? "Search earlier notes" : "More matches", symbol: "arrow.down") {
+      WorkspaceRetryControl(title: matches.isEmpty ? language.text(.notesKeepSearching) : "More matches", symbol: "arrow.down") {
         requestMore()
       }.accessibilityIdentifier("record-search-more").padding(.vertical, 5)
     } else if matches.isEmpty {
@@ -397,8 +406,11 @@ struct LiveSearch: View {
     let acknowledged = queuedDuringSearch.isEmpty ? [] : store.records.filter { queuedDuringSearch.contains($0.id) }
     let queued = RecordSearchHit.local(RecordMerge.apply(existing: queuedRecords, incoming: acknowledged),
       query: request.query, filter: filter, cutoff: filter.cutoff(in: searchCalendar), excluding: deleted)
-    return (queued.filter { !syncedIDs.contains($0.id) } + synced)
-      .filter(showsRecord)
+    let pending = queued.filter { !syncedIDs.contains($0.id) }
+    if filter.oldestFirst {
+      return ((fallback ? Array(synced.reversed()) : synced) + pending.reversed()).filter(showsRecord)
+    }
+    return (pending + synced).filter(showsRecord)
   }
 
   private func hitRow(_ record: ServiceRecord, query: String) -> some View {
@@ -498,7 +510,8 @@ struct LiveSearch: View {
     for _ in 0..<3 {
       do {
         let previousCount = pages.records.count
-        let page = try await client.records(cursor: position, query: next.query, tag: next.filter.tag, includeReplies: false, timeout: 8)
+        let page = try await client.records(cursor: position, query: next.query, tag: next.filter.tag,
+          day: next.filter.day, oldestFirst: next.filter.oldestFirst, includeReplies: false, timeout: 8)
         guard current(next, id: id) else { return }
         try pages.append(page, filter: next.filter, cutoff: cutoff)
         guard pages.records.count == previousCount, let more = pages.cursor else { return }
@@ -822,7 +835,7 @@ private struct RecordSearchRow: View {
 
 // The search bar stays pinned. Wrap whole buttons so removal never requires
 // scrolling sideways or opening the filter sheet again.
-private struct FilterRows: Layout {
+struct FilterRows: Layout {
   func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
     arrange(width: proposal.width, subviews: subviews).size
   }
@@ -852,6 +865,7 @@ private struct FilterRows: Layout {
 }
 
 struct RecordSearchFilterBar: View {
+  @Environment(\.interfaceLanguage) private var language
   @Binding var filter: RecordSearchFilter
 
   var body: some View {
@@ -869,8 +883,9 @@ struct RecordSearchFilterBar: View {
   private func details(_ condition: RecordSearchFilter.Condition) -> (title: String, symbol: String, action: String) {
     switch condition {
     case .tag: (String((filter.tag ?? "").dropFirst()), "number", "Remove tag filter")
+    case .day: (filter.day?.start.formatted(date: .abbreviated, time: .omitted) ?? "", "calendar", "Clear date")
     case .age: (filter.age.rawValue, "calendar", "Clear dates")
-    case .kind: (filter.kind.rawValue, filter.kind.symbol, "Clear type filter")
+    case .kind: (filter.kind.title(language), filter.kind.symbol, language.text(.notesClearType))
     }
   }
 }
@@ -900,6 +915,7 @@ struct NoteFilterButton: View {
 }
 
 private struct RecordSearchFilters: View {
+  @Environment(\.interfaceLanguage) private var language
   @Binding var filter: RecordSearchFilter
   let currentTag: String?
   @Environment(\.dismiss) private var dismiss
@@ -915,11 +931,21 @@ private struct RecordSearchFilters: View {
         Section {
           Picker("Type", selection: $draft.kind) {
             ForEach(RecordSearchFilter.Kind.allCases) { kind in
-              Label(kind.rawValue, systemImage: kind.symbol).tag(kind)
+              Label(kind.title(language), systemImage: kind.symbol).tag(kind)
             }
           }
-          Picker("Captured", selection: $draft.age) {
-            ForEach(RecordSearchFilter.Age.allCases) { age in Text(age.rawValue).tag(age) }
+          if let day = draft.day {
+            Button { draft.day = nil } label: {
+              HStack {
+                Text(day.start, format: .dateTime.year().month().day())
+                Spacer()
+                Image(systemName: "xmark.circle.fill")
+              }
+            }
+          } else {
+            Picker("Captured", selection: $draft.age) {
+              ForEach(RecordSearchFilter.Age.allCases) { age in Text(age.rawValue).tag(age) }
+            }
           }
         }
         Section {
@@ -931,7 +957,7 @@ private struct RecordSearchFilters: View {
             Button(currentTag, systemImage: "number") { tagInput = currentTag }
           }
         } header: { Text("Tag") }
-        if draft.kind != .all || draft.age != .all || !cleanedTag.isEmpty {
+        if draft.kind != .all || draft.day != nil || draft.age != .all || !cleanedTag.isEmpty {
           Button("Reset filters") { draft = .init(); tagInput = "" }
         }
       }.scrollContentBackground(.hidden).background(notesCanvas)

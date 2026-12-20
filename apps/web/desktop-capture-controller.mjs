@@ -5,7 +5,8 @@ import {loadEditor} from './capture-workspace.mjs';
 import {createCaptureEditor} from './writing-editor.mjs';
 import {createCaptureLayout} from './desktop-capture.mjs';
 import {mountNoteTools,mountNoteFormatting,noteVoiceTools} from './note-tools.mjs';
-import {createCaptureMedia} from './capture-media.mjs';
+import {createCaptureMedia,reviewableVoiceNote} from './capture-media.mjs';
+import {chatAttachment as attachmentTile} from './chat-attachment.mjs';
 import {WorkspaceDelivery} from './workspace-delivery.mjs';
 import {identityKey,workspaceIdentity} from './workspace-drafts.mjs';
 import {icon} from './desktop-icons.mjs';
@@ -273,6 +274,9 @@ export function createDesktopCapture({root,docked=false,draftRoot=root,outboxRoo
  }
  function onMediaChange(items,state){
   const addedRecording=mediaState.recording&&!state.recording&&items.length>attachmentCount;
+  if(!mediaState.recording && !mediaState.pendingPermission && (state.pendingPermission || state.recording)) {
+   slot.toggleAttribute('data-voice-empty',!text.trim() && !attachmentCount && !draftLocation);
+  }
   mediaState=state;
   attachmentCount=items.length;
   updateSaveState();
@@ -284,12 +288,16 @@ export function createDesktopCapture({root,docked=false,draftRoot=root,outboxRoo
    if(body)requestAnimationFrame(()=>{if(body.isConnected)body.scrollTop=body.scrollHeight;});
   }
  }
+ // Only the explicit finish gesture in an empty new note can commit a take.
+ // Recheck the writer after the recorder and provider have both drained.
+ captureVoice.canFinishNote=()=>ready&&current()&&!importedDraft&&!submission&&!saving&&!recovering&&!composing
+  &&!text.trim()&&!(editor.read()||'').trim()&&!draftLocation&&!selectedTags.length&&!mediaState.pendingPaste;
+ captureVoice.finishNote=submit;
  const media=createCaptureMedia({
   captureVoice,getIdentity:host.getIdentity,drafts:host.drafts,request:host.request,
   readPastedImage:host.readPastedImage,draftKey:key+':media',
-  toolbar:{root:mediaTools,secondaryRoot:secondaryMedia,captionRoot:captionTools,noteTools:true,onSecondaryRecording,icon,onUseTranscript},
-  deferTranscription:true,exportFile:host.exportFile,liveCaptions,onChange:onMediaChange,
-  onError:error=>{announce(error.message);onError(error);}
+  attachmentTile,toolbar:{root:mediaTools,secondaryRoot:secondaryMedia,captionRoot:captionTools,noteTools:true,onSecondaryRecording,icon,onUseTranscript},
+  deferTranscription:true,exportFile:host.exportFile,liveCaptions,onChange:onMediaChange
  });
  media.mount(mediaRoot);const unbind=media.bindInput(slot);
  function pendingNote(item){
@@ -297,7 +305,9 @@ export function createDesktopCapture({root,docked=false,draftRoot=root,outboxRoo
   return {...item.body,version:0,pendingSync:true,pendingFailure:item.status==='failed'&&(item.error?.permanent||item.manualRetry),
    assets:audio.map(original=>({id:original.id,filename:original.filename,mime_type:original.mime,sha256:original.sha256,localAudio:original.blob})),
    pendingAttachments:(item.body.assets?.length||0)+(item.media?.length||0)-audio.length,
-   captureVoicePreview:item.voicePreview};
+   canCorrectVoice:!item.deliveryBody&&!item.body.text&&audio.length===1&&item.media.length===1&&audio[0].automaticTranscription===true,
+   voicePreviewEdited:audio[0]?.transcript?.edited===true,
+   captureVoicePreview:audio.length===1&&audio[0].transcript?.stream?audio[0].transcript.text:item.voicePreview};
  }
  const delivery=WorkspaceDelivery({getIdentity:host.getIdentity,drafts:host.drafts,request:host.request,onChange:event=>{
   if(!current())return;
@@ -450,9 +460,10 @@ export function createDesktopCapture({root,docked=false,draftRoot=root,outboxRoo
   placePicker?.close();
   saving=true;updateSaveState();let queued=false,localReceipt;
   try{
-   if(!submission){const tags=extractTags(value,selectedTags).filter(tag=>selectedTags.includes(tag));const attachments=media.attachments();const intent=validateMentionEnvelope(value,envelope,recipients);if(intent.recipient_agent_ids.some(id=>recipients.find(agent=>agent.id===id)?.enabled===false))throw Error('A selected Agent is unavailable. Choose another Agent or Save only.');if(attachments.length&&intent.recipient_agent_ids.some(id=>recipients.find(a=>a.id===id)?.location==='mac'))throw Error('Save these originals first, then invite the Mac Agent from their saved note.');// Explicit Save only, imported drafts and media never enter automatic checks.
-   const reviewable=host.capabilities?.()?.agent_task_triggers===true && !importedDraft && !attachments.length &&
-     !!value.trim() && !(routingOverride && !recipient && !intent.recipient_agent_ids.length);
+   if(!submission){const tags=extractTags(value,selectedTags).filter(tag=>selectedTags.includes(tag));const attachments=media.attachments();const intent=validateMentionEnvelope(value,envelope,recipients);if(intent.recipient_agent_ids.some(id=>recipients.find(agent=>agent.id===id)?.enabled===false))throw Error('A selected Agent is unavailable. Choose another Agent or Save only.');if(attachments.length&&intent.recipient_agent_ids.some(id=>recipients.find(a=>a.id===id)?.location==='mac'))throw Error('Save these originals first, then invite the Mac Agent from their saved note.');
+   const reviewable=!importedDraft && !(routingOverride && !recipient && !intent.recipient_agent_ids.length) &&
+     (attachments.length ? host.capabilities?.()?.proactive_mode===true && reviewableVoiceNote(attachments)
+       : host.capabilities?.()?.agent_task_triggers===true && !!value.trim());
    const taskCapture=reviewable ? (recipient==='rules'||intent.recipient_agent_ids.length?'digest':'new') : null;
    submission={body:{id:crypto.randomUUID(),text:value,...(taskCapture?{task_capture:taskCapture}:{}),captured_at:new Date().toISOString(),...(tags.length?{tags}:{}),meta:{source:host.source||'web',...(draftLocation?{capture_context:draftLocation}:{})}},key:crypto.randomUUID(),media:attachments,organizeInLibrary:!importedDraft&&host.capabilities?.()?.shared_library===true&&!attachments.length&&!!value.trim(),askFeedback:!!value.trim()&&intent.recipient_agent_ids.length>0,feedbackAgents:intent.recipient_agent_ids,intent:{...intent,reception:recipient==='rules'?'rules':intent.recipient_agent_ids.length?'manual':'none'},targetRevision:revision};}
    const frozen=submission;
@@ -466,6 +477,7 @@ export function createDesktopCapture({root,docked=false,draftRoot=root,outboxRoo
    let retainedMedia=media.attachments();
    const consumed=revision===frozen.targetRevision&&text===frozen.body.text&&mediaIntent(retainedMedia)===mediaIntent(frozen.media);
    if(consumed){
+    media.dismissSelectionError();
     onDraftReplaced();
     text='';draftLocation=null;placePicker?.set(null);selectedTags=[];collapsedByUser=false;editor.setTagCatalog(selectedTags);editor.clear();routingOverride=false;applyDefault();mentionQuery=null;tagQuery=null;renderPicker();updateLabel();
     if(frozen.media.length){
@@ -519,7 +531,7 @@ export function createDesktopCapture({root,docked=false,draftRoot=root,outboxRoo
   void refreshQueue();
  })().catch(error=>{announce('Draft recovery did not finish. Keep this editor open.');onError(error);});
  function updateReady(){
-  return current()&&ready&&!composing&&!saving&&!recovering&&!mediaState.recording&&!mediaState.pendingPermission;
+  return current()&&ready&&!composing&&!saving&&!recovering&&!mediaState.recording&&!mediaState.pendingPermission&&!mediaState.finalizing;
  }
  async function prepareForRestart(){
   if(!updateReady())return false;
@@ -532,7 +544,7 @@ export function createDesktopCapture({root,docked=false,draftRoot=root,outboxRoo
    if(!importedDraft)editor.setInterfaceCopy(t('capture.input'),t('capture.write'));
    updateLabel();
    if(receiptKey)status.textContent=t(receiptKey);
-  },setAgents,ready:initialization,focus:()=>editor.focus(),flush:()=>delivery.flush().catch(error=>announce(error.message)),
+  },setAgents,correctPendingVoice:async(...args)=>pendingNote(await delivery.correctPendingVoice(...args)),ready:initialization,focus:()=>editor.focus(),flush:()=>delivery.flush().catch(error=>announce(error.message)),
   writingText:()=>current()&&ready?text:'',
   async openDraftRecovery(opener){
    await initialization;
@@ -549,9 +561,14 @@ export function createDesktopCapture({root,docked=false,draftRoot=root,outboxRoo
   },
   canCollapse:()=>updateReady()&&!mediaState.pendingPaste&&!attachmentCount&&!submission&&!draftLocation&&!text.trim()
    &&(!status.textContent||!!receiptKey),
-  hasOriginal:()=>attachmentCount>0,canDismiss:()=>ready&&!saving&&!recovering&&!composing&&!mediaState.recording&&!mediaState.pendingPermission,
+  hasOriginal:()=>attachmentCount>0,canDismiss:updateReady,
   hasDraft:()=>!!(text||submission||attachmentCount||status.textContent),
   startVoice:()=>media.startRecording({live:false}),
+  finishVoice(){
+   if(!mediaState.recording&&!mediaState.pendingPermission)return false;
+   void media.stopRecording();
+   return true;
+  },
   canRestart:updateReady,prepareForRestart,
   async prepareClose({ discardRecording = false } = {}){
    await initialization;

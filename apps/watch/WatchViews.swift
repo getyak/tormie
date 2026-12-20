@@ -167,6 +167,10 @@ struct WatchOriginalView: View {
   let session: WatchSession
   let id: UUID
   @State private var playback = WatchPlayback()
+  @State private var editVersion: Int?
+  @State private var draft = ""
+  @State private var saving = false
+  @State private var failed = false
   private var item: WatchCaptureManifest? { session.recordings.first { $0.id == id } }
   var body: some View {
     ScrollView {
@@ -182,9 +186,24 @@ struct WatchOriginalView: View {
           }
           if let text = item.transcript, item.displayedTextPhase(binding: session.binding) == .ready {
             Divider()
-            Text("Transcript · v\(item.recordVersion ?? 1)").font(.caption).foregroundStyle(WatchPalette.secondary)
-            Text(text).font(.body)
-            Text("Derived from audio. Review or correct it on iPhone.").font(.caption2).foregroundStyle(WatchPalette.secondary)
+            if let version = editVersion {
+              TextField("Transcript", text: $draft).disabled(saving)
+              if failed { Text("Check the saved version on iPhone. Your edit is still here.").font(.caption) }
+              WatchPill(saving ? "Saving…" : "Save changes", style: .primary) {
+                saving = true
+                Task {
+                  failed = !(await session.correct(item, version: version, text: draft))
+                  if !failed { editVersion = nil; draft = "" }
+                  saving = false
+                }
+              }.disabled(saving || draft == text || draft.utf8.count > WatchWire.maximumTextBytes - 3)
+              WatchPill("Cancel") { editVersion = nil; draft = ""; failed = false }.disabled(saving)
+            } else {
+              Text(text).font(.body)
+              if let version = item.recordVersion, item.phase == .synced, !text.hasSuffix("…") {
+                WatchPill("Edit") { draft = text; editVersion = version; failed = false }
+              } else { Text("Open the full version on iPhone to edit.").font(.caption) }
+            }
           } else {
             Text(textStatus(item)).font(.caption).foregroundStyle(WatchPalette.secondary)
           }
@@ -193,7 +212,7 @@ struct WatchOriginalView: View {
         } else { Text("Open this account on iPhone to view its saved recordings.").font(.caption) }
       }.frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 8)
     }.navigationTitle(watchLabel(.watchRecord)).privacySensitive().onDisappear { playback.stop() }
-      .onChange(of: session.binding) { _, _ in playback.stop() }
+      .onChange(of: session.binding) { _, _ in playback.stop(); draft = ""; editVersion = nil; failed = false }
   }
   private func textStatus(_ item: WatchCaptureManifest) -> String {
     if item.wasRecovered { return "Recovered original kept. Choose Transcribe on iPhone if you want text." }

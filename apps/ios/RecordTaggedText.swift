@@ -113,75 +113,168 @@ struct RecordTaggedText: View {
   }
 }
 
+extension NoteMediaKind {
+  func title(_ language: InterfaceLanguage) -> String {
+    switch self {
+    case .all: language.text(.notesAllTypes)
+    case .text: language.text(.notesTypeText)
+    case .photo: language.text(.notesTypePhoto)
+    case .audio: language.text(.notesTypeAudio)
+    case .video: language.text(.notesTypeVideo)
+    }
+  }
+}
+
+struct NoteViewOptions: View {
+  let scope: RecordTagScope
+  @Environment(\.interfaceLanguage) private var language
+  @Environment(\.dismiss) private var dismiss
+  @Environment(\.dynamicTypeSize) private var typeSize
+
+  var body: some View {
+    ViewThatFits(in: .vertical) {
+      options.fixedSize(horizontal: false, vertical: true)
+      ScrollView { options }
+    }
+    .frame(idealWidth: typeSize.isAccessibilitySize ? 340 : 284)
+    .tint(liveGreen)
+  }
+
+  private var options: some View {
+    VStack(alignment: .leading, spacing: 0) {
+      ForEach(NoteMediaKind.allCases) { kind in
+        let selected = kind == scope.kind
+        Button {
+          dismiss()
+          if !selected { Task { await scope.setKind(kind) } }
+        } label: {
+          HStack(spacing: 12) {
+            Image(systemName: kind.symbol).frame(width: 22)
+              .foregroundStyle(selected ? liveGreen : .secondary)
+            Text(kind.title(language)).multilineTextAlignment(.leading)
+            Spacer(minLength: 0)
+            if selected { Image(systemName: "checkmark").font(.subheadline.weight(.semibold)) }
+          }
+          .font(.body.weight(selected ? .semibold : .regular))
+          .foregroundStyle(selected ? liveGreen : .primary)
+          .padding(.horizontal, 10).padding(.vertical, 6)
+          .frame(maxWidth: .infinity, minHeight: 44).contentShape(Rectangle())
+        }.buttonStyle(TormiePressStyle())
+          .accessibilityAddTraits(selected ? .isSelected : [])
+          .accessibilityIdentifier("notes-type-" + kind.rawValue.lowercased().replacingOccurrences(of: " ", with: "-"))
+      }
+      Divider().padding(.vertical, 8)
+      Text(language.text(.notesSortDate)).font(.footnote.weight(.medium))
+        .foregroundStyle(.secondary).padding(.horizontal, 10).padding(.bottom, 6)
+      let layout = typeSize >= .xxLarge ? AnyLayout(VStackLayout(spacing: 2)) : AnyLayout(HStackLayout(spacing: 2))
+      layout {
+        orderButton(oldest: false)
+        orderButton(oldest: true)
+      }
+      .padding(3).background(Color(uiColor: .quaternarySystemFill), in: RoundedRectangle(cornerRadius: 15))
+      .padding(.horizontal, 3)
+    }.padding(.horizontal, 12).padding(.top, 10).padding(.bottom, 14)
+  }
+
+  private func orderButton(oldest: Bool) -> some View {
+    let selected = scope.oldestFirst == oldest
+    return Button {
+      dismiss()
+      if !selected { Task { await scope.setOldestFirst(oldest) } }
+    } label: {
+      HStack(spacing: 5) {
+        Image(systemName: oldest ? "arrow.up" : "arrow.down").font(.caption.weight(.medium))
+        Text(language.text(oldest ? .notesOrderOldest : .notesOrderNewest))
+      }
+      .font(.subheadline.weight(selected ? .semibold : .medium))
+      .frame(maxWidth: .infinity, minHeight: 44)
+      .foregroundStyle(selected ? liveGreen : .primary)
+      .background(selected ? Color(uiColor: .systemBackground) : .clear, in: RoundedRectangle(cornerRadius: 12))
+      .contentShape(Rectangle())
+    }.buttonStyle(TormiePressStyle())
+      .accessibilityLabel(language.text(oldest ? .notesOldest : .notesNewest))
+      .accessibilityAddTraits(selected ? .isSelected : [])
+      .accessibilityIdentifier(oldest ? "notes-sort-oldest" : "notes-sort-newest")
+  }
+}
+
 struct RecordTagScopeHeader: View {
   @Environment(\.interfaceLanguage) private var language
-  @Bindable var scope: RecordTagScope
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  let scope: RecordTagScope
+  @State private var showProgress = false
+
+  private func filter(_ title: String, hint: String, id: String, clear: @escaping () -> Void) -> some View {
+    Button(action: clear) {
+      HStack(spacing: 6) {
+        Text(title).font(.subheadline.weight(.medium)).multilineTextAlignment(.leading)
+        Image(systemName: "xmark").font(.caption2.weight(.semibold))
+      }
+      .foregroundStyle(liveGreen).padding(.horizontal, 10).padding(.vertical, 6)
+      .background(liveGreen.opacity(0.09), in: RoundedRectangle(cornerRadius: 12))
+      .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+    }.accessibilityLabel(title).accessibilityHint(hint).accessibilityIdentifier(id)
+      .transition(.opacity)
+  }
+
+  private func dayLabel(_ date: Date) -> String {
+    let format: Date.FormatStyle = Calendar.current.isDate(date, equalTo: .now, toGranularity: .year)
+      ? .dateTime.month().day() : .dateTime.year().month().day()
+    return date.formatted(format.locale(Locale(identifier: language.rawValue)))
+  }
+
   var body: some View {
-    if scope.isActive {
-      VStack(alignment: .leading, spacing: 8) {
-        HStack(alignment: .top, spacing: 12) {
-          if scope.selectedTag != nil {
-            Button { scope.clear() } label: {
-              Image(systemName: "chevron.left").frame(width: 44, height: 44).contentShape(Rectangle())
-            }.accessibilityLabel("Back to all records")
-              .accessibilityIdentifier("record-tag-back")
+    VStack(alignment: .leading, spacing: 4) {
+      FilterRows {
+        if let day = scope.selectedDay {
+          filter(dayLabel(day.start), hint: language.text(.notesClearDate), id: "record-day-clear") {
+            Task { await scope.selectDay(nil) }
           }
-          VStack(alignment: .leading, spacing: 3) {
-            if let tag = scope.selectedTag {
-              Text(tag).font(.headline).foregroundStyle(liveGreen)
-                .fixedSize(horizontal: false, vertical: true)
-                .accessibilityIdentifier("record-tag-title")
-            }
-            if let day = scope.selectedDay {
-              Button { Task { await scope.selectDay(nil) } } label: {
-                HStack {
-                  Text(day.start, format: .dateTime.year().month().day().weekday().locale(Locale(identifier: language.rawValue)))
-                  Spacer(minLength: 4)
-                  if let count = scope.total {
-                    Text(language.text(count == 1 ? .calendarOneNote : .calendarNotes)
-                      .replacingOccurrences(of: "{n}", with: String(count)))
-                      .font(.subheadline).foregroundStyle(.secondary)
-                  }
-                  Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
-                }.font(.headline).foregroundStyle(liveGreen).frame(minHeight: 44).contentShape(Rectangle())
-              }.accessibilityHint(language.text(.notesClearDate)).accessibilityIdentifier("record-day-clear")
-            }
-            if scope.selectedDay == nil, let count = scope.total {
-              Text("\(count) \(count == 1 ? "record" : "records")").font(.caption).foregroundStyle(.secondary)
-            }
-          }.frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, scope.selectedDay == nil ? 10 : 0)
         }
-        HStack(spacing: 8) {
-          Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-          TextField(scope.selectedDay == nil ? "Search this tag" : language.text(.calendarSearch), text: $scope.query).font(.subheadline)
-            .textInputAutocapitalization(.never).autocorrectionDisabled()
-            .submitLabel(.search).accessibilityIdentifier("record-tag-search")
-          if !scope.query.isEmpty {
-            Button { scope.query = "" } label: {
-              Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary).frame(width: 44, height: 44)
-            }.accessibilityLabel("Clear search")
+        if let tag = scope.selectedTag {
+          filter(tag, hint: language.text(.notesClearTag), id: "record-tag-clear") {
+            Task { await scope.clearTag() }
           }
-        }.padding(.horizontal, 12).frame(minHeight: 44)
-          .background(liveSurface, in: RoundedRectangle(cornerRadius: 10))
-        if scope.loading {
-          ProgressView().accessibilityLabel("Loading notes")
-        } else if scope.cachedOnly {
-          WorkspaceRetryControl(title: "On this iPhone", symbol: "icloud.slash") {
-            Task { await scope.reload() }
-          }.accessibilityHint("Retry loading matching notes")
-            .accessibilityIdentifier("record-tag-cached")
-        } else if scope.error != nil {
-          WorkspaceRetryControl(title: "Retry earlier notes") { Task { await scope.loadMore() } }
         }
-      }.buttonStyle(.plain).padding(.bottom, 12)
-        .task(id: Data(scope.query.utf8)) {
-          do { try await Task.sleep(for: .milliseconds(300)) } catch { return }
-          // Selecting the tag performs its first request. This task owns only search changes.
-          if !scope.query.isEmpty { await scope.reload() }
+        if scope.kind != .all {
+          filter(scope.kind.title(language), hint: language.text(.notesClearType), id: "record-type-clear") {
+            Task { await scope.setKind(.all) }
+          }
         }
-        .onChange(of: scope.query) { old, next in
-          if !old.isEmpty && next.isEmpty { Task { await scope.reload() } }
+        if scope.filterCount > 1 {
+          Button { Task { await scope.clearFilters() } } label: {
+            Text(language.text(.notesClearFilters)).frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+          }.foregroundStyle(liveGreen)
+            .accessibilityIdentifier("record-filters-clear")
         }
-    }
+        if scope.oldestFirst {
+          Button { Task { await scope.setOldestFirst(false) } } label: {
+            HStack(spacing: 4) {
+              Image(systemName: "arrow.up").font(.caption)
+              Text(language.text(.notesOrderOldest))
+            }.foregroundStyle(.secondary).frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+          }.accessibilityLabel(language.text(.notesOldest)).accessibilityHint(language.text(.notesNewest))
+            .accessibilityIdentifier("record-sort-reset")
+        }
+      }.font(.subheadline)
+        .animation(reduceMotion ? nil : .smooth(duration: 0.2), value: scope.scopeKey)
+      if scope.cachedOnly && !scope.loading {
+        WorkspaceRetryControl(title: "On this iPhone", symbol: "icloud.slash") {
+          Task { await scope.reload() }
+        }.accessibilityHint("Retry loading matching notes").accessibilityIdentifier("record-tag-cached")
+      }
+    }.buttonStyle(.plain).frame(maxWidth: .infinity, alignment: .leading)
+      .accessibilityElement(children: .contain)
+      .task(id: scope.loading) {
+        showProgress = false
+        guard scope.loading else { return }
+        do { try await Task.sleep(for: .milliseconds(240)) } catch { return }
+        showProgress = true
+      }
+      .overlay(alignment: .bottom) {
+        if showProgress && scope.loading && scope.nextCursor == nil {
+          ProgressView().progressViewStyle(.linear).tint(liveGreen).accessibilityLabel("Loading notes")
+        }
+      }
   }
 }

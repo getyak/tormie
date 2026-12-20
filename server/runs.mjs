@@ -1,3 +1,5 @@
+import {scheduleBroker,scheduleInstructions} from './dsh-schedule.mjs';
+import {reflectionGuide,reviewGuide} from './proactive-guide.mjs';
 import {agentSearch,researchSkill,researchProgress} from './notes-research.mjs';
 import {scanRequested,scanStep,scanCoverage,newScan,scanPrompt} from './note-scan.mjs';
 import {retryPlan,observeStep} from './run-progress.mjs';
@@ -69,6 +71,7 @@ function publicRun(row) {
     instruction_revision: workspace.instruction_revision, purpose: workspace.purpose, files: workspace.files };
   const reviews=input.tool_state?.setup_receipts?.filter(item=>item.name==='tormie_connection_propose'&&item.request_id).map(item=>item.request_id);
   return { ...(input.steered_from?.length?{steering_revision:input.steered_from.length}:{}),
+    ...(input.card_reflection?{card_reflection:input.card_reflection}:{}),
     ...(input.task_trigger?{task_trigger:input.task_trigger,delivery:input.delivery}:{}), ...(input.activity?{activity:input.activity.events}:{}), ...(input.goal?{goal:goalView(input.goal,row.status)}:{}), ...(reviews?.length&&row.status==='complete'?{connection_reviews:[...new Set(reviews)]}:{}),trigger_message_id:input.message_id??null,retry_of:input.retry_of??null,can_retry:canRetryConversation(row,input), ...(input.harness?{harness:input.harness}:{}), grounding:input.note_grounding_receipt || null,...(input.context_mode?{context_mode:input.context_mode}:{}),...(input.scoped_analysis?{analysis_coverage:input.scoped_analysis.coverage}:input.research?{analysis_coverage:scanCoverage(input.research)}:{}),agent_name:input.agent_name||null,...(input.context_requires_space?{context_requires_space:true}:{}),...(workspace_manifest?{workspace_manifest}:{}),context_revision:admittedRunContextRevision(input)??null,memory_space_version:input.memory_space_version??null,history_sources:row.status==='complete'?(input.history_sources||[]):[],conversation_sources:input.conversation_sources||[],memory_manifest:input.memory_manifest||[],memory_sources:input.memory_sources || [], agent_id:input.agent_id||'tormie',space_version:input.space_version ?? null, id: row.id, conversation_id: row.conversation_id, kind: row.kind, status: row.status, attempt: row.attempt, error: row.error ? JSON.parse(row.error) : null, message_id: row.message_id, partial_text: row.partial_text || '', ...researchProgress(input),tool_requests: publicToolRequests(input), metrics: {...JSON.parse(row.metrics),...(input.remote_chat && input.history_retained!==undefined ? {
       retained_turns:input.history_retained,history_compacted:!!input.history_compacted,history_omitted:input.history_omitted||0
     }:{})}, created_at: row.created_at, updated_at: row.updated_at };
@@ -131,7 +134,7 @@ export class RunService {
 
   // This method intentionally does not open a transaction. The HTTP caller
   // inserts the durable user message and this run in one store.receipt.
-  insert(user, { kind, dshClient, chatSequence, conversation_id, message_id, context_mode, writing_draft, accept_while_replying = false, reply_to_message_id, reply_space_id, reference_day, note_create_review = false, history_sources_authorized = true, history_space_authorized = true, sources = [], record_id, retry_run_id, include_transcript = false, analyze_images = false, analyze_card_images = false, image_tools = false, note_research = false, note_research_session = false, note_research_scope, calendar_note_search, note_edit_target, allow_reaction = false, include_space = false, include_workspace = false, include_onboarding = false, task_id, task_title, task_prompt, task_version, proactive, task_trigger, task_space, task_watch_id, task_automatic = false, task_workspace_proposals = null, agent_id = 'tormie', agentroom_connector = null, space_sources_authorized = false, tools_authorized = false, terminal_read_tools = false, builtin_tools_only = false, tool_session_hash = null, tool_origin = null } = {}) {
+  insert(user, { kind, dshClient, chatSequence, card_reflection, conversation_id, message_id, context_mode, writing_draft, accept_while_replying = false, reply_to_message_id, reply_space_id, reference_day, note_create_review = false, history_sources_authorized = true, history_space_authorized = true, sources = [], record_id, retry_run_id, include_transcript = false, analyze_images = false, analyze_card_images = false, image_tools = false, note_research = false, note_research_session = false, note_research_scope, calendar_note_search, note_edit_target, allow_reaction = false, include_space = false, include_workspace = false, include_onboarding = false, task_id, task_title, task_prompt, task_version, proactive, task_trigger, task_space, task_watch_id, task_automatic = false, task_workspace_proposals = null, agent_id = 'tormie', agentroom_connector = null, space_sources_authorized = false, tools_authorized = false, terminal_read_tools = false, builtin_tools_only = false, tool_session_hash = null, tool_origin = null } = {}) {
     if (!['conversation', 'feedback', 'scheduled', 'delegation'].includes(kind)) fail(400, 'invalid_run_kind', 'Unknown AI request kind.');
     if (!Array.isArray(sources)) fail(400, 'invalid_sources', 'Use a bounded list of source references.');
     const messageOnly=context_mode==='message_only';
@@ -149,7 +152,8 @@ export class RunService {
       // Delegates have a separate conversation so a waiting parent never
       // serializes its child behind itself in the account's primary thread.
       if (kind === 'delegation' && !conversation_id) conversation_id = this.agents.isolatedConversation(user, agent_id).id;
-      conversation = this.agents.conversation(user, agent_id, conversation_id);
+      // A proactive check has no chat history and must never reserve Main.
+      conversation = proactive ? {id:null} : this.agents.conversation(user, agent_id, conversation_id);
       const latest = this.store.db.prepare("SELECT COALESCE(MAX(rowid),0) AS seq FROM messages WHERE user_id=? AND conversation_id=? AND role='user'").get(user, conversation.id).seq;
       input = {task_id, task_title, task_prompt, context_sequence:Number(latest), sources:taskSources(this.store,user,sources,task_trigger)};
       if(kind==='scheduled' && Number.isSafeInteger(task_version))
@@ -214,6 +218,7 @@ export class RunService {
       input.reply_kind=handoff?'card_handoff':this.store.db.prepare('SELECT 1 FROM attributed_feedback WHERE user_id=? AND conversation_id=? AND message_id=?')
         .get(user,quoted.conversation_id,reply_to_message_id)?'feedback':'message';
     }
+    if(card_reflection)input.card_reflection=card_reflection;
     if(reply_space_id)input.reply_space_id=reply_space_id;
     if (writing_draft) input.writing_draft = writing_draft;
     if (agentroom_connector) input.agentroom_connector = agentroom_connector;
@@ -225,6 +230,7 @@ export class RunService {
       input.chat_model=this.store.privacy.chatModel(user);
     if(input.execution_engine==='dsh' && dshClient && !messageOnly){
       input.dsh_interactive=dshClient.interactive===true && tools_authorized && !!tool_session_hash;
+      if(dshClient.schedule && tools_authorized && tool_session_hash)input.schedule_cards=true;
       if(input.dsh_interactive && dshClient.goal && kind==='conversation' && !terminal_read_tools)
         input.goal=newGoal();
       if(typeof dshClient.timeZone==='string' && dshClient.timeZone.length<=80){
@@ -268,7 +274,8 @@ export class RunService {
       const progress=this.onboarding?.snapshot(user);
       if(progress)input.onboarding_context=progress;
     }
-    const state=this.agents.contexts.state(user,conversation.id);
+    const state=proactive ? {revision:1,anchor:null,sources:[],excluded_sources:[],excluded_conversations:[]} :
+      this.agents.contexts.state(user,conversation.id);
     if (messageOnly && (state.anchor || state.sources.length))
       fail(400,'invalid_message_only_context','Send plain text to Tormie in Main to use only this message.');
     Object.assign(input,{conversation_mode:kind==='feedback'?'feedback':kind==='conversation'&&state.anchor?'card':kind==='conversation'&&conversation.is_primary?'main':kind,
@@ -301,7 +308,7 @@ export class RunService {
     this.requireAllowed(input,input.sources);
     if (!messageOnly && include_space && kind!=='feedback') {
       const snapshot=this.agents.snapshot(user,agent_id);
-      const binding=this.agents.contexts.get(user,conversation.id);
+      const binding=proactive ? conversation : this.agents.contexts.get(user,conversation.id);
       input.space_version=(binding.agent_id===agent_id?state.space_version:null)??snapshot.space_version;
       input.memory_space_version=snapshot.space_version;
     }
@@ -653,7 +660,11 @@ export class RunService {
       }
       const automatic=input.task_automatic ?? (task?.slot && !task.slot.startsWith('manual:'));
       const changed=input.task_version!==undefined && task?.version!==input.task_version;
-      if(changed || task && (JSON.parse(task.body).archived || automatic && !task.enabled))
+      const definition=task&&JSON.parse(task.body);
+      // The final RRULE occurrence disarms the clock at admission. Only that
+      // occurrence, with the same task revision, may still publish its answer.
+      const finalSlot=definition?.ended && task.slot==='rrule:'+definition.scheduled_at;
+      if(changed || task && (definition.archived || automatic && !task.enabled && !finalSlot))
         throw failure('scheduled_task_changed','This scheduled task was paused or changed before completion.');
     }
     if(input.capability_manifest)this.capabilities?.assertCurrent(row.user_id,input.agent_id,input.capability_manifest);
@@ -854,7 +865,11 @@ export class RunService {
       ].join('\n');
       history=[{role:'user',text:prompt}];
     }
-    else if (row.kind === 'scheduled' && input.task_trigger) history = [{role:'user',text:initiativePrompt(input)}];
+    else if (row.kind === 'scheduled' && input.task_trigger) {
+      // AGENTS.md and the Agent Space prompt are the same versioned document.
+      const guide=input.proactive ? reviewGuide(this.agents.spaces.version(row.user_id,input.space_version,input.agent_id).prompt) : '';
+      history = [{role:'user',text:initiativePrompt(input,guide)}];
+    }
     else if (row.kind === 'scheduled') history = [{role:'user',text:'An owner-enabled scheduled task is due. This is a scheduled invocation, not a newly typed human message. Use only this task prompt, its selected sources and the supplied saved preferences. No automatic history search, media interpretation or external actions. Task: ' + input.task_prompt}];
     else if (row.kind === 'feedback') history = [{ role: 'user', text: 'Offer brief feedback on the explicitly selected original record.' }];
     else if (input.note_research_scope) {
@@ -931,6 +946,14 @@ export class RunService {
           ({record_id,version,source_hash,coordinate,quote:legacy?quote:replyExcerpt(quote)}))};
       }
     }
+    if(input.card_reflection){
+      const trigger=history.find(message=>message.id===input.message_id);
+      if(!trigger)throw failure('source_unavailable','The reflection request is unavailable.');
+      // A pinned card keeps its chat settings. This explicit action uses the
+      // version of the separate owner instructions current at the click.
+      const guide=reflectionGuide(this.agents.spaces.version(row.user_id,input.memory_space_version,'tormie').prompt);
+      if(guide)trigger.text+='\n\nAGENTS.md\n'+guide;
+    }
     input.reply_note_evidence=!!(feedbackEvidence?.sources?.length||referencedFeedback?.sources?.length);
     // A selected card handoff is current evidence, unlike ambient conversation history.
     input.quoted_note_refs=this.references(referencedFeedback?.sources||[]);
@@ -955,6 +978,7 @@ export class RunService {
     if(spaceSkills?.length)agentSpace.skills=[];
     const workspaceMemory=workspace&&agentSpace?agentSpace.memory.filter(item=>workspace.manifest.memory_ids?.includes(item.id)):[];
     if(agentSpace) {
+      if(input.proactive)agentSpace.prompt='';
       agentSpace.memory=workspace||input.note_research_scope||this.deferMemory(input)?[]:agentSpace.memory.filter(item=>contextAllows(input,item.sources));
       if (workspace) {
         agentSpace.soul = '';
@@ -1090,6 +1114,7 @@ export class RunService {
     const committed = this.store.transaction(() => {
       if (!this.current(row)) return;
       let sources = this.sources(row, input);
+      let destination = row.conversation_id;
       delete input.research;
       if(input.note_grounding||usedLibrary(input)||input.collect_evidence){const grounded=prepareGroundedReply({store:this.store,user:row.user_id,input:{...input,note_grounding:true},text,cardTools:this.cardTools,connectionManagement:this.connectionManagement});sources=grounded.sources;text=grounded.text;input.note_grounding_receipt=grounded.receipt;}
       const partial=calendarPartialAnswer({store:this.store,user:row.user_id,analysis:input.scoped_analysis,cited:sources});
@@ -1110,6 +1135,12 @@ export class RunService {
           this.store.event(row.user_id,'run',row.id,this.get(row.user_id,row.id));
           return true;
         }
+        if(input.proactive){
+          const thread=this.store.proactive.discussion(row.user_id,input);
+          destination=thread.id;
+          input.context_revision=thread.context_revision;
+          input.context_sequence=this.store.db.prepare("SELECT COALESCE(MAX(rowid),0) AS seq FROM messages WHERE user_id=? AND conversation_id=? AND role='user'").get(row.user_id,destination).seq;
+        }
         if(input.task_space){
           const {id,revision}=input.task_space;
           if(!decision.content?.trim())throw failure('invalid_task_result','The monthly review did not include a complete Space.');
@@ -1123,13 +1154,13 @@ export class RunService {
       const output = input.proactive ? text : input.task_trigger ? input.task_title+'\n\n'+text : ['scheduled','delegation'].includes(row.kind) ? (row.kind === 'delegation' ? 'Delegated task · ' : 'Scheduled task · ') + input.task_title + '\n\n' + text : text;
       if (input.reaction_action) this.store.setMessageReaction(row.user_id,input.message_id,input.reaction_action.emoji,'assistant');
       this.store.insertAssistantResult(row.user_id, {
-        conversation_id: row.conversation_id, text: output, sources,
+        conversation_id: destination, text: output, sources,
         agent_id: input.agent_id || 'tormie', agent_name: input.agent_name || 'Tormie'
       }, messageID => {
         this.timings.get(row.id)?.mark('message_written');
         this.library?.pages?.attach(row.user_id,messageID,input.updated_space?[input.updated_space]:input.tool_state?.page_actions);
-        this.store.db.prepare("UPDATE runs SET status='complete',lease=NULL,message_id=?,partial_text=?,metrics=?,input=?,error=NULL,updated_at=? WHERE id=? AND status='running' AND lease=?")
-          .run(messageID, text, json(metrics), json(input), now(), row.id, row.lease);
+        this.store.db.prepare("UPDATE runs SET status='complete',lease=NULL,conversation_id=?,message_id=?,partial_text=?,metrics=?,input=?,error=NULL,updated_at=? WHERE id=? AND status='running' AND lease=?")
+          .run(destination, messageID, text, json(metrics), json(input), now(), row.id, row.lease);
         this.dshSessions?.commit(session,messageID);
         this.appendWorkspaceJournal(row, input, messageID, text, sources);
         if (input.workspace_journal_status) this.store.db.prepare('UPDATE runs SET input=? WHERE id=? AND user_id=?').run(json(input), row.id, row.user_id);
@@ -1242,6 +1273,7 @@ export class RunService {
             cacheMetrics:metrics,onCacheRead:value=>{cachedInGeneration=value;}},status);
         return requestModel(options,status);
       };
+      if(input.card_reflection)await toolRuntime?.prefetchReflection(budget,controller.signal);
       await toolRuntime?.prefetchReferenceDay(budget,controller.signal);
       let context;
       if(agentSearch(input)&&!input.exhaustive_notes){
@@ -1412,7 +1444,21 @@ export class RunService {
         }
         if(skills.some(skill=>skill.hasResources))dshTools.push(skillResourceTool);
         if(interactive)context.messages[0].content+='\nUse ask_user_question only for missing information. An answer or skip never approves an action. Never ask for credentials. If no answer arrives, state what remains unknown.';
+        const scheduleClient=interactive || (session && input.schedule_cards && toolRuntime && !toolRuntime.readsOnly());
+        const schedules=scheduleClient && this.tasks && input.agent_id==='tormie' && input.conversation_mode==='main' &&
+          !input.builtin_tools_only && !input.note_research && !input.terminal_read_tools && !goal &&
+          input.capability_manifest?.mode!=='none' ? scheduleBroker(this.tasks,row.user_id,row.id) : null;
+        if(schedules)context.messages[0].content+='\n'+scheduleInstructions;
         const profile={
+          schedule:schedules?(data,sessionId)=>{
+            toolRuntime.authorize();
+            const result=schedules(data,sessionId);
+            if(['create','edit'].includes(data.op)&&result.value?.status==='paused'){
+              input.schedule_ids=[...new Set([...(input.schedule_ids||[]),result.value.id])];
+              toolRuntime.persist();
+            }
+            return result;
+          }:undefined,
           historyTurns:context.historyTurns,
           onReduced:(count,before,after)=>{
             metrics.history_compacted=true;

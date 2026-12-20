@@ -23,16 +23,16 @@ const providerName=provider=>({email:'Email',google:'Google',apple:'Apple'})[pro
 const button=(text,attributes='',kind='')=>`<button type="button" class="${kind}" ${attributes}>${text}</button>`;
 const row=(label,value='',description='',action='',descriptionAttribute='')=>`<div class="as-row"><div class="as-copy"><strong>${esc(label)}</strong>${description?`<p ${descriptionAttribute}>${esc(description)}</p>`:''}</div>${value||action?`<div class="as-control">${value?`<div class="as-value">${value}</div>`:''}${action}</div>`:''}</div>`;
 const syncMarkup=(device,t,lang)=>row(t('prefs.synchronization'),`<span data-device-sync>${esc(syncText(t,device.syncLabel,lang)||t('prefs.statusUnavailable'))}</span>`,Number.isFinite(device.total)?noteCount(t,device.total,lang):'',button(t('prefs.syncNow'),'data-device-sync-now'),'data-device-total')+`<p class="as-note as-error" data-device-error ${device.error?'':'hidden'}>${esc(device.error)}</p>`+button(noteCount(t,device.needsReview||0,lang,true),'data-device-review '+(device.needsReview?'':'hidden'));
-const descriptions=t=>({capture:t('prefs.captureIntro'),privacy:t('prefs.youDecideWhatTormieCanProcess'),advanced:t('prefs.advancedIntro')});
+const descriptions=t=>({privacy:t('prefs.youDecideWhatTormieCanProcess'),advanced:t('prefs.advancedIntro')});
 
 const switchFace=(checked,t)=>`<span class="as-switch" aria-hidden="true"></span><span class="as-switch-text">${checked?t('prefs.on'):t('prefs.off')}</span>`;
 const sectionIcons={
  general:'settings', account:'person', security:'lock', capture:'compose', devices:'laptop',
- privacy:'shield', library:'library', developer:'code', advanced:'sliders'
+ privacy:'shield', permissions:'agentSpace', library:'library', developer:'code', advanced:'sliders'
 };
 
-export function settingsSections(device,libraryAvailable=false,developerAvailable=false,captureAvailable=false){
- return [['account','Account'],['general','General'],['security','Security'],...(captureAvailable?[['capture','Capture']]:[]),['devices','Devices'],['privacy','Privacy'],...(libraryAvailable?[['library','Library']]:[]),...(developerAvailable?[['developer','Developer access']]:[]),['advanced','Advanced']];
+export function settingsSections(device,libraryAvailable=false,developerAvailable=false,captureAvailable=false,permissionsAvailable=false){
+ return [['account','Account'],['general','General'],['security','Security'],...(captureAvailable?[['capture','Capture']]:[]),['devices','Devices'],['privacy','Privacy'],...(permissionsAvailable?[['permissions','Saved permissions']]:[]),...(libraryAvailable?[['library','Library']]:[]),...(developerAvailable?[['developer','Developer access']]:[]),['advanced','Advanced']];
 }
 
 function developerWorkspace(t,user){
@@ -152,7 +152,7 @@ function developerMarkup(t,lang,user,state){
 
 export function accountSettingsMarkup({profile=profileValue(),accountEmail,previousLanguage,hasPluginsPage,section,user,session,config,onboarding,busy,message,messageKind,canLink,embedded,hasSignOut,device,passwordOpen,guideOpen,hasDeviceTools,identity,loading,loadError,guideReady,devicesState,privacyState,deletionState,libraryAvailable,libraryState,developerAvailable=false,developerState,captureState,hasKeyboardShortcuts=false}){
  const {lang,choice,t}=presentation(identity),description=descriptions(t);
- const sections=settingsSections(device,libraryAvailable,developerAvailable,!!captureState).map(([id])=>[id,t('settings.'+id)]),title=sections.find(([id])=>id===section)?.[1]||(section==='developer'?t('prefs.developerAccess'):t('prefs.account')),providers=user?.providers||[];
+ const sections=settingsSections(device,libraryAvailable,developerAvailable,!!captureState,config?.capabilities?.action_permissions===true).map(([id])=>[id,t('settings.'+id)]),title=sections.find(([id])=>id===section)?.[1]||(section==='developer'?t('prefs.developerAccess'):t('prefs.account')),providers=user?.providers||[];
  const email=user?.email||accountEmail||'';
  const name=profile.name||email.split('@')[0]||t('prefs.yourAccount');
  const account=()=>profileCard({profile,name,email,user,t});
@@ -186,11 +186,13 @@ export function accountSettingsMarkup({profile=profileValue(),accountEmail,previ
    <section class="as-group" aria-label="${t('prefs.gettingStarted')}"><h3>${t('prefs.gettingStarted')}</h3>${row(t('prefs.yourGuide'),'',onboarding?.status==='active'?t('prefs.pickUpWhereYouLeftOff'):t('prefs.aLittleHelpWheneverYouNeedIt'),onboarding?.status==='active'?button(t('prefs.continue'),`data-guide-continue aria-label="${t('prefs.continueGettingStarted')}"`):button(t('prefs.restart'),`data-guide-restart aria-label="${t('prefs.restartGettingStarted')}" `+(!onboarding||!guideReady?'disabled':'')))}<details class="as-guide" ${guideOpen?'open':''} data-guide-details><summary>${t('prefs.guideOptions')}</summary><div>${onboarding?.status==='active'?button(t('prefs.restartGettingStarted'),'data-guide-restart '+(busy||!guideReady?'disabled':''))+button(t('prefs.skipGettingStarted'),'data-guide-skip '+(busy||!guideReady?'disabled':'')):''}<p class="as-note">${t('prefs.restartGuideHint')}</p></div></details></section>
    <footer class="as-account-footer" aria-label="${t('prefs.accountActions')}">${hasSignOut?button(t('prefs.signOut'),'data-settings-signout'):''}${button(t('prefs.deleteAccountAction'),'id="as-delete-open" data-account-delete-open','as-text-danger')}</footer>`;
  }else if(section==='capture'){
-  body=`<section class="as-group" aria-label="${t('prefs.captureDefaults')}"><h3>${t('prefs.afterSaving')}</h3>
+  body=`<section class="as-group" aria-label="${t('prefs.captureDefaults')}">
    <label class="as-field" for="as-capture-default">${t('prefs.defaultAfterSaving')}<select id="as-capture-default" data-capture-default aria-describedby="as-capture-help" ${busy||captureState.error?'disabled':''}>${captureState.options.map(option=>`<option value="${esc(option.value)}" ${option.value===captureState.value?'selected':''} ${option.disabled?'disabled':''}>${esc(captureLabel(option,t))}</option>`).join('')}</select></label>
    <p class="as-note" id="as-capture-help">${t('prefs.captureScope',{device:device?'Mac':t('prefs.captureBrowser')})}</p>
    <p class="as-note">${t('prefs.captureOverride')}</p>
    ${captureState.error?`<p class="as-note as-error" role="status">${esc(settingText(t,captureState.error))}</p>`:''}</section>`;
+ }else if(section==='permissions'){
+  body=`<p class="as-note">${t('approval.intro')}</p><section data-saved-permissions></section>`;
  }else if(section==='privacy'){
   body=privacyMarkup(privacyState,t);
  }else if(section==='devices'){

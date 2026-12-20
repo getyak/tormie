@@ -271,7 +271,7 @@ export function mountNoteFormatting(formatting,getEditor,{inline=false,iconButto
 
 export function noteVoiceTools(host,root){
  const liveCaptions=()=>typeof host.liveCaptions==='function'?host.liveCaptions():host.liveCaptions;
- return {liveCaptions,captureVoice:{root,available:()=>{
+ return {liveCaptions,captureVoice:{root,mac:host.source==='macos',available:()=>{
   const values=host.capabilities?.();
   return values?.voice_jobs===true&&(values.voice===true||liveCaptions()?.enabled===true);
  }}};

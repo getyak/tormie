@@ -263,3 +263,39 @@ test('job timestamps order progress and the next admission even within one wall-
   const next = f.jobs.submit(f.user.id, record.id, { expected_version: 2 }, 'next-ms');
   assert.ok(next.job.updated_at > done.updated_at);
 });
+
+test('even a manually retried single voice cannot replace a human correction', async t=>{
+  const f=fixture(t), id=f.asset.id;
+  const record=f.store.createRecord(f.user.id,{kind:'audio',text:'Final words',assets:[id],
+    meta:{text_layer:'derived_transcript',transcript:{derived:true,provider:'doubao',original_asset_id:id}}},randomUUID());
+  f.store.updateRecord(f.user.id,record.id,{expected_version:1,text:'Human correction'},randomUUID());
+  f.jobs.submit(f.user.id,record.id,{expected_version:2,asset_id:id},randomUUID());f.jobs.start();
+  const review=await eventually(()=>f.jobs.get(f.user.id,record.id),r=>r.job?.status==='needs_review');
+  assert.equal(review.record.text,'Human correction');
+  assert.equal(review.job.result_text,'Synthetic recognized words.');
+});
+
+test('appending a live transcript binds only new audio and preserves typed words', t=>{
+  const f=fixture(t);
+  const prior=f.store.createRecord(f.user.id,{text:'Written note.'},randomUUID());
+  const append={expected_version:1,append_asset_ids:[f.asset.id],append_transcripts:[
+    {...transcript('Edited voice.'),original_asset_id:f.asset.id,provider:'user-edited'}]};
+  const result=f.store.updateRecord(f.user.id,prior.id,append,'append');
+  assert.equal(result.text,prior.text);
+  assert.equal(result.meta.transcript.original_asset_id,f.asset.id);
+  assert.equal(result.meta.transcript.edited,true);
+  assert.equal(result.meta.transcript.text,'Edited voice.');
+  assert.throws(()=>f.store.updateRecord(f.user.id,prior.id,{...append,expected_version:2},'duplicate'),{code:'invalid_transcripts'});
+  assert.throws(()=>f.store.updateRecord(f.user.id,prior.id,{expected_version:2,append_transcripts:append.append_transcripts},'unbound'),{code:'invalid_transcripts'});
+});
+
+test('editing a visible preview before file recognition finishes binds it to the original',async t=>{
+  const f=fixture(t), record=f.save();
+  const edit={expected_version:1,text:'My words',voice_correction_asset_id:f.asset.id};
+  assert.throws(()=>f.store.updateRecord(f.user.id,record.id,{...edit,voice_correction_asset_id:randomUUID()},'wrong'),{code:'voice_source_changed'});
+  const corrected=f.store.updateRecord(f.user.id,record.id,edit,'correct');
+  assert.equal(corrected.meta.text_layer,'derived_transcript');
+  assert.equal(corrected.meta.transcript.edited,true);
+  assert.equal(corrected.meta.transcript.original_asset_id,f.asset.id);
+  assert.throws(()=>f.store.voiceRecord(f.user.id,record.id,2),{code:'edited_transcript'});
+});

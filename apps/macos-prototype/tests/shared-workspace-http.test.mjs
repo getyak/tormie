@@ -30,7 +30,8 @@ test('Mac original routes keep bytes and reject bare draft keys or stale workspa
   for (const name of [...desktop, 'inline-note-media.mjs']) {
     const response = await request('/' + name);
     assert.equal(response.status, 200, name);
-    assert.equal(await response.text(), readFileSync(join('apps/web', name), 'utf8'), name);
+    if(name.endsWith('.webp'))assert.equal(response.headers.get('content-type'),'image/webp');
+    assert.deepEqual(Buffer.from(await response.arrayBuffer()),readFileSync(join('apps/web',name)),name);
   }
   assert.equal((await request('/browser-workspace-host.mjs')).status, 404);
   for (const name of ['TormieCursive-Regular.woff2', 'Caveat-OFL.txt']) {

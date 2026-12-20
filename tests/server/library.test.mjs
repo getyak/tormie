@@ -79,7 +79,10 @@ test('captures atomically and relates one experience and an attributed self-repo
     const [ resolved ] = library.store.validateSources(user,[{record_id:id,version,quote}]);
     assert.equal(source_hash,resolved.source_hash);
   }
-  const recalled = library.recall(user,{question:'小林喜欢什么口味？'});
+  // A name can point to several kinds of evidence. Only the caller narrows the type.
+  assert.equal(library.recall(user,{question:'小林喜欢什么口味？'}).evidence.length,2);
+  assert.equal(library.recall(user,{question:'What films have I watched?'}).evidence.length,0);
+  const recalled = library.recall(user,{question:'小林喜欢什么口味？',entry_types:['person.observation']});
   assert.deepEqual(recalled.evidence.map(item => item.entry_id),[observation.id]);
   assert.equal(library.validateEvidence(user,recalled.evidence),true);
   assert.equal(library.validateEvidence(peer,recalled.evidence),false);
@@ -101,10 +104,10 @@ test('keeps ordinary writes and disabled captures outside the queue, and admits 
   const review = await organize(library,user,'I watched a trailer for The Quiet Harbour. I watched the sun set. 我研究了《夜王》，还没有看。','research');
   assert.equal(review.status,'ready');
   assert.deepEqual(review.entries,[]);
-  const raw = library.recall(user,{question:'Did I watch The Quiet Harbour?'});
+  const raw = library.recall(user,{question:'Did I watch The Quiet Harbour?',terms:['The Quiet Harbour']});
   assert.equal(raw.evidence.some(item => item.entry_type === 'film.watch'),false);
   assert.equal(raw.evidence[0].evidence_kind,'original_note');
-  assert.equal(library.recall(user,{question:'What does the trailer mention?'}).evidence[0].evidence_kind,'original_note');
+  assert.equal(library.recall(user,{question:'What does the trailer mention?',terms:['trailer']}).evidence[0].evidence_kind,'original_note');
 });
 
 test('retires legacy queued work and requires new enrollment while preserving existing entries', async t => {
@@ -135,7 +138,7 @@ test('Library-only recalls retain exact organized evidence and skip unorganized 
   const { library,user } = fixture(t);
   const organized = await organize(library,user,'I watched The Quiet Harbour.','watched');
   const ordinary = library.store.createRecord(user,{text:'I looked at a poster for The Quiet Harbour.'},'ordinary');
-  const input = {question:'Did I watch The Quiet Harbour?'};
+  const input = {question:'Did I watch The Quiet Harbour?',terms:['The Quiet Harbour']};
   const unrestricted = library.recall(user,input);
   assert.equal(unrestricted.evidence.find(item => item.evidence_kind === 'original_note').source.record_id,ordinary.id);
   const restricted = library.recall(user,input,{includeOriginals:false});
@@ -160,7 +163,7 @@ test('reclaims durable leases after a restart and ignores abandoned worker resul
   assert.equal(restarted.organization(user,capture.record.id).organization.status,'ready');
 });
 
-test('blocks an in-flight stale version and organizes only the edited version', async t => {
+test('blocks an in-flight stale version without scheduling the edit', async t => {
   let unblock, entered;
   const began = new Promise(resolve => { entered = resolve; });
   const { library,user } = fixture(t,{organize:async ({text}) => {
@@ -172,12 +175,11 @@ test('blocks an in-flight stale version and organizes only the edited version', 
   await began;
   const edited = library.store.updateRecord(user,record.id,{text:reading,expected_version:1},'edit-original');
   assert.equal(edited.version,2);
-  assert.equal(library.organization(user,record.id).organization.status,'queued');
+  assert.equal(library.organization(user,record.id).organization.status,'not_requested');
   unblock();
   await running;
-  await library.processNext();
-  const { organization } = library.organization(user,record.id);
-  assert.deepEqual(organization.entries.map(entry => [entry.source.version,entry.type]),[[2,'book.reading']]);
+  assert.equal(await library.processNext(),false);
+  assert.deepEqual(library.organization(user,record.id).organization.entries,[]);
 });
 
 test('leaves same-name subjects unresolved until a live owner confirms an exact relink', async t => {
@@ -256,7 +258,7 @@ test('isolates search cursors and invalidates read evidence on correction, exclu
   assert.deepEqual(library.confirm(user,correction.id,'confirm-correct'),firstConfirmation);
   assert.throws(() => library.search(user,{cursor:page.next_cursor,limit:1}),{code:'cursor_expired'});
   assert.equal(library.validateEvidence(user,evidence),false);
-  const updatedEvidence = library.recall(user,{question:'What did I read?'}).evidence;
+  const updatedEvidence = library.recall(user,{question:'What did I read?',entry_types:['book.reading']}).evidence;
   assert.equal(library.validateEvidence(user,updatedEvidence),true);
 
   const recordID = bookEntry.source.record_id;
@@ -278,7 +280,7 @@ test('isolates search cursors and invalidates read evidence on correction, exclu
 test('enforces the recall byte budget for multibyte exact quotes', async t => {
   const { library,user } = fixture(t);
   await organize(library,user,viewing,'viewing');
-  const recall = library.recall(user,{question:'小林喜欢什么口味？',byte_budget:512});
+  const recall = library.recall(user,{question:'小林喜欢什么口味？',entry_types:['person.observation'],byte_budget:512});
   assert.ok(Buffer.byteLength(JSON.stringify(recall)) <= 512);
   assert.equal(recall.coverage.truncated,true);
 });
@@ -337,12 +339,12 @@ test('uses the saved version time for historical evidence and does not substitut
   const { record } = library.capture(user,{text:'I watched The Quiet Harbour.',captured_at:localDate},'historical');
   await library.processNext();
   const known_before = new Date(Date.parse(record.created_at) + 1).toISOString();
-  assert.equal(library.recall(user,{question:'Did I watch a film?',known_before}).evidence.length,1);
+  assert.equal(library.recall(user,{question:'Did I watch a film?',entry_types:['film.watch'],known_before}).evidence.length,1);
   await setTimeout(3);
   library.store.updateRecord(user,record.id,{ text:reading,expected_version:1 },'later-edit');
-  await library.processNext();
-  assert.equal(library.recall(user,{question:'What did I read?',known_before}).evidence.length,0);
-  assert.equal(library.recall(user,{question:'What did I read?'}).evidence.length,1);
+  assert.equal(await library.processNext(),false);
+  assert.equal(library.recall(user,{question:'What did I read?',entry_types:['book.reading'],known_before}).evidence.length,0);
+  assert.equal(library.recall(user,{question:'What did I read?',entry_types:['book.reading']}).evidence.length,0);
 });
 
 test('purges derived data with expired originals and removes all remaining account Library data on erasure', async t => {

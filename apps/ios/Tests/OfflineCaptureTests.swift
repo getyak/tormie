@@ -30,6 +30,7 @@ extension WorkspaceDisk {
     func check(_ condition: Bool, _ title: String) {
       checks += 1
       if !condition { failures += 1; print("FAIL \(title)") }
+      else if title.hasPrefix("OFFLINE-") { print("PASS " + title) }
     }
     let root = FileManager.default.temporaryDirectory.appendingPathComponent("tormie-offline-" + UUID().uuidString)
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
@@ -341,7 +342,7 @@ extension WorkspaceDisk {
     try FileManager.default.moveItem(at: freezeFolder, to: freezeBackup)
     try Data("Synthetic unavailable checkpoint storage".utf8).write(to: freezeFolder)
     await freezing.flush(); await freezing.flush()
-    check(!(try await control("status")["attempts"] as! [String]).contains("Synthetic checkpoint original"), "Neither first nor repeated flush sends an uncommitted frozen record")
+    check(!(try await control("status")["attempts"] as! [String]).contains("Synthetic checkpoint original"), "OFFLINE-01 Neither first nor repeated flush sends an uncommitted frozen record")
     check(freezing.pending.first?.frozenBody != nil, "Failed frozen checkpoint retains its candidate in memory")
     try FileManager.default.removeItem(at: freezeFolder)
     try FileManager.default.moveItem(at: freezeBackup, to: freezeFolder)
@@ -354,7 +355,7 @@ extension WorkspaceDisk {
     let committedFrozenBody = relaunched.pending.first?.frozenBody
     check(committedFrozenBody != nil && relaunched.pending.first?.syncBlocked != true, "Restored storage commits the request before the first remote attempt")
     let savedCheckpoint = try freezeCache.load(identity: owner)
-    check(savedCheckpoint?.pending.items.first?.frozenBody == committedFrozenBody, "Lost acknowledgement leaves the exact wire bytes durable")
+    check(savedCheckpoint?.pending.items.first?.frozenBody == committedFrozenBody, "OFFLINE-02 Lost acknowledgement leaves the exact wire bytes durable")
     NSTimeZone.default = TimeZone(identifier: "Asia/Tokyo")!
     let secondLaunch = makeStore("freeze-checkpoint", disk: WorkspaceDisk(cache: freezeCache))
     secondLaunch.state = savedCheckpoint
@@ -461,12 +462,23 @@ extension WorkspaceDisk {
     let outageInput = root.appendingPathComponent("synthetic-outage.m4a")
     try Data("Synthetic unavailable upload".utf8).write(to: outageInput)
     outage.syncing = true
-    _ = await outage.queueMediaCapture(outageInput, owner: owner, mime: "audio/mp4", id: UUID(), createdAt: "2026-11-06T00:00:00Z", timezone: "UTC")
+    let outageIDs = [UUID(), UUID()]
+    for id in outageIDs {
+      check(await outage.queueMediaCapture(outageInput, owner: owner, mime: "audio/mp4", id: id,
+        createdAt: "2026-11-06T00:00:00Z", timezone: "UTC"), "Both media items have durable receipts")
+    }
+    let uploadIDs = outage.pending.compactMap { $0.localMedia?.id.uuidString.lowercased() }
     outage.recordDraft = "Synthetic later outage text"; _ = await outage.saveRecord()
     outage.messageDraft = "Synthetic later outage message"; await outage.sendMessage(deliveryInBackground: true)
     outage.syncing = false; await outage.flush()
-    check(outage.pending.count == 2 && outage.pendingMessages.count == 1 && outage.records.isEmpty && outage.messages.isEmpty, "Global 503 preserves FIFO and stops the whole outbound pass")
-    check(!(try await control("status")["attempts"] as! [String]).contains("Synthetic later outage text"), "Later independent items do not jump past a global outage")
+    // Only /assets returns 503. The fixture continues accepting /records and /messages.
+    check(outage.pending.map(\.id) == outageIDs && outage.syncDeliveryIssue != nil, "A media outage preserves its queue and retry status")
+    let attempted = try await control("status")["upload_keys"] as! [String]
+    check(uploadIDs.count == 2 && attempted.filter { uploadIDs.contains($0) } == [uploadIDs[0]],
+      "A 503 does not retry the same media or skip its head")
+    check(outage.records.contains { $0.text == "Synthetic later outage text" }
+      && outage.messages.contains { $0.text == "Synthetic later outage message" } && outage.pendingMessages.isEmpty,
+      "An unavailable media endpoint cannot stall unrelated notes and chat")
 
     let orderedChat = makeStore("ordered-chat")
     orderedChat.syncing = true
@@ -613,7 +625,7 @@ extension WorkspaceDisk {
     returning.syncing = true; returning.recordDraft = "Synthetic automatic recovery"
     _ = await returning.saveRecord(); returning.syncing = false
     await returning.refresh() // First session refresh fails; polling must still start.
-    check(try await eventually { returning.records.contains { $0.text == "Synthetic automatic recovery" } }, "An offline first refresh still starts automatic outbound recovery")
+    check(try await eventually { returning.records.contains { $0.text == "Synthetic automatic recovery" } }, "OFFLINE-03 An offline first refresh still starts automatic outbound recovery")
     returning.pause(); store.pause(); slow.pause(); switching.pause(); isolated.pause(); recovered.pause(); outage.pause(); orderedChat.pause(); freezing.pause(); relaunched.pause(); secondLaunch.pause(); wiring.pause(); legacyRecovery.pause()
     let writing = makeStore("writing-recovery")
     let exactWriting = "## Synthetic writing\n\n**Original** 中文 👨‍👩‍👧‍👦  \n"

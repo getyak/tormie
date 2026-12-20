@@ -109,7 +109,7 @@ test('inner close finishes active recording and retains exact original before hi
   await page.waitForFunction(()=>document.querySelector('.capture-workspace').hidden);
   assert.ok(await page.evaluate(()=>stops>0));
   await page.reload();await setup();
-  assert.match(await page.locator('main').innerText(),/voice-/);
+  await page.locator('.capture-audio-draft[aria-label^="voice-"]').getByRole('button',{name:'Play original audio'}).waitFor();
   const recovered=await page.evaluate(async()=>{const draft=await drafts.read('note-capture-media');return {bytes:await draft.attachments[0].blob.text(),count:draft.attachments.length,calls:calls.length};});
   assert.deepEqual(recovered,{bytes:'Synthetic exact recorded bytes',count:1,calls:0});
 });
@@ -308,6 +308,19 @@ test('undoing a location omits it from Save while redo restores its structured m
   }
 });
 
+test('a text-only save retires the rejected attachment without adding it to the note',async t=>{
+  const {page}=await fixture(t);
+  await input(page).fill('Synthetic text only');
+  const error=page.getByText('This file is empty. Choose another original.',{exact:true});
+  await page.getByLabel('Choose original files',{exact:true}).setInputFiles({name:'empty.png',mimeType:'image/png',buffer:Buffer.alloc(0)});
+  await error.waitFor();
+  await page.getByRole('button',{name:'Save note',exact:true}).click();
+  await page.waitForFunction(()=>events.some(event=>event.type==='queued'));
+  assert.equal(await error.count(),0);
+  const note=await page.evaluate(async()=>{const [item]=(await drafts.read('workspace-delivery-v1')).items;return [item.body.text,item.media.length]});
+  assert.deepEqual(note,['Synthetic text only',0]);
+});
+
 test('failed local queue commit keeps the current draft and never starts network', async t => {
   const {page}=await fixture(t);
   await input(page).fill('Synthetic must remain');
@@ -325,7 +338,7 @@ test('held voice can cancel a late permission grant without network or lost text
   const {page}=await fixture(t);
   await input(page).fill('Synthetic text beside voice');
   await page.evaluate(() => {window.stops=0;Object.defineProperty(navigator,'mediaDevices',{configurable:true,value:{getUserMedia:()=>new Promise(resolve=>window.grant=()=>resolve({getTracks:()=>[{stop:()=>stops++}]}))}});});
-  const held=page.getByRole('button',{name:'Hold to record voice',exact:true});await held.focus();await page.keyboard.down('Space');
+  const held=page.getByRole('button',{name:'Record voice',exact:true});await held.focus();await page.keyboard.down('Space');
   await page.waitForFunction(() => window.grant);
   await page.keyboard.up('Space');await page.evaluate(() => grant());
   await page.waitForFunction(() => stops===1);

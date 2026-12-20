@@ -282,8 +282,9 @@ export function createWritingSelection({host, input: getInput, source: isSource,
     const style = view.getComputedStyle(textarea);
     for (const property of MIRROR_PROPERTIES) mirror.style[property] = style[property];
     const box = textarea.getBoundingClientRect(), origin = host.getBoundingClientRect();
-    mirror.style.left = (box.left - origin.left) + 'px';
-    mirror.style.top = (box.top - origin.top) + 'px';
+    // Absolute positioning starts inside the editor's border, including in annotations.
+    mirror.style.left = (box.left - origin.left - host.clientLeft + host.scrollLeft) + 'px';
+    mirror.style.top = (box.top - origin.top - host.clientTop + host.scrollTop) + 'px';
     mirror.style.width = box.width + 'px';
     mirror.style.height = box.height + 'px';
     mirror.scrollTop = textarea.scrollTop;

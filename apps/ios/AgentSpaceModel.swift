@@ -9,6 +9,8 @@ import Observation
  var runtime:AgentSpaceRuntime?
  var agents:[AgentIdentity]=[]
  var tasks:[AgentSpaceTask]=[]
+ var tasksPaused=false
+ var tasksReady=false
  var agentID="tormie"
  var loading=false
  var busy=false
@@ -17,7 +19,7 @@ import Observation
  var error:String?
  private(set) var client:ServiceClient?
  private(set) var owner:WorkspaceIdentity?
- @ObservationIgnored private static let sharedDisk=AgentSpaceDisk()
+ @ObservationIgnored private static let sharedDisk=AgentSpaceDisk.shared
  @ObservationIgnored private let disk:any AgentSpacePersistence
  @ObservationIgnored private var generation=UUID()
  @ObservationIgnored private var active=false
@@ -49,7 +51,7 @@ import Observation
   defer{if !handedToReload && generation==stamp{loading=false;if Task.isCancelled && active && !serviceAvailable{error="Opening this space was interrupted. Try again."}}}
   active=owner != nil && client != nil
   self.owner=owner;self.client=client;self.agentID=agentID
-  document = .empty;baseline = .empty;incoming=nil;runtime=nil;pendingUpdate=nil;agents=[];tasks=[];error=nil;hasLocalCopy=false;serviceAvailable=false;revision=0;busy=false;loading=true
+  document = .empty;baseline = .empty;incoming=nil;runtime=nil;pendingUpdate=nil;agents=[];tasks=[];tasksPaused=false;tasksReady=false;error=nil;hasLocalCopy=false;serviceAvailable=false;revision=0;busy=false;loading=true
   if preservePrevious,let previousOwner,let previousLease {
    try? await disk.save(owner:previousOwner,draft:previousDraft,baseline:previousBaseline,revision:previousRevision,agentID:previousID,session:previousLease)
   }
@@ -64,7 +66,15 @@ import Observation
   handedToReload=true
   await reload()
  }
- func deactivate(){active=false;generation=UUID();client=nil;owner=nil;document = .empty;baseline = .empty;incoming=nil;runtime=nil;pendingUpdate=nil;agents=[];tasks=[];busy=false;loading=false;error=nil;hasLocalCopy=false;serviceAvailable=false}
+ // A review sheet is read-only with respect to the Agent settings draft.
+ // Opening it must not take the disk lease from a settings editor.
+ func openTaskReview(owner:WorkspaceIdentity?,client:ServiceClient?)async {
+  deactivate()
+  lease=nil
+  self.owner=owner;self.client=client;active=owner != nil && client != nil
+  await reload()
+ }
+ func deactivate(){active=false;generation=UUID();client=nil;owner=nil;document = .empty;baseline = .empty;incoming=nil;runtime=nil;pendingUpdate=nil;agents=[];tasks=[];tasksPaused=false;tasksReady=false;busy=false;loading=false;error=nil;hasLocalCopy=false;serviceAvailable=false}
  private func current(_ stamp:UUID)->Bool {active && generation==stamp && !Task.isCancelled}
  private func keepDraft()async {
   guard let owner,let lease else{return}
@@ -115,9 +125,9 @@ import Observation
      agents.append(contentsOf:acknowledged.filter{saved in !list.contains{$0.id==saved.id}})
     }
     let taskStamp=taskRevision
-    let taskList=response.runtime?.location == "mac" ? [] : try await client.agentTasks(agentID:id)
+    let taskList=response.runtime?.location == "mac" ? AgentTasksResponse(tasks:[]) : try await client.agentTaskList(agentID:id)
     guard current(stamp),reloadRequest==request else{return}
-    if taskRevision==taskStamp{tasks=taskList}
+    if taskRevision==taskStamp{tasks=taskList.all;tasksPaused=taskList.paused==true;tasksReady=true}
    }catch {
     if current(stamp),reloadRequest==request{self.error="This space is open. The Agent list or activity couldn’t refresh. Try again."}
    }
@@ -179,6 +189,15 @@ import Observation
    tasks.removeAll{$0.id==saved.id};tasks.insert(saved,at:0);error=nil;return true
   }catch{if current(stamp){self.error=error.localizedDescription};return false}
  }
+ func removeTask(_ id:String)async->Bool {
+  guard active,!busy,let client,tasks.contains(where:{$0.id==id}) else{return false}
+  let stamp=generation;busy=true;defer{if current(stamp){busy=false}}
+  do {
+   try await client.removeAgentTask(id,agentID:agentID)
+   guard current(stamp)else{return false}
+   taskRevision+=1;tasks.removeAll{$0.id==id};error=nil;return true
+  }catch{if current(stamp){self.error=error.localizedDescription};return false}
+ }
  func history(_ id:String)async throws->[AgentTaskOccurrence] {
   guard active,let client else{throw CancellationError()}
   let stamp=generation
@@ -189,7 +208,7 @@ import Observation
  func runTask(_ id:String,key:String)async->ServiceRun? {
   guard active,!busy,let client else{return nil};let stamp=generation,agent=agentID
   busy=true;defer{if current(stamp){busy=false}}
-  do{let run=try await client.runAgentTask(id,key:key,agentID:agent);guard current(stamp)else{return nil};await reload();return current(stamp) ? run:nil}
+  do{let run=try await client.runAgentTask(id,key:key,agentID:agent,expectedVersion:tasks.first{$0.id==id && $0.rrule != nil}?.version);guard current(stamp)else{return nil};await reload();return current(stamp) ? run:nil}
   catch{if current(stamp){self.error=error.localizedDescription};return nil}
  }
  func cancelRun(_ id:String)async {

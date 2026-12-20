@@ -1,3 +1,4 @@
+import {mountPermissions} from './saved-permissions.mjs';
 import {editProfile,readProfile,profileValue} from './account-profile.mjs';
 import {settingText,presentation,saveLanguage} from './interface-language.mjs';
 import {validatePrivacy} from './account-privacy.mjs';
@@ -180,7 +181,14 @@ export function createAccountSettings({ accountEmail,onProfileChange,root, reque
         closeButton.setAttribute('aria-label',t('settings.closeWindow'));
       }
     }
+    const saved=sameSection&&root.querySelector('[data-saved-permissions]');
     root.innerHTML=accountSettingsMarkup({profile,accountEmail:localEmail(),previousLanguage,hasPluginsPage:!!onPlugins,hasKeyboardShortcuts,captureState:capturePreferences?{value:capturePreferences.read(),options:capturePreferences.choices(),error:captureError}:null,libraryAvailable:libraryAvailable(),libraryState,developerAvailable:developerAvailable(),developerState:{available:developerAvailable(),knowledgeAvailable:knowledgeCredentialAvailable(),agentRoomAvailable:agentRoomCredentialAvailable(),tokens:developerTokens,loading:developerLoading,pending:developerPending,issued:!!developerSecret,confirming:developerConfirmation,cliDevice:cliDeviceAvailable()?{review,pending,message:cliMessage,error,approved}:null},section,user,session,config,onboarding,busy,message,messageKind,canLink:canLink(),embedded,hasSignOut:typeof onSignOut==='function',device,passwordOpen,guideOpen,hasDeviceTools:typeof onDeviceTools==='function',identity,loading,loadError,guideReady,devicesState:{data:devices,loading:devicesLoading,error:devicesError,confirmation,busy},privacyState:{data:privacy,draft:privacyDraft,loading:privacyLoading,error:privacyError,busy,dirty:privacyDirty(),reviewRequired:privacyReviewRequired},deletionState:deleteOpen?{busy,error:deleteError}:null});
+    const permissions=root.querySelector('[data-saved-permissions]');
+    if(permissions){
+      const owner=revision;
+      if(saved)permissions.replaceWith(saved);
+      else void mountPermissions(permissions,(path,opts)=>call(path,opts,owner),t);
+    }
     const nameField=root.querySelector('#as-developer-name');
     if(grantName&&nameField)nameField.value=grantName;
     const credentialField=root.querySelector('[data-developer-token]');
@@ -194,7 +202,7 @@ export function createAccountSettings({ accountEmail,onProfileChange,root, reque
     const navigation=root.querySelector('.as-nav'),selected=root.querySelector('#as-nav-'+section);
     navigationObserver?.disconnect();
     if(navigation&&selected){if(navScroll)navigation.scrollTo(navScroll);else revealCategory();let width=navigation.clientWidth,height=navigation.clientHeight;navigationObserver=new ResizeObserver(()=>{if(width!==navigation.clientWidth||height!==navigation.clientHeight){width=navigation.clientWidth;height=navigation.clientHeight;revealCategory();}});navigationObserver.observe(navigation);}
-    bind('[data-settings-section]','click',(_,node)=>{const next=node.dataset.settingsSection;if(busy||!settingsSections(device,libraryAvailable(),developerAvailable(),!!capturePreferences).some(([id])=>id===next))return;if(next!==section){clearDeveloperSecret();clearCliDevice();}section=next;passwordOpen=false;guideOpen=false;confirmation=null;developerConfirmation=null;deleteOpen=false;deleteError='';message='';render();root.querySelector('#as-nav-'+section)?.focus({preventScroll:true});if(section==='devices')void loadDevices();if(section==='privacy')void loadPrivacy();if(section==='library')void loadLibrary();if(section==='developer')void loadDeveloperTokens();});
+    bind('[data-settings-section]','click',(_,node)=>{const next=node.dataset.settingsSection;if(busy||!settingsSections(device,libraryAvailable(),developerAvailable(),!!capturePreferences,config?.capabilities?.action_permissions===true).some(([id])=>id===next))return;if(next!==section){clearDeveloperSecret();clearCliDevice();}section=next;passwordOpen=false;guideOpen=false;confirmation=null;developerConfirmation=null;deleteOpen=false;deleteError='';message='';render();root.querySelector('#as-nav-'+section)?.focus({preventScroll:true});if(section==='devices')void loadDevices();if(section==='privacy')void loadPrivacy();if(section==='library')void loadLibrary();if(section==='developer')void loadDeveloperTokens();});
     if(hasKeyboardShortcuts)bind('[data-keyboard-settings]','click',()=>window.dispatchEvent(new Event('tormie-open-keyboard-shortcuts')));
     bind('[data-capture-default]','change',(_,node)=>{
       const value=node.value;
@@ -572,7 +580,7 @@ export function createAccountSettings({ accountEmail,onProfileChange,root, reque
     }
     const configuration=read('/config','Sign-in configuration',()=>call('/config',{},token),value=>{
       config=value;
-      if(section==='library'&&!libraryAvailable()||section==='developer'&&!developerAvailable())section='account';
+      if(section==='library'&&!libraryAvailable()||section==='developer'&&!developerAvailable()||section==='permissions'&&!config.capabilities?.action_permissions)section='account';
       if(section==='library'&&libraryState.enabled===null&&!libraryState.loading)void loadLibrary();
       if(section==='developer'&&developerTokens===null)void loadDeveloperTokens();
     });
@@ -614,7 +622,7 @@ export function createAccountSettings({ accountEmail,onProfileChange,root, reque
     }
     if(busy)return;
     const next=detail.section||section;
-    const selected=settingsSections(deviceSettings,libraryAvailable()||next==='library',source==='web'&&(developerAvailable()||next==='developer'),!!capturePreferences).some(([id])=>id===next)?next:'account';
+    const selected=settingsSections(deviceSettings,libraryAvailable()||next==='library',source==='web'&&(developerAvailable()||next==='developer'),!!capturePreferences,config?.capabilities?.action_permissions===true).some(([id])=>id===next)?next:'account';
     const sectionChanged=selected!==section;
     if(sectionChanged){clearSecrets();passwordOpen=false;guideOpen=false;confirmation=null;deleteOpen=false;developerConfirmation=null;clearDeveloperSecret();clearCliDevice();section=selected;message='';}
     const token=revision;

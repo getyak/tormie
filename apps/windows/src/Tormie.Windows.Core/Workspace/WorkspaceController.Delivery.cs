@@ -29,7 +29,9 @@ public sealed partial class WorkspaceController
         IReadOnlyList<string> StagedAssetIds,
         string Source,
         string? Timezone,
-        string? CaptureContextJson);
+        string? CaptureContextJson,
+        string? VoiceLocalId = null,
+        bool TranscriptEdited = false);
 
     private sealed record NoteUpdatePayload(
         string RecordId,
@@ -98,16 +100,19 @@ public sealed partial class WorkspaceController
             assetOperationIds.Add(uploadId);
         }
 
+        var clip = draft.Assets.SingleOrDefault(a => a.Voice != null);
+        var final = clip?.Voice?.FinalText;
+        var kind = clip == null ? "text" : draft.Assets.Count == 1 ? "audio" : "file";
         var createPayload = new NoteCreatePayload(
             localId,
             draft.Text,
-            "text",
+            kind,
             capturedAt,
             Array.Empty<string>(),
             draft.Assets.Select(asset => asset.LocalId).ToArray(),
             "windows",
             TimeZoneInfo.Local.Id,
-            null);
+            null, final != null ? clip!.LocalId : null, final != null && draft.Text != final);
 
         var create = new OutboxOperation(
             Guid.NewGuid().ToString(),
@@ -124,6 +129,12 @@ public sealed partial class WorkspaceController
             now,
             now);
         operations.Add(create);
+        if (clip?.Voice?.TranscribeOnSave == true && final == null && string.IsNullOrWhiteSpace(draft.Text))
+        {
+            operations.Add(new OutboxOperation(Guid.NewGuid().ToString(), OutboxKind.VoiceTranscription,
+                "voice.transcribe:" + localId, SerializePayload(clip.LocalId), localId, 1, OutboxState.Pending,
+                0, null, null, assetOperationIds.Append(create.Id).ToArray(), now, now));
+        }
 
         // One transaction: the local original, its pending operation and the
         // asset obligations become durable together, before the UI is told "saved".
@@ -133,7 +144,7 @@ public sealed partial class WorkspaceController
             await store.SaveLocalNoteAsync(new LocalNoteRow(
                 localId,
                 draft.Text,
-                "text",
+                kind,
                 capturedAt,
                 now,
                 1,
@@ -671,6 +682,15 @@ public sealed partial class WorkspaceController
                 return "{\"asset\":{\"id\":\"" + asset.Id + "\",\"sha256\":\"" + asset.Sha256 + "\"}}";
             }
 
+            case OutboxKind.VoiceTranscription:
+            {
+                var localId = DeserializePayload<string>(operation.PayloadJson);
+                var assetId = await store.GetUploadedAssetIdAsync(localId, ct).ConfigureAwait(false);
+                if (assetId == null || operation.RecordId == null || api is not TormieApiClient service)
+                    throw new ApiException(409, "voice_unavailable", "Check the saved recording before transcribing.", false, null);
+                await service.RequestVoiceAsync(operation.RecordId, assetId, operation.StableKey, ct).ConfigureAwait(false);
+                return "{}";
+            }
             case OutboxKind.NoteCreate:
             {
                 var payload = DeserializePayload<NoteCreatePayload>(operation.PayloadJson);
@@ -680,6 +700,10 @@ public sealed partial class WorkspaceController
                     var uploaded = await store.GetUploadedAssetIdAsync(localId, ct).ConfigureAwait(false);
                     if (!string.IsNullOrEmpty(uploaded)) assetIds.Add(uploaded);
                 }
+                var transcriptId = payload.VoiceLocalId == null ? null :
+                    await store.GetUploadedAssetIdAsync(payload.VoiceLocalId, ct).ConfigureAwait(false);
+                if (payload.Kind is "audio" or "file" && assetIds.Count != payload.StagedAssetIds.Count)
+                    throw new ApiException(409, "voice_asset_missing", "The recorded original was not confirmed.", false, null);
                 var (record, feedback) = await api.CreateNoteAsync(new NoteCreateInput(
                     payload.LocalId,
                     payload.Text,
@@ -689,7 +713,7 @@ public sealed partial class WorkspaceController
                     assetIds,
                     payload.Source,
                     payload.Timezone,
-                    payload.CaptureContextJson), operation.StableKey, ct).ConfigureAwait(false);
+                    payload.CaptureContextJson, transcriptId, payload.TranscriptEdited), operation.StableKey, ct).ConfigureAwait(false);
                 await store.ForceUpsertNotesAsync(new[] { record }, ct).ConfigureAwait(false);
                 return "{\"record\":" + JsonSerializer.Serialize(new { id = record.Id, version = record.Version, captured_at = record.CapturedAt, feedback }) + "}";
             }

@@ -42,7 +42,7 @@ test('explicit note feedback selects an owned account Agent without fabricating 
  app.store.db.prepare("UPDATE runs SET status='failed',error=? WHERE id=?").run(JSON.stringify({retryable:true,code:'provider_timeout'}),response.run.id);const retry=await request(path,'POST',{expected_version:1,retry_run_id:response.run.id},token,'desktop-selected-retry');assert.equal(retry.status,202);assert.equal(retry.run.agent_id,agent.id);assert.equal(retry.run.agent_name,agent.name);
 });
 
-test('card sends atomically reuse the exact version, workspace reads are passive, receipts and archive are owned',async t=>{
+test('card sends atomically reuse the discussion across edits, workspace reads are passive, receipts and archive are owned',async t=>{
  const {app,owner,peer,token,request}=await fixture(t);
  assert.equal((await request('/config')).capabilities.conversation_contexts,true);
  const count=()=>app.store.db.prepare('SELECT count(*) n FROM conversations').get().n;
@@ -62,7 +62,7 @@ test('card sends atomically reuse the exact version, workspace reads are passive
  assert.equal((await send({...payload,conversation_id:primary.id})).status,400);
  assert.notEqual((await send({...payload,card_context:{record_id:second.id,version:1}})).conversation.id,a.conversation.id);
  app.store.updateRecord(owner,first.id,{expected_version:1,text:'Revised synthetic first'},'edit');
- assert.notEqual((await send({...payload,card_context:{record_id:first.id,version:2}})).conversation.id,a.conversation.id);
+ assert.equal((await send({...payload,card_context:{record_id:first.id,version:2}})).conversation.id,a.conversation.id);
  const page=await request('/conversations?view=workspace&limit=1');assert.equal(page.primary_conversation_id,primary.id);assert.equal(page.conversations.length,1);assert.ok(page.next_cursor);
  assert.notEqual((await request('/conversations?view=workspace&limit=1&cursor='+page.next_cursor)).conversations[0].id,page.conversations[0].id);
  const path='/conversations/'+a.conversation.id;
@@ -70,7 +70,7 @@ test('card sends atomically reuse the exact version, workspace reads are passive
  assert.equal((await request(path,'PATCH',{archived:true})).status,200);
  assert.equal((await request('/conversations?view=workspace&archived=true')).conversations[0].id,a.conversation.id);
  assert.equal((await request('/conversations/'+primary.id,'PATCH',{archived:true})).status,409);
- assert.equal((await request('/messages?conversation_id='+a.conversation.id)).conversation.anchor.version,1);
+ assert.equal((await request('/messages?conversation_id='+a.conversation.id)).conversation.anchor.version,2);
  const work='/record-work?record_ids='+first.id;
  assert.ok(Array.isArray((await request(work)).work));
  assert.equal((await request('/record-work?record_ids='+Array(51).fill(first.id).join(','))).status,400);
@@ -202,16 +202,17 @@ test('visible card recovers hidden active and failed feedback for its exact vers
  const card=async version=>(await request('/messages','POST',{text:'Discuss',card_context:{record_id:original.id,version},request_ai:false})).conversation;
  const first=await card(1);
  const feedback=(agent_id='tormie')=>app.runs.insert(owner,{kind:'feedback',agent_id,record_id:original.id});
- const failed=feedback(),running=feedback();
+ feedback();const running=feedback();
  app.store.db.prepare("UPDATE runs SET status='running' WHERE id=?").run(running.id);
  feedback(app.agents.create(owner,{name:'Other'},'other').id);
  app.store.updateRecord(owner,original.id,{expected_version:1,text:'Synthetic two'},'revision');
  const second=await card(2),later=feedback();
- for(const [conversation,ids] of [[first,[running.id,failed.id]],[second,[later.id]]]){
-  const page=await request('/messages?conversation_id='+conversation.id);
-  assert.deepEqual(page.work.map(w=>w.run_id),ids);
-  assert.ok(page.work.every(w=>w.conversation_id!==conversation.id));
- }
+ assert.equal(second.id,first.id);
+ const page=await request('/messages?conversation_id='+second.id);
+ assert.deepEqual(page.work.map(w=>w.run_id),[later.id]);
+ assert.ok(page.work.every(w=>w.conversation_id!==second.id));
+ const all=await request('/record-work?record_ids='+original.id);
+ assert.ok(all.work.some(w=>w.run_id===running.id));
 });
 
 test('work rows preserve recovery state and redact preview text according to its originating evidence',async t=>{
@@ -446,32 +447,66 @@ test('legacy daily failure retry completes in hidden source context without chan
  assert.deepEqual((await request('/conversations?view=workspace')).conversations.map(row=>row.id),[primary.id]);
 });
 
-test('focused card lookup offers an explicit version choice and repeated branches leave the default intact',async t=>{
+test('focused card lookup follows edits and preserves each turn’s original evidence',async t=>{
  const {app,owner,request}=await fixture(t);
  const record=app.store.createRecord(owner,{text:'Synthetic first version'},'focus-note');
  const ref={record_id:record.id,version:1,coordinate:'original_text'};
  const send=(card_context,text='Discuss this')=>request('/messages','POST',{card_context,text,request_ai:false});
  const first=await send(ref);
  const [branch,reopened]=await Promise.all([send({...ref,force_new_conversation:true}),send(ref)]);
- assert.equal(branch.status,201);
- assert.notEqual(branch.conversation.id,first.conversation.id);
+ assert.equal(branch.status,409);
+ assert.equal(branch.error.code,'card_context_changed');
  assert.equal(reopened.conversation.id,first.conversation.id);
- assert.equal(branch.discussion_resolution,'created');
  assert.equal(reopened.discussion_resolution,'reused');
  app.store.updateRecord(owner,record.id,{expected_version:1,text:'Synthetic second version'},'focus-edit');
  const next={...ref,version:2};
  const lookup=await request('/conversations/card-context?'+new URLSearchParams(next));
- assert.equal(lookup.discussion_status,'version_choice_required');
- assert.equal(lookup.alternate.conversation.id,first.conversation.id);
- assert.equal(lookup.alternate.anchor.version,1);
- assert.equal(lookup.alternate.message_count,2);
- assert.equal((await send({...next,require_version_choice:true})).error.code,'card_version_choice_required');
- const pinned=await request('/conversations/'+first.conversation.id+'/context','PATCH',{expected_revision:1,sources:[next]});
- assert.equal(pinned.context.anchor.version,1);
- assert.equal(pinned.context.sources[0].version,2);
- const latest=await send({...next,force_new_conversation:true,require_version_choice:true});
- assert.equal(latest.conversation.anchor.version,2);
- assert.equal((await send(next)).conversation.id,latest.conversation.id);
+ assert.equal(lookup.discussion_status,'same_version');
+ assert.equal(lookup.conversation.id,first.conversation.id);
+ assert.equal(lookup.context.anchor.version,2);
+ assert.equal(lookup.message_count,2);
+ assert.equal(lookup.alternate,null);
+ assert.equal((await send(ref)).error.code,'card_context_changed');
+ assert.equal((await send({...ref,space_version:0})).error.code,'card_context_changed');
+ assert.equal((await request('/conversations/card-context?'+new URLSearchParams({...ref,space_version:0}))).conversation.id,first.conversation.id);
+ const stale=await request('/messages','POST',{conversation_id:first.conversation.id,text:'Stale',context_revision:1,request_ai:false});
+ assert.equal(stale.error.code,'context_revision_conflict');
+ const latest=await send({...next,require_version_choice:true});
+ assert.equal(latest.conversation.id,first.conversation.id);
+ assert.equal(latest.message.sources[0].quote,'Synthetic second version');
+ const history=await request('/messages?conversation_id='+first.conversation.id);
+ assert.deepEqual(history.messages.map(m=>m.sources[0].version),[1,1,2]);
+ assert.equal(history.messages[0].sources[0].quote,'Synthetic first version');
+});
+
+test('upgrade retires redundant version slots, keeping human history and old IDs recoverable',async t=>{
+ const {app,owner,request}=await fixture(t);
+ const {db}=app.store,contexts=app.agents.contexts;
+ const record=app.store.createRecord(owner,{text:'Synthetic first revision'},'upgrade');
+ const ref={record_id:record.id,version:1};
+ const first=await request('/messages','POST',{text:'Keep my question',card_context:ref,request_ai:false});
+ app.store.updateRecord(owner,record.id,{expected_version:1,text:'Second revision'},'upgrade-v2');
+ // Recreate the old service's per-version slots before running the real migration.
+ db.exec('DROP INDEX context_card_identity; DROP INDEX context_preferred_card');
+ db.prepare("UPDATE conversation_contexts SET version=1,is_preferred=1 WHERE conversation_id=?").run(first.conversation.id);
+ // The same settings were also used on v2 before its default settings changed.
+ const previous=contexts.create(owner,'tormie','card','Prior settings',{...ref,version:2,coordinate:'original_text'},[],app.agents.readSpace(owner));
+ db.prepare("UPDATE conversation_contexts SET is_default=0 WHERE conversation_id=?").run(previous.id);
+ const old=contexts.create(owner,'tormie','card','Note discussion',{...ref,version:2,coordinate:'original_text'},[]);
+ const answer=app.store.insertMessage(owner,{conversation_id:old.id,text:'Earlier automatic response',sources:[{...ref,version:2}]},'assistant');
+ db.prepare("UPDATE conversation_contexts SET is_preferred=1 WHERE conversation_id=?").run(old.id);
+ contexts.installCardIdentity();
+ const latest=contexts.lookupCard(owner,'tormie',{...ref,version:2,reuse_across_agents:true}).conversation;
+ assert.equal(latest.id,first.conversation.id);
+ assert.equal(latest.anchor.version,2);
+ assert.ok(contexts.get(owner,old.id).archived_at);
+ assert.ok(contexts.get(owner,previous.id).archived_at);
+ assert.equal(app.store.listMessages(owner,{conversation_id:old.id}).messages[0].id,answer.id);
+ assert.equal(app.store.listMessages(owner,{conversation_id:latest.id}).messages[0].sources[0].version,1);
+ assert.deepEqual(contexts.workspace(owner,{directory_scope:'notes'}).conversations.map(row=>row.id),[latest.id]);
+ contexts.installCardIdentity();
+ assert.deepEqual(contexts.get(owner,latest.id),latest);
+ assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[]);
 });
 
 test('implicit sends with multiple exact references keep the account primary after changing responder',async t=>{
@@ -557,7 +592,7 @@ test('shared card routing keeps one exact discussion when an owned responder cha
  const defaults=await request('/conversations/card-context?'+new URLSearchParams({...ref,agent_id:agent.id}));
  assert.equal(defaults.conversation.id,fromDefault.conversation.id);
  const separate=await send(agent.id,'Separate thread',{...ref,force_new_conversation:true});
- assert.notEqual(separate.conversation.id,fromDefault.conversation.id);
+ assert.equal(separate.status,409);
  assert.equal((await send(agent.id,'Continue shared')).conversation.id,fromDefault.conversation.id);
  assert.equal(app.store.listMessages(owner,{conversation_id:fromDefault.conversation.id}).messages.length,3);
 });

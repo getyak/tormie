@@ -33,6 +33,12 @@ import Foundation
     check(leap.boundaries.count == 30 && leap.day(28).end == RecordTimestamp.date("2024-03-01T00:00:00Z"),
       "Leap February includes the first instant of March as its exclusive bound")
     let month = NoteMonth(containing: RecordTimestamp.date("2026-10-30T00:00:00Z")!, timeZone: utc)
+    check(month.week(containing: month.start) == -3..<4 &&
+      month.gridDay(-3).start == RecordTimestamp.date("2026-09-28T00:00:00Z")! &&
+      month.gridDay(31).start == month.day(30).end,
+      "Preview dates cross month edges without shifting the weekday columns")
+    check(march.weekCount == 6 && march.gridDay(-1).end == march.start &&
+      fall.gridDay(0).duration == 25 * 3600, "Grid days share the local filter boundaries")
     let counts = try await client.monthCounts(boundaries: month.boundaries, owner: owner)
     check(counts.count == 31 && counts[29] == 65, "Monthly counts include saved notes beyond the loaded feed")
     do {
@@ -48,6 +54,68 @@ import Foundation
     check(scope.total == 0 && scope.snapshot.isEmpty && scope.selectedTag == "#Work", "Day excludes the next midnight and intersects the tag")
     await scope.selectDay(nil)
     check(scope.selectedTag == "#Work" && scope.total == 65, "Clearing just the day preserves the tag")
+    await scope.toggleDay(month.day(29))
+    scope.query = "Synthetic"
+    await scope.clearTag()
+    check(scope.selectedDay == month.day(29) && scope.selectedTag == nil && scope.query == "Synthetic"
+      && !scope.cachedOnly, "Clearing just the tag keeps the day and scoped search")
+    await scope.toggleTag("Work")
+    await scope.toggleTag("#Work")
+    check(scope.selectedTag == nil && scope.selectedDay == month.day(29), "Tapping the same normalized tag removes only it")
+    await scope.toggleDay(month.day(29))
+    check(!scope.isActive && scope.query.isEmpty && scope.snapshot.isEmpty, "Tapping the same day returns to the regular feed")
+    await scope.toggleTag("#Work")
+    await scope.toggleTag("#Work")
+    check(!scope.isActive, "A repeated standalone tag clears the filter")
+    await scope.toggleDay(month.day(29))
+    let slowIntersect = Task { await scope.toggleTag("#Slow") }
+    try await Task.sleep(for: .milliseconds(30))
+    await scope.clearTag()
+    await slowIntersect.value
+    check(scope.selectedDay == month.day(29) && scope.selectedTag == nil && scope.total == 65,
+      "A late tag response cannot replace the retained date after clearing just the tag")
+    await scope.toggleTag("#Work")
+    await scope.toggleDay(month.day(28))
+    check(scope.selectedTag == "#Work" && scope.selectedDay == month.day(28) && scope.total == 0,
+      "Tapping another day keeps the tag and can intentionally show an empty day")
+    scope.query = "needle"
+    scope.clear()
+    check(!scope.isActive && scope.query.isEmpty && scope.nextCursor == nil && scope.total == nil,
+      "All notes clears both filters, their search and pagination")
+    await scope.selectDay(month.day(29))
+    await scope.select("#Work")
+    await scope.setKind(.text)
+    await scope.setOldestFirst(true)
+    check(scope.filterCount == 3 && scope.snapshot.count == 30 && scope.oldestFirst &&
+      scope.snapshot.rows.first?.capturedDate == month.day(29).start && scope.total == nil,
+      "Oldest starts at the server's first capture, with date, tag and type combined")
+    await loadRemainingPages()
+    let dates = scope.snapshot.rows.compactMap(\.capturedDate)
+    check(dates.count == 65 && dates == dates.sorted() && scope.total == 65,
+      "Oldest-first cursors append later pages in global order")
+    await scope.setKind(.audio)
+    check(!scope.cachedOnly && scope.snapshot.isEmpty && scope.total == 0 && scope.nextCursor == nil,
+      "A sparse media filter searches beyond page one and reports only confirmed matches")
+    await scope.clearFilters()
+    check(scope.oldestFirst && scope.filterCount == 0 && scope.snapshot.rows.first?.capturedDate == month.day(29).start,
+      "Clearing filters preserves oldest-first browsing")
+    await scope.setOldestFirst(false)
+    check(!scope.isActive && scope.scopeKey.isEmpty, "Default sort restores the regular feed")
+    await scope.select("#Sparse")
+    await scope.setKind(.audio)
+    check(scope.total == nil && scope.snapshot.isEmpty && scope.nextCursor == "3",
+      "A continuation stays available after a run of nonmatching pages")
+    await scope.loadMore()
+    check(scope.total == 1 && scope.snapshot.rows.first?.id == "sparse-3" && scope.nextCursor == nil,
+      "A later voice note is reachable without carrying unrelated rows forward")
+    await scope.setOldestFirst(true)
+    check(scope.cachedOnly && scope.total == nil, "An unconfirmed sort cannot claim global coverage")
+    scope.clear()
+    let slowFilter = Task { await scope.select("#Slow") }
+    try await Task.sleep(for: .milliseconds(30))
+    await scope.setKind(.video)
+    await slowFilter.value
+    check(scope.snapshot.isEmpty && scope.kind == .video && !scope.loading, "Late responses cannot undo a type change")
     scope.clear()
     let unrelated = ServiceRecord(id: "cached-sibling", text: "Synthetic unrelated #Workbook", kind: "text",
       capturedAt: "2026-10-30T01:00:00Z", version: 1, tags: ["#Workbook"])
@@ -121,6 +189,18 @@ import Foundation
     check(scope.total == 1 && scope.snapshot.count == 1, "Another account sees only its own matching originals")
     scope.bind(owner: owner, client: nil)
     var cached = unrelated; cached.id = "cached-work"; cached.text = "Synthetic offline needle #Work/Project"; cached.tags = ["#Work/Project"]
+    var media = cached
+    media.id = "mixed-note"
+    media.assets = [ServiceAsset(id: "clip", mimeType: "audio/mp4"), ServiceAsset(id: "image", mimeType: "image/jpeg")]
+    await scope.updateCache([unrelated, cached, media])
+    await scope.select("#Work")
+    await scope.setKind(.audio)
+    check(scope.snapshot.rows.map(\.id) == [media.id] && scope.cachedOnly, "Mixed notes are visible under Voice offline")
+    await scope.setKind(.photo)
+    check(scope.snapshot.rows.map(\.id) == [media.id], "Mixed notes also appear under Photos")
+    await scope.setKind(.text)
+    check(scope.snapshot.rows.map(\.id) == [cached.id], "Text excludes captions with attachments")
+    scope.clear()
     await scope.updateCache([unrelated, cached])
     await scope.selectDay(month.day(29))
     check(scope.cachedOnly && scope.snapshot.count == 2 && scope.total == nil, "Disconnected day shows cached matches without claiming totals")

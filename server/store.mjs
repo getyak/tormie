@@ -349,8 +349,8 @@ export class Store {
     const value = this.validateRecord(input);
     delete value.meta.text_restoration;
     delete value.meta.note_edit;
-    if (Object.hasOwn(value.meta.transcript || {}, 'cues')) {
-      const { cues, ...transcript } = value.meta.transcript;
+    if (Object.hasOwn(value.meta.transcript || {}, 'cues') || Object.hasOwn(value.meta.transcript || {}, 'review')) {
+      const { cues, review, ...transcript } = value.meta.transcript;
       value.meta.transcript = transcript;
     }
     if (value.meta.transcripts && typeof value.meta.transcripts === 'object' && !Array.isArray(value.meta.transcripts)) {
@@ -388,7 +388,8 @@ export class Store {
     this.indexTags(record);
     const snapshot = contentSnapshot(record);
     this.db.prepare('INSERT INTO revisions VALUES(?,?,?,?,?)').run(id, user, version, json(snapshot), sha(json(snapshot)));
-    if (refreshLibrary && !this.proactive?.paused(user)) this.library?.onRecordEdited(user, record);
+    if (refreshLibrary) this.library?.onRecordEdited(user, record);
+    if (version > 1) this.recordRevised(user, record);
     this.event(user, 'record', id, record); return record;
   }
   createRecord(user, input, key, { organizePanel = false, interactive = false } = {}) {
@@ -398,7 +399,6 @@ export class Store {
         this.taskInbox?.capture(user,record,input.task_capture);
         this.proactive?.capture(user,record,input.task_capture);
       }
-      if (interactive && !this.proactive?.paused(user)) this.library?.collections?.track(user,record);
       if (organizePanel && !this.proactive?.paused(user)) this.panels?.enqueue(user, record);
       return record;
     });
@@ -652,14 +652,16 @@ export class Store {
       search_stage:'spelling',next_search_stage:hasMore ? 'spelling' : null,
       ...(notesRevision ? { notes_revision:notesRevision } : {}) };
   }
-  updateRecord(user, id, input, key, {interactive=false}={}) {
-    return this.receipt(user, 'records:edit:' + id, key, input, () => {
-      const record=this.updateRecordInTransaction(user,id,input);
-      if(interactive)this.proactive?.capture(user,record);
-      return record;
-    });
+  recordRevised(user, record, {voiceCompletion=false}={}) {
+    this.cardContexts?.advanceCard(user,record);
+    if (voiceCompletion) this.proactive?.completeVoice(user,record);
+    else this.proactive?.cancelVoice(user,record.id);
+    this.proactive?.revised(user,record);
   }
-  updateRecordInTransaction(user, id, input) {
+  updateRecord(user, id, input, key) {
+    return this.receipt(user, 'records:edit:' + id, key, input, () => this.updateRecordInTransaction(user,id,input));
+  }
+  updateRecordInTransaction(user, id, input, reviewedVoice = null) {
     if (!this.db.isTransaction) throw new Error('Record updates require an active transaction.');
     const record = this.getCurrentRecord(user, id);
     if (input.expected_version !== record.version) fail(409, 'version_conflict', 'This original has a newer version. Review it before saving.');
@@ -761,8 +763,55 @@ export class Store {
       meta.transcript = { ...record.meta.transcript, text: input.transcript_text, edited: true };
       if (bodyDerived) value.text = input.transcript_text;
       meta.text_sha256 = sha(value.text);
-    } else if (Object.hasOwn(input, 'text') && bodyDerived && record.meta.transcript?.derived) {
+    } else if (Object.hasOwn(input, 'text') && value.text !== record.text && bodyDerived && record.meta.transcript?.derived) {
       meta.transcript = { ...record.meta.transcript, text: value.text, edited: true };
+    }
+    if (Object.hasOwn(input, 'voice_correction_asset_id')) {
+      const source = input.voice_correction_asset_id;
+      const audio = record.assets.filter(asset => asset.mime_type?.startsWith('audio/'));
+      if (!Object.hasOwn(input, 'text') || record.text || record.meta.transcript || audio.length !== 1 ||
+          !uuid(source) || audio[0].id !== source || !assets.some(a => a.id === source))
+        fail(409, 'voice_source_changed', 'Review the saved recording before correcting its text.');
+      meta.text_layer = 'derived_transcript';
+      meta.transcript = {text:value.text, derived:true, edited:true, provider:'user-edited', original_asset_id:source};
+    }
+    if (Object.hasOwn(input, 'append_transcripts')) {
+      // Bind each new transcript to an audio original admitted by this edit.
+      const additions = input.append_transcripts;
+      const invalid = () => fail(400, 'invalid_transcripts', 'Choose newly attached audio and a transcript for each recording.');
+      if (!Array.isArray(additions) || !additions.length || additions.length > 20 || !input.append_asset_ids) invalid();
+      const prior = meta.transcript;
+      const sources = { ...meta.transcripts };
+      if (prior?.original_asset_id) sources[prior.original_asset_id] = { ...prior, text: prior.text ?? record.text };
+      const ids = new Set(Array.isArray(prior?.original_asset_ids) ? prior.original_asset_ids : (prior?.original_asset_id ? [prior.original_asset_id] : []));
+      const texts = [prior?.text ?? (bodyDerived ? value.text : '')];
+      let edited = !!prior?.edited;
+      for (const entry of additions) {
+        const id = entry?.original_asset_id;
+        if (!uuid(id) || !input.append_asset_ids.includes(id) || ids.has(id) ||
+            record.assets.some(asset => (asset.id || asset) === id) ||
+            !assets.some(asset => asset.id === id && asset.mime_type?.startsWith('audio/')) ||
+            typeof entry.text !== 'string' || !entry.text.trim() || !['doubao','user-edited'].includes(entry.provider)) invalid();
+        ids.add(id);
+        const corrected = entry.edited === true || entry.provider === 'user-edited';
+        edited ||= corrected;
+        sources[id] = { text: entry.text, provider: entry.provider, original_asset_id: id, derived: true, stream: true, ...(corrected ? {edited:true} : {}) };
+        texts.push(entry.text);
+      }
+      meta.transcript = ids.size === 1 && !prior ? sources[[...ids][0]] : {
+        text: texts.filter(Boolean).join('\n\n'), provider: 'multiple', derived: true, original_asset_ids: [...ids], ...(edited ? {edited:true} : {})
+      };
+      if (ids.size > 1) meta.transcripts = sources;
+      if (bodyDerived || !value.text) {
+        value.text = meta.transcript.text;
+        meta.text_layer = 'derived_transcript';
+        meta.text_sha256 = sha(value.text);
+      }
+    }
+    if (reviewedVoice) {
+      meta.transcript = reviewedVoice.transcript;
+      if (reviewedVoice.transcripts) meta.transcripts = reviewedVoice.transcripts;
+      meta.transcription_failed = false;
     }
     if (meta.transcript?.edited && meta.transcript.cues) {
       const { cues, ...correctedTranscript } = meta.transcript;
@@ -829,6 +878,8 @@ export class Store {
   voiceRecord(user, id, expectedVersion) {
     const record = this.getCurrentRecord(user, id);
     if (record.version !== expectedVersion) fail(409, 'version_conflict', 'This recording has a newer version. Open it before transcribing.');
+    if (record.meta.transcript?.edited || String(record.meta.transcript?.provider || '').endsWith('-edited'))
+      fail(409, 'edited_transcript', 'Keep your correction. Request a separate transcription for review.');
     if (record.kind !== 'audio' || !record.assets?.length) fail(422, 'voice_required', 'Choose an original audio recording.');
     if (record.text && record.meta.text_layer !== 'derived_transcript') fail(409, 'original_caption', 'Keep the original written caption. Transcription cannot replace it.');
     return record;
@@ -844,6 +895,7 @@ export class Store {
       this.indexTags(result);
       const snapshot = contentSnapshot(result);
       this.db.prepare('INSERT INTO revisions VALUES(?,?,?,?,?)').run(id, user, result.version, json(snapshot), sha(json(snapshot)));
+      this.recordRevised(user,result,{voiceCompletion:true});
       this.event(user, 'record', id, result);
       return result;
     });

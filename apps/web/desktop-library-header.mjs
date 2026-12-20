@@ -1,10 +1,10 @@
 import { escapeHTML as esc } from './api.mjs';
 import { icon } from './desktop-icons.mjs';
 
-export function libraryHeader({ section, sections, query, options, trash = false }) {
+export function libraryHeader({ section, sections, query, options, film = false, trash = false }) {
   const spaces = section === 'spaces';
   const action = spaces ? 'data-page' : 'data-collection';
-  const create = spaces ? 'Create a space' : 'Add entry';
+  const create = spaces ? 'Create a space' : film ? 'Add film' : 'Add entry';
   const search = 'Search ' + section;
   return `<header class="library-title library-heading${spaces ? ' spaces-heading' : ''}">
     <h1 tabindex="-1">${trash ? 'Trash' : 'Library'}</h1>

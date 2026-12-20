@@ -3,7 +3,7 @@ import {compareRecordOrder} from './record-order.mjs';
 import {noteLocation} from './note-location.mjs';
 import {imagePreviewURL,supportsImagePreview} from './api.mjs';
 import {writingAnchor} from './writing-editor.mjs';
-import {derivedRecordBody,noteCopyLength} from './record-text-layer.mjs';
+import {derivedRecordBody,noteCopyLength,readableNoteText,spokenParagraphs} from './record-text-layer.mjs';
 import {DesktopFeed,desktopScopeKey,isUnfilteredDesktopScope} from './desktop-feed.mjs';
 import {desktopCard,desktopMarkdown,desktopInsightButton,desktopShareButton,standaloneNoteURL,desktopNoteLink} from './desktop-view.mjs';
 import {createCardMenu} from './desktop-card-menu.mjs';
@@ -496,17 +496,29 @@ export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraf
   }
  }
  const editIntents=new Map();
- const inline=createInlineCardEditor({getIdentity:identity,getRecord:record,storage:()=>storage,editMedia:()=>host.editMedia,noteToolsHost:host.editMedia?host:null,liveFormatting:true,sourceToggle:!mac,iconSave:true,multiple:true,icon,escape:esc,onChange:()=>render(),onDiscard:forgetEdit,onSaved:applyEdit,saveRecord:async(id,{text,expectedVersion})=>{
-  const signature=JSON.stringify([id,text,expectedVersion]);if(!editIntents.has(signature))editIntents.set(signature,crypto.randomUUID());
+ const inline=createInlineCardEditor({getIdentity:identity,getRecord:record,storage:()=>storage,editMedia:()=>host.editMedia,noteToolsHost:host.editMedia?host:null,liveFormatting:true,sourceToggle:!mac,iconSave:true,multiple:true,icon,escape:esc,onChange:()=>render(),onDiscard:forgetEdit,onSaved:applyEdit,saveRecord:async(id,{text,expectedVersion,baseline,voiceCorrection})=>{
+  if(expectedVersion===0)return host.correctPendingVoice(id,baseline,text);
+  const signature=JSON.stringify([id,text,expectedVersion,voiceCorrection]);if(!editIntents.has(signature))editIntents.set(signature,crypto.randomUUID());
   if(host.saveLocalEdit){
-   const value=await host.saveLocalEdit(id,{text,expectedVersion,receipt:editIntents.get(signature)});
+   const value=await host.saveLocalEdit(id,{text,expectedVersion,voiceCorrection,receipt:editIntents.get(signature)});
    if(value.record?.id!==id||value.queued&&value.record.pendingEdit?.text!==text)throw Error('The local edit could not be confirmed. Your draft is kept.');
    editIntents.delete(signature);return value.record;
   }
-  const value=await host.request('/records/'+id,{method:'PATCH',body:{text,expected_version:expectedVersion},idempotencyKey:editIntents.get(signature)});
+  const value=await host.request('/records/'+id,{method:'PATCH',body:{text,expected_version:expectedVersion,...(voiceCorrection?{voice_correction_asset_id:voiceCorrection}:{})},idempotencyKey:editIntents.get(signature)});
   if(value.record?.id!==id||value.record.text!==text||value.record.version!==expectedVersion+1)throw Error('The saved version was not confirmed. Your edit is kept.');editIntents.delete(signature);return value.record;
  }});
  function applyEdit(saved){
+  if(saved.version===0){
+   forgetEdit(saved.id);
+   if(!feed.record(saved.id)){
+    localRecords.set(saved.id,saved);
+    outboxRecords.set(saved.id,saved);
+    voicePreviews.delete(saved.id);
+    if(newCapture?.id===saved.id)newCapture=saved;
+   }
+   render();
+   return;
+  }
   const card=list.querySelector('[data-record="'+CSS.escape(saved.id)+'"]');
   const {tag}=feed.summary();
   const leaving=card&&tag&&Array.isArray(saved.tags)&&!saved.tags.some(path=>path===tag||path.startsWith(tag+'/'));
@@ -520,9 +532,12 @@ export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraf
   saveStatus.textContent=leaving?'Edit saved. This note moved outside the current tag.':'';
   void feed.refresh({background:true,afterCurrent:true});
  }
- const voices=createVoiceRecords({request:host.request,getIdentity:host.getIdentity,capabilities:host.capabilities,drafts:host.drafts,loadAudio:host.assetURL,onRecord:saved=>feed.replace(saved)});
+ const voices=createVoiceRecords({request:host.request,getIdentity:host.getIdentity,capabilities:host.capabilities,drafts:host.drafts,loadAudio:host.assetURL,onRecord:saved=>feed.replace(saved),
+  onTranscriptReview:(note,transcriptReview)=>onDiscuss(source(note),{transcriptReview})});
+ const canExplore=note=>host.capabilities?.()?.card_reflection===true && host.capabilities()?.ai!==false &&
+  !note.pendingSync && !note.pendingEdit && (!!note.text?.trim() || (host.capabilities()?.image_tools && note.assets?.some(a=>a.mime_type?.startsWith('image/'))));
  const source=note=>({record_id:note.id,version:note.version,quote:note.text,coordinate:derivedRecordBody(note)?'derived_transcript':'original_text'});
- const menu=createCardMenu({getIdentity:identity,icon,unavailable:(action,note)=>note.pendingSync&&!['pin','share','copy-text','copy-link','export-markdown'].includes(action)?'Finish syncing this original before using this account action.':action==='floating'&&!host.platformActions?.openRecordWindow?'Floating windows require a native window host.':null,onAction:async(action,note,context)=>{
+ const menu=createCardMenu({getIdentity:identity,icon,canFloat:!!host.platformActions?.openRecordWindow,unavailable:(action,note)=>note.pendingSync&&!['pin','share','copy-text','copy-link','export-markdown'].includes(action)?'Finish syncing this original before using this account action.':null,onAction:async(action,note,context)=>{
   if(!current()||!context.isCurrent())return;
   try{
    if(action==='edit')return editAtSelection(note);
@@ -648,31 +663,31 @@ export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraf
    : `<span class="desktop-record-place">${label}</span>`;
  }
  function workMarkup(note){
-  return work.filter(item=>item.record_id===note.id).map(item=>{
-   const name=item.agent_name||(item.agent_id==='tormie'?'Tormie':'Agent');
-   const state=noteWorkStates.get(item.status)||{label:'Status unavailable'};
-   const action=item.status==='complete'?'Read result':'Inspect work';
-   const version=Number(item.version);
-   const earlier=Number.isSafeInteger(version)&&version>0&&version<Number(note.version);
-   const label=[action+' from '+name,state.label,earlier?'Based on version '+version:'',item.scope==='local'?'On this Mac':''].filter(Boolean).join(' · ');
-   const preview=item.text?workPreview(item):'';
-   const previewID='note-work-preview-'+esc(item.run_id);
-   return `<div class="record-work note-work">
-    <button type="button" data-desktop-work="${esc(item.run_id)}" data-work-status="${esc(item.status)}"
-      aria-label="${esc(label)}" title="${esc(label)}" ${preview?`aria-describedby="${previewID}"`:''}>
-     <span class="note-work-avatar" aria-hidden="true">${agentPortrait({id:item.agent_id,kind:item.agent_kind,name},28)}</span>
-     <span class="note-work-content">
-      ${state.attention?`<span class="note-work-attention">${state.label}</span>`:''}
-      ${preview?`<span class="note-work-excerpt" id="${previewID}">${esc(preview)}</span>`:''}
-     </span>
-     <span class="note-work-indicators" aria-hidden="true">
-      ${state.icon?icon(state.icon,14):''}
-      ${earlier?`<span title="Based on version ${version}">${icon('history',14)}</span>`:''}
-      <span class="note-work-arrow">${icon('right',14)}</span>
-     </span>
-    </button>
-   </div>`;
-  }).join('');
+  const item=work.find(item=>item.record_id===note.id);
+  if(!item)return '';
+  const name=item.agent_name||(item.agent_id==='tormie'?'Tormie':'Agent');
+  const state=noteWorkStates.get(item.status)||{label:'Status unavailable'};
+  const action=item.status==='complete'?'Read result':'Inspect work';
+  const version=Number(item.source_version??item.version);
+  const earlier=Number.isSafeInteger(version)&&version>0&&version<Number(note.version);
+  const label=[action+' from '+name,state.label,earlier?'Based on version '+version:'',item.scope==='local'?'On this Mac':''].filter(Boolean).join(' · ');
+  const preview=item.text?workPreview(item):'';
+  const previewID='note-work-preview-'+esc(item.run_id);
+  return `<div class="record-work note-work">
+   <button type="button" data-desktop-work="${esc(item.run_id)}" data-work-status="${esc(item.status)}"
+     aria-label="${esc(label)}" title="${esc(label)}" ${preview?`aria-describedby="${previewID}"`:''}>
+    <span class="note-work-avatar" aria-hidden="true">${agentPortrait({id:item.agent_id,kind:item.agent_kind,name},28)}</span>
+    <span class="note-work-content">
+     ${state.attention?`<span class="note-work-attention">${state.label}</span>`:''}
+     ${preview?`<span class="note-work-excerpt" id="${previewID}">${esc(preview)}</span>`:''}
+    </span>
+    <span class="note-work-indicators" aria-hidden="true">
+     ${state.icon?icon(state.icon,14):''}
+     ${earlier?`<span title="Based on version ${version}">${icon('history',14)}</span>`:''}
+     <span class="note-work-arrow">${icon('right',14)}</span>
+    </span>
+   </button>
+  </div>`;
  }
  function libraryMarkup(note){
   if(host.capabilities?.()?.shared_library!==true||note.pendingSync)return '';
@@ -786,18 +801,20 @@ export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraf
   const syncLabel=note.pendingFailure||pending?.status==='conflict'?'Sync needs attention':'On this device';
   const badges=(pins[note.id]?'<span class="record-pinned" role="img" aria-label="Pinned" title="Pinned">'+icon('pin',13)+'</span>':'')+
    (note.pendingSync||pending?'<span class="record-sync">'+esc(syncLabel)+'</span>':'')+placeMarkup(note);
-  const actions=outbox?'':desktopInsightButton(note.id)+desktopShareButton(note.id)+
+  const pendingEditAction=note.canCorrectVoice&&note.captureVoicePreview&&host.correctPendingVoice?
+   '<button type="button" class="text-button" data-edit-pending-voice>Edit</button>':'';
+  const actions=outbox?pendingEditAction:desktopInsightButton(note.id,{hint:canExplore(note)?t('reflection.open'):undefined})+desktopShareButton(note.id)+
    `<button type="button" class="icon-button" data-desktop-menu="${id}" data-card-menu="${id}" aria-label="Note actions" title="Note actions">${icon('more',16)}</button>`;
   const pendingMedia=note.pendingAttachments?`<p>${note.pendingAttachments} ${note.pendingAttachments===1?'attachment':'attachments'} saved on this device</p>`:'';
-  const attachments=editing?mediaMarkup(note,true):readingMediaMarkup(preview);
+  const attachments=editing?mediaMarkup(note,true)+voiceRecordMarkup(note,{matchLocalOriginals:true}):readingMediaMarkup(preview);
   const photoCopyLength=!editing&&notePhotos(preview).length?noteCopyLength(preview.text):'';
   const photoFirst=photoCopyLength==='short'||photoCopyLength==='none';
   const finalTranscript=derivedRecordBody(note)||note.meta?.transcript?.text;
   if(finalTranscript)voicePreviews.delete(note.id);
-  const provisional=!finalTranscript&&(note.captureVoicePreview||voicePreviews.get(note.id));
-  const caption=provisional?`<section class="voice-transcript capture-voice-preview" aria-label="Live transcript preview"><small>Live preview</small><div>${esc(provisional)}</div></section>`:'';
+  const provisional=!finalTranscript&&!note.pendingEdit&&(!note.text||note.version<=1)&&(note.captureVoicePreview||voicePreviews.get(note.id));
+  const caption=provisional?`<section class="voice-transcript capture-voice-preview" aria-label="Live transcript preview"><div>${esc(note.voicePreviewEdited?provisional:spokenParagraphs(provisional))}</div></section>`:'';
   const link=!editing&&!derivedRecordBody(note)&&standaloneNoteURL(preview.text||'');
-  const writing=editing?'':`${derivedRecordBody(note)?'<small>Derived transcript</small>':''}${link?desktopNoteLink(link):desktopMarkdown(preview.text,{id:note.id,tags:note.tags||[]})}${caption}${voiceRecordMarkup(note,{matchLocalOriginals:true})}${pendingMedia}`;
+  const writing=editing?'':`${link?desktopNoteLink(link):desktopMarkdown(readableNoteText(preview),{id:note.id,tags:note.tags||[]})}${caption}${voiceRecordMarkup(note,{matchLocalOriginals:true})}${pendingMedia}`;
   const details=editing?'':`${hasDraft?'<button type="button" class="text-button" data-resume-inline-edit="'+id+'">Resume edit</button>':''}${libraryMarkup(note)}${workMarkup(note)}`;
   const canSwipe = !editing && !note.pendingSync && Number.isSafeInteger(note.version) && note.version > 0
    && host.capabilities?.()?.focused_card_discussions === true;
@@ -846,7 +863,7 @@ export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraf
   const capabilityStamp=host.source+'|'+JSON.stringify(host.capabilities?.()||null);
   const workStamps=new Map();
   for(const item of work){
-   workStamps.set(item.record_id,(workStamps.get(item.record_id)||'')+JSON.stringify([item.run_id,item.version,item.status,item.scope,item.agent_name,item.agent_id,item.text,item.truncated?1:0]));
+   workStamps.set(item.record_id,(workStamps.get(item.record_id)||'')+JSON.stringify([item.run_id,item.version,item.source_version,item.status,item.scope,item.agent_name,item.agent_id,item.text,item.truncated?1:0]));
   }
   windowRecords=records;
   const total=records.length;
@@ -1268,7 +1285,7 @@ export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraf
   void openFilters('');
   return true;
  };
- const click=event=>{const button=event.target.closest('[data-desktop-work],[data-desktop-library-note],[data-desktop-share],[data-desktop-menu],[data-desktop-discuss],[data-desktop-original],[data-record-tag]');if(!button||!current())return;event.preventDefault();event.stopPropagation();if(button.dataset.desktopWork){const selected=work.find(item=>item.run_id===button.dataset.desktopWork);if(selected){const note=record(selected.record_id),ref=note?.version===selected.version?source(note):null;onWork(structuredClone(selected),ref&&(!selected.coordinate||selected.coordinate===ref.coordinate)?ref:null);}return;}if(button.dataset.recordTag){void selectTag(button.dataset.recordTag);return;}const note=record(button.dataset.desktopShare||button.dataset.desktopMenu||button.dataset.desktopDiscuss||button.dataset.desktopOriginal||button.dataset.desktopLibraryNote);if(!note)return;if(button.hasAttribute('data-desktop-share'))return onShare(note);if(button.hasAttribute('data-desktop-library-note'))return onLibrary(note);if(button.hasAttribute('data-desktop-menu'))menu.open({anchor:button,record:{...note,pinned:!!pins[note.id],discussionEntry:true,legacyReference:host.capabilities?.()?.focused_card_discussions===true,canOpenLibrary:!note.pendingSync&&host.capabilities?.()?.shared_library===true,canEditPlaces:!note.pendingSync&&!note.pendingEdit&&host.capabilities?.()?.note_places===true,canDeleteFromAccount:host.capabilities()?.record_trash===true}});else if(button.hasAttribute('data-desktop-discuss'))onDiscuss(source(note));else onOriginal(source(note),button);};
+ const click=event=>{const button=event.target.closest('[data-desktop-work],[data-desktop-library-note],[data-desktop-share],[data-desktop-menu],[data-desktop-discuss],[data-desktop-original],[data-record-tag]');if(!button||!current())return;event.preventDefault();event.stopPropagation();if(button.dataset.desktopWork){const selected=work.find(item=>item.run_id===button.dataset.desktopWork);if(selected){const note=record(selected.record_id),ref=note?.version===selected.version?source(note):null;onWork(structuredClone(selected),ref&&(!selected.coordinate||selected.coordinate===ref.coordinate)?ref:null);}return;}if(button.dataset.recordTag){void selectTag(button.dataset.recordTag);return;}const note=record(button.dataset.desktopShare||button.dataset.desktopMenu||button.dataset.desktopDiscuss||button.dataset.desktopOriginal||button.dataset.desktopLibraryNote);if(!note)return;if(button.hasAttribute('data-desktop-share'))return onShare(note);if(button.hasAttribute('data-desktop-library-note'))return onLibrary(note);if(button.hasAttribute('data-desktop-menu'))menu.open({anchor:button,record:{...note,pinned:!!pins[note.id],discussionEntry:true,legacyReference:host.capabilities?.()?.focused_card_discussions===true,canOpenLibrary:!note.pendingSync&&host.capabilities?.()?.shared_library===true,canEditPlaces:!note.pendingSync&&!note.pendingEdit&&host.capabilities?.()?.note_places===true,canDeleteFromAccount:host.capabilities()?.record_trash===true}});else if(button.hasAttribute('data-desktop-discuss'))onDiscuss(source(note),{explore:canExplore(note)});else onOriginal(source(note),button);};
 
  const referenceSwipeStart = '.card-record-header,.note-markdown > :is(p,h1,h2,h3,h4,h5,h6)';
  const swipeEvents = new AbortController();
@@ -1352,12 +1369,20 @@ export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraf
     anchor=writingAnchor(body,selection.getRangeAt(0));
    }
   }
-  return inline.start(note,0,anchor);
+  const preview=note.captureVoicePreview||voicePreviews.get(note.id);
+  const canCorrect=preview&&!note.text&&!note.pendingEdit&&!derivedRecordBody(note)&&
+   !note.meta?.transcript&&note.assets?.filter(a=>a.mime_type?.startsWith('audio/')).length===1;
+  return inline.start(canCorrect?{...note,captureVoicePreview:preview}:note,0,anchor);
  }
+ root.addEventListener('click',event=>{
+  const button=event.target.closest('[data-edit-pending-voice]');
+  const note=button&&record(button.closest('[data-record]').dataset.record);
+  if(current()&&note?.canCorrectVoice&&note.captureVoicePreview)void editAtSelection(note);
+ });
  root.addEventListener('dblclick',event=>{
   if(!current()||event.target.closest('button,a,input,textarea,[contenteditable],audio,video,.voice-player'))return;
   const id=event.target.closest('[data-record]')?.dataset.record,note=id&&record(id);
-  if(!note||!(note.version>0))return;
+  if(!note||!(note.version>0||note.canCorrectVoice&&note.captureVoicePreview&&host.correctPendingVoice))return;
   // Rendered code is note text. Keep this accepted gesture in the shared
   // editor rather than bubbling into the Mac host's legacy local editor.
   event.preventDefault();event.stopPropagation();
@@ -1444,6 +1469,7 @@ export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraf
   })(),
  ]).catch(onError);
  return {
+  replaceTranscript:saved=>{if(current())feed.replace(saved);},
   placeRecords:()=>current()?feed.snapshot().records:[],
   setLanguage(translate){
    t=translate;

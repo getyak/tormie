@@ -386,6 +386,9 @@ pub(crate) struct LibraryRecallArgs {
     entity_ids: Option<Value>,
     #[arg(long, value_parser = json_flag)]
     entry_types: Option<Value>,
+    /// JSON array of literal search terms for original notes.
+    #[arg(long, value_parser = json_flag)]
+    terms: Option<Value>,
     #[arg(long)]
     known_before: Option<String>,
     #[arg(long)]
@@ -599,8 +602,10 @@ fn trim_library(args: &mut Map<String, Value>) {
             trim(value);
         }
     }
-    if let Some(values) = args.get_mut("entry_types").and_then(Value::as_array_mut) {
-        values.iter_mut().for_each(trim);
+    for key in ["entry_types", "terms"] {
+        if let Some(values) = args.get_mut(key).and_then(Value::as_array_mut) {
+            values.iter_mut().for_each(trim);
+        }
     }
 }
 

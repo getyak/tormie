@@ -1,13 +1,20 @@
 'use strict';
 const{test}=require('node:test');const assert=require('node:assert/strict');const{createServer}=require('node:http');const{mkdtemp,rm}=require('node:fs/promises');const{tmpdir}=require('node:os');const{join}=require('node:path');const{chromium,webkit}=require('playwright');
-async function fixture(t,{firstVisit=false}={}){
+async function fixture(t,{firstVisit=false,syntheticAI=false,provider}={}){
  const[{createApplication},{configuration},{createPreviewServer}]=await Promise.all([import('../../server/http.mjs'),import('../../server/config.mjs'),import('../../scripts/serve.mjs')]);
- const directory=await mkdtemp(join(tmpdir(),'tormie-primary-guide-'));const app=createApplication({config:configuration({TORMIE_DATA_DIR:directory,TORMIE_AI_PROVIDER:'none'})});const preview=createPreviewServer({application:app});const requests=[];
+ const directory=await mkdtemp(join(tmpdir(),'tormie-primary-guide-'));
+ const serviceConfig=configuration({TORMIE_DATA_DIR:directory,...(syntheticAI?{DEEPSEEK_API_KEY:'synthetic'}:{TORMIE_AI_PROVIDER:'none'})});
+ const app=createApplication({config:serviceConfig,...(syntheticAI?{startBackgroundWork:false,fetchImpl:provider|| (async()=>{
+   const content=app.store.db.prepare('SELECT 1 FROM messages LIMIT 1').get()
+     ?'Synthetic second reply.':JSON.stringify({decision:'send',text:'Synthetic card observation.',sources:[1]});
+   return Response.json({choices:[{message:{content},finish_reason:'stop'}]});
+ })}:{})});
+ const preview=createPreviewServer({application:app});const requests=[];
  const server=createServer((req,res)=>{if(req.url.startsWith('/api/v1/'))requests.push({path:new URL(req.url,'http://synthetic').pathname,method:req.method,owner:req.headers['x-tormie-user-id']});preview.emit('request',req,res);});await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
  const origin='http://127.0.0.1:'+server.address().port;const browser=await(process.env.TORMIE_TEST_BROWSER==='webkit'?webkit:chromium).launch({headless:true});const context=await browser.newContext({viewport:{width:1280,height:1000},serviceWorkers:'block'});const registered=await context.request.post(origin+'/api/v1/auth/email/register',{data:{email:'synthetic-primary-guide@example.invalid',password:'synthetic-password',client:'web'}});assert.equal(registered.status(),201);const user=(await registered.json()).user;
  const page=await context.newPage();page.setDefaultTimeout(12000);const errors=[];page.on('pageerror',error=>errors.push(error.message));t.after(async()=>{await browser.close();server.closeAllConnections();await new Promise(resolve=>server.close(resolve));await app.close();await rm(directory,{recursive:true,force:true});assert.deepEqual(errors,[]);});
  const progress=async()=>{const response=await context.request.get(origin+'/api/v1/onboarding',{headers:{'X-Tormie-User-ID':user.id}});assert.equal(response.status(),200);return(await response.json()).onboarding;};
- await page.goto(origin);if(!firstVisit)await openGuideFromAccount(page);const config=await(await context.request.get(origin+'/api/v1/config')).json();assert.equal(config.capabilities.shared_workspace,true);assert.equal(config.capabilities.ai,false);const session=await(await context.request.get(origin+'/api/v1/auth/session')).json();assert.equal(session.user.id,user.id);
+ await page.goto(origin);if(!firstVisit)await openGuideFromAccount(page);const config=await(await context.request.get(origin+'/api/v1/config')).json();assert.equal(config.capabilities.shared_workspace,true);assert.equal(config.capabilities.ai,syntheticAI);const session=await(await context.request.get(origin+'/api/v1/auth/session')).json();assert.equal(session.user.id,user.id);
  return{app,page,context,origin,user,requests,progress};
 }
 const firstRecordResponse=page=>page.waitForResponse(response=>new URL(response.url()).pathname==='/api/v1/onboarding'&&response.request().method()==='PUT'&&!!response.request().postDataJSON()?.first_record_id);
@@ -105,4 +112,126 @@ test('schedule presents the appointment independently of the Agent check and sav
  await page.locator('.agent-workspace [data-tab=tasks]').click();
  await page.locator('[data-agenda]').click();
  await dialog.locator('.tm-plan').filter({hasText:'Updated trial'}).waitFor();
+});
+
+test('Tormie overview opens the editable proactive instructions in the real AGENTS.md',async t=>{
+ const {page,app,user}=await fixture(t,{firstVisit:true});
+ await page.waitForFunction(()=>document.querySelector('[data-mode=enabled]')?.disabled===false);
+ await page.locator('#sidebar-nav-conversation').click();
+ await page.getByRole('button',{name:'Open Tormie Agent space',exact:true}).first().click();
+ await page.getByRole('button',{name:'Edit AGENTS.md'}).click();
+ const editor=page.locator('[name=workspace-markdown]');
+ const text=await editor.inputValue();
+ assert.match(text,/## Proactive Mode/);
+ assert.match(text,/## Deep Reflection/);
+ await page.getByRole('button',{name:'Deep Reflection',exact:true}).click();
+ assert.equal(await editor.evaluate(el=>el.value.slice(el.selectionStart,el.selectionEnd)),'## Deep Reflection');
+ await editor.fill(text+'\nSynthetic owner preference.');
+ await page.getByRole('button',{name:'Save file',exact:true}).click();
+ await page.getByText('File saved.',{exact:true}).waitFor();
+ assert.match(app.agents.readSpace(user.id).prompt,/Synthetic owner preference/);
+ await page.locator('.agent-workspace [data-tab=overview]').first().click();
+ await page.waitForFunction(()=>document.querySelector('.agent-workspace textarea[name=prompt]')?.value.includes('Synthetic owner preference'));
+});
+
+test('a proactive reply opens on its note and accepts a follow-up in the same discussion',async t=>{
+ const {page,app,user}=await fixture(t,{firstVisit:true,syntheticAI:true});
+ await page.waitForFunction(()=>document.querySelector('[data-mode=enabled]')?.disabled===false);
+ const {grantSyntheticProcessing}=await import('../helpers/privacy.mjs');
+ grantSyntheticProcessing(app,user.id);
+ await page.locator('#sidebar-nav-records').click();
+ await page.locator('[data-capture-rest]').click();
+ const composer=page.locator('#captureForm');
+ await composer.getByRole('textbox',{name:'New record',exact:true}).fill('Synthetic first original');
+ const saved=page.waitForResponse(r=>r.url().endsWith('/library/captures')&&r.request().method()==='POST');
+ await composer.getByRole('button',{name:'Save',exact:true}).click();
+ const {record}=await (await saved).json();
+ app.tasks.tick();
+ await page.locator('[data-record="'+record.id+'"] [data-desktop-work]').click({timeout:30000});
+ const db=app.store.db;
+ const reply=db.prepare("SELECT * FROM messages WHERE role='assistant'").get();
+ assert.ok(reply);
+ await page.getByText('Synthetic card observation.',{exact:true}).last().waitFor();
+ await page.getByLabel('Message',{exact:true}).last().fill('Synthetic follow up');
+ await page.getByRole('button',{name:'Send',exact:true}).last().click();
+ await page.getByText('Synthetic second reply.',{exact:true}).last().waitFor();
+ assert.deepEqual(db.prepare('SELECT conversation_id FROM messages ORDER BY rowid').all().map(m=>m.conversation_id),Array(3).fill(reply.conversation_id));
+ assert.notEqual(reply.conversation_id,app.store.primaryConversation(user.id).id);
+ const followUp=JSON.parse(db.prepare("SELECT input FROM runs WHERE kind='conversation' AND conversation_id=?").get(reply.conversation_id).input);
+ assert.equal(followUp.tools_authorized,true);
+ assert.equal(followUp.context_anchor.record_id,record.id);
+});
+
+test('sparkle explores with real Notes and Library receipts, reopens once and supports Explore further',async t=>{
+ let release;
+ const held=new Promise(resolve=>{release=resolve;});
+ const calls=[];
+ const provider=async(_,options)=>{
+   calls.push(JSON.parse(options.body));
+   await held;
+   return Response.json({choices:[{message:{content:'Synthetic reflection '+calls.length+'.'},finish_reason:'stop'}]});
+ };
+ const {page,app,user}=await fixture(t,{firstVisit:true,syntheticAI:true,provider});
+ t.after(()=>release());
+ await page.waitForFunction(()=>document.querySelector('[data-mode=enabled]')?.disabled===false);
+ (await import('../helpers/privacy.mjs')).grantSyntheticProcessing(app,user.id);
+ const {reading,libraryAgentResult}=await import('../fixtures/library-agent.mjs');
+ app.library.organize=libraryAgentResult;
+ app.library.setSettings(user.id,{enabled:true,agent_read_enabled:true,disclosure_version:app.library.privacy.disclosure().version});
+ app.library.capture(user.id,{text:reading},'library-reading');
+ assert.equal(await app.library.processNext(),true);
+ const save=text=>app.store.createRecord(user.id,{text},require('node:crypto').randomUUID());
+ save('In earlier fieldwork at the old pier, the first birds returned a full season after the seagrass.');
+ const note=save('Reading The Silent Garden made me wonder what a quiet shoreline tells us. At the new pier the seagrass is back, but the birds are still missing.');
+ await page.reload();
+ await page.locator('#sidebar-nav-records').click();
+ const sparkle=page.locator('[data-desktop-discuss="'+note.id+'"]');
+ const explore=async()=>{await page.locator('[data-record="'+note.id+'"]').hover();await sparkle.click();};
+ const pane=page.getByRole('dialog',{name:'Note discussion'});
+ const db=app.store.db;
+ const rows=()=>db.prepare('SELECT * FROM runs').all();
+ try{
+   await explore();
+   await pane.getByText('Related notes',{exact:true}).waitFor();
+   await pane.getByText('Notes read',{exact:true}).waitFor();
+   await pane.getByText('Library sources',{exact:true}).click();
+   await pane.locator('[data-tool-source]:visible').filter({hasText:reading}).click();
+   await pane.locator('.discussion-inspection-body').filter({hasText:reading}).waitFor();
+   await pane.getByRole('button',{name:/Back to discussion|Close details/}).click();
+   await pane.getByText('Library sources',{exact:true}).click();
+   await pane.getByRole('button',{name:'Stop reply'}).waitFor();
+   await pane.getByRole('button',{name:'Back to note'}).click();
+   await explore();
+   await pane.getByText('Exploring this note…',{exact:true}).first().waitFor();
+   assert.equal(rows().length,1);
+   assert.equal(calls.length,1);
+   assert.match(JSON.stringify(calls[0].messages),/earlier fieldwork/);
+   assert.match(JSON.stringify(calls[0].messages.filter(m=>m.role==='user')),/## Deep Reflection/);
+   assert.doesNotMatch(JSON.stringify(calls[0].messages.filter(m=>m.role==='system')),/## Deep Reflection|## Proactive Mode/);
+   const first=JSON.parse(rows()[0].input);
+   assert.equal(first.context_anchor.record_id,note.id);
+   assert.equal(first.tools_authorized,true);
+   assert.equal(first.card_reflection,'start');
+   const recall=first.tool_state.requests.find(item=>item.tool==='tormie_library_recall');
+   assert.ok(recall.result.evidence.some(item=>item.source.quote===reading));
+   const file=app.workspace.current(user.id).files.find(item=>item.path==='AGENTS.md');
+   app.workspace.commit(user.id,'tormie',{expected_revision:app.workspace.current(user.id).revision,
+     changes:[{op:'replace',path:file.path,content:file.content.replace('## Deep Reflection','## Deep Reflection\nSYN_NEXT_REFLECTION'),base_hash:file.hash}]},require('node:crypto').randomUUID());
+ }finally{release();}
+ await pane.getByText('Synthetic reflection 1.',{exact:true}).waitFor();
+ await pane.getByRole('button',{name:'Back to note'}).click();
+ await explore();
+ await pane.getByText('Synthetic reflection 1.',{exact:true}).waitFor();
+ assert.equal(calls.length,1);
+ const draft=pane.getByRole('textbox',{name:'Message',exact:true});
+ await draft.fill('Keep this unsent question.');
+ await pane.getByLabel('More',{exact:true}).click();
+ await pane.getByRole('button',{name:'Explore further'}).click();
+ await pane.getByText('Synthetic reflection 2.',{exact:true}).waitFor();
+ assert.equal(await draft.inputValue(),'Keep this unsent question.');
+ assert.equal(rows().length,2);
+ assert.match(JSON.stringify(calls[1].messages.filter(m=>m.role==='user')),/SYN_NEXT_REFLECTION/);
+ assert.doesNotMatch(JSON.stringify(calls[1].messages.filter(m=>m.role==='system')),/SYN_NEXT_REFLECTION/);
+ assert.equal(rows()[0].conversation_id,rows()[1].conversation_id);
+ assert.notEqual(rows()[0].conversation_id,app.store.primaryConversation(user.id).id);
 });

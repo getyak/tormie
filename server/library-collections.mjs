@@ -1,6 +1,34 @@
 import {randomUUID} from 'node:crypto';
 import {fail} from './store.mjs';
-import {defaults,matchCollections,normalize} from './collection-rules.mjs';
+import {collectionTools,artwork as filmArtwork,filmStatus} from '../packages/knowledge/collection-tools.mjs';
+
+const text=(key,label)=>({key,label,type:'text'});
+const filmExtras=[{key:'stars',label:'Your rating (1–5)',type:'number'},text('artwork','Cover illustration')];
+const defaults=[
+  {id:'person',name:'People',layout:'timeline',fields:[text('observation','Observation'),text('event','Together')]},
+  {id:'film',name:'Films',layout:'gallery',fields:[text('status','Status'),text('impression','Impression'),...filmExtras]},
+  {id:'book',name:'Books',layout:'gallery',fields:[text('status','Status'),text('impression','Impression')]}
+].map(item=>({...item,revision:1,template:'',organize:true,instructions:'',builtin:true}));
+const normalize=value=>value.normalize('NFKC').trim().replace(/\s+/gu,' ').toLowerCase();
+
+// Only project visible entries. A text-only update can still use a previous
+// photo, without attributing that photo or a past rating to the new entry.
+function filmOverview(events){
+  const result={};
+  for(const row of events){
+    const {status,stars,artwork}=JSON.parse(row.fields);
+    if(status)result.status??=status;
+    if(Number.isInteger(stars)&&stars>=1&&stars<=5)result.stars??=stars;
+    if(!result.cover){
+      if(artwork&&filmArtwork.safeParse(artwork).success)
+        result.cover={artwork};
+      else if(row.mime?.startsWith('image/'))
+        result.cover={image_id:row.asset_id,record_id:row.record_id,version:row.version};
+    }
+    if(result.status&&result.stars&&result.cover)break;
+  }
+  return result;
+}
 
 const json=JSON.stringify;
 const invalid=message=>fail(400,'invalid_collection',message);
@@ -22,6 +50,22 @@ function validFields(fields,type){
     return f.type!=='date'||(/^\d{4}-\d\d-\d\d$/.test(v)&&Number.isFinite(Date.parse(v))&&new Date(v).toISOString().startsWith(v));
   });
 }
+export function validateCollectionEntry(text,{quote,...entry},type){
+  if(!quote.trim()||!text.includes(quote)||text.indexOf(quote)!==text.lastIndexOf(quote)||!quote.includes(entry.summary)||!text.includes(entry.title))
+    invalid('Use the saved title and an exact supporting quote.');
+  const fields=JSON.parse(entry.fields_json);
+  if(!validFields(fields,type))invalid('Use the fields in the current category schema.');
+  for(const field of type.fields){
+    if(field.type==='text'&&fields[field.key]&&!(['film','book'].includes(type.id)&&field.key==='status')
+      &&!quote.includes(fields[field.key]))invalid('Copy text fields from the supporting quote.');
+  }
+  if(type.id==='film'&&('stars' in fields||'artwork' in fields))invalid('Omit ratings and artwork from background entries.');
+  if(entry.category==='person' ||
+     entry.category==='film'&&!['Want to watch','Watching'].includes(fields.status) ||
+     entry.category==='book'&&!['Want to read','Reading'].includes(fields.status))
+    invalid('Use the Library evidence tool for completed activities and people.');
+}
+
 export class LibraryCollections {
   constructor(library){
     this.library=library;
@@ -39,39 +83,41 @@ export class LibraryCollections {
         FOREIGN KEY(record_id,version) REFERENCES revisions(record_id,version) ON DELETE CASCADE);
       CREATE INDEX IF NOT EXISTS collection_timeline ON collection_events(user_id,category,title_key,occurred_at DESC);
       CREATE INDEX IF NOT EXISTS collection_sources ON collection_events(user_id,record_id,version);
-      CREATE TABLE IF NOT EXISTS collection_tracked(
-        user_id TEXT REFERENCES users(id) ON DELETE CASCADE,record_id TEXT REFERENCES records(id) ON DELETE CASCADE,
-        PRIMARY KEY(user_id,record_id));`);
+    `);
   }
   settings(user,change){
-    const old=this.db.prepare('SELECT mode,automatic FROM collection_settings WHERE user_id=?').get(user);
-    const mode=change?.mode??old?.mode??'off',automatic=change?.automatic??Boolean(old?.automatic??true);
+    const old=this.db.prepare('SELECT mode FROM collection_settings WHERE user_id=?').get(user);
+    const mode=change?.mode??old?.mode??'off';
     if(change){
-      if(!['off','read','edit'].includes(mode)||typeof automatic!=='boolean')invalid('Check the collection preferences.');
-      this.db.prepare('INSERT OR REPLACE INTO collection_settings VALUES(?,?,?)').run(user,mode,Number(automatic));
+      if(!['off','read','edit'].includes(mode))invalid('Check the collection preferences.');
+      // The legacy automatic column never authorizes AI processing.
+      this.db.prepare('INSERT OR REPLACE INTO collection_settings VALUES(?,?,0)').run(user,mode);
     }
-    return {mode,automatic};
+    return {mode};
   }
   types(user){
     const map=new Map(defaults.map(t=>[t.id,t]));
     for(const row of this.db.prepare('SELECT spec FROM collection_types WHERE user_id=? ORDER BY rowid').all(user)){
-      const type=JSON.parse(row.spec);map.set(type.id,type);
+      // Never send old keyword lists or turn local matching into AI consent.
+      const {rule,...type}=JSON.parse(row.spec);
+      type.organize??=type.builtin && rule?.enabled!==false;
+      type.instructions??='';
+      // Extend pre-shelf designs without overriding existing custom fields.
+      if(type.id==='film')for(const field of filmExtras){
+        if(!type.fields.some(f=>f.key===field.key))type.fields.push(field);
+      }
+      map.set(type.id,type);
     }
     return [...map.values()];
   }
-  track(user,record,edited=false){
-    if(!record || record.meta?.source==='flomo'||record.meta?.text_layer==='derived_transcript'||record.meta?.transcript?.derived||
-      this.library.isExcluded(user,record.id)||!this.settings(user).automatic)return;
-    if(edited&&!this.db.prepare('SELECT 1 FROM collection_tracked WHERE user_id=? AND record_id=?').get(user,record.id))return;
-    if(!edited)this.db.prepare('INSERT OR IGNORE INTO collection_tracked VALUES(?,?)').run(user,record.id);
-    const types=this.types(user);
-    for(const event of matchCollections(record,types)){
-      const type=types.find(t=>t.id===event.category);
-      if(!validFields(event.fields,type)||json(event.fields).length>12000)continue;
-      if(this.db.prepare('SELECT 1 FROM collection_events WHERE user_id=? AND record_id=? AND version=? AND category=? AND title_key=?')
-        .get(user,record.id,record.version,event.category,normalize(event.title)))continue;
-      this.insert(user,event,'rule',record,record.text?.includes(event.summary)?event.summary:null);
-    }
+  organizerCategories(user){
+    return this.types(user).filter(t=>t.organize).map(({id,name,revision,fields,instructions})=>({id,name,revision,fields,instructions}));
+  }
+  appendFromNote(user,record,text,{quote,...entry}){
+    validateCollectionEntry(text,{quote,...entry},this.types(user).find(t=>t.id===entry.category));
+    const tool=collectionTools.find(t=>t.action==='put');
+    const input=tool.input.parse({...entry,source:{record_id:record.id,version:record.version,quote}});
+    return this.write(user,tool.action,input,'organizer');
   }
   insert(user,event,actor,record,quote){
     const id=randomUUID();
@@ -80,7 +126,7 @@ export class LibraryCollections {
       record?.captured_at||new Date().toISOString());
     return {id,revision:1,category:event.category};
   }
-  define(user,input){
+  define(user,input,actor){
     const types=this.types(user),old=types.find(t=>t.id===input.category);
     if(input.category&&!old)missing();
     if(input.expected_revision!==old?.revision)conflict();
@@ -92,11 +138,17 @@ export class LibraryCollections {
     }
     if(old?.builtin){
       const base=defaults.find(t=>t.id===old.id);
-      if(base.fields.some(f=>!input.fields.some(v=>v.key===f.key&&v.type===f.type))||
+      const requiredKeys=new Set(base.fields.map(f=>f.key));
+      const builtins=old.fields.filter(f=>requiredKeys.has(f.key));
+      if(builtins.some(f=>!input.fields.some(v=>v.key===f.key&&v.type===f.type))||
         input.fields.some(f=>f.required))invalid('Keep built-in fields and mark extra fields as optional.');
     }
+    const organize=input.organize??old?.organize??false;
+    const instructions=input.instructions??old?.instructions??'';
+    if(actor!=='owner'&&(organize!==Boolean(old?.organize)||instructions!==(old?.instructions??'')))
+      fail(403,'owner_required','Only the owner can change background organization.');
     const type={id:old?.id||randomUUID(),name:input.name,builtin:Boolean(old?.builtin),revision:(old?.revision||0)+1,
-      fields:input.fields,layout:input.layout,rule:input.rule,template:input.template||''};
+      fields:input.fields,layout:input.layout,organize,instructions,template:input.template||''};
     if(old)for(const row of this.db.prepare('SELECT fields FROM collection_events WHERE user_id=? AND category=?').iterate(user,type.id)){
       if(!validFields(JSON.parse(row.fields),type))invalid('Keep fields used by existing entries. New required fields need values first.');
     }
@@ -104,7 +156,12 @@ export class LibraryCollections {
     return {id:type.id,revision:type.revision};
   }
   write(user,action,input,actor){
-    if(action==='define')return this.define(user,input);
+    if(action==='define')return this.define(user,input,actor);
+    if(action==='log_film'){
+      const {title,source,template,...fields}=input;
+      return this.write(user,'put',{category:'film',title,source,template,
+        summary:fields.impression||source?.quote?.trim()||fields.status,fields_json:json(fields)},actor);
+    }
     let old;
     if(input.id){
       old=this.db.prepare(`SELECT e.* FROM collection_events e LEFT JOIN records r ON e.user_id=r.user_id AND r.id=e.record_id
@@ -121,6 +178,7 @@ export class LibraryCollections {
     let fields;
     try{fields=JSON.parse(input.fields_json);}catch{invalid('Check the fields JSON.');}
     if(!validFields(fields,type))invalid('Use the fields and types in this category’s schema.');
+
     if(old&&(old.category!==input.category||input.source&&(input.source.record_id!==old.record_id||input.source.version!==old.version||
       input.source.quote!==undefined&&input.source.quote!==old.quote)))invalid('Do not replace a source. Append a separate observation.');
     if(old){
@@ -148,9 +206,10 @@ export class LibraryCollections {
     const type=types.find(t=>t.id===input.category);
     if(input.category&&!type)missing();
     if(tool.action==='schema')return type;
+    if(tool.action==='films')return this.browse(user,{...input,category:'film'},types,actor);
     return this.browse(user,input,types,actor);
   }
-  browse(user,{category,title,query,offset=0,limit=20},types,actor){
+  browse(user,{category,title,query,status,sort,offset=0,limit=20},types,actor){
     const search=normalize(query||''),target=title&&normalize(title);
     const groups=new Map(),seen=new Set();
     const add=row=>{
@@ -158,7 +217,7 @@ export class LibraryCollections {
       const groupKey=json([row.category,row.title_key]);
       if(row.record_id){
         const key=json([groupKey,row.record_id]);
-        if(row.actor==='organizer'&&seen.has(key))return;
+        if(row.legacy_id&&seen.has(key))return;
         seen.add(key);
       }
       if(!groups.has(groupKey))groups.set(groupKey,{category:row.category,title:row.title,events:[]});
@@ -174,7 +233,8 @@ export class LibraryCollections {
     // Project existing organizer entries into the same timeline. Corrections
     // remain in the original Library workflow. Never migrate or duplicate them.
     if(!category||defaults.some(t=>t.id===category)){
-      const legacy=this.db.prepare(`SELECT e.*,n.id legacy_id,n.type category,n.name,n.qualifier FROM library_entries e
+      const legacy=this.db.prepare(`SELECT e.*,n.id legacy_id,n.type category,n.name,n.qualifier,
+        json_extract(r.assets,'$[0].id') asset_id,json_extract(r.assets,'$[0].mime_type') mime FROM library_entries e
         JOIN library_links l ON l.entry_id=e.id AND l.user_id=e.user_id AND l.role='primary'
         JOIN library_entities n ON n.id=l.entity_id AND n.user_id=e.user_id
         JOIN records r ON r.user_id=e.user_id AND r.id=e.record_id AND r.version=e.version
@@ -195,26 +255,36 @@ export class LibraryCollections {
       ...(row.record_id?{source:{record_id:row.record_id,version:row.version,...(row.quote?{quote:row.quote}:{})}}:{}),
       ...(row.mime?.startsWith('image/')?{image_id:row.asset_id}:{})
     });
-    const counts=new Map(),matches=[];
+    const counts=new Map(),matches=[],filmCounts={all:0,'Want to watch':0,Watching:0,Watched:0};
     for(const group of groups.values()){
       counts.set(group.category,(counts.get(group.category)||0)+1);
       if(search&&!normalize(group.title).includes(search)&&!group.events.some(e=>normalize(e.summary+' '+e.fields).includes(search)))continue;
       group.events.sort((a,b)=>b.occurred_at.localeCompare(a.occurred_at));
+      if(group.category==='film'){
+        group.film=filmOverview(group.events);
+        filmCounts.all++;
+        if(filmStatus.options.includes(group.film.status))filmCounts[group.film.status]++;
+        if(status&&status!==group.film.status)continue;
+      }
       matches.push(group);
     }
-    matches.sort((a,b)=>b.events[0].occurred_at.localeCompare(a.events[0].occurred_at)||a.title.localeCompare(b.title));
+    matches.sort((a,b)=>{
+      if(sort==='rating'&&a.film.stars!==b.film.stars)return (b.film.stars||0)-(a.film.stars||0);
+      return (sort!=='title'&&b.events[0].occurred_at.localeCompare(a.events[0].occurred_at))||a.title.localeCompare(b.title);
+    });
     const list=title?matches[0]?.events||[]:matches;
     const items=[];
     let bytes=0;
     for(const item of list.slice(offset,offset+limit)){
-      const data=title?project(item):{...project(item.events[0]),count:item.events.length};
+      const data=title?project(item):{...project(item.events[0]),count:item.events.length,...(item.film?{film:item.film}:{})};
       bytes+=Buffer.byteLength(json(data));
       if(actor!=='owner'&&items.length&&bytes>22000)break;
       items.push(data);
     }
     return {items,total:list.length,next_offset:offset+items.length<list.length?offset+items.length:null,
+      ...(category==='film'?(title?{film:matches[0]?.film}:{film_counts:filmCounts}):{}),
       ...(!title?{categories:types.map(t=>({id:t.id,name:t.name,layout:t.layout,builtin:t.builtin,revision:t.revision,
         count:counts.get(t.id)||0,...(actor==='owner'?{template:t.template,fields:t.fields}:{} )}))}:{}),
-      ...(actor==='owner'?{settings:this.settings(user)}:{})};
+      ...(actor==='owner'?{settings:{...this.settings(user),organizing:this.library.settings(user).enabled}}:{})};
   }
 }

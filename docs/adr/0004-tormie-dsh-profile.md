@@ -13,6 +13,7 @@ Use the official SDK entry point with the minimal preset and a private per-attem
 | compaction-tool-result-pruner | On compaction pressure, shorten text over 8,192 characters to a head of 4,096 and a tail of 1,024 plus a marker. Does not delete original evidence or trim every response. |
 | time-context | Use a valid client time zone, otherwise the admitted workspace setting or UTC. Elapsed time comes from the session; a new session cannot infer a prior visit. |
 | tool-todo | Allow one in-progress item in the active chat plan. A plan is neither a scheduler nor permission to execute a step. |
+| tool-schedule | As of 2026-12-20, interactive Main can list, inspect, draft and revise [Main schedules](../dsh-schedules.md). The account service provides `ctx.schedule`. The owner enables a task in Tasks. |
 | user-questions and tool-ask-user | Opt in only from an interactive signed-in client. Park the question in the run and release the worker. Only the originating login can answer or skip. No answer grants permission. |
 | skill and tool-skill | Use the official catalog and loader with a private Tormie provider. Do not scan host directories. |
 | mcp-client | One local proxy per admitted service. Use stable service and tool names with broker-side identity mapping. The worker never connects to the remote endpoint. |
@@ -46,7 +47,7 @@ The reviewer receives only the supplied excerpt (up to 12,000 characters). It ha
 | session-reference | Raw session discovery could bypass account, workspace and source exclusions. Keep the existing conversation broker. |
 | plan-mode | The bundled planning policy targets code changes. Todo is enough for visible progress; actual writes still require broker decisions. |
 | tool-subagent, tool-subagent-control | Require child-specific grants, evidence inheritance, cancellation and a shared budget. |
-| schedule, tool-schedule | Avoid a second scheduler competing with existing account tasks. |
+| schedule | Keep the worker clock and host-wide store disabled. The Tormie service owns all delivery and history. |
 | workflow-ptc | No model-supplied program execution in the hosted memory worker. |
 | experimental-session-search, experimental-session-titles | Do not index private runtime logs or start additional title generation implicitly. |
 | skill-filesystem, tool-fs, tool-working-directory, persistent-bash, persistent-pwsh, plugin-manager | No host discovery, shell access or runtime installation. |

@@ -24,8 +24,8 @@ export function desktopCard({
  const title=heading||`<time class="card-record-time" datetime="${esc(timestamp)}" title="${esc(stampTitle)}">${esc(stampLabel)}</time>`;
  return `<article class="record note-card${editing?' is-editing':''} ${esc(classes)}"${record} aria-label="${esc(label)}" ${attributes}><div class="record-top card-record-header">${title}${badges}<div class="record-actions">${actions}</div></div>${body}${details}</article>`;
 }
-export function desktopInsightButton(id,{local=false}={}){
- return `<button type="button" class="record-insight" ${local?'data-action="card-insight" data-id':'data-desktop-discuss'}="${esc(id)}" aria-label="Discuss with AI" title="Discuss with AI">${icon('insight',16)}</button>`;
+export function desktopInsightButton(id,{local=false,hint}={}){
+ return `<button type="button" class="record-insight" ${local?'data-action="card-insight" data-id':'data-desktop-discuss'}="${esc(id)}" aria-label="${esc(hint||'Discuss with AI')}" title="${esc(hint||'Discuss with AI')}">${icon('insight',16)}</button>`;
 }
 export function desktopShareButton(id,{local=false}={}){
  return `<button type="button" class="record-share" ${local?'data-action="share-note" data-id':'data-desktop-share'}="${esc(id)}" aria-label="Share card" title="Share card" aria-haspopup="dialog">${icon('share',16)}</button>`;

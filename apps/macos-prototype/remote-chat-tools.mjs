@@ -11,6 +11,9 @@ function batchReadonly(tool){
  const name=tool.original_name||tool.name;
  if(tool.location==='host'||tool.connectionKind==='gmail'||/^gmail_/i.test(name)||tool.requiresConfirmation===true||tool.requires_confirmation===true||/(?:^|[._-])(?:write|save|create|update|delete|remove|send|edit|put|post|patch|insert|append|publish|execute|run|set|reply|draft)(?:$|[._-])/.test(name))return false;
  if(noteReads.has(tool.name)||skillReads.has(tool.name))return true;
+ if(tool.name.startsWith('tormie_page_'))return !tool.original_name&&
+  ['tormie_page_read','tormie_page_history','tormie_page_list'].includes(tool.name)&&
+  tool.annotations?.readOnlyHint===true&&tool.annotations.destructiveHint===false;
  return tool.requiresConfirmation===false&&tool.annotations?.readOnlyHint===true&&tool.annotations?.destructiveHint!==true&&Array.isArray(tool.autoApprovedTools)&&tool.autoApprovedTools.includes(name);
 }
 const spaceError=(name,error)=>name.startsWith('tormie_page_')&&['invalid_page','page_match','stale_page','stale_state','page_state','page_not_found'].includes(error.code)

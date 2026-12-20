@@ -1,4 +1,6 @@
+import {readableNoteText,spokenParagraphs} from './record-text-layer.mjs';
 import {createCaptureMedia} from './capture-media.mjs';
+import {chatAttachment as attachmentTile} from './chat-attachment.mjs';
 import {createCaptureEditor,canRenderNoteLive} from './writing-editor.mjs';
 import {mountNoteTools,mountNoteFormatting,noteVoiceTools} from './note-tools.mjs';
 import {capturePlaceContext} from './note-location.mjs';
@@ -23,9 +25,16 @@ export function createInlineCardEditor({
   const canSaveContent=draft=>hasEdits(draft)&&hasContent(draft,getRecord(draft.id));
   const saveBlocked=draft=>draft.saving||draft.closing||draft.loading||draft.restoreError||draft.pasting||draft.recording||draft.pendingPermission;
   const originalUnavailable=record=>!record||record.remoteDeleted||record.inlineUnavailable;
+  function correction(draft,record) {
+    if (!record.version || !draft.record.captureVoicePreview || record.text || record.meta?.transcript ||
+        draft.text===draft.original || !noteToolsHost?.capabilities?.()?.note_voice_edits) return {};
+    const audio=record.assets?.filter(a=>a.mime_type?.startsWith('audio/'));
+    return audio?.length===1 ? {voiceCorrection:audio[0].id} : {};
+  }
   async function saveWithMedia(draft,record,text,version) {
     const {request,getIdentity:mediaIdentity,canSave,canRemoveImages,saveLocalEdit}=draft.mediaOptions;
     const capturePlace=draft.capturePlace;
+    const {voiceCorrection}=correction(draft,record);
     if(draft.removedImages.size&&!canRemoveImages?.())throw Error('Removing saved images is unavailable on this service. Your draft is kept.');
     if(draft.media.attachments().length&&!canSave())throw Error('Adding attachments to an existing note is unavailable on this service. Your draft is kept.');
     const identity=mediaIdentity();
@@ -33,26 +42,28 @@ export function createInlineCardEditor({
     const items=draft.media.attachments();
     if(saveLocalEdit){
       const files=await Promise.all(items.map(async item=>({
-        key:item.key,filename:item.filename,type:item.mime,size:item.blob.size,...(item.transcriptionRequested===true?{transcribe:true}:{}),
+        key:item.key,filename:item.filename,type:item.mime,size:item.blob.size,...(item.transcript?.stream&&item.transcript.text?{transcript:item.transcript}:{}),...(item.transcriptionRequested===true?{transcribe:true}:{}),
         sha256:item.sha256||Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',await item.blob.arrayBuffer())),value=>value.toString(16).padStart(2,'0')).join(''),
       })));
       const removed=[...draft.removedImages];
       const signature=JSON.stringify([text,version,files,removed,...(capturePlace!==undefined?[capturePlace]:[])]);
       if(draft.commit?.signature!==signature)draft.commit={signature,receipt:crypto.randomUUID()};
       if(!current(draft))throw Error('The account changed. Reopen this edit.');
-      const {record:saved}=await saveLocalEdit(draft.id,{text,expectedVersion:version,receipt:draft.commit.receipt,files,removed,capturePlace,identity});
+      const {record:saved}=await saveLocalEdit(draft.id,{text,expectedVersion:version,receipt:draft.commit.receipt,files,removed,capturePlace,identity,voiceCorrection});
       if(saved?.id!==draft.id||capturePlace!==undefined&&JSON.stringify(saved.pendingEdit
         ? saved.pendingEdit.capturePlace : capturePlaceContext(saved.meta?.capture_context))!==JSON.stringify(capturePlace))
         throw Error('The local edit could not be confirmed. Your draft is kept.');
       if(current(draft)&&items.length)await draft.media.clear({strict:true});
       return saved;
     }
-    const append_asset_ids=[],selected=[];
+    const append_asset_ids=[],append_transcripts=[],selected=[];
     for(const item of items){
       if(!current(draft))throw Error('The account changed. Reopen this edit.');
       const asset=item.asset||await draft.media.upload(item.id);
       if(!asset?.id)throw Error('An attachment could not be uploaded. Your edit is kept. Try saving again.');
       if(!append_asset_ids.includes(asset.id))append_asset_ids.push(asset.id);
+      if(item.transcript?.stream&&item.transcript.text&&!append_transcripts.some(t=>t.original_asset_id===asset.id))
+        append_transcripts.push({...item.transcript,original_asset_id:asset.id});
       if(item.transcriptionRequested===true)selected.push({item,assetID:asset.id});
     }
     if(!current(draft))throw Error('The account changed. Reopen this edit.');
@@ -60,8 +71,10 @@ export function createInlineCardEditor({
       .filter(asset=>draft.removedImages.has(asset.id)&&!append_asset_ids.includes(asset.id))
       .map(asset=>asset.id);
     const body={expected_version:version,
+      ...(voiceCorrection?{voice_correction_asset_id:voiceCorrection}:{}),
       ...(capturePlace!==undefined?{capture_place:capturePlace}:{}),
       ...(append_asset_ids.length?{append_asset_ids}:{}),
+      ...(append_transcripts.length?{append_transcripts}:{}),
       ...(remove_image_asset_ids.length?{remove_image_asset_ids}:{}),
       ...(text!==record.text?{text}:{})};
     if(Object.keys(body).length===1)return record;
@@ -70,7 +83,10 @@ export function createInlineCardEditor({
     if(!current(draft))throw Error('The account changed. Reopen this edit.');
     const {record:saved}=await request('/records/'+encodeURIComponent(draft.id),{method:'PATCH',body,idempotencyKey,identity});
     const savedIds=new Set(saved?.assets?.map(asset=>asset.id));
-    if(saved?.id!==draft.id||saved.version!==version+1||saved.text!==text||!Array.isArray(saved.assets)
+    const confirmed = append_transcripts.every(t=>(saved?.meta?.transcripts?.[t.original_asset_id] ??
+      (saved?.meta?.transcript?.original_asset_id===t.original_asset_id?saved.meta.transcript:null))?.text===t.text);
+    const extended = append_transcripts.length && saved?.meta?.text_layer==='derived_transcript' && saved.text===saved.meta.transcript?.text;
+    if(!confirmed||saved?.id!==draft.id||saved.version!==version+1||saved.text!==text&&!extended||!Array.isArray(saved.assets)
       ||capturePlace!==undefined&&JSON.stringify(capturePlaceContext(saved.meta?.capture_context))!==JSON.stringify(capturePlace)
       ||append_asset_ids.some(id=>!savedIds.has(id))||remove_image_asset_ids.some(id=>savedIds.has(id)))throw Error('The saved attachments could not be confirmed. Your edit is kept.');
     if(current(draft)&&items.length)await draft.media.clear({strict:true});
@@ -116,7 +132,33 @@ export function createInlineCardEditor({
   }
   function refresh(draft){
     if(!current(draft)||!draft.host)return;
-    const record=getRecord(draft.id),unavailable=originalUnavailable(record),changed=!unavailable&&record.version!==draft.expectedVersion;
+    const record=getRecord(draft.id),unavailable=originalUnavailable(record);
+    // A first transcript can arrive while an empty editor is open. Adopt only
+    // that exact successor, never an edit from another device or a stale draft.
+    const transcript=record?.meta?.transcript;
+    const sameUpload = !unavailable && draft.expectedVersion===0 && record.version===1 &&
+      draft.record.canCorrectVoice && draft.record.assets?.[0]?.sha256 &&
+      draft.record.assets[0].sha256===record.assets?.[0]?.sha256 &&
+      (!record.text || (record.meta?.text_layer==='derived_transcript' && readableNoteText(record)===draft.original));
+    if(sameUpload && !draft.loading && !draft.saving && !draft.restoreError){
+      draft.record=structuredClone(record);
+      draft.expectedVersion=record.version;
+      if(draft.dirty)keep(draft);
+    }
+    const firstTranscript = !unavailable && !draft.record.text && !draft.record.meta?.transcript &&
+        draft.record.version===draft.expectedVersion && record.version===draft.expectedVersion+1 &&
+        record.meta?.parent_version===draft.expectedVersion && record.meta?.text_layer==='derived_transcript' &&
+        transcript?.derived && !transcript.edited && transcript.original_asset_id &&
+        draft.record.assets?.some(a=>a.id===transcript.original_asset_id);
+    if (firstTranscript && !draft.loading && !draft.dirty && !draft.restoreError && !draft.composing && !draft.saving &&
+        !hasEdits(draft) && draft.editor && !record.pendingEdit) {
+      draft.record=structuredClone(record);
+      draft.expectedVersion=record.version;
+      draft.original=draft.text=readableNoteText(record);
+      draft.editor.setValue(draft.text,true);
+      grow(draft);
+    }
+    const changed=!unavailable&&record.version!==draft.expectedVersion;
     draft.host.querySelector('[data-inline-save]').disabled=saveBlocked(draft)||unavailable
       ||hasEdits(draft)&&(!hasContent(draft,record)||changed||!!record.pendingEdit);
     draft.host.querySelector('[data-inline-cancel]').disabled=draft.saving||draft.closing||draft.recording||draft.pendingPermission;
@@ -152,10 +194,10 @@ export function createInlineCardEditor({
     for(const button of draft.host.parentElement?.querySelectorAll('[data-remove-saved-image]')||[]){
       button.disabled=!!(draft.saving||draft.closing||draft.loading||draft.restoreError);
     }
-    status.textContent=draft.loading?'Restoring edit…':draft.error||(draft.pasting?'Reading pasted image…':'')||(unavailable?'This original is unavailable. Your edit is kept.':draft.saving?'Saving…':emptyAfterRemoval?'Add text or an attachment before saving.':'');
+    status.textContent=draft.loading?'Restoring edit…':draft.error||(!draft.noteTools&&draft.pasting?'Reading pasted image…':'')||(unavailable?'This original is unavailable. Your edit is kept.':draft.saving?'Saving…':emptyAfterRemoval?'Add text or an attachment before saving.':'');
     const conflict=draft.host.querySelector('[data-inline-conflict]');
     const signature=changed?JSON.stringify([record.version,record.text]):'';
-    const html=changed?'<p>This note changed. Your edit is kept.</p><details><summary>View current version '+record.version+'</summary><div class="inline-latest">'+escape(record.text)+'</div></details><button type="button" data-inline-rebase>Save my edit as a new version</button>':'';
+    const html=changed?'<p>'+(firstTranscript?'Transcription finished. Compare it with your edit.':'This note changed. Your edit is kept.')+'</p><details><summary>View current version '+record.version+'</summary><div class="inline-latest">'+escape(record.text)+'</div></details><button type="button" data-inline-rebase>Save my edit as a new version</button>':'';
     if(draft.conflictSignature!==signature){draft.conflictSignature=signature;conflict.innerHTML=html;}
     const retry=draft.host.querySelector('[data-inline-retry]');retry.hidden=!draft.restoreError;
     const rebase=draft.host.querySelector('[data-inline-rebase]');if(rebase)rebase.disabled=!!(draft.loading||draft.restoreError||draft.saving||draft.composing||draft.closing||draft.pasting||!canSaveContent(draft)||record?.pendingEdit);
@@ -212,7 +254,7 @@ export function createInlineCardEditor({
     const footer=host.querySelector('.inline-edit-footer');
     const tools=host.querySelector('.inline-edit-tools');
     const slot=writing.appendChild(document.createElement('div'));
-    if(noteToolsHost){
+    if(noteToolsHost&&draft.mediaOptions){
       tools.classList.add('capture-tools');
       const row=document.createElement('div');
       row.dataset.capturePlace='';
@@ -308,16 +350,16 @@ export function createInlineCardEditor({
         slot.after(words);
         const {mediaTools,secondaryMedia,captionTools,onSecondaryRecording}=draft.noteTools;
         sharedMedia={...noteVoiceTools(noteToolsHost,words),deferTranscription:true,
-          toolbar:{root:mediaTools,secondaryRoot:secondaryMedia,captionRoot:captionTools,noteTools:true,inline:true,onSecondaryRecording,icon,
+          toolbar:{root:mediaTools,secondaryRoot:secondaryMedia,captionRoot:captionTools,noteTools:true,inline:true,voiceEdits:noteToolsHost.capabilities?.()?.note_voice_edits===true,onSecondaryRecording,icon,
             canCapture:()=>current(draft)&&!saveBlocked(draft)&&draft.mediaOptions.canSave()}};
       }
-      draft.media=createCaptureMedia({...draft.mediaOptions,...sharedMedia,draftKey:key(draft.id)+':media',compact:!sharedMedia,
+      draft.media=createCaptureMedia({...draft.mediaOptions,...sharedMedia,attachmentTile,draftKey:key(draft.id)+':media',compact:!sharedMedia,
         onChange:(items,details)=>{
           if(!current(draft))return;
           draft.pasting=details.pendingPaste;
           draft.recording=details.recording;
           draft.pendingPermission=details.pendingPermission;
-          const signature=JSON.stringify(items.map(item=>[item.id,item.transcriptionRequested===true]));
+          const signature=JSON.stringify(items.map(item=>[item.id,item.transcriptionRequested===true,item.transcript?.text]));
           if(!draft.loading&&!draft.saving&&!draft.closing&&signature!==draft.mediaSignature){
             if(signature)draft.error='';
             keep(draft);
@@ -325,8 +367,7 @@ export function createInlineCardEditor({
           draft.mediaSignature=signature;
           slot.hidden=!items.length&&!details.status&&!details.recording&&!details.pendingPermission;
           refresh(draft);
-        },
-        onError:error=>{if(current(draft)){draft.error=error.message;refresh(draft);}}
+        }
       });
       if(!sharedMedia){
         const attach=document.createElement('button');
@@ -347,7 +388,7 @@ export function createInlineCardEditor({
     const attempt=(draft.restoreAttempt||0)+1;draft.restoreAttempt=attempt;draft.loading=true;draft.restoreError=false;draft.error='';refresh(draft);
     try{const [value]=await Promise.all([adapter.read(key(draft.id)),draft.media?.restore({strict:true})]);if(!current(draft)||draft.restoreAttempt!==attempt)return;
       if(value!==null&&value!==undefined){
-        if(typeof value.text!=='string'||!Number.isInteger(value.expectedVersion)||value.expectedVersion<1)throw new Error('This edit draft could not be read. Retry before writing.');
+        if(typeof value.text!=='string'||!Number.isInteger(value.expectedVersion)||value.expectedVersion<(draft.record.canCorrectVoice?0:1))throw new Error('This edit draft could not be read. Retry before writing.');
         draft.text=value.text;
         if(value.textChanged===false)draft.original=value.text;
         draft.expectedVersion=value.expectedVersion;
@@ -397,8 +438,10 @@ export function createInlineCardEditor({
     if(!record||record.remoteDeleted)return;
     let draft=drafts.get(record.id);
     if(!draft||!current(draft)){
+      const preview=record.voicePreviewEdited?record.captureVoicePreview:spokenParagraphs(record.captureVoicePreview);
+      const initial=record.pendingEdit?savedText(record):readableNoteText(record)||(!record.meta?.transcript&&preview)||'';
       draft={
-        id:record.id,owner:getIdentity(),record:structuredClone(record),expectedVersion:record.version,originalPlace:capturePlaceContext(record.meta?.capture_context),original:savedText(record),text:savedText(record),mediaOptions:editMedia(),removedImages:new Set(),mediaSignature:'[]',minimum,revision:0,queue:Promise.resolve(),request:0
+        id:record.id,owner:getIdentity(),record:structuredClone(record),expectedVersion:record.version,originalPlace:capturePlaceContext(record.meta?.capture_context),original:initial,text:initial,mediaOptions:record.version===0?null:editMedia(),removedImages:new Set(),mediaSignature:'[]',minimum,revision:0,queue:Promise.resolve(),request:0
       }
       ;
       drafts.set(record.id,draft);
@@ -467,8 +510,7 @@ export function createInlineCardEditor({
       return;
     }
     const version=rebase?record.version:draft.expectedVersion;
-    const attachmentOnly=hasMediaEdits(draft)&&draft.text===draft.original;
-    const text=attachmentOnly?savedText(record):draft.text;
+    const text=draft.text===draft.original?savedText(record):draft.text;
     const revision=draft.revision,submittedKey=draft.latestKey??draft.savedKey??null,request=++sequence;
     const returnFocus=captureReturnFocus(draft);
     draft.noteTools?.placePicker.close();
@@ -483,7 +525,7 @@ export function createInlineCardEditor({
       if(!current(draft))return;
       const state=draft.savingMedia||capturePlace!==undefined
         ? await saveWithMedia(draft,record,text,version)
-        : await saveRecord(draft.id,{text,expectedVersion:version});
+        : await saveRecord(draft.id,{text,expectedVersion:version,...correction(draft,record),...(version===0?{baseline:draft.record.captureVoicePreview??draft.original}:{})});
       if(!current(draft)||draft.request!==request)return;
       if(capturePlace!==undefined){
         draft.originalPlace=capturePlace;

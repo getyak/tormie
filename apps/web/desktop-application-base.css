@@ -128,12 +128,9 @@ h2{font-size:21px;letter-spacing:-.4px}
 .inline-note-media[hidden] { display:none; }
 .inline-note-media .capture-media { margin:0; padding:0; border:0; background:none; }
 .inline-note-media .capture-media-originals { margin:0; display:flex; align-items:stretch; gap:10px; overflow-x:auto; padding:2px 2px 6px; }
-.inline-note-media .capture-media-originals li { flex:0 0 156px; align-content:start; gap:5px; padding:8px; }
-.inline-note-media .capture-media-originals img { width:100%; height:86px; object-fit:contain; border-radius:5px; }
+.inline-note-media .capture-media-originals li:not(.chat-attachment) { flex:0 0 156px; align-content:start; gap:5px; padding:8px; }
 .inline-note-media .capture-media-filename { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:11px; }
-.inline-note-media .capture-media-originals a { display:none; }
-.inline-note-media .capture-media-originals button { max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.inline-note-media .capture-media-originals button { min-height:28px; padding:4px 8px; border-radius:6px; font-size:11px; color:var(--secondary); }
+.inline-note-media .capture-media-originals li:not(.chat-attachment) button { min-height:28px; padding:4px 8px; border-radius:6px; font-size:11px; color:var(--secondary); }
 .inline-note-media .capture-media-status { margin:5px 0 0; font-size:11px; color:var(--secondary); }
 .shell.quick-note .inline-note-media { max-height:min(120px,30dvh); flex:none; }
 .insight-start { max-width:300px; margin:24px auto; text-align:center; }

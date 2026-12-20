@@ -29,7 +29,7 @@ export function beginHomeRead(store,route,method,body){
     route==='library/words'&&method==='POST'&&!body?.term&&!body?.offset&&body?.timeline&&body.limit===20?
       'words:'+body.timezone+':'+body.sort:
     route==='library/collections/browse'&&!body?.query&&!body?.category&&!body?.offset?'collections':null;
-  const invalidates=method==='POST'&&/^library\/(pages\/(create|update|restore|delete|rollback)|collections\/(define|put|remove))$/.test(route);
+  const invalidates=method==='POST'&&/^library\/(pages\/(create|update|restore|delete|rollback)|collections\/(define|put|log_film|remove))$/.test(route);
   if(!key&&!invalidates)return;
   const saved=state(store),stamp=Symbol();
   if(key)saved.seq.set(key,stamp);

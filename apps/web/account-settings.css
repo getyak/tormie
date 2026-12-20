@@ -319,7 +319,7 @@
 .account-settings.account-guide [data-guide=skip] {border-color:transparent;color:var(--as-muted)}
 .feed-column>.account-guide {max-width:none;border-radius:16px;padding:24px clamp(18px,3vw,32px);margin:4px auto 18px}
 .feed-column:has(>.account-guide) .no-records {display:none}
-#sidebar-nav-conversation[data-proactive-notice]::after {
+#sidebar-nav-records[data-proactive-notice]::after {
   content:"";display:block;width:6px;height:6px;background:#40835c;border-radius:50%;margin-inline-start:auto;
 }
 
@@ -340,3 +340,16 @@ dialog.tm-agenda {color:var(--ink,#24362d);background:var(--paper,Canvas);border
 .tm-agenda [data-title] {width:100%}
 .tm-agenda [data-checks] {border-block:1px solid #8883;margin:14px 0;padding:12px 0}
 .tm-agenda [role=status]:empty {display:none}
+
+.account-settings [data-saved-permissions] p:empty { margin:0; }
+.account-settings .permission-rows article {
+  display:flex; align-items:center; flex-wrap:wrap; gap:12px;
+  border-bottom:1px solid var(--as-line); padding:16px 0;
+}
+.account-settings .permission-rows article > div { flex:1 1 14rem; min-width:0; }
+.account-settings .permission-rows strong { display:block; font-weight:560; }
+.account-settings .permission-rows strong::first-letter { text-transform:uppercase; }
+.account-settings .permission-rows small { display:block; color:var(--as-muted); margin:3px 0; font-size:.92rem; }
+.account-settings .permission-rows bdi { display:block; white-space:pre-wrap; margin:4px 0; }
+.account-settings .permission-rows summary { cursor:pointer; color:var(--mac-accent-ink,var(--as-accent)); font-size:.92rem; }
+.account-settings .permission-rows pre { white-space:pre-wrap; overflow-wrap:anywhere; font-size:.88rem; margin:6px 0 0; }

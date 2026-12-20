@@ -55,7 +55,7 @@ test('remembering exact MCP arguments and restoring Ask every time survives a re
  await send('Repeat the synthetic request.');
  await result.nth(1).waitFor();
  assert.equal(fixture.calls,2);
- await page.getByRole('button',{name:'Context',exact:true}).first().click();
+ await page.getByRole('button',{name:'Sources',exact:true}).first().click();
  await page.getByRole('button',{name:'Saved permissions'}).click();
  await page.getByRole('button',{name:'Ask every time'}).click();
  await page.getByText(/No saved permissions/).waitFor();
@@ -64,5 +64,26 @@ test('remembering exact MCP arguments and restoring Ask every time survives a re
  await send('Test after revocation.');
  await allow.waitFor();
  assert.equal(fixture.calls,2);
+ assert.deepEqual(errors,[]);
+});
+
+test('Settings restores a saved Chat permission to Ask every time without invoking the service',async t=>{
+ const {page,conversation,fixture,user,allow,errors}=await openReview(t);
+ page.setDefaultTimeout(10000);
+ assert.equal(await conversation.getByRole('button',{name:'Allow for task'}).isVisible(),true);
+ await conversation.getByRole('button',{name:'Always allow',exact:true}).click();
+ await conversation.getByText('The connected synthetic counter is now 7.',{exact:true}).waitFor();
+ await page.locator('.account-row[data-desktop-route="settings"]').click();
+ await page.locator('#as-nav-permissions').click();
+ const saved=page.locator('[data-saved-permissions]');
+ await saved.getByText(/Synthetic counter/).waitFor();
+ await saved.getByRole('button',{name:'Ask every time'}).click();
+ await saved.getByText(/No saved permissions/).waitFor();
+ assert.deepEqual(fixture.app.runs.permissions.list(user.id),[]);
+ await page.goto(fixture.origin+'/?view=chat');
+ await conversation.getByRole('textbox',{name:'Message',exact:true}).fill('Repeat after revocation from Settings.');
+ await conversation.getByRole('button',{name:'Send',exact:true}).click();
+ await allow.waitFor();
+ assert.equal(fixture.calls,1);
  assert.deepEqual(errors,[]);
 });

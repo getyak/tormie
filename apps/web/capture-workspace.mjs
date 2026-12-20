@@ -1,5 +1,7 @@
+import { chatAttachment as attachmentTile } from './chat-attachment.mjs';
+import { icon } from './desktop-icons.mjs';
 import { createCaptureEditor } from './writing-editor.mjs';
-import { createCaptureMedia, createLiveCaptionBridge } from './capture-media.mjs';
+import { createCaptureMedia, createLiveCaptionBridge, reviewableVoiceNote } from './capture-media.mjs';
 import { WorkspaceDrafts, workspaceIdentity, identityKey } from './workspace-drafts.mjs';
 import { WorkspaceDelivery } from './workspace-delivery.mjs';
 
@@ -26,7 +28,7 @@ export function loadEditor() {
  * open({text}) adopts the current quick draft; open() otherwise recovers its own.
  * A queued receipt means durable local originals. onSaved means API acknowledgement.
  */
-export function createCaptureWorkspace({ root, request, getIdentity, drafts, sharing, onSaved = () => {}, onQueued = () => {}, onOriginal, onClose, source = 'web', draftKey = 'note-capture', annotationSource = null, heading = 'New note', getLocation, liveCaptions, capabilities = {} } = {}) {
+export function createCaptureWorkspace({ root, request, getIdentity, drafts, sharing, embedded = false, readPastedImage, onSaved = () => {}, onQueued = () => {}, onOriginal, onClose, source = 'web', draftKey = 'note-capture', annotationSource = null, heading = 'New note', getLocation, liveCaptions, capabilities = {} } = {}) {
   if (!root?.replaceChildren || typeof request !== 'function' || typeof getIdentity !== 'function') throw new TypeError('Note capture requires a root and account transport.');
   if (typeof draftKey !== 'string' || !draftKey) throw new TypeError('Note capture requires a draft key.');
   if (annotationSource !== null) {
@@ -44,9 +46,13 @@ export function createCaptureWorkspace({ root, request, getIdentity, drafts, sha
   const pinned = bound => drafts.forIdentity?.(bound) || drafts;
   const panel = node('section', '', { className: 'capture-workspace', hidden: true });
   panel.setAttribute('aria-label', heading);
-  const header = node('header'), title = node('h2', heading);
   const button = (label, action, name = label) => { const result = node('button', label, {type:'button'}); result.setAttribute('aria-label', name); result.onclick = action; return result; };
-  const close = button('Close', async () => { close.disabled=true;try{await prepareClose();if(onClose)await onClose();else panel.hidden=true;}catch{announce('This draft could not be kept. Keep the editor open.');}finally{close.disabled=false;} }, 'Close note editor'); header.append(title, close);
+  if (!embedded) {
+    const header = node('header');
+    header.append(node('h2',heading));
+    const close = button('Close', async () => { close.disabled=true;try{await prepareClose();if(onClose)await onClose();else panel.hidden=true;}catch{announce('This draft could not be kept. Keep the editor open.');}finally{close.disabled=false;} }, 'Close note editor'); header.append(close);
+    panel.append(header);
+  }
   const tools = node('div', '', { className: 'capture-workspace-tools' }); tools.setAttribute('aria-label','Note formatting');
   const slot = node('div');
   const toggle = button('Markdown source', () => {
@@ -63,27 +69,22 @@ export function createCaptureWorkspace({ root, request, getIdentity, drafts, sha
   live.setAttribute('role', 'region');
   live.setAttribute('aria-label', 'Live transcript');
   const location = button('Location', addLocation, 'Add current location');
-  const held = button('Hold to record', () => {}, 'Hold to record voice'); held.style.touchAction = 'none';
-  let holding = false;
-  const beginHold = event => { if (event?.button && event.button !== 0 || holding || !identity) return; event.preventDefault(); holding = true; if (event.pointerId !== undefined) held.setPointerCapture?.(event.pointerId); media.startRecording(); };
-  const endHold = event => { if (!holding) return; event?.preventDefault(); holding = false; media?.stopRecording(); };
-  held.addEventListener('pointerdown', beginHold); held.addEventListener('pointerup', endHold); held.addEventListener('pointercancel', endHold); held.addEventListener('lostpointercapture', endHold);
-  held.addEventListener('keydown', event => { if ([' ','Enter'].includes(event.key) && !event.repeat) beginHold(event); });
-  held.addEventListener('keyup', event => { if ([' ','Enter'].includes(event.key)) endHold(event); }); held.addEventListener('blur', endHold);
+  const mediaTools = node('div', '', { className: 'capture-media-tools' });
+  const captionTools = node('div', '', { className: 'capture-workspace-captions' });
   const feedback = node('input','',{type:'checkbox'}), feedbackLabel=node('label'); feedbackLabel.append(feedback,document.createTextNode(' Brief response to typed text'));
   const save = button('Save', submit, 'Save note'); save.className='capture-workspace-save';
   if (annotationSource) feedbackLabel.hidden = true;
-  actions.append(location,held,feedbackLabel,save);
+  actions.append(mediaTools,location,feedbackLabel,save);
   const status = node('p','',{className:'capture-workspace-status'}); status.setAttribute('role','status');
   const queueRoot = node('div','',{className:'capture-workspace-pending'});
-  panel.append(header,tools,slot,live,mediaRoot,actions,status,queueRoot); root.replaceChildren(panel);
+  panel.append(tools,slot,live,mediaRoot,actions,captionTools,status,queueRoot); root.replaceChildren(panel);
 
   function announce(value) { if (!disposed) status.textContent=value; }
   function controls() {
     const valid = !!identity && owns(identity) && initialized;
     slot.inert=!valid;mediaRoot.inert=!valid;
-    save.disabled = !valid || saving || !!mediaState.recording || !!mediaState.pendingPermission;
-    location.disabled = !valid || locating; held.disabled = !valid || saving;
+    save.disabled = !valid || saving || !!mediaState.recording || !!mediaState.pendingPermission || !!mediaState.pendingPaste;
+    location.disabled = !valid || locating; mediaTools.inert = captionTools.inert = !valid || saving;
     feedback.disabled = !valid; for(const control of tools.querySelectorAll('button')) control.disabled=!valid;
     toggle.disabled=!valid || !editorReady;
     toggle.textContent = editorReady ? sourceMode ? 'Live formatting' : 'Markdown source' : 'Markdown source';
@@ -121,7 +122,7 @@ export function createCaptureWorkspace({ root, request, getIdentity, drafts, sha
     } catch (error) { if (owns(bound, generation) && ticket === queueRevision) announce(error.message); }
   }
   function initialize(bound) {
-    epoch++; identity=bound; initialized=false; restoreTask=null; revision++; text=''; captureContext={}; submission=null; startedAt=new Date().toISOString(); pending=[]; saving=false; locating=false; holding=false; feedback.checked=false; mediaState={};
+    epoch++; identity=bound; initialized=false; restoreTask=null; revision++; text=''; captureContext={}; submission=null; startedAt=new Date().toISOString(); pending=[]; saving=false; locating=false; feedback.checked=false; mediaState={};
     editor?.dispose(); media?.dispose(); delivery?.dispose(); editor=null; media=null; delivery=null; queueRoot.replaceChildren();
     slot.replaceChildren();
     if(!bound){announce('Sign in before writing a note.');controls();return;}
@@ -129,7 +130,14 @@ export function createCaptureWorkspace({ root, request, getIdentity, drafts, sha
     const bridge=liveCaptions?.connect ? createLiveCaptionBridge(liveCaptions) : liveCaptions;
     const captureVoice = { root: live, available: () => capabilities.voice_jobs === true &&
       (capabilities.voice === true || (typeof bridge === 'function' ? bridge() : bridge)?.enabled === true) };
-    media=createCaptureMedia({request,getIdentity,drafts,draftKey:MEDIA_DRAFT,deferTranscription:capabilities.voice_jobs===true,liveCaptions:bridge,captureVoice,exportFile:sharing?.exportFile,onChange:(_items,state)=>{if(owns(bound,generation)){mediaState=state;controls();}},onError:error=>{if(owns(bound,generation))announce(error.message);}});media.mount(mediaRoot);
+    media=createCaptureMedia({
+      request,getIdentity,drafts,readPastedImage,draftKey:MEDIA_DRAFT,
+      deferTranscription:capabilities.voice_jobs===true,liveCaptions:bridge,captureVoice,exportFile:sharing?.exportFile,
+      attachmentTile,toolbar:{root:mediaTools,captionRoot:captionTools,noteTools:true,icon},
+      onChange:(_items,state)=>{if(owns(bound,generation)){mediaState=state;controls();}}
+    });
+    media.mount(mediaRoot);
+    media.bindInput(slot,{canReceive:()=>initialized&&!saving&&owns(bound,generation)});
     delivery=WorkspaceDelivery({request,getIdentity,drafts,onChange:event=>{
       if(!owns(bound,generation))return;
       if(event.type==='saved' && event.item?.kind==='record'){announce('Saved to your account.');onSaved(event.receipt,event.item);}
@@ -179,7 +187,7 @@ export function createCaptureWorkspace({ root, request, getIdentity, drafts, sha
     finally{if(owns(bound,generation)){locating=false;controls();}}
   }
   async function submit() {
-    if(saving||!identity||!owns(identity)||mediaState.recording||mediaState.pendingPermission)return;
+    if(saving||!identity||!owns(identity)||mediaState.recording||mediaState.pendingPermission||mediaState.pendingPaste)return;
     const bound=identity,generation=epoch,currentMedia=media.attachments();
     if(!submission&&!text.trim()&&!currentMedia.length){announce('Add words or an original file.');return;}
     saving=true;controls();announce('Saving on this device…');let receipt;
@@ -194,7 +202,7 @@ export function createCaptureWorkspace({ root, request, getIdentity, drafts, sha
         if (location && text.includes(`](${locationURL(location.latitude, location.longitude)})`)) context.location = location;
         meta.capture_context = {format:'markdown',writing_started_at:startedAt,timezone:Intl.DateTimeFormat().resolvedOptions().timeZone,locale:navigator.language,...context};
       }
-      submission={body:{id:crypto.randomUUID(),text,kind,meta,...(capabilities.proactive_mode&&!annotationSource&&!currentMedia.length?{task_capture:feedback.checked?'digest':'new'}:{}),captured_at:new Date().toISOString()},key:crypto.randomUUID(),media:currentMedia,askFeedback:!annotationSource&&!!text.trim()&&feedback.checked,targetRevision:revision};
+      submission={body:{id:crypto.randomUUID(),text,kind,meta,...(capabilities.proactive_mode&&!annotationSource&&(!currentMedia.length||reviewableVoiceNote(currentMedia))?{task_capture:feedback.checked&&text.trim()?'digest':'new'}:{}),captured_at:new Date().toISOString()},key:crypto.randomUUID(),media:currentMedia,askFeedback:!annotationSource&&!!text.trim()&&feedback.checked,targetRevision:revision};
     }
     const frozen=submission,submittedText=frozen.body.text,submittedRevision=frozen.targetRevision,originals=frozen.media;
     try {
@@ -204,7 +212,7 @@ export function createCaptureWorkspace({ root, request, getIdentity, drafts, sha
       receipt=await delivery.enqueueRecord(frozen);
       if(!owns(bound,generation))return;
       // Only the frozen submitted content is cleared after the durable receipt.
-      if(revision===submittedRevision&&text===submittedText){text='';revision++;captureContext={};startedAt=new Date().toISOString();mountEditor();}
+      if(revision===submittedRevision&&text===submittedText){media.dismissSelectionError();text='';revision++;captureContext={};startedAt=new Date().toISOString();mountEditor();}
       if(originals.length)await media.removeMany(originals.map(original=>original.id));
       if(!owns(bound,generation))return;
       submission=null;await persistText();if(!owns(bound,generation))return;
@@ -215,6 +223,15 @@ export function createCaptureWorkspace({ root, request, getIdentity, drafts, sha
     finally{if(owns(bound,generation)){saving=false;controls();}}
   }
   function dispose(){if(disposed)return;disposed=true;epoch++;editor?.dispose();media?.dispose();delivery?.dispose();panel.remove();}
-  async function prepareClose(){await media?.stopRecording();await textWrites;if(identity&&owns(identity)&&media?.attachments().some(item=>!item.durable))throw new Error('Device storage did not confirm this original. Keep the editor open.');}
+  async function prepareClose(){
+    await media?.stopRecording();
+    let storageError;
+    try { await media?.settle(); } catch (error) { storageError=error; }
+    if(identity&&owns(identity)&&media?.attachments().some(item=>!item.durable)){
+      throw new Error('Device storage did not confirm this original. Keep the editor open.');
+    }
+    if(storageError)throw storageError;
+    await textWrites;
+  }
   controls();return {open,refresh,dispose,prepareClose};
 }

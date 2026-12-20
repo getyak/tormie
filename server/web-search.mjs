@@ -98,6 +98,15 @@ function parseArguments(name, args) {
   return { queries: [...new Set(args.queries)] };
 }
 
+// Only offer a reusable scope for an input the actual adapter would admit.
+export function webPermissionTarget(name,args) {
+  if(!['web_search','web_fetch'].includes(name))return null;
+  try {
+    const parsed=parseArguments(name,args);
+    return name==='web_fetch' ? new URL(parsed.url).origin : 'search';
+  } catch { return null; }
+}
+
 function searchSources(payload) {
   if (!object(payload) || !Array.isArray(payload.results) || payload.results.length > 50) throw providerFailure();
   return payload.results.map(item => {
@@ -163,7 +172,7 @@ export class WebSearchTools {
     const definition = definitions.find(item => item.name === name);
     return { enabled: this.available && !!definition, auto_approved: false, generation: 1, schema_hash: definition?.schema_hash || null };
   }
-  async invokeTool({ user, agent, name, arguments: args, key, signal, approved = false, require_auto_approved = false, expected_generation, expected_schema_hash }) {
+  async invokeTool({ user, agent, name, arguments: args, key, signal, approved = false, require_auto_approved = false, expected_generation, expected_schema_hash, check_context }) {
     const policy = this.toolPolicy(user, agent, name);
     if (!this.available) fail(503, 'web_unavailable', 'Web retrieval is not configured for this service.');
     if (!policy.enabled) fail(404, 'unknown_web_tool', 'This web tool is unavailable.');
@@ -174,6 +183,7 @@ export class WebSearchTools {
     const timeout = Math.min(60000, Math.max(1, Number(this.config.web_search.timeout_ms) || 15000));
     return deadline(async requestSignal => {
       const request = async (operation, body) => {
+        check_context?.();
         if (requestSignal.aborted) throw new Fault(409, 'web_cancelled', 'The web request was cancelled.');
         if (!this.available || this.config.web_search.key !== credential) fail(503, 'web_unavailable', 'Web retrieval is not configured for this service.');
         try {

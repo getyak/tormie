@@ -70,6 +70,48 @@ import Foundation
   await connectionModel.activate(owner:owner,client:client,agentID:"tormie")
   await connectionModel.disconnect(response.connection)
   check(connectionModel.connections.first?.status=="disconnected" && connectionModel.connections.first?.tools.isEmpty==true,"Disconnect clears usable tools after real service confirmation")
+  struct Discussion:Decodable,Sendable{let recordId:String}
+  let note:Discussion=try await client.request("__fixture_discussion",method:"POST",body:Data("{}".utf8))
+  let synced=try await client.sync(cursor:"0")
+  check(synced.changes.contains { $0.run?.proactiveRecordID==note.recordId },"Sync locates the trigger without guessing from citations")
+  let results=try await client.recordFeedbackWork([note.recordId])
+  guard let work=results.first,let thread=work.conversationID else { fatalError("Missing note discussion") }
+  let page=try await client.discussionPage(work)
+  check(page.messages.first?.text=="Synthetic note connection." && page.runs.first?.kind=="scheduled","Automatic responses open the exact note discussion")
+  var stale=work
+  stale.version+=1
+  check(!page.matches(stale),"Reject a different version of the same note")
+  let key=UUID()
+  let frozen=try client.messageBody(text:"Continue here",sources:[],requestAI:true,id:key,agentID:"tormie",
+    conversationID:thread,noteCreateReview:true,contextRevision:page.conversation.contextRevision)
+  let sent=try await client.send(text:"Continue here",sources:[],requestAI:true,id:key,frozenBody:frozen)
+  check(sent.message.conversationID==thread && sent.run?.kind=="conversation","Continue through the interactive tool-enabled path in the same thread")
+  let fresh = try await client.create(QueuedCapture(text:"Synthetic blue notebook.",createdAt:"2026-10-31T12:00:00Z")).record
+  let empty = try await client.discussionBinding(fresh, shared:true)
+  check(empty.conversation == nil && empty.messageCount == 0,"Opening a note creates no discussion or turn")
+  func post(_ binding: NoteDiscussionBinding, insight: Bool) async throws -> SendResponse {
+    let id = UUID(), label = insight ? "Insight" : "What color?"
+    let body = try client.discussionBody(binding,text:label,id:id,insight:insight,imageTools:false,noteCreateReview:true)
+    let receipt = try await client.send(text:label,sources:[],requestAI:true,id:id,frozenBody:body)
+    let replay = try await client.send(text:label,sources:[],requestAI:true,id:id,frozenBody:body)
+    check(receipt.message.id == replay.message.id && receipt.run?.id == replay.run?.id,"Replay does not duplicate work")
+    if let runID = receipt.run?.id {
+      while ["pending","running"].contains(try await client.run(runID).status) { try await Task.sleep(for:.milliseconds(50)) }
+    }
+    return receipt
+  }
+  let initial = try await post(empty, insight:true)
+  let opened = try await client.discussionBinding(fresh, shared:true)
+  guard let bound = opened.conversation else { fatalError("Missing Insight thread") }
+  check(initial.message.conversationID == bound.id && opened.messageCount > 0,"Insight creates the card thread")
+  let loaded = try await client.discussionPage(bound)
+  check(loaded.messages.contains { $0.id == initial.message.id },"Opening Chat loads the Insight turn")
+  let more = try await post(opened, insight:true)
+  let question = try await post(try await client.discussionBinding(fresh, shared:true), insight:false)
+  check(more.message.conversationID == bound.id && question.message.conversationID == bound.id,"Another Insight and a question stay together")
+  let manual = try await post(try await client.discussionBinding(edited.record, shared:true), insight:false)
+  let reopened = try await client.discussionBinding(edited.record, shared:true)
+  check(manual.message.conversationID == reopened.conversation?.id && reopened.anchor.version == 2,"A manual first turn retains the cited version")
   print("\(checks) native onboarding and MCP HTTP checks, 0 failures")
  }
 }
