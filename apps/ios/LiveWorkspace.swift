@@ -605,11 +605,10 @@ private struct WorkspacePageSwitch: View {
           if page == 1 && hasUpdate { Circle().fill(liveGreen).frame(width: 6, height: 6).padding(.top, 9) }
         }
     }.buttonStyle(TormiePressStyle())
-      .accessibilityValue(page == 1 && hasUpdate ? language.text(.modeUpdate) : "")
       .accessibilityLabel(Text(title))
       .accessibilityHint(options ? language.text(.notesFilter) + ", " + language.text(.notesSort) : "")
       .accessibilityValue(options ? scope.kind.title(language) + ", " + language.text(scope.oldestFirst ? .notesOldest : .notesNewest)
-        : (page == 1 && hasUpdate ? "Update" : ""))
+        : (page == 1 && hasUpdate ? language.text(.modeUpdate) : ""))
       .accessibilityAddTraits(selected ? .isSelected : [])
       .accessibilityIdentifier(id)
   }

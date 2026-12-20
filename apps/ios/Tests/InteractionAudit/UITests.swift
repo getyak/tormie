@@ -123,6 +123,27 @@ import XCTest
       XCTAssertTrue(clear.isHittable)
       XCTAssertTrue(firstCard.waitForExistence(timeout: 8))
       snapshot("note-combined")
+      let notes = pageButton("Records")
+      let voice = app.buttons["notes-type-voice"]
+      let oldest = app.buttons["notes-sort-oldest"]
+      tapAndWait(notes, for: voice)
+      XCTAssertTrue(oldest.isHittable)
+      snapshot("notes-options")
+      let clearType = app.buttons["record-type-clear"]
+      tapAndWait(voice, for: clearType)
+      XCTAssertTrue(app.staticTexts["record-tag-empty"].waitForExistence(timeout: 8))
+      XCTAssertTrue(clear.isHittable && removeTag.isHittable)
+      snapshot("notes-empty")
+      clearType.tap()
+      XCTAssertTrue(firstCard.waitForExistence(timeout: 8))
+      tapAndWait(notes, for: oldest)
+      let resetSort = app.buttons["record-sort-reset"]
+      tapAndWait(oldest, for: resetSort)
+      XCTAssertTrue(firstCard.waitForExistence(timeout: 8))
+      snapshot("notes-oldest")
+      resetSort.tap()
+      XCTAssertTrue(resetSort.waitForNonExistence(timeout: 5))
+      XCTAssertTrue(firstCard.waitForExistence(timeout: 8))
       removeTag.tap()
       XCTAssertTrue(removeTag.waitForNonExistence(timeout: 5))
       XCTAssertTrue(clear.isHittable)
