@@ -359,6 +359,13 @@ struct AccountSignIn: View {
               if let error = store.error {
                 WorkspaceStateView(kind: .error, title: "Couldn’t sign in", message: signInMessage(error), compact: true)
                   .accessibilityIdentifier("auth-error")
+                if store.config == nil {
+                  Button(language.text(.authRetry)) {
+                    store.error = nil
+                    Task { await store.discoverConfiguration() }
+                  }.font(.subheadline.weight(.semibold)).frame(minHeight: 44).disabled(busy)
+                    .accessibilityIdentifier("auth-retry")
+                }
               }
               if let notice = store.notice {
                 WorkspaceStateView(kind: .notice, title: notice, compact: true)

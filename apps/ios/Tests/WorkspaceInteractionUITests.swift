@@ -25,13 +25,40 @@ final class WorkspaceInteractionUITests: XCTestCase {
     let app = XCUIApplication(bundleIdentifier: "com.tormie.prototype")
     app.launchEnvironment["TORMIE_SERVICE_URL"] = "http://127.0.0.1:4197"
     app.launch()
-    if app.buttons["Continue with email"].waitForExistence(timeout: 2) {
-      app.buttons["Continue with email"].tap()
+    // Cold simulator launches and session restoration can take longer than a
+    // fixed short check before either the sign-in form or a restored workspace
+    // exists. Wait for whichever appears first instead of skipping sign-in.
+    let email = app.textFields["auth-email"]
+    let entrance = app.buttons["Continue with email"]
+    let records = pageButton(app, "Records")
+    let ready = NSPredicate { _, _ in email.exists || entrance.exists || records.exists }
+    let appeared = XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: ready, object: nil)], timeout: 20)
+    if appeared != .completed {
+      retainFailure(app)
+      XCTFail("Sign-in form or restored workspace did not appear within 20 seconds")
+      return app
+    }
+    // A restored session proves offline first and can be rejected by the
+    // refresh that follows moments later. A workspace that disappears is not
+    // a restored workspace; fall through to the sign-in entrance instead.
+    if records.exists {
+      let expired = NSPredicate { _, _ in !records.exists }
+      let left = XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: expired, object: nil)], timeout: 2)
+      if left != .completed { return app }
+    }
+    let form = NSPredicate { _, _ in email.exists || entrance.exists }
+    let signIn = XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: form, object: nil)], timeout: 15)
+    if signIn != .completed {
+      retainFailure(app)
+      XCTFail("Sign-in form did not appear after the restored session ended")
+      return app
+    }
+    if entrance.exists && entrance.isHittable {
+      entrance.tap()
     }
     // Email-only fixtures show the form directly; provider-enabled services
     // offer the email entrance first. Both paths use the real sign-in form.
-    let email = app.textFields["auth-email"]
-    if email.waitForExistence(timeout: 3) {
+    if email.waitForExistence(timeout: 15) {
       email.tap(); email.typeText("fluid-simulator@example.invalid")
       let password = app.secureTextFields["auth-password"]
       password.tap(); password.typeText("synthetic-fluid-preview")
