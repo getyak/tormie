@@ -115,7 +115,12 @@ export function finishDeletion(store,id,input,receipt={}) {
 }
 export function cleanupLocalTrash(store,now=Date.now()) {
   let changed=false;
-  for(const [id,item] of Object.entries(store.data.cardState?.trash||{}))if(Date.parse(item.expires_at)<=now){delete store.data.cardState.trash[id];changed=true;}
+  for(const [id,item] of Object.entries(store.data.cardState?.trash||{}))if(Date.parse(item.expires_at)<=now){
+    delete store.data.cardState.trash[id];changed=true;
+    if(!store.data.owner&&store.data.localOriginals){
+      for(const asset of item.record?.assets||[])delete store.data.localOriginals[asset.id];
+    }
+  }
   return changed;
 }
 export function localTrash(store,{now=Date.now(),limit=60,cursor=null}={}) {

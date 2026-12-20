@@ -29,7 +29,7 @@ export function createMovingDay({request,onContinue,getState}){
      if(root)dispose();
      return false;
     }
-    if(state.account?.status==='signed_in'){complete('automatic',false);return false;}
+    if(['signed_in','local_archive'].includes(state.account?.status)){complete('automatic',false);return false;}
    }
    if(again){dispose();finished=false;replay=true;settled=false;}
    if(root){maybeContinue();return true;}

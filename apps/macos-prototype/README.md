@@ -39,7 +39,11 @@ Delete requires confirmation, a stable request identity and an atomic saved-vers
 
 ## Sign in and synchronize
 
-The first window follows iOS: Apple, Google and email entrances come from the same service configuration. Email uses the existing native account contract; Apple/Google open the system authentication session and exchange a one-use callback code. Sessions are stored only in this app’s macOS Keychain namespace. The service origin comes from the existing iOS configuration; override `TORMIE_SERVICE_URL` while building for a different intended service. Normal HTTPS verification remains enabled.
+A fresh native Mac installation opens an empty local workspace. The sidebar offers sign-in and local settings. Existing verified accounts retain their own cache. After explicit sign-out or an expired session, choose sign-in or continue on this Mac. Untouched historical samples are retained outside the feed. Edited notes and linked records stay visible.
+
+Local attachments allow up to 12 files totaling 12 MiB per capture. Notes export contains the current text, tags and original attachments. Import accepts a Notes JSON file up to 18 MiB and skips IDs already present. Use the full Mac workspace backup for history and private settings. Signing in can offer to copy local notes to that account through bundle import. Choosing Later or keeping them separate sends no notes. The local originals stay on the Mac.
+
+Apple, Google and email entrances come from the same service configuration. Email uses the existing native account contract; Apple/Google open the system authentication session and exchange a one-use callback code. Sessions are stored only in this app’s macOS Keychain namespace. The service origin comes from the existing iOS configuration; override `TORMIE_SERVICE_URL` while building for a different intended service. Normal HTTPS verification remains enabled.
 
 Notes opens and searches the account's saved device copy first, then refreshes against the service. A cached original or exact saved version opens immediately while its version list refreshes. The helper checks for account updates roughly every four seconds during normal operation and also retries pending uploads. Account details show identity, record count, synchronization, manual sync and sign-out. Previously verified unexpired sessions can reopen their own saved records during a transient outage. Sign-out hides the account cache and remains signed out even if credential removal fails.
 

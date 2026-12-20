@@ -1,3 +1,4 @@
+import {attachLocal,exportNotes,importNotes,localFiles,localTransfer,original} from './local-workspace.mjs';
 import {fitHistory} from '../../packages/capabilities/context-history.mjs';
 import {once} from 'node:events';
 import {AgentSession} from './acp-session.mjs';
@@ -143,7 +144,7 @@ function snapshot() {
   }
   const visible = store !== signedOut && (account.status === 'local_archive' || (account.status === 'signed_in' && account.store === store));
   const base = visible ? store.snapshot(withPreferredPiModel(host,process.env.TORMIE_PI_MODEL_KEY,store.data.runs)) : { host, agents: [], records: [], recordsTotal: 0, threads: [], runs: [] };
-  return { ...base, pendingNoteEdits:visible?Object.fromEntries(store.data.records.filter(record=>record.pendingEdit).map(record=>[record.id,record.pendingEdit])):{}, reinstallDraft:visible?structuredClone(store.data.reinstallDraft||null):null, movingDay: movingDay.public(), harnesses: harnesses.map(({ id, kind, displayName, installed, version, status, checkedAt, connected, connectionError }) => ({ id, kind, displayName, installed, version, status, checkedAt, connected, connectionError })), account: account.public(), workspaceKey: account.workspaceKey };
+  return { ...base, localLanguage:account.status==='local_archive'?store.data.localLanguage||'system':undefined, pendingNoteEdits:visible?Object.fromEntries(store.data.records.filter(record=>record.pendingEdit).map(record=>[record.id,record.pendingEdit])):{}, reinstallDraft:visible?structuredClone(store.data.reinstallDraft||null):null, movingDay: movingDay.public(), harnesses: harnesses.map(({ id, kind, displayName, installed, version, status, checkedAt, connected, connectionError }) => ({ id, kind, displayName, installed, version, status, checkedAt, connected, connectionError })), account: account.public(), workspaceKey: account.workspaceKey };
 }
 function publish(targetStore = store, { persist = true } = {}) {
   if(lifecycleFinalized)return;
@@ -757,6 +758,19 @@ async function route(method, path, input, query, context) {
     return acpHost.handle(path.slice('/api/acp/'.length),input,context.native);
   }
   if(path.startsWith('/api/lifecycle/'))return macLifecycle.handle(method,path,input,context);
+  if(method==='POST'&&path==='/api/local-transfer')return localTransfer(account,input,context.epoch);
+  if(account.status==='local_archive'&&!store.data.owner){
+    if(method==='POST'&&path==='/api/local-language'){
+      if(!['system','en','zh-Hans','zh-Hant','ja'].includes(input.language))throw error('Choose a supported language.');
+      store.data.localLanguage=input.language;publish();return snapshot();
+    }
+    if(method==='GET'&&path==='/api/local-notes/export')return exportNotes(store.data);
+    if(method==='POST'&&path==='/api/local-notes/import'){
+      const result=importNotes(store,input);
+      publish(store,{persist:false});
+      return result;
+    }
+  }
   if (method === 'GET' && path === '/api/account/status') return { account: account.public(), host };
   if (method === 'POST' && path === '/api/account/moving-day/return') return {movingDay:movingDay.acknowledgeReturn()};
   if (method === 'POST' && path === '/api/account/moving-day') return {movingDay:movingDay.complete(input.reason)};
@@ -765,7 +779,7 @@ async function route(method, path, input, query, context) {
   if (method === 'POST' && path === '/api/account/discover') { await account.discover(); return { account: account.public() }; }
   if (method === 'POST' && path === '/api/account/login') { await account.login(input); return { account: account.public() }; }
   if (method === 'POST' && path === '/api/account/logout') { await account.signOut(); return { account: account.public() }; }
-  if (method === 'POST' && path === '/api/account/local-archive') { await account.openLocalArchive(); return { account: account.public() }; }
+  if (method === 'POST' && path === '/api/account/local-archive') { await account.openLocalArchive({create:input.create===true}); return { account: account.public() }; }
   if (method === 'POST' && path === '/api/account/sign-in') { await account.signOut(); return { account: account.public() }; }
   if (method === 'POST' && path === '/api/account/oauth/start') return account.oauthStart(input.provider);
   if (method === 'POST' && path === '/api/account/oauth/exchange') { await account.oauthExchange(input); return { account: account.public() }; }
@@ -1004,6 +1018,8 @@ async function route(method, path, input, query, context) {
     publish(); return snapshot();
   }
   if (method === 'POST' && path === '/api/records') {
+    if(input.localFiles!==undefined&&account.status!=='local_archive')throw error('Choose the local workspace.',409);
+    const files=localFiles(input.localFiles??[]);
     const compact = query.get('receipt') === 'local';
     const authored = Object.hasOwn(input,'recipient_agent_ids') ? authoredRecipients(input.text,input,store.data.agents,{piConnected:host.connected,accountConnected:account.status==='signed_in',harnesses}) : null;
     const receipt = String(input.receipt || randomUUID());
@@ -1020,7 +1036,7 @@ async function route(method, path, input, query, context) {
     if((Object.hasOwn(input,'captureLocation')&&!captureLocation)||
       (Object.hasOwn(input,'captureContext')&&!captureContext))throw error('Use a valid place.');
     const capturePlace=capturePlaceContext({place: captureContext?.place,place_text: captureContext?.place_text,selected_place: captureContext?.selected_place});
-    const requestHash=createHash('sha256').update(JSON.stringify({text:input.text,...(tags.length?{tags}:{}),...(captureLocation?{captureLocation}:{}),...(capturePlace?{capturePlace}:{}),...(input.capture_intent==='feedback'?{capture_intent:'feedback'}:{}),...(organizeInLibrary?{organizeInLibrary:true}:{}),...(taskCapture?{taskCapture}:{}),authored:authored?.envelope??null,reception:input.reception??null,agentIds:input.agentIds??[]})).digest('hex');
+    const requestHash=createHash('sha256').update(JSON.stringify({text:input.text,...(files.length?{files:files.map(({id,base64,...info})=>info)}:{}),...(tags.length?{tags}:{}),...(captureLocation?{captureLocation}:{}),...(capturePlace?{capturePlace}:{}),...(input.capture_intent==='feedback'?{capture_intent:'feedback'}:{}),...(organizeInLibrary?{organizeInLibrary:true}:{}),...(taskCapture?{taskCapture}:{}),authored:authored?.envelope??null,reception:input.reception??null,agentIds:input.agentIds??[]})).digest('hex');
     const confirmed = record => compact
       ? { recordId:record.id, record:{id:record.id,text:input.text,version:1,createdAt:record.createdAt,...(record.meta ? {meta:record.meta} : {}),...(record.syncState ? {syncState:record.syncState} : {})} }
       : { recordId:record.id, state:snapshot() };
@@ -1032,7 +1048,8 @@ async function route(method, path, input, query, context) {
       return confirmed(record);
     }
     const existing = store.data.records.find(record => record.receipt === receipt); if (existing) { if(existing.captureRequestHash?existing.captureRequestHash!==requestHash:captureContext||existing.text!==input.text)throw error('This send identity was used for another draft.',409); return confirmed(existing); }
-    const record = { id: randomUUID(), text: validText(input.text, 'Record'), version: 1, versions: [], createdAt: new Date().toISOString(), receipt, captureRequestHash:requestHash, synthetic: false, ...(tags.length?{tags}:{}), ...(captureContext?{meta:{capture_context:captureContext}}:{}) };
+    const record = { id: randomUUID(), text: files.length&&input.text===''?'':validText(input.text, 'Record'), version: 1, versions: [], createdAt: new Date().toISOString(), receipt, captureRequestHash:requestHash, synthetic: false, ...(tags.length?{tags}:{}), ...(captureContext?{meta:{capture_context:captureContext}}:{}) };
+    attachLocal(store.data,record,files);
     if(authored)record.authoredEnvelope=structuredClone(authored.envelope);
     store.data.records.unshift(record);
     const reinstallDraft=store.data.reinstallDraft;
@@ -1045,6 +1062,7 @@ async function route(method, path, input, query, context) {
     } catch (failure) {
       store.data.records=store.data.records.filter(item=>item!==record);
       if(store.data.outbox)store.data.outbox=store.data.outbox.filter(item=>item.recordId!==record.id);
+      for(const file of files)delete store.data.localOriginals[file.id];
       delete store.data.captureReceipts?.[receipt];
       if(reinstallDraft)store.data.reinstallDraft=reinstallDraft;
       throw failure;
@@ -1422,6 +1440,17 @@ const server = http.createServer(async (req, res) => {
       else{res.writeHead(200,{'Content-Type':'application/json','Cache-Control':'no-store'});res.end(JSON.stringify(result));}return;
     }
     const media = path.match(/^\/api\/account\/assets\/([a-f\d-]{36})(\/preview)?$/i);
+    if(media&&req.method==='GET'&&account.status==='local_archive'){
+      const asset=requestStore.data.records.filter(row=>recordVisible(requestStore,row.id))
+        .flatMap(row=>row.assets||[]).find(item=>item.id===media[1]);
+      if(!asset)throw error('Original unavailable.',404);
+      const bytes=original(requestStore.data,asset);
+      const inline=/^image\/(png|jpeg|webp|gif)$/.test(asset.mime_type);
+      res.writeHead(200,{'Content-Type':inline?asset.mime_type:'application/octet-stream',
+        'Content-Disposition':(inline?'inline':'attachment')+"; filename*=UTF-8''"+encodeURIComponent(asset.filename),
+        'Content-Security-Policy':"sandbox; default-src 'none'",'X-Content-Type-Options':'nosniff','Cache-Control':'no-store'});
+      res.end(bytes);return;
+    }
     if(media&&['GET','HEAD'].includes(req.method)){
       const recordID=requestURL.searchParams.get('record');
       if(recordID!==null&&!/^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i.test(recordID))throw error('Choose a saved note.');
@@ -1432,13 +1461,13 @@ const server = http.createServer(async (req, res) => {
     }
     if (path.startsWith('/api/')) {
       const chunks = []; let size = 0;
-      for await (const chunk of req) { size += chunk.length; if (size > 256 * 1024) throw error('This input is too large.', 413); chunks.push(chunk); }
+      for await (const chunk of req) { size += chunk.length; if (size > (account.status==='local_archive'&&['/api/records','/api/local-notes/import'].includes(path)?18*1024*1024:256*1024)) throw error('This input is too large.', 413); chunks.push(chunk); }
       let input = {}; try { if (size) input = JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch { throw error('This input could not be read.'); }
       if (!bootstrap && (expected !== account.workspaceKey || requestEpoch !== account.epoch || requestStore !== store)) throw error('The workspace changed before this request was received.', 409);
       const result = await route(req.method, path, input, requestURL.searchParams, { store: requestStore, epoch: requestEpoch, native:validNative(req) });
       const transition = /^\/api\/account\/(?:login|logout|local-archive|sign-in|restore|oauth\/)/.test(path) || path==='/api/lifecycle/reset'&&result?.cleared===true;
       if (!bootstrap && !transition && (expected !== account.workspaceKey || requestEpoch !== account.epoch || requestStore !== store)) throw error('The workspace changed before this request finished.', 409);
-      if (path === '/api/library/local-browse' || path === '/api/chat/local-head' || path.startsWith('/api/records/local-original/')) res.setHeader('Cache-Control', 'no-store');
+      if (path.startsWith('/api/local-') || path === '/api/library/local-browse' || path === '/api/chat/local-head' || path.startsWith('/api/records/local-original/')) res.setHeader('Cache-Control', 'no-store');
       res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(result));
     } else {
       const commonName=path.slice(1);
@@ -1493,7 +1522,7 @@ const server = http.createServer(async (req, res) => {
         const bytes = readFileSync(join(editorAssetRoot(here), name));
         res.writeHead(200, { 'Content-Type': name.endsWith('.css') ? 'text/css' : name.endsWith('.js') ? 'text/javascript' : 'text/plain' }); res.end(bytes); return;
       }
-      const files = { '/keyboard-shortcuts.mjs':'keyboard-shortcuts.mjs', '/keyboard-shortcuts.css':'keyboard-shortcuts.css', '/mac-note-search.mjs':'mac-note-search.mjs', '/mac-note-search.css':'mac-note-search.css', '/mac-desktop-entry.mjs':'mac-desktop-entry.mjs', '/moving-day-settings.mjs':'moving-day-settings.mjs','/moving-day.mjs':'moving-day.mjs','/moving-day.css':'moving-day.css','/moving-day-policy.mjs':'moving-day-policy.mjs','/paper-theatre.mjs':'paper-theatre.mjs', '/': 'index.html', '/device-capabilities.mjs':'device-capabilities.mjs', '/app.mjs': 'app.mjs', '/card-insight.mjs':'card-insight.mjs','/conversation-directory.mjs':'conversation-directory.mjs', '/tag-navigation.mjs':'tag-navigation.mjs', '/tag-navigation.css':'tag-navigation.css', '/icons.mjs': 'icons.mjs', '/markdown.mjs': 'markdown.mjs', '/preferences.mjs': 'preferences.mjs', '/settings.css': 'settings.css', '/account-ui.mjs': 'account-ui.mjs', '/capture-editor.mjs': 'capture-editor.mjs', '/agent-readiness.mjs': 'agent-readiness.mjs', '/capabilities-ui.mjs': 'capabilities-ui.mjs', '/tormie-agent-ui.mjs': 'tormie-agent-ui.mjs', '/mentions.mjs':'mentions.mjs', '/capabilities.css': 'capabilities.css', '/styles.css': 'styles.css', '/work-card.mjs':'work-card.mjs', '/work-ui.css': 'work-ui.css', '/writing.css': 'writing.css', '/sharing.mjs':'sharing.mjs', '/host-adapters.mjs':'host-adapters.mjs', '/device-settings.mjs':'device-settings.mjs', '/shared-workspace-host.mjs':'shared-workspace-host.mjs', '/record-window.html':'record-window.html', '/record-window.mjs':'record-window.mjs', '/record-window.css':'record-window.css', '/card-menu.mjs':'card-menu.mjs', '/card-menu.css':'card-menu.css', '/inline-card-editor.mjs':'inline-card-editor.mjs', '/inline-card.css':'inline-card.css', '/discussion-layout.mjs':'discussion-layout.mjs', '/discussion-layout.css':'discussion-layout.css', '/discussion-ui.css':'discussion-ui.css', '/capture-layout.mjs':'capture-layout.mjs', '/sidebar-layout.mjs':'sidebar-layout.mjs', '/sidebar-layout.css':'sidebar-layout.css', '/fluid-writing.css':'fluid-writing.css', '/interaction-ui.css':'interaction-ui.css' };
+      const files = { '/local-ui.mjs':'local-ui.mjs', '/keyboard-shortcuts.mjs':'keyboard-shortcuts.mjs', '/keyboard-shortcuts.css':'keyboard-shortcuts.css', '/mac-note-search.mjs':'mac-note-search.mjs', '/mac-note-search.css':'mac-note-search.css', '/mac-desktop-entry.mjs':'mac-desktop-entry.mjs', '/moving-day-settings.mjs':'moving-day-settings.mjs','/moving-day.mjs':'moving-day.mjs','/moving-day.css':'moving-day.css','/moving-day-policy.mjs':'moving-day-policy.mjs','/paper-theatre.mjs':'paper-theatre.mjs', '/': 'index.html', '/device-capabilities.mjs':'device-capabilities.mjs', '/app.mjs': 'app.mjs', '/card-insight.mjs':'card-insight.mjs','/conversation-directory.mjs':'conversation-directory.mjs', '/tag-navigation.mjs':'tag-navigation.mjs', '/tag-navigation.css':'tag-navigation.css', '/icons.mjs': 'icons.mjs', '/markdown.mjs': 'markdown.mjs', '/preferences.mjs': 'preferences.mjs', '/settings.css': 'settings.css', '/account-ui.mjs': 'account-ui.mjs', '/capture-editor.mjs': 'capture-editor.mjs', '/agent-readiness.mjs': 'agent-readiness.mjs', '/capabilities-ui.mjs': 'capabilities-ui.mjs', '/tormie-agent-ui.mjs': 'tormie-agent-ui.mjs', '/mentions.mjs':'mentions.mjs', '/capabilities.css': 'capabilities.css', '/styles.css': 'styles.css', '/work-card.mjs':'work-card.mjs', '/work-ui.css': 'work-ui.css', '/writing.css': 'writing.css', '/sharing.mjs':'sharing.mjs', '/host-adapters.mjs':'host-adapters.mjs', '/device-settings.mjs':'device-settings.mjs', '/shared-workspace-host.mjs':'shared-workspace-host.mjs', '/record-window.html':'record-window.html', '/record-window.mjs':'record-window.mjs', '/record-window.css':'record-window.css', '/card-menu.mjs':'card-menu.mjs', '/card-menu.css':'card-menu.css', '/inline-card-editor.mjs':'inline-card-editor.mjs', '/inline-card.css':'inline-card.css', '/discussion-layout.mjs':'discussion-layout.mjs', '/discussion-layout.css':'discussion-layout.css', '/discussion-ui.css':'discussion-ui.css', '/capture-layout.mjs':'capture-layout.mjs', '/sidebar-layout.mjs':'sidebar-layout.mjs', '/sidebar-layout.css':'sidebar-layout.css', '/fluid-writing.css':'fluid-writing.css', '/interaction-ui.css':'interaction-ui.css' };
       if (path === '/favicon.ico') { res.writeHead(204); res.end(); return; }
       if (path === '/journal-lake.webp') {
         res.writeHead(200, { 'Content-Type': 'image/webp' });
@@ -1520,7 +1549,7 @@ const captionProxy=installCaptionProxy({server,account,getOrigin:()=>origin,cook
 
 server.listen(Number(process.env.PORT || 0), '127.0.0.1', () => {
   origin = 'http://127.0.0.1:' + server.address().port;
-  console.log(JSON.stringify({ ready: true, url: origin })); void checkConnection(); void account.start(); agentHost.start();
+  console.log(JSON.stringify({ ready: true, url: origin })); void checkConnection(); void account.start({localFirst:Boolean(nativeSecret)}); agentHost.start();
 });
 
 function shutdown() {

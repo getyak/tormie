@@ -1,3 +1,4 @@
+import {chooseFiles,encodeFile,localCopy,offerTransfer,saveFile} from './local-ui.mjs';
 import {presentation} from './interface-language.mjs';
 import {mountMacKeyboard} from './keyboard-shortcuts.mjs';
 import {imagePreviewURL,supportsImagePreview} from '/api.mjs';
@@ -590,6 +591,20 @@ function updateComposerText(composer,text) {
   if(composer==='capture'&&app.state?.account?.status==='signed_in')void accountWorkspace().keepWritingDraft(text,app[key]);
 }
 function composerRecipients(composer) {return app[composer+'Envelope'].recipient_agent_ids.map(id=>{const item=agent(id);return {id,...item,name:item?.name||app[composer+'Envelope'].mentions.find(value=>value.agent_id===id)?.display||'Unavailable Agent',unavailable:!item||!item.enabled||(item.kind==='tormie'?item.accountSetup?.status!=='ready':!localConnection(item,app.state).connected)};});}
+let attachments=[];
+const isLocal=()=>app.state?.account?.status==='local_archive';
+const localText=()=>localCopy(app.state?.localLanguage);
+function selectAttachments(files){
+  if(!isLocal()||app.captureSaving)return;
+  const next=[...attachments,...files];
+  if(next.length>12||next.reduce((n,file)=>n+file.size,0)>12*1024*1024||next.some(file=>!file.size))return toast('Choose up to 12 non-empty files, 12 MB in total.');
+  attachments=next;render();refreshRouting();
+}
+document.addEventListener('change',async event=>{
+  if(event.target.id!=='local-language'||!isLocal())return;
+  try{updateState(await api('local-language',{language:event.target.value}));renderModal();}
+  catch(error){toast(error.message);}
+});
 function captureSaveLabel() {
   const recipients=composerRecipients('capture');
   if(agent(app.recipient))return 'Save with brief reply from '+agent(app.recipient).name;
@@ -597,6 +612,7 @@ function captureSaveLabel() {
 }
 function captureSaveText() {
   const count=app.captureEnvelope.recipient_agent_ids.length;
+  if(isLocal()&&!count)return localText().t('capture.save');
   return agent(app.recipient)?'Save':count>1?'Ask separately':count?'Save & ask':'Save';
 }
 function captureSaveMarkup(){return '<span>'+esc(captureSaveText())+'</span>';}
@@ -616,7 +632,7 @@ function openRecipientChoices(id,composer) {
 function refreshRouting() {
   if(!app.state)return;
   for(const composer of ['capture','reply']) {const target=document.querySelector('#'+composer+'-routing');if(target)target.innerHTML=routingMarkup(composer);}
-  const hasMedia=sharedWorkspaceHost?.inlineMedia?.hasMedia()&&app.state.account.status==='signed_in';
+  const hasMedia=isLocal()?attachments.length>0:sharedWorkspaceHost?.inlineMedia?.hasMedia()&&app.state.account.status==='signed_in';
   const saving=!!(app.captureSaving||app.mediaSaving);
   const save=document.querySelector('[data-action="save-record"]');if(save){save.setAttribute?.('aria-busy',String(saving));save.innerHTML=saving?'Saving…':hasMedia?'<span>Save</span>':captureSaveMarkup();save.setAttribute?.('aria-label',saving?'Saving original note':hasMedia?'Save original note':captureSaveLabel());save.title=(hasMedia?'Save original note':captureSaveLabel())+' (⌘ Return)';save.disabled=(!app.capture.trim()&&!hasMedia)||app.busy||saving;}
   const picker=document.querySelector('#capture-recipient');if(picker?.tagName==='SELECT'){if(app.recipient==='mentions'&&![...picker.options].some(option=>option.value==='mentions')){const option=document.createElement('option');option.value='mentions';option.textContent='Selected Agents';picker.append(option);}picker.value=app.recipient;}
@@ -724,9 +740,9 @@ function refreshLegacyNavigation(){
 window.addEventListener('tormie-interface-change',refreshLegacyNavigation);
 window.addEventListener('languagechange',refreshLegacyNavigation);
 function sidebar() {
-  const {t}=presentation(capabilityIdentity());
+  const {t}=isLocal()?localText():presentation(capabilityIdentity());
   const selected=app.page==='records'&&(tagNavigation.state.open||tagNavigation.state.scope)?'tags':app.page==='setup'||app.page==='profile'?'agents':app.page;
-  const pages=['records',...(app.state.account.status==='signed_in'?['tags']:[])];
+  const pages=['records','tags'];
   const names={records:t('nav.notes'),conversations:'Conversations',conversation:'Conversation','account-agent':'Account Agent',tags:t('nav.tags'),agents:t('nav.agent'),library:t('nav.library'),activity:'Activity',trash:t('nav.trash')};
   const symbols={conversations:'conversation',trash:'trash',conversation:'conversation','account-agent':'agentSpace',tags:'hash'};
   let navigation=pages.map(page=>desktopNavItem({id:'sidebar-nav-'+page,label:names[page],symbol:icon(symbols[page]||page,18),selected:selected===page,count:page==='records'?app.state.recordsTotal:null,attributes:'data-action="nav" data-page="'+page+'"',expanded:page==='tags'?tagNavigation.state.open:undefined,after:page==='tags'?tagNavigation.markup():''})).join('');
@@ -737,7 +753,8 @@ function sidebar() {
     const subtitle=!item.enabled?'Paused':work?agentReadiness(item,localConnection(item,app.state),app.state.runs).text:item.kind==='tormie'?'Your account':'On this Mac';
     return `<button id="sidebar-agent-${esc(item.id)}" class="agent-nav ${['profile','chat'].includes(app.page)&&item.id===app.selectedAgent?'selected':''} ${app.page==='records'&&activeRecipientIds().includes(item.id)?'recipient-current':''}" data-action="${item.kind==='tormie'?(app.state.account?.status==='signed_in'?'open-tormie-conversation':'profile'):'agent-chat'}" data-id="${esc(item.id)}" aria-label="${esc(item.name)}" title="${esc(item.name)} · ${esc(subtitle)}"><span class="agent-nav-avatar">${localAgentPortrait(item)}</span><span class="agent-nav-copy"><span class="name">${esc(item.name)}</span><span class="agent-nav-caption agent-nav-state">${esc(subtitle)}</span></span><span class="local-glyph">${icon(item.kind==='tormie'?'agents':'laptop',13)}</span></button>`;
   }).join('');
-  return desktopSidebar({navigation,contacts,addition:`<button id="sidebar-add-agent" class="agent-nav add-agent" data-action="add-agent" aria-label="Add an Agent" title="Add an Agent">${icon('plus',16)}<span>Add an Agent</span></button>`,footer:accountRow(app.state.account)});
+  const add=isLocal()?localText().label('add'):'Add an Agent';
+  return desktopSidebar({navigation,contacts:(isLocal()?'<p class="local-agents">'+t('nav.agent')+'</p>':'')+contacts,addition:`<button id="sidebar-add-agent" class="agent-nav add-agent" data-action="add-agent" aria-label="${add}" title="${add}">${icon('plus',16)}<span>${add}</span></button>`,footer:accountRow(app.state.account,app.state.localLanguage)});
 }
 
 let directory={owner:'',serial:0,rows:[],work:[],scope:'chat',filter:'All',query:'',cursor:null,error:''};
@@ -981,7 +998,7 @@ function noteFilterMarkup() {
 
 function captureMarkup(){
   const formats=[['heading','Heading'],['bold','Bold'],['list','List'],['task','To-do'],['quote','Quote'],['code','Code'],['table','Table']];
-  return `<div class="capture"><div id="capture-slot"></div><div id="inline-note-media"></div><div class="capture-footer"><div class="format-menu" ${app.formatting?'':'hidden'}>${formats.map(([kind,name])=>`<button data-action="format-note" data-format="${kind}">${name}</button>`).join('')}</div><div class="capture-tools" role="toolbar" aria-label="Note tools">${iconButton('insert-tag','hash','Add a tag')}${app.state.account.status==='signed_in'?iconButton('add-note-media','image','Add an image or file · paste or drop here')+iconButton('shared-capture','mic','Voice and full note'):''}${iconButton('toggle-format','type','Formatting',`aria-expanded="${app.formatting}"`)}<button class="icon-button source-toggle" data-action="toggle-source" aria-label="Markdown source" aria-pressed="false" title="Show Markdown source">${icon('code',18)}</button></div>${usesHeaderSearch()?'':captureSearchMarkup()}<div id="capture-routing">${routingMarkup('capture')}</div><button class="capture-save mention-save" data-action="save-record" aria-label="${esc(captureSaveLabel())}" title="${esc(captureSaveLabel())} (⌘ Return)" ${!app.capture.trim()||app.busy?'disabled':''}>${captureSaveMarkup()}</button></div><div id="capture-mention-picker" class="mention-anchor"></div></div>`;
+  return `<div class="capture"><div id="capture-slot"></div><div id="inline-note-media">${attachments.map((file,i)=>'<button class="button" data-action="remove-local-file" data-index="'+i+'">'+esc(file.name)+' ×</button>').join('')}</div><div class="capture-footer"><div class="format-menu" ${app.formatting?'':'hidden'}>${formats.map(([kind,name])=>`<button data-action="format-note" data-format="${kind}">${name}</button>`).join('')}</div><div class="capture-tools" role="toolbar" aria-label="Note tools">${iconButton('insert-tag','hash','Add a tag')}${app.state.account.status==='signed_in'?iconButton('add-note-media','image','Add an image or file · paste or drop here')+iconButton('shared-capture','mic','Voice and full note'):iconButton('add-local-file','image',localText().label('attach'))}${iconButton('toggle-format','type','Formatting',`aria-expanded="${app.formatting}"`)}<button class="icon-button source-toggle" data-action="toggle-source" aria-label="Markdown source" aria-pressed="false" title="Show Markdown source">${icon('code',18)}</button></div>${usesHeaderSearch()?'':captureSearchMarkup()}<div id="capture-routing">${routingMarkup('capture')}</div><button class="capture-save mention-save" data-action="save-record" aria-label="${esc(captureSaveLabel())}" title="${esc(captureSaveLabel())} (⌘ Return)" ${(!app.capture.trim()&&!attachments.length)||app.busy?'disabled':''}>${captureSaveMarkup()}</button></div><div id="capture-mention-picker" class="mention-anchor"></div></div>`;
 }
 function captureSearchMarkup(){return `<div class="search" role="search">${icon('search',15)}<input id="search" aria-label="Search your records" placeholder="Search notes" value="${esc(app.search)}">${app.search||app.reviewMode?`<button class="search-clear" data-action="clear-note-filter" aria-label="Show all notes" title="Show all notes">${icon('close',13)}</button>`:'<kbd aria-hidden="true">⌘ K</kbd>'}</div>`;}
 function displayedRecords(){
@@ -996,7 +1013,7 @@ function applyVoiceRecord(record){
 }
 function recordsPane() {
   const records=displayedRecords();
-  return `<section class="records-pane" aria-label="Notes"><div class="feed-column"><div class="capture-dock">${usesHeaderSearch()?'<div class="mac-notes-heading">'+noteFilterMarkup()+macSearchButton()+'</div><div id="mac-note-search-slot" data-desktop-mount></div>':noteFilterMarkup()}${tagNavigation.scopeMarkup()}${captureMarkup()}</div><div id="saved-notes" class="record-scroll" role="region" aria-label="Saved notes" tabindex="0" data-read-key="${esc(recordReadKey())}"><div class="records-list" data-note-card-list>${records.length?records.map(recordCard).join(''):tagNavigation.state.scope?(!tagNavigation.state.loading&&!tagNavigation.state.error?'<div class="no-records" role="status" aria-live="polite">No notes in this tag match your search.</div>':''):`<div class="no-records" role="status" aria-live="polite">${app.noteFilterError?`<p>${esc(app.noteFilterError)}</p><button class="text-button" data-action="filter-notes" data-filter="review">Try again</button>`:app.viewRefreshing?'Loading notes…':app.reviewMode?'Nothing needs review.':app.search?'No notes match this search.':'Leave your first thought above.'}</div>`}</div>${tagNavigation.resultMarkup()}${app.reviewMode&&app.searchNext!=null?'<button class="load-records" data-action="load-records">More notes</button>':''}${recordContinuationMarkup()}</div><div class="quick-footer"><span>${app.state.account.status==='signed_in'?esc(app.state.account.email):'Local archive'}</span><button data-action="expand-workspace">Recent notes ${icon('right',13)}</button></div></div></section>`;
+  return `<section class="records-pane" aria-label="Notes"><div class="feed-column"><div class="capture-dock">${usesHeaderSearch()?'<div class="mac-notes-heading">'+noteFilterMarkup()+macSearchButton()+'</div><div id="mac-note-search-slot" data-desktop-mount></div>':noteFilterMarkup()}${tagNavigation.scopeMarkup()}${captureMarkup()}</div><div id="saved-notes" class="record-scroll" role="region" aria-label="Saved notes" tabindex="0" data-read-key="${esc(recordReadKey())}"><div class="records-list" data-note-card-list>${records.length?records.map(recordCard).join(''):tagNavigation.state.scope?(!tagNavigation.state.loading&&!tagNavigation.state.error?'<div class="no-records" role="status" aria-live="polite">No notes in this tag match your search.</div>':''):`<div class="no-records" role="status" aria-live="polite">${app.noteFilterError?`<p>${esc(app.noteFilterError)}</p><button class="text-button" data-action="filter-notes" data-filter="review">Try again</button>`:app.viewRefreshing?'Loading notes…':app.reviewMode?'Nothing needs review.':app.search?'No notes match this search.':isLocal()?localText().label('first'):'Leave your first thought above.'}</div>`}</div>${tagNavigation.resultMarkup()}${app.reviewMode&&app.searchNext!=null?'<button class="load-records" data-action="load-records">More notes</button>':''}${recordContinuationMarkup()}</div><div class="quick-footer"><span>${app.state.account.status==='signed_in'?esc(app.state.account.email):localText().t('nav.local')}</span><button data-action="expand-workspace">Recent notes ${icon('right',13)}</button></div></div></section>`;
 }
 
 function activityMarkup(run) {
@@ -1405,6 +1422,11 @@ function render() {
   syncMacUpdateButton();
   syncVoiceRecords();
   if(app.page==='trash')void recordTrash.open({root:$('#trash-page')});
+  if(isLocal()){
+    const {lang,t}=localText();document.documentElement.lang=lang;
+    captureEditor.setInterfaceCopy(lang==='en'?'New record':t('notes.new'),t('capture.placeholder'));
+  }
+  if(!isLocal())captureEditor.setInterfaceCopy('New record',presentation(capabilityIdentity()).t('capture.placeholder'));
   captureEditor.mount($('#capture-slot')||document.querySelector('.capture-dock .capture-editor'), { key: app.state.workspaceKey, generation: app.state.account.generation }, app.capture);
   mountInlineMedia();
   sidebarLayout.attach(document.querySelector('.shell'));
@@ -1519,8 +1541,8 @@ function renderModal() {
   } else if (value.type === 'path') {
     title = value.kind === 'folder' ? 'Choose a workspace' : 'Add a Skill'; body = '<p class="muted">' + (native ? 'Choose a path on this Mac.' : 'For browser testing, enter an absolute path on this Mac.') + '</p><input id="local-path" class="field" style="margin-top:20px" value="' + esc(value.pathText || '') + '" placeholder="' + (value.kind === 'folder' ? '/Users/you/Documents/Reading' : '/path/to/SKILL.md') + '">'; footer = button('use-path', 'Use this ' + (value.kind === 'folder' ? 'folder' : 'Skill'), 'primary');
   } else if (value.type === 'account') {
-    const details = app.state.account.status === 'local_archive' ? {...app.state.account,total:app.state.recordsTotal} : app.state.account;
-    title = 'Settings'; body = accountDetails(details,app.state.preferences,value); footer = app.state.account.status === 'local_archive' ? button('show-sign-in', 'Sign in', 'primary') : button('sync-now', 'Sync now') + button('sign-out', 'Sign out', 'subtle');
+    const details = app.state.account.status === 'local_archive' ? {...app.state.account,total:app.state.recordsTotal,localLanguage:app.state.localLanguage} : app.state.account;
+    title = isLocal()?localText().t('nav.settings'):'Settings'; body = accountDetails(details,app.state.preferences,value); footer = app.state.account.status === 'local_archive' ? button('show-sign-in',localText().t('auth.login'),'primary') : button('sync-now', 'Sync now') + button('sign-out', 'Sign out', 'subtle');
   } else if (value.type === 'host') {
     title = 'On this Mac'; body = harnessCards()+'<div class="detail-row"><label>Connection</label><p>' + (app.state.host.connected ? 'RPC connection checked' : 'Not connected') + '</p></div><div class="detail-row"><label>Pi version</label><p>' + esc(app.state.host.version || 'Not found') + '</p></div><div class="detail-row"><label>Selected model</label><p>' + esc(app.state.host.modelName || 'Unavailable') + '</p></div><p class="helper">Connection checked means Pi responds. A confirmed reply requires a successful model run. Pi replies and files remain local to this workspace.</p>';
     footer = button('discover-again', 'Check connection', 'primary', app.state.host.checking ? 'disabled' : '');
@@ -1949,8 +1971,11 @@ document.addEventListener('click', async event => {
     if (action === 'account') {control.focus({preventScroll:true});if(app.state.account.status==='signed_in')await openAccountWorkspace('settings',{section:'account'});else openSettings();}
     if (action === 'review-sync') { const result = await api('records/review'); app.reviewMode = true; app.search = ''; app.searchResult = result.records; app.searchNext = null; app.modal = null; app.page = 'records'; render(); }
     if (action === 'sync-now') { const result = await api('account/sync', {}); updateState(result); }
+    if(action==='show-sign-in'&&isLocal()&&(attachments.length||app.captureSaving||(captureEditor.read()??app.capture).trim())){
+      toast('Save or clear your draft before signing in.');return;
+    }
     if (action === 'sign-out' || action === 'show-sign-in') { await sharedWorkspaceHost?.prepareBoundary();await inlineEditor.prepareClose();authGeneration++; const result = await api('account/logout', {}); app.modal = null; await adoptWorkspace(result.account); }
-    if (action === 'open-local-archive') { authGeneration++; const result = await api('account/local-archive', {}); await adoptWorkspace(result.account); }
+    if (action === 'open-local-archive') { authGeneration++; const result = await api('account/local-archive', {create:true}); await adoptWorkspace(result.account); }
     if (action === 'adopt-workspace') { const result = await api('account/status'); await adoptWorkspace(result.account); }
     if (action === 'oauth') await signInProvider(control.dataset.provider);
     if(action==='toggle-sidebar-more'){if(app.sidebarMoreOpen)closeSidebarMore(true);else{app.sidebarMoreOpen=true;app.sidebarMoreOwner=cardOwner();render();$('#sidebar-more-menu [role="menuitem"]')?.focus({preventScroll:true});}return;}
@@ -1975,7 +2000,7 @@ document.addEventListener('click', async event => {
       return;
     }
     if (action === 'nav' && ['conversation','account-agent'].includes(control.dataset.page)) {await openAccountWorkspace(control.dataset.page==='conversation'?'conversation':control.dataset.page==='account-agent'?'agent':'records');return;}
-    if(action==='nav'&&control.dataset.page==='library'&&app.state.account?.capabilities?.unified_capabilities){await openUnifiedSettings();return;}
+    if(action==='nav'&&control.dataset.page==='library'&&!isLocal()&&app.state.account?.capabilities?.unified_capabilities){await openUnifiedSettings();return;}
     if (action === 'nav') { await sharedWorkspaceHost?.close(); if (control.dataset.page === 'records') { tagNavigation.state.open=false; clearRecordFilter(); app.hideInspector = true; } app.page = control.dataset.page; app.modal = null; render(); }
     if(action==='open-tormie-conversation')await openAccountWorkspace('conversation',{shortcutAgent:{id:'tormie',name:'Tormie',location:'cloud'}});
     if(action==='agent-chat')await openAgentChat(control.dataset.id||app.selectedAgent);
@@ -2014,22 +2039,50 @@ document.addEventListener('click', async event => {
     }
     if (action === 'close-inspector') closeDiscussion();
     if (action === 'toggle-source') { captureEditor.toggleSource(); return; }
+    if(isLocal()){
+      const owner=cardOwner(),current=()=>isLocal()&&owner===cardOwner();
+      if(action==='add-local-file'){chooseFiles(files=>{if(current())selectAttachments(files);});return;}
+      if(action==='remove-local-file'){if(!app.captureSaving){attachments.splice(Number(control.dataset.index),1);render();refreshRouting();}return;}
+      if(action==='local-export'){
+        const data=await api('local-notes/export');
+        await saveFile(new Blob([JSON.stringify(data)],{type:'application/json'}),'Tormie-notes.json',nativeRequest,current);return;
+      }
+      if(action==='local-import'){
+        chooseFiles(async ([file])=>{
+          try{
+            if(file.size>18*1024*1024)throw Error('Choose a Notes export up to 18 MB.');
+            const input=JSON.parse(await file.text());if(!current())return;
+            const result=await api('local-notes/import',input);
+            toast(localText().label('import')+' · '+result.added+'   '+localText().label('skipped')+' · '+result.skipped);
+          }catch(error){if(current())toast(error.message);}
+        },true);return;
+      }
+      if(action==='local-download'){
+        const response=await fetch(control.dataset.url,{cache:'no-store'});
+        if(!response.ok)throw Error('The original is unavailable.');
+        const blob=await response.blob();
+        if(current())await saveFile(blob,control.dataset.name,nativeRequest,current);return;
+      }
+    }
     if (action === 'add-note-media') { inlineMedia()?.chooseFiles(); return; }
     if (action === 'save-record') {
       if(app.busy||app.captureSaving||app.mediaSaving)return;
       const draft=captureEditor.read()??app.capture;
       if(draft!==app.capture)updateComposerText('capture',draft);
       if(inlineMedia()?.hasMedia()){await inlineMedia().save(app.capture);return;}
-      if (!app.capture.trim() || app.busy) return;
+      if ((!app.capture.trim()&&!attachments.length) || app.busy||app.captureSaving) return;
       const envelope=composerEnvelope('capture'),submitted=app.capture,signature=JSON.stringify(app.captureEnvelope),reception=app.recipient==='rules'?'rules':envelope.recipient_agent_ids.length?'manual':'none';
       const intent=agent(app.recipient)?'feedback':undefined;
-      const key=JSON.stringify([app.state.workspaceKey,submitted,envelope,reception,intent]);
+      const key=JSON.stringify([app.state.workspaceKey,submitted,envelope,reception,intent,attachments.map(file=>[file.name,file.size,file.lastModified])]);
       if(app.captureSend?.key!==key)app.captureSend={key,receipt:crypto.randomUUID()};
       const owner=cardOwner();app.captureSaving=true;refreshRouting();
       try {
-        await saveLocalCapture({text:submitted,receipt:app.captureSend.receipt,reception,capture_intent:intent,
+        const files=attachments.length?await Promise.all(attachments.map(encodeFile)):[];
+        if(owner!==cardOwner())return;
+        await saveLocalCapture({...(files.length?{localFiles:files}:{}),text:submitted,receipt:app.captureSend.receipt,reception,capture_intent:intent,
           agentIds:envelope.recipient_agent_ids,...(reception==='rules'?{}:envelope)});
         if(owner!==cardOwner())return;
+        if(files.length){attachments=[];render();}
         const latestDraft=captureEditor.read()??app.capture;
         if(latestDraft===submitted&&JSON.stringify(app.captureEnvelope)===signature){
           captureEditor.clear();app.captureEnvelope={...envelope,mentions:[]};app.captureSend=null;
@@ -2182,11 +2235,15 @@ function syncVoiceRecords(){
  voiceRecords.sync(document.querySelector('#app'),displayedRecords());
 }
 function mediaMarkup(item) {
-  if (!item.assets?.length || app.state.account.status !== 'signed_in') return '';
+  if (!item.assets?.length) return '';
   const key = encodeURIComponent(app.state.workspaceKey);
   return item.assets.map(asset => {
     const attributes = ' data-asset="' + esc(asset.id) + '" data-owner="' + esc(app.state.workspaceKey) + '"';
     const type = asset.mime_type || asset.mimeType || ''; const url = '/api/account/assets/' + encodeURIComponent(asset.id) + '?workspace=' + key + '&epoch=' + app.state.account.generation;
+    if(isLocal()){
+      const image=/^image\/(png|jpeg|webp|gif)$/.test(type)?'<img loading="lazy" alt="" src="'+esc(url)+'">':'';
+      return image+'<button class="original-file" data-action="local-download" data-url="'+esc(url)+'" data-name="'+esc(asset.filename)+'">'+icon('file',16)+esc(asset.filename)+'</button>';
+    }
     if (type.startsWith('image/')) return '<img' + attributes + ' loading="lazy" decoding="async" src="' + (app.state.account.capabilities?.image_previews && supportsImagePreview(type) ? imagePreviewURL(url) : url) + '" alt="' + esc(asset.filename || 'Original image') + '">';
     if (type.startsWith('audio/')) return '';
     if (type.startsWith('video/')) return '<video' + attributes + ' controls preload="none" src="' + url + '"></video>';
@@ -2195,6 +2252,7 @@ function mediaMarkup(item) {
 }
 function emptyState(account, host = app.state?.host || {}) { return { account, host, workspaceKey: account.workspaceKey, agents: [], records: [], recordsTotal: 0, threads: [], runs: [] }; }
 function resetWorkspace(account) {
+  attachments=[];document.querySelector('dialog.local-transfer')?.remove();
   noteSearch?.close(false);
   disposeCommonDesktop();commonDesktopOwner=null;
   replyKeyboard.reset();inlineMediaBinding?.();inlineMediaBinding=null;inlineMediaOwner=null;app.mediaSaving=false;app.captureSaving=false;app.replySending=null;
@@ -2294,6 +2352,10 @@ async function adoptWorkspace(account) {
   if(!app.capture&&app.state.reinstallDraft?.text){app.capture=app.state.reinstallDraft.text;app.captureEnvelope=app.state.reinstallDraft.envelope||app.captureEnvelope;}
   connectEvents();render();
   const readyAccount=app.state.account;
+  if(readyAccount.status==='signed_in'&&readyAccount.hasLocalNotes){
+    const owner=cardOwner();
+    void offerTransfer({api,current:()=>owner===cardOwner()&&!workspaceGate,account:readyAccount,toast,lang:presentation(capabilityIdentity()).lang}).catch(error=>{if(owner===cardOwner())toast(error.message);});
+  }
   window.webkit?.messageHandlers?.tormie?.postMessage({kind:'installationWorkspaceReady',workspaceKey:readyAccount.workspaceKey,generation:readyAccount.generation,id:crypto.randomUUID()});
   if(app.search)void searchRecords();
 }
