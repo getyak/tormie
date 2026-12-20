@@ -191,7 +191,8 @@ struct NoteMonth: Equatable {
         await render()
         return
       }
-      if keepVisible, kind == .all, total == page.total, results.starts(with: page.records),
+      if keepVisible, kind == .all, total == page.total,
+        (oldestFirst ? snapshot.rows.map(\.record) : results).starts(with: page.records),
         page.nextCursor != nil || results.count == page.records.count { return }
       loadedQuery = search
       results = page.records; nextCursor = page.nextCursor
@@ -204,7 +205,7 @@ struct NoteMonth: Equatable {
       loading = false
     } catch {
       guard isCurrent(requested, owner: owner, tag: tag, query: search) else { return }
-      loading = false; cachedOnly = true
+      loading = false; cachedOnly = true; nextCursor = nil; total = nil
       self.error = "Couldn’t load matching notes. Only cached records are shown."
       await render()
     }
@@ -242,6 +243,7 @@ struct NoteMonth: Equatable {
   private func matchingPage(_ client: ServiceClient, cursor: String?, request: UUID) async throws -> RecordPage {
     var position = cursor
     var visited = Set<String>()
+    var remainingLookahead = 2
     if let cursor { visited.insert(cursor) }
     while true {
       try Task.checkCancellation()
@@ -253,10 +255,11 @@ struct NoteMonth: Equatable {
       guard RecordTags.same(page.tagScope ?? "", selectedTag ?? "") else { return page }
       if let next = page.nextCursor, !visited.insert(next).inserted { throw WorkspaceError.invalidSyncCursor }
       if kind != .all { page.records = page.records.filter(kind.matches) }
-      if !page.records.isEmpty || page.nextCursor == nil || visited.count >= (cursor == nil ? 3 : 4) {
+      if !page.records.isEmpty || page.nextCursor == nil || remainingLookahead == 0 {
         onReplyPage?(page)
         return page
       }
+      remainingLookahead -= 1
       position = page.nextCursor
     }
   }

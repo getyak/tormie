@@ -101,6 +101,16 @@ import Foundation
       "Clearing filters preserves oldest-first browsing")
     await scope.setOldestFirst(false)
     check(!scope.isActive && scope.scopeKey.isEmpty, "Default sort restores the regular feed")
+    await scope.select("#Sparse")
+    await scope.setKind(.audio)
+    check(scope.total == nil && scope.snapshot.isEmpty && scope.nextCursor == "3",
+      "A continuation stays available after a run of nonmatching pages")
+    await scope.loadMore()
+    check(scope.total == 1 && scope.snapshot.rows.first?.id == "sparse-3" && scope.nextCursor == nil,
+      "A later voice note is reachable without carrying unrelated rows forward")
+    await scope.setOldestFirst(true)
+    check(scope.cachedOnly && scope.total == nil, "An unconfirmed sort cannot claim global coverage")
+    scope.clear()
     let slowFilter = Task { await scope.select("#Slow") }
     try await Task.sleep(for: .milliseconds(30))
     await scope.setKind(.video)

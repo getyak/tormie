@@ -74,6 +74,24 @@ import Foundation
       preconditionFailure("A service that ignores tag scope must not be treated as complete")
     } catch WorkspaceError.invalidResponse {}
 
+    var scoped = RecordSearchFilter(kind: .text, day: DateInterval(start: RecordTimestamp.date(date)!, duration: 86400),
+      oldestFirst: true, tag: "#work")
+    precondition(scoped.conditions == [.tag, .day, .kind])
+    var boundary = note
+    boundary.capturedAt = "2026-11-22T01:00:00Z"
+    precondition(!scoped.contains(boundary, cutoff: nil) && scoped.contains(note, cutoff: nil))
+    precondition(RecordSearchHit.local([note, voice, old], query: "设计", filter: scoped,
+      cutoff: nil, excluding: []).map(\.id) == ["note"])
+    scoped.clear(.day)
+    precondition(scoped.day == nil && scoped.kind == .text && scoped.oldestFirst && scoped.tag == "#work")
+    var ascending = RecordSearchPages()
+    try ascending.append(.init(records: [old], nextCursor: "continue", total: 2, tagScope: "#work"),
+      filter: scoped, cutoff: cutoff)
+    precondition(ascending.records.isEmpty && ascending.cursor == "continue")
+    var limited = research
+    limited.capturedBefore = date
+    precondition(limited.request["captured_before"] == date)
+
     var history = RecordSearchHistory()
     for number in 0..<8 { history.remember(query: "Search \(number)", openedID: String(number)) }
     history.remember(query: "search 7", openedID: "4")

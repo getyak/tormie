@@ -1558,6 +1558,7 @@ struct LiveRecords: View {
           Button { Task { await scope.loadMore() } } label: {
             HStack {
               if scope.loading { ProgressView().controlSize(.small) }
+              else if scope.error != nil { Image(systemName: "arrow.clockwise") }
               Text(language.text(scope.snapshot.isEmpty ? .notesKeepSearching : .notesLoadNext))
             }.frame(maxWidth: .infinity, minHeight: 48)
           }.disabled(scope.loading).foregroundStyle(liveGreen)
@@ -1595,11 +1596,21 @@ struct LiveRecords: View {
         }
       }
       latest.update(distance: new.offset, viewport: new.viewportHeight - new.topInset - new.bottomInset)
-      if isActive, !scope.isActive, store.hasEarlierRecords,
-        paging.policy.request(cursor: store.nextRecordCursor, loading: store.loadingRecords,
+      let scoped = scope.isActive
+      let cursor = scoped ? scope.nextCursor : (store.hasEarlierRecords ? store.nextRecordCursor : nil)
+      if isActive, (!scoped || (!scope.cachedOnly && scope.error == nil)),
+        paging.policy.request(cursor: cursor, loading: scoped ? scope.loading : store.loadingRecords,
           offset: new.offset, previousOffset: old.offset, viewport: new.viewportHeight,
           content: new.contentHeight, bottomInset: new.bottomInset) {
-        Task { await store.loadMoreRecords(automatically: true) }
+        if scoped {
+          let key = scope.scopeKey
+          Task {
+            guard key == scope.scopeKey, cursor == scope.nextCursor else { return }
+            await scope.loadMore()
+          }
+        } else {
+          Task { await store.loadMoreRecords(automatically: true) }
+        }
       }
     }.onChange(of: store.recordFeed.identity) { _, _ in paging.policy = RecordPagingPolicy(); replyContext = nil }
       .sheet(item: $replyContext) { context in RecordRepliesSheet(store: store, context: context) }

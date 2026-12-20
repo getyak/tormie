@@ -20,6 +20,12 @@ app.store.createRecord(users[0].id,{text:'Synthetic delayed scope #Slow',capture
 app.store.createRecord(users[1].id,{text:'Synthetic peer #Work/Private'},'peer');
 const server=createServer((req,res)=>{
  const url=new URL(req.url,'http://localhost');
+ if(url.searchParams.get('tag')==='#Sparse'){
+  const index=Number(url.searchParams.get('cursor')||0);
+  const row={id:'sparse-'+index,text:'Synthetic #Sparse',kind:index===3?'audio':'text',captured_at:'2026-11-01T00:00:00Z',version:1,tags:['#Sparse']};
+  res.setHeader('Content-Type','application/json');
+  res.end(JSON.stringify({records:[row],tag_scope:'#Sparse',sort_scope:'newest',next_cursor:index<3?String(index+1):null,total:4}));return;
+ }
  if(url.searchParams.get('tag')==='#Legacy'){
   res.setHeader('Content-Type','application/json');
   res.end(JSON.stringify({records:[{id:'legacy-unfiltered',text:'Synthetic unfiltered legacy #Workbook',kind:'text',captured_at:'2026-10-30T01:00:00Z',version:1,tags:['#Workbook']}],next_cursor:null,total:999}));return;

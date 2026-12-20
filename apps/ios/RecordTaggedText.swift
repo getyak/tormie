@@ -202,6 +202,7 @@ struct RecordTagScopeHeader: View {
   @Environment(\.interfaceLanguage) private var language
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   let scope: RecordTagScope
+  @State private var showProgress = false
 
   private func filter(_ title: String, hint: String, id: String, clear: @escaping () -> Void) -> some View {
     Button(action: clear) {
@@ -241,8 +242,9 @@ struct RecordTagScopeHeader: View {
           }
         }
         if scope.filterCount > 1 {
-          Button(language.text(.notesClearFilters)) { Task { await scope.clearFilters() } }
-            .frame(minWidth: 44, minHeight: 44).foregroundStyle(liveGreen)
+          Button { Task { await scope.clearFilters() } } label: {
+            Text(language.text(.notesClearFilters)).frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+          }.foregroundStyle(liveGreen)
             .accessibilityIdentifier("record-filters-clear")
         }
         if scope.oldestFirst {
@@ -260,14 +262,16 @@ struct RecordTagScopeHeader: View {
         WorkspaceRetryControl(title: "On this iPhone", symbol: "icloud.slash") {
           Task { await scope.reload() }
         }.accessibilityHint("Retry loading matching notes").accessibilityIdentifier("record-tag-cached")
-      } else if scope.error != nil {
-        WorkspaceRetryControl(title: language.text(.notesLoadNext), symbol: "arrow.clockwise") {
-          Task { await scope.loadMore() }
-        }
       }
     }.buttonStyle(.plain).frame(maxWidth: .infinity, alignment: .leading)
+      .task(id: scope.loading) {
+        showProgress = false
+        guard scope.loading else { return }
+        do { try await Task.sleep(for: .milliseconds(240)) } catch { return }
+        showProgress = true
+      }
       .overlay(alignment: .bottom) {
-        if scope.loading && scope.nextCursor == nil {
+        if showProgress && scope.loading && scope.nextCursor == nil {
           ProgressView().progressViewStyle(.linear).tint(liveGreen).accessibilityLabel("Loading notes")
         }
       }
