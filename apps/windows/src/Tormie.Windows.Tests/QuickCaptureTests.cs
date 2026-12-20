@@ -7,6 +7,34 @@ namespace Tormie.Windows.Tests;
 public sealed class QuickCaptureTests
 {
     [Fact]
+    public async Task Voice_corrections_keep_the_same_audio_across_restart_without_a_file_job()
+    {
+        var (controller, api, _, directory) = ControllerFactory.Create();
+        await using (controller)
+        using (directory)
+        {
+            await controller.SignInAsync("http://127.0.0.1:4173", "a@example.test", "correct-password");
+            var first = new QuickCaptureViewModel(controller);
+            await first.LoadAsync();
+            var path = Path.Combine(directory.Path, "sample.wav");
+            await File.WriteAllTextAsync(path, "Synthetic original");
+            var asset = await controller.StageAssetAsync(path, "sample.wav", "audio/wav");
+            first.Attachments.Add(new QuickCaptureAttachment(asset with { Voice = new VoiceDraft("Final", false) }));
+            first.Text = "Corrected";
+            Assert.True(await first.KeepDraftAsync());
+            var next = new QuickCaptureViewModel(controller);
+            await next.LoadAsync();
+            Assert.Equal("Final", Assert.Single(next.Attachments).Asset.Voice?.FinalText);
+            await next.SaveCommand.ExecuteAsync();
+            Assert.Equal(1, api.UploadCalls);
+            Assert.Equal("audio", api.LastCreate!.Kind);
+            Assert.True(api.LastCreate.TranscriptEdited);
+            Assert.Equal(Assert.Single(api.LastCreate.AssetIds), api.LastCreate.TranscriptAssetId);
+            Assert.DoesNotContain((await controller.LoadOutboxAsync()).Operations, op => op.Kind == OutboxKind.VoiceTranscription);
+        }
+    }
+
+    [Fact]
     public async Task Keeping_the_draft_before_signout_restores_it_only_to_the_same_workspace()
     {
         var (controller, api, _, directory) = ControllerFactory.Create();

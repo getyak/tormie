@@ -129,6 +129,27 @@ public sealed class ApiClientTests
     }
 
     [Fact]
+    public async Task Voice_note_saves_corrected_text_and_original_in_a_single_write()
+    {
+        var client = Client(request =>
+        {
+            using var json = JsonDocument.Parse(request.Content!.ReadAsStringAsync().GetAwaiter().GetResult());
+            var body = json.RootElement;
+            Assert.Equal("a1", body.GetProperty("assets")[0].GetString());
+            var meta = body.GetProperty("meta");
+            Assert.Equal("derived_transcript", meta.GetProperty("text_layer").GetString());
+            var transcript = meta.GetProperty("transcript");
+            Assert.Equal("a1", transcript.GetProperty("original_asset_id").GetString());
+            Assert.Equal("corrected", transcript.GetProperty("text").GetString());
+            Assert.True(transcript.GetProperty("edited").GetBoolean());
+            return StubHandler.Json(HttpStatusCode.OK, """{"record":{"id":"r1","version":1,"text":"corrected","kind":"audio","created_at":"2026-12-05T10:00:00.000Z","updated_at":"2026-12-05T10:00:00.000Z","captured_at":"2026-12-05T10:00:00.000Z","tags":[],"assets":[],"meta":{"schema_version":1}}}""");
+        }, out var handler);
+        await client.CreateNoteAsync(new NoteCreateInput("r1", "corrected", "audio", DateTimeOffset.UtcNow,
+            Array.Empty<string>(), new[] { "a1" }, "windows", "UTC", null, "a1", true), "note.create:r1");
+        Assert.Single(handler.Requests);
+    }
+
+    [Fact]
     public async Task Record_shape_is_read_including_deleted_state()
     {
         var client = Client(_ => StubHandler.Json(HttpStatusCode.OK, """

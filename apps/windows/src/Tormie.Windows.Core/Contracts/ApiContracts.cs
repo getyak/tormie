@@ -113,7 +113,9 @@ public sealed record NoteCreateInput(
     IReadOnlyList<string> AssetIds,
     string Source,
     string? Timezone,
-    string? CaptureContextJson);
+    string? CaptureContextJson,
+    string? TranscriptAssetId = null,
+    bool TranscriptEdited = false);
 
 public sealed record NoteUpdateInput(
     string Text,

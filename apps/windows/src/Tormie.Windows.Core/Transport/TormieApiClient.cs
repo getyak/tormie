@@ -194,6 +194,17 @@ public sealed class TormieApiClient : ITormieApiClient, IDisposable
         return list;
     }
 
+    internal async Task RequestVoiceAsync(string id, string assetId, string key, CancellationToken ct)
+    {
+        var grant = await SendAsync(HttpMethod.Get, "privacy", null, null, ct).ConfigureAwait(false);
+        if (grant.Str("user_id") != BoundSession?.User?.Id || !grant.Bool("voice_transcription"))
+            throw new ApiException(403, "voice_consent_required", "Review transcription permission. Your audio is saved.", false, null);
+        var body = new { expected_version = 1, asset_id = assetId };
+        var reply = await SendAsync(HttpMethod.Post, "records/" + Uri.EscapeDataString(id) + "/transcription", body, Idempotency(key), ct).ConfigureAwait(false);
+        if (reply.Prop("record")?.Str("id") != id || reply.Prop("job")?.Str("id") is null)
+            throw new ApiException(502, "unconfirmed_transcription", "Transcription was not confirmed.", true, null);
+    }
+
     public async Task<(NoteRecord Record, string FeedbackStatus)> CreateNoteAsync(NoteCreateInput input, string idempotencyKey, CancellationToken ct = default)
     {
         var meta = new Dictionary<string, object?>
@@ -201,6 +212,12 @@ public sealed class TormieApiClient : ITormieApiClient, IDisposable
             ["source"] = input.Source,
             ["schema_version"] = 1
         };
+        if (input.TranscriptAssetId is { } voiceId && input.AssetIds.Contains(voiceId))
+        {
+            meta["text_layer"] = "derived_transcript";
+            meta["transcript"] = new { provider = input.TranscriptEdited ? "user-edited" : "doubao",
+                derived = true, edited = input.TranscriptEdited, original_asset_id = voiceId, text = input.Text };
+        }
         if (!string.IsNullOrEmpty(input.Timezone)) meta["timezone"] = input.Timezone;
         if (!string.IsNullOrEmpty(input.CaptureContextJson)) meta["capture_context"] = JsonDocument.Parse(input.CaptureContextJson).RootElement;
 
