@@ -57,15 +57,22 @@ test('Mac card discussion offers an earlier-version draft after the note is revi
  await pane.locator('.conversation-media').getByText('mac-original.bin',{exact:true}).waitFor();
  await page.getByRole('button',{name:'Back to note',exact:true}).click();
  await page.locator('.card-discussion-pane').waitFor({state:'detached'});
- record.versions.push({version:1,text:record.text});record.version=2;record.text='Synthetic revised wording';state.recordsRevision='recovery-2';
+ record.versions.push({version:1,text:record.text});record.version=20;record.text='Synthetic revised wording';state.recordsRevision='recovery-20';
  await page.waitForTimeout(150);
  await page.reload();
  await page.waitForTimeout(150);
+ const reads=new Set();
+ page.on('request',request=>{
+   const url=new URL(request.url());
+   if(request.method()==='GET'&&url.pathname==='/api/client-drafts'&&url.searchParams.get('key')?.includes(':card:'))
+     reads.add(url.searchParams.get('key'));
+ });
  message=await openDiscuss();
  const notice=page.locator('[data-draft-recovery]');
  await notice.getByText('An unsent draft from version 1 is kept on this device.',{exact:true}).waitFor();
+ assert.ok(reads.size<10,'Opening v20 should skip missing draft keys, got '+reads.size);
  assert.equal(await message.inputValue(),'');
- await message.fill('Mac draft from version two');
+ await message.fill('Mac draft from version twenty');
  await notice.getByRole('button',{name:'Open version 1 draft',exact:true}).click();
  await page.waitForFunction(()=>document.querySelector('.conversation-composer textarea')?.value==='Mac draft from version one');
  await pane.locator('.conversation-media').getByText('mac-original.bin',{exact:true}).waitFor();
@@ -73,7 +80,7 @@ test('Mac card discussion offers an earlier-version draft after the note is revi
  await page.getByRole('button',{name:'Back to note',exact:true}).click();
  await page.locator('.card-discussion-pane').waitFor({state:'detached'});
  message=await openDiscuss();
- assert.equal(await message.inputValue(),'Mac draft from version two');
+ assert.equal(await message.inputValue(),'Mac draft from version twenty');
  assert.equal(await page.locator('.card-discussion-pane .conversation-media').getByText('mac-original.bin',{exact:true}).count(),0);
  assert.deepEqual(writes,[]);
  assert.deepEqual(errors,[]);

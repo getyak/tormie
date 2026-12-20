@@ -1361,23 +1361,34 @@ export function createConversationWorkspace(options) {
   async function provisionalScope(ref,updated,configurationKey){
     return 'card:'+await digest(JSON.stringify([exact(ref),!!updated,configurationKey]));
   }
-  async function hasLocalDraft(agentID,scope,token){
+  async function hasLocalDraft(agentID,scope,token,storage=drafts){
     const suffix=agentID+':'+scope;
-    const local=await drafts.read('account-conversation:'+suffix);assertLive(token);
+    const local=await storage.read('account-conversation:'+suffix);assertLive(token);
     if(local?.text || local?.references?.length || local?.reply)return true;
-    const media=await drafts.read('account-conversation-media:'+suffix);assertLive(token);
+    const media=await storage.read('account-conversation-media:'+suffix);assertLive(token);
     if (media?.attachments?.length) return true;
-    const noteDraft = options.capabilities?.note_edit_proposals === true && await readNoteUpdateDraft(drafts, suffix);
+    const noteDraft = options.capabilities?.note_edit_proposals === true && await readNoteUpdateDraft(storage, suffix);
     assertLive(token);
     return !!noteDraft;
   }
   async function earlierProvisionalDraft(ref,updated,configurationKey,agentID,token){
+    if(ref.version<=1)return null;
+    // Mac reads reserve retention leases even for missing keys. Probe only saved drafts.
+    const keys=new Set(await drafts.keys('account-'));
+    assertLive(token);
+    if(![...keys].some(key=>key.startsWith('account-conversation:'+agentID+':card:')||
+      key.startsWith('account-conversation-media:'+agentID+':card:')||
+      key.startsWith('account-note-update:'+agentID+':card:')))return null;
+    const saved={
+      keys:prefix=>[...keys].filter(key=>key.startsWith(prefix)),
+      read:(key,options)=>keys.has(key)?drafts.read(key,options):null
+    };
     const coordinates=[...new Set([ref.coordinate,'original_text','derived_transcript'].filter(Boolean))];
     for(let version=Number(ref.version)-1;version>=1;version--){
       for(const coordinate of coordinates){
         const scope=await provisionalScope({record_id:ref.record_id,version,coordinate},updated,configurationKey);
         assertLive(token);
-        if(await hasLocalDraft(agentID,scope,token))return {record_id:ref.record_id,version,coordinate,agentID};
+        if(await hasLocalDraft(agentID,scope,token,saved))return {record_id:ref.record_id,version,coordinate,agentID};
       }
     }
     return null;
