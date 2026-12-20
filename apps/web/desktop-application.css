@@ -133,18 +133,33 @@
   background:#e5ece0;
   color:var(--accent);
 }
+/* Identity owns its line; status and failure states keep a full wrapped row. */
 :is(#app,#application).common-desktop-root .account-row-copy {
-  display:flex;
-  align-items:baseline;
-  gap:6px;
+  display:grid;
+  grid-template-columns:minmax(0,1fr);
+  gap:1px;
+  min-width:0;
+  flex:1;
 }
-:is(#app,#application).common-desktop-root .account-row-copy strong { font-weight:600; }
-:is(#app,#application).common-desktop-root .account-row-copy .account-row-status {
-  flex:none;
-  color:var(--secondary);
+:is(#app,#application).common-desktop-root .account-row-copy strong {
+  display:block;
+  min-width:0;
+  max-width:100%;
+  overflow:hidden;
+  text-overflow:ellipsis;
   white-space:nowrap;
+  font-weight:600;
 }
-:is(#app,#application).common-desktop-root .account-row-status::before { content:"·"; margin-inline-end:5px; }
+:is(#app,#application).common-desktop-root .account-row-copy .account-row-status {
+  display:block;
+  min-width:0;
+  max-width:100%;
+  color:var(--secondary);
+  white-space:normal;
+  overflow-wrap:anywhere;
+  line-height:1.35;
+}
+:is(#app,#application).common-desktop-root .account-row-copy .account-row-status:empty { display:none; }
 :is(#app,#application).common-desktop-root .account-caret { flex:none; color:var(--secondary); }
 :is(#app,#application).common-desktop-root .shell[data-sidebar-state=rail] :is(.account-row-copy,.desktop-more > summary > span) { display:none; }
 :is(#app,#application).common-desktop-root .shell[data-sidebar-state=rail] :is(.account-row,.desktop-more > summary) {
