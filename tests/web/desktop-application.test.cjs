@@ -1392,6 +1392,17 @@ test('a visible offline capture resumes once on reconnect without another Save',
  await page.waitForFunction(()=>document.querySelector('[data-capture-status]')?.textContent==='Saved to your account.',{timeout:5000});
  assert.equal(records.filter(r=>r.text==='Synthetic queued while offline').length,1);
 });
+test('the offline notice clears from the desktop status when the connection returns',async t=>{
+ const {page,context}=await current(t,{count:1});
+ const status=page.locator('[data-desktop-status]');
+ await context.route('**/api/v1/conversation-agents',route=>route.abort('internetdisconnected'));
+ await page.evaluate(()=>window.dispatchEvent(new Event('online')));
+ await status.getByText('Cannot reach Tormie. Your unsaved words are still in this open tab.',{exact:true}).waitFor();
+ await context.unroute('**/api/v1/conversation-agents');
+ await context.route('**/api/v1/conversation-agents',route=>route.fulfill({json:{agents:[{id:'tormie',name:'Tormie',location:'cloud',status:'online'}]}}));
+ await page.evaluate(()=>window.dispatchEvent(new Event('online')));
+ await page.waitForFunction(()=>document.querySelector('[data-desktop-status]')?.textContent==='');
+});
 test('an expired common workspace returns to a usable sign-in form',async t=>{
  const {page,context}=await current(t,{count:1});await page.locator('[data-desktop-application]').waitFor();
  await context.route('**/api/v1/records?*',route=>route.fulfill({status:401,json:{error:{message:'Synthetic expired session'}}}));

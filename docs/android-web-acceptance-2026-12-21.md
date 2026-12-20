@@ -30,6 +30,10 @@ Change: [index.html](../apps/web/index.html) now declares `interactive-widget=re
 
 Regression: [conversation-layout](../tests/web/conversation-layout.test.cjs) now asserts the served viewport meta declares `interactive-widget=resizes-content` and checks the conversation composer at a 390 × 420 keyboard-height viewport in Chromium and WebKit. The focused test passed 2/2.
 
+## Reconnect notice
+
+After an offline request failed, the desktop status at the bottom of Notes kept showing `Cannot reach Tormie. Your unsaved words are still in this open tab.` even after the connection returned and the queued note synced. [desktop-application](../apps/web/desktop-application.mjs) now clears that exact offline notice when the `online` resume path runs, before refreshing notes, library, Agents and the delivery queue; a later failed request can still report the notice again. Regression: [desktop-application tests](../tests/web/desktop-application.test.cjs) cover the offline capture resuming once and the notice clearing after reconnect (2 focused pass).
+
 ## Checks run
 
 - `npm run check` passed.
