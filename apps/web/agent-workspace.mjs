@@ -757,8 +757,9 @@ export function createAgentWorkspace({root,onTaskChange,openCalendar,request,get
   bind('[data-task] select[name="source_mode"]','change',(_,input)=>{taskDraft.source_mode=input.value;changed();});
   bind('[data-task]','submit',event=>{event.preventDefault();if(!taskDraft.rrule&&!taskDraft.weekdays.length)throw new Error('Choose at least one weekday.');return saveTask(taskDraft);});
   bind('[data-task-close]','click',(_,node)=>{
-   const close=async()=>{const token=revision;taskDraft=null;taskIncoming=null;await persist();if(valid(token))render();};
-   if(macSettings&&!tasks.some(task=>same(task,taskDraft)))confirmEdit(node,'Discard this task draft?','Discard draft',close);
+   const dirty=!tasks.some(task=>same(task,taskDraft));
+   const close=async()=>{const token=revision;taskDraft=null;taskIncoming=null;await persist();if(valid(token)){status(dirty?'Task draft discarded.':'Task editor closed.');render();}};
+   if(dirty)confirmEdit(node,'Discard this task draft?','Discard draft',close);
    else return close();
   });
   bind('[data-task-latest]','click',async()=>{taskDraft=copy(taskIncoming);taskIncoming=null;await persist();render();});
@@ -773,10 +774,9 @@ export function createAgentWorkspace({root,onTaskChange,openCalendar,request,get
     if(value.rrule)onTaskChange?.({...value,archived:true});
     if(historyTask===value.id){historyTask='';history=[];}
     if(taskDraft?.id===value.id){taskDraft=null;taskIncoming=null;await persist();}
-    if(valid(token))render();
+    if(valid(token)){status('Task removed.');render();}
    });
-   if(macSettings||value.rrule)confirmEdit(node,'Remove “'+value.title+'” and stop future runs?','Remove task',remove);
-   else return remove();
+   confirmEdit(node,'Remove “'+value.title+'” and stop future runs?','Remove task',remove);
   });
   bind('[data-task-history]','click',async(_,node)=>{const token=revision,id=tasks[Number(node.dataset.taskHistory)].id;const result=await request(path()+'/tasks/'+id+'/runs');if(valid(token)&&tab==='tasks'){historyTask=id;history=result.history||[];render();root.querySelector('[data-history-title]')?.focus();}});
   bind('[data-run-task]','click',(_,node)=>action(async token=>{if(!runtime?.configured)throw new Error('Runtime unavailable.');const {id,rrule,version}=tasks[Number(node.dataset.runTask)];await mutation(path()+'/tasks/'+id+'/run','POST',rrule?{expected_version:version}:{});if(!valid(token))return;const result=await request(path()+'/tasks/'+id+'/runs');if(valid(token)){historyTask=id;history=result.history||[];await persist();render();root.querySelector('[data-history-title]')?.focus();status('Run requested.');}}));

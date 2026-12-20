@@ -1,4 +1,5 @@
 import { foldCardText, noteFilterTerms } from '../apps/web/note-filter-terms.mjs';
+import { spokenParagraphs } from '../apps/web/record-text-layer.mjs';
 import { hasSpellingMatch, supportsSpellingTolerance } from './card-search.mjs';
 
 const quoted = term => '"' + term.replaceAll('"', '""') + '"';
@@ -19,14 +20,34 @@ function hanPairs(text) {
   return pairs.size ? '|' + [...pairs].join('|') + '|' : '';
 }
 
+const speechIndexVersion = 'speech-search-v1';
+const speechBlocked = alias =>
+  `(CASE WHEN json_extract(${alias}.meta,'$.transcript.edited')=1 OR json_extract(${alias}.meta,'$.transcript.provider')='user-edited' THEN 1 ELSE 0 END)`;
+const derivedBody = alias =>
+  `(CASE WHEN json_type(${alias}.meta,'$.text_layer') IS NOT NULL THEN json_extract(${alias}.meta,'$.text_layer')='derived_transcript' ELSE (${alias}.kind='audio' AND json_extract(${alias}.meta,'$.source')='ios' AND json_extract(${alias}.meta,'$.transcript.derived')=1) END)`;
+const readableBody = alias =>
+  `${derivedBody(alias)} AND (json_extract(${alias}.meta,'$.transcript.text') IS NULL OR json_extract(${alias}.meta,'$.transcript.text')=${alias}.text)`;
+const searchBody = alias =>
+  `CASE WHEN ${readableBody(alias)} THEN tormie_search_speech_index(${alias}.text, ${speechBlocked(alias)}) ELSE tormie_search_fold(${alias}.text) END`;
+const searchTranscript = alias =>
+  `CASE WHEN json_extract(${alias}.meta,'$.transcript.text') IS NOT NULL THEN tormie_search_speech_index(json_extract(${alias}.meta,'$.transcript.text'), ${speechBlocked(alias)}) ELSE '' END`;
+
 export function installNoteIndex(store) {
   const { db } = store;
   db.function('tormie_search_fold', { deterministic: true }, value => foldCardText(value ?? '').replaceAll('\0', ' '));
   db.function('tormie_search_spelling', { deterministic: true }, (value, term) => Number(hasSpellingMatch(String(value ?? ''), term)));
   db.function('tormie_search_han', { deterministic: true }, hanPairs);
+  db.function('tormie_search_speech_index', { deterministic: true }, (value, blocked) => {
+    const source = String(value ?? '');
+    const raw = foldCardText(source).replaceAll('\0', ' ');
+    if (blocked) return raw;
+    const spoken = foldCardText(spokenParagraphs(source, undefined)).replaceAll('\0', ' ');
+    return spoken === raw ? raw : raw + '\n' + spoken;
+  });
   store.transaction(() => {
-    if (db.prepare("SELECT 1 FROM sqlite_master WHERE name='note_fulltext'").get()) return;
-    db.exec(`
+    db.exec('CREATE TABLE IF NOT EXISTS note_index_meta(name TEXT PRIMARY KEY)');
+    const existing = Boolean(db.prepare("SELECT 1 FROM sqlite_master WHERE name='note_fulltext'").get());
+    if (!existing) db.exec(`
       CREATE VIRTUAL TABLE note_fulltext USING fts5(
         record_id, user_id, body, transcript, tags, han_pairs, tokenize='trigram case_sensitive 1',
         detail=full, columnsize=0
@@ -52,6 +73,14 @@ export function installNoteIndex(store) {
           DELETE FROM note_fulltext_pending WHERE record_id=old.id;
         END;
     `);
+    if (!db.prepare('SELECT 1 FROM note_index_meta WHERE name=?').get(speechIndexVersion)) {
+      if (existing) db.exec(`
+        DELETE FROM note_fulltext;
+        DELETE FROM note_fulltext_pending;
+        INSERT INTO note_fulltext_pending SELECT id,user_id FROM records WHERE deleted_at IS NULL;
+      `);
+      db.prepare('INSERT INTO note_index_meta(name) VALUES(?)').run(speechIndexVersion);
+    }
   });
   flushNoteIndex(store);
 }
@@ -64,8 +93,8 @@ export function flushNoteIndex(store, user) {
   const params = user ? [user] : [];
   if (!db.prepare('SELECT 1 FROM note_fulltext_pending p ' + where + ' LIMIT 1').get(...params)) return;
   const rebuild = () => {
-    const body = 'tormie_search_fold(r.text)';
-    const transcript = "tormie_search_fold(json_extract(r.meta,'$.transcript.text'))";
+    const body = searchBody('r');
+    const transcript = searchTranscript('r');
     const tags = "tormie_search_fold(COALESCE((SELECT group_concat(value,char(10)) FROM json_each(r.tags)),''))";
     db.prepare(`INSERT INTO note_fulltext(record_id,user_id,body,transcript,tags,han_pairs)
       SELECT r.id,r.user_id,${body},${transcript},${tags},tormie_search_han(${body}||char(10)||${transcript}||char(10)||${tags})
@@ -98,8 +127,8 @@ export function noteFeedTextFilter(store, user, query, { spelling = true, indexe
   }
   for (const term of terms) {
     const tolerance = spelling && supportsSpellingTolerance(term);
-    where.push(`(instr(tormie_search_fold(records.text),?)>0
-      OR instr(tormie_search_fold(json_extract(records.meta,'$.transcript.text')),?)>0
+    where.push(`(instr(${searchBody('records')},?)>0
+      OR instr(${searchTranscript('records')},?)>0
       OR EXISTS(SELECT 1 FROM json_each(records.tags) WHERE instr(tormie_search_fold(value),?)>0)${tolerance ? `
       OR tormie_search_spelling(records.text,?)
       OR tormie_search_spelling(json_extract(records.meta,'$.transcript.text'),?)
