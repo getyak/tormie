@@ -79,6 +79,49 @@ import XCTest
     return element
   }
 
+  func testNoteViewOptions() {
+    launch()
+    let notes = pageButton("Records")
+    let voice = app.buttons["notes-type-voice"]
+    let oldest = app.buttons["notes-sort-oldest"]
+    tapAndWait(notes, for: voice)
+    XCTAssertTrue(oldest.isHittable)
+    snapshot("notes-options")
+    let clearType = app.buttons["record-type-clear"]
+    tapAndWait(voice, for: clearType)
+    XCTAssertTrue(firstCard.waitForNonExistence(timeout: 8))
+    snapshot("notes-voice")
+    tapAndWait(clearType, for: firstCard)
+    let entry = app.buttons["workspace-calendar"]
+    tapAndWait(app.buttons["workspace-menu"], for: entry)
+    let today = app.buttons["calendar-today"]
+    tapAndWait(entry, for: today)
+    let clearDay = app.buttons["record-day-clear"]
+    tapAndWait(today, for: clearDay)
+    XCTAssertTrue(firstCard.waitForExistence(timeout: 8))
+    let line = firstCard.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "SYNTHETIC walk")).firstMatch
+    XCTAssertTrue(line.waitForExistence(timeout: 8))
+    line.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 20, dy: 9)).tap()
+    let clearTag = app.buttons["record-tag-clear"]
+    XCTAssertTrue(clearTag.waitForExistence(timeout: 8))
+    tapAndWait(notes, for: voice)
+    tapAndWait(voice, for: clearType)
+    XCTAssertTrue(app.staticTexts["record-tag-empty"].waitForExistence(timeout: 8))
+    XCTAssertTrue(clearDay.isHittable && clearTag.isHittable)
+    snapshot("notes-empty")
+    tapAndWait(clearType, for: firstCard)
+    tapAndWait(notes, for: oldest)
+    let resetSort = app.buttons["record-sort-reset"]
+    tapAndWait(oldest, for: resetSort)
+    XCTAssertTrue(firstCard.waitForExistence(timeout: 8))
+    snapshot("notes-oldest")
+    tapAndWait(app.buttons["record-filters-clear"], for: clearTag, toAppear: false)
+    XCTAssertFalse(clearDay.exists)
+    XCTAssertTrue(resetSort.isHittable)
+    tapAndWait(resetSort, for: resetSort, toAppear: false)
+    XCTAssertTrue(firstCard.waitForExistence(timeout: 8))
+  }
+
   func testNoteCalendar() {
     launch()
     func openCalendar(drag: Bool = false) {
@@ -123,27 +166,6 @@ import XCTest
       XCTAssertTrue(clear.isHittable)
       XCTAssertTrue(firstCard.waitForExistence(timeout: 8))
       snapshot("note-combined")
-      let notes = pageButton("Records")
-      let voice = app.buttons["notes-type-voice"]
-      let oldest = app.buttons["notes-sort-oldest"]
-      tapAndWait(notes, for: voice)
-      XCTAssertTrue(oldest.isHittable)
-      snapshot("notes-options")
-      let clearType = app.buttons["record-type-clear"]
-      tapAndWait(voice, for: clearType)
-      XCTAssertTrue(app.staticTexts["record-tag-empty"].waitForExistence(timeout: 8))
-      XCTAssertTrue(clear.isHittable && removeTag.isHittable)
-      snapshot("notes-empty")
-      clearType.tap()
-      XCTAssertTrue(firstCard.waitForExistence(timeout: 8))
-      tapAndWait(notes, for: oldest)
-      let resetSort = app.buttons["record-sort-reset"]
-      tapAndWait(oldest, for: resetSort)
-      XCTAssertTrue(firstCard.waitForExistence(timeout: 8))
-      snapshot("notes-oldest")
-      resetSort.tap()
-      XCTAssertTrue(resetSort.waitForNonExistence(timeout: 5))
-      XCTAssertTrue(firstCard.waitForExistence(timeout: 8))
       removeTag.tap()
       XCTAssertTrue(removeTag.waitForNonExistence(timeout: 5))
       XCTAssertTrue(clear.isHittable)
