@@ -1523,7 +1523,7 @@ struct LiveRecords: View {
           .listRowInsets(EdgeInsets()).listRowSeparator(.hidden).listRowBackground(Color.clear)
         if scope.isActive {
           RecordTagScopeHeader(scope: scope)
-            .listRowSeparator(.hidden).listRowBackground(Color.clear)
+            .noteCardListRow()
         }
         if !scope.isActive { PendingRecordSection(store: store, onEdit: onEdit) }
         ForEach(rows) { item in

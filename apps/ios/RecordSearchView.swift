@@ -865,6 +865,7 @@ struct FilterRows: Layout {
 }
 
 struct RecordSearchFilterBar: View {
+  @Environment(\.interfaceLanguage) private var language
   @Binding var filter: RecordSearchFilter
 
   var body: some View {
@@ -884,7 +885,7 @@ struct RecordSearchFilterBar: View {
     case .tag: (String((filter.tag ?? "").dropFirst()), "number", "Remove tag filter")
     case .day: (filter.day?.start.formatted(date: .abbreviated, time: .omitted) ?? "", "calendar", "Clear date")
     case .age: (filter.age.rawValue, "calendar", "Clear dates")
-    case .kind: (filter.kind.rawValue, filter.kind.symbol, "Clear type filter")
+    case .kind: (filter.kind.title(language), filter.kind.symbol, language.text(.notesClearType))
     }
   }
 }
@@ -914,6 +915,7 @@ struct NoteFilterButton: View {
 }
 
 private struct RecordSearchFilters: View {
+  @Environment(\.interfaceLanguage) private var language
   @Binding var filter: RecordSearchFilter
   let currentTag: String?
   @Environment(\.dismiss) private var dismiss
@@ -929,7 +931,7 @@ private struct RecordSearchFilters: View {
         Section {
           Picker("Type", selection: $draft.kind) {
             ForEach(RecordSearchFilter.Kind.allCases) { kind in
-              Label(kind.rawValue, systemImage: kind.symbol).tag(kind)
+              Label(kind.title(language), systemImage: kind.symbol).tag(kind)
             }
           }
           if let day = draft.day {

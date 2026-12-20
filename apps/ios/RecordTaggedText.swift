@@ -264,6 +264,7 @@ struct RecordTagScopeHeader: View {
         }.accessibilityHint("Retry loading matching notes").accessibilityIdentifier("record-tag-cached")
       }
     }.buttonStyle(.plain).frame(maxWidth: .infinity, alignment: .leading)
+      .accessibilityElement(children: .contain)
       .task(id: scope.loading) {
         showProgress = false
         guard scope.loading else { return }
