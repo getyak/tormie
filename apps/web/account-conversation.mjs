@@ -939,7 +939,7 @@ export function createAccountConversation({ root, request, onOpenSpace, onSpaces
       if(event.animationName==='reply-draft-start')ui.avatar.removeAttribute('data-draft-start');
     });
     if(onBack||onBackToMain){
-      const label=target?.writing?translateUI('chat.closeMainChat'):research?translateUI('chat.backNotes'):onBackToMain?translateUI('chat.back'):contextBar?translateUI('chat.backNote'):translateUI('chat.backNotes');
+      const label=target?.writing?translateUI('chat.closeMainChat'):research?translateUI('chat.backNotesResearch'):onBackToMain?translateUI('chat.back'):contextBar?translateUI('chat.backNote'):translateUI('chat.backNotes');
       const back=button(label,runAction(onBackToMain||onBack),'conversation-back');
       back.setAttribute('aria-label',label);back.title=label;back.innerHTML=icon(target?.writing?'close':'left',18);
       if(contextBar)back.classList.add('conversation-icon-control');

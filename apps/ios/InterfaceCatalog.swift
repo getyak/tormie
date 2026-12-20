@@ -392,6 +392,7 @@ enum InterfaceMessage: CaseIterable {
   case chatNoteDiscussion
   case chatBackNote
   case chatBackNotes
+  case chatBackNotesResearch
   case chatCloseMainChat
   case chatReviewingResults
   case chatCheckedNotes
@@ -1297,6 +1298,7 @@ enum InterfaceMessage: CaseIterable {
     case .chatNoteDiscussion: return ["Note discussion","笔记讨论","筆記討論","ノートの会話"]
     case .chatBackNote: return ["Back to note","返回笔记","返回筆記","ノートに戻る"]
     case .chatBackNotes: return ["Back to notes","返回笔记","返回筆記","ノートに戻る"]
+    case .chatBackNotesResearch: return ["Back to Notes","返回笔记","返回筆記","ノートに戻る"]
     case .chatCloseMainChat: return ["Close main chat","关闭主对话","關閉主對話","メインチャットを閉じる"]
     case .chatReviewingResults: return ["Reviewing results…","正在整理结果…","正在整理結果…","結果を確認中…"]
     case .chatCheckedNotes: return ["Checked notes","已查看笔记","已查看筆記","ノートを確認しました"]
