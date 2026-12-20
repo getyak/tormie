@@ -20,12 +20,14 @@ before(async () => {
 });
 after(async () => { await browser?.close(); if (server) await new Promise(resolve => server.close(resolve)); });
 
-async function workspace(t, { signedIn = true, count = 12, ai = true, voice = true, timezoneId = 'Asia/Singapore', viewport = { width: 1440, height: 960 },hasTouch=false,persistent=false } = {}) {
+async function workspace(t, { signedIn = true, count = 12, ai = true, voice = true, timezoneId = 'Asia/Singapore', viewport = { width: 1440, height: 960 },hasTouch=false,persistent=false,engine:requestedEngine } = {}) {
   // Route-backed fixtures must stay synthetic after reload; real worker/offline
   // behavior is covered separately against the actual local application.
+  const selectedEngine = requestedEngine || (process.env.TORMIE_TEST_BROWSER === 'webkit' ? webkit : chromium);
+  const ownBrowser = requestedEngine && !persistent ? await selectedEngine.launch({ headless: true, ...(selectedEngine === chromium ? { args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream'] } : {}) }) : null;
   const profile=persistent?await mkdtemp(path.join(tmpdir(),'tormie-desktop-profile-')):null;
-  const context = persistent?await (process.env.TORMIE_TEST_BROWSER==='webkit'?webkit:chromium).launchPersistentContext(profile,{headless:true,viewport,timezoneId,hasTouch,serviceWorkers:'block'}):await browser.newContext({ viewport, timezoneId,hasTouch, serviceWorkers: 'block' });
-  t.after(async()=>{await context.close();if(profile)await rm(profile,{recursive:true,force:true});});
+  const context = persistent?await selectedEngine.launchPersistentContext(profile,{headless:true,viewport,timezoneId,hasTouch,serviceWorkers:'block'}):await (ownBrowser || browser).newContext({ viewport, timezoneId,hasTouch, serviceWorkers: 'block' });
+  t.after(async()=>{await context.close();if(ownBrowser)await ownBrowser.close();if(profile)await rm(profile,{recursive:true,force:true});});
   const page = await context.newPage();
   page.setDefaultTimeout(8000);
   const scriptErrors = [];
@@ -35,7 +37,7 @@ async function workspace(t, { signedIn = true, count = 12, ai = true, voice = tr
   const records = Array.from({ length: count }, (_, index) => ({ id: randomUUID(), user_id: user.id, text: `Synthetic imported note ${index + 1}.`, kind: 'text', captured_at: new Date(Date.UTC(2026, 9, 30, 12) - index * 60000).toISOString(), created_at: '2026-10-30T12:00:00Z', version: 1, assets: [], tags: [], meta: { source: 'flomo' } }));
   const messages = [], uploads = [], calls = [], versions = new Map(), mutations = new Map(), uploadBytes = new Map();
   let failSave = false, ambiguousSave = false, failTranscription = false;
-  const fixture = { page, context, records, messages, uploads, uploadBytes, calls, user,
+  const fixture = { page, context, records, messages, uploads, uploadBytes, calls, user, versions,
     failNextSave() { failSave = true; }, ambiguousNextSave() { ambiguousSave = true; }, failNextTranscription() { failTranscription = true; } };
   // Fixed module files are intercepted only to keep this test independent of server packaging.
   for (const file of ['boot.js', 'api.mjs', 'workspace.mjs']) await context.route('**/' + file, async route => route.fulfill({ contentType: 'text/javascript', body: await readFile(path.resolve(__dirname, '../../../apps/web', file), 'utf8') }));
