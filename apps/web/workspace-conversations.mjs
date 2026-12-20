@@ -5,6 +5,7 @@ import {presentation} from './interface-language.mjs';
 import {icon} from './desktop-icons.mjs';
 import {citationPassageOffset} from './card-citations.mjs';
 import {agentNoteCard} from './agent-note-card.mjs';
+import {derivedRecordBody} from './record-text-layer.mjs';
 
 function element(tag,text) {
   const node=document.createElement(tag);
@@ -94,7 +95,7 @@ function noteEditReview(proposal, heading) {
   return [title, comparison, full];
 }
 
-const coordinate=record=>record.meta?.text_layer==='derived_transcript' || (!record.meta?.text_layer && record.kind==='audio' && record.meta?.source==='ios' && record.meta?.transcript?.derived===true)?'derived_transcript':'original_text';
+const coordinate=record=>derivedRecordBody(record)?'derived_transcript':'original_text';
 function layerText(record,layer) {
   if(!record)return;
   const body=coordinate(record);

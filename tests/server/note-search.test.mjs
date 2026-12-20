@@ -74,7 +74,7 @@ test('existing indexed rows are rebuilt once for displayed speech search', t => 
     meta: { source: 'web', text_layer: 'derived_transcript', transcript: { derived: true, provider: 'user-edited', edited: true, text: raw } },
   }, 'edit');
   // Simulate the previous release's raw-only FTS rows and missing migration mark.
-  store.db.prepare("DELETE FROM note_index_meta WHERE name='speech-search-v1'").run();
+  store.db.prepare("DELETE FROM note_index_meta WHERE name='speech-search-v2'").run();
   store.db.exec('DELETE FROM note_fulltext; DELETE FROM note_fulltext_pending;');
   store.db.prepare('INSERT INTO note_fulltext(record_id,user_id,body,transcript,tags,han_pairs) VALUES(?,?,?,?,?,?)')
     .run(derived.id, user, '去 北 京 看 展 览。', '去 北 京 看 展 览。', '', '');
@@ -82,7 +82,7 @@ test('existing indexed rows are rebuilt once for displayed speech search', t => 
 
   reopened = new Store(directory);
   assert.equal(reopened.db.prepare('SELECT count(*) AS count FROM note_fulltext').get().count, 2);
-  assert.equal(reopened.db.prepare("SELECT count(*) AS count FROM note_index_meta WHERE name='speech-search-v1'").get().count, 1);
+  assert.equal(reopened.db.prepare("SELECT count(*) AS count FROM note_index_meta WHERE name='speech-search-v2'").get().count, 1);
   assert.deepEqual(ids(reopened, user, '北京'), [derived.id]);
   assert.deepEqual(ids(reopened, user, '北 京').sort(), [derived.id, edited.id].sort());
   assert.equal(reopened.getRecord(user, derived.id).record.text, raw);

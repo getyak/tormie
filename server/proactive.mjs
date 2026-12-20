@@ -3,6 +3,7 @@ import {Agenda} from './agenda.mjs';
 import {relatedNoteTerms} from '../apps/web/note-filter-terms.mjs';
 import {randomUUID} from 'node:crypto';
 import {fail,sha,Fault} from './store.mjs';
+import {derivedRecordBody} from '../apps/web/record-text-layer.mjs';
 
 const clock=/^(?:[01]\d|2[0-3]):[0-5]\d$/;
 const dateAt=(at,timezone)=>{
@@ -18,7 +19,7 @@ function voiceText(note) {
   const ids=t.original_asset_ids ?? [t.original_asset_id];
   if(!Array.isArray(ids)||ids.length!==note.assets.length||
     !note.assets.every(asset=>ids.includes(asset.id)))return '';
-  const text=note.meta.text_layer==='derived_transcript'?note.text:t.text;
+  const text=derivedRecordBody(note)?note.text:t.text;
   return typeof text==='string'?text:'';
 }
 

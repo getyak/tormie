@@ -1,5 +1,19 @@
-/** Historical iOS transcripts remain derived; explicit layer metadata wins. */
-export function derivedRecordBody(record){return record?.meta?.text_layer!==undefined?record.meta.text_layer==='derived_transcript':record?.kind==='audio'&&record.meta?.source==='ios'&&record.meta?.transcript?.derived===true;}
+// One provenance rule for stored notes, shared by the service and every client
+// view. Accepted explicit meta.text_layer values are original_text and
+// derived_transcript. Missing, null or empty values are legacy unlabeled
+// records: only iOS audio with a boolean derived transcript is a derived body.
+// Any other value is malformed and fails closed as original text. A normalized
+// Mac cache record may declare derivedTranscript when no layer is stored.
+export function recordBodyLayer(record) {
+ const meta = record?.meta || {};
+ const declared = meta.text_layer;
+ if (typeof declared === 'string' && declared !== '') return declared === 'derived_transcript' ? 'derived_transcript' : 'original_text';
+ if (declared != null && declared !== '') return 'original_text';
+ if (record?.derivedTranscript === true) return 'derived_transcript';
+ return record?.kind === 'audio' && meta.source === 'ios' && meta.transcript?.derived === true ? 'derived_transcript' : 'original_text';
+}
+
+export function derivedRecordBody(record) { return recordBodyLayer(record) === 'derived_transcript'; }
 
 // A rough measure in half-width columns keeps CJK prose and explicit line breaks
 // from being treated like a short Latin caption. Stop scanning once the band is known.
@@ -45,7 +59,7 @@ export function searchableNoteBody(record) {
  const pending = record?.pendingEdit?.status === 'pending';
  const text = pending ? record.pendingEdit.text : record?.text;
  if (typeof text !== 'string') return '';
- if (pending || !(derivedRecordBody(record) || record?.derivedTranscript === true) ||
+ if (pending || !derivedRecordBody(record) ||
      (transcript?.text != null && transcript.text !== record.text)) return text;
  return spokenParagraphs(text, transcript);
 }
@@ -57,6 +71,6 @@ export function searchableNoteTranscript(record) {
 
 export function readableNoteText(record) {
  const transcript = record.meta?.transcript;
- return (derivedRecordBody(record) || record.derivedTranscript) && (transcript?.text == null || transcript.text === record.text) && !record.pendingEdit
+ return derivedRecordBody(record) && (transcript?.text == null || transcript.text === record.text) && !record.pendingEdit
   ? spokenParagraphs(record.text, transcript) : record.text;
 }

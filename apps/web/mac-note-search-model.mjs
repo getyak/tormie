@@ -4,7 +4,7 @@ import {extractTags,normalizeTag} from './record-tags.mjs';
 
 export const recordDate = record => record.captured_at || record.capturedAt || record.createdAt || record.created_at;
 export const assetType = asset => String(asset.mime_type || asset.mimeType || '').toLowerCase();
-export const transcriptBody = record => record.meta?.text_layer !== undefined ? derivedRecordBody(record) : record.derivedTranscript === true || derivedRecordBody(record);
+export const transcriptBody = record => derivedRecordBody(record);
 export const attachedTranscript = record => transcriptBody(record) ? '' : record.meta?.transcript?.text || '';
 export const searchQuery = value => value.trim().slice(0,500).replace(/[\uD800-\uDBFF]$/u,'');
 const searchPattern = query => new RegExp(query.replace(/[.*+?^{}()|[\]\\$]/g,'\\$&'),'iu');

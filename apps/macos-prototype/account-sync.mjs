@@ -6,6 +6,7 @@ import { SessionVault } from './session-vault.mjs';
 import { LocalStore } from './local-store.mjs';
 import { ClientDraftStore } from './client-drafts.mjs';
 import { clearLibraryBrowseCache, hasLibraryBrowseCache } from './library-browse-cache.mjs';
+import { derivedRecordBody } from '../web/record-text-layer.mjs';
 
 const normalizedEmail = value => typeof value === 'string' ? value.trim().toLowerCase() : '';
 const equalIdentity = (a, b) => a?.id === b?.id && normalizedEmail(a?.email) && normalizedEmail(a?.email) === normalizedEmail(b?.email);
@@ -43,7 +44,9 @@ const validUUID = value => typeof value === 'string' && /^[\da-f]{8}-(?:[\da-f]{
 
 export function normalizeRecord(remote) {
   if (!validUUID(remote?.id) || typeof remote.text !== 'string' || !Number.isSafeInteger(remote.version) || remote.version < 1) throw failure('An unreadable record was received.', 502);
-  const derivedTranscript = remote.meta?.text_layer === 'derived_transcript' || remote.meta?.textLayer === 'derived_transcript' || (remote.meta?.source === 'ios' && remote.kind === 'audio' && remote.meta?.transcript?.derived === true && !remote.meta?.text_layer && !remote.meta?.textLayer);
+  const meta = remote.meta && typeof remote.meta === 'object' ? remote.meta : {};
+  const layerMeta = meta.text_layer === undefined && meta.textLayer !== undefined ? { ...meta, text_layer: meta.textLayer } : meta;
+  const derivedTranscript = derivedRecordBody({ ...remote, meta: layerMeta });
   return { ...structuredClone(remote), id: remote.id, text: remote.text, version: remote.version, versions: [], kind: remote.kind || 'text',
     createdAt: remote.captured_at || remote.created_at, updatedAt: remote.updated_at || remote.created_at,
     tags: Array.isArray(remote.tags) ? remote.tags : [], assets: Array.isArray(remote.assets) ? remote.assets : [],

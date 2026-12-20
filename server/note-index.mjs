@@ -1,5 +1,5 @@
 import { foldCardText, noteFilterTerms } from '../apps/web/note-filter-terms.mjs';
-import { spokenParagraphs } from '../apps/web/record-text-layer.mjs';
+import { derivedRecordBody, spokenParagraphs } from '../apps/web/record-text-layer.mjs';
 import { hasSpellingMatch, supportsSpellingTolerance } from './card-search.mjs';
 
 const quoted = term => '"' + term.replaceAll('"', '""') + '"';
@@ -20,11 +20,10 @@ function hanPairs(text) {
   return pairs.size ? '|' + [...pairs].join('|') + '|' : '';
 }
 
-const speechIndexVersion = 'speech-search-v1';
+const speechIndexVersion = 'speech-search-v2';
 const speechBlocked = alias =>
   `(CASE WHEN json_extract(${alias}.meta,'$.transcript.edited')=1 OR json_extract(${alias}.meta,'$.transcript.provider')='user-edited' THEN 1 ELSE 0 END)`;
-const derivedBody = alias =>
-  `(CASE WHEN json_type(${alias}.meta,'$.text_layer') IS NOT NULL THEN json_extract(${alias}.meta,'$.text_layer')='derived_transcript' ELSE (${alias}.kind='audio' AND json_extract(${alias}.meta,'$.source')='ios' AND json_extract(${alias}.meta,'$.transcript.derived')=1) END)`;
+const derivedBody = alias => `tormie_derived_body(${alias}.meta, ${alias}.kind)`;
 const readableBody = alias =>
   `${derivedBody(alias)} AND (json_extract(${alias}.meta,'$.transcript.text') IS NULL OR json_extract(${alias}.meta,'$.transcript.text')=${alias}.text)`;
 const searchBody = alias =>
@@ -35,6 +34,11 @@ const searchTranscript = alias =>
 export function installNoteIndex(store) {
   const { db } = store;
   db.function('tormie_search_fold', { deterministic: true }, value => foldCardText(value ?? '').replaceAll('\0', ' '));
+  db.function('tormie_derived_body', { deterministic: true }, (value, kind) => {
+    let meta = {};
+    try { meta = JSON.parse(value || '{}'); } catch { return 0; }
+    return Number(derivedRecordBody({ kind, meta }));
+  });
   db.function('tormie_search_spelling', { deterministic: true }, (value, term) => Number(hasSpellingMatch(String(value ?? ''), term)));
   db.function('tormie_search_han', { deterministic: true }, hanPairs);
   db.function('tormie_search_speech_index', { deterministic: true }, (value, blocked) => {

@@ -2,6 +2,7 @@ import {presentation} from './interface-language.mjs';
 import {createRecordTrash} from './record-trash.mjs';
 import {openingScreen} from './opening-screen.mjs';
 import {workTarget} from './workspace-conversations.mjs';
+import {derivedRecordBody} from './record-text-layer.mjs';
 import {createVoiceRecords,voiceRecordMarkup,reconcileVoiceDOM} from './voice-player.mjs';
 import { createCaptureMedia, createLiveCaptionBridge } from './capture-media.mjs';
 import { createCaptionTransport } from './live-caption-host.mjs';
@@ -109,9 +110,7 @@ const messageText = message => message.text || message.content || '';
 const token = value => esc(String(value ?? ''));
 const version = record => record.version || record.currentVersion || 1;
 function bodyIsDerivedTranscript(record) {
-  const meta = record?.meta || {};
-  if (meta.text_layer !== undefined && meta.text_layer !== null) return meta.text_layer === 'derived_transcript';
-  return meta.source === 'ios' && record.kind === 'audio' && meta.transcript?.derived === true;
+  return derivedRecordBody(record);
 }
 const sourceTextLabel = source => source.coordinate === 'derived_transcript' ? 'Derived transcript' : 'Source text';
 

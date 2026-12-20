@@ -317,7 +317,7 @@ export class CardTools {
     }
     // Every selectable field comes from the frozen revision, never the current
     // text/tags of a selected historical card.
-    const bodyDerived = `(json_extract(v.snapshot,'$.meta.text_layer')='derived_transcript' OR ((json_extract(v.snapshot,'$.meta.text_layer') IS NULL OR json_extract(v.snapshot,'$.meta.text_layer') IN ('',0)) AND json_extract(v.snapshot,'$.meta.source')='ios' AND json_extract(v.snapshot,'$.kind')='audio' AND json_type(v.snapshot,'$.meta.transcript.derived')='true'))`;
+    const bodyDerived = `tormie_derived_body(json_extract(v.snapshot,'$.meta'), json_extract(v.snapshot,'$.kind'))`;
     return { sql: `SELECT r.id,v.version,v.hash,v.snapshot,json_extract(v.snapshot,'$.text') AS text,
       CASE WHEN ${bodyDerived} THEN 'derived_transcript' ELSE 'original_text' END AS coordinate,
       CASE WHEN ${bodyDerived} THEN NULL WHEN json_type(v.snapshot,'$.meta.transcript.derived')='true' AND json_type(v.snapshot,'$.meta.transcript.text')='text' THEN json_extract(v.snapshot,'$.meta.transcript.text') END AS transcript_text,

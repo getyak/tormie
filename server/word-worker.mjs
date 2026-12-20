@@ -2,6 +2,7 @@ import { parentPort, workerData } from 'node:worker_threads';
 import { DatabaseSync } from 'node:sqlite';
 import { WordEngine } from './word-engine.mjs';
 import { noteIndexMatch } from './note-index.mjs';
+import { derivedRecordBody } from '../apps/web/record-text-layer.mjs';
 
 const db = new DatabaseSync(workerData.path, {readOnly:true});
 const get = db.prepare('SELECT snapshot FROM revisions WHERE user_id=? AND record_id=? AND version=? AND hash=?');
@@ -16,8 +17,7 @@ parentPort.on('message', ({id,user,manifest,args,shared,forget,snapshot}) => {
     function read(row) {
       const {snapshot} = get.get(user,row.id,row.version,row.hash);
       const {text,meta,kind,captured_at} = JSON.parse(snapshot);
-      const derived = meta?.text_layer === 'derived_transcript' ||
-        (!meta?.text_layer && meta?.source==='ios' && kind==='audio' && meta?.transcript?.derived===true);
+      const derived = derivedRecordBody({ kind, meta });
       const available = meta?.transcript?.derived===true && typeof meta.transcript.text==='string';
       const fallback = !derived && available && (row.layer==='derived_transcript' || (!row.layer && !text.trim()));
       if (row.layer==='original_text' && derived || row.layer==='derived_transcript' && !derived && !fallback)

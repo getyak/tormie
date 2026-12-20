@@ -419,6 +419,31 @@ test('older shared service keeps explicit daily reference independent of unsuppo
  assert.equal(f.writes[0].body.conversation_id,f.app.store.primaryConversation(f.owner).id);assert.equal(f.writes[0].body.sources[0].version,1);
 });
 
+test('legacy unlabeled audio keeps one derived layer across search and discussion without rewriting history',async t=>{
+ const f=await reviewWorkspace(t),{app,owner,page,store}=f,storeRef=app.store;
+ const legacy=storeRef.createRecord(owner,{text:'去 北 京 看 展 览。',kind:'audio',meta:{source:'ios',text_layer:null,transcript:{derived:true,text:'去 北 京 看 展 览。'}}},'legacy-null');
+ const malformed=storeRef.createRecord(owner,{text:'Synthetic malformed caption.',kind:'audio',meta:{source:'ios',text_layer:'derived_transcript\u0000suffix',transcript:{derived:true,text:'Synthetic attached words.'}}},'malformed-layer');
+ const before=JSON.stringify(storeRef.getRecord(owner,legacy.id));
+ await page.reload();
+ await page.locator('[data-record="'+legacy.id+'"]').waitFor();
+ const discuss=async id=>{await page.locator('[data-card-menu="'+id+'"]').click();await page.getByRole('menuitem',{name:'Discuss',exact:true}).click();await f.msg.waitFor();await page.waitForFunction(()=>document.querySelector('.conversation-composer textarea')?.matches(':enabled'));};
+ await discuss(legacy.id);
+ await f.msg.fill('Synthetic legacy layer question');await page.getByRole('button',{name:'Send',exact:true}).click();
+ await page.locator('[data-account-messages]').getByText('Synthetic legacy layer question',{exact:true}).waitFor();
+ const legacySourced=JSON.parse(app.store.db.prepare('SELECT sources FROM messages WHERE user_id=? AND text=?').get(owner,'Synthetic legacy layer question').sources);
+ assert.equal(legacySourced[0].coordinate,'derived_transcript');
+ assert.equal(legacySourced[0].quote,'去 北 京 看 展 览。');
+ assert.equal(JSON.stringify(storeRef.getRecord(owner,legacy.id)),before);
+ await f.page.getByRole('button',{name:'Back to note'}).click();
+ await page.locator('[data-card-menu="'+malformed.id+'"]').waitFor();
+ await discuss(malformed.id);
+ await f.msg.fill('Synthetic malformed layer question');await page.getByRole('button',{name:'Send',exact:true}).click();
+ await page.locator('[data-account-messages]').getByText('Synthetic malformed layer question',{exact:true}).waitFor();
+ const malformedSourced=JSON.parse(app.store.db.prepare('SELECT sources FROM messages WHERE user_id=? AND text=?').get(owner,'Synthetic malformed layer question').sources);
+ assert.equal(malformedSourced[0].coordinate,'original_text');
+ assert.equal(malformedSourced[0].quote,'Synthetic malformed caption.');
+});
+
 test('provisional card requires explicit Send after IME confirmation and a deleted anchor keeps readable history',async t=>{
  const f=await reviewWorkspace(t);
  await f.discuss();const send=f.page.getByRole('button',{name:'Send',exact:true});
