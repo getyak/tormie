@@ -1,5 +1,5 @@
 import MarkdownIt from 'markdown-it';
-import {citationHref} from '../apps/web/card-citations.mjs';
+import {citationHref} from '../apps/web/card-citation-core.mjs';
 import {fail} from './store.mjs';
 import {CARD_CONNECTION_ID} from './card-tool-routes.mjs';
 import {LIBRARY_CONNECTION_ID} from '../packages/knowledge/library-tools.mjs';

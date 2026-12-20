@@ -1,5 +1,5 @@
 // One provenance rule for stored notes, shared by the service and every client
-// view. Accepted explicit meta.text_layer values are original_text and
+// view. Keep DOM and presentation code out of this module. Accepted explicit meta.text_layer values are original_text and
 // derived_transcript. Missing, null or empty values are legacy unlabeled
 // records: only iOS audio with a boolean derived transcript is a derived body.
 // Any other value is malformed and fails closed as original text. A normalized

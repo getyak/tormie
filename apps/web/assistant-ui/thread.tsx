@@ -4,7 +4,7 @@ import { MarkdownTextPrimitive } from '@assistant-ui/react-markdown';
 import { ArrowDown, Check, ChevronDown, Copy, FileText, MessageSquareQuote, Share2 } from 'lucide-react';
 import { ConversationContext, ToolCard } from './tool-card';
 import type { Run, SavedMessage } from './types';
-import { citationAttributes } from '../card-citations.mjs';
+import { citationAttributes } from '../card-citation-core.mjs';
 import { collectMessageCitationSources } from '../insight-sources.mjs';
 
 function Markdown() {

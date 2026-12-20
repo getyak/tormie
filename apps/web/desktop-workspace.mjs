@@ -1,7 +1,8 @@
 import {mountCompanion} from './desktop-companion.mjs';
 import { icon } from './desktop-icons.mjs';
 import { createWorkspaceReminders } from './workspace-reminders.mjs';
-import { createCardCitations, citationFromHref } from './card-citations.mjs';
+import { createCardCitations } from './card-citations.mjs';
+import { citationFromHref } from './card-citation-core.mjs';
 import { collectMessageCitationSources } from './insight-sources.mjs';
 import { readCitationSource } from './card-citation-read.mjs';
 const fingerprint = value => value ? JSON.stringify([value.origin,value.userId,value.generation,value.workspaceKey]) : '';

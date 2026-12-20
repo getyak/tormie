@@ -1,6 +1,6 @@
 import { recordTextLayer } from '../../server/record-text.mjs';
 import { sha } from '../../server/store.mjs';
-import { recordLink } from '../../apps/web/desktop-card-menu.mjs';
+import { recordLink } from '../../apps/web/record-link.mjs';
 
 // Consumer context limits are independent of the backend model context budget.
 // These projections never mutate originals or return imported active markup.

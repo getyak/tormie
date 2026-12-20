@@ -1,6 +1,7 @@
 import { escapeHTML as esc, plainOriginal } from './api.mjs';
 import { markdown } from './workspace-markdown.mjs';
-import { createCardCitations, citationFromHref } from './card-citations.mjs';
+import { createCardCitations } from './card-citations.mjs';
+import { citationFromHref } from './card-citation-core.mjs';
 import { collectInspectedSources, collectMessageCitationSources } from './insight-sources.mjs';
 import { readCitationSource } from './card-citation-read.mjs';
 import { derivedRecordBody } from './record-text-layer.mjs';

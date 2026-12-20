@@ -3,7 +3,7 @@ import {createAccountConversation, readNoteUpdateDraft} from './account-conversa
 import {workspaceIdentity,identityKey} from './workspace-drafts.mjs';
 import {presentation} from './interface-language.mjs';
 import {icon} from './desktop-icons.mjs';
-import {citationPassageOffset} from './card-citations.mjs';
+import {citationPassageOffset} from './card-citation-core.mjs';
 import {agentNoteCard} from './agent-note-card.mjs';
 import {derivedRecordBody} from './record-text-layer.mjs';
 

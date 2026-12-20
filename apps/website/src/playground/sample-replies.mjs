@@ -1,4 +1,4 @@
-import { citationHref } from '../../../web/card-citations.mjs';
+import { citationHref } from '../../../web/card-citation-core.mjs';
 import { examples } from './examples.mjs';
 
 // One reading and one optional next step per fictional original, in seed order.

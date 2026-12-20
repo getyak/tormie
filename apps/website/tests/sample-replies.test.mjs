@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createSampleAPI } from '../src/playground/sample-api.mjs';
 import { examples } from '../src/playground/examples.mjs';
-import { citationFromHref } from '../../web/card-citations.mjs';
+import { citationFromHref } from '../../web/card-citation-core.mjs';
 import { readCitationSource } from '../../web/card-citation-read.mjs';
 
 function sandbox(key = 'walk') {
