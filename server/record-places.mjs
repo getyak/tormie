@@ -4,6 +4,7 @@ import {
 } from './place-search.mjs';
 import { fail, sha, validateID } from './store.mjs';
 import { capturePlaceSelection } from '../apps/web/note-location.mjs';
+import { replyLanguage } from './reply-language.mjs';
 
 const roles = new Set(['captured', 'mentioned']);
 const featuredCities = featuredPlaces.filter(place => place.category === 'City');
@@ -94,7 +95,7 @@ function searchLanguage(query, requested) {
   if (supplied) return supplied;
   if (/[\p{Script=Hiragana}\p{Script=Katakana}]/u.test(query)) return 'ja';
   if (/\p{Script=Hangul}/u.test(query)) return 'ko';
-  if (/\p{Script=Han}/u.test(query)) return 'zh';
+  if (/\p{Script=Han}/u.test(query)) return replyLanguage(query);
   if (/\p{Script=Arabic}/u.test(query)) return 'ar';
   if (/\p{Script=Cyrillic}/u.test(query)) return 'ru';
   if (/\p{Script=Greek}/u.test(query)) return 'el';

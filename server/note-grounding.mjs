@@ -8,8 +8,14 @@ import {inspectedNoteReads,projectCitationSources} from './citation-sources.mjs'
 import {scopedCitedSources} from './scoped-notes-analysis.mjs';
 import {confirmedEmptyNotes,emptyNotesReply} from './note-search-outcome.mjs';
 import {WEB_CONNECTION_ID} from './web-search.mjs';
+import {replyLanguage,requestLanguage,localized} from './reply-language.mjs';
 
 const key=ref=>`${ref.record_id}:${ref.version}:${ref.coordinate||'original_text'}`;
+function questionText(store,user,input){
+ return typeof input.message_id==='string'
+  ? store.db.prepare("SELECT text FROM messages WHERE id=? AND user_id=? AND role='user'").get(input.message_id,user)?.text||''
+  : '';
+}
 // Use the same Markdown link semantics as the client. IDs in code, images
 // or escaped examples cannot promote an earlier note to a new source.
 const markdown=new MarkdownIt({html:false});
@@ -107,9 +113,16 @@ export function prepareGroundedReply({store,user,input,text,cardTools,connection
    return input.note_research||attemptedPublicResearch?empty:{...empty,text};
   }
  }
- if(input.note_research&&!chosenEditSource&&!currentSources&&!metadataResults&&!ambiguity)
-  return {text:retrieved?"I couldn't verify supporting notes for this search. Try another date or wording.":"I couldn't look up notes for this search. Try again or check Tormie's note access.",
+ if(input.note_research&&!chosenEditSource&&!currentSources&&!metadataResults&&!ambiguity){
+  const copy=localized(requestLanguage(questionText(store,user,input)),{
+   en:{verify:"I couldn't verify supporting notes for this search. Try another date or wording.",lookup:"I couldn't look up notes for this search. Try again or check Tormie's note access."},
+   'zh-Hans':{verify:'我无法验证这次搜索的支持笔记。请换个日期或说法再试。',lookup:'这次搜索无法查找笔记。请重试，或检查 Tormie 的笔记访问权限。'},
+   'zh-Hant':{verify:'我無法驗證這次搜尋的支持筆記。請換個日期或說法再試。',lookup:'這次搜尋無法查找筆記。請重試，或檢查 Tormie 的筆記存取權限。'},
+   ja:{verify:'この検索を裏づけるノートを確認できませんでした。日付や言い方を変えてお試しください。',lookup:'この検索でノートを照会できませんでした。再試行するか、Tormie のノートへのアクセス権を確認してください。'}
+  });
+  return {text:retrieved?copy.verify:copy.lookup,
     sources:[],receipt:{state:retrieved?'empty':'unavailable',checked_sources:0,included_sources:0,omitted_sources:0,truncated_quotes:0,retrieved}};
+ }
  const cited=linkedNotes(text);
  const isLinked=ref=>cited.has(citationHref(ref));
  const inspected=cited.size ? projectCitationSources({sources:history,input:{sources:input.citation_context_sources||[]}})||[] : [];
@@ -146,12 +159,16 @@ export function prepareGroundedReply({store,user,input,text,cardTools,connection
  if(!sources.length&&outcomes.length)return {text,sources,receipt:{...receipt,response_basis:'tool_outcome',tool_outcomes:outcomes}};
  if(!sources.length&&ambiguity){
   const label=ambiguity.match.name;
-  const chinese=/\p{Script=Han}/u.test(ambiguity.question);
+  const language=replyLanguage(ambiguity.question);
   const options=(ambiguity.match.candidates||[]).map(item=>item.qualifier).filter(Boolean).slice(0,3);
-  const choices=options.length>1?options.join(chinese?'、':', '):'';
-  const prompt=chinese
-   ? (label?`有多个叫「${label}」的条目。你指的是哪一个？`:'我找到了多个可能匹配的条目。你指的是哪一个？')
-   : (label?`I found more than one match for “${label}”. Which one did you mean?`:'I found multiple matches. Which one did you mean?');
+  const choices=options.length>1?options.join(language==='en'?', ':'、'):'';
+  const copy=localized(language,{
+   en:{named:name=>`I found more than one match for “${name}”. Which one did you mean?`,generic:'I found multiple matches. Which one did you mean?'},
+   'zh-Hans':{named:name=>`有多个叫「${name}」的条目。你指的是哪一个？`,generic:'我找到了多个可能匹配的条目。你指的是哪一个？'},
+   'zh-Hant':{named:name=>`有多個叫「${name}」的條目。你指的是哪一個？`,generic:'我找到了多個可能相符的條目。你指的是哪一個？'},
+   ja:{named:name=>`「${name}」に一致する項目が複数あります。どれを指していますか？`,generic:'複数の候補が見つかりました。どれを指していますか？'}
+  });
+  const prompt=label?copy.named(label):copy.generic;
   return {text:prompt+(choices?' '+choices:''),sources,receipt:{...receipt,state:'clarification'}};
  }
  if(!sources.length&&!retrieved)return {text,sources,receipt:{...receipt,state:'not_required',response_basis:'conversation'}};

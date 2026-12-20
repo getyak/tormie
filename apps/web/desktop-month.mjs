@@ -31,7 +31,7 @@ export function createNoteMonth({root,request,current,choose,jump,signal,schedul
   paint();
  }
  function paint(){
-  const lang=root.lang||'en',zh=lang.startsWith('zh'),t=translator(lang);
+  const lang=root.lang||'en',zh=lang.startsWith('zh')||lang==='ja',t=translator(lang);
   const title=month.toLocaleDateString(lang,{month:'short',year:'numeric'});
   const week=new Intl.DateTimeFormat(lang,{weekday:'narrow'});
   const label=new Intl.DateTimeFormat(lang,{month:'short',day:'numeric',weekday:'short'});
@@ -73,7 +73,7 @@ export function createNoteMonth({root,request,current,choose,jump,signal,schedul
     button.type='button';
     const stamp=document.createElement('time'),summary=document.createElement('span');
     stamp.textContent=time;
-    summary.textContent=text||(zh?'附件':'Attachment');
+    summary.textContent=text||t('calendar.attachment');
     button.append(stamp,summary);
     button.onclick=()=>jump(id);
     agenda.append(button);

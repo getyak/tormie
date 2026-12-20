@@ -131,9 +131,15 @@ function dateBoundary(value, formatter, requireDate = false) {
 export function previousMonthNotes(text, timezone, acceptedAt = Date.now()) {
   if (typeof text !== 'string' || timezone === undefined) return null;
   const question = text.trim();
-  const chinese = /^总结我上个月所有关于([^。！？\r\n]{1,120}?)的(?:记录|笔记)[。！!]?$/u.exec(question);
-  const english = /^summarize all my ([^.!?\r\n]{1,120}?) (?:notes|records) from last month[.!]?$/iu.exec(question);
-  const q = (chinese ?? english)?.[1].trim();
+  const patterns = [
+    ['zh-Hans', /^总结我上个月所有关于([^。！？\r\n]{1,120}?)的(?:记录|笔记)[。！!]?$/u],
+    ['zh-Hant', /^總結我上個月所有關於([^。！？\r\n]{1,120}?)的(?:記錄|筆記)[。！!]?$/u],
+    ['ja', /^先月の?(.{1,120}?)(?:に関する|についての|の)(?:ノート|記録|メモ)を(?:すべて|全部)?(?:要約|まとめ)(?:して|て)(?:ください)?[。！!]?$/u],
+    ['en', /^summarize all my ([^.!?\r\n]{1,120}?) (?:notes|records) from last month[.!]?$/iu],
+  ];
+  const found = patterns.map(([language, pattern]) => [language, pattern.exec(question)]).find(([, match]) => match);
+  const language = found?.[0] ?? 'en';
+  const q = found?.[1]?.[1].trim();
   if (!q) return null;
   const formatter = timezoneFormatter(timezone);
   const parts = Object.fromEntries(formatter.formatToParts(acceptedAt).map(part => [part.type, part.value]));
@@ -145,7 +151,7 @@ export function previousMonthNotes(text, timezone, acceptedAt = Date.now()) {
     scope: { q, sort:'oldest', captured_from:dateBoundary(from,formatter), captured_before:dateBoundary(before,formatter) },
     month: from.slice(0, 7),
     timezone,
-    language: chinese ? 'zh' : 'en',
+    language,
   };
 }
 function queryWords(value, { allowQuestion = false } = {}) {

@@ -196,7 +196,7 @@ export function accountSettingsMarkup({profile=profileValue(),accountEmail,previ
  }else if(section==='privacy'){
   body=privacyMarkup(privacyState,t);
  }else if(section==='devices'){
-  body=(config?.capabilities?.phone_code_v1 ? '<p><a class="as-link" target="_blank" rel="noopener noreferrer" href="/pair/">'+(lang?.startsWith('zh')?'连接 iPhone':'Connect iPhone')+'</a></p>' : '')+devicesMarkup(devicesState,t,lang);
+  body=(config?.capabilities?.phone_code_v1 ? '<p><a class="as-link" target="_blank" rel="noopener noreferrer" href="/pair/">'+t('settings.connectIphone')+'</a></p>' : '')+devicesMarkup(devicesState,t,lang);
  }else if(section==='developer'){
   body=developerMarkup(t,lang,user,developerState);
  }else if(section==='library'){

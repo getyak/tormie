@@ -17,9 +17,37 @@ button{font:inherit;color:#335d4c;background:#edf4ee;border:0;border-radius:12px
 </article><footer></footer></main>
 <script>
 const local = /* local invitation */ null;
-const zh = navigator.language.startsWith('zh');
-const text = (en,cn) => zh?cn:en;
-document.documentElement.lang=zh?'zh-CN':'en';
+const preferred=(navigator.languages&&navigator.languages[0])||navigator.language||'en';
+const lang=/^ja\b/i.test(preferred)?'ja':/^zh\b/i.test(preferred)?(/hant|-(?:tw|hk|mo)\b/i.test(preferred)?'zh-Hant':'zh-Hans'):'en';
+const copy={
+ en:{title:'Connect iPhone · Tormie',connected:'iPhone connected',expired:'Code expired',
+  connectedBody:'Your notes will sync with this server.',localRetry:'Run the pairing command again on this computer.',
+  renewHint:'You can get a new code here.',heading:'Connect iPhone',
+  intro:'In Tormie, choose “Use a self-hosted server” and scan this code.',serverName:'Server name',
+  verificationCode:'Verification code',copyName:'Copy server name',copied:'Copied',expiresIn:'Expires in ',
+  footer:'One phone, one use. Keep this code private.',signIn:'Sign in on this server, then reopen Devices.',newCode:'New code'},
+ 'zh-Hans':{title:'连接 iPhone · Tormie',connected:'iPhone 已连接',expired:'验证码已失效',
+  connectedBody:'笔记将同步到这台服务器。',localRetry:'请在电脑上重新打开「连接 iPhone」。',
+  renewHint:'请重新生成验证码。',heading:'连接 iPhone',
+  intro:'在 Tormie 登录页选择「连接自托管服务器」，扫描下方二维码。',serverName:'服务器名称',
+  verificationCode:'验证码',copyName:'复制服务器名称',copied:'已复制',expiresIn:'有效时间 ',
+  footer:'仅限一台手机使用一次。请勿转发或截屏分享。',signIn:'请在这台服务器上登录，再从设备页重新打开。',newCode:'生成新码'},
+ 'zh-Hant':{title:'連接 iPhone · Tormie',connected:'iPhone 已連接',expired:'驗證碼已失效',
+  connectedBody:'筆記將同步到這台伺服器。',localRetry:'請在電腦上重新開啟「連接 iPhone」。',
+  renewHint:'請重新產生驗證碼。',heading:'連接 iPhone',
+  intro:'在 Tormie 登入頁選擇「連接自架伺服器」，掃描下方 QR 碼。',serverName:'伺服器名稱',
+  verificationCode:'驗證碼',copyName:'複製伺服器名稱',copied:'已複製',expiresIn:'有效時間 ',
+  footer:'僅限一台手機使用一次。請勿轉發或截圖分享。',signIn:'請在這台伺服器上登入，再從裝置頁重新開啟。',newCode:'產生新碼'},
+ ja:{title:'iPhone を接続 · Tormie',connected:'iPhone を接続しました',expired:'コードの有効期限が切れました',
+  connectedBody:'ノートはこのサーバーと同期されます。',localRetry:'このコンピューターで接続コマンドをもう一度実行してください。',
+  renewHint:'ここで新しいコードを発行できます。',heading:'iPhone を接続',
+  intro:'Tormie のログイン画面で「セルフホストサーバーを使う」を選び、このコードをスキャンしてください。',serverName:'サーバー名',
+  verificationCode:'認証コード',copyName:'サーバー名をコピー',copied:'コピーしました',expiresIn:'残り時間 ',
+  footer:'このコードは 1 台のスマートフォンで 1 回だけ使えます。他人と共有しないでください。',signIn:'このサーバーにログインしてから、端末ページを開き直してください。',newCode:'新しいコード'}
+};
+const text = key => copy[lang][key] ?? copy.en[key];
+document.documentElement.lang=lang;
+document.title=text('title');
 const $ = selector => document.querySelector(selector);
 const show = (selector,value) => $(selector).textContent=value;
 const message = value=>show('#message',value);
@@ -36,24 +64,24 @@ function finish(state) {
   $('section').hidden=true;
   $('img').removeAttribute('src');
   show('#digits','');show('#name','');show('time','');
-  show('h1',state==='connected'?text('iPhone connected','iPhone 已连接'):text('Code expired','验证码已失效'));
-  message(state==='connected'?text('Your notes will sync with this server.','笔记将同步到这台服务器。'):local?text('Run the pairing command again on this computer.','请在电脑上重新打开「连接 iPhone」。'):text('You can get a new code here.','请重新生成验证码。'));
+  show('h1',state==='connected'?text('connected'):text('expired'));
+  message(state==='connected'?text('connectedBody'):local?text('localRetry'):text('renewHint'));
   $('#renew').hidden=!!local || state==='connected';
 }
 function display(ticket){
   if(ticket.state) return finish(ticket.state);
   current=ticket;
-  show('h1',text('Connect iPhone','连接 iPhone'));
-  message(text('In Tormie, choose “Use a self-hosted server” and scan this code.','在 Tormie 登录页选择「连接自托管服务器」，扫描下方二维码。'));
-  show('#serverLabel',text('Server name','服务器名称'));show('#name',ticket.server.slice(8));
-  show('#codeLabel',text('Verification code','验证码'));show('#digits',ticket.code.slice(0,3)+' '+ticket.code.slice(3));
-  show('#copy',text('Copy server name','复制服务器名称'));
+  show('h1',text('heading'));
+  message(text('intro'));
+  show('#serverLabel',text('serverName'));show('#name',ticket.server.slice(8));
+  show('#codeLabel',text('verificationCode'));show('#digits',ticket.code.slice(0,3)+' '+ticket.code.slice(3));
+  show('#copy',text('copyName'));
   $('img').src=ticket.image;
   $('section').hidden=false;
   function tick(){
     const left=Math.ceil((Date.parse(ticket.expires_at)-Date.now())/1000);
     if(left<=0) return finish('expired');
-    show('time',text('Expires in ','有效时间 ')+Math.floor(left/60)+':'+String(left%60).padStart(2,'0'));
+    show('time',text('expiresIn')+Math.floor(left/60)+':'+String(left%60).padStart(2,'0'));
   }
   countdown=setInterval(tick,500);tick();
   async function poll(){
@@ -80,10 +108,10 @@ function display(ticket){
 $('#copy').onclick=async()=>{
   if(!current)return;
   const full=current.server.slice(8)+(current.pin?'!'+current.pin:'');
-  try { await navigator.clipboard.writeText(full);show('#copy',text('Copied','已复制')); }
+  try { await navigator.clipboard.writeText(full);show('#copy',text('copied')); }
   catch { show('#name',full); }
 };
-show('footer',text('One phone, one use. Keep this code private.','仅限一台手机使用一次。请勿转发或截屏分享。'));
+show('footer',text('footer'));
 async function issue(){
   $('#renew').hidden=true;
   try{
@@ -91,9 +119,9 @@ async function issue(){
     if(!session.user?.id || session.session.realm!==location.origin) throw new Error();
     account=session.user.id;
     display(await api('phone/issue',{}));
-  }catch{message(text('Sign in on this server, then reopen Devices.','请在这台服务器上登录，再从设备页重新打开。'));}
+  }catch{message(text('signIn'));}
 }
-show('#renew',text('New code','生成新码'));
+show('#renew',text('newCode'));
 $('#renew').onclick=issue;
 if(local) display(local);else issue();
 </script></body></html>

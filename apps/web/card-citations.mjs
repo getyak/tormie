@@ -1,4 +1,5 @@
 import { icon } from './desktop-icons.mjs';
+import { translator } from './interface-language.mjs';
 
 // A citation is a pointer into host-verified evidence, never a read permission.
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -76,6 +77,10 @@ export function citationAttributes(href, sources) {
 export function createCardCitations({ root = document, getOwner, resolveSource = () => null, loadSource, onOpenSource }) {
   const doc = root.ownerDocument || root;
   const win = doc.defaultView;
+  const interfaceText = key => {
+    try { return translator(doc.documentElement?.lang || 'en')(key); }
+    catch { return translator('en')(key); }
+  };
   let current = null, showTimer, closeTimer, disposed = false, sequence = 0, restoringFocus = false, heldFocus = null;
   const listeners = [];
   const groups = new WeakMap();
@@ -92,7 +97,7 @@ export function createCardCitations({ root = document, getOwner, resolveSource =
     trigger.setAttribute('aria-haspopup', 'dialog');
     trigger.setAttribute('aria-expanded', 'false');
     trigger.innerHTML = icon(heading === 'Sources' ? 'link' : 'book', 14);
-    trigger.append(label || (entries.length === 1 ? '1 source' : entries.length + ' sources'));
+    trigger.append(label || (entries.length === 1 ? interfaceText('chat.oneSource') : translator(doc.documentElement?.lang || 'en')('chat.sourceCount',{n:entries.length})));
     groups.set(trigger, { entries, heading, renderAttachment, directRead });
     return trigger;
   }

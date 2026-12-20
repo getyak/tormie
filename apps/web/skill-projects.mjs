@@ -51,11 +51,11 @@ Example: current “I focus better outside”. X “I finished my essay in the p
     method('Clarity', 'Revise a draft in your own voice.',
       'addyosmani/clarity/blob/main/SKILL.md',
       `Identify the reader, the author's actual position and the most specific example. For review only, quote the weakest passage and explain the problem without rewriting. For revision, keep analysis private and output only the revised text. Lead with the point, replace vague claims with supplied details and remove repetition. Keep the author's language, rhythm, caveats and distinctive phrases. Never invent an anecdote. Retain limitations such as the sample size.`),
-    method('Writer', 'Turn scattered notes into a Chinese long-form article.',
+    method('Writer', 'Turn scattered notes into a long-form article in the author’s language.',
       'zdyya/writer-skill/blob/main/SKILL.md',
-      `默认用中文写作，遵循用户指定的篇幅和语言。把素材当作同一位作者在不同时刻写给自己的笔记。先在心里去掉每段的编号，用“我”的口吻把片段串成一篇文章。
-例如输入“A：我想搬家。B：我又续了一年租。”，正文可写“我原本想搬家，后来又续了一年租。” 正文不出现编号，也不把编号当人名。
-从具体经历写起，保留作者的犹豫和前后变化。材料没有交代的动机、场景和对话一律不补。主旨不明时先问一个问题。短文控制在三段以内。逐句核对事实，把来源编号单独放在文末。`)
+      `Use the language the person asks for; when none is specified, write in the language of the source notes. Follow any requested length. Treat the material as notes the same author wrote to themselves at different times. Mentally drop list labels and connect the fragments into one article in the first-person voice “I”.
+For example, given “A: I want to move. B: I renewed my lease for another year.”, the body could read “I was thinking about moving, then renewed my lease for another year.” Do not show the labels in the body or treat them as names.
+Start from concrete experience and preserve the author’s hesitation and changes over time. Never invent motives, scenes or dialogue the material does not mention. If the main point is unclear, ask one question first. Keep short pieces to three paragraphs or fewer. Check each sentence against the facts and place source labels separately at the end.`)
   ]
 })];
 
@@ -82,7 +82,7 @@ export const skillExamples = new Map([
     'All three people I spoke with had trouble finding the export button.'
   ]],
   ['Writer', [
-    '周一想搬家。周三看了两套房。周五又续了一年租。',
-    '周一我还在想，得搬家了。周三去看了两套房。到了周五，我又把现在的房子续租了一年。'
+    'Monday: thinking about moving. Wednesday: viewed two apartments. Friday: renewed the lease for another year.',
+    'On Monday I was still thinking I should move. By Wednesday I had viewed two apartments. On Friday I signed another year on the place I have now.'
   ]]
 ]);

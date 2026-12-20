@@ -130,17 +130,18 @@ function groupSummary(steps, run, t) {
   // Keep the same line while the model reads the results, before the first words.
   const reviewing = run.status === 'running' && !run.partial_text &&
     steps.at(-1).item === run.tool_requests.at(-1) && steps.every(({ step }) => step.state === 'complete');
-  if (reviewing) return { state: 'active', title: 'Reviewing results…', symbol: 'book',
-    caption: steps.length > 1 ? steps.length + ' steps' : '' };
+  if (reviewing) return { state: 'active', title: (t||translator('en'))('chat.reviewingResults'), symbol: 'book',
+    caption: steps.length > 1 ? (t||translator('en'))('chat.stepCount',{n:steps.length}) : '' };
   if (steps.length === 1) return steps[0].step;
   const active = steps.findLast(({ step }) => step.state === 'active');
   const notes = steps.every(({ step }) => step.notes);
   const service = steps.every(({ item }) => item.service === steps[0].item.service) && steps[0].item.service;
   const searchedAndRead = notes && steps.some(({item}) => item.tool === 'tormie_notes_search') &&
     steps.some(({item}) => item.tool === 'tormie_notes_read');
-  const title = active?.step.title || (searchedAndRead ? 'Searched and read notes' : notes ? 'Checked notes' : service || 'Activity');
+  const fallback = t || translator('en');
+  const title = active?.step.title || (searchedAndRead ? fallback('chat.searchedNotes') : notes ? fallback('chat.checkedNotes') : service || fallback('chat.activity'));
   const symbol = active?.step.symbol || (notes ? 'book' : 'check');
-  return { title, symbol, state: active ? 'active' : 'complete', caption: steps.length + ' steps' };
+  return { title, symbol, state: active ? 'active' : 'complete', caption: fallback('chat.stepCount',{n:steps.length}) };
 }
 
 function traceHeading({ symbol, title, caption, hint }) {
@@ -226,7 +227,7 @@ export function createChatTools({ root, translate, request, isCurrent, onRun = (
   const noteActivity = root.ownerDocument.createElement('details');
   noteActivity.className = 'chat-note-activity';
   const noteSummary = root.ownerDocument.createElement('summary');
-  noteSummary.textContent = 'Note activity';
+  noteSummary.textContent = t('chat.work');
   noteActivity.append(noteSummary);
   const runs = new Map(), sections = new Map(), keys = new Map(), busy = new Set(), errors = new Map(), decisions = new Map();
   const reviews = new Map(), submittedNotes = new Map(), confirmedNotes = new Map();

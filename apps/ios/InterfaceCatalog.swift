@@ -65,6 +65,7 @@ enum InterfaceMessage: CaseIterable {
   case settingsSecurity
   case settingsCapture
   case settingsDevices
+  case settingsConnectIphone
   case settingsPermissions
   case approvalIntro
   case approvalSearchScope
@@ -156,6 +157,7 @@ enum InterfaceMessage: CaseIterable {
   case notesPins
   case calendarTitle
   case calendarToday
+  case calendarAttachment
   case calendarPrevious
   case calendarNext
   case calendarUnavailable
@@ -172,6 +174,7 @@ enum InterfaceMessage: CaseIterable {
   case notesApply
   case notesAskAI
   case notesResearch
+  case notesDraftUpdate
   case notesMain
   case notesFollowUp
   case notesAskAgent
@@ -362,10 +365,41 @@ enum InterfaceMessage: CaseIterable {
   case chatFeedback
   case chatInput
   case chatPlaceholder
+  case chatWritingDraft
   case chatSend
   case chatOnly
   case chatScope
   case chatTitle
+  case chatPhaseCondensing
+  case chatPhaseAnswer
+  case chatPhaseReconnecting
+  case chatPhaseQueued
+  case chatPhaseWaitingAgent
+  case chatPhaseReplying
+  case chatPhaseChecking
+  case chatPhasePlanning
+  case chatPhasePreparing
+  case chatPhaseReading
+  case chatPhaseReviewingNotes
+  case chatPhaseThinking
+  case chatTurnAnswered
+  case chatTurnTimedOut
+  case chatTurnInterrupted
+  case chatTurnStopped
+  case chatTurnNeedsApproval
+  case chatTurnQueued
+  case chatAttachedNote
+  case chatNoteDiscussion
+  case chatBackNote
+  case chatBackNotes
+  case chatCloseMainChat
+  case chatReviewingResults
+  case chatCheckedNotes
+  case chatSearchedNotes
+  case chatActivity
+  case chatStepCount
+  case chatSourceCount
+  case chatOneSource
   case iosMenu
   case iosNoteDraft
   case iosNoteReview
@@ -936,6 +970,7 @@ enum InterfaceMessage: CaseIterable {
     case .settingsSecurity: return ["Security","安全","安全性","セキュリティ"]
     case .settingsCapture: return ["Capture","记录","記錄","記録"]
     case .settingsDevices: return ["Devices","设备","裝置","デバイス"]
+    case .settingsConnectIphone: return ["Connect iPhone","连接 iPhone","連接 iPhone","iPhone を接続"]
     case .settingsPermissions: return ["Saved permissions","已保存的授权","已儲存的授權","保存した許可"]
     case .approvalIntro: return ["Manage recurring actions for each Agent. One-time and task permissions stay in the conversation.","按智能体管理长期权限。单次和本任务的授权只在对话里显示。","按智慧體管理長期權限。單次和本任務的授權只在對話裡顯示。","エージェントごとに継続的な許可を管理します。今回とタスク限りの許可は会話にのみ表示されます。"]
     case .approvalSearchScope: return ["Task and Always include new searches by {agent}","选「本任务」或「始终允许」，{agent} 换词搜索时也能继续","選「本任務」或「一律允許」，{agent} 換詞搜尋時也能繼續","タスクと常時の許可は {agent} の新しい検索にも適用されます"]
@@ -1027,6 +1062,7 @@ enum InterfaceMessage: CaseIterable {
     case .notesPins: return ["Pinned notes first","置顶笔记优先","置頂筆記優先","ピン留めを優先"]
     case .calendarTitle: return ["Note calendar","笔记月历","筆記月曆","ノートカレンダー"]
     case .calendarToday: return ["Today","今天","今天","今日"]
+    case .calendarAttachment: return ["Attachment","附件","附件","添付ファイル"]
     case .calendarPrevious: return ["Previous month","上个月","上個月","前の月"]
     case .calendarNext: return ["Next month","下个月","下個月","次の月"]
     case .calendarUnavailable: return ["Counts unavailable","统计暂不可用","統計暫時無法使用","集計できません"]
@@ -1043,6 +1079,7 @@ enum InterfaceMessage: CaseIterable {
     case .notesApply: return ["Apply","应用","套用","適用"]
     case .notesAskAI: return ["Ask AI","问 AI","詢問 AI","AI に聞く"]
     case .notesResearch: return ["What do my notes say about “{query}”? Summarize the key points and link each one to its source.","帮我梳理笔记里关于「{query}」的记录，按要点列出，并附上对应的原文。","幫我整理筆記中關於「{query}」的紀錄，列出重點並附上對應的原文。","「{query}」についてのノートを整理して、要点ごとに出典を示してください。"]
+    case .notesDraftUpdate: return ["Draft updated wording for this note based on what we just found.","根据刚找到的信息，帮我起草这条笔记的更新文字。","根據剛找到的資訊，幫我起草這則筆記的更新文字。","さっき見つけた情報をもとに、このノートの更新文を下書きしてください。"]
     case .notesMain: return ["Main chat","主对话","主對話","メインチャット"]
     case .notesFollowUp: return ["Ask a follow-up…","继续追问…","繼續追問…","追加で質問…"]
     case .notesAskAgent: return ["Ask Agent","Ask Agent","Ask Agent","Ask Agent"]
@@ -1233,10 +1270,41 @@ enum InterfaceMessage: CaseIterable {
     case .chatFeedback: return ["Note feedback","笔记反馈","筆記回饋","ノートへのフィードバック"]
     case .chatInput: return ["Message","消息","訊息","メッセージ"]
     case .chatPlaceholder: return ["Write a message…","写消息…","輸入訊息…","メッセージを入力…"]
+    case .chatWritingDraft: return ["Text typed by the user so far:","用户正在输入过程中的文字如下：","使用者正在輸入過程中的文字如下：","ユーザーが入力中の文章は次のとおりです："]
     case .chatSend: return ["Send","发送","傳送","送信"]
     case .chatOnly: return ["Send without Notes","不使用笔记发送","不使用筆記傳送","ノートを使わずに送信"]
     case .chatScope: return ["Tormie uses this message only. Earlier messages, Notes and tools are excluded.","Tormie 只使用这条消息，不读取之前的对话和笔记，也不使用工具。","Tormie 只使用這則訊息，不讀取先前的對話和筆記，也不使用工具。","このメッセージだけを使用します。過去のメッセージ、ノート、ツールは使用しません。"]
     case .chatTitle: return ["Account conversation","账号对话","帳號對話","アカウントのチャット"]
+    case .chatPhaseCondensing: return ["Condensing history…","正在压缩历史对话…","正在壓縮歷史對話…","履歴を整理中…"]
+    case .chatPhaseAnswer: return ["Waiting for your answer","等待你的回答","等待你的回答","回答をお待ちしています"]
+    case .chatPhaseReconnecting: return ["Reconnecting…","正在重新连接…","正在重新連線…","再接続中…"]
+    case .chatPhaseQueued: return ["Queued…","排队中…","排隊中…","順番待ち…"]
+    case .chatPhaseWaitingAgent: return ["Waiting for agent…","等待 Agent…","等待 Agent…","エージェントを待機中…"]
+    case .chatPhaseReplying: return ["Replying…","正在回复…","正在回覆…","返信中…"]
+    case .chatPhaseChecking: return ["Checking the answer…","正在检查回答…","正在檢查回答…","回答を確認中…"]
+    case .chatPhasePlanning: return ["Working through the plan…","正在按计划推进…","正在按計畫推進…","計画に沿って進行中…"]
+    case .chatPhasePreparing: return ["Preparing your answer…","正在整理回答…","正在整理回答…","回答を準備中…"]
+    case .chatPhaseReading: return ["Reading notes · {inspected} / {matched}","正在阅读笔记 · {inspected} / {matched}","正在閱讀筆記 · {inspected} / {matched}","ノートを確認中 · {inspected} / {matched}"]
+    case .chatPhaseReviewingNotes: return ["Reviewing matching notes…","正在梳理匹配的笔记…","正在梳理符合的筆記…","該当ノートを確認中…"]
+    case .chatPhaseThinking: return ["Thinking…","思考中…","思考中…","考え中…"]
+    case .chatTurnAnswered: return ["Answered","已回答","已回覆","回答済み"]
+    case .chatTurnTimedOut: return ["Timed out","已超时","已逾時","タイムアウト"]
+    case .chatTurnInterrupted: return ["Interrupted","已中断","已中斷","中断されました"]
+    case .chatTurnStopped: return ["Stopped","已停止","已停止","停止しました"]
+    case .chatTurnNeedsApproval: return ["Needs approval","需要确认","需要確認","承認が必要"]
+    case .chatTurnQueued: return ["Queued","排队中","排隊中","順番待ち"]
+    case .chatAttachedNote: return ["Attached note","附加的笔记","附加的筆記","添付されたノート"]
+    case .chatNoteDiscussion: return ["Note discussion","笔记讨论","筆記討論","ノートの会話"]
+    case .chatBackNote: return ["Back to note","返回笔记","返回筆記","ノートに戻る"]
+    case .chatBackNotes: return ["Back to Notes","返回笔记","返回筆記","ノートに戻る"]
+    case .chatCloseMainChat: return ["Close main chat","关闭主对话","關閉主對話","メインチャットを閉じる"]
+    case .chatReviewingResults: return ["Reviewing results…","正在整理结果…","正在整理結果…","結果を確認中…"]
+    case .chatCheckedNotes: return ["Checked notes","已查看笔记","已查看筆記","ノートを確認しました"]
+    case .chatSearchedNotes: return ["Searched and read notes","已搜索并阅读笔记","已搜尋並閱讀筆記","ノートを検索して読みました"]
+    case .chatActivity: return ["Activity","操作记录","操作記錄","アクティビティ"]
+    case .chatStepCount: return ["{n} steps","{n} 步","{n} 步","{n} ステップ"]
+    case .chatSourceCount: return ["{n} sources","{n} 条来源","{n} 則來源","{n} 件の出典"]
+    case .chatOneSource: return ["1 source","1 条来源","1 則來源","1 件の出典"]
     case .iosMenu: return ["Menu","菜单","選單","メニュー"]
     case .iosNoteDraft: return ["Note draft","笔记草稿","筆記草稿","ノートの下書き"]
     case .iosNoteReview: return ["Review new note","查看并编辑笔记","查看並編輯筆記","新しいノートを確認"]
