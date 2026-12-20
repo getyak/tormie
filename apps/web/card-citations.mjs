@@ -77,9 +77,9 @@ export function citationAttributes(href, sources) {
 export function createCardCitations({ root = document, getOwner, resolveSource = () => null, loadSource, onOpenSource }) {
   const doc = root.ownerDocument || root;
   const win = doc.defaultView;
-  const interfaceText = key => {
-    try { return translator(doc.documentElement?.lang || 'en')(key); }
-    catch { return translator('en')(key); }
+  const interfaceText = (key, args) => {
+    try { return translator(doc.documentElement?.lang || 'en')(key, args); }
+    catch { return translator('en')(key, args); }
   };
   let current = null, showTimer, closeTimer, disposed = false, sequence = 0, restoringFocus = false, heldFocus = null;
   const listeners = [];
@@ -97,7 +97,7 @@ export function createCardCitations({ root = document, getOwner, resolveSource =
     trigger.setAttribute('aria-haspopup', 'dialog');
     trigger.setAttribute('aria-expanded', 'false');
     trigger.innerHTML = icon(heading === 'Sources' ? 'link' : 'book', 14);
-    trigger.append(label || (entries.length === 1 ? interfaceText('chat.oneSource') : translator(doc.documentElement?.lang || 'en')('chat.sourceCount',{n:entries.length})));
+    trigger.append(label || (entries.length === 1 ? interfaceText('chat.oneSource') : interfaceText('chat.sourceCount',{n:entries.length})));
     groups.set(trigger, { entries, heading, renderAttachment, directRead });
     return trigger;
   }

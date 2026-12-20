@@ -37,6 +37,16 @@ for(const engine of [chromium,webkit]){
  });
 }
 
+test('context usage and default chat labels follow the selected interface language',async()=>{
+ const {contextStatus}=await import('../../apps/web/account-conversation.mjs');
+ const run={kind:'conversation',status:'complete',metrics:{last_input_tokens:250,context_input_limit:1000,context_reductions:1}};
+ assert.equal(contextStatus(run,translator('ja')).label,'前回の入力 25% · 履歴を圧縮済み');
+ assert.match(contextStatus(run,translator('zh-Hant')).detail,/250 \/ 1,000 個輸入 token/);
+ assert.equal(contextStatus(run).label,'Last input 25% · History condensed');
+ assert.equal(translator('zh-Hant')('chat.withAgent',{name:'Tormie'}),'與 Tormie 對話');
+ assert.equal(translator('ja')('chat.sourceCount',{n:6}),'6 件の出典');
+});
+
 test('catalog substitution preserves user input exactly and rejects missing parameters',()=>{
  const query='東京 <img> {query} $&';
  assert.equal(translator('ja')('notes.noMatch',{query}),'「'+query+'」に一致するノートはありません。');

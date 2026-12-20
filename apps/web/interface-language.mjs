@@ -51,6 +51,7 @@ export function saveLanguage(identity,choice){
  const key=languageKey(identity);
  if(!key||!(choice==='system'||codes.includes(choice)))throw Error('Invalid language preference');
  localStorage.setItem(key,choice);
+ document.documentElement.lang=presentation(identity).lang;
  window.dispatchEvent(new Event('tormie-interface-change'));
 }
 
@@ -64,6 +65,7 @@ export function mountLanguage(root,host,current,signal,refreshCapture){
   pending=false;
   const {lang,t}=presentation(identity);
   root.lang=lang;
+  document.documentElement.lang=lang;
   function control(selector,id,child){
    const node=root.querySelector(selector);
    if(!node)return;
@@ -90,6 +92,13 @@ export function mountLanguage(root,host,current,signal,refreshCapture){
   if(account?.hasAttribute('aria-label'))account.setAttribute('aria-label',t('nav.open'));
   const hidden=account?.querySelector('.sr-only');
   if(hidden)hidden.textContent=t('nav.open');
+  for(const element of root.querySelectorAll('[data-interface]')){
+   const key=element.getAttribute('data-interface');
+   if(!key||!catalog[key])continue;
+   const text=t(key);
+   element.textContent=text;
+   if(element.hasAttribute('title'))element.title=text;
+  }
   control('[data-writing-ai]','notes.ask','span');
   const search=root.querySelector('.desktop-notes-search input');
   if(search){
@@ -125,8 +134,8 @@ export function mountLanguage(root,host,current,signal,refreshCapture){
  window.addEventListener('languagechange',update,options);
  window.addEventListener('tormie-interface-change',update,options);
  window.addEventListener('storage',event=>{if(event.key===key||event.key===null)update();},options);
- const prior=root.getAttribute('lang');
- signal.addEventListener('abort',()=>{if(prior===null)root.removeAttribute('lang');else root.lang=prior;},{once:true});
+ const prior=root.getAttribute('lang'),priorDocumentLang=document.documentElement.getAttribute('lang');
+ signal.addEventListener('abort',()=>{if(prior===null)root.removeAttribute('lang');else root.lang=prior;if(priorDocumentLang===null)document.documentElement.removeAttribute('lang');else document.documentElement.lang=priorDocumentLang;},{once:true});
  update();
 }
 

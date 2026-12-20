@@ -77,6 +77,17 @@ async function fixture(t, engine) {
   await page.goto('http://citation.test/'); await page.waitForFunction(() => window.ready);
   return { page, errors };
 }
+test('chromium: source counts follow the document interface language', async t => {
+  const { page, errors } = await fixture(t, chromium);
+  await page.evaluate(() => {
+    document.documentElement.lang = 'ja';
+    const trigger = window.controller.sourceTrigger(Array(6).fill(window.sources[0]));
+    document.body.append(trigger);
+  });
+  assert.equal(await page.locator('.source-preview-trigger').textContent(), '6 件の出典');
+  assert.deepEqual(errors, []);
+});
+
 for (const engine of [chromium, webkit]) {
   test(`${engine.name()}: many citations load only on hover, retain safe exact text, and open on click`, async t => {
     const { page, errors } = await fixture(t, engine);

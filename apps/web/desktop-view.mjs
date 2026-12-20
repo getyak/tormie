@@ -33,9 +33,9 @@ export function desktopShareButton(id,{local=false}={}){
 export function desktopCaptureFooter({format='',tools='',search='',routing='',recipient='',save=''}){
  return `<div class="capture-footer">${format}<div class="capture-tools" role="toolbar" aria-label="Note tools">${tools}</div>${search}${routing}${recipient}${save}</div>`;
 }
-export function desktopAccountContents({email, name=email || 'Your account', status='Up to date', avatar, chevron='down'}){
+export function desktopAccountContents({email, name=email || 'Your account', status='Up to date', statusKey, avatar, chevron='down'}){
  const initial=name.trim().charAt(0).toLocaleUpperCase()||'T';
- return `<span class="account-avatar" aria-hidden="true">${avatar||esc(initial)}</span><span class="account-row-copy"><strong title="${esc(email||name)}">${esc(name)}</strong><span class="account-row-status" title="${esc(status)}">${esc(status)}</span></span><span class="account-caret" aria-hidden="true">${icon(chevron,14)}</span>`;
+ return `<span class="account-avatar" aria-hidden="true">${avatar||esc(initial)}</span><span class="account-row-copy"><strong title="${esc(email||name)}">${esc(name)}</strong><span class="account-row-status"${statusKey?` data-interface="${esc(statusKey)}"`:''} title="${esc(status)}">${esc(status)}</span></span><span class="account-caret" aria-hidden="true">${icon(chevron,14)}</span>`;
 }
 
 export function desktopMoreMenu(items){
