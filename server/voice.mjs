@@ -206,7 +206,7 @@ export async function transcribeAudio({ bytes, filename, mime, userId, includeTi
     if (!['wav', 'mp3', 'ogg-opus'].includes(format)) throw unsupported();
     const uid = 'tormie-' + createHash('sha256').update(typeof userId === 'string' ? userId : 'tormie').digest('hex').slice(0, 32);
     return withTimeout(async signal => {
-      const response = await fetchImpl(DOUBAO_URL, { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'X-Api-App-Key': credentials.app_id, 'X-Api-Access-Key': credentials.access_token, 'X-Api-Resource-Id': resource, 'X-Api-Request-Id': randomUUID(), 'X-Api-Sequence': '-1' }, body: JSON.stringify({ user: { uid }, audio: { data: bytes.toString('base64') }, request: { model_name: 'bigmodel', ...(includeTimestamps ? { show_utterances: true } : {}) } }), signal, redirect: 'error' });
+      const response = await fetchImpl(DOUBAO_URL, { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'X-Api-App-Key': credentials.app_id, 'X-Api-Access-Key': credentials.access_token, 'X-Api-Resource-Id': resource, 'X-Api-Request-Id': randomUUID(), 'X-Api-Sequence': '-1' }, body: JSON.stringify({ user: { uid }, audio: { data: bytes.toString('base64') }, request: { model_name: 'bigmodel', enable_ddc: true, show_utterances: true } }), signal, redirect: 'error' });
       checkHTTP(response);
       const status = response.headers.get('X-Api-Status-Code');
       if (status === '20000003') throw voiceFault(422, 'voice_no_speech', 'No speech was detected in this recording.');

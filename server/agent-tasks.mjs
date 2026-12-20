@@ -1,3 +1,4 @@
+import {parseSchedule} from './dsh-schedule.mjs';
 import {ProactiveMode} from './proactive.mjs';
 import {reviewedTrigger,TaskInbox} from './agent-initiative.mjs';
 import {randomUUID} from 'node:crypto';
@@ -72,6 +73,33 @@ export class AgentTaskService {
     return {...JSON.parse(row.body),version:row.version,enabled:!!row.enabled,next_run_at:row.next_run_at,updated_at:row.updated_at,last_run:this.history(user,id,1)[0]||null};
   }
   list(user,agentID='tormie') { return this.store.db.prepare("SELECT id FROM agent_tasks WHERE user_id=? ORDER BY updated_at DESC,id").all(user).map(row=>this.get(user,row.id)).filter(task=>(task.agent_id||'tormie')===agentID&&!task.archived); }
+  scheduleCatalog(user) {
+    return this.store.db.prepare(`SELECT body,version,enabled,next_run_at,updated_at FROM agent_tasks
+      WHERE user_id=? AND json_extract(body,'$.agent_id')='tormie' AND json_extract(body,'$.rrule') IS NOT NULL
+      AND json_extract(body,'$.archived') IS NOT 1`).all(user)
+      .map(({body,enabled,...row})=>({...JSON.parse(body),...row,enabled:!!enabled}));
+  }
+  // Only expose links from an actual completed run. A model's reply text,
+  // quoted message or local draft can never mint a task card.
+  messageCards(user,messageId) {
+    const run=this.store.db.prepare(`SELECT kind,json_extract(input,'$.schedule_ids') ids,
+      json_extract(input,'$.task_id') task FROM runs
+      WHERE user_id=? AND message_id=? AND status='complete' ORDER BY rowid DESC LIMIT 1`).get(user,messageId);
+    if(!run)return [];
+    const ids=run.kind==='scheduled'?[run.task]:JSON.parse(run.ids||'[]');
+    if(!ids.length)return [];
+    const wanted=new Set(ids);
+    return this.scheduleCatalog(user).filter(t=>wanted.has(t.id)).map(t=>({
+      id:t.id,title:t.title,timezone:t.timezone,rrule:t.rrule,version:t.version,
+      state:t.ended?'ended':t.enabled?'active':t.pending_review?'draft':'paused',
+      scheduled_at:t.next_run_at??t.scheduled_at
+    }));
+  }
+  summary(user) {
+    return this.store.db.prepare(`SELECT count(*) AS total, count(*) FILTER (WHERE enabled=0) AS paused,
+      min(next_run_at) AS next FROM agent_tasks WHERE user_id=? AND json_extract(body,'$.agent_id')='tormie'
+      AND json_extract(body,'$.archived') IS NOT 1 AND json_extract(body,'$.ended') IS NOT 1`).get(user);
+  }
   history(user,id,limit=20) {
     if(!this.store.db.prepare('SELECT id FROM agent_tasks WHERE id=? AND user_id=?').get(id,user)) fail(404,'not_found','Task not found.');
     return this.store.db.prepare('SELECT * FROM agent_task_occurrences WHERE task_id=? AND user_id=? ORDER BY created_at DESC,rowid DESC LIMIT ?').all(id,user,limit)
@@ -80,6 +108,25 @@ export class AgentTaskService {
   save(user,input,key,at=new Date().toISOString()) {
     return this.store.receipt(user,'agent-tasks:save',key,input,()=>this.saveTask(user,input,at));
   }
+  saveRule(user,id,input,existing,at,heartbeat) {
+    const prior=existing&&JSON.parse(existing.body);
+    if(heartbeat||prior&&(!prior.rrule||prior.archived)||input.agent_id!=='tormie'||input.trigger||input.sources?.length||input.source_mode||input.workspace_enabled)
+      fail(400,'invalid_schedule','Review the original schedule in Tormie Tasks.');
+    const rule=parseSchedule(input.rrule);
+    const enabled=!!existing&&input.enabled===true;
+    const next=rule.next(Date.parse(at));
+    if(!next && (enabled||!prior||prior.rrule!==rule.expression))fail(400,'not_future','Choose a future occurrence.');
+    const task={id,agent_id:'tormie',title:input.title.trim(),prompt:input.prompt,rrule:rule.expression,
+      scheduled_at:next??prior.scheduled_at,timezone:rule.timeZone,workspace_enabled:false,created_at:prior?.created_at??at,ended:!next,
+      pending_review:!enabled&&!!next&&(!prior||prior.pending_review===true)};
+    const stamp=existing&&existing.updated_at>=at?new Date(Date.parse(existing.updated_at)+1).toISOString():at;
+    this.store.db.prepare(`INSERT INTO agent_tasks(id,user_id,body,version,enabled,next_run_at,updated_at) VALUES(?,?,?,?,?,?,?)
+      ON CONFLICT(id) DO UPDATE SET body=excluded.body,version=excluded.version,enabled=excluded.enabled,
+        next_run_at=excluded.next_run_at,updated_at=excluded.updated_at`)
+      .run(id,user,JSON.stringify(task),(existing?.version??0)+1,enabled?1:0,enabled?next:null,stamp);
+    this.wake();
+    return this.get(user,id);
+  }
   saveTask(user,input,at,heartbeat=null) {
       const id=validateID(input.id||randomUUID());
       const existing=this.store.db.prepare('SELECT * FROM agent_tasks WHERE id=?').get(id);
@@ -87,11 +134,13 @@ export class AgentTaskService {
       if(existing&&JSON.parse(existing.body).workspace_heartbeat&&!heartbeat)
         fail(409,'workspace_heartbeat_managed','Review this definition in the Agent workspace.');
       if(existing&&input.expected_version!==existing.version) fail(409,'version_conflict','This task has a newer version. Reload it before saving.');
-      if(!existing&&this.store.db.prepare('SELECT count(*) n FROM agent_tasks WHERE user_id=?').get(user).n>=20) fail(400,'task_limit','Keep at most 20 scheduled tasks.');
+      if(!existing&&this.store.db.prepare("SELECT count(*) n FROM agent_tasks WHERE user_id=? AND json_extract(body,'$.archived') IS NOT 1 AND json_extract(body,'$.ended') IS NOT 1").get(user).n>=20) fail(400,'task_limit','Keep at most 20 scheduled tasks.');
       this.runs.agents.resolve(user,input.agent_id||'tormie');
       if(existing&&(JSON.parse(existing.body).agent_id||'tormie')!==(input.agent_id||'tormie')) fail(400,'agent_task_mismatch','A task cannot move between agents.');
       const title=typeof input.title==='string'?input.title.trim():'';
       if(!title||title.length>100||typeof input.prompt!=='string'||!input.prompt.trim()||Buffer.byteLength(input.prompt)>8000) fail(400,'invalid_task','Give the task a short title and a bounded prompt.');
+      if(Object.hasOwn(input,'rrule')||existing&&JSON.parse(existing.body).rrule)
+        return this.saveRule(user,id,input,existing,at,heartbeat);
       // Event-only definitions need no clock. Keep the saved fields readable by older task lists.
       if(input.trigger==='note.created')input={timezone:'UTC',hour:0,minute:0,weekdays:[1,2,3,4,5,6,7],...input};
       formatter(input.timezone);
@@ -275,9 +324,12 @@ export class AgentTaskService {
     this.store.db.prepare('INSERT INTO agent_task_occurrences VALUES(?,?,?,?,?)').run(task.id,user,slot,id,at);
     this.store.event(user,'run',id,this.runs.get(user,id));
   }
-  runNow(user,id,key) {
-    const result=this.store.receipt(user,'agent-tasks:run:'+id,key,{id},()=>{
+  runNow(user,id,key,expectedVersion) {
+    const receipt=expectedVersion===undefined?{id}:{id,expected_version:expectedVersion};
+    const result=this.store.receipt(user,'agent-tasks:run:'+id,key,receipt,()=>{
       const task=this.get(user,id);
+      if(task.rrule && expectedVersion!==task.version)
+        fail(409,'version_conflict','This task changed. Refresh and review its instructions before running.');
       const active=this.active(user,id);
       if(active) fail(409,'task_active','This task already has an active run. Wait for it or cancel it before running again.');
       return this.insertRun(user,task,'manual:'+key,new Date().toISOString());
@@ -296,11 +348,28 @@ export class AgentTaskService {
       this.skipRun(row.user_id,task,slot,at,error);
     }
   }
+  checkRule(row,task,at) {
+    // One shared clock. Never replay a backlog. UTC instants distinguish
+    // sub-hourly occurrences even across a change of local clock.
+    const slot='rrule:'+row.next_run_at;
+    const paused=this.store.proactive.paused(row.user_id);
+    const missed=Date.parse(at)-Date.parse(row.next_run_at)>300000;
+    let run;
+    if(paused || missed || this.active(row.user_id,row.id)){
+      this.skipRun(row.user_id,task,slot,at,{code:'scheduled_skip',message:paused?'Proactive Mode is off.':missed?'The scheduled time passed.':'The previous run was still active.'});
+    }else run=this.admit(row,task,slot,at);
+    const next=parseSchedule(task.rrule).next(Date.parse(at));
+    const updated={...task,ended:!next,scheduled_at:next??row.next_run_at};
+    this.store.db.prepare('UPDATE agent_tasks SET body=?,enabled=?,next_run_at=?,last_slot=? WHERE user_id=? AND id=?')
+      .run(JSON.stringify(updated),next?1:0,next??null,slot,row.user_id,row.id);
+    return run;
+  }
   checkSchedule(row,at) {
     const current=this.store.db.prepare('SELECT * FROM agent_tasks WHERE id=? AND user_id=? AND enabled=1 AND version=? AND next_run_at=?')
       .get(row.id,row.user_id,row.version,row.next_run_at);
     if(!current)return;
     const task=JSON.parse(current.body);
+    if(task.rrule)return this.checkRule(current,task,at);
     const slot=slotOf(local(formatter(task.timezone),new Date(current.next_run_at)));
     const missed=this.store.proactive.paused(row.user_id)||Date.parse(at)-Date.parse(current.next_run_at)>300000;
     let run;

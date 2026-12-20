@@ -1,5 +1,6 @@
 import {historyReducer,continuityExcerpts,preserveSummaryExcerpts} from './context-recovery.mjs';
 import {observeStep} from './run-progress.mjs';
+import {describeScheduleTool} from './dsh-schedule.mjs';
 import {spawn} from 'node:child_process';
 import {randomUUID} from 'node:crypto';
 import {once} from 'node:events';
@@ -174,13 +175,22 @@ export async function runDsh({runtime, context, model, tools, invoke, authorize,
   if(resources)for(const name of ['list_mcp_resources','list_mcp_resource_templates','read_mcp_resource'])permitted.add(name);
   const server=createServer((request,response)=>{
     const handle=async()=>{
-      if(request.method==='POST' && ['/catalog','/skill','/question'].includes(request.url) && request.headers.authorization==='Bearer '+brokerKey){
+      if(request.method==='POST' && ['/catalog','/skill','/question','/schedule'].includes(request.url) && request.headers.authorization==='Bearer '+brokerKey){
         authorize();
         const data=await modelBody(request);
         signal.throwIfAborted();
         authorize();
         let value;
         if(request.url==='/catalog')value=(profile.skills||[]).map(({name,description})=>({name,description}));
+        else if(request.url==='/schedule' && profile.schedule){
+          const pending=toolQueue.then(()=>{
+            signal.throwIfAborted();
+            authorize();
+            return profile.schedule(data,sessionID);
+          });
+          toolQueue=pending.catch(()=>{});
+          value=await pending;
+        }
         else if(request.url==='/question' && profile.ask){
           // Never park a lease in the middle of an admitted operation.
           const pending=toolQueue.then(()=>{
@@ -256,7 +266,8 @@ export async function runDsh({runtime, context, model, tools, invoke, authorize,
       }
       const turns=summary?messages:separateCurrentRequest(messages,context,profile.currentRequest);
       const rendered=profile.compactUser && !summary ? compactDshTurns(turns) : turns;
-      const outbound={model,messages:rendered,system,tools:definitions,thinking,tool_choice,stream:true,max_tokens:summary?summaryTokens:maxTokens};
+      const exposed=profile.schedule?definitions?.map(describeScheduleTool):definitions;
+      const outbound={model,messages:rendered,system,tools:exposed,thinking,tool_choice,stream:true,max_tokens:summary?summaryTokens:maxTokens};
       authorize();
       const pending=dispatch(outbound,signal,summary);
       void standby?.fill();
@@ -320,7 +331,7 @@ export async function runDsh({runtime, context, model, tools, invoke, authorize,
     const inside = namespace?.directory ?? directory;
     const selected=tormieProfile({...profile,base,brokerKey,inside});
     for(const tool of selected.tools)permitted.add(tool);
-    if(profile.skills?.length || profile.ask){
+    if(profile.skills?.length || profile.ask || profile.schedule){
       await writeFile(join(directory,'package.json'),JSON.stringify({name:'tormie-bridge',version:'1.0.0',private:true,type:'module'}),{mode:0o600});
       await writeFile(join(directory,'tormie-bridge.mjs'),await readFile(new URL('./dsh-bridge.mjs',import.meta.url)),{mode:0o600});
     }

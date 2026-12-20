@@ -177,6 +177,9 @@ test('related retrieval excludes seeds and exact duplicates while retaining disa
   assert.equal(found.items.find(item => item.ref.record_id === opposing.id).preview, opposing.text);
   assert.equal(found.semantic_available, false);
   assert.equal(found.relationships_inferred, false);
+  const scoped=run('tormie_notes_related',{seeds:[ref(seed)],query:'Agent',expansions:['permission']},
+    {excludedSources:[ref(opposing)]});
+  assert.deepEqual(scoped.items.map(item=>item.ref.record_id),[expansion.id]);
 });
 
 test('related lookup mechanically segments a frozen Chinese seed and queries the owned index', t => {

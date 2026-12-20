@@ -121,11 +121,16 @@ export class AccountPrivacy {
   if(input.ai_only===true && input.voice_transcription!==previous.voice_transcription)
    fail(409,'privacy_disclosure_changed','Your audio permission changed. Review the current permissions.');
   const change=input.chat_model!==undefined && previous.chat_model!==input.chat_model;
+  if(input.model_only===true && (!input.chat_model || input.previous_chat_model!==previous.chat_model ||
+     input.disclosure_version!==disclosure.version || input.ai_processing!==previous.ai_processing ||
+     input.voice_transcription!==previous.voice_transcription))
+   fail(409,'privacy_disclosure_changed','Review your current settings before changing the model.');
   if(change && (!this.config.chat?.models.some(m=>m.id===input.chat_model) || input.ai_only ||
      input.disclosure_version!==disclosure.version || input.previous_chat_model!==previous.chat_model))
    fail(409,'privacy_disclosure_changed','Refresh the available models before saving.');
   const write=()=>{
    if(change)this.store.db.prepare('INSERT INTO chat_preferences VALUES(?,?) ON CONFLICT(user_id) DO UPDATE SET model=excluded.model').run(user,input.chat_model);
+   if(input.model_only===true)return;
    this.store.db.prepare('INSERT INTO account_privacy VALUES(?,?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET ai_processing=excluded.ai_processing,voice_transcription=excluded.voice_transcription,disclosure_version=excluded.disclosure_version,updated_at=excluded.updated_at').run(user,input.ai_processing?1:0,input.voice_transcription?1:0,this.consentScope(disclosure),new Date().toISOString());
   };
   if(change&&!this.store.db.isTransaction)this.store.transaction(write);else write();

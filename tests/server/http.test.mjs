@@ -102,6 +102,9 @@ test('PRODUCT-12 a creation event can adopt its receipt from an older client', a
   const late = await request(`/records/${edited.id}/feedback`, { trigger: 'note.created' }, token, 'late-event');
   assert.equal(late.response.status, 409);
   assert.equal(late.data.error.code, 'version_conflict');
+  const relabeled = await request(`/records/${edited.id}/feedback`, {trigger:'note.created',expected_version:2}, token, 'edited-event');
+  assert.equal(relabeled.response.status,409);
+  assert.equal(relabeled.data.error.code,'version_conflict');
   assert.equal(app.store.db.prepare("SELECT COUNT(*) AS n FROM runs WHERE user_id=? AND kind='feedback'").get(user.id).n, 1);
 });
 

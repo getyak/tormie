@@ -1,3 +1,4 @@
+import {seedReviewGuide,seedReflectionGuide} from './proactive-guide.mjs';
 import {Agenda} from './agenda.mjs';
 import {relatedNoteTerms} from '../apps/web/note-filter-terms.mjs';
 import {randomUUID} from 'node:crypto';
@@ -9,6 +10,18 @@ const dateAt=(at,timezone)=>{
     day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).formatToParts(new Date(at)).map(p=>[p.type,p.value]));
   return {day:fields.year+'-'+fields.month+'-'+fields.day,time:fields.hour+':'+fields.minute};
 };
+// Only a completed transcript bound to all the recording's owned audio
+// assets is evidence. Live previews never enter the review or its index.
+function voiceText(note) {
+  const t=note.meta.transcript;
+  if(t?.derived!==true)return '';
+  const ids=t.original_asset_ids ?? [t.original_asset_id];
+  if(!Array.isArray(ids)||ids.length!==note.assets.length||
+    !note.assets.every(asset=>ids.includes(asset.id)))return '';
+  const text=note.meta.text_layer==='derived_transcript'?note.text:t.text;
+  return typeof text==='string'?text:'';
+}
+
 const defaultMode={enabled:false,start:'',end:'',timezone:'UTC',cards:false};
 const invalid=()=>fail(400,'invalid_proactive_mode','Use valid optional times and a valid time zone. If you choose both times, they must differ.');
 function validate(input){
@@ -23,9 +36,15 @@ function validate(input){
 export class ProactiveMode {
   constructor(store,runs,wake){
     Object.assign(this,{store,db:store.db,runs,wake});
-    this.db.exec(`CREATE TABLE IF NOT EXISTS proactive_settings(
+    this.db.exec(`CREATE TABLE IF NOT EXISTS reflection_guides(user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE);
+      CREATE TABLE IF NOT EXISTS proactive_settings(
       user_id TEXT PRIMARY KEY REFERENCES users(id),settings TEXT NOT NULL,revision INTEGER NOT NULL,
-      since TEXT NOT NULL,last_sent TEXT);
+      since TEXT NOT NULL,last_sent TEXT,guide_seeded INTEGER NOT NULL DEFAULT 0);
+      CREATE TABLE IF NOT EXISTS proactive_voice_pending(
+        user_id TEXT NOT NULL,record_id TEXT PRIMARY KEY REFERENCES records(id) ON DELETE CASCADE,
+        intent TEXT NOT NULL,grant_generation INTEGER NOT NULL);
+      CREATE TRIGGER IF NOT EXISTS proactive_voice_remove AFTER UPDATE OF deleted_at ON records
+        WHEN NEW.deleted_at IS NOT NULL BEGIN DELETE FROM proactive_voice_pending WHERE record_id=NEW.id; END;
       CREATE TABLE IF NOT EXISTS proactive_notes(
         user_id TEXT NOT NULL,record_id TEXT PRIMARY KEY REFERENCES records(id) ON DELETE CASCADE,
         version INTEGER NOT NULL,at TEXT NOT NULL,pending INTEGER NOT NULL,signal TEXT NOT NULL);
@@ -46,6 +65,26 @@ export class ProactiveMode {
       CREATE INDEX IF NOT EXISTS proactive_recent ON proactive_notes(user_id,at DESC);
       CREATE TRIGGER IF NOT EXISTS proactive_remove AFTER UPDATE OF deleted_at ON records
         WHEN NEW.deleted_at IS NOT NULL BEGIN DELETE FROM proactive_notes WHERE record_id=NEW.id; END;`);
+    // Seed once, including pre-existing accounts. Removing the section in
+    // AGENTS.md is an owner edit and must survive a restart or a toggle.
+    this.store.transaction(()=>{
+      // Older builds left edit-triggered decisions in the inbox. Preserve only
+      // the first automatic transcript of a recording awaiting its initial text.
+      this.db.exec(`UPDATE proactive_notes SET pending=0 WHERE pending>0 AND version>1
+          AND NOT (version=2 AND EXISTS(SELECT 1 FROM revisions v JOIN revisions original
+           ON original.user_id=v.user_id AND original.record_id=v.record_id AND original.version=1
+           WHERE v.user_id=proactive_notes.user_id AND v.record_id=proactive_notes.record_id AND v.version=2
+           AND json_extract(original.snapshot,'$.meta.transcript') IS NULL
+           AND json_extract(v.snapshot,'$.meta.transcript.derived')=1
+           AND json_extract(v.snapshot,'$.meta.transcript.edited') IS NOT 1));`);
+      if(!this.db.prepare('PRAGMA table_info(proactive_settings)').all().some(c=>c.name==='guide_seeded'))
+        this.db.exec('ALTER TABLE proactive_settings ADD COLUMN guide_seeded INTEGER NOT NULL DEFAULT 0');
+      for(const row of this.db.prepare('SELECT user_id FROM proactive_settings WHERE guide_seeded=0').all())
+        seedReviewGuide(this.runs.agents.spaces,row.user_id);
+      this.db.exec('UPDATE proactive_settings SET guide_seeded=1 WHERE guide_seeded=0');
+      for(const {user_id} of this.db.prepare('SELECT user_id FROM proactive_settings EXCEPT SELECT user_id FROM reflection_guides').all())
+        seedReflectionGuide(this.runs.agents.spaces,user_id);
+    });
     this.agenda=new Agenda(this);
     // A previous local build stored dates without a time. Let the Agent pick
     // an instant for these plans on upgrade rather than guessing a contact hour.
@@ -78,24 +117,36 @@ export class ProactiveMode {
     const next=validate(input),prior=this.row(user);
     const settings=JSON.stringify(next);
     if(prior?.settings===settings)return;
+    if(!prior){
+      seedReviewGuide(this.runs.agents.spaces,user);
+      seedReflectionGuide(this.runs.agents.spaces,user);
+    }
     const since=prior&&JSON.parse(prior.settings).enabled&&next.enabled?prior.since:new Date().toISOString();
-    this.db.prepare(`INSERT INTO proactive_settings(user_id,settings,revision,since) VALUES(?,?,1,?)
+    this.db.prepare(`INSERT INTO proactive_settings(user_id,settings,revision,since,guide_seeded) VALUES(?,?,1,?,1)
       ON CONFLICT(user_id) DO UPDATE SET settings=excluded.settings,revision=revision+1,since=excluded.since`).run(user,settings,since);
     // A preference change invalidates in-flight text. Reconsider its cause
     // under the new preferences when enabled, including after a pause.
-    this.db.prepare(`UPDATE proactive_notes SET pending=1 WHERE user_id=? AND pending=0 AND record_id IN (
-      SELECT json_extract(input,'$.sources[0].record_id') FROM runs WHERE user_id=? AND kind='scheduled'
-      AND status IN ('running','pending') AND json_extract(input,'$.proactive') IS NOT NULL)`).run(user,user);
+    const active=this.db.prepare(`SELECT json_extract(input,'$.sources[0].record_id') record,
+      json_extract(input,'$.sources[0].version') version,json_extract(input,'$.proactive.separateFeedback') routed FROM runs WHERE user_id=? AND kind='scheduled'
+      AND status IN ('running','pending') AND json_extract(input,'$.proactive') IS NOT NULL`).get(user);
+    if(active)this.db.prepare('UPDATE proactive_notes SET pending=? WHERE user_id=? AND pending=0 AND record_id=? AND version=?')
+      .run(active.routed?2:1,user,active.record,active.version);
     if(!next.enabled){
       // Pause existing plans. A disabled account cannot trigger a run or
       // enroll new sources. Revoking AI access separately forgets the plans.
+      this.cancelVoice(user);
       this.db.prepare('DELETE FROM agent_task_inbox WHERE user_id=?').run(user);
       this.db.prepare('DELETE FROM panel_jobs WHERE user_id=?').run(user);
       this.db.prepare("UPDATE library_jobs SET status='not_requested',lease=NULL,lease_until=NULL WHERE user_id=? AND status IN ('queued','processing')").run(user);
     }
     this.wake();
   }
+  cancelVoice(user,id){
+    if(id)this.db.prepare('DELETE FROM proactive_voice_pending WHERE user_id=? AND record_id=?').run(user,id);
+    else this.db.prepare('DELETE FROM proactive_voice_pending WHERE user_id=?').run(user);
+  }
   clear(user){
+    this.cancelVoice(user);
     this.db.prepare('DELETE FROM proactive_notes WHERE user_id=?').run(user);
     this.db.prepare('UPDATE proactive_settings SET revision=revision+1,last_sent=NULL WHERE user_id=?').run(user);
   }
@@ -106,30 +157,54 @@ export class ProactiveMode {
     if(policy.scope.kind!=='library')return null;
     return frozen.generation;
   }
+  completeVoice(user,note){
+    // Only finish an enrolled capture. Corrections and retranscription never enroll.
+    const held=this.db.prepare('DELETE FROM proactive_voice_pending WHERE user_id=? AND record_id=? RETURNING *').get(user,note.id);
+    if(held && note.version===2)this.collect(user,note,held.intent,held.grant_generation);
+  }
   capture(user,note,intent){
+    if(note.version===1 && ['new','digest'].includes(intent))this.collect(user,note,intent);
+  }
+  revised(user,note){
+    // Keep existing calendar checks current without queuing a new review.
+    const previous=this.db.prepare('SELECT version FROM proactive_notes WHERE user_id=? AND record_id=?').get(user,note.id);
+    if(previous && previous.version<note.version)this.collect(user,note,null);
+  }
+  collect(user,note,intent,generation){
     const row=this.row(user);
     if(!row)return;
-    const previous=this.db.prepare('SELECT * FROM proactive_notes WHERE user_id=? AND record_id=?').get(user,note.id);
-    if(!previous && (note.version!==1 || !['new','digest'].includes(intent)))return;
     const forget=()=>this.db.prepare('DELETE FROM proactive_notes WHERE user_id=? AND record_id=?').run(user,note.id);
-    if(!JSON.parse(row.settings).enabled||note.kind!=='text'||!note.text.trim()||note.assets.length||note.meta.source_id||
+    const audio=note.assets.length>0 && note.assets.every(a=>a.mime_type.startsWith('audio/'));
+    const plain=note.kind==='text' && !note.assets.length && note.text.trim() &&
+      note.meta.text_layer!=='derived_transcript' && !note.meta.transcript?.derived && !note.meta.transcripts;
+    const privacy=this.store.privacy.read(user);
+    if((intent&&!JSON.parse(row.settings).enabled)||(!plain&&!audio)||note.meta.source_id||note.meta.annotation_source||
       note.meta.conversation_attachment||!['web','macos','ios'].includes(note.meta.source)||
-      note.meta.text_layer==='derived_transcript'||note.meta.transcript?.derived||note.meta.transcripts||
-      (!previous&&note.captured_at<row.since)||this.store.library?.isExcluded(user,note.id)||!this.store.privacy.read(user).ai_processing)
+      (intent&&note.captured_at<row.since)||this.store.library?.isExcluded(user,note.id)||!privacy.ai_processing)
       return forget();
-    try{if(this.grant(user)==null)return forget();}catch(error){if(error instanceof Fault)return forget();throw error;}
+    let grant;
+    try{grant=this.grant(user);}catch(error){if(error instanceof Fault)return forget();throw error;}
+    if(grant==null||(generation!==undefined&&generation!==grant))return forget();
+    if(audio&&!voiceText(note).trim()){
+      if(note.version===1 && privacy.voice_transcription && !note.meta.transcript?.edited && !note.meta.transcription_failed &&
+        (!note.meta.transcript || note.assets.length>1))
+        this.db.prepare('INSERT OR IGNORE INTO proactive_voice_pending VALUES(?,?,?,?)').run(user,note.id,intent,grant);
+      return forget();
+    }
     // Keep the agenda attached to the logical note across ordinary edits.
     // A concurrent run must still validate its own source revisions.
-    this.enroll(user,note,intent==='digest'?2:1);
-    this.wake();
+    this.enroll(user,note,intent==='digest'?2:intent?1:0);
+    if(intent)this.wake();
   }
   enroll(user,note,pending){
+    const spoken=note.assets.length && note.meta.text_layer!=='derived_transcript' && voiceText(note);
+    const evidence=spoken ? note.text+'\n'+spoken : note.text;
     this.db.prepare(`INSERT INTO proactive_notes VALUES(?,?,?,?,?,?)
       ON CONFLICT(record_id) DO UPDATE SET version=excluded.version,pending=excluded.pending,signal=excluded.signal`)
-      .run(user,note.id,note.version,note.captured_at,pending,sha(note.text));
+      .run(user,note.id,note.version,note.captured_at,pending,sha(evidence));
     this.db.prepare('DELETE FROM proactive_terms WHERE record_id=?').run(note.id);
     const index=this.db.prepare('INSERT OR IGNORE INTO proactive_terms VALUES(?,?,?)');
-    for(const term of relatedNoteTerms(note.text))index.run(user,sha(term),note.id);
+    for(const term of relatedNoteTerms(evidence))index.run(user,sha(term),note.id);
   }
   tick(at,processOne){
     const ready=this.db.prepare(`WITH ready AS (
@@ -164,26 +239,38 @@ export class ProactiveMode {
         ON other.user_id=seed.user_id AND other.term=seed.term WHERE seed.record_id=?)
       OR (?=0 AND n.at>=?)) ORDER BY n.at DESC LIMIT 19`)
       .all(user,first.record_id,first.record_id,first.pending,first.at)];
-    const share=Math.floor(this.runs.inputBudget({})/Math.max(4,selected.length*2));
     const plans=this.db.prepare('SELECT wake_at FROM proactive_schedule WHERE record_id=? ORDER BY wake_at');
-    const context=[],stamps=[];
-    const sources=selected.map(n=>{
+    const context=[],stamps=[],sources=[];
+    for(const n of selected){
       const {reference,original}=this.store.readAgentSourceRevision(user,n.record_id,n.version);
-      const quote=Buffer.from(original.text).subarray(0,share).toString('utf8').replace(/\uFFFD$/u,'');
-      stamps.push(this.agenda.item(user,n.record_id).stamp);
+      // A written caption and its recording have independent coordinates on
+      // the same revision. Never duplicate a voice-only body as written text.
+      const spoken=original.assets.length && reference.coordinate==='original_text' && voiceText(original);
+      const parts=[];
+      if(original.text.trim())parts.push({...reference,quote:original.text});
+      if(spoken)parts.push({...reference,coordinate:'derived_transcript',quote:spoken});
+      if(sources.length+parts.length>20)break;
+      const stamp=this.agenda.item(user,n.record_id).stamp;
       const {event,edited}=this.agenda.read(user,n);
-      context.push({event,owner_edited:edited,at:n.at,author:original.meta?.source==='tormie'?'Tormie':'owner',
-        scheduled:plans.all(n.record_id).map(w=>w.wake_at)});
-      return {...reference,quote};
-    });
-    const event=['self-wake','note saved or edited','note saved with separate feedback or routing'][first.pending];
+      const info={event,owner_edited:edited,at:n.at,author:original.meta?.source==='tormie'?'Tormie':'owner',
+        scheduled:plans.all(n.record_id).map(w=>w.wake_at)};
+      for(const part of parts){
+        stamps.push(stamp);
+        context.push(info);
+        sources.push(part);
+      }
+    }
+    const share=Math.floor(this.runs.inputBudget({})/Math.max(4,sources.length*2));
+    for(const s of sources)s.quote=Buffer.from(s.quote).subarray(0,share).toString('utf8').replace(/\uFFFD$/u,'');
+    const event=['self-wake','note created','note created with separate feedback or routing'][first.pending];
     const local=dateAt(at,mode.timezone);
     const prompt=JSON.stringify({event,now:at,local,timezone:mode.timezone,preferred_hours:mode.start||mode.end?{from:mode.start||null,until:mode.end||null}:null,
       last_contact:row.last_sent,can_save_reflection:mode.cards});
     this.db.prepare('DELETE FROM proactive_schedule WHERE record_id=? AND wake_at<=?').run(first.record_id,at);
-    stamps[0]=this.agenda.item(user,first.record_id).stamp;
+    const currentStamp=this.agenda.item(user,first.record_id).stamp;
+    sources.forEach((s,i)=>{if(s.record_id===first.record_id)stamps[i]=currentStamp;});
     const run=this.runs.insert(user,{kind:'scheduled',task_id:randomUUID(),task_title:'Tormie',task_prompt:prompt,
-      task_trigger:first.pending?'proactive.note':'proactive.checkin',proactive:{revision:row.revision,grant,context,stamps,at},
+      task_trigger:first.pending?'proactive.note':'proactive.checkin',proactive:{revision:row.revision,grant,context,stamps,at,separateFeedback:first.pending===2},
       sources,include_space:true,agent_id:'tormie'});
     this.db.prepare('UPDATE proactive_notes SET pending=0 WHERE user_id=? AND record_id=?').run(user,first.record_id);
     return run;
@@ -196,12 +283,33 @@ export class ProactiveMode {
       fail(409,'proactive_changed','The note or Proactive Mode changed. Nothing was sent.');
     return row;
   }
+  // Called inside the final message transaction, after validation. The first
+  // input, never the model's citation order, owns the discussion.
+  discussion(user,input){
+    const contexts=this.runs.agents.contexts;
+    const {record_id,version,coordinate,source_hash}=input.sources[0];
+    const ref={record_id,version,coordinate,source_hash,reuse_across_agents:true};
+    const {conversation}=contexts.lookupCard(user,'tormie',ref);
+    if(conversation?.archived_at)fail(409,'proactive_changed','This discussion was archived.');
+    const thread=conversation??contexts.card(user,'tormie',ref,'card','Note discussion');
+    this.runs.requireAllowed(contexts.state(user,thread.id),[...input.sources,...(input.space_references||[])]);
+    return thread;
+  }
   deliver(user,input,decision,at=new Date().toISOString()){
     const row=this.verify(user,input),mode=JSON.parse(row.settings);
     const invalid=()=>fail(400,'invalid_task_result','Choose an available source and valid future wake times.');
+    // A capture with its own response route may still plan another look.
+    // Do not race the explicit reply with a second unsolicited message.
+    const anchor=input.sources[0];
+    // A manual invitation can arrive while a save-time review is in flight.
+    // Preserve scheduling, but only publish the explicitly requested turn.
+    if(input.proactive.separateFeedback || input.task_trigger==='proactive.note' && this.db.prepare(`
+      SELECT 1 FROM conversation_contexts c JOIN runs r ON r.conversation_id=c.conversation_id AND r.user_id=c.user_id
+      WHERE c.user_id=? AND c.kind='card' AND c.record_id=?
+      AND json_extract(r.input,'$.card_reflection') IS NOT NULL LIMIT 1`).get(user,anchor.record_id))
+      decision={...decision,quiet:true};
     const {schedule={},card}=decision;
     const unchanged=input.sources.map((s,i)=>!input.proactive.stamps||this.agenda.item(user,s.record_id).stamp===input.proactive.stamps[i]);
-    const anchor=input.sources[0];
     if(decision.event!==undefined && unchanged[0] && !this.agenda.read(user,anchor).edited)
       this.agenda.put(user,anchor,this.agenda.event(decision.event),false);
     if(!schedule||typeof schedule!=='object'||Array.isArray(schedule))invalid();

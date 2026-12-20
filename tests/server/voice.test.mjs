@@ -36,7 +36,9 @@ test('Doubao flash uses official headers, resource and inline original bytes wit
   assert.deepEqual(Buffer.from(body.audio.data, 'base64'), input.bytes);
   assert.equal(body.audio.url, undefined);
   assert.equal(body.request.model_name, 'bigmodel');
-  assert.equal(body.request.show_utterances, undefined);
+  assert.equal(body.request.enable_ddc, true);
+  assert.equal(body.request.show_utterances, true);
+  assert.equal(body.request.enable_nonstream, undefined);
   assert.ok(!JSON.stringify(seen).includes(doubao.doubao.secret_key));
   assert.ok(!seen.options.body.includes(input.userId));
   assert.ok(!seen.options.body.includes(input.filename));

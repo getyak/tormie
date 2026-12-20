@@ -115,7 +115,7 @@ test('synthetic integrated Web ↔ Mac account workspace acceptance ('+engineNam
         await page.setViewportSize({width,height:860});
         await noteWriter(page).waitFor({state:'attached'});
         await page.locator('.feed-heading').getByRole('searchbox',{name:'Search Notes',exact:true}).waitFor();
-        assert.equal(await page.locator('.feed-heading [data-mac-compose]').count(),page===web?1:0);
+        assert.equal(await page.locator('.feed-heading [data-mac-compose]').count(),0);
         const quietEntry=page.locator('[data-capture-rest]');
         await quietEntry.waitFor();
         await noteWriter(page).waitFor({state:'hidden'});
@@ -123,6 +123,30 @@ test('synthetic integrated Web ↔ Mac account workspace acceptance ('+engineNam
         await noteWriter(page).waitFor({state:'visible'});
         assert.ok(await page.locator('.capture-tools [aria-label="Bold"]').isVisible());
         assert.ok(await page.locator('[data-capture-save]').isVisible());
+        if(width===1440){
+          const repeated=await page.evaluate(()=>{
+            const paths=[];
+            function visit(sheet){
+              if(!sheet?.href)return;
+              const path=new URL(sheet.href).pathname;
+              if(/^\/(desktop-|capture-|record-trash|writing-editor|voice-player|card-citations)/.test(path))paths.push(path);
+              for(const rule of sheet.cssRules)if(rule.type===CSSRule.IMPORT_RULE)visit(rule.styleSheet);
+            }
+            for(const sheet of document.styleSheets)visit(sheet);
+            return paths.filter((path,index)=>paths.indexOf(path)!==index);
+          });
+          assert.deepEqual(repeated,[]);
+          const picker=page.locator('#captureForm').getByLabel('Choose original files',{exact:true});
+          const error=page.getByText('This file is empty. Choose another original.',{exact:true});
+          await picker.setInputFiles({name:'empty.png',mimeType:'image/png',buffer:Buffer.alloc(0)});
+          await page.locator('#captureForm .capture-media-status').filter({hasText:'This file is empty'}).waitFor();
+          assert.equal(await error.count(),1);
+          await picker.setInputFiles({name:'synthetic.txt',mimeType:'text/plain',buffer:Buffer.from('Synthetic')});
+          await page.locator('#captureForm .capture-media-status.capture-status-sr').filter({hasText:'Draft kept'}).waitFor();
+          assert.equal(await error.count(),0);
+          await page.locator('#captureForm .chat-attachment-remove').click();
+          await page.locator('#captureForm .chat-attachment').waitFor({state:'detached'});
+        }
         assert.equal(await page.locator('[data-desktop-references]').isVisible(),false);
         await page.getByRole('button',{name:'Close editor',exact:true}).click();
         await noteWriter(page).waitFor({state:'hidden'});
@@ -153,8 +177,8 @@ test('synthetic integrated Web ↔ Mac account workspace acceptance ('+engineNam
       if(page===mac)assert.equal(await common(page).locator('.conversation-voice').isVisible(),false);
       await input.fill('');
       await page.setViewportSize({width:1440,height:1000});
-      const toggle=common(page).getByRole('button',{name:'Side chats',exact:true});
-      await toggle.click();await common(page).getByRole('searchbox',{name:'Search side chats',exact:true}).waitFor();
+      const toggle=common(page).getByRole('button',{name:'Chat history',exact:true});
+      await toggle.click();await common(page).getByRole('searchbox',{name:'Search chats',exact:true}).waitFor();
       await page.keyboard.press('Escape');assert.equal(await toggle.getAttribute('aria-expanded'),'false');
       await close(page);
     }
@@ -253,11 +277,13 @@ test('synthetic integrated Web ↔ Mac account workspace acceptance ('+engineNam
     const saved=await waitUntil(async()=>(await history()).find(m=>m.text===message),Boolean,'Web chat');
     assert.equal((await history()).length,before+1);assert.equal((await api('/conversations/card-context?record_id='+note.id+'&version=1')).conversation,null);assert.equal(saved.sources[0].version,1);assert.equal(saved.sources[0].record_id,note.id);assert.equal(saved.sources[0].quote,exact);
     await commonPage(mac,'conversation');const row=common(mac).locator('[data-message-id="'+saved.id+'"]');await row.waitFor();assert.match(await row.innerText(),/Synthetic shared chat/);await row.locator('.conversation-message-menu summary').click();await row.getByRole('button',{name:'React',exact:true}).click();await row.getByRole('button',{name:'React 👍',exact:true}).click();await row.getByRole('img',{name:'You reacted 👍',exact:true}).waitFor();
+    await common(web).getByLabel('Chat actions',{exact:true}).click();
     await common(web).getByRole('button',{name:'Refresh',exact:true}).click();await common(web).locator('[data-message-id="'+saved.id+'"]').getByRole('img',{name:'You reacted 👍',exact:true}).waitFor();assert.equal((await history()).find(m=>m.id===saved.id).text,message);await Promise.all([web.screenshot({path:join(artifactRoot,'cross-client-'+engineName+'-chat-web.png')}),mac.screenshot({path:join(artifactRoot,'cross-client-'+engineName+'-chat-mac.png')})]);
   });
   await step('shared Agent space and paused task edits cross actual UI adapters with saved versions',async()=>{
     await commonPage(web,'agent');await common(web).getByRole('textbox',{name:'Name',exact:true}).waitFor();await common(web).getByRole('textbox',{name:'Tagline',exact:true}).fill('Synthetic cross-client identity');await common(web).getByRole('button',{name:'Save space',exact:true}).click();await common(web).getByText('Space saved.',{exact:true}).waitFor();
-    await commonPage(mac,'agent');assert.equal(await common(mac).getByRole('textbox',{name:'Tagline',exact:true}).inputValue(),'Synthetic cross-client identity');await common(mac).getByRole('button',{name:'Tasks',exact:true}).click();await common(mac).getByRole('button',{name:'New task',exact:true}).click();await common(mac).getByRole('textbox',{name:'Task title',exact:true}).fill('Synthetic paused parity task');await common(mac).getByRole('textbox',{name:'Task prompt',exact:true}).fill('Synthetic task; never run a provider.');await common(mac).getByRole('button',{name:'Save task',exact:true}).click();await common(mac).getByRole('heading',{name:'Synthetic paused parity task',exact:true}).waitFor();
+    await commonPage(mac,'agent');await common(mac).locator('[data-profile-disclosure=profile] > summary').click();
+    assert.equal(await common(mac).getByRole('textbox',{name:'Tagline',exact:true}).inputValue(),'Synthetic cross-client identity');await common(mac).getByRole('button',{name:'Tasks',exact:true}).click();await common(mac).getByRole('button',{name:'New task',exact:true}).click();await common(mac).getByRole('textbox',{name:'Task title',exact:true}).fill('Synthetic paused parity task');await common(mac).getByRole('textbox',{name:'Task prompt',exact:true}).fill('Synthetic task; never run a provider.');await common(mac).getByRole('button',{name:'Save task',exact:true}).click();await common(mac).getByRole('heading',{name:'Synthetic paused parity task',exact:true}).waitFor();
     await commonPage(web,'agent');await common(web).getByRole('button',{name:'Refresh space',exact:true}).click();await common(web).getByRole('button',{name:'Tasks',exact:true}).click();await common(web).getByRole('heading',{name:'Synthetic paused parity task',exact:true}).waitFor();assert.match(await common(web).innerText(),/Paused/);const tasks=(await api('/agent-space/tasks')).tasks;assert.equal(tasks.length,1);assert.equal(tasks[0].enabled,false);assert.equal(tasks[0].version,1);
   });
   await step('shipping Web and Mac share cards edit the selected note in the same responsive studio',async()=>{
@@ -333,12 +359,34 @@ test('synthetic integrated Web ↔ Mac account workspace acceptance ('+engineNam
       const library=page.locator('#sidebar-nav-library');
       await library.click();
       await page.getByRole('button',{name:'Collections',exact:true}).click();
+      await page.locator('[data-collection=category][data-key=film]').click();
+      await page.locator('.film-card').filter({hasText:'The Shared Lighthouse'}).click();
+      await page.locator('.film-detail figcaption').waitFor();
+      await page.locator('[data-collection=back]').click();
+      await page.locator('[data-collection=category][data-key=""]').click();
       await page.getByRole('button',{name:'The Shared Lighthouse Film',exact:true}).click();
+      await page.getByRole('button',{name:'Review in Library',exact:true}).click();
       await page.locator('[data-library-action="entry"]').filter({hasText:organization.entries[0].summary}).click();
       assert.equal(await library.getAttribute('aria-current'),'page');
       await page.getByRole('button',{name:'Open original · version 1',exact:true}).click();
       assert.equal(await common(page).locator('[data-record-text]').textContent(),original);
       await close(page);
+      await page.locator('#sidebar-nav-records').click();
+    }
+  });
+  await step('A film logged on Mac keeps its rating on Web',async()=>{
+    for(const page of [mac,web]){
+      await page.locator('#sidebar-nav-library').click();
+      await page.getByRole('button',{name:'Collections',exact:true}).click();
+      await page.locator('[data-collection=category][data-key=film]').click();
+      if(page===mac){
+        await page.getByRole('button',{name:'Add film'}).click();
+        await page.locator('[name=title]').fill('A Synthetic Voyage');
+        await page.locator('[name=status]').selectOption('Watched');
+        await page.locator('[name=stars]').selectOption('5');
+        await page.locator('.cl-form [type=submit]').click();
+      }
+      await page.locator('.film-card').filter({hasText:'A Synthetic Voyage'}).getByLabel('5 out of 5 stars').waitFor();
       await page.locator('#sidebar-nav-records').click();
     }
   });

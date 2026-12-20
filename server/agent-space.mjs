@@ -1,3 +1,4 @@
+import {chatGuide} from './proactive-guide.mjs';
 import { memoryRevision } from './conversation-evidence.mjs';
 import { createHash } from 'node:crypto';
 import { fail, validateID } from './store.mjs';
@@ -177,7 +178,7 @@ export function compileSpaceContext(space,budget=6000) {
     while(!fits()&&data[key].length) data[key]=data[key].slice(0,Math.floor(data[key].length*0.8));
   };
   insertText('soul',[space.profile.role,space.soul].filter(Boolean).join('\n'));
-  insertText('prompt',space.prompt||'');
+  insertText('prompt',space.agent_id==='tormie'?chatGuide(space.prompt||''):space.prompt||'');
   for(const item of (space.skills||[]).filter(x=>x.enabled)) {
     data.instruction_skills.push({name:item.name,instructions:item.instructions});
     if(!fits()) { data.instruction_skills.pop(); break; }

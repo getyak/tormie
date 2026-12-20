@@ -226,7 +226,7 @@ export class CardTools {
       case 'tormie_notes_read': result = this.read(user, args, scope, budget); break;
       case 'tormie_notes_compare_versions': result = this.compareVersions(user, args, scope, budget); break;
       case 'tormie_notes_terms': result = this.terms(user, args, scope, budget); break;
-      case 'tormie_notes_related': result = this.related(user, args, scope, budget); break;
+      case 'tormie_notes_related': result = this.related(user, args, scope, budget, { excludedSources }); break;
       case 'tormie_groups_preview': result = this.groups(user, args, scope, budget); break;
       case 'tormie_context_build': result = this.context(user, args, scope, Math.min(budget, integer(args.byte_budget ?? args.budget_bytes, budget, 512, 32768))); break;
       case 'tormie_collection_save': result = this.save(user, args, scope, budget, key, runId); break;
@@ -655,7 +655,7 @@ export class CardTools {
     while (bytes(result) > budget && result.terms.length) { result.terms.pop(); result.coverage.omitted_terms++; result.truncated = true; }
     return requireFits(result, budget);
   }
-  related(user, args, scope, budget, { allowEmpty = false } = {}) {
+  related(user, args, scope, budget, { allowEmpty = false, excludedSources = [] } = {}) {
     const sources = this.resolveMany(user, args.seeds ?? args.seed_refs ?? args.refs, scope);
     const expansions = args.expansions ?? args.query_expansions ?? [];
     if (!Array.isArray(expansions) || expansions.length > 10) fail(400, 'invalid_card_arguments', 'Use at most 10 explicit query expansions.');
@@ -675,7 +675,7 @@ export class CardTools {
     words = [...new Set([...words, ...expansions.map(fold)])].slice(0, 20);
     if (!words.length && allowEmpty) return { items: [] };
     if (!words.length) fail(400, 'invalid_card_arguments', 'Add a literal query for seeds without extractable words.');
-    return this.query(user, args, scope, budget, { words, any: true, seedRefs: sources.map(source => source.ref), seedTexts: sources.map(source => source.text) });
+    return this.query(user, args, scope, budget, { excludedSources, words, any: true, seedRefs: sources.map(source => source.ref), seedTexts: sources.map(source => source.text) });
   }
   validateGroups(user, candidates, groups, scope) {
     if (!Array.isArray(groups) || groups.length > 10) fail(400, 'invalid_card_group', 'Use at most 10 proposed groups.');

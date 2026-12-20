@@ -1,3 +1,5 @@
+import { createTranscriptReview } from './transcript-review.mjs';
+import {seedReflectionGuide} from './proactive-guide.mjs';
 import {searchBinding} from './notes-research.mjs';
 import {RunEvents} from './run-events.mjs';
 import { recordTextLayer } from './record-text.mjs';
@@ -214,12 +216,13 @@ function assembleApplication({
     } finally { activeControllers.delete(controller);if(!activeControllers.size)voiceControllers.delete(user);release(); }
   }
   const voiceJobs = new VoiceJobService({ store, recognize });
+  const reviews = createTranscriptReview({ store, voiceJobs, privacy, ai:config.ai, fetchImpl, shutdown:voiceShutdown.signal });
   const waveforms = new AudioWaveformService({ store, ffmpegPath: config.voice.ffmpeg_path, autoStart:startBackgroundWork });
   const trashCleanup=new TrashCleanupService(store);
   try {
     if (startBackgroundWork) {
       store.words.start();
-      library.start(); panels.start(); trashCleanup.start(); runs.start(); tasks.start(); voiceJobs.start(); agentTools.start(); remoteChat.start();
+      library.start(); panels.start(); trashCleanup.start(); runs.start(); tasks.start(); voiceJobs.start(); reviews.resume(); agentTools.start(); remoteChat.start();
     }
   } catch (error) {
     remoteChat.close();
@@ -269,6 +272,7 @@ function assembleApplication({
     },
   });
   privacy.onRevoke = (user, { ai, voice, modelChanged }) => {
+    if (ai || voice || modelChanged) reviews.cancel(user);
     if(modelChanged && !ai) runs.cancelActiveForOwner(user);
     if (ai) {
       tasks.inbox.revoke(user);
@@ -297,7 +301,8 @@ function assembleApplication({
   const provenanceView=(session,value)=>{
     if(session.kind==='session' && value?.role==='assistant'){
       const spaces=library.pages.attachments(session.user_id,value.id);
-      if(spaces.length)return {...value,spaces};
+      const cards=tasks.messageCards(session.user_id,value.id);
+      if(spaces.length||cards.length)return {...value,...(spaces.length?{spaces}:{}),...(cards.length?{schedule_cards:cards}:{})};
     }
     if(value?.reply_to_message_id && session.kind==='session'){
       let quoted=store.db.prepare('SELECT role,text FROM messages WHERE user_id=? AND conversation_id=? AND id=?')
@@ -400,7 +405,8 @@ function assembleApplication({
         dsh_interactions:!!config.ai.dsh, memory_history:true, terminal_dsh:!!config.ai.dsh,
         library_pages:true, library_collections:true, main_writing_draft:true,
         ...(phone ? { phone_code_v1: true } : {}),
-        chat_timeline:true, chat_run_events:true, proactive_mode:true, agenda:true, agent_task_triggers:true, note_words:true,
+        chat_timeline:true, chat_run_events:true, card_reflection:true, proactive_mode:true, agenda:true, agent_task_triggers:true, note_words:true,
+        note_voice_edits: true, transcript_review: true, transcript_chat: true,
       },
     };
   }
@@ -814,7 +820,8 @@ function assembleApplication({
       }
       const document=agents.readSpace(user,agentID);
       if(document.memory.some(item=>item.sources.length)) scope(session,'records:read');
-      return json(response, 200, {space: {...document,memory:memoryItemsView(session,document.memory)}, runtime: {configured: !!config.ai.enabled, provider: config.ai.provider || 'none', model: config.ai.model || null, behavior_version: personalityVersion, skills_mode: 'instructions', external_tools: !!config.ai.enabled, tool_discovery:config.ai.tool_namespaces?'load_tool_namespace':'search_tools', scheduled_tasks:true, proactive_mode:true, agent_task_triggers:true, agent_collaboration:true, web_search:webTools.available}});
+      return json(response, 200, {space: {...document,memory:memoryItemsView(session,document.memory)}, runtime: {configured: !!config.ai.enabled, provider: config.ai.provider || 'none', model: config.ai.model || null, behavior_version: personalityVersion, skills_mode: 'instructions', external_tools: !!config.ai.enabled, tool_discovery:config.ai.tool_namespaces?'load_tool_namespace':'search_tools', scheduled_tasks:true, proactive_mode:true, agent_task_triggers:true,
+        ...(agentID==='tormie'&&session.kind==='session'?{task_summary:tasks.summary(user),schedule_rules:true}:{}), agent_collaboration:true, web_search:webTools.available}});
     }
     if (path === '/agent-space' && method === 'PUT') {
       sessionOnly(session); const input = await data(request);
@@ -825,12 +832,21 @@ function assembleApplication({
       const space = agents.writeSpace(user, input, key(request),agentID);
       return json(response, 200, {space});
     }
-    if (path === '/agent-space/tasks' && method === 'GET') { scope(session,'space:read'); return json(response,200,{tasks:tasks.list(user,agentID).map(task=>taskView(session,task))}); }
+    if (path === '/agent-space/tasks' && method === 'GET') {
+      scope(session,'space:read');
+      const list=tasks.list(user,agentID);
+      // Old clients assume every task has a weekday clock. Never offer them
+      // an RRULE as a weekday draft or expose chat prompts via space tokens.
+      return json(response,200,{tasks:list.filter(t=>!t.rrule).map(task=>taskView(session,task)),
+        ...(session.kind==='session'&&agentID==='tormie'?{schedules:list.filter(t=>t.rrule),paused:store.proactive.paused(user)}:{})});
+    }
     if (path === '/agent-space/tasks' && method === 'POST') { sessionOnly(session); return json(response,201,{task:tasks.save(user,{...await data(request),agent_id:agentID},key(request))}); }
     const taskPath=path.match(/^\/agent-space\/tasks\/([0-9a-f-]+)(?:\/(runs|run))?$/i);
     if(taskPath) {
       const id=validateID(taskPath[1]);
-      if((tasks.get(user,id).agent_id||'tormie')!==agentID) fail(404,'not_found','Task not found for this agent.');
+      const ownedTask=tasks.get(user,id);
+      if(ownedTask.rrule)sessionOnly(session);
+      if((ownedTask.agent_id||'tormie')!==agentID) fail(404,'not_found','Task not found for this agent.');
       if(method==='GET') {
         scope(session,'space:read');
         if(taskPath[2]==='runs'){
@@ -843,7 +859,10 @@ function assembleApplication({
       sessionOnly(session);
       if(method==='PUT'&&!taskPath[2]) return json(response,200,{task:tasks.save(user,{...await data(request),id,agent_id:agentID},key(request))});
       if(method==='DELETE'&&!taskPath[2]) return json(response,200,tasks.remove(user,id,key(request)));
-      if(method==='POST'&&taskPath[2]==='run') return json(response,202,{run:tasks.runNow(user,id,key(request))});
+      if(method==='POST'&&taskPath[2]==='run'){
+        const version=ownedTask.rrule?(await data(request)).expected_version:undefined;
+        return json(response,202,{run:tasks.runNow(user,id,key(request),version)});
+      }
     }
     const spaceVersion = path.match(/^\/agent-space\/versions\/(\d+)$/);
     if (spaceVersion && method === 'GET') { scope(session, 'space:read');const document=agents.spaceVersion(user, Number(spaceVersion[1]),agentID);if(document.memory.some(x=>x.sources.length))scope(session,'records:read');return json(response, 200, {space:{...document,memory:memoryItemsView(session,document.memory)}}); }
@@ -935,6 +954,12 @@ function assembleApplication({
       const input = await data(request, 9 * 1024 * 1024);
       const result = await importBundleRecords(store, user, input, { origin, agent: session.kind === 'api', originalVerifier, assertActive: request.assertActive });
       return json(response, 200, result);
+    }
+    const reviewPath = path.match(/^\/records\/([0-9a-f-]+)\/transcript-review$/i);
+    if (reviewPath && method === 'POST') {
+      sessionOnly(session);
+      const input = await data(request);
+      return json(response, 200, await reviews.request(user, validateID(reviewPath[1]), input, key(request)));
     }
     const transcriptionPath = path.match(/^\/records\/([0-9a-f-]+)\/(transcription|timed-transcription)$/i);
     const includeTimestamps = transcriptionPath?.[2].toLowerCase() === 'timed-transcription';
@@ -1039,7 +1064,7 @@ function assembleApplication({
       const input = await data(request);
       if (!Object.hasOwn(input, 'restore_text_from_version')) fail(400, 'invalid_restoration', 'Choose one earlier version to restore its written text.');
       agentSource(id);
-      return json(response, 200, { record: store.updateRecord(user, id, input, key(request), {interactive:session.kind==='session'}) });
+      return json(response, 200, { record: store.updateRecord(user, id, input, key(request)) });
     }
     const noteEditPath = path.match(/^\/records\/([0-9a-f-]+)\/note-edit$/i);
     if (noteEditPath && method === 'POST') {
@@ -1089,6 +1114,15 @@ function assembleApplication({
         if(retryID&&(!receiptKey||receiptKey.length>200))fail(400,'idempotency_required','A bounded Idempotency-Key is required.');
         const create = () => {
           if (selectedVersion!==undefined && store.getCurrentRecord(user, id).version !== selectedVersion) fail(409, 'version_conflict', 'This record changed. Review it before requesting feedback.');
+          if(captureEvent && selectedVersion!==1){
+            // A recording's first provider transcript can complete the original capture.
+            const {meta}=store.getCurrentRecord(user,id);
+            const original=store.readAgentSourceRevision(user,id,1).original;
+            if(selectedVersion!==2 || meta.parent_version!==1 || !meta.transcript?.derived ||
+                meta.transcript.edited || original.meta?.transcript?.derived || !original.assets?.length ||
+                !['whisper','doubao','multiple'].includes(meta.transcript.provider))
+              fail(409,'version_conflict','An edit cannot trigger a new-note reply.');
+          }
           return runs.insert(user, { kind: 'feedback', agent_id: input.agent_id||'tormie', record_id: id, retry_run_id:retryID, include_transcript: input.include_transcript === true, include_onboarding: session.kind === 'session', include_workspace: session.kind === 'session', include_space: session.kind === 'session' || session.scopes.includes('space:read'), space_sources_authorized: session.kind === 'session' || session.scopes.includes('records:read') });
         };
         const run = captureEvent
@@ -1106,9 +1140,9 @@ function assembleApplication({
         scope(session, 'records:write'); const input = await data(request);
         agentSource(id);
         if (['restore_text_from_version', 'apply_note_edit_message_id'].some(field => Object.hasOwn(input, field))) fail(400, 'invalid_edit', 'Use the dedicated version update endpoint.');
-        if (['transcript_text', 'append_asset_ids', 'remove_image_asset_ids', 'metadata_tags', 'capture_place'].some(field => Object.hasOwn(input, field))) scope(session, 'records:read');
+        if (['transcript_text', 'voice_correction_asset_id', 'append_transcripts', 'append_asset_ids', 'remove_image_asset_ids', 'metadata_tags', 'capture_place'].some(field => Object.hasOwn(input, field))) scope(session, 'records:read');
         if (Object.hasOwn(input, 'append_asset_ids')) checkAssetReferences([{ assets: input.append_asset_ids }]);
-        return json(response, 200, { record: store.updateRecord(user, id, input, key(request), {interactive:session.kind==='session'}) });
+        return json(response, 200, { record: store.updateRecord(user, id, input, key(request)) });
       }
       if (method === 'DELETE' && !recordPath[2]) {
         scope(session, 'records:write'); const input = await data(request); agentSource(id);
@@ -1174,11 +1208,10 @@ function assembleApplication({
         ...(Object.hasOwn(query,'space_version')?{space_version:integer(query.space_version)}:{})};
       const {conversation,space,anchor}=contexts.lookupCard(user,agent,ref);
       const exact=contexts.discussion(user,conversation);
-      const alternate=exact?null:contexts.alternateCard(user,agent,anchor,ref.reuse_across_agents);
       return json(response,200,{anchor,conversation:contextView(session,conversation),
-        discussion_status:exact?'same_version':alternate?'version_choice_required':'new',
+        discussion_status:exact?'same_version':'new',
         message_count:exact?.message_count??0,
-        alternate:alternate?{...alternate,conversation:contextView(session,alternate.conversation)}:null,
+        alternate:null,
         context:conversation?contextView(session,contexts.settings(user,conversation)):null,
         latest_space_version:space.version,latest_configuration_key:configurationHash(space)});
     }
@@ -1285,7 +1318,8 @@ function assembleApplication({
       }
       result.work=inventory===null && (historySession.kind==='session'||historySession.scopes.includes('records:read'))?contexts.work(user,{conversationID:result.conversation_id},historySession.kind==='api'?historySession.scopes:null):[];
       result.work=workView(historySession,result.work);
-      result.messages=result.messages.map(message=>provenanceView(historySession,message));
+      result.messages=result.messages.map(message=>historySession.kind==='session' && result.conversation.kind==='card'
+        ? reviews.decorate(user,provenanceView(historySession,message)) : provenanceView(historySession,message));
       result.conversation=contextView(historySession,result.conversation);
       if(historySession.kind==='session' || url.searchParams.get('include_runs')==='true' && historySession.scopes.includes('agent:run')) {
         const conversation=result.conversation;
@@ -1328,6 +1362,19 @@ function assembleApplication({
       agentRoom.runInput(agentRoomBinding, input, request);
       const useAI = path === '/agent/run' || input.request_ai !== false; if(useAI)privacy.require(user,'ai_processing');
       const messageOnly=path==='/messages/message-only';
+      const reflection=input.card_reflection;
+      if(Object.hasOwn(input,'card_reflection')){
+        sessionOnly(session);
+        const first=reflection==='start';
+        if(path!=='/messages'||!useAI||agentRoomBinding||input.agent_id!=='tormie'||
+           request.headers['x-tormie-chat-tools']!=='1'||
+           !['start','further'].includes(reflection)||typeof input.text!=='string'||!input.text.trim()||
+           (first?(!input.card_context || input.card_context.force_new_conversation || input.conversation_id):
+             (!input.conversation_id || !Number.isSafeInteger(input.context_revision) || input.card_context))||
+           input.sources?.length || Object.keys(input).some(k=>!['id','text','agent_id','request_ai','sources','card_reflection','image_tools',
+             'card_context','conversation_id','context_revision','context_timezone','dsh_interactive'].includes(k)))
+          fail(400,'invalid_reflection','Choose a saved note to explore with Tormie.');
+      }
       if(Object.hasOwn(input,'reply_space_id')){
         sessionOnly(session);
         validateID(input.reply_space_id);
@@ -1500,6 +1547,18 @@ function assembleApplication({
         } else {
           conversation=contexts.get(user,agents.messageConversation(user,agent.id,input.conversation_id).id);
         }
+        if(reflection){
+          if(conversation.kind!=='card'||!conversation.anchor||conversation.archived_at)
+            fail(409,'invalid_reflection','Open an active note discussion.');
+          if(reflection==='start' && store.db.prepare('SELECT 1 FROM messages WHERE user_id=? AND conversation_id=? LIMIT 1').get(user,conversation.id))
+            fail(409,'reflection_exists','This note already has a discussion. Reopen it to continue.');
+          seedReflectionGuide(spaces,user);
+          const {record_id,version}=conversation.anchor;
+          // Do not start a save-time check after an explicit invitation. Leave
+          // scheduled checks and the owner's existing plan intact.
+          store.db.prepare('UPDATE proactive_notes SET pending=0 WHERE user_id=? AND record_id=? AND version=? AND pending=1')
+            .run(user,record_id,version);
+        }
         if(Object.hasOwn(input,'context_revision'))contexts.checkRevision(input.context_revision,contexts.state(user,conversation.id).revision);
         if(conversation.anchor||conversation.sources?.length)scope(session,'records:read');
         if(cardVision){
@@ -1525,8 +1584,9 @@ function assembleApplication({
         const signedIn=session.kind==='session';
         const canReadSources=signedIn||session.scopes.includes('records:read');
         const run=useAI?runs.insert(user,{
-          dshClient:{goal:/^\/goal\s+\S/u.test(input.text||'')&&!input.note_research&&!input.writing_draft,timeZone:input.context_timezone,interactive:signedIn&&!agentRoomBinding&&input.dsh_interactive===true},
-          kind:'conversation',agent_id:agent.id,conversation_id:conversation.id,message_id:message.id,accept_while_replying:acceptWhileReplying,chatSequence,
+          dshClient:{goal:/^\/goal\s+\S/u.test(input.text||'')&&!input.note_research&&!input.writing_draft,timeZone:input.context_timezone,interactive:signedIn&&!agentRoomBinding&&input.dsh_interactive===true,
+            schedule:signedIn&&!agentRoomBinding&&request.headers['x-tormie-schedule-cards']==='1'},
+          kind:'conversation',agent_id:agent.id,conversation_id:conversation.id,message_id:message.id,accept_while_replying:acceptWhileReplying,chatSequence,card_reflection:reflection,
           ...(messageOnly?{context_mode:'message_only'}:{}),
           writing_draft:input.writing_draft,
           sources:message.sources,reply_to_message_id:input.reply_to_message_id,reply_space_id:input.reply_space_id,reference_day:referenceDay,
@@ -1575,6 +1635,10 @@ function assembleApplication({
       return json(response,200,{permissions:runs.permissions.list(user)});
     }
     const revokePermission=path.match(/^\/agent-permissions\/([0-9a-f-]+)$/i);
+    if(revokePermission&&method==='PATCH'){
+      sessionOnly(session);
+      return json(response,200,runs.permissions.setMode(user,validateID(revokePermission[1]),await data(request),key(request)));
+    }
     if(revokePermission&&method==='DELETE'){
       sessionOnly(session);
       return json(response,200,runs.permissions.revoke(user,validateID(revokePermission[1])));
@@ -1677,8 +1741,17 @@ function assembleApplication({
         const projected=input?.context_requires_space?{...data,context_requires_space:true}:data;
         return {...change,data:provenanceView(session,projected)};
       });
-      else result.changes=result.changes.map(change=>change.entity==='message'&&change.data?.reply_to_message_id
-        ?{...change,data:provenanceView(session,change.data)}:change);
+      else result.changes=result.changes.map(change=>{
+        const data=change.data;
+        if(change.entity==='message'&&(data?.reply_to_message_id||data?.role==='assistant'))return {...change,data:provenanceView(session,data)};
+        // The trigger can differ from all citations. Let the signed-in client
+        // refresh that note alone without scanning its entire library.
+        if(change.entity==='run'&&data?.delivery==='sent'&&data.task_trigger?.startsWith('proactive.')){
+          const card=store.db.prepare("SELECT record_id FROM conversation_contexts WHERE user_id=? AND conversation_id=? AND kind='card'").get(user,data.conversation_id);
+          if(card)return {...change,data:{...data,proactive_record_id:card.record_id}};
+        }
+        return change;
+      });
       // Redaction never changes the page cursor or hides sequence advancement.
       return json(response,200,result);
     }

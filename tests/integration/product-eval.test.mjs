@@ -424,7 +424,7 @@ test('PRODUCT-14 a caption near the context limit leaves room for the selected p
  assert.equal(upload.status,201);
  const createCard=text=>f.app.store.createRecord(f.owner,{kind:'image',text,assets:[{id:upload.asset.id}]},randomUUID());
  const ask=(record,analyze_card_images)=>f.post('/messages',{text:'Review the evidence of this experiment.',
-  card_context:{record_id:record.id,version:1,force_new_conversation:analyze_card_images},analyze_card_images},
+  card_context:{record_id:record.id,version:1},analyze_card_images},
   {'X-Tormie-Chat-Tools':'0'});
  const anchorEvidence=()=>JSON.parse(input.messages.find(message=>typeof message.content==='string'&&
   message.content.startsWith('Discussion anchor (')).content.split('\n')[1]);
@@ -439,7 +439,8 @@ test('PRODUCT-14 a caption near the context limit leaves room for the selected p
  assert.equal(textOnly.status,201);
  assert.equal((await f.waitForRun(textOnly.run.id)).status,'complete');
  assert.ok(anchorEvidence().quote===record.text,'the complete caption fits when images are absent');
- const sent=await ask(record,true);
+ // Use a second note so the vision budget comparison starts with empty history.
+ const sent=await ask(createCard(record.text),true);
  assert.equal(sent.status,201);
  const run=await f.waitForRun(sent.run.id);
  assert.equal(run.status,'complete',JSON.stringify(run.error));
@@ -1824,4 +1825,67 @@ test('Ask Agent honors narrow tool grants and skips automatic expansion for lite
  const run=await f.waitForRun(sent.run.id);
  assert.equal(run.status,'complete',JSON.stringify(run.error));
  assert.deepEqual(run.tool_requests.map(r=>r.tool),['tormie_notes_search','tormie_notes_read']);
+});
+
+test('interactive web approvals follow an Agent’s searches or one site, preserve each receipt and obey live settings',async t=>{
+ const sent=[];
+ let plan=[];
+ const f=await fixture(t,{configOverrides:{TORMIE_WEB_SEARCH_ENABLED:'true',DEEPSEEK_API_KEY:'synthetic-web-key'},fetchImpl:async(url,init)=>{
+  const body=JSON.parse(init.body);
+  if(String(url).includes('/tools/')){
+   sent.push(body.query||body.url);
+   return Response.json(body.query?{results:[]}:{title:'Synthetic page',content:'Test'});
+  }
+  const n=body.messages.filter(m=>m.role==='tool').length;
+  if(!n)return toolReply('search_tools',{query:'web search fetch'});
+  const step=plan[n-1];
+  if(!step)return say('Synthetic turn complete');
+  return step.startsWith('https://')?toolReply('web_fetch',{url:step}):toolReply('web_search',{queries:[step]});
+ }});
+ const conversation_id=f.app.agents.sharedConversation(f.owner).id;
+ const send=async(...next)=>{
+  plan=next;
+  const msg=await f.post('/messages',{text:'Research the synthetic topic.',conversation_id});
+  return f.waitForRun(msg.run.id);
+ };
+ async function choose(run,permission){
+  const request=run.tool_requests.at(-1);
+  assert.equal(run.status,'awaiting_approval',JSON.stringify(run.error));
+  const decision=await f.post('/runs/'+run.id+'/tools/'+request.id+'/decision',{approved:true,permission});
+  assert.equal(decision.status,200,JSON.stringify(decision.error));
+  return f.waitForRun(run.id);
+ }
+ const task=await send('First topic','Other words');
+ assert.ok(task.tool_requests[0].permission_choices.includes('tool_task'));
+ assert.equal((await choose(task,'tool_task')).status,'complete');
+ assert.deepEqual(sent,['First topic','Other words']);
+ const first=await send('Day one');
+ assert.equal((await choose(first,'tool_always')).status,'complete');
+ const second=await send('Day two');
+ assert.equal(second.status,'complete');
+ assert.equal(second.tool_requests[0].permission,'tool_always');
+ assert.deepEqual(second.tool_requests[0].arguments,{queries:['Day two']});
+ const rules=async()=> (await f.request('/agent-permissions')).permissions;
+ const [rule]=await rules();
+ assert.equal(rule.web_target,'search');
+ assert.ok(!Object.hasOwn(rule,'arguments'));
+ const patch=(rule,mode)=>f.request('/agent-permissions/'+rule.id,{method:'PATCH',body:{mode,revision:rule.revision}});
+ assert.equal((await patch(rule,'never')).status,200);
+ assert.equal((await patch(rule,'always')).status,409);
+ const blocked=await send('Do not send');
+ assert.equal(blocked.tool_requests[0].status,'denied');
+ assert.equal(blocked.tool_requests[0].permission,'never');
+ assert.deepEqual(sent,['First topic','Other words','Day one','Day two']);
+ assert.equal((await patch((await rules())[0],'hour')).status,200);
+ assert.equal((await send('Temporary')).status,'complete');
+ assert.ok(Date.parse((await rules())[0].expires_at)>Date.now());
+ assert.equal((await patch((await rules())[0],'ask')).status,200);
+ const asked=await send('New words');
+ assert.equal(asked.status,'awaiting_approval');
+ await choose(asked,'once');
+ const site=await send('https://example.org/one');
+ assert.equal((await choose(site,'tool_always')).status,'complete');
+ assert.equal((await send('https://example.org/two')).status,'complete');
+ assert.equal((await send('https://other.example.org/two')).status,'awaiting_approval');
+ assert.deepEqual(sent.slice(-2),['https://example.org/one','https://example.org/two']);
 });

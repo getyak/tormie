@@ -44,7 +44,7 @@ export async function libraryRoute(library, request, response, context) {
     sessionOnly(session);
     const settings=await data(request,1024);
     requireLive();
-    if(!settings||Object.keys(settings).some(k=>!['mode','automatic'].includes(k)))fail(400,'invalid_collection','Check preferences.');
+    if(!settings||Object.keys(settings).some(k=>k!=='mode'))fail(400,'invalid_collection','Check preferences.');
     return send(200,library.collections.settings(user,settings));
   }
   if(method==='POST'&&path.startsWith('/library/collections/')){

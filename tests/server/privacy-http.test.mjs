@@ -145,3 +145,20 @@ test('chat consent survives model upgrades but does not change voice or authoriz
  app.config.ai.base_url='https://different-provider.invalid';
  assert.equal(privacy.read(user.id).ai_processing,false);
 });
+
+test('model-only switches cannot overwrite consent or a concurrent model choice',async t=>{
+ const {app,request,user}=await fixture(t);
+ app.config.chat={preferred:'sol',models:[{id:'sol',label:'OpenAI',model:'sol'},{id:'deepseek',label:'DeepSeek',model:'flash'}]};
+ const before=(await request('/privacy')).data;
+ const body={model_only:true,chat_model:'deepseek',previous_chat_model:'sol',
+  disclosure_version:before.disclosure.version,ai_processing:false,voice_transcription:false};
+ const put=patch=>request('/privacy',{method:'PUT',body:{...body,...patch}});
+ assert.equal((await put({voice_transcription:true})).status,409);
+ assert.equal((await put({ai_processing:true})).status,409);
+ assert.equal((await put({disclosure_version:'old'})).status,409);
+ assert.equal(app.store.privacy.chatModel(user.id),'sol');
+ const result=await put({});
+ assert.equal(result.status,200);
+ assert.deepEqual(result.data,{...before,chat_model:'deepseek'});
+ assert.equal((await put({})).status,409);
+});

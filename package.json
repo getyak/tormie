@@ -16,6 +16,9 @@
     "dev": "node scripts/serve.mjs",
     "check": "node scripts/check.mjs",
     "test": "node scripts/test.mjs",
+    "eval:reliability": "node scripts/eval-reliability.mjs",
+    "eval:desktop": "node scripts/eval-desktop-reliability.mjs",
+    "eval:ios": "python3 apps/ios/Tests/reliability_eval.py",
     "eval:harness": "node scripts/eval-harness.mjs",
     "cli": "node scripts/run-rust-cli.mjs",
     "cli:install": "node scripts/install-cli.mjs",
@@ -40,6 +43,7 @@
   "dependencies": {
     "@assistant-ui/react": "0.15.35",
     "@assistant-ui/react-markdown": "0.14.25",
+    "@deepseek-ai/dsh-util-time": "0.3.0-rc.1",
     "@modelcontextprotocol/sdk": "1.32.2",
     "jose": "6.2.14",
     "lucide-react": "1.72.0",

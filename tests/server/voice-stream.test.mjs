@@ -31,8 +31,8 @@ test('streaming upgrades both legacy billing modes to Doubao 2.0 and preserves o
   assert.equal(resource(''), '');
 });
 
-function response(text, flags = 1, compression = 0) {
-  const bytes = Buffer.from(JSON.stringify({ result: { text } }));
+function response(text, flags = 1, compression = 0, extra = {}) {
+  const bytes = Buffer.from(JSON.stringify({ result: { text, ...extra } }));
   const payload = compression ? gzipSync(bytes) : bytes;
   const header = Buffer.from([0x11, 0x90 | flags, 0x10 | compression, 0]);
   const sequence = Buffer.alloc(4); sequence.writeInt32BE(flags === 3 ? -1 : 1);
@@ -46,7 +46,10 @@ test('bilingual requests leave language to Doubao and never include history or o
   const input = JSON.parse(packet.subarray(8).toString());
   assert.equal(input.audio.language, undefined);
   assert.equal(input.request.enable_lid, true);
-  assert.equal(input.request.enable_ddc, false, 'Recognition cannot rewrite disfluencies out of the original words');
+  assert.equal(input.request.enable_nonstream, true);
+  assert.equal(input.request.result_type, 'full');
+  assert.equal(input.request.enable_ddc, true);
+  assert.equal(input.request.show_utterances, true);
   assert.equal(input.request.corpus, undefined);
   assert.deepEqual(input.audio, { format: 'pcm', codec: 'raw', rate: 16000, bits: 16, channel: 1 });
   assert.ok(!packet.includes(Buffer.from('private-owner-id')));
@@ -65,6 +68,12 @@ test('full mixed-language revisions replace earlier text and protocol limits fai
   const error = Buffer.alloc(12); error.set([0x11, 0xf0, 0, 0]); error.writeUInt32BE(45000001, 4);
   assert.throws(() => readLiveResult(error), error => !error.message.includes('45000001'));
   assert.throws(() => readLiveResult(response('x'.repeat(100000), 1, 1)));
+  const utterances = [{ words: Array(3000).fill({ text: 'word', start_time: 20, end_time: 100 }) }];
+  for (const compression of [0,1]) {
+    assert.deepEqual(readLiveResult(response('Final words.', 3, compression, {utterances})),
+      { text:'Final words.', final:true });
+  }
+  assert.throws(() => readLiveResult(response('short',3,1,{padding:'x'.repeat(4*1024*1024)})));
 });
 
 async function fixture(t) {

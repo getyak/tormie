@@ -422,3 +422,36 @@ test('a resumed Sol request reuses a single profile without losing the clock or 
  assert.equal(next.split('SYNTHETIC_PROFILE').length,2);
  assert.match(next,/First synthetic question.*Asia\/Singapore.*Synthetic answer.*Second synthetic question/);
 });
+
+test('native DSH schedule tools use the account broker, without a worker clock',{skip:!(node&&bin&&artifact)},async()=>{
+ const {runDsh}=await import('../../server/dsh-runtime.mjs');
+ const calls=[];
+ const rrule='DTSTART:20991201T090000Z\nRRULE:FREQ=DAILY;COUNT=1';
+ const draft={id:'synthetic-id',title:'Synthetic reminder',prompt:'Check in',rrule,kind:'rrule',scheduledAt:'2099-12-01T09:00:00.000Z',target:{kind:'session',sessionId:'synthetic'},status:'paused'};
+ const steps=[['create',{title:draft.title,prompt:draft.prompt,rrule,target:'this_session'}],['list',{}],['view',{id:draft.id}],['edit',{id:draft.id,action:'update',title:'Changed'}],['create',{title:'Bad',prompt:'Rejected',rrule,target:'new'}]];
+ let index=0;
+ await runDsh({runtime:{node,bin,artifact},model:'deepseek-v4-flash',tools:[],authorize:()=>{},
+  context:[{role:'system',content:'Synthetic test.'},{role:'user',content:'Schedule a check-in.'}],
+  signal:AbortSignal.timeout(30000),maxTokens:512,
+  profile:{schedule:({op,input})=>{
+   calls.push(op);
+   if(input.target?.kind==='new')return {error:{code:'invalid_rule',message:'Use this_session.'}};
+   return {value:op==='list'?{items:[draft],total:1,shown:1,limit:100,offset:0}:draft};
+  }},
+  dispatch:async body=>{
+   assert.deepEqual(body.tools.map(t=>t.name).sort(),['schedule_create','schedule_edit','schedule_list','schedule_view']);
+   const edit=body.tools.find(t=>t.name==='schedule_edit').input_schema.properties;
+   assert.deepEqual(edit.action.enum,['update']);
+   assert.deepEqual(edit.target.enum,['this_session']);
+   assert.equal(edit.active,undefined);
+   if(index===1)assert.match(JSON.stringify(body.messages),/synthetic-id/);
+   if(index===steps.length){
+    assert.match(JSON.stringify(body.messages),/Use this_session/);
+    return anthropic({type:'text',text:'Done'},'end_turn');
+   }
+   const [op,input]=steps[index++];
+   return anthropic({type:'tool_use',id:'call_'+index,name:'schedule_'+op,input},'tool_use');
+  }
+ });
+ assert.deepEqual(calls,steps.map(([op])=>op));
+});
