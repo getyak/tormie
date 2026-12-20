@@ -135,7 +135,7 @@ export function createConversationWorkspace(options) {
   const {lang,t}=presentation(getIdentity());
   const filterLabels={'All':t('chat.all'),'Active':t('chat.active'),'Needs attention':t('chat.attention'),'Archived':t('chat.archived')};
   let directoryScope='chat';
-  let panelOpener=null,panelRequest=0,discussionSource=null;
+  let panelOpener=null,panelRequest=0,discussionSource=null,discussionWorkSerial=0;
   let serial=0,listSerial=0,chat=null,chatReady=false,disposed=false,target=null,context=null,selection={},search='',filter='All',cursor=null,directoryTouched=false;
   const live=token=>!disposed && token===serial && identityKey(workspaceIdentity(getIdentity()))===ownerKey;
   const assertLive=token=>{if(!live(token))throw new Error('This conversation changed. Open it again.');};
@@ -1253,7 +1253,7 @@ export function createConversationWorkspace(options) {
   }
   function toolbar(){
     headerTools.querySelector('[data-context-action]')?.remove();
-    for(const node of tools.querySelectorAll('[data-context-action],[data-configuration-warning]'))node.remove();
+    for(const node of tools.querySelectorAll('[data-context-action],[data-configuration-warning],[data-draft-recovery]'))node.remove();
     if(!managed)return;
     const group=element('div');group.dataset.contextAction='';
     if(cardPane)headerTools.append(group);
@@ -1284,6 +1284,13 @@ export function createConversationWorkspace(options) {
     if(!cardPane&&!target.researchHistory)group.append(contextButton);
     if(!target.researchHistory && !target.researchScope && context?.configuration_changed && (context.anchor || target.kind==='topic')){
       const warning=element('div');warning.dataset.configurationWarning='';warning.append(element('span','Assistant settings changed'),button('Use updated settings',()=>context.anchor?open({card:context.anchor,agentID:selection.agentID,updated:true}):startUpdatedTopic()));tools.append(warning);
+    }
+    if(target?.draftRecovery){
+      const recovery=target.draftRecovery;
+      const notice=element('div');notice.dataset.draftRecovery='';
+      notice.append(element('span','An unsent draft from version '+recovery.version+' is kept on this device.'),
+        button('Open version '+recovery.version+' draft',()=>open({card:{record_id:recovery.record_id,version:recovery.version,...(recovery.coordinate?{coordinate:recovery.coordinate}:{})},agentID:recovery.agentID})));
+      tools.append(notice);
     }
     const canArchive=target?.conversationID&&target.kind&&!['daily','primary'].includes(target.kind);
     if(!cardPane&&!chatPage&&!canArchive)return;
@@ -1354,15 +1361,37 @@ export function createConversationWorkspace(options) {
   async function provisionalScope(ref,updated,configurationKey){
     return 'card:'+await digest(JSON.stringify([exact(ref),!!updated,configurationKey]));
   }
-  async function hasLocalDraft(agentID,scope,token){
+  async function hasLocalDraft(agentID,scope,token,storage=drafts){
     const suffix=agentID+':'+scope;
-    const local=await drafts.read('account-conversation:'+suffix);assertLive(token);
+    const local=await storage.read('account-conversation:'+suffix);assertLive(token);
     if(local?.text || local?.references?.length || local?.reply)return true;
-    const media=await drafts.read('account-conversation-media:'+suffix);assertLive(token);
+    const media=await storage.read('account-conversation-media:'+suffix);assertLive(token);
     if (media?.attachments?.length) return true;
-    const noteDraft = options.capabilities?.note_edit_proposals === true && await readNoteUpdateDraft(drafts, suffix);
+    const noteDraft = options.capabilities?.note_edit_proposals === true && await readNoteUpdateDraft(storage, suffix);
     assertLive(token);
     return !!noteDraft;
+  }
+  async function earlierProvisionalDraft(ref,updated,configurationKey,agentID,token){
+    if(ref.version<=1)return null;
+    // Mac reads reserve retention leases even for missing keys. Probe only saved drafts.
+    const keys=new Set(await drafts.keys('account-'));
+    assertLive(token);
+    if(![...keys].some(key=>key.startsWith('account-conversation:'+agentID+':card:')||
+      key.startsWith('account-conversation-media:'+agentID+':card:')||
+      key.startsWith('account-note-update:'+agentID+':card:')))return null;
+    const saved={
+      keys:prefix=>[...keys].filter(key=>key.startsWith(prefix)),
+      read:(key,options)=>keys.has(key)?drafts.read(key,options):null
+    };
+    const coordinates=[...new Set([ref.coordinate,'original_text','derived_transcript'].filter(Boolean))];
+    for(let version=Number(ref.version)-1;version>=1;version--){
+      for(const coordinate of coordinates){
+        const scope=await provisionalScope({record_id:ref.record_id,version,coordinate},updated,configurationKey);
+        assertLive(token);
+        if(await hasLocalDraft(agentID,scope,token,saved))return {record_id:ref.record_id,version,coordinate,agentID};
+      }
+    }
+    return null;
   }
   async function open(detailOptions={}) {
     const token=++serial;
@@ -1505,7 +1534,9 @@ export function createConversationWorkspace(options) {
       if(focused)ref.require_version_choice=true;
       const scope=conversation?'id:'+conversation.id:await provisionalScope(ref,value.updated,result.latest_configuration_key);
       assertLive(token);
-      target={cardContext:ref,draftAgentID:agentID,activateSettings:!!value.updated && !!conversation,draftScope:scope,title:conversation?.title||'Discuss note',kind:'card'};
+      const draftRecovery=conversation?null:await earlierProvisionalDraft(ref,value.updated,result.latest_configuration_key,agentID,token);
+      assertLive(token);
+      target={cardContext:ref,draftAgentID:agentID,activateSettings:!!value.updated && !!conversation,draftScope:scope,title:conversation?.title||'Discuss note',kind:'card',...(draftRecovery?{draftRecovery}:{})};
     }else if(value.conversationID){
       if(!managed){status.textContent='This discussion requires an updated service.';return;}
       const params=new URLSearchParams({conversation_id:value.conversationID,limit:'1'});
@@ -1617,11 +1648,21 @@ export function createConversationWorkspace(options) {
         }else tools.append(source);
         if(original.current.version!==ref.version)tools.append(element('span','Based on an earlier version'),button('Discuss latest',()=>open({card:{record_id:ref.record_id,version:original.current.version,coordinate:original.current.coordinate},agentID})));
         if(!macDiscussion){
-          try{
-            const work=await discussionWork(ref,agentID,conversation?.id,token);
-            for(const row of work)
-              tools.append(button((row.kind==='feedback'?'Note feedback':'Discussion reply')+' · '+row.status,()=>workView(row)));
-          }catch(error){assertLive(token);status.textContent=error.message;}
+          let workError='';
+          const loadWork=()=>{
+            const workToken=++discussionWorkSerial;
+            tools.querySelectorAll('[data-discussion-work-retry]').forEach(node=>node.remove());
+            discussionWork(ref,agentID,conversation?.id,token).then(work=>{
+              if(!live(token)||workToken!==discussionWorkSerial)return;
+              if(workError&&status.textContent===workError){status.textContent='';workError='';}
+              for(const row of work)tools.append(button((row.kind==='feedback'?'Note feedback':'Discussion reply')+' · '+row.status,()=>workView(row)));
+            }).catch(error=>{
+              if(!live(token)||workToken!==discussionWorkSerial)return;
+              workError=error.message;status.textContent=error.message;
+              const retry=button('Try again',loadWork);retry.dataset.discussionWorkRetry='';tools.append(retry);
+            });
+          };
+          loadWork();
         }
       }
     }
@@ -1635,6 +1676,7 @@ export function createConversationWorkspace(options) {
         return;
       }
       target.kind='card';target.archived=!!row.archived_at;
+      delete target.draftRecovery;
       if(focused)drafts.save('conversation-draft-scope:'+row.id,{scope:target.draftScope,agentID:target.draftAgentID})
         .catch(error=>{if(live(token))status.textContent=error.message;});
       context={...context,anchor:target.cardContext,revision:target.revision,sources:context?.sources||[],excluded_conversations:context?.excluded_conversations||[]};

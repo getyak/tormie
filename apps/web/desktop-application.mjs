@@ -679,13 +679,15 @@ function mountDesktopApplication({root,host,sidebarPreferences}){
  quickHeading?.querySelector('[data-expand-quick-note]')?.addEventListener('click',()=>void expandQuickNote().catch(report),eventOptions);
  function leaveChatNotesSearch(restoreFocus=false){
   if(!chatNotesSearch)return false;
-  const {dialog,opener,reader}=chatNotesSearch;
+  const {dialog,opener,reader,coveredNotes}=chatNotesSearch;
   chatNotesSearch=undefined;
   const localActions=root.querySelector('[data-local-notes-actions]');if(localActions)localActions.hidden=true;
   reader?.retire();
   delete dialog.dataset.desktopNotesSearch;
   dialog.inert=false;
   renderPage();
+  if(coveredNotes&&dialog.isConnected&&dialog.matches('dialog.card-discussion-pane[data-workspace-kind="conversation"]')&&dialog.closest('[data-card-discussion-layout="drawer"]'))
+   notesPane.inert=true;
   if(restoreFocus&&current()){
    const target=opener?.isConnected?opener:dialog.querySelector('textarea[name="message"],#reply')||dialog.querySelector('[data-workspace-close]');
    target?.focus({preventScroll:true});
@@ -701,7 +703,7 @@ function mountDesktopApplication({root,host,sidebarPreferences}){
   if(!current()||shortcutCompositionTarget===target||!(target instanceof Element))return false;
   const dialog=target.closest('dialog,[role=dialog]');
   const chatPage=workspacePage==='conversation'&&dialog?.matches('.web-conversations-page[data-workspace-navigation="host"]');
-  const notesDiscussion=mac&&dialog?.matches('dialog.card-discussion-pane[open][data-workspace-kind="conversation"][data-workspace-navigation="host"]');
+  const notesDiscussion=dialog?.matches('dialog.card-discussion-pane[open][data-workspace-kind="conversation"][data-workspace-navigation="host"]');
   return (root.contains(target)||target===document.body||chatPage||notesDiscussion)&&(!dialog||chatPage||notesDiscussion)&&
    !target.closest('[role=menu]')&&!document.querySelector('dialog:modal');
  }
@@ -710,17 +712,21 @@ function mountDesktopApplication({root,host,sidebarPreferences}){
   if(shortcut&&!canFocusNotesSearch(opener))return;
   if(quickNote)await expandQuickNote();
   if(!current())return;
-  if(mac){closeMore();layout.dismiss();}
+  closeMore();layout.dismiss();
   if(page==='local-pane'&&host.onLocalSearch?.())return;
-  if(mac&&notesPane.hidden&&(workspacePage==='conversation'||page==='local-pane'&&localPane?.querySelector('.agent-chat'))){
-   const dialog=page==='local-pane'?localPane:document.querySelector('dialog.web-conversations-page[data-workspace-navigation="host"][open]');
-   if(dialog){
-    chatNotesSearch={dialog,opener:dialog.contains(opener)?opener:null};
-    dialog.dataset.desktopNotesSearch='';
-    dialog.inert=true;
-    const localActions=root.querySelector('[data-local-notes-actions]');if(localActions)localActions.hidden=dialog!==localPane;
-    renderPage();
-   }
+  const activeDialog=opener instanceof Element?opener.closest('dialog[data-workspace-navigation="host"][open]'):null;
+  let overlay=null;
+  if(page==='local-pane'&&notesPane.hidden&&localPane?.querySelector('.agent-chat'))overlay=localPane;
+  else if(notesPane.hidden&&(workspacePage==='conversation'||activeDialog?.matches('dialog.web-conversations-page[data-workspace-kind="conversation"]')))
+   overlay=activeDialog?.matches('dialog.web-conversations-page')?activeDialog:document.querySelector('dialog.web-conversations-page[data-workspace-navigation="host"][open]');
+  else if(notesPane.inert&&activeDialog?.matches('dialog.card-discussion-pane[data-workspace-kind="conversation"]'))overlay=activeDialog;
+  if(overlay){
+   chatNotesSearch={dialog:overlay,opener:overlay.contains(opener)?opener:null,coveredNotes:notesPane.inert};
+   overlay.dataset.desktopNotesSearch='';
+   overlay.inert=true;
+   if(notesPane.inert)notesPane.inert=false;
+   const localActions=root.querySelector('[data-local-notes-actions]');if(localActions)localActions.hidden=overlay!==localPane;
+   renderPage();
   }
   if(notesPane.hidden)await navigate('notes');
   if(current()&&!notesPane.hidden)notes.focusSearch(opener);

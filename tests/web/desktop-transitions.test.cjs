@@ -222,6 +222,13 @@ for(const engine of [chromium,webkit]){
   assert.equal(await scope.isVisible(),true);
   assert.equal(await scope.innerText(),activeTag);
   assert.equal(await feed.evaluate(node=>node.scrollTop),scroll);
+  assert.equal(await sidebar.getAttribute('aria-current'),'page');
+  assert.equal(await dialog.evaluate(node=>node.inert&&node.hasAttribute('data-desktop-notes-search')),true);
+  await search.press('Escape');
+  await page.waitForFunction(()=>document.activeElement?.matches('.conversation-composer textarea'));
+  assert.equal(await draft.inputValue(),'Synthetic unsent draft 中文');
+  await page.locator('#sidebar-nav-records').click();
+  await dialog.waitFor({state:'hidden'});
   assert.equal(await page.locator('#sidebar-nav-records').getAttribute('aria-current'),'page');
   await sidebar.click();
   await dialog.getByRole('heading',{name:'With Tormie',exact:true}).waitFor();
@@ -233,7 +240,7 @@ for(const engine of [chromium,webkit]){
   assert.deepEqual(writes,[]);
  });
 
- test(`${engine.name()}: Notes shortcut leaves the existing note discussion draft focused`,async t=>{
+ test(`${engine.name()}: Notes search returns focus to the existing note discussion draft on Escape`,async t=>{
   const f=await fixture(t,engine);await f.ready();const {page}=f;
   await page.locator('[data-capture-rest]').click();
   const capture=page.getByRole('textbox',{name:'New record',exact:true});
@@ -244,6 +251,10 @@ for(const engine of [chromium,webkit]){
   const discussion=page.getByRole('dialog',{name:'Note discussion',exact:true});
   const draft=discussion.locator('.conversation-composer textarea');await draft.waitFor();
   await draft.fill('Synthetic unsent discussion draft.');await draft.press('Meta+k');
+  const search=page.getByRole('searchbox',{name:'Search Notes',exact:true});
+  await page.waitForFunction(()=>document.activeElement?.getAttribute('aria-label')==='Search Notes');
+  await search.press('Escape');
+  await page.waitForFunction(()=>document.activeElement?.matches('.conversation-composer textarea'));
   assert.equal(await draft.evaluate(node=>node===document.activeElement),true);
   assert.equal(await draft.inputValue(),'Synthetic unsent discussion draft.');
   assert.equal(await page.getByRole('searchbox',{name:'Search Notes',exact:true}).evaluate(node=>node===document.activeElement),false);
@@ -345,6 +356,7 @@ for(const engine of [chromium,webkit]){
   await page.evaluate(async()=>{await window.workspace.open('agent');});
   const inspector=page.locator('[data-agent-inspector]');
   const name=inspector.getByRole('textbox',{name:'Name',exact:true});
+  await inspector.locator('[data-profile-disclosure=profile] > summary').click();
   await name.waitFor();
   await page.evaluate(async()=>{
    const {WorkspaceDrafts}=await import('/workspace-drafts.mjs');
@@ -364,6 +376,7 @@ for(const engine of [chromium,webkit]){
    await reopened;
   });
   assert.equal(await inspector.count(),1);
+  await inspector.locator('[data-profile-disclosure=profile] > summary').click();
   assert.equal(await name.inputValue(),'Synthetic retained Agent name');
   await page.evaluate(()=>window.workspace.retire());
  });
