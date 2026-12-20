@@ -231,6 +231,18 @@ def prepare(root, revision, phase, *, product04=False):
             text = text.replace('TapGesture(count: 2).onEnded { onEdit() }', 'TapGesture(count: 2).onEnded { QAMetrics.mark("double-tap"); onEdit() }')
             text = text.replace('exclusively(before: TapGesture(count: 1).onEnded {', 'exclusively(before: TapGesture(count: 1).onEnded {\n          QAMetrics.mark("single-tap");')
         if name == 'LiveWorkspace.swift':
+            # QA offline-recorder launches use the in-app VoiceCapture module.
+            # The generated QA bundle has no capture App Group, so the system
+            # recording coordinator would fail before the stand-in microphone.
+            text = text.replace(
+                '  private func openRecorder(destination: SystemRecordingDestination = .notes) {',
+                '''  private func openRecorder(destination: SystemRecordingDestination = .notes) {
+    if QAMetrics.offlineVoiceStandIn {
+      guard !voiceActive else { return }
+      voiceNotice = nil; voiceLocked = false
+      voiceStartTask = Task { await voiceCapture.start() }
+      return
+    }''', 1)
             text = text.replace('var readingWidth = false', 'var readingWidth = false\n  var qaBubbleSample = ""', 1)
             text = text.replace('ChatMessageSurface(fromUser: false, readingWidth: readingWidth) {', '''let qaBubbleSample = text == "SYNTHETIC quick reply." ? "short"
       : text.hasPrefix("SYNTHETIC architecture answer.") ? "reading" : ""
