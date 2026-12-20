@@ -1,3 +1,5 @@
+import { translator } from './interface-language.mjs';
+import { webArguments } from './saved-permissions.mjs';
 import { icon } from './desktop-icons.mjs';
 import { agentNoteCard, mountNoteReview, validNote } from './agent-note-card.mjs';
 import { collectInspectedSources } from './insight-sources.mjs';
@@ -96,6 +98,24 @@ function activityGroups(items) {
 }
 
 function groupSummary(steps, run, t) {
+  if(run.card_reflection && t && steps.every(({step})=>['complete','active'].includes(step.state))){
+    const live=run.status==='running' && !run.partial_text && !run.progressPaused;
+    for(const {item,step} of steps){
+      const library=item.connection_id==='tormie-library' && item.tool==='tormie_library_recall';
+      const key=library?'library':step.notes && ({tormie_notes_related:'related',tormie_notes_read:'read'})[item.tool];
+      if(!key || item.evidence_withheld || step.state!=='complete')continue;
+      const results=library?item.result?.evidence:key==='read'?collectInspectedSources([], [item]):item.result?.items;
+      if(!Array.isArray(results))continue;
+      const refs=library?results.map(row=>row.source):key==='read'?results:
+        results.map(row=>({...row.ref,quote:row.preview}));
+      step.sources=collectInspectedSources(refs);
+      step.title=t('reflection.'+key);
+      step.caption=String(new Set(step.sources.map(ref=>ref.record_id)).size);
+      step.hint=key==='related' ? [...new Set(results.flatMap(row=>row.matched_terms||[]))].join(' · ') : '';
+    }
+    return {state:live?'active':'complete',title:t(live?'reflection.working':'reflection.trace'),symbol:'insight',
+      caption:String(steps.length),reflection:true};
+  }
   const progress=run.research_progress;
   if(progress && t && steps.every(({step})=>['complete','active'].includes(step.state))){
     const active=run.status==='running'&&!run.partial_text&&!run.progressPaused;
@@ -146,6 +166,40 @@ function reviewArguments(args, pending) {
   ).join('') + '<span class="chat-trace-chevron">' + icon('right', 13) + '</span></summary>';
 }
 
+function trustedWeb(item) {
+  return item.connection_id === 'tormie-web' && item.service === 'DeepSeek web' && webArguments(item);
+}
+function webScope(item) {
+  if (!item.permission_choices?.includes('tool_task') || !item.permission_choices.includes('tool_always')) return false;
+  const review = trustedWeb(item);
+  if (!review) return false;
+  if (review.search) return item.permission_target === 'search';
+  try { return new URL(review.values[0]).origin === item.permission_target; }
+  catch { return false; }
+}
+function webApproval(item, review, t, actions, error, raw, agent) {
+  const {values,search}=review;
+  const repeat=actions && item.permission_choices?.some(scope=>scope==='task'||scope==='always');
+  const scope=webScope(item)
+    ? t(search?'approval.searchScope':'approval.siteScope',{agent:agent||'Tormie',site:item.permission_target})
+    : t(search?'approval.sameSearch':'approval.samePage');
+  return `<header class="chat-trace-heading web-approval" data-state="approval" aria-label="Approval needed">
+    <span class="chat-trace-icon">${icon('shield',17)}</span>
+    <strong>${t(search?'approval.search':'approval.fetch')}</strong>
+  </header><div class="chat-trace-body web-review">
+    <ul>${values.map(value=>`<li>${icon(search?'search':'link',14)}<bdi>${esc(value)}</bdi></li>`).join('')}</ul>
+    <div class="web-review-meta">
+      ${repeat?`<span>${esc(scope)}</span>`:''}
+      <details class="chat-tool-arguments">
+        <summary>${t('approval.details')}${icon('right',12)}</summary>
+        <p>${esc(item.service)} · ${esc(item.tool)}</p>
+        <pre tabindex="0">${esc(raw)}</pre>
+      </details>
+    </div>
+    ${actions}${error}
+  </div>`;
+}
+
 function toolTrace(item, { pending, argumentsMarkup, actions, sources, error, step }) {
   const { state, title, caption } = step;
   if (pending) return '<header class="chat-trace-heading" data-state="approval" aria-label="Approval needed">' +
@@ -168,6 +222,7 @@ function toolTrace(item, { pending, argumentsMarkup, actions, sources, error, st
 // External events are separate from messages and record sources. No secrets or
 // draft data are added to a decision; the service retains the frozen arguments.
 export function createChatTools({ root, translate, request, isCurrent, onRun = () => {}, getDecisionKey, getRetainedNote, getRetainedScope, onOriginal, onChange, compactNoteReads = false, inlineActivity = false, readOnly = false }) {
+  const t = translate || translator('en');
   const noteActivity = root.ownerDocument.createElement('details');
   noteActivity.className = 'chat-note-activity';
   const noteSummary = root.ownerDocument.createElement('summary');
@@ -185,10 +240,10 @@ export function createChatTools({ root, translate, request, isCurrent, onRun = (
     const retained = scopes.get(id) || getRetainedScope?.(run, item);
     const disabled = busy.has(id) || !valid || (retained && scope !== retained);
     const once = scope === 'once';
-    const label = once ? note ? 'Save note' : mail ? 'Send email' : 'Allow once'
-      : scope === 'task' ? 'Allow for task' : 'Always allow';
-    const hint = once ? '' : note ? 'Save this note and allow this agent to create future notes'
-      : scope === 'task' ? 'Allow the same arguments for this task' : 'Always allow this agent to use these exact arguments';
+    const label = once ? note ? 'Save note' : mail ? 'Send email' : t('approval.once')
+      : scope.endsWith('task') ? t('approval.task') : t('approval.always');
+    const hint = once || scope.startsWith('tool_') ? '' : note ? 'Save this note and allow this agent to create future notes'
+      : t(scope === 'task' ? 'approval.taskHint' : 'approval.alwaysHint');
     return `<button type="button" data-decision="allow" data-scope="${scope}" class="${once ? 'solid-button' : 'quiet-button'}"
       ${note && once ? 'data-note-save' : ''} ${hint ? `title="${hint}" aria-description="${hint}"` : ''}
       ${disabled ? 'disabled' : ''} ${retained && retained !== scope ? 'data-locked' : ''}>${label}</button>`;
@@ -196,17 +251,19 @@ export function createChatTools({ root, translate, request, isCurrent, onRun = (
   function reviewActions(run, item, id, { preview, valid = true, locked = false } = {}) {
     const note = noteReview(item), mail = item.tool === 'gmail_send_message';
     const help = mail ? '<p>Send this exact email once. Changing its content requires a new review.</p>'
-      : inlineActivity || note ? '' : `<p>Allow ${esc(run.agent_name || 'this agent')} to run this action on ${esc(item.service)}?</p>`;
+      : inlineActivity || note || trustedWeb(item) ? '' : `<p>Allow ${esc(run.agent_name || 'this agent')} to run this action on ${esc(item.service)}?</p>`;
     if (note) return `<div class="chat-tool-actions">
       ${allowButton(run,item,id,'always',valid)}
       <button type="button" class="quiet-button" data-decision="decline" data-note-cancel
         ${busy.has(id) || locked ? 'disabled' : ''}>Cancel</button>
       ${allowButton(run,item,id,'once',valid)}</div>`;
+    const wide = webScope(item);
     return `${help}<div class="chat-tool-actions">
       ${mail && !preview ? '' : allowButton(run,item,id,'once',valid)}
-      ${allowButton(run,item,id,'always',valid)}
+      ${allowButton(run,item,id,wide?'tool_task':'task',valid)}
+      ${allowButton(run,item,id,wide?'tool_always':'always',valid)}
       <button type="button" class="quiet-button" data-decision="decline"
-        ${busy.has(id) ? 'disabled' : ''}>${mail ? 'Cancel send' : 'Decline'}</button></div>`;
+        ${busy.has(id) ? 'disabled' : ''}>${mail ? 'Cancel send' : t('approval.decline')}</button></div>`;
   }
   function bindDecisions(card, id) {
     for (const button of card.querySelectorAll('[data-decision]')) {
@@ -229,7 +286,7 @@ export function createChatTools({ root, translate, request, isCurrent, onRun = (
     }else if(approved&&mail&&preview)confirmation={type:'email_send',review_digest:item.review_digest};
     const retained = scopes.get(id) || getRetainedScope?.(run,item);
     if (approved && retained && scope !== retained) return;
-    if (approved && scope !== 'once' && (mail || !['task','always'].includes(scope) || !item.permission_choices?.includes(scope))) return;
+    if (approved && scope !== 'once' && (mail || !(webScope(item) ? ['tool_task','tool_always'] : ['task','always']).includes(scope) || !item.permission_choices?.includes(scope))) return;
     if (approved && note) submittedNotes.set(id, confirmation.text);
     if (approved) scopes.set(id,scope);
     const permission=approved && scope!=='once' ? scope : undefined;
@@ -291,7 +348,7 @@ export function createChatTools({ root, translate, request, isCurrent, onRun = (
       const groups = new Map([...section.querySelectorAll('[data-tool-group]')].map(node => [node.dataset.toolGroup, node]));
       for (const { steps } of activityGroups(items)) {
         const summary = groupSummary(steps, run, translate);
-        if (steps.length === 1 && !summary.research) {
+        if (steps.length === 1 && !summary.research && !summary.reflection) {
           yield { item: steps[0].item, step: summary, container: section };
           continue;
         }
@@ -304,10 +361,12 @@ export function createChatTools({ root, translate, request, isCurrent, onRun = (
           const heading = root.ownerDocument.createElement('summary');
           heading.className = 'chat-trace-heading';
           container.append(heading);
-          container.open = steps.some(({ item }) => cards.get(run.id + ':' + item.id)?.querySelector('.chat-trace-disclosure[open]'));
+          container.open = (summary.reflection && summary.state==='active') || steps.some(({ item }) => cards.get(run.id + ':' + item.id)?.querySelector('.chat-trace-disclosure[open]'));
         }
         groups.delete(key);
         container.toggleAttribute('data-note-research',!!summary.research);
+        container.toggleAttribute('data-reflection',!!summary.reflection);
+        if(summary.reflection && container.dataset.state==='active' && summary.state==='complete' && !container.querySelector('details[open]'))container.open=false;
         const heading = traceHeading(summary);
         if (container._heading !== heading) {
           container.firstElementChild.innerHTML = heading;
@@ -322,9 +381,15 @@ export function createChatTools({ root, translate, request, isCurrent, onRun = (
       for (const group of groups.values()) group.remove();
     }
     for (const run of runs.values()) for (const { item, step, container } of stepsFor(run)) {
-      const id = run.id + ':' + item.id; ids.add(id);const sources=resultSources(item.result);
+      const id = run.id + ':' + item.id; ids.add(id);const sources=step?.sources??resultSources(item.result);
       const mail=item.tool==='gmail_send_message',preview=mail&&/^[a-f0-9]{64}$/.test(item.review_digest)?emailReview(item.review):null,pending=['pending','awaiting_approval'].includes(item.status);
-      const useTrace = inlineActivity || imageRead(item);
+      const web = pending && trustedWeb(item);
+      const useTrace = inlineActivity || imageRead(item) || !!web;
+      if (step && trustedWeb(item)) {
+        if (step.state === 'denied' && item.permission === 'never') step.caption = t('approval.blocked');
+        if (step.state === 'complete' && item.permission === 'tool_always') step.caption = t('approval.saved');
+        if (step.state === 'complete' && item.permission === 'tool_task') step.caption = t('approval.forTask');
+      }
       const quietRead = !useTrace && compactNoteReads && item.connection_id === 'tormie_cards' && item.status === 'complete' &&
         ['tormie_notes_search', 'tormie_notes_read'].includes(item.tool) && item.result !== undefined &&
         !item.error && !item.result?.error && !item.result?.isError && !errors.has(id);
@@ -378,25 +443,35 @@ export function createChatTools({ root, translate, request, isCurrent, onRun = (
         };
         continue;
       }
-      const fields = useTrace && !mail ? reviewArguments(item.arguments, pending) : '';
-      const argumentsMarkup = mail ? (preview || '<p class="inline-error">The email preview is unavailable. Refresh this request before sending.</p>')
+      const raw = mail ? '' : JSON.stringify(item.arguments, null, 2);
+      const fields = !web && useTrace && !mail && !step?.sources ? reviewArguments(item.arguments, pending) : '';
+      const argumentsMarkup = web ? '' : mail ? (preview || '<p class="inline-error">The email preview is unavailable. Refresh this request before sending.</p>')
         : `<details class="chat-tool-arguments" ${pending && !fields ? 'open' : ''}>
           ${fields || (useTrace ? '<summary>Exact arguments</summary>' : '<summary>Arguments</summary>')}
           ${useTrace ? `<p class="chat-trace-service">${esc(item.service)} · ${esc(item.tool)}</p>` : ''}
-          <pre${useTrace ? ' tabindex="0"' : ''}>${esc(JSON.stringify(item.arguments, null, 2))}</pre>
-          ${pending && !readOnly ? allowButton(run,item,id,'task') : ''}</details>`;
+          <pre${useTrace ? ' tabindex="0"' : ''}>${esc(raw)}</pre>
+          </details>`;
       const resultMarkup = useTrace || item.result === undefined ? '' : `<details${quietRead ? '' : ' open'} class="chat-tool-result"><summary>Result from ${esc(item.service)}</summary><pre>${esc(JSON.stringify(item.result, null, 2))}</pre></details>`;
       const actions = pending && !readOnly ? reviewActions(run,item,id,{preview}) : '';
-      const sourceMarkup = onOriginal&&sources.length?`<div class="chat-tool-sources" aria-label="Tool result sources">${sources.map((source,index)=>`<button type="button" class="quiet-button" data-tool-source="${index}">Inspect source · version ${source.version}</button>`).join('')}</div>`:'';
+      const sourceMarkup = onOriginal&&sources.length?`<div class="chat-tool-sources" aria-label="Tool result sources">${sources.map((source,index)=>{
+        const excerpt=step?.sources && source.quote?.trim().replace(/\s+/g,' ');
+        const label=excerpt ? esc([...excerpt].slice(0,70).join(''))+' · v'+source.version : 'Inspect source · version '+source.version;
+        return `<button type="button" class="quiet-button" data-tool-source="${index}">${label}</button>`;
+      }).join('')}</div>`:'';
       const error = (item.error ? `<p class="inline-error">${esc(typeof item.error === 'string' ? item.error : item.error.message || 'The service could not confirm this tool result.')}</p>` : '') +
         (errors.has(id) ? `<p class="inline-error" role="alert">${esc(errors.get(id))}</p>` : '');
-      const markup = useTrace ? toolTrace(item, { pending, step: step || describeTool(item), argumentsMarkup, actions, sources: sourceMarkup, error }) :
+      const markup = web ? webApproval(item,web,t,actions,error,raw,run.agent_name) : useTrace ? toolTrace(item, { pending, step: step || describeTool(item), argumentsMarkup, actions, sources: sourceMarkup, error }) :
         `<p class="chat-tool-eyebrow">Connected service · ${esc(item.service)}</p><h3>${esc(mail?'Review email':item.tool)}</h3><p class="chat-tool-state" role="status">${esc(item.waiting_for_mac?'Approved · Waiting for Mac':labels[item.status] || 'Status unavailable')}</p>${argumentsMarkup}${actions}${resultMarkup}${sourceMarkup}${error}`;
       if (card._markup === markup && card._reviewDigest === item.review_digest) continue;
       changed = true;
       card._reviewDigest = item.review_digest;
-      const opened = !pending && card.querySelector('[data-state="approval"]')
-        ? false : card.querySelector('.chat-tool-arguments')?.open;
+      // A changed payload needs its own disclosure default. In particular, a
+      // previously folded preview must never hide a new, unrecognized field.
+      const priorArgs = card.querySelector('.chat-tool-arguments');
+      const opened = !pending && card.querySelector('[data-state="approval"]') ? false
+        : pending && (priorArgs?.querySelector('pre')?.textContent !== raw ||
+            Boolean(card.querySelector('.web-approval')) !== Boolean(web))
+          ? undefined : priorArgs?.open;
       const traceOpen = card.querySelector('.chat-trace-disclosure')?.open;
       const summaryControls = ['.chat-trace-disclosure>summary','.chat-tool-arguments>summary','.chat-tool-result>summary'];
       const active = root.ownerDocument.activeElement;

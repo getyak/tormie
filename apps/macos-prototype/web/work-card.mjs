@@ -27,6 +27,11 @@ export function sourceSnapshot(thread, record) {
 
 export function workSources(run,thread,record) {
   if(run.delegation)return (run.delegation.sources || []).map(ref=>({version:ref.version,text:ref.quote,label:'Selected excerpt',recordId:ref.record_id}));
+  if(run.recordVersion && run.recordVersion!==thread.recordVersion){
+    const anchor=thread.priorAnchors?.[run.recordVersion];
+    if(!anchor)return [];
+    thread={...thread,...anchor};
+  }
   return [{version:thread.recordVersion,text:sourceSnapshot(thread,record),label:thread.sourceLayer==='derived_transcript'?'Derived transcript':thread.sourceLayer==='original_text'?'Original note':'Source text',recordId:thread.recordId}];
 }
 
@@ -41,7 +46,7 @@ export function workCard({run, thread, author, record, text, preview, discussing
   const step = active(run) ? run.activity?.at(-1)?.label : null;
   const header = `<button id="record-work-${id}" class="record-feedback" data-action="show-discussion" data-id="${esc(record.id)}" data-thread="${esc(thread.id)}" aria-label="Open ${esc(author?.name || 'Agent')} reply">
       <span class="feedback-meta">${workIdentity(author,run)}${icon('right',14)}</span>
-      ${thread.recordVersion !== record.version ? `<span class="work-source-version">Based on version ${esc(thread.recordVersion)}</span>` : ''}
+      ${(run.recordVersion??thread.recordVersion) !== record.version ? `<span class="work-source-version">Based on version ${esc(run.recordVersion??thread.recordVersion)}</span>` : ''}
       ${!discussing && (step || preview) ? `<span class="feedback-preview">${esc(step || preview)}</span>` : ''}
     </button>`;
   // The inspector already owns the evidence, tool decisions and result for this thread.

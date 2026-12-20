@@ -94,6 +94,11 @@ export function replySources(message, run, links = []) {
  * thread. A later run cannot retroactively authorize an older reply's links. */
 export function collectInsightSources({ thread, run, runs = [] } = {}) {
   if (!thread || !run || run.threadId !== thread.id) return [];
+  if(run.recordVersion && run.recordVersion!==thread.recordVersion){
+    const anchor=thread.priorAnchors?.[run.recordVersion];
+    if(!anchor)return [];
+    thread={...thread,...anchor};
+  }
   const frozen = !thread.direct && typeof thread.originalText === 'string' && ['original_text', 'derived_transcript'].includes(thread.sourceLayer)
     ? [{ record_id: thread.recordId, version: thread.recordVersion, coordinate: thread.sourceLayer, quote: thread.originalText, ...(thread.sourceHash ? { source_hash: thread.sourceHash } : {}), ...(thread.capturedAt ? { captured_at: thread.capturedAt } : {}) }]
     : [];

@@ -366,7 +366,6 @@ export function mountMacKeyboard({request,getHost,getDesktop,flushCaptures,onErr
   }
   updateCaps();
   if(action==='voice'&&!capture.hasOriginal()){
-   await new Promise(resolve=>requestAnimationFrame(resolve));
    if(currentCapture===session&&dialog.open){
     await capture.startVoice();
     if(currentCapture===session)dialog.querySelector('[data-focus-key="finish-recording"]')?.focus();
@@ -411,6 +410,8 @@ export function mountMacKeyboard({request,getHost,getDesktop,flushCaptures,onErr
    // consume the key before closing the window.
    const popover=[...currentCapture.dialog.querySelectorAll(':popover-open')].at(-1);
    if(popover&&!popover.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true})))return;
+   // AppKit intercepted the key. Finish in place, leaving review open.
+   if(currentCapture.capture.finishVoice())return;
   }
   void closeCapture();
  });

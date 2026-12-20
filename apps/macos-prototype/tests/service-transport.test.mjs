@@ -79,3 +79,20 @@ test('a stalled remote authorization check can use a fresh socket but dispatch n
  await serviceRequest(origin,prefix+'call',options);
  assert.equal(calls,1);
 });
+
+test('a reset lease socket uses one fresh check and honors an explicit denial',async t=>{
+ let checks=0;
+ const server=http.createServer((req,res)=>{
+  req.resume();
+  if(++checks===1)return req.socket.destroy();
+  res.writeHead(403,{'Content-Type':'application/json'});res.end('{"error":{"code":"denied"}}');
+ });
+ await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+ t.after(()=>{server.closeAllConnections();server.close()});
+ const origin='http://127.0.0.1:'+server.address().port;
+ const check=()=>serviceRequest(origin,'agent-hosts/a1/chats/b2/tools/check',{method:'POST',owner:'test',token:'test',body:{lease_id:'lease',runtime_id:'runtime'}});
+ await assert.rejects(check(),{status:403});
+ assert.equal(checks,2);
+ await assert.rejects(check(),{status:403});
+ assert.equal(checks,3);
+});

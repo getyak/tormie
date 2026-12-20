@@ -57,7 +57,7 @@ export class AgentSession {
     let text='',stopReason='error';
     // RemoteChatTools checks the full scoped catalog immediately before this
     // call and before admitting any result. Only renew the lease in between.
-    const lease=this.validate&&startInvocationLease({validate:this.validate,intervalMs:2500,timeoutMs:2500,
+    const lease=this.validate&&startInvocationLease({validate:this.validate,intervalMs:1250,timeoutMs:3750,
       onFailure:error=>{
         this.run.failureCode=error.code==='lease_timeout'?'lease_timeout':'lease_invalid';
         this.client.close();

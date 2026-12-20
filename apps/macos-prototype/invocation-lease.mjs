@@ -3,7 +3,7 @@ export async function validateInvocationContext(validate,timeoutMs=1000) {
  try {
   const timeout=new Promise((_,reject)=>{
    timer=setTimeout(()=>reject(Object.assign(new Error('The invocation lease could not be validated in time.'),
-    {code:'lease_timeout'})),Math.max(10,Math.min(timeoutMs,2500)));
+    {code:'lease_timeout'})),Math.max(10,Math.min(timeoutMs,3750)));
    timer.unref?.();
   });
   const result=await Promise.race([Promise.resolve().then(validate),timeout]);
@@ -12,9 +12,9 @@ export async function validateInvocationContext(validate,timeoutMs=1000) {
  }finally{clearTimeout(timer);}
 }
 /** Keep every renewal inside the five-second revocation window. Local
- * checks use 4+1 seconds, network checks use 2.5+2.5. Never retry a turn. */
+ * checks use 4+1 seconds, network checks use 1.25+3.75. Never retry a turn. */
 export function startInvocationLease({validate,onFailure,intervalMs=4000,timeoutMs=1000}) {
- const timeout=Math.max(10,Math.min(timeoutMs,2500));
+ const timeout=Math.max(10,Math.min(timeoutMs,3750));
  const interval=Math.max(10,Math.min(intervalMs,4000,5000-timeout));
  let stopped=false,timer,pending;
  const bounded=()=>validateInvocationContext(validate,timeout);

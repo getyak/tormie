@@ -1,5 +1,6 @@
 import { libraryHeader, toggleLibrarySearch } from './desktop-library-header.mjs';
 import {escapeHTML as esc} from './api.mjs';
+import {artworkPicker,covers,filmBar,filmCard,filmRow,filmDetail,poster,stars,statuses} from './desktop-films.mjs';
 import {icon} from './desktop-icons.mjs';
 
 const button=(label,action,extra='')=>`<button type="button" data-collection="${action}" ${extra}>${label}</button>`;
@@ -45,23 +46,29 @@ export function mountCollections({root,call,current,cache,sections,onOriginal,on
   const request=(action,body={},idempotencyKey)=>call('/library/collections/'+action,{method:'POST',body,signal,idempotencyKey});
   let category='',title='',query='',offset=0,types=[],items=[],settings={},seq=0,editing=false,saving=false;
   let formType,entry,draftKey,dirty=false,previousOffset=0,previousScroll=0;
+  let filmStatus='',filmSort='recent',filmView='',lastShelf;
   const selected=()=>types.find(t=>t.id===category);
   const status=message=>{if(valid()&&get('[role=status]'))get('[role=status]').textContent=message;};
   const draw=(html,heading='')=>{
     container.innerHTML=heading+'<div class="cl">'+html+'<p role="status" aria-live="polite"></p></div>';
   };
   const glyph=type=>icon(['person','book','film'].includes(type)?type:'library',18);
-  const header=()=>libraryHeader({section:'collections',sections,query,
+  const header=()=>libraryHeader({section:'collections',sections,query,film:category==='film',
     options:button(icon('settings',18),'preferences','class="library-icon" aria-label="Collection settings" title="Collection settings"')});
   const toggleSearch=()=>toggleLibrarySearch(container,query,()=>{query='';offset=0;return load();});
   function art(item){
+    if(item.category==='film'&&item.film)return poster(item.title,item.film,assetURL);
     const src=item.image_id&&item.source&&assetURL?.({id:item.image_id},{id:item.source.record_id,version:item.source.version});
     if(src)return `<img class="cl-photo" alt="" loading="lazy" src="${esc(src)}">`;
     const letter=Array.from(item.title)[0]?.toUpperCase()||'';
     return `<span class="cl-symbol" data-kind="${esc(item.category)}" aria-hidden="true">${item.category==='person'?esc(letter):glyph(item.category)}</span>`;
   }
-  function card(item,i){
+  function card(item,i,layout){
     const type=types.find(t=>t.id===item.category),code=item.template||type?.template;
+    if(category==='film'&&!code){
+      if(layout==='gallery')return filmCard(item,i,assetURL,date);
+      if(layout==='list')return filmRow(item,i,assetURL,date);
+    }
     const note=item.fields.observation||item.fields.status||item.summary;
     return `<button type="button" class="cl-card" data-collection="item" data-i="${i}" ${item.legacy_id?'aria-label="'+esc(item.title+' '+({film:'Film',book:'Book',person:'Person'})[item.category])+'"':''}>
       ${art(item)}<span class="cl-content"><small>${esc(type?.name||'')} · ${date(item.occurred_at)}</small>
@@ -71,28 +78,35 @@ export function mountCollections({root,call,current,cache,sections,onOriginal,on
   }
   function timeline(item,i){
     const custom=item.template||selected()?.template;
-    const fields=Object.entries(item.fields).filter(([k,v])=>k!=='observation'&&v!==item.summary&&v!==item.fields.event);
+    const film=category==='film'&&!custom;
+    const fields=Object.entries(item.fields).filter(([k,v])=>
+      (!item.legacy_id||selected()?.fields?.some(field=>field.key===k)) &&
+      !(film&&(k==='status'||k==='artwork'&&covers.includes(v)||k==='stars'&&stars(v)))&&
+      k!=='observation'&&v!==item.summary&&v!==item.fields.event);
     const summary=item.fields.event||item.summary;
-    return `<article class="cl-event"><div class="cl-meta">${date(item.occurred_at)} · ${({owner:'You',rule:'Note rule',organizer:'Library organizer',agent:'Agent',api:'Connected app'})[item.actor]}</div>
+    return `<article class="cl-event"><div class="cl-meta">${date(item.occurred_at)} · ${({owner:'You',rule:'Past note rule',organizer:'Library organizer',agent:'Agent',api:'Connected app'})[item.actor]}</div>
+      ${film?`<div class="film-note">${esc(item.fields.status||'')}${stars(item.fields.stars)}</div>`:''}
       ${item.image_id?art(item):''}
       ${custom?`<div class="cl-code">${renderEntryTemplate(custom,item)||esc(item.summary)}</div>`:
-        `<p>${esc(display(summary))}</p>${fields.length?`<dl>${fields.map(([k,v])=>`<dt>${esc(selected()?.fields?.find(f=>f.key===k)?.label||k)}</dt><dd>${esc(display(v))}</dd>`).join('')}</dl>`:''}`}
+        `${film&&item.fields.status===summary?'':`<p>${esc(display(summary))}</p>`}${fields.length?`<dl>${fields.map(([k,v])=>`<dt>${esc(selected()?.fields?.find(f=>f.key===k)?.label||k)}</dt><dd>${esc(display(v))}</dd>`).join('')}</dl>`:''}`}
       <div class="cl-actions">${item.source?button('Open note '+icon('right',13),'source',`data-i="${i}"`):''}
-        ${item.actor==='organizer'?button('Review in Library','legacy',`data-i="${i}"`):button('Edit','edit-entry',`data-i="${i}"`)}
+        ${item.legacy_id?button('Review in Library','legacy',`data-i="${i}"`):button('Edit','edit-entry',`data-i="${i}"`)}
       </div></article>`;
   }
   function paint(data){
     items=data.items;
     if(data.categories)types=data.categories;
     settings=data.settings||settings;
-    const active=selected(),layout=active?.layout||'list';
+    const active=selected(),films=category==='film',shelf=films&&!title;
+    lastShelf=shelf?data:null;
+    const layout=shelf&&filmView&&active?.layout!=='timeline'?filmView:(active?.layout||'list');
     const tabs=[{id:'',name:'All'},...types];
     const observations=title&&category==='person'?items.filter(row=>row.fields.observation):[];
     const traits=observations.length?`<section class="cl-traits"><h2>From your notes</h2>
       ${observations.map(item=>button(esc(display(item.fields.observation))+`<small>${date(item.occurred_at)}</small>`,item.source?'source':'edit-entry',`data-i="${items.indexOf(item)}"`)).join('')}</section>`:'';
-    const detail=`${button(icon('left',16)+'Collections','back','class="library-back"')}
+    const detail=title&&category!=='film'?`${button(icon('left',16)+'Collections','back','class="library-back"')}
       <header class="cl-profile">${items.length?art(items[0]):''}<div><small>${esc(active?.name||'')} · ${data.total} ${data.total===1?'entry':'entries'}</small>
-      <h1>${esc(title)}</h1></div>${button('Add entry','new-entry',primary)}</header>${traits}`;
+      <h1>${esc(title)}</h1></div>${button('Add entry','new-entry',primary)}</header>${traits}`:'';
     const tools=`<div class="cl-tools">
       <nav class="cl-tabs library-filters" aria-label="Categories">
         ${tabs.map(t=>button((t.id?glyph(t.id):'')+esc(t.name)+(t.count?`<small>${t.count}</small>`:''),'category',`data-key="${esc(t.id)}" aria-pressed="${category===t.id}"`)).join('')}
@@ -101,16 +115,19 @@ export function mountCollections({root,call,current,cache,sections,onOriginal,on
         ${active?button(icon('settings',15)+'Customize','customize'):button('Review sources','legacy')}
         ${button(icon('plus',16)+'New category','new-category')}
       </div></div>`;
-    const noMatches=query&&!title;
+    const noMatches=(query||shelf&&filmStatus)&&!title;
     const emptyIcon=noMatches?'search':Object.hasOwn(hints,category)?category:'library';
     const empty=`<div class="library-empty"><span>${icon(emptyIcon,24)}</span>
       <h2>${noMatches?'No matches':title?'No entries left':esc(active?.name||'Your collections')}</h2>
-      <p>${noMatches?'Try another title or phrase.':esc(hints[category]||'Add an entry for a person, film or book, or create your own category.')}</p></div>`;
-    draw((title?detail:tools)+
-      `<div class="cl-items cl-${title?'detail':layout}">${items.map(title?timeline:card).join('')||empty}</div>
-      <div class="cl-actions cl-pager">${offset?button('Previous','prev'):''}${data.next_offset!=null?button('Next','next',`data-offset="${data.next_offset}"`):''}</div>`,title?'':header());
+      <p>${noMatches?shelf&&filmStatus?'Try another viewing status.':'Try another title or phrase.':esc(hints[category]||'Add an entry for a person, film or book, or create your own category.')}</p></div>`;
+    const entries=items.map(title?timeline:(item,i)=>card(item,i,layout)).join('')||empty;
+    const content=films&&title?
+      filmDetail(title,data,assetURL,entries,button(icon('left',16)+(container.dataset.previous==='film'?'Films':'Collections'),'back','class="library-back"')):
+      (title?detail:tools)+(shelf?filmBar(data.film_counts,filmStatus,filmSort,layout):'')+
+      `<div class="cl-items cl-${title?'detail':layout}${shelf?' film-shelf':''}">${entries}</div>`;
+    draw(content+`<div class="cl-actions cl-pager">${offset?button('Previous','prev'):''}${data.next_offset!=null?button('Next','next',`data-offset="${data.next_offset}"`):''}</div>`,title?'':header());
   }
-  const key=()=>!category&&!title&&!query&&!offset?'collections':'collection:'+JSON.stringify([category,title,query,offset]);
+  const key=()=>!category&&!title&&!query&&!offset?'collections':'collection:'+JSON.stringify([category,title,query,offset,...(category==='film'&&!title?[filmStatus,filmSort]:[])]);
   const invalidate=()=>{for(const k of cache.keys())if(k.startsWith('collection'))cache.delete(k);};
   async function load({restore=0,quiet=false}={}){
     const active=++seq,k=key(),saved=cache.get(k);
@@ -121,7 +138,9 @@ export function mountCollections({root,call,current,cache,sections,onOriginal,on
       root.scrollTop=restore;
     }
     try{
-      const data=await request(title?'read':'browse',{...(category?{category}:{}),...(title?{title}:query?{query}:{}),offset});
+      const data=category==='film'&&!title?
+        await request('films',{sort:filmSort,...(filmStatus?{status:filmStatus}:{}),...(query?{query}:{}),offset}):
+        await request(title?'read':'browse',{...(category?{category}:{}),...(title?{title}:query?{query}:{}),offset});
       if(!valid()||active!==seq||editing)return;
       if(cache.size>64)cache.delete(cache.keys().next().value);
       if((quiet||saved)&&get('[data-search] input')&&(get('[data-search] input').value!==query||get('[data-search] input')===document.activeElement))return;
@@ -166,7 +185,10 @@ export function mountCollections({root,call,current,cache,sections,onOriginal,on
     const target=get('[data-preview]');
     if(!target)return;
     const fields=Object.fromEntries([...container.querySelectorAll('.cl-field')].map(row=>[row.querySelector('[name=key]').value,row.querySelector('[name=label]').value]));
-    target.innerHTML=code?renderEntryTemplate(code,{title:get('[name=title]')?.value||get('[name=name]')?.value||'Title',summary:get('[name=summary]')?.value||'Example entry',fields:entry?.fields||fields,occurred_at:Date.now()}):'';
+    const log=mode==='log_film'?payload(get('form.cl-form')):null;
+    target.innerHTML=code?renderEntryTemplate(code,{title:get('[name=title]')?.value||get('[name=name]')?.value||'Title',
+      summary:get('[name=summary]')?.value||log?.impression||log?.status||'Example entry',
+      fields:entry?.fields||log||fields,occurred_at:Date.now()}):'';
   }
   let mode,editCategory,formSeq=0;
   const spec=id=>request('schema',{category:id});
@@ -192,26 +214,20 @@ export function mountCollections({root,call,current,cache,sections,onOriginal,on
         <span class="cl-sample"><svg aria-hidden="true" viewBox="0 0 92 56" fill="currentColor">${diagrams[key]}</svg>
         <i>${icon('check',12)}</i></span>${name}</label>`).join('')}</div></fieldset>`;
   }
-  function matching(type){
-    const {rule,id,builtin}=type;
-    const hasCriteria=rule.image||rule.keywords.length>0;
-    const enabled=rule.enabled!==false&&(builtin||hasCriteria);
-    const person=id==='person';
-    const toggle=(name,checked,label)=>`<label class="cl-toggle">
-      <span>${label}</span><input name="${name}" type="checkbox" role="switch" ${checked?'checked':''}></label>`;
-    return `<section class="cl-matching">
-      ${toggle('enabled',enabled,icon('sliders',18)+'Match new notes')}
-      <div class="cl-criteria">${!builtin||person?
-        input(person?'Names to recognize':'Any of these phrases','keywords',rule.keywords.join(', '),
-          `placeholder="${person?'Dad, Mia':'Photo walk, #photography'}" aria-describedby="cl-keyword-hint"`)+
-        '<p id="cl-keyword-hint">Separate with commas.</p>':
-        '<p>Match quoted titles with reading or viewing activity. Keep plans separate.</p>'}
-        ${builtin?'':toggle('image',rule.image,icon('image',16)+'Require an image')+
-        '<p>Use phrases, images or both. The first line becomes the title.</p>'}</div></section>`;
+  function organization(type){
+    return `<section class="cl-organization">
+      <label class="cl-toggle"><span>${icon('sliders',18)}Let Tormie add entries</span>
+        <input name="enabled" type="checkbox" role="switch" ${type.organize?'checked':''}></label>
+      <div class="cl-guidance">
+        <label>What belongs here?
+          <textarea name="instructions" rows="3" maxlength="2000" placeholder="${esc(hints[type.id]||'Cafés I visited. Include the neighborhood and what I ordered.')}">${esc(type.instructions||'')}</textarea>
+        </label>
+        <p>${settings.organizing?'':'Turn on organization in Settings → Library to start. '}Tormie sends this category’s name, fields and guidance with new text notes to your AI provider.</p>
+      </div></section>`;
   }
   async function design(id){
     const turn=++seq;
-    const type=id?await spec(id):{name:'',fields:[],layout:'list',rule:{keywords:[]}};
+    const type=id?await spec(id):{name:'',fields:[],layout:'list',organize:false};
     if(!valid()||turn!==seq)return;
     mode='define';formType=type;entry=null;
     beginForm();
@@ -233,12 +249,12 @@ export function mountCollections({root,call,current,cache,sections,onOriginal,on
         </label>
         ${layoutChoices(type.layout)}
         <div class="cl-options">
-          ${matching(type)}
+          ${organization(type)}
           <section class="cl-fields">
             <div class="cl-fields-title"><h2>${icon('sidebar',18)}Fields</h2>
               ${button(icon('plus',15)+'Add field','add-field','class="cl-field-add"')}</div>
             <div data-fields>${type.fields.map(fieldRow).join('')}</div>
-            <p>Use one line per field in a note, such as <code>Location: Riverside</code>.</p>
+            <p>Choose which details to keep for each entry.</p>
           </section>
           ${codeEditor(type.template)}
         </div>
@@ -250,10 +266,28 @@ export function mountCollections({root,call,current,cache,sections,onOriginal,on
     return type.fields.map(f=>{
       const name='field-'+f.key,value=fields[f.key],required=f.required?'required':'';
       const label=f.label+(f.required?' *':'');
+      if(type.id==='film'){
+        if(f.key==='status'&&(!value||statuses.includes(value)))return select(label,name,['',...statuses].map(v=>[v,v||'—']),value);
+        if(f.key==='artwork'&&f.type==='text'&&(!value||covers.includes(value)))return artworkPicker(name,value);
+        if(f.key==='stars'&&f.type==='number'&&(value===undefined||stars(value)))return rating(name,value);
+      }
       if(f.type==='json')return `<label>${esc(label)} · JSON<textarea name="${name}" ${required}>${esc(value===undefined?'':JSON.stringify(value,null,2))}</textarea></label>`;
       if(f.type==='boolean')return select(label,name,[['','—'],['true','Yes'],['false','No']],display(value));
       return input(label,name,value??'',`type="${f.type}" ${f.type==='number'?'step="any"':''} ${required}`);
     }).join('');
+  }
+  function rating(name,value){
+    return select('Your rating',name,[['','Unrated'],...[1,2,3,4,5].map(n=>[String(n),'★'.repeat(n)])],String(value));
+  }
+  function logFilm(){
+    mode='log_film';entry=null;
+    form(title?'Log film':'Add film',`${input('Film title','title',title,'required maxlength="160"')}
+      <div class="film-log">${select('Status','status',statuses.map(s=>[s,s]),title?'Watched':statuses[0])}${rating('stars')}</div>
+      <label>Impression<textarea name="impression" maxlength="1000" placeholder="What stayed with you?"></textarea></label>
+      ${artworkPicker('artwork')}
+      <p>Auto keeps the current cover or uses an image from a linked note when available.</p>
+      ${codeEditor('',true)}`);
+    get(title?'[name=status]':'[name=title]').focus();
   }
   async function edit(item){
     const id=item?.category||category||types[0]?.id;
@@ -272,19 +306,23 @@ export function mountCollections({root,call,current,cache,sections,onOriginal,on
   }
   function preferences(){
     mode='settings';
-    form('Collection settings',`<label><input type="checkbox" name="automatic" ${settings.automatic?'checked':''}> Match new notes on save</label>
-      <p>Rules use the words and attachment types of new notes. Imported notes are skipped. No model is called by these rules.</p>
+    form('Collection settings',`<p>Library organization is ${settings.organizing?'on':'off'}. Choose which categories Tormie can add to in Customize.</p>
+      ${button('Library AI and source settings','settings-link','class="cl-add"')}
       ${select('Tormie Agent access','mode',[['off','Off'],['read','Read'],['edit','Read and edit']],settings.mode)}
-      <p>Access includes all categories and linked excerpts. Editing permits changes to rules and entries, including removal. It also enables writes for external tools with Library write access.</p>
-      ${button('Library AI and source settings','settings-link','class="cl-add"')}`);
+      <p>Chat access covers all categories and linked excerpts. Editing also allows removal and enables writes for external tools with Library write access.</p>`);
   }
   function payload(form){
     const data=new FormData(form);
-    if(mode==='settings')return {mode:data.get('mode'),automatic:data.has('automatic')};
+    if(mode==='log_film'){
+      const result=Object.fromEntries([...data].filter(([,v])=>v.trim()));
+      if(result.stars)result.stars=Number(result.stars);
+      return result;
+    }
+    if(mode==='settings')return {mode:data.get('mode')};
     if(mode==='define'){
       const fields=[...form.querySelectorAll('.cl-field')].map(el=>Object.fromEntries([...el.querySelectorAll('input,select')].map(n=>[n.name,n.type==='checkbox'?n.checked:n.value.trim()])));
       return {name:data.get('name'),layout:data.get('layout'),fields,template:data.get('template'),
-        rule:{keywords:(data.get('keywords')||'').split(/[,，\n]/u).map(v=>v.trim()).filter(Boolean),image:data.has('image'),enabled:data.has('enabled')},
+        organize:data.has('enabled'),instructions:data.get('instructions'),
         ...(formType.id?{category:formType.id,expected_revision:formType.revision}:{})};
     }
     if(editCategory!==formType.id||data.has('category')&&data.get('category')!==formType.id)throw Error('Wait for the selected category to load.');
@@ -308,9 +346,12 @@ export function mountCollections({root,call,current,cache,sections,onOriginal,on
       const result=await request(action,body,draftKey);
       if(!valid())return;
       invalidate();
-      if(action==='define')category=result.id;
-      if(action==='put')category=result.category;
-      if(action==='put'&&title)title=body.title.trim();
+      if(action==='define'){category=result.id;if(category==='film')filmView='';}
+      if(action==='log_film'||action==='put'){
+        category=result.category;
+        if(category==='film'&&(!title||action==='log_film'&&filmStatus!==body.status))filmStatus='';
+      }
+      if((action==='put'||action==='log_film')&&title)title=body.title.trim();
       if(action==='remove')title='';
       query='';offset=0;dirty=false;editing=false;
       await load();
@@ -334,6 +375,9 @@ export function mountCollections({root,call,current,cache,sections,onOriginal,on
     if(e.key==='Enter'&&(e.metaKey||e.ctrlKey)){
       e.preventDefault();get('form.cl-designer').requestSubmit();
     }
+  });
+  listen('change',e=>{
+    if(e.target.name==='film-sort'){filmSort=e.target.value;offset=0;return load();}
   });
   listen('input',async e=>{
     if(!editing)return;
@@ -368,7 +412,18 @@ export function mountCollections({root,call,current,cache,sections,onOriginal,on
         get('[data-fields]').insertAdjacentHTML('beforeend',fieldRow());
         dirty=true;draftKey=crypto.randomUUID();get('.cl-field:last-child input').focus();return;
       case 'drop-field':control.closest('.cl-field').remove();dirty=true;draftKey=crypto.randomUUID();return preview();
-      case 'new-entry':return edit();
+      case 'film-view':
+        if(lastShelf){
+          filmView=control.dataset.layout;
+          paint(lastShelf);
+          get('[data-collection=film-view]')?.focus({preventScroll:true});
+        }
+        return;
+      case 'film-status':filmStatus=control.dataset.status;offset=0;return load();
+      case 'new-entry':{
+        const standard={status:'text',impression:'text',artwork:'text',stars:'number'};
+        return category==='film'&&selected()?.fields?.every(f=>standard[f.key]===f.type)?logFilm():edit();
+      }
       case 'edit-entry':return edit(items[i]);
       case 'remove':
         if(confirm('Remove this entry from the collection? The original note stays in Notes.'))
@@ -379,7 +434,7 @@ export function mountCollections({root,call,current,cache,sections,onOriginal,on
       case 'legacy':return onLegacy(items[i]);
       case 'item':{
         const item=items[i];
-        if(item.legacy_id&&item.count===1&&!types.find(t=>t.id===item.category)?.template)return onLegacy(item);
+        if(item.category!=='film'&&item.legacy_id&&item.count===1&&!types.find(t=>t.id===item.category)?.template)return onLegacy(item);
         previousOffset=offset;previousScroll=root.scrollTop;
         container.dataset.previous=category;
         title=item.title;category=item.category;offset=0;formType=null;

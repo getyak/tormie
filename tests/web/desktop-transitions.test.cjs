@@ -8,10 +8,10 @@ const {randomUUID}=require('node:crypto');
 const {chromium,webkit}=require('playwright');
 const gate=()=>{let release;const promise=new Promise(r=>release=r);return {promise,release};};
 const paint=page=>page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))));
-async function fixture(t,engine,{before,entry='/'}={}){
+async function fixture(t,engine,{before,entry='/',model}={}){
  const [{createApplication},{configuration},{createPreviewServer,closePreviewServer}]=await Promise.all([import('../../server/http.mjs'),import('../../server/config.mjs'),import('../../scripts/serve.mjs')]);
  const dir=await mkdtemp(join(tmpdir(),'transitions-')),profile=await mkdtemp(join(tmpdir(),'transition-profile-'));
- const app=createApplication({config:configuration({TORMIE_DATA_DIR:dir,TORMIE_AI_PROVIDER:'none'})});
+ const app=createApplication({config:configuration({TORMIE_DATA_DIR:dir,...(model?{DEEPSEEK_API_KEY:'synthetic'}:{TORMIE_AI_PROVIDER:'none'})}),...(model?{fetchImpl:model}:{})});
  const user=app.store.createUser('transition-qa@example.invalid','synthetic-password');const guide=app.onboarding.get(user.id);app.onboarding.save(user.id,{expected_version:guide.version,status:'skipped',step:'finish'},randomUUID());
  const text='Synthetic original 中文与日本語 — café 😀 <script>literal</script>';
  app.store.createRecord(user.id,{text},randomUUID());
@@ -25,7 +25,7 @@ async function fixture(t,engine,{before,entry='/'}={}){
 function harnessHTML({origin,user},{desktop=false,initial='agent',source='web',hostNavigation=false}={}){
  return `<!doctype html><meta charset="utf-8"><div id="application" class="card-main-frame app-loading"></div><script type="module">const identity={origin:${JSON.stringify(origin)},userId:${JSON.stringify(user.id)},generation:1,workspaceKey:'synthetic-transitions'};const getIdentity=()=>identity;const {TormieAPI}=await import('/api.mjs');const api=new TormieAPI();api.bindUser(identity.userId);window.harnessCalls=[];const request=(path,options={})=>{window.harnessCalls.push(path);return api.request(path,options);};const config=await request('/config');${desktop?`const {mountBrowserDesktop}=await import('/browser-desktop-entry.mjs');window.desktop=await mountBrowserDesktop({root:document.getElementById('application'),getIdentity,request,user:${JSON.stringify(user)},getConfig:()=>config,onError:()=>{}});window.readyResult='pending';window.desktop.ready.then(()=>window.readyResult='resolved',()=>window.readyResult='rejected');`:`const {createDesktopWorkspace}=await import('/desktop-workspace.mjs');const {WorkspaceDrafts}=await import('/workspace-drafts.mjs');window.drafts=new WorkspaceDrafts({getIdentity});window.workspace=createDesktopWorkspace({request,getIdentity,drafts:window.drafts,source:${JSON.stringify(source)},hostNavigation:${hostNavigation},presentation:'desktop',capabilities:config.capabilities});if(${JSON.stringify(initial)})await window.workspace.open(${JSON.stringify(initial)});`}document.body.dataset.harnessReady='true';</script>`;
 }
-async function agent(page){await page.locator('#sidebar-nav-conversation').click();await page.getByRole('heading',{name:'With Tormie',exact:true}).waitFor();await page.getByRole('button',{name:'Side chats',exact:true}).click();await page.getByRole('searchbox',{name:'Search side chats',exact:true}).waitFor();}
+async function agent(page){await page.locator('#sidebar-nav-conversation').click();await page.getByRole('heading',{name:'With Tormie',exact:true}).waitFor();await page.getByRole('button',{name:'Chat history',exact:true}).click();await page.getByRole('searchbox',{name:'Search chats',exact:true}).waitFor();}
 for(const engine of [chromium,webkit]){
  test(`${engine.name()}: Mac main Chat restores a writable draft before slow service reads finish`,async t=>{
   const reads=gate();
@@ -55,7 +55,7 @@ for(const engine of [chromium,webkit]){
   assert.equal(await composer.inputValue(),'Retained synthetic chat draft');
   await composer.fill('Typed while history was waiting');
   assert.equal(await send.isDisabled(),true);
-  assert.equal(await chat.getByRole('button',{name:'Context',exact:true}).isDisabled(),true);
+  assert.equal(await chat.getByRole('button',{name:'Sources',exact:true}).isDisabled(),true);
   await composer.press('Meta+Enter');
   assert.deepEqual(posts,[]);
   await page.evaluate(async()=>{await window.workspace.close();});
@@ -155,7 +155,7 @@ for(const engine of [chromium,webkit]){
     return save.call(this,key,value);
    };
   });
-  await page.getByRole('button',{name:'Side chats',exact:true}).click();
+  await page.getByRole('button',{name:'Chat history',exact:true}).click();
   await page.getByRole('button',{name:title,exact:true}).click();
   await page.waitForFunction(()=>window.readingHeld);
   const primaryRequest=page.waitForRequest(request=>new URL(request.url()).pathname==='/api/v1/conversation');
@@ -192,6 +192,9 @@ for(const engine of [chromium,webkit]){
   const activeTag=await scope.innerText();
   assert.match(activeTag,/^#/);
   await page.setViewportSize({width:1920,height:1072});
+  // The previous search and the incoming tag scope display the same rows.
+  // The old list stays visible but inert until the first tag page commits.
+  await page.locator('[data-pending-scope]').waitFor({state:'detached'});
   await feed.getByText('Synthetic navigation note 29',{exact:false}).waitFor();
   const scroll=await feed.evaluate(node=>{
    node.scrollTop=600;
@@ -206,7 +209,7 @@ for(const engine of [chromium,webkit]){
   await dialog.waitFor();
   assert.equal(await sidebar.getAttribute('aria-current'),'page');
   await dialog.getByRole('heading',{name:'With Tormie',exact:true}).waitFor();
-  await dialog.getByRole('button',{name:'Side chats',exact:true}).click();
+  await dialog.getByRole('button',{name:'Chat history',exact:true}).click();
   await dialog.locator('.conversation-directory').getByRole('button',{name:topic.title,exact:true}).click();
   await dialog.getByRole('heading',{name:topic.title,exact:true}).waitFor();
   const draft=dialog.locator('.conversation-composer textarea');
@@ -222,7 +225,7 @@ for(const engine of [chromium,webkit]){
   assert.equal(await page.locator('#sidebar-nav-records').getAttribute('aria-current'),'page');
   await sidebar.click();
   await dialog.getByRole('heading',{name:'With Tormie',exact:true}).waitFor();
-  await dialog.getByRole('button',{name:'Side chats',exact:true}).click();
+  await dialog.getByRole('button',{name:'Chat history',exact:true}).click();
   await dialog.locator('.conversation-directory').getByRole('button',{name:topic.title,exact:true}).click();
   await dialog.getByRole('heading',{name:topic.title,exact:true}).waitFor();
   await page.waitForFunction(()=>document.querySelector('.conversation-composer textarea')?.value==='Synthetic unsent draft 中文');
@@ -298,7 +301,7 @@ for(const engine of [chromium,webkit]){
  test(`${engine.name()}: delayed conversation results preserve search text, focus and composition`,async t=>{
   const f=await fixture(t,engine);await f.ready();await agent(f.page);const held=gate(),release=gate();t.after(()=>release.release());
   await f.page.route('**/api/v1/conversations?**',async route=>{if(new URL(route.request().url()).searchParams.get('q')==='first'){held.release();await release.promise;}await route.continue();});
-  const input=f.page.getByRole('searchbox',{name:'Search side chats',exact:true});await input.fill('first');await input.press('Enter');await held.promise;
+  const input=f.page.getByRole('searchbox',{name:'Search chats',exact:true});await input.fill('first');await input.press('Enter');await held.promise;
   await input.fill('后续中文 😀');await input.evaluate(node=>{window.retainedSearch=node;node.dispatchEvent(new CompositionEvent('compositionstart',{bubbles:true,data:'中文'}));});
   const response=f.page.waitForResponse(r=>new URL(r.url()).searchParams.get('q')==='first');release.release();await (await response).finished();await paint(f.page);
   assert.equal(await input.inputValue(),'后续中文 😀');assert.equal(await input.evaluate(node=>node===window.retainedSearch&&node===document.activeElement),true);
@@ -316,8 +319,8 @@ for(const engine of [chromium,webkit]){
  test(`${engine.name()}: reopening a conversation ignores the old directory failure`,async t=>{
   const held=gate(),release=gate();let first=true;t.after(()=>release.release());const f=await fixture(t,engine);await f.ready();
   await f.page.route('**/api/v1/conversations?**',async route=>{if(!first||new URL(route.request().url()).searchParams.get('limit')!=='30'){await route.continue();return;}first=false;held.release();await release.promise;await route.fulfill({status:503,contentType:'application/json',body:JSON.stringify({error:{code:'synthetic_stale_directory',message:'Synthetic superseded directory failed'}})});});
-  await f.page.locator('#sidebar-nav-conversation').click();await f.page.getByRole('button',{name:'Side chats',exact:true}).click();await held.promise;await f.page.getByRole('heading',{name:'With Tormie',exact:true}).waitFor();await f.page.locator('.conversation-composer textarea').evaluate(node=>window.previousComposer=node);
-  await f.page.locator('#sidebar-nav-conversation').click();await f.page.waitForFunction(()=>document.querySelector('.conversation-composer textarea')&&document.querySelector('.conversation-composer textarea')!==window.previousComposer);await f.page.getByRole('button',{name:'Side chats',exact:true}).click();await f.page.getByRole('searchbox',{name:'Search side chats',exact:true}).waitFor();
+  await f.page.locator('#sidebar-nav-conversation').click();await f.page.getByRole('button',{name:'Chat history',exact:true}).click();await held.promise;await f.page.getByRole('heading',{name:'With Tormie',exact:true}).waitFor();await f.page.locator('.conversation-composer textarea').evaluate(node=>window.previousComposer=node);
+  await f.page.locator('#sidebar-nav-conversation').click();await f.page.waitForFunction(()=>document.querySelector('.conversation-composer textarea')&&document.querySelector('.conversation-composer textarea')!==window.previousComposer);await f.page.getByRole('button',{name:'Chat history',exact:true}).click();await f.page.getByRole('searchbox',{name:'Search chats',exact:true}).waitFor();
   const response=f.page.waitForResponse(r=>new URL(r.url()).searchParams.get('limit')==='30'&&r.status()===503);release.release();await (await response).finished();await paint(f.page);
   assert.equal(await f.page.locator('.discussion-workspace>[role=status]').textContent(),'');
  });
@@ -531,8 +534,8 @@ test('Mac Chat can inspect, correct and forget the Memory cited by a reply witho
  await page.evaluate(()=>window.workspace.open('conversation'));
  const click=name=>page.getByRole('button',{name,exact:true}).click();
  await page.getByText('Synthetic reply about writing.',{exact:true}).first().waitFor();
- await click('Context');
- await click('Memory used for the last visible reply');
+ await click('Sources');
+ await click('Memory used for this reply');
  await click('Review Memory');
  const memory=page.locator('.discussion-memory');
  await memory.getByText('Saved now and used in this reply').waitFor();
@@ -571,7 +574,8 @@ test('Web Notes shares one writer and saves attachments and location on the same
  assert.ok(await rest.isVisible());
  assert.equal(await writer.isVisible(),false);
  assert.equal(await page.locator('[data-desktop-references]').isVisible(),false);
- await page.locator('[data-mac-compose]').click();
+ assert.equal(await page.locator('[data-mac-compose]').count(),0);
+ await rest.click();
  const input=writer.getByRole('textbox',{name:'New record',exact:true});
  await input.fill('Synthetic independent draft');
  await page.getByRole('button',{name:'Close editor',exact:true}).click();
@@ -587,10 +591,16 @@ test('Web Notes shares one writer and saves attachments and location on the same
  await place.fill('Synthetic pier');
  await place.press('Enter');
  await edit.locator('[data-place-edit]').getByText('Synthetic pier').waitFor();
- await edit.getByLabel('Choose original files',{exact:true}).setInputFiles({
+ const selectionError=page.getByText('This file is empty. Choose another original.',{exact:true});
+ const picker=edit.getByLabel('Choose original files',{exact:true});
+ await picker.setInputFiles({name:'empty.png',mimeType:'image/png',buffer:Buffer.alloc(0)});
+ await edit.locator('.capture-media-status').filter({hasText:'This file is empty'}).waitFor();
+ assert.equal(await selectionError.count(),1);
+ await picker.setInputFiles({
   name:'synthetic.txt',mimeType:'text/plain',buffer:Buffer.from('Synthetic bytes'),
  });
  await edit.getByText('Draft kept on this device · not sent.',{exact:true}).waitFor();
+ assert.equal(await selectionError.count(),0);
  await edit.getByRole('button',{name:'Save changes'}).click();
  await card.locator('.record-body').waitFor();
  const {record:saved}=app.store.getRecord(user.id,id);
@@ -622,11 +632,14 @@ test('Web inline transcription waits for the saved edit and only requests the se
  audio.writeUInt32LE(16,16);audio.writeUInt16LE(1,20);audio.writeUInt16LE(1,22);
  audio.writeUInt32LE(8000,24);audio.writeUInt32LE(16000,28);audio.writeUInt16LE(2,32);
  audio.writeUInt16LE(16,34);audio.write('data',36);audio.writeUInt32LE(audio.length-44,40);
+ // File injection bypasses normal pointer checks. Wait for restoration to
+ // release the media slot before supplying files, then select the second row.
+ await edit.locator('[data-inline-media]:not([inert])').waitFor({state:'attached'});
  await edit.getByLabel('Choose original files',{exact:true}).setInputFiles([
   {name:'silent.wav',mimeType:'audio/wav',buffer:audio},
   {name:'selected.wav',mimeType:'audio/wav',buffer:Buffer.concat([audio.subarray(0,-1),Buffer.from([1])])},
  ]);
- const row=edit.locator('.capture-audio-draft').last();
+ const row=edit.locator('.capture-audio-draft').nth(1);
  await row.getByRole('button',{name:'Audio options'}).click();
  await row.getByRole('button',{name:'Transcribe after saving'}).click();
  await edit.locator('[data-transcription-requested]').waitFor();
@@ -638,4 +651,89 @@ test('Web inline transcription waits for the saved edit and only requests the se
  assert.equal(record.version,2);
  assert.equal(record.assets.length,2);
  assert.deepEqual(body,{expected_version:2,asset_ids:[record.assets.find(asset=>asset.filename==='selected.wav').id]});
+});
+
+test('Desktop re-transcription sends a card Chat turn and auto-publishes unedited words',async t=>{
+ const {page,app,user,ready}=await fixture(t,chromium);
+ await ready();
+ const {grantSyntheticProcessing}=await import('../helpers/privacy.mjs');
+ grantSyntheticProcessing(app,user);
+ const asset=randomUUID();
+ app.store.db.prepare('INSERT INTO assets VALUES(?,?,?,?,?,?,?,?)').run(asset,user.id,'f'.repeat(64),'synthetic.wav','audio/wav',64,'/synthetic/voice.wav',new Date().toISOString());
+ const note=app.store.createRecord(user.id,{kind:'audio',text:'Synthetic earlier transcript.',assets:[asset],
+  meta:{text_layer:'derived_transcript',transcript:{derived:true,provider:'doubao',original_asset_id:asset}}},randomUUID());
+ let calls=0;
+ app.voiceJobs.recognize=async()=>{calls++;return {text:'Synthetic updated transcript.',provider:'doubao',derived:true};};
+ await page.route('**/assets/*/waveform',route=>route.fulfill({json:{waveform:{status:'complete',duration_seconds:92,peaks:Array.from({length:160},(_,i)=>0.2+0.6*Math.abs(Math.sin(i)))}}}));
+ await page.reload();
+ const card=page.locator('[data-record="'+note.id+'"].note-card');
+ const options=card.getByRole('button',{name:'Audio options'});
+ await options.click();
+ await card.getByRole('button',{name:'Transcribe again'}).click();
+ const pane=page.locator('.card-discussion-pane');
+ await pane.getByText('Transcribe this recording again.',{exact:true}).waitFor();
+ await pane.getByText('I updated the transcript on this note.',{exact:true}).waitFor();
+ await pane.locator('textarea[name=message]').waitFor();
+ assert.equal(await pane.getByRole('button',{name:'Accept'}).count(),0);
+ assert.equal(await card.locator('.voice-options pre:visible').count(),0);
+ if(process.env.TORMIE_SYNTHETIC_REVIEW_SCREENSHOT)await page.screenshot({path:process.env.TORMIE_SYNTHETIC_REVIEW_SCREENSHOT});
+ await card.getByText('Synthetic updated transcript.',{exact:true}).waitFor();
+ assert.equal(app.store.getCurrentRecord(user.id,note.id).version,2);
+ assert.equal(calls,1);
+});
+
+test('WebKit resumes a pending transcript and refreshes a long merge if the note changes',async t=>{
+ let merges=0,recognitions=0;
+ const model=async(url,options)=>{
+  assert.ok(String(url).endsWith('/chat/completions'));
+  const input=JSON.parse(JSON.parse(options.body).messages[1].content);
+  merges++;
+  const text=input.saved_transcript+'\n\n'+input.new_selected_words;
+  return Response.json({choices:[{finish_reason:'stop',message:{role:'assistant',content:JSON.stringify({text})}}]});
+ };
+ const {page,app,user,ready}=await fixture(t,webkit,{model});
+ await ready();
+ const {grantSyntheticProcessing}=await import('../helpers/privacy.mjs');
+ grantSyntheticProcessing(app,user);
+ const asset=randomUUID(),words='Synthetic recording. '.repeat(200).trim();
+ app.store.db.prepare('INSERT INTO assets VALUES(?,?,?,?,?,?,?,?)').run(asset,user.id,'e'.repeat(64),'synthetic.wav','audio/wav',64,'/synthetic/voice.wav',new Date().toISOString());
+ const note=app.store.createRecord(user.id,{kind:'audio',text:'Synthetic spelling.',assets:[asset],
+  meta:{text_layer:'derived_transcript',transcript:{derived:true,provider:'doubao',original_asset_id:asset}}},randomUUID());
+ const edit=(text,expected_version)=>app.store.updateRecord(user.id,note.id,{expected_version,text},randomUUID());
+ edit('Synthetic correction.',1);
+ app.voiceJobs.recognize=async()=>{recognitions++;return {text:words,provider:'doubao',derived:true};};
+ app.voiceJobs.submit(user.id,note.id,{asset_id:asset,expected_version:2},randomUUID());
+ await page.route('**/assets/*/waveform',route=>route.fulfill({json:{waveform:{status:'complete',duration_seconds:92,peaks:[0.2,0.6,0.1]}}}));
+ await page.reload();
+ const card=page.locator('[data-record="'+note.id+'"].note-card');
+ const panel=page.locator('.card-discussion-pane .message.assistant .transcript-review');
+ const open=async()=>{
+  await card.getByRole('button',{name:'Audio options'}).click();
+  assert.equal(await card.locator('.voice-options pre:visible').count(),0);
+  await card.getByRole('button',{name:'Review in Tormie'}).click();
+  await panel.getByText(/Synthetic correction/).waitFor();
+ };
+ await open();
+ const composer=page.locator('.card-discussion-pane textarea[name=message]');
+ await composer.fill('Synthetic unsent follow-up.');
+ await page.locator('.card-discussion-pane .conversation-back').click();
+ await panel.waitFor({state:'hidden'});
+ await open();
+ assert.equal(await composer.inputValue(),'Synthetic unsent follow-up.');
+ assert.equal(await page.locator('.card-discussion-pane .message.user').count(),1);
+ assert.equal(merges,2);
+ const confirm=panel.getByRole('button',{name:'Accept'});
+ if(process.env.TORMIE_SYNTHETIC_MERGE_SCREENSHOT)await page.screenshot({path:process.env.TORMIE_SYNTHETIC_MERGE_SCREENSHOT});
+ assert.ok(await confirm.evaluate(button=>button.getBoundingClientRect().bottom<=innerHeight));
+ edit('Synthetic latest correction.',2);
+ await confirm.click();
+ await panel.getByText(/Synthetic latest correction/).waitFor();
+ assert.equal(app.store.getCurrentRecord(user.id,note.id).version,3);
+ await confirm.click();
+ await panel.waitFor({state:'hidden'});
+ const saved=app.store.getCurrentRecord(user.id,note.id);
+ assert.equal(saved.text,'Synthetic latest correction.\n\n'+words);
+ assert.equal(saved.version,4);
+ assert.equal(merges,4);
+ assert.equal(recognitions,1);
 });

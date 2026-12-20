@@ -107,6 +107,51 @@ async function imageTransfer(page, mode, filename, clipboard = {}, writerName = 
   }, { mode, filename, clipboard });
 }
 
+test('Mac Notes keeps pasted photos in one quiet row and previews the unsent original', async t => {
+  const f = await fixture(t, webkit, { signedIn: true, native: true, desktop: true });
+  const { page, errors } = f, routes = await mediaRoutes(f);
+  const writer = page.locator('#captureForm'), media = writer.locator('[data-capture-media]');
+  const editor = writer.getByRole('textbox', { name: 'New record', exact: true });
+  await editor.focus();
+  const metrics = await editor.evaluate(field => {
+    const root = getComputedStyle(document.documentElement), style = getComputedStyle(field);
+    const size = parseFloat(root.getPropertyValue('--writing-size'));
+    return { size, leading: size * parseFloat(root.getPropertyValue('--writing-leading')),
+      actualSize: parseFloat(style.fontSize), actualLeading: parseFloat(style.lineHeight) };
+  });
+  assert.equal(metrics.actualSize, metrics.size, 'native Notes uses the shared desktop type size');
+  assert.ok(Math.abs(metrics.actualLeading - metrics.leading) < 0.1, 'native Notes uses the shared line height');
+  const initial = (await writer.boundingBox()).height;
+  const pasted = await imageTransfer(page, 'paste', 'image.png');
+  const preview = media.getByRole('button', { name: 'Preview image.png', exact: true });
+  await preview.locator('img').evaluate(image => image.decode());
+  await media.locator('.capture-status-sr').getByText('Draft kept on this device · not sent.', { exact: true }).waitFor();
+  assert.equal(await media.locator('ul').innerText(), '');
+  const growth = (await writer.boundingBox()).height - initial;
+  assert.ok(growth > 0 && growth <= 64, 'the tray reuses the spare line below the editor');
+  assert.deepEqual([...routes.local.values()][0].bytes, Buffer.from(pasted.bytes));
+  if (output) {
+    await mkdir(output, { recursive: true });
+    await writer.screenshot({ path: join(output, 'mac-notes-photo.png'), animations: 'disabled' });
+  }
+  await preview.click();
+  const dialog = page.getByRole('dialog', { name: 'Preview image.png' });
+  await dialog.getByRole('button', { name: 'Download original' }).waitFor();
+  await page.keyboard.press('Escape');
+  await dialog.waitFor({ state: 'hidden' });
+  await editor.fill('Synthetic caption');
+  await page.setViewportSize({ width: 390, height: 580 });
+  await imageTransfer(page, 'drop', 'Second.png');
+  await media.getByRole('button', { name: 'Preview Second.png' }).waitFor();
+  if (output) await writer.screenshot({ path: join(output, 'mac-notes-photos-narrow.png'), animations: 'disabled' });
+  await media.getByRole('button', { name: 'Remove image.png' }).click();
+  assert.equal(await preview.count(), 0);
+  assert.equal(await media.locator('img').count(), 1);
+  assert.equal(await editor.innerText(), 'Synthetic caption');
+  assert.equal(routes.shared.size, 0);
+  assert.deepEqual(errors, []);
+});
+
 for (const engine of [chromium, webkit]) {
   test(`${engine.name()}: mixed rich clipboard keeps caption formatting and one original without fetching its duplicate image URL`, async t => {
     const f = await fixture(t, engine, { signedIn: true, timeout: 15000 }), routes = await mediaRoutes(f), fetched = [];
@@ -159,9 +204,17 @@ for (const engine of [chromium, webkit]) {
     await f.page.waitForLoadState('networkidle');
     const writer = f.page.getByRole('textbox', { name: 'New record', exact: true }), text = 'Synthetic unsent caption. Keep these exact words.';
     await writer.fill(text);
+    const media = f.page.locator('#inline-note-media');
+    const selectionError = f.page.getByText('This file is empty. Choose another original.', { exact:true });
+    await media.locator('input[type=file]').first().setInputFiles({name:'empty.png',mimeType:'image/png',buffer:Buffer.alloc(0)});
+    await media.getByText('This file is empty. Choose another original.', {exact:true}).waitFor();
+    assert.equal(await selectionError.count(), 1);
     const clipboard = await imageTransfer(f.page, 'paste', 'Synthetic clipboard.png');
     assert.deepEqual({ prevented: clipboard.prevented, count: clipboard.immediateCount, local: clipboard.local }, { prevented: true, count: 1, local: true });
     await f.page.locator('#inline-note-media img').evaluate(image => image.decode());
+    assert.equal(await selectionError.count(), 0);
+    await media.getByRole('button',{name:'Preview Synthetic clipboard.png'}).waitFor();
+    assert.equal(await media.locator('.chat-attachment-list').innerText(), '');
     const dropped = await imageTransfer(f.page, 'drop', 'Synthetic drop.png');
     assert.deepEqual({ prevented: dropped.prevented, count: dropped.immediateCount, local: dropped.local }, { prevented: true, count: 2, local: true });
     await f.page.waitForFunction(() => [...document.querySelectorAll('#inline-note-media img')].every(image => image.complete && image.naturalWidth === 320));

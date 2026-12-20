@@ -227,7 +227,11 @@ test('a desktop note reply opens with its source and returns directly to the sam
   const anchor=node?.querySelector('[data-record="'+CSS.escape(id)+'"]');
   return anchor&&Math.abs(anchor.getBoundingClientRect().top-node.getBoundingClientRect().top-offset)<=1;
  },openingPosition);
- assert.equal(await result.evaluate(button=>document.activeElement===button),true);
+ const latest=feed.locator('[data-desktop-work="'+otherRunID+'"]');
+ assert.equal(await latest.evaluate(button=>document.activeElement===button),true);
+ assert.equal(await result.count(),0);
+ work.reverse();
+ await result.waitFor();
  await result.click();
  await page.locator('[data-capture-rest]').click();
  const draft=page.getByRole('textbox',{name:'New record',exact:true});
@@ -1005,19 +1009,31 @@ test('attached photos stay compact while writing and remain visible while editin
  const draft=await sourceInput(page);
  await draft.fill('Synthetic photo draft');
  await page.getByLabel('Choose original files',{exact:true}).setInputFiles({name:'Pending.png',mimeType:'image/png',buffer:png});
- const preview=page.getByRole('img',{name:'Pending.png',exact:true});
- await preview.waitFor();
- await page.getByText('Draft kept on this device · not sent.',{exact:true}).waitFor();
- await page.waitForFunction(()=>{
-  const height=document.querySelector('[data-capture-photo] img')?.getBoundingClientRect().height;
-  return height>0&&height<=80;
- });
+ const media=page.locator('[data-capture-media]');
+ const preview=media.getByRole('button',{name:'Preview Pending.png',exact:true});
+ await preview.locator('img').evaluate(image=>image.decode());
+ await media.locator('.capture-media-status.capture-status-sr').getByText('Draft kept on this device · not sent.',{exact:true}).waitFor();
+ assert.equal(await media.locator('ul').innerText(),'');
+ const size=await media.locator('ul').boundingBox();
+ assert.ok(size.height>0&&size.height<=84);
+ await preview.click();
+ const dialog=page.getByRole('dialog',{name:'Preview Pending.png',exact:true});
+ await dialog.getByRole('img',{name:'Pending.png'}).waitFor();
+ const [download]=await Promise.all([page.waitForEvent('download'),dialog.getByRole('button',{name:'Download original'}).click()]);
+ assert.deepEqual(await readFile(await download.path()),png);
+ await page.keyboard.press('Escape');
+ await dialog.waitFor({state:'hidden'});
  const card=page.locator('[data-record="'+original.id+'"]');
  await card.getByText('Synthetic City · North District',{exact:true}).waitFor();
  await card.getByText(original.text,{exact:true}).dblclick();
  const edit=await editSource(card);
  await edit.waitFor();
  await card.getByRole('img',{name:'Saved.png',exact:true}).waitFor();
+ await card.getByLabel('Choose original files',{exact:true}).setInputFiles({name:'Edit.png',mimeType:'image/png',buffer:png});
+ await card.getByRole('button',{name:'Preview Edit.png'}).waitFor();
+ await card.getByRole('button',{name:'Remove Edit.png'}).click();
+ assert.equal(await card.getByRole('button',{name:'Preview Edit.png'}).count(),0);
+ await preview.waitFor();
  await edit.fill('Synthetic caption revision');
  assert.equal(await card.getByRole('img',{name:'Saved.png',exact:true}).isVisible(),true);
  assert.equal(await draft.inputValue(),'Synthetic photo draft');
@@ -1224,8 +1240,6 @@ test('Notes streams time-local captions and replaces the retained preview with t
  await live.getByText('Enable transcription in Settings → Privacy.',{exact:true}).waitFor();
  await bar.locator('[data-recording-clock]').filter({hasText:/^0:0[1-9]$/}).waitFor();
  await bar.getByRole('button',{name:'Finish recording',exact:true}).click();
- await draft.getByRole('button',{name:'Play original audio',exact:true}).waitFor();
- await page.getByRole('button',{name:'Save',exact:true}).click();
  await page.waitForFunction(()=>document.querySelectorAll('[data-desktop-feed] [data-record]:not([data-local-pending]) .voice-player').length===2);
  assert.equal(records.length,2);
  assert.equal(records[0].meta.transcript,undefined);
@@ -1257,7 +1271,8 @@ test('a voice note plays offline and keeps playing when Notes sees the account c
  await context.setOffline(true);
  await page.getByRole('button',{name:'Record voice',exact:true}).click();
  await page.locator('[data-recording-clock]').filter({hasText:/^0:0[1-9]$/}).waitFor();
- await page.getByRole('button',{name:'Finish recording',exact:true}).click();
+ await page.getByRole('button',{name:'Finish recording',exact:true}).focus();
+ await page.keyboard.press('Escape');
  const draft=page.locator('#captureForm .capture-media-originals');
  await draft.getByRole('button',{name:'Play original audio',exact:true}).waitFor();
  await page.getByLabel('Choose original files',{exact:true}).setInputFiles({name:'Synthetic.bin',mimeType:'application/octet-stream',buffer:Buffer.from([1])});
@@ -1335,7 +1350,7 @@ test('a closed tab draft recovers exact words and original bytes in a new tab',a
  assert.equal(await recover.evaluate(button=>{button.click();return document.querySelector('[data-capture-ready]').inert;}),true);
  await reopened.getByText('Recovered copy on this device · not sent. The earlier draft is kept.',{exact:true}).waitFor();
  assert.equal(await (await sourceInput(reopened)).inputValue(),'  Synthetic closed-tab original 中文  ');
- await reopened.getByText('closed-tab.bin',{exact:false}).first().waitFor();
+ await reopened.getByRole('button',{name:'Preview closed-tab.bin',exact:true}).click();
  const [download]=await Promise.all([reopened.waitForEvent('download'),reopened.getByRole('button',{name:'Download original',exact:true}).click()]);
  assert.deepEqual(await readFile(await download.path()),bytes);
 });
@@ -1399,6 +1414,8 @@ test('inline editing shares live Markdown and keeps the exact document through m
  const live=card.getByRole('textbox',{name:'Edit note',exact:true});
  await live.locator('h2').waitFor({timeout:5000});
  assert.match(await live.locator('h2').innerText(),/Imported/);
+ // The preview can render before the stored draft finishes restoring.
+ await live.and(page.locator('[contenteditable="true"]')).waitFor();
  const source=card.getByRole('button',{name:'Markdown source',exact:true});
  const save=card.getByRole('button',{name:'Save changes',exact:true});
  assert.equal(await save.isEnabled(),true);
@@ -1795,10 +1812,12 @@ test('writing begun during late application loading keeps its mounted editor',as
 });
 
 test('AI previews handle truncated citations, table cell boundaries and bounded local output',async t=>{
- const {page,context,records}=await current(t,{count:1}),id=records[0].id;
- const rows=[{run_id:'cut',text:'Before [saved note](#tormie-source/'+id.slice(0,8),truncated:true},{run_id:'table',text:'| First | Second |\n|---|---|\n| walk | then rest |'},{run_id:'local',text:'Local result '.repeat(2000),scope:'local'}].map(row=>({record_id:id,version:1,status:'complete',...row}));
+ const {page,context,records}=await current(t,{count:3}),id=records[0].id;
+ const rows=[{run_id:'cut',text:'Before [saved note](#tormie-source/'+id.slice(0,8),truncated:true},{run_id:'table',text:'| First | Second |\n|---|---|\n| walk | then rest |'},{run_id:'local',text:'Local result '.repeat(2000),scope:'local'}].map((row,index)=>({record_id:records[index].id,version:1,status:'complete',...row}));
+ rows.push({...rows[0],run_id:'earlier',text:'Superseded result'});
  await context.route('**/api/v1/record-work?*',route=>route.fulfill({json:{work:rows}}));await page.reload();
  const cut=page.locator('[data-desktop-work="cut"] .note-work-excerpt');await cut.waitFor();assert.equal(await cut.innerText(),'Before saved note…');
+ assert.equal(await page.locator('[data-desktop-work="earlier"]').count(),0);
  assert.equal(await page.locator('[data-desktop-work="table"] .note-work-excerpt').innerText(),'First Second walk then rest');
  const local=await page.locator('[data-desktop-work="local"] .note-work-excerpt').innerText();assert.ok(local.length<=401&&local.endsWith('…'));
 });

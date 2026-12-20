@@ -16,6 +16,16 @@ enum InterfaceMessage: CaseIterable {
   case modeWrite
   case modeTitle
   case modeDescription
+  case reflectionOpen
+  case reflectionStart
+  case reflectionFurther
+  case reflectionStarting
+  case reflectionTrace
+  case reflectionWorking
+  case reflectionRelated
+  case reflectionRead
+  case reflectionLibrary
+  case modeGuide
   case modeTime
   case modeAuto
   case modeClear
@@ -55,6 +65,36 @@ enum InterfaceMessage: CaseIterable {
   case settingsSecurity
   case settingsCapture
   case settingsDevices
+  case settingsPermissions
+  case approvalIntro
+  case approvalSearchScope
+  case approvalSiteScope
+  case approvalBlocked
+  case approvalSaved
+  case approvalForTask
+  case approvalWebSearch
+  case approvalWebSite
+  case approvalHour
+  case approvalUntil
+  case approvalNever
+  case approvalChanged
+  case approvalEmpty
+  case approvalFailed
+  case approvalUnconfirmed
+  case approvalAsk
+  case approvalNote
+  case approvalDetails
+  case approvalTaskHint
+  case approvalAlwaysHint
+  case approvalOnce
+  case approvalTask
+  case approvalAlways
+  case approvalDecline
+  case approvalSearch
+  case approvalFetch
+  case approvalSameSearch
+  case approvalSamePage
+  case approvalSameRequest
   case settingsPrivacy
   case settingsLibrary
   case settingsDeveloper
@@ -101,6 +141,18 @@ enum InterfaceMessage: CaseIterable {
   case notesSort
   case notesNewest
   case notesOldest
+  case notesAllTypes
+  case notesTypeText
+  case notesTypePhoto
+  case notesTypeAudio
+  case notesTypeVideo
+  case notesClearFilters
+  case notesClearType
+  case notesSortDate
+  case notesOrderOldest
+  case notesOrderNewest
+  case notesKeepSearching
+  case notesLoadNext
   case notesPins
   case calendarTitle
   case calendarToday
@@ -262,6 +314,52 @@ enum InterfaceMessage: CaseIterable {
   case windowsRetryLogin
   case windowsBusy
   case windowsNavigation
+  case chatHistory
+  case chatSources
+  case chatSwitch
+  case chatChats
+  case chatDiscussions
+  case chatNew
+  case chatWithNotes
+  case chatBack
+  case chatNewDiscussion
+  case chatActions
+  case chatArchive
+  case chatRestore
+  case chatSearch
+  case chatSearchNotes
+  case chatFilter
+  case chatAll
+  case chatActive
+  case chatAttention
+  case chatArchived
+  case chatRecent
+  case chatDrafts
+  case chatResume
+  case chatLoading
+  case chatFailed
+  case chatEmpty
+  case chatEmptyNotes
+  case chatNoMatch
+  case chatMore
+  case chatAdded
+  case chatHint
+  case chatAnchor
+  case chatAdd
+  case chatRemove
+  case chatView
+  case chatLast
+  case chatEarlier
+  case chatReference
+  case chatMemory
+  case chatTitleField
+  case chatTitleRequired
+  case chatOptional
+  case chatStart
+  case chatSelected
+  case chatMoreNotes
+  case chatWork
+  case chatFeedback
   case chatInput
   case chatPlaceholder
   case chatSend
@@ -291,6 +389,8 @@ enum InterfaceMessage: CaseIterable {
   case iosNotesStart
   case iosNotesMore
   case iosNotesLess
+  case iosInsight
+  case iosDiscussNote
   case iosReference
   case iosReferenceDraft
   case iosReferenceSent
@@ -462,7 +562,6 @@ enum InterfaceMessage: CaseIterable {
   case prefsSynchronization
   case prefsStatusUnavailable
   case prefsSyncNow
-  case prefsCaptureIntro
   case prefsYouDecideWhatTormieCanProcess
   case prefsAdvancedIntro
   case prefsOn
@@ -562,7 +661,6 @@ enum InterfaceMessage: CaseIterable {
   case prefsAccountActions
   case prefsDeleteAccountAction
   case prefsCaptureDefaults
-  case prefsAfterSaving
   case prefsDefaultAfterSaving
   case prefsCaptureOverride
   case prefsOrganizeNewTextNotesWithTormie
@@ -788,7 +886,17 @@ enum InterfaceMessage: CaseIterable {
     case .modeOpening: return ["Start with a thought, a voice note or a photo. Your original always stays separate from Tormie’s replies.","可以写几句话、录一段语音，或放一张照片。Tormie 的回复会和原文分开保存。","可以寫幾句話、錄一段語音，或放一張照片。Tormie 的回覆會和原文分開儲存。","文章や音声、写真を残しましょう。原文と Tormie の返信は別々に保存されます。"]
     case .modeWrite: return ["Write or record my first note","写下或录制第一条笔记","寫下或錄製第一則筆記","最初のメモを書く・録音する"]
     case .modeTitle: return ["Proactive Mode","主动模式","主動模式","プロアクティブモード"]
-    case .modeDescription: return ["With AI access, Tormie can follow up in Chat when a note needs attention.","允许 AI 处理后，Tormie 会在有必要时通过聊天跟进你的笔记。","允許 AI 處理後，Tormie 會在有需要時透過對話跟進你的筆記。","AI の利用を許可すると、必要に応じて Tormie がメモについてチャットで声をかけます。"]
+    case .modeDescription: return ["With AI access, Tormie can reply in a note’s discussion. Quiet reviews start no chat.","允许 AI 处理后，Tormie 可以在笔记自己的对话里回复。保持沉默时不会创建对话。","允許 AI 處理後，Tormie 可以在筆記自己的對話裡回覆。保持沉默時不會建立對話。","AI の利用を許可すると、必要なときだけメモの中で返信します。返信がなければチャットは作成されません。"]
+    case .reflectionOpen: return ["Explore this note with Tormie or return to its discussion","让 Tormie 深入探索这条笔记，或返回已有对话","讓 Tormie 深入探索這則筆記，或返回已有對話","Tormie とこのメモを掘り下げるか、会話を再開"]
+    case .reflectionStart: return ["Explore this note","深入探索这条笔记","深入探索這則筆記","このメモを掘り下げる"]
+    case .reflectionFurther: return ["Explore further","继续探索","繼續探索","さらに掘り下げる"]
+    case .reflectionStarting: return ["Starting exploration…","正在开始探索…","正在開始探索…","探索を開始中…"]
+    case .reflectionTrace: return ["Exploration","探索过程","探索過程","探索の記録"]
+    case .reflectionWorking: return ["Exploring this note…","正在探索这条笔记…","正在探索這則筆記…","メモを探索中…"]
+    case .reflectionRelated: return ["Related notes","关联笔记","關聯筆記","関連メモ"]
+    case .reflectionRead: return ["Notes read","已读笔记","已讀筆記","読んだメモ"]
+    case .reflectionLibrary: return ["Library sources","Library 来源","Library 來源","ライブラリの出典"]
+    case .modeGuide: return ["Edit AGENTS.md","编辑 AGENTS.md","編輯 AGENTS.md","AGENTS.md を編集"]
     case .modeTime: return ["When I’m free","我的空闲时间","我的空閒時間","空き時間"]
     case .modeAuto: return ["Let Tormie decide","由 Tormie 决定","由 Tormie 決定","Tormie におまかせ"]
     case .modeClear: return ["Clear time","清除时间","清除時間","時刻をクリア"]
@@ -828,6 +936,36 @@ enum InterfaceMessage: CaseIterable {
     case .settingsSecurity: return ["Security","安全","安全性","セキュリティ"]
     case .settingsCapture: return ["Capture","记录","記錄","記録"]
     case .settingsDevices: return ["Devices","设备","裝置","デバイス"]
+    case .settingsPermissions: return ["Saved permissions","已保存的授权","已儲存的授權","保存した許可"]
+    case .approvalIntro: return ["Manage recurring actions for each Agent. One-time and task permissions stay in the conversation.","按智能体管理长期权限。单次和本任务的授权只在对话里显示。","按智慧體管理長期權限。單次和本任務的授權只在對話裡顯示。","エージェントごとに継続的な許可を管理します。今回とタスク限りの許可は会話にのみ表示されます。"]
+    case .approvalSearchScope: return ["Task and Always include new searches by {agent}","选「本任务」或「始终允许」，{agent} 换词搜索时也能继续","選「本任務」或「一律允許」，{agent} 換詞搜尋時也能繼續","タスクと常時の許可は {agent} の新しい検索にも適用されます"]
+    case .approvalSiteScope: return ["Task and Always let {agent} read other pages on {site}","选「本任务」或「始终允许」，{agent} 也能读取 {site} 的其他页面","選「本任務」或「一律允許」，{agent} 也能讀取 {site} 的其他頁面","タスクと常時の許可は {agent} による {site} の閲覧に適用されます"]
+    case .approvalBlocked: return ["Blocked in Settings","已在设置中禁止","已在設定中禁止","設定で拒否"]
+    case .approvalSaved: return ["Saved permission","使用已保存的授权","使用已儲存的授權","保存した許可を使用"]
+    case .approvalForTask: return ["This task only","仅限本任务","僅限本任務","このタスクのみ"]
+    case .approvalWebSearch: return ["Web search","网页搜索","網頁搜尋","ウェブ検索"]
+    case .approvalWebSite: return ["Read pages on {site}","读取 {site} 下的网页","讀取 {site} 下的網頁","{site} のページを読む"]
+    case .approvalHour: return ["Allow for 1 hour","允许 1 小时","允許 1 小時","1 時間許可"]
+    case .approvalUntil: return ["Until {time}","有效至 {time}","有效至 {time}","{time} まで"]
+    case .approvalNever: return ["Never allow","始终禁止","一律禁止","常に拒否"]
+    case .approvalChanged: return ["Couldn’t confirm this change. Refresh to check the current permission.","未能确认更改，请刷新查看当前权限。","未能確認變更，請重新整理以查看目前權限。","変更を確認できませんでした。更新して現在の許可を確認してください。"]
+    case .approvalEmpty: return ["No saved permissions. Actions you always allow will appear here.","暂无已保存的授权。选择「始终允许」后，对应操作会显示在这里。","尚無已儲存的授權。選擇「一律允許」後，對應操作會顯示在這裡。","保存した許可はありません。「常に許可」を選んだ操作がここに表示されます。"]
+    case .approvalFailed: return ["Couldn’t load saved permissions.","无法加载已保存的授权。","無法載入已儲存的授權。","保存した許可を読み込めませんでした。"]
+    case .approvalUnconfirmed: return ["Removal not confirmed. Refresh to check.","尚未确认撤销结果，请刷新查看。","尚未確認撤銷結果，請重新整理。","取り消しを確認できませんでした。更新して確認してください。"]
+    case .approvalAsk: return ["Ask every time","改为每次询问","改為每次詢問","毎回確認する"]
+    case .approvalNote: return ["Create new notes","创建新笔记","建立新筆記","新しいメモの作成"]
+    case .approvalDetails: return ["Technical details","技术详情","技術詳情","技術的な詳細"]
+    case .approvalTaskHint: return ["Let this Agent repeat this exact request during this task","允许此智能体在本任务内重复完全相同的请求","允許此智慧體在本任務內重複完全相同的請求","このタスク中、このエージェントに同一のリクエストを許可します"]
+    case .approvalAlwaysHint: return ["Let this Agent repeat this exact request across tasks","允许此智能体在今后的任务中重复完全相同的请求","允許此智慧體在未來的任務中重複完全相同的請求","今後のタスクでも、このエージェントに同一のリクエストを許可します"]
+    case .approvalOnce: return ["Allow once","仅限这次","僅限這次","今回のみ許可"]
+    case .approvalTask: return ["Allow for task","本任务内允许","本任務內允許","このタスクで許可"]
+    case .approvalAlways: return ["Always allow","始终允许","一律允許","常に許可"]
+    case .approvalDecline: return ["Decline","拒绝","拒絕","拒否"]
+    case .approvalSearch: return ["Search the web with DeepSeek?","允许用 DeepSeek 搜索网页吗？","允許用 DeepSeek 搜尋網頁嗎？","DeepSeek でウェブを検索しますか？"]
+    case .approvalFetch: return ["Open this page with DeepSeek?","允许用 DeepSeek 读取这个网页吗？","允許用 DeepSeek 讀取這個網頁嗎？","DeepSeek でこのページを開きますか？"]
+    case .approvalSameSearch: return ["Only for these exact searches","授权仅适用于这组搜索词","僅限這組完全相同的搜尋詞","同じ検索語の組み合わせにのみ適用"]
+    case .approvalSamePage: return ["Only for this exact URL","仅限这个完整网址","僅限這個完整網址","この URL にのみ適用"]
+    case .approvalSameRequest: return ["Only for this exact request","仅限完全相同的请求","僅限完全相同的請求","同一のリクエストにのみ適用"]
     case .settingsPrivacy: return ["Privacy","隐私","隱私權","プライバシー"]
     case .settingsLibrary: return ["Library","资料库","資料庫","ライブラリ"]
     case .settingsDeveloper: return ["Developer access","开发者访问","開發者存取","開発者アクセス"]
@@ -874,6 +1012,18 @@ enum InterfaceMessage: CaseIterable {
     case .notesSort: return ["Sort","排序","排序","並べ替え"]
     case .notesNewest: return ["Newest first","最新在前","最新優先","新しい順"]
     case .notesOldest: return ["Oldest first","最早在前","最舊優先","古い順"]
+    case .notesAllTypes: return ["All types","全部类型","所有類型","すべての種類"]
+    case .notesTypeText: return ["Text","文字","文字","テキスト"]
+    case .notesTypePhoto: return ["Photos","图片","圖片","写真"]
+    case .notesTypeAudio: return ["Voice","录音","錄音","録音"]
+    case .notesTypeVideo: return ["Video","视频","影片","動画"]
+    case .notesClearFilters: return ["Clear","清空","清除","クリア"]
+    case .notesClearType: return ["Clear type filter","清除类型筛选","清除類型篩選","種類の絞り込みを解除"]
+    case .notesSortDate: return ["Sort by date","按记录时间排序","按記錄時間排序","記録日時順"]
+    case .notesOrderOldest: return ["Oldest","最早","最舊","古い順"]
+    case .notesOrderNewest: return ["Newest","最新","最新","新しい順"]
+    case .notesKeepSearching: return ["Keep searching","继续查找","繼續尋找","さらに検索"]
+    case .notesLoadNext: return ["Load more notes","加载更多笔记","載入更多筆記","ノートをさらに読み込む"]
     case .notesPins: return ["Pinned notes first","置顶笔记优先","置頂筆記優先","ピン留めを優先"]
     case .calendarTitle: return ["Note calendar","笔记月历","筆記月曆","ノートカレンダー"]
     case .calendarToday: return ["Today","今天","今天","今日"]
@@ -1035,6 +1185,52 @@ enum InterfaceMessage: CaseIterable {
     case .windowsRetryLogin: return ["Retry sign in","重新登录","重新登入","ログインを再試行"]
     case .windowsBusy: return ["Working","处理中","處理中","処理中"]
     case .windowsNavigation: return ["Workspace navigation","工作空间导航","工作區導覽","ワークスペースのナビゲーション"]
+    case .chatHistory: return ["Chat history","对话记录","對話記錄","チャット履歴"]
+    case .chatSources: return ["Sources","参考资料","參考資料","参照元"]
+    case .chatSwitch: return ["Switch chats","切换对话","切換對話","チャットを切り替える"]
+    case .chatChats: return ["Chats","对话","對話","チャット"]
+    case .chatDiscussions: return ["Note discussions","笔记讨论","筆記討論","ノートの会話"]
+    case .chatNew: return ["New chat","新对话","新增對話","新規チャット"]
+    case .chatWithNotes: return ["New chat with notes","用笔记发起新对话","用筆記開始新對話","ノートからチャットを開始"]
+    case .chatBack: return ["Back to main chat","返回主对话","回到主對話","メインチャットに戻る"]
+    case .chatNewDiscussion: return ["New discussion","新建讨论","新增討論","新しい会話"]
+    case .chatActions: return ["Chat actions","对话操作","對話操作","チャット操作"]
+    case .chatArchive: return ["Archive chat","归档对话","封存對話","チャットをアーカイブ"]
+    case .chatRestore: return ["Restore chat","恢复对话","還原對話","チャットを復元"]
+    case .chatSearch: return ["Search chats","搜索对话","搜尋對話","チャットを検索"]
+    case .chatSearchNotes: return ["Search note discussions","搜索笔记讨论","搜尋筆記討論","ノートの会話を検索"]
+    case .chatFilter: return ["Conversation filter","筛选对话","篩選對話","チャットを絞り込む"]
+    case .chatAll: return ["All","全部","全部","すべて"]
+    case .chatActive: return ["In progress","进行中","進行中","進行中"]
+    case .chatAttention: return ["Needs attention","待处理","待處理","要確認"]
+    case .chatArchived: return ["Archived","已归档","已封存","アーカイブ済み"]
+    case .chatRecent: return ["Recent","最近","最近","最近"]
+    case .chatDrafts: return ["Drafts","草稿","草稿","下書き"]
+    case .chatResume: return ["Resume draft","继续编辑草稿","繼續編輯草稿","下書きを再開"]
+    case .chatLoading: return ["Loading conversations…","正在加载对话…","正在載入對話…","チャットを読み込み中…"]
+    case .chatFailed: return ["Couldn’t load conversations.","无法加载对话。","無法載入對話。","チャットを読み込めませんでした。"]
+    case .chatEmpty: return ["No other chats yet.","还没有其他对话。","還沒有其他對話。","ほかのチャットはまだありません。"]
+    case .chatEmptyNotes: return ["Start a discussion from a note to see it here.","从笔记发起的讨论会显示在这里。","從筆記開始的討論會顯示在這裡。","ノートから始めた会話がここに表示されます。"]
+    case .chatNoMatch: return ["No matching conversations.","没有匹配的对话。","沒有符合條件的對話。","該当する会話はありません。"]
+    case .chatMore: return ["More conversations","更多对话","更多對話","さらに表示"]
+    case .chatAdded: return ["Notes in this chat","本次对话的笔记","這次對話的筆記","このチャットのノート"]
+    case .chatHint: return ["Add notes for the assistant to use in this chat.","添加笔记，供助手在这次对话中参考。","新增筆記，供助理在這次對話中參考。","このチャットでアシスタントが参照するノートを追加できます。"]
+    case .chatAnchor: return ["Original note","讨论的原笔记","討論的原筆記","元のノート"]
+    case .chatAdd: return ["Add notes","添加笔记","新增筆記","ノートを追加"]
+    case .chatRemove: return ["Remove from chat","从对话中移除","從對話移除","チャットから外す"]
+    case .chatView: return ["View note","查看笔记","檢視筆記","ノートを表示"]
+    case .chatLast: return ["Last visible reply","本页最后一条回复","本頁最後一則回覆","表示中の最後の返信"]
+    case .chatEarlier: return ["Earlier notes ({count})","此前对话中的笔记（{count}）","先前對話中的筆記（{count}）","参照したノート（{count}）"]
+    case .chatReference: return ["Conversation reference {n}","引用的对话 {n}","引用的對話 {n}","参照したチャット {n}"]
+    case .chatMemory: return ["Memory used for this reply","这条回复使用的记忆","這則回覆使用的記憶","返信に使用したメモリ"]
+    case .chatTitleField: return ["Chat title","对话标题","對話標題","チャットのタイトル"]
+    case .chatTitleRequired: return ["Enter a chat title.","请输入对话标题。","請輸入對話標題。","チャットのタイトルを入力してください。"]
+    case .chatOptional: return ["Add notes (optional)","添加笔记（可选）","新增筆記（選填）","ノートを追加（任意）"]
+    case .chatStart: return ["Start chat","开始对话","開始對話","チャットを開始"]
+    case .chatSelected: return ["Add selected","添加所选笔记","新增已選筆記","選択したノートを追加"]
+    case .chatMoreNotes: return ["More notes","更多笔记","更多筆記","さらに表示"]
+    case .chatWork: return ["Note activity","笔记动态","筆記動態","ノートのアクティビティ"]
+    case .chatFeedback: return ["Note feedback","笔记反馈","筆記回饋","ノートへのフィードバック"]
     case .chatInput: return ["Message","消息","訊息","メッセージ"]
     case .chatPlaceholder: return ["Write a message…","写消息…","輸入訊息…","メッセージを入力…"]
     case .chatSend: return ["Send","发送","傳送","送信"]
@@ -1064,6 +1260,8 @@ enum InterfaceMessage: CaseIterable {
     case .iosNotesStart: return ["Write a thought or keep a voice recording.","写下一句话，或录一段声音。","寫下一句話，或錄一段聲音。","思いついたことを書いたり、声を録音したりできます。"]
     case .iosNotesMore: return ["Show More","展开","展開","もっと見る"]
     case .iosNotesLess: return ["Collapse","收起","收起","閉じる"]
+    case .iosInsight: return ["Insight","洞察","洞察","インサイト"]
+    case .iosDiscussNote: return ["Discuss this note","讨论这条笔记","討論這則筆記","このノートについて話す"]
     case .iosReference: return ["Reference","引用","引用","引用"]
     case .iosReferenceDraft: return ["Reference · version {version} · not sent","引用笔记 · 第 {version} 版 · 未发送","引用筆記 · 第 {version} 版 · 未傳送","引用 · バージョン {version} · 未送信"]
     case .iosReferenceSent: return ["From your note · version {version}","来自笔记 · 第 {version} 版","來自筆記 · 第 {version} 版","ノートから · バージョン {version}"]
@@ -1235,7 +1433,6 @@ enum InterfaceMessage: CaseIterable {
     case .prefsSynchronization: return ["Synchronization","同步","同步","同期"]
     case .prefsStatusUnavailable: return ["Status unavailable","无法获取状态","無法取得狀態","状態を取得できません"]
     case .prefsSyncNow: return ["Sync now","立即同步","立即同步","今すぐ同期"]
-    case .prefsCaptureIntro: return ["Defaults for new notes in this account on this device.","设置此账号在当前设备上新建笔记时的默认行为。","設定此帳號在目前裝置上新建筆記時的預設行為。","この端末でこのアカウントのノートを作成するときの既定の動作です。"]
     case .prefsYouDecideWhatTormieCanProcess: return ["You decide what Tormie can process.","由你决定 Tormie 可以处理哪些内容。","由你決定 Tormie 可以處理哪些內容。","Tormie が処理できる内容を選べます。"]
     case .prefsAdvancedIntro: return ["Connection details and tools for this device.","查看此设备的连接信息和工具。","查看此裝置的連線資訊和工具。","この端末の接続情報とツールです。"]
     case .prefsOn: return ["On","开","開","オン"]
@@ -1335,7 +1532,6 @@ enum InterfaceMessage: CaseIterable {
     case .prefsAccountActions: return ["Account actions","账号操作","帳號操作","アカウント操作"]
     case .prefsDeleteAccountAction: return ["Delete account…","删除账号…","刪除帳號…","アカウントを削除…"]
     case .prefsCaptureDefaults: return ["Capture defaults","记录默认设置","記錄預設設定","記録の既定値"]
-    case .prefsAfterSaving: return ["After saving","保存后","儲存後","保存後"]
     case .prefsDefaultAfterSaving: return ["Default after saving","保存后的默认操作","儲存後的預設動作","保存後の既定の動作"]
     case .prefsCaptureOverride: return ["Type @ in a note to choose an Agent for that note or select Save only. Existing explicit draft choices are kept.","在笔记中输入 @ 可为这条笔记选择智能体或“仅保存”。草稿中已明确选择的选项会保留。","在筆記中輸入 @ 可為這則筆記選擇代理程式或“僅儲存”。草稿中已明確選擇的選項會保留。","ノートに @ を入力すると、エージェントまたは「保存のみ」を選べます。下書きで選択済みの設定は保持されます。"]
     case .prefsOrganizeNewTextNotesWithTormie: return ["Organize new text notes with Tormie","用 Tormie 整理新建的文字笔记","用 Tormie 整理新建的文字筆記","新しいテキストノートを Tormie で整理"]

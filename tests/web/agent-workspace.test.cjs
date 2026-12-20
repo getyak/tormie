@@ -5,9 +5,9 @@ const { createServer } = require('node:http');
 const { readFile } = require('node:fs/promises');
 const { join } = require('node:path');
 const { chromium, webkit } = require('playwright');
-async function fixture(t) {
+async function fixture(t,options) {
  const server=createServer(async(req,res)=>{if(req.url==='/')return res.end('<!doctype html><html lang="en"><title>Synthetic Agent space</title><main id="root"></main></html>');try{res.setHeader('Content-Type',req.url.endsWith('.css')?'text/css':'text/javascript');res.end(await readFile(join(__dirname,'../../apps/web',req.url)));}catch{res.writeHead(404).end();}});
- await new Promise(r=>server.listen(0,'127.0.0.1',r));const browser=await (process.env.TORMIE_TEST_BROWSER==='webkit'?webkit:chromium).launch();const page=await browser.newPage();t.after(async()=>{await browser.close();await new Promise(r=>server.close(r));});await page.goto(`http://127.0.0.1:${server.address().port}`);
+ await new Promise(r=>server.listen(0,'127.0.0.1',r));const browser=await (process.env.TORMIE_TEST_BROWSER==='webkit'?webkit:chromium).launch();const page=await browser.newPage(options);t.after(async()=>{await browser.close();await new Promise(r=>server.close(r));});await page.goto(`http://127.0.0.1:${server.address().port}`);
  const setup=()=>page.evaluate(async()=>{
  const {createAgentWorkspace}=await import('/agent-workspace.mjs');const {WorkspaceDrafts}=await import('/workspace-drafts.mjs');
  window.identity={origin:location.origin,userId:'10000000-0000-4000-8000-000000000001',generation:1};window.calls=[];window.inspected=[];
@@ -132,9 +132,10 @@ test('remote preset, policy, reconnect and disconnect controls use account Agent
 for(const scenario of ['removed target','edited target','preceding row removed']) test(`delayed exact source lookup stays bound to its unchanged Memory: ${scenario}`,async t=>{
  const {page}=await fixture(t);await page.evaluate(async()=>{workspace.dispose();space.memory[0].sources=[];space.memory.push({...structuredClone(space.memory[0]),id:'20000000-0000-4000-8000-000000000002',title:'Memory B',text:'Synthetic B'});const actual=request;window.sourceGate=new Promise(resolve=>window.releaseSource=resolve);const {createAgentWorkspace}=await import('/agent-workspace.mjs');workspace=createAgentWorkspace({root:document.querySelector('#root'),getIdentity:()=>identity,drafts,request:async(path,options)=>{if(path.startsWith('/records/')){window.sourceRequested=true;await sourceGate;setTimeout(()=>window.sourceSettled=true,0);return {record:{id:'30000000-0000-4000-8000-000000000001',version:1,text:'Exact synthetic source'}};}return actual(path,options);}});await workspace.open();});
  const target=scenario==='preceding row removed'?1:0;
- await page.getByText('Original sources (0)',{exact:true}).nth(target).click();await page.getByLabel('Original record ID',{exact:true}).nth(target).fill('30000000-0000-4000-8000-000000000001');await page.locator('[data-memory]').nth(target).getByRole('button',{name:'Link exact original',exact:true}).click();await page.waitForFunction(()=>sourceRequested);
+ await page.getByText('Original sources (0)',{exact:true}).nth(target).click();await page.getByLabel('Original record ID',{exact:true}).nth(target).fill('30000000-0000-4000-8000-000000000001');await page.locator('[data-memory]').nth(target).getByRole('button',{name:'Link exact original',exact:true}).click();await page.waitForFunction(()=>window.sourceRequested);
  if(scenario==='edited target')await page.getByLabel('Memory text',{exact:true}).first().fill('Changed while source lookup pending');else await page.getByRole('button',{name:'Remove Memory',exact:true}).first().click();
- await page.waitForFunction(()=>document.querySelector('[role=status]').textContent.includes('Draft saved'));await page.evaluate(()=>releaseSource());await page.waitForFunction(()=>sourceSettled);
+ await page.waitForFunction(()=>document.querySelector('[role=status]').textContent.includes('Draft saved'));await page.evaluate(()=>releaseSource());await page.waitForFunction(()=>window.sourceSettled);
+ await page.evaluate(()=>workspace.prepareClose());
  const memories=await page.evaluate(async()=>(await drafts.read('agent-space:tormie')).document.memory);
  if(scenario==='edited target'){assert.equal(memories[0].text,'Changed while source lookup pending');assert.deepEqual(memories[0].sources,[]);assert.deepEqual(memories[1].sources,[]);}else{assert.equal(memories.length,1);assert.equal(memories[0].id,'20000000-0000-4000-8000-000000000002');assert.equal(memories[0].sources.length,scenario==='preceding row removed'?1:0);}
 });
@@ -242,4 +243,245 @@ test('Mac shows one switch on the built-in Agent only and recovers from a concur
  assert.equal(await toggle.isChecked(),true);
  await page.evaluate(()=>workspace.open({agentID:'custom'}));
  assert.equal(await toggle.count(),0);
+});
+
+async function macOverview(t){
+ const {page}=await fixture(t,{deviceScaleFactor:process.env.TORMIE_OVERVIEW_PROOF?2:1});
+ await page.setViewportSize({width:894,height:788});
+ await page.addStyleTag({url:'/desktop-surface.css'});
+ await page.addStyleTag({path:join(__dirname,'../../apps/macos-prototype/web/styles.css')});
+ await page.addStyleTag({url:'/desktop-workspace.css'});
+ await page.addStyleTag({url:'/agent-workspace.css'});
+ await page.addStyleTag({url:'/account-settings.css'});
+ await page.route('**/design/assets/tormie/*.png',route=>route.fulfill({path:join(__dirname,'../../design/assets/tormie/',new URL(route.request().url()).pathname.split('/').pop())}));
+ await page.addStyleTag({content:'body{margin:0}#root{height:100vh}'});
+ await page.evaluate(async()=>{
+  const {createAgentWorkspace}=await import('/agent-workspace.mjs');
+  workspace.dispose();
+  space.profile.name='Tormie';space.profile.tagline='A little space for what stays with you.';
+  window.permissions={user_id:identity.userId,ai_processing:true,voice_transcription:false,chat_model:'sol',
+   disclosure:{version:'1',voice:{provider:'Synthetic'},ai:{provider:'OpenAI and DeepSeek',chat_models:[
+    {id:'sol',model:'gpt-6.2-sol',label:'OpenAI · GPT-6.2 Sol'},
+    {id:'deepseek',model:'deepseek-flash',label:'DeepSeek · deepseek-flash'}]}}};
+  const service=async(path,options={})=>{
+   if(path.endsWith('/space/versions/1'))return {space:structuredClone(space)};
+   if(path.startsWith('/records?')){
+    calls.push({path});
+    return {records:[{id:'30000000-0000-4000-8000-000000000002',version:3,text:'Synthetic book club notes',captured_at:'2026-12-15T12:00:00Z'}]};
+   }
+   if(path==='/privacy'){
+    calls.push({path,...options});
+    if(window.hold)await window.hold;
+    if(options.method==='PUT')permissions.chat_model=options.body.chat_model;
+    return structuredClone(permissions);
+   }
+   if(path==='/onboarding')return {onboarding:{version:1,proactive:{configured:true,enabled:true}}};
+   if(path==='/agents')return {agents:[{id:'tormie',name:'Tormie',status:'available'},
+    {id:'custom',name:'Writing partner',status:'available'},{id:'study',name:'Reading notes',status:'available'},
+    {id:'local',name:'Local assistant',location:'mac',host_name:'My Mac',status:'online'}]};
+   const result=await request(path,options);
+   if(result.runtime)Object.assign(result.runtime,{provider:'deepseek',model:'deepseek-flash',web_search:true,proactive_mode:true},
+    path.includes('/local/')?{location:'mac',provider:'Local',model:'Synthetic model',editable_fields:['prompt']}:null);
+   return result;
+  };
+  window.workspace=createAgentWorkspace({root:document.querySelector('#root'),macSettings:true,getIdentity:()=>identity,drafts,request:service,
+   getSelectedAgent:()=>({id:'tormie'}),capabilities:{agent_markdown_workspace:true,unified_capabilities:true},
+   onPlugins:()=>{},onManageLocalAgents:()=>{}});
+  await workspace.open();
+ });
+ return page;
+}
+
+test('Mac overview separates chat from service tools and confirms a model switch independently of profile edits',async t=>{
+ const page=await macOverview(t);
+ const model=page.getByRole('combobox',{name:'Chat model'});
+ assert.equal(await model.inputValue(),'sol');
+ assert.match(await page.locator('.aw-route').last().innerText(),/DeepSeek Flash/);
+ const preview=async name=>{if(process.env.TORMIE_OVERVIEW_PROOF)await page.screenshot({animations:'disabled',path:process.env.TORMIE_OVERVIEW_PROOF+'/'+name+'.png'});};
+ await page.locator('.aw-settings-title img').evaluate(img=>img.decode());
+ await preview('overview');
+ await page.emulateMedia({colorScheme:'dark'});
+ await preview('dark');
+ await page.emulateMedia({colorScheme:'light'});
+ await model.selectOption('deepseek');
+ await preview('switch');
+ await page.getByRole('button',{name:'Cancel',exact:true}).click();
+ assert.equal(await model.inputValue(),'sol');
+ assert.equal(await page.evaluate(()=>calls.some(c=>c.method==='PUT')),false);
+ await page.locator('[data-profile-disclosure=profile] summary').click();
+ await page.locator('[data-space] [name=tagline]').fill('Synthetic edit');
+ await page.getByRole('radio',{name:'Wave'}).check();
+ await page.locator('[data-space-bar]').getByText('Draft on this device').waitFor();
+ await page.locator('.aw-poses img').evaluateAll(images=>Promise.all(images.map(img=>img.decode())));
+ await preview('profile');
+ await model.selectOption('deepseek');
+ await page.getByRole('button',{name:'Switch model'}).click();
+ await page.getByText('Chat model updated on all devices.').waitFor();
+ assert.equal(await model.inputValue(),'deepseek');
+ assert.deepEqual(await page.evaluate(()=>calls.filter(c=>c.method==='PUT').map(c=>c.body)),[
+  {chat_model:'deepseek',model_only:true,previous_chat_model:'sol',ai_processing:true,voice_transcription:false,disclosure_version:'1'}]);
+ await page.locator('[data-profile-disclosure=skills] > summary').click();
+ await page.locator('[data-add=skills]').click();
+ await page.getByLabel('Skill name').fill('Synthetic skill');
+ await page.locator('[data-skills] textarea').fill('Use short sentences.');
+ await page.getByRole('button',{name:'Save changes'}).click();
+ await page.getByText('Space saved.',{exact:true}).waitFor();
+ assert.equal(await page.evaluate(()=>space.profile.pose),'wave');
+ assert.deepEqual(await page.evaluate(()=>[space.profile.tagline,space.skills[0].name,space.skills[0].enabled]),['Synthetic edit','Synthetic skill',false]);
+ await page.setViewportSize({width:375,height:690});
+ await page.locator('[data-profile-disclosure=skills] > summary').click();
+ await page.locator('.aw-settings-scroll').evaluate(n=>n.scrollTop=0);
+ await preview('compact');
+ assert.ok(await page.locator('.aw-settings-scroll').evaluate(n=>n.scrollWidth<=n.clientWidth));
+});
+
+test('Mac model errors and stale reads cannot substitute the base model or follow a different Agent',async t=>{
+ const page=await macOverview(t);
+ await page.evaluate(async()=>{permissions.user_id='wrong';await workspace.refresh();});
+ await page.getByText('Could not verify the chat model.').waitFor();
+ assert.doesNotMatch(await page.locator('.aw-runtime').innerText(),/DeepSeek/);
+ await page.evaluate(()=>{permissions.user_id=identity.userId;});
+ await page.getByRole('button',{name:'Check model'}).click();
+ await page.getByLabel('Chat model').selectOption('deepseek');
+ await page.evaluate(()=>{permissions.voice_transcription=true;});
+ await page.getByRole('button',{name:'Switch model'}).click();
+ await page.getByText(/Switch not confirmed/).waitFor();
+ assert.equal(await page.evaluate(()=>calls.some(c=>c.method==='PUT')),false);
+ await page.evaluate(()=>{window.hold=new Promise(r=>window.release=r);window.pending=workspace.refresh();});
+ await page.waitForFunction(()=>calls.filter(c=>c.path==='/privacy').length===5);
+ await page.evaluate(async()=>{await workspace.open({agentID:'local'});release();await pending;});
+ assert.match(await page.locator('.aw-runtime').innerText(),/Synthetic model/);
+ assert.equal(await page.getByLabel('Chat model').count(),0);
+});
+
+test('Mac memory search pins an exact version in a draft without copying note text or sending a message',async t=>{
+ const page=await macOverview(t);
+ await page.locator('[data-profile-disclosure=memory] > summary').click();
+ await page.locator('.aw-item > summary').click();
+ await page.getByText('Original sources (1)',{exact:true}).click();
+ const find=page.getByRole('searchbox',{name:'Find a note'});
+ await find.fill('book club');
+ await find.press('Enter');
+ const note=page.getByRole('button',{name:/Synthetic book club notes.*Version 3/});
+ await note.waitFor();
+ if(process.env.TORMIE_OVERVIEW_PROOF)await page.screenshot({animations:'disabled',path:process.env.TORMIE_OVERVIEW_PROOF+'/memory.png'});
+ await note.click();
+ await page.getByText('Original sources (2)',{exact:true}).waitFor();
+ assert.equal(await page.evaluate(()=>calls.some(c=>c.method)),false);
+ await page.getByRole('button',{name:'Save changes'}).click();
+ await page.getByText('Space saved.',{exact:true}).waitFor();
+ assert.deepEqual(await page.evaluate(()=>space.memory[0].sources[1]),{
+  record_id:'30000000-0000-4000-8000-000000000002',version:3,quote:''});
+ assert.deepEqual(await page.evaluate(()=>calls.filter(c=>c.method).map(c=>c.path)),['/agents/tormie/space']);
+});
+
+test('Mac personalization preserves edits across sections and offers explicit discard without an account write',async t=>{
+ const page=await macOverview(t);
+ await page.locator('[data-profile-disclosure=instructions] > summary').click();
+ await page.getByLabel('Role',{exact:true}).fill('Synthetic editor');
+ await page.locator('[data-profile-disclosure=links] > summary').click();
+ await page.locator('[data-add=links]').click();
+ await page.getByLabel('Link label').fill('Reference');
+ await page.getByLabel('HTTPS link').fill('https://example.invalid/?token=synthetic');
+ await page.locator('[data-profile-disclosure=profile] > summary').click();
+ await page.getByRole('button',{name:'Save changes'}).click();
+ await page.getByText('Use HTTPS links without credentials or access tokens.').waitFor();
+ await page.getByLabel('HTTPS link').waitFor();
+ await page.locator('[data-reset-space]').click();
+ await page.getByRole('dialog').getByRole('button',{name:'Cancel'}).click();
+ assert.equal(await page.locator('[name=role]').inputValue(),'Synthetic editor');
+ await page.locator('[data-reset-space]').click();
+ await page.getByRole('dialog').getByRole('button',{name:'Discard edits'}).click();
+ await page.getByText('Edits discarded.').waitFor();
+ assert.equal(await page.locator('[name=role]').inputValue(),'');
+ assert.equal(await page.locator('[data-links]').count(),0);
+ assert.equal(await page.evaluate(()=>calls.some(c=>c.method)),false);
+});
+
+test('Mac activity shows a readable snapshot and task cancellation keeps the draft until confirmed',async t=>{
+ const page=await macOverview(t);
+ await page.getByRole('button',{name:'Activity',exact:true}).click();
+ await page.getByRole('button',{name:'Inspect space version'}).click();
+ await page.locator('.aw-snapshot dd').filter({hasText:'Original soul'}).waitFor();
+ assert.equal(await page.locator('.aw-snapshot pre').isVisible(),false);
+ await page.getByRole('button',{name:'Tasks',exact:true}).click();
+ await page.getByRole('button',{name:'New task'}).click();
+ await page.getByLabel('Task title').fill('Synthetic draft');
+ await page.getByRole('button',{name:'Close task editor'}).click();
+ await page.getByRole('dialog').getByRole('button',{name:'Cancel'}).click();
+ assert.equal(await page.getByLabel('Task title').inputValue(),'Synthetic draft');
+ await page.getByRole('button',{name:'Close task editor'}).click();
+ await page.getByRole('dialog').getByRole('button',{name:'Discard draft'}).click();
+ await page.getByRole('button',{name:'New task'}).waitFor();
+ assert.equal(await page.evaluate(()=>calls.some(c=>c.method)),false);
+});
+
+test('Mac scheduled tasks keep the next run visible, preserve rules and retain stale rows on retry',async t=>{
+ const page=await macOverview(t);
+ await page.evaluate(async()=>{
+  const original=window.request;
+  const titles=['Draft a Friday reading list','Prepare a writing prompt','Review product ideas','Plan the next interview'];
+  const rows=titles.map((title,i)=>{
+   const date=new Date(Date.now()+[1440,12,95,1440][i]*60000);
+   date.setUTCSeconds(0,0);
+   if(i===0||i===3)date.setUTCHours(1,0);
+   if(i===0)date.setUTCDate(date.getUTCDate()+(12-date.getUTCDay())%7);
+   const start=new Date(date.getTime()+8*3600000).toISOString().slice(0,19).replace(/[-:]/g,'');
+   return {id:crypto.randomUUID(),title,agent_id:'tormie',version:1,prompt:'Suggest one question to ask a first-time reader.',
+    timezone:'Asia/Shanghai',rrule:'DTSTART;TZID=Asia/Shanghai:'+start+'\nRRULE:FREQ='+(i===0?'WEEKLY;BYDAY=FR':i===1?'DAILY;COUNT=1':'DAILY'),
+    scheduled_at:date.toISOString(),next_run_at:i===3?null:date.toISOString(),enabled:i!==3};
+  });
+  window.tasks=rows;
+  window.request=async(path,options={})=>{
+   if(path.endsWith('/tasks')&&!options.method){
+    if(window.unavailable)throw Error('Synthetic offline');
+    return {tasks:[],schedules:structuredClone(rows)};
+   }
+   const value=await original(path,options);
+   if(value.runtime)Object.assign(value.runtime,{schedule_rules:true,task_summary:{total:4,paused:1,next:rows[1].next_run_at}});
+   return value;
+  };
+  await workspace.refresh();
+ });
+ const proof=async name=>{if(process.env.TORMIE_SCHEDULE_PROOF)await page.screenshot({path:process.env.TORMIE_SCHEDULE_PROOF+'/'+name+'.png'});};
+ await proof('schedule-overview');
+ await page.getByRole('button',{name:/4 scheduled tasks/}).click();
+ const items=page.locator('[data-schedule]');
+ await items.first().waitFor();
+ assert.deepEqual(await items.locator('strong').allTextContents(),['Prepare a writing prompt','Review product ideas','Draft a Friday reading list','Plan the next interview']);
+ await proof('upcoming');
+ await page.evaluate(()=>workspace.open({agentID:'tormie',tab:'tasks',taskID:tasks[3].id}));
+ assert.equal(await items.last().evaluate(el=>el.open),true);
+ assert.equal(await items.locator('summary:focus').count(),1);
+ await proof('review');
+ await items.last().getByRole('button',{name:'Edit task'}).click();
+ await proof('schedule-editor');
+ await page.getByLabel('Starts',{exact:true}).fill('2099-12-03T10:30');
+ await page.getByRole('button',{name:'Save task',exact:true}).click();
+ await page.getByText('Task saved.',{exact:true}).waitFor();
+ assert.equal(await page.evaluate(()=>tasks[3].rrule),'DTSTART;TZID=Asia/Shanghai:20991203T103000\nRRULE:FREQ=DAILY');
+ await page.evaluate(async()=>{window.unavailable=true;await workspace.refresh();});
+ await page.getByText('Could not load scheduled tasks.',{exact:true}).waitFor();
+ assert.equal(await items.count(),4);
+ await page.evaluate(()=>window.unavailable=false);
+ await page.getByRole('button',{name:'Retry tasks'}).click();
+ await page.getByText('Could not load scheduled tasks.',{exact:true}).waitFor({state:'hidden'});
+ await page.setViewportSize({width:450,height:800});
+ await proof('narrow');
+ assert.equal(await items.first().evaluate(e=>e.scrollWidth<=e.clientWidth+1),true);
+ await page.getByRole('button',{name:'New task',exact:true}).click();
+ await page.getByLabel('When to run').selectOption('rule');
+ await page.getByLabel('Task title').fill('One-time check');
+ await page.getByLabel('Task prompt').fill('Ask one short question.');
+ assert.equal(await page.getByLabel('Repeat',{exact:true}).inputValue(),'RRULE:FREQ=DAILY;COUNT=1');
+ await page.getByRole('button',{name:'Save task',exact:true}).click();
+ await page.waitForFunction(()=>tasks.length===5);
+ assert.equal(await page.evaluate(()=>tasks[4].enabled),false);
+ assert.match(await page.evaluate(()=>tasks[4].rrule),/T\d{6}Z?\nRRULE:FREQ=DAILY;COUNT=1$/);
+ const cadence=await page.evaluate(async()=>{
+  const {ruleParts}=await import('/task-schedule.mjs');
+  const rule='DTSTART:20991201T090000Z\nRRULE:FREQ=MINUTELY;INTERVAL=5';
+  return [ruleParts(rule).repeat,ruleParts(rule+';COUNT=3').repeat];
+ });
+ assert.deepEqual(cadence,['Every 5 minutes · 288 times per 24 hours','Every 5 minutes · 3 occurrences']);
 });

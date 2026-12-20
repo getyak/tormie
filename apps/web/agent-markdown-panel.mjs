@@ -106,7 +106,8 @@ export function createAgentMarkdownPanel({request,isCurrent,onExport,onOriginal,
     try{await operation(token);}catch(error){if(current(token))message=error.message||'The workspace action did not finish.';}
     finally{if(current(token)){busy=false;render();}}
   }
-  function reload(){return perform(async token=>{
+  let loading;
+  function reload(){return loading=perform(async token=>{
     try{
       const result=await request(path());if(!current(token))return;snapshot(result);enrollmentRequired=false;await loadLists(token);
     }catch(error){if(error.code==='workspace_not_enrolled'&&current(token)){enrollmentRequired=true;return;}throw error;}
@@ -119,10 +120,25 @@ export function createAgentMarkdownPanel({request,isCurrent,onExport,onOriginal,
     conflict=null;message='';newDirectory=null;render();
     root?.querySelector('[name="workspace-markdown"]')?.focus();
   }
+  const sections=new Map([
+    ['Proactive Mode',/^##[ \t]+Proactive Mode[ \t]*$/im],
+    ['Deep Reflection',/^##[ \t]+Deep Reflection[ \t]*$/im]
+  ]);
+  function jumpToSection(name){
+    const editor=root.querySelector('[name="workspace-markdown"]');
+    if(!editor || edit?.path!=='AGENTS.md')return;
+    const match=editor.value.match(sections.get(name));
+    editor.focus();
+    if(match)editor.setSelectionRange(match.index,match.index+match[0].length);
+    editor.scrollIntoView({block:'center'});
+  }
   function fileEditor() {
     if(!edit)return '';
+    const links=agent==='tormie'&&edit.path==='AGENTS.md' ? [...sections].filter(([,pattern])=>pattern.test(edit.text))
+      .map(([name])=>button(name,'section',name,busy)).join(''):'';
     return `<form data-md-form="save" class="aw-md-editor"><h3>${html(edit.path)}</h3>
       ${conflict?`<section class="aw-conflict" aria-label="File conflict"><h4>The saved file changed</h4><div class="aw-grid"><div><strong>Original draft base</strong><pre>${html(edit.content)}</pre></div><div><strong>Latest saved text</strong><pre>${html(conflict.content??'File removed.')}</pre></div></div>${button('Keep draft against latest','keep-latest','',busy)} ${button('Use latest file','use-latest','',busy)}</section>`:''}
+      ${links?`<div class="aw-actions">${links}</div>`:""}
       <label>Markdown<textarea name="workspace-markdown" rows="12" spellcheck="false" ${busy?'readonly':''}>${html(edit.text)}</textarea></label>
       <div class="aw-actions"><button ${busy||conflict?'disabled':''}>Save file</button>${button('Close editor','close-file','',busy)}</div>
       ${edit.hash?`<details class="aw-md-disclosure"><summary>${roots.includes(edit.path)?'Reset file':'Remove file'}</summary><p>Apply a new revision to this file.</p>${button(roots.includes(edit.path)?'Reset '+edit.path:'Remove '+edit.path,'remove-file','',busy||!!conflict)}</details>`:''}</form>`;
@@ -222,6 +238,7 @@ export function createAgentMarkdownPanel({request,isCurrent,onExport,onOriginal,
         const seed=macSeed();if(!seed)return;
         return void requestUpdate('/enroll','POST',seed,'Mac Agent enrolled.');
       }
+      if(action==='section')return jumpToSection(value);
       if(action==='file')return begin(fileFor(value),value);
       if(action==='source'){
         const [i,j]=value.split(':').map(Number),source=proposals[i]?.sources?.[j];
@@ -301,5 +318,12 @@ export function createAgentMarkdownPanel({request,isCurrent,onExport,onOriginal,
     if(agent!==id){reset();agent=id;}
     if(!node||node===root)return;
     root=node;bind(node);render();if(!workspace&&!busy)void reload();
+  },async openGuide(){
+    const token=generation;
+    if(!busy && (!edit || edit.text===edit.content)){edit=null;await reload();}
+    else await loading;
+    if(!current(token)||!present()||!fileFor('AGENTS.md'))return;
+    begin(fileFor('AGENTS.md'));
+    jumpToSection('Proactive Mode');
   },unmount(){if(root){root=null;accessToken='';}},refresh:reload,reset};
 }

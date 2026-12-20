@@ -15,3 +15,31 @@ export function noteCopyLength(text) {
  }
  return width<=160&&lines<=3?'short':'medium';
 }
+
+// Presentation only. Keep the provider string intact for cue offsets, source
+// quotes and optimistic edit checks. Never reflow human corrections.
+export function spokenParagraphs(text, transcript) {
+ if (typeof text !== 'string' || transcript?.edited || transcript?.provider === 'user-edited' || !/\p{Script=Han}/u.test(text)) return text;
+ return text.split('\n').map(line => {
+  const clean = line.replace(/([\p{Script=Han}，。！？、；：“（《])[ \t\u00a0\u3000]+(?=[\p{Script=Han}，。！？、；：”）》])/gu, '$1');
+  if (clean.length < 110) return clean;
+  // Prefer a sentence ending. A long run-on may have only comma pauses.
+  const paragraphs = [];
+  let start = 0;
+  for (const match of clean.matchAll(/[。！？；]+[”’」』）]*|，/gu)) {
+   const end = match.index + match[0].length;
+   if (clean.length - end < 35) break;
+   if (end - start < (match[0] === '，' ? 130 : 58)) continue;
+   paragraphs.push(clean.slice(start,end));
+   start = end;
+  }
+  paragraphs.push(clean.slice(start));
+  return paragraphs.join('\n\n');
+ }).join('\n');
+}
+
+export function readableNoteText(record) {
+ const transcript = record.meta?.transcript;
+ return (derivedRecordBody(record) || record.derivedTranscript) && (transcript?.text == null || transcript.text === record.text) && !record.pendingEdit
+  ? spokenParagraphs(record.text, transcript) : record.text;
+}

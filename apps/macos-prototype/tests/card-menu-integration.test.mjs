@@ -51,13 +51,14 @@ for(const engine of [chromium,webkit])test(engine.name()+': real helper menu ope
  await page.waitForFunction(()=>document.querySelector('.shell').dataset.sidebarState==='expanded');
  await page.emulateMedia({reducedMotion:'no-preference'});
  await page.locator('#sidebar-nav-conversation').click();
- const sideChats=page.getByRole('button',{name:'Side chats',exact:true});
- await sideChats.click();
+ const history=page.getByRole('button',{name:'Chat history',exact:true});
+ await history.click();
  const sideDrawer=page.locator('[data-chat-page] > .conversation-directory[open]');
  assert.equal(await sideDrawer.evaluate(node=>getComputedStyle(node).animationName),'mac-chat-rise');
  await page.emulateMedia({reducedMotion:'reduce'});
  assert.equal(await sideDrawer.evaluate(node=>getComputedStyle(node).animationName),'none');
- await page.getByRole('button',{name:'Close side chats',exact:true}).click();
+ await page.keyboard.press('Escape');
+ await sideDrawer.waitFor({state:'hidden'});
  await page.locator('#sidebar-nav-records').click();
  await page.locator('[data-capture-rest]').click();
  const editor=page.getByRole('textbox',{name:'New record',exact:true});

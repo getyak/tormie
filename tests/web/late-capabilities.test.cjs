@@ -62,7 +62,7 @@ test('the verified session opens the shared desktop before public discovery and 
  assert.equal(await page.locator('#workspace').count(),0);
  await shell.locator('#sidebar-nav-conversation').click();
  await page.getByRole('heading',{name:'With Tormie',exact:true}).waitFor();
- await page.getByRole('button',{name:'Side chats',exact:true}).waitFor();
+ await page.getByRole('button',{name:'Chat history',exact:true}).waitFor();
  await shell.locator('#sidebar-nav-records').click();
  await shell.locator('[data-capture-rest]').click();
  await shell.locator('[data-capture-ready][data-editor-ready=true]').waitFor();

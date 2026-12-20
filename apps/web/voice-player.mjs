@@ -1,3 +1,4 @@
+import {spokenParagraphs} from './record-text-layer.mjs';
 // Shared Web/WebKit voice controls. Rendering never decodes or downloads originals.
 const esc=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const clamp=(value,min,max)=>Math.min(max,Math.max(min,value));
@@ -14,7 +15,7 @@ export function voiceRecordMarkup(record,{matchLocalOriginals=false}={}){
   const key=matchLocalOriginals&&asset.sha256&&asset.filename?JSON.stringify([asset.sha256,asset.filename]):asset.id;
   if(!slots.has(key))slots.set(key,asset);
  }
- return (transcript?'<section class="voice-transcript" aria-label="Derived transcript"><span class="voice-layer">Derived transcript</span><div>'+esc(transcript)+'</div></section>':'')+[...slots].map(([key,asset])=>'<div data-voice-slot="'+esc(record.id+'/'+key)+'" data-voice-record="'+esc(record.id)+'" data-voice-asset="'+esc(asset.id)+'"></div>').join('');
+ return (transcript?'<section class="voice-transcript" aria-label="Derived transcript"><span class="voice-layer">Transcript</span><div>'+esc(spokenParagraphs(transcript,record.meta.transcript))+'</div></section>':'')+[...slots].map(([key,asset])=>'<div data-voice-slot="'+esc(record.id+'/'+key)+'" data-voice-record="'+esc(record.id)+'" data-voice-asset="'+esc(asset.id)+'"></div>').join('');
 }
 export function voiceStateLabel(job){return ({queued:'Transcription queued',processing:'Transcribing…',complete:'',failed:'Transcription did not finish.',needs_review:'Transcript needs review. Saved words retained.'})[job?.status]||'';}
 
@@ -165,7 +166,7 @@ export function createVoicePlayer({asset,request,loadAudio,localURL,localPeaks,a
  return {element,audio,update,setAsset(value){asset=value;},enableWaveform(){if(waveformEnabled)return;waveformEnabled=true;slider.hidden=false;audio.hidden=true;if(visible&&!document.hidden&&!waveform)void loadWave();},dispose(){if(disposed)return;disposed=true;requestController.abort();observer?.disconnect();resize.disconnect();theme.disconnect();clearTimeout(timer);cancelAnimationFrame(frame);audio.pause();if(!localURL&&audio.src?.startsWith('blob:'))URL.revokeObjectURL(audio.src);audio.removeAttribute('src');document.removeEventListener('visibilitychange',visibility);},fallback(){fallback();},setDuration(value){if(!Number.isFinite(value)||value<=0)return;duration=value;update();}};
 }
 
-export function createVoiceRecords({request,getIdentity,capabilities=()=>({}),loadAudio,onRecord=()=>{},drafts,onError=()=>{}}){
+export function createVoiceRecords({request,getIdentity,capabilities=()=>({}),loadAudio,onRecord=()=>{},onTranscriptReview,drafts,onError=()=>{}}){
  const entries=new Map(),waveCache=new Map();let identity=null,disposed=false;
  const outside=event=>{for(const entry of entries.values())if(entry.options?.open&&!entry.options.contains(event.target))entry.options.open=false;};document.addEventListener('pointerdown',outside);
  const cachedRequest=async(path,options)=>{const key=identity+path;if(waveCache.has(key))return waveCache.get(key);const response=await request(path,options);if(response.waveform?.status==='complete'){if(waveCache.size>=128)waveCache.delete(waveCache.keys().next().value);waveCache.set(key,response);}return response;};
@@ -254,10 +255,30 @@ export function createVoiceRecords({request,getIdentity,capabilities=()=>({}),lo
    const job=record.voice_processing,label=actions.querySelector('span'),action=entry.action||actions.querySelector('button'),review=entry.review||actions.querySelector('pre');entry.action=action;entry.review=review;
    const jobSelected=!job?false:job.asset_ids?job.asset_ids.includes(asset.id):job.asset_id?job.asset_id===asset.id:audioAssets(record).length===1;
    const hasTranscript=!!record.meta?.transcripts?.[asset.id]||record.meta?.transcript?.original_asset_id===asset.id||audioAssets(record).length===1&&(!!record.meta?.transcript||record.meta?.text_layer==='derived_transcript'||record.derivedTranscript);
-   const secondary=jobSelected&&job?.status==='needs_review'||!['failed','queued','processing'].includes(job?.status)&&(hasTranscript||jobSelected&&job?.status==='complete');
+   const reviewing=jobSelected&&job?.status==='needs_review'&&job.asset_ids?.length===1;
+   const running=jobSelected&&job?.review_only&&['queued','processing'].includes(job.status);
+   const sidebar=values.transcript_chat===true&&onTranscriptReview&&
+    (hasTranscript||reviewing)&&!(jobSelected&&job?.status==='needs_review'&&!reviewing);
+   const secondary=sidebar||jobSelected&&job?.status==='needs_review'||!['failed','queued','processing'].includes(job?.status)&&(hasTranscript||jobSelected&&job?.status==='complete');
    if(action.parentNode!==(secondary?optionActions:actions))(secondary?optionActions:actions).append(action);if(review.parentNode!==optionActions)optionActions.append(review);options.hidden=!secondary&&!record.meta?.transcript;label.textContent=(jobSelected?voiceStateLabel(job):['queued','processing'].includes(job?.status)?'Another original is being transcribed.':'')||entry.error||'';review.hidden=!jobSelected||job?.status!=='needs_review'||!job.result_text;review.textContent=jobSelected&&job?.status==='needs_review'?(job.asset_ids?.length>1?'Proposed transcript for selected originals\n':'')+(job.result_text||''):'';
    action.textContent=jobSelected&&job?.status==='failed'?'Retry transcription':hasTranscript||jobSelected&&job?.status==='needs_review'?'Transcribe again':'Transcribe';action.disabled=entry.busy||['queued','processing'].includes(job?.status);action.hidden=['queued','processing'].includes(job?.status)||values.voice_jobs!==true&&asset.id!==audioAssets(record)[0]?.id||values.voice_jobs!==true&&(values.voice!==true||!!record.text&&record.meta?.text_layer!=='derived_transcript'&&!record.derivedTranscript);
-   action.onclick=async()=>{if(entry.busy||!current(bound))return;entry.busy=true;entry.error='';sync(root,records);const saved=structuredClone(entry.record),storage=drafts?.forIdentity?.(getIdentity())||drafts,storageKey='voice-job:'+saved.id+':'+asset.id;try{
+   if(sidebar){
+    review.hidden=true;review.textContent='';
+    if(reviewing||running){
+     label.textContent='';
+     action.textContent=running?'View transcription':'Review in Tormie';
+     action.disabled=false;action.hidden=false;
+    }
+    if(record.pendingEdit||record.pendingSync)action.disabled=true;
+   }
+   action.onclick=async()=>{
+    if(sidebar&&current(bound)){
+     options.open=false;
+     onTranscriptReview(record,{assetID:asset.id,key:crypto.randomUUID(),
+      onRecord:saved=>{if(current(bound)&&saved.id===record.id)onRecord(saved);}});
+     return;
+    }
+    if(entry.busy||!current(bound))return;entry.busy=true;entry.error='';sync(root,records);const saved=structuredClone(entry.record),storage=drafts?.forIdentity?.(getIdentity())||drafts,storageKey='voice-job:'+saved.id+':'+asset.id;try{
     let intent=await storage?.read(storageKey);if(!current(bound))return;
     if(!intent){intent={expected_version:saved.version,asset_id:asset.id,key:crypto.randomUUID()};await storage?.save(storageKey,intent);}entry.key=intent.key;
     const result=await request('/records/'+encodeURIComponent(saved.id)+(values.voice_jobs===true?'/transcription':'/transcript'),{method:'POST',body:{expected_version:intent.expected_version,asset_id:intent.asset_id},idempotencyKey:intent.key});if(!current(bound))return;

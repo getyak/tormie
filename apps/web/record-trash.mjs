@@ -17,7 +17,7 @@ export function createRecordTrash({request,getOwner,onDeleted=()=>{},onRestored=
   const filtered=()=>Boolean(filters.query.trim()||filters.type!=='all'||filters.deadline!=='all'||filters.sort!=='newest');
   const deletions=new Map(),restores=new Map(),notices=new Set();
   const identity=()=>stamp(getOwner()),current=expected=>!disposed&&expected===identity();
-  if(!doc.querySelector('[data-record-trash-styles]')){const link=doc.createElement('link');link.rel='stylesheet';link.href=new URL('./record-trash.css',import.meta.url).href;link.dataset.recordTrashStyles='';doc.head.append(link);}
+  if(!doc.querySelector('[data-record-trash-styles],link[data-desktop-asset="record-trash.css"]')){const link=doc.createElement('link');link.rel='stylesheet';link.href=new URL('./record-trash.css',import.meta.url).href;link.dataset.recordTrashStyles='';doc.head.append(link);}
   const ensure=expected=>{if(!current(expected))throw new Error('The account changed. Reopen your workspace.');};
   function removeNotice(notice){clearTimer(notice.timer);notice.node.remove();notices.delete(notice);}
   function reset(){revision++;loading=false;close();for(const notice of notices)removeNotice(notice);deletions.clear();restores.clear();items=[];cursor=null;error='';filters={query:'',type:'all',deadline:'all',sort:'newest'};}

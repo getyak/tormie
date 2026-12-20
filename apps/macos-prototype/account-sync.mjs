@@ -10,7 +10,24 @@ import { clearLibraryBrowseCache, hasLibraryBrowseCache } from './library-browse
 const normalizedEmail = value => typeof value === 'string' ? value.trim().toLowerCase() : '';
 const equalIdentity = (a, b) => a?.id === b?.id && normalizedEmail(a?.email) && normalizedEmail(a?.email) === normalizedEmail(b?.email);
 const failure = (message, status = 400) => Object.assign(new Error(message), { status });
-const offlineCapabilityNames = ['desktop_application','shared_library','library_pages','library_collections','note_words','image_previews','exact_record_versions','record_version_pages','note_attachment_edits','note_image_removal','note_capture_place_edits','conversation_context_management','focused_card_discussions','shared_agent_conversation','typed_replies'];
+// Sequence numbers are global across owners. Gaps are legitimate, but a
+// cursor can only acknowledge changes actually present in this page.
+function verifySyncPage(page, cursor, ownerID) {
+  const invalid = () => failure('The synchronization cursor could not be verified.', 502);
+  let last = Number(cursor);
+  if (!Array.isArray(page.changes) || !Number.isSafeInteger(last) || last < 0 ||
+      !/^\d+$/.test(String(page.cursor)) || typeof page.has_more !== 'boolean') throw invalid();
+  for (const change of page.changes) {
+    if (!Number.isSafeInteger(change?.seq) || change.seq <= last) throw invalid();
+    if (change.entity === 'record' && (!validUUID(change.id) ||
+        (change.data?.id !== undefined && change.data.id !== change.id) ||
+        (change.data?.user_id !== undefined && change.data.user_id !== ownerID))) throw invalid();
+    last = change.seq;
+  }
+  if (String(last) !== String(page.cursor) || (!page.changes.length && page.has_more)) throw invalid();
+}
+
+const offlineCapabilityNames = ['desktop_application','shared_library','library_pages','library_collections','note_words','image_previews','exact_record_versions','record_version_pages','note_attachment_edits','note_voice_edits','note_image_removal','note_capture_place_edits','conversation_context_management','focused_card_discussions','shared_agent_conversation','typed_replies'];
 function durableCapabilities(configuration) {
   const caps = configuration?.capabilities || {};
   const offline = Object.fromEntries(offlineCapabilityNames.filter(key => caps[key] === true).map(key => [key,true]));
@@ -284,13 +301,16 @@ export class AccountSync {
         for (const record of page.records || []) mergeRemoteRecord(store, record);
         store.data.cloudSync.total = page.total; this.persist(store); this.notify();
       }
-      await this.flushOutbox(store, epoch); if (!valid()) return;
+      // A temporary create/edit failure leaves its original pending. Still
+      // pull independent changes with the same authenticated session.
+      const writeDeferred = await this.flushOutbox(store, epoch);
+      if (!valid()) return;
       await this.flushEditTranscriptions(store, epoch); if (!valid()) return;
       let more = true; let notifiedAt = Date.now();
       while (more && valid()) {
         const mutationGeneration={...store.data.cardState?.mutationGeneration};
         const page = await this.syncPage(store, epoch, valid); if (!page || !valid()) return;
-        if (!/^\d+$/.test(String(page.cursor)) || !Number.isSafeInteger(Number(page.cursor)) || Number(page.cursor) < Number(store.data.cloudSync.cursor) || (page.has_more && Number(page.cursor) === Number(store.data.cloudSync.cursor))) throw failure('The synchronization cursor could not be verified.', 502);
+        verifySyncPage(page, store.data.cloudSync.cursor, store.data.owner.id);
         // A warm empty poll has no durable or visual changes. In particular,
         // do not sort, serialize, hash and republish thousands of originals.
         if (store.data.cloudSync.ready && !page.has_more && !(page.changes || []).length
@@ -331,16 +351,28 @@ export class AccountSync {
           } else {
             let record = change.data;
             if (!record || typeof record.text !== 'string') { record = (await this.signedInRequest('records/' + change.id, {}, epoch)).record; if (!valid()) return;const latestBarrier=store.data.cardState?.mutationSeq?.[change.id];if(Number.isSafeInteger(latestBarrier)?change.seq<=latestBarrier:(store.data.cardState?.mutationGeneration?.[change.id]||0)!==generation)continue; }
+            if (record?.id !== change.id || typeof record.text !== 'string')
+              throw failure('The synchronized record identity could not be verified.', 502);
             mergeRemoteRecord(store, record, change.seq,{authoritative});
           }
         }
-        store.data.cloudSync.cursor = String(page.cursor); more = !!page.has_more;
+        const previous = store.data.cloudSync;
+        store.data.cloudSync = { ...previous, cursor: String(page.cursor) };
+        more = page.has_more;
         if (!more) { store.data.cloudSync.ready = true; store.data.cloudSync.total = store.data.records.length; store.data.cloudSync.lastSyncedAt = new Date().toISOString(); }
-        // Commit each cursor before asking the service for more changes.
-        this.persist(store);
+        // Replaying from the old cursor is safe. Never let an uncommitted
+        // cursor become the basis for an empty successful poll.
+        try { this.persist(store); }
+        catch (error) { store.data.cloudSync = previous; throw error; }
         if (!more || Date.now() - notifiedAt >= 3000) { this.notify(); notifiedAt = Date.now(); }
       }
       if (valid()) {
+        if (writeDeferred) {
+          this.syncStatus = 'syncing';
+          this.error = 'Some changes are saved on this device and will retry automatically.';
+          this.notify();
+          return;
+        }
         const changed = this.syncStatus !== 'synced' || this.error !== null;
         this.syncStatus = 'synced'; this.error = null;
         if (changed) this.notify();
@@ -399,10 +431,10 @@ export class AccountSync {
     this.store.save();
     if (!deferSync) { this.notify(); void this.synchronize(); }
   }
-  queueEdit(record, text, { receipt = 'mac-edit-' + randomUUID(), expectedVersion = record.version, uploads = [], removed = [], capturePlace, preserveTags = false } = {}) {
+  queueEdit(record, text, { receipt = 'mac-edit-' + randomUUID(), expectedVersion = record.version, uploads = [], removed = [], capturePlace, voiceCorrection, preserveTags = false } = {}) {
     if (!this.store || !this.session) throw failure('Sign in to save this edit.');
     const store=this.store;
-    const signature=hash([record.id,text,expectedVersion,uploads,removed,...(capturePlace!==undefined?[capturePlace]:[])]);
+    const signature=hash([record.id,text,expectedVersion,uploads,removed,...(voiceCorrection?[voiceCorrection]:[]),...(capturePlace!==undefined?[capturePlace]:[])]);
     const edits=store.data.noteEditReceipts ||= {};
     if(Object.hasOwn(edits,receipt)){
       if(edits[receipt].signature!==signature)throw failure('This edit identity already belongs to another draft.',409);
@@ -411,7 +443,7 @@ export class AccountSync {
     if (record.version!==expectedVersion) throw failure('This record changed. Review the current version before editing.',409);
     if (store.data.outbox.some(item => item.recordId === record.id)) throw failure('Finish syncing this record before editing it again.', 409);
     const previousEdit=record.pendingEdit;
-    const payload={text,expected_version:expectedVersion,...(!preserveTags?{tags:record.tags||[]}:{}),...(capturePlace!==undefined?{capture_place:capturePlace}:{}),...(removed.length?{remove_image_asset_ids:removed}:{})};
+    const payload={text,expected_version:expectedVersion,...(voiceCorrection?{voice_correction_asset_id:voiceCorrection}:{}),...(!preserveTags?{tags:record.tags||[]}:{}),...(capturePlace!==undefined?{capture_place:capturePlace}:{}),...(removed.length?{remove_image_asset_ids:removed}:{})};
     const entry={id:randomUUID(),kind:'edit',recordId:record.id,receipt,payload,status:'pending',...(uploads.length?{uploads}:{})};
     record.pendingEdit={text,expectedVersion,status:'pending',...(uploads.length?{uploads}:{}),...(removed.length?{removed}:{}),...(capturePlace!==undefined?{capturePlace}:{})};
     store.data.outbox.push(entry);
@@ -428,7 +460,7 @@ export class AccountSync {
     if(!item.uploads?.length)return {payload:item.payload,transcriptionAssets:[]};
     const current=()=>this.current(epoch,store);
     const files=new ClientDraftStore(store,{isCurrent:current});
-    const ids=new Set(),transcriptionAssets=new Set();
+    const ids=new Set(),transcriptionAssets=new Set(),append_transcripts=[];
     for(const file of item.uploads){
       const {bytes}=files.readAsset(file.localID);
       const result=await this.signedInRequest('assets',{method:'POST',body:bytes,
@@ -437,10 +469,12 @@ export class AccountSync {
       const uploaded=result.asset;
       if(!validUUID(uploaded?.id)||uploaded.sha256!==file.sha256||(uploaded.user_id&&uploaded.user_id!==store.data.owner.id))
         throw failure('The uploaded original could not be verified.',502);
+      if(file.transcript&&!ids.has(uploaded.id))append_transcripts.push({...file.transcript,original_asset_id:uploaded.id});
       ids.add(uploaded.id);
       if(file.transcribe)transcriptionAssets.add(uploaded.id);
     }
     return {payload:{...item.payload,append_asset_ids:[...ids],
+      ...(append_transcripts.length?{append_transcripts}:{}),
       ...(item.payload.remove_image_asset_ids?{remove_image_asset_ids:item.payload.remove_image_asset_ids.filter(id=>!ids.has(id))}:{})},
       transcriptionAssets:[...transcriptionAssets]};
 
@@ -481,7 +515,14 @@ export class AccountSync {
         const path = item.kind === 'edit' ? 'records/' + item.recordId : item.organizeInLibrary ? 'library/captures' : 'records';
         const {payload,transcriptionAssets}=await this.stagedEditPayload(store,epoch,item);
         if(!this.current(epoch,store))return;
-        const result = await this.signedInRequest(path, { method: item.kind === 'create' ? 'POST' : 'PATCH', body: payload, receipt: item.receipt }, epoch);
+        let result;
+        try {
+          result = await this.signedInRequest(path, { method: item.kind === 'create' ? 'POST' : 'PATCH', body: payload, receipt: item.receipt }, epoch);
+        } catch (error) {
+          if (!error.authenticationLost && error.name !== 'AbortError' &&
+              ([408, 429].includes(error.status) || error.status >= 500)) return true;
+          throw error;
+        }
         if (!this.current(epoch, store)) return;
         if(result.record?.id!==item.recordId)throw failure('The saved record identity could not be verified.',502);
         if(item.kind==='edit'&&transcriptionAssets.length){

@@ -2849,3 +2849,21 @@ test('context status uses the last model input and separates excerpts from usage
   });
   assert.deepEqual(states,['History compression interrupted','Condensing history…','History condensed · 2 omitted','Context usage unavailable','Last input 91% · Near input limit']);
 });
+
+test('Main schedule cards open the reviewed id and follow task changes without interpreting reply text',async t=>{
+ const {page}=await fixture(t);
+ await page.evaluate(async()=>{
+  syntheticMessages[0].schedule_cards=[{id:ids.record,title:'Synthetic <em>task</em>',state:'draft',version:1,
+    timezone:'UTC',rrule:'DTSTART:20991201T090000Z\nRRULE:FREQ=DAILY;COUNT=1',scheduled_at:'2099-12-01T09:00:00Z'}];
+  await makeChat({onAgentSpace:detail=>{window.opened=detail;}}).open({});
+ });
+ const card=page.locator('.chat-schedule-card');
+ await card.click({timeout:4500});
+ assert.match(await card.innerText(),/Review and enable/);
+ assert.equal(await card.locator('em').count(),0);
+ assert.deepEqual(await page.evaluate(()=>opened),{agentID:'tormie',tab:'tasks',taskID:await page.evaluate(()=>ids.record)});
+ await page.evaluate(()=>chat.updateTaskCard({...syntheticMessages[0].schedule_cards[0],version:2,enabled:true}));
+ assert.match(await card.innerText(),/Enabled/);
+ await page.evaluate(()=>chat.updateTaskCard({id:ids.record,version:2,archived:true}));
+ assert.equal(await card.count(),0);
+});

@@ -32,7 +32,16 @@ export function installCaptionProxy({server,account,getOrigin,cookie}) {
           if(downstream.readyState===WebSocket.OPEN)downstream.send(bytes.toString(),{binary:false});
         });
         const failed=()=>{if(valid()&&downstream.readyState===WebSocket.OPEN)downstream.send(JSON.stringify({type:'error',message:'Live text could not connect. Your original recording is kept.'}));close();};
-        upstream.on('error',failed);upstream.on('close',close);downstream.on('error',close);downstream.on('close',close);
+        // A reset here can drop the last queued caption in WKWebView. Send
+        // a normal close frame behind it while the same session is still valid.
+        upstream.on('error',failed);upstream.on('close',()=>{
+          if(ended)return;
+          if(!valid()||downstream.readyState!==WebSocket.OPEN){close();return;}
+          downstream.close();
+          const drain=setTimeout(close,1500);
+          drain.unref();
+          downstream.once('close',()=>clearTimeout(drain));
+        });downstream.on('error',close);downstream.on('close',close);
       });
     }catch{deny(socket,401);}
   };

@@ -2,7 +2,8 @@
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const {createServer}=require('node:http');
-const {readFile}=require('node:fs/promises');
+const {readFile,mkdtemp,rm}=require('node:fs/promises');
+const {tmpdir}=require('node:os');
 const {resolve}=require('node:path');
 const {chromium,webkit}=require('playwright');
 
@@ -10,8 +11,13 @@ async function fixture(t,{browseTags=false}={}){
   const markdown='/vendor/markdown-it/dist/browser/markdown-it.esm.min.mjs';
   const server=createServer(async(req,res)=>{const path=new URL(req.url,'http://local').pathname;if(path==='/')return res.writeHead(200,{'Content-Type':'text/html'}).end('<!doctype html><html lang="en"><head><title>Synthetic common host</title></head><body><button id="entry">Open</button></body></html>');if(path!==markdown&&!/^\/[a-z-]+\.(mjs|css)$/.test(path))return res.writeHead(404).end();try{const bytes=await readFile(path===markdown?resolve(__dirname,'../../node_modules',path.slice('/vendor/'.length)):resolve(__dirname,'../../apps/web',path.slice(1)));res.writeHead(200,{'Content-Type':path.endsWith('.css')?'text/css':'text/javascript'}).end(bytes);}catch{res.writeHead(404).end();}});
   await new Promise(r=>server.listen(0,'127.0.0.1',r));
-  const browser=await (process.env.TORMIE_TEST_BROWSER==='webkit'?webkit:chromium).launch({headless:true}),page=await browser.newPage();
-  t.after(async()=>{await browser.close();await new Promise(r=>server.close(r));});
+  // WebKit's ephemeral contexts reject IndexedDB Blob storage. Use a disposable
+  // persistent profile to exercise the same original-byte recovery as the app.
+  const profile=await mkdtemp(resolve(tmpdir(),'tormie-workspace-'));
+  let context;
+  t.after(async()=>{await context?.close();await new Promise(r=>server.close(r));await rm(profile,{recursive:true,force:true});});
+  context=await (process.env.TORMIE_TEST_BROWSER==='webkit'?webkit:chromium).launchPersistentContext(profile,{headless:true});
+  const page=await context.newPage();
   await page.goto('http://127.0.0.1:'+server.address().port);
   await page.evaluate(async browseTags=>{
     const {createDesktopWorkspace}=await import('/desktop-workspace.mjs'),{WorkspaceDrafts}=await import('/workspace-drafts.mjs');
@@ -63,9 +69,42 @@ test('host close keeps an original visible when local storage has not confirmed 
   await page.getByRole('alert').filter({hasText:'Device storage did not confirm this original'}).waitFor();
   assert.equal(await page.locator('.desktop-workspace-dialog').count(),1);
   assert.equal(await page.getByText('synthetic-unconfirmed.bin',{exact:true}).isVisible(),true);
-  assert.equal(await page.getByRole('link',{name:'Download original',exact:true}).isVisible(),true);
+  await page.getByRole('button',{name:'Preview synthetic-unconfirmed.bin'}).click();
+  const download=page.getByRole('link',{name:'Download original',exact:true});
+  await download.waitFor();
+  assert.deepEqual(await download.evaluate(async a=>[...new Uint8Array(await (await fetch(a.href)).arrayBuffer())]),[0,255,42]);
 });
 
+
+test('embedded annotation has one close and microphone, restores its original and clears corrected selection errors',async t=>{
+ const page=await fixture(t);
+ const open=()=>page.evaluate(()=>desktop.open('annotation',{source:{
+   record_id:'30000000-0000-4000-8000-000000000003',version:2,quote:'Synthetic source'
+ }}));
+ await open();
+ const panel=page.getByRole('dialog',{name:'Annotation',exact:true});
+ assert.equal(await panel.getByRole('button',{name:/^Close/}).count(),1);
+ assert.equal(await panel.getByRole('button',{name:/record voice/i}).count(),1);
+ const error=page.getByText('This file is empty. Choose another original.',{exact:true});
+ const picker=panel.getByLabel('Choose original files',{exact:true});
+ await picker.setInputFiles({name:'empty.png',mimeType:'image/png',buffer:Buffer.alloc(0)});
+ await panel.locator('.capture-media-status').filter({hasText:'This file is empty'}).waitFor();
+ assert.equal(await error.count(),1);
+ await picker.setInputFiles({name:'synthetic.txt',mimeType:'text/plain',buffer:Buffer.from('Synthetic retained original')});
+ await panel.locator('.capture-media-status.capture-status-sr').filter({hasText:'Draft kept'}).waitFor();
+ assert.equal(await error.count(),0);
+ assert.equal(await panel.getByText('Download original').count(),0);
+ await page.keyboard.press('Escape');
+ await panel.waitFor({state:'detached'});
+ await open();
+ await panel.getByRole('button',{name:'Preview synthetic.txt'}).click();
+ await page.getByRole('link',{name:'Download original'}).waitFor();
+ await page.keyboard.press('Escape');
+ await panel.getByRole('button',{name:'Remove synthetic.txt'}).click();
+ await panel.locator('.chat-attachment').waitFor({state:'detached'});
+ await panel.getByRole('button',{name:'Close workspace'}).click();
+ await panel.waitFor({state:'detached'});
+});
 
 test('annotation switches sources without mixing durable drafts or the ordinary quick draft',async t=>{
  const page=await fixture(t);const input=()=>page.getByRole('textbox',{name:'Note Markdown source',exact:true});

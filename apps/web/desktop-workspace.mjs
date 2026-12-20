@@ -16,6 +16,9 @@ export function loadWorkspaceStyles(files=cssFiles,attribute='workspaceStyle') {
   const ready=Promise.all(files.map(file=>{
     const selector=attribute==='workspaceStyle'?'data-workspace-style':'data-desktop-asset';
     let link=document.querySelector('link['+selector+'="'+file+'"]');
+    // Both hosts preload some shared styles. Reuse their link and wait for its imports.
+    const href=new URL('/'+file,document.baseURI).href;
+    link ??= [...document.querySelectorAll('link[rel="stylesheet"]')].find(candidate=>candidate.href===href);
     if(link&&styleLoads.has(link))return styleLoads.get(link);
     if(link?.sheet&&stylesComplete(link.sheet))return Promise.resolve();
     if(link?.sheet){link.remove();link=null;}
@@ -126,10 +129,10 @@ export function createDesktopWorkspace(options) {
       }else inspectorRoot.append(closeButton);
       inspectorRoot.append(mount);content.append(inspectorRoot);content.dataset.agentInspectorOpen='true';
       inspectorRoot.addEventListener('keydown',event=>{if(event.key==='Escape'&&!event.isComposing&&event.keyCode!==229){event.preventDefault();event.stopPropagation();void closeInspector();}});
-      inspector=createAgentWorkspace({root:mount,openCalendar:options.openCalendar,macSettings:macAgentSettings,onPlugins:options.onPlugins,openExternal:macAgentSettings?openExternal:undefined,onManageLocalAgents:options.onManageLocalAgents,capabilities:options.capabilities,request,getIdentity,drafts,sharing,onOriginal:source=>open('records',{source}),onPreviousConversation:previousConversation,getSelectedAgent:()=>conversation.selectedAgent(),onConversation:async(id,agent)=>{if(conversation.selectedAgent()?.id!==id)await conversation.selectAgent(agent||{id});if(inspectorRoot?.contains(mount))await closeInspector();}});
+      inspector=createAgentWorkspace({root:mount,onTaskChange:conversation.updateTaskCard,openCalendar:options.openCalendar,macSettings:macAgentSettings,onPlugins:options.onPlugins,openExternal:macAgentSettings?openExternal:undefined,onManageLocalAgents:options.onManageLocalAgents,capabilities:options.capabilities,request,getIdentity,drafts,sharing,onOriginal:source=>open('records',{source}),onPreviousConversation:previousConversation,getSelectedAgent:()=>conversation.selectedAgent(),onConversation:async(id,agent)=>{if(conversation.selectedAgent()?.id!==id)await conversation.selectAgent(agent||{id});if(inspectorRoot?.contains(mount))await closeInspector();}});
     }
     resetAgentHistory(inspectorRoot);
-    const opened=inspector;inspectorLayout();inspectorRoot?.querySelector('.agent-inspector-close')?.focus({preventScroll:true});await opened.open({agentID:detail.agentID||conversation.selectedAgent().id,tab:detail.tab,taskSource:detail.taskSource,isCurrent:current});
+    const opened=inspector;inspectorLayout();inspectorRoot?.querySelector('.agent-inspector-close')?.focus({preventScroll:true});await opened.open({agentID:detail.agentID||conversation.selectedAgent().id,tab:detail.tab,taskID:detail.taskID,taskSource:detail.taskSource,isCurrent:current});
     if(!current()||opened!==inspector)return;
     if([document.body,inspectorRoot?.querySelector('.agent-inspector-close')].includes(document.activeElement))
       inspectorRoot?.querySelector('[data-inspect-agent][aria-pressed="true"]')?.focus({preventScroll:true});
@@ -283,7 +286,19 @@ export function createDesktopWorkspace(options) {
     }else back.textContent='Close';
     back.setAttribute('aria-label',side?(writing?'Close main chat':asking?'Back to Notes':'Back to note'):'Close workspace');
     if(owner!==expected){close();throw new Error('The account changed. Reopen your workspace.');}
-    dialog.setAttribute('aria-busy','true');dialog.dataset.workspaceKind=next;dialog.setAttribute('aria-label',next==='settings'?'Settings':related?'Related notes':side?(writing?'Main chat':asking?(detail.askNotes?.mode==='question'?'Ask Agent':'Ask AI'):'Note discussion'):'Tormie workspace');dialog.querySelector('[data-workspace-title]').textContent=next==='settings'?'Settings':workspacePage?'Conversations':'Tormie';
+    dialog.setAttribute('aria-busy','true');
+    dialog.dataset.workspaceKind=next;
+    const writerTitle=next==='annotation'?'Annotation':next==='capture'?'New note':'';
+    dialog.setAttribute('aria-label',writerTitle||(next==='settings'?'Settings':related?'Related notes':side?(writing?'Main chat':asking?(detail.askNotes?.mode==='question'?'Ask Agent':'Ask AI'):'Note discussion'):'Tormie workspace'));
+    const heading=dialog.querySelector('[data-workspace-title]');
+    heading.textContent=writerTitle||(next==='settings'?'Settings':workspacePage?'Conversations':'Tormie');
+    if(writerTitle){
+      heading.setAttribute('role','heading');
+      heading.setAttribute('aria-level','2');
+    }else{
+      heading.removeAttribute('role');
+      heading.removeAttribute('aria-level');
+    }
     if(controllerKey!==nextKey){
       disposeController();controllerKey=nextKey;
       if(next==='conversation' && options.readLocalChat) content.replaceChildren();
@@ -332,7 +347,7 @@ export function createDesktopWorkspace(options) {
       if(token!==generation||owner!==fingerprint(getIdentity()))return;
       const mount=document.createElement('section');content.replaceChildren(mount);
       if(next==='conversation')mount.className='workspace-conversation-panel';
-      controller=create({...common,...(annotationSource?{draftKey:nextKey,annotationSource,heading:'Annotation'}:{}),root:mount,macSettings:!!agentMount,assetURL:options.assetURL,readLocalOriginal:options.readLocalOriginal,saveLocalEdit:options.saveLocalEdit,readLocalChat:options.readLocalChat,capabilities:typeof options.capabilities==='function'?options.capabilities():options.capabilities,linkProvider,scheduleReminder,cancelReminder});
+      controller=create({...common,...(annotationSource?{draftKey:nextKey,annotationSource,heading:writerTitle}:{}),root:mount,macSettings:!!agentMount,assetURL:options.assetURL,readLocalOriginal:options.readLocalOriginal,saveLocalEdit:options.saveLocalEdit,readLocalChat:options.readLocalChat,capabilities:typeof options.capabilities==='function'?options.capabilities():options.capabilities,linkProvider,scheduleReminder,cancelReminder});
     }
     if(reuseMain){
       if(asking)await controller.useNotesSearch(detail.askNotes);

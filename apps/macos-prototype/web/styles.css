@@ -1,5 +1,3 @@
-@import url('/desktop-application-base.css');
-
 .mac-update-button {
   display: flex;
   align-items: center;
@@ -30,10 +28,6 @@
 
 /* AppKit owns the titlebar. WebKit presents the account workspace beneath it. */
 html.native[data-native-workspace-toolbar] #app.common-desktop-root > .desktop-app-titlebar { display: none; }
-html.native #app.common-desktop-root {
-  --writing-size: 16px;
-  --writing-leading: 1.7;
-}
 html.native #app.common-desktop-root .shell.quick-note .records-pane { padding: 10px 14px 12px; }
 html.native #app.common-desktop-root .shell.quick-note .capture-dock {
   flex: 1;
@@ -279,13 +273,7 @@ html.native .web-conversations-page[data-desktop-notes-search] { visibility: hid
   border-bottom-color: var(--mac-line);
   background: var(--mac-canvas);
 }
-:root [data-workspace-navigation="host"] [data-chat-page] .side-chats-toggle {
-  border-color: transparent;
-  border-radius: 100px;
-  background: var(--mac-control);
-  color: var(--mac-ink);
-}
-:root [data-workspace-navigation="host"] [data-chat-page] .conversation-directory[open] {
+:root [data-workspace-navigation="host"] [data-chat-page] :is(.conversation-directory[open], .discussion-inspection[data-sources]) {
   @media (prefers-reduced-motion: no-preference) { animation: mac-chat-rise 180ms ease-out; }
   border-color: var(--mac-line);
   border-radius: 16px;
@@ -335,7 +323,7 @@ html.native .web-conversations-page[data-desktop-notes-search] { visibility: hid
 
 @media (prefers-reduced-transparency: no-preference) and (prefers-contrast: no-preference) {
   :root #app.common-desktop-root .desktop-more > [role=menu],
-  :root [data-workspace-navigation="host"] [data-chat-page] .conversation-directory[open] {
+  :root [data-workspace-navigation="host"] [data-chat-page] :is(.conversation-directory[open], .discussion-inspection[data-sources]) {
     background: color-mix(in srgb, var(--mac-paper) 94%, transparent);
     backdrop-filter: blur(18px) saturate(1.14);
   }
@@ -404,24 +392,8 @@ html.native .web-conversations-page[data-desktop-notes-search] { visibility: hid
     }
     & .account-conversation.desktop-chat :is(.conversation-vision-option, .conversation-send-options small, .conversation-status:not([data-error="true"])) { color: var(--mac-secondary); }
     & .account-conversation.desktop-chat .conversation-status[data-error="true"] { color: var(--mac-failed-send-action); }
-    & [data-chat-page] .account-conversation-heading :is(button, summary),
-    & [data-chat-page] .conversation-directory :is(button, summary) {
-      background: transparent;
-      color: var(--mac-ink);
-    }
-    & [data-chat-page] .conversation-directory :is(select, input),
-    & [data-chat-page] .conversation-directory button:hover,
-    & [data-chat-page] .account-conversation-heading button:hover {
-      background: var(--mac-control);
-      border-color: var(--mac-line);
-      color: var(--mac-ink);
-    }
-    & [data-chat-page] .conversation-directory :is(.side-chats-create, [aria-current="page"], [aria-pressed="true"]) {
-      color: var(--mac-accent-ink);
-      background: var(--mac-accent-wash);
-    }
     & [data-chat-page] .conversation-directory input::placeholder { color: var(--mac-secondary); opacity: 1; }
-    & [data-chat-page] .conversation-directory :focus-visible { outline-color: var(--mac-focus); }
+    & [data-chat-page] .discussion-inspection[data-sources] { color-scheme: dark; }
 
     &[data-workspace-kind="settings"] {
       & :is(.desktop-workspace-heading, .as-nav) { background: var(--mac-sidebar); }

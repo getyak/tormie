@@ -17,7 +17,7 @@ const placeSearch = {
   saved: value => value === '1',
 };
 const routes = [
-  ['POST', /^library\/collections\/(?:browse|read|schema|define|put|remove|settings)$/],
+  ['POST', /^library\/collections\/(?:browse|films|log_film|read|schema|define|put|remove|settings)$/],
   ['GET|POST', /^library\/words$/],
   ['GET|POST', /^library\/pages\/access$/],
   ['POST', /^library\/pages\/read$/, ['full','view'], { values:{full:value=>value==='1',view:value=>value==='1'} }],
@@ -83,7 +83,7 @@ const routes = [
   }, error: 'Choose an exact saved note version.' }],
   ['GET', new RegExp(`^records/${uuid}/versions$`, 'i'), ['before_version']],
   ['GET', new RegExp(`^records/${uuid}/versions/[0-9]+$`, 'i')],
-  ['POST', new RegExp(`^records/${uuid}/(?:text-restoration|note-edit)$`, 'i')],
+  ['POST', new RegExp(`^records/${uuid}/(?:text-restoration|note-edit|transcript-review)$`, 'i')],
   ['PATCH|DELETE', new RegExp(`^records/${uuid}$`, 'i')],
   ['POST', new RegExp(`^records/${uuid}/(?:feedback|transcript|timed-transcription)$`, 'i')],
   ['GET', new RegExp(`^assets/${uuid}$`, 'i'), [], { binary: true }],
@@ -115,7 +115,7 @@ const routes = [
   ['GET', new RegExp(`^(?:agent-space|agents/${id})/tasks/${uuid}/runs$`, 'i')],
   ['POST', new RegExp(`^(?:agent-space|agents/${id})/tasks/${uuid}/run$`, 'i')],
   ['GET', /^agent-permissions$/],
-  ['DELETE', new RegExp(`^agent-permissions/${uuid}$`, 'i')],
+  ['PATCH|DELETE', new RegExp(`^agent-permissions/${uuid}$`, 'i')],
   ['GET', new RegExp(`^runs/${uuid}/events$`, 'i'), [], {events:true}],
   ['GET', new RegExp(`^runs/${uuid}$`, 'i'), ['receipt'], {values:{receipt:value=>value==='1'},error:'Invalid reply receipt.'}],
   ['DELETE', new RegExp(`^runs/${uuid}$`, 'i')],
@@ -271,6 +271,10 @@ export async function handleAccountAPI({ account, store, epoch, path, method = '
   if (finishChatRead) finishChatRead(result);
   if (pathname === 'privacy' || (method !== 'GET' && pathname.endsWith('/context'))) rememberChatContext(store,pathname,result);
   if (method === 'POST' && ['messages','messages/message-only'].includes(pathname)) rememberChatReceipt(store,body,result);
+  if(method==='POST' && body?.action==='apply' && result?.applied && pathname==='records/'+result.record?.id+'/transcript-review'){
+    try { account.rememberNoteRead?.(store,epoch,{records:[result.record],recordID:result.record.id}); }
+    catch { /* Account sync will refresh the cache after a confirmed save. */ }
+  }
   if(method==='GET'){
     const notePath=pathname.match(new RegExp(`^records/(${uuid})(?:/versions(?:/([0-9]+))?)?$`,'i'));
     try {

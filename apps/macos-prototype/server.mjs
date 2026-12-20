@@ -288,7 +288,11 @@ function createAgent(input) {
 
 function findThread(record, agent) {
   const sourceLayer = record.sourceLayer || (record.derivedTranscript ? 'derived_transcript' : 'original_text');
-  let thread = store.data.threads.findLast(t => t.recordId === record.id && t.recordVersion === record.version && (t.sourceLayer || 'original_text') === sourceLayer && t.agentId === agent.id && reusableInvocationProfile(t,agent) && (!t.profile?.skillPaths?.length || t.profile.capabilitySnapshot));
+  const eligible=t=>!t.direct&&!t.delegationId&&!t.archived&&t.recordId===record.id&&
+    (t.sourceLayer||'original_text')===sourceLayer&&t.agentId===agent.id&&reusableInvocationProfile(t,agent)&&
+    (!t.profile?.skillPaths?.length||t.profile.capabilitySnapshot);
+  let thread = store.data.threads.findLast(t=>eligible(t)&&t.recordVersion===record.version)
+    ?? store.data.threads.findLast(t=>eligible(t)&&t.recordVersion<record.version);
   if (!thread) {
     thread = { id: randomUUID(), recordId: record.id, recordVersion: record.version, originalText: record.text, sourceLayer, capturedAt: record.captured_at || record.createdAt, ...(record.source_hash ? {sourceHash:record.source_hash} : {}), synthetic: record.synthetic === true, agentId: agent.id, agentRevision: agent.revision, profile: agent.kind === 'tormie' ? structuredClone(agent) : freezeCapabilities(store, agent), messages: [], sessionFile: null };
     store.data.threads.push(thread);
@@ -316,7 +320,7 @@ function admit(record, agent, input = {}, mode = 'invite', targetThread = null, 
   const replyLanguage=readPreferences(store.data.preferences).replyLanguage;
   if (mode === 'invite' && !input.text && !store.data.receipts[String(input.receipt || '')]) {
     const old = store.data.runs.findLast(run => run.threadId === thread.id);
-    if (old && (old.status!=='completed'||(old.replyLanguage||'auto')===replyLanguage)) return old;
+    if (old && old.recordVersion===record.version && (old.status!=='completed'||(old.replyLanguage||'auto')===replyLanguage)) return old;
     if(old)mode='again';
   }
   if (agent.kind === 'tormie' && (account.status !== 'signed_in' || account.store !== store || agent.accountSetup?.status !== 'ready')) throw error('Connect your Tormie account before asking for a reply.');
@@ -330,7 +334,8 @@ function admit(record, agent, input = {}, mode = 'invite', targetThread = null, 
     return previous;
   }
   const preceding = store.data.runs.filter(run => run.threadId === thread.id && activeStates.has(run.status));
-  if (preceding.length && (mode !== 'followup' || agent.kind === 'tormie')) throw error('This Agent is already working on this record.', 409);
+  const revised=!thread.direct && record.version>thread.recordVersion;
+  if (preceding.length && (revised || mode !== 'followup' || agent.kind === 'tormie')) throw error('This Agent is already working on this record.', 409);
   if (preceding.filter(run=>run.status==='queued').length >= 8) throw error('Eight messages are already waiting. Keep this draft until a reply finishes.', 409);
   if (preceding.length && agent.revision !== thread.agentRevision) throw error('This Agent’s setup changed. Keep this draft until the current reply finishes.', 409);
   if(agent.kind!=='tormie' && !preceding.length){
@@ -338,7 +343,13 @@ function admit(record, agent, input = {}, mode = 'invite', targetThread = null, 
     validateFrozenCapabilities(store,thread.profile||agent,agent);
   }
   const followup = mode === 'followup' ? validText(input.text, 'Follow-up', 12000) : null;
-  const run = { id: randomUUID(), recordId: record.id, recordVersion: record.version, threadId: thread.id, agentId: agent.id, agentRevision: thread.agentRevision,
+  if(revised){
+    const {recordVersion,originalText,sourceLayer,sourceHash,capturedAt}=thread;
+    (thread.priorAnchors??={})[recordVersion]={recordVersion,originalText,sourceLayer,sourceHash,capturedAt};
+    Object.assign(thread,{recordVersion:record.version,originalText:record.text,sourceHash:record.source_hash,
+      sourceLayer:record.sourceLayer||(record.derivedTranscript?'derived_transcript':'original_text')});
+  }
+  const run = { id: randomUUID(), recordId: record.id, recordVersion: record.version, threadId: thread.id,...(revised?{revised:true}:{}), agentId: agent.id, agentRevision: thread.agentRevision,
     direct:thread.direct===true,runtimeGeneration: thread.runtimeGeneration||0, kind: mode, status: 'queued', createdAt: new Date().toISOString(), text: '', error: null, activity: [], artifacts: [], replyLanguage,
     profile: structuredClone(thread.profile || agent), followup, ...(input.researchRefs ? {researchRefs:input.researchRefs} : {}), ...(input.authoredEnvelope ? {authoredEnvelope:structuredClone(input.authoredEnvelope)} : {}), ...(agent.kind === 'tormie' ? {intent: input.text ? 'human' : 'feedback', requestText: input.text ? validText(input.text, 'Request', 12000) : defaultCardRequest} : {}) };
   run.contextRunIds=[...new Set(admissibleInvocationMessages(thread,run.profile,{runs:store.data.runs}).filter(message=>message.role==='assistant'&&message.text?.trim()).map(message=>message.runId).filter(Boolean)),run.id];
@@ -1165,7 +1176,7 @@ async function route(method, path, input, query, context) {
     const id=queuedEdit[1],record=store.require('records',id);
     assertNotDeleting(store,id);
     if(!recordVisible(store,id)||record.remoteDeleted)throw error('This original is unavailable. Your draft is kept.',404);
-    const {text,expectedVersion,receipt,files=[],removed=[],capturePlace}=input;
+    const {text,expectedVersion,receipt,files=[],removed=[],capturePlace,voiceCorrection}=input;
     const isUUID=value=>typeof value==='string'&&/^[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/i.test(value);
     if(typeof text!=='string'||Buffer.byteLength(text)>1024*1024||!Number.isSafeInteger(expectedVersion)||expectedVersion<1
       ||!isUUID(receipt)||!Array.isArray(files)||files.length>20||!Array.isArray(removed)||removed.length>20||!removed.every(isUUID))throw error('Choose a saved note version and valid original files.');
@@ -1179,11 +1190,15 @@ async function route(method, path, input, query, context) {
       if(!isUUID(file?.key)||typeof file.filename!=='string'||!file.filename||file.filename.length>512||/[\r\n\0]/.test(file.filename))throw error('Choose a valid original attachment.');
       const retained=originals.find(([key,value])=>isUUID(key)&&value.sha256===file.sha256&&value.size===file.size&&value.type===file.type);
       if(!retained)throw error('This original could not be confirmed on this Mac. Your draft is kept.',409);
+      if(file.transcript && (!capabilities.note_voice_edits || !file.type.startsWith('audio/') ||
+        !file.transcript.stream || typeof file.transcript.text!=='string' || !file.transcript.text.trim() ||
+        !['doubao','user-edited'].includes(file.transcript.provider)))throw error('Check the new voice transcript before saving.',409);
       if(file.transcribe===true&&(!capabilities.voice_jobs||!(/^(audio|video)\//.test(file.type))))throw error('Select a supported recording for transcription.',409);
-      return {localID:retained[0],key:file.key,filename:file.filename,type:file.type,size:file.size,sha256:file.sha256,...(file.transcribe===true?{transcribe:true}:{})};
+      return {localID:retained[0],key:file.key,filename:file.filename,type:file.type,size:file.size,sha256:file.sha256,...(file.transcript?{transcript:file.transcript}:{}),...(file.transcribe===true?{transcribe:true}:{})};
     });
     if(!text.trim()&&!uploads.length&&!record.assets?.some(asset=>!removed.includes(asset.id)))throw error('Keep original text or an attachment.');
-    const saved=account.queueEdit(record,text,{receipt,expectedVersion,uploads,removed,capturePlace:place,preserveTags:true});
+    if(voiceCorrection!==undefined&&(!isUUID(voiceCorrection)||capabilities.note_voice_edits!==true))throw error('Review the original recording before saving.',409);
+    const saved=account.queueEdit(record,text,{receipt,expectedVersion,uploads,removed,voiceCorrection,capturePlace:place,preserveTags:true});
     return {record:{...saved,versions:undefined},queued:!!saved.pendingEdit};
   }
   const resolveEdit = path.match(/^\/api\/records\/([^/]+)\/resolve-edit$/);
@@ -1254,8 +1269,10 @@ async function route(method, path, input, query, context) {
     const record = store.require('records', thread.recordId);
     if(record.remoteDeleted)throw error('The original is unavailable.',409);
     if((input.runtime_generation??0)!==(thread.runtimeGeneration||0))throw Object.assign(error('The runtime changed. Review the current context before sending.',409),{code:'runtime_generation_conflict'});
-    if(input.record_version!==undefined&&input.record_version!==thread.recordVersion)throw error('This discussion uses another card version.',409);
-    const frozen = { ...record, version: thread.recordVersion, text: thread.originalText, sourceLayer: thread.sourceLayer, derivedTranscript: thread.sourceLayer === 'derived_transcript' };
+    const current=input.record_version===record.version && record.version>thread.recordVersion &&
+      (record.sourceLayer||(record.derivedTranscript?'derived_transcript':'original_text'))===(thread.sourceLayer||'original_text');
+    if(input.record_version!==undefined&&input.record_version!==thread.recordVersion&&!current)throw error('This discussion uses another card version.',409);
+    const frozen = current ? record : { ...record, version: thread.recordVersion, text: thread.originalText, sourceLayer: thread.sourceLayer, derivedTranscript: thread.sourceLayer === 'derived_transcript' };
     const authored = Object.hasOwn(input,'recipient_agent_ids') ? authoredRecipients(input.text,input,store.data.agents,{piConnected:host.connected,accountConnected:account.status==='signed_in',harnesses}) : null;
     const ids=authored?.envelope.recipient_agent_ids.length ? authored.envelope.recipient_agent_ids : [thread.agentId];
     for(const id of ids)await prepareAccountCapabilities(store,context.epoch,store.require('agents',id));
@@ -1380,7 +1397,7 @@ const server = http.createServer(async (req, res) => {
       for await(const chunk of req){size+=chunk.length;if(size>maximum)throw error('This account request is too large.',413);chunks.push(chunk);}
       let input;if(size){if(binary)input=Buffer.concat(chunks);else{try{input=JSON.parse(Buffer.concat(chunks).toString('utf8'));}catch{throw error('This account request could not be read.');}}}
       const headers=Object.fromEntries(['content-type','x-filename','x-content-sha256','idempotency-key','x-tormie-chat-tools'].filter(name=>req.headers[name]!==undefined).map(name=>[name,req.headers[name]]));
-      const sharedRecord=path.match(/^\/api\/shared\/records\/([a-f\d-]{36})(?:\/(feedback|transcript|transcription|timed-transcription|text-restoration|note-edit))?$/i);
+      const sharedRecord=path.match(/^\/api\/shared\/records\/([a-f\d-]{36})(?:\/(feedback|transcript|transcription|timed-transcription|text-restoration|note-edit|transcript-review))?$/i);
       // The shared inspector uses the same local pending-original boundary as
       // card menus; direct proxy writes cannot bypass an in-flight deletion.
       if (sharedRecord && req.method==='DELETE' && !sharedRecord[2]) {
@@ -1428,7 +1445,7 @@ const server = http.createServer(async (req, res) => {
       if(commonFiles.has(commonName)){
         const source = join(desktopRoot, commonName);
         if(!existsSync(source))throw error('Not found.',404);
-        res.writeHead(200,{'Content-Type':path.endsWith('.css')?'text/css':path.endsWith('.json')?'application/json':'text/javascript'});res.end(readFileSync(source));return;
+        res.writeHead(200,{'Content-Type':path.endsWith('.css')?'text/css':path.endsWith('.json')?'application/json':path.endsWith('.webp')?'image/webp':'text/javascript'});res.end(readFileSync(source));return;
       }
       if (['/design/fonts/TormieBook-Regular.woff2', '/design/fonts/TormieLetter-Regular.woff2', '/design/fonts/TormieCursive-Regular.woff2', '/design/fonts/Noto-OFL.txt', '/design/fonts/WenKai-OFL.txt', '/design/fonts/Caveat-OFL.txt'].includes(path)) {
         const packaged = join(here, 'web', path.slice(1)), source = existsSync(packaged) ? packaged : join(here, '../..', path.slice(1));

@@ -69,7 +69,7 @@ export class Outbox {
     transcriptionAssetIDs=[...new Set(transcriptionAssetIDs)];
     const originals = media.map(item => {
       if (!UUID.test(item.id || '') || typeof item.key !== 'string' || item.key.length > 180 || !(item.blob instanceof Blob) || !item.blob.size || typeof item.filename !== 'string' || item.filename.length > 512) throw new OutboxError('outbox_media', 'An original file could not be prepared. Keep the current selection and download its original.');
-      return { id: item.id, key: item.key, filename: item.filename, mime: String(item.mime || item.blob.type || 'application/octet-stream').slice(0, 120), blob: item.blob, uploaded: null,transcriptionRequested:item.transcriptionRequested===true };
+      return { id: item.id, key: item.key, filename: item.filename, mime: String(item.mime || item.blob.type || 'application/octet-stream').slice(0, 120), blob: item.blob, uploaded: null,...(item.streamVoice?{streamVoice:true}:{}),transcriptionRequested:item.transcriptionRequested===true };
     });
     const selectedMedia=originals.filter(item=>item.transcriptionRequested);
     if(transcriptionRequested&&!selectedMedia.length&&!transcriptionAssetIDs.length)throw new OutboxError('outbox_selection','Choose the exact original recording before requesting transcription.');
@@ -152,6 +152,9 @@ export class Outbox {
     return this.update(userId, id, item => {
       const media = (item.media || []).map(original => original.id === mediaId ? { ...original, uploaded: asset } : original);
       const assets = [...(item.body.assets || []).slice(0, item.baseAssetCount || 0), ...media.filter(original => original.uploaded).map(original => original.uploaded)];
+      const meta = item.body.meta;
+      if (meta?.transcript?.stream && media.some(m=>m.id===mediaId && m.streamVoice))
+        meta.transcript = {...meta.transcript, original_asset_id:asset.id};
       return { ...item, media, body: { ...item.body, assets } };
     });
   }

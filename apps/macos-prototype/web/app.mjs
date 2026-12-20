@@ -1071,7 +1071,11 @@ async function openResearchSource(ref,offset=0) {
 }
 
 function discussionSource(item=record(),thread=currentThread()) {
-  const version=thread?.recordVersion??item?.version,layer=thread?.sourceLayer||'original_text';
+  const layer=thread?.sourceLayer||'original_text';
+  if(item?.id===thread?.recordId && item?.version>thread?.recordVersion &&
+     (item.sourceLayer||(item.derivedTranscript?'derived_transcript':'original_text'))===layer)
+    return {text:item.text,version:item.version,layer,name:layer==='original_text'?'Original note':'Derived transcript',inspect:layer==='original_text'?'Inspect original':'Inspect derived transcript'};
+  const version=thread?.recordVersion??item?.version;
   const frozen=typeof thread?.originalText==='string'?thread.originalText:undefined;
   const text=frozen!==undefined?frozen:layer==='original_text'?(version===item?.version?item?.text:item?.versions?.find(value=>value.version===version)?.text):undefined;
   const name=layer==='derived_transcript'?'Derived transcript':layer==='original_text'?'Original note':'Source text';
@@ -1492,7 +1496,7 @@ function renderModal() {
       footer=value.fromWork?button('close-modal','Back to note','subtle'):button('back-record-result','Back to result','subtle',`data-run-id="${esc(run.id)}"`);
     }else{
       title='A result from '+(author?.name||'your Agent');
-      body='<p class="result-provenance">'+esc(label(run.status))+' · '+(author?.kind==='tormie'?'Your account':'On My Mac')+' · source version '+esc(thread.recordVersion)+'</p><div class="markdown" data-citation-run="'+esc(run.id)+'">'+markdown(workText({run,thread}),{sources:citations})+'</div>'+(run?.memorySources?.length?'<button class="text-button" data-action="account-memory-sources" data-run-id="'+esc(run.id)+'">Account Memory · '+run.memorySources.length+' sources</button>':run.memorySourcesRedacted?'<p class="small muted">Account Memory sources are unavailable in this session.</p>':'')+(run.artifacts||[]).map(file=>'<button class="artifact" data-action="artifact" data-id="'+esc(file.id)+'"><span class="file-icon">'+icon('file',22)+'</span><div><strong>'+esc(file.name)+'</strong><span>Verified local file</span></div>'+icon('open',16)+'</button>').join('');
+      body='<p class="result-provenance">'+esc(label(run.status))+' · '+(author?.kind==='tormie'?'Your account':'On My Mac')+' · source version '+esc(run.recordVersion??thread.recordVersion)+'</p><div class="markdown" data-citation-run="'+esc(run.id)+'">'+markdown(workText({run,thread}),{sources:citations})+'</div>'+(run?.memorySources?.length?'<button class="text-button" data-action="account-memory-sources" data-run-id="'+esc(run.id)+'">Account Memory · '+run.memorySources.length+' sources</button>':run.memorySourcesRedacted?'<p class="small muted">Account Memory sources are unavailable in this session.</p>':'')+(run.artifacts||[]).map(file=>'<button class="artifact" data-action="artifact" data-id="'+esc(file.id)+'"><span class="file-icon">'+icon('file',22)+'</span><div><strong>'+esc(file.name)+'</strong><span>Verified local file</span></div>'+icon('open',16)+'</button>').join('');
       footer=button('record-result-source','Inspect source','subtle',`data-run-id="${esc(run.id)}"`)+button('result-discussion','Continue discussion','primary',`data-run-id="${esc(run.id)}"`);
     }
   } else if (value.type === 'account-memory-sources') {
@@ -2046,7 +2050,7 @@ document.addEventListener('click', async event => {
       if(app.replySend?.key!==key)app.replySend={key,receipt:crypto.randomUUID()};app.replySending=thread.id;app.busy=true;refreshRouting();
       try {
         const result=stop ? {state:await api('runs/'+stop.id+'/cancel',{})}
-          : await api('threads/'+thread.id+'/messages',{text:submitted,receipt:app.replySend.receipt,idempotency_key:app.replySend.receipt,record_version:thread.recordVersion,runtime_generation:generation,...envelope,...(researchRefs?{research_refs:researchRefs}:{})});
+          : await api('threads/'+thread.id+'/messages',{text:submitted,receipt:app.replySend.receipt,idempotency_key:app.replySend.receipt,record_version:thread.direct?thread.recordVersion:discussionSource(record(),thread).version,runtime_generation:generation,...envelope,...(researchRefs?{research_refs:researchRefs}:{})});
         if(owner!==cardOwner())return;
         const ownsVisibleDraft=app.renderedThread===thread.id&&app.renderedGeneration===generation;
         const submittedDraft=ownsVisibleDraft?{text:app.reply,envelope:app.replyEnvelope}:replyDrafts.get(scope);

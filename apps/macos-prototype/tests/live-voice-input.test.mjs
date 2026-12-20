@@ -18,6 +18,7 @@ test('Mac WebKit keeps words across a pause, accepts the final revision and can 
   const streams = [], errors = [];
   const first = '傍晚去河边，记得带上相机。';
   const second = 'Meet at five.';
+  let longSpeech;
   class Provider extends EventEmitter {
     bufferedAmount = 0;
     constructor() {
@@ -29,7 +30,7 @@ test('Mac WebKit keeps words across a pause, accepts the final revision and can 
       if ((packet[1] >> 4) !== 2) return;
       const final = packet[1] === 0x22;
       if (!final) streams[this.index].push(packet.length - 8);
-      const text = this.index === 0 ? first : final ? second : 'Meet at';
+      const text = longSpeech || (this.index === 0 ? first : final ? second : 'Meet at');
       const bytes = Buffer.from(JSON.stringify({result:{text}}));
       const header = Buffer.from([0x11, final ? 0x92 : 0x90, 0x10, 0, 0, 0, 0, 0]);
       header.writeUInt32BE(bytes.length, 4);
@@ -100,12 +101,28 @@ test('Mac WebKit keeps words across a pause, accepts the final revision and can 
       }
       queueMicrotask(() => dispatchEvent(new CustomEvent('tormie-native-result',{detail})));
     }}}};
+    // Inspect exactly what the draft player receives. WebKit's media
+    // element can play a blob URL even when fetch(blobURL) is unavailable.
+    const makeURL = URL.createObjectURL.bind(URL);
+    window.originals = new Map();
+    URL.createObjectURL = blob => {
+      const url = makeURL(blob);
+      if (blob.type.startsWith('audio/')) window.originals.set(url,blob);
+      return url;
+    };
+    window.takes = [];
+    const start = MediaRecorder.prototype.start;
+    MediaRecorder.prototype.start = function (...args) {
+      window.takes.push(this);
+      return start.apply(this,args);
+    };
     Object.defineProperty(navigator,'mediaDevices',{configurable:true,value:{getUserMedia:async()=>{
       const context=new AudioContext(), sink=context.createMediaStreamDestination(), oscillator=context.createOscillator(), gain=context.createGain();
       oscillator.connect(gain);gain.connect(sink);
-      for(let i=0;i<180;i++)gain.gain.setValueAtTime(i%11<3?0:Math.pow(Math.sin(i*1.4),2)*.16,context.currentTime+i*.09);
+      for(let i=0;i<180;i++)gain.gain.setValueAtTime(i%11>7?0:Math.pow(Math.sin((i+1)*1.4),2)*.16,context.currentTime+i*.09);
       oscillator.start();
       await context.resume();
+      window.lastInput = sink.stream;
       return sink.stream;
     }}});
   });
@@ -116,24 +133,69 @@ test('Mac WebKit keeps words across a pause, accepts the final revision and can 
   const action = name => page.getByRole('button',{name,exact:true});
   const live = page.locator('[data-capture-live-words]:visible');
   const draft = page.locator('.capture-audio-draft:visible');
+  // A slow recovery grant must not delay the OS prompt, show fictional
+  // levels, or start an encoder after the user has already pressed Escape.
+  const grant = Promise.withResolvers();
+  await page.route('**/api/client-drafts?*retain=1', async route => {
+    await grant.promise;
+    await route.continue();
+  },{times:1});
   await page.locator('[data-capture-voice]').click();
+  await page.waitForFunction(()=>window.lastInput);
+  const meter = page.locator('[data-dictation] .capture-input-meter');
+  assert.equal(await meter.isVisible(),true);
+  assert.equal(await page.evaluate(()=>window.takes.length),0);
+  assert.equal(await action('Finish recording').isVisible(),false);
+  const pendingY = (await meter.boundingBox()).y;
+  await snap('starting');
+  await page.keyboard.press('Escape');
+  assert.ok(await page.evaluate(()=>window.lastInput.getTracks().every(track=>track.readyState==='ended')));
+  grant.resolve();
+  await action('Record voice').click();
   await live.getByText(first,{exact:true}).waitFor();
   if (process.env.TORMIE_VOICE_EVIDENCE) await page.waitForTimeout(1800);
+  await page.waitForFunction(()=>[...document.querySelectorAll('[data-dictation] .capture-input-meter i')]
+    .some(bar=>bar.getBoundingClientRect().height>15));
+  assert.equal(await page.evaluate(()=>window.takes.length),1);
+  assert.ok(await meter.evaluate(el=>el.clientWidth>el.closest('.capture-footer').clientWidth*.65));
+  assert.equal(await action('Add files').isVisible(),false);
+  assert.ok(Math.abs((await meter.boundingBox()).y-pendingY)<2,'No jump between preparation and recording');
   await snap('live');
+  const stop = action('Finish recording');
+  assert.match(await stop.getAttribute('aria-description'),/Finish saves.*Escape keeps a draft/);
+  await stop.hover();
+  await page.locator('.capture-stop-hint:visible').waitFor();
+  await snap('hint');
   await action('Pause recording').click();
   const clock = page.locator('[data-recording-clock]');
   const time = await clock.textContent();
+  const wave = await meter.innerHTML();
+  assert.equal(await page.evaluate(()=>window.takes[0].state),'paused');
   await page.waitForTimeout(1100);
   assert.equal(await clock.textContent(),time);
+  assert.equal(await meter.innerHTML(),wave);
   await snap('paused');
   await action('Resume recording').click();
   await live.filter({hasText:'Meet at'}).waitFor();
-  await action('Finish recording').click();
+  await live.locator('.capture-speech-words').focus();
+  await page.keyboard.press('Escape');
   await draft.filter({hasText:second}).waitFor();
   assert.equal(await draft.locator('.capture-media-transcript').textContent(),first+'\n'+second);
   assert.equal(streams.length,2);
   assert.ok(streams.every(packets => packets.includes(6400)));
   await draft.locator('[data-waveform=local]').waitFor();
+  const audioCheck = await draft.locator('audio').evaluate(async el => {
+    const context = new AudioContext();
+    try {
+      const bytes = await window.originals.get(el.src).arrayBuffer();
+      const audio = await context.decodeAudioData(bytes);
+      const samples = audio.getChannelData(0);
+      const onset = samples.findIndex(value=>Math.abs(value)>.005)/audio.sampleRate;
+      return {onset,seconds:audio.duration};
+    } finally { await context.close(); }
+  });
+  assert.ok(audioCheck.onset>=0 && audioCheck.onset<.3,JSON.stringify(audioCheck));
+  assert.ok(audioCheck.seconds>.3,JSON.stringify(audioCheck));
   await snap('review');
   const editor = page.getByRole('textbox',{name:'New record',exact:true});
   await editor.fill('Synthetic typed note.');
@@ -146,9 +208,14 @@ test('Mac WebKit keeps words across a pause, accepts the final revision and can 
   await snap('narrow');
   await page.locator('summary[aria-label="More tools"]').click();
   await action('Recording options').click();
+  const oldReads = [];
+  page.on('request', req => {
+    if (req.method()==='GET' && req.url().includes('/api/client-drafts/assets/')) oldReads.push(req.method());
+  });
   await action('Record audio only').click();
   await action('Pause recording').waitFor();
   assert.equal(await live.count(),0);
+  assert.equal(oldReads.length,0,'No repeat download of prior audio during microphone startup');
   // Hold WebKit's stop event until the next recording already has captions.
   await page.evaluate(() => {
     const stop = MediaRecorder.prototype.stop;
@@ -217,8 +284,9 @@ test('Mac WebKit keeps words across a pause, accepts the final revision and can 
   assert.equal(await quick.evaluate(dialog=>getComputedStyle(dialog).colorScheme),'dark');
   if (process.env.TORMIE_VOICE_EVIDENCE)
     await quick.screenshot({path:join(process.env.TORMIE_VOICE_EVIDENCE,'mac-shortcut.png')});
-  await finish.click();
-  await quick.locator('.capture-media-transcript').filter({hasText:second}).waitFor();
+  await page.evaluate(()=>dispatchEvent(new CustomEvent('tormie-close-shortcut-capture',{detail:{reason:'escape'}})));
+  await quick.locator('.capture-media-transcript[contenteditable="plaintext-only"]').filter({hasText:second}).waitFor();
+  assert.equal(await quick.locator('[data-transcription-requested]').count(),0);
   assert.ok(await quick.locator('.voice-controls').evaluate(row=>{
     const bottom = row.getBoundingClientRect().bottom;
     return bottom <= row.closest('[data-capture-media]').getBoundingClientRect().bottom + 1 &&
@@ -227,5 +295,53 @@ test('Mac WebKit keeps words across a pause, accepts the final revision and can 
   if (process.env.TORMIE_VOICE_EVIDENCE)
     await quick.screenshot({path:join(process.env.TORMIE_VOICE_EVIDENCE,'mac-shortcut-review.png')});
   assert.equal(streams.length,3);
+  await page.evaluate(()=>dispatchEvent(new Event('tormie-close-shortcut-capture')));
+  await quick.waitFor({state:'detached'});
+  await page.setViewportSize({width:1200,height:820});
+  await page.locator('#sidebar-nav-conversation').click();
+  const form = page.locator('.conversation-composer:visible');
+  await form.locator('.conversation-voice .capture-mic').click();
+  await form.locator('.capture-speech-words').filter({hasText:'Meet at'}).waitFor();
+  await form.getByRole('button',{name:'Pause recording'}).click();
+  await form.locator('.capture-speech-words').filter({hasText:second}).waitFor();
+  if (process.env.TORMIE_VOICE_EVIDENCE)
+    await form.screenshot({path:join(process.env.TORMIE_VOICE_EVIDENCE,'mac-chat-paused.png')});
+  await form.locator('textarea').focus();
+  await page.keyboard.press('Escape');
+  await form.locator('.capture-audio-draft').filter({hasText:second}).waitFor();
+  assert.equal(await form.locator('textarea').inputValue(),'');
+  assert.equal(await form.locator('audio').count(),1);
+  assert.equal(streams.length,4);
   assert.equal(await page.locator('[data-desktop-feed] [data-record]').count(),0);
+
+  // An empty Notes composer commits directly, including the provider's final
+  // revision. The separate chat draft above must stay unsent.
+  await page.locator('#sidebar-nav-records').click();
+  const notes = page.locator('#captureForm');
+  await notes.getByRole('button',{name:'Remove audio'}).first().click();
+  await notes.getByRole('button',{name:'Remove audio'}).click();
+  await editor.fill('');
+  await page.emulateMedia({colorScheme:'light',reducedMotion:'no-preference'});
+  await notes.locator('.capture-mic').click();
+  const words = notes.locator('.capture-speech-words');
+  await words.filter({hasText:'Meet at'}).waitFor();
+  const initialHeight = (await words.boundingBox()).height;
+  longSpeech = '傍晚去 河边散步，刚好赶上退潮。平时淹在水里的几级石阶都露出来了，上面有一排小小的脚印。我蹲下来看了半天，没猜出来是什么鸟。'
+    + '走到桥底下，听见有人在练萨克斯。每次吹到同一个地方，他就会停下来，从前面几小节 重新开始。旁边钓鱼的大爷已经会跟着哼那段旋律了。'
+    + '回来的时候我特意绕了点路，想再去听听他吹到哪儿了。这次一口气吹到了最后，钓鱼的大爷把鱼竿架好，给他鼓了鼓掌。';
+  await words.filter({hasText:'去河边'}).waitFor();
+  await words.evaluate(el=>Promise.all(el.getAnimations().map(a=>a.finished)).then(()=>{}));
+  assert.ok((await words.boundingBox()).height>initialHeight+40);
+  await snap('growing');
+  assert.match(await notes.locator('.capture-finish-recording').getAttribute('aria-description'),/Finish saves/);
+  longSpeech+='最后一句。';
+  await notes.getByRole('button',{name:'Finish recording'}).click();
+  const card=page.locator('[data-desktop-feed] [data-record]:not([data-local-pending])').filter({hasText:'最后一句'});
+  await card.waitFor();
+  assert.ok(await card.locator('.record-body p').count()>1);
+  assert.equal(await notes.locator('.capture-audio-draft').count(),0);
+  const saved=app.store.getRecord(user.id,await card.getAttribute('data-record')).record;
+  assert.equal(saved.text,longSpeech);
+  assert.equal(saved.assets.length,1);
+  assert.equal(saved.version,1);
 });

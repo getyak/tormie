@@ -325,7 +325,11 @@
   overflow-wrap: anywhere;
 }
 .capture-speech-words[data-placeholder] { color: var(--mac-secondary,var(--secondary, #536259)); }
-.capture-live-words:not([data-paused]) .capture-speech-words:not([data-placeholder])::after {
+.capture-live-words[data-saving] [role=status]::before,
+.capture-live-words[data-saving] .capture-speech-words[data-placeholder],
+.capture:has(.capture-live-words[data-saving]) [data-voice-empty] { display: none !important; }
+.capture:has(.capture-live-words[data-saving]) .capture-footer { visibility: hidden; }
+.capture-live-words:not([data-paused],[data-saving]) .capture-speech-words:not([data-placeholder])::after {
   content: '';
   display: inline-block;
   width: 2px;
@@ -386,7 +390,7 @@
   .capture-live-words { animation: none; }
 }
 
-/* Unsent chat originals share one row, independent of caption length. */
+/* Unsent originals in Chat and Notes share one row, independent of caption length. */
 ul.chat-attachment-list:not(:empty):not([hidden]) {
   display: flex;
   align-items: center;
@@ -403,6 +407,7 @@ ul.chat-attachment-list:not(:empty):not([hidden]) {
   --tile-action: var(--conversation-action, var(--action, #365f4c));
 }
 ul.chat-attachment-list:empty { display: none; }
+:is([data-capture-media], [data-inline-media]) ul.chat-attachment-list:not(:empty) { padding-inline-start: 0; }
 .chat-attachment-list li.chat-attachment {
   position: relative;
   display: block;
@@ -545,4 +550,133 @@ dialog.chat-attachment-preview::backdrop { background: #11191580; }
   margin: 10px auto;
   object-fit: contain;
   border-radius: 8px;
+}
+
+.capture-audio-draft .capture-media-transcript[contenteditable] {
+  cursor: text;
+  min-height: 1.5em;
+  white-space: pre-wrap;
+  user-select: text;
+  -webkit-user-select: text;
+}
+.capture-audio-draft .capture-media-transcript[contenteditable]:focus-visible {
+  outline: 1px solid currentColor;
+  outline-offset: 3px;
+  border-radius: 3px;
+}
+
+/* Mac click dictation uses the entire tool row. A held microphone keeps the
+   original compact geometry for slide-to-discard. */
+:root :is(#app,#mac-shortcut-capture,body) :is(.capture-footer,.inline-edit-footer):has(.capture-voice-slot[data-dictation]) .capture-tools:has([data-dictation]) {
+  & :is(.capture-format-tools,[data-media-action],.capture-location-tool),
+  & ~ :is(.desktop-capture-submit,.inline-edit-actions) { display: none; }
+  & .capture-media-tools { padding: 0; }
+  & .capture-media-tools::before { content: none; }
+}
+:root :is(#app,#mac-shortcut-capture,body) .capture:has([data-dictation]) {
+  &:has(.capture-live-words:not([hidden])) [data-voice-empty] { display: none; }
+  & .capture-live-words[data-preparing] {
+    box-sizing: border-box;
+    block-size: calc(28px + 3.1em);
+    padding-top: 28px;
+    font-size: 16px;
+    line-height: 1.55;
+    color: var(--mac-secondary,var(--quick-muted,currentColor));
+  }
+  & .capture-live-words { margin-block: 0 9px; padding-inline: 2px; }
+  & .capture-speech-heading { margin-bottom: 6px; }
+  & .capture-speech-heading [role=status]::before { content: none; }
+  & .capture-speech-words { height: 3.1em; }
+}
+:root :is(#app,#mac-shortcut-capture,body) .capture-voice-slot[data-dictation] {
+  --wave-ink: var(--mac-accent-ink, var(--quick-ink, light-dark(#284b3c,#c2dfcd)));
+  --control-ink: var(--mac-ink, var(--quick-ink, light-dark(#222824,#f3f5f3)));
+  --control-paper: var(--mac-paper, var(--quick-paper, light-dark(white,#222824)));
+  --rim: color-mix(in srgb, var(--control-ink) 15%, transparent);
+  flex: 1;
+  max-inline-size: none;
+  block-size: 42px;
+  & .capture-recording-panel {
+    display: flex;
+    gap: 7px;
+    background: transparent;
+    box-shadow: none;
+    clip-path: none;
+    transition-property: opacity;
+    color: var(--control-ink);
+  }
+  & .capture-recording-clock, & .capture-mic-access {
+    font-size: 12px;
+    color: inherit;
+    padding: 0 2px;
+  }
+  & .capture-recording-clock { display: flex; align-items: center; gap: 6px; }
+  & .capture-recording-clock::before {
+    content: '';
+    width: 7px;
+    height: 7px;
+    background: var(--voice-record-red);
+    border-radius: 50%;
+  }
+  &[data-paused] .capture-recording-clock::before { background: currentColor; }
+  & .capture-input-meter {
+    flex: 1;
+    height: 40px;
+    gap: 2px;
+    padding: 0;
+    color: var(--wave-ink);
+    mask-image: linear-gradient(to right, transparent, black 6%, black);
+  }
+  & .capture-input-meter i {
+    flex: none;
+    width: 3px;
+    height: calc(3px + 35px * var(--input-level, 0));
+    opacity: calc(.22 + .78 * var(--input-level, 0));
+    transform: none;
+    transition: none;
+  }
+  & .capture-recording-panel button {
+    width: 32px;
+    height: 32px;
+    color: var(--control-ink);
+    box-shadow: inset 0 0 0 1px var(--rim);
+    border-radius: 50%;
+  }
+  & .capture-recording-panel .capture-finish-recording {
+    background: var(--control-ink);
+    color: var(--control-paper);
+  }
+  & .capture-finish-recording svg { width: 21px; height: 21px; }
+  & .capture-pause-recording:hover, &[data-paused] .capture-pause-recording { background: var(--rim); }
+  & .capture-finish-recording:hover { opacity: .84; }
+  & .capture-finish-recording:focus-visible { outline: 2px solid var(--control-paper); }
+  & .capture-stop-hint {
+    position: absolute;
+    inset: auto 0 calc(100% + 4px) auto;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 6px 9px;
+    font: 500 12px/1.35 system-ui;
+    white-space: nowrap;
+    color: var(--control-paper);
+    background: var(--control-ink);
+    border-radius: 7px;
+    pointer-events: none;
+    visibility: hidden;
+  }
+  & .capture-stop-hint kbd { font: inherit; color: inherit; opacity: .76; }
+  & .capture-finish-recording:is(:hover,:focus-visible) ~ .capture-stop-hint {
+    visibility: visible;
+    transition: visibility 0s 320ms;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .capture-voice-slot[data-dictation] .capture-input-meter {
+    animation: reveal-microphone 180ms var(--voice-ease);
+  }
+}
+@keyframes reveal-microphone {
+  from { clip-path: inset(0 0 0 100%); opacity: 0; }
+  to { clip-path: inset(0); opacity: 1; }
 }

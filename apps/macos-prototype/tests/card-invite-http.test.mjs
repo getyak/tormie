@@ -28,7 +28,7 @@ process.stdin.resume();process.stdin.on('end',()=>{console.log(JSON.stringify({t
  t.after(async()=>{child.kill('SIGTERM');if(child.exitCode===null)await Promise.race([once(child,'exit'),pause(4000)]);rmSync(directory,{recursive:true,force:true});});
  const origin=await new Promise((resolve,reject)=>{let output='';child.stdout.on('data',chunk=>{output+=chunk;for(const line of output.split('\n'))try{const value=JSON.parse(line);if(value.ready)resolve(value.url);}catch{}});child.once('error',reject);child.once('exit',code=>reject(new Error('Synthetic server exited '+code)));});
  const page=await fetch(origin),cookie=page.headers.get('set-cookie').split(';')[0];
- async function request(path,body){const response=await fetch(origin+'/api/'+path,{method:body?'POST':'GET',headers:{Cookie:cookie,Origin:origin,'Content-Type':'application/json','X-Tormie-Prototype':'1','X-Tormie-Workspace':'demo','X-Tormie-Epoch':'1'},...(body?{body:JSON.stringify(body)}:{})});return {status:response.status,data:await response.json()};}
+ async function request(path,body,method=body?'POST':'GET'){const response=await fetch(origin+'/api/'+path,{method,headers:{Cookie:cookie,Origin:origin,'Content-Type':'application/json','X-Tormie-Prototype':'1','X-Tormie-Workspace':'demo','X-Tormie-Epoch':'1'},...(body?{body:JSON.stringify(body)}:{})});return {status:response.status,data:await response.json()};}
  async function settled(runID){for(let i=0;i<120;i++){const {data:state}=await request('state');const run=state.runs.find(item=>item.id===runID);if(run?.status==='completed')return state;if(run&&['failed','interrupted'].includes(run.status))throw new Error(run.error);await pause(25);}throw new Error('Synthetic run did not settle.');}
  for(let i=0;i<120;i++){const {data:state}=await request('state');if(state.harnesses?.some(item=>item.kind==='codex'&&item.connected))return {request,settled,agent,record,feedbackRecord,thread,legacyRecord,legacyThread};await pause(25);}
  throw new Error('Synthetic CLI did not become ready.');
@@ -64,4 +64,24 @@ test('HTTP no-text feedback retains its successful retry and cannot change into 
  const same=await f.request(path,input);assert.equal(same.status,200);assert.equal(same.data.runId,first.data.runId);
  assert.equal((await f.request(path,{...input,text:'Synthetic new human question.'})).status,409);
  const {data:state}=await f.request('state');assert.equal(state.runs.length,1);assert.equal(state.threads.find(item=>item.id===first.data.threadId).messages.filter(item=>item.role==='user').length,0);
+});
+
+test('editing a local card stays quiet and its next turn keeps the same thread and the old citation',async t=>{
+ const f=await fixture(t),path='records/'+f.feedbackRecord.id;
+ const first=await f.request(path+'/invite',{agentId:f.agent.id,expectedVersion:1,text:'First question',receipt:'first'});
+ await f.settled(first.data.runId);
+ const edit=await f.request(path,{expectedVersion:1,text:'Synthetic revision'},'PATCH');
+ assert.equal(edit.status,200);
+ assert.equal(edit.data.runs.length,1);
+ const next=await f.request('threads/'+first.data.threadId+'/messages',{text:'Second question',record_version:2,receipt:'second'});
+ assert.equal(next.status,200,JSON.stringify(next.data.error));
+ assert.equal(next.data.threadId,first.data.threadId);
+ const state=await f.settled(next.data.runId);
+ const thread=state.threads.find(t=>t.id===first.data.threadId);
+ assert.equal(thread.originalText,'Synthetic revision');
+ assert.equal(thread.priorAnchors[1].originalText,f.feedbackRecord.text);
+ assert.deepEqual(state.runs.map(r=>r.recordVersion),[1,2]);
+ const {collectInsightSources}=await import('../../web/insight-sources.mjs');
+ const quotes=state.runs.map(run=>collectInsightSources({thread,run,runs:state.runs})[0].quote);
+ assert.deepEqual(quotes,[f.feedbackRecord.text,'Synthetic revision']);
 });
