@@ -391,7 +391,7 @@ export default {
   "chat.attachedNote": ["Attached note", "附加的笔记", "附加的筆記", "添付されたノート"],
   "chat.noteDiscussion": ["Note discussion", "笔记讨论", "筆記討論", "ノートの会話"],
   "chat.backNote": ["Back to note", "返回笔记", "返回筆記", "ノートに戻る"],
-  "chat.backNotes": ["Back to Notes", "返回笔记", "返回筆記", "ノートに戻る"],
+  "chat.backNotes": ["Back to notes", "返回笔记", "返回筆記", "ノートに戻る"],
   "chat.closeMainChat": ["Close main chat", "关闭主对话", "關閉主對話", "メインチャットを閉じる"],
   "chat.reviewingResults": ["Reviewing results…", "正在整理结果…", "正在整理結果…", "結果を確認中…"],
   "chat.checkedNotes": ["Checked notes", "已查看笔记", "已查看筆記", "ノートを確認しました"],
