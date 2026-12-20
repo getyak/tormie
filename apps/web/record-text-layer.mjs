@@ -38,6 +38,23 @@ export function spokenParagraphs(text, transcript) {
  }).join('\n');
 }
 
+// Search follows the displayed speech layer without rewriting stored originals.
+// Manual corrections, written captions and cited versions keep exact bytes.
+export function searchableNoteBody(record) {
+ const transcript = record?.meta?.transcript;
+ const pending = record?.pendingEdit?.status === 'pending';
+ const text = pending ? record.pendingEdit.text : record?.text;
+ if (typeof text !== 'string') return '';
+ if (pending || !(derivedRecordBody(record) || record?.derivedTranscript === true) ||
+     (transcript?.text != null && transcript.text !== record.text)) return text;
+ return spokenParagraphs(text, transcript);
+}
+
+export function searchableNoteTranscript(record) {
+ const transcript = record?.meta?.transcript;
+ return typeof transcript?.text === 'string' ? spokenParagraphs(transcript.text, transcript) : '';
+}
+
 export function readableNoteText(record) {
  const transcript = record.meta?.transcript;
  return (derivedRecordBody(record) || record.derivedTranscript) && (transcript?.text == null || transcript.text === record.text) && !record.pendingEdit

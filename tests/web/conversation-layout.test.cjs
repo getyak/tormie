@@ -363,16 +363,51 @@ test('Mac Notes search opens from a note discussion without losing its draft',as
  const pane=page.getByRole('dialog',{name:'Note discussion',exact:true});
  const message=pane.getByRole('textbox',{name:'Message',exact:true});
  await message.fill('A synthetic unsent reply');
- await message.evaluate(input=>{window.originalDiscussionInput=input;});
+ await message.evaluate(input=>{window.originalDiscussionInput=input;input.setSelectionRange(5,5);});
  const search=page.getByRole('searchbox',{name:'Search Notes',exact:true});
  await page.evaluate(()=>{document.documentElement.dataset.nativeNoteActions='';});
  await message.press('Meta+k');
  await page.waitForFunction(()=>document.activeElement?.getAttribute('aria-label')==='Search Notes');
  assert.equal(await search.evaluate(input=>getComputedStyle(input.closest('.desktop-notes-search')).clipPath),'none');
+ await search.fill('synthetic');
  await search.press('Escape');
  assert.equal(await message.evaluate(input=>input===window.originalDiscussionInput&&document.activeElement===input),true);
  assert.equal(await message.inputValue(),'A synthetic unsent reply');
+ assert.deepEqual(await message.evaluate(input=>[input.selectionStart,input.selectionEnd]),[5,5]);
+ assert.equal(await search.inputValue(),'');
  assert.equal(await pane.isVisible(),true);
+});
+
+test('Mac account Chat restores its conversation, caret, scroll and draft after Notes search',async t=>{
+ const {page,app,user}=await fixture(t,webkit,{mac:true,needCapture:false});
+ const conversation=app.agents.sharedConversation(user.id);
+ for(let i=0;i<24;i++)app.store.insertMessage(user.id,{conversation_id:conversation.id,text:'Synthetic Mac chat message '+(i+1)},i%2?'assistant':'user');
+ let writes=0;
+ page.on('request',request=>{if(request.method()==='POST'&&new URL(request.url()).pathname.endsWith('/messages'))writes++;});
+ await openAgent(page,'Chat');
+ const message=page.getByRole('textbox',{name:'Message',exact:true});
+ await message.waitFor();
+ await page.waitForFunction(()=>{const scroller=document.querySelector('.message-scroller');return scroller&&scroller.scrollHeight>scroller.clientHeight;});
+ const scroller=page.locator('.message-scroller');
+ await message.fill('Synthetic unsent Mac Chat draft.');
+ await message.evaluate(node=>{window.originalMacChat=node;node.focus();node.setSelectionRange(6,6);});
+ await scroller.evaluate(node=>{node.scrollTop=100;window.originalMacScroller=node;});
+ const scrollBefore=await scroller.evaluate(node=>node.scrollTop);
+ assert.ok(scrollBefore>0);
+ await message.press('Meta+k');
+ await page.waitForFunction(()=>document.activeElement?.getAttribute('aria-label')==='Search Notes');
+ assert.equal(await page.locator('.web-conversations-page[data-desktop-notes-search]').count(),1);
+ const search=page.getByRole('searchbox',{name:'Search Notes',exact:true});
+ await search.fill('synthetic');
+ await search.press('Escape');
+ await page.waitForFunction(()=>!document.querySelector('.web-conversations-page[data-desktop-notes-search]'));
+ assert.equal(await page.locator('.web-conversations-page').evaluate(node=>node.open&&!node.inert&&getComputedStyle(node).visibility==='visible'),true);
+ assert.equal(await message.evaluate(node=>node===window.originalMacChat&&node===document.activeElement),true);
+ assert.equal(await message.inputValue(),'Synthetic unsent Mac Chat draft.');
+ assert.deepEqual(await message.evaluate(node=>[node.selectionStart,node.selectionEnd]),[6,6]);
+ assert.equal(await scroller.evaluate(node=>node===window.originalMacScroller),true);
+ assert.equal(await scroller.evaluate(node=>node.scrollTop),scrollBefore);
+ assert.equal(writes,0);
 });
 
 test('Mac note discussion loads history while responder discovery is slow and opens activity on request',async t=>{

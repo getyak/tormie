@@ -1,0 +1,111 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { mkdtempSync, rmSync, copyFileSync, chmodSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { createServer } from 'node:http';
+import { randomUUID } from 'node:crypto';
+import { LocalStore } from '../local-store.mjs';
+
+const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+test('Mac cached keyword search follows displayed automatic speech and keeps raw text', { timeout: 30000 }, async t => {
+  const directory = mkdtempSync(join(tmpdir(), 'tormie-note-cache-search-'));
+  const data = join(directory, 'data');
+  const raw = '去 北 京 看 展 览。';
+  const derived = {
+    id: randomUUID(), version: 1, versions: [], synthetic: true, kind: 'audio', text: raw,
+    createdAt: '2026-12-20T01:00:00Z',
+    meta: { source: 'web', text_layer: 'derived_transcript', transcript: { derived: true, provider: 'doubao', text: raw } },
+  };
+  const edited = {
+    id: randomUUID(), version: 1, versions: [], synthetic: true, kind: 'audio', text: raw,
+    createdAt: '2026-12-20T01:01:00Z',
+    meta: { source: 'web', text_layer: 'derived_transcript', transcript: { derived: true, provider: 'user-edited', edited: true, text: raw } },
+  };
+  const corrected = {
+    id: randomUUID(), version: 1, versions: [], synthetic: true, kind: 'audio', text: '去北京看展览。',
+    createdAt: '2026-12-20T01:02:00Z',
+    meta: { source: 'web', text_layer: 'derived_transcript', transcript: { derived: true, provider: 'user-edited', edited: true, text: '去北京看展览。' } },
+  };
+  const attached = {
+    id: randomUUID(), version: 1, versions: [], synthetic: true, kind: 'audio', text: '手写原文 保留 空格',
+    createdAt: '2026-12-20T01:03:00Z',
+    meta: { source: 'web', text_layer: 'original_text', transcript: { derived: true, provider: 'doubao', text: '这里 有 一段， 里面有 New York 和 42 个例子。' } },
+  };
+  const archive = new LocalStore(data);
+  archive.data.records = [derived, edited, corrected, attached];
+  archive.save();
+  writeFileSync(join(data, 'account-state.json'), JSON.stringify({ mode: 'local_archive', requiresSignIn: false }));
+
+  const remote = createServer((req, res) => {
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ auth: { providers: { email: true } }, capabilities: {} }));
+  });
+  remote.listen(0, '127.0.0.1');
+  await once(remote, 'listening');
+  const fake = join(directory, 'pi'), vault = join(directory, 'vault');
+  copyFileSync(new URL('./fake-pi.mjs', import.meta.url), fake);
+  copyFileSync(new URL('./fixture-vault.mjs', import.meta.url), vault);
+  chmodSync(fake, 0o700); chmodSync(vault, 0o700);
+  const child = spawn(process.execPath, ['apps/macos-prototype/server.mjs'], {
+    env: { ...process.env, PORT: '0', TORMIE_PROTO_DATA: data, TORMIE_PI_BIN: fake,
+      TORMIE_KEYCHAIN_HELPER: vault, TORMIE_FIXTURE_VAULT: join(directory, 'vault.json'),
+      TORMIE_SERVICE_URL: 'http://127.0.0.1:' + remote.address().port },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  t.after(async () => {
+    child.kill('SIGTERM');
+    await Promise.race([once(child, 'exit'), pause(4000)]);
+    remote.closeAllConnections();
+    await new Promise(resolve => remote.close(resolve));
+    rmSync(directory, { recursive: true, force: true });
+  });
+  const ready = await new Promise((resolve, reject) => {
+    let output = '', error = '';
+    child.stdout.on('data', bytes => {
+      output += bytes;
+      for (const line of output.split('\n')) {
+        try { const value = JSON.parse(line); if (value.ready) resolve(value); } catch {}
+      }
+    });
+    child.stderr.on('data', bytes => { error += bytes; });
+    child.once('error', reject);
+    child.once('exit', code => reject(new Error('Mac fixture exited before readiness: ' + code + ' ' + error)));
+  });
+  const cookie = (await fetch(ready.url)).headers.get('set-cookie').split(';')[0];
+  let account;
+  for (let attempt = 0; attempt < 80; attempt++) {
+    account = (await (await fetch(ready.url + '/api/account/status', { headers: { cookie } })).json()).account;
+    if (account.status === 'local_archive') break;
+    await pause(25);
+  }
+  assert.equal(account.status, 'local_archive');
+  const headers = {
+    cookie, Origin: ready.url, 'X-Tormie-Prototype': '1',
+    'X-Tormie-Workspace': account.workspaceKey, 'X-Tormie-Epoch': String(account.generation),
+  };
+  const page = async (params) => {
+    const url = ready.url + '/api/records/page?' + new URLSearchParams(params);
+    const response = await fetch(url, { headers });
+    assert.equal(response.status, 200);
+    return response.json();
+  };
+  const ids = async (query, extra = {}) =>
+    (await page({ q: query, match: 'keywords', ...extra })).records.map(record => record.id);
+
+  assert.deepEqual((await ids('北京')).sort(), [corrected.id, derived.id].sort());
+  assert.deepEqual((await ids('北 京')).sort(), [corrected.id, derived.id, edited.id].sort());
+  assert.deepEqual((await ids('北')).sort(), [corrected.id, derived.id, edited.id].sort());
+  assert.deepEqual(await ids('这里有一'), [attached.id]);
+  assert.deepEqual(await ids('New York'), [attached.id]);
+  assert.deepEqual(await ids('一段'), [attached.id]);
+  assert.deepEqual(await ids('保留空格'), []);
+  assert.deepEqual((await page({ q: '北京' })).records.map(record => record.id), [corrected.id]);
+  assert.deepEqual((await page({ q: '这里有一' })).records.map(record => record.id), []);
+  const state = await (await fetch(ready.url + '/api/state', { headers })).json();
+  assert.equal(state.records.find(record => record.id === derived.id).text, raw);
+  assert.equal(state.records.find(record => record.id === derived.id).meta.transcript.text, raw);
+});
