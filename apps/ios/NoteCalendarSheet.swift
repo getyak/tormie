@@ -49,7 +49,7 @@ struct NoteMenuCalendar: View {
     let snapped = reduceMotion || singleHeight || (expanded && !fitsMonth)
     let progress = snapped ? (expanded ? CGFloat(1) : 0) : min(1, available / travel)
     let height = Self.previewHeight + max(available, travel * progress)
-    let open = progress == 1
+    let open = progress >= 0.995
     let detail = max(0, (progress - 0.6) / 0.4)
     return GeometryReader { geometry in
       let width = geometry.size.width

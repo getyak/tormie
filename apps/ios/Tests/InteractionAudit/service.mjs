@@ -190,7 +190,7 @@ const server = createServer(async (req, res) => {
         finish_reason:message.tool_calls?'tool_calls':'stop'}]}));
       return;
     }
-    if (latest?.content === 'What do my notes say about “SYNTHETIC GET-366 SHORT”?') {
+    if (latest?.content === 'SYNTHETIC GET-366 SHORT') {
       const note = fixtures.find(item => item.index === 2);
       const evidence = messages.find(message => message.content?.startsWith?.('Saved Notes from the active search'));
       if (!evidence?.content.includes(note.id) || input.tools?.length) {
@@ -317,6 +317,9 @@ const server = createServer(async (req, res) => {
       captureOfflineIOSOnly = value.iosOnly === true;
       if (Array.isArray(value.texts)) captureTexts = value.texts.filter(text => typeof text === 'string' && text.startsWith('SYNTHETIC ')).slice(0, 2);
       if (!captureGate) releaseCaptures();
+    }
+    if (req.url === '/qa/calendar-note') {
+      store.createRecord(user.id, {text:'#Trail SYNTHETIC walk by the lake.'}, randomUUID());
     }
     if (req.url === '/qa/capture-status') {
       const rows = captureTexts.length === 2 ? store.db.prepare('SELECT id,text FROM records WHERE user_id=? AND text IN (?,?)').all(user.id, ...captureTexts) : [];

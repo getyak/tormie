@@ -303,6 +303,18 @@ def prepare(root, revision, phase, *, product04=False):
                 'override func endTracking(_ touch: UITouch?, with event: UIEvent?) {\n    if accessibilityIdentifier == "chat-voice" || accessibilityIdentifier == "chat-input-voice" { QAMetrics.mark("chat-voice-touch", ["phase": "end", "view": String(ObjectIdentifier(self).hashValue)]) }')
             text = text.replace('private func send(_ next: VoicePressIntent.Action) {',
                 'private func send(_ next: VoicePressIntent.Action) {\n    if accessibilityIdentifier == "chat-voice" || accessibilityIdentifier == "chat-input-voice" { QAMetrics.mark("chat-voice-action", ["action": String(describing: next), "view": String(ObjectIdentifier(self).hashValue)]) }')
+        if name == 'LiveChatComposer.swift':
+            # The synthetic microphone belongs to ChatVoiceController. The
+            # system recorder requires an App Group absent from the QA bundle.
+            for entry, stand_in in [
+                ('case .voice: openRecorder()',
+                 'case .voice: if QAMetrics.chatVoiceStandIn { voice = true } else { openRecorder() }'),
+                ('tap: { focused = false; openRecorder() }',
+                 'tap: { focused = false; if QAMetrics.chatVoiceStandIn { chatVoice.handsFree(store) } else { openRecorder() } }'),
+            ]:
+                if text.count(entry) != 1:
+                    raise RuntimeError('Update the synthetic chat recorder entry point: ' + entry)
+                text = text.replace(entry, stand_in, 1)
         if name == 'VoiceCapture.swift':
             # Only the generated QA app substitutes permission and the audio engine.
             # Production attempt/owner guards, manifests, controller, UIKit tracking
