@@ -608,6 +608,7 @@ document.addEventListener('change',async event=>{
 });
 function captureSaveLabel() {
   const recipients=composerRecipients('capture');
+  if(isLocal()&&localText().lang!=='en'&&!recipients.length&&app.recipient!=='rules')return localText().t('capture.save');
   if(agent(app.recipient))return 'Save with brief reply from '+agent(app.recipient).name;
   return recipients.length>1?'Save & ask separately':recipients.length?'Save & ask '+recipients[0].name:app.recipient==='rules'?'Save with rules':'Save only';
 }
@@ -635,7 +636,7 @@ function refreshRouting() {
   for(const composer of ['capture','reply']) {const target=document.querySelector('#'+composer+'-routing');if(target)target.innerHTML=routingMarkup(composer);}
   const hasMedia=isLocal()?attachments.length>0:sharedWorkspaceHost?.inlineMedia?.hasMedia()&&app.state.account.status==='signed_in';
   const saving=!!(app.captureSaving||app.mediaSaving);
-  const save=document.querySelector('[data-action="save-record"]');if(save){save.setAttribute?.('aria-busy',String(saving));save.innerHTML=saving?'Saving…':hasMedia?'<span>Save</span>':captureSaveMarkup();save.setAttribute?.('aria-label',saving?'Saving original note':hasMedia?'Save original note':captureSaveLabel());save.title=(hasMedia?'Save original note':captureSaveLabel())+' (⌘ Return)';save.disabled=(!app.capture.trim()&&!hasMedia)||app.busy||saving;}
+  const save=document.querySelector('[data-action="save-record"]');if(save){save.setAttribute?.('aria-busy',String(saving));save.innerHTML=saving?'Saving…':hasMedia?'<span>'+localText().t('capture.save')+'</span>':captureSaveMarkup();save.setAttribute?.('aria-label',saving?'Saving original note':hasMedia?'Save original note':captureSaveLabel());save.title=(hasMedia?'Save original note':captureSaveLabel())+' (⌘ Return)';save.disabled=(!app.capture.trim()&&!hasMedia)||app.busy||saving;}
   const picker=document.querySelector('#capture-recipient');if(picker?.tagName==='SELECT'){if(app.recipient==='mentions'&&![...picker.options].some(option=>option.value==='mentions')){const option=document.createElement('option');option.value='mentions';option.textContent='Selected Agents';picker.append(option);}picker.value=app.recipient;}
   const reply=document.querySelector('[data-action="send-reply"]');if(reply){reply.setAttribute?.('aria-busy',String(!!app.renderedThread&&(app.replySending===app.renderedThread||app.insightSending===app.renderedThread)));reply.title='Send (Enter; Shift+Enter for a new line)';reply.setAttribute?.('aria-label',app.replyEnvelope.recipient_agent_ids.length>1?'Ask separately':'Send follow-up');reply.disabled=(currentThread()?.direct&&!canChatAgent(agent(currentThread().agentId)))||!app.reply.trim()||!app.replyEnvelope.recipient_agent_ids.length||app.busy||app.insightLoading||!!active(runForThread(currentThread()?.id))&&!canQueueReply(currentThread())&&!localStopTarget(currentThread())||!!currentThread()?.requiresNewConversation||!!replyDraftWrites.get(writerKey(app.renderedThread,app.renderedGeneration||0))?.conflict;}
   const replyInput=document.querySelector('#reply');replyInput?.setAttribute?.('aria-label',app.replyEnvelope.recipient_agent_ids.length?'Reply to '+composerRecipients('reply').map(item=>item.name).join(', '):'Choose an Agent with @');
@@ -744,7 +745,7 @@ function sidebar() {
   const {t}=isLocal()?localText():presentation(capabilityIdentity());
   const selected=app.page==='records'&&(tagNavigation.state.open||tagNavigation.state.scope)?'tags':app.page==='setup'||app.page==='profile'?'agents':app.page;
   const pages=['records','tags'];
-  const names={records:t('nav.notes'),conversations:'Conversations',conversation:'Conversation','account-agent':'Account Agent',tags:t('nav.tags'),agents:t('nav.agent'),library:t('nav.library'),activity:'Activity',trash:t('nav.trash')};
+  const names={records:t('nav.notes'),conversations:isLocal()&&localText().lang!=='en'?t('nav.conversation'):'Conversations',conversation:'Conversation','account-agent':'Account Agent',tags:t('nav.tags'),agents:t('nav.agent'),library:t('nav.library'),activity:isLocal()?localText().label('activity'):'Activity',trash:t('nav.trash')};
   const symbols={conversations:'conversation',trash:'trash',conversation:'conversation','account-agent':'agentSpace',tags:'hash'};
   let navigation=pages.map(page=>desktopNavItem({id:'sidebar-nav-'+page,label:names[page],symbol:icon(symbols[page]||page,18),selected:selected===page,count:page==='records'?app.state.recordsTotal:null,attributes:'data-action="nav" data-page="'+page+'"',expanded:page==='tags'?tagNavigation.state.open:undefined,after:page==='tags'?tagNavigation.markup():''})).join('');
   const secondary=['conversations',...(app.state.account.status==='signed_in'?['account-agent']:[]),'agents','library','activity','trash'];
@@ -1424,7 +1425,7 @@ function render() {
   syncVoiceRecords();
   if(app.page==='trash')void recordTrash.open({root:$('#trash-page')});
   if(isLocal()){
-    const {lang,t}=localText();document.documentElement.lang=lang;
+    const {lang,t}=localText();auth.localLanguage=app.state.localLanguage;document.documentElement.lang=lang;
     captureEditor.setInterfaceCopy(lang==='en'?'New record':t('notes.new'),t('capture.placeholder'));
   }
   if(!isLocal())captureEditor.setInterfaceCopy('New record',presentation(capabilityIdentity()).t('capture.placeholder'));

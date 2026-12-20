@@ -1,5 +1,6 @@
 import {languages,resolveLanguage,translator} from './interface-language.mjs';
 const labels={
+  activity:['Activity','活动','活動','アクティビティ'],
   add:['Add an Agent','添加智能体','新增代理程式','エージェントを追加'],
   first:['Your notes stay on this Mac.','笔记保存在这台 Mac 上。','筆記儲存在這台 Mac 上。','ノートはこの Mac に保存されます。'],
   enter:['Continue on this Mac','继续使用本地工作区','繼續使用本機工作區','この Mac で続ける'],

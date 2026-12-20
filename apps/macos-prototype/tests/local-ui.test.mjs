@@ -20,5 +20,12 @@ test('Local Notes shares card width, shows Tags and offers a direct sign-in',asy
   await footer.getByRole('button',{name:'登录'}).waitFor();
   await page.locator('#sidebar-account').click();
   assert.equal(await page.locator('#local-language').inputValue(),'zh-Hans');
+  assert.equal(await page.locator('#reply-language option:checked').textContent(),'自动');
+  const login=await page.evaluate(async()=>{
+    const {loginView}=await import('/account-ui.mjs');
+    return loginView({status:'signed_out',providers:{email:true}},{localLanguage:'zh-Hans'},true);
+  });
+  assert.match(login,/继续使用本地工作区/);
+  assert.match(login,/lang="zh-Hans"/);
   assert.deepEqual(errors,[]);
 });
