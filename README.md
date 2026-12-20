@@ -66,6 +66,8 @@ npm run test:ios
 npm run build:ios
 ```
 
+Run `npm run --silent eval:reliability` for [cross-client failure scenarios, acceptance criteria and separate iPhone checks](docs/reliability.md).
+
 ### Move Notes with the CLI
 
 ```sh
