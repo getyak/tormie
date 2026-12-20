@@ -136,10 +136,10 @@ export function createAgentWorkspace({root,onTaskChange,openCalendar,request,get
     <div><input type="search" placeholder="Find a note" aria-label="Find a note"><button type="button">Search</button></div>
     <div data-note-results></div>
    </div><details><summary>Link by ID or earlier version</summary>${manual}</details>`;
-  return `<details ${macSettings?`data-profile-disclosure="sources-${esc(item.id)}"`:''}>
+  return `<details data-profile-disclosure="sources-${esc(item.id)}">
    <summary>Original sources (${item.sources.length})</summary>
    ${item.sources.map((_,i)=>`<div class="aw-source"><span data-memory-preview="${index}:${i}"></span><button type="button" data-remove-source="${index}:${i}">Remove source</button></div>`).join('')}
-   ${macSettings?lookup:manual}</details>`;
+   ${lookup}</details>`;
  }
  function wireSourceSearch(container){
   const item=document.memory[Number(container.dataset.findSource)],token=revision;
@@ -485,7 +485,6 @@ export function createAgentWorkspace({root,onTaskChange,openCalendar,request,get
    <form data-version>${field('Space version','version',spaceHistory?.version??baseline.version,{type:'number',extra:`min="0" max="${baseline.version}" required`})}<button>Inspect space version</button></form>`;
   if(!spaceHistory)return header;
   const raw=`<pre>${esc(JSON.stringify(spaceHistory,null,2))}</pre>`;
-  if(!macSettings)return header+raw;
   const {profile,soul,prompt,memory=[],skills=[],links=[],version,updated_at}=spaceHistory;
   const rows=[['Name',profile.name],['Tagline',profile.tagline],['Role',profile.role],['Personality',soul],['Instructions',prompt],
    ['Memory',memory.map(m=>m.title||'Untitled').join(', ')],['Skills',skills.map(s=>s.name||'Untitled').join(', ')],['Links',links.map(l=>l.label||'Untitled').join(', ')]];
@@ -527,7 +526,12 @@ export function createAgentWorkspace({root,onTaskChange,openCalendar,request,get
    for(const node of root.querySelectorAll('[data-profile-disclosure]')){
     if(disclosures.includes(node.dataset.profileDisclosure))node.open=true;
    }
-  }else root.innerHTML=`<header><h1>Agent space</h1><div class="aw-roster" role="group" aria-label="Agents" hidden></div><div class="aw-actions aw-header-actions"><button type="button" data-chat></button>${onManageLocalAgents?'<button type="button" data-manage-local-agents>Configure Mac Agents</button>':''}<button type="button" data-previous-conversation>Previous conversation</button><button type="button" data-refresh aria-label="Refresh space">Refresh</button></div>${!remote()?`<details><summary>Create shared Agent</summary><form data-create-agent>${field('New Agent name','name','',{extra:'required maxlength="120"'})}<button>Create Agent</button></form></details>`:''}<nav aria-label="Agent space sections">${tabs.map(([id,label])=>`<button type="button" data-tab="${id}" aria-pressed="${tab===id}">${label}</button>`).join('')}</nav></header><p role="status" aria-live="polite" data-space-status>${esc(statusText)}</p><div class="aw-content">${mode}${content}</div>`;
+  }else{
+   root.innerHTML=`<header><h1>Agent space</h1><div class="aw-roster" role="group" aria-label="Agents" hidden></div><div class="aw-actions aw-header-actions"><button type="button" data-chat></button>${onManageLocalAgents?'<button type="button" data-manage-local-agents>Configure Mac Agents</button>':''}<button type="button" data-previous-conversation>Previous conversation</button><button type="button" data-refresh aria-label="Refresh space">Refresh</button></div>${!remote()?`<details><summary>Create shared Agent</summary><form data-create-agent>${field('New Agent name','name','',{extra:'required maxlength="120"'})}<button>Create Agent</button></form></details>`:''}<nav aria-label="Agent space sections">${tabs.map(([id,label])=>`<button type="button" data-tab="${id}" aria-pressed="${tab===id}">${label}</button>`).join('')}</nav></header><p role="status" aria-live="polite" data-space-status>${esc(statusText)}</p><div class="aw-content">${mode}${content}</div>`;
+   for(const node of root.querySelectorAll('[data-profile-disclosure]')){
+    if(disclosures.includes(node.dataset.profileDisclosure))node.open=true;
+   }
+  }
   wire();updateEditor();modelControl?.bind();
   for(const node of root.querySelectorAll('[data-schedule]'))node.open=openSchedules.includes(node.dataset.schedule);
   const workspaceMount=root.querySelector('[data-markdown-workspace]');

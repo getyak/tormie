@@ -95,7 +95,7 @@ test('rendered controls round-trip real service space, exact sources, agents and
  const app=createApplication({config:configuration({TORMIE_DATA_DIR:directory,TORMIE_AI_PROVIDER:'none'}),fetchImpl:async()=>{providerCalls++;throw Error('Provider prohibited');}});
  const server=createServer(async(req,res)=>{if(req.url.startsWith('/api/v1/'))return app.handle(req,res);if(req.url==='/')return res.end('<!doctype html><html lang="en"><title>Synthetic real service Agent</title><main id="root"></main></html>');try{res.setHeader('Content-Type','text/javascript');res.end(await readFile(join(__dirname,'../../apps/web',req.url)));}catch{res.writeHead(404).end();}});await new Promise(r=>server.listen(0,'127.0.0.1',r));const browser=await (process.env.TORMIE_TEST_BROWSER==='webkit'?webkit:chromium).launch();const page=await browser.newPage();t.after(async()=>{await browser.close();await new Promise(r=>server.close(r));await app.close();await rm(directory,{recursive:true,force:true});});await page.goto(`http://127.0.0.1:${server.address().port}`);
  await page.evaluate(async()=>{const [{TormieAPI},{WorkspaceDrafts},{createAgentWorkspace}]=await Promise.all([import('/api.mjs'),import('/workspace-drafts.mjs'),import('/agent-workspace.mjs')]);window.api=new TormieAPI();const result=await api.request('/auth/email/register',{method:'POST',body:{email:'synthetic-agent@example.invalid',password:'synthetic-agent-password'}});api.bindUser(result.user.id);await api.request('/auth/session');window.identity={origin:location.origin,userId:result.user.id,generation:1};window.original=(await api.request('/records',{method:'POST',body:{text:'Exact synthetic original v1'}})).record;window.workspace=createAgentWorkspace({root:document.querySelector('#root'),getIdentity:()=>identity,drafts:new WorkspaceDrafts({getIdentity:()=>identity}),request:(...args)=>api.request(...args)});await workspace.open();});
- await page.getByLabel('Name',{exact:true}).fill('Synthetic updated Agent');await page.getByLabel('Soul',{exact:true}).fill('Synthetic soul');await page.getByRole('button',{name:'Add instruction Skill',exact:true}).click();await page.getByLabel('Skill name',{exact:true}).fill('Synthetic instruction');await page.getByLabel('Instructions',{exact:true}).fill('Keep originals exact.');await page.getByRole('button',{name:'Add Memory',exact:true}).click();await page.getByLabel('Memory text',{exact:true}).fill('Synthetic curated interpretation');await page.getByText('Original sources (0)',{exact:true}).click();await page.getByLabel('Original record ID',{exact:true}).fill(await page.evaluate(()=>original.id));await page.getByLabel('Exact version',{exact:true}).fill('1');await page.getByLabel('Exact excerpt (optional)',{exact:true}).fill('Exact synthetic');await page.getByRole('button',{name:'Link exact original',exact:true}).click();await page.getByText('Original sources (1)',{exact:true}).waitFor();await page.getByRole('button',{name:'Save space',exact:true}).click();await page.getByText('Space saved.',{exact:true}).waitFor();
+ await page.getByLabel('Name',{exact:true}).fill('Synthetic updated Agent');await page.getByLabel('Soul',{exact:true}).fill('Synthetic soul');await page.getByRole('button',{name:'Add instruction Skill',exact:true}).click();await page.getByLabel('Skill name',{exact:true}).fill('Synthetic instruction');await page.getByLabel('Instructions',{exact:true}).fill('Keep originals exact.');await page.getByRole('button',{name:'Add Memory',exact:true}).click();await page.getByLabel('Memory text',{exact:true}).fill('Synthetic curated interpretation');await page.getByText('Original sources (0)',{exact:true}).click();await page.getByText('Link by ID or earlier version',{exact:true}).click();await page.getByLabel('Original record ID',{exact:true}).fill(await page.evaluate(()=>original.id));await page.getByLabel('Exact version',{exact:true}).fill('1');await page.getByLabel('Exact excerpt (optional)',{exact:true}).fill('Exact synthetic');await page.getByRole('button',{name:'Link exact original',exact:true}).click();await page.getByText('Original sources (1)',{exact:true}).waitFor();await page.getByRole('button',{name:'Save space',exact:true}).click();await page.getByText('Space saved.',{exact:true}).waitFor();
  const read=await page.evaluate(async()=>({space:(await api.request('/agents/tormie/space')).space,record:(await api.request('/records/'+original.id)).record}));assert.equal(read.space.profile.name,'Synthetic updated Agent');assert.equal(read.space.skills[0].name,'Synthetic instruction');assert.equal(read.space.memory[0].sources[0].version,1);assert.ok(read.space.memory[0].sources[0].source_hash);assert.equal(read.record.text,'Exact synthetic original v1');
  await page.getByRole('button',{name:'Tasks',exact:true}).click();await page.getByRole('button',{name:'New task',exact:true}).click();await page.getByLabel('Task title').fill('Synthetic paused task');await page.getByLabel('Task prompt').fill('Synthetic prompt, never dispatched');await page.getByRole('button',{name:'Save task',exact:true}).click();await page.getByText('Task saved.',{exact:true}).waitFor();const task=await page.evaluate(async()=>(await api.request('/agents/tormie/tasks')).tasks[0]);assert.equal(task.enabled,false);assert.equal(await page.getByRole('button',{name:'Enable task',exact:true}).isDisabled(),true);
  (await import('../helpers/privacy.mjs')).grantSyntheticProcessing(app,(await page.evaluate(()=>identity.userId)));
@@ -132,7 +132,7 @@ test('remote preset, policy, reconnect and disconnect controls use account Agent
 for(const scenario of ['removed target','edited target','preceding row removed']) test(`delayed exact source lookup stays bound to its unchanged Memory: ${scenario}`,async t=>{
  const {page}=await fixture(t);await page.evaluate(async()=>{workspace.dispose();space.memory[0].sources=[];space.memory.push({...structuredClone(space.memory[0]),id:'20000000-0000-4000-8000-000000000002',title:'Memory B',text:'Synthetic B'});const actual=request;window.sourceGate=new Promise(resolve=>window.releaseSource=resolve);const {createAgentWorkspace}=await import('/agent-workspace.mjs');workspace=createAgentWorkspace({root:document.querySelector('#root'),getIdentity:()=>identity,drafts,request:async(path,options)=>{if(path.startsWith('/records/')){window.sourceRequested=true;await sourceGate;setTimeout(()=>window.sourceSettled=true,0);return {record:{id:'30000000-0000-4000-8000-000000000001',version:1,text:'Exact synthetic source'}};}return actual(path,options);}});await workspace.open();});
  const target=scenario==='preceding row removed'?1:0;
- await page.getByText('Original sources (0)',{exact:true}).nth(target).click();await page.getByLabel('Original record ID',{exact:true}).nth(target).fill('30000000-0000-4000-8000-000000000001');await page.locator('[data-memory]').nth(target).getByRole('button',{name:'Link exact original',exact:true}).click();await page.waitForFunction(()=>window.sourceRequested);
+ await page.getByText('Original sources (0)',{exact:true}).nth(target).click();await page.locator('[data-memory]').nth(target).getByText('Link by ID or earlier version',{exact:true}).click();await page.getByLabel('Original record ID',{exact:true}).nth(target).fill('30000000-0000-4000-8000-000000000001');await page.locator('[data-memory]').nth(target).getByRole('button',{name:'Link exact original',exact:true}).click();await page.waitForFunction(()=>window.sourceRequested);
  if(scenario==='edited target')await page.getByLabel('Memory text',{exact:true}).first().fill('Changed while source lookup pending');else await page.getByRole('button',{name:'Remove Memory',exact:true}).first().click();
  await page.waitForFunction(()=>document.querySelector('[role=status]').textContent.includes('Draft saved'));await page.evaluate(()=>releaseSource());await page.waitForFunction(()=>window.sourceSettled);
  await page.evaluate(()=>workspace.prepareClose());
@@ -359,6 +359,8 @@ test('Mac memory search pins an exact version in a draft without copying note te
  await page.locator('[data-profile-disclosure=memory] > summary').click();
  await page.locator('.aw-item > summary').click();
  await page.getByText('Original sources (1)',{exact:true}).click();
+ assert.equal(await page.getByRole('searchbox',{name:'Find a note'}).isVisible(),true);
+ assert.equal(await page.getByLabel('Original record ID',{exact:true}).isVisible(),false);
  const find=page.getByRole('searchbox',{name:'Find a note'});
  await find.fill('book club');
  await find.press('Enter');
@@ -566,4 +568,116 @@ test('Mac scheduled tasks keep the next run visible, preserve rules and retain s
   return [ruleParts(rule).repeat,ruleParts(rule+';COUNT=3').repeat];
  });
  assert.deepEqual(cadence,['Every 5 minutes · 288 times per 24 hours','Every 5 minutes · 3 occurrences']);
+});
+
+test('Web memory search previews and pins an exact version, makes zero writes and saves once',async t=>{
+ const {page}=await fixture(t);
+ await page.addStyleTag({url:'/agent-workspace.css'});
+ await page.evaluate(async()=>{
+  workspace.dispose();
+  const {createAgentWorkspace}=await import('/agent-workspace.mjs');
+  const actual=request;
+  space.memory[0].sources=[];
+  const note={id:'30000000-0000-4000-8000-000000000002',version:3,text:'Synthetic book club notes',captured_at:'2026-12-15T12:00:00Z'};
+  window.workspace=createAgentWorkspace({root:document.querySelector('#root'),getIdentity:()=>identity,drafts,onOriginal:ref=>inspected.push(ref),request:async(path,options={})=>{
+   if(path.startsWith('/records?')){calls.push({path});return {records:[note],next_cursor:null};}
+   return actual(path,options);
+  }});
+  await workspace.open();
+ });
+ await page.getByText('Original sources (0)',{exact:true}).click();
+ assert.equal(await page.getByRole('searchbox',{name:'Find a note'}).isVisible(),true);
+ assert.equal(await page.getByLabel('Original record ID',{exact:true}).isVisible(),false);
+ await page.getByText('Link by ID or earlier version',{exact:true}).click();
+ assert.equal(await page.getByLabel('Original record ID',{exact:true}).isVisible(),true);
+ const find=page.getByRole('searchbox',{name:'Find a note'});
+ await find.fill('book club');
+ await find.press('Enter');
+ const note=page.locator('[data-note-results] button').filter({hasText:'Synthetic book club notes'});
+ await note.waitFor();
+ assert.match(await note.innerText(),/Version 3 · Link this version/);
+ await note.click();
+ await page.getByText('Original sources (1)',{exact:true}).waitFor();
+ await page.waitForFunction(()=>document.querySelector('[role=status]').textContent.includes('Draft saved'));
+ assert.equal(await page.evaluate(()=>calls.some(c=>c.method)),false);
+ assert.deepEqual(await page.evaluate(async()=>(await drafts.read('agent-space:tormie')).document.memory[0].sources),[{record_id:'30000000-0000-4000-8000-000000000002',version:3,quote:''}]);
+ assert.equal(await page.getByRole('searchbox',{name:'Find a note'}).isVisible(),true);
+ await page.getByRole('button',{name:'Inspect original version 3',exact:true}).click();
+ const preview=page.getByRole('dialog',{name:'Sources'});
+ await preview.getByText('Original · v3',{exact:true}).waitFor();
+ await preview.getByRole('button',{name:'Original · version 3',exact:true}).click();
+ await page.waitForFunction(()=>inspected.length===1);
+ assert.deepEqual(await page.evaluate(()=>inspected[0]),{record_id:'30000000-0000-4000-8000-000000000002',version:3,quote:''});
+ assert.equal(await page.evaluate(()=>calls.some(c=>c.method)),false);
+ await page.getByRole('button',{name:'Save space',exact:true}).click();
+ await page.getByText('Space saved.',{exact:true}).waitFor();
+ assert.deepEqual(await page.evaluate(()=>calls.filter(c=>c.method).map(c=>c.path)),['/agents/tormie/space']);
+ assert.equal(await page.evaluate(()=>calls.filter(c=>c.method)[0].body.memory[0].sources[0].version),3);
+});
+
+test('Web activity exposes readable space history with full data on demand',async t=>{
+ const {page}=await fixture(t);
+ await page.addStyleTag({url:'/agent-workspace.css'});
+ await page.evaluate(async()=>{
+  workspace.dispose();
+  const {createAgentWorkspace}=await import('/agent-workspace.mjs');
+  const actual=request;
+  window.workspace=createAgentWorkspace({root:document.querySelector('#root'),getIdentity:()=>identity,drafts,request:async(path,options={})=>{
+   if(path.endsWith('/space/versions/1'))return {space:structuredClone(space)};
+   return actual(path,options);
+  }});
+  await workspace.open();
+ });
+ await page.getByRole('button',{name:'Activity',exact:true}).click();
+ await page.getByRole('button',{name:'Inspect space version',exact:true}).click();
+ await page.locator('.aw-snapshot dd').filter({hasText:'Original soul'}).waitFor();
+ assert.equal(await page.locator('.aw-snapshot pre').isVisible(),false);
+ assert.match(await page.locator('.aw-snapshot').innerText(),/Version 1/);
+ assert.match(await page.locator('.aw-snapshot').innerText(),/Synthetic Memory/);
+ await page.getByText('Full version data',{exact:true}).click();
+ assert.equal(await page.locator('.aw-snapshot pre').isVisible(),true);
+ assert.equal(await page.evaluate(()=>calls.some(c=>c.method)),false);
+});
+
+test('Web memory reports an unavailable original without enabling writes',async t=>{
+ const {page}=await fixture(t);
+ await page.evaluate(async()=>{
+  workspace.dispose();
+  const {createAgentWorkspace}=await import('/agent-workspace.mjs');
+  space.memory[0].source_available=false;
+  window.workspace=createAgentWorkspace({root:document.querySelector('#root'),getIdentity:()=>identity,drafts,onOriginal:async()=>{throw new Error('Original unavailable.');},request});
+  await workspace.open();
+ });
+ await page.getByText('Original unavailable. This Memory will not be used until reviewed.',{exact:true}).waitFor();
+ await page.getByText('Original sources (1)',{exact:true}).click();
+ await page.getByRole('button',{name:'Inspect original version 2',exact:true}).click();
+ const preview=page.getByRole('dialog',{name:'Sources'});
+ await preview.getByRole('button',{name:'Original · version 2',exact:true}).click();
+ await page.getByText('Original unavailable.',{exact:true}).waitFor();
+ assert.equal(await page.evaluate(()=>calls.some(c=>c.method)),false);
+});
+
+test('Web source search drops a delayed response after an account change with zero writes',async t=>{
+ const {page}=await fixture(t);
+ await page.evaluate(async()=>{
+  workspace.dispose();
+  const {createAgentWorkspace}=await import('/agent-workspace.mjs');
+  const actual=request;
+  window.searchGate=new Promise(resolve=>window.releaseSearch=resolve);
+  window.searchStarted=false;
+  window.workspace=createAgentWorkspace({root:document.querySelector('#root'),getIdentity:()=>identity,drafts,request:async(path,options={})=>{
+   if(path.startsWith('/records?')){window.searchStarted=true;await window.searchGate;return {records:[{id:'30000000-0000-4000-8000-000000000002',version:3,text:'Synthetic book club notes'}],next_cursor:null};}
+   return actual(path,options);
+  }});
+  await workspace.open();
+ });
+ await page.getByText('Original sources (1)',{exact:true}).click();
+ await page.getByRole('searchbox',{name:'Find a note'}).fill('book club');
+ await page.locator('[data-find-source] button').click();
+ await page.waitForFunction(()=>window.searchStarted===true);
+ await page.evaluate(()=>{window.identity={...window.identity,userId:'10000000-0000-4000-8000-000000000002',generation:2};window.releaseSearch();});
+ await page.waitForFunction(()=>document.querySelector('#root').textContent.includes('Account changed. Reopen Agent space.'));
+ assert.equal(await page.evaluate(()=>calls.some(c=>c.method)),false);
+ assert.equal(await page.getByRole('button',{name:/Synthetic book club notes/}).count(),0);
+ assert.equal(await page.evaluate(async()=>{const draft=await drafts.read('agent-space:tormie');return draft?.document?.memory?.[0]?.sources?.length??null;}),null);
 });
