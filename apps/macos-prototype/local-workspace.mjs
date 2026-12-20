@@ -62,7 +62,9 @@ export function exportNotes(data){
 }
 export function importNotes(store,input){
   if(input.format!=='tormie-local-notes-v1'||!Array.isArray(input.notes))fail('Choose a Tormie Notes export.');
-  const next=structuredClone(store.data);
+  // Preserve live Agent, thread and record references during an import.
+  const before={records:store.data.records,localOriginals:store.data.localOriginals};
+  const next={...store.data,records:[...before.records],localOriginals:{...before.localOriginals}};
   const seen=new Set(next.records.map(row=>row.id));
   let added=0;
   for(const row of input.notes){
@@ -78,8 +80,9 @@ export function importNotes(store,input){
   }
   if(added){
     next.records.sort((a,b)=>b.createdAt.localeCompare(a.createdAt));
-    const before=store.data;
-    try{store.data=next;store.save();}catch(error){store.data=before;throw error;}
+    store.data.records=next.records;
+    store.data.localOriginals=next.localOriginals;
+    try{store.save();}catch(error){Object.assign(store.data,before);throw error;}
   }
   return {added,skipped:input.notes.length-added};
 }

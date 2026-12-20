@@ -627,3 +627,5 @@ html.native .web-conversations-page[data-desktop-notes-search] { visibility: hid
 .local-transfer h2 { font-size:18px;margin:0; }
 .local-transfer p { font-size:14px;line-height:1.55;overflow-wrap:anywhere;margin:12px 0 20px; }
 .local-transfer .button { margin:4px 8px 0 0; }
+html.native #app.common-desktop-root .mac-note-composer .capture,
+html.native #app .shell:has(.local-account) .capture { --writing-size:16px; }

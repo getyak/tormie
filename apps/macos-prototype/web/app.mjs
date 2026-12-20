@@ -1,3 +1,4 @@
+import {noteVolumes} from './note-volumes.mjs';
 import {chooseFiles,encodeFile,localCopy,offerTransfer,saveFile} from './local-ui.mjs';
 import {presentation} from './interface-language.mjs';
 import {mountMacKeyboard} from './keyboard-shortcuts.mjs';
@@ -2045,7 +2046,21 @@ document.addEventListener('click', async event => {
       if(action==='remove-local-file'){if(!app.captureSaving){attachments.splice(Number(control.dataset.index),1);render();refreshRouting();}return;}
       if(action==='local-export'){
         const data=await api('local-notes/export');
-        await saveFile(new Blob([JSON.stringify(data)],{type:'application/json'}),'Tormie-notes.json',nativeRequest,current);return;
+        const volumes=noteVolumes(data);
+        for(const [index,volume] of volumes.entries()){
+          const suffix=volumes.length>1?'-'+(index+1)+'-of-'+volumes.length:'';
+          if(!current()||!await saveFile(new Blob([JSON.stringify(volume)],{type:'application/json'}),'Tormie-notes'+suffix+'.json',nativeRequest,current))break;
+        }
+        return;
+      }
+      if(action==='local-backup'){
+        if(!native)throw Error('Open the Mac app to back up this workspace.');
+        const draft=await prepareReinstallDraft();
+        if(!current())return;
+        const result=await nativeRequest('reinstallExport',draft?{draft}:{});
+        if(result?.error)throw Error(result.error);
+        if(current()&&result?.verified)toast('Workspace backup verified.');
+        return;
       }
       if(action==='local-import'){
         chooseFiles(async ([file])=>{

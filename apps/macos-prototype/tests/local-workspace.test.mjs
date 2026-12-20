@@ -109,3 +109,22 @@ test('Mac opens locally, preserves attachments across restart and merges only on
   await call('account/local-archive',{create:true});
   assert.deepEqual(await call('local-notes/export'),exported);
 });
+
+test('split exports restore every original while a running Agent keeps its object identity',async()=>{
+  const {noteVolumes}=await import('../web/note-volumes.mjs');
+  const {importNotes,exportNotes}=await import('../local-workspace.mjs');
+  const bytes=Buffer.alloc(256,7);
+  const input={format:'tormie-local-notes-v1',notes:[1,2].map(i=>({
+    id:randomUUID(),text:'Synthetic '+i,createdAt:new Date().toISOString(),tags:[],
+    files:[{filename:'photo.png',mime_type:'image/png',base64:bytes.toString('base64'),sha256:digest(bytes)}]
+  }))};
+  const run={status:'running'},thread={id:randomUUID()};
+  const store={data:{records:[],runs:[run],threads:[thread]},save(){}};
+  const volumes=noteVolumes(input,1000);
+  assert.equal(volumes.length,2);
+  for(const volume of volumes)assert.equal(importNotes(store,volume).added,1);
+  run.status='completed';thread.reply='Synthetic reply';
+  assert.equal(store.data.runs[0].status,'completed');
+  assert.equal(store.data.threads[0].reply,thread.reply);
+  assert.deepEqual(exportNotes(store.data).notes.map(n=>n.files[0].base64),input.notes.map(n=>n.files[0].base64));
+});

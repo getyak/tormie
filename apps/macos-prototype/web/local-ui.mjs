@@ -4,6 +4,7 @@ const labels={
   first:['Your notes stay on this Mac.','笔记保存在这台 Mac 上。','筆記儲存在這台 Mac 上。','ノートはこの Mac に保存されます。'],
   enter:['Continue on this Mac','继续使用本地工作区','繼續使用本機工作區','この Mac で続ける'],
   attach:['Attach files','添加附件','加入附件','ファイルを添付'],
+  backup:['Back up this Mac workspace','备份本地工作区','備份本機工作區','このワークスペースをバックアップ'],
   export:['Export notes','导出笔记','匯出筆記','ノートを書き出す'],
   import:['Import notes','导入笔记','匯入筆記','ノートを読み込む'],
   merge:['Copy to account','合并到账号','合併到帳號','アカウントにコピー'],
@@ -26,7 +27,7 @@ export function localSettings(choice){
     '</label><select id="local-language">'+Object.entries({system:t('language.system'),...languages}).map(([code,name])=>
       '<option value="'+code+'" '+(choice===code?'selected':'')+'>'+name+'</option>').join('')+
     '</select></div><p class="helper">'+label('first')+'</p><button class="button" data-action="local-export">'+label('export')+
-    '</button> <button class="button" data-action="local-import">'+label('import')+'</button></section>';
+    '</button> <button class="button" data-action="local-import">'+label('import')+'</button> <button class="button" data-action="local-backup">'+label('backup')+'</button></section>';
 }
 export function chooseFiles(callback,archive=false){
   const input=document.createElement('input');
@@ -49,9 +50,10 @@ export async function saveFile(blob,name,nativeRequest,current){
     if(!current())return;
     const result=await nativeRequest('saveOriginal',{base64,filename:name});
     if(result?.error)throw Error(result.error);
+    return !!result?.ok;
   }else{
     const link=document.createElement('a');link.href=URL.createObjectURL(blob);link.download=name;
-    link.click();setTimeout(()=>URL.revokeObjectURL(link.href),30000);
+    link.click();setTimeout(()=>URL.revokeObjectURL(link.href),30000);return true;
   }
 }
 export async function offerTransfer({api,current,account,toast,lang}){
