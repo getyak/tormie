@@ -18,7 +18,7 @@ Saving something does not mean the user agrees with it, endorses it or wants an 
 
 ## The long-term conversation
 
-Records and the ongoing companion conversation are connected parts of one workspace. Selecting a note brings its original text into the conversation as a reference. It does not fabricate a message that looks as though the user sent it. Reopening the same record version should return to its existing reference context.
+Records and the ongoing companion conversation are connected parts of one workspace. Selecting a note brings its original text into the conversation as a reference. It does not fabricate a message that looks as though the user sent it. Reopening a note resumes its discussion across edits. Each turn keeps the version and text layer it used. Edits and deletions never trigger automatic replies or new-note tasks.
 
 AI replies remain visually and semantically separate from the user's original words. Replies should show their basis when interpreting past records. Tools, connected accounts and actions need explicit, understandable scope.
 

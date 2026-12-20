@@ -1,5 +1,50 @@
 # Decisions
 
+## 2026-12-20 — Insight and direct note Chat on iPhone
+
+The owner chose a leading Insight action on saved Notes. A tap on the revealed action or a full swipe requests analysis and keeps Notes visible. A later deliberate swipe asks for further exploration in the same discussion. Opening the quote bubble takes the existing pager to the note discussion with a tappable source. It never sends a turn or requests analysis. Main Chat retains its own draft and remains available through normal paging. The history control preserves access to separate saved replies and corrections.
+
+## 2026-12-20 — Transcribe again in the active note discussion
+
+The desktop recording action explicitly sends a request in the note's current Chat, leaving the composer draft untouched. The server binds this turn to the chosen recording. It reuses pending work and finishes even after the sidebar closes. Ordinary text, quotes and opening a discussion cannot dispatch recognition.
+
+Apply fresh recognition automatically to an unedited transcript. Preserve original audio, separate captions, unrelated recordings and prior versions. For corrected words, compare against the latest saved text and previous recognition, then independently check the proposed wording against those inputs. A changed suggestion belongs in the assistant reply with Accept and Keep current. A new edit invalidates an earlier acceptance. Recheck the latest text without repeating recognition.
+
+[AI SDK](https://ai-sdk.dev/docs/ai-sdk-ui/chatbot-tool-usage) places decisions alongside the relevant turn. [LangGraph](https://docs.langchain.com/oss/javascript/langgraph/interrupts) persists an interruption for later resumption. Tormie uses the existing voice job and Chat history for recovery. Only publishing a changed, edited transcript waits for a decision.
+
+## 2026-12-20 — One default discussion per note and creation-only triggers
+
+The owner chose one continuing discussion for a note across edits. Saving a revision changes the source for future turns. Each past turn keeps its own version, text layer and evidence. Reopening or editing the note sends nothing. The Notes card shows one entry. The service archives redundant version-specific defaults, preferring a discussion with a human contribution, and keeps the old messages and receipts readable by ID. Independent Agent access, explicitly reviewed changes to instructions, and historical archives retain their existing boundaries.
+
+Automatic replies, new-note tasks and automatic Library organization start on creation only. Editing a note, correcting a transcript, changing tags, restoring text or deleting a note cannot start them. The first automatic transcript can complete an enrolled recording once. Existing calendar checks and explicit user requests have independent triggers.
+
+## 2026-12-20 — Finish a voice note directly on Web and Mac
+
+A deliberate click on Finish in an empty Notes writer saves that recording through the normal durable queue. Keep the original audio and wait for the same final streaming result used by manual Save. Preserve the existing consent and file transcription fallback. A failed local save leaves the recording available for review. Closing, cancelling, releasing a hold and pressing Escape never submit a note. Mixed drafts and device-only previews still have a review step.
+
+For automatic Chinese transcripts, remove spaces between Chinese characters and group long passages at punctuation when displaying live text, reading, searching and opening the editor. Keep provider text, cue coordinates and source quotes intact. Do not treat presentation changes as manual edits or rewrite human corrections.
+
+## 2026-12-20 — Review spoken notes like written notes
+
+Enable Doubao second-pass recognition, speech smoothing and utterance details. Preserve the audio and distinguish the recognized text from typed captions. With Proactive Mode and the existing permissions, the built-in Agent may consider a new recording once its words are ready. It decides whether to respond, follow up or stay quiet. Include a brief source hint about recognition errors. Do not automatically rewrite the note or create a second draft. Custom text-only tasks keep their existing scope.
+
+## 2026-12-20 — Agent tools organize Library captures
+
+The owner asked to remove automatic content matching and let the Agent decide what a note supports. This supersedes the matching portion of the December 16 Collections decision. Keep the background save path and its existing AI consent. Use the owner’s category guidance and scoped, source-bound tools. Without organization enabled, saving creates no automatic entries. See [Collections](library-collections.md) for the inventory and migration behavior.
+
+[LangMem](https://github.com/langchain-ai/langmem/blob/main/src/langmem/knowledge/tools.py) separates tool instructions from the operations an agent may perform. [Mem0](https://github.com/mem0ai/mem0/blob/main/mem0/memory/main.py) separates extraction from storage. Tormie combines those ideas with atomic publication against an exact note version. Automatic organization has no authority to rewrite prior observations.
+
+## 2026-12-20 — Keep the completed live transcript with its recording
+
+The owner chose Doubao streaming 2.0 with sentence refinement. For an uninterrupted session, save the terminal full text with the original audio on the first version. A successful stream needs no automatic file recognition. This supersedes the preview-only behavior below. Keep audio first, including when the connection fails. Never silently send device-only dictation or an imported file to the provider.
+
+A voice-only note opens for editing with the same words the reader saw. Keep a separate transcript for a written caption. Preserve the original through edits and keep a later competing result available for comparison. A manual correction or intentional clearing takes precedence over machine text. A transcript alone does not request an Agent reply.
+
+
+## 2026-12-16 — Explore a note from its sparkle
+
+Saving a note can stay quiet and sessionless. Clicking ✧ on a saved note with no discussion explicitly asks Tormie to explore it with related evidence. Keep the answer and inspectable tool activity in the note discussion. Reopening resumes that discussion. Offer another exploration as a separate action. The owner edits the invitation in the Deep Reflection section of AGENTS.md. See [desktop behavior](proactive-mode.md#deep-reflection-on-desktop).
+
 ## 2026-12-16 — Include current writing in Ask Tormie
 
 The owner requested automatic context in the Notes pane on Mac and Web, superseding the December 15 opt-in. Remove the checkbox. At Send, pass nonempty writing as quoted context for the selected Agent to use when relevant. Opening the pane and typing do not send anything. Preserve AI consent, message-only sends and the boundaries of scoped searches and note edits.
@@ -461,6 +506,10 @@ An item groups dated entries by category and normalized title in one private wor
 
 Opening a warm Library view paints cached results immediately, then revalidates them. First screens can survive a Mac restart within the same verified account. See [Library Collections](library-collections.md) for the API and correction paths.
 
+## 2026-12-20 — Main schedules in the local implementation
+
+Interactive Main uses the official DSH schedule tools with an account-owned adapter. Preserve explicit activation and the existing account clock. The owner can review the saved instruction, change the time, run once or stop future runs in Tasks. Keep note-specific follow-ups in the proactive agenda. [Design and scope](dsh-schedules.md) documents the implementation choices and proposed extensions.
+
 ## 2026-12-16 — Proactive Mode
 
-The owner selected one account switch, visible and on at first use, with quiet decisions for most inputs. Show this switch in the introduction and the built-in Tormie Agent overview. Keep existing availability and reflection choices, with their controls hidden for now. A diary can support a reflection linked to older notes. A specific open matter may warrant a later question. Silence alone is not evidence that the owner needs attention. The [local implementation](proactive-mode.md) uses Chat delivery. The owner chose Agent-controlled timing, frequency and follow-up. Free time is an optional preference and starts blank. Both quiet and visible actions can schedule future checks. Switching off suspends the agenda. Current evidence, user consent and the separate reflection-card permission remain enforceable.
+The owner selected one account switch, visible and on at first use, with quiet decisions for most inputs. Show this switch in the introduction and the built-in Tormie Agent overview. Keep existing availability and reflection choices, with their controls hidden for now. A diary can support a reflection linked to older notes. A specific open matter may warrant a later question. Silence alone is not evidence that the owner needs attention. The [local implementation](proactive-mode.md) keeps an automatic review outside Chat. Only a visible reply creates or reuses the triggering note’s discussion. Main remains unchanged. Follow-up messages use the same tools and approvals as Main, with the discussion’s context. Owners edit the review guidance in the built-in Agent’s AGENTS.md through its avatar. The owner chose Agent-controlled timing, frequency and follow-up. Free time is an optional preference and starts blank. Both quiet and visible actions can schedule future checks. Switching off suspends the agenda. Current evidence, user consent and the separate reflection-card permission remain enforceable.
