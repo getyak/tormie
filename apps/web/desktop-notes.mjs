@@ -1,4 +1,4 @@
-import {presentation} from './interface-language.mjs';
+import {coarsePointer,presentation} from './interface-language.mjs';
 import {compareRecordOrder} from './record-order.mjs';
 import {noteLocation} from './note-location.mjs';
 import {imagePreviewURL,supportsImagePreview} from './api.mjs';
@@ -217,9 +217,10 @@ export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraf
  const mac=host.source==='macos';
  const agentMark='<svg width="17" height="17" viewBox="0 0 20 20" aria-hidden="true" fill="none"><circle cx="8.2" cy="11.4" r="5.8" stroke="currentColor" stroke-width="1.6"/><path d="M12.4 15.5 16 19" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/><path fill="currentColor" d="M14 0q.7 5 5.8 5.6Q14.7 6 14 11q-.5-5-5.7-5.4Q13.5 5 14 0Z"/></svg>';
  const askShortcut=mac||/Mac|iPhone|iPad/.test(navigator.platform)?'⌘↩':'Ctrl ↵';
+ const touch=coarsePointer();
  searchRoot.innerHTML=`
   <div class="desktop-search-field">
-   ${icon('search',16)}<input type="search" aria-label="Search Notes" aria-keyshortcuts="${mac?'Meta+K Meta+F Control+K':'Meta+K Control+K'}" maxlength="500" placeholder="${mac?'Search':'⌘K'}" title="Search Notes (${mac?'⌘K or ⌘F':'⌘K'})">
+   ${icon('search',16)}<input type="search" aria-label="Search Notes" aria-keyshortcuts="${mac?'Meta+K Meta+F Control+K':'Meta+K Control+K'}" maxlength="500" placeholder="${mac||touch?'Search':'⌘K'}" title="Search Notes${touch?'':mac?' (⌘K or ⌘F)':' (⌘K)'}">
    <button type="button" data-clear-search aria-label="Clear search" title="Clear search" hidden>${icon('close',14)}</button>
    <div class="notes-ask-actions" hidden>
     <button type="button" data-ask-note-search aria-keyshortcuts="Meta+Enter Control+Enter">

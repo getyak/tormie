@@ -24,6 +24,10 @@ export function languageKey(value){
  return identity&&'tormie.interface.v1.'+JSON.stringify([identity.origin,identity.userId,identity.workspaceKey]);
 }
 
+export function coarsePointer(){
+ return typeof matchMedia==='function'&&matchMedia('(pointer: coarse)').matches;
+}
+
 export function presentation(identity){
  const key=languageKey(identity);
  let choice='system';
@@ -93,9 +97,10 @@ export function mountLanguage(root,host,current,signal,refreshCapture){
   control('[data-writing-ai]','notes.ask','span');
   const search=root.querySelector('.desktop-notes-search input');
   if(search){
+   const touch=coarsePointer(),mac=host.source==='macos';
    search.setAttribute('aria-label',t('notes.search'));
-   search.title=t('notes.search')+(host.source==='macos'?' (⌘K / ⌘F)':' (⌘K)');
-   if(host.source==='macos')search.placeholder=t('notes.placeholder');
+   search.title=t('notes.search')+(touch?'':mac?' (⌘K / ⌘F)':' (⌘K)');
+   if(mac||touch)search.placeholder=t('notes.placeholder');
   }
   control('[data-clear-search]','notes.clear');
   const toggle=root.querySelector('[data-note-filter-toggle]');
