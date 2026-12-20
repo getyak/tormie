@@ -966,6 +966,7 @@ for(const engine of [chromium,webkit]){
  });
  test(`${engine.name()}: full conversations align with the host and keep search, header and Send usable across widths`,async t=>{
   const {page}=await fixture(t,engine,{enableAI:true});await openAgent(page);
+  assert.match(await page.locator('meta[name="viewport"]').getAttribute('content'),/interactive-widget=resizes-content/,'a mobile keyboard resizes the layout viewport so the composer stays reachable');
   const frame=await page.locator('.card-main-frame').boundingBox(),dialog=await page.locator('.web-conversations-page').boundingBox();
   assert.ok(Math.abs(dialog.y-frame.y)<=1,'conversation starts below the host titlebar');
   assert.ok(dialog.y+dialog.height<=900+1,'conversation fits the viewport');
@@ -982,15 +983,15 @@ for(const engine of [chromium,webkit]){
   await page.locator('.conversation-attachments summary').click();
   await page.locator('.conversation-composer').getByLabel('Choose original files',{exact:true}).setInputFiles({name:'Synthetic attachment.txt',mimeType:'text/plain',buffer:Buffer.from('Synthetic original attachment')});
   await page.getByText('Synthetic attachment.txt',{exact:true}).waitFor();
-  for(const width of [999,760,390,1318]){
-   await page.setViewportSize({width,height:760});
+  for(const {width,height} of [{width:999,height:760},{width:760,height:760},{width:390,height:760},{width:390,height:420},{width:1318,height:760}]){
+   await page.setViewportSize({width,height});
    await page.waitForFunction(()=>{
     const frame=document.querySelector('.web-conversations-page').getBoundingClientRect();
     const send=document.querySelector('[data-chat-page] .conversation-composer .solid-button').getBoundingClientRect();
     return frame.right<=innerWidth+1&&frame.bottom<=innerHeight+1&&send.left>=0&&send.top>=0&&send.right<=innerWidth+1&&send.bottom<=innerHeight+1;
    });
    assert.equal(await page.locator('.web-conversations-page').evaluate(node=>node.matches(':modal')),false);
-   const send=await page.getByRole('button',{name:'Send',exact:true}).boundingBox();assert.ok(send.x>=0&&send.x+send.width<=width+1&&send.y>=0&&send.y+send.height<=761);
+   const send=await page.getByRole('button',{name:'Send',exact:true}).boundingBox();assert.ok(send.x>=0&&send.x+send.width<=width+1&&send.y>=0&&send.y+send.height<=height+1);
    assert.equal(await page.getByRole('textbox',{name:'Message',exact:true}).inputValue(),'Synthetic draft across window sizes');
    const centers=await page.locator('.conversation-composer-actions').evaluate(node=>
      ['.conversation-attachments>summary','.conversation-attachments+button','.solid-button'].map(selector=>{
