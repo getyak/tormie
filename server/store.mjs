@@ -806,6 +806,8 @@ export class Store {
         value.text = meta.transcript.text;
         meta.text_layer = 'derived_transcript';
         meta.text_sha256 = sha(value.text);
+      } else {
+        meta.text_layer = 'original_text';
       }
     }
     if (reviewedVoice) {
@@ -881,7 +883,8 @@ export class Store {
     if (record.meta.transcript?.edited || String(record.meta.transcript?.provider || '').endsWith('-edited'))
       fail(409, 'edited_transcript', 'Keep your correction. Request a separate transcription for review.');
     if (record.kind !== 'audio' || !record.assets?.length) fail(422, 'voice_required', 'Choose an original audio recording.');
-    if (record.text && !derivedRecordBody(record)) fail(409, 'original_caption', 'Keep the original written caption. Transcription cannot replace it.');
+    // The direct endpoint replaces the body. Legacy inference alone cannot authorize that write.
+    if (record.text && record.meta.text_layer !== 'derived_transcript') fail(409, 'original_caption', 'Keep the original written caption. Transcription cannot replace it.');
     return record;
   }
   saveRecordTranscript(user, id, expectedVersion, transcript, assetID, key) {

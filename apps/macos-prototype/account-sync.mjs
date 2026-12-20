@@ -6,7 +6,9 @@ import { SessionVault } from './session-vault.mjs';
 import { LocalStore } from './local-store.mjs';
 import { ClientDraftStore } from './client-drafts.mjs';
 import { clearLibraryBrowseCache, hasLibraryBrowseCache } from './library-browse-cache.mjs';
-import { derivedRecordBody } from '../web/record-text-layer.mjs';
+// Packaged builds put the shared desktop assets inside prototype/web.
+const desktopRoot = existsSync(new URL('./web/desktop-assets.json', import.meta.url)) ? './web/' : '../web/';
+const { derivedRecordBody } = await import(new URL(desktopRoot + 'record-text-layer.mjs', import.meta.url));
 
 const normalizedEmail = value => typeof value === 'string' ? value.trim().toLowerCase() : '';
 const equalIdentity = (a, b) => a?.id === b?.id && normalizedEmail(a?.email) && normalizedEmail(a?.email) === normalizedEmail(b?.email);

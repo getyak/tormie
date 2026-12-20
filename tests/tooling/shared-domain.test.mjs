@@ -2,10 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { readFile, readdir, mkdtemp, mkdir, writeFile, chmod, rm } from 'node:fs/promises';
+import { copyFile, readFile, readdir, mkdtemp, mkdir, writeFile, chmod, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { runInNewContext } from 'node:vm';
 import { createPreviewServer } from '../../scripts/serve.mjs';
 import { macDesktopFiles } from '../../apps/macos-prototype/desktop-assets.mjs';
@@ -127,4 +127,20 @@ test('shared domain assets reach preview, offline cache, self-hosting and Mac pa
   for (const name of SHARED_DOMAIN) {
     assert.deepEqual(await readFile(join(packaged, name)), await readFile(web(name)), name + ' must be packaged for Mac');
   }
+});
+
+test('packaged Mac account sync loads shared rules from prototype/web', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'mac-sync-package-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const prototype = join(root, 'prototype');
+  await mkdir(join(prototype, 'web'), { recursive: true });
+  const source = new URL('../../apps/macos-prototype/', import.meta.url);
+  for (const name of [...(await readdir(source)).filter(name => name.endsWith('.mjs')), 'web/preferences.mjs']) {
+    await copyFile(new URL(name, source), join(prototype, name));
+  }
+  for (const name of ['desktop-assets.json', 'record-text-layer.mjs']) {
+    await copyFile(web(name), join(prototype, 'web', name));
+  }
+  const { AccountSync } = await import(pathToFileURL(join(prototype, 'account-sync.mjs')));
+  assert.equal(typeof AccountSync, 'function');
 });

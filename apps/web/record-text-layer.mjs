@@ -9,6 +9,8 @@ export function recordBodyLayer(record) {
  const declared = meta.text_layer;
  if (typeof declared === 'string' && declared !== '') return declared === 'derived_transcript' ? 'derived_transcript' : 'original_text';
  if (declared != null && declared !== '') return 'original_text';
+ // Legacy captions can have a separate attached transcript. Keep both layers.
+ if (record?.text && meta.transcript?.text != null && meta.transcript.text !== record.text) return 'original_text';
  if (record?.derivedTranscript === true) return 'derived_transcript';
  return record?.kind === 'audio' && meta.source === 'ios' && meta.transcript?.derived === true ? 'derived_transcript' : 'original_text';
 }
