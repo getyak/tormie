@@ -376,6 +376,7 @@ for(const engine of [chromium,webkit]){
    await reopened;
   });
   assert.equal(await inspector.count(),1);
+  await inspector.locator('[data-profile-disclosure=profile] > summary').click();
   assert.equal(await name.inputValue(),'Synthetic retained Agent name');
   await page.evaluate(()=>window.workspace.retire());
  });

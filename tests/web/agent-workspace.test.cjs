@@ -681,3 +681,63 @@ test('Web source search drops a delayed response after an account change with ze
  assert.equal(await page.getByRole('button',{name:/Synthetic book club notes/}).count(),0);
  assert.equal(await page.evaluate(async()=>{const draft=await drafts.read('agent-space:tormie');return draft?.document?.memory?.[0]?.sources?.length??null;}),null);
 });
+
+test('Web inspector overview exposes runtime, host, availability and scheduled work before collapsed personalization and switches model once',async t=>{
+ const {page}=await fixture(t);
+ await page.addStyleTag({url:'/agent-workspace.css'});
+ await page.evaluate(async()=>{
+  workspace.dispose();
+  const {createAgentWorkspace}=await import('/agent-workspace.mjs');
+  const actual=request;
+  window.permissions={user_id:identity.userId,ai_processing:true,voice_transcription:false,chat_model:'sol',
+   disclosure:{version:'synthetic-v1',voice:{provider:'Synthetic voice'},ai:{provider:'Synthetic AI',chat_models:[
+    {id:'sol',model:'gpt-6.2-sol',label:'OpenAI · Sol'},{id:'deepseek',model:'deepseek-flash',label:'DeepSeek · Flash'}]}}};
+  window.taskSummary={total:2,paused:1,next:'2099-12-21T09:00:00Z'};
+  tasks.push({id:'50000000-0000-4000-8000-000000000001',version:1,title:'Synthetic weekly review',prompt:'Synthetic prompt',timezone:'UTC',hour:9,minute:0,weekdays:[1],enabled:true,next_run_at:'2099-12-21T09:00:00Z'});
+  window.workspace=createAgentWorkspace({root:document.querySelector('#root'),webInspector:true,getIdentity:()=>identity,drafts,request:async(path,options={})=>{
+   if(path==='/privacy'){calls.push({path,...options});if(options.method==='PUT')permissions.chat_model=options.body.chat_model;return structuredClone(permissions);}
+   if(path.endsWith('/space')){const result=await actual(path,options);result.runtime={...(result.runtime||{}),configured:true,task_summary:structuredClone(taskSummary),schedule_rules:true};return result;}
+   return actual(path,options);
+  }});
+  await workspace.open();
+ });
+ assert.deepEqual(await page.evaluate(()=>Array.from(document.querySelectorAll('.aw-content .aw-runtime,.aw-content .aw-schedule-link,.aw-content form[data-space]')).map(node=>node.matches('.aw-runtime')?'runtime':node.matches('.aw-schedule-link')?'schedule':'personalization')),['runtime','schedule','personalization']);
+ await page.getByRole('heading',{name:'Runtime',exact:true}).waitFor();
+ await page.locator('.aw-runtime .aw-route').filter({hasText:'Availability'}).getByText('Available',{exact:true}).waitFor();
+ await page.locator('.aw-runtime .aw-route').filter({hasText:'Runs on'}).getByText('Tormie service',{exact:true}).waitFor();
+ await page.getByRole('button',{name:/2 scheduled tasks/}).waitFor();
+ assert.equal(await page.getByRole('textbox',{name:'Prompt',exact:true}).isVisible(),false);
+ const model=page.getByRole('combobox',{name:'Chat model'});
+ await model.waitFor();
+ await page.getByRole('button',{name:/2 scheduled tasks/}).click();
+ assert.equal(await page.locator('[data-tab=tasks]').getAttribute('aria-pressed'),'true');
+ await page.getByRole('button',{name:'Overview',exact:true}).click();
+ await page.locator('[data-profile-disclosure=instructions] > summary').click();
+ await page.getByRole('textbox',{name:'Prompt',exact:true}).waitFor();
+ await model.selectOption('deepseek');
+ await page.getByRole('button',{name:'Switch model',exact:true}).click();
+ await page.getByText('Chat model updated on all devices.',{exact:true}).waitFor();
+ assert.deepEqual(await page.evaluate(()=>calls.filter(call=>call.method).map(call=>({path:call.path,body:call.body}))),[{path:'/privacy',body:{model_only:true,chat_model:'deepseek',previous_chat_model:'sol',disclosure_version:'synthetic-v1',ai_processing:true,voice_transcription:false}}]);
+});
+
+test('Web inspector overview preserves an open profile edit across a save conflict and explicit retry',async t=>{
+ const {page}=await fixture(t);
+ await page.evaluate(async()=>{
+  workspace.dispose();
+  const {createAgentWorkspace}=await import('/agent-workspace.mjs');
+  window.workspace=createAgentWorkspace({root:document.querySelector('#root'),webInspector:true,getIdentity:()=>identity,drafts,request});
+  await workspace.open();
+ });
+ await page.locator('[data-profile-disclosure=profile] > summary').click();
+ await page.getByLabel('Tagline',{exact:true}).fill('My synthetic tagline');
+ await page.evaluate(()=>{window.conflict=true;});
+ await page.getByRole('button',{name:'Save space',exact:true}).click();
+ await page.getByRole('heading',{name:'Space changed on another device',exact:true}).waitFor();
+ assert.equal(await page.getByLabel('Tagline',{exact:true}).inputValue(),'My synthetic tagline');
+ assert.equal(await page.locator('[data-profile-disclosure=profile]').evaluate(node=>node.open),true);
+ await page.getByRole('button',{name:'Keep my draft',exact:true}).click();
+ await page.evaluate(()=>{window.conflict=false;});
+ await page.getByRole('button',{name:'Save space',exact:true}).click();
+ await page.waitForFunction(()=>calls.filter(call=>call.method==='PUT').length===2);
+ assert.equal(await page.evaluate(()=>calls.filter(call=>call.method==='PUT')[1].body.expected_version),2);
+});

@@ -17,7 +17,7 @@ function safeLink(value) {
  try { const url=new URL(value);const forbidden=/^(token|access_token|api_key|secret|password|authorization)$/i;
  return url.protocol==='https:'&&!url.username&&!url.password&&url.href.length<=2000&&![...url.searchParams.keys(),...new URLSearchParams(url.hash.slice(1).replaceAll('?','&')).keys()].some(key=>forbidden.test(key)); } catch{return false;}
 }
-export function createAgentWorkspace({root,onTaskChange,openCalendar,request,getIdentity,drafts,sharing,onConversation=()=>{},onManageLocalAgents,getSelectedAgent=()=>null,onPreviousConversation=()=>{},capabilities={},macSettings=false,onPlugins,onOriginal=()=>{},openExternal=url=>window.open(url,'_blank','noopener,noreferrer')}) {
+export function createAgentWorkspace({root,onTaskChange,openCalendar,request,getIdentity,drafts,sharing,onConversation=()=>{},onManageLocalAgents,getSelectedAgent=()=>null,onPreviousConversation=()=>{},capabilities={},macSettings=false,webInspector=false,onPlugins,onOriginal=()=>{},openExternal=url=>window.open(url,'_blank','noopener,noreferrer')}) {
  let disposed=false,revision=0,owner='',agentID='tormie',tab='overview',baseline=null,document=null,incoming=null,runtime=null,agents=[],tasks=[],taskDraft=null,taskIncoming=null,history=[],spaceHistory=null,connections=[],presets=[],message='',busy=false,keys={},writeQueue=Promise.resolve(),readRevision=0;
  let rosterRead=0,rosterError=false,spaceError=false,taskRead=0,taskStatus='idle',pendingTaskSource=null,draftReadError='';
  let tasksSuspended=false,historyTask='';
@@ -228,7 +228,7 @@ export function createAgentWorkspace({root,onTaskChange,openCalendar,request,get
    ${field('Instructions · AGENTS.md','prompt',document.prompt,{area:true,extra:'maxlength="12000" placeholder="What should the Agent do or avoid?"'})}`
    :`${field('Role','role',profile.role,{area:true})}${pose}${field('Soul','soul',document.soul,{area:true})}${field('Prompt','prompt',document.prompt,{area:true})}`;
   function itemEditor(group,item,title,fields){
-   if(!macSettings)return fields;
+   if(!macSettings&&!webInspector)return fields;
    const state=item.source_available===false?'Review sources':group==='links'?'':item.enabled?'On':'Off';
    return `<details class="aw-item" data-profile-disclosure="${group}-${esc(item.id)}">
     <summary><strong>${esc(title)}</strong><small>${state}</small>${icon('right',14)}</summary>${fields}</details>`;
@@ -252,17 +252,22 @@ export function createAgentWorkspace({root,onTaskChange,openCalendar,request,get
     <button type="button" data-open-link="${i}">Open link</button><button type="button" data-remove="links:${i}">Remove link</button>
    </fieldset>`)).join('')}<button type="button" data-add="links">Add link</button>`;
   const identity=`<div class="aw-grid">${field('Name','name',profile.name,{extra:'required maxlength="120"'})}${field('Tagline','tagline',profile.tagline)}</div>`;
-  if(macSettings)return `<form data-space>
-   <h2>Personalization</h2><div class="aw-group">
+  const personalization=`<h2>Personalization</h2><div class="aw-group">
     ${editorRow('profile','Profile','person',identity+pose)}
     ${editorRow('instructions','Instructions','annotation',instructions)}
     ${editorRow('memory','Memory','book',memory)}
     ${editorRow('skills','Skills','sliders',skills)}
     ${editorRow('links','Links','link',links)}
-   </div>
+   </div>`;
+  if(macSettings)return `<form data-space>
+   ${personalization}
    <div class="aw-actions" data-space-bar hidden><span>Unsaved edits</span>
     <button type="button" data-reset-space ${busy||incoming?'disabled':''}>Discard edits</button>
     <button type="submit" ${busy||incoming?'disabled':''}>Save changes</button></div>
+  </form>`;
+  if(webInspector)return `<form data-space>
+   ${personalization}
+   <div class="aw-actions"><button type="submit" ${busy||incoming?'disabled':''}>Save space</button><span>Version ${baseline.version}</span></div>
   </form>`;
   return `<form data-space><h2>Identity</h2>${identity}${instructions}
    <h2>Curated Memory</h2>${memory}<h2>Instruction Skills</h2>${skills}<h2>Links</h2>${links}
@@ -446,10 +451,12 @@ export function createAgentWorkspace({root,onTaskChange,openCalendar,request,get
  }
  function runtimeSummary(mode){
   if(!runtime)return '';
-  const routes=modelControl?`<div data-chat-routes>${modelControl.markup(runtime)}</div>`
-   :fixedRuntime(runtime,remote()?selected()?.host_name||'Mac':'Tormie service');
-  return `<section class="aw-runtime" aria-label="Runtime"><h2>${modelControl?'Models':'Runtime'}</h2>
-   <div class="aw-group">${routes}</div></section>${mode}`;
+  const host=remote()?selected()?.host_name||'Mac':'Tormie service';
+  const row=(title,value)=>`<div class="aw-route"><div><strong>${esc(title)}</strong></div><span>${esc(value)}</span></div>`;
+  const context=webInspector&&!macSettings?`${modelControl?row('Runs on',host):''}${row('Availability',availabilityLabel(selected()||responderState()))}`:'';
+  const routes=modelControl?`<div data-chat-routes>${modelControl.markup(runtime)}</div>`:fixedRuntime(runtime,host);
+  return `<section class="aw-runtime" aria-label="Runtime"><h2>${modelControl&&!webInspector?'Models':'Runtime'}</h2>
+   <div class="aw-group">${context}${routes}</div></section>${mode}`;
  }
  function settingsIdentity(){
   const contact=selected()||{id:agentID,name:document?.profile.name||(agentID==='tormie'?'Tormie':'Agent'),location:runtime?.location};
@@ -504,6 +511,7 @@ export function createAgentWorkspace({root,onTaskChange,openCalendar,request,get
   sourcePreviews.reset();
   root.classList.add('agent-workspace');
   root.classList.toggle('mac-agent-settings',macSettings);
+  root.classList.toggle('web-agent-inspector',webInspector&&!macSettings);
   const statusText=pendingMessage()||message;
   let tabs=remote()?[['overview','Overview'],['tools','Tools'],['activity','Activity']]:[['overview','Overview'],['tools','Tools'],['tasks','Tasks'],['connections','Connections'],['activity','Activity']];
   if(macSettings&&onPlugins&&capability('unified_capabilities'))tabs=tabs.filter(([id])=>!['tools','connections'].includes(id));
@@ -520,14 +528,14 @@ export function createAgentWorkspace({root,onTaskChange,openCalendar,request,get
    return versionView();
   }
   const content=(document&&tab!=='workspace'?comparison():'')+contentView();
+  const body=macSettings||webInspector?(tab==='overview'?runtimeSummary(mode)+content:content):mode+content;
   if(macSettings){
-   const body=tab==='overview'?runtimeSummary(mode)+content:content;
    root.innerHTML=macMarkup(tabs,body,statusText);
    for(const node of root.querySelectorAll('[data-profile-disclosure]')){
     if(disclosures.includes(node.dataset.profileDisclosure))node.open=true;
    }
   }else{
-   root.innerHTML=`<header><h1>Agent space</h1><div class="aw-roster" role="group" aria-label="Agents" hidden></div><div class="aw-actions aw-header-actions"><button type="button" data-chat></button>${onManageLocalAgents?'<button type="button" data-manage-local-agents>Configure Mac Agents</button>':''}<button type="button" data-previous-conversation>Previous conversation</button><button type="button" data-refresh aria-label="Refresh space">Refresh</button></div>${!remote()?`<details><summary>Create shared Agent</summary><form data-create-agent>${field('New Agent name','name','',{extra:'required maxlength="120"'})}<button>Create Agent</button></form></details>`:''}<nav aria-label="Agent space sections">${tabs.map(([id,label])=>`<button type="button" data-tab="${id}" aria-pressed="${tab===id}">${label}</button>`).join('')}</nav></header><p role="status" aria-live="polite" data-space-status>${esc(statusText)}</p><div class="aw-content">${mode}${content}</div>`;
+   root.innerHTML=`<header><h1>Agent space</h1><div class="aw-roster" role="group" aria-label="Agents" hidden></div><div class="aw-actions aw-header-actions"><button type="button" data-chat></button>${onManageLocalAgents?'<button type="button" data-manage-local-agents>Configure Mac Agents</button>':''}<button type="button" data-previous-conversation>Previous conversation</button><button type="button" data-refresh aria-label="Refresh space">Refresh</button></div>${!remote()?`<details><summary>Create shared Agent</summary><form data-create-agent>${field('New Agent name','name','',{extra:'required maxlength="120"'})}<button>Create Agent</button></form></details>`:''}<nav aria-label="Agent space sections">${tabs.map(([id,label])=>`<button type="button" data-tab="${id}" aria-pressed="${tab===id}">${label}</button>`).join('')}</nav></header><p role="status" aria-live="polite" data-space-status>${esc(statusText)}</p><div class="aw-content">${body}</div>`;
    for(const node of root.querySelectorAll('[data-profile-disclosure]')){
     if(disclosures.includes(node.dataset.profileDisclosure))node.open=true;
    }
@@ -890,7 +898,7 @@ export function createAgentWorkspace({root,onTaskChange,openCalendar,request,get
   tasksSuspended=false;historyTask='';tasks=[];taskStatus='idle';taskDraft=null;taskIncoming=null;pendingTaskSource=null;draftReadError='';history=[];spaceHistory=null;
   connections=[];presets=[];keys={};volatileKeys.clear();busy=false;message='';
   const token=revision;
-  modelControl=macSettings&&isTormie()?createChatModelControl({
+  modelControl=(macSettings||webInspector)&&isTormie()?createChatModelControl({
    request,owner:getIdentity().userId,current:()=>valid(token)&&isTormie()&&runtime,
    mount:()=>root.querySelector('[data-chat-routes]')
   }):null;
