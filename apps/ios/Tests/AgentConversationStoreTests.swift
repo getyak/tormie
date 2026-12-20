@@ -179,6 +179,18 @@ print(server.server_port,flush=True);server.serve_forever()
       throw WorkspaceError.server("Synthetic race did not reach its expected checkpoint")
     }
     check(store.selectedConversationAgentID == "tormie" && store.selectedConversationAgentName == "Tormie", "Primary is the initial conversation")
+    let access = WorkspaceSessionAccess(store: store, epoch: store.connectionOwnerEpoch!)
+    try access.checkCurrent()
+    check(access.client != nil, "An active sheet can use its own workspace")
+    let expired = WorkspaceSessionAccess(store: store, epoch: UUID())
+    do { try expired.checkCurrent(); check(false, "Retired sheets must cancel") }
+    catch is CancellationError { check(expired.client == nil, "Retired sheets cannot get a client") }
+    store.serverAddress = "https://other.invalid"
+    check(access.client == nil, "A service switch blocks late sheet reads")
+    store.serverAddress = fixture.baseURL.absoluteString
+    store.session = ServiceSession(user: ServiceUser(id: UUID(), email: "other@example.invalid"), accessToken: "synthetic-only")
+    check(access.client == nil, "Another user cannot reuse sheet access")
+    store.session = session
     let initialKey = store.conversationPresentationKey
     await store.refreshConversationAgents()
     let directoryProbe = try await probe()
@@ -193,6 +205,9 @@ print(server.server_port,flush=True);server.serve_forever()
     let record = ServiceRecord(id: "synthetic-record", text: "Synthetic immutable quote", kind: "text", capturedAt: "2026-11-11T00:00:00Z", version: 7)
     store.referenceRecord(record); store.analyzeChatImages = true
     let oldVoice = store.chatVoiceContext!, oldEmoji = store.chatEmojiContext!
+    check(!(await store.selectConversationAgent("unknown")) && store.conversationPresentationKey == initialKey &&
+      store.messageDraft == "  Primary draft 中文\n" && store.chatMedia == primaryMedia,
+      "A stale directory selection cannot redirect the current draft or originals")
     check(await store.selectConversationAgent(alpha), "Owned secondary selection resolves and loads its history")
     check(store.selectedConversationAgentName == "Synthetic Alpha" && store.messages.allSatisfy { $0.conversationID == alphaChat }, "Secondary identity and history are independent")
     check(store.messageDraft.isEmpty && store.chatMedia.isEmpty && store.reference == nil && !store.analyzeChatImages, "New Agent starts with its own empty draft and consent")

@@ -54,6 +54,7 @@ import Foundation
     check(local.take() == tail && local.isDrained, "Finishing seals input and drains the short last phrase exactly once")
     let privateStart = LivePCMQueue(initialDelaySeconds: 5)
     privateStart.append(audio); privateStart.finishInput()
+    check(!privateStart.canFinish, "A sealed short recording cannot become a cloud transcript")
     check(privateStart.take() == nil, "Finishing cannot bypass the cloud delay")
     let text = try LiveCaptionMessage.read(Data(#"{"type":"caption","provider":"doubao","text":"明天 review the PR。"}"#.utf8))
     check(text.text == "明天 review the PR。", "Mixed language belongs to one model result without locale selection")

@@ -11,6 +11,9 @@ const { createApplication } = await import(pathToFileURL(join(repo, 'server/http
 const { grantSyntheticProcessing } = await import(pathToFileURL(join(repo, 'tests/helpers/privacy.mjs')));
 const product04 = process.env.TORMIE_QA_PRODUCT04 === '1';
 const seedRecordCount = process.env.TORMIE_QA_SEED_RECORDS === '24' ? 24 : 5000;
+// Cover each density level, empty days and month edges in the focused calendar run.
+const calendarDays = process.env.TORMIE_QA_CALENDAR === '1'
+  ? [0,0,0,1,3,3,4,4,4,4,4,4,6,7,7,9,10,10,11,13,15,15,15,18] : null;
 const webPreview = product04
   ? (await import(pathToFileURL(join(repo, 'scripts/serve.mjs')))).createPreviewServer() : null;
 const config = configuration({ TORMIE_DATA_DIR: root + '/synthetic-db-' + process.pid, TORMIE_AI_PROVIDER: 'deepseek', DEEPSEEK_API_KEY: 'synthetic-qa-only', DEEPSEEK_MODEL: 'synthetic' });
@@ -23,12 +26,15 @@ const fixtures = [];
 let groundingSource;
 store.transaction(() => {
   for (let i = seedRecordCount - 1; i >= 0; i--) {
-    const text = i === 0 ? 'SYNTHETIC GET-366 LONG FIRST. ' + 'A calm place to keep an original thought. '.repeat(65)
+    const text = i === 0 && calendarDays ? '#Trail SYNTHETIC walk by the lake.'
+      : i === 0 ? 'SYNTHETIC GET-366 LONG FIRST. ' + 'A calm place to keep an original thought. '.repeat(65)
       : i === 1 ? 'SYNTHETIC GET-366 UNICODE. ' + '测试文字 🌿 👨‍👩‍👧‍👦 日本語 العربية é. '.repeat(55) + '\n\n\n'
       : i === 2 ? 'SYNTHETIC GET-366 SHORT.'
       : i === 3 ? 'SYNTHETIC GET-366 HUGE. ' + 'Long text layout stays deliberate. '.repeat(3500)
       : `SYNTHETIC GET-366 record ${i}. ` + 'Keep the original, keep the context. '.repeat(i % 9 === 0 ? 30 : 2);
-    const record = store.insertRecord(user.id, { id: randomUUID(), text, kind: 'text', captured_at: new Date(Date.now() - i * 60000).toISOString(), meta: { source: 'ios', source_id: 'synthetic-get366-' + i } });
+    const captured = new Date(Date.now() - i * 60000);
+    if (calendarDays) captured.setDate(captured.getDate() - (calendarDays[i] ?? 0));
+    const record = store.insertRecord(user.id, { id: randomUUID(), text, kind: 'text', captured_at: captured.toISOString(), meta: { source: 'ios', source_id: 'synthetic-get366-' + i } });
     if (i === seedRecordCount - 1) groundingSource = { record_id: record.id, version: record.version };
     if (i < 4) fixtures.push({ index: i, id: record.id });
   }
@@ -483,7 +489,7 @@ server.listen(0, '127.0.0.1', () => {
   if (product04) {
     writeFileSync(root + '/product04-sign-in.json', JSON.stringify({ email: user.email, password: fixturePassword }), { mode: 0o600 });
   }
-  writeFileSync(root + '/synthetic-config.json', JSON.stringify({ origin, fixtures, records: seedRecordCount + 1, messages: 100, voice_record: voiceRecord.id, conversation_id: shared.id, grounding_source: store.validateSources(user.id, context.sources)[0] }));
+  writeFileSync(root + '/synthetic-config.json', JSON.stringify({ origin, fixtures, calendar: !!calendarDays, records: seedRecordCount + 1, messages: 100, voice_record: voiceRecord.id, conversation_id: shared.id, grounding_source: store.validateSources(user.id, context.sources)[0] }));
   console.log(JSON.stringify({ origin, records: seedRecordCount + 1, messages: 100, synthetic: true }));
 });
 const stop = () => { captureGate = false; voiceGate = false; releaseVoice(); releaseCaptures(); releasePhotos(); server.close(async () => { await app.close(); process.exit(0); }); };

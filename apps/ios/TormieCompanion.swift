@@ -18,6 +18,7 @@ enum TormieCompanionState: String, CaseIterable, Identifiable {
         }
     }
 
+    #if DEBUG
     var previewDescription: String {
         switch self {
         case .idle: "A quiet companion beside the conversation."
@@ -29,6 +30,8 @@ enum TormieCompanionState: String, CaseIterable, Identifiable {
         case .photo: "A companion portrait, made for Tormie."
         }
     }
+
+    #endif
 
     var hasEntranceMotion: Bool {
         self == .wave || self == .listening || self == .thinking
@@ -88,6 +91,7 @@ struct TormieMark: View {
     }
 }
 
+#if DEBUG
 struct TormieCompanionPreview: View {
     @State private var selected: TormieCompanionState = .wave
 
@@ -126,3 +130,4 @@ struct TormieCompanionPreview: View {
         .padding(.vertical, 6)
     }
 }
+#endif

@@ -37,6 +37,7 @@ final class LivePCMQueue: @unchecked Sendable {
   private var sealed = false
   private var overflow = false
   var isClosed: Bool { lock.withLock { ended } }
+  var canFinish: Bool { lock.withLock { !ended && bytesBeforeSending == 0 } }
   var isDrained: Bool { lock.withLock { sealed && bytes.isEmpty } }
   var overflowed: Bool { lock.withLock { overflow } }
   var catchingUp: Bool { lock.withLock { capacity > 96000 && bytesBeforeSending == 0 && bytes.count >= Self.packetBytes * 2 } }
@@ -68,6 +69,7 @@ final class LivePCMQueue: @unchecked Sendable {
 
 struct LiveCaptionMessage: Decodable, Sendable {
   var type: String
+  var final: Bool?
   var provider: String?
   var text: String?
   static func read(_ bytes: Data) throws -> Self {
@@ -84,6 +86,21 @@ actor LiveCaptionSession {
   nonisolated let socket: URLSessionWebSocketTask
   nonisolated let buffer: LivePCMQueue
   private var ready = false
+  private var sentFinish = false
+  private var finalText: String?
+  // The original is already closed locally. A missing terminal frame is a
+  // recoverable stream failure, never permission to promote the last partial.
+  func finishTranscript() async -> String? {
+    if let finalText, !Task.isCancelled { return finalText }
+    guard buffer.canFinish else { cancel(); return nil }
+    buffer.finishInput()
+    let deadline = ContinuousClock.now + .seconds(4)
+    while finalText == nil && !buffer.isClosed && !Task.isCancelled && ContinuousClock.now < deadline {
+      try? await Task.sleep(for: .milliseconds(25))
+    }
+    cancel()
+    return Task.isCancelled ? nil : finalText
+  }
   init(socket: URLSessionWebSocketTask, buffer: LivePCMQueue) { self.socket = socket; self.buffer = buffer }
   nonisolated func cancel() { buffer.close(); socket.cancel(with: .goingAway, reason: nil) }
   func run(onReady: (@Sendable () -> Void)? = nil, onCaption: @escaping @Sendable (String) async -> Void) async throws {
@@ -102,16 +119,31 @@ actor LiveCaptionSession {
         }
         let value = try LiveCaptionMessage.read(bytes)
         if value.type == "ready" { ready = true; onReady?() }
-        else if value.type == "caption", ready, let text = value.text { await onCaption(text) }
+        else if value.type == "caption", ready, let text = value.text {
+          if value.final == true {
+            guard sentFinish, buffer.isDrained, !buffer.isClosed,
+              !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw LiveCaptionError.invalidResponse }
+            finalText = text
+            await onCaption(text)
+            return
+          }
+          await onCaption(text)
+        }
         else { throw LiveCaptionError.unavailable }
       }
       if buffer.overflowed { throw LiveCaptionError.backlog }
     } onCancel: { self.cancel() }
   }
   private func sendAudio() async throws {
-    defer { cancel() }
+    defer { if !sentFinish { cancel() } }
     while !Task.isCancelled, !buffer.isClosed {
       if ready, let packet = buffer.take() { try await socket.send(.data(packet)) }
+      if ready && buffer.isDrained && !buffer.isClosed {
+        sentFinish = true
+        do { try await socket.send(.string(#"{"type":"finish"}"#)) }
+        catch { cancel(); throw error }
+        return
+      }
       try await Task.sleep(for: .milliseconds(buffer.catchingUp && ready ? 40 : 200))
     }
     if buffer.overflowed { throw LiveCaptionError.backlog }

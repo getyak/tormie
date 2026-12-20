@@ -96,6 +96,7 @@ private struct AgentSpaceWorkspace:View {
     .refreshable{await model.reload();await store.refreshConversationAgents()}
     .interactiveDismissDisabled(model.busy)
   }.tint(liveGreen)
+   .onChange(of:model.tasks.compactMap(\.card)){_,_ in store.reconcileScheduleCards(model)}
    .task(id:(store.identity?.storageKey ?? "")+":"+agentID){await model.activate(owner:store.identity,client:store.client,agentID:agentID)}
    .task(id: agentID) {
     if agentID == "tormie", store.config?.capabilities.onboarding == true {
@@ -234,10 +235,20 @@ private struct AgentSpaceWorkspace:View {
      Text("Changes wait for acknowledgement from this Mac. New replies use its acknowledged settings.").font(.footnote).foregroundStyle(.secondary)
     }
    }
+   if isTormie && model.runtime?.scheduledTasks==true {
+    NavigationLink {
+     ScrollView{AgentSpaceActivity(store:store,model:model,onEdit:{editor = .task($0)}).padding()}
+      .navigationBarTitleDisplayMode(.inline).refreshable{await model.reload()}
+    }label:{SpaceRowLabel(symbol:"calendar.badge.clock",title:"Scheduled tasks",detail:model.scheduleSummary)}
+     .buttonStyle(.plain).background(livePaper,in:RoundedRectangle(cornerRadius:20))
+   }
    if isTormie && store.config?.capabilities.onboarding == true {
     if store.onboarding.progress?.proactive != nil || store.onboarding.error != nil {
      VStack(alignment: .leading, spacing: 8) {
       ProactiveControls(model: store.onboarding)
+      Button(language.text(.modeGuide)) {
+       if canOpenMarkdownDocuments { overviewDocument = .instructions } else { editor = .prompt }
+      }.font(.subheadline).frame(minHeight: 44).accessibilityIdentifier("proactive-guide")
       if let error = store.onboarding.error {
        Text(error).font(.footnote).foregroundStyle(.secondary)
        Button("Try again") { Task { await store.onboarding.load(available: true, resolveEntry: false) } }

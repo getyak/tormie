@@ -14,6 +14,51 @@ private final class ReplyIndexInvalidation: @unchecked Sendable {
     func check(_ value: Bool, _ label: String) { checks += 1; if !value { print("FAIL \(label)"); exit(1) } }
     let root = FileManager.default.temporaryDirectory.appendingPathComponent("synthetic-record-reply-" + UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: root) }
+    if let argument = CommandLine.arguments.dropFirst().first, let base = URL(string: argument), base.host == "127.0.0.1" {
+      let auth = try await ServiceClient(baseURL: base).signIn(email: "insight-\(UUID())@synthetic.invalid",
+        password: "synthetic-only-pass", register: true)
+      let user = auth.user!, owner = try WorkspaceIdentity(baseURL: base, userID: user.id)
+      let client = try ServiceClient(baseURL: base, token: auth.accessToken, expectedUserID: user.id)
+      let store = WorkspaceStore(cache: WorkspaceDisk(cache: WorkspaceCache(root: root)))
+      store.serverAddress = base.absoluteString
+      guard let token = auth.accessToken else { throw WorkspaceError.notAuthenticated }
+      store.session = ServiceSession(user: user, accessToken: token)
+      store.state = CachedWorkspace(identity: owner)
+      store.config = try await client.config()
+      struct FixtureNote: Decodable, Sendable { var recordId: String }
+      let _: FixtureNote = try await client.request("__fixture_discussion", method: "POST", body: Data("{}".utf8))
+      store.processingPrivacy = try await client.processingPrivacy()
+      let saved = try await client.create(QueuedCapture(text: "Synthetic paper lighthouse.", createdAt: "2026-12-20T10:00:00Z")).record
+      store.state?.records = [saved]
+      let context = RecordReplyContext(record: saved, owner: owner, sessionID: store.writingSessionID)
+      let card = store.cardSession(context)!
+      func waitForCard() async throws {
+        while card.busy { try await Task.sleep(for: .milliseconds(50)) }
+        check(card.problem == nil && !card.unconfirmed, "Discussion action completed: \(card.problem ?? "delivery")")
+      }
+      store.messageDraft = "Main draft"
+      card.draft = "Unsent question"
+      card.perform(.insight("Insight"), store: store)
+      card.perform(.insight("Insight"), store: store)
+      check(store.recordFeedbackIndicator(saved.id) == .working, "In-flight work is visible in Notes")
+      try await waitForCard()
+      check(card.messages.filter { $0.role == "user" }.count == 1, "A double swipe creates one request")
+      check(card.draft == "Unsent question" && store.messageDraft == "Main draft", "Insight does not send either draft")
+      check(store.recordFeedbackIndicator(saved.id) == .ready && store.recordReplyIndex[saved.id] != nil, "Reply ready in Notes")
+      let first = card.binding?.conversation?.id
+      card.visible = true
+      card.perform(.open, store: store)
+      try await waitForCard()
+      check(card.messages.filter { $0.role == "user" }.count == 1, "Reopening only reads")
+      card.perform(.send, store: store)
+      try await waitForCard()
+      check(card.binding?.conversation?.id == first && card.draft.isEmpty && store.messageDraft == "Main draft", "Question stays in card Chat")
+      card.perform(.insight("Insight"), store: store)
+      try await waitForCard()
+      check(card.binding?.conversation?.id == first && card.messages.filter { $0.role == "user" }.count == 3, "Follow-up uses the same thread")
+      print("\(checks) native card session checks, 0 failures")
+      return
+    }
     let origin = URL(string: "https://synthetic.example.invalid")!
     let user = ServiceUser(id: UUID(), email: "synthetic@example.invalid")
     let owner = try WorkspaceIdentity(baseURL: origin, userID: user.id)

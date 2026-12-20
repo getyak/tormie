@@ -13,7 +13,7 @@ final class RecordReplyUITests: XCTestCase {
     }
     let indicator = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "record-replies-")).firstMatch
     XCTAssertTrue(indicator.waitForExistence(timeout: 20))
-    XCTAssertEqual(indicator.label,"2 Agent replies")
+    XCTAssertEqual(indicator.label,"Discuss this note")
     XCTAssertGreaterThanOrEqual(indicator.frame.height,44)
     let recordID = String(indicator.identifier.dropFirst("record-replies-".count))
     let card = app.descendants(matching: .any).matching(identifier: "record-card-" + recordID).firstMatch
@@ -23,6 +23,9 @@ final class RecordReplyUITests: XCTestCase {
     XCTAssertTrue(composer.waitForExistence(timeout: 8)); composer.tap(); composer.typeText("A newer unsent draft")
     app.buttons["workspace-menu"].tap(); app.buttons["workspace-menu-notes"].tap()
     indicator.tap()
+    XCTAssertTrue(app.buttons["discussion-source"].waitForExistence(timeout: 8))
+    XCTAssertFalse(app.navigationBars["Replies"].exists)
+    app.buttons["discussion-replies"].tap()
     XCTAssertTrue(app.navigationBars["Replies"].waitForExistence(timeout: 8))
     XCTAssertTrue(app.staticTexts["Maybe keep those ten minutes unplanned tomorrow."].waitForExistence(timeout: 5))
     let screenshot = XCTAttachment(screenshot: app.screenshot()); screenshot.name = "Synthetic saved replies"; screenshot.lifetime = .keepAlways; add(screenshot)
@@ -31,10 +34,14 @@ final class RecordReplyUITests: XCTestCase {
     XCTAssertFalse(app.staticTexts["A quieter morning. Coffee, an open window, and ten minutes with nothing to finish."].isHittable)
     app.buttons["Done"].tap()
     if app.buttons["record-replies-close"].waitForExistence(timeout: 2) { app.buttons["record-replies-close"].tap() }
+    app.buttons["workspace-page-notes"].tap()
     XCTAssertTrue(indicator.waitForExistence(timeout: 5))
     XCTAssertEqual(indicator.value as? String,"Read")
     XCTAssertEqual(card.frame.height,height,accuracy:1)
     indicator.tap()
+    XCTAssertTrue(app.buttons["discussion-source"].waitForExistence(timeout: 8))
+    XCTAssertFalse(app.navigationBars["Replies"].exists)
+    app.buttons["discussion-replies"].tap()
     let continueButton = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "record-reply-continue-")).firstMatch
     XCTAssertTrue(continueButton.waitForExistence(timeout: 5)); continueButton.tap()
     XCTAssertTrue(composer.waitForExistence(timeout: 8))

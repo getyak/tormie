@@ -1,19 +1,7 @@
 import Foundation
 
 struct RecordSearchFilter: Equatable, Hashable, Sendable {
-  enum Kind: String, CaseIterable, Identifiable, Sendable {
-    case all = "Any type", text = "Text", photo = "Photos", audio = "Voice", video = "Video"
-    var id: Self { self }
-    var symbol: String {
-      switch self {
-      case .all: "square.stack"
-      case .text: "doc.text"
-      case .photo: "photo"
-      case .audio: "waveform"
-      case .video: "play.rectangle"
-      }
-    }
-  }
+  typealias Kind = NoteMediaKind
   enum Age: String, CaseIterable, Identifiable, Sendable {
     case all = "Any time", week = "Past 7 days", month = "Past 30 days"
     var id: Self { self }
@@ -24,14 +12,17 @@ struct RecordSearchFilter: Equatable, Hashable, Sendable {
 
   var kind: Kind = .all
   var age: Age = .all
+  var day: DateInterval?
+  var oldestFirst = false
   var tag: String?
-  var isActive: Bool { kind != .all || age != .all || tag != nil }
+  var isActive: Bool { kind != .all || age != .all || tag != nil || day != nil }
 
-  enum Condition: String { case tag, age, kind }
+  enum Condition: String { case tag, age, kind, day }
 
   var conditions: [Condition] {
     var result: [Condition] = []
     if tag != nil { result.append(.tag) }
+    if day != nil { result.append(.day) }
     if age != .all { result.append(.age) }
     if kind != .all { result.append(.kind) }
     return result
@@ -41,20 +32,14 @@ struct RecordSearchFilter: Equatable, Hashable, Sendable {
     switch condition {
     case .tag: tag = nil
     case .age: age = .all
+    case .day: day = nil
     case .kind: kind = .all
     }
   }
 
   static func kind(of record: ServiceRecord) -> Kind {
-    if record.kind == "audio" || hasAsset(record, prefix: "audio/") { return .audio }
-    if record.kind == "video" || hasAsset(record, prefix: "video/") { return .video }
-    if ["image", "photo"].contains(record.kind) || hasAsset(record, prefix: "image/") { return .photo }
-    if record.kind == "text", record.assets?.isEmpty != false { return .text }
+    for type in [Kind.audio, .video, .photo, .text] where type.matches(record) { return type }
     return .all
-  }
-
-  private static func hasAsset(_ record: ServiceRecord, prefix: String) -> Bool {
-    record.assets?.contains { $0.mimeType?.lowercased().hasPrefix(prefix) == true } == true
   }
 
   func cutoff(in calendar: Calendar, now: Date = .now) -> Date? {
@@ -63,7 +48,10 @@ struct RecordSearchFilter: Equatable, Hashable, Sendable {
   }
 
   func contains(_ record: ServiceRecord, cutoff: Date?, serverScoped: Bool = false) -> Bool {
-    if kind != .all, kind != Self.kind(of: record), !Self.hasAsset(record, prefix: assetPrefix) { return false }
+    guard kind.matches(record) else { return false }
+    if let day {
+      guard let date = RecordTimestamp.date(record.capturedAt), date >= day.start, date < day.end else { return false }
+    }
     if let cutoff {
       guard let captured = RecordTimestamp.date(record.capturedAt), captured >= cutoff else { return false }
     }
@@ -72,9 +60,6 @@ struct RecordSearchFilter: Equatable, Hashable, Sendable {
     return tags.contains { RecordTags.contains($0, in: tag) }
   }
 
-  private var assetPrefix: String {
-    switch kind { case .photo: "image/"; case .audio: "audio/"; case .video: "video/"; default: "unmatched/" }
-  }
 }
 
 struct RecordSearchHit: Identifiable, Sendable {
@@ -156,7 +141,7 @@ struct RecordSearchPages: Sendable {
       if seenIDs.insert(record.id).inserted { records.append(record) }
     }
     // Canonical pages use descending capture date. Older pages cannot enter this filter.
-    if let cutoff, let last = page.records.last, let captured = RecordTimestamp.date(last.capturedAt), captured < cutoff {
+    if !filter.oldestFirst, let cutoff, let last = page.records.last, let captured = RecordTimestamp.date(last.capturedAt), captured < cutoff {
       cursor = nil
     } else {
       cursor = page.nextCursor

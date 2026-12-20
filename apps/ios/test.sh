@@ -11,12 +11,15 @@ mkdir -p build
 compile_workspace_store_test() {
   xcrun swiftc InteractionCore.swift LiveCore.swift ChatMedia.swift ServiceClient.swift RecordFeed.swift \
     MediaPreviewCore.swift SecureSession.swift ChatMarkdown.swift ConversationOnboarding.swift RecordTags.swift \
-    RecordTagScope.swift WorkspaceStore.swift SyncDrain.swift AudioDraftStore.swift VideoDiaryStore.swift "$@"
+    RecordTagScope.swift WorkspaceStore.swift WorkspaceCleanup.swift SyncDrain.swift AudioDraftStore.swift VideoDiaryStore.swift "$@"
 }
 
 test_account_deletion() (
   deletion_test="${DEV_ARTIFACT_DIR:-build}/account-deletion-store-tests"
-  compile_workspace_store_test -whole-module-optimization Tests/AccountDeletionStoreTests.swift -o "$deletion_test"
+  compile_workspace_store_test -whole-module-optimization DeviceAccountStores.swift \
+    SystemCaptureCore.swift SystemRecordingCore.swift RecordReminderCore.swift AgentSpaceCore.swift \
+    WatchPhoneStore.swift ../watch/WatchProtocol.swift ../watch/WatchMessages.swift ../watch/WatchCaptureJournal.swift \
+    Tests/AccountDeletionStoreTests.swift -o "$deletion_test"
   fixture_root="$(mktemp -d)"
   python3 Tests/account-deletion-fixture.py "$fixture_root/port" &
   fixture_pid=$!
@@ -38,6 +41,35 @@ if [ "${1:-}" = "--account-deletion" ]; then
   exit
 fi
 
+test_storage() (
+  binary="${DEV_ARTIFACT_DIR:-build}/storage-reliability"
+  compile_workspace_store_test -whole-module-optimization Tests/StorageReliabilityTests.swift -o "$binary"
+  "$binary"
+)
+if [ "${1:-}" = "--storage" ]; then
+  test_storage
+  exit
+fi
+
+# The Eval runner owns the isolated output directory and loopback fixture.
+case "${1:-}" in
+  --eval-chat|--eval-capture)
+    case "$1" in
+      --eval-chat) suite=ChatSendTests ;;
+      --eval-capture) suite=CaptureDeliveryTests ;;
+    esac
+    compile_workspace_store_test -whole-module-optimization "Tests/$suite.swift" -o "${DEV_ARTIFACT_DIR:?}/$suite"
+    "$DEV_ARTIFACT_DIR/$suite" "http://127.0.0.1:${2:?}"
+    exit ;;
+  --eval-preview)
+    xcrun swiftc -whole-module-optimization LiveCore.swift ChatMedia.swift ServiceClient.swift MediaPreviewCore.swift \
+      Tests/MediaPreviewTests.swift -o "${DEV_ARTIFACT_DIR:?}/previews"
+    "$DEV_ARTIFACT_DIR/previews"
+    exit ;;
+esac
+
+test_storage
+python3 Tests/reliability_eval_tests.py
 bash test-capabilities.sh
 bash test-devices.sh
 bash test-watch-privacy.sh
@@ -58,7 +90,7 @@ build/agent-conversation-core-tests
 xcrun swiftc -D AGENT_SPACE_DIRECTORY LiveCore.swift ChatMedia.swift ServiceClient.swift AgentSpaceCore.swift Tests/AgentConversationCoreTests.swift -o build/agent-space-directory-tests
 build/agent-space-directory-tests
 compile_workspace_store_test Tests/AgentConversationStoreTests.swift -o build/agent-conversation-store-tests
-xcrun swiftc InteractionCore.swift LiveCore.swift ChatMedia.swift ServiceClient.swift RecordFeed.swift MediaPreviewCore.swift SecureSession.swift ChatMarkdown.swift ConversationOnboarding.swift RecordTags.swift RecordTagScope.swift WorkspaceStore.swift SyncDrain.swift AudioDraftStore.swift VideoDiaryStore.swift AgentSpaceCore.swift AgentSpaceModel.swift Tests/AgentContinuityStoreTests.swift -o build/agent-continuity-store-tests
+xcrun swiftc InteractionCore.swift LiveCore.swift ChatMedia.swift ServiceClient.swift RecordFeed.swift MediaPreviewCore.swift SecureSession.swift ChatMarkdown.swift ConversationOnboarding.swift RecordTags.swift RecordTagScope.swift WorkspaceStore.swift WorkspaceCleanup.swift SyncDrain.swift AudioDraftStore.swift VideoDiaryStore.swift AgentSpaceCore.swift AgentSpaceModel.swift Tests/AgentContinuityStoreTests.swift -o build/agent-continuity-store-tests
 build/agent-continuity-store-tests
 build/agent-conversation-store-tests
 xcrun swiftc InteractionCore.swift Tests/ReadingChromeTests.swift -o build/reading-chrome-tests
@@ -297,7 +329,7 @@ build/onboarding-tests
 
 # Actual account progress and remote MCP discovery against disposable local servers.
 TORMIE_ONBOARDING_PORT="$TORMIE_TEST_TMP/onboarding-port"
-NODE_TEST_CONTEXT=tormie-native node Tests/onboarding-fixture.mjs "$TORMIE_ONBOARDING_PORT" > "$TORMIE_TEST_TMP/onboarding-fixture.log" 2>&1 &
+NODE_TEST_CONTEXT=tormie-native node Tests/onboarding-fixture.mjs "$TORMIE_ONBOARDING_PORT" --discussion > "$TORMIE_TEST_TMP/onboarding-fixture.log" 2>&1 &
 TORMIE_ONBOARDING_PID=$!
 trap 'kill "$TORMIE_FIXTURE_PID" "$TORMIE_CHAT_PID" "$TORMIE_BOUNDARY_PID" "$TORMIE_AGENT_PID" "$TORMIE_ONBOARDING_PID" 2>/dev/null || true; rm -rf "$TORMIE_TEST_TMP"' EXIT INT TERM
 TORMIE_ONBOARDING_WAIT=0
@@ -309,6 +341,7 @@ while [ ! -s "$TORMIE_ONBOARDING_PORT" ]; do
 done
 xcrun swiftc LiveCore.swift ChatMedia.swift ServiceClient.swift ConversationOnboarding.swift AgentConnectionsCore.swift AgentConnectionsModel.swift Tests/OnboardingServiceTests.swift -o build/onboarding-service-tests
 build/onboarding-service-tests "http://127.0.0.1:$(cat "$TORMIE_ONBOARDING_PORT")"
+build/record-reply-tests "http://127.0.0.1:$(cat "$TORMIE_ONBOARDING_PORT")"
 
 # Exact chat consent, legacy decoding and managed preset wire contracts.
 xcrun swiftc LiveCore.swift ChatMedia.swift ServiceClient.swift AgentConnectionsCore.swift Tests/ChatToolsTests.swift -o build/chat-tools-tests
@@ -360,7 +393,7 @@ while [ ! -s "$TORMIE_TOOLS_PORT" ]; do
  if [ "$TORMIE_TOOLS_WAIT" -gt 150 ]; then echo 'Chat MCP fixture readiness timed out.' >&2; exit 1; fi
  sleep 0.1
 done
-xcrun swiftc InteractionCore.swift LiveCore.swift ChatMedia.swift ServiceClient.swift RecordFeed.swift RecordTags.swift RecordTagScope.swift MediaPreviewCore.swift SecureSession.swift ChatMarkdown.swift WorkspaceStore.swift ConversationOnboarding.swift AgentConnectionsCore.swift AgentConnectionsModel.swift SyncDrain.swift AudioDraftStore.swift VideoDiaryStore.swift Tests/ChatToolsServiceTests.swift -o build/chat-tools-service-tests
+xcrun swiftc InteractionCore.swift LiveCore.swift ChatMedia.swift ServiceClient.swift RecordFeed.swift RecordTags.swift RecordTagScope.swift MediaPreviewCore.swift SecureSession.swift ChatMarkdown.swift WorkspaceStore.swift WorkspaceCleanup.swift ConversationOnboarding.swift AgentConnectionsCore.swift AgentConnectionsModel.swift SyncDrain.swift AudioDraftStore.swift VideoDiaryStore.swift Tests/ChatToolsServiceTests.swift -o build/chat-tools-service-tests
 build/chat-tools-service-tests "http://127.0.0.1:$(cat "$TORMIE_TOOLS_PORT")"
 
 # Clickable tags and account-owned filtered pages against an isolated synthetic service.

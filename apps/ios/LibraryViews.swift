@@ -1,22 +1,6 @@
 import SwiftUI
 
-@MainActor
-struct LibraryAccess {
-  let store: WorkspaceStore
-  let epoch: UUID
-
-  var isCurrent: Bool {
-    guard store.connectionOwnerEpoch == epoch, let owner = store.identity, let user = store.session?.user.id,
-      let origin = URL(string: store.serverAddress) else { return false }
-    return (try? WorkspaceIdentity(baseURL: origin, userID: user)) == owner
-  }
-  var client: ServiceClient? { isCurrent ? store.client : nil }
-
-  func checkCurrent() throws {
-    try Task.checkCancellation()
-    guard isCurrent else { throw CancellationError() }
-  }
-}
+typealias LibraryAccess = WorkspaceSessionAccess
 
 private enum LibraryObjectFilter: String, CaseIterable, Identifiable {
   case all, film, person, book

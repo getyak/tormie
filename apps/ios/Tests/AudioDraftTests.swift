@@ -63,11 +63,17 @@ import Foundation
     try bytes.write(to: newURL)
     try drafts.finish(identity: owner, id: newDraft.id)
     try drafts.keepTranscript(identity: owner, id: newDraft.id, text: "Temporary preview")
+    try drafts.keepStreamFinal(identity: owner, id: newDraft.id, text: "Complete words")
+    let final = try reopened.load(identity: owner, id: newDraft.id)
+    check(final.reviewedTranscript == "Complete words" && final.streamFinal == true && final.transcript == nil &&
+      !final.allowsAutomaticTranscription(freshRecordingID: final.id), "A terminal caption survives restart without a second recognition job")
     try drafts.keepReviewedTranscript(identity: owner, id: newDraft.id, text: "**Corrected**")
+    try drafts.keepStreamFinal(identity: owner, id: newDraft.id, text: "Late result")
     let edited = try reopened.load(identity: owner, id: newDraft.id)
     check(edited.reviewedTranscript == "**Corrected**" && edited.transcript == nil,
       "Inline corrections replace the provisional text on this draft")
     try drafts.keepReviewedTranscript(identity: owner, id: newDraft.id, text: "")
+    try drafts.keepStreamFinal(identity: owner, id: newDraft.id, text: "Late result")
     let cleared = try reopened.load(identity: owner, id: newDraft.id)
     check(cleared.reviewedTranscript == nil && cleared.transcript == nil &&
       !cleared.allowsAutomaticTranscription(freshRecordingID: newDraft.id),

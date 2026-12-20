@@ -50,7 +50,11 @@ private func rewriteLegacyQueues(_ file: URL, client: ServiceClient, checkpointE
 @main @MainActor struct ChatSendTests {
  static func main() async throws {
   var checks=0
-  func check(_ b:Bool,_ s:String){checks+=1;if !b{print("FAIL \(s)");exit(1)}}
+  func check(_ b: Bool, _ s: String) {
+    checks += 1
+    if !b { print("FAIL " + s); exit(1) }
+    if s.hasPrefix("CHAT-") { print("PASS " + s) }
+  }
   let root=FileManager.default.temporaryDirectory.appendingPathComponent("chat-send-"+UUID().uuidString)
   defer{try? FileManager.default.removeItem(at:root)}
   try FileManager.default.createDirectory(at:root,withIntermediateDirectories:true)
@@ -79,14 +83,14 @@ private func rewriteLegacyQueues(_ file: URL, client: ServiceClient, checkpointE
   while store.pendingMessages.isEmpty {await Task.yield()}
   store.messageDraft="New words typed while saving"
   release.signal();await blocker.value;await send.value
-  check(store.chatMedia.first?.id==media.id && store.messageDraft.hasPrefix("New words"),"Typing during saving preserves the newer draft and its original")
+  check(store.chatMedia.first?.id==media.id && store.messageDraft.hasPrefix("New words"),"CHAT-01 Typing during saving preserves the newer draft and its original")
   store.syncing=false
   await store.flush()
   check(store.pendingMessages.count==1 && store.pendingMessages[0].attachments?.first?.recordBody != nil,"Lost original acknowledgement retains frozen record request")
   await store.flush()
   check(store.pendingMessages.count==1 && store.pendingMessages[0].wireBody != nil,"Lost message acknowledgement retains frozen final request")
   await store.flush()
-  check(store.pendingMessages.isEmpty && store.messages.count==1,"Retry acknowledges the same message without duplicating it")
+  check(store.pendingMessages.isEmpty && store.messages.count==1,"CHAT-02 Retry acknowledges the same message without duplicating it")
   check(store.messages[0].sources?.first?.purpose=="attachment" && store.messages[0].sources?.first?.viewingAsset != nil,"Sent message retains immutable original and viewing copy")
   check(try await files.bytes(media,owner:owner)==bytes as Data,"Send acknowledgement cannot delete media retained by a newer draft")
   check(store.records.count==1,"Retries created one preserved original")
@@ -162,7 +166,7 @@ private func rewriteLegacyQueues(_ file: URL, client: ServiceClient, checkpointE
   check(!(try String(contentsOf: legacyCacheFile, encoding: .utf8)).contains(privateWords), "The legacy-readable workspace contains no isolated draft words")
   try rewriteLegacyQueues(legacyCacheFile, client: legacyClient, checkpointEmptySend: true)
   let reopened = try await WorkspaceDisk(cache: cache).load(identity: owner)
-  check(reopened?.pendingMessages == [privateItem], "The exact protected turn survives an older Swift queue rewrite and empty wire checkpoint")
+  check(reopened?.pendingMessages == [privateItem], "CHAT-03 The exact protected turn survives an older Swift queue rewrite and empty wire checkpoint")
   store.state = reopened
   let ordinary = "Synthetic ordinary follow-up"
   store.messageDraft = ordinary
@@ -205,7 +209,7 @@ private func rewriteLegacyQueues(_ file: URL, client: ServiceClient, checkpointE
   let finalCountsData = try await URLSession.shared.data(from: url.appendingPathComponent("qa-counts")).0
   let finalCounts = try JSONSerialization.jsonObject(with: finalCountsData) as! [String: Int]
   check(finalCounts["message_only_attempts"] == 5 && finalCounts["message_only_messages"] == 1
-    && finalCounts["message_attempts"] == 6, "No dedicated attempt reaches the ordinary chat route")
+    && finalCounts["message_attempts"] == 6, "CHAT-04 No dedicated attempt reaches the ordinary chat route")
   let sidecar = cache.root.appendingPathComponent("chat-drafts").appendingPathComponent(owner.storageKey).appendingPathComponent("message-only.json")
   check(!FileManager.default.fileExists(atPath: sidecar.path), "Acknowledging the protected queue entry removes its companion copy")
   try await testScopedDraftHandoff(root: root.appendingPathComponent("scoped-handoff"), url: url,
@@ -374,7 +378,7 @@ private func rewriteLegacyQueues(_ file: URL, client: ServiceClient, checkpointE
   let oldState = try await disk.load(identity: owner)
   check(oldState?.pendingMessages.isEmpty == true && oldState?.messageDrafts?.contains { $0.displayText == outgoing } == true
     && store.identity == nextOwner && store.messageDraft == "Synthetic other owner's untouched draft",
-    "A retired account cannot promote an interrupted send or change the incoming account's composer")
+    "CHAT-05 A retired account cannot promote an interrupted send or change the incoming account's composer")
   store.pause()
  }
 }

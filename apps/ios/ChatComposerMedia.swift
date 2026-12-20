@@ -258,7 +258,7 @@ struct ChatAudioPlayer: View {
   @State private var waveform: VoiceWaveform?
   @State private var waveformUnavailable = false
   @State private var detailedWaveform: VoiceWaveform?
-  @State private var detailCenter: Double?
+  @State private var detail: VoiceDetailWindow?
   @Environment(\.voiceWaveformsEnabled) private var waveformsEnabled
   @Environment(\.scenePhase) private var phase
   @Environment(\.dynamicTypeSize) private var typeSize
@@ -278,13 +278,30 @@ struct ChatAudioPlayer: View {
           .accessibilityIdentifier("voice-play")
         VStack(alignment: .leading, spacing: 2) {
           if playback.duration > 0 {
-            VoiceWaveformSeek(waveform: waveform, duration: playback.duration, position: playback.position,
-              start: 0, end: playback.duration, compact: note, advancing: playback.advancing && phase == .active,
-              playbackTime: playbackClock, onPreview: preview,
-              onCommit: seekAndPlay).frame(minHeight: 44)
+            VoiceWaveformSeek(waveform: detail == nil ? waveform : detailedWaveform,
+              duration: playback.duration, position: playback.position,
+              start: detail?.start ?? 0, end: detail?.end ?? playback.duration,
+              compact: note, advancing: playback.advancing && phase == .active,
+              playbackTime: playbackClock, onPreview: preview, onCommit: seekAndPlay,
+              onDetail: waveformsEnabled && phase == .active ? showDetail : nil)
+              .id(key)
+              .frame(minHeight: 44)
+              .task(id: detail) {
+                guard let detail, let client, let asset, let owner,
+                  (try? WorkspaceIdentity(baseURL: client.baseURL, userID: owner.userID)) == owner else { return }
+                let result = try? await client.waveform(asset: asset, start: detail.start, end: detail.end)
+                guard !Task.isCancelled, self.detail == detail else { return }
+                detailedWaveform = result
+              }
             if !compact { HStack {
-              Text(clock(playback.position)); Spacer(minLength: 8); Text(clock(playback.duration))
+              Text(clock(previewing ? seekPosition : playback.position)); Spacer(minLength: 8); Text(clock(playback.duration))
             }.font(.caption.monospacedDigit()).foregroundStyle(.secondary) }
+          } else if note {
+            // Reserve the seek lane without suggesting that unknown audio is seekable.
+            Capsule()
+              .fill(Color(uiColor: .secondaryLabel).opacity(0.45))
+              .frame(maxWidth: .infinity).frame(height: 1.5)
+              .allowsHitTesting(false).accessibilityHidden(true)
           } else {
             HStack(spacing: 8) {
               if playback.loading { ProgressView().controlSize(.small) }
@@ -292,17 +309,24 @@ struct ChatAudioPlayer: View {
             }
           }
         }
-        if compact, playback.duration > 0 {
+        if note || (compact && playback.duration > 0) {
           ZStack(alignment: .trailing) {
             // Reserve room for two minute digits so time updates cannot resize the waveform.
             Text(clock(max(playback.duration, 600))).hidden().accessibilityHidden(true)
-            Text(clock(previewing ? seekPosition : max(0, playback.duration - playback.position)))
-              .accessibilityLabel(previewing ? "Preview time" : "Time remaining")
+            if playback.duration > 0 {
+              Text(clock(previewing ? seekPosition : max(0, playback.duration - playback.position)))
+                .accessibilityLabel(previewing ? "Preview time" : "Time remaining")
+            } else if playback.loading {
+              ProgressView().controlSize(.mini)
+            } else {
+              Text("--:--").accessibilityHidden(true)
+            }
           }
           .font((note ? Font.caption2 : .caption).monospacedDigit()).foregroundStyle(.secondary).fixedSize()
           .padding(.trailing, note ? 10 : 0)
         }
       }
+      .frame(maxWidth: note ? .infinity : nil, alignment: .leading)
       .background {
         if note {
           // Only the fill shrinks. Playback and seeking retain separate 44 pt targets.
@@ -311,27 +335,10 @@ struct ChatAudioPlayer: View {
             .padding(.vertical, typeSize.isAccessibilitySize ? 0 : 7)
         }
       }
-      if waveformsEnabled, playback.duration > 90 {
-        Button(detailCenter == nil ? "Show audio detail" : "Hide audio detail") {
-          detailCenter = detailCenter == nil ? playback.position : nil
-        }.font(.caption).frame(minHeight: 44).buttonStyle(.plain).foregroundStyle(liveVoiceTint)
-        if let detailCenter {
-          let start = max(0, min(playback.duration - 30, detailCenter - 15))
-          let end = min(playback.duration, start + 30)
-          VStack(alignment: .leading, spacing: 0) {
-            Text(clock(start) + "–" + clock(end)).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
-            VoiceWaveformSeek(waveform: detailedWaveform, duration: playback.duration, position: playback.position,
-              start: start, end: end, advancing: playback.advancing && phase == .active, playbackTime: playbackClock,
-              onPreview: preview, onCommit: seekAndPlay).frame(minHeight: 44)
-          }.task(id: start) {
-            detailedWaveform = nil
-            guard let client, let asset else { return }
-            let result = try? await client.waveform(asset: asset, start: start, end: end)
-            guard !Task.isCancelled else { return }; detailedWaveform = result
-          }
-        }
+      if waveformUnavailable {
+        Text(playback.duration > 0 ? "Waveform unavailable. You can still play and seek." : "Waveform unavailable.")
+          .font(.caption).foregroundStyle(.secondary)
       }
-      if waveformUnavailable { Text("Waveform unavailable. You can still play and seek.").font(.caption).foregroundStyle(.secondary) }
       if let error = playback.error { Text(error).font(.caption).foregroundStyle(.secondary) }
     }.padding(.horizontal, style == .compact ? 4 : 0)
       .frame(minHeight: compact ? 44 : 58)
@@ -341,15 +348,20 @@ struct ChatAudioPlayer: View {
       .task(id: key + String(waveformsEnabled) + String(phase == .active)) {
         if phase == .active { await loadWaveform() }
       }
-      .onChange(of: key) { _, _ in playback.release() }
+      .onChange(of: key) { _, _ in showDetail(nil); playback.release() }
       .onChange(of: playback.position) { _, _ in playback.checkFailure() }
       .onReceive(NotificationCenter.default.publisher(for: .tormiePauseChatAudio)) { playback.pauseOther($0) }
       .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.interruptionNotification)) { _ in playback.stop() }
       .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.routeChangeNotification)) { notice in
         if (notice.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt) == AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue { playback.stop() }
       }
-      .onChange(of: phase) { _, next in if next != .active { playback.stop() } }
-      .onDisappear { playback.release() }
+      .onChange(of: phase) { _, next in if next != .active { showDetail(nil); playback.stop() } }
+      .onDisappear { showDetail(nil); playback.release() }
+  }
+  private func showDetail(_ window: VoiceDetailWindow?) {
+    detail = window
+    detailedWaveform = nil
+    if window == nil { preview(nil) }
   }
   private func seekAndPlay(_ seconds: Double) {
     playback.seekAndPlay(to: seconds, localURL: localURL, client: client, asset: asset, owner: owner, streaming: waveformsEnabled)
@@ -366,7 +378,7 @@ struct ChatAudioPlayer: View {
     previewing = value != nil; seekPosition = value ?? playback.position
   }
   private func loadWaveform() async {
-    waveform = nil; waveformUnavailable = false; detailedWaveform = nil; detailCenter = nil
+    waveform = nil; waveformUnavailable = false; showDetail(nil)
     if showLocalWaveform, let localURL {
       let preview = Task.detached(priority: .userInitiated) { try VoiceWaveform.readLocalPreview(localURL) }
       do {

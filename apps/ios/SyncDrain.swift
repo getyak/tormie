@@ -57,3 +57,75 @@ struct SyncDrainProgress: Sendable {
     guard next > previous, next == sequence else { throw WorkspaceError.invalidSyncCursor }
   }
 }
+
+// Scheduling is per workspace generation. Only heads of the same lane compete.
+// A media upload, an unrelated text note and separate conversations can progress together.
+enum DeliveryLane: Hashable {
+  case text, media, voice, feedback, primary, conversation(String)
+
+  static func capture(_ item: QueuedCapture) -> Self {
+    item.localMedia == nil && item.additionalMedia?.isEmpty != false ? .text : .media
+  }
+
+  static func canSend(_ message: QueuedMessage, now: Date, committing: Set<UUID>,
+    pending: [QueuedCapture], awaitingReceipt: Set<UUID>) -> Bool {
+    guard !committing.contains(message.id), message.notBefore.map({ $0 <= now }) ?? true else { return false }
+    let dependencies = message.sources.map(\.recordID) + [message.noteEditTarget?.recordID].compactMap { $0 }
+    return !dependencies.contains { key in
+      guard let id = UUID(uuidString: key) else { return false }
+      return awaitingReceipt.contains(id) || pending.contains { $0.id == id }
+    }
+  }
+}
+
+// The pass owns task lifetimes. Network and disk operations remain injectable
+// through the drain closure, without making the scheduler a workspace observer.
+@MainActor final class DeliveryPass {
+  typealias Work = Task<Void, Never>
+  private var tasks: [DeliveryLane: Work] = [:]
+  private var failed: Set<DeliveryLane> = []
+  private(set) var stopped = false
+  private(set) var hadIssue = false
+  var awaitingReceipt: Set<UUID> = []
+  var isIdle: Bool { tasks.isEmpty }
+
+  func fail(_ lane: DeliveryLane, reportIssue: Bool = false, stopAll: Bool = false) {
+    failed.insert(lane)
+    hadIssue = hadIssue || reportIssue
+    stopped = stopped || stopAll
+  }
+  func retry(_ lane: DeliveryLane) { failed.remove(lane) }
+
+  func start(_ lanes: [DeliveryLane],
+    drain: @escaping @MainActor (DeliveryLane, inout [Work]) async -> Void,
+    onIdle: @escaping @MainActor () -> Void) -> [Work] {
+    guard !stopped else { return [] }
+    var started: [Work] = []
+    for lane in lanes where tasks[lane] == nil && !failed.contains(lane) {
+      let task = Task { @MainActor in
+        var released: [Work] = []
+        await drain(lane, &released)
+        tasks[lane] = nil
+        if isIdle { onIdle() }
+        // A note can unblock a citation. Await it for the caller, but let
+        // subsequent notes proceed while that conversation is in flight.
+        await Self.wait(for: released)
+      }
+      tasks[lane] = task
+      started.append(task)
+    }
+    return started
+  }
+  func cancel() {
+    stopped = true
+    tasks.values.forEach { $0.cancel() }
+    tasks.removeAll()
+  }
+  static func wait(for started: [Work]) async {
+    await withTaskCancellationHandler {
+      for task in started { await task.value }
+    } onCancel: {
+      for task in started { task.cancel() }
+    }
+  }
+}

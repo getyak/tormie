@@ -24,14 +24,35 @@ struct NoteMonth: Equatable {
   func day(_ index: Int) -> DateInterval {
     DateInterval(start: boundaries[index], end: boundaries[index + 1])
   }
+
+  // The preview and month share the same Monday-first columns. At month
+  // boundaries a preview can include days from the adjacent month.
+  func week(containing date: Date) -> Range<Int> {
+    let index = calendar.component(.day, from: date) - 1
+    let start = index - (offset + index) % 7
+    return start..<(start + 7)
+  }
+
+  func gridDay(_ index: Int) -> DateInterval {
+    if (0..<dayCount).contains(index) { return day(index) }
+    let date = calendar.date(byAdding: .day, value: index, to: start)!
+    return calendar.dateInterval(of: .day, for: date)!
+  }
 }
 
 /// A server page is a result set, never the account's accumulated original cache.
 @MainActor @Observable final class RecordTagScope {
   private(set) var selectedTag: String?
   private(set) var selectedDay: DateInterval?
-  var isActive: Bool { selectedTag != nil || selectedDay != nil }
-  var scopeKey: String { (selectedTag ?? "") + (selectedDay.map { " " + $0.start.ISO8601Format() } ?? "") }
+  private(set) var kind = NoteMediaKind.all
+  private(set) var oldestFirst = false
+  var filterCount: Int { (selectedTag == nil ? 0 : 1) + (selectedDay == nil ? 0 : 1) + (kind == .all ? 0 : 1) }
+  var isActive: Bool { filterCount > 0 || oldestFirst }
+  var scopeKey: String {
+    guard isActive else { return "" }
+    return [oldestFirst ? "asc" : "desc", kind.rawValue, selectedDay?.start.ISO8601Format() ?? "",
+      selectedTag ?? ""].joined(separator: "|")
+  }
   var query = ""
   private(set) var snapshot = RecordFeedSnapshot.empty
   private(set) var loading = false
@@ -58,18 +79,52 @@ struct NoteMonth: Equatable {
   }
   func clear() {
     requestID = UUID(); presentationID = UUID()
+    kind = .all; oldestFirst = false
     selectedTag = nil; selectedDay = nil; query = ""; snapshot = .empty
     results = []; loadedQuery = nil; nextCursor = nil; total = nil
     loading = false; cachedOnly = false; error = nil
+  }
+  func clearFilters() async {
+    selectedTag = nil; selectedDay = nil; kind = .all
+    await applySelection()
+  }
+  func setKind(_ next: NoteMediaKind) async {
+    guard kind != next else { return }
+    kind = next
+    await applySelection()
+  }
+  func setOldestFirst(_ next: Bool) async {
+    guard oldestFirst != next else { return }
+    oldestFirst = next
+    await applySelection()
+  }
+  private func applySelection() async {
+    if filterCount == 0 { query = "" }
+    if isActive { await reload() } else { clear() }
   }
   func select(_ tag: String) async {
     guard let value = RecordTags.normalize(tag) else { return }
     selectedTag = value
     await reload()
   }
+  func toggleTag(_ tag: String) async {
+    guard let value = RecordTags.normalize(tag) else { return }
+    if let selectedTag, RecordTags.same(selectedTag, value) {
+      await clearTag()
+    } else {
+      await select(value)
+    }
+  }
+  func clearTag() async {
+    selectedTag = nil
+    await applySelection()
+  }
+  func toggleDay(_ day: DateInterval) async {
+    await selectDay(selectedDay == day ? nil : day)
+  }
   func selectDay(_ day: DateInterval?) async {
     selectedDay = day
-    if isActive { await reload() } else { clear() }
+    await applySelection()
   }
   func updateCache(_ records: [ServiceRecord], deleting: Set<String> = [],
     restoring: Set<String> = []) async {
@@ -128,7 +183,7 @@ struct NoteMonth: Equatable {
       return
     }
     do {
-      let page = try await client.records(query: search, tag: tag, day: selectedDay)
+      let page = try await matchingPage(client, cursor: nil, request: requested)
       guard isCurrent(requested, owner: owner, tag: tag, query: search) else { return }
       guard RecordTags.same(page.tagScope ?? "", tag ?? "") else {
         loading = false; cachedOnly = true
@@ -136,11 +191,11 @@ struct NoteMonth: Equatable {
         await render()
         return
       }
-      onReplyPage?(page)
-      if keepVisible, total == page.total, results.starts(with: page.records),
+      if keepVisible, kind == .all, total == page.total, results.starts(with: page.records),
         page.nextCursor != nil || results.count == page.records.count { return }
       loadedQuery = search
-      results = page.records; total = page.total; nextCursor = page.nextCursor
+      results = page.records; nextCursor = page.nextCursor
+      total = kind == .all ? page.total : (nextCursor == nil ? results.count : nil)
       hasScopedPages = true
       cache = RecordMerge.apply(existing: cache, incoming: page.records)
       cachedOnly = false; error = nil
@@ -162,24 +217,47 @@ struct NoteMonth: Equatable {
     defer { if isBound(requested, owner: owner, tag: tag, query: search) { loading = false } }
     loading = true; error = nil
     do {
-      let page = try await client.records(cursor: cursor, query: search, tag: tag, day: selectedDay)
+      let page = try await matchingPage(client, cursor: cursor, request: requested)
       guard isCurrent(requested, owner: owner, tag: tag, query: search) else { return }
       guard RecordTags.same(page.tagScope ?? "", tag ?? "") else {
         loading = false
         error = "This service couldn’t confirm the tag filter. Your loaded results are still here."
         return
       }
-      onReplyPage?(page)
       results = RecordMerge.apply(existing: results, incoming: page.records)
       hasScopedPages = true
       cache = RecordMerge.apply(existing: cache, incoming: page.records)
-      total = page.total; nextCursor = page.nextCursor
+      nextCursor = page.nextCursor
+      total = kind == .all ? page.total : (nextCursor == nil ? results.count : nil)
       await render()
       guard requestID == requested else { return }
       loading = false
     } catch {
       guard isCurrent(requested, owner: owner, tag: tag, query: search) else { return }
       loading = false; self.error = "Couldn’t load more records. Your loaded results are still here."
+    }
+  }
+  // The server owns ordering, date and tag bounds. Like search, look ahead
+  // across sparse media pages, retaining a real cursor instead of reporting zero.
+  private func matchingPage(_ client: ServiceClient, cursor: String?, request: UUID) async throws -> RecordPage {
+    var position = cursor
+    var visited = Set<String>()
+    if let cursor { visited.insert(cursor) }
+    while true {
+      try Task.checkCancellation()
+      guard request == requestID else { throw CancellationError() }
+      var page = try await client.records(cursor: position, query: query, tag: selectedTag,
+        day: selectedDay, oldestFirst: oldestFirst)
+      try Task.checkCancellation()
+      guard request == requestID else { throw CancellationError() }
+      guard RecordTags.same(page.tagScope ?? "", selectedTag ?? "") else { return page }
+      if let next = page.nextCursor, !visited.insert(next).inserted { throw WorkspaceError.invalidSyncCursor }
+      if kind != .all { page.records = page.records.filter(kind.matches) }
+      if !page.records.isEmpty || page.nextCursor == nil || visited.count >= (cursor == nil ? 3 : 4) {
+        onReplyPage?(page)
+        return page
+      }
+      position = page.nextCursor
     }
   }
   private func isCurrent(_ requested: UUID, owner: WorkspaceIdentity, tag: String?, query: String) -> Bool {
@@ -190,6 +268,7 @@ struct NoteMonth: Equatable {
       && RecordTags.same(self.query, query)
   }
   private func matches(_ record: ServiceRecord, tag: String?, query: String) -> Bool {
+    guard kind.matches(record) else { return false }
     if let day = selectedDay {
       guard let date = RecordTimestamp.date(record.capturedAt), date >= day.start, date < day.end else { return false }
     }
@@ -209,6 +288,9 @@ struct NoteMonth: Equatable {
     let prepared = await builder.merge(existing: [], incoming: values, deleting: [], identity: owner)
     guard presentationID == requested, self.owner == owner,
       RecordTags.same(selectedTag ?? "", tag ?? ""), RecordTags.same(query, search) else { return }
-    if snapshot != prepared.snapshot { snapshot = prepared.snapshot }
+    let next = oldestFirst
+      ? RecordFeedSnapshot(identity: owner, rows: Array(prepared.snapshot.rows.reversed()))
+      : prepared.snapshot
+    if snapshot != next { snapshot = next }
   }
 }

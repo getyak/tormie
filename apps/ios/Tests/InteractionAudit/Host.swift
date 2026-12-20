@@ -309,7 +309,7 @@ private struct QASharedVoiceScene: View {
           LiveRecordRow(item: RecordCardItem(record), client: store.client, identity: store.state?.identity,
             onReference: {}, onOpen: {}, onRetryTranscription: { await store.transcribeSavedVoice(record, requestID: $0) },
             transcriptionState: store.voiceTextState(for: record))
-            .swipeActions(edge: .leading, allowsFullSwipe: true) { Button("Reference", systemImage: "quote.bubble") {} }
+            .swipeActions(edge: .leading, allowsFullSwipe: true) { Button("Insight", systemImage: "sparkles") {} }
           }
           Button("Request shared text") { Task { _ = await store.transcribeSavedVoice(record, requestID: UUID()) } }
             .disabled(store.voiceTextState(for: record) == .inProgress).accessibilityIdentifier("qa-shared-transcribe")

@@ -13,10 +13,11 @@ class SyntheticProvider extends EventEmitter {
   constructor() { super(); queueMicrotask(() => { this.readyState = 1; this.emit('open'); }); }
   send(bytes) {
     if ((bytes[1] >> 4) !== 2) return;
-    const payload = Buffer.from(JSON.stringify({ result: { text: '明天 review the pull request。' } }));
+    const final = (bytes[1] & 2) !== 0;
+    const payload = Buffer.from(JSON.stringify({ result: { text: final ? '明天 review the final PR。' : '明天 review the pull request。' } }));
     const sequence = Buffer.alloc(4); sequence.writeInt32BE(1);
     const size = Buffer.alloc(4); size.writeUInt32BE(payload.length);
-    queueMicrotask(() => this.emit('message', Buffer.concat([Buffer.from([0x11, 0x91, 0x10, 0]), sequence, size, payload])));
+    queueMicrotask(() => this.emit('message', Buffer.concat([Buffer.from([0x11, final ? 0x93 : 0x91, 0x10, 0]), sequence, size, payload])));
   }
   terminate() { this.readyState = 3; this.emit('close'); }
 }

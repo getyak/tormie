@@ -19,7 +19,7 @@ import UIKit
     let pan = DirectedPan()
     pan.direction = CGPoint(x: 200, y: 12)
     check(row.gestureRecognizerShouldBegin(pan),
-      "An unrevealed row retains a right drag for native leading Reference")
+      "An unrevealed row retains a right drag for native leading Insight")
     pan.direction = CGPoint(x: -200, y: 12)
     check(!row.gestureRecognizerShouldBegin(pan), "An unrevealed row releases a left drag to conversation paging")
     pan.direction = CGPoint(x: 200, y: 12)

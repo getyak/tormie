@@ -100,10 +100,11 @@ struct SystemRecordingDraftStore: Sendable {
   private func manifest(_ draft: SystemRecordingDraft) -> URL { folder(draft.account).appendingPathComponent(draft.id.uuidString.lowercased() + ".json") }
   func begin(account: SystemCaptureAccount) throws -> SystemRecordingDraft {
     let draft = SystemRecordingDraft(id: UUID(), account: account, createdAt: .now, timezone: TimeZone.current.identifier, phase: "recording")
+    try FileManager.default.createDirectory(at: folder(account), withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
     try write(draft); return draft
   }
   private func write(_ draft: SystemRecordingDraft) throws {
-    try FileManager.default.createDirectory(at: folder(draft.account), withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+    // A delayed handoff must fail if deletion already removed the directory.
     #if os(iOS)
     try JSONEncoder().encode(draft).write(to: manifest(draft), options: [.atomic, .completeFileProtection])
     #else

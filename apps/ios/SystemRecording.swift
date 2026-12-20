@@ -49,6 +49,7 @@ struct SystemRecordingResult: Identifiable {
   private(set) var captionSource = RecordingCaptionSource.off
   private(set) var cloudInterrupted = false
   private var captions = RecordingCaptionText()
+  private var continuousStream = false
   var preview: String { LiveCaptionWindow.continued(prefix: captions.words, stream: devicePreview.text) }
   var deviceUnavailable: Bool { devicePreview.unavailable }
   @ObservationIgnored private weak var captionStore: WorkspaceStore?
@@ -138,6 +139,7 @@ struct SystemRecordingResult: Identifiable {
         : RecordingCaptionSource.initial(authorized: canStream,
             cloudPreference: defaults.object(forKey: "tormie.voice.live-captions.doubao") as? Bool,
             devicePreference: defaults.object(forKey: "tormie.voice.device-preview") as? Bool)
+      continuousStream = captionSource == .doubao
       beginCaptions()
       observeAudio(id: draft.id)
       startedAt = .now
@@ -176,6 +178,7 @@ struct SystemRecordingResult: Identifiable {
   }
 
   private func endCaptions() {
+    continuousStream = false
     if !devicePreview.text.isEmpty {
       let segment = captions.begin()
       captions.receive(devicePreview.text, from: segment)
@@ -298,7 +301,14 @@ struct SystemRecordingResult: Identifiable {
     clock.pause(at: ProcessInfo.processInfo.systemUptime)
     let preview = self.preview
     let usedCloud = captionSource == .doubao
+    let stream = continuousStream && canStream && sink?.failed == false ? captionSession : nil
+    let ownerStore = captionStore
+    if stream != nil {
+      sink?.detachCaptions()
+      captionTask = nil; captionSession = nil
+    }
     stopAudio()
+    defer { stream?.cancel() }
     CaptureMicrophoneGate.release(id)
     do {
       if let activity, let startedAt {
@@ -309,18 +319,18 @@ struct SystemRecordingResult: Identifiable {
       try storage.ready(draft)
       let original = storage.audioURL(draft)
       let admission = await FinishedVoiceRecording.inspect(original)
+      let received = await stream?.finishTranscript()
+      let final = ownerStore?.canUseLiveCaptions == true ? received : nil
       guard state.id == id, try SystemCaptureJournal.live().currentContext() == expected else { throw SystemRecordingError.inactive }
       if forReview {
         let duration: TimeInterval
         let text: String?
         if case let .ready(measured, words) = admission {
           duration = measured
-          // Local speech detection for a short take must not silently become
-          // the transcript and suppress the requested full-file recognition.
-          text = usedCloud ? nil : words
+          text = final ?? (usedCloud ? nil : words)
         }
         else { duration = clock.accumulated; text = nil }
-        let voice = SystemVoiceCapture(duration: duration, onDeviceText: text, transcribe: false)
+        let voice = SystemVoiceCapture(duration: duration, onDeviceText: text, transcribe: false, streamFinal: final != nil)
         var ready = draft
         ready.phase = "ready"; ready.voice = voice
         ready.preview = text == nil && !preview.isEmpty ? preview : nil
@@ -335,7 +345,7 @@ struct SystemRecordingResult: Identifiable {
         }
         return
       }
-      guard case let .ready(duration, text) = admission else {
+      guard case let .ready(duration, localText) = admission else {
         let empty = admission == .noWords
         if empty { try storage.discard(draft) }
         if state.completeFinish(id: id, account: expected.account) {
@@ -345,14 +355,15 @@ struct SystemRecordingResult: Identifiable {
         }
         return
       }
-      let transcript = text.map { ChatTranscript(text: $0, provider: FinishedVoiceRecording.transcriptProvider) }
+      let text = final ?? localText
+      let transcript = text.map { ChatTranscript(text: $0, provider: final == nil ? FinishedVoiceRecording.transcriptProvider : "doubao") }
       if let delivery {
         guard await delivery.save(draft, original, duration, transcript, true),
           try SystemCaptureJournal.live().currentContext() == expected else { throw SystemRecordingError.failed }
         try storage.markStaged(draft)
       } else {
         let transcribe = WorkspaceStore.storedVoiceTranscriptionPreference
-        let voice = SystemVoiceCapture(duration: duration, onDeviceText: text, transcribe: transcribe && text == nil)
+        let voice = SystemVoiceCapture(duration: duration, onDeviceText: text, transcribe: transcribe && text == nil, streamFinal: final != nil)
         try storage.ready(draft, voice: voice)
         try await stage(draft, context: expected, voice: voice)
       }
@@ -406,7 +417,7 @@ struct SystemRecordingResult: Identifiable {
         try? storage.markStaged(review.draft)
       } else {
         let voice = review.duration > 0
-          ? SystemVoiceCapture(duration: review.duration, onDeviceText: review.transcript, transcribe: false, reviewed: review.draft.voice?.reviewed) : nil
+          ? SystemVoiceCapture(duration: review.duration, onDeviceText: review.transcript, transcribe: false, reviewed: review.draft.voice?.reviewed, streamFinal: review.draft.voice?.streamFinal) : nil
         try await stage(review.draft, context: expected, voice: voice, recovering: true)
       }
       guard result?.id == id, reviewContext == expected else { return }

@@ -288,6 +288,8 @@ final class VoiceAudioSink: @unchecked Sendable {
     converter = AVAudioConverter(from: format, to: output)
     return converter != nil
   }
+  // Stop the tap without destroying PCM still waiting to be sent.
+  func detachCaptions() { lock.withLock { captions?.finishInput(); captions = nil } }
   func endCaptions() { lock.withLock { captions?.close(); captions = nil } }
   func close() {
     lock.withLock {

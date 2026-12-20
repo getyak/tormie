@@ -189,6 +189,38 @@ struct WatchPhoneStore: Sendable {
   func allowsText(for capture: WatchCaptureManifest, context: SystemCaptureContext) throws -> Bool {
     try current(context).allowsLiveText(for: capture)
   }
+  func erase(_ account: SystemCaptureAccount) throws {
+    try Self.originalLock.withLock {
+      let fm = FileManager.default
+      guard fm.fileExists(atPath: root.path) else { return }
+      var failed = false
+      do {
+        var value = try approvals()
+        if value.active?.account == account { value.active = nil }
+        value.known.removeAll { $0.account == account }
+        try write(value, to: approvalsURL)
+      } catch { failed = true }
+      for url in try fm.contentsOfDirectory(at: root, includingPropertiesForKeys: nil) {
+        guard let id = UUID(uuidString: url.lastPathComponent) else { continue }
+        do {
+          if try original(id).capture.binding.account == account { try fm.removeItem(at: url) }
+        } catch { failed = true }
+      }
+      let actions = root.appendingPathComponent("actions")
+      if fm.fileExists(atPath: actions.path) {
+        for url in try fm.contentsOfDirectory(at: actions, includingPropertiesForKeys: nil)
+          where url.pathExtension == "json" {
+          do {
+            if try read(WatchReminderAction.self, at: url).pointer.accountKey == account.key {
+              try fm.removeItem(at: url)
+            }
+          } catch { failed = true }
+        }
+      }
+      // Unknown or corrupt obligations cannot safely be attributed to an owner.
+      if failed { throw WatchCaptureError.damaged }
+    }
+  }
   func deactivate() throws {
     var value = try approvals(); value.active = nil; try write(value, to: approvalsURL)
   }

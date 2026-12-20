@@ -1,4 +1,5 @@
 import CryptoKit
+import Darwin
 import Foundation
 
 struct ChatTranscript: Codable, Equatable, Sendable {
@@ -133,9 +134,14 @@ actor ChatMediaStore {
   static let maximumBytes = 30 * 1024 * 1024
   static let maximumItems = 4
   private let root: URL
+  private let originalsRoot: URL
   private var revisions: [String: Int] = [:]
   init(root: URL = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-    .appendingPathComponent("Tormie-Chat-Drafts")) { self.root = root }
+    .appendingPathComponent("Tormie-Chat-Drafts"),
+    originalsRoot: URL = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]) {
+    self.root = root
+    self.originalsRoot = originalsRoot
+  }
   private func folder(_ owner: WorkspaceIdentity) -> URL { root.appendingPathComponent(owner.storageKey) }
   private var erased: Set<String> = []
   func erase(owner: WorkspaceIdentity) throws {
@@ -161,9 +167,27 @@ actor ChatMediaStore {
     let directory = folder(owner)
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     let target = try url(draft, owner: owner)
-    try bytes.write(to: target, options: .atomic)
-    try protect(target)
-    return draft
+    // Only clone completed, app-owned originals. A copy-on-write snapshot
+    // remains independent even if a recorder reopens the source for writing.
+    let parent = input.deletingLastPathComponent().standardizedFileURL
+    let managed = ["Tormie-Account-Audio", "Tormie-Video-Diaries"].contains { folder in
+      originalsRoot.appendingPathComponent(folder).appendingPathComponent(owner.storageKey)
+        .standardizedFileURL.path == parent.path
+    }
+    do {
+      if managed && clonefile(input.path, target.path, UInt32(CLONE_NOFOLLOW)) == 0 {
+        // Reject a source replacement between the initial read and clone.
+        guard try target.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink == false,
+              try self.bytes(draft, owner: owner).count == draft.size else { throw ChatMediaError.missing }
+      } else {
+        try bytes.write(to: target, options: .atomic)
+      }
+      try protect(target)
+      return draft
+    } catch {
+      try? FileManager.default.removeItem(at: target)
+      throw error
+    }
   }
   func url(_ draft: ChatMediaDraft, owner: WorkspaceIdentity) throws -> URL {
     guard draft.owner == owner else { throw ChatMediaError.wrongOwner }

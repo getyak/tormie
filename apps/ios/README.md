@@ -6,6 +6,8 @@ The local command below produces an iOS simulator build. The [tag-driven release
 
 ## Checks and build
 
+Run `npm run --silent eval:ios` for the [storage and delivery reliability gates](../../docs/ios-reliability.md). The guide maps historical failures to executable cases and includes the isolated iPhone runner.
+
 Requires macOS, Xcode and an installed iOS 26 or newer simulator SDK:
 
 ```sh

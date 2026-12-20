@@ -15,7 +15,13 @@ import Foundation
     defer { try? FileManager.default.removeItem(at: root) }
     let disk = WorkspaceDisk(cache: WorkspaceCache(root: root.appendingPathComponent("cache")))
     let files = ChatMediaStore(root: root.appendingPathComponent("drafts"))
-    let store = WorkspaceStore(cache: disk, chatFiles: files)
+    let journal = SystemCaptureJournal(root: root.appendingPathComponent("group"))
+    let stores = DeviceAccountStores(journal: { journal },
+      recordings: SystemRecordingDraftStore(root: root.appendingPathComponent("recordings")),
+      reminders: RecordReminderStore(root: root.appendingPathComponent("reminders")),
+      spaces: AgentSpaceDisk(root: root.appendingPathComponent("spaces")),
+      watch: WatchPhoneStore(root: root.appendingPathComponent("watch")), temporary: root)
+    let store = WorkspaceStore(cache: disk, chatFiles: files, additionalStores: { try await stores.erase($0) })
     store.serverAddress = origin.absoluteString
 
     let oldUser = ServiceUser(id: UUID(uuidString: "09198B24-CEEE-4948-9595-0644F94BAFC0")!)
@@ -43,6 +49,21 @@ import Foundation
     try require(store.identity == oldOwner && store.recordDraft == oldText && store.messageDraft == oldText,
       "The deleting owner's saved drafts are active before deletion")
 
+    let account = try SystemCaptureAccount(origin: oldOwner.origin, userID: oldOwner.userID)
+    let peer = try SystemCaptureAccount(origin: peerOwner.origin, userID: peerOwner.userID)
+    let context = try journal.activate(account)
+    _ = try journal.stage(context: context, text: "Synthetic unacknowledged share")
+    let audio = try stores.recordings.begin(account: account)
+    try originalBytes.write(to: stores.recordings.audioURL(audio))
+    try stores.recordings.ready(audio)
+    try stores.recordings.markStaged(audio)
+    let reminder = try RecordReminder(context: context, recordID: UUID().uuidString,
+      version: 2, fireAt: Date().addingTimeInterval(60))
+    try stores.reminders.save([reminder], account: account)
+    try await stores.spaces.save(owner: oldOwner, draft: .empty, baseline: .empty, revision: 1)
+    try await stores.spaces.save(owner: oldOwner, draft: .empty, baseline: .empty, revision: 1, agentID: "other")
+    try await stores.spaces.save(owner: peerOwner, draft: .empty, baseline: .empty, revision: 1)
+    let oldBinding = try stores.watch.approve(context: context, liveTextAllowed: false)
     let deletion = Task { try await store.deleteCurrentAccount(confirmation: "DELETE") }
     defer { deletion.cancel() }
     let clock = ContinuousClock()
@@ -61,10 +82,39 @@ import Foundation
     try await store.activate(ServiceSession(user: peerUser, accessToken: "synthetic-deletion-peer"))
     try require(store.identity == peerOwner && store.messageDraft == peerText,
       "The peer is active while the old owner's deletion is pending")
+    let peerContext = try journal.activate(peer)
+    _ = try journal.stage(context: peerContext, text: "Synthetic peer share")
+    let peerBinding = try stores.watch.approve(context: peerContext, liveTextAllowed: false)
     let released = try await fixtureStatus(origin, path: "release-deletion", method: "POST")
     try require(released == 200, "The fixture releases the old owner's deletion")
     try await deletion.value
 
+    let fm = FileManager.default
+    try require(!fm.fileExists(atPath: stores.recordings.audioURL(audio).path)
+      && !fm.fileExists(atPath: journal.root.appendingPathComponent(account.key).path)
+      && !fm.fileExists(atPath: stores.reminders.root.appendingPathComponent(account.key + ".json").path),
+      "DELETE-01 Retired system audio, reminders and the sharing journal are erased")
+    var lateRejected = false
+    do { try stores.recordings.markStaged(audio) } catch { lateRejected = true }
+    try require(lateRejected && !fm.fileExists(atPath: stores.recordings.root.appendingPathComponent(account.key).path),
+      "DELETE-06 Late audio handoff cannot recreate the removed folder")
+    let oldSpace = try await stores.spaces.load(owner: oldOwner)
+    let secondSpace = try await stores.spaces.load(owner: oldOwner, agentID: "other")
+    let peerSpace = try await stores.spaces.load(owner: peerOwner)
+    try require(oldSpace == nil && secondSpace == nil && peerSpace != nil,
+      "DELETE-02 All and only the retired owner's agent drafts are erased")
+    do {
+      try await stores.spaces.save(owner: oldOwner, draft: .empty, baseline: .empty, revision: 3)
+      throw Failure(message: "A late agent write recreated a deleted account")
+    } catch WorkspaceError.storage {}
+    struct WatchApprovals: Decodable { let known: [WatchBinding] }
+    let approvals = try JSONDecoder().decode(WatchApprovals.self,
+      from: Data(contentsOf: stores.watch.root.appendingPathComponent("approvals.json")))
+    try require(try journal.currentContext() == peerContext
+      && fm.fileExists(atPath: journal.root.appendingPathComponent(peer.key).path)
+      && stores.watch.backgroundBinding() == peerBinding
+      && !approvals.known.contains(oldBinding) && approvals.known.contains(peerBinding),
+      "DELETE-03 Current extension authority and peer Watch approval survive")
     let erasedCache = try await disk.load(identity: oldOwner)
     let erasedDraft = try await files.load(owner: oldOwner)
     try require(erasedCache == nil && erasedDraft == nil && !FileManager.default.fileExists(atPath: oldOriginal.path),
@@ -97,6 +147,16 @@ import Foundation
       "The deleted account signs out and reports a local cache removal error")
     try require(!FileManager.default.fileExists(atPath: stagedOriginal.path),
       "A cache removal error does not prevent erasing an independent chat original")
+    try fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: blockedRoot.path)
+    let restarted = WorkspaceDisk(cache: WorkspaceCache(root: blockedRoot))
+    let retry = WorkspaceCleanup(cache: restarted, chat: independentFiles, additional: { _ in })
+    try require(await retry.pending(oldOwner), "DELETE-04 Failed erasure survives a new disk actor")
+    try await retry.resume()
+    try await retry.resume()
+    try require(await retry.isRetired(oldOwner), "DELETE-07 A restarted cleanup blocks stale offline restoration")
+    let remaining = try WorkspaceCache(root: blockedRoot).load(identity: oldOwner)
+    let pending = await retry.pending(oldOwner)
+    try require(remaining == nil && !pending, "DELETE-05 Retry is idempotent and removes the receipt on success")
   }
 
   private static func fixtureStatus(_ origin: URL, path: String, method: String = "GET") async throws -> Int {

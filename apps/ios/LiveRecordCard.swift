@@ -131,7 +131,7 @@ struct LiveRecordRow: View {
           } else { Text("Time unavailable") }
         }.accessibilityIdentifier("record-timestamp-" + record.id)
         Spacer(minLength: 0)
-        if !showsFullText, let state = replyState ?? (replySummary.map { $0.count > 0 } == true ? .ready : nil) {
+        if !showsFullText, let state = replyState ?? (onReplies != nil || replySummary != nil ? .ready : nil) {
           RecordReplyIndicator(recordID: record.id, state: state, summary: replySummary, unread: replyUnread, action: onReplies)
         }
         if !showsFullText {

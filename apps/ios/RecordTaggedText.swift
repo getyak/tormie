@@ -116,50 +116,65 @@ struct RecordTaggedText: View {
 struct RecordTagScopeHeader: View {
   @Environment(\.interfaceLanguage) private var language
   @Bindable var scope: RecordTagScope
+  private func filter(_ title: String, hint: String, id: String, clear: @escaping () -> Void) -> some View {
+    Button(action: clear) {
+      HStack(spacing: 8) {
+        Text(title).font(.subheadline.weight(.medium))
+          .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
+        Image(systemName: "xmark.circle.fill").foregroundStyle(liveGreen.opacity(0.72))
+      }
+      .foregroundStyle(liveGreen).padding(.horizontal, 12).padding(.vertical, 6)
+      .background(liveGreen.opacity(0.09), in: RoundedRectangle(cornerRadius: 14))
+      .frame(minHeight: 44).contentShape(Rectangle())
+    }.accessibilityHint(hint).accessibilityIdentifier(id)
+  }
+
+  @ViewBuilder private var resultCount: some View {
+    if let count = scope.total {
+      Text(language.text(count == 1 ? .calendarOneNote : .calendarNotes)
+        .replacingOccurrences(of: "{n}", with: String(count)))
+        .font(.footnote).foregroundStyle(.secondary)
+    }
+  }
+
   var body: some View {
     if scope.isActive {
       VStack(alignment: .leading, spacing: 8) {
-        HStack(alignment: .top, spacing: 12) {
-          if scope.selectedTag != nil {
-            Button { scope.clear() } label: {
-              Image(systemName: "chevron.left").frame(width: 44, height: 44).contentShape(Rectangle())
-            }.accessibilityLabel("Back to all records")
-              .accessibilityIdentifier("record-tag-back")
+        let combined = scope.selectedDay != nil && scope.selectedTag != nil
+        VStack(alignment: .leading, spacing: 0) {
+          if let tag = scope.selectedTag {
+            HStack {
+              filter(tag, hint: language.text(.notesClearTag), id: "record-tag-clear") {
+                Task { await scope.clearTag() }
+              }
+              Spacer(minLength: 4)
+              if combined {
+                Button(language.text(.notesAll)) { scope.clear() }
+                  .font(.subheadline).foregroundStyle(liveGreen).frame(minHeight: 44)
+                  .accessibilityIdentifier("record-filters-clear")
+              } else { resultCount }
+            }
           }
-          VStack(alignment: .leading, spacing: 3) {
-            if let tag = scope.selectedTag {
-              Text(tag).font(.headline).foregroundStyle(liveGreen)
-                .fixedSize(horizontal: false, vertical: true)
-                .accessibilityIdentifier("record-tag-title")
+          if let day = scope.selectedDay {
+            let date = day.start.formatted(.dateTime.year().month().day().weekday().locale(Locale(identifier: language.rawValue)))
+            HStack {
+              filter(date, hint: language.text(.notesClearDate), id: "record-day-clear") {
+                Task { await scope.selectDay(nil) }
+              }
+              Spacer(minLength: 4)
+              resultCount
             }
-            if let day = scope.selectedDay {
-              Button { Task { await scope.selectDay(nil) } } label: {
-                HStack {
-                  Text(day.start, format: .dateTime.year().month().day().weekday().locale(Locale(identifier: language.rawValue)))
-                  Spacer(minLength: 4)
-                  if let count = scope.total {
-                    Text(language.text(count == 1 ? .calendarOneNote : .calendarNotes)
-                      .replacingOccurrences(of: "{n}", with: String(count)))
-                      .font(.subheadline).foregroundStyle(.secondary)
-                  }
-                  Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
-                }.font(.headline).foregroundStyle(liveGreen).frame(minHeight: 44).contentShape(Rectangle())
-              }.accessibilityHint(language.text(.notesClearDate)).accessibilityIdentifier("record-day-clear")
-            }
-            if scope.selectedDay == nil, let count = scope.total {
-              Text("\(count) \(count == 1 ? "record" : "records")").font(.caption).foregroundStyle(.secondary)
-            }
-          }.frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, scope.selectedDay == nil ? 10 : 0)
+          }
         }
         HStack(spacing: 8) {
           Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-          TextField(scope.selectedDay == nil ? "Search this tag" : language.text(.calendarSearch), text: $scope.query).font(.subheadline)
+          TextField(language.text(scope.selectedDay == nil ? .notesSearch : .calendarSearch), text: $scope.query).font(.subheadline)
             .textInputAutocapitalization(.never).autocorrectionDisabled()
             .submitLabel(.search).accessibilityIdentifier("record-tag-search")
           if !scope.query.isEmpty {
             Button { scope.query = "" } label: {
               Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary).frame(width: 44, height: 44)
-            }.accessibilityLabel("Clear search")
+            }.accessibilityLabel(language.text(.notesClear))
           }
         }.padding(.horizontal, 12).frame(minHeight: 44)
           .background(liveSurface, in: RoundedRectangle(cornerRadius: 10))

@@ -169,11 +169,24 @@ import Observation
       reload()
     }
   }
-  func finish() async {
-    guard recording else { return }
-    // Live captions are an ephemeral preview. Finishing never waits for a
-    // recognizer; the selected provider processes the preserved original later.
+  @ObservationIgnored private var continuousStream = false
+  @discardableResult func finish() async -> String? {
+    guard recording, let owner = identity, let id = selectedID else { return nil }
+    let session = continuousStream && liveCaptionsAvailable && sink?.failed == false ? captionSession : nil
+    if session != nil {
+      sink?.detachCaptions()
+      captionAttempt = nil; captionSession = nil; captionTask = nil
+    }
     stop()
+    guard let words = await session?.finishTranscript(), liveCaptionsAvailable,
+      !Task.isCancelled, identity == owner, selectedID == id, !recording else { return nil }
+    do {
+      try storage.keepStreamFinal(identity: owner, id: id, text: words)
+      reload()
+      guard selected?.streamFinal == true, selected?.manuallyEdited != true else { return nil }
+      liveTranscript = words
+      return words
+    } catch { return nil }
   }
   func microphoneLevel() -> Double { recording ? (sink?.level ?? 0) : 0 }
   func cancel() {
@@ -238,6 +251,7 @@ import Observation
     captionSession?.cancel(); captionSession = nil; sink?.endCaptions()
   }
   private func startLiveCaptions(atBeginning: Bool = false) {
+    continuousStream = atBeginning
     stopLiveCaptions()
     guard liveCaptionsAvailable, let client = captionClient, let owner = identity,
       let engine, let sink, let recordingID = selectedID else { return }

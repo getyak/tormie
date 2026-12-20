@@ -17,7 +17,7 @@ struct ReplyStateGlyph: View {
     switch state {
     case .queued: "clock"
     case .working: "ellipsis.bubble"
-    case .ready: "bubble.right"
+    case .ready: "quote.bubble"
     case .attention: "exclamationmark.circle"
     }
   }
@@ -37,6 +37,7 @@ struct ReplyStateGlyph: View {
 }
 
 struct RecordReplyIndicator: View {
+  @Environment(\.interfaceLanguage) private var language
   let recordID: String
   let state: ReplyIndicatorState
   let summary: RecordReplySummary?
@@ -48,16 +49,16 @@ struct RecordReplyIndicator: View {
     Group {
       if let action {
         Button(action: action) { content }.buttonStyle(.borderless)
-          .accessibilityHint("Opens replies for this note")
+          .accessibilityHint("Opens this note in Chat without sending")
       } else { content }
     }
-    .accessibilityLabel(state == .ready ? ((summary?.count ?? 0) > 1 ? "\(summary?.count ?? 0) Agent replies" : "Agent reply") : glyph.label)
-    .accessibilityValue(state == .ready ? (newReply ? "Unread" : "Read") : "")
+    .accessibilityLabel(language.text(.iosDiscussNote))
+    .accessibilityValue(state == .ready ? (newReply ? "Unread" : "Read") : glyph.label)
     .accessibilityIdentifier("record-replies-" + recordID)
   }
   private var content: some View {
     HStack(spacing: 3) {
-      glyph.accessibilityHidden(true).overlay(alignment: .topTrailing) {
+      glyph.opacity(state == .ready && summary == nil ? 0.65 : 1).accessibilityHidden(true).overlay(alignment: .topTrailing) {
         if newReply { Circle().fill(Color.accentColor).frame(width: 5, height: 5).offset(x: 3, y: -2) }
       }
       if state == .ready, let summary, summary.count > 1 {
@@ -238,5 +239,139 @@ private struct RecordReplyCorrection: View {
           }
         }
     }.onChange(of: store.writingSessionID) { _, _ in dismiss() }
+  }
+}
+
+struct NoteDiscussionView: View {
+  let store: WorkspaceStore
+  @Bindable var session: CardDiscussion
+  @Environment(\.interfaceLanguage) private var language
+  @State private var source: SourceReference?
+  @State private var showReplies = false
+  @State private var visibleReplies = Set<String>()
+  private var record: ServiceRecord { session.context.record }
+  private var latest: String? { store.recordReplyIndex[record.id]?.latestMessageID }
+
+  private var referenceBar: some View {
+    HStack(spacing: 8) {
+      Button {
+        var ref = record.attachmentReference
+        ref.purpose = "reference"
+        source = ref
+      } label: {
+        HStack(spacing: 10) {
+          Image(systemName: "quote.bubble")
+          Text(record.text.isEmpty ? record.kind.capitalized : record.text)
+            .font(.subheadline).lineLimit(2).multilineTextAlignment(.leading)
+            .frame(maxWidth: .infinity, alignment: .leading)
+          Image(systemName: "chevron.right").font(.caption)
+        }.padding(.horizontal, 12).frame(minHeight: 48)
+          .background(liveGreen.opacity(0.08), in: RoundedRectangle(cornerRadius: 12))
+      }.buttonStyle(.plain).foregroundStyle(liveGreen).accessibilityIdentifier("discussion-source")
+      Button { showReplies = true } label: {
+        Image(systemName: "clock.arrow.circlepath").frame(width: 44, height: 44).contentShape(Rectangle())
+      }.accessibilityLabel("Other saved replies").accessibilityIdentifier("discussion-replies")
+    }.padding(.horizontal, 16).padding(.vertical, 6)
+  }
+
+  private var composer: some View {
+    HStack(alignment: .bottom, spacing: 6) {
+      Button {
+        session.perform(.insight(language.text(.iosInsight)), store: store)
+      } label: {
+        Image(systemName: "sparkles").font(.title3).frame(width: 44, height: 44)
+      }.accessibilityLabel(language.text(.iosInsight)).disabled(session.busy || session.unconfirmed)
+      TextField("Write a message", text: $session.draft, axis: .vertical)
+        .lineLimit(1...6).padding(.horizontal, 14).padding(.vertical, 11)
+        .background(chatInputSurface, in: RoundedRectangle(cornerRadius: 21))
+        .accessibilityIdentifier("discussion-draft")
+      Button {
+        session.perform(.send, store: store)
+      } label: {
+        Image(systemName: "arrow.up.circle.fill").font(.title).frame(width: 44, height: 44)
+      }.accessibilityLabel("Send").disabled(session.binding == nil || session.busy || session.unconfirmed ||
+        session.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+    }.padding(.horizontal, 10).padding(.vertical, 8).background(conversationCanvas)
+  }
+
+  @ViewBuilder private func turn(_ message: ServiceMessage) -> some View {
+    if message.role == "assistant" {
+      VStack(alignment: .leading, spacing: 6) {
+        Text(store.messageAuthor(message)).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+        AssistantMarkdown(text: message.text, sources: message.inlineCitationSources,
+          usesSystemAppearance: true, onSource: { source = $0 })
+        SourcePreviewButton(sources: message.replySourceList) { source = $0 }
+      }.onScrollVisibilityChange(threshold: 0.2) { visible in
+        if visible { visibleReplies.insert(message.id); markRead() }
+        else { visibleReplies.remove(message.id) }
+      }
+    } else {
+      Text(message.text).textSelection(.enabled).padding(12)
+        .background(liveGreen.opacity(0.12), in: RoundedRectangle(cornerRadius: 16))
+        .frame(maxWidth: .infinity, alignment: .trailing)
+    }
+  }
+
+  private func markRead() {
+    guard let latest, visibleReplies.contains(latest), session.visible else { return }
+    Task { await store.markRecordReplyRead(messageID: latest, context: session.context) }
+  }
+
+  var body: some View {
+    VStack(spacing: 0) {
+      referenceBar
+      ScrollView {
+        LazyVStack(alignment: .leading, spacing: 16) {
+          if session.cursor != nil {
+            Button("Earlier messages") { Task { await session.earlier(store: store) } }
+          }
+          ForEach(session.messages) { message in turn(message) }
+          ForEach(session.runs.reversed(), id: \.id) { run in
+            if let id = run.id, let requests = run.toolRequests, !requests.isEmpty {
+              ChatRunToolCards(activity: ChatRunActivity(id: id, requests: requests), store: store)
+            }
+          }
+          if session.busy {
+            if let partial = session.activeRun?.partialText, !partial.isEmpty {
+              Text(partial).textSelection(.enabled)
+            } else if session.activeRun?.status != "awaiting_approval",
+                      session.activeRun != nil || session.requestingAI || session.binding == nil {
+              HStack(spacing: 9) {
+                ProgressView().controlSize(.small)
+                Text(session.activeRun != nil || session.requestingAI ? "Tormie is working…" : "Loading…")
+              }.font(.footnote).foregroundStyle(.secondary)
+            }
+          } else if session.unconfirmed {
+            Text("Delivery unconfirmed. Your draft is safe.").font(.footnote)
+            Button("Check and retry") { session.perform(.retry, store: store) }
+          } else if let problem = session.problem {
+            Text(problem).font(.footnote).foregroundStyle(.secondary)
+            Button("Refresh") { session.perform(.refresh, store: store) }
+          } else if let issue = session.runs.first?.error?.message {
+            Text(issue).font(.footnote).foregroundStyle(.secondary)
+          }
+        }.padding(18).frame(maxWidth: .infinity, alignment: .leading)
+      }.defaultScrollAnchor(.bottom)
+        .defaultScrollAnchor(.top, for: .alignment)
+        .scrollDismissesKeyboard(.interactively)
+      composer
+    }.accessibilityElement(children: .contain).accessibilityIdentifier("note-discussion")
+      .onAppear {
+        session.visible = true
+        session.perform(.open, store: store)
+      }
+      .onChange(of: latest) { _, _ in markRead() }
+      .onDisappear {
+        session.visible = false
+        store.releaseDiscussion(session)
+      }
+      .sheet(isPresented: $showReplies) { RecordRepliesSheet(store: store, context: session.context) }
+      .sheet(isPresented: Binding(get: { source != nil }, set: { if !$0 { source = nil } })) {
+        if let source, store.currentDiscussion(session) {
+          NavigationStack {
+            LiveSourceSheet(store: store, source: source, referencedAssets: source.assets ?? store.referenceAssets(for: source))
+          }
+        }
+      }
   }
 }

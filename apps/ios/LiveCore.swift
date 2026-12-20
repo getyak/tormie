@@ -23,7 +23,6 @@ enum NoteCopyLength {
 enum VoiceDeliveryStage { case uploading, transcribing, sending
   var label: String { switch self { case .uploading: "Uploading…"; case .transcribing: "Transcribing…"; case .sending: "Sending…" } }
 }
-struct VoiceDeliveryActivity { let id: UUID; let stage: VoiceDeliveryStage }
 
 // A cache and its outbox belong to both the server origin and canonical user UUID.
 struct WorkspaceIdentity: Codable, Equatable, Sendable {
@@ -256,6 +255,8 @@ struct QueuedCapture: Codable, Equatable, Identifiable, Sendable {
   // Permission belongs to this capture, never the default at delivery time.
   // Older queues and recovered originals without a choice remain opt-out.
   var askFeedback: Bool? = nil
+  // Set only when a new Notes recording enters the outbox.
+  var reviewVoiceNote: Bool? = nil
   var captureContext: RecordCaptureContext? = nil
   // Old queue entries have no route and keep using the original Records API.
   var route: CaptureRoute? = nil
@@ -275,6 +276,53 @@ struct QueuedCapture: Codable, Equatable, Identifiable, Sendable {
   }
   func canUndo(at now: Date) -> Bool { localMedia != nil && notBefore.map { $0 != .distantFuture && now < $0 } == true }
 }
+struct MediaSubmission: Equatable {
+  let url: URL
+  let owner: WorkspaceIdentity
+  let mime, createdAt, timezone: String
+  let text: Data
+  let transcriptProvider: String?
+  let recordingID, videoDiaryID: UUID?
+  let transcribe: Bool?
+  let duration, undoWindow: Double?
+  let recoveredCapture: QueuedCapture?
+  let recoveredBody: Data?
+}
+
+// One owner per generation. A duplicate cannot observe success from an
+// optimistic row, and a different payload cannot borrow an in-flight receipt.
+@MainActor final class MediaReceipts {
+  private final class Receipt {
+    let request: MediaSubmission
+    var waiters: [CheckedContinuation<Bool, Never>] = []
+    init(_ request: MediaSubmission) { self.request = request }
+    func finish(_ saved: Bool) {
+      for waiter in waiters { waiter.resume(returning: saved) }
+      waiters.removeAll()
+    }
+  }
+  private var active: [UUID: Receipt] = [:]
+
+  func submit(id: UUID, request: MediaSubmission, commit: () async -> Bool) async -> Bool {
+    if let current = active[id] {
+      guard current.request == request else { return false }
+      return await withCheckedContinuation { current.waiters.append($0) }
+    }
+    let receipt = Receipt(request)
+    active[id] = receipt
+    // Keep cancellation and the ordering of network handoff with the first caller.
+    let saved = await commit()
+    guard active[id] === receipt else { return false }
+    active[id] = nil
+    receipt.finish(saved)
+    return saved
+  }
+  func retire() {
+    for receipt in active.values { receipt.finish(false) }
+    active.removeAll()
+  }
+}
+
 struct CaptureOutbox: Codable, Sendable {
   var items: [QueuedCapture] = []
   mutating func enqueue(_ item: QueuedCapture) {
@@ -441,6 +489,7 @@ struct NoteResearchScope: Codable, Hashable, Sendable {
   let tag: String?
   let capturedFrom: String?
   let kind: String?
+  var capturedBefore: String? = nil
 
   func researchText(verbatim: Bool) -> String { verbatim ? q : question }
 
@@ -456,6 +505,7 @@ struct NoteResearchScope: Codable, Hashable, Sendable {
     var value = ["q": q, "sort": "newest", "match": "literal"]
     value["tag"] = tag
     value["captured_from"] = capturedFrom
+    value["captured_before"] = capturedBefore
     value["kind"] = kind
     return value
   }
@@ -505,6 +555,9 @@ struct CachedWorkspace: Codable, Sendable {
   var noteResearchSession: NoteResearchSession? = nil
   var recordTrashSyncBarriers: [String: Int]? = nil
   var syncCursor = "0"
+  // Rotated by the disk writer on every full commit. An old autosave can
+  // never resurrect a draft consumed by a later outbox commit.
+  var writingEpoch: UUID? = nil
 }
 struct WorkspaceCache: Sendable {
   private struct MessageOnlyOutbox: Codable {
@@ -524,11 +577,40 @@ struct WorkspaceCache: Sendable {
     root: URL = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)
       .first!.appendingPathComponent("Tormie-Accounts")
   ) { self.root = root }
+  private struct WritingCheckpoint: Codable {
+    let owner: WorkspaceIdentity
+    let epoch: UUID
+    let draft: RecordWritingDraft?
+  }
+  func writingURL(_ owner: WorkspaceIdentity) -> URL {
+    root.appendingPathComponent(owner.storageKey + ".writing")
+  }
+  func saveWriting(_ draft: RecordWritingDraft?, owner: WorkspaceIdentity, epoch: UUID) throws {
+    let checkpoint = WritingCheckpoint(owner: owner, epoch: epoch, draft: draft)
+    try writeProtected(JSONEncoder().encode(checkpoint), to: writingURL(owner))
+  }
+  private func readIfPresent(_ url: URL) throws -> Data? {
+    // fileExists also returns false for inaccessible paths. Only genuine
+    // absence may initialize an empty workspace.
+    do { return try Data(contentsOf: url) }
+    catch CocoaError.fileReadNoSuchFile { return nil }
+  }
   func load(identity: WorkspaceIdentity) throws -> CachedWorkspace? {
     let url = root.appendingPathComponent(identity.storageKey + ".json")
-    guard FileManager.default.fileExists(atPath: url.path) else { return nil }
-    var value = try JSONDecoder().decode(CachedWorkspace.self, from: Data(contentsOf: url))
-    guard value.identity == identity else { throw WorkspaceError.storage }
+    let checkpoint = try readIfPresent(writingURL(identity))
+    guard let bytes = try readIfPresent(url) else {
+      guard checkpoint == nil, try messageOnlyIntents(identity).isEmpty else { throw WorkspaceError.storage }
+      return nil
+    }
+    var value = try JSONDecoder().decode(CachedWorkspace.self, from: bytes)
+    guard value.identity == identity, Set(value.records.map(\.id)).count == value.records.count else {
+      throw WorkspaceError.storage
+    }
+    if let checkpoint {
+      let saved = try JSONDecoder().decode(WritingCheckpoint.self, from: checkpoint)
+      guard saved.owner == identity, value.writingEpoch != nil else { throw WorkspaceError.storage }
+      if saved.epoch == value.writingEpoch { value.writingDraft = saved.draft }
+    }
     let intents = try messageOnlyIntents(identity)
     if !intents.isEmpty {
       func restore(_ message: QueuedMessage) -> QueuedMessage {
@@ -563,7 +645,7 @@ struct WorkspaceCache: Sendable {
     }
     return value
   }
-  func save(_ value: CachedWorkspace) throws {
+  @discardableResult func save(_ value: CachedWorkspace) throws -> UUID {
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
     var values = URLResourceValues()
     values.isExcludedFromBackup = true
@@ -585,6 +667,8 @@ struct WorkspaceCache: Sendable {
     let staged = previous.merging(intents, uniquingKeysWith: { _, current in current })
     if staged != previous { try saveMessageOnlyIntents(staged, owner: owner) }
     var legacy = value
+    let epoch = UUID()
+    legacy.writingEpoch = epoch
     if !intents.isEmpty {
       func placeholder(_ message: QueuedMessage) -> QueuedMessage {
         guard message.messageOnlyText != nil else { return message }
@@ -598,15 +682,19 @@ struct WorkspaceCache: Sendable {
       legacy.messageDrafts = value.messageDrafts?.map(placeholder)
     }
     try writeProtected(JSONEncoder().encode(legacy), to: root.appendingPathComponent(owner.storageKey + ".json"))
+    // Cleanup is optional. The new epoch invalidates the previous checkpoint
+    // at the very same atomic replace that publishes the queue and cursor.
+    try? FileManager.default.removeItem(at: writingURL(owner))
     if staged != intents { try? saveMessageOnlyIntents(intents, owner: owner) }
+    return epoch
   }
   private func messageOnlyURL(_ owner: WorkspaceIdentity) -> URL {
     root.appendingPathComponent("chat-drafts").appendingPathComponent(owner.storageKey).appendingPathComponent("message-only.json")
   }
   private func messageOnlyIntents(_ owner: WorkspaceIdentity) throws -> [UUID: MessageOnlyOutbox.Intent] {
     let url = messageOnlyURL(owner)
-    guard FileManager.default.fileExists(atPath: url.path) else { return [:] }
-    let value = try JSONDecoder().decode(MessageOnlyOutbox.self, from: Data(contentsOf: url))
+    guard let bytes = try readIfPresent(url) else { return [:] }
+    let value = try JSONDecoder().decode(MessageOnlyOutbox.self, from: bytes)
     guard value.owner == owner else { throw WorkspaceError.storage }
     return value.intents
   }
@@ -621,11 +709,10 @@ struct WorkspaceCache: Sendable {
   }
   func eraseMessageOnly(_ owner: WorkspaceIdentity) throws { try saveMessageOnlyIntents([:], owner: owner) }
   private func writeProtected(_ data: Data, to url: URL) throws {
-    try data.write(to: url, options: .atomic)
     #if os(iOS)
-      try FileManager.default.setAttributes(
-        [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication],
-        ofItemAtPath: url.path)
+    try data.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+    #else
+    try data.write(to: url, options: .atomic)
     #endif
   }
 }
@@ -879,21 +966,72 @@ actor WorkspaceDisk {
   init(cache: WorkspaceCache = WorkspaceCache()) {
     self.cache = cache; chatDraftRoot = cache.root.appendingPathComponent("chat-drafts")
   }
-  private var revisions: [String: Int] = [:]
+  private struct Commit {
+    var revision = -1
+    var epoch: UUID?
+    var draftRevision = -1
+    var draft: RecordWritingDraft?
+  }
+  private var commits: [String: Commit] = [:]
   private var erased: Set<String> = []
+  private var unreadable: Set<String> = []
+
   func erase(identity: WorkspaceIdentity) throws {
-    erased.insert(identity.storageKey)
-    let file=cache.root.appendingPathComponent(identity.storageKey + ".json")
-    if FileManager.default.fileExists(atPath:file.path) { try FileManager.default.removeItem(at:file) }
+    let key = identity.storageKey
+    erased.insert(key)
+    commits[key] = nil
+    var failed = false
+    for file in [cache.root.appendingPathComponent(key + ".json"), cache.writingURL(identity)] {
+      do { try FileManager.default.removeItem(at: file) }
+      catch CocoaError.fileNoSuchFile { }
+      catch { failed = true }
+    }
     try cache.eraseMessageOnly(identity)
+    if failed { throw WorkspaceError.storage }
   }
   func load(identity: WorkspaceIdentity) throws -> CachedWorkspace? {
-    try cache.load(identity: identity)
+    let key = identity.storageKey
+    guard !erased.contains(key) else { return nil }
+    do {
+      let value = try cache.load(identity: identity)
+      unreadable.remove(key)
+      commits[key, default: Commit()].epoch = value?.writingEpoch
+      return value
+    } catch {
+      unreadable.insert(key)
+      throw error
+    }
+  }
+  func saveWriting(_ value: CachedWorkspace, revision: Int) throws {
+    let key = value.identity.storageKey
+    guard !erased.contains(key), !unreadable.contains(key) else { throw WorkspaceError.storage }
+    var current = commits[key] ?? Commit()
+    guard revision > max(current.revision, current.draftRevision) else { return }
+    // A first write (including upgrade from a legacy file) establishes a
+    // durable base. Subsequent keystrokes only replace the small checkpoint.
+    guard let epoch = current.epoch else {
+      try save(value, revision: revision)
+      return
+    }
+    try cache.saveWriting(value.writingDraft, owner: value.identity, epoch: epoch)
+    current.draftRevision = revision
+    current.draft = value.writingDraft
+    commits[key] = current
   }
   func save(_ value: CachedWorkspace, revision: Int) throws {
-    guard !erased.contains(value.identity.storageKey), revision > (revisions[value.identity.storageKey] ?? -1) else { return }
-    try cache.save(value)
-    revisions[value.identity.storageKey] = revision
+    let key = value.identity.storageKey
+    guard !erased.contains(key) else { return }
+    guard !unreadable.contains(key) else { throw WorkspaceError.storage }
+    var current = commits[key] ?? Commit()
+    guard revision > current.revision else { return }
+    // A partial write must never suppress an older, still outstanding full
+    // commit. Preserve the newer draft while accepting the queue changes.
+    var snapshot = value
+    if current.draftRevision > revision { snapshot.writingDraft = current.draft }
+    current.epoch = try cache.save(snapshot)
+    current.revision = revision
+    if revision >= current.draftRevision { current.draft = nil; current.draftRevision = -1 }
+    commits[key] = current
   }
 }
 

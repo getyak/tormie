@@ -83,7 +83,7 @@ import Foundation
   heldDock.restore()
   check(!heldDock.collapsed, "Finishing recording restores normal dock behavior")
   check(RecordSwipeDirection.prioritizesRow(x: 120, y: 10, revealed: false),
-    "A deliberate rightward swipe opens the native leading Reference action")
+    "A deliberate rightward swipe opens the native leading Insight action")
   check(!RecordSwipeDirection.prioritizesRow(x: -120, y: 10, revealed: false),
     "A closed card releases leftward motion to conversation paging")
   check(RecordSwipeDirection.prioritizesRow(x: 120, y: 10, revealed: true),
@@ -107,7 +107,7 @@ import Foundation
     "A native close resamples the next touch rather than retaining reveal priority")
   check(RecordSwipeDirection.prioritizesRow(x: -120, y: 10, revealed: false, rightToLeft: true)
       && !RecordSwipeDirection.prioritizesRow(x: 120, y: 10, revealed: false, rightToLeft: true),
-    "RTL mirrors native leading Reference instead of keeping a contradictory physical direction")
+    "RTL mirrors native leading Insight instead of keeping a contradictory physical direction")
   check(RecordSwipeDirection.prioritizesRow(x: -120, y: 10, revealed: true, rightToLeft: true)
       && RecordSwipeDirection.prioritizesRow(x: 120, y: 10, revealed: true, rightToLeft: true),
     "An RTL revealed action retains both closing and continuing horizontal motion")

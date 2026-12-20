@@ -50,6 +50,11 @@ import Observation
       }
     }
   }
+  private var retainedNotice: String {
+    capture.savedURL != nil
+      ? "Recording kept on this device. Tap Saved recording to review it."
+      : "Check Voice in the + menu for saved recordings."
+  }
   func finish(_ store: WorkspaceStore) {
     guard active, !finishing else { return }
     // Invalidate permission/start as well as its task; finish() alone cannot
@@ -58,18 +63,19 @@ import Observation
       token.beginFinish(recordingID: draft.id, owner: draft.identity) else { interrupt(); return }
     finishing = true
     startTask?.cancel(); resetGesture()
-    capture.stop()
-    guard capture.selectedID == draft.id, let original = capture.savedURL else {
-      interrupt(); notice = "Recording kept on this device. Open Voice in + to review it."; return
-    }
     let transcribe = store.shouldTranscribeNewVoice
     finishTask = Task {
+      let final = await capture.finish()
+      guard handoff === token, !Task.isCancelled else { return }
+      guard capture.selectedID == draft.id, let original = capture.savedURL else {
+        interrupt(); notice = retainedNotice; return
+      }
       let admission = await FinishedVoiceRecording.inspect(original)
       guard handoff === token, !Task.isCancelled, store.identity == draft.identity else { return }
       let result: ChatVoiceFinishResult
       switch admission {
       case let .ready(duration, text):
-        let transcript = text.map { ChatTranscript(text: $0, provider: FinishedVoiceRecording.transcriptProvider) }
+        let transcript = (final ?? text).map { ChatTranscript(text: $0, provider: final == nil ? FinishedVoiceRecording.transcriptProvider : "doubao") }
         result = await store.finishChatVoice(token, original: original, draft: draft,
           duration: duration, transcribe: transcribe && transcript == nil, transcript: transcript)
       case .noWords:
@@ -85,7 +91,7 @@ import Observation
       switch result {
       case .sent: notice = nil; sentRevision &+= 1
       case .attached: notice = "Recording attached. Send when you’re ready."
-      case .retained: notice = "Recording kept on this device. Open Voice in + to review it."
+      case .retained: notice = retainedNotice
       }
     }
   }

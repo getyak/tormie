@@ -20,10 +20,27 @@ import Foundation
     let changedGeneration = WatchBinding(id: UUID(), account: account, generation: UUID(), liveTextAllowed: true)
     rejects { _ = try gate.accept(WatchRequest(kind: .audio, binding: binding, captureID: capture.id, attempt: attempt, sequence: 2, pcm: Data([0, 0])), current: changedGeneration) }
     check(try gate.accept(WatchRequest(kind: .audio, binding: binding, captureID: capture.id, attempt: attempt, sequence: 2, pcm: Data([0, 0])), current: binding) == Data([0, 0]))
+    var saved = capture
+    saved.phase = .onWatch; saved.bytes = 1024; saved.sha256 = String(repeating: "a", count: 64); saved.duration = 0.2
+    func finish(_ saved: WatchCaptureManifest, sequence: Int = 2) -> WatchCaptureManifest? {
+      gate.completed(.init(kind: .endText, binding: binding, captureID: capture.id, attempt: attempt,
+        sequence: sequence, capture: saved), current: binding)
+    }
+    check(finish(saved) == saved)
+    check(finish(saved, sequence: 1) == nil)
+    saved.duration = 20; check(finish(saved) == nil)
+    saved.duration = 0.2; saved.wasRecovered = true; check(finish(saved) == nil)
     var noConsent = binding; noConsent.liveTextAllowed = false
     rejects { _ = try WatchRelayGate(capture: capture, attempt: attempt, current: noConsent) }
     var recovered = capture; recovered.wasRecovered = true
     rejects { _ = try WatchRelayGate(capture: recovered, attempt: attempt, current: binding) }
+    var correction = WatchRequest(kind: .correctText, binding: binding, captureID: capture.id)
+    rejects { try correction.validate() }
+    correction.correction = "Corrected words"; correction.expectedVersion = 1
+    try correction.validate()
+    check(try WatchWire.decode(WatchRequest.self, data: WatchWire.encode(correction)).correction == "Corrected words")
+    correction.correction = String(repeating: "a", count: WatchWire.maximumTextBytes)
+    rejects { try correction.validate() }
     let hello = WatchRequest(kind: .hello)
     try hello.validate(); check(try WatchWire.decode(WatchRequest.self, data: WatchWire.encode(hello)).kind == .hello)
     let pointer = WatchReminderPointer(id: UUID(), accountKey: account.key, generation: binding.generation)

@@ -156,6 +156,14 @@ import Foundation
     check(spokenMeta["text_layer"] as? String == "derived_transcript")
     check((spokenMeta["transcript"] as? [String: Any])?["original_asset_id"] as? String == uploadedID)
     check((spokenMeta["transcript"] as? [String: Any])?["provider"] as? String == "apple-on-device")
+    var watch = try journal.stage(context: restored, text: "Full take", channel: "watch", files: [audio],
+      voice: .init(duration: 8, onDeviceText: "Full take", transcribe: false, streamFinal: true))
+    watch.uploadedAssets[watch.files[0].id] = spoken.uploadedAssets[spoken.files[0].id]
+    let watchBody = try JSONSerialization.jsonObject(with: watch.recordBody()) as! [String: Any]
+    let watchMeta = watchBody["meta"] as! [String: Any]
+    check(watchMeta["source"] as? String == "watchos" && watchMeta["text_layer"] as? String == "derived_transcript")
+    check((watchMeta["transcript"] as? [String: Any])?["provider"] as? String == "doubao")
+    check(watch.voice?.withoutAutomaticTranscription.streamFinal == true && watch.voice?.transcribe == false)
     spoken.voice?.reviewed = true
     let reviewedBody = try JSONSerialization.jsonObject(with: spoken.recordBody()) as! [String: Any]
     let reviewedMeta = reviewedBody["meta"] as! [String: Any]

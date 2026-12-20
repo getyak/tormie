@@ -53,6 +53,7 @@ struct AgentSpaceRuntime: Decodable, Sendable {
  var skillsMode:String
  var externalTools:Bool
  var scheduledTasks:Bool?
+ var scheduleRules:Bool?=nil
  var location:String?=nil
  var editableFields:[String]?=nil
  var lastSeenAt:String?=nil
@@ -83,6 +84,17 @@ protocol AgentSpacePersistence:Actor {
  func save(owner:WorkspaceIdentity,draft:AgentSpaceDocument,baseline:AgentSpaceDocument,revision:Int,agentID:String,session:UUID?)async throws
 }
 actor AgentSpaceDisk:AgentSpacePersistence {
+ static let shared = AgentSpaceDisk()
+ private var erased = Set<String>()
+ func erase(owner: WorkspaceIdentity) throws {
+  erased.insert(owner.storageKey)
+  guard FileManager.default.fileExists(atPath: root.path) else { return }
+  let prefix = owner.storageKey + "-"
+  for file in try FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)
+    where file.lastPathComponent.hasPrefix(prefix) && file.pathExtension == "json" {
+   try FileManager.default.removeItem(at: file)
+  }
+ }
  private let root:URL
  private var revisions:[String:Int]=[:]
  private var sessions:[String:UUID]=[:]
@@ -97,6 +109,7 @@ actor AgentSpaceDisk:AgentSpacePersistence {
   return value
  }
  func save(owner:WorkspaceIdentity,draft:AgentSpaceDocument,baseline:AgentSpaceDocument,revision:Int,agentID:String="tormie",session:UUID?=nil)throws {
+  guard !erased.contains(owner.storageKey) else {throw WorkspaceError.storage}
   let key=cacheKey(owner,agentID)
   if let current=sessions[key],current != session {return}
   guard revision >= (revisions[key] ?? -1)else{return}
@@ -130,6 +143,7 @@ struct AgentTaskDraft: Codable, Equatable, Identifiable, Sendable {
  var weekdays=[1,2,3,4,5,6,7]
  var enabled=false
  var expectedVersion=0
+ var rrule:String?=nil
 }
 struct AgentTaskOccurrence: Decodable, Identifiable, Sendable {
  var slot:String
@@ -142,18 +156,28 @@ struct AgentSpaceTask: Decodable, Identifiable, Sendable {
  var title:String
  var prompt:String
  var timezone:String
- var hour:Int
- var minute:Int
- var weekdays:[Int]
+ var hour:Int?
+ var minute:Int?
+ var weekdays:[Int]?
+ var rrule:String?=nil
+ var ended:Bool?=nil
+ var pendingReview:Bool?=nil
+ var scheduledAt:String?=nil
+ var trigger:String?=nil
  var enabled:Bool
  var version:Int
  var agentID:String?
  var nextRunAt:String?
  var lastRun:AgentTaskOccurrence?
- enum CodingKeys:String,CodingKey {case id,title,prompt,timezone,hour,minute,weekdays,enabled,version,nextRunAt,lastRun;case agentID="agentId"}
- var draft:AgentTaskDraft {AgentTaskDraft(id:id,title:title,prompt:prompt,agentID:agentID ?? "tormie",timezone:timezone,hour:hour,minute:minute,weekdays:weekdays,enabled:enabled,expectedVersion:version)}
+ enum CodingKeys:String,CodingKey {case id,title,prompt,timezone,hour,minute,weekdays,enabled,version,nextRunAt,lastRun,rrule,ended,pendingReview,scheduledAt,trigger;case agentID="agentId"}
+ var draft:AgentTaskDraft {AgentTaskDraft(id:id,title:title,prompt:prompt,agentID:agentID ?? "tormie",timezone:timezone,hour:hour ?? 9,minute:minute ?? 0,weekdays:weekdays ?? [],enabled:enabled,expectedVersion:version,rrule:rrule)}
 }
-struct AgentTasksResponse:Decodable,Sendable {var tasks:[AgentSpaceTask]}
+struct AgentTasksResponse:Decodable,Sendable {
+ var tasks:[AgentSpaceTask]
+ var schedules:[AgentSpaceTask]?=nil
+ var paused:Bool?=nil
+ var all:[AgentSpaceTask] {tasks + (schedules ?? [])}
+}
 struct AgentTaskResponse:Decodable,Sendable {var task:AgentSpaceTask}
 struct AgentTaskHistory:Decodable,Sendable {var history:[AgentTaskOccurrence]}
 
@@ -173,7 +197,12 @@ extension ServiceClient {
   let body=try AgentSpaceWire.body(value)
   return try await request(agentRoute(agentID,"space"),method:"PUT",body:body,idempotency:AgentSpaceWire.key(body))
  }
- func agentTasks(agentID:String="tormie")async throws->[AgentSpaceTask] {let value:AgentTasksResponse=try await request(agentRoute(agentID,"tasks"));return value.tasks}
+ func agentTaskList(agentID:String="tormie")async throws->AgentTasksResponse {try await request(agentRoute(agentID,"tasks"))}
+ func agentTasks(agentID:String="tormie")async throws->[AgentSpaceTask] {try await agentTaskList(agentID:agentID).all}
+ func removeAgentTask(_ id:String,agentID:String)async throws {
+  struct Receipt:Decodable {let ok:Bool}
+  let _:Receipt=try await request(agentRoute(agentID,"tasks/"+id),method:"DELETE",idempotency:"delete-task-"+id)
+ }
  func saveAgentTask(_ value:AgentTaskDraft)async throws->AgentSpaceTask {
   let encoder=JSONEncoder();encoder.keyEncodingStrategy = .convertToSnakeCase;encoder.outputFormatting = [.sortedKeys]
   let body=try encoder.encode(value)
@@ -182,8 +211,9 @@ extension ServiceClient {
   return response.task
  }
  func agentTaskHistory(_ id:String,agentID:String="tormie")async throws->[AgentTaskOccurrence] {let response:AgentTaskHistory=try await request(agentRoute(agentID,"tasks/"+id+"/runs"));return response.history}
- func runAgentTask(_ id:String,key:String,agentID:String="tormie")async throws->ServiceRun {
-  let response:RunResponse=try await request(agentRoute(agentID,"tasks/"+id+"/run"),method:"POST",body:Data("{}".utf8),idempotency:key)
+ func runAgentTask(_ id:String,key:String,agentID:String="tormie",expectedVersion:Int?=nil)async throws->ServiceRun {
+  let data=try JSONEncoder().encode(expectedVersion.map{["expected_version":$0]} ?? [:])
+  let response:RunResponse=try await request(agentRoute(agentID,"tasks/"+id+"/run"),method:"POST",body:data,idempotency:key)
   return response.run
  }
  func cancelAgentTaskRun(_ id:String)async throws {let _:RunResponse=try await request("runs/"+id+"/cancel",method:"POST",body:Data("{}".utf8))}
@@ -239,5 +269,47 @@ extension ServiceClient {
   let body=try JSONSerialization.data(withJSONObject:object,options:[.sortedKeys])
   let result:AgentNoteAccess=try await request("agents/"+agentID+"/card-tools",method:"PATCH",body:body,idempotency:key+":"+AgentSpaceWire.key(body))
   return result.grant
+ }
+}
+
+// Keep an unfamiliar recurrence intact when editing the prompt or start date.
+enum TaskRule {
+ static let once="RRULE:FREQ=DAILY;COUNT=1"
+ static let choices=[once,"RRULE:FREQ=HOURLY","RRULE:FREQ=DAILY","RRULE:FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR","RRULE:FREQ=WEEKLY","RRULE:FREQ=MONTHLY"]
+ static func suffix(_ rule:String)->String {String(rule.split(whereSeparator:\.isNewline).dropFirst().first ?? "")}
+ static func cadence(_ rule:String)->String {
+  let raw=rule.hasPrefix("RRULE:") ? rule:suffix(rule)
+  if let index=choices.firstIndex(of:raw){return ["Once","Hourly","Daily","Weekdays","Weekly","Monthly"][index]}
+  let fields=raw.dropFirst(6).split(separator:";").map{$0.split(separator:"=")}
+  if fields.contains(where:{$0==["COUNT","1"]}){return "Once"}
+  if fields.count==2,let freq=fields.first(where:{$0.first=="FREQ"})?.last,
+    let unit=["MINUTELY":"minutes","HOURLY":"hours","DAILY":"days","WEEKLY":"weeks","MONTHLY":"months"][String(freq)],
+    let count=fields.first(where:{$0.first=="INTERVAL"})?.last {return "Every \(count) \(unit)"}
+  return "Custom schedule"
+ }
+ static func formatter(_ zone:String)->DateFormatter {
+  let f=DateFormatter()
+  f.locale=Locale(identifier:"en_US_POSIX")
+  f.calendar=Calendar(identifier:.gregorian)
+  f.timeZone=TimeZone(identifier:zone) ?? .current
+  f.dateFormat="yyyyMMdd'T'HHmmss"
+  return f
+ }
+ static func start(_ rule:String,zone:String)->Date? {
+  guard let wall=rule.split(whereSeparator:\.isNewline).first?.split(separator:":").last else{return nil}
+  return formatter(zone).date(from:String(wall.prefix(15)))
+ }
+ static func make(_ date:Date,zone:String,repeatRule:String=once)->String {
+  let wall=formatter(zone).string(from:date)
+  let start=zone=="UTC" || zone=="GMT" ? "DTSTART:"+wall+"Z":"DTSTART;TZID="+zone+":"+wall
+  return start+"\n"+repeatRule
+ }
+}
+extension AgentSpaceTask {
+ var statusLabel:String {ended==true ? "Ended":pendingReview==true ? "Needs review":enabled ? "Enabled":"Paused"}
+ var card:ChatScheduleCard? {
+  guard let rrule else{return nil}
+  return ChatScheduleCard(id:id,title:title,timezone:timezone,rrule:rrule,version:version,
+    state:ended==true ? "ended":enabled ? "active":pendingReview==true ? "draft":"paused",scheduledAt:nextRunAt ?? scheduledAt)
  }
 }

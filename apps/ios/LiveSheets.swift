@@ -714,7 +714,7 @@ struct LiveVoiceSheet: View {
     defer { saving = false }
     if await store.queueMediaCapture(url, owner: draft.identity, mime: "audio/mp4", id: draft.id, createdAt: draft.createdAt,
       timezone: draft.timezone, text: draft.reviewedTranscript ?? "",
-      transcriptProvider: draft.reviewedTranscript.map { _ in draft.manuallyEdited == true ? "user-edited" : FinishedVoiceRecording.transcriptProvider },
+      transcriptProvider: draft.reviewedTranscript.map { _ in draft.manuallyEdited == true ? "user-edited" : draft.streamFinal == true ? "doubao" : FinishedVoiceRecording.transcriptProvider },
       recordingID: draft.id, transcribe: draft.reviewedTranscript == nil ? transcribe : false, duration: capture.duration,
       recoveredCapture: draft.pendingCapture) { dismiss() }
     else { error = "The original is still here. Try saving it again." }
@@ -1475,6 +1475,15 @@ struct LiveRecordEditor: View {
 
   @ViewBuilder private var attachmentRail: some View {
     if let owner, isCurrent, !attachments.isEmpty || !addedMedia.isEmpty {
+      if let audio = attachments.first(where: { $0.mimeType?.hasPrefix("audio/") == true }) {
+        if base.version == 0, let media = store.pending.first(where: { $0.localRecord.id == base.id })?.localMedia {
+          LocalVoicePlayer(store: store, media: media).padding(.horizontal, 20)
+        } else {
+          ChatAudioPlayer(client: store.client, asset: audio, owner: owner,
+            durationHint: base.meta?.audioDurationSeconds, style: .note).padding(.horizontal, 20)
+        }
+      }
+      if attachments.count > 1 || !base.hasOriginalAudio || !addedMedia.isEmpty {
       RecordAttachmentRail {
         ForEach(Array(photos.enumerated()), id: \.element.id) { index, photo in
           LiveImagePreview(client: store.client, identity: owner, asset: photo, height: 60,
@@ -1486,7 +1495,7 @@ struct LiveRecordEditor: View {
                 .disabled(saving || importing)
             }
         }
-        ForEach(attachments.filter { !$0.isImage }) { asset in
+        ForEach(attachments.filter { !$0.isImage && $0.id != attachments.first(where: { $0.mimeType?.hasPrefix("audio/") == true })?.id }) { asset in
           RecordAttachmentName(filename: asset.filename ?? "Original attachment",
             kind: asset.mimeType?.hasPrefix("video/") == true ? "video" : "file")
         }
@@ -1505,6 +1514,7 @@ struct LiveRecordEditor: View {
             }.disabled(saving || importing)
           }
         }
+      }
       }
     }
   }
@@ -1693,6 +1703,15 @@ struct LiveRecordEditor: View {
             }
           }
         }
+        .onChange(of: store.records.first(where: { $0.id == base.id })?.version, initial: true) {
+          guard isCurrent, !saving, !changed, !importing, base.version > 0, base.text.isEmpty,
+            base.meta?.transcript == nil, editorControl.view?.markedTextRange == nil,
+            let next = store.records.first(where: { $0.id == base.id }), next.version == base.version + 1,
+            next.bodyIsDerivedTranscript, next.meta?.transcript?.edited != true,
+            let assetID = next.meta?.transcript?.originalAssetID, attachments.contains(where: { $0.id == assetID })
+          else { return }
+          base = next; draft = next.text
+        }
         .onChange(of: Data(draft.utf8)) { requestID = UUID() }
         .onChange(of: removedPhotos) { requestID = UUID() }
         .onChange(of: addedMedia) { requestID = UUID() }
@@ -1856,7 +1875,7 @@ struct NewNoteReviewEditor: View {
   private var busy: Bool { submitting || store.toolDecisionBusy.contains(key) }
   private var current: Bool {
     store.writingSessionID == sessionID &&
-      store.conversationToolRuns[runID]?.toolRequests?.contains { $0.id == requestID && $0.needsApproval } == true
+      (store.discussionToolRuns[runID] ?? store.conversationToolRuns[runID])?.toolRequests?.contains { $0.id == requestID && $0.needsApproval } == true
   }
   private var draft: Binding<String> {
     Binding(get: { store.submittedNoteReviews[key] ?? store.noteReviewDrafts[key] ?? initialText },
