@@ -234,10 +234,22 @@ test('a desktop note reply opens with its source and returns directly to the sam
  assert.equal(await result.count(),0);
  work.reverse();
  await result.waitFor();
+ // Deliver the reply only after the user has moved into a new note.
+ let deliver;
+ const held=new Promise(resolve=>{deliver=resolve;});
+ await context.route('**/api/v1/messages/'+messageID+'/inspection',async route=>{
+  await held;
+  await route.fallback();
+ },{times:1});
  await result.click();
+ await pane.getByText('Loading reply…',{exact:true}).waitFor();
  await page.locator('[data-capture-rest]').click();
  const draft=page.getByRole('textbox',{name:'New record',exact:true});
  await draft.waitFor();
+ await draft.focus();
+ deliver();
+ await pane.getByText('Synthetic completed reply',{exact:true}).waitFor();
+ assert.equal(await draft.evaluate(node=>node.contains(document.activeElement)),true);
  await page.evaluate(async()=>{
   const {WorkspaceDrafts}=await import('/workspace-drafts.mjs'),save=WorkspaceDrafts.prototype.save;
   WorkspaceDrafts.prototype.save=function(key,value){

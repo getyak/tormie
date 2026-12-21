@@ -544,9 +544,14 @@ export function createConversationWorkspace(options) {
     back.innerHTML=icon('left',16);back.append(fromNote?'Back to note':'Back to discussion');
     const header=element('header');header.append(back);
     const body=element('div');body.className='discussion-inspection-body';body.append(...nodes);
+    // A note reply can finish loading after the user starts writing beside it.
+    // Keep focus in the editor so its empty-draft blur handler won't close it.
+    const active=document.activeElement;
+    const editingOutside=fromNote&&!panel.contains(active)&&
+      (active?.isContentEditable||active?.matches('input,textarea,[role="textbox"]'));
     panel.replaceChildren(header,...(heading?[heading]:[]),body);
     detail.inert=true;
-    back.focus({preventScroll:true});
+    if(!editingOutside)back.focus({preventScroll:true});
   }
   const showPanel=(...nodes)=>renderPanel(nodes);
   panel.addEventListener('keydown',event=>{
