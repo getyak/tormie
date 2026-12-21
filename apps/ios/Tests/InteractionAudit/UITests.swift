@@ -219,10 +219,12 @@ import XCTest
     XCTAssertFalse(app.buttons["settings-save-password"].isEnabled)
     app.buttons["settings-done"].tap()
 
-    openSettingsHome(); settingsControl("settings-ai").tap()
+    openSettingsHome(); settingsControl("settings-automations").tap()
     XCTAssertTrue(app.switches["settings-capture-ai"].waitForExistence(timeout: 5))
     XCTAssertTrue(app.staticTexts["After you save · This iPhone"].exists)
-    snapshot("settings-ai")
+    snapshot("settings-automations")
+    app.navigationBars.buttons.element(boundBy: 0).tap()
+    settingsControl("settings-ai").tap()
     settingsControl("settings-agent-access").tap()
     XCTAssertTrue(app.navigationBars["Agent access"].waitForExistence(timeout: 5))
     XCTAssertTrue(app.buttons["Tormie"].waitForExistence(timeout: 10))
@@ -1183,10 +1185,14 @@ import XCTest
     for _ in 0..<4 { if firstCard.isHittable { break }; app.swipeDown(velocity: .fast) }
     app.buttons["record-more-" + firstID].tap()
     app.buttons["Reference in conversation"].tap()
+    XCTAssertTrue(app.buttons["discussion-source"].waitForExistence(timeout: 8))
+    XCTAssertTrue(app.textFields["discussion-draft"].exists)
+    for id in ["chat-attach", "chat-emoji", "chat-voice"] {
+      XCTAssertTrue(app.buttons[id].exists, "Missing shared input control: " + id)
+    }
+    snapshot("baseline-note-discussion")
+    app.buttons["close-note-discussion"].tap()
     XCTAssertTrue(app.textFields["Message Tormie"].waitForExistence(timeout: 8))
-    snapshot("baseline-unsent-reference")
-    XCTAssertTrue(app.buttons["Remove unsent reference"].exists)
-    app.buttons["Remove unsent reference"].tap()
     XCTAssertFalse(app.buttons["Remove unsent reference"].exists)
   }
   func test11CloseRowBeforePaging() throws {
@@ -2323,13 +2329,20 @@ import XCTest
     XCTAssertTrue(app.buttons["discussion-source"].waitForExistence(timeout: 6))
     XCTAssertFalse(app.navigationBars["Replies"].exists)
     XCTAssertTrue(app.textFields["discussion-draft"].exists)
+    for id in ["chat-attach", "chat-emoji", "chat-voice"] {
+      XCTAssertTrue(app.buttons[id].exists, "Missing shared input control: " + id)
+    }
     try await assertNoReferenceDispatch(since: before)
     snapshot("note-discussion-reference")
   }
 
   func referenceFirstNoteInMain() {
     app.buttons["record-more-" + firstID].tap()
-    app.buttons["Reference in conversation"].tap()
+    app.buttons["record-focus-original"].tap()
+    let main = app.buttons["Reference in main chat"]
+    XCTAssertTrue(main.waitForExistence(timeout: 6))
+    if !main.isHittable { app.swipeUp() }
+    main.tap()
   }
 
   func revealExactReferenceCard(_ prefix: String) throws {
@@ -4023,7 +4036,7 @@ import XCTest
 
     launch(requireFirstFixture: false, resetCaptureShortcuts: true, importPhoto: .captureRetry)
     openSettingsHome()
-    settingsControl("settings-ai").tap()
+    settingsControl("settings-automations").tap()
     let feedback = app.switches["settings-capture-ai"]
     await fulfillment(of: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true AND hittable == true"), object: feedback)], timeout: 10)
     if feedback.value as? String != "1" {

@@ -926,7 +926,7 @@ struct LiveRecordDetail: View {
               }
             }.frame(minHeight: 44).accessibilityIdentifier("record-remind-me")
           }
-          Button("Reference in conversation") {
+          Button("Reference in main chat") {
             store.referenceRecord(current)
             dismiss()
           }.frame(minHeight: 44)

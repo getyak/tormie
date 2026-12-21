@@ -136,7 +136,9 @@ async function limiterKey(ip, bucket, secret) {
 }
 
 const windowsReleaseBase = "https://github.com/getyak/tormie/releases";
-const windowsChannel = "https://raw.githubusercontent.com/getyak/tormie/windows-downloads/windows-x64.json";
+// Change the cache key when the website ships a newly verified fallback.
+const windowsFallback = "windows-v0.1.1";
+const windowsChannel = `https://raw.githubusercontent.com/getyak/tormie/windows-downloads/windows-x64.json?preview=${windowsFallback}`;
 const windowsTagPattern = /^windows-v(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)$/;
 const windowsDownloadFiles = new Map([
   ["/download/windows", "Tormie-Windows-x64-Setup.exe"],
@@ -148,9 +150,10 @@ async function windowsDownload(request, filename) {
     return failure(405, "Method not allowed.", { Allow: "GET, HEAD" });
   }
 
-  let tag = "windows-v0.1.0";
+  let tag = windowsFallback;
   try {
     const response = await fetch(windowsChannel, {
+      headers: { "User-Agent": "Tormie-Website" },
       redirect: "error",
       signal: AbortSignal.timeout(2500),
     });
@@ -162,7 +165,7 @@ async function windowsDownload(request, filename) {
       }
     }
   } catch {
-    // The first published preview remains available if the channel cannot be read.
+    // The verified preview remains available if the channel cannot be read.
   }
 
   return new Response(null, {

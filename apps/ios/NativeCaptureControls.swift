@@ -55,12 +55,13 @@ struct DirectVoiceControl: UIViewRepresentable {
 
 struct VoiceRecordingModule: View {
   enum Destination {
-    case notes, chat
+    case notes, chat, draft
 
-    var actionTitle: String { self == .notes ? "Review" : "Send" }
-    var accessibilityTitle: String { self == .notes ? "Stop and review" : "Send recording" }
+    var actionTitle: String { self == .draft ? "Transcribe" : self == .notes ? "Review" : "Send" }
+    var accessibilityTitle: String { self == .draft ? "Transcribe to draft" : self == .notes ? "Stop and review" : "Send recording" }
     var detail: String {
       switch self {
+      case .draft: "Transcribe into this note’s chat draft for review."
       case .notes: "Review before saving to Notes."
       case .chat: "Saves on this device first, then sends to this chat."
       }
@@ -106,7 +107,7 @@ struct VoiceRecordingModule: View {
   private var trackingGesture: Bool { holding && !locked && !voiceOver && !typeSize.isAccessibilitySize }
   private var recordingStatus: String {
     if cancelArmed { return "Release to cancel" }
-    if finishing { return destination == .notes ? "Saving…" : "Sending…" }
+    if finishing { return destination == .draft ? "Transcribing…" : destination == .notes ? "Saving…" : "Sending…" }
     return capture.recording ? "Recording" : "Starting microphone…"
   }
 
@@ -165,7 +166,7 @@ struct VoiceRecordingModule: View {
     VStack(alignment: .leading, spacing: 0) {
       Divider()
       LiveCaptionControl(capture: capture)
-      deferredChoice
+      if destination != .draft { deferredChoice }
       if capture.liveCaptionsAvailable {
         Text("Doubao live text starts streaming audio after five seconds.").font(.caption)
           .foregroundStyle(liveReadingAnnotation)
@@ -310,19 +311,22 @@ struct VoiceCaptionViewport: View {
 struct CaptureShortcutSettings: View {
   @AppStorage(CaptureShortcuts.key) private var stored = ""
   private var shortcuts: [CaptureShortcut] { CaptureShortcuts.decode(stored) }
+  private func shortcut(at slot: Int) -> Binding<CaptureShortcut> {
+    Binding(get: { shortcuts[slot] }, set: { next in
+      stored = CaptureShortcuts.encode(CaptureShortcuts.replacing(slot, with: next, in: shortcuts))
+    })
+  }
   var body: some View {
     Section {
       HStack(spacing: 4) {
         ForEach(Array(shortcuts.enumerated()), id: \.offset) { slot, action in
           Menu {
-            ForEach(CaptureShortcut.allCases) { next in
-              Button {
-                stored = CaptureShortcuts.encode(CaptureShortcuts.replacing(slot, with: next, in: shortcuts))
-              } label: {
-                Label(next.title, systemImage: next == action ? "checkmark" : next.symbol)
+            Picker(action.title, selection: shortcut(at: slot)) {
+              ForEach(CaptureShortcut.allCases) { next in
+                Label(next.title, systemImage: next.symbol).tag(next)
+                  .accessibilityIdentifier("capture-choice-\(slot)-\(next.rawValue)")
               }
-              .accessibilityIdentifier("capture-choice-\(slot)-\(next.rawValue)")
-            }
+            }.pickerStyle(.inline)
           } label: {
             Image(systemName: action.symbol).font(.title3)
               .foregroundStyle(slot == 1 ? liveGreen : liveInk)
@@ -335,10 +339,7 @@ struct CaptureShortcutSettings: View {
       }.padding(4).background(liveSurface, in: Capsule())
         .frame(maxWidth: .infinity).padding(.vertical, 8)
       ForEach(0..<3) { slot in
-        Picker(["Left", "Middle", "Right"][slot], selection: Binding(
-          get: { shortcuts[slot] },
-          set: { next in stored = CaptureShortcuts.encode(CaptureShortcuts.replacing(slot, with: next, in: shortcuts)) }
-        )) {
+        Picker(["Left", "Middle", "Right"][slot], selection: shortcut(at: slot)) {
           ForEach(CaptureShortcut.allCases) { action in
             Label(action.title, systemImage: action.symbol).tag(action)
           }

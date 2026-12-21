@@ -286,6 +286,42 @@ export class ConversationContexts {
   }
   fail(409,'space_version_conflict','Instruction settings changed. Review the latest version.');
  }
+ // A draft reserves its eventual record UUID locally. Only a real discussion
+ // or a verified offer needs a server conversation. Receipts are owner-scoped.
+ writing(user,draftID) {
+  validateID(draftID);
+  if(this.db.prepare('SELECT 1 FROM records WHERE user_id=? AND id=?').get(user,draftID))
+   fail(409,'writing_saved','Continue in the saved note discussion.');
+  const {id}=this.store.receipt(user,'writing:open',draftID,{},()=>{
+   const row=this.topic(user,'tormie',{title:'Draft discussion'});
+   return {id:row.id};
+  });
+  const row=this.get(user,id);
+  if(row.kind!=='topic'||row.agent_id!=='tormie'||row.archived_at)
+   fail(409,'writing_changed','This draft discussion is no longer open.');
+  return row;
+ }
+ writingCard(user,record) {
+  if(record.meta?.source!=='macos')return;
+  const receipt=this.store.lookupReceipt(user,'writing:open',record.id,{});
+  if(!receipt)return;
+  const card=this.get(user,receipt.id);
+  if(card.kind==='card'&&!card.archived_at&&card.anchor?.record_id===record.id)return card;
+ }
+ bindWriting(user,record) {
+  // Called inside records:create, before any save-time Agent work. No message
+  // copies, no change to a running turn's frozen inputs or to its draft scope.
+  const receipt=this.store.lookupReceipt(user,'writing:open',record.id,{});
+  if(!receipt)return;
+  const id=receipt.id;
+  const updated=this.db.prepare(`UPDATE conversation_contexts SET kind='card',
+   record_id=?,version=?,coordinate=?,is_preferred=1,is_default=1
+   WHERE user_id=? AND conversation_id=? AND agent_id='tormie' AND kind='topic' AND archived_at IS NULL`)
+   .run(record.id,record.version,recordTextLayer(record).coordinate,user,id);
+  if(!updated.changes)return;
+  this.db.prepare("UPDATE conversations SET title='Note discussion' WHERE user_id=? AND id=? AND title='Draft discussion'").run(user,id);
+  this.store.event(user,'conversation',id,this.get(user,id));
+ }
  topic(user,agent,input,id) {
   if(input.kind && input.kind!=='topic') fail(400,'invalid_kind','Choose a topic conversation.');
   const space=this.spaces.get(user,agent);

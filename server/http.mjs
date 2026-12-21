@@ -1,3 +1,4 @@
+import {visibleAnswerView} from './answer-view.mjs';
 import { createTranscriptReview } from './transcript-review.mjs';
 import {seedReflectionGuide} from './proactive-guide.mjs';
 import {searchBinding} from './notes-research.mjs';
@@ -53,12 +54,14 @@ import {RemoteAgentSettings} from './remote-agent-settings.mjs';
 import { requireIdentityContext, assertIdentityEmailIntegrity } from './identity-context.mjs';
 import {TrashCleanupService,TRASH_RETENTION_DAYS} from './record-trash.mjs';
 import { recordReplySummaries, recordReplies } from './record-replies.mjs';
+import {accountAvatar,validateAvatar} from './account-avatar.mjs';
 import {AccountPrivacy} from './privacy.mjs';
 import {deviceMetadata} from './session-devices.mjs';
 import {ConnectionManagement} from './connection-management.mjs';
 import { ExternalNoteActions, NOTE_PROPOSAL_SCOPE } from './external-note-actions.mjs';
 import { noteReviewPage } from './external-note-review-page.mjs';
 import { AgentRoomCredentials } from './agentroom-credentials.mjs';
+import {WritingCompanion} from './writing-companion.mjs';
 import {SetupSuggestions} from './setup-suggestions.mjs';
 import { Library } from './library.mjs';
 import { libraryOrganizer } from './library-organizer.mjs';
@@ -145,6 +148,7 @@ function assembleApplication({
   const connectionManagement = new ConnectionManagement({store,agents,connections,capabilities,config});
   const noteActions = new ExternalNoteActions(store, webOrigin?.origin);
   const agentRoom = new AgentRoomCredentials(store, agents);
+  const writingCompanion=new WritingCompanion({store,agents,cardTools,conversationTools,config,fetchImpl});
   const setupSuggestions=new SetupSuggestions({config,capabilities,connectionManagement,agents,privacy,fetchImpl});
   const agentTools = new AgentCollaboration({store,agents,config});
   capabilities.hostCatalogs=user=>[...agentTools.hostCapabilities(user),...sqlTools.catalog(user)];
@@ -278,6 +282,7 @@ function assembleApplication({
       tasks.inbox.revoke(user);
       store.proactive.clear(user);
       setupSuggestions.revoke(user);
+      writingCompanion.revoke(user);
       panels.revoke(user);
       library.setSettings(user, { enabled:false });
       runs.cancelActiveForOwner(user);
@@ -299,7 +304,13 @@ function assembleApplication({
   const memoryItemsView = (session, items) => session.kind==='api' ?
     items.filter(item=>!hasExcludedSource(session.user_id,[item.sources||[]])) : items;
   const provenanceView=(session,value)=>{
+    if(session.kind==='api' && value?.commentary){
+      value={...value};
+      delete value.commentary;
+    }
     if(session.kind==='session' && value?.role==='assistant'){
+      const answer_view=visibleAnswerView(store,session.user_id,value);
+      if(answer_view)value={...value,answer_view};
       const spaces=library.pages.attachments(session.user_id,value.id);
       const cards=tasks.messageCards(session.user_id,value.id);
       if(spaces.length||cards.length)return {...value,...(spaces.length?{spaces}:{}),...(cards.length?{schedule_cards:cards}:{})};
@@ -405,8 +416,8 @@ function assembleApplication({
         dsh_interactions:!!config.ai.dsh, memory_history:true, terminal_dsh:!!config.ai.dsh,
         library_pages:true, library_collections:true, main_writing_draft:true,
         ...(phone ? { phone_code_v1: true } : {}),
-        chat_timeline:true, chat_run_events:true, card_reflection:true, proactive_mode:true, agenda:true, agent_task_triggers:true, note_words:true,
-        note_voice_edits: true, transcript_review: true, transcript_chat: true,
+        answer_view_v1:true, chat_timeline:true, chat_run_events:true, card_reflection:true, proactive_mode:true, agenda:true, agent_task_triggers:true, note_words:true,
+        note_voice_edits: true, transcript_review: true, transcript_chat: true, writing_companion:true, writing_sessions:true,
       },
     };
   }
@@ -594,7 +605,17 @@ function assembleApplication({
       const extra = session.kind === 'api'
         ? { token: { kind: 'api', scopes: session.scopes, expires_at: session.expires_at, ...agentRoomBinding } }
         : request.headers.authorization === undefined ? { workspace: workspaceConfiguration() } : {};
-      return json(response, 200, { user: session.user, session: { expires_at: session.expires_at, realm: origin }, ...extra });
+      const result = { user: session.user, session: { expires_at: session.expires_at, realm: origin }, ...extra };
+      // Representation equality only. The live cookie, account checks, device
+      // tracking and renewal above are mandatory even on a bodyless response.
+      const revision = request.headers['x-tormie-if-session'];
+      if (session.kind === 'session' && request.headers.authorization === undefined &&
+          typeof revision === 'string' && /^[a-f0-9]{64}$/.test(revision) &&
+          revision === sha(JSON.stringify(result))) {
+        response.writeHead(204, { 'X-Tormie-Session-Revision': revision }).end();
+        return;
+      }
+      return json(response, 200, result);
     }
     if (method === 'POST' && ['/auth/email/login', '/auth/email/register'].includes(path)) {
       limitRate(request, 'password', 20); const input = await data(request);
@@ -657,6 +678,25 @@ function assembleApplication({
           fail(404,'not_found','Asset not found.');
       }
     };
+    if(path==='/writing-companion/session'&&method==='POST'){
+      sessionOnly(session);
+      const draft_id=(await data(request,2048))?.draft_id;
+      if(store.authenticate(supplied).user_id!==user)fail(409,'writing_changed','The account changed.');
+      const conversation=agents.contexts.writing(user,draft_id);
+      return json(response,200,{conversation,context:agents.contexts.settings(user,conversation)});
+    }
+    if(path==='/writing-companion'&&['GET','PUT','POST'].includes(method)){
+      sessionOnly(session);
+      if(method==='GET')return json(response,200,writingCompanion.settings(session));
+      const input=await data(request,method==='PUT'?2048:2*1024*1024);
+      const reauth=()=>store.authenticate(supplied);
+      if(reauth().user_id!==user)fail(409,'writing_changed','The account changed.');
+      if(method==='PUT')return json(response,200,writingCompanion.set(session,input));
+      const controller=new AbortController();
+      const closed=()=>{if(!response.writableEnded)controller.abort();};response.once('close',closed);
+      try{return json(response,200,await writingCompanion.decide(session,input,{reauth,signal:controller.signal}));}
+      finally{response.removeListener('close',closed);}
+    }
     if(path==='/setup-suggestions'&&method==='POST'){
       sessionOnly(session);const input=await data(request,8192),controller=new AbortController();
       const closed=()=>{if(!response.writableEnded)controller.abort();};response.once('close',closed);
@@ -740,6 +780,17 @@ function assembleApplication({
     }
     if(path==='/onboarding'&&method==='GET') {sessionOnly(session);return json(response,200,{onboarding:onboarding.get(user)});}
     if(path==='/onboarding'&&method==='PUT') {sessionOnly(session);return json(response,200,{onboarding:onboarding.save(user,await data(request),key(request))});}
+    if(path==='/account/avatar'&&['GET','PUT'].includes(method)){
+      sessionOnly(session);
+      let input;
+      if(method==='PUT'){
+        input=await data(request,241000);
+        await validateAvatar(input);
+        store.authenticate(supplied);
+        privacy.assertOpen(user);
+      }
+      return json(response,200,accountAvatar(store.db,user,input));
+    }
     if(path==='/privacy'&&['GET','PUT'].includes(method)){sessionOnly(session);return json(response,200,method==='GET'?privacy.read(user):privacy.update(user,await data(request)));}
     if(path==='/auth/account'&&method==='DELETE'){sessionOnly(session);const input=await data(request);if(input.confirmation!=='DELETE')fail(400,'deletion_confirmation_required','Type DELETE to permanently delete this account.');privacy.assertIdle(user,{voiceBusy:(voiceOwners.get(user)||0)>0,runs});privacy.deleting.add(user);try{await oauth.revokeApple(user);store.authenticate(supplied);privacy.assertIdle(user,{voiceBusy:(voiceOwners.get(user)||0)>0,runs});const result=privacy.erase(user);store.words.forget(user);recordPlaces.discovery.clear(user);setCookie(response,origin,'',new Date(0).toISOString());return json(response,200,result);}finally{privacy.deleting.delete(user);}}
     if (method === 'POST' && path === '/auth/logout') {
@@ -1585,6 +1636,7 @@ function assembleApplication({
         const canReadSources=signedIn||session.scopes.includes('records:read');
         const run=useAI?runs.insert(user,{
           dshClient:{goal:/^\/goal\s+\S/u.test(input.text||'')&&!input.note_research&&!input.writing_draft,timeZone:input.context_timezone,interactive:signedIn&&!agentRoomBinding&&input.dsh_interactive===true,
+            answerView:signedIn&&!agentRoomBinding&&request.headers['x-tormie-answer-view']==='1',
             schedule:signedIn&&!agentRoomBinding&&request.headers['x-tormie-schedule-cards']==='1'},
           kind:'conversation',agent_id:agent.id,conversation_id:conversation.id,message_id:message.id,accept_while_replying:acceptWhileReplying,chatSequence,card_reflection:reflection,
           ...(messageOnly?{context_mode:'message_only'}:{}),
@@ -1777,7 +1829,7 @@ function assembleApplication({
   let closed = false;
   return { handle, upgrade: voiceBridge.upgrade, store, library, panels, config, agents, runs, tasks, workspace, onboarding, capabilities, connections, connectionManagement, cardTools, conversationTools, agentTools, remoteChat, remoteSettings, remoteAgentTools, webTools, voiceJobs, waveforms,imagePreviews,trashCleanup,
     async close() {
-      if (closed) return; closed = true; store.runEvents.close(); phone?.close(); setupSuggestions.close(); trashCleanup.close(); voiceShutdown.abort(); voiceBridge.close(); tasks.close(); agentTools.close(); remoteChat.close();
+      if (closed) return; closed = true; store.runEvents.close(); phone?.close(); setupSuggestions.close(); writingCompanion.revoke(); trashCleanup.close(); voiceShutdown.abort(); voiceBridge.close(); tasks.close(); agentTools.close(); remoteChat.close();
       try { await panels.stop(); await library.stop(); await imagePreviews.close(); await voiceJobs.close(); await waveforms.close(); await connections.close?.(); await runs.close(); }
       finally { store.close(); releaseInstance(); }
     } };

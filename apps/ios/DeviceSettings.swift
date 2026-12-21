@@ -185,7 +185,8 @@ struct PrivacyAccountSettings: View {
           Text(value.disclosure.ai.provider).font(.headline)
           if let model = value.disclosure.ai.model { Text(model).font(.caption).foregroundStyle(.secondary) }
           if let models = value.disclosure.ai.chatModels, let current = value.chatModel {
-            Picker("Chat model", selection: Binding(get: { current }, set: { model in
+            SettingsChoice(title: "Chat model", value: models.first { $0.id == current }?.label ?? current,
+                           selection: Binding(get: { current }, set: { model in
               guard let epoch = boundSession, current != model else { return }
               Task { await update("model", enabled: false, epoch: epoch, model: model) }
             })) {

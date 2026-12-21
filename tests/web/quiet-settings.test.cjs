@@ -27,6 +27,7 @@ test('Saved permissions loads on demand, revokes one rule at a time and handles 
    if(path==='/config')return {capabilities:{action_permissions:true}};
    if(path==='/auth/session')return {user:{id:identity.userId,email:'synthetic@example.invalid',providers:['email']}};
    if(path==='/onboarding')return {onboarding:null};
+   if(path==='/account/avatar'&&!opts.method)return {user_id:identity.userId,revision:0,photo:'',tone:'sage'};
    operations.push([path,opts.method,opts.expectedUserID]);
    if(path==='/agent-permissions')return {permissions:structuredClone(rules)};
    if(path==='/agent-permissions/first' && opts.method==='DELETE'){rules.shift();return {revoked:true};}

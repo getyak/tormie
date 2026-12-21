@@ -2,70 +2,91 @@ import {icon} from './desktop-icons.mjs';
 
 const releaseDistance=72;
 const directionDistance=8;
+const problems=new Set(['cached','failed','incomplete','review','agents','delivery']);
 const labels={
- pulling:'Pull to sync',armed:'Release to sync',syncing:'Syncing notes…',done:'Notes synced',
- cached:'Offline · showing saved notes',failed:'Couldn’t refresh notes',incomplete:'Notes refreshed · sync incomplete',
- pending:'Notes refreshed · saves pending',review:'Notes refreshed · saves need review',
+ idle:'Sync notes',pulling:'Pull to sync',armed:'Release to sync',syncing:'Syncing notes…',
+ cached:'Showing cached notes',failed:'Couldn’t refresh notes',incomplete:'Account sync incomplete',
+ pending:'Saves pending',review:'Saves need review',agents:'Couldn’t refresh Agents',delivery:'Couldn’t check pending saves',
 };
 
-export function mountMacNotesRefresh({scroller,gestureRegion=scroller,indicatorRoot,canRefresh,getScope,sync,refresh,keepTop,signal}){
- const indicator=document.createElement('div'),live=document.createElement('span');
- indicator.className='mac-notes-refresh';
- indicator.setAttribute('aria-hidden','true');
- indicator.innerHTML=icon('refresh',14)+icon('check',14)+'<span></span>';
+function accountStage(account){
+ if(account?.needsReview)return 'review';
+ if(account?.syncStatus==='offline'||account?.syncStatus==='syncing'&&account.error)return 'incomplete';
+ if(['loading','syncing'].includes(account?.syncStatus))return 'syncing';
+ if(account?.pendingUploads)return 'pending';
+ return 'idle';
+}
+
+// The title owns sync feedback. Only a deliberate Mac pull needs a gesture hint.
+export function mountNotesRefresh({button,scroller,gestureRegion=scroller,indicatorRoot,canRefresh,getScope,sync,getAccount,refresh,retryBackground,keepTop,signal}){
+ const live=document.createElement('span');
  live.className='sr-only';
  live.setAttribute('role','status');
- if(indicatorRoot)indicatorRoot.append(indicator,live);
- else scroller.before(indicator,live);
- let pull,flight,timer,visibilityRevision=0;
+ button.after(live);
+ const indicator=document.createElement('div');
+ indicator.className='mac-notes-refresh';
+ indicator.setAttribute('aria-hidden','true');
+ indicator.innerHTML=icon('refresh',14)+'<span></span>';
+ if(sync)indicatorRoot.append(indicator);
+ let pull,flight=false,visibilityRevision=0,readStage='idle',queueStage='idle',receipt;
+ const background=new Set();
 
+ function paint(){
+  if(signal.aborted)return;
+  const account=getAccount?.();
+  // A fresh account event supersedes a manual receipt, a feed read alone cannot.
+  if(receipt&&receipt.snapshot!==account)receipt=null;
+  const device=receipt?.stage||accountStage(account);
+  const states=[queueStage,readStage,device,...background];
+  const stage=flight?'syncing':states.find(value=>problems.has(value))||
+   (states.includes('syncing')?'syncing':states.includes('pending')?'pending':'idle');
+  if(button.dataset.stage===stage)return;
+  const busy=stage==='syncing',problem=problems.has(stage);
+  const label=labels[stage]+(problem?' · Retry sync':stage==='pending'?' · Sync notes':'');
+  button.dataset.stage=stage;
+  button.toggleAttribute('data-problem',problem);
+  button.setAttribute('aria-label',label);
+  button.setAttribute('aria-busy',String(busy));
+  button.title=label;
+  button.innerHTML=icon(problem?'syncError':stage==='pending'?'clock':'refresh',16);
+  live.textContent=problem?labels[stage]:'';
+ }
  function show(stage,progress=1){
   indicator.dataset.stage=stage;
   indicator.style.setProperty('--pull-progress',progress);
   indicator.lastChild.textContent=labels[stage]||'';
-  if(stage!=='pulling'&&stage!=='armed')live.textContent=labels[stage]||'';
  }
  function cancelPull(){
   pull=null;
-  if(['pulling','armed'].includes(indicator.dataset.stage))show('');
+  if(indicator.dataset.stage)show('');
  }
  function updateVisibility(visible){
-  if(!visible){visibilityRevision++;cancelPull();clearTimeout(timer);show('');}
+  if(!visible){visibilityRevision++;cancelPull();}
  }
  async function syncNotes(){
   if(!canRefresh()||flight)return;
-  clearTimeout(timer);
   cancelPull();
   const scope=getScope(),visibility=visibilityRevision,releaseTop=keepTop();
   flight=true;
-  show('syncing');
+  paint();
   const active=()=>!signal.aborted&&canRefresh()&&getScope()===scope&&visibilityRevision===visibility;
-  let stage='failed';
   try{
-   const account=await sync().catch(()=>null);
+   if(background.size)retryBackground(background);
+   if(sync){
+    const result=await sync().catch(()=>null);
+    if(signal.aborted)return;
+    const stage=result?.syncStatus==='synced'?accountStage(result):'incomplete';
+    receipt={stage,snapshot:getAccount?.()};
+   }
    if(!active())return;
-   const notes=await refresh();
-   if(notes==='retired')return;
-   if(notes==='cached')stage='cached';
-   else if(notes==='fresh'){
-    if(account?.syncStatus!=='synced')stage='incomplete';
-    else if(account.needsReview)stage='review';
-    else if(account.pendingUploads)stage='pending';
-    else stage='done';
-   }
-   if(active()){
-    show(stage);
-    timer=setTimeout(()=>show(''),stage==='done'?1050:4200);
-   }
+   const result=await refresh();
+   if(active()&&result==='fresh')live.textContent='Notes refreshed';
   }catch{
-   if(active()){
-    show('failed');
-    timer=setTimeout(()=>show(''),4200);
-   }
+   if(active())readStage='failed';
   }finally{
    releaseTop();
    flight=false;
-   if(indicator.dataset.stage==='syncing')show('');
+   paint();
   }
  }
  function canStart({x,y}){
@@ -103,14 +124,21 @@ export function mountMacNotesRefresh({scroller,gestureRegion=scroller,indicatorR
    pull.directionLocked=true;
   }else pull.distance=Math.max(0,pull.distance+event.dy);
   if(pull.distance>0){
-   clearTimeout(timer);
    const progress=Math.min(1,pull.distance/releaseDistance);
    show(progress===1?'armed':'pulling',progress);
   }else if(['pulling','armed'].includes(indicator.dataset.stage))show('');
  }
- window.addEventListener('tormie-refresh-notes',syncNotes,{signal});
- window.addEventListener('tormie-notes-scroll',gesture,{signal});
- window.addEventListener('blur',cancelPull,{signal});
- signal.addEventListener('abort',()=>clearTimeout(timer),{once:true});
- return {updateVisibility};
+ paint();
+ button.addEventListener('click',syncNotes,{signal});
+ if(sync){
+  window.addEventListener('tormie-refresh-notes',syncNotes,{signal});
+  window.addEventListener('tormie-notes-scroll',gesture,{signal});
+  window.addEventListener('blur',cancelPull,{signal});
+ }
+ return {
+  updateVisibility,paint,
+  read(result){readStage=result==='fresh'?'idle':result;paint();},
+  pending(records){queueStage=records.some(record=>record.pendingFailure)?'review':records.length?'pending':'idle';paint();},
+  background(key,failed){if(failed)background.add(key);else background.delete(key);paint();},
+ };
 }

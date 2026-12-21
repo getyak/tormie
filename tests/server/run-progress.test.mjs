@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {observeStep,retryPlan} from '../../server/run-progress.mjs';
-import {scanStep,scanRequested,newScan,scanCoverage} from '../../server/note-scan.mjs';
+import {scanStep,scanRequested,scanRequest,newScan,scanCoverage} from '../../server/note-scan.mjs';
+import {scanCalendarScope} from '../../server/card-tools.mjs';
 import {readEvents} from '../../server/model-transport.mjs';
 
 test('1,000 distinct steps can advance, repeated A/B cycles cannot',()=>{
@@ -26,7 +27,25 @@ test('an explicit scan keeps narrow questions and quoted instructions out',()=>{
  assert.equal(scanRequested('思考我记录过哪些人物？ 我的笔记中'),true);
  assert.equal(scanRequested('Who have I mentioned in my notes?'),true);
  assert.equal(scanRequested('/scan List the cities mentioned'),true);
- for(const text of ['Do not scan my notes','“/scan list names”','只查昨天我提到了哪些人','Did I mention Lin?'])assert.equal(scanRequested(text),false);
+ for(const text of ['看所有的笔记，然后调研一下今年做过什么','不应该是看所有的笔记，然后调研一下今年到底做了什么、我今年经历了什么',
+  '请先把我所有的笔记都看完','Read through all my notes and summarize my year.','通读我的全部笔记'])
+   assert.equal(scanRequested(text),true,text);
+ for(const text of ['Do not scan my notes','“/scan list names”','只查昨天我提到了哪些人','Did I mention Lin?',
+  '不应该看所有的笔记','看看所有的笔记，但只读一月','读所有笔记里的前三条','Read all my notes about Lisbon',
+  '草稿里写着“看所有的笔记”','不用看全部笔记','Read all my notes except private ones'])
+   assert.equal(scanRequested(text),false,text);
+});
+
+test('capture year filters intersect a saved scope and never follow the year of an event alone',()=>{
+ const zone='Asia/Shanghai',now=Date.parse('2025-12-31T18:00:00Z');
+ const scope={q:'',tag:'draft',sort:'oldest'};
+ const range=text=>scanCalendarScope(scope,scanRequest(text).year,zone,now).scope;
+ assert.deepEqual(range('看所有的笔记，然后总结今年的经历'),scope);
+ assert.deepEqual(range('请帮我读完今年所有的笔记'),{...scope,captured_from:'2025-12-31T16:00:00.000Z',captured_before:'2026-12-31T16:00:00.000Z'});
+ assert.deepEqual(range('Read all my notes from last year'),range('看2025年的全部笔记'));
+ const from='2026-03-01T00:00:00.000Z';
+ assert.equal(scanCalendarScope({...scope,captured_from:from},'今年',zone,now).scope.captured_from,from);
+ assert.throws(()=>scanCalendarScope({...scope,captured_from:from},'去年',zone,now),{code:'invalid_scan_scope'});
 });
 
 test('10,000 synthetic notes exceed 64 MiB, recover at a Unicode offset and preserve late mentions',async()=>{

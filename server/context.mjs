@@ -134,7 +134,7 @@ function compileWithinBudget({ chatBubbles = false, steeredFrom = [], messages =
           :coverage.complete?'The supplied originals cover all authorized matches in this search.'
           :'Coverage is partial. Select up to four representative originals using exact source links. The service will show verified excerpts from those notes.');
     }else if(evidenceMode==='scan'){
-      system.content+='\nUse the provisional findings to answer the question. Preserve exact source links, distinguish namesakes and mark uncertain identities. Report coverage of '+coverage.inspected_records+' authorized records, including '+coverage.missing_text+' without text. Complete text coverage cannot guarantee perfect recall.';
+      system.content+='\nDeliver the requested synthesis now, not a plan to inspect the notes later. Use the provisional findings across all batches. Distinguish event dates from recording dates, plans from outcomes and recollections from current events. Preserve exact source links, distinguish namesakes and mark uncertainties. Report coverage of '+coverage.inspected_records+' authorized records, including '+coverage.missing_text+' without text. Complete text coverage cannot guarantee perfect recall.';
     }else system.content+=evidenceMode==='passages'
       ? `\nThe service reviewed ${coverage.inspected_records} of ${coverage.matched_records} authorized matches and supplied exact passages from ${coverage.supplied_records} notes. Base conclusions on those passages and link their exact sources. Report any material gaps in the evidence or coverage.`
       : '\nAll authorized notes matching the active search are supplied below. Use them to answer the current question. Put exact inline source links next to the conclusions they support.';

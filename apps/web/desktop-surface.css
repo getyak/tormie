@@ -4,6 +4,46 @@
 @import url('/desktop-writing.css');
 @import url('/desktop-inline.css');
 @import url('/desktop-tags.css');
+/* The native select remains the form control and the high-contrast fallback.
+   Reserve the same trailing gutter even when a view resets the background
+   shorthand. The chat filter is an invisible overlay on an icon button. */
+:root select:not([multiple], [size]:not([size="0"], [size="1"]), .side-chats-controls select) {
+  box-sizing:border-box;
+  min-width:0;
+  text-overflow:ellipsis;
+  cursor:pointer;
+  &:disabled, &[aria-disabled="true"] { cursor:default; opacity:.6; }
+  &:focus-visible { outline:2px solid var(--mac-focus,#53755a); outline-offset:2px; }
+  @media (forced-colors:none) {
+    -webkit-appearance:none;
+    appearance:none;
+    padding-inline-end:32px !important;
+    background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 14 14'%3E%3Cpath d='m3 5 4 4 4-4' fill='none' stroke='%23717e70' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") !important;
+    background-position:right 10px center !important;
+    background-size:14px 14px !important;
+    background-repeat:no-repeat !important;
+    &:dir(rtl) { background-position:left 10px center !important; }
+  }
+  @media (forced-colors:active) {
+    -webkit-appearance:auto;
+    appearance:auto;
+    border:1px solid ButtonText;
+    &:focus-visible { outline-color:Highlight; }
+  }
+}
+
+/* Full form fields retain an outline. Toolbar and inline values keep their
+   own density and surface. */
+:root :is(.agent-workspace,.unified-capability-settings,.account-records,.permission-rows,.conversation-directory,.cl-form,.pg) select:where(:not([multiple],[size])) {
+  border-radius:8px;
+  border-color:var(--mac-line,#dce2d9);
+  padding-inline-start:10px;
+  &:enabled:hover { border-color:var(--mac-secondary,#697663); }
+}
+
+/* Avoid a second arrow in controls that supply their own SVG. */
+:root :is(.record-trash-select,.aw-model-choice,.local-chat-harness) > svg { display:none; }
+
 /* One desktop visual vocabulary. Runtime bindings own authority, never style copies. */
 :is(.desktop-surface,#application.desktop-surface) { --desktop-paper:#fff; --desktop-canvas:#f1f4ed; --desktop-ink:#30372c; --desktop-muted:#7e8876; color:var(--desktop-ink); font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif; }
 :is(.desktop-surface,#application.desktop-surface) .sidebar { background:#f7f8f4; border:0; color:#5f6b55; }
@@ -206,7 +246,7 @@
 /* Touch has no hover reveal. A mouse or trackpad keeps shortcuts quiet until
    the pointer or keyboard enters the card, without shifting the timestamp. */
 @media (hover:hover) and (pointer:fine) {
-  :is(.desktop-surface,#application.desktop-surface) .record:not(:hover,:focus-visible,:has(:focus-visible)) .record-actions > :is(.record-insight,.record-share) {
+  :is(.desktop-surface,#application.desktop-surface) .record:not(:hover,:focus-visible,:has(:focus-visible)) .record-actions > :is(.record-insight:not([data-unread]),.record-share) {
     opacity:0;
     pointer-events:none;
   }
@@ -851,6 +891,16 @@
 :root :is(#app,#application).common-desktop-root .mac-note-composer [data-capture-editor] { padding-inline-end: 30px; }
 :root #app.common-desktop-root .mac-note-composer:has(.mac-composer-float) [data-capture-editor] { padding-inline-end: 60px; }
 :root #app.common-desktop-root .quick-note .mac-note-composer :is(.mac-composer-close,.mac-composer-float) { display: none; }
+:root #app.common-desktop-root .mac-note-composer .mac-draft-chat:not([hidden]) {
+  position:absolute; z-index:1; top:9px; right:39px; width:28px; height:28px;
+  display:grid; place-items:center; border-radius:8px; color:var(--mac-secondary); background:transparent;
+}
+:root #app.common-desktop-root .mac-note-composer:has(.mac-composer-float) .mac-draft-chat:not([hidden]) { right:69px; }
+:root #app.common-desktop-root .mac-note-composer:has(.mac-draft-chat:not([hidden])) [data-capture-editor] { padding-inline-end:90px; }
+:root #app.common-desktop-root .mac-note-composer .mac-draft-chat:not([hidden]):is(:hover,[aria-expanded="true"],[data-unread]) { color:var(--im-action,#2b5744); background:var(--mac-hover); }
+.record-insight[data-unread] { position:relative; }
+.record-insight[data-unread]::after,
+.mac-draft-chat[data-unread]::after { content:""; position:absolute; right:2px; top:2px; width:7px; height:7px; border-radius:50%; background:#308158; box-shadow:0 0 0 1.5px var(--paper,#fff); }
 :root #app.common-desktop-root .quick-note .mac-note-composer [data-capture-editor] { padding-inline-end: 0; }
 :root :is(#app,#application).common-desktop-root .mac-note-composer .capture-footer {
   padding-top: 6px;
@@ -1183,6 +1233,24 @@
   --editor-min-height: 1.75rem;
 }
 :root :is(#app,#application).common-desktop-root .mac-note-composer .capture-live-words { flex: none; margin-block: 7px 6px; }
+/* Keep transcription actions with the recording state, clear of the window controls. */
+:root :is(#app,#application).common-desktop-root .shell:not(.quick-note) .mac-note-composer:has(.mac-composer-close) .capture-speech-heading {
+  padding-right: 60px;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  & [role=status] { margin-inline-end: 4px; white-space: normal; overflow-wrap: anywhere; }
+  & .capture-speech-notice:empty { display: none; }
+  & .capture-speech-retry {
+    margin-inline-start: 0;
+    max-inline-size: 100%;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    padding-inline: 9px;
+    background: var(--mac-accent-wash);
+  }
+  & .capture-speech-retry:hover { background: color-mix(in srgb, var(--mac-accent-ink) 16%, transparent); }
+  & .capture-speech-retry:focus-visible { outline: 2px solid var(--mac-focus); outline-offset: 1px; }
+}
 @container (max-width: 530px) {
   :root :is(#app,#application).common-desktop-root :is(.capture-footer,.inline-edit-footer):has(.capture-voice-slot[data-active]) {
     & :is(.desktop-capture-submit,.inline-edit-actions) { display: none; }
@@ -1276,4 +1344,86 @@
   :root :is(#app,#application).common-desktop-root .inline-edit-footer [data-inline-save][data-save-icon] {
     min-height: 40px;
   }
+}
+
+/* Shared menu surfaces. Each host keeps its own placement and rich content. */
+:root {
+  --choice-radius:12px;
+  --choice-row:34px;
+  --choice-line:color-mix(in srgb,var(--mac-ink) 12%,transparent);
+  --choice-hover:color-mix(in srgb,var(--mac-accent) 10%,var(--mac-paper));
+  --choice-shadow:0 2px 5px #151d1910,0 10px 30px #151d191a;
+}
+@media (pointer:coarse), (max-width:600px) {
+  :root { --choice-row:44px; }
+}
+:root :is(.choice-menu,.card-menu,#desktop-more-menu,.space-menu > div,
+    .mention-picker,.chat-actions-menu,.conversation-message-actions,.asw-menu,
+    .capture-more-panel,.conversation-attachment-panel,.share-export-menu,
+    .sidebar-more-menu,.note-filter-menu,.capture-place-results,.voice-options-actions,
+    .discussion-more-actions,.desktop-note-filters,.format-menu,.aui-more-actions[open] > button) {
+  border:1px solid var(--choice-line);
+  border-radius:var(--choice-radius);
+  background-color:var(--mac-paper);
+  color:var(--mac-ink);
+  box-shadow:var(--choice-shadow);
+}
+:root :is(.card-menu,#desktop-more-menu,.space-menu > div,.chat-actions-menu,
+    .conversation-message-actions,.asw-menu,.share-export-menu,.sidebar-more-menu,
+    .voice-options-actions,.discussion-more-actions)
+    > :is(button,[role=menuitem]) {
+  border-radius:7px;
+  min-height:var(--choice-row);
+  &:enabled:is(:hover,:focus-visible) { background-color:var(--choice-hover); }
+  &:focus-visible { outline:2px solid var(--mac-focus); outline-offset:-2px; }
+}
+:root :is(.mention-picker,.capture-place-results,.asw-menu,.capture-more-panel,.conversation-attachment-panel)
+    :is(.mention-option,.capture-place-result,.asw-row,button):enabled:is(:hover,:focus-visible,.highlighted) {
+  background-color:var(--choice-hover);
+  border-radius:7px;
+}
+:root .choice-menu {
+  position:fixed;
+  inset:auto;
+  margin:0;
+  box-sizing:border-box;
+  padding:5px;
+  width:max-content;
+  overflow:auto;
+  overscroll-behavior:contain;
+  scrollbar-width:thin;
+  font:400 calc(13 / 14 * 1rem)/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;
+  text-align:start;
+  outline:none;
+  user-select:none;
+  -webkit-user-select:none;
+  & .choice-group {
+    padding:7px 10px 4px;
+    font-size:.92em;
+    color:var(--mac-secondary);
+  }
+  & .choice-group:not(:first-child) { border-top:1px solid var(--choice-line); margin-top:4px; }
+  & [role=option] {
+    display:flex;
+    align-items:center;
+    justify-content:space-between;
+    box-sizing:border-box;
+    min-height:var(--choice-row);
+    gap:18px;
+    padding:6px 10px;
+    overflow-wrap:anywhere;
+    border-radius:7px;
+    cursor:pointer;
+  }
+  & [role=option]::after { content:""; flex:0 0 10px; }
+  & [aria-selected=true] { color:var(--mac-accent-ink); font-weight:550; }
+  & [aria-selected=true]::after {
+    width:10px;
+    height:5px;
+    border:solid currentColor;
+    border-width:0 0 1.7px 1.7px;
+    transform:translateY(-1px) rotate(-45deg);
+  }
+  & [data-current] { background:var(--choice-hover); }
+  & [aria-disabled=true] { opacity:.55; cursor:default; }
 }

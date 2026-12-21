@@ -247,6 +247,9 @@ struct NoteDiscussionView: View {
   @Bindable var session: CardDiscussion
   @Environment(\.interfaceLanguage) private var language
   @State private var source: SourceReference?
+  @Environment(\.dynamicTypeSize) private var typeSize
+  @FocusState private var focused: Bool
+  @State private var followLatest = true
   @State private var showReplies = false
   @State private var visibleReplies = Set<String>()
   private var record: ServiceRecord { session.context.record }
@@ -274,24 +277,90 @@ struct NoteDiscussionView: View {
     }.padding(.horizontal, 16).padding(.vertical, 6)
   }
 
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @Environment(\.scenePhase) private var phase
+  @State private var voice = ChatVoiceController()
+  @State private var selection: TextSelection?
+  @State private var emojiInput = ChatEmojiInputState()
+  @State private var emojiAnchor: ChatEmojiAnchor?
+  @State private var showEmoji = false
+  @State private var showActions = false
+  @State private var showEditor = false
+  @State private var voiceHeight: CGFloat = 420
+
+  private var canSend: Bool {
+    session.binding != nil && !session.busy && !session.unconfirmed &&
+      !session.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+  }
+  private func send() {
+    guard canSend, store.currentDiscussion(session) else { return }
+    followLatest = true
+    session.perform(.send, store: store)
+  }
+  private func record(_ action: VoicePressIntent.Action) {
+    voice.handleDraft(action, store: store, card: session)
+  }
+  private func openEmoji() {
+    guard let range = emojiInput.prepare(body: session.draft),
+      let anchor = ChatEmojiAnchor(draft: session.draft, selection: range, marked: false) else { return }
+    emojiAnchor = anchor
+    focused = false
+    showEmoji = true
+  }
+  private func insertEmoji(_ value: String) {
+    guard store.currentDiscussion(session), let edit = emojiAnchor?.replacing(with: value, in: session.draft) else { return }
+    let caret = NSRange(location: edit.caret, length: 0)
+    session.draft = edit.draft
+    emojiAnchor = ChatEmojiAnchor(draft: edit.draft, selection: caret, marked: false)
+    if let range = ChatEmojiAnchor.range(caret, in: edit.draft) { selection = TextSelection(insertionPoint: range.lowerBound) }
+  }
   private var composer: some View {
-    HStack(alignment: .bottom, spacing: 6) {
-      Button {
-        session.perform(.insight(language.text(.iosInsight)), store: store)
-      } label: {
-        Image(systemName: "sparkles").font(.title3).frame(width: 44, height: 44)
-      }.accessibilityLabel(language.text(.iosInsight)).disabled(session.busy || session.unconfirmed)
-      TextField("Write a message", text: $session.draft, axis: .vertical)
-        .lineLimit(1...6).padding(.horizontal, 14).padding(.vertical, 11)
-        .background(chatInputSurface, in: RoundedRectangle(cornerRadius: 21))
-        .accessibilityIdentifier("discussion-draft")
-      Button {
-        session.perform(.send, store: store)
-      } label: {
-        Image(systemName: "arrow.up.circle.fill").font(.title).frame(width: 44, height: 44)
-      }.accessibilityLabel("Send").disabled(session.binding == nil || session.busy || session.unconfirmed ||
-        session.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+    VStack(spacing: 6) {
+      if let notice = voice.capture.error ?? voice.notice { Text(notice).font(.footnote).foregroundStyle(.secondary) }
+      ChatInputBar(store: store, chatVoice: voice, draftBody: $session.draft, textSelection: $selection,
+        focused: $focused, emojiInput: emojiInput, agentName: "Tormie", fieldID: "discussion-draft",
+        primary: voice.active || session.draft.isEmpty ? .voice : .send,
+        isActive: session.visible, busy: voice.finishing, canRecord: store.canTranscribeVoice, allowsHold: true,
+        canEmoji: true, canSend: canSend, keyboardEnabled: canSend && !showEditor && !showEmoji,
+        saving: false, waiting: session.busy, showsActions: true, attachments: showActions,
+        maximumVoiceHeight: voiceHeight, voiceDestination: .draft,
+        voiceHint: "Record and transcribe into this note’s draft. Review before sending.",
+        openActions: { showActions = true }, openEmoji: openEmoji,
+        openEditor: { focused = false; showEditor = true },
+        openRecorder: { record(.start); record(.lock) }, voiceAction: record, send: send)
     }.padding(.horizontal, 10).padding(.vertical, 8).background(conversationCanvas)
+      .onChange(of: phase) { _, next in
+        if next != .active && !voice.capture.requestingMicrophonePermission { voice.interrupt() }
+      }
+      .onChange(of: voice.capture.recording) { old, new in
+        if old && !new && !voice.finishing { voice.interrupt() }
+      }
+      .onDisappear { voice.interrupt() }
+      .sheet(isPresented: $showEmoji, onDismiss: { emojiAnchor = nil; focused = true }) {
+        ChatEmojiPalette(insert: insertEmoji, done: { showEmoji = false }, reduceMotion: reduceMotion)
+      }
+      .sheet(isPresented: $showActions) {
+        NavigationStack {
+          List {
+            Button { showActions = false; followLatest = true; session.perform(.insight(language.text(.iosInsight)), store: store) }
+              label: { Label(language.text(.iosInsight), systemImage: "sparkles") }
+              .disabled(session.busy || session.unconfirmed)
+            Button { showActions = false; showReplies = true } label: {
+              Label("Other saved replies", systemImage: "clock.arrow.circlepath")
+            }
+          }.navigationTitle("Message actions").navigationBarTitleDisplayMode(.inline)
+        }.presentationDetents(typeSize.isAccessibilitySize ? [.large] : [.height(222), .large])
+      }
+      .sheet(isPresented: $showEditor) {
+        NavigationStack {
+          TextEditor(text: $session.draft).font(.body).lineSpacing(4).padding(.horizontal, 16)
+            .navigationTitle("Message draft").navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+              ToolbarItem(placement: .cancellationAction) { Button("Done") { showEditor = false } }
+              ToolbarItem(placement: .confirmationAction) { Button("Send") { send(); showEditor = false }.disabled(!canSend) }
+            }
+        }
+      }
   }
 
   @ViewBuilder private func turn(_ message: ServiceMessage) -> some View {
@@ -300,6 +369,9 @@ struct NoteDiscussionView: View {
         Text(store.messageAuthor(message)).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
         AssistantMarkdown(text: message.text, sources: message.inlineCitationSources,
           usesSystemAppearance: true, onSource: { source = $0 })
+        if message.answerView != nil {
+          AnswerView(message: message, onSource: { source = $0 }, draft: $session.draft).id(message.id)
+        }
         SourcePreviewButton(sources: message.replySourceList) { source = $0 }
       }.onScrollVisibilityChange(threshold: 0.2) { visible in
         if visible { visibleReplies.insert(message.id); markRead() }
@@ -320,42 +392,63 @@ struct NoteDiscussionView: View {
   var body: some View {
     VStack(spacing: 0) {
       referenceBar
-      ScrollView {
-        LazyVStack(alignment: .leading, spacing: 16) {
-          if session.cursor != nil {
-            Button("Earlier messages") { Task { await session.earlier(store: store) } }
-          }
-          ForEach(session.messages) { message in turn(message) }
-          ForEach(session.runs.reversed(), id: \.id) { run in
-            if let id = run.id, let requests = run.toolRequests, !requests.isEmpty {
-              ChatRunToolCards(activity: ChatRunActivity(id: id, requests: requests), store: store)
+      ScrollViewReader { proxy in
+        ScrollView {
+          LazyVStack(alignment: .leading, spacing: 16) {
+            if session.cursor != nil {
+              Button("Earlier messages") { Task { await session.earlier(store: store) } }
+            }
+            ForEach(session.messages) { message in turn(message) }
+            ForEach(session.runs.reversed(), id: \.id) { run in
+              if let id = run.id, let requests = run.toolRequests, !requests.isEmpty {
+                ChatRunToolCards(activity: ChatRunActivity(id: id, requests: requests), store: store)
+              }
+            }
+            if session.busy {
+              if let partial = session.activeRun?.partialText, !partial.isEmpty {
+                Text(partial).textSelection(.enabled)
+              } else if session.activeRun?.status != "awaiting_approval",
+                        session.activeRun != nil || session.requestingAI || session.binding == nil {
+                HStack(spacing: 9) {
+                  ProgressView().controlSize(.small)
+                  Text(session.activeRun != nil || session.requestingAI ? "Tormie is working…" : "Loading…")
+                }.font(.footnote).foregroundStyle(.secondary)
+              }
+            } else if session.unconfirmed {
+              Text("Delivery unconfirmed. Your draft is safe.").font(.footnote)
+              Button("Check and retry") { session.perform(.retry, store: store) }
+            } else if let problem = session.problem {
+              Text(problem).font(.footnote).foregroundStyle(.secondary)
+              Button("Refresh") { session.perform(.refresh, store: store) }
+            } else if let issue = session.runs.first?.error?.message {
+              Text(issue).font(.footnote).foregroundStyle(.secondary)
+            }
+            Color.clear.frame(height: 1).id("discussion-bottom")
+          }.padding(18).frame(maxWidth: .infinity, alignment: .leading)
+        }.defaultScrollAnchor(.bottom, for: .initialOffset)
+          .defaultScrollAnchor(.top, for: .alignment)
+          .scrollDismissesKeyboard(.interactively)
+          .onScrollPhaseChange { _, phase, context in
+            if phase == .interacting { followLatest = false }
+            if phase == .idle {
+              let geometry = context.geometry
+              followLatest = geometry.visibleRect.maxY >= geometry.contentSize.height - 12
             }
           }
-          if session.busy {
-            if let partial = session.activeRun?.partialText, !partial.isEmpty {
-              Text(partial).textSelection(.enabled)
-            } else if session.activeRun?.status != "awaiting_approval",
-                      session.activeRun != nil || session.requestingAI || session.binding == nil {
-              HStack(spacing: 9) {
-                ProgressView().controlSize(.small)
-                Text(session.activeRun != nil || session.requestingAI ? "Tormie is working…" : "Loading…")
-              }.font(.footnote).foregroundStyle(.secondary)
-            }
-          } else if session.unconfirmed {
-            Text("Delivery unconfirmed. Your draft is safe.").font(.footnote)
-            Button("Check and retry") { session.perform(.retry, store: store) }
-          } else if let problem = session.problem {
-            Text(problem).font(.footnote).foregroundStyle(.secondary)
-            Button("Refresh") { session.perform(.refresh, store: store) }
-          } else if let issue = session.runs.first?.error?.message {
-            Text(issue).font(.footnote).foregroundStyle(.secondary)
+          .onChange(of: focused) { _, active in
+            guard active else { return }
+            followLatest = true
+            proxy.scrollTo("discussion-bottom", anchor: .bottom)
           }
-        }.padding(18).frame(maxWidth: .infinity, alignment: .leading)
-      }.defaultScrollAnchor(.bottom)
-        .defaultScrollAnchor(.top, for: .alignment)
-        .scrollDismissesKeyboard(.interactively)
+          .onScrollGeometryChange(for: CGSize.self) {
+            CGSize(width: $0.containerSize.height, height: $0.contentSize.height)
+          } action: { _, _ in
+            if followLatest { proxy.scrollTo("discussion-bottom", anchor: .bottom) }
+          }
+      }
       composer
-    }.accessibilityElement(children: .contain).accessibilityIdentifier("note-discussion")
+    }.onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { voiceHeight = max(140, $0 - 170) }
+      .accessibilityElement(children: .contain).accessibilityIdentifier("note-discussion")
       .onAppear {
         session.visible = true
         session.perform(.open, store: store)

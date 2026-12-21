@@ -71,7 +71,8 @@ test('real helper card endpoints preserve exact sources, pin all paging, safe sh
  const shared=await request('/api/records/'+record.id+'/card?version=1');assert.equal(shared.status,200);assert.equal(shared.value.record.text,record.text);assert.equal(shared.value.record.version,1);assert.equal(shared.value.latestVersion,2);assert.equal(shared.value.canDeleteFromAccount,true);assert.deepEqual(shared.value.record.meta,record.meta);assert.equal(shared.value.pinned,false);
  const captureLocation={latitude:37.12345,longitude:-122.12345,horizontal_accuracy_meters:100,
   captured_at:'2026-12-07T08:00:00.000Z',precision:'reduced',source:'device_one_shot'};
- const sharedCapture={text:'Synthetic account capture receipt',receipt:'account-durable-capture',reception:'none',captureLocation};
+ const writingRecordID=randomUUID(),discussion=app.agents.contexts.writing(user.id,writingRecordID);
+ const sharedCapture={writingRecordID,text:'Synthetic account capture receipt',receipt:'account-durable-capture',reception:'none',captureLocation};
  const invalidCapture=await request('/api/records?receipt=local','POST',{...sharedCapture,captureLocation:{...captureLocation,latitude:91}});
  assert.equal(invalidCapture.status,400);
  holdCapture=true;
@@ -79,6 +80,8 @@ test('real helper card endpoints preserve exact sources, pin all paging, safe sh
  assert.equal(sharedCreated.status,200);
  assert.equal(sharedCreated.value.state,undefined);
  const sharedCaptureID=sharedCreated.value.recordId;
+ assert.equal(sharedCaptureID,writingRecordID);
+ assert.equal((await request('/api/records?receipt=local','POST',{...sharedCapture,writingRecordID:randomUUID()})).status,409);
  assert.deepEqual([sharedCreated.value.record.id,sharedCreated.value.record.text,sharedCreated.value.record.syncState],[sharedCaptureID,sharedCapture.text,'pending']);
  assert.deepEqual(sharedCreated.value.record.meta.capture_context.location,captureLocation);
  await uploadStarted.promise;
@@ -115,6 +118,7 @@ test('real helper card endpoints preserve exact sources, pin all paging, safe sh
   if(expectedSynced.size)await pause(25);
  }
  assert.equal(expectedSynced.size,0,'local receipts sync in the background');
+ assert.equal(app.store.cardContexts.get(user.id,discussion.id).anchor.record_id,sharedCaptureID);
  assert.deepEqual(app.store.getRecord(user.id,sharedCaptureID).record.meta.capture_context.location,captureLocation);
  assert.deepEqual(app.store.getRecord(user.id,secondCreated.value.recordId).record.meta.capture_context,typedPlace);
  const mapped=await request('/api/shared/places?record_id='+thirdCreated.value.recordId);

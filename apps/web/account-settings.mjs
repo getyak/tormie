@@ -1,3 +1,4 @@
+import {modeChange} from './account-onboarding.mjs';
 import {mountPermissions} from './saved-permissions.mjs';
 import {editProfile,readProfile,profileValue} from './account-profile.mjs';
 import {settingText,presentation,saveLanguage} from './interface-language.mjs';
@@ -54,7 +55,36 @@ export function createAccountSettings({ accountEmail,onProfileChange,root, reque
   let section='account',passwordOpen=false,guideOpen=false,loading=false,loadError='',guideReady=false;
   let active=false,basicLoad=null,basicDirty=false,privacyLoad=null,privacyVersion=0;
   const resourceVersions=new Map(),basicErrors=new Map();
-  let captureError='';
+  let captureError='',automationRead=0;
+  const emptyAutomation=()=>({filter:'',agents:[],items:[],loading:false,error:false,supported:false});
+  let automation=emptyAutomation();
+  async function loadAutomations(){
+    if(!valid()||section!=='capture')return;
+    const read=++automationRead, token=revision;
+    const current=()=>valid(token)&&read===automationRead&&section==='capture';
+    if(libraryAvailable()&&!libraryState.loading)void loadLibrary();
+    const supported=(config?.capabilities??capabilities)?.scheduled_tasks===true;
+    automation={...automation,supported,loading:supported,error:false};
+    render();
+    if(!supported)return;
+    try{
+      const {agents}=await call('/agents',{},token);
+      if(!current())return;
+      const roster=agents.filter(a=>a.id&&a.location!=='mac');
+      const results=await Promise.allSettled(roster.map(async agent=>{
+        const list=await call('/agents/'+encodeURIComponent(agent.id)+'/tasks',{},token);
+        return [...list.tasks,...(list.schedules||[])].map(item=>({agent,item}));
+      }));
+      if(!current())return;
+      const items=results.flatMap(result=>result.status==='fulfilled'?result.value:[]);
+      items.sort((a,b)=>(a.item.next_run_at||'~').localeCompare(b.item.next_run_at||'~'));
+      const all=new Map(agents.map(a=>[a.id,a]));
+      for(const a of automation.agents)if(!all.has(a.id)&&a.location==='mac')all.set(a.id,a);
+      automation={...automation,agents:[...all.values()],items,error:results.some(r=>r.status==='rejected')};
+      if(!all.has(automation.filter))automation.filter='';
+    }catch{if(current())automation.error=true;}
+    finally{if(current()){automation.loading=false;renderBackground();}}
+  }
   let libraryState={enabled:null,loading:false,error:''};
   const libraryAvailable=()=>config?.capabilities?.shared_library===true||(!config&&capabilities?.shared_library===true);
   const webCapability=name=>source==='web'&&(config?.capabilities?.[name]===true||(!config&&capabilities?.[name]===true));
@@ -182,7 +212,7 @@ export function createAccountSettings({ accountEmail,onProfileChange,root, reque
       }
     }
     const saved=sameSection&&root.querySelector('[data-saved-permissions]');
-    root.innerHTML=accountSettingsMarkup({profile,accountEmail:localEmail(),previousLanguage,hasPluginsPage:!!onPlugins,hasKeyboardShortcuts,captureState:capturePreferences?{value:capturePreferences.read(),options:capturePreferences.choices(),error:captureError}:null,libraryAvailable:libraryAvailable(),libraryState,developerAvailable:developerAvailable(),developerState:{available:developerAvailable(),knowledgeAvailable:knowledgeCredentialAvailable(),agentRoomAvailable:agentRoomCredentialAvailable(),tokens:developerTokens,loading:developerLoading,pending:developerPending,issued:!!developerSecret,confirming:developerConfirmation,cliDevice:cliDeviceAvailable()?{review,pending,message:cliMessage,error,approved}:null},section,user,session,config,onboarding,busy,message,messageKind,canLink:canLink(),embedded,hasSignOut:typeof onSignOut==='function',device,passwordOpen,guideOpen,hasDeviceTools:typeof onDeviceTools==='function',identity,loading,loadError,guideReady,devicesState:{data:devices,loading:devicesLoading,error:devicesError,confirmation,busy},privacyState:{data:privacy,draft:privacyDraft,loading:privacyLoading,error:privacyError,busy,dirty:privacyDirty(),reviewRequired:privacyReviewRequired},deletionState:deleteOpen?{busy,error:deleteError}:null});
+    root.innerHTML=accountSettingsMarkup({profile,accountEmail:localEmail(),previousLanguage,hasPluginsPage:!!onPlugins,hasKeyboardShortcuts,captureState:capturePreferences?{value:capturePreferences.read(),options:capturePreferences.choices(),error:captureError,automation}:null,libraryAvailable:libraryAvailable(),libraryState,developerAvailable:developerAvailable(),developerState:{available:developerAvailable(),knowledgeAvailable:knowledgeCredentialAvailable(),agentRoomAvailable:agentRoomCredentialAvailable(),tokens:developerTokens,loading:developerLoading,pending:developerPending,issued:!!developerSecret,confirming:developerConfirmation,cliDevice:cliDeviceAvailable()?{review,pending,message:cliMessage,error,approved}:null},section,user,session,config,onboarding,busy,message,messageKind,canLink:canLink(),embedded,hasSignOut:typeof onSignOut==='function',device,passwordOpen,guideOpen,hasDeviceTools:typeof onDeviceTools==='function',identity,loading,loadError,guideReady,devicesState:{data:devices,loading:devicesLoading,error:devicesError,confirmation,busy},privacyState:{data:privacy,draft:privacyDraft,loading:privacyLoading,error:privacyError,busy,dirty:privacyDirty(),reviewRequired:privacyReviewRequired},deletionState:deleteOpen?{busy,error:deleteError}:null});
     const permissions=root.querySelector('[data-saved-permissions]');
     if(permissions){
       const owner=revision;
@@ -202,8 +232,27 @@ export function createAccountSettings({ accountEmail,onProfileChange,root, reque
     const navigation=root.querySelector('.as-nav'),selected=root.querySelector('#as-nav-'+section);
     navigationObserver?.disconnect();
     if(navigation&&selected){if(navScroll)navigation.scrollTo(navScroll);else revealCategory();let width=navigation.clientWidth,height=navigation.clientHeight;navigationObserver=new ResizeObserver(()=>{if(width!==navigation.clientWidth||height!==navigation.clientHeight){width=navigation.clientWidth;height=navigation.clientHeight;revealCategory();}});navigationObserver.observe(navigation);}
-    bind('[data-settings-section]','click',(_,node)=>{const next=node.dataset.settingsSection;if(busy||!settingsSections(device,libraryAvailable(),developerAvailable(),!!capturePreferences,config?.capabilities?.action_permissions===true).some(([id])=>id===next))return;if(next!==section){clearDeveloperSecret();clearCliDevice();}section=next;passwordOpen=false;guideOpen=false;confirmation=null;developerConfirmation=null;deleteOpen=false;deleteError='';message='';render();root.querySelector('#as-nav-'+section)?.focus({preventScroll:true});if(section==='devices')void loadDevices();if(section==='privacy')void loadPrivacy();if(section==='library')void loadLibrary();if(section==='developer')void loadDeveloperTokens();});
+    bind('[data-settings-section]','click',(_,node)=>{const next=node.dataset.settingsSection;if(busy||!settingsSections(device,libraryAvailable(),developerAvailable(),!!capturePreferences,config?.capabilities?.action_permissions===true).some(([id])=>id===next))return;if(next!==section){clearDeveloperSecret();clearCliDevice();}section=next;passwordOpen=false;guideOpen=false;confirmation=null;developerConfirmation=null;deleteOpen=false;deleteError='';message='';render();root.querySelector('#as-nav-'+section)?.focus({preventScroll:true});void loadSection();});
     if(hasKeyboardShortcuts)bind('[data-keyboard-settings]','click',()=>window.dispatchEvent(new Event('tormie-open-keyboard-shortcuts')));
+    bind('[data-open-automations]','click',()=>root.querySelector('#as-nav-capture')?.click());
+    bind('[data-auto-filter]','change',(_,node)=>{automation.filter=node.value;render();});
+    bind('[data-auto-retry]','click',loadAutomations);
+    bind('[data-auto-agent]','click',(_,node)=>{
+      if(!busy)return onNavigate('agent',{agentID:node.dataset.autoAgent,tab:'tasks',taskID:node.dataset.autoTask});
+    });
+    bind('[data-auto-mode]','click',()=>act(async token=>{
+      const mode=onboarding?.proactive;
+      if(!mode)return;
+      try{
+        const result=await call('/onboarding',{method:'PUT',idempotencyKey:crypto.randomUUID(),
+          body:{expected_version:onboarding.version,...modeChange(mode,{checked:!mode.enabled})}},token);
+        onboarding=result.onboarding;
+        status('Saved.');
+      }catch(error){
+        onboarding=(await call('/onboarding',{},token)).onboarding;
+        throw error;
+      }finally{if(valid(token))void loadAutomations();}
+    }));
     bind('[data-capture-default]','change',(_,node)=>{
       const value=node.value;
       void act(async token=>{await capturePreferences.save(value);if(valid(token))status('Saved on this device.');});
@@ -212,8 +261,9 @@ export function createAccountSettings({ accountEmail,onProfileChange,root, reque
       const focusID=node.id;
       await profileReady;
       if(!valid(token)||section!=='account'||busy||root.querySelector('.ac-editor'))return;
-      editProfile({root,profile,storage,t,fallback:(session?.user?.email||localEmail()).split('@')[0]||t('prefs.yourAccount'),
-       valid:()=>valid(token),finish:next=>{
+      editProfile({root,profile,storage,userId:identity.userId,request:(path,extra)=>call(path,extra,token),t,fallback:(session?.user?.email||localEmail()).split('@')[0]||t('prefs.yourAccount'),
+       valid:()=>valid(token),finish:(next,conflict)=>{
+        if(conflict){status(t('profile.conflict'),'error');loadProfile();}
         if(next){profile=next;onProfileChange?.(next);}
         render();root.querySelector('#'+focusID)?.focus({preventScroll:true});
        }});
@@ -232,7 +282,7 @@ export function createAccountSettings({ accountEmail,onProfileChange,root, reque
         const result=await call('/library/settings',{method:'PATCH',body},token);
         if(result[field]!==next)throw new Error('The Library setting was not confirmed.');
         libraryState={...libraryState,...result,loading:false,error:''};status('Saved.');
-      } catch {
+      } catch (error) {
         if(valid(token)){await loadLibrary();if(valid(token))status(error.message||'The change was not confirmed.','error');}
       }
     });
@@ -516,7 +566,7 @@ export function createAccountSettings({ accountEmail,onProfileChange,root, reque
     } catch {
       if(valid(token))libraryState={enabled:null,loading:false,error:'Library settings could not load.'};
     }
-    if(valid(token)&&section==='library')render();
+    if(valid(token)&&['library','capture'].includes(section))render();
   }
   function loadPrivacy(){
     if(!valid())return Promise.resolve();
@@ -546,6 +596,7 @@ export function createAccountSettings({ accountEmail,onProfileChange,root, reque
     }
   }
   function loadSection(){
+    if(section==='capture')return loadAutomations();
     if(section==='privacy')return loadPrivacy();
     if(section==='devices')return loadDevices();
     if(section==='library')return loadLibrary();
@@ -580,6 +631,7 @@ export function createAccountSettings({ accountEmail,onProfileChange,root, reque
     }
     const configuration=read('/config','Sign-in configuration',()=>call('/config',{},token),value=>{
       config=value;
+      if(section==='capture'&&!automation.loading&&(!automation.supported||libraryAvailable()&&libraryState.enabled===null))void loadAutomations();
       if(section==='library'&&!libraryAvailable()||section==='developer'&&!developerAvailable()||section==='permissions'&&!config.capabilities?.action_permissions)section='account';
       if(section==='library'&&libraryState.enabled===null&&!libraryState.loading)void loadLibrary();
       if(section==='developer'&&developerTokens===null)void loadDeveloperTokens();
@@ -600,11 +652,26 @@ export function createAccountSettings({ accountEmail,onProfileChange,root, reque
     load.all=Promise.all([configuration,load.session,progress,recovery,load.capture]).finally(()=>{load.pending=false;});
     return load;
   }
+  function loadProfile(){
+    const owner=revision,previous=profile;
+    const pending=readProfile(storage,path=>call(path,{},owner),identity.userId).then(value=>{
+      if(!valid(owner)||pending!==profileReady||profile!==previous||root.querySelector('.ac-editor'))return;
+      if(value.name===profile.name&&value.photo===profile.photo&&value.tone===profile.tone&&value.revision===profile.revision)return;
+      profile=value;onProfileChange?.(value);renderBackground();
+    });
+    profileReady=pending;
+  }
+  function refreshProfile(){
+    if(active&&valid()&&section==='account'&&!root.querySelector('.ac-editor'))loadProfile();
+  }
+  window.addEventListener('focus',refreshProfile);
+  window.addEventListener('online',refreshProfile);
   async function open(detail={}) {
     if(disposed)return;
     const nextIdentity=workspaceIdentity(getIdentity());
     const reuse=active&&identity&&identityKey(identity)===identityKey(nextIdentity);
     if(!reuse){
+      automation=emptyAutomation();automationRead++;
       clearTransient();clearSecrets();identity=nextIdentity;revision++;active=!!identity;basicLoad=null;captureError='';
       privacyVersion++;privacyLoad=null;privacy=null;privacyLoading=false;privacyError='';privacyReviewRequired=false;
       if(!identity){root.replaceChildren();root.textContent=presentation(identity).t('prefs.signInRequired');return;}
@@ -615,12 +682,13 @@ export function createAccountSettings({ accountEmail,onProfileChange,root, reque
       passwordOpen=false;guideOpen=false;busy=false;message='';messageKind='';loadError='';
       storage=drafts.forIdentity?.(identity)||drafts;
       profile=profileValue();
-      const owner=revision;
-      profileReady=readProfile(storage).then(value=>{
-        if(valid(owner)&&(value.name||value.photo||value.tone!==profile.tone)){profile=value;renderBackground();}
-      }).catch(()=>{});
+      loadProfile();
     }
     if(busy)return;
+    if(detail.automationAgent){
+      const agent=detail.automationAgent;
+      automation={...emptyAutomation(),filter:agent.id,agents:[agent]};
+    }
     const next=detail.section||section;
     const selected=settingsSections(deviceSettings,libraryAvailable()||next==='library',source==='web'&&(developerAvailable()||next==='developer'),!!capturePreferences,config?.capabilities?.action_permissions===true).some(([id])=>id===next)?next:'account';
     const sectionChanged=selected!==section;
@@ -632,5 +700,5 @@ export function createAccountSettings({ accountEmail,onProfileChange,root, reque
     await Promise.all([load.session,sectionLoad,section==='capture'?load.capture:undefined]);
     if(!valid(token))return;
   }
-  return { open, refresh: (detail={})=>open({...detail,refresh:true}), dispose() { if (disposed) return;capabilitySettings.dispose(); disposed = true; revision++; clearInterval(monitor);clearInterval(deviceMonitor);if(source==='web')window.removeEventListener('pagehide',clearPageSecret);clearTransient();clearSecrets(); root.replaceChildren(); } };
+  return { open, refresh: (detail={})=>open({...detail,refresh:true}), dispose() { if (disposed) return;capabilitySettings.dispose(); disposed = true; revision++; window.removeEventListener('focus',refreshProfile);window.removeEventListener('online',refreshProfile);clearInterval(monitor);clearInterval(deviceMonitor);if(source==='web')window.removeEventListener('pagehide',clearPageSecret);clearTransient();clearSecrets(); root.replaceChildren(); } };
 }

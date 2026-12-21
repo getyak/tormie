@@ -1,3 +1,5 @@
+import {workTarget,exact} from './work-target.mjs';
+export {workTarget};
 import {mountPermissions} from './saved-permissions.mjs';
 import {createAccountConversation, readNoteUpdateDraft} from './account-conversation.mjs';
 import {workspaceIdentity,identityKey} from './workspace-drafts.mjs';
@@ -102,17 +104,9 @@ function layerText(record,layer) {
   if(!layer||layer===body)return record.text;
   if(layer==='derived_transcript'&&record.meta?.transcript?.derived===true)return record.meta.transcript.text;
 }
-export function workTarget(row,inspect=true) {
-  const target={card:exact(row)};
-  if(row.kind==='conversation'&&row.conversation_id)target.conversationID=row.conversation_id;
-  return {...target,agentID:row.agent_id,...(inspect?{work:row}:{})};
-}
 async function digest(value){
   const bytes=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(value));
   return Array.from(new Uint8Array(bytes),n=>n.toString(16).padStart(2,'0')).join('');
-}
-function exact(source) {
-  return {record_id:source.record_id,version:source.version,...(source.coordinate?{coordinate:source.coordinate}:{})};
 }
 function snapshot(result,version,preferRevision=false) {
   const current=result.record?.version===version ? result.record : undefined;
@@ -1491,7 +1485,15 @@ export function createConversationWorkspace(options) {
       status.textContent='';
     }
     const openingSource=macDiscussion&&card?readSnapshot(card,token).then(original=>({original}),error=>({error})):null;
-    if(value.topic){
+    if(writing?.draftID){
+      const session=await call('/writing-companion/session',{method:'POST',body:{draft_id:writing.draftID}},token);
+      assertLive(token);
+      conversation=session.conversation;
+      if(!conversation?.id||conversation.kind!=='topic'||conversation.agent_id!=='tormie'||conversation.user_id!==owner.userId)
+        throw Error('Reopen the current draft discussion.');
+      agentID='tormie';context=session.context;
+      target={kind:'topic',draftScope:'id:'+conversation.id,draftAgentID:agentID,title:t('writing.draft'),writingID:writing.draftID};
+    }else if(value.topic){
       if(!managed){status.textContent='Topics require an updated service.';return;}
       const topic=value.topic;
       context={sources:topic.sources,anchor:null,excluded_conversations:[],latest_space_version:topic.space_version};
@@ -1579,10 +1581,11 @@ export function createConversationWorkspace(options) {
     }
     if(writing){
       target.writing=true;
+      target.writingCompanion=writing.companion;
       target.readWritingDraft=value.readWritingDraft;
     }
     if(conversation){target.conversationID=conversation.id;target.revision=context?.revision;target.archived=!!conversation.archived_at;}
-    // The Notes "Ask Tormie" panel and the full Chat page share Main.
+    // Only unscoped Ask Tormie and the full Chat page share Main.
     // A panel's layout must not determine whether it can read Main locally.
     const openMacMain=managed && options.source==='macos' && (chatPage || !!writing) && sharedMain &&
       !card && !conversation && !value.topic;
@@ -1735,6 +1738,8 @@ export function createConversationWorkspace(options) {
     };
     await chat.open(responder);
     assertLive(token);
+    if(writing?.draftID)writing.companion?.readDiscussion();
+    if(card&&conversation)value.onDiscussionRead?.();
     // Consume a sparkle click once. Refresh, review, history navigation and
     // reopening an existing thread never carry an instruction to send.
     if(value.explore){

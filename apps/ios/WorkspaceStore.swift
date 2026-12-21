@@ -3998,6 +3998,11 @@ private struct SavedVoiceTextKey: Hashable {
       return false
     }
   }
+  var requestedNoteChat: RecordReplyContext?
+  func requestNoteChat(_ record: ServiceRecord) {
+    guard let owner = identity else { return }
+    requestedNoteChat = RecordReplyContext(record: record, owner: owner, sessionID: writingSessionID)
+  }
   func referenceRecord(_ record: ServiceRecord) {
     guard record.version > 0 else { return }
     referenceSelectionRevision &+= 1

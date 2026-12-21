@@ -1,3 +1,4 @@
+import {pageSize} from './web-opening.mjs';
 import {acknowledgeFirstRecord} from './account-onboarding.mjs';
 import {derivedRecordBody} from './record-text-layer.mjs';
 import {createDesktopApplication} from './desktop-application.mjs';
@@ -16,7 +17,7 @@ async function acquireComposer(){
   return {id,release};
  }
 }
-export async function mountBrowserDesktop({root,getIdentity,request,user,getConfig,onSignOut,onRecovery,onResume,onError,beforeMount=()=>true}){
+export async function mountBrowserDesktop({root,getIdentity,request,readLocalNotes,user,getConfig,onSignOut,onRecovery,onResume,onError,beforeMount=()=>true}){
  const bound=identityKey(workspaceIdentity(getIdentity())),current=()=>bound===identityKey(workspaceIdentity(getIdentity()));
  const ownedRequest=async(path,options={})=>{const identity=getIdentity();if(!current()||options.identity&&identityKey(workspaceIdentity(options.identity))!==bound)throw Error('The account changed.');const result=await request(path,{...options,expectedUserID:identity.userId});if(!current())throw Error('The account changed.');return result;};
  const drafts=new WorkspaceDrafts({getIdentity});let studio;
@@ -26,7 +27,8 @@ export async function mountBrowserDesktop({root,getIdentity,request,user,getConf
  const captionBridge=createLiveCaptionBridge({connect:createCaptionTransport({getIdentity})});
  const lease=await acquireComposer();if(!current()){lease.release();void drafts.close();throw Error('The account changed.');}
  if(!beforeMount()){lease.release();void drafts.close();return null;}
- const app=createDesktopApplication({root,host:{source:'web',
+ const app=createDesktopApplication({root,host:{source:'web',readLocalNotes,openingPageSize:pageSize,
+  prefetchNotes:!navigator.connection?.saveData && !/2g/.test(navigator.connection?.effectiveType),
   platformActions:navigator.geolocation?{getLocation:()=>new Promise((resolve,reject)=>{
    navigator.geolocation.getCurrentPosition(({coords,timestamp})=>resolve({
     latitude:coords.latitude,longitude:coords.longitude,accuracy:coords.accuracy,timestamp,precision:'full',

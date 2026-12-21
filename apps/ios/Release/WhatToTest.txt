@@ -1,7 +1,1 @@
-Tormie 1.0.33 — Recording drafts and Notes
-
-• Stop a recording, edit the preview and keep it as a draft. Reopen it and check that your edits and the original audio are still there.
-• Add a recording to a Chat draft. Check that you can edit the message before sending it.
-• Pick a day in Notes, open a note and return to the filtered list.
-
-If you run your own Tormie server, try connecting over private Wi-Fi from the sign-in screen. Keep pairing codes, private notes and credentials out of feedback.
+Open Settings and try the Automations filter when you have more than one Agent. In Capture & voice, open a recording shortcut and check that the current action has both its icon and a checkmark. Try switching map styles and live captions. Check that dismissing a menu keeps your previous choice.

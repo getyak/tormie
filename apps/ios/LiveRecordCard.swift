@@ -54,6 +54,7 @@ struct LocalRecordActions {
 }
 
 struct LiveRecordRow: View {
+  @AppStorage(NoteDisplayPreference.showReplies) private var showReplies = true
   @Environment(\.interfaceLanguage) private var language
   let item: RecordCardItem
   var client: ServiceClient? = nil
@@ -131,16 +132,16 @@ struct LiveRecordRow: View {
           } else { Text("Time unavailable") }
         }.accessibilityIdentifier("record-timestamp-" + record.id)
         Spacer(minLength: 0)
-        if !showsFullText, let state = replyState ?? (onReplies != nil || replySummary != nil ? .ready : nil) {
+        if showReplies, !showsFullText, let state = replyState ?? (onReplies != nil || replySummary != nil ? .ready : nil) {
           RecordReplyIndicator(recordID: record.id, state: state, summary: replySummary, unread: replyUnread, action: onReplies)
         }
         if !showsFullText {
           if let localActions {
             if localActions.share != nil || localActions.retry != nil || localActions.edit != nil {
               Menu {
-                if let edit = localActions.edit { Button("Edit record", action: edit) }
-                if let share = localActions.share { Button("Share", action: share) }
-                if let retry = localActions.retry { Button("Retry syncing this original", action: retry) }
+                if let edit = localActions.edit { Button("Edit record", systemImage: "pencil", action: edit) }
+                if let share = localActions.share { Button("Share", systemImage: "square.and.arrow.up", action: share) }
+                if let retry = localActions.retry { Button("Retry syncing this original", systemImage: "arrow.clockwise", action: retry) }
               } label: { moreLabel }
               .buttonStyle(.borderless).tint(liveInk).padding(.trailing, -10)
               .accessibilityLabel("More record actions").accessibilityIdentifier("record-more-" + record.id)

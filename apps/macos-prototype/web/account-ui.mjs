@@ -38,12 +38,6 @@ export function loginView(account, auth, native, gate = false) {
   const emailForm = '<form id="sign-in-form"><label class="sr-only" for="auth-email">' + esc(t('auth.email')) + '</label><input id="auth-email" name="email" type="email" autocomplete="username" class="auth-field" placeholder="' + esc(t('auth.email')) + '" value="' + esc(auth.email || account.lastEmail || '') + '" required><label class="sr-only" for="auth-password">' + esc(t('auth.password')) + '</label><input id="auth-password" name="password" type="password" autocomplete="' + (auth.register ? 'new-password' : 'current-password') + '" class="auth-field" placeholder="' + esc(t('auth.password')) + '" required><button class="button primary auth-button" type="submit" ' + (busy ? 'disabled' : '') + '>' + (busy ? '<span class="spinner"></span> ' + esc(t('auth.wait')) : auth.register ? esc(t('auth.register')) : esc(t('auth.login'))) + '</button><button type="button" class="auth-switch" data-action="toggle-register">' + (auth.register ? esc(t('auth.returnMobile')) : esc(t('auth.create'))) + '</button></form>';
   const social = providers.apple || providers.google;
   const disabled = busy || !native ? 'disabled' : '';
-  const googleMark = `<svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24">
-    <path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92a5.06 5.06 0 0 1-2.2 3.32v2.76h3.57c2.09-1.92 3.27-4.75 3.27-8.09Z"/>
-    <path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.76c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84A11 11 0 0 0 12 23Z"/>
-    <path fill="#FBBC05" d="M5.84 14.11a6.6 6.6 0 0 1 0-4.22V7.05H2.18a11 11 0 0 0 0 9.9Z"/>
-    <path fill="#EA4335" d="M12 5.36c1.62 0 3.06.56 4.2 1.64l3.15-3.15A10.55 10.55 0 0 0 12 1a11 11 0 0 0-9.82 6.05l3.66 2.84C6.71 7.29 9.14 5.36 12 5.36Z"/>
-  </svg>`;
   const email = social ? `<details class="auth-email-disclosure" data-keep="auth-email" ${auth.showEmail ? 'open' : ''}>
     <summary>${icon('mail', 19)}${esc(t('auth.continue'))}${icon('down', 16)}</summary>${emailForm}
   </details>` : emailForm;
@@ -58,7 +52,7 @@ export function loginView(account, auth, native, gate = false) {
         <div class="auth-entrances">
           ${account.configurationLoading ? '<p class="small muted" role="status">Getting ready…</p>' : ''}
           ${providers.apple ? `<button class="auth-provider apple" data-action="oauth" data-provider="apple" ${disabled}><span class="apple-symbol" aria-hidden="true"></span>${esc(t('auth.apple'))}</button>` : ''}
-          ${providers.google ? `<button class="auth-provider google" data-action="oauth" data-provider="google" ${disabled}>${googleMark}${esc(t('auth.google'))}</button>` : ''}
+          ${providers.google ? `<button class="auth-provider google" data-action="oauth" data-provider="google" ${disabled}>${icon('google', 18)}${esc(t('auth.google'))}</button>` : ''}
           ${providers.email ? email : ''}
           ${account.restoreBlocked ? '<button class="button" data-action="retry-restore">Retry saved account</button>' : ''}
           ${!native && social ? '<p class="helper">Apple and Google sign-in open in the Mac app.</p>' : ''}

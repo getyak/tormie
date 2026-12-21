@@ -292,3 +292,12 @@ test('Mac forwards transcript review decisions only through the signed-in POST r
  await assert.rejects(handleAccountAPI({...f,path,method:'GET'}),{status:404});
  assert.equal(f.calls.length,1);
 });
+test('account avatar reads and updates stay on the pinned Mac session',async()=>{
+ const f=fixture(),path='/account/avatar',body={revision:2,photo:'',tone:'sage'};
+ await handleAccountAPI({...f,path});
+ await handleAccountAPI({...f,path,method:'PUT',body});
+ assert.equal(f.calls[0].path,'account/avatar');
+ assert.deepEqual(f.calls[1].options.body,body);
+ await assert.rejects(handleAccountAPI({...f,path,epoch:6,method:'PUT',body}));
+ await assert.rejects(handleAccountAPI({...f,path,method:'DELETE'}));
+});

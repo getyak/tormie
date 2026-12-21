@@ -2560,7 +2560,7 @@ test('a live writing task reports actual reading progress in its own turn and St
     const later={id:crypto.randomUUID(),role:'user',text:'A later message.',status:'complete'};
     window.syntheticMessages=[prompt,later];
     const run={id:ids.run,trigger_message_id:prompt.id,conversation_id:ids.conversation,
-      kind:'conversation',status:'running',analysis_coverage:{inspected_records:6,matched_records:15}};
+      kind:'conversation',status:'running',analysis_coverage:{inspected_records:6,matched_records:15,missing_text:0}};
     window.syntheticRuns=[run];
     window.cancels=[];
     await makeChat({source:'macos',contextBar:document.createElement('div'),
@@ -2579,11 +2579,15 @@ test('a live writing task reports actual reading progress in its own turn and St
   });
   const progress=page.locator('.message.user:first-of-type + .chat-turn-status .conversation-reply-activity');
   await progress.getByText('Reading notes · 6 / 15').waitFor();
+  const summary=page.locator('.chat-turn-status .chat-commentary');
+  assert.match(await summary.innerText(),/all 15 matching notes/);
+  if(process.env.TORMIE_UI_EVIDENCE_DIR)await page.screenshot({path:join(process.env.TORMIE_UI_EVIDENCE_DIR,'draft-scan.png')});
   // Replacing the parent on each poll would restart every animation.
   const orbit=progress.locator('.reply-comet');
   await orbit.evaluate(node=>{window.originalOrbit=node.getAnimations()[0];});
-  await page.evaluate(async()=>{syntheticRuns[0].analysis_coverage.inspected_records=9;await chat.refresh();});
+  await page.evaluate(async()=>{syntheticRuns[0].status='pending';syntheticRuns[0].analysis_coverage.inspected_records=9;await chat.refresh();});
   await progress.getByText('Reading notes · 9 / 15').waitFor();
+  await page.evaluate(async()=>{syntheticRuns[0].status='running';await chat.refresh();});
   assert.ok(await orbit.evaluate(node=>window.originalOrbit && node.getAnimations()[0]===window.originalOrbit));
   const input=page.getByRole('textbox',{name:'Message',exact:true});
   await input.fill('Keep my third thought');
@@ -2591,6 +2595,7 @@ test('a live writing task reports actual reading progress in its own turn and St
   await progress.getByText('Checking the answer…').waitFor();
   await page.getByRole('button',{name:'Stop reply',exact:true}).click();
   await page.getByText('Reply cancelled',{exact:true}).waitFor();
+  assert.equal(await summary.count(),0);
   assert.equal(await page.locator('.reply-orbit:visible,.reply-portrait:visible').count(),0);
   assert.equal(await input.inputValue(),'Keep my third thought');
   assert.equal(await page.getByRole('button',{name:'Stop reply',exact:true}).count(),0);
@@ -2600,11 +2605,13 @@ test('a live writing task reports actual reading progress in its own turn and St
 
 test('a committed timeline receipt replaces a partial immediately without requesting another page', async t=>{
   const {page}=await fixture(t);
+  await page.setViewportSize({width:360,height:700});
+  await page.addStyleTag({content:'body{margin:0;font:15px system-ui}*{box-sizing:border-box}#chat{height:100vh}'});
   await page.evaluate(async()=>{
     const question={id:crypto.randomUUID(),user_id:ids.owner,conversation_id:ids.conversation,
       role:'user',text:'Synthetic question',status:'complete',sync_tag:'q'.repeat(22)};
     const running={id:ids.run,kind:'conversation',conversation_id:ids.conversation,
-      status:'running',partial_text:'Provisional',trigger_message_id:question.id};
+      status:'running',commentary:['I’ll check the dates first.','One entry looks back at an earlier year.'],partial_text:'Provisional',trigger_message_id:question.id};
     const message={...question,id:ids.message,role:'assistant',text:'Canonical reply',
       trigger_message_id:question.id,sync_tag:'m'.repeat(22)};
     const run={...running,status:'complete',message_id:message.id,sync_tag:'r'.repeat(22)};
@@ -2622,10 +2629,21 @@ test('a committed timeline receipt replaces a partial immediately without reques
     }}).open();
   });
   await page.getByText('Provisional',{exact:true}).waitFor();
+  const updates=page.locator('.chat-commentary p');
+  assert.equal(await updates.count(),2);
+  assert.ok(await updates.first().isVisible());
+  assert.ok(await updates.last().evaluate(p=>p.getBoundingClientRect().right<=innerWidth));
+  if(process.env.TORMIE_UI_EVIDENCE_DIR)await page.screenshot({path:join(process.env.TORMIE_UI_EVIDENCE_DIR,'progress-live.png')});
   await page.evaluate(()=>releaseReceipt());
   await page.getByText('Canonical reply',{exact:true}).waitFor();
   assert.equal(await page.locator('.partial-reply').count(),0);
   assert.deepEqual(await page.evaluate(()=>historyReads),['0']);
+  assert.equal(await updates.count(),2);
+  assert.equal(await updates.first().isVisible(),false);
+  assert.equal(await page.locator('.message-body .chat-commentary').count(),0);
+  await page.locator('.chat-commentary summary').click();
+  assert.ok(await updates.last().isVisible());
+  if(process.env.TORMIE_UI_EVIDENCE_DIR)await page.screenshot({path:join(process.env.TORMIE_UI_EVIDENCE_DIR,'progress-done.png')});
   await page.evaluate(()=>chat.refresh());
   assert.deepEqual(await page.evaluate(()=>historyReads.at(-1).split('.')),['q'.repeat(22),'m'.repeat(22),'r'.repeat(22)]);
   assert.equal(await page.getByText('Canonical reply',{exact:true}).count(),1);
@@ -2882,4 +2900,77 @@ test('Main schedule cards open the reviewed id and follow task changes without i
  assert.match(await card.innerText(),/Enabled/);
  await page.evaluate(()=>chat.updateTaskCard({id:ids.record,version:2,archived:true}));
  assert.equal(await card.count(),0);
+});
+
+test('Draft chat keeps scan coverage distinct from citations and reports missing text in Chinese',async t=>{
+  const {page}=await fixture(t);
+  await page.setViewportSize({width:360,height:700});
+  await page.addStyleTag({content:'body{margin:0;font:15px system-ui}*{box-sizing:border-box}#chat{height:100vh}'});
+  await page.evaluate(async()=>{
+    const {languageKey}=await import('/interface-language.mjs');
+    localStorage.setItem(languageKey(identity),'zh-Hans');
+    document.body.className='card-discussion-pane';
+    window.syntheticMessages=[{id:ids.message,role:'user',text:'读完所有笔记，帮我整理这一年的经历。',status:'complete'}];
+    window.syntheticRuns=[{id:ids.run,trigger_message_id:ids.message,conversation_id:ids.conversation,
+      kind:'conversation',status:'running',analysis_coverage:{inspected_records:1009,matched_records:2638,missing_text:0}}];
+    await makeChat({source:'macos',contextBar:document.createElement('div'),
+      target:{kind:'topic',writing:true,writingID:ids.record,conversationID:ids.conversation,readWritingDraft:()=>''},
+      capabilities:{ai:true,conversation_run_retry:true,continuous_chat:true},
+      request:async(path,options)=>path==='/runs/'+ids.run?{run:syntheticRuns[0]}:request(path,options)
+    }).open();
+  });
+  const status=page.locator('.chat-turn-status .chat-commentary');
+  await status.getByText(/这 2638 条笔记/).waitFor({timeout:5000});
+  await page.locator('.chat-turn-status').getByText('正在阅读笔记 · 1009 / 2638',{exact:true}).waitFor({timeout:5000});
+  assert.ok(await status.evaluate(el=>el.scrollWidth<=el.clientWidth));
+  if(process.env.TORMIE_UI_EVIDENCE_DIR)await page.screenshot({path:join(process.env.TORMIE_UI_EVIDENCE_DIR,'scan-zh.png')});
+  await page.evaluate(async()=>{
+    const id=crypto.randomUUID();
+    const analysis_coverage={inspected_records:2638,matched_records:2638,complete:true,missing_text:2};
+    syntheticMessages.push({id,role:'assistant',text:'合成示例：一月的笔记回忆了前年的旅行，未计入今年行程。',status:'complete',
+      trigger_message_id:ids.message,analysis_coverage});
+    Object.assign(syntheticRuns[0],{status:'complete',message_id:id,analysis_coverage});
+    await chat.refresh();
+  });
+  await page.getByText('已检查 2638 / 2638 条笔记 · 其中 2 条没有可读文字',{exact:true}).waitFor({timeout:5000});
+  assert.equal(await status.count(),0);
+  if(process.env.TORMIE_UI_EVIDENCE_DIR)await page.screenshot({animations:'disabled',path:join(process.env.TORMIE_UI_EVIDENCE_DIR,'scan-complete-zh.png')});
+});
+
+test('json-render conversation keeps notes quiet, filters locally and only appends a draft',async t=>{
+  const {page}=await fixture(t);
+  const errors=[];
+  page.on('pageerror',e=>errors.push(e.message));
+  await page.setViewportSize({width:375,height:860});
+  const sample=JSON.parse(await readFile(join(rootPath,'tests/fixtures/answer-view.json'),'utf8'));
+  await page.evaluate(async message=>{
+    syntheticMessages=[{...message,sources:message.citation_sources}];
+    await makeChat().open();
+  },sample);
+  const root=page.locator('.answer-view');
+  await root.waitFor({timeout:5000});
+  assert.equal(await root.locator('.av-note').count(),2);
+  assert.doesNotMatch(await root.innerText(),/view source|version|\bv[23]\b/i);
+  assert.ok(await root.evaluate(el=>el.clientWidth>240&&el.scrollWidth<=el.clientWidth));
+  const input=page.locator('.conversation-composer textarea').first();
+  await input.fill('Already here');
+  await root.getByText('Rehearsal',{exact:true}).first().click();
+  assert.equal(await root.locator('.av-note').count(),1);
+  await root.locator('.av-note').click();
+  assert.equal(await page.evaluate(()=>originals[0][0].version),3);
+  await root.locator('.av-ask').click();
+  assert.match(await input.inputValue(),/^Already here.*Down to three/s);
+  assert.doesNotMatch(await input.inputValue(),/ten questions/);
+  await root.locator('summary').click();
+  assert.equal(await root.locator('output').innerText(),'8 evenings');
+  await root.locator('input[type=range]').press('ArrowRight');
+  assert.equal(await root.locator('output').innerText(),'6 evenings');
+  assert.equal(await root.locator('.av-bar').count(),1);
+  await root.locator('input[type=checkbox]').uncheck();
+  assert.equal(await root.locator('.av-chart').isVisible(),false);
+  await root.locator('.av-reset').click();
+  assert.equal(await root.locator('.av-bar').count(),2);
+  assert.equal(await root.locator('output').innerText(),'8 evenings');
+  assert.equal(await page.evaluate(()=>calls.some(c=>c.path==='/messages'||c.path==='/card-tools/call')),false);
+  assert.deepEqual(errors,[]);
 });

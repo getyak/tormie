@@ -107,13 +107,38 @@ test('synthetic integrated Web ↔ Mac account workspace acceptance ('+engineNam
     }
     const status=await mac.request.get(helperURL+'/api/account/status');assert.equal((await status.json()).account.userId,accounts[0].user.id);
   });
+  await step('Web avatar reaches Mac and Mac removal reaches Web',async()=>{
+    await commonPage(web,'settings');
+    await web.locator('#ac-edit').click();
+    const png=await web.evaluate(()=>{
+      const canvas=document.createElement('canvas');
+      canvas.getContext('2d').fillRect(0,0,300,150);
+      return canvas.toDataURL().split(',')[1];
+    });
+    await web.locator('.ac-editor [type=file]').setInputFiles({name:'synthetic.png',mimeType:'image/png',buffer:Buffer.from(png,'base64')});
+    await web.locator('.ac-editor canvas').waitFor();
+    await web.locator('.ac-editor [type=submit]').click();
+    const image='#accountButton .account-avatar img';
+    await web.locator(image).waitFor();
+    await close(web);
+    await commonPage(mac,'settings');
+    await mac.locator('.as-profile img').waitFor();
+    assert.equal(await mac.locator(image).getAttribute('src'),await web.locator(image).getAttribute('src'));
+    await mac.locator('#ac-edit').click();
+    await mac.locator('.ac-editor [data-clear]').click();
+    await mac.locator('.ac-editor [type=submit]').click();
+    await mac.locator(image).waitFor({state:'detached'});
+    await close(mac);
+    await web.evaluate(()=>window.dispatchEvent(new Event('focus')));
+    await web.locator(image).waitFor({state:'detached'});
+  });
   const noteWriter = page => page.locator('[data-capture-ready][data-editor-ready=true]');
   const closeMacWriter = () => mac.getByRole('button',{name:'Close editor',exact:true}).click();
   await step('Notes opens with search and capture controls on both hosts',async()=>{
     for(const width of [1440,820,390]){
       for(const page of [web,mac]){
         await page.setViewportSize({width,height:860});
-        await noteWriter(page).waitFor({state:'attached'});
+        await page.locator('[data-capture-ready]').waitFor({state:'attached'});
         await page.locator('.feed-heading').getByRole('searchbox',{name:'Search Notes',exact:true}).waitFor();
         assert.equal(await page.locator('.feed-heading [data-mac-compose]').count(),0);
         const quietEntry=page.locator('[data-capture-rest]');
@@ -208,7 +233,7 @@ test('synthetic integrated Web ↔ Mac account workspace acceptance ('+engineNam
     const full=await api('/records/'+note.id);assert.equal(full.record.version,2);assert.equal(full.versions.find(r=>r.version===1).text,exact);assert.equal(full.record.assets[0].id,note.assets[0].id);await web.screenshot({path:join(artifactRoot,'cross-client-'+engineName+'-original-v1-web.png')});await mac.screenshot({path:join(artifactRoot,'cross-client-'+engineName+'-edit-v2-mac.png')});
   });
   await step('Notes hosts share their frame and keep their reading layouts within it',async()=>{
-    for(const page of [web,mac]){await close(page);await page.locator('[data-desktop-route="notes"]').click();const clearTag=page.locator('[data-clear-scope]');if(await clearTag.getAttribute('hidden')===null){await page.locator('[data-note-filter-toggle]').click();await clearTag.click();}await page.locator('[data-record="'+note.id+'"] .record-body').waitFor();await noteWriter(page).waitFor({state:'attached'});}
+    for(const page of [web,mac]){await close(page);await page.locator('[data-desktop-route="notes"]').click();const clearTag=page.locator('[data-clear-scope]');if(await clearTag.getAttribute('hidden')===null){await page.locator('[data-note-filter-toggle]').click();await clearTag.click();}await page.locator('[data-record="'+note.id+'"] .record-body').waitFor();await page.locator('[data-capture-ready]').waitFor({state:'attached'});}
     for(const page of [web,mac])await page.locator('[data-capture-rest]').click();
     for(const width of [1440,820,390]){
       for(const page of [web,mac]){await page.setViewportSize({width,height:1000});await page.evaluate(()=>document.fonts.ready);await page.waitForTimeout(100);}
@@ -341,7 +366,7 @@ test('synthetic integrated Web ↔ Mac account workspace acceptance ('+engineNam
   if(!(await mac.locator('[data-action="nav"][data-page="conversation"]').count())){await mac.reload();await mac.locator('#sidebar-more-toggle').waitFor();}
   await step('closed Web tab recovery saves exact draft and original bytes through the actual service',async()=>{
     const draft=await webContext.newPage();await draft.goto(origin);await draft.locator('[data-capture-rest]').click();await draft.locator('[data-capture-ready][data-editor-ready="true"]').waitFor();await draft.getByRole('button',{name:'Markdown source',exact:true}).click();await draft.getByRole('textbox',{name:'New record Markdown source',exact:true}).fill('  Synthetic recovered Web tab 中文  ');await draft.getByLabel('Choose original files',{exact:true}).setInputFiles({name:'recovered-tab.bin',mimeType:'application/octet-stream',buffer:fileBytes});await draft.getByText('Draft kept on this device · not sent.',{exact:true}).waitFor();await draft.close();
-    const recovered=await webContext.newPage();try{await recovered.goto(origin);await recovered.locator('[data-capture-ready][data-editor-ready="true"]').waitFor({state:'attached'});await recovered.locator('#sidebar-more-toggle').click();await recovered.getByRole('menuitem',{name:'Other drafts',exact:true}).click();await recovered.getByRole('button',{name:'Find other drafts',exact:true}).click();await recovered.getByRole('button',{name:'Recover this draft',exact:true}).click();await recovered.getByText('Recovered copy on this device · not sent. The earlier draft is kept.',{exact:true}).waitFor();await recovered.locator('[data-capture-save]').click();await recovered.getByText('Saved to your account.',{exact:true}).waitFor();const saved=await waitUntil(async()=>(await api('/records')).records.find(record=>record.text==='  Synthetic recovered Web tab 中文  '),Boolean,'recovered tab original');assert.equal(saved.assets.length,1);const bytes=await fetch(origin+'/api/v1/assets/'+saved.assets[0].id,{headers:{Authorization:'Bearer '+accounts[0].access_token,'X-Tormie-User-ID':accounts[0].user.id}});assert.deepEqual(Buffer.from(await bytes.arrayBuffer()),fileBytes);}finally{await recovered.close();}
+    const recovered=await webContext.newPage();try{await recovered.goto(origin);await recovered.locator('[data-capture-ready]').waitFor({state:'attached'});await recovered.locator('#sidebar-more-toggle').click();await recovered.getByRole('menuitem',{name:'Other drafts',exact:true}).click();await recovered.getByRole('button',{name:'Find other drafts',exact:true}).click();await recovered.getByRole('button',{name:'Recover this draft',exact:true}).click();await recovered.getByText('Recovered copy on this device · not sent. The earlier draft is kept.',{exact:true}).waitFor();await recovered.locator('[data-capture-save]').click();await recovered.getByText('Saved to your account.',{exact:true}).waitFor();const saved=await waitUntil(async()=>(await api('/records')).records.find(record=>record.text==='  Synthetic recovered Web tab 中文  '),Boolean,'recovered tab original');assert.equal(saved.assets.length,1);const bytes=await fetch(origin+'/api/v1/assets/'+saved.assets[0].id,{headers:{Authorization:'Bearer '+accounts[0].access_token,'X-Tormie-User-ID':accounts[0].user.id}});assert.deepEqual(Buffer.from(await bytes.arrayBuffer()),fileBytes);}finally{await recovered.close();}
   });
   await step('Web and Mac open the same organized film and exact original from Library',async()=>{
     app.library.organize=organize;
@@ -468,7 +493,7 @@ test('synthetic integrated Web ↔ Mac account workspace acceptance ('+engineNam
     await mac.locator('#sidebar-nav-records').click();
     await mac.getByRole('region',{name:'Saved notes',exact:true}).waitFor();
   });
-  await step('Web and Mac keep account cards local while sharing Library Spaces',async()=>{
+  await step('Web and Mac keep display names local while sharing Library Spaces',async()=>{
     for(const [page,name] of [[web,'Synthetic Web'],[mac,'Synthetic Mac']]){
       await commonPage(page,'settings');
       await page.locator('#as-nav-account[aria-current=page]').waitFor();

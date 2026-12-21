@@ -128,6 +128,22 @@ function dateBoundary(value, formatter, requireDate = false) {
   if (requireDate && localDate(low) !== value) fail(400, 'invalid_card_date', 'That calendar date does not exist in this timezone.');
   return new Date(low).toISOString();
 }
+export function scanCalendarScope(scope, requestedYear, timezone='UTC', acceptedAt=Date.now()){
+  const formatter=timezoneFormatter(timezone);
+  const today=formatter.format(acceptedAt);
+  const current=Number(formatter.formatToParts(acceptedAt).find(part=>part.type==='year').value);
+  const calendar={today,timezone};
+  if(!requestedYear)return {scope,calendar};
+  const year=['今年','this year'].includes(requestedYear)?current:
+    ['去年','last year'].includes(requestedYear)?current-1:parseInt(requestedYear,10);
+  const from=dateBoundary(year+'-01-01',formatter);
+  const before=dateBoundary((year+1)+'-01-01',formatter);
+  const captured_from=Date.parse(scope.captured_from)>Date.parse(from)?scope.captured_from:from;
+  const captured_before=Date.parse(scope.captured_before)<Date.parse(before)?scope.captured_before:before;
+  if(Date.parse(captured_from)>=Date.parse(captured_before))
+    fail(400,'invalid_scan_scope','The requested year falls outside the current Notes filter.');
+  return {scope:{...scope,captured_from,captured_before},calendar:{...calendar,captured_from,captured_before}};
+}
 export function previousMonthNotes(text, timezone, acceptedAt = Date.now()) {
   if (typeof text !== 'string' || timezone === undefined) return null;
   const question = text.trim();

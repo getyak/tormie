@@ -101,6 +101,7 @@ targets:
       - path: CaptureDelivery.swift
       - path: ChatAttachmentPicker.swift
       - path: LiveWorkspace.swift
+      - path: AnswerView.swift
       - path: PhoneConnectionView.swift
       - path: LibraryViews.swift
       - path: LiveChatComposer.swift

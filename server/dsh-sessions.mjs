@@ -8,7 +8,7 @@ const policyFields = [
   'memory_space_version','space_version','tools_authorized','builtin_tools_only',
   'card_tool_grant','conversation_tool_grant','capability_manifest','privacy_disclosure_version',
   'tool_origin','workspace_selection','workspace_tools_authorized','note_research','analyze_images',
-  'analyze_card_images','image_tools','allow_reaction','agentroom_connector','dsh_interactive','schedule_cards'
+  'analyze_card_images','image_tools','allow_reaction','agentroom_connector','dsh_interactive','schedule_cards','answer_view_v1'
 ];
 
 export function nativeConversation(input) {

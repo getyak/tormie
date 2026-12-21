@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,interactive-widget=resizes-content"><meta name="theme-color" content="#ffffff"><link rel="icon" type="image/png" href="/design/assets/tormie/app-icon.png"><style>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,interactive-widget=resizes-content"><meta name="theme-color" content="#ffffff"><link rel="icon" type="image/webp" href="/design/assets/tormie/opening.webp"><style>
 /* Critical opening styles stay in the document so a slow stylesheet cannot
    leave the first screen blank. The account check reuses this same surface. */
 body { margin:0; }
@@ -15,7 +15,7 @@ body:has(> .tormie-opening), body:has(> #application .tormie-opening) { height:a
 .tormie-opening [hidden] { display:none; }
 #application.app-loading { padding:0; }
 #application .tormie-opening .auth-cancel { margin:0; }
-</style>
+</style><link rel="modulepreload" href="/workspace.mjs"><link rel="modulepreload" href="/api.mjs">
 <script>
 (() => {
   const screen = () => document.getElementById('startup-screen');
@@ -49,4 +49,4 @@ body:has(> .tormie-opening), body:has(> #application .tormie-opening) { height:a
   <div class="opening-actions"><a data-startup-retry href="" hidden>Retry</a></div>
   <noscript><p>Enable JavaScript to open Tormie.</p></noscript>
 </main>
-<script src="/companion.js" defer></script><script id="startup-boot" src="boot.js" defer></script></body></html>
+<script src="/companion.js" async></script><script id="startup-boot" src="boot.js" defer></script></body></html>

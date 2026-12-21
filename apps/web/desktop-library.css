@@ -476,12 +476,6 @@
 .cl .cl-designer .cl-field button { padding:10px 5px; }
 .cl .cl-designer :is(.cl-field,.cl-guidance) :is(label,select),.cl .cl-designer p { font-size:13px; }
 .cl .cl-designer .cl-field :is(select,input:not([type=checkbox])) { height:36px; padding:7px 8px; }
-.cl-designer .cl-field select { appearance:none; -webkit-appearance:none; }
-.cl-designer .cl-field label:has(select) { position:relative; }
-.cl-designer .cl-field label:has(select)::after {
-  content:''; position:absolute; right:12px; bottom:16px; pointer-events:none;
-  width:5px; height:5px; border:solid var(--library-muted); border-width:0 1.5px 1.5px 0; transform:rotate(45deg);
-}
 .cl .cl-designer .cl-field label:has(input[type=checkbox]) { padding-bottom:9px; }
 .cl .cl-designer .cl-options :is(textarea,select,input:not([type=checkbox])):focus { border-color:var(--cl-green); outline:0; box-shadow:0 0 0 2px color-mix(in srgb,var(--cl-green) 12%,transparent); }
 .cl .cl-designer + [role=status]:not(:empty) {

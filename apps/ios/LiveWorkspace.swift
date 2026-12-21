@@ -252,6 +252,7 @@ struct LiveWorkspace: View {
                value: store.session != nil)
     .sensoryFeedback(.success, trigger: store.session != nil) { _, signedIn in signedIn }
     .tint(liveGreen)
+    .menuOrder(.fixed)
     .task {
       RecordReminders.shared.register()
       store.onIdentityChange = { [weak store] expected in
@@ -660,6 +661,7 @@ private struct WorkspacePageStyle: ViewModifier {
       .environment(\.voiceWaveformsEnabled, capabilities?.voiceWaveforms == true)
       .environment(\.sharedVoiceJobsEnabled, capabilities?.voiceJobs == true)
       .tint(liveGreen)
+      .menuOrder(.fixed)
   }
 }
 
@@ -784,6 +786,7 @@ struct AccountWorkspace: View {
       } conversation: {
         if let discussion, store.currentDiscussion(discussion) {
           NoteDiscussionView(store: store, session: discussion)
+            .safeAreaInset(edge: .bottom, spacing: 0) { systemRecordingBanner }
             .id(discussion.context.id)
             .padding(.top, workspaceHeaderHeight)
             .background(conversationCanvas)
@@ -805,9 +808,7 @@ struct AccountWorkspace: View {
               .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { workspaceHeaderHeight = $0 }
           }
         }
-        .overlay(alignment: .bottom) {
-          if tab == 1 { systemRecordingBanner.padding(.bottom, 72) }
-        }
+
         .overlay(alignment: .top) {
           if let due = reminders.foregroundReminder {
             Button("Your Reminder Is Ready") { reminders.open(due) }
@@ -832,6 +833,7 @@ struct AccountWorkspace: View {
                 systemRecordingBanner
                 LiveMessageComposer(store: store, chatVoice: chatVoice, setupAssistant: setupAssistant, isActive: tab == 1 && discussion == nil,
                   maximumVoiceHeight: chatVoiceHeight, resignToken: composerResignToken,
+                  onBeginEditing: { chatLatestRequest &+= 1 },
                   openRecorder: { openRecorder(destination: .chat) })
               }.padding(.vertical, 8)
                 // Opaque, like the records dock: the list viewport reaches the bottom of the
@@ -965,6 +967,12 @@ struct AccountWorkspace: View {
         Task { await store.saveWritingDraft() }
       }
       if next == .background { focusedRecord = nil }
+    }
+    .onChange(of: store.requestedNoteChat?.id) { _, _ in
+      guard let context = store.requestedNoteChat else { return }
+      store.requestedNoteChat = nil
+      guard store.isCurrentRecordReplyContext(context) else { return }
+      reference(context.record)
     }
     .onChange(of: store.referenceSelectionRevision) { _, _ in discussion = nil; changePage(1) }
     .onChange(of: store.conversationEntryRevision) { _, _ in discussion = nil }
@@ -1419,7 +1427,10 @@ struct AccountWorkspace: View {
     store.onboarding.choosePage(next)
   }
   private func reference(_ record: ServiceRecord) {
-    store.referenceRecord(record)
+    guard let owner = store.identity,
+      let session = store.cardSession(RecordReplyContext(record: record, owner: owner, sessionID: store.writingSessionID))
+    else { return }
+    discussion = session
     changePage(1)
   }
   private func scrollActivity(_ active: Bool) {
@@ -2598,6 +2609,9 @@ struct LiveMessageBubble: View {
       }
       AssistantMarkdown(text: message.text, sources: message.inlineCitationSources,
         allowsTextSelection: false, onSource: onSource)
+      if message.answerView != nil {
+        AnswerView(message: message, onSource: onSource, draft: $store.messageDraft).id(message.id)
+      }
       ForEach(message.scheduleCards ?? []) { card in
         ChatScheduleButton(store:store,card:card)
       }
@@ -2686,6 +2700,9 @@ private struct LiveAssistantBubble: View {
           allowsTextSelection: false, fillsWidth: readingWidth, onSource: onSource)
       }
       if let message {
+        if message.answerView != nil {
+          AnswerView(message: message, onSource: onSource, draft: $store.messageDraft).id(message.id)
+        }
         ForEach(message.scheduleCards ?? []) { card in
           ChatScheduleButton(store:store,card:card)
         }

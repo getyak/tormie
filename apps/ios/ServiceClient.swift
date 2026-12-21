@@ -604,6 +604,7 @@ struct ServiceMessage: Codable, Equatable, Identifiable, Sendable {
   }
   var replyTo: Reply? = nil
   var scheduleCards: [ChatScheduleCard]? = nil
+  var answerView: MCPJSON? = nil
   var noteEditProposal: Bool? = nil
   var createdAt: String
   var status: String?
@@ -611,7 +612,7 @@ struct ServiceMessage: Codable, Equatable, Identifiable, Sendable {
     case id
     case conversationID = "conversationId"
     case agentID = "agentId"
-    case role, text, sources, scheduleCards, memorySources, citationSources, agentName, spaceVersion, reactions, reactionVersion, replyTo, noteEditProposal, createdAt, status
+    case role, text, sources, answerView, scheduleCards, memorySources, citationSources, agentName, spaceVersion, reactions, reactionVersion, replyTo, noteEditProposal, createdAt, status
   }
 }
 // Shared conversation identities must remain available to lightweight client
@@ -947,6 +948,7 @@ struct ServiceClient: Sendable {
     #endif
     if chatTools { req.setValue("1", forHTTPHeaderField: "X-Tormie-Chat-Tools") }
     if chatTools && path == "messages" && method == "POST" {
+      req.setValue("1", forHTTPHeaderField: "X-Tormie-Answer-View")
       req.setValue("1", forHTTPHeaderField: "X-Tormie-Schedule-Cards")
     }
     if body != nil { req.setValue(contentType, forHTTPHeaderField: "Content-Type") }

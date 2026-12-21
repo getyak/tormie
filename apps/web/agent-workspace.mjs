@@ -17,20 +17,24 @@ function safeLink(value) {
  try { const url=new URL(value);const forbidden=/^(token|access_token|api_key|secret|password|authorization)$/i;
  return url.protocol==='https:'&&!url.username&&!url.password&&url.href.length<=2000&&![...url.searchParams.keys(),...new URLSearchParams(url.hash.slice(1).replaceAll('?','&')).keys()].some(key=>forbidden.test(key)); } catch{return false;}
 }
-export function createAgentWorkspace({root,onTaskChange,openCalendar,request,getIdentity,drafts,sharing,onConversation=()=>{},onManageLocalAgents,getSelectedAgent=()=>null,onPreviousConversation=()=>{},capabilities={},macSettings=false,webInspector=false,onPlugins,onOriginal=()=>{},openExternal=url=>window.open(url,'_blank','noopener,noreferrer')}) {
+export function createAgentWorkspace({root,onAutomations,onTaskChange,openCalendar,request,getIdentity,drafts,sharing,onConversation=()=>{},onManageLocalAgents,getSelectedAgent=()=>null,onPreviousConversation=()=>{},capabilities={},macSettings=false,webInspector=false,onPlugins,onOriginal=()=>{},openExternal=url=>window.open(url,'_blank','noopener,noreferrer')}) {
  let disposed=false,revision=0,owner='',agentID='tormie',tab='overview',baseline=null,document=null,incoming=null,runtime=null,agents=[],tasks=[],taskDraft=null,taskIncoming=null,history=[],spaceHistory=null,connections=[],presets=[],message='',busy=false,keys={},writeQueue=Promise.resolve(),readRevision=0;
  let rosterRead=0,rosterError=false,spaceError=false,taskRead=0,taskStatus='idle',pendingTaskSource=null,draftReadError='';
  let tasksSuspended=false,historyTask='';
  let pendingUpdate=null,cardGrant=null,cardDefinitions=[],policyDraft=null,policyConflict=false;
  const volatileKeys=new Map();
  let modelControl=null;
+ let writing=null;
  let progress=null,modeBusy=false,modeError='';
  const isTormie=()=>agentID==='tormie'&&!remote();
  function modePanel(){
   if(!isTormie()||!runtime?.proactive_mode)return '';
   const {t}=presentation(getIdentity());
   if(modeError)return `<div class="aw-note" role="alert">${esc(modeError)} <button type="button" data-mode-retry>${esc(t('auth.retry'))}</button></div>`;
-  return proactiveMarkup(progress,t,{busy:modeBusy})+(progress?.proactive&&capability('agent_markdown_workspace')
+  const companion=macSettings&&writing&&progress?.proactive?`<section class="proactive-mode writing-setting">
+    <label><span>${esc(t('writing.name'))}</span><input type="checkbox" role="switch" data-writing-enabled ${writing.enabled?'checked':''} ${modeBusy||!writing.enabled&&!writing.ready?'disabled':''}></label>
+    <p class="as-note">${esc(t(writing.ready?'writing.scope':'writing.requires'))}</p></section>`:'';
+  return proactiveMarkup(progress,t,{busy:modeBusy})+companion+(progress?.proactive&&capability('agent_markdown_workspace')
    ? `<button type="button" class="quiet-button" data-mode-guide>${icon('edit',13)} ${esc(t('mode.guide'))}</button>`:'');
  }
  async function syncMode(field){
@@ -39,11 +43,26 @@ export function createAgentWorkspace({root,onTaskChange,openCalendar,request,get
   modeBusy=true;
   if(field)field.disabled=true;
   try{
+   if(field?.hasAttribute('data-writing-enabled')){
+    const enabled=field.checked;
+    if(!enabled)window.dispatchEvent(new Event('writing-stop'));
+    const next=await request('/writing-companion',{method:'PUT',body:{epoch:writing.epoch,enabled}});
+    window.dispatchEvent(new Event('writing-settings'));
+    if(!valid(token))return;
+    writing=next;modeError='';
+    return;
+   }
    const options=field?{method:'PUT',idempotencyKey:uuid(),body:{expected_version:progress.version,...modeChange(progress.proactive,field)}}:{};
    const result=await request('/onboarding',options);
    if(!valid(token))return;
    const firstChoice=field&&!progress.proactive.configured;
    progress=result.onboarding;modeError='';
+   if(macSettings&&capability('writing_companion')){
+    if(field)window.dispatchEvent(new Event('writing-settings'));
+    const next=await request('/writing-companion');
+    if(!valid(token))return;
+    writing=next;
+   }
    if(progress?.proactive?.configured){
     tasksSuspended=!progress.proactive.enabled;
     const info=root.querySelector('[data-open-schedules] small');
@@ -59,7 +78,7 @@ export function createAgentWorkspace({root,onTaskChange,openCalendar,request,get
     const panel=root.querySelector('[data-mode-panel]');
     if(panel){
      panel.innerHTML=modePanel();
-     if(field)panel.querySelector('input,button')?.focus({preventScroll:true});
+     if(field)panel.querySelector(field.hasAttribute('data-writing-enabled')?'[data-writing-enabled]':'input,button')?.focus({preventScroll:true});
     }
    }
   }
@@ -344,6 +363,11 @@ export function createAgentWorkspace({root,onTaskChange,openCalendar,request,get
   return {total:summary.total,info:info||'View tasks'};
  }
  function taskShortcut(){
+  if(onAutomations){
+   const {t}=presentation(getIdentity());
+   const info=isTormie()&&runtime?.task_summary?taskOverview().info:'';
+   return `<button type="button" data-automations class="aw-schedule-link">${icon('clock',18)}<span>${esc(t('settings.capture'))}</span><small>${esc(info)}</small>›</button>`;
+  }
   if(!isTormie()||!runtime?.task_summary)return '';
   const {total,info}=taskOverview();
   return `<button type="button" data-open-schedules class="aw-schedule-link">${icon('clock',18)}<span>${total?total+' scheduled task'+(total===1?'':'s'):'Scheduled tasks'}</span><small>${esc(info)}</small>›</button>`;
@@ -368,7 +392,7 @@ export function createAgentWorkspace({root,onTaskChange,openCalendar,request,get
     <details><summary>Schedule rule</summary><pre>${esc(item.rrule)}</pre></details>`:''}
     ${last?`<p class="aw-note">Last run · ${esc(scheduleDate(item.last_run.created_at))} · ${esc(outcome)}</p>`:''}${controls}`;
   return item.rrule?`<details class="aw-scheduled" data-schedule="${esc(item.id)}"><summary>${head}</summary><div>${detail}</div></details>`:
-   `<article class="aw-scheduled"><div class="aw-task-head">${head}</div>${detail}</article>`;
+   `<article class="aw-scheduled" data-task-target="${esc(item.id)}" tabindex="-1"><div class="aw-task-head">${head}</div>${detail}</article>`;
  }
  function tasksView(){
   if(spaceError||runtime?.scheduled_tasks===false)return '<h2>Scheduled tasks</h2><p>Scheduled tasks are unavailable for this Agent.</p>';
@@ -637,7 +661,7 @@ export function createAgentWorkspace({root,onTaskChange,openCalendar,request,get
  function wire(){
   const panel=root.querySelector('[data-mode-panel]');
   if(panel){
-   panel.onchange=event=>{if(event.target.matches('[data-mode=enabled]'))void syncMode(event.target)};
+   panel.onchange=event=>{if(event.target.matches('[data-mode=enabled],[data-writing-enabled]'))void syncMode(event.target)};
    panel.onclick=event=>{
     if(event.target.closest('[data-mode-retry]'))void syncMode();
     if(event.target.closest('[data-mode-guide]')&&isTormie()){
@@ -645,6 +669,7 @@ export function createAgentWorkspace({root,onTaskChange,openCalendar,request,get
     }
    };
   }
+  bind('[data-automations]','click',()=>onAutomations({id:agentID,name:document.profile.name,location:runtime?.location}));
   bind('[data-open-schedules]','click',()=>root.querySelector('[data-tab="tasks"]')?.click());
   bind('[data-agenda]','click',async()=>{
    const token=revision;
@@ -890,7 +915,7 @@ export function createAgentWorkspace({root,onTaskChange,openCalendar,request,get
   owner=nextOwner;
   if(!owner){root.textContent='Sign in to open Agent space.';return;}
   const nextAgent=options.agentID||'tormie';
-  agentID=nextAgent;progress=null;modeBusy=false;modeError='';
+  agentID=nextAgent;writing=null;progress=null;modeBusy=false;modeError='';
   tab=options.tab||'overview';
   if(macSettings&&onPlugins&&capability('unified_capabilities')&&['tools','connections'].includes(tab))tab='overview';
   baseline=null;document=null;incoming=null;runtime=null;pendingUpdate=null;spaceError=false;rosterError=false;
@@ -922,10 +947,10 @@ export function createAgentWorkspace({root,onTaskChange,openCalendar,request,get
   if(!valid(token)||options.isCurrent?.()===false)return;
   if(tab!=='tasks')await loadSection();
   else if(options.taskID){
-    const match=[...root.querySelectorAll('[data-schedule]')].find(el=>el.dataset.schedule===options.taskID);
+    const match=[...root.querySelectorAll('[data-schedule],[data-task-target]')].find(el=>(el.dataset.schedule||el.dataset.taskTarget)===options.taskID);
     if(match){
-      match.open=true;
-      match.querySelector('summary')?.focus({preventScroll:true});
+      if(match.tagName==='DETAILS')match.open=true;
+      (match.querySelector('summary')||match).focus({preventScroll:true});
       match.scrollIntoView({block:'center'});
     }else if(taskStatus==='ready')status('This task is no longer available.');
   }

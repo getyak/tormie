@@ -65,7 +65,7 @@ async function modelBody(request){
 
 const namespaceFailure = error => ['ENOENT', 'EACCES', 'EPERM', 'ENAMETOOLONG'].includes(error?.code);
 
-function workerTransport(child, signal, sessionID, setCompacting,onTodos){
+function workerTransport(child, signal, sessionID, setCompacting,onTodos,onCommentary){
   const lines=createInterface({input:child.stdout});
   let pending, nextID=0, finalText='', completed=false;
   const stop=()=>{
@@ -99,8 +99,18 @@ function workerTransport(child, signal, sessionID, setCompacting,onTodos){
     }
     if(event?.type==='compaction/start')setCompacting(true);
     if(event?.type==='compaction/end')setCompacting(false);
-    if(event?.type==='assistant/message')
-      finalText=(event.data?.message?.content||[]).filter(item=>item.type==='text'&&typeof item.text==='string').map(item=>item.text).join('');
+    if(event?.type==='assistant/message'){
+      const blocks=event.data?.message?.content||[];
+      finalText=blocks.filter(item=>item.type==='text'&&typeof item.text==='string').map(item=>item.text).join('');
+      // Only settle visible text from a committed step. Never project the
+      // reasoning stream, tool arguments or a discarded model attempt.
+      if(!event.data?.interrupted && blocks.some(item=>item.type==='tool-call')){
+        const text=finalText.trim();
+        finalText='';
+        try{if(text)onCommentary?.(text);}
+        catch(error){pending?.reject(error);stop();child.kill('SIGKILL');}
+      }
+    }
     if(event?.type==='turn/end')completed=event.data?.reason?.kind==='completed';
   });
   return {
@@ -357,7 +367,7 @@ export async function runDsh({runtime, context, model, tools, invoke, authorize,
         TZ:profile.timeZone || 'UTC',DSH_SYSTEM_PROMPT:context[0].content,DEEPSEEK_API_KEY:modelKey}
     });
     closed??=once(child,'close').catch(()=>{});
-    const worker=workerTransport(child,signal,sessionID,value=>{compacting=value;},profile.onTodos);
+    const worker=workerTransport(child,signal,sessionID,value=>{compacting=value;},profile.onTodos,profile.onCommentary);
     const identity=await worker.rpc('initialize',{cwd:namespace?.directory ?? dirname(bin),provider:'deepseek-official',model,maxTokens}).catch(()=>{
       if (gatewayError) throw gatewayError;
       signal.throwIfAborted();

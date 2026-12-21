@@ -678,6 +678,7 @@ test('one voice card keeps its first reply after two corrections and uses the la
  app.tasks.tick();
  await page.reload();
  const card=page.locator('[data-record="'+record.id+'"]');
+ await require('./helpers/ui.cjs').showAgentReplies(page);
  const preview=card.locator('[data-desktop-work]');
  await preview.waitFor();
  const first=app.agents.contexts.lookupCard(owner,'tormie',{record_id:record.id,version:1}).conversation;

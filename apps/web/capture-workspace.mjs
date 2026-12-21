@@ -1,3 +1,4 @@
+import {publicAsset} from './shell-styles.mjs';
 import { chatAttachment as attachmentTile } from './chat-attachment.mjs';
 import { icon } from './desktop-icons.mjs';
 import { createCaptureEditor } from './writing-editor.mjs';
@@ -9,6 +10,8 @@ let editorRuntime;
 const node = (tag, text, properties = {}) => Object.assign(document.createElement(tag), { textContent: text, ...properties });
 const locationURL = (latitude, longitude) => `https://maps.apple.com/?ll=${latitude},${longitude}`;
 function stylesheet(href) {
+  href=publicAsset(href);
+  if (document.querySelector('link[data-bundled-styles~="'+href.slice(1)+'"][media="all"]')) return;
   if ([...document.querySelectorAll('link[rel=stylesheet]')].some(link => link.getAttribute('href') === href)) return;
   document.head.append(Object.assign(document.createElement('link'), { rel: 'stylesheet', href }));
 }
@@ -16,10 +19,20 @@ export function loadEditor() {
   for (const href of ['/writing-editor.css', '/capture-media.css', '/capture-workspace.css', '/vendor/vditor/dist/index.css']) stylesheet(href);
   if (window.Vditor && window.Lute && window.VditorI18n) return Promise.resolve();
   editorRuntime ||= (async () => {
-    for (const [name, src] of [['Vditor','/vendor/vditor/dist/index.min.js'], ['Lute','/vendor/vditor/dist/js/lute/lute.min.js'], ['VditorI18n','/vendor/vditor/dist/js/i18n/en_US.js']]) {
-      if (window[name]) continue;
-      await new Promise((resolve, reject) => { const script = document.createElement('script'); script.src = src; script.onload = resolve; script.onerror = reject; document.head.append(script); });
-    }
+    const scripts = [['Vditor','/vendor/vditor/dist/index.min.js'], ['Lute','/vendor/vditor/dist/js/lute/lute.min.js'], ['VditorI18n','/vendor/vditor/dist/js/i18n/en_US.js']];
+    await Promise.all(scripts.map(([name,src]) => {
+      if (window[name]) return;
+      return new Promise((resolve,reject) => {
+        const script=document.createElement('script');
+        script.async=false; script.fetchPriority='low'; script.src=publicAsset(src);
+        script.onload=()=>{
+          // Vditor checks this id before fetching its 3.7 MB parser a second time.
+          if(name==='Lute' && window.Lute)script.id='vditorLuteScript';
+          resolve();
+        };
+        script.onerror=reject; document.head.append(script);
+      });
+    }));
   })().catch(() => { /* The source editor remains available when the pinned local runtime cannot load. */ });
   return editorRuntime;
 }

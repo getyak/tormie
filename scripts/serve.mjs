@@ -2,7 +2,7 @@ import desktopApplicationFiles from '../apps/web/desktop-assets.json' with {type
 import {webEntryMode,createSharedWorkspaceEntry} from './web-entry.mjs';
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
-import { realpathSync } from 'node:fs';
+import { realpathSync, existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { homedir } from 'node:os';
 import { resolve } from 'node:path';
@@ -13,7 +13,7 @@ const root = fileURLToPath(new URL('../', import.meta.url));
 // Shared desktop resources are also bundled by Mac and cached by the Web worker.
 const webFiles = [
   ...desktopApplicationFiles,
-  'assistant-ui.generated.mjs', 'boot.js', 'brand-shell.css',
+  'assistant-ui.generated.mjs', 'boot.js', 'web-opening.mjs', 'brand-shell.css',
   'browser-workspace-host.mjs', 'companion-preview.css', 'companion-preview.html', 'companion-preview.js',
   'companion.css', 'companion.js', 'components.css', 'finishing.css',
   'index.html', 'outbox.mjs', 'product-feedback.mjs', 'shell.css',
@@ -27,6 +27,19 @@ routes.set('/design/workspace-sharing.css', resolve(root, 'design/workspace-shar
 routes.set('/vendor/markdown-it/dist/browser/markdown-it.esm.min.mjs', resolve(root, 'node_modules/markdown-it/dist/browser/markdown-it.esm.min.mjs'));
 for (const name of editorAssetFiles) routes.set('/vendor/vditor/' + name, resolve(editorAssetRoot(resolve(root,'apps/macos-prototype')), name));
 for (const name of mapAssetFiles.keys()) routes.set('/vendor/maplibre/' + name, mapAssetSource(root, name));
+const optimized = resolve(root,'apps/web/optimized');
+const immutable = new Set();
+if (existsSync(resolve(optimized,'assets.json'))) {
+  const assets = JSON.parse(readFileSync(resolve(optimized,'assets.json'),'utf8'));
+  const retained = resolve(optimized,'retained.json');
+  if (existsSync(retained)) assets.push(...JSON.parse(readFileSync(retained,'utf8')));
+  for (const name of assets) {
+    if (!/^[a-z0-9-]+-[a-z0-9]{8,}\.(js|css|webp)$/i.test(name) || routes.has('/'+name)) throw Error('Invalid shell asset');
+    routes.set('/'+name,resolve(optimized,name));
+    immutable.add('/'+name);
+  }
+  for (const name of ['index.html','sw.js']) routes.set('/'+name,resolve(optimized,name));
+}
 routes.set('/', routes.get('/index.html'));
 routes.set('/design/tokens.css', resolve(root, 'design/tokens.css'));
 routes.set('/design/workspace.css', resolve(root, 'design/workspace.css'));
@@ -72,6 +85,10 @@ export function createPreviewServer({ application = null, serverFactory = create
     try {
       const body = await readFile(file);
       if (pathname === '/sw.js') response.setHeader('Service-Worker-Allowed', '/');
+      if (immutable.has(pathname)) {
+        response.setHeader('Cache-Control','public, max-age=31536000, immutable');
+        response.setHeader('Cloudflare-CDN-Cache-Control','public, max-age=31536000');
+      }
       const type = mime[file.split('.').pop()] || 'application/octet-stream';
       response.setHeader('Content-Type', type + (type.startsWith('text/') ? '; charset=utf-8' : ''));
       response.writeHead(200).end(request.method === 'HEAD' ? undefined : body);

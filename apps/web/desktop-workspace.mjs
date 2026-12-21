@@ -7,7 +7,15 @@ import { collectMessageCitationSources } from './insight-sources.mjs';
 import { readCitationSource } from './card-citation-read.mjs';
 const fingerprint = value => value ? JSON.stringify([value.origin,value.userId,value.generation,value.workspaceKey]) : '';
 const labels = {records:'Notes',conversation:'Conversations'};
-const cssFiles = ['desktop-workspace.css','capture-workspace.css','writing-editor.css','agent-workspace.css','account-conversation.css','account-records.css','account-settings.css','capture-media.css','card-citations.css'];
+import {publicAsset,workspaceStyles as cssFiles} from './shell-styles.mjs';
+const panelStyles = {
+  agent: ['agent-workspace.css'],
+  conversation: ['account-conversation.css','agent-workspace.css'],
+  records: ['account-records.css'],
+  related: ['account-records.css'],
+  settings: ['account-settings.css'],
+  plugins: ['account-settings.css'],
+};
 const styleLoads=new WeakMap();
 function stylesComplete(sheet,seen=new Set()){
   if(!sheet)return false;if(seen.has(sheet))return true;seen.add(sheet);
@@ -15,16 +23,18 @@ function stylesComplete(sheet,seen=new Set()){
 }
 export function loadWorkspaceStyles(files=cssFiles,attribute='workspaceStyle') {
   const ready=Promise.all(files.map(file=>{
+    // The packaged browser entry activates its combined critical CSS before mounting.
+    if(document.querySelector('link[data-bundled-styles~="'+file+'"][media="all"]'))return;
     const selector=attribute==='workspaceStyle'?'data-workspace-style':'data-desktop-asset';
     let link=document.querySelector('link['+selector+'="'+file+'"]');
     // Both hosts preload some shared styles. Reuse their link and wait for its imports.
-    const href=new URL('/'+file,document.baseURI).href;
+    const resource=publicAsset('/'+file),href=new URL(resource,document.baseURI).href;
     link ??= [...document.querySelectorAll('link[rel="stylesheet"]')].find(candidate=>candidate.href===href);
     if(link&&styleLoads.has(link))return styleLoads.get(link);
     if(link?.sheet&&stylesComplete(link.sheet))return Promise.resolve();
     if(link?.sheet){link.remove();link=null;}
     const fresh=!link;
-    if(fresh){link=document.createElement('link');link.rel='stylesheet';link.href='/'+file;link.dataset[attribute]=file;}
+    if(fresh){link=document.createElement('link');link.rel='stylesheet';link.href=resource;link.dataset[attribute]=file;}
     const pending=new Promise((resolve,reject)=>{
       const finish=error=>{clearTimeout(timeout);link.removeEventListener('load',loaded);link.removeEventListener('error',failed);if(error){link.remove();reject(error);}else resolve();};
       const failure=()=>new Error('The workspace appearance did not load. Try opening it again.');
@@ -101,6 +111,8 @@ export function createDesktopWorkspace(options) {
           rows.append(row);}if(!rows.children.length){const empty=document.createElement('p');empty.textContent='No earlier messages for this Agent.';rows.append(empty);}if(data.next_cursor){const earlier=document.createElement('button');earlier.type='button';earlier.textContent='Earlier messages';earlier.onclick=()=>void load(data.next_cursor).catch(error=>{note.textContent=error.message;});rows.append(earlier);}history.append(rows);};await load();
     }catch(error){if(valid())note.textContent=error.message||'Previous conversation did not load.';}
   }
+  const onAutomations=options.capturePreferences?automationAgent=>
+    open('settings',{section:'capture',automationAgent}).catch(showError):undefined;
   async function openInspector(detail={}){
     if(!controllerKey?.startsWith('conversation:'))return;
     const returnToDiscussion=controllerKey==='conversation:card';
@@ -130,7 +142,7 @@ export function createDesktopWorkspace(options) {
       }else inspectorRoot.append(closeButton);
       inspectorRoot.append(mount);content.append(inspectorRoot);content.dataset.agentInspectorOpen='true';
       inspectorRoot.addEventListener('keydown',event=>{if(event.key==='Escape'&&!event.isComposing&&event.keyCode!==229){event.preventDefault();event.stopPropagation();void closeInspector();}});
-      inspector=createAgentWorkspace({root:mount,onTaskChange:conversation.updateTaskCard,openCalendar:options.openCalendar,macSettings:macAgentSettings,webInspector:!macAgentSettings,onPlugins:options.onPlugins,openExternal:macAgentSettings?openExternal:undefined,onManageLocalAgents:options.onManageLocalAgents,capabilities:options.capabilities,request,getIdentity,drafts,sharing,onOriginal:source=>open('records',{source}),onPreviousConversation:previousConversation,getSelectedAgent:()=>conversation.selectedAgent(),onConversation:async(id,agent)=>{if(conversation.selectedAgent()?.id!==id)await conversation.selectAgent(agent||{id});if(inspectorRoot?.contains(mount))await closeInspector();}});
+      inspector=createAgentWorkspace({root:mount,onAutomations,onTaskChange:conversation.updateTaskCard,openCalendar:options.openCalendar,macSettings:macAgentSettings,webInspector:!macAgentSettings,onPlugins:options.onPlugins,openExternal:macAgentSettings?openExternal:undefined,onManageLocalAgents:options.onManageLocalAgents,capabilities:options.capabilities,request,getIdentity,drafts,sharing,onOriginal:source=>open('records',{source}),onPreviousConversation:previousConversation,getSelectedAgent:()=>conversation.selectedAgent(),onConversation:async(id,agent)=>{if(conversation.selectedAgent()?.id!==id)await conversation.selectAgent(agent||{id});if(inspectorRoot?.contains(mount))await closeInspector();}});
     }
     resetAgentHistory(inspectorRoot);
     const opened=inspector;inspectorLayout();inspectorRoot?.querySelector('.agent-inspector-close')?.focus({preventScroll:true});await opened.open({agentID:detail.agentID||conversation.selectedAgent().id,tab:detail.tab,taskID:detail.taskID,taskSource:detail.taskSource,isCurrent:current});
@@ -216,7 +228,7 @@ export function createDesktopWorkspace(options) {
       if(controllerKey===nextKey)await closeInspector({restore:false});
       if(token!==generation||expected!==fingerprint(getIdentity()))return;
     }
-    await loadWorkspaceStyles();if(token!==generation||expected!==fingerprint(getIdentity()))return;
+    await Promise.all([loadWorkspaceStyles(),loadWorkspaceStyles(panelStyles[next]||[])]);if(token!==generation||expected!==fingerprint(getIdentity()))return;
     if(resolveOpener)opener=resolveOpener;
     restoreView=restoreOnClose;
     if(!dialog){
@@ -313,7 +325,7 @@ export function createDesktopWorkspace(options) {
       dialog.setAttribute('aria-label',agentMount?'Agent settings':'Plugins');
     }else dialog.removeAttribute('role');
     options.onViewChange?.({kind:next,mode:writing?'writing':side?'card':workspacePage||pageMount?'page':'overlay'});
-      const common={openCalendar:options.openCalendar,accountEmail:options.accountEmail,onProfileChange:options.onProfileChange,agentBridge:options.agentBridge,capturePreferences:options.capturePreferences,onManageLocalAgents:options.onManageLocalAgents,onPlugins:options.onPlugins,cardPane:side&&!sharedMacChat,composeConversationHeader:sharedMacChat||options.hostNavigation===true&&!!workspacePage,onBack:options.onNotes?async()=>{const committed=await close();if(committed&&expected===fingerprint(getIdentity()))await options.onNotes();}:close,hasConversationDirectory:options.hasConversationDirectory,embedded:true,deviceSettings,readPastedImage:options.readPastedImage,onDeviceTools:typeof onMoreSettings==='function'?async()=>{const expected=fingerprint(getIdentity());const committed=await close();if(committed&&expected===fingerprint(getIdentity()))await onMoreSettings();}:undefined,onSignOut: typeof onSignOut === 'function' ? async intent => {
+      const common={onAutomations,openCalendar:options.openCalendar,accountEmail:options.accountEmail,onProfileChange:options.onProfileChange,agentBridge:options.agentBridge,capturePreferences:options.capturePreferences,onManageLocalAgents:options.onManageLocalAgents,onPlugins:options.onPlugins,cardPane:side&&!sharedMacChat,composeConversationHeader:sharedMacChat||options.hostNavigation===true&&!!workspacePage,onBack:options.onNotes?async()=>{const committed=await close();if(committed&&expected===fingerprint(getIdentity()))await options.onNotes();}:close,hasConversationDirectory:options.hasConversationDirectory,embedded:true,deviceSettings,readPastedImage:options.readPastedImage,onDeviceTools:typeof onMoreSettings==='function'?async()=>{const expected=fingerprint(getIdentity());const committed=await close();if(committed&&expected===fingerprint(getIdentity()))await onMoreSettings();}:undefined,onSignOut: typeof onSignOut === 'function' ? async intent => {
         if (expected !== fingerprint(getIdentity())) return;
         if (source === 'web' && intent?.accountDeleted) return onSignOut(intent);
         const committed = await close();

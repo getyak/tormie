@@ -1,8 +1,12 @@
 'use strict';
 // Cache only the public application shell; authenticated responses stay on the network.
-if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('./sw.js', { scope: './' }).catch(() => {});
+function registerShell() {
+  if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('./sw.js', { scope: './' }).catch(() => {});
+}
 
-const startup = document.getElementById('startup-screen');
+const parsed = document.readyState === 'loading'
+  ? new Promise(resolve => document.addEventListener('DOMContentLoaded',resolve,{once:true}))
+  : Promise.resolve();
 // An aborted stylesheet can expose an empty sheet, so a sheet alone is not proof it loaded.
 function styleReady(sheet) {
   if (!sheet) return false;
@@ -33,13 +37,27 @@ function applyOptionalStyles() {
 }
 
 async function startWorkspace() {
-  await loadOpeningStyles();
-  const workspace = import('./workspace.mjs');
-  applyOptionalStyles();
-  await workspace;
+  const discovery = Promise.all([import('./api.mjs'),import('./web-opening.mjs')]).then(([module,opening]) => {
+    const resume = opening.resumeOpening();
+    const first = module.beginDiscovery(resume);
+    first.notes = opening.probeNotes(module.TormieAPI, first, resume);
+    return first;
+  });
+  try {
+    await Promise.all([parsed.then(loadOpeningStyles), discovery]);
+    const opening = import('./workspace.mjs');
+    applyOptionalStyles();
+    registerShell();
+    await (await opening).openWorkspace(await discovery);
+  } catch (error) {
+    void discovery.then(first => first.cancel(), () => {});
+    throw error;
+  }
 }
 
-function showStartupFailure() {
+async function showStartupFailure() {
+  await parsed;
+  const startup = document.getElementById('startup-screen');
   if (!startup.isConnected) document.body.replaceChildren(startup);
   const status = startup.querySelector('[data-startup-status]');
   if (status.dataset.failed) return;

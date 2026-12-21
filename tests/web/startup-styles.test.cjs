@@ -86,18 +86,23 @@ test('a failed optional feature stylesheet does not block startup and sharing re
 
 test('a failed required opening stylesheet never mounts the workspace and retry recovers', async t => {
   const { page, calls } = await workspace(t, { signedIn: false, count: 0 });
-  let moduleRequests = 0;
-  page.on('request', request => { if (new URL(request.url()).pathname === '/workspace.mjs') moduleRequests++; });
+  // Preloading fetches the module even if required CSS fails. Track
+  // evaluation separately so we can detect a premature workspace startup.
+  const source = await require('node:fs/promises').readFile(require.resolve('../../apps/web/workspace.mjs'), 'utf8');
+  await page.route('**/workspace.mjs', route => route.fulfill({
+    contentType: 'text/javascript', body: 'window.workspaceEvaluated = true;\n' + source,
+  }));
   await page.route('**/design/workspace.css', route => route.abort(), { times: 1 });
   await page.reload({ waitUntil: 'commit' });
   const screen = page.locator('#startup-screen');
   await screen.getByRole('status').filter({ hasText: 'Tormie could not load. Try opening it again.' }).waitFor();
   await page.waitForTimeout(150);
   assert.equal(await page.locator('#authForm').count(), 0);
-  assert.equal(moduleRequests, 0);
+  assert.equal(await page.evaluate(() => window.workspaceEvaluated), undefined);
   const retry = page.getByRole('link', { name: 'Retry', exact: true });
   await retry.waitFor();
   await retry.click();
   await page.locator('#authForm').waitFor();
+  assert.equal(await page.evaluate(() => window.workspaceEvaluated), true);
   assert.equal(calls.filter(call => call.method === 'POST').length, 0);
 });

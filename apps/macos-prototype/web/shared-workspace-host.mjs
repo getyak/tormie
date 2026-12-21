@@ -74,7 +74,7 @@ export function createMacWorkspaceHost({getState,nativeRequest,hasConversationDi
   const inlineMedia=createInlineNoteMedia({getIdentity,drafts,request,readPastedImage,delivery:backgroundDelivery,onChange:onMediaChange,onQueued,onError});
   let deliveryRefresh=null,nextDeliveryRefresh=0;
   function refreshDelivery(){
-    if(deliveryRefresh||Date.now()<nextDeliveryRefresh)return deliveryRefresh||Promise.resolve();
+    if(deliveryRefresh||Date.now()<nextDeliveryRefresh)return deliveryRefresh||Promise.resolve(false);
     nextDeliveryRefresh=Date.now()+4000;
     deliveryRefresh=backgroundDelivery.flush().finally(()=>{deliveryRefresh=null;});
     return deliveryRefresh;
@@ -159,6 +159,7 @@ export function createMacWorkspaceHost({getState,nativeRequest,hasConversationDi
       },
       discussionWindow:nativeRequest ? detail=>nativeRequest('discussionWindow',detail) : undefined,
       getIdentity,request,readPastedImage,editMedia,readNotes:createMacNoteReader({getIdentity,request,readLocal:readLocalNotes}),readLocalNotes,readLocalOriginal,saveLocalEdit,readLocalChat,pendingEdit:id=>getState()?.pendingNoteEdits?.[id],readLocalLibrary:createMacLibraryReader({getIdentity}),drafts,user:{email:getState()?.account?.email},capabilities:()=>({...getState()?.account?.capabilities,liveCaptions:availableCaptions()}),captureDraftKeys:['mac-inline-record'],receivingRules:true,captureSubmit:onCapture,
+      notesSyncState:()=>getState()?.account,
       syncNotes:()=>createMacDeviceRequest({getIdentity})('account/sync',{method:'POST',body:{wait:true},signal:AbortSignal.timeout(20_000)}),
       localAgentShortcuts:()=>{
         const state=getState();

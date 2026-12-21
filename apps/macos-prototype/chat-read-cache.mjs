@@ -118,7 +118,13 @@ export function rememberChatRead(store, path, result) {
     const ordered = result.timeline ? resolveRows(result.timeline.messages,result.messages,
       state.pages[key]?.data?.messages||[],id,{tailOnly:true}) : result.messages;
     if (!ordered) return;
-    const messages = ordered.slice(-50);
+    // Fresh visibility checks are required before restoring an interactive view.
+    // Drop its tag too so the next timeline read requests a complete row.
+    const messages = ordered.slice(-50).map(row=>{
+      if(!row?.answer_view)return row;
+      const {answer_view,sync_tag,...text}=row;
+      return text;
+    });
     if (messages.some(m => !m || m.conversation_id && m.conversation_id !== id || m.user_id && m.user_id !== store.data.owner.id)) return;
     // Keep whole messages, newest first in the byte budget. Never let a large
     // response leave an older, misleading page in place.

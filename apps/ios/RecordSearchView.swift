@@ -574,7 +574,10 @@ private struct NoteResearchConversation: View {
                 Text(message.text).textSelection(.enabled)
               } else {
                 AssistantMarkdown(text: message.text, sources: message.inlineCitationSources, onSource: { source = $0 })
-                ForEach(message.replySourceList) { reference in
+                if message.answerView != nil {
+                  AnswerView(message: message, onSource: { source = $0 }, draft: $draft).id(message.id)
+                }
+                ForEach(message.replySourceList.filter { !message.answerViewHandles.contains($0.citationKey) }) { reference in
                   Button { source = reference } label: {
                     ReferencePreviewContent(store: store, reference: reference)
                   }.buttonStyle(.plain)

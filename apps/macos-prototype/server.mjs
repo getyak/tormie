@@ -1027,7 +1027,7 @@ async function route(method, path, input, query, context) {
     const receipt = String(input.receipt || randomUUID());
     if(!receipt||receipt.length>150)throw error('Use a stable capture identity.');
     const organizeInLibrary = input.organizeInLibrary === true;
-    const taskCapture = ['new','digest'].includes(input.task_capture) ? input.task_capture : undefined;
+    const taskCapture = ['new','digest','accompanied'].includes(input.task_capture) ? input.task_capture : undefined;
     const tags = input.tags ?? [];
     if (!Array.isArray(tags) || tags.length > 200 || tags.some(tag=>typeof tag!=='string'||tag.length>200)) {
       throw error('Choose a bounded list of tags.');
@@ -1038,7 +1038,11 @@ async function route(method, path, input, query, context) {
     if((Object.hasOwn(input,'captureLocation')&&!captureLocation)||
       (Object.hasOwn(input,'captureContext')&&!captureContext))throw error('Use a valid place.');
     const capturePlace=capturePlaceContext({place: captureContext?.place,place_text: captureContext?.place_text,selected_place: captureContext?.selected_place});
-    const requestHash=createHash('sha256').update(JSON.stringify({text:input.text,...(files.length?{files:files.map(({id,base64,...info})=>info)}:{}),...(tags.length?{tags}:{}),...(captureLocation?{captureLocation}:{}),...(capturePlace?{capturePlace}:{}),...(input.capture_intent==='feedback'?{capture_intent:'feedback'}:{}),...(organizeInLibrary?{organizeInLibrary:true}:{}),...(taskCapture?{taskCapture}:{}),authored:authored?.envelope??null,reception:input.reception??null,agentIds:input.agentIds??[]})).digest('hex');
+    const writingID=input.writingRecordID;
+    if(writingID!==undefined&&(account.status!=='signed_in'||typeof writingID!=='string'||
+       !/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(writingID)))
+      throw error('Choose a valid writing draft.',400);
+    const requestHash=createHash('sha256').update(JSON.stringify({text:input.text,...(writingID?{writingID}:{}),...(files.length?{files:files.map(({id,base64,...info})=>info)}:{}),...(tags.length?{tags}:{}),...(captureLocation?{captureLocation}:{}),...(capturePlace?{capturePlace}:{}),...(input.capture_intent==='feedback'?{capture_intent:'feedback'}:{}),...(organizeInLibrary?{organizeInLibrary:true}:{}),...(taskCapture?{taskCapture}:{}),authored:authored?.envelope??null,reception:input.reception??null,agentIds:input.agentIds??[]})).digest('hex');
     const confirmed = record => compact
       ? { recordId:record.id, record:{id:record.id,text:input.text,version:1,createdAt:record.createdAt,...(record.meta ? {meta:record.meta} : {}),...(record.syncState ? {syncState:record.syncState} : {})} }
       : { recordId:record.id, state:snapshot() };
@@ -1050,7 +1054,8 @@ async function route(method, path, input, query, context) {
       return confirmed(record);
     }
     const existing = store.data.records.find(record => record.receipt === receipt); if (existing) { if(existing.captureRequestHash?existing.captureRequestHash!==requestHash:captureContext||existing.text!==input.text)throw error('This send identity was used for another draft.',409); return confirmed(existing); }
-    const record = { id: randomUUID(), text: files.length&&input.text===''?'':validText(input.text, 'Record'), version: 1, versions: [], createdAt: new Date().toISOString(), receipt, captureRequestHash:requestHash, synthetic: false, ...(tags.length?{tags}:{}), ...(captureContext?{meta:{capture_context:captureContext}}:{}) };
+    if(writingID&&store.data.records.some(row=>row.id===writingID))throw error('This note is already saved.',409);
+    const record = { id: writingID??randomUUID(), text: files.length&&input.text===''?'':validText(input.text, 'Record'), version: 1, versions: [], createdAt: new Date().toISOString(), receipt, captureRequestHash:requestHash, synthetic: false, ...(tags.length?{tags}:{}), ...(captureContext?{meta:{capture_context:captureContext}}:{}) };
     attachLocal(store.data,record,files);
     if(authored)record.authoredEnvelope=structuredClone(authored.envelope);
     store.data.records.unshift(record);
@@ -1436,7 +1441,9 @@ const server = http.createServer(async (req, res) => {
         for (const source of Array.isArray(input.sources) ? input.sources : []) if (source?.record_id) assertNotDeleting(requestStore,source.record_id);
         if (input.record_id) assertNotDeleting(requestStore,input.record_id);
       }
-      const result=await handleAccountAPI({account,store:requestStore,epoch:requestEpoch,path:path.slice('/api/shared'.length)+requestURL.search,method:req.method,body:input,headers});
+      const observation=path==='/api/shared/writing-companion'&&req.method==='POST'?new AbortController():null;
+      if(observation)res.once('close',()=>observation.abort());
+      const result=await handleAccountAPI({account,store:requestStore,epoch:requestEpoch,signal:observation?.signal,path:path.slice('/api/shared'.length)+requestURL.search,method:req.method,body:input,headers});
       if(expected!==account.workspaceKey||requestEpoch!==account.epoch||requestStore!==store)throw error('The workspace changed before this request finished.',409);
       if(result?.bytes){res.setHeader('Content-Security-Policy',"sandbox; default-src 'none'");res.writeHead(200,{'Content-Type':result.type||'application/octet-stream','Content-Length':result.bytes.length,'Cache-Control':'no-store'});res.end(result.bytes);}
       else{res.writeHead(200,{'Content-Type':'application/json','Cache-Control':'no-store'});res.end(JSON.stringify(result));}return;
@@ -1526,11 +1533,6 @@ const server = http.createServer(async (req, res) => {
       }
       const files = { '/note-volumes.mjs':'note-volumes.mjs', '/local-ui.mjs':'local-ui.mjs', '/keyboard-shortcuts.mjs':'keyboard-shortcuts.mjs', '/keyboard-shortcuts.css':'keyboard-shortcuts.css', '/mac-note-search.mjs':'mac-note-search.mjs', '/mac-note-search.css':'mac-note-search.css', '/mac-desktop-entry.mjs':'mac-desktop-entry.mjs', '/moving-day-settings.mjs':'moving-day-settings.mjs','/moving-day.mjs':'moving-day.mjs','/moving-day.css':'moving-day.css','/moving-day-policy.mjs':'moving-day-policy.mjs','/paper-theatre.mjs':'paper-theatre.mjs', '/': 'index.html', '/device-capabilities.mjs':'device-capabilities.mjs', '/app.mjs': 'app.mjs', '/card-insight.mjs':'card-insight.mjs','/conversation-directory.mjs':'conversation-directory.mjs', '/tag-navigation.mjs':'tag-navigation.mjs', '/tag-navigation.css':'tag-navigation.css', '/icons.mjs': 'icons.mjs', '/markdown.mjs': 'markdown.mjs', '/preferences.mjs': 'preferences.mjs', '/settings.css': 'settings.css', '/account-ui.mjs': 'account-ui.mjs', '/capture-editor.mjs': 'capture-editor.mjs', '/agent-readiness.mjs': 'agent-readiness.mjs', '/capabilities-ui.mjs': 'capabilities-ui.mjs', '/tormie-agent-ui.mjs': 'tormie-agent-ui.mjs', '/mentions.mjs':'mentions.mjs', '/capabilities.css': 'capabilities.css', '/styles.css': 'styles.css', '/work-card.mjs':'work-card.mjs', '/work-ui.css': 'work-ui.css', '/writing.css': 'writing.css', '/sharing.mjs':'sharing.mjs', '/host-adapters.mjs':'host-adapters.mjs', '/device-settings.mjs':'device-settings.mjs', '/shared-workspace-host.mjs':'shared-workspace-host.mjs', '/record-window.html':'record-window.html', '/record-window.mjs':'record-window.mjs', '/record-window.css':'record-window.css', '/card-menu.mjs':'card-menu.mjs', '/card-menu.css':'card-menu.css', '/inline-card-editor.mjs':'inline-card-editor.mjs', '/inline-card.css':'inline-card.css', '/discussion-layout.mjs':'discussion-layout.mjs', '/discussion-layout.css':'discussion-layout.css', '/discussion-ui.css':'discussion-ui.css', '/capture-layout.mjs':'capture-layout.mjs', '/sidebar-layout.mjs':'sidebar-layout.mjs', '/sidebar-layout.css':'sidebar-layout.css', '/fluid-writing.css':'fluid-writing.css', '/interaction-ui.css':'interaction-ui.css' };
       if (path === '/favicon.ico') { res.writeHead(204); res.end(); return; }
-      if (path === '/journal-lake.webp') {
-        res.writeHead(200, { 'Content-Type': 'image/webp' });
-        res.end(readFileSync(join(here, 'web/journal-lake.webp')));
-        return;
-      }
       if (path === '/wave.png') { const asset = existsSync(join(here, 'web/wave.png')) ? join(here, 'web/wave.png') : join(here, '../../design/assets/tormie/wave.png'); res.writeHead(200, { 'Content-Type': 'image/png' }); res.end(readFileSync(asset)); return; }
       if (!files[path]) throw error('Not found.', 404);
       if(path==='/'){

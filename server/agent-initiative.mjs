@@ -93,6 +93,7 @@ export class TaskInbox {
     `);
   }
   capture(user, note, intent) {
+    if(intent==='accompanied'&&note.meta?.source==='macos')intent='new';
     if (!['new','digest'].includes(intent) || note.version!==1 || note.kind!=='text' || !note.text.trim() ||
         note.assets.length || note.meta?.source_id || note.meta?.conversation_attachment ||
         !['web','macos'].includes(note.meta?.source) || note.meta?.text_layer==='derived_transcript' ||

@@ -61,7 +61,7 @@ export function prepareGroundedReply({store,user,input,text,cardTools,connection
  let retrieved=false,metadataResults=0,currentSources=0,nonemptyMetadata=false;
  let ambiguity;
  if(input.scoped_analysis){
-  const cited=scopedCitedSources(store,user,text,input.scoped_analysis.inspected);
+  const cited=scopedCitedSources(store,user,text,input.scoped_analysis.inspected,Object.values(input.answer_view?.refs??{}));
   refs.push(...cited);currentSources+=cited.length;retrieved=true;
  }
  for(const request of input.tool_state?.requests||[]){
@@ -140,8 +140,10 @@ export function prepareGroundedReply({store,user,input,text,cardTools,connection
   if(ref.source_hash&&checked.source_hash!==ref.source_hash)fail(409,'source_hash_mismatch','The inspected note version could not be verified.');
   if(visible.has(key(ref)))validated.push({...checked,quote:ref.quote});
  }
- // Exact inline citations take priority over other evidence in the saved source window.
- validated.sort((a,b)=>Number(isLinked(b))-Number(isLinked(a)));
+ // Prioritize prose, then visible passages, inside the existing source window.
+ const shown=new Set(Object.values(input.answer_view?.refs??{}));
+ const priority=ref=>isLinked(ref)?2:shown.has(key(ref))?1:0;
+ validated.sort((a,b)=>priority(b)-priority(a));
  let quoteBudget=12000,truncatedQuotes=0;
  const sources=validated.slice(0,20).map(({range_codepoints:range,...ref})=>{
   const quote=prefix(ref.quote,Math.min(2000,quoteBudget));

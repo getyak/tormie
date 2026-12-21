@@ -1,4 +1,11 @@
 const paths = {
+  google: `
+    <path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92a5.06 5.06 0 0 1-2.2 3.32v2.76h3.57c2.09-1.92 3.27-4.75 3.27-8.09Z"/>
+    <path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.76c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84A11 11 0 0 0 12 23Z"/>
+    <path fill="#FBBC05" d="M5.84 14.11a6.6 6.6 0 0 1 0-4.22V7.05H2.18a11 11 0 0 0 0 9.9Z"/>
+    <path fill="#EA4335" d="M12 5.36c1.62 0 3.06.56 4.2 1.64l3.15-3.15A10.55 10.55 0 0 0 12 1a11 11 0 0 0-9.82 6.05l3.66 2.84C6.71 7.29 9.14 5.36 12 5.36Z"/>
+  `,
+  apple: '<path fill="currentColor" d="M17.05 12.54c.03 3.27 2.87 4.36 2.9 4.38-.03.08-.46 1.56-1.5 3.08-.9 1.31-1.83 2.62-3.31 2.65-1.46.03-1.93-.86-3.6-.86-1.66 0-2.18.83-3.55.89-1.43.05-2.52-1.42-3.43-2.73-1.86-2.69-3.28-7.6-1.38-10.91a5.32 5.32 0 0 1 4.51-2.74c1.4-.03 2.73.94 3.6.94.85 0 2.47-1.16 4.16-.99.71.03 2.7.29 3.98 2.16-.1.07-2.41 1.42-2.38 4.13ZM14.31 4.47C15.07 3.56 15.59 2.29 15.45 1c-1.1.04-2.43.73-3.22 1.65-.7.8-1.32 2.1-1.15 3.35 1.22.1 2.47-.62 3.23-1.53Z"/>',
   calendar: '<rect x="3" y="5" width="18" height="16" rx="3"/><path d="M7 3v4M17 3v4M3 10h18M8 14h2v2H8z"/>',
   lock: '<rect x="5" y="10" width="14" height="11" rx="2.5"/><path d="M8 10V7a4 4 0 0 1 8 0v3m-4 5v2"/>',
   shield: '<path d="M12 2 4 5v6q0 7 8 11 8-4 8-11V5Z"/><path d="m9 12 2 2 4-5"/>',
@@ -69,6 +76,7 @@ const paths = {
   copy: '<rect x="8" y="8" width="13" height="13" rx="2"/><path d="M16 8V3H3v13h5"/>',
   compose: '<path d="M12 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-6m-3-8 3 3m-9 6 .5-3.5L18 3l3 3-6.5 6.5L11 13Z"/>',
   edit: '<path d="m16 3 5 5-12 12-6 1 1-6L16 3ZM13 6l5 5"/>',
+  syncError: '<circle cx="12" cy="12" r="9"/><path d="M12 7.5v5.5M12 16.5h.01" stroke-width="2"/>',
   refresh: '<path d="M20 7a9 9 0 1 0 1 9M20 2v6h-6"/>',
   smile: '<circle cx="12" cy="12" r="9"/><path d="M8 14a4 4 0 0 0 8 0M9 9h.01M15 9h.01"/>',
   warning: '<path d="m12 3 10 18H2L12 3Z"/><path d="M12 9v5M12 17v1"/>',
@@ -77,4 +85,6 @@ const paths = {
   strikethrough: '<path d="M4 12h16M7.5 8.4A3.4 3.4 0 0 1 10.9 5h2.2a3.4 3.4 0 0 1 3.4 3.4M16.5 15.6a3.4 3.4 0 0 1-3.4 3.4h-2.2a3.4 3.4 0 0 1-3.4-3.4"/>',
   quote: '<path d="M9 6H5.5A1.5 1.5 0 0 0 4 7.5V11a1.5 1.5 0 0 0 1.5 1.5H8a1 1 0 0 0 1-1V8a2 2 0 0 0-2-2M9 12.5c0 2-1 3.5-3 4M19 6h-3.5A1.5 1.5 0 0 0 14 7.5V11a1.5 1.5 0 0 0 1.5 1.5H18a1 1 0 0 0 1-1V8a2 2 0 0 0-2-2M19 12.5c0 2-1 3.5-3 4"/>'
 };
-export function icon(name, size = 20) { return '<svg width="' + size + '" height="' + size + '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + (paths[name] || paths.file) + '</svg>'; }
+export function icon(name, size = 20) {
+  if (name === 'google' || name === 'apple') return `<svg aria-hidden="true" width="${size}" height="${size}" viewBox="0 0 24 24">${paths[name]}</svg>`;
+  return '<svg width="' + size + '" height="' + size + '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + (paths[name] || paths.file) + '</svg>'; }

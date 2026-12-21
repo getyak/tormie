@@ -95,13 +95,57 @@ import Observation
       }
     }
   }
+  // A card owns its own controller. Never admit its audio into Main's outbox.
+  func handleDraft(_ action: VoicePressIntent.Action, store: WorkspaceStore, card: CardDiscussion) {
+    switch action {
+    case .start:
+      guard !active, !finishing, card.visible, store.currentDiscussion(card), store.canTranscribeVoice else { return }
+      bind(store)
+      active = true; notice = nil
+      startTask = Task {
+        await capture.start { !Task.isCancelled && self.active && card.visible && store.currentDiscussion(card) && store.canTranscribeVoice }
+        guard !Task.isCancelled else { return }
+        if !capture.recording { interrupt() }
+      }
+    case .lock: if active { locked = true; cancelArmed = false }
+    case .cancel: interrupt(explicitCancel: true)
+    case .finish:
+      guard !finishing else { return }
+      guard active, capture.recording, let id = capture.selectedID, let client = store.client,
+        store.currentDiscussion(card), card.visible, store.canTranscribeVoice else { interrupt(); return }
+      let explicit = locked
+      finishing = true; resetGesture()
+      finishTask = Task {
+        defer { if !Task.isCancelled { active = false; finishing = false } }
+        var words = await capture.finish()
+        guard !Task.isCancelled, card.visible, store.currentDiscussion(card), store.canTranscribeVoice,
+          capture.selectedID == id, let url = capture.savedURL else { return }
+        if words == nil, explicit || store.shouldTranscribeNewVoice {
+          do {
+            let data = try await Task.detached { try Data(contentsOf: url) }.value
+            guard !Task.isCancelled, card.visible, store.currentDiscussion(card), store.canTranscribeVoice else { return }
+            let response = try await client.transcribe(data: data, filename: url.lastPathComponent)
+            if response.transcript.derived { words = response.transcript.text }
+          } catch { words = nil }
+        }
+        guard !Task.isCancelled, card.visible, store.currentDiscussion(card), capture.selectedID == id else { return }
+        guard let words, !words.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+          notice = "Recording saved on this device. No transcript was added."
+          return
+        }
+        card.draft += (card.draft.isEmpty ? "" : " ") + words
+      }
+    case .none, .shortcut: break
+    }
+  }
+
   func interrupt(explicitCancel: Bool = false) {
     startTask?.cancel(); startTask = nil
     let disposition = handoff?.interrupt(explicitCancel: explicitCancel) ?? .preserve
     // Cancelling a staging task leaves the capture recovery file intact. Once
     // submitted, sendMessage owns the independent durable queue operation.
     if disposition != .none { finishTask?.cancel() }
-    if disposition == .cancel { capture.cancel(); notice = "Recording canceled" }
+    if disposition == .cancel || (explicitCancel && handoff == nil && active && !finishing) { capture.cancel(); notice = "Recording canceled" }
     else { capture.stop() }
     handoff = nil; active = false; finishing = false; resetGesture()
   }

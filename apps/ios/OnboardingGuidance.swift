@@ -114,7 +114,7 @@ struct ProactiveControls: View {
       VStack(alignment: .leading, spacing: 8) {
         Toggle(language.text(.modeTitle), isOn: binding(mode, \.enabled))
           .accessibilityIdentifier("proactive-mode")
-        Text(language.text(mode.enabled ? .modeDescription : .modeOff))
+        Text(language.text(mode.enabled ? (welcome ? .modeDescription : .autoScopeMode) : .autoPause))
           .font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
       }
       .disabled(model.busy || model.loading)

@@ -514,6 +514,18 @@ struct LibraryOrganizationDetail: View {
 private struct LibraryOrganizationSettings: View {
   @Environment(\.interfaceLanguage) private var language
   let access: LibraryAccess
+  var body: some View {
+    List { LibraryOrganizationSection(access: access) }
+      .workspaceList()
+      .navigationTitle(language.text(.iosLibraryManage))
+      .navigationBarTitleDisplayMode(.inline)
+  }
+}
+
+struct LibraryOrganizationSection: View {
+  @Environment(\.interfaceLanguage) private var language
+  let access: LibraryAccess
+  var showAccess = true
   @State private var settings: LibrarySettings?
   @State private var saving = false
   @State private var error: String?
@@ -521,7 +533,6 @@ private struct LibraryOrganizationSettings: View {
 
   var body: some View {
     if access.isCurrent {
-      List {
         Section {
           if let settings {
             Toggle(isOn: Binding(get: { settings.enabled }, set: { value in Task { await save(.organization, enabled: value) } })) {
@@ -535,7 +546,7 @@ private struct LibraryOrganizationSettings: View {
               }
             }
             .disabled(saving || (!settings.enabled && settings.organization.map { !$0.supported || !$0.aiAllowed } == true))
-            if let agentReadEnabled = settings.agentReadEnabled {
+            if showAccess, let agentReadEnabled = settings.agentReadEnabled {
               Toggle(language.text(.prefsUseLibraryInAgentReplies), isOn: Binding(get: { agentReadEnabled }, set: { value in Task { await save(.agentReplies, enabled: value) } }))
                 .disabled(saving)
             }
@@ -547,10 +558,6 @@ private struct LibraryOrganizationSettings: View {
               compact: true, actionTitle: "Reload settings", action: { reload += 1 })
           }
         } footer: { Text("These settings apply across devices signed into this account.") }
-      }
-      .workspaceList()
-      .navigationTitle(language.text(.iosLibraryManage))
-      .navigationBarTitleDisplayMode(.inline)
       .task(id: reload) {
         guard let client = access.client else { return }
         error = nil

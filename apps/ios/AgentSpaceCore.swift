@@ -54,6 +54,7 @@ struct AgentSpaceRuntime: Decodable, Sendable {
  var externalTools:Bool
  var scheduledTasks:Bool?
  var scheduleRules:Bool?=nil
+ var agentTaskTriggers:Bool?=nil
  var location:String?=nil
  var editableFields:[String]?=nil
  var lastSeenAt:String?=nil
@@ -144,6 +145,7 @@ struct AgentTaskDraft: Codable, Equatable, Identifiable, Sendable {
  var enabled=false
  var expectedVersion=0
  var rrule:String?=nil
+ var trigger:String?=nil
 }
 struct AgentTaskOccurrence: Decodable, Identifiable, Sendable {
  var slot:String
@@ -170,7 +172,7 @@ struct AgentSpaceTask: Decodable, Identifiable, Sendable {
  var nextRunAt:String?
  var lastRun:AgentTaskOccurrence?
  enum CodingKeys:String,CodingKey {case id,title,prompt,timezone,hour,minute,weekdays,enabled,version,nextRunAt,lastRun,rrule,ended,pendingReview,scheduledAt,trigger;case agentID="agentId"}
- var draft:AgentTaskDraft {AgentTaskDraft(id:id,title:title,prompt:prompt,agentID:agentID ?? "tormie",timezone:timezone,hour:hour ?? 9,minute:minute ?? 0,weekdays:weekdays ?? [],enabled:enabled,expectedVersion:version,rrule:rrule)}
+ var draft:AgentTaskDraft {AgentTaskDraft(id:id,title:title,prompt:prompt,agentID:agentID ?? "tormie",timezone:timezone,hour:hour ?? 9,minute:minute ?? 0,weekdays:weekdays ?? [],enabled:enabled,expectedVersion:version,rrule:rrule,trigger:trigger)}
 }
 struct AgentTasksResponse:Decodable,Sendable {
  var tasks:[AgentSpaceTask]

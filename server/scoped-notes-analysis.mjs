@@ -218,7 +218,7 @@ function scopedQuote(store,user,ref,limit=Infinity){
   return {...ref,range_codepoints:[start,rangeEnd],quote:[...layer.text].slice(start,rangeEnd).join('')};
 }
 
-export function scopedCitedSources(store, user, text, inspected){
+export function scopedCitedSources(store, user, text, inspected, displayed=[]){
   const available = new Map(inspected.map(source=>[citationKey(source),source]));
   const selected = new Map();
   for(const match of text.matchAll(/\]\(#tormie-source\/([0-9a-f-]{36})\/([1-9]\d*)\/(original_text|derived_transcript)\)/giu)){
@@ -227,6 +227,13 @@ export function scopedCitedSources(store, user, text, inspected){
     if(!ref?.range_codepoints || selected.has(key)) continue;
     selected.set(key,scopedQuote(store,user,ref));
     if(selected.size >= 20)break;
+  }
+  // A displayed passage is a citation too. Only recover an inspected range
+  // within this search, after giving explicit prose links first choice.
+  for(const key of displayed){
+    if(selected.size >= 20)break;
+    const ref=available.get(key);
+    if(ref?.range_codepoints && !selected.has(key))selected.set(key,scopedQuote(store,user,ref));
   }
   return [...selected.values()];
 }
