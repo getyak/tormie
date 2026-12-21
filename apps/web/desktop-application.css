@@ -1,3 +1,4 @@
+@import './account-portrait.css';
 /* Host styles load independently. These rules own the shared account surface. */
 :is(#app,#application).common-desktop-root {
   --paper:#fff;
@@ -134,14 +135,6 @@
   background:#e5ece0;
   color:var(--accent);
 }
-/* Account stationery. The same ink follows the owner into the two navigation rows. */
-:where(.account-settings,.account-row) [data-tone] {--ac-ink:#406953;--ac-stock:#dae8dc;}
-:where(.account-settings,.account-row) [data-tone=lake] {--ac-ink:#375f84;--ac-stock:#d8e8f3;}
-:where(.account-settings,.account-row) [data-tone=clay] {--ac-ink:#97533d;--ac-stock:#f5ded0;}
-:where(.account-settings,.account-row) [data-tone=iris] {--ac-ink:#705885;--ac-stock:#eae0f4;}
-:where(.account-settings,.account-row) [data-tone=ink] {--ac-ink:#4b5561;--ac-stock:#e1e5eb;}
-.ac-portrait {position:relative;display:grid;place-items:center;flex:none;width:100%;height:100%;overflow:hidden;border-radius:50%;background:var(--ac-stock);color:var(--ac-ink);font-weight:600;line-height:1;}
-.ac-portrait img {position:absolute;inset:0;width:100%;height:100%;object-fit:cover;}
 .account-avatar > .ac-portrait::after {
   content:"";
   position:absolute;

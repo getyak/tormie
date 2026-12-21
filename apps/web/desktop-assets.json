@@ -4,6 +4,7 @@
   "answer-view.mjs",
   "answer-view.css",
   "account-devices.css",
+  "account-portrait.css",
   "account-devices.mjs",
   "account-onboarding.mjs",
   "agenda.mjs",
