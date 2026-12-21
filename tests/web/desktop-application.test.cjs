@@ -18,7 +18,7 @@ async function openOtherDrafts(page){
  await page.getByRole('menuitem',{name:'Other drafts',exact:true}).click();
 }
 async function captureDefault(page,value){
- await page.locator('#accountButton').click();await page.locator('[data-settings-section="capture"]').click();
+ await page.locator('#accountButton[data-desktop-route="settings"]').click();await page.locator('[data-settings-section="capture"]').click();
  const select=page.getByRole('combobox',{name:'Default after saving',exact:true});
  if(value!==undefined){await select.selectOption(value);await page.locator('[data-settings-status]').getByText('Saved on this device.',{exact:true}).waitFor();await page.locator('[data-workspace-close]').click();}
  return select;

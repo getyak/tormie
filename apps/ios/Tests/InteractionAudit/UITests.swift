@@ -1265,7 +1265,7 @@ import XCTest
     control("capture-gate", ["offline": true])
     defer { control("capture-gate", ["offline": false]) }
     XCTAssertFalse(app.buttons["capture-undo-voice-queued"].exists)
-    app.buttons["workspace-menu"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+    tapAndWait(app.buttons["workspace-menu"], for: app.buttons["Unsent captures"])
     tapAndWait(app.buttons["Unsent captures"], for: app.navigationBars["Unsent captures"])
     app.buttons.containing(.staticText, identifier: "Voice draft").firstMatch.tap()
     let editor = app.textViews["capture-edit-text"]
@@ -1279,7 +1279,7 @@ import XCTest
     editor.tap(); editor.typeText("Synthetic caption retained after restart")
     app.buttons["Done"].tap()
     app.terminate(); launch(undo: true, requireFirstFixture: false)
-    app.buttons["workspace-menu"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+    tapAndWait(app.buttons["workspace-menu"], for: app.buttons["Unsent captures"])
     tapAndWait(app.buttons["Unsent captures"], for: app.navigationBars["Unsent captures"])
     app.buttons.containing(.staticText, identifier: "Synthetic caption retained after restart").firstMatch.tap()
     XCTAssertTrue(editor.waitForExistence(timeout: 8))
