@@ -58,11 +58,12 @@ export class MacLifecycleAPI{
   };
   if(method==='POST'&&path==='/api/lifecycle/prepare'){keepDraft();store.save();if(input.intent==='uninstall')this.returning('kept');return {...lifecycleSummary(store,account),kept:true};}
   if(method==='POST'&&path==='/api/lifecycle/export'){
-   if(account.status!=='signed_in')throw fail('Sign in to export your account’s local desk. The local archive stays separate.',401);
+   const localOnly=account.status==='local_archive'&&!store.data.owner&&!account.session&&store.directory===this.root;
+   if(!localOnly&&account.status!=='signed_in')throw fail('Sign in to export your account’s local desk. The local archive stays separate.',401);
    if(typeof input.destination!=='string'||input.destination.length>4096)throw fail('Choose a local archive destination.',400);
-   keepDraft();store.save();const receipt=exportWorkspace(store.directory,input.destination);
+   keepDraft();store.save();const receipt=exportWorkspace(store.directory,input.destination,{localOnly});
    if(!current())throw fail('The account changed. Its archive is kept.');
-   this.receipts.set(receipt.id,{...receipt,epoch,workspace:account.workspaceKey});
+   if(!localOnly)this.receipts.set(receipt.id,{...receipt,epoch,workspace:account.workspaceKey});
    return {verified:true,receipt:receipt.id,files:receipt.files,bytes:receipt.bytes};
   }
   if(method==='POST'&&path==='/api/lifecycle/reset'){

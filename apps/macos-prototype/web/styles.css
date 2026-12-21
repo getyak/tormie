@@ -606,3 +606,26 @@ html.native .web-conversations-page[data-desktop-notes-search] { visibility: hid
 :root #app.common-desktop-root #workspace-sidebar .space-directory button:hover > svg { color:var(--mac-ink); }
 :root #app.common-desktop-root #workspace-sidebar .space-directory button[aria-current=page] { background:var(--mac-selected,var(--mac-control)); color:var(--mac-ink); }
 :root #app.common-desktop-root .shell[data-sidebar-state=rail] #workspace-sidebar .space-directory::before { background:var(--mac-line); }
+
+/* Keep the local composer and shared Notes cards on the same reading column. */
+#app .shell:has(.local-account):not(.quick-note) .records-pane .feed-column {
+  max-width:var(--note-card-column-width); margin-inline:auto; width:100%; min-width:0;
+}
+#app .shell:has(.local-account):not(.quick-note) .records-pane .record-scroll {
+  margin-inline:0; padding-inline:0;
+}
+#app .shell:has(.local-account) .agent-group { min-height:0;align-content:start;gap:3px;margin-top:16px; }
+#app .local-agents { margin:0 12px 4px; font-size:12px;color:#626e59; }
+#app .local-account { display:flex;align-items:center;gap:4px; }
+#app .local-account .account-row { flex:1;gap:7px;font-size:12px;padding-inline:5px; }
+#app .local-account .account-row svg { flex:none; }
+#app .local-account .text-button { flex:none;font-weight:600;font-size:12px; }
+#app .shell[data-sidebar-state="rail"] :is(.local-agents,.local-account .text-button,.local-account .account-row span) { display:none; }
+#app .shell[data-sidebar-state="rail"] .local-account .account-row { justify-content:center; }
+.local-transfer { width:min(440px,90vw);border:1px solid #dce3dc;border-radius:16px;padding:24px;color:#26382e;box-shadow:0 12px 44px #152b2226; }
+.local-transfer::backdrop { background:#12261730; }
+.local-transfer h2 { font-size:18px;margin:0; }
+.local-transfer p { font-size:14px;line-height:1.55;overflow-wrap:anywhere;margin:12px 0 20px; }
+.local-transfer .button { margin:4px 8px 0 0; }
+html.native #app.common-desktop-root .mac-note-composer .capture,
+html.native #app .shell:has(.local-account) .capture { --writing-size:16px; }
