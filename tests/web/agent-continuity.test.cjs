@@ -35,9 +35,10 @@ async function fixture(t, seed = {}) {
    if(path.startsWith('/runs/'))return{run:(window.currentRuns||[]).find(r=>r.id===path.split('/').pop())};
    if(path==='/messages'&&window.busyFailure)throw Object.assign(new Error('A reply is already running in this conversation.'),{code:'conversation_busy',status:409});
    if(path==='/messages')return{message:{...options.body,role:'user',status:'complete'},run:{status:'not_requested'}};
-   if(path.endsWith('/space')){const id=decodeURIComponent(path.split('/')[2]),remote=id!=='tormie';if(options.method==='PUT')window.pending={id:'synthetic-command',status:'queued',expected_version:1};return{space:structuredClone(spaces[id]),runtime:{configured:remote?true:cloudAI,location:remote?'mac':'cloud',editable_fields:remote?['profile.name','prompt']:undefined,scheduled_tasks:!remote},...(window.pending&&remote?{pending_update:structuredClone(pending)}:{})};}
+   if(path==='/privacy'&&window.privacyValue){if(options.method==='PUT')window.privacyValue={...window.privacyValue,...(options.body.chat_model?{chat_model:options.body.chat_model}:{})};return structuredClone(window.privacyValue);}
+   if(path.endsWith('/space')){const id=decodeURIComponent(path.split('/')[2]),remote=id!=='tormie';if(options.method==='PUT')window.pending={id:'synthetic-command',status:'queued',expected_version:1};return{space:structuredClone(spaces[id]),runtime:{configured:remote?true:cloudAI,location:remote?'mac':'cloud',editable_fields:remote?['profile.name','prompt']:undefined,scheduled_tasks:!remote,...(window.taskSummary&&!remote?{task_summary:structuredClone(window.taskSummary),schedule_rules:true}:{})},...(window.pending&&remote?{pending_update:structuredClone(pending)}:{})};}
    if(path.endsWith('/card-tools')){window.grant||={enabled:false,tools:[],scope:{kind:'selected',refs:[]},allow_collection_save:false,generation:1};if(options.method==='PATCH')grant={...options.body,generation:grant.generation+1};return{grant,tools:[{name:'tormie_notes_list',description:'List admitted notes'},{name:'tormie_eval',description:'Calculate using admitted snapshots'}]};}
-   if(path.endsWith('/tasks'))return{tasks:[]};if(path.endsWith('/connections'))return{connections:[]};if(path.endsWith('/connection-presets'))return{presets:[]};if(path==='/records')return{records:[]};return{};
+   if(path.endsWith('/tasks'))return{tasks:structuredClone(window.taskList||[])};if(path.endsWith('/connections'))return{connections:[]};if(path.endsWith('/connection-presets'))return{presets:[]};if(path==='/records')return{records:[]};return{};
   };
   window.drafts=new WorkspaceDrafts({getIdentity:()=>identity});
   if(seed.legacy){
@@ -48,7 +49,7 @@ async function fixture(t, seed = {}) {
   }
   if(seed.existingShared) {await drafts.save('account-conversation:'+sharedID,{text:'Synthetic newer shared draft',references:[]});await drafts.save('account-conversation-media:'+sharedID,{version:1,attachments:[]});}
   if(seed.copyFailure){const proto=Object.getPrototypeOf(drafts),save=proto.save;proto.save=async function(key,value){if(key==='account-conversation-media:'+sharedID)throw new Error('Synthetic copy failure');return save.call(this,key,value);};}
-  window.desktop=createDesktopWorkspace({request,getIdentity:()=>identity,drafts,capabilities:{ai:cloudAI,vision:seed.vision===true,continuous_chat:seed.continuous===true,shared_agent_conversation:true,remote_agent_chat:true,typed_replies:true}});
+  window.desktop=createDesktopWorkspace({request,getIdentity:()=>identity,drafts,onPlugins:seed.unified?()=>{}:undefined,capabilities:{ai:cloudAI,vision:seed.vision===true,continuous_chat:seed.continuous===true,shared_agent_conversation:true,remote_agent_chat:true,typed_replies:true,...(seed.markdown?{agent_markdown_workspace:true}:{}),...(seed.unified?{unified_capabilities:true}:{})}});
   window.chat=await desktop.open('conversation');
  },seed);return{page};
 }
@@ -197,7 +198,7 @@ test('previous Agent conversation previews its trusted citations without touchin
 });
 
 test('Continue waits for the inspected Agent acknowledged settings snapshot',async t=>{
- const{page}=await fixture(t);await page.getByRole('button',{name:'Open Tormie Agent space',exact:true}).click();await page.getByRole('textbox',{name:'Prompt',exact:true}).waitFor();
+ const{page}=await fixture(t);await page.getByRole('button',{name:'Open Tormie Agent space',exact:true}).click();await page.locator('[data-profile-disclosure=instructions] > summary').click();await page.getByRole('textbox',{name:'Prompt',exact:true}).waitFor();
  await page.evaluate(()=>{window.spaceGate=new Promise(r=>window.releaseSpace=r);});await page.getByRole('button',{name:'Inspect Pi · Online',exact:true}).click();
  assert.equal(await page.getByRole('button',{name:'Continue with Pi',exact:true}).count(),0);
  await page.evaluate(()=>{releaseSpace();window.spaceGate=null;});await page.getByRole('button',{name:'Continue with Pi',exact:true}).waitFor();
@@ -221,7 +222,7 @@ test('upgrade never overwrites a newer shared draft or adds old media to it',asy
 });
 
 test('conversation roster follows the real cloud-only agents and combined conversation-agents contracts',async t=>{
- const{page}=await fixture(t);await page.getByRole('button',{name:'Open Tormie Agent space',exact:true}).click();await page.getByRole('textbox',{name:'Prompt',exact:true}).waitFor();
+ const{page}=await fixture(t);await page.getByRole('button',{name:'Open Tormie Agent space',exact:true}).click();await page.locator('[data-profile-disclosure=instructions] > summary').click();await page.getByRole('textbox',{name:'Prompt',exact:true}).waitFor();
  assert.equal(await page.getByRole('button',{name:'Inspect Pi · Online',exact:true}).count(),1);assert.equal(await page.getByRole('button',{name:'Inspect Claude · Offline',exact:true}).count(),1);
  assert.equal(await page.evaluate(()=>calls.some(c=>c.path==='/conversation-agents')),true);
  assert.equal(await page.getByRole('button',{name:'Inspect Tormie · Available',exact:true}).count(),1);
@@ -335,4 +336,51 @@ test('cold Mac shortcut keeps sending disabled when the contact directory cannot
  assert.equal(await page.getByRole('button',{name:'Send',exact:true}).isDisabled(),true);
  await page.getByText('This Mac Agent is not available to reply.',{exact:true}).waitFor();
  assert.equal(await page.evaluate(()=>calls.some(call=>call.path.endsWith('/space'))),false);
+});
+
+test('Web inspector keeps six tabs in one row, puts runtime before collapsed personalization and preserves drafts and Web tools', async t=>{
+ const {page}=await fixture(t,{markdown:true});
+ await page.setViewportSize({width:390,height:844});
+ await page.getByRole('textbox',{name:'Message',exact:true}).fill('Synthetic shared draft for inspector');
+ await page.evaluate(()=>{
+  window.privacyValue={user_id:identity.userId,ai_processing:true,voice_transcription:false,chat_model:'sol',
+   disclosure:{version:'synthetic-v1',voice:{provider:'Synthetic voice',description:'Synthetic'},ai:{provider:'Synthetic AI',description:'Synthetic',chat_models:[
+    {id:'sol',model:'gpt-6.2-sol',label:'OpenAI · Sol'},{id:'deepseek',model:'deepseek-flash',label:'DeepSeek · Flash'}]},terms:'Synthetic terms'}};
+  window.taskSummary={total:1,paused:0,next:'2099-12-21T09:00:00Z'};
+  window.taskList=[{id:'50000000-0000-4000-8000-000000000001',version:1,title:'Synthetic weekly review',prompt:'Synthetic prompt',timezone:'UTC',hour:9,minute:0,weekdays:[1],enabled:true,next_run_at:'2099-12-21T09:00:00Z'}];
+ });
+ await page.getByRole('button',{name:'Open Tormie Agent space',exact:true}).click();
+ const inspector=page.locator('[data-agent-inspector]');
+ await inspector.getByRole('heading',{name:'Agent space',exact:true}).waitFor();
+ await inspector.getByRole('heading',{name:'Runtime',exact:true}).waitFor();
+ const nav=inspector.locator('.agent-workspace header nav');
+ assert.equal(await nav.getByRole('button').count(),6);
+ const rows=await nav.getByRole('button').evaluateAll(buttons=>buttons.map(button=>Math.round(button.getBoundingClientRect().top)));
+ assert.equal(new Set(rows).size,1,'all six tabs share one visual row');
+ assert.equal(await nav.evaluate(node=>node.scrollWidth>node.clientWidth),true);
+ assert.equal(await page.evaluate(()=>{const dialog=document.querySelector('dialog');return dialog.scrollWidth<=dialog.clientWidth&&document.documentElement.scrollWidth<=innerWidth;}),true);
+ await inspector.locator('.aw-runtime .aw-route').filter({hasText:'Availability'}).getByText('Available',{exact:true}).waitFor();
+ await inspector.locator('.aw-runtime .aw-route').filter({hasText:'Runs on'}).getByText('Tormie service',{exact:true}).waitFor();
+ await inspector.getByRole('combobox',{name:'Chat model'}).waitFor();
+ assert.equal(await inspector.locator('.aw-schedule-link').count(),1);
+ assert.equal(await inspector.getByRole('textbox',{name:'Prompt',exact:true}).isVisible(),false);
+ assert.deepEqual(await inspector.evaluate(root=>Array.from(root.querySelectorAll('.aw-content .aw-runtime,.aw-content .aw-schedule-link,.aw-content form[data-space]')).map(node=>node.matches('.aw-runtime')?'runtime':node.matches('.aw-schedule-link')?'schedule':'personalization')),['runtime','schedule','personalization']);
+ assert.deepEqual(await inspector.evaluate(root=>{
+  const model=root.querySelector('[aria-label="Chat model"]'),scheduled=root.querySelector('.aw-schedule-link'),profile=root.querySelector('[data-profile-disclosure=profile] > summary');
+  return [!!(model.compareDocumentPosition(scheduled)&Node.DOCUMENT_POSITION_FOLLOWING),!!(scheduled.compareDocumentPosition(profile)&Node.DOCUMENT_POSITION_FOLLOWING)];
+ }),[true,true]);
+ await inspector.getByRole('button',{name:'Tools',exact:true}).click();
+ await inspector.getByRole('checkbox',{name:'Enable note tools',exact:true}).waitFor();
+ await inspector.getByRole('button',{name:'Connections',exact:true}).click();
+ await inspector.getByRole('heading',{name:'Shared account connections',exact:true}).waitFor();
+ await inspector.getByRole('button',{name:'Overview',exact:true}).click();
+ await inspector.getByRole('heading',{name:'Runtime',exact:true}).waitFor();
+ await page.evaluate(()=>{document.documentElement.style.fontSize='200%';});
+ await inspector.locator('[data-profile-disclosure=profile] > summary').click();
+ await inspector.getByRole('textbox',{name:'Name',exact:true}).waitFor();
+ assert.equal(await page.evaluate(()=>{const dialog=document.querySelector('dialog');return dialog.scrollWidth<=dialog.clientWidth;}),true);
+ assert.equal(await nav.evaluate(node=>new Set(Array.from(node.querySelectorAll('button')).map(button=>Math.round(button.getBoundingClientRect().top))).size),1);
+ await inspector.getByRole('button',{name:'Close Agent space',exact:true}).click();
+ assert.equal(await page.getByRole('textbox',{name:'Message',exact:true}).inputValue(),'Synthetic shared draft for inspector');
+ assert.equal(await page.evaluate(()=>calls.some(call=>call.path==='/messages')),false);
 });

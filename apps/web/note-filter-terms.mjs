@@ -1,3 +1,5 @@
+// Pure query terms shared by the service and both desktop clients.
+// Keep DOM and presentation code out of this module.
 export const foldCardText = value => String(value).normalize('NFKC').toLowerCase();
 const words = new Intl.Segmenter('zh', { granularity: 'word' });
 const navigationWords = new Set(['我', '我想', '想', '的', '了', '在', '和', '与', '关于', '请', '帮', '帮我', '找', '一下', '笔记', '卡片', '搜', '搜索', '查找', '找到', '哪些', '什么', '有没有', '一下子',

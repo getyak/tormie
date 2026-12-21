@@ -1,0 +1,130 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { createHash, randomUUID } from 'node:crypto';
+import { once } from 'node:events';
+import { chmodSync, copyFileSync, mkdtempSync, rmSync } from 'node:fs';
+import { createServer } from 'node:http';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { setTimeout as pause } from 'node:timers/promises';
+import { configuration } from '../../../server/config.mjs';
+import { createApplication } from '../../../server/http.mjs';
+const digest=bytes=>createHash('sha256').update(bytes).digest('hex');
+async function until(read, predicate) {
+  for(let attempt=0;attempt<180;attempt++){
+    const value=await read();
+    if(predicate(value))return value;
+    await pause(50);
+  }
+  throw new Error('The workspace did not reach the expected state.');
+}
+test('Mac opens locally, preserves attachments across restart and merges only on explicit consent', {timeout:30000}, async t=>{
+  const root=mkdtempSync(join(tmpdir(),'tormie-on-mac-'));
+  const data=join(root,'mac'),vault=join(root,'vault');
+  copyFileSync(new URL('./fixture-vault.mjs',import.meta.url),vault);chmodSync(vault,0o700);
+  const app=createApplication({config:configuration({TORMIE_DATA_DIR:join(root,'service')}),startBackgroundWork:false});
+  const remote=createServer(app.handle);
+  remote.listen(0,'127.0.0.1');await once(remote,'listening');
+  const origin='http://127.0.0.1:'+remote.address().port;
+  const user=app.store.createUser('synthetic-content@example.test','synthetic-content-password');
+  let child;
+  async function stopHost(){
+    if(!child||child.exitCode!==null||child.signalCode!==null)return;
+    const done=once(child,'exit');child.kill('SIGTERM');await done;
+  }
+  t.after(async()=>{
+    await stopHost();
+    remote.closeAllConnections();
+    await new Promise(resolve=>remote.close(resolve));
+    await app.close();
+    rmSync(root,{recursive:true,force:true});
+  });
+  async function startHost(){
+    child=spawn(process.execPath,['apps/macos-prototype/server.mjs'],{env:{...process.env,
+      PORT:'0',TORMIE_NATIVE_SECRET:randomUUID(),TORMIE_SERVICE_URL:origin,TORMIE_PROTO_DATA:data,
+      TORMIE_KEYCHAIN_HELPER:vault,TORMIE_FIXTURE_VAULT:join(root,'session.json'),
+      TORMIE_PI_BIN:join(root,'unused-pi'),TORMIE_CODEX_BIN:join(root,'unused-codex'),TORMIE_CLAUDE_BIN:join(root,'unused-claude')},
+      stdio:['ignore','pipe','ignore'],
+    });
+    const url=await new Promise((resolve,reject)=>{
+      let output='';
+      child.stdout.on('data',chunk=>{
+        output+=chunk;
+        for(const line of output.split('\n'))try{const state=JSON.parse(line);if(state.ready)resolve(state.url);}catch{/* Wait for readiness. */}
+      });
+      child.once('error',reject);child.once('exit',code=>reject(new Error('Mac fixture exited before readiness: '+code)));
+    });
+    const cookie=(await fetch(url)).headers.get('set-cookie').split(';')[0];
+    const status=async()=>(await (await fetch(url+'/api/account/status',{headers:{cookie}})).json()).account;
+    const request=async(path,{method='GET',body,headers={}}={})=>{
+      const account=await status();
+      return fetch(url+'/api/'+path,{method,headers:{cookie,origin:url,'X-Tormie-Prototype':'1',
+        'X-Tormie-Workspace':account.workspaceKey,'X-Tormie-Epoch':String(account.generation),'Content-Type':'application/json',...headers},
+        ...(body===undefined?{}:{body:Buffer.isBuffer(body)?body:JSON.stringify(body)})});
+    };
+    return {url,status,request};
+  }
+  let mac=await startHost();
+  const call=async(path,body)=>{
+    const response=await mac.request(path,{method:body?'POST':'GET',body});
+    const result=await response.json();
+    assert.ok(response.ok,path+' '+JSON.stringify(result.error));
+    return result;
+  };
+  await until(mac.status,state=>state.status==='local_archive');
+  assert.equal((await call('state')).recordsTotal,0);
+  const bytes=Buffer.from('Synthetic original');
+  const note={text:'Synthetic local #check',receipt:randomUUID(),localFiles:[
+    {filename:'example.txt',mime_type:'text/plain',base64:bytes.toString('base64')}]};
+  const {recordId}=await call('records',note);
+  assert.equal((await call('records',note)).recordId,recordId);
+  const exported=await call('local-notes/export');
+  assert.equal(exported.notes[0].files[0].sha256,digest(bytes));
+  assert.deepEqual(await call('local-notes/import',exported),{added:0,skipped:1});
+  await stopHost();
+  mac=await startHost();
+  await until(mac.status,state=>state.status==='local_archive');
+  const state=await call('state');
+  assert.equal(state.recordsTotal,1);
+  const asset=state.records[0].assets[0];
+  assert.equal(await (await mac.request('account/assets/'+asset.id)).text(),bytes.toString());
+  await call('account/logout',{});
+  await stopHost();mac=await startHost();
+  await until(mac.status,state=>state.status==='signed_out');
+  assert.equal((await call('state')).recordsTotal,0);
+  const login=await call('account/login',{email:user.email,password:'synthetic-content-password'});
+  assert.equal(login.account.userId,user.id);
+  const preview=await call('local-transfer',{});
+  assert.equal(preview.count,1);
+  assert.equal((await call('state')).recordsTotal,0);
+  const merge={choice:'merge',revision:preview.revision};
+  assert.deepEqual(await call('local-transfer',merge),{copied:1,conflicts:0});
+  assert.deepEqual(await call('local-transfer',merge),{copied:1,conflicts:0});
+  assert.equal((await call('local-transfer',{})).count,0);
+  const saved=await until(()=>call('state'),state=>state.recordsTotal===1);
+  assert.equal(saved.records[0].text,note.text);
+  assert.equal(saved.records[0].assets[0].sha256,digest(bytes));
+  await call('account/logout',{});
+  await call('account/local-archive',{create:true});
+  assert.deepEqual(await call('local-notes/export'),exported);
+});
+
+test('split exports restore every original while a running Agent keeps its object identity',async()=>{
+  const {noteVolumes}=await import('../web/note-volumes.mjs');
+  const {importNotes,exportNotes}=await import('../local-workspace.mjs');
+  const bytes=Buffer.alloc(256,7);
+  const input={format:'tormie-local-notes-v1',notes:[1,2].map(i=>({
+    id:randomUUID(),text:'Synthetic '+i,createdAt:new Date().toISOString(),tags:[],
+    files:[{filename:'photo.png',mime_type:'image/png',base64:bytes.toString('base64'),sha256:digest(bytes)}]
+  }))};
+  const run={status:'running'},thread={id:randomUUID()};
+  const store={data:{records:[],runs:[run],threads:[thread]},save(){}};
+  const volumes=noteVolumes(input,1000);
+  assert.equal(volumes.length,2);
+  for(const volume of volumes)assert.equal(importNotes(store,volume).added,1);
+  run.status='completed';thread.reply='Synthetic reply';
+  assert.equal(store.data.runs[0].status,'completed');
+  assert.equal(store.data.threads[0].reply,thread.reply);
+  assert.deepEqual(exportNotes(store.data).notes.map(n=>n.files[0].base64),input.notes.map(n=>n.files[0].base64));
+});

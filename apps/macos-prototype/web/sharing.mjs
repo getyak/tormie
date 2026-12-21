@@ -1,4 +1,5 @@
 import { noteDocument, conversationDocument } from './share-core.mjs';
+import { derivedRecordBody } from './record-text-layer.mjs';
 import { openShareStudio, readShareImage } from './share-studio.mjs';
 
 // Identity values are snapshotted: hosts may mutate their current state object.
@@ -57,8 +58,7 @@ export function createMacSharing({ getIdentity, nativeRequest, loadStats }) {
     },
     shareNote(record) {
       const meta = record.meta || {};
-      const derived = meta.text_layer != null ? meta.text_layer === 'derived_transcript'
-        : meta.source === 'ios' && record.kind === 'audio' && meta.transcript?.derived === true;
+      const derived = derivedRecordBody(record);
       return open(noteDocument(String(record.text ?? record.body ?? ''), {
         captureContext: meta.capture_context, assets: record.assets, tags: record.tags, derived, date: record.captured_at ?? record.capturedAt ?? record.created_at ?? record.createdAt,
       }));

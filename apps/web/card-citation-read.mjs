@@ -1,5 +1,5 @@
 import { validateInsightRead } from './insight-sources.mjs';
-import { citationPassage } from './card-citations.mjs';
+import { citationPassage } from './card-citation-core.mjs';
 
 /** A deliberate browser preview reads just this saved revision. This endpoint
  * does not invoke the Agent or inherit an Agent's broader card permissions. */

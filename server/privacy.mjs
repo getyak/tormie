@@ -25,7 +25,7 @@ const retainedTables = new Set([
   // Recovery receipts have their own lifecycle after the account row is gone.
   'account_deletions', 'account_deletion_files', 'nango_connection_cleanup',
   // Service-wide migration state, cursor signing material and feedback topics.
-  'agent_workspace_meta', 'onboarding_migrations', 'library_cursor_key', 'feedback_subjects',
+  'agent_workspace_meta', 'note_index_meta', 'onboarding_migrations', 'library_cursor_key', 'feedback_subjects',
 ]);
 
 function accountErasurePlan(db) {

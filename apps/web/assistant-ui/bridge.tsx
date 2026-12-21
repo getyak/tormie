@@ -5,7 +5,8 @@ import { ConversationContext } from './tool-card';
 import { Conversation } from './thread';
 import { toThreadMessages } from './runtime';
 import type { Host, Run, SavedMessage, Snapshot, ToolState } from './types';
-import { createCardCitations, citationFromHref } from '../card-citations.mjs';
+import { createCardCitations } from '../card-citations.mjs';
+import { citationFromHref } from '../card-citation-core.mjs';
 import { collectMessageCitationSources } from '../insight-sources.mjs';
 
 export function mountAssistantChat({ root, scroller, ...host }: Host & { root: HTMLElement; scroller: HTMLElement }) {

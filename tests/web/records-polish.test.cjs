@@ -6,7 +6,7 @@ const { randomUUID } = require('node:crypto');
 const { workspace } = require('./helpers/workspace.cjs');
 
 // Browser transport acceptance with synthetic records only; no private records or provider calls.
-test('card timestamps show the local date and time to the second and original text preserves whitespace', async t => {
+test('card timestamps read to the minute with the exact original time accessible and whitespace preserved', async t => {
   const f = await workspace(t, { count: 3, timezoneId: 'America/Los_Angeles' });
   f.records[0].captured_at = '2026-10-31T00:15:18Z'; // Oct 30, 17:15:18 locally.
   f.records[1].captured_at = '2026-10-30T23:45:03Z'; // Same local day, different UTC day.
@@ -15,13 +15,15 @@ test('card timestamps show the local date and time to the second and original te
   await f.page.reload();
   await f.page.locator('[data-record]').first().waitFor();
   assert.equal(await f.page.locator('.connected-date').count(), 0, 'dates belong inside cards rather than an external rail');
-  assert.deepEqual(await f.page.locator('.card-record-time').allTextContents(), ['2026-10-30 17:15:18', '2026-10-30 16:45:03', '2026-10-29 00:00:07']);
+  assert.deepEqual(await f.page.locator('.card-record-time').allTextContents(), ['2026-10-30 17:15', '2026-10-30 16:45', '2026-10-29 00:00']);
   const row = f.page.locator('[data-record]').first();
   await row.locator('[data-card-menu]').click();await f.page.getByRole('menuitem',{name:'Edit',exact:true}).click();assert.equal(await row.getByRole('textbox',{name:'Edit note',exact:true}).inputValue(),f.records[0].text);await row.getByRole('button',{name:'Cancel editing',exact:true}).click();
   await row.locator('.record-body').waitFor();assert.match(await row.locator('.record-body').innerText(),/Synthetic first line/);
-  assert.equal(await row.locator('time').textContent(), '2026-10-30 17:15:18');
+  assert.equal(await row.locator('time').textContent(), '2026-10-30 17:15');
   assert.equal(await row.locator('time').getAttribute('datetime'), '2026-10-31T00:15:18Z');
-  assert.match(await row.locator('time').getAttribute('title'), /October 30, 2026/);
+  const title = await row.locator('time').getAttribute('title');
+  assert.match(title, /October 30, 2026/);
+  assert.match(title, /17:15:18/, 'the exact original time stays accessible');
   assert.equal(await row.evaluate(node => !!(node.querySelector('.record-body').compareDocumentPosition(node.querySelector('time')) & Node.DOCUMENT_POSITION_PRECEDING)), true);
   assert.doesNotMatch(await row.innerText(), /version 1|Imported from flomo/);
 });

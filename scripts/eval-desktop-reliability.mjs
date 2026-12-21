@@ -3,10 +3,11 @@ import {run} from 'node:test';
 import {fileURLToPath} from 'node:url';
 
 const required = [
-  'MAC-01', 'MAC-02', 'MAC-03', 'MAC-04', 'DESK-01', 'DESK-02', 'DESK-03', 'DESK-04', 'WEB-01', 'WEB-02',
+  'MAC-01', 'MAC-02', 'MAC-03', 'MAC-04', 'DESK-01', 'DESK-02', 'DESK-03', 'DESK-04', 'DESK-05', 'WEB-01', 'WEB-02',
   'PRODUCT-14', 'SOURCE-01', 'NAV-01', 'PERMISSION-01', 'PERMISSION-02',
 ];
 const selected = new Map([
+  ['DESK-05 shared desktop mirror reads, searches and edits one note without extra writes across Chromium, WebKit and the Mac renderer', 'DESK-05'],
   ['Mac Chat actions stay open during navigation and preserve named drafts with notes', 'NAV-01'],
   ['Saved permissions loads on demand, revokes one rule at a time and handles a lost receipt', 'PERMISSION-01'],
   ['Settings restores a saved Chat permission to Ask every time without invoking the service', 'PERMISSION-02'],
@@ -21,6 +22,7 @@ const groups = [
     'apps/macos-prototype/tests/account-sync.test.mjs',
     'apps/macos-prototype/tests/trash-sync-barrier.test.mjs',
     'tests/web/desktop-delivery.test.mjs',
+    'tests/web/desktop-mirror.test.mjs',
   ]},
   {files: [
     'tests/server/proactive.test.mjs', 'tests/web/conversation-layout.test.cjs',

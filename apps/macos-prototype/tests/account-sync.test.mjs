@@ -18,6 +18,10 @@ test('legacy iOS audio transcripts retain their derived source coordinate', () =
   assert.equal(normalizeRecord({...remote,kind:'text'}).derivedTranscript,false);
   assert.equal(normalizeRecord({...remote,meta:{...remote.meta,text_layer:'original_text'}}).derivedTranscript,false);
   assert.equal(normalizeRecord({...remote,meta:{...remote.meta,text_layer:'original_text'}}).sourceLayer,'original_text');
+  assert.equal(normalizeRecord({...remote,meta:{...remote.meta,text_layer:null}}).derivedTranscript,true);
+  assert.equal(normalizeRecord({...remote,meta:{...remote.meta,text_layer:''}}).derivedTranscript,true);
+  assert.equal(normalizeRecord({...remote,meta:{...remote.meta,text_layer:'malformed'}}).derivedTranscript,false);
+  assert.equal(normalizeRecord({...remote,meta:{source:'ios',textLayer:'derived_transcript',transcript:{derived:true}}}).derivedTranscript,true);
 });
 class MemoryVault {
   constructor() { this.value = null; this.saves = []; this.failClear = false; this.reads = 0; }

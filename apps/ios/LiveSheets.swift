@@ -883,7 +883,7 @@ struct LiveRecordDetail: View {
               VStack(alignment: .leading, spacing: 7) {
                 Text("Version \(version.version)").font(.caption.weight(.semibold))
                 Text(version.text).font(.body).textSelection(.enabled)
-                if version.meta?.textLayer != "derived_transcript", let words = version.meta?.transcript?.text {
+                if version.meta?.bodyIsDerived(kind: version.kind ?? current.kind, text: version.text) != true, let words = version.meta?.transcript?.text {
                   Text(version.meta?.transcript?.edited == true ? "Corrected from audio" : "From audio").font(.caption).foregroundStyle(.secondary)
                   Text(words).font(.body).textSelection(.enabled)
                 }
@@ -1187,7 +1187,7 @@ struct LiveSourceSheet: View {
       if result.record.version == source.version {
         let record = result.record
         citedVersion = RecordVersion(version: record.version, text: record.text, createdAt: record.createdAt,
-          assets: record.assets, meta: record.meta)
+          assets: record.assets, meta: record.meta, kind: record.kind)
       } else {
         citedVersion = result.versions?.first { $0.version == source.version }
         if citedVersion == nil { error = "The saved quote is still available." }

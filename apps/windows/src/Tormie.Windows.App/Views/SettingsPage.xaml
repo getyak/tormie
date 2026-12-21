@@ -61,6 +61,17 @@
         </StackPanel>
       </Border>
 
+      <Border Style="{StaticResource TormiePaperCard}" Visibility="{Binding ShowWebAutomations}">
+        <StackPanel Spacing="8">
+          <TextBlock Text="Automations" Style="{StaticResource TormieSectionText}" />
+          <TextBlock Text="Manage follow-ups, Library organization and scheduled tasks in Tormie Web. Check the account in your browser first. Reply defaults there apply only to that browser."
+              TextWrapping="Wrap" Style="{StaticResource TormieMetaText}" />
+          <HyperlinkButton Content="Open Automations in browser"
+              NavigateUri="https://app.tormie.com/?settings=automations"
+              AutomationProperties.AutomationId="Tormie.Settings.Automations" />
+        </StackPanel>
+      </Border>
+
       <Border Style="{StaticResource TormiePaperCard}">
         <StackPanel Spacing="10">
           <StackPanel Orientation="Horizontal" Spacing="12">

@@ -18,6 +18,7 @@ async function fixture(page, { legacy = false } = {}) {
     if (path === '/') return route.fulfill({ contentType: 'text/html', body: `<!doctype html>
       <meta name="viewport" content="width=device-width,initial-scale=1">
       <link rel="stylesheet" href="/vendor/vditor/dist/index.css">
+      <link rel="stylesheet" href="/desktop-application-base.css">
       <link rel="stylesheet" href="/styles.css"><link rel="stylesheet" href="/work-ui.css">
       ${legacy ? '' : '<link rel="stylesheet" href="/fluid-writing.css">'}
       <style>.shell{grid-template-columns:minmax(0,1fr)!important}</style>

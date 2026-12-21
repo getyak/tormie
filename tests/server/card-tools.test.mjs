@@ -422,3 +422,21 @@ test('version comparison returns exact change spans and requires both selected v
  assert.throws(()=>run('tormie_notes_compare_versions',args,{scope:{kind:'selected',refs:[ref(original)]}}),
   {code:'card_out_of_scope'});
 });
+
+test('legacy iOS search ranks the exact layer and respects a selected coordinate', t => {
+  const { add, run } = fixture(t);
+  const note = add('roses', { kind: 'audio', meta: { source: 'ios', transcript: { derived: true, text: 'tulips' } } });
+  const search = (query, scope = library) => run('tormie_notes_search', { query, mode: 'literal' }, { scope }).items;
+  assert.equal(search('tulips')[0]?.ref.coordinate, 'derived_transcript');
+  assert.equal(search('roses')[0]?.ref.coordinate, 'original_text');
+  for (const [coordinate, allowed, denied, other] of [
+    ['derived_transcript', 'tulips', 'roses', 'original_text'],
+    ['original_text', 'roses', 'tulips', 'derived_transcript']
+  ]) {
+    const scope = { kind: 'selected', refs: [{ ...ref(note), coordinate }] };
+    assert.deepEqual(search(denied, scope), []);
+    assert.equal(search(allowed, scope)[0]?.preview, allowed);
+    assert.equal(run('tormie_notes_read', ref(note), { scope }).text, allowed);
+    assert.throws(() => run('tormie_notes_read', { ...ref(note), coordinate: other }, { scope }), { code: 'card_out_of_scope' });
+  }
+});

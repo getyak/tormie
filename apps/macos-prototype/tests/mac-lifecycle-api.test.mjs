@@ -136,3 +136,18 @@ test('an Agent poll that admits work prevents the restart reservation',async t=>
  assert.equal(f.api.updateHeld,false);
  assert.equal(host.restartPaused,false);
 });
+test('native local backup excludes account directories, login metadata and reset authority',async()=>{
+ const f=fixture(),dest=f.root+'.tormiearchive';
+ try{
+  const data={format:1,records:[],runs:[],threads:[],localID:'synthetic'};
+  Object.assign(f.store,{directory:f.root,data,save(){writeFileSync(join(f.root,'workspace.json'),JSON.stringify(data));}});
+  Object.assign(f.account,{status:'local_archive',session:null,workspaceKey:'demo'});
+  writeFileSync(join(f.root,'account-state.json'),'private');
+  const result=await f.api.handle('POST','/api/lifecycle/export',{destination:dest},f.context);
+  assert.equal(result.verified,true);
+  assert.equal(result.files,1);
+  assert.ok(existsSync(join(dest,'files','workspace.json')));
+  assert.equal(existsSync(join(dest,'files','accounts')),false);
+  assert.equal(f.api.receipts.has(result.receipt),false);
+ }finally{rmSync(f.root,{recursive:true,force:true});rmSync(dest,{recursive:true,force:true});}
+});

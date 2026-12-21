@@ -6,6 +6,9 @@ import { SessionVault } from './session-vault.mjs';
 import { LocalStore } from './local-store.mjs';
 import { ClientDraftStore } from './client-drafts.mjs';
 import { clearLibraryBrowseCache, hasLibraryBrowseCache } from './library-browse-cache.mjs';
+// Packaged builds put the shared desktop assets inside prototype/web.
+const desktopRoot = existsSync(new URL('./web/desktop-assets.json', import.meta.url)) ? './web/' : '../web/';
+const { derivedRecordBody } = await import(new URL(desktopRoot + 'record-text-layer.mjs', import.meta.url));
 
 const normalizedEmail = value => typeof value === 'string' ? value.trim().toLowerCase() : '';
 const equalIdentity = (a, b) => a?.id === b?.id && normalizedEmail(a?.email) && normalizedEmail(a?.email) === normalizedEmail(b?.email);
@@ -43,7 +46,9 @@ const validUUID = value => typeof value === 'string' && /^[\da-f]{8}-(?:[\da-f]{
 
 export function normalizeRecord(remote) {
   if (!validUUID(remote?.id) || typeof remote.text !== 'string' || !Number.isSafeInteger(remote.version) || remote.version < 1) throw failure('An unreadable record was received.', 502);
-  const derivedTranscript = remote.meta?.text_layer === 'derived_transcript' || remote.meta?.textLayer === 'derived_transcript' || (remote.meta?.source === 'ios' && remote.kind === 'audio' && remote.meta?.transcript?.derived === true && !remote.meta?.text_layer && !remote.meta?.textLayer);
+  const meta = remote.meta && typeof remote.meta === 'object' ? remote.meta : {};
+  const layerMeta = meta.text_layer === undefined && meta.textLayer !== undefined ? { ...meta, text_layer: meta.textLayer } : meta;
+  const derivedTranscript = derivedRecordBody({ ...remote, meta: layerMeta });
   return { ...structuredClone(remote), id: remote.id, text: remote.text, version: remote.version, versions: [], kind: remote.kind || 'text',
     createdAt: remote.captured_at || remote.created_at, updatedAt: remote.updated_at || remote.created_at,
     tags: Array.isArray(remote.tags) ? remote.tags : [], assets: Array.isArray(remote.assets) ? remote.assets : [],
@@ -98,7 +103,7 @@ export class AccountSync {
     const capabilities = this.configuration ? this.configuration.capabilities || {}
       : { ...(hasLibraryBrowseCache(this.store) ? { desktop_application: true, shared_library: true } : {}),
         ...this.store?.data.offlineCapabilities };
-    return { hasLocalArchive: this.status === 'signed_out' && this.hasLocalArchive, origin: this.origin, user: this.session?.user || null, userId: this.session?.user.id || null, id: this.session?.user.id || null, configuration: this.configuration || null, capabilities, status: this.status, workspaceKey: this.workspaceKey, generation: this.epoch, email: this.session?.user.email || null, lastEmail: this.settings.lastEmail || '', providers: this.providers, restoreBlocked:this.restoreBlocked===true, configurationLoading: this.configurationLoading,
+    return { hasLocalNotes:this.status==='signed_in'&&this.hasLocalArchive, hasLocalArchive: this.status === 'signed_out' && this.hasLocalArchive, origin: this.origin, user: this.session?.user || null, userId: this.session?.user.id || null, id: this.session?.user.id || null, configuration: this.configuration || null, capabilities, status: this.status, workspaceKey: this.workspaceKey, generation: this.epoch, email: this.session?.user.email || null, lastEmail: this.settings.lastEmail || '', providers: this.providers, restoreBlocked:this.restoreBlocked===true, configurationLoading: this.configurationLoading,
     syncStatus: this.syncStatus, error: this.error, total: this.store?.data.cloudSync?.total || 0, loaded: this.store?.data.records.length || 0,
     pendingUploads: this.store?.data.outbox?.filter(item => item.status !== 'conflict').length || 0, needsReview: this.store?.data.outbox?.filter(item => item.status === 'conflict').length || 0, lastSyncedAt: this.store?.data.cloudSync?.lastSyncedAt || null };
   }
@@ -132,8 +137,14 @@ export class AccountSync {
     this.settings.mode = 'signed_out'; this.settings.requiresSignIn = true; this.saveSettings();
     const epoch = this.epoch; await this.activate(null, epoch); if (epoch === this.epoch) this.notify(); return epoch;
   }
-  async start() {
+  async start({localFirst=false}={}) {
     void this.discover();
+    // Only an unconfigured Mac starts locally. Explicit sign-out and an
+    // invalid session must keep the authentication boundary on restart.
+    if(localFirst&&!existsSync(this.settingsPath)){
+      if(!this.hasLocalArchive)new LocalStore(this.directory);
+      this.settings.mode='local_archive';
+    }
     if (['local_archive', 'demo'].includes(this.settings.mode) && this.hasLocalArchive) {
       // A damaged archive cannot block the sign-in screen.
       await this.openLocalArchive().catch(() => {});
@@ -215,7 +226,8 @@ export class AccountSync {
     if (old) void this.request(this.origin, 'auth/logout', { method: 'POST', body: {}, token: old.token, owner: old.user.id }).catch(() => {});
     if (!this.current(epoch)) throw failure('The workspace changed before sign-out finished.', 409);
   }
-  async openLocalArchive() {
+  async openLocalArchive({create=false}={}) {
+    if(create&&this.status==='signed_out'&&!this.hasLocalArchive)new LocalStore(this.directory);
     if (!this.hasLocalArchive || !(this.status === 'signed_out' || (this.status === 'restoring' && ['local_archive','demo'].includes(this.settings.mode)))) throw failure('No earlier local workspace is available.', 404);
     const epoch = await this.begin('restoring'); if (!this.current(epoch)) throw failure('The workspace changed.', 409);
     try {

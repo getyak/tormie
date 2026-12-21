@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { fail, sha } from './store.mjs';
+import { derivedRecordBody } from '../apps/web/record-text-layer.mjs';
 
 const now = previous => {
   const last = Date.parse(previous);
@@ -231,7 +232,7 @@ export class VoiceJobService {
       const old = record.meta.transcript;
       if (old?.derived && old.original_asset_id && !transcripts[old.original_asset_id]
         && media.some(asset => asset.id === old.original_asset_id)) {
-        const oldText = old.text ?? (record.meta.text_layer === 'derived_transcript' ? record.text : undefined);
+        const oldText = old.text ?? (derivedRecordBody(record) ? record.text : undefined);
         if (typeof oldText === 'string') transcripts[old.original_asset_id] = { text: oldText, provider: old.provider, derived: true, original_asset_id: old.original_asset_id, ...(old.cues && !old.edited ? { cues: old.cues } : {}) };
       }
       Object.assign(transcripts, results);
@@ -242,8 +243,7 @@ export class VoiceJobService {
       // A single-source transcript carries its offsets on the aggregate. With
       // multiple attached originals, offset tables live only on their source.
       if (media.length === 1 && results[knownIDs[0]]?.cues) transcript.cues = results[knownIDs[0]].cues;
-      const bodyDerived = !record.text || record.meta.text_layer === 'derived_transcript'
-        || (!record.meta.text_layer && record.meta.source === 'ios' && record.meta.transcript?.derived === true);
+      const bodyDerived = !record.text || derivedRecordBody(record);
       const text = bodyDerived ? transcript.text : record.text;
       const meta = { ...record.meta, text_layer: bodyDerived ? 'derived_transcript' : 'original_text', transcription_failed: false,
         transcript, ...(media.length > 1 ? { transcripts } : {}),

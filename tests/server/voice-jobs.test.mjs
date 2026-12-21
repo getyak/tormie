@@ -299,3 +299,19 @@ test('editing a visible preview before file recognition finishes binds it to the
   assert.equal(corrected.meta.transcript.original_asset_id,f.asset.id);
   assert.throws(()=>f.store.voiceRecord(f.user.id,record.id,2),{code:'edited_transcript'});
 });
+
+test('an unlabeled iOS caption survives direct and background transcription', async t => {
+  const f = fixture(t);
+  const record = f.store.createRecord(f.user.id, {
+    kind: 'audio', text: 'Synthetic original caption.', assets: [f.asset.id],
+    meta: { source: 'ios', transcript: { ...transcript('Separate words.'), original_asset_id: f.asset.id } },
+  }, randomUUID());
+  assert.throws(() => f.store.saveRecordTranscript(f.user.id, record.id, 1, transcript('Replacement.'), f.asset.id, 'direct'),
+    { status: 409, code: 'original_caption' });
+  f.jobs.submit(f.user.id, record.id, { expected_version: 1, asset_id: f.asset.id }, 'background');
+  f.jobs.start();
+  const done = await eventually(() => f.jobs.get(f.user.id, record.id), r => r.job?.status === 'complete');
+  assert.equal(done.record.text, record.text);
+  assert.equal(done.record.meta.text_layer, 'original_text');
+  assert.equal(done.record.meta.transcript.text, 'Synthetic recognized words.');
+});

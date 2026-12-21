@@ -1,7 +1,5 @@
-export function recordLink(record){
- if(!/^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i.test(record?.id||'')||!Number.isSafeInteger(record.version)||record.version<1)throw new Error('Choose a saved note version.');
- return 'tormie://record/'+record.id+'?version='+record.version;
-}
+import { recordLink } from './record-link.mjs';
+export { recordLink };
 let segmenter;
 function wordSegments(text) {
  segmenter ??= new Intl.Segmenter(undefined, { granularity: 'word' });

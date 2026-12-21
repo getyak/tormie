@@ -10,7 +10,7 @@ export function desktopSidebar({navigation='',utilities='',contacts='',footer=''
  return `<aside id="workspace-sidebar" class="sidebar ${esc(classes)}" aria-label="Workspace sidebar"><div id="sidebar-navigation" class="sidebar-scroll" role="region" aria-label="Workspace navigation" tabindex="0"><section class="sidebar-section"><h2 class="sidebar-title">Workspace</h2><nav class="nav" aria-label="Main navigation">${navigation}</nav>${utilities}</section>${contacts||addition?`<section class="agent-group" aria-label="Agents">${contacts}${addition}</section>`:''}</div><footer class="sidebar-bottom">${footer}</footer></aside>`;
 }
 export function desktopCard({
- id,classes='',attributes='',timestamp,stampLabel=desktopCardTimestamp(timestamp),stampTitle,
+ id,classes='',attributes='',timestamp,stampLabel=desktopCardTimestamp(timestamp),stampTitle=desktopCardExactTimestamp(timestamp),
  label='Note from '+stampLabel,heading='',badges='',actions='',
  writing='',attachments='',photoFirst=false,photoCopyLength='',editor=null,details='',
 }){
@@ -94,14 +94,19 @@ export function desktopNoteLink({value,host}){
  return `<details class="note-link-disclosure"><summary>${icon('link',15)}<span>${esc(host)}</span>${icon('down',12)}</summary><a href="${esc(value)}" target="_blank" rel="noopener noreferrer">${esc(value)}</a></details>`;
 }
 
-function desktopCardTimestamp(value){
- if(value==null||value==='')return 'Saved note';
+function desktopCardExactTimestamp(value){
+ if(value==null||value==='')return 'Time unavailable';
  const date=new Date(value);
- if(!Number.isFinite(date.getTime()))return 'Saved note';
+ if(!Number.isFinite(date.getTime()))return 'Time unavailable';
  const pad=value=>String(value).padStart(2,'0');
  const day=[String(date.getFullYear()).padStart(4,'0'),pad(date.getMonth()+1),pad(date.getDate())].join('-');
  const time=[date.getHours(),date.getMinutes(),date.getSeconds()].map(pad).join(':');
  return day+' '+time;
+}
+// Cards read to the minute; the exact timestamp stays in datetime and title.
+function desktopCardTimestamp(value){
+ const exact=desktopCardExactTimestamp(value);
+ return exact==='Time unavailable'?exact:exact.slice(0,16);
 }
 
 export function desktopTimestamp(value){const date=new Date(value);if(!Number.isFinite(date.getTime()))return 'Saved note';return date.toLocaleDateString('en-US',{month:'short',day:'numeric'})+' · '+date.toLocaleTimeString('en-US',{hour:'2-digit',minute:'2-digit',hour12:false});}

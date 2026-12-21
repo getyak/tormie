@@ -1,4 +1,4 @@
-import {readableNoteText,spokenParagraphs} from './record-text-layer.mjs';
+import {derivedRecordBody,readableNoteText,spokenParagraphs} from './record-text-layer.mjs';
 import {createCaptureMedia} from './capture-media.mjs';
 import {chatAttachment as attachmentTile} from './chat-attachment.mjs';
 import {createCaptureEditor,canRenderNoteLive} from './writing-editor.mjs';
@@ -85,7 +85,7 @@ export function createInlineCardEditor({
     const savedIds=new Set(saved?.assets?.map(asset=>asset.id));
     const confirmed = append_transcripts.every(t=>(saved?.meta?.transcripts?.[t.original_asset_id] ??
       (saved?.meta?.transcript?.original_asset_id===t.original_asset_id?saved.meta.transcript:null))?.text===t.text);
-    const extended = append_transcripts.length && saved?.meta?.text_layer==='derived_transcript' && saved.text===saved.meta.transcript?.text;
+    const extended = append_transcripts.length && derivedRecordBody(saved) && saved.text===saved.meta.transcript?.text;
     if(!confirmed||saved?.id!==draft.id||saved.version!==version+1||saved.text!==text&&!extended||!Array.isArray(saved.assets)
       ||capturePlace!==undefined&&JSON.stringify(capturePlaceContext(saved.meta?.capture_context))!==JSON.stringify(capturePlace)
       ||append_asset_ids.some(id=>!savedIds.has(id))||remove_image_asset_ids.some(id=>savedIds.has(id)))throw Error('The saved attachments could not be confirmed. Your edit is kept.');
@@ -139,7 +139,7 @@ export function createInlineCardEditor({
     const sameUpload = !unavailable && draft.expectedVersion===0 && record.version===1 &&
       draft.record.canCorrectVoice && draft.record.assets?.[0]?.sha256 &&
       draft.record.assets[0].sha256===record.assets?.[0]?.sha256 &&
-      (!record.text || (record.meta?.text_layer==='derived_transcript' && readableNoteText(record)===draft.original));
+      (!record.text || (derivedRecordBody(record) && readableNoteText(record)===draft.original));
     if(sameUpload && !draft.loading && !draft.saving && !draft.restoreError){
       draft.record=structuredClone(record);
       draft.expectedVersion=record.version;
@@ -147,7 +147,7 @@ export function createInlineCardEditor({
     }
     const firstTranscript = !unavailable && !draft.record.text && !draft.record.meta?.transcript &&
         draft.record.version===draft.expectedVersion && record.version===draft.expectedVersion+1 &&
-        record.meta?.parent_version===draft.expectedVersion && record.meta?.text_layer==='derived_transcript' &&
+        record.meta?.parent_version===draft.expectedVersion && derivedRecordBody(record) &&
         transcript?.derived && !transcript.edited && transcript.original_asset_id &&
         draft.record.assets?.some(a=>a.id===transcript.original_asset_id);
     if (firstTranscript && !draft.loading && !draft.dirty && !draft.restoreError && !draft.composing && !draft.saving &&

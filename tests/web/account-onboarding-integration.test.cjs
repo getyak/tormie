@@ -188,6 +188,8 @@ test('sparkle explores with real Notes and Library receipts, reopens once and su
  const sparkle=page.locator('[data-desktop-discuss="'+note.id+'"]');
  const explore=async()=>{await page.locator('[data-record="'+note.id+'"]').hover();await sparkle.click();};
  const pane=page.getByRole('dialog',{name:'Note discussion'});
+ // The workspace's temporary close button is hidden once the discussion header mounts.
+ const back=pane.locator('.account-conversation-heading').getByRole('button',{name:'Back to note',exact:true});
  const db=app.store.db;
  const rows=()=>db.prepare('SELECT * FROM runs').all();
  try{
@@ -200,7 +202,8 @@ test('sparkle explores with real Notes and Library receipts, reopens once and su
    await pane.getByRole('button',{name:/Back to discussion|Close details/}).click();
    await pane.getByText('Library sources',{exact:true}).click();
    await pane.getByRole('button',{name:'Stop reply'}).waitFor();
-   await pane.getByRole('button',{name:'Back to note'}).click();
+   await back.click();
+   await pane.waitFor({state:'hidden'});
    await explore();
    await pane.getByText('Exploring this note…',{exact:true}).first().waitFor();
    assert.equal(rows().length,1);
@@ -219,7 +222,8 @@ test('sparkle explores with real Notes and Library receipts, reopens once and su
      changes:[{op:'replace',path:file.path,content:file.content.replace('## Deep Reflection','## Deep Reflection\nSYN_NEXT_REFLECTION'),base_hash:file.hash}]},require('node:crypto').randomUUID());
  }finally{release();}
  await pane.getByText('Synthetic reflection 1.',{exact:true}).waitFor();
- await pane.getByRole('button',{name:'Back to note'}).click();
+ await back.click();
+ await pane.waitFor({state:'hidden'});
  await explore();
  await pane.getByText('Synthetic reflection 1.',{exact:true}).waitFor();
  assert.equal(calls.length,1);

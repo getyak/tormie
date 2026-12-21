@@ -4,8 +4,8 @@ const {workspace}=require('./helpers/workspace.cjs');
 const {randomUUID}=require('node:crypto');
 const {join}=require('node:path');
 
-async function notes(t,width=1440){
- const f=await workspace(t,{count:3,viewport:{width,height:860}});
+async function notes(t,width=1440,{hasTouch=false}={}){
+ const f=await workspace(t,{count:3,viewport:{width,height:860},hasTouch});
  await f.context.route('**/api/v1/config',route=>route.fulfill({json:{auth:{providers:{email:true}},capabilities:{desktop_application:true,shared_workspace:true,record_tags:true,shared_library:true,conversation_context_management:true,focused_card_discussions:true,shared_agent_conversation:true,ai:false}}}));
  await f.context.route('**/api/v1/conversation-agents',route=>route.fulfill({json:{agents:[{id:'tormie',name:'Tormie',location:'cloud',status:'online'}]}}));
  await f.context.route('**/api/v1/record-work?*',route=>route.fulfill({json:{work:[]}}));
@@ -20,6 +20,7 @@ for(const width of [1440,390,375])test(`Notes search hint, mouse and keyboard pr
  const capture=page.getByRole('textbox',{name:'New record',exact:true});
  await capture.fill('Synthetic unsent note for shortcut QA.');
  assert.equal(await search.getAttribute('placeholder'),'⌘K');
+ assert.equal(await search.getAttribute('title'),'Search Notes (⌘K)');
  assert.equal(await search.getAttribute('aria-keyshortcuts'),'Meta+K Control+K');
  if(process.env.TORMIE_SEARCH_SCREENSHOTS)await page.screenshot({path:join(process.env.TORMIE_SEARCH_SCREENSHOTS,`web-hint-${width}.png`)});
  const resting=await search.boundingBox();
@@ -49,6 +50,14 @@ for(const width of [1440,390,375])test(`Notes search hint, mouse and keyboard pr
  if(process.env.TORMIE_SEARCH_SCREENSHOTS)await page.screenshot({path:join(process.env.TORMIE_SEARCH_SCREENSHOTS,`web-focused-${width}.png`)});
 });
 
+test('Touch Notes search shows a word hint instead of a keyboard shortcut',async t=>{
+ const {page}=await notes(t,390,{hasTouch:true});
+ const search=page.getByRole('searchbox',{name:'Search Notes',exact:true});
+ assert.equal(await search.getAttribute('placeholder'),'Search');
+ assert.equal(await search.getAttribute('title'),'Search Notes');
+ assert.equal(await search.getAttribute('aria-keyshortcuts'),'Meta+K Control+K');
+});
+
 test('Notes leaves composed, modified, handled and modal shortcuts alone',async t=>{
  const {page}=await notes(t);
  await page.locator('[data-capture-rest]').click();
@@ -73,43 +82,131 @@ test('Notes leaves composed, modified, handled and modal shortcuts alone',async 
  await page.evaluate(()=>document.querySelector('dialog[aria-label="Synthetic Ask AI"]').remove());
 });
 
-test('Product 09 opens the same Notes search from Library and Chat',async t=>{
- const {page,context,calls}=await notes(t);
+test('Product 09 opens Notes search from Library, Chat and Discuss and returns to the same work',async t=>{
+ const {page,context,calls,messages}=await notes(t);
  const conversationID=randomUUID();
  await context.route('**/api/v1/conversation',route=>route.fulfill({json:{conversation:{id:conversationID,agent_id:'tormie',kind:'daily',is_primary:true}}}));
  await context.route('**/api/v1/conversations?*',route=>route.fulfill({json:{conversations:[]}}));
  await context.route('**/api/v1/conversations/'+conversationID+'/context',route=>route.fulfill({json:{context:{revision:1,sources:[]}}}));
- const search=page.getByRole('searchbox',{name:'Search Notes',exact:true});
+ await context.route('**/api/v1/conversations/card-context?*',route=>route.fulfill({json:{conversation:null,context:null,anchor:null,latest_space_version:1,latest_configuration_key:'synthetic-configuration'}}));
+ for(let i=0;i<24;i++)messages.push({id:randomUUID(),conversation_id:conversationID,role:i%2?'assistant':'user',agent_id:i%2?'tormie':undefined,agent_name:i%2?'Tormie':undefined,text:'Synthetic saved message '+(i+1),created_at:new Date(Date.UTC(2026,9,30,12,0,i)).toISOString(),status:'complete'});
+ const search=page.locator('.desktop-notes-search input');
  const saved=page.getByRole('region',{name:'Saved notes'});
  const messageSelector='.web-conversations-page textarea[name="message"]';
  const message=page.locator(messageSelector);
- for(const route of ['library','conversation']){
-  await page.locator('#sidebar-nav-'+route).click();
-  await saved.waitFor({state:'hidden'});
-  if(route==='conversation'){
-   await message.fill('Synthetic unsent Chat draft.');
-   await message.dispatchEvent('compositionstart');
-   await page.keyboard.press('Meta+k');
-   assert.equal(await message.evaluate(node=>node===document.activeElement),true);
-   await message.dispatchEvent('compositionend');
-  }
-  await page.keyboard.press('Meta+k');
-  await page.waitForFunction(()=>document.activeElement?.getAttribute('aria-label')==='Search Notes');
-  await page.keyboard.type('note 2x');
-  await page.keyboard.press('Backspace');
-  await page.keyboard.press('Meta+k');
-  assert.equal(await search.count(),1);
-  assert.equal(await search.evaluate(node=>node===document.activeElement),true);
-  assert.equal(await search.inputValue(),'note 2');
-  await search.press('Enter');
-  await page.waitForFunction(()=>document.querySelectorAll('#saved-notes [data-record]').length===1);
-  await search.press('Escape');
-  assert.equal(await search.inputValue(),'');
-  assert.equal(await search.evaluate(node=>node!==document.activeElement),true);
-  await page.waitForFunction(()=>document.querySelectorAll('#saved-notes [data-record]').length===3);
- }
+ // Library keeps the existing search handoff to Notes.
+ await page.locator('#sidebar-nav-library').click();
+ await saved.waitFor({state:'hidden'});
+ await page.keyboard.press('Meta+k');
+ await page.waitForFunction(()=>document.activeElement?.getAttribute('aria-label')==='Search Notes');
+ await page.keyboard.type('note 2x');
+ await page.keyboard.press('Backspace');
+ await page.keyboard.press('Meta+k');
+ assert.equal(await search.evaluate(node=>node===document.activeElement),true);
+ assert.equal(await search.inputValue(),'note 2');
+ await search.press('Enter');
+ await page.waitForFunction(()=>document.querySelectorAll('#saved-notes [data-record]').length===1);
+ await search.press('Escape');
+ assert.equal(await search.inputValue(),'');
+ assert.equal(await search.evaluate(node=>node!==document.activeElement),true);
+ await page.waitForFunction(()=>document.querySelectorAll('#saved-notes [data-record]').length===3);
+ // Chat hides its conversation page while Notes search is active, then restores it.
  await page.locator('#sidebar-nav-conversation').click();
- await page.locator(messageSelector+':enabled').waitFor();
+ await message.waitFor();
+ await page.waitForFunction(()=>{const scroller=document.querySelector('.web-conversations-page .message-scroller');return scroller&&scroller.scrollHeight>scroller.clientHeight;});
+ const scroller=page.locator('.web-conversations-page .message-scroller');
+ await message.fill('Synthetic unsent Chat draft.');
+ await message.evaluate(node=>{window.originalChatInput=node;node.focus();node.setSelectionRange(7,7);});
+ await scroller.evaluate(node=>{node.scrollTop=120;window.originalChatScroller=node;});
+ const scrollBefore=await scroller.evaluate(node=>node.scrollTop);
+ assert.ok(scrollBefore>0);
+ await message.dispatchEvent('compositionstart');
+ await page.keyboard.press('Meta+k');
+ assert.equal(await message.evaluate(node=>node===document.activeElement),true);
+ await message.dispatchEvent('compositionend');
+ await page.keyboard.press('Meta+k');
+ await page.waitForFunction(()=>document.activeElement?.getAttribute('aria-label')==='Search Notes');
+ assert.equal(await page.locator('.web-conversations-page[data-desktop-notes-search]').count(),1);
+ assert.equal(await page.locator('.web-conversations-page').evaluate(node=>getComputedStyle(node).visibility),'hidden');
+ await page.keyboard.type('note 2x');
+ await page.keyboard.press('Backspace');
+ await page.keyboard.press('Meta+k');
+ assert.equal(await search.evaluate(node=>node===document.activeElement),true);
+ assert.equal(await search.inputValue(),'note 2');
+ await search.press('Enter');
+ await page.waitForFunction(()=>document.querySelectorAll('#saved-notes [data-record]').length===1);
+ await search.press('Escape');
+ await page.waitForFunction(()=>!document.querySelector('.web-conversations-page[data-desktop-notes-search]'));
+ assert.equal(await search.inputValue(),'');
+ assert.equal(await page.locator('.web-conversations-page').evaluate(node=>node.open&&!node.inert&&getComputedStyle(node).visibility==='visible'),true);
+ assert.equal(await page.locator('.records-pane').isVisible(),false);
+ assert.equal(await message.evaluate(node=>node===window.originalChatInput&&node===document.activeElement),true);
  assert.equal(await message.inputValue(),'Synthetic unsent Chat draft.');
+ assert.deepEqual(await message.evaluate(node=>[node.selectionStart,node.selectionEnd]),[7,7]);
+ assert.equal(await scroller.evaluate(node=>node===window.originalChatScroller),true);
+ assert.equal(await scroller.evaluate(node=>node.scrollTop),scrollBefore);
+ // Discuss accepts the shortcut, reaches Notes and restores the same draft and caret.
+ await page.locator('#sidebar-nav-records').click();
+ await saved.waitFor({state:'visible'});
+ await page.waitForFunction(()=>document.querySelectorAll('#saved-notes [data-record]').length===3);
+ const card=page.locator('#saved-notes [data-record]').first();
+ await card.getByRole('button',{name:'Discuss with AI',exact:true}).press('Enter');
+ const pane=page.locator('.card-discussion-pane[open]');
+ await pane.waitFor();
+ const discussMessage=pane.locator('textarea[name="message"],#reply').first();
+ await page.waitForFunction(()=>{const input=document.querySelector('.card-discussion-pane textarea[name="message"],.card-discussion-pane #reply');return input&&!input.disabled;});
+ await discussMessage.fill('Synthetic unsent Discuss draft.');
+ await discussMessage.evaluate(node=>{node.focus();node.setSelectionRange(9,9);window.originalDiscussInput=node;});
+ await discussMessage.dispatchEvent('compositionstart');
+ await page.keyboard.press('Meta+k');
+ assert.equal(await discussMessage.evaluate(node=>node===document.activeElement),true);
+ await discussMessage.dispatchEvent('compositionend');
+ await page.keyboard.press('Meta+k');
+ await page.waitForFunction(()=>document.activeElement?.getAttribute('aria-label')==='Search Notes');
+ await page.keyboard.type('note 2x');
+ await page.keyboard.press('Backspace');
+ assert.equal(await search.inputValue(),'note 2');
+ await search.press('Enter');
+ await page.waitForFunction(()=>document.querySelectorAll('#saved-notes [data-record]').length===1);
+ await search.press('Escape');
+ assert.equal(await search.inputValue(),'');
+ assert.equal(await search.evaluate(node=>node!==document.activeElement),true);
+ assert.equal(await discussMessage.evaluate(node=>node===window.originalDiscussInput&&node===document.activeElement),true);
+ assert.equal(await discussMessage.inputValue(),'Synthetic unsent Discuss draft.');
+ assert.deepEqual(await discussMessage.evaluate(node=>[node.selectionStart,node.selectionEnd]),[9,9]);
+ assert.equal(await pane.isVisible(),true);
+ assert.equal(await pane.getAttribute('data-desktop-notes-search'),null);
+ await page.waitForFunction(()=>document.querySelectorAll('#saved-notes [data-record]').length===3);
+ assert.equal(calls.some(call=>call.endpoint==='/messages'&&call.method==='POST'),false);
+});
+
+test('Narrow Web Discuss hides its drawer for Notes search and restores the draft and caret',async t=>{
+ const {page,context,calls}=await notes(t,650);
+ await context.route('**/api/v1/conversations/card-context?*',route=>route.fulfill({json:{conversation:null,context:null,anchor:null,latest_space_version:1,latest_configuration_key:'synthetic-configuration'}}));
+ const card=page.locator('#saved-notes [data-record]').first();
+ await card.getByRole('button',{name:'Discuss with AI',exact:true}).press('Enter');
+ const pane=page.locator('.card-discussion-pane[open]');
+ await pane.waitFor();
+ const message=pane.locator('textarea[name="message"],#reply').first();
+ await page.waitForFunction(()=>{const input=document.querySelector('.card-discussion-pane textarea[name="message"],.card-discussion-pane #reply');return input&&!input.disabled;});
+ assert.equal(await page.locator('.card-main-frame').getAttribute('data-card-discussion-layout'),'drawer');
+ assert.equal(await page.locator('.records-pane').evaluate(node=>node.inert),true);
+ await message.fill('Synthetic narrow Discuss draft.');
+ await message.evaluate(node=>{node.focus();node.setSelectionRange(4,4);window.narrowDiscussInput=node;});
+ await page.keyboard.press('Meta+k');
+ await page.waitForFunction(()=>document.activeElement?.getAttribute('aria-label')==='Search Notes');
+ assert.equal(await page.locator('.card-discussion-pane[data-desktop-notes-search]').count(),1);
+ assert.equal(await pane.evaluate(node=>getComputedStyle(node).visibility),'hidden');
+ assert.equal(await page.locator('.records-pane').evaluate(node=>node.inert),false);
+ const search=page.locator('.desktop-notes-search input');
+ await page.keyboard.type('synthetic');
+ await search.press('Escape');
+ await page.waitForFunction(()=>!document.querySelector('.card-discussion-pane[data-desktop-notes-search]'));
+ assert.equal(await pane.evaluate(node=>node.open&&!window.narrowDiscussInput.closest('[inert]')&&getComputedStyle(node).visibility==='visible'),true);
+ assert.equal(await page.locator('.records-pane').evaluate(node=>node.inert),true);
+ assert.equal(await message.evaluate(node=>node===window.narrowDiscussInput&&node===document.activeElement),true);
+ assert.equal(await message.inputValue(),'Synthetic narrow Discuss draft.');
+ assert.deepEqual(await message.evaluate(node=>[node.selectionStart,node.selectionEnd]),[4,4]);
+ assert.equal(await search.inputValue(),'');
  assert.equal(calls.some(call=>call.endpoint==='/messages'&&call.method==='POST'),false);
 });

@@ -153,6 +153,32 @@ import Foundation
           }
         }
         UserDefaults.standard.removeObject(forKey: requiresSignIn)
+        try onlineVault.save(ServiceSession(user: onlineUser, accessToken: "synthetic-missing-user"))
+        let fixedCandidate = WorkspaceStore(cache: WorkspaceDisk(cache: onlineCache),
+          endpointOverride: onlineOrigin, sessionVault: { _ in onlineVault })
+        await fixedCandidate.configure()
+        guard fixedCandidate.session == nil, fixedCandidate.config?.auth.providers["email"] == true else {
+          print("FAIL A rejected fixed-service session did not reload public sign-in configuration")
+          exit(1)
+        }
+        print("PASS A rejected fixed-service session reloads public config so sign-in providers remain available")
+        // A previously verified owner restores its cache offline, then the
+        // server rejects the token on the first online proof. The fixed
+        // service must still reload public sign-in options after expiry.
+        UserDefaults.standard.removeObject(forKey: requiresSignIn)
+        var expiredJSON = try JSONSerialization.jsonObject(with: JSONEncoder().encode(ServiceSession(user: onlineUser, accessToken: "synthetic-missing-user"))) as! [String: Any]
+        expiredJSON["verifiedEmail"] = "synthetic@example.test"
+        let expiredSession = try JSONDecoder().decode(ServiceSession.self, from: JSONSerialization.data(withJSONObject: expiredJSON))
+        try onlineVault.save(expiredSession)
+        let expiredCandidate = WorkspaceStore(cache: WorkspaceDisk(cache: onlineCache),
+          endpointOverride: onlineOrigin, sessionVault: { _ in onlineVault })
+        await expiredCandidate.configure()
+        guard expiredCandidate.session == nil, expiredCandidate.config?.auth.providers["email"] == true else {
+          print("FAIL An expired verified fixed-service session did not reload public sign-in configuration")
+          exit(1)
+        }
+        print("PASS An expired verified fixed-service session reloads public sign-in providers after online rejection")
+        UserDefaults.standard.removeObject(forKey: requiresSignIn)
         try onlineVault.save(ServiceSession(user: onlineUser, accessToken: "synthetic-valid"))
         let matched = WorkspaceStore(cache: WorkspaceDisk(cache: onlineCache))
         matched.serverAddress = onlineOrigin

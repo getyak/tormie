@@ -1,4 +1,4 @@
-import { normalizeCitation, citationKey, citationPassage } from './card-citations.mjs';
+import { normalizeCitation, citationKey, citationPassage } from './card-citation-core.mjs';
 
 const object = value => value && typeof value === 'object' && !Array.isArray(value);
 

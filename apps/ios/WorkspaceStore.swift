@@ -1398,6 +1398,12 @@ private struct SavedVoiceTextKey: Hashable {
         if session != nil { await logout(revoke: false) }
       }
       self.error = friendly(error)
+      // A rejected session must not strand a fixed-service sign-in screen
+      // without provider configuration. Load the public config after clearing
+      // the stale credential so the sign-in options become available again.
+      if case WorkspaceError.notAuthenticated = error, session == nil, config == nil, fixedService {
+        await discoverConfiguration()
+      }
     }
   }
   func prepareHostedLogin() async {
@@ -1581,6 +1587,10 @@ private struct SavedVoiceTextKey: Hashable {
       session?.accessToken == expected.accessToken else { return }
     await logout(revoke: false)
     if session == nil { error = WorkspaceError.notAuthenticated.localizedDescription }
+    // A verified session's online proof can expire while its cached origin is
+    // still usable offline. Reload public sign-in configuration so a fixed
+    // service does not strand the entrance without providers after sign-out.
+    if session == nil, config == nil, fixedService { await discoverConfiguration() }
   }
   func deleteCurrentAccount(confirmation: String) async throws {
     guard let owner = state?.identity, let client, hasCurrentConversationOwner(owner) else {

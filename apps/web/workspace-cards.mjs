@@ -2,7 +2,8 @@ import {createTagNavigation} from './desktop-tags.mjs';
 import {desktopNavItem,desktopSidebar,desktopCaptureFooter,desktopAccountContents} from './desktop-view.mjs';
 import {createSidebarLayout} from './desktop-sidebar.mjs';
 import {createCaptureLayout} from './desktop-capture.mjs';
-import {createCardMenu,recordLink} from './desktop-card-menu.mjs';
+import {createCardMenu} from './desktop-card-menu.mjs';
+import {recordLink} from './record-link.mjs';
 import {icon} from './desktop-icons.mjs';
 const escape=value=>String(value??'').replace(/[&<>"']/g,char=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
 // Browser binding for the shared desktop frame. Original writers and transports stay mounted.
