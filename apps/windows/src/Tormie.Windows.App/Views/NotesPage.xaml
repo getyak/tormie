@@ -192,17 +192,17 @@
             <FontIcon FontFamily="Segoe Fluent Icons" Glyph="&#xE712;" FontSize="16" />
             <Button.Flyout>
               <MenuFlyout>
-                <MenuFlyoutItem Text="Reference in Chat" Click="OnReferenceClick"
+                <MenuFlyoutItem Text="Reference in Chat" Icon="Comment" Click="OnReferenceClick"
                     AutomationProperties.AutomationId="Tormie.Notes.ReferenceInChat" />
-                <MenuFlyoutItem Text="Version history" Click="OnHistoryClick"
+                <MenuFlyoutItem Text="Version history" Icon="Clock" Click="OnHistoryClick"
                     AutomationProperties.AutomationId="Tormie.Notes.History" />
-                <MenuFlyoutItem Text="Manage places" Click="OnManagePlacesClick"
+                <MenuFlyoutItem Text="Manage places" Icon="MapPin" Click="OnManagePlacesClick"
                     Visibility="{Binding ManagePlacesVisibility}"
                     AutomationProperties.AutomationId="Tormie.Notes.ManagePlaces" />
-                <MenuFlyoutItem Text="Export text" Click="OnExportClick"
+                <MenuFlyoutItem Text="Export text" Icon="Save" Click="OnExportClick"
                     AutomationProperties.AutomationId="Tormie.Notes.Export" />
                 <MenuFlyoutSeparator />
-                <MenuFlyoutItem Text="Move to Trash" Click="OnDeleteClick"
+                <MenuFlyoutItem Text="Move to Trash" Icon="Delete" Foreground="{ThemeResource TormieErrorBrush}" Click="OnDeleteClick"
                     AutomationProperties.AutomationId="Tormie.Notes.Delete" />
               </MenuFlyout>
             </Button.Flyout>
