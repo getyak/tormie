@@ -77,3 +77,22 @@ test('service storage, search and history follow the same layer rule without rew
   }
   assert.equal(store.db.prepare("SELECT count(*) AS count FROM note_index_meta WHERE name='speech-search-v2'").get().count, 1);
 });
+
+test('legacy iOS captions remain originals when an edit makes the two layers identical', t => {
+  const directory = mkdtempSync(join(tmpdir(), 'record-layer-edit-'));
+  const store = new Store(directory);
+  t.after(() => { store.close(); rmSync(directory, { recursive: true, force: true }); });
+  const user = store.createUser('edit@example.invalid', 'synthetic-password').id;
+  for (const field of ['text', 'transcript_text']) {
+    const note = store.createRecord(user, { kind: 'audio', text: 'Typed', meta: {
+      source: 'ios', transcript: { derived: true, text: 'Spoken' }
+    } }, 'create-' + field);
+    const same = field === 'text' ? 'Spoken' : 'Typed';
+    store.updateRecord(user, note.id, { expected_version: 1, [field]: same }, 'match-' + field);
+    const edited = store.updateRecord(user, note.id, { expected_version: 2, transcript_text: 'Corrected' }, 'edit-' + field);
+    assert.equal(edited.text, same);
+    assert.equal(recordTextLayer(edited).coordinate, 'original_text');
+    assert.equal(recordTextLayer(edited, 'derived_transcript').text, 'Corrected');
+    assert.deepEqual(store.getRecord(user, note.id).versions[0].meta, note.meta);
+  }
+});

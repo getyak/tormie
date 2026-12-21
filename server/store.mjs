@@ -750,6 +750,13 @@ export class Store {
       delete meta.text_restoration;
       delete meta.note_edit;
     }
+    // Pin a legacy caption before an edit can erase the only distinction
+    // between the written words and a separately attached transcript.
+    if (!meta.text_layer && meta.source === 'ios' && record.kind === 'audio' &&
+        meta.transcript?.derived === true && !bodyDerived &&
+        (Object.hasOwn(input, 'text') || Object.hasOwn(input, 'transcript_text'))) {
+      meta.text_layer = 'original_text';
+    }
     if (textRestoration) meta.text_restoration = textRestoration;
     if (noteEdit) meta.note_edit = noteEdit;
     if (removesImages && input.remove_image_asset_ids.includes(meta.viewing_copy?.source_asset_id)

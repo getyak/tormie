@@ -17,7 +17,7 @@ parentPort.on('message', ({id,user,manifest,args,shared,forget,snapshot}) => {
     function read(row) {
       const {snapshot} = get.get(user,row.id,row.version,row.hash);
       const {text,meta,kind,captured_at} = JSON.parse(snapshot);
-      const derived = derivedRecordBody({ kind, meta });
+      const derived = derivedRecordBody({ kind, meta, text });
       const available = meta?.transcript?.derived===true && typeof meta.transcript.text==='string';
       const fallback = !derived && available && (row.layer==='derived_transcript' || (!row.layer && !text.trim()));
       if (row.layer==='original_text' && derived || row.layer==='derived_transcript' && !derived && !fallback)

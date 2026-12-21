@@ -283,3 +283,20 @@ test('topic links see newly indexed words, preserve passage offsets and keep res
   assert.equal((await run(links,{topic:q},{noteResearchScope,excludedSources:[ref(origin)]})).stats.notes,0);
   assert.equal((await run(links,{topic:q},{noteResearchScope})).total,1);
 });
+
+test('legacy iOS selected words never count a caption as authorized transcript text', async t => {
+  const { add, run } = fixture(t);
+  const note = add('roses', '2026-02-01', { kind: 'audio', meta: {
+    source: 'ios', transcript: { derived: true, text: 'tulips' }
+  } });
+  const scopeFor = coordinate => ({ scope: { kind: 'selected', refs: [{ ...ref(note), coordinate }] } });
+  for (const [layer, included, excluded] of [
+    ['derived_transcript', 'tulips', 'roses'], ['original_text', 'roses', 'tulips']
+  ]) {
+    const options = scopeFor(layer);
+    assert.equal((await run(words, { term: excluded }, options)).stats.hits, 0);
+    const page = await run(cards, { term: included }, options);
+    assert.equal(page.items[0].ref.coordinate, layer);
+    assert.equal(page.items[0].preview, included);
+  }
+});

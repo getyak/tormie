@@ -23,7 +23,7 @@ function hanPairs(text) {
 const speechIndexVersion = 'speech-search-v2';
 const speechBlocked = alias =>
   `(CASE WHEN json_extract(${alias}.meta,'$.transcript.edited')=1 OR json_extract(${alias}.meta,'$.transcript.provider')='user-edited' THEN 1 ELSE 0 END)`;
-const derivedBody = alias => `tormie_derived_body(${alias}.meta, ${alias}.kind)`;
+const derivedBody = alias => `tormie_derived_body(${alias}.meta, ${alias}.kind, ${alias}.text)`;
 const readableBody = alias =>
   `${derivedBody(alias)} AND (json_extract(${alias}.meta,'$.transcript.text') IS NULL OR json_extract(${alias}.meta,'$.transcript.text')=${alias}.text)`;
 const searchBody = alias =>
@@ -34,10 +34,10 @@ const searchTranscript = alias =>
 export function installNoteIndex(store) {
   const { db } = store;
   db.function('tormie_search_fold', { deterministic: true }, value => foldCardText(value ?? '').replaceAll('\0', ' '));
-  db.function('tormie_derived_body', { deterministic: true }, (value, kind) => {
+  db.function('tormie_derived_body', { deterministic: true }, (value, kind, text) => {
     let meta = {};
     try { meta = JSON.parse(value || '{}'); } catch { return 0; }
-    return Number(derivedRecordBody({ kind, meta }));
+    return Number(derivedRecordBody({ kind, meta, text }));
   });
   db.function('tormie_search_spelling', { deterministic: true }, (value, term) => Number(hasSpellingMatch(String(value ?? ''), term)));
   db.function('tormie_search_han', { deterministic: true }, hanPairs);

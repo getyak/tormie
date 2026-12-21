@@ -181,7 +181,10 @@ export class CardTools {
   }
   resolve(user, value, scope) {
     const requested = reference(value);
-    if (scope.kind === 'selected' && !scope.refs.some(item => recordIdentity(item) === recordIdentity(requested))) fail(403, 'card_out_of_scope', 'This exact card version is outside the granted scope.');
+    const grants = scope.kind === 'selected' ? scope.refs.filter(item => recordIdentity(item) === recordIdentity(requested)) : null;
+    const grant = grants?.find(item => !item.coordinate || item.coordinate === requested.coordinate)
+      ?? (!requested.coordinate ? grants?.[0] : undefined);
+    if (grants && !grant) fail(403, 'card_out_of_scope', 'This exact card version or text layer is outside the granted scope.');
     const feed = scope[researchFeed];
     if (feed && !this.store.db.prepare(`SELECT 1 FROM (${feed.sql}) WHERE id=? AND version=?`).get(...feed.args, requested.record_id, requested.version))
       fail(403, 'card_out_of_scope', 'This exact note is outside the active Notes search.');
@@ -189,9 +192,8 @@ export class CardTools {
     // validation. Consume that immutable revision without reading it again.
     const { original: record, reference: checked } = this.store.readAgentSourceRevision(user, requested.record_id, requested.version);
     if (requested.source_hash !== undefined && requested.source_hash !== checked.source_hash) fail(409, 'source_hash_mismatch', 'The source hash does not match this saved revision.');
-    const grant = scope.kind === 'selected' && scope.refs.find(item => recordIdentity(item) === recordIdentity(requested));
     if (grant?.source_hash !== undefined && grant.source_hash !== checked.source_hash) fail(409, 'source_hash_mismatch', 'The granted source hash no longer matches.');
-    const layer = recordTextLayer(record, requested.coordinate);
+    const layer = recordTextLayer(record, requested.coordinate ?? grant?.coordinate);
     return { record, text: layer.text, ref: { record_id: requested.record_id, version: requested.version, source_hash: checked.source_hash, coordinate: layer.coordinate }, coordinate: layer.coordinate };
   }
   resolveMany(user, values, scope, options) {
@@ -317,7 +319,7 @@ export class CardTools {
     }
     // Every selectable field comes from the frozen revision, never the current
     // text/tags of a selected historical card.
-    const bodyDerived = `tormie_derived_body(json_extract(v.snapshot,'$.meta'), json_extract(v.snapshot,'$.kind'))`;
+    const bodyDerived = `tormie_derived_body(json_extract(v.snapshot,'$.meta'), json_extract(v.snapshot,'$.kind'), json_extract(v.snapshot,'$.text'))`;
     return { sql: `SELECT r.id,v.version,v.hash,v.snapshot,json_extract(v.snapshot,'$.text') AS text,
       CASE WHEN ${bodyDerived} THEN 'derived_transcript' ELSE 'original_text' END AS coordinate,
       CASE WHEN ${bodyDerived} THEN NULL WHEN json_type(v.snapshot,'$.meta.transcript.derived')='true' AND json_type(v.snapshot,'$.meta.transcript.text')='text' THEN json_extract(v.snapshot,'$.meta.transcript.text') END AS transcript_text,
@@ -485,8 +487,11 @@ export class CardTools {
         ' OR id IN (SELECT record_id FROM note_fulltext_pending WHERE user_id=?))' : '');
       for (const row of this.store.db.prepare(sql).iterate(...parameters, ...(indexMatch ? [indexMatch, user, user] : []))) {
         const tags = JSON.parse(row.tags || '[]');
-        let match = matchLayer(row.text, tags), coordinate = row.coordinate, text = row.text;
-        const transcript = row.transcript_text === null ? null : matchLayer(row.transcript_text, tags);
+        // Rank only granted layers. A match count or ordering can reveal hidden words too.
+        const allows = layer => scope.kind !== 'selected' || scope.refs.some(ref =>
+          ref.record_id === row.id && ref.version === row.version && (!ref.coordinate || ref.coordinate === layer));
+        let match = allows(row.coordinate) ? matchLayer(row.text, tags) : null, coordinate = row.coordinate, text = row.text;
+        const transcript = row.transcript_text === null || !allows('derived_transcript') ? null : matchLayer(row.transcript_text, tags);
         if (transcript && (!match || transcript.score > match.score || (transcript.score === match.score && transcript.matches.some(hit => hit.field === 'text') && !match.matches.some(hit => hit.field === 'text')))) {
           match = transcript; coordinate = 'derived_transcript'; text = row.transcript_text;
         }
