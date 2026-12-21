@@ -1,3 +1,4 @@
+import {prepareLocal} from './local-workspace.mjs';
 import { orderedRecords, cleanupLocalTrash } from './card-state.mjs';
 import { initializeCapabilities, publicLibrary, agentAbilities } from './capability-library.mjs';
 import { readPreferences } from './web/preferences.mjs';
@@ -37,6 +38,7 @@ export class LocalStore {
       records: []
     };
     if (archive && (!saved || this.data.owner)) throw new Error('Open this workspace through its verified account.');
+    if (archive) prepareLocal(this.data,directory);
     if (owner && this.data.owner && (this.data.owner.id !== owner.id || this.data.owner.origin !== owner.origin || this.data.owner.email?.trim().toLowerCase() !== owner.email?.trim().toLowerCase())) throw new Error('The saved workspace belongs to another account.');
     for (const run of this.data.runs) {
       if (['running', 'starting', 'cancel_requested', 'queued', 'awaiting_approval', 'waiting_for_agent'].includes(run.status)) {
