@@ -799,3 +799,24 @@ test('a late activity response for a previous note never appears in the next dis
  assert.equal(await f.page.locator('.discussion-toolbar').getByRole('button',{name:'Try again',exact:true}).count(),0);
  assert.equal(f.writes.length,0);
 });
+
+test('recovering an updated-settings draft keeps the reviewed configuration', async t => {
+ const f = await reviewWorkspace(t);
+ await f.request('/messages','POST',{text:'Start prior discussion',card_context:{record_id:f.a.id,version:1},request_ai:false});
+ f.saveSettings('Synthetic updated instructions');
+ const updated = async () => {
+   await f.discuss();
+   await f.page.getByRole('button',{name:'Use updated settings'}).click();
+   await f.page.getByRole('heading',{name:'Discuss note'}).waitFor();
+   await f.msg.waitFor();
+ };
+ await updated();
+ await f.msg.fill('Draft on updated settings');
+ await f.back();
+ await f.request('/records/'+f.a.id,'PATCH',{text:'Synthetic revised after draft',expected_version:1});
+ await f.page.reload();
+ await updated();
+ await f.page.locator('[data-draft-recovery] button').click();
+ await f.page.waitForFunction(()=>document.querySelector('.conversation-composer textarea')?.value==='Draft on updated settings');
+ assert.equal(f.writes.length,0);
+});

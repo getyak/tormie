@@ -1290,7 +1290,7 @@ export function createConversationWorkspace(options) {
       const recovery=target.draftRecovery;
       const notice=element('div');notice.dataset.draftRecovery='';
       notice.append(element('span','An unsent draft from version '+recovery.version+' is kept on this device.'),
-        button('Open version '+recovery.version+' draft',()=>open({card:{record_id:recovery.record_id,version:recovery.version,...(recovery.coordinate?{coordinate:recovery.coordinate}:{})},agentID:recovery.agentID})));
+        button('Open version '+recovery.version+' draft',()=>open({card:{record_id:recovery.record_id,version:recovery.version,...(recovery.coordinate?{coordinate:recovery.coordinate}:{})},agentID:recovery.agentID,updated:recovery.updated})));
       tools.append(notice);
     }
     const canArchive=target?.conversationID&&target.kind&&!['daily','primary'].includes(target.kind);
@@ -1389,7 +1389,7 @@ export function createConversationWorkspace(options) {
       for(const coordinate of coordinates){
         const scope=await provisionalScope({record_id:ref.record_id,version,coordinate},updated,configurationKey);
         assertLive(token);
-        if(await hasLocalDraft(agentID,scope,token,saved))return {record_id:ref.record_id,version,coordinate,agentID};
+        if(await hasLocalDraft(agentID,scope,token,saved))return {record_id:ref.record_id,version,coordinate,agentID,updated:!!updated};
       }
     }
     return null;
