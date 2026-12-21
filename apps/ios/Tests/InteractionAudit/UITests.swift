@@ -517,17 +517,26 @@ import XCTest
       }, "Native pager must move >1 point, below page width, before this drag's touch-up; release-only paging does not qualify")
     } catch { XCTFail("Cannot inspect current-run QA events: \(error)") }
   }
-  func tapAndWait(_ control: XCUIElement, for target: XCUIElement, toAppear: Bool = true, from source: XCUIElement? = nil) {
+  func tapAndWait(_ control: XCUIElement, for target: XCUIElement, toAppear: Bool = true, from source: XCUIElement? = nil, atCenter: Bool = false) {
     func waitForTransition(_ timeout: TimeInterval) -> Bool {
       toAppear ? target.waitForExistence(timeout: timeout) : target.waitForNonExistence(timeout: timeout)
     }
-    let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"), object: control)
+    // The menu with a sync badge can report no accessible hit point while its
+    // center is visible. Still require the real tap to open the requested page.
+    func tap() {
+      if atCenter {
+        control.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+      } else { control.tap() }
+    }
+    let predicate = NSPredicate(format: atCenter ? "exists == true AND enabled == true" : "hittable == true")
+    let ready = XCTNSPredicateExpectation(predicate: predicate, object: control)
     XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 8), .completed,
       "The control must be reachable before tapping it")
     let originalPage = currentPage
     let frame = control.frame
     let touchCount = try? currentRunEvents().filter { $0["event"] as? String == "touch" }.count
-    control.tap()
+    if atCenter { XCTAssertTrue(app.frame.contains(CGPoint(x: frame.midX, y: frame.midY))) }
+    tap()
     if waitForTransition(2) { return }
 
     // XCTest can lose a synthetic touch to UIKit cancellation before dispatch.
@@ -541,9 +550,9 @@ import XCTest
        let y = events[touchCount]["y"] as? NSNumber,
        frame.contains(CGPoint(x: x.doubleValue, y: y.doubleValue)),
        !toAppear || (source?.exists ?? (originalPage != nil && currentPage == originalPage)),
-       target.exists != toAppear, control.isHittable {
+       target.exists != toAppear, (atCenter ? control.isEnabled && control.frame == frame : control.isHittable) {
       print("Retrying one canceled XCTest touch for \(control.identifier)")
-      control.tap()
+      tap()
     }
     XCTAssertTrue(waitForTransition(5), "The expected accessibility change must follow the tap")
   }
@@ -1265,7 +1274,7 @@ import XCTest
     control("capture-gate", ["offline": true])
     defer { control("capture-gate", ["offline": false]) }
     XCTAssertFalse(app.buttons["capture-undo-voice-queued"].exists)
-    tapAndWait(app.buttons["workspace-menu"], for: app.buttons["Unsent captures"])
+    tapAndWait(app.buttons["workspace-menu"], for: app.buttons["Unsent captures"], atCenter: true)
     tapAndWait(app.buttons["Unsent captures"], for: app.navigationBars["Unsent captures"])
     app.buttons.containing(.staticText, identifier: "Voice draft").firstMatch.tap()
     let editor = app.textViews["capture-edit-text"]
@@ -1279,7 +1288,7 @@ import XCTest
     editor.tap(); editor.typeText("Synthetic caption retained after restart")
     app.buttons["Done"].tap()
     app.terminate(); launch(undo: true, requireFirstFixture: false)
-    tapAndWait(app.buttons["workspace-menu"], for: app.buttons["Unsent captures"])
+    tapAndWait(app.buttons["workspace-menu"], for: app.buttons["Unsent captures"], atCenter: true)
     tapAndWait(app.buttons["Unsent captures"], for: app.navigationBars["Unsent captures"])
     app.buttons.containing(.staticText, identifier: "Synthetic caption retained after restart").firstMatch.tap()
     XCTAssertTrue(editor.waitForExistence(timeout: 8))

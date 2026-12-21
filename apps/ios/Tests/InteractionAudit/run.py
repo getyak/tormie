@@ -331,6 +331,8 @@ def prepare(root, revision, phase, *, product04=False):
         if name == 'ChatComposerMedia.swift':
             text = text.replace('func prepare(localURL: URL?, durationHint: Double?) async {',
                 'func prepare(localURL: URL?, durationHint: Double?) async {\n    QAMetrics.mark("voice-player-prepare")')
+            text = text.replace('release(); error = "This recording couldn’t play. Tap Play to retry."',
+                'if let issue = player?.currentItem?.error ?? player?.error { let error = issue as NSError; QAMetrics.mark("voice-player-failure", ["domain": error.domain, "code": error.code]) }\n      release(); error = "This recording couldn’t play. Tap Play to retry."')
             text = text.replace('private func seekAndPlay(_ seconds: Double) {',
                 'private func seekAndPlay(_ seconds: Double) {\n    QAMetrics.mark("waveform-commit", ["seconds": seconds])')
             text = text.replace('if capture.savedURL == nil { voice.handsFree(store) }',
