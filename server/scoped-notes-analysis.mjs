@@ -4,6 +4,7 @@ import { recordTextLayer } from './record-text.mjs';
 import { citationKey } from '../apps/web/card-citation-core.mjs';
 import { foldCardText, noteFilterTerms } from '../apps/web/note-filter-terms.mjs';
 import { hasSpellingMatch } from './card-search.mjs';
+import { localized } from './reply-language.mjs';
 
 const PAGE_SIZE = 20;
 
@@ -98,15 +99,18 @@ export function calendarCoverageNotice(analysis){
   const {calendar,coverage}=analysis??{};
   if(!calendar||coverage.complete)return null;
   const {inspected_records:read,matched_records:total}=coverage;
-  return calendar.language==='zh'
-    ? `已读取 ${read} / ${total} 条匹配记录。其余记录未处理。`
-    : `Reviewed ${read} of ${total} matching notes. The remaining notes were not processed.`;
+  return localized(calendar.language,{
+    en:`Reviewed ${read} of ${total} matching notes. The remaining notes were not processed.`,
+    'zh-Hans':`已读取 ${read} / ${total} 条匹配记录。其余记录未处理。`,
+    'zh-Hant':`已讀取 ${read} / ${total} 筆相符記錄。其餘記錄未處理。`,
+    ja:`${total} 件中 ${read} 件の一致するノートを確認しました。残りのノートは処理されていません。`
+  });
 }
 
 export function calendarPartialAnswer({store,user,analysis,cited}){
   const notice=calendarCoverageNotice(analysis);
   if(!notice)return null;
-  const chinese=analysis.calendar.language==='zh';
+  const linkLabel=localized(analysis.calendar.language,{en:'Original note','zh-Hans':'原文','zh-Hant':'原文',ja:'原文'});
   const available=new Map(analysis.inspected.filter(ref=>ref.range_codepoints).map(ref=>[citationKey(ref),ref]));
   const selected=cited.map(ref=>available.get(citationKey(ref))).filter(Boolean);
   const refs=selected.length?selected:[...available.values()];
@@ -117,7 +121,7 @@ export function calendarPartialAnswer({store,user,analysis,cited}){
     truncated_quotes:sources.filter((ref,i)=>ref.range_codepoints[1]<originals[i].range_codepoints[1]).length};
   const entries=sources.map(ref=>{
     const quote=ref.quote.split(/\r\n|[\r\n]/u).map(line=>'> '+line.replace(/[\\`*_{}\[\]<>()#+.!|~-]/gu,'\\$&')).join('\n');
-    const link=`[${chinese?'原文':'Original note'}](#tormie-source/${ref.record_id}/${ref.version}/${ref.coordinate})`;
+    const link=`[${linkLabel}](#tormie-source/${ref.record_id}/${ref.version}/${ref.coordinate})`;
     return quote+'\n\n'+link;
   });
   return {sources,receipt,text:[notice,...entries].join('\n\n')};

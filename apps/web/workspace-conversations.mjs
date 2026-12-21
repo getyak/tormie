@@ -430,7 +430,7 @@ export function createConversationWorkspace(options) {
       if(!chatPage)results.append(button('New topic',()=>pickSources(true)));
       if(!notes&&!search&&filter==='All'){
         const current=target?.kind==='daily'||target?.kind==='primary';
-        const daily=chatPage?chatRow(t('notes.main'),'conversation',()=>choose(null),current):button('With Tormie',()=>choose(null));
+        const daily=chatPage?chatRow(t('notes.main'),'conversation',()=>choose(null),current):button(t('chat.withAgent',{name:'Tormie'}),()=>choose(null));
         daily.setAttribute('aria-current',current?'page':'false');results.append(daily);
       }
       if(chatPage){
@@ -452,7 +452,7 @@ export function createConversationWorkspace(options) {
         results.append(chatRow(row.is_primary?t('notes.main'):row.title,glyph,()=>choose(row),row.id===target?.conversationID,row.updated_at));
         continue;
       }
-      const item=button(row.is_primary?'With Tormie':row.title,()=>choose(row));
+      const item=button(row.is_primary?t('chat.withAgent',{name:'Tormie'}):row.title,()=>choose(row));
       item.title=row.title;item.setAttribute('aria-current',row.id===target?.conversationID?'page':'false');results.append(item);
     }
     const workRows=!more&&['Needs attention','Active'].includes(filter)
@@ -1547,7 +1547,7 @@ export function createConversationWorkspace(options) {
       agentID=conversation.agent_id;selection={...value,agentID};
       context=settings.context;
       target={draftScope:conversation.is_primary?'':'id:'+conversation.id,draftAgentID:conversation.is_primary?undefined:agentID,title:conversation.title,kind:conversation.kind,researchHistory:conversation.is_note_research===true};
-    }else target={title:value.agentName?'With '+value.agentName:agentID==='tormie'?'With Tormie':'Agent conversation'};
+    }else target={title:value.agentName?t('chat.withAgent',{name:value.agentName}):agentID==='tormie'?t('chat.withAgent',{name:'Tormie'}):t('chat.agentConversation')};
     if(['card','topic'].includes(conversation?.kind)){
       const alias=await drafts.read('conversation-draft-scope:'+conversation.id);assertLive(token);
       if(alias?.scope){target.draftScope=alias.scope;if(alias.agentID)target.draftAgentID=alias.agentID;}

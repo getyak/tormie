@@ -2825,6 +2825,22 @@ test('a live follow-up moves the existing SSE reply and ignores the previous rev
   await page.evaluate(()=>chat.dispose());
 });
 
+test('shared conversation title follows live interface language changes',async t=>{
+ const {page}=await fixture(t);
+ await page.evaluate(async()=>{await makeChat().open();});
+ const heading=page.locator('.account-conversation h2');
+ await heading.waitFor();
+ assert.equal(await heading.textContent(),'With Tormie');
+ for(const [language,expected] of [['zh-Hant','與 Tormie 對話'],['ja','Tormie との会話']]){
+  await page.evaluate(async language=>{
+   const {languageKey}=await import('/interface-language.mjs');
+   localStorage.setItem(languageKey(identity),language);
+   window.dispatchEvent(new Event('tormie-interface-change'));
+  },language);
+  assert.equal(await heading.textContent(),expected);
+ }
+});
+
 test('context status uses the last model input and separates excerpts from usage',async t=>{
   const {page}=await fixture(t);
   await page.evaluate(async()=>{

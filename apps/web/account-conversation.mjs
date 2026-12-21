@@ -70,12 +70,16 @@ function writingExcerpt(draft) {
   const tail=draft.slice(-32000);
   return (tail.trim()?tail:draft.trimEnd().slice(-32000)).replace(/^[\uDC00-\uDFFF]/u,'');
 }
+const writingDraftLabels=['Text typed by the user so far:','用户正在输入过程中的文字如下：','使用者正在輸入過程中的文字如下：','ユーザーが入力中の文章は次のとおりです：'];
+function writingDraftLabel(lang){
+  try{return translator(lang)('chat.writingDraft');}catch{return translator('en')('chat.writingDraft');}
+}
 // Previously prepared sends may already have quoted the draft in the message.
-function outgoingQuestion(draft) {
+function outgoingQuestion(draft, lang='en') {
   const prepared=draft.prepared;
   if(!prepared?.writingDraftInMessage||!prepared.writingDraft?.trim())return draft.text;
   const quote=prepared.writingDraft.trimEnd().split(/\r?\n/).map(line=>'> '+line).join('\n');
-  return draft.text+'\n\n用户正在输入过程中的文字如下：\n'+quote;
+  return draft.text+'\n\n'+writingDraftLabel(lang)+'\n'+quote;
 }
 // One shared activity clock serves every conversation surface on the page, so an
 // unattended window stops reading the account every second and a half.
@@ -153,32 +157,32 @@ const textOf = message => String(message.text ?? message.content ?? '');
 const authorOf = message => message.role === 'assistant' ? message.agent_name || (message.agent_id && message.agent_id !== 'tormie' ? 'Agent' : 'Tormie') : 'You';
 // Last provider input and history coverage are different facts. Never use
 // cumulative billing counters or a byte estimate for a window percentage.
-export function contextStatus(run){
+export function contextStatus(run,t=translator('en')){
   const m=run?.metrics;
   if(!m||run.kind!=='conversation')return;
-  if(run.status==='failed'&&m.context_recovery_failed)return {label:'History compression interrupted',detail:'Originals are saved. Retry or start a new conversation with the sources you need.'};
-  if(run.status==='running'&&m.context_compacting)return {label:'Condensing history…',detail:'Your original messages stay in this conversation.'};
+  if(run.status==='failed'&&m.context_recovery_failed)return {label:t('chat.contextInterrupted'),detail:t('chat.contextInterruptedDetail')};
+  if(run.status==='running'&&m.context_compacting)return {label:t('chat.contextCondensing'),detail:t('chat.contextCondensingDetail')};
   const used=m.last_input_tokens,limit=m.context_input_limit;
   const measured=Number.isSafeInteger(used)&&used>0&&Number.isSafeInteger(limit)&&limit>0;
   const parts=[],details=[];
   if(measured){
     const percent=Math.min(100,Math.round(100*used/limit));
-    parts.push('Last input '+(percent||'<1')+'%');
-    if(used>=limit*0.9)parts.push('Near input limit');
-    details.push(used.toLocaleString()+' of '+limit.toLocaleString()+' input tokens on the last model request.');
+    parts.push(t('chat.lastInput',{percent:percent||'<1'}));
+    if(used>=limit*0.9)parts.push(t('chat.nearInputLimit'));
+    details.push(t('chat.inputTokensDetail',{used:used.toLocaleString(),limit:limit.toLocaleString()}));
   }
   if(m.context_reductions||m.history_compacted||m.summarized_messages||m.compacted_context_messages){
-    parts.push('History condensed');
-    details.push('Earlier messages may be represented by excerpts or summaries. Originals are unchanged.');
+    parts.push(t('chat.historyCondensed'));
+    details.push(t('chat.historyCondensedDetail'));
   }
-  if(m.history_omitted>0)parts.push(m.history_omitted+' omitted');
-  if(m.paged_read_results>0)parts.push('Earlier results paged out');
+  if(m.history_omitted>0)parts.push(t('chat.historyOmitted',{n:m.history_omitted}));
+  if(m.paged_read_results>0)parts.push(t('chat.resultsPagedOut'));
   if(!measured&&!parts.length&&!Number.isInteger(m.retained_turns)&&run.status!=='complete')return;
-  if(!measured)details.push('The model did not report its current input usage.');
+  if(!measured)details.push(t('chat.inputUsageNotReported'));
   if(m.history_compacted&&Number.isInteger(m.retained_turns)&&!m.dsh_context_window)
-    details.push(m.retained_turns+' earlier messages represented.');
-  if(m.context_reductions)details.push('Compression steps this turn: '+m.context_reductions+'.');
-  return {label:parts.join(' · ')||'Context usage unavailable',detail:details.join(' ')};
+    details.push(t('chat.earlierMessagesRepresented',{n:m.retained_turns}));
+  if(m.context_reductions)details.push(t('chat.compressionSteps',{n:m.context_reductions}));
+  return {label:parts.join(' · ')||t('chat.contextUsageUnavailable'),detail:details.join(' ')};
 }
 
 function node(tag, text, className) {
@@ -279,7 +283,8 @@ export function createAccountConversation({ root, request, onOpenSpace, onSpaces
   window.addEventListener('online',reconnect);
   document.addEventListener('visibilitychange',reconnect);
   const ui = {};
-  let translateUI=presentation(getIdentity()).t;
+  const initialPresentation=presentation(getIdentity());
+  let translateUI=initialPresentation.t, interfaceLang=initialPresentation.lang;
   let permissionCard=null, aiAllowedUntil=0;
   const messageMenuEvents = new AbortController();
   const chatKeyboard = createChatKeyboard({ onSend: () => runAction(send)(), canSend: () => !!ui.send && !ui.send.disabled });
@@ -468,7 +473,7 @@ export function createAccountConversation({ root, request, onOpenSpace, onSpaces
         try { saved = (await call('/messages/'+prepared.id+'/inspection',{},owner,token)).message; }
         catch { return; }
       }
-      if (saved?.role !== 'user' || saved.conversation_id !== conversationID || saved.text !== outgoingQuestion(draft)) return;
+      if (saved?.role !== 'user' || saved.conversation_id !== conversationID || saved.text !== outgoingQuestion(draft, presentation(getIdentity()).lang)) return;
       mediaIDs = prepared.mediaIDs || [];
     }
     if (!current(owner, token) || composer !== draft || composer.prepared !== prepared) return;
@@ -910,7 +915,9 @@ export function createAccountConversation({ root, request, onOpenSpace, onSpaces
   }
   function translateComposer(){
     if(!current()||!ui.input||chatKeyboard.composing)return;
-    translateUI=presentation(getIdentity()).t;
+    const next=presentation(getIdentity());
+    const changed=next.lang!==interfaceLang;
+    interfaceLang=next.lang;translateUI=next.t;
     root.setAttribute('aria-label',translateUI('chat.title'));
     ui.messageLabel.textContent=translateUI('chat.input');
     if(deepSearch||!contextBar)ui.input.placeholder=translateUI(deepSearch?'notes.followUp':'chat.placeholder');
@@ -918,11 +925,17 @@ export function createAccountConversation({ root, request, onOpenSpace, onSpaces
     ui.sendWithoutNotes.title=translateUI('chat.scope');
     ui.sendWithoutNotes.setAttribute('aria-description',ui.sendWithoutNotes.title);
     updateSendAvailability();
+    if(changed){
+      updateAgentIdentity();
+      tools?.refresh?.();
+      renderMessages();
+    }
   }
   for(const event of ['tormie-interface-change','languagechange','storage'])
     window.addEventListener(event,translateComposer,{signal:messageMenuEvents.signal});
   function mount() {
-    translateUI=presentation(getIdentity()).t;
+    const next=presentation(getIdentity());
+    interfaceLang=next.lang;translateUI=next.t;
     ui.switcher?.dispose();
     root.replaceChildren(); root.classList.add('account-conversation'); root.setAttribute('aria-label',translateUI('chat.title'));
     root.toggleAttribute('data-mac-note-discussion',!!macDiscussion);
@@ -936,13 +949,13 @@ export function createAccountConversation({ root, request, onOpenSpace, onSpaces
       if(event.animationName==='reply-draft-start')ui.avatar.removeAttribute('data-draft-start');
     });
     if(onBack||onBackToMain){
-      const label=target?.writing?'Close main chat':research?'Back to Notes':onBackToMain?translateUI('chat.back'):contextBar?'Back to note':'Back to notes';
+      const label=target?.writing?translateUI('chat.closeMainChat'):research?translateUI('chat.backNotesResearch'):onBackToMain?translateUI('chat.back'):contextBar?translateUI('chat.backNote'):translateUI('chat.backNotes');
       const back=button(label,runAction(onBackToMain||onBack),'conversation-back');
       back.setAttribute('aria-label',label);back.title=label;back.innerHTML=icon(target?.writing?'close':'left',18);
       if(contextBar)back.classList.add('conversation-icon-control');
       heading.append(back);
     }
-    ui.title = node('h2','With Tormie');
+    ui.title = node('h2',translateUI('chat.withAgent',{name:agentName}));
     const headerControls=node('div',undefined,'account-conversation-actions');
     if(inlineTurns){
       ui.stopReply=button('',runAction(async()=>{
@@ -968,7 +981,7 @@ export function createAccountConversation({ root, request, onOpenSpace, onSpaces
       heading.append(ui.avatar,identity,headerControls);
     }else if(contextBar){
       const identity=node('div',undefined,'discussion-identity');
-      ui.discussionLabel=node('span',target?.writing?translateUI('notes.main'):deepSearch?translateUI('notes.inquiry'):research?translateUI('notes.searchTitle',{query:research.q}):target?.kind==='card'?'Note discussion':'Chat');
+      ui.discussionLabel=node('span',target?.writing?translateUI('notes.main'):deepSearch?translateUI('notes.inquiry'):research?translateUI('notes.searchTitle',{query:research.q}):target?.kind==='card'?translateUI('chat.noteDiscussion'):translateUI('chat.chats'));
       identity.append(ui.discussionLabel,ui.title);
       if(research){
         const date=(value,offset=0)=>new Date(Date.parse(value)+offset).toLocaleDateString('sv-SE');
@@ -1404,21 +1417,21 @@ export function createAccountConversation({ root, request, onOpenSpace, onSpaces
   }
   // Show observable work only. Never fabricate progress from elapsed time.
   function replyPhase(run){
-    if(run.metrics?.context_compacting&&run.status==='running')return 'Condensing history…';
-    if(run.question)return 'Waiting for your answer';
-    if(run.status==='pending'&&run.metrics?.retry_at)return 'Reconnecting…';
-    if(run.status==='pending')return 'Queued…';
-    if(run.status==='waiting_for_agent')return 'Waiting for agent…';
-    if(run.partial_text)return 'Replying…';
+    if(run.metrics?.context_compacting&&run.status==='running')return translateUI('chat.phaseCondensing');
+    if(run.question)return translateUI('chat.phaseAnswer');
+    if(run.status==='pending'&&run.metrics?.retry_at)return translateUI('chat.phaseReconnecting');
+    if(run.status==='pending')return translateUI('chat.phaseQueued');
+    if(run.status==='waiting_for_agent')return translateUI('chat.phaseWaitingAgent');
+    if(run.partial_text)return translateUI('chat.phaseReplying');
     const event=(run.goal?.events||run.activity)?.at(-1)?.kind;
-    if(event==='review_started')return 'Checking the answer…';
-    if(event==='plan_updated')return 'Working through the plan…';
+    if(event==='review_started')return translateUI('chat.phaseChecking');
+    if(event==='plan_updated')return translateUI('chat.phasePlanning');
     const coverage=run.analysis_coverage;
-    if(coverage?.complete)return 'Preparing your answer…';
+    if(coverage?.complete)return translateUI('chat.phasePreparing');
     if(Number.isSafeInteger(coverage?.inspected_records) && Number.isSafeInteger(coverage.matched_records))
-      return 'Reading notes · '+coverage.inspected_records+' / '+coverage.matched_records;
+      return translateUI('chat.phaseReading',{inspected:coverage.inspected_records,matched:coverage.matched_records});
     if(run.card_reflection)return translateUI('reflection.working');
-    return deepSearch?translateUI('notes.finding'):research?'Reviewing matching notes…':'Thinking…';
+    return deepSearch?translateUI('notes.finding'):research?translateUI('chat.phaseReviewingNotes'):translateUI('chat.phaseThinking');
   }
   // Only list runs we can navigate to on this page. Never infer ownership
   // from chronology: a follow-up may finish before its parent.
@@ -1431,9 +1444,9 @@ export function createAccountConversation({ root, request, onOpenSpace, onSpaces
       const prompt=prompts.get(run.trigger_message_id);
       if(!prompt || supersededRuns.has(run.id) || run.kind!=='conversation' || run.status==='not_requested')continue;
       if(!messageRows.get(prompt.id)?.row.isConnected)continue;
-      const status={complete:'Answered',failed:run.error?.code==='provider_timeout'?'Timed out':'Interrupted',
-        cancelled:'Stopped',awaiting_approval:'Needs approval',pending:'Queued'}[run.status];
-      items.push({id:prompt.id,time:prompt.created_at,question:textOf(prompt).split('\n',1)[0]||'Attached note',
+      const status={complete:translateUI('chat.turnAnswered'),failed:run.error?.code==='provider_timeout'?translateUI('chat.turnTimedOut'):translateUI('chat.turnInterrupted'),
+        cancelled:translateUI('chat.turnStopped'),awaiting_approval:translateUI('chat.turnNeedsApproval'),pending:translateUI('chat.turnQueued')}[run.status];
+      items.push({id:prompt.id,time:prompt.created_at,question:textOf(prompt).split('\n',1)[0]||translateUI('chat.attachedNote'),
         state:run.status,label:status||tools?.progressLabel(run.id)||replyPhase(run)});
     }
     return items.sort((a,b)=>Date.parse(b.time)-Date.parse(a.time));
@@ -2124,7 +2137,7 @@ export function createAccountConversation({ root, request, onOpenSpace, onSpaces
       details.append(node('summary',label));
       const inline=capability('privacy_consent')===true;
       if(!inline)details.append(node('p','For AI replies, turn on “Allow AI processing” in Settings → Privacy and save permissions.'));
-      if(item.body.writing_draft || (target?.readWritingDraft && item.body.text.includes('用户正在输入过程中的文字如下：'))){
+      if(item.body.writing_draft || (target?.readWritingDraft && writingDraftLabels.some(label=>item.body.text.includes(label)))){
         details.append(node('p','Retry includes the writing excerpt from your original request.'));
       }
       const actions=node('div');
@@ -2156,7 +2169,7 @@ export function createAccountConversation({ root, request, onOpenSpace, onSpaces
     tools?.dispose();
     const owner=bound,token=epoch,conversation=conversationID;
     const valid=()=>current(owner,token)&&conversationID===conversation;
-    tools=createChatTools({root:ui.tools,translate:translateUI,isCurrent:valid,compactNoteReads:Boolean(contextBar),inlineActivity,readOnly:target?.researchHistory===true,
+    tools=createChatTools({root:ui.tools,translate:(key,args)=>translateUI(key,args),isCurrent:valid,compactNoteReads:Boolean(contextBar),inlineActivity,readOnly:target?.researchHistory===true,
       request:async(path,options)=>{const result=await call(path,options,owner,token);if(result.run?.conversation_id&&result.run.conversation_id!==conversation)throw problem('conversation_scope','This tool decision belongs to a different conversation.');return result;},
       getRetainedNote:(run,item)=>composer.toolDecisions?.[run.id+':'+item.id+':true']?.noteText,
       getRetainedScope:(run,item)=>composer.toolDecisions?.[run.id+':'+item.id+':true']?.permission,
@@ -2295,7 +2308,7 @@ export function createAccountConversation({ root, request, onOpenSpace, onSpaces
         (run.conversation_id&&run.conversation_id!==conversationID))continue;
       if(!last||(run.updated_at||'')>=(last.updated_at||''))last=run;
     }
-    const status=!cursor&&contextStatus(last);
+    const status=!cursor&&contextStatus(last,translateUI);
     el.hidden=!status;
     if(!status||el.dataset.agent!==agentID)el.open=false;
     el.dataset.agent=agentID;
@@ -2798,7 +2811,7 @@ export function createAccountConversation({ root, request, onOpenSpace, onSpaces
       const body=messageOnly ? {...message,conversation_id:frozen.conversationID}
         : {...message,...(retainedComposer.reply?{reply_to_message_id:retainedComposer.reply.messageID}:{}),...(retainedComposer.reply?.spaceID?{reply_space_id:retainedComposer.reply.spaceID}:{}),...(retainedComposer.reply?.cardHandoff?{card_handoff:true}:{}),sources:copy(retainedComposer.references),...(frozen.conversationID&&!frozen.activateSettings?{conversation_id:frozen.conversationID,...(frozen.revision?{context_revision:frozen.revision}:{})}:{card_context:frozen.cardContext,...(frozen.revision?{context_revision:frozen.revision}:{})}),agent_id:recipient,request_ai:ask&&(hasText||retainedComposer.references.some(source=>source.purpose!=='attachment')),allow_reaction:ask&&hasText,analyze_images:frozen.vision&&hasText,...(frozen.imageTools&&ask&&hasText?{image_tools:true}:{}),...(frozen.cardTextLayers&&ask&&hasText?{include_card_text_layers:true}:{}),...((retainedComposer.noteResearch===true||retainedComposer.noteEditTarget)&&notesResponder&&ask&&hasText?{note_research:true}:{}),...(retainedComposer.noteEditTarget?{note_edit_target:retainedComposer.noteEditTarget}:{})};
       if(body.request_ai&&retainedComposer.prepared.writingDraft?.trim()){
-        if(retainedComposer.prepared.writingDraftInMessage)body.text=outgoingQuestion(retainedComposer);
+        if(retainedComposer.prepared.writingDraftInMessage)body.text=outgoingQuestion(retainedComposer,presentation(getIdentity()).lang);
         else body.writing_draft=retainedComposer.prepared.writingDraft;
       }
       if(body.note_research&&retainedComposer.noteResearchScope&&!retainedComposer.noteEditTarget)
@@ -2847,7 +2860,9 @@ export function createAccountConversation({ root, request, onOpenSpace, onSpaces
   }
   function updateAgentIdentity(){
     updateContextUsage();
-    const title=shared()||!target?.title?'With '+agentName:target.title;
+    const defaultTitle=translateUI('chat.withAgent',{name:agentName});
+    const neutral=shared()||!target?.title||['daily','primary'].includes(target?.kind)||target?.title==='With '+agentName;
+    const title=neutral?defaultTitle:target.title;
     ui.title.textContent=source==='macos'&&ui.responderPicker&&shared()?translateUI('nav.conversation'):title;
     if(target?.writing&&ui.discussionLabel)ui.discussionLabel.textContent=translateUI('notes.main');
     ui.avatar.removeAttribute('data-draft-start');
@@ -3219,8 +3234,7 @@ export function createAccountConversation({ root, request, onOpenSpace, onSpaces
     composer.noteResearch = true;
     delete composer.noteResearchScope;
     composer.prepared = null;
-    composer.text = /\p{Script=Han}/u.test(source.quote)
-      ? '根据刚找到的信息，帮我起草这条笔记的更新文字。' : 'Draft updated wording for this note based on what we just found.';
+    composer.text = presentation(getIdentity()).t('notes.draftUpdate');
     ui.input.value = composer.text; resizeInput(); renderContexts();
     await saveDraft();
   }

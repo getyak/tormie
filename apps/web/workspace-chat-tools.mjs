@@ -29,16 +29,16 @@ function resultSources(value) {
 }
 
 const noteTools = {
-  tormie_notes_search: ['search notes', 'Searched notes', 'search', 'Searching notes'],
-  tormie_notes_read: ['read notes', 'Read notes', 'book', 'Reading notes'],
-  tormie_notes_list: ['browse notes', 'Browsed notes', 'records', 'Browsing notes'],
-  tormie_notes_on_date: ['find notes by date', 'Looked up notes by date', 'search', 'Looking up notes by date'],
-  tormie_notes_words: ['count word mentions', 'Counted word mentions', 'hash', 'Counting word mentions'],
-  tormie_notes_word_cards: ['find notes by word', 'Found notes by word', 'search', 'Finding notes by word'],
-  tormie_notes_word_links: ['find notes with shared words', 'Checked shared words', 'link', 'Checking shared words'],
-  tormie_notes_stats: ['count notes', 'Counted notes', 'hash', 'Counting notes'],
-  tormie_notes_related: ['find related notes', 'Looked up related notes', 'link', 'Finding related notes'],
-  tormie_context_build: ['gather note context', 'Gathered note context', 'book', 'Gathering note context']
+  tormie_notes_search: ['chat.toolSearchNotes', 'chat.toolSearchedNotes', 'search', 'chat.toolSearchingNotes'],
+  tormie_notes_read: ['chat.toolReadNotes', 'chat.toolReadNotesDone', 'book', 'chat.toolReadingNotes'],
+  tormie_notes_list: ['chat.toolBrowseNotes', 'chat.toolBrowsedNotes', 'records', 'chat.toolBrowsingNotes'],
+  tormie_notes_on_date: ['chat.toolNotesByDate', 'chat.toolLookedUpNotesByDate', 'search', 'chat.toolLookingUpNotesByDate'],
+  tormie_notes_words: ['chat.toolWordMentions', 'chat.toolCountedWordMentions', 'hash', 'chat.toolCountingWordMentions'],
+  tormie_notes_word_cards: ['chat.toolNotesByWord', 'chat.toolFoundNotesByWord', 'search', 'chat.toolFindingNotesByWord'],
+  tormie_notes_word_links: ['chat.toolSharedWords', 'chat.toolCheckedSharedWords', 'link', 'chat.toolCheckingSharedWords'],
+  tormie_notes_stats: ['chat.toolCountNotes', 'chat.toolCountedNotes', 'hash', 'chat.toolCountingNotes'],
+  tormie_notes_related: ['chat.toolRelatedNotes', 'chat.toolLookedUpRelatedNotes', 'link', 'chat.toolFindingRelatedNotes'],
+  tormie_context_build: ['chat.toolGatherContext', 'chat.toolGatheredContext', 'book', 'chat.toolGatheringContext']
 };
 
 function externalAction(tool) {
@@ -49,35 +49,36 @@ function externalAction(tool) {
   return (verb === 'add' ? 'add to' : verb) + ' ' + subject;
 }
 
-function describeTool(item) {
+function describeTool(item, t = translator('en')) {
   const result = item.result?.structuredContent?.data ?? item.result?.structuredContent ?? item.result;
   const failed = item.status === 'failed' || (item.status === 'complete' && Boolean(item.error || item.result?.isError || result?.error));
   const complete = item.status === 'complete' && !failed;
   const active = ['waiting_for_agent', 'approved', 'running', 'dispatching'].includes(item.status);
   const pending = ['pending', 'awaiting_approval'].includes(item.status);
   const notes = item.connection_id === 'tormie_cards' && Object.hasOwn(noteTools, item.tool);
+  const localize = values => values.map((value, index) => index === 2 ? value : t(value));
   const [action, past, symbol, present] = imageRead(item)
-    ? ['inspect images', 'Inspected images', 'image', 'Inspecting images']
-    : notes ? noteTools[item.tool]
-    : item.tool === 'gmail_send_message' ? ['review email', 'Sent email', 'file', 'Sending email']
+    ? localize(['chat.toolInspectImages', 'chat.toolInspectedImages', 'image', 'chat.toolInspectingImages'])
+    : notes ? localize(noteTools[item.tool])
+    : item.tool === 'gmail_send_message' ? localize(['chat.toolReviewEmail', 'chat.toolSentEmail', 'file', 'chat.toolSendingEmail'])
     : [externalAction(item.tool), null, complete ? 'check' : 'link'];
-  const actionTitle = action.charAt(0).toUpperCase() + action.slice(1);
-  const title = complete && !past && item.service ? 'Used ' + item.service
-    : item.status === 'waiting_for_agent' ? 'Waiting for agent…'
-    : item.waiting_for_mac ? 'Approved · Waiting for Mac'
-    : item.status === 'approved' ? 'Waiting for ' + (item.service || 'service') + '…'
+  const actionTitle = /^[a-z]/.test(action) ? action.charAt(0).toUpperCase() + action.slice(1) : action;
+  const title = complete && !past && item.service ? t('chat.usedService', { service: item.service })
+    : item.status === 'waiting_for_agent' ? t('chat.waitingForAgent')
+    : item.waiting_for_mac ? t('chat.waitingForMac')
+    : item.status === 'approved' ? t('chat.waitingForService', { service: item.service || t('chat.serviceGeneric') })
     : active ? (present || actionTitle) + '…'
-    : failed && notes ? 'Couldn’t ' + action : complete && past ? past : actionTitle;
+    : failed && notes ? t('chat.toolFailedAction', { action }) : complete && past ? past : actionTitle;
   const state = pending ? 'approval' : failed ? 'error' : complete ? 'complete' : active ? 'active' : item.status;
   const matches = item.connection_id === 'tormie_cards' && ['tormie_notes_search','tormie_notes_list'].includes(item.tool) && Array.isArray(result?.items)
     ? result.items.length : null;
-  const labels = { approval: item.service, error: notes ? '' : 'Failed', complete: '',
+  const labels = { approval: item.service, error: notes ? '' : t('chat.toolFailed'), complete: '',
     active: present || item.status === 'approved' ? '' : item.service,
-    cancelled: 'Cancelled', denied: 'Declined', uncertain: 'Outcome unconfirmed' };
+    cancelled: t('chat.toolCancelled'), denied: t('chat.toolDeclined'), uncertain: t('chat.toolUncertain') };
   const partialResults = result?.next_cursor || result?.truncated || result?.coverage?.exhaustive === false;
   const caption = complete && matches !== null
-    ? partialResults || item.tool==='tormie_notes_list' ? matches + ' returned' : matches === 1 ? '1 match' : matches + ' matches'
-    : labels[state] ?? 'Status unavailable';
+    ? partialResults || item.tool==='tormie_notes_list' ? t('chat.returnedCount', { n: matches }) : matches === 1 ? t('chat.oneMatch') : t('chat.matchCount', { n: matches })
+    : labels[state] ?? t('chat.statusUnavailable');
   const query = notes && item.tool === 'tormie_notes_search' ? item.arguments?.query
     : complete && !past && item.service ? actionTitle : null;
   return { title, caption, state, notes, hint: typeof query === 'string' ? query : '',
@@ -86,10 +87,10 @@ function describeTool(item) {
 
 // Group neighbours within one reply. A review, receipt or unresolved outcome
 // always breaks the group and keeps its own controls in chronological order.
-function activityGroups(items) {
+function activityGroups(items, t = translator('en')) {
   const groups = [];
   for (const item of items) {
-    const step = describeTool(item);
+    const step = describeTool(item, t);
     const compact = !editableReview(item) && ['active', 'complete'].includes(step.state);
     if (!compact || !groups.at(-1)?.compact) groups.push({ compact, steps: [] });
     groups.at(-1).steps.push({ item, step });
@@ -130,17 +131,18 @@ function groupSummary(steps, run, t) {
   // Keep the same line while the model reads the results, before the first words.
   const reviewing = run.status === 'running' && !run.partial_text &&
     steps.at(-1).item === run.tool_requests.at(-1) && steps.every(({ step }) => step.state === 'complete');
-  if (reviewing) return { state: 'active', title: 'Reviewing results…', symbol: 'book',
-    caption: steps.length > 1 ? steps.length + ' steps' : '' };
+  if (reviewing) return { state: 'active', title: (t||translator('en'))('chat.reviewingResults'), symbol: 'book',
+    caption: steps.length > 1 ? (t||translator('en'))('chat.stepCount',{n:steps.length}) : '' };
   if (steps.length === 1) return steps[0].step;
   const active = steps.findLast(({ step }) => step.state === 'active');
   const notes = steps.every(({ step }) => step.notes);
   const service = steps.every(({ item }) => item.service === steps[0].item.service) && steps[0].item.service;
   const searchedAndRead = notes && steps.some(({item}) => item.tool === 'tormie_notes_search') &&
     steps.some(({item}) => item.tool === 'tormie_notes_read');
-  const title = active?.step.title || (searchedAndRead ? 'Searched and read notes' : notes ? 'Checked notes' : service || 'Activity');
+  const fallback = t || translator('en');
+  const title = active?.step.title || (searchedAndRead ? fallback('chat.searchedNotes') : notes ? fallback('chat.checkedNotes') : service || fallback('chat.activity'));
   const symbol = active?.step.symbol || (notes ? 'book' : 'check');
-  return { title, symbol, state: active ? 'active' : 'complete', caption: steps.length + ' steps' };
+  return { title, symbol, state: active ? 'active' : 'complete', caption: fallback('chat.stepCount',{n:steps.length}) };
 }
 
 function traceHeading({ symbol, title, caption, hint }) {
@@ -226,7 +228,7 @@ export function createChatTools({ root, translate, request, isCurrent, onRun = (
   const noteActivity = root.ownerDocument.createElement('details');
   noteActivity.className = 'chat-note-activity';
   const noteSummary = root.ownerDocument.createElement('summary');
-  noteSummary.textContent = 'Note activity';
+  noteSummary.textContent = t('chat.work');
   noteActivity.append(noteSummary);
   const runs = new Map(), sections = new Map(), keys = new Map(), busy = new Set(), errors = new Map(), decisions = new Map();
   const reviews = new Map(), submittedNotes = new Map(), confirmedNotes = new Map();
@@ -346,8 +348,8 @@ export function createChatTools({ root, translate, request, isCurrent, onRun = (
       }
       const section = sectionFor(run);
       const groups = new Map([...section.querySelectorAll('[data-tool-group]')].map(node => [node.dataset.toolGroup, node]));
-      for (const { steps } of activityGroups(items)) {
-        const summary = groupSummary(steps, run, translate);
+      for (const { steps } of activityGroups(items, t)) {
+        const summary = groupSummary(steps, run, t);
         if (steps.length === 1 && !summary.research && !summary.reflection) {
           yield { item: steps[0].item, step: summary, container: section };
           continue;
@@ -460,7 +462,7 @@ export function createChatTools({ root, translate, request, isCurrent, onRun = (
       }).join('')}</div>`:'';
       const error = (item.error ? `<p class="inline-error">${esc(typeof item.error === 'string' ? item.error : item.error.message || 'The service could not confirm this tool result.')}</p>` : '') +
         (errors.has(id) ? `<p class="inline-error" role="alert">${esc(errors.get(id))}</p>` : '');
-      const markup = web ? webApproval(item,web,t,actions,error,raw,run.agent_name) : useTrace ? toolTrace(item, { pending, step: step || describeTool(item), argumentsMarkup, actions, sources: sourceMarkup, error }) :
+      const markup = web ? webApproval(item,web,t,actions,error,raw,run.agent_name) : useTrace ? toolTrace(item, { pending, step: step || describeTool(item, t), argumentsMarkup, actions, sources: sourceMarkup, error }) :
         `<p class="chat-tool-eyebrow">Connected service · ${esc(item.service)}</p><h3>${esc(mail?'Review email':item.tool)}</h3><p class="chat-tool-state" role="status">${esc(item.waiting_for_mac?'Approved · Waiting for Mac':labels[item.status] || 'Status unavailable')}</p>${argumentsMarkup}${actions}${resultMarkup}${sourceMarkup}${error}`;
       if (card._markup === markup && card._reviewDigest === item.review_digest) continue;
       changed = true;
@@ -522,6 +524,7 @@ export function createChatTools({ root, translate, request, isCurrent, onRun = (
   return {
     decide,
     update(run) { if (run?.id) { accept(run); return render(); } },
+    refresh() { noteSummary.textContent = t('chat.work'); return render(); },
     replace(values) {const keep=new Set();for (const run of values || []) if (run.id){keep.add(run.id);accept(run);}for(const id of runs.keys())if(!keep.has(id))runs.delete(id);render(true);},
     activeHeading(id) {
       const section=sections.get(id);
@@ -531,9 +534,9 @@ export function createChatTools({ root, translate, request, isCurrent, onRun = (
     progressLabel(id) {
       const section = sections.get(id);
       if (!inlineActivity || !section?.isConnected) return '';
-      if (section.querySelector('[data-state="approval"], [data-note-review]')) return 'Approval needed';
+      if (section.querySelector('[data-state="approval"], [data-note-review]')) return t('chat.approvalNeeded');
       return section.querySelector('[data-state="active"] > summary .chat-trace-title')?.textContent ||
-        (runs.get(id)?.partial_text ? 'Replying…' : '');
+        (runs.get(id)?.partial_text ? t('chat.phaseReplying') : '');
     },
     activity() { return [...sections].map(([id, row]) => ({ run: runs.get(id), row })); },
     dispose() {

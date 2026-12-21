@@ -104,7 +104,12 @@ const wikidataAreaTypes = new Set(['Q515', 'Q3957', 'Q532', 'Q486972', 'Q6256', 
 const nonPlaceTypes = new Set(['Q4167410', 'Q13406463', 'Q4167836']);
 const coordinateGlobe = /^https?:\/\/www\.wikidata\.org\/entity\/Q2$/u;
 const wikiEntity = /^Q[1-9][0-9]{0,14}$/u;
-const wikiLanguage = language => language === 'zh' ? 'zh-hans' : language || 'en';
+const wikiLanguage = language => {
+  if (!language) return 'en';
+  if (language === 'zh' || language === 'zh-Hans' || language === 'zh-hans') return 'zh-hans';
+  if (language === 'zh-Hant' || language === 'zh-hant') return 'zh-hant';
+  return language;
+};
 const sourceProperties = [['P402', 'R'], ['P10689', 'W'], ['P11693', 'N']];
 
 function claims(entity, property) {
