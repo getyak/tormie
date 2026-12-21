@@ -14,6 +14,7 @@ import {RecordTrash} from './record-trash.mjs';
 import {SessionDevices} from './session-devices.mjs';
 import {projectCitationSources} from './citation-sources.mjs';
 import {recordTextLayer} from './record-text.mjs';
+import { derivedRecordBody } from '../apps/web/record-text-layer.mjs';
 import {completedNoteEdit} from './note-edit-proposal.mjs';
 import {admittedRunContextRevision} from './conversation-context-schema.mjs';
 
@@ -30,8 +31,7 @@ const orderedJSON = value => Array.isArray(value) ? value.map(orderedJSON)
 const parsed = value => JSON.parse(value);
 const now = () => new Date().toISOString();
 const contentSnapshot = record => { const { voice_processing, ...content } = record; return content; };
-const hasDerivedBody = record => record.meta?.text_layer === 'derived_transcript'
-  || (!record.meta?.text_layer && record.meta?.source === 'ios' && record.meta?.transcript?.derived === true);
+const hasDerivedBody = record => derivedRecordBody(record);
 function matchesSourceRange(text, quote, range) {
   if (!Array.isArray(range) || range.length !== 2 || !range.every(Number.isSafeInteger)) return false;
   const [start, end] = range;
@@ -750,6 +750,13 @@ export class Store {
       delete meta.text_restoration;
       delete meta.note_edit;
     }
+    // Pin a legacy caption before an edit can erase the only distinction
+    // between the written words and a separately attached transcript.
+    if (!meta.text_layer && meta.source === 'ios' && record.kind === 'audio' &&
+        meta.transcript?.derived === true && !bodyDerived &&
+        (Object.hasOwn(input, 'text') || Object.hasOwn(input, 'transcript_text'))) {
+      meta.text_layer = 'original_text';
+    }
     if (textRestoration) meta.text_restoration = textRestoration;
     if (noteEdit) meta.note_edit = noteEdit;
     if (removesImages && input.remove_image_asset_ids.includes(meta.viewing_copy?.source_asset_id)
@@ -806,6 +813,8 @@ export class Store {
         value.text = meta.transcript.text;
         meta.text_layer = 'derived_transcript';
         meta.text_sha256 = sha(value.text);
+      } else {
+        meta.text_layer = 'original_text';
       }
     }
     if (reviewedVoice) {
@@ -881,6 +890,7 @@ export class Store {
     if (record.meta.transcript?.edited || String(record.meta.transcript?.provider || '').endsWith('-edited'))
       fail(409, 'edited_transcript', 'Keep your correction. Request a separate transcription for review.');
     if (record.kind !== 'audio' || !record.assets?.length) fail(422, 'voice_required', 'Choose an original audio recording.');
+    // The direct endpoint replaces the body. Legacy inference alone cannot authorize that write.
     if (record.text && record.meta.text_layer !== 'derived_transcript') fail(409, 'original_caption', 'Keep the original written caption. Transcription cannot replace it.');
     return record;
   }
@@ -921,7 +931,7 @@ export class Store {
     const row = this.db.prepare('SELECT snapshot,hash FROM revisions WHERE user_id=? AND record_id=? AND version=?').get(user, record.id, version);
     if (!row) fail(409, 'source_version_missing', 'The cited source version is unavailable.');
     const original = parsed(row.snapshot);
-    const bodyDerived = original.meta?.text_layer === 'derived_transcript' || (original.meta?.source === 'ios' && original.kind === 'audio' && original.meta?.transcript?.derived && !original.meta?.text_layer);
+    const bodyDerived = derivedRecordBody(original);
     const derived = bodyDerived || source.coordinate === 'derived_transcript';
     const sourceText = derived && !bodyDerived ? original.meta?.transcript?.text : original.text;
     const quote = source.quote ?? sourceText;

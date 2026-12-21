@@ -1,4 +1,5 @@
 import { noteMarkdown } from './markdown.mjs';
+import { derivedRecordBody } from './record-text-layer.mjs';
 import { createMacWorkspaceHost } from './shared-workspace-host.mjs';
 const $=id=>document.getElementById(id),params=new URLSearchParams(location.search);
 const recordID=params.get('record'),version=Number(params.get('version')),workspaceKey=params.get('workspace'),generation=Number(params.get('epoch')),native=params.get('native')==='1';
@@ -26,7 +27,7 @@ try{
  const status=await fetch('/api/account/status',{credentials:'same-origin'}).then(response=>response.json());account=status.account;if(!current()){await retire();}else{
   const result=await api('records/'+recordID+'/card?version='+version);record=result.record;
   if(record.id!==recordID||record.version!==version)throw new Error('This exact saved version is unavailable.');
-  const meta=record.meta||{},derived=meta.text_layer==='derived_transcript'||record.derivedTranscript===true||(meta.text_layer==null&&meta.source==='ios'&&record.kind==='audio'&&meta.transcript?.derived===true);
+  const derived=derivedRecordBody(record);
   $('provenance').textContent=(derived?'Derived transcript':'Original note')+' · Version '+version+(record.synthetic?' · Synthetic example':'');$('original').setAttribute('aria-label',derived?'Derived transcript':'Original note');$('original').innerHTML=noteMarkdown(record.text);$('notice').textContent=result.latestVersion>version?'A newer version exists. This window keeps version '+version+'.':'';
   for(const asset of record.assets||[]){
    if(!/^[a-f\d-]{36}$/i.test(asset.id||''))continue;

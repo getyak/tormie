@@ -1,7 +1,7 @@
 import { setImmediate as yieldToService } from 'node:timers/promises';
 import { Fault, fail } from './store.mjs';
 import { recordTextLayer } from './record-text.mjs';
-import { citationKey } from '../apps/web/card-citations.mjs';
+import { citationKey } from '../apps/web/card-citation-core.mjs';
 import { foldCardText, noteFilterTerms } from '../apps/web/note-filter-terms.mjs';
 import { hasSpellingMatch } from './card-search.mjs';
 

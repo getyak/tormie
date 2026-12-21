@@ -487,3 +487,18 @@ test('real Account settings opens the shared Connections and Skills destination 
  assert.equal(await page.evaluate(()=>identity.userId),user.id);
  assert.ok(await page.evaluate(()=>calls.some(call=>call.path==='/capability-library')&&calls.some(call=>call.path==='/workspace-setup')));
 });
+
+test('legacy speech inference alone never enables a body-replacing transcription request', async t => {
+ const {page} = await fixture(t);
+ await page.evaluate(async () => {
+   for (const record of versions) record.meta = { source: 'ios', transcript: { derived: true, text: record.text } };
+   window.recordCapabilities = { voice_jobs: false };
+   records.dispose(); makeRecords(); await records.open({ record: { id } });
+ });
+ assert.equal(await page.locator('[data-transcribe]:enabled').count(), 0);
+ await page.evaluate(async () => {
+   window.recordCapabilities = { voice_jobs: true };
+   records.dispose(); makeRecords(); await records.open({ record: { id } });
+ });
+ assert.equal(await page.locator('[data-transcribe]:enabled').count(), 1);
+});

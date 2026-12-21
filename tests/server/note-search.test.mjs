@@ -1,0 +1,89 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { Store } from '../../server/store.mjs';
+import { recordTextLayer } from '../../server/record-text.mjs';
+
+const raw = '去 北 京 看 展 览。';
+
+function fixture(t) {
+  const directory = mkdtempSync(join(tmpdir(), 'note-search-'));
+  const store = new Store(directory);
+  const user = store.createUser('note-search@example.invalid', 'synthetic-password').id;
+  t.after(() => { store.close(); rmSync(directory, { recursive: true, force: true }); });
+  return { directory, store, user };
+}
+
+const ids = (store, user, q, options = {}) =>
+  store.listRecords(user, { q, match: 'keywords', ...options }).records.map(record => record.id);
+
+test('keyword search follows displayed automatic speech while preserving literal originals', t => {
+  const { store, user } = fixture(t);
+  const derived = store.createRecord(user, {
+    text: raw, kind: 'audio',
+    meta: { source: 'web', text_layer: 'derived_transcript', transcript: { derived: true, provider: 'doubao', text: raw } },
+  }, 'derived');
+  const edited = store.createRecord(user, {
+    text: raw, kind: 'audio',
+    meta: { source: 'web', text_layer: 'derived_transcript', transcript: { derived: true, provider: 'user-edited', edited: true, text: raw } },
+  }, 'edited');
+  const corrected = store.createRecord(user, {
+    text: '去北京看展览。', kind: 'audio',
+    meta: { source: 'web', text_layer: 'derived_transcript', transcript: { derived: true, provider: 'user-edited', edited: true, text: '去北京看展览。' } },
+  }, 'corrected');
+  const attached = store.createRecord(user, {
+    text: '手写原文 保留 空格', kind: 'audio',
+    meta: { source: 'web', text_layer: 'original_text', transcript: { derived: true, provider: 'doubao', text: '这里 有 一段， 里面有 New York 和 42 个例子。' } },
+  }, 'attached');
+
+  assert.equal(derived.meta.transcript.text, raw);
+  assert.deepEqual(ids(store, user, '北京').sort(), [corrected.id, derived.id].sort());
+  assert.deepEqual(ids(store, user, '北 京').sort(), [corrected.id, derived.id, edited.id].sort());
+  assert.deepEqual(ids(store, user, '北').sort(), [corrected.id, derived.id, edited.id].sort());
+  assert.deepEqual(ids(store, user, '北京', { search_order: 'exact_first' }).sort(), [corrected.id, derived.id].sort());
+  assert.deepEqual(ids(store, user, '这里有一'), [attached.id]);
+  assert.deepEqual(ids(store, user, '一段'), [attached.id]);
+  assert.deepEqual(ids(store, user, 'New York'), [attached.id]);
+  assert.equal(ids(store, user, '保留空格').length, 0);
+  assert.deepEqual(ids(store, user, '北京', { match: 'literal' }), [corrected.id]);
+  assert.deepEqual(ids(store, user, '北 京', { match: 'literal' }).sort(), [derived.id, edited.id].sort());
+  assert.equal(ids(store, user, '北京').includes(edited.id), false);
+  assert.equal(ids(store, user, '北京').includes(attached.id), false);
+
+  const saved = store.getRecord(user, derived.id).record;
+  assert.equal(saved.text, raw);
+  assert.equal(saved.meta.transcript.text, raw);
+  assert.deepEqual(recordTextLayer(saved, 'derived_transcript'), { text: raw, coordinate: 'derived_transcript' });
+  assert.equal(store.getRecordVersion(user, derived.id, 1).record.text, raw);
+});
+
+test('existing indexed rows are rebuilt once for displayed speech search', t => {
+  const directory = mkdtempSync(join(tmpdir(), 'note-search-'));
+  const store = new Store(directory);
+  const user = store.createUser('note-search-migrate@example.invalid', 'synthetic-password').id;
+  let reopened;
+  t.after(() => { reopened?.close(); rmSync(directory, { recursive: true, force: true }); });
+  const derived = store.createRecord(user, {
+    text: raw, kind: 'audio',
+    meta: { source: 'web', text_layer: 'derived_transcript', transcript: { derived: true, provider: 'doubao', text: raw } },
+  }, 'derive');
+  const edited = store.createRecord(user, {
+    text: raw, kind: 'audio',
+    meta: { source: 'web', text_layer: 'derived_transcript', transcript: { derived: true, provider: 'user-edited', edited: true, text: raw } },
+  }, 'edit');
+  // Simulate the previous release's raw-only FTS rows and missing migration mark.
+  store.db.prepare("DELETE FROM note_index_meta WHERE name='speech-search-v2'").run();
+  store.db.exec('DELETE FROM note_fulltext; DELETE FROM note_fulltext_pending;');
+  store.db.prepare('INSERT INTO note_fulltext(record_id,user_id,body,transcript,tags,han_pairs) VALUES(?,?,?,?,?,?)')
+    .run(derived.id, user, '去 北 京 看 展 览。', '去 北 京 看 展 览。', '', '');
+  store.close();
+
+  reopened = new Store(directory);
+  assert.equal(reopened.db.prepare('SELECT count(*) AS count FROM note_fulltext').get().count, 2);
+  assert.equal(reopened.db.prepare("SELECT count(*) AS count FROM note_index_meta WHERE name='speech-search-v2'").get().count, 1);
+  assert.deepEqual(ids(reopened, user, '北京'), [derived.id]);
+  assert.deepEqual(ids(reopened, user, '北 京').sort(), [derived.id, edited.id].sort());
+  assert.equal(reopened.getRecord(user, derived.id).record.text, raw);
+});

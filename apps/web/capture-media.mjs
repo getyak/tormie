@@ -672,14 +672,21 @@ export function createCaptureMedia({ request, getIdentity, onChange = () => {}, 
       session.words.dir = 'auto';
       session.words.tabIndex = 0;
       const words = session.words;
-      session.followWords = true;
+      let following = true, lastTop = 0;
+      const atEnd = () => words.scrollHeight - words.clientHeight - words.scrollTop < 16;
       words.onscroll = () => {
-        session.followWords = words.scrollHeight - words.clientHeight - words.scrollTop < 16;
+        following = atEnd();
+        lastTop = words.scrollTop;
+      };
+      session.followWords = () => {
+        // A caption or resize can arrive before the scroll event. Do not
+        // override an upward scroll, even if we were following the last word.
+        if (words.scrollTop < lastTop && !atEnd()) following = false;
+        if (following) words.scrollTop = words.scrollHeight;
+        lastTop = words.scrollTop;
       };
       if (noteWriter) {
-        session.wordObserver = new ResizeObserver(() => {
-          if (session.followWords) words.scrollTop = words.scrollHeight;
-        });
+        session.wordObserver = new ResizeObserver(session.followWords);
         session.wordObserver.observe(words);
       }
       session.notice = element('span', '', { className: 'capture-speech-notice' });
@@ -710,7 +717,7 @@ export function createCaptureMedia({ request, getIdentity, onChange = () => {}, 
           {duration: 195, easing: 'cubic-bezier(.22,.85,.35,1.08)'});
       }
     }
-    if (session.followWords) words.scrollTop = words.scrollHeight;
+    session.followWords();
   }
   function savesNote(session) {
     return !!session && recordAction === 'voice' && !session.held && !session.device &&

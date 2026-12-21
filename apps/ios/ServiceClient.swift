@@ -215,6 +215,17 @@ struct ServiceAsset: Codable, Equatable, Identifiable, Sendable {
     case userID = "userId"
   }
 }
+extension RecordMetadata {
+  // Mirror recordBodyLayer in record-text-layer.mjs. Compare bytes so that
+  // canonically equivalent spellings cannot silently merge distinct inputs.
+  func bodyIsDerived(kind: String?, text: String) -> Bool {
+    if let textLayer, !textLayer.isEmpty { return textLayer == "derived_transcript" }
+    guard kind == "audio", source == "ios", transcript?.derived == true else { return false }
+    if let words = transcript?.text, !text.isEmpty { return words.utf8.elementsEqual(text.utf8) }
+    return true
+  }
+}
+
 struct ServiceRecord: Codable, Equatable, Identifiable, Sendable {
   var id: String
   var text: String
@@ -232,8 +243,7 @@ struct ServiceRecord: Codable, Equatable, Identifiable, Sendable {
     return text
   }
   var bodyIsDerivedTranscript: Bool {
-    if let layer = meta?.textLayer { return layer == "derived_transcript" }
-    return meta?.source == "ios" && meta?.transcript?.derived == true
+    meta?.bodyIsDerived(kind: kind, text: text) == true
   }
   var reference: SourceReference { SourceReference(recordID: id, version: version, quote: text) }
   var noteEditSource: SourceReference? {
@@ -441,11 +451,11 @@ struct RecordVersion: Decodable, Identifiable, Sendable {
   var createdAt: String?
   var assets: [ServiceAsset]? = nil
   var meta: RecordMetadata? = nil
+  var kind: String? = nil
   var id: Int { version }
   func text(for source: SourceReference) -> String {
     guard version == source.version else { return source.quote }
-    let bodyIsTranscript = meta?.textLayer.map { $0 == "derived_transcript" }
-      ?? (meta?.source == "ios" && meta?.transcript?.derived == true)
+    let bodyIsTranscript = meta?.bodyIsDerived(kind: kind ?? source.kind, text: text) == true
     switch source.coordinate {
     case "derived_transcript": return bodyIsTranscript ? text : (meta?.transcript?.text ?? source.quote)
     case "original_text": return bodyIsTranscript ? source.quote : text
@@ -1250,8 +1260,7 @@ struct ServiceClient: Sendable {
     guard response.record.id == source.recordID,
       let exact = response.versions?.first(where: { $0.version == source.version })
     else { throw WorkspaceError.invalidResponse }
-    let derivedBody = exact.meta?.textLayer == "derived_transcript"
-      || (exact.meta?.textLayer == nil && exact.meta?.source == "ios" && response.record.kind == "audio" && exact.meta?.transcript?.derived == true)
+    let derivedBody = exact.meta?.bodyIsDerived(kind: exact.kind ?? response.record.kind, text: exact.text) == true
     let words: String
     switch source.coordinate {
     case "original_text" where !derivedBody:

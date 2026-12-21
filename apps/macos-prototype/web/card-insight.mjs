@@ -1,8 +1,10 @@
+const { recordBodyLayer } = await import(typeof window === 'undefined' ? '../../web/record-text-layer.mjs' : '/record-text-layer.mjs');
+
 function layer(record) {
   if (['original_text','derived_transcript'].includes(record.sourceLayer)) return record.sourceLayer;
-  const meta = record.meta || {}, declared = meta.text_layer || meta.textLayer;
-  const legacyTranscript = !declared && record.kind === 'audio' && meta.source === 'ios' && meta.transcript?.derived === true;
-  return record.derivedTranscript === true || declared === 'derived_transcript' || legacyTranscript ? 'derived_transcript' : 'original_text';
+  const meta = record.meta || {};
+  return recordBodyLayer(meta.text_layer === undefined && meta.textLayer !== undefined
+    ? { ...record, meta: { ...meta, text_layer: meta.textLayer } } : record);
 }
 
 // Opening a note is navigation. Only a later human Send may admit a run.

@@ -1,4 +1,4 @@
-import {spokenParagraphs} from './record-text-layer.mjs';
+import {derivedRecordBody,spokenParagraphs} from './record-text-layer.mjs';
 // Shared Web/WebKit voice controls. Rendering never decodes or downloads originals.
 const esc=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const clamp=(value,min,max)=>Math.min(max,Math.max(min,value));
@@ -8,7 +8,7 @@ let activeAudio=null;
 export function pauseVoicePlayback(){activeAudio?.pause();}
 const audioAssets=record=>[...new Map((record.assets||[]).filter(asset=>asset&&typeof asset==='object'&&/^(audio|video)\//.test(String(asset.mime_type||asset.mimeType||''))).map(asset=>[asset.id,asset])).values()];
 export function voiceRecordMarkup(record,{matchLocalOriginals=false}={}){
- const transcript=record.meta?.text_layer!=='derived_transcript'&&!record.derivedTranscript&&typeof record.meta?.transcript?.text==='string'?record.meta.transcript.text:'';
+ const transcript=!derivedRecordBody(record)&&typeof record.meta?.transcript?.text==='string'?record.meta.transcript.text:'';
  const slots=new Map();
  for(const asset of audioAssets(record)){
   // The service deduplicates originals by hash and filename within the account.
@@ -254,14 +254,14 @@ export function createVoiceRecords({request,getIdentity,capabilities=()=>({}),lo
    let sourceLabel=entry.player.element.querySelector('.voice-source-label');if(!sourceLabel){sourceLabel=document.createElement('span');sourceLabel.className='voice-source-label voice-layer';entry.player.element.prepend(sourceLabel);}sourceLabel.hidden=audioAssets(record).length<2;sourceLabel.textContent=asset.filename||'Original recording';entry.player.element.setAttribute('role','group');entry.player.element.setAttribute('aria-label','Original recording: '+(asset.filename||'audio'));
    const job=record.voice_processing,label=actions.querySelector('span'),action=entry.action||actions.querySelector('button'),review=entry.review||actions.querySelector('pre');entry.action=action;entry.review=review;
    const jobSelected=!job?false:job.asset_ids?job.asset_ids.includes(asset.id):job.asset_id?job.asset_id===asset.id:audioAssets(record).length===1;
-   const hasTranscript=!!record.meta?.transcripts?.[asset.id]||record.meta?.transcript?.original_asset_id===asset.id||audioAssets(record).length===1&&(!!record.meta?.transcript||record.meta?.text_layer==='derived_transcript'||record.derivedTranscript);
+   const hasTranscript=!!record.meta?.transcripts?.[asset.id]||record.meta?.transcript?.original_asset_id===asset.id||audioAssets(record).length===1&&(!!record.meta?.transcript||derivedRecordBody(record));
    const reviewing=jobSelected&&job?.status==='needs_review'&&job.asset_ids?.length===1;
    const running=jobSelected&&job?.review_only&&['queued','processing'].includes(job.status);
    const sidebar=values.transcript_chat===true&&onTranscriptReview&&
     (hasTranscript||reviewing)&&!(jobSelected&&job?.status==='needs_review'&&!reviewing);
    const secondary=sidebar||jobSelected&&job?.status==='needs_review'||!['failed','queued','processing'].includes(job?.status)&&(hasTranscript||jobSelected&&job?.status==='complete');
    if(action.parentNode!==(secondary?optionActions:actions))(secondary?optionActions:actions).append(action);if(review.parentNode!==optionActions)optionActions.append(review);options.hidden=!secondary&&!record.meta?.transcript;label.textContent=(jobSelected?voiceStateLabel(job):['queued','processing'].includes(job?.status)?'Another original is being transcribed.':'')||entry.error||'';review.hidden=!jobSelected||job?.status!=='needs_review'||!job.result_text;review.textContent=jobSelected&&job?.status==='needs_review'?(job.asset_ids?.length>1?'Proposed transcript for selected originals\n':'')+(job.result_text||''):'';
-   action.textContent=jobSelected&&job?.status==='failed'?'Retry transcription':hasTranscript||jobSelected&&job?.status==='needs_review'?'Transcribe again':'Transcribe';action.disabled=entry.busy||['queued','processing'].includes(job?.status);action.hidden=['queued','processing'].includes(job?.status)||values.voice_jobs!==true&&asset.id!==audioAssets(record)[0]?.id||values.voice_jobs!==true&&(values.voice!==true||!!record.text&&record.meta?.text_layer!=='derived_transcript'&&!record.derivedTranscript);
+   action.textContent=jobSelected&&job?.status==='failed'?'Retry transcription':hasTranscript||jobSelected&&job?.status==='needs_review'?'Transcribe again':'Transcribe';action.disabled=entry.busy||['queued','processing'].includes(job?.status);action.hidden=['queued','processing'].includes(job?.status)||values.voice_jobs!==true&&asset.id!==audioAssets(record)[0]?.id||values.voice_jobs!==true&&(values.voice!==true||!!record.text&&!derivedRecordBody(record));
    if(sidebar){
     review.hidden=true;review.textContent='';
     if(reviewing||running){
@@ -286,7 +286,7 @@ export function createVoiceRecords({request,getIdentity,capabilities=()=>({}),lo
     await storage?.remove(storageKey);if(!current(bound))return;entry.key=null;entry.record=result.record;const index=records.findIndex(item=>item.id===saved.id);if(index>=0&&records[index].version<=result.record.version)records[index]=result.record;onRecord(result.record);
    }catch(error){if(current(bound)){entry.error=error.status===409?'Saved words changed. Inspect the latest version before transcribing.':'Transcription request did not finish. Retry uses the same request.';if(error.status===409)await storage?.remove(storageKey);onError(error);}}finally{if(current(bound)){entry.busy=false;sync(root,records);}}};
    let editAction=optionActions.querySelector('[data-edit-transcript]');
-   const attached=asset.id===audioAssets(record)[0]?.id&&values.voice_jobs===true&&record.meta?.text_layer!=='derived_transcript'&&!record.derivedTranscript&&typeof record.meta?.transcript?.text==='string';
+   const attached=asset.id===audioAssets(record)[0]?.id&&values.voice_jobs===true&&!derivedRecordBody(record)&&typeof record.meta?.transcript?.text==='string';
    if(attached&&!editAction){
     editAction=document.createElement('button');editAction.type='button';editAction.dataset.editTranscript='';editAction.textContent='Edit transcript';optionActions.append(editAction);
     editAction.onclick=()=>openTranscriptEditor(entry,actions,options,root,records,bound);

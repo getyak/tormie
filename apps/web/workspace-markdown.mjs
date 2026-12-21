@@ -1,6 +1,6 @@
 // The same pinned browser parser runs in Node acceptance and the local WebView.
 const { default: MarkdownIt } = await import(typeof window === 'undefined' ? 'markdown-it/browser' : '/vendor/markdown-it/dist/browser/markdown-it.esm.min.mjs');
-import { citationAttributes } from './card-citations.mjs';
+import { citationAttributes } from './card-citation-core.mjs';
 function parser(breaks, linkify = false) {
   const md = new MarkdownIt({ html: false, breaks, linkify, typographer: false });
   const validate = md.validateLink;

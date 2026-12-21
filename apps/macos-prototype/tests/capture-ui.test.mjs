@@ -233,7 +233,7 @@ test('unavailable recipients retain draft and a separate mode is deliberate befo
 test('followup recipients use the current exact card revision and keep send failures',async()=>{
  const f=mentionSurface();f.app.state.records=[{id:'card',version:2,text:'Current text'}];f.app.state.threads=[{id:'tormie-thread',recordId:'card',recordVersion:1,agentId:'tormie'}];f.app.selectedRecord='card';f.app.renderedThread='tormie-thread';f.app.renderedGeneration=0;f.app.reply='@Pi Read this version';f.app.replyEnvelope={recipient_agent_ids:['pi-reading'],mentions:[{agent_id:'pi-reading',display:'Pi',range_utf16:[0,3]}],dispatch_mode:'single'};
  let payload,receipt;f.get('globalThis').dispatch=input=>{payload=input;throw new Error('Synthetic offline');};f.get('api=(path,input)=>dispatch(input)');
- await click(f,'send-reply');assert.equal(payload.record_version,1);assert.equal(payload.runtime_generation,0);assert.equal(payload.recipient_agent_ids[0],'pi-reading');assert.equal(f.app.reply,'@Pi Read this version');receipt=payload.receipt;
+ await click(f,'send-reply');assert.equal(payload.record_version,2);assert.equal(payload.runtime_generation,0);assert.equal(payload.recipient_agent_ids[0],'pi-reading');assert.equal(f.app.reply,'@Pi Read this version');receipt=payload.receipt;
  await click(f,'send-reply');assert.equal(payload.receipt,receipt);
 });
 test('tool results show exact sources and distinguish inferred groups and literal coverage',()=>{

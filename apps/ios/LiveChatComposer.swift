@@ -33,6 +33,7 @@ struct LiveMessageComposer: View {
   @State private var textSelection: TextSelection?
   @Namespace private var sourceZoom
   @FocusState private var focused: Bool
+  @State private var inputBarHeight: CGFloat = 48
   @State private var inputVoiceHeld = false
   private var canAttach: Bool { store.canAttachChatMedia }
   private var canSendMessageOnly: Bool { isActive && !busy && !chatVoice.active && store.canSendMessageOnly }
@@ -105,6 +106,7 @@ struct LiveMessageComposer: View {
       inputBar
         .padding(.horizontal, 3).padding(.vertical, 2)
         .background(chatInputSurface, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+        .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { inputBarHeight = $0 }
         .overlay(alignment: .bottom) {
           if chatVoice.active, !voice {
             VoiceRecordingModule(capture: chatVoice.capture, store: store, cancelArmed: chatVoice.cancelArmed,
@@ -112,7 +114,7 @@ struct LiveMessageComposer: View {
               maximumHeight: maximumVoiceHeight, progress: chatVoice.progress,
               finish: { chatVoice.finish(store) }, cancel: { chatVoice.interrupt(explicitCancel: true) },
               allowDeferredTranscription: true, finishing: chatVoice.finishing, destination: .chat)
-              .padding(.bottom, 56).transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
+              .padding(.bottom, max(56, inputBarHeight + 8)).transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
           }
         }
       if ProcessInfo.processInfo.environment["TORMIE_QA_RUN"] != nil {

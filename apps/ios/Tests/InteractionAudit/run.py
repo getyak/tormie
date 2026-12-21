@@ -231,6 +231,18 @@ def prepare(root, revision, phase, *, product04=False):
             text = text.replace('TapGesture(count: 2).onEnded { onEdit() }', 'TapGesture(count: 2).onEnded { QAMetrics.mark("double-tap"); onEdit() }')
             text = text.replace('exclusively(before: TapGesture(count: 1).onEnded {', 'exclusively(before: TapGesture(count: 1).onEnded {\n          QAMetrics.mark("single-tap");')
         if name == 'LiveWorkspace.swift':
+            # QA offline-recorder launches use the in-app VoiceCapture module.
+            # The generated QA bundle has no capture App Group, so the system
+            # recording coordinator would fail before the stand-in microphone.
+            text = text.replace(
+                '  private func openRecorder(destination: SystemRecordingDestination = .notes) {',
+                '''  private func openRecorder(destination: SystemRecordingDestination = .notes) {
+    if QAMetrics.offlineVoiceStandIn {
+      guard !voiceActive else { return }
+      voiceNotice = nil; voiceLocked = false
+      voiceStartTask = Task { await voiceCapture.start() }
+      return
+    }''', 1)
             text = text.replace('var readingWidth = false', 'var readingWidth = false\n  var qaBubbleSample = ""', 1)
             text = text.replace('ChatMessageSurface(fromUser: false, readingWidth: readingWidth) {', '''let qaBubbleSample = text == "SYNTHETIC quick reply." ? "short"
       : text.hasPrefix("SYNTHETIC architecture answer.") ? "reading" : ""
@@ -291,6 +303,18 @@ def prepare(root, revision, phase, *, product04=False):
                 'override func endTracking(_ touch: UITouch?, with event: UIEvent?) {\n    if accessibilityIdentifier == "chat-voice" || accessibilityIdentifier == "chat-input-voice" { QAMetrics.mark("chat-voice-touch", ["phase": "end", "view": String(ObjectIdentifier(self).hashValue)]) }')
             text = text.replace('private func send(_ next: VoicePressIntent.Action) {',
                 'private func send(_ next: VoicePressIntent.Action) {\n    if accessibilityIdentifier == "chat-voice" || accessibilityIdentifier == "chat-input-voice" { QAMetrics.mark("chat-voice-action", ["action": String(describing: next), "view": String(ObjectIdentifier(self).hashValue)]) }')
+        if name == 'LiveChatComposer.swift':
+            # The synthetic microphone belongs to ChatVoiceController. The
+            # system recorder requires an App Group absent from the QA bundle.
+            for entry, stand_in in [
+                ('case .voice: openRecorder()',
+                 'case .voice: if QAMetrics.chatVoiceStandIn { voice = true } else { openRecorder() }'),
+                ('tap: { focused = false; openRecorder() }',
+                 'tap: { focused = false; if QAMetrics.chatVoiceStandIn { chatVoice.handsFree(store) } else { openRecorder() } }'),
+            ]:
+                if text.count(entry) != 1:
+                    raise RuntimeError('Update the synthetic chat recorder entry point: ' + entry)
+                text = text.replace(entry, stand_in, 1)
         if name == 'VoiceCapture.swift':
             # Only the generated QA app substitutes permission and the audio engine.
             # Production attempt/owner guards, manifests, controller, UIKit tracking
@@ -307,6 +331,8 @@ def prepare(root, revision, phase, *, product04=False):
         if name == 'ChatComposerMedia.swift':
             text = text.replace('func prepare(localURL: URL?, durationHint: Double?) async {',
                 'func prepare(localURL: URL?, durationHint: Double?) async {\n    QAMetrics.mark("voice-player-prepare")')
+            text = text.replace('release(); error = "This recording couldn’t play. Tap Play to retry."',
+                'if let issue = player?.currentItem?.error ?? player?.error { let error = issue as NSError; QAMetrics.mark("voice-player-failure", ["domain": error.domain, "code": error.code]) }\n      release(); error = "This recording couldn’t play. Tap Play to retry."')
             text = text.replace('private func seekAndPlay(_ seconds: Double) {',
                 'private func seekAndPlay(_ seconds: Double) {\n    QAMetrics.mark("waveform-commit", ["seconds": seconds])')
             text = text.replace('if capture.savedURL == nil { voice.handsFree(store) }',

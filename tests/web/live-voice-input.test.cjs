@@ -481,7 +481,11 @@ test('Chinese dictation grows, respects scrollback, and saves once without showi
   await settle();
   const gap=()=>live.evaluate(el=>el.scrollHeight-el.clientHeight-el.scrollTop);
   assert.ok(await gap()<2);
-  await live.evaluate(el=>el.scrollTop=0);
+  // A new caption may arrive between scrolling back and the next scroll event.
+  await live.evaluate(el=>{
+    el.addEventListener('scroll',event=>event.stopImmediatePropagation(),{capture:true,once:true});
+    el.scrollTop=0;
+  });
   speech+='第二处。';
   await live.filter({hasText:'第二处'}).waitFor();
   assert.equal(await live.evaluate(el=>el.scrollTop),0);

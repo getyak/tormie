@@ -1,5 +1,6 @@
 // Deterministic analysis of one already-authorized snapshot. No storage or model calls.
 import { compileWords } from './word-matcher.mjs';
+import { derivedRecordBody } from '../../apps/web/record-text-layer.mjs';
 const segmenter = new Intl.Segmenter('zh', { granularity: 'word' });
 const stop = new Set(`the and or that this what from into were there some then have here they for
 not but can you your me my we he she it with to of on at
@@ -24,9 +25,9 @@ const fold = str => str.normalize('NFKC').toLowerCase();
 const bump = (map, key) => map.set(key, (map.get(key) || 0) + 1);
 const dayNumber = date => Date.parse(date) / 86400000;
 
-function layer({ text, meta, kind }) {
-  const derived = meta?.text_layer === 'derived_transcript' ||
-    (!meta?.text_layer && meta?.source === 'ios' && kind === 'audio' && meta?.transcript?.derived === true);
+function layer(record) {
+  const { text, meta } = record;
+  const derived = derivedRecordBody(record);
   if (text?.trim()) return { text, derived };
   const transcript = meta?.transcript;
   return { text: transcript?.derived === true ? transcript.text || '' : '', derived: true };
