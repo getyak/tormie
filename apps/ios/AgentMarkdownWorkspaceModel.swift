@@ -300,7 +300,7 @@ struct MarkdownArchive: Codable, Sendable, FileDocument {
     guard isCurrent(), !Task.isCancelled else { throw CancellationError() }
     guard response.record.id.caseInsensitiveCompare(evidence.recordId) == .orderedSame else { throw WorkspaceError.invalidResponse }
     let selected = response.record.version == evidence.version
-      ? RecordVersion(version: response.record.version, text: response.record.text, createdAt: response.record.createdAt, meta: response.record.meta)
+      ? RecordVersion(version: response.record.version, text: response.record.text, createdAt: response.record.createdAt, meta: response.record.meta, kind: response.record.kind)
       : response.versions?.first { $0.version == evidence.version }
     guard let selected else { throw WorkspaceError.server("This exact source version is unavailable.") }
     return selected.text(for: SourceReference(recordID: evidence.recordId, version: evidence.version, quote: "",

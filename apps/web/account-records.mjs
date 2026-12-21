@@ -17,7 +17,8 @@ const snapshots = result => {
   if (result.record && Number.isSafeInteger(result.record.version)) values.set(result.record.version, result.record);
   return [...values.values()].sort((a, b) => a.version - b.version);
 };
-const canTranscribe = record => record?.kind === 'audio' && record.assets?.some(asset => asset.mime_type?.startsWith('audio/')) && (!record.text || hasDerivedBody(record));
+// The legacy /transcript route replaces the body and requires an explicit marker.
+const canTranscribe = record => record?.kind === 'audio' && record.assets?.some(asset => asset.mime_type?.startsWith('audio/')) && (!record.text || record.meta?.text_layer === 'derived_transcript');
 const sentencePageSize = 40;
 function timestampLabel(ms) {
   const seconds = Math.floor(ms / 1000);

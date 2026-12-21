@@ -137,6 +137,19 @@ import Foundation
     check(
       legacyIOS.bodyIsDerivedTranscript,
       "Legacy iOS derived metadata remains recognizable without a text-layer marker")
+    var separate = legacyIOS
+    separate.meta?.transcript?.text = "Synthetic speech"
+    check(!separate.bodyIsDerivedTranscript && separate.attachedTranscriptText == "Synthetic speech"
+      && separate.attachmentReference.coordinate == "original_text", "Legacy audio preserves a separate caption")
+    let snapshot = RecordVersion(version: separate.version, text: separate.text, createdAt: nil, meta: separate.meta)
+    let spoken = SourceReference(recordID: separate.id, version: separate.version, quote: "", kind: "audio", coordinate: "derived_transcript")
+    check(snapshot.text(for: spoken) == "Synthetic speech", "A historical transcript citation never substitutes the caption")
+    separate.meta?.transcript?.text = separate.text
+    separate.meta?.textLayer = ""
+    check(separate.bodyIsDerivedTranscript, "An empty legacy marker uses the iOS audio rule")
+    separate.kind = "file"
+    separate.meta?.textLayer = nil
+    check(!separate.bodyIsDerivedTranscript, "An attached transcript does not reclassify a file")
     legacyIOS.meta?.source = "web"
     check(
       !legacyIOS.bodyIsDerivedTranscript,

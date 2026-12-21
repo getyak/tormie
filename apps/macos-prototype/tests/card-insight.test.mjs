@@ -33,3 +33,12 @@ test('normalized and legacy transcript coordinates reopen the same exact layer',
   for(const metadata of [{sourceLayer:'derived_transcript'},{derivedTranscript:true},{meta:{textLayer:'derived_transcript'}},{kind:'audio',meta:{source:'ios',transcript:{derived:true}}}])assert.equal(cardInsightTarget(input,{...record,...metadata}),thread);
   assert.equal(cardInsightTarget(input,{...record,sourceLayer:'original_text',meta:{text_layer:'derived_transcript'}}).provisional,true,'the normalized saved coordinate wins over stale metadata');
 });
+
+test('a legacy iOS caption cannot reopen a transcript-only thread', () => {
+  const input = state();
+  input.threads.push({ recordId: record.id, recordVersion: 2, sourceLayer: 'derived_transcript' });
+  const caption = { ...record, kind: 'audio', meta: { source: 'ios', transcript: { derived: true, text: 'Separate speech' } } };
+  const target = cardInsightTarget(input, caption);
+  assert.equal(target.sourceLayer, 'original_text');
+  assert.equal(target.originalText, record.text);
+});
