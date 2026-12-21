@@ -30,6 +30,13 @@
           <SolidColorBrush x:Key="TormieWarningBrush" Color="#FF7B592D" />
           <SolidColorBrush x:Key="TormieWarningSurfaceBrush" Color="#FFFAF5EB" />
           <SolidColorBrush x:Key="TormieOnActionBrush" Color="#FFFFFFFF" />
+          <StaticResource x:Key="ComboBoxDropDownBackground" ResourceKey="TormieSurfaceRaisedBrush" />
+          <StaticResource x:Key="ComboBoxDropDownBorderBrush" ResourceKey="TormieLineBrush" />
+          <StaticResource x:Key="ComboBoxItemBackgroundPointerOver" ResourceKey="TormieSurfaceBrush" />
+          <StaticResource x:Key="ComboBoxItemBackgroundSelected" ResourceKey="TormieActionSurfaceBrush" />
+          <StaticResource x:Key="ComboBoxItemBackgroundSelectedPointerOver" ResourceKey="TormieActionSurfaceBrush" />
+          <StaticResource x:Key="ComboBoxItemForegroundSelected" ResourceKey="TormieActionBrush" />
+          <StaticResource x:Key="ComboBoxItemForegroundSelectedPointerOver" ResourceKey="TormieActionBrush" />
         </ResourceDictionary>
         <ResourceDictionary x:Key="Default">
           <SolidColorBrush x:Key="TormieCanvasBrush" Color="#FF1B201E" />
@@ -50,6 +57,13 @@
           <SolidColorBrush x:Key="TormieWarningBrush" Color="#FFF2CC94" />
           <SolidColorBrush x:Key="TormieWarningSurfaceBrush" Color="#FF3A2F20" />
           <SolidColorBrush x:Key="TormieOnActionBrush" Color="#FF17271C" />
+          <StaticResource x:Key="ComboBoxDropDownBackground" ResourceKey="TormieSurfaceRaisedBrush" />
+          <StaticResource x:Key="ComboBoxDropDownBorderBrush" ResourceKey="TormieLineBrush" />
+          <StaticResource x:Key="ComboBoxItemBackgroundPointerOver" ResourceKey="TormieSurfaceBrush" />
+          <StaticResource x:Key="ComboBoxItemBackgroundSelected" ResourceKey="TormieActionSurfaceBrush" />
+          <StaticResource x:Key="ComboBoxItemBackgroundSelectedPointerOver" ResourceKey="TormieActionSurfaceBrush" />
+          <StaticResource x:Key="ComboBoxItemForegroundSelected" ResourceKey="TormieActionBrush" />
+          <StaticResource x:Key="ComboBoxItemForegroundSelectedPointerOver" ResourceKey="TormieActionBrush" />
         </ResourceDictionary>
         <ResourceDictionary x:Key="HighContrast">
           <SolidColorBrush x:Key="TormieCanvasBrush" Color="{ThemeResource SystemColorWindowColor}" />
@@ -74,6 +88,20 @@
       </ResourceDictionary.ThemeDictionaries>
 
       <infra:BoolToVisibilityConverter x:Key="BooleanVisibility" />
+
+      <!-- Keep the WinUI templates, selection indicator and high-contrast colors. -->
+      <Thickness x:Key="ComboBoxItemThemePadding">11,7,11,7</Thickness>
+      <Thickness x:Key="ComboBoxItemThemeTouchPadding">11,12,11,12</Thickness>
+      <Style TargetType="MenuFlyoutPresenter">
+        <Setter Property="CornerRadius" Value="12" />
+        <Setter Property="Padding" Value="5" />
+        <Setter Property="Background" Value="{ThemeResource TormieSurfaceRaisedBrush}" />
+        <Setter Property="BorderBrush" Value="{ThemeResource TormieLineBrush}" />
+      </Style>
+      <Style TargetType="MenuFlyoutItem">
+        <Setter Property="MinHeight" Value="36" />
+        <Setter Property="CornerRadius" Value="7" />
+      </Style>
 
       <Style x:Key="TormieTitleText" TargetType="TextBlock">
         <Setter Property="FontSize" Value="24" />
