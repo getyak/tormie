@@ -280,7 +280,7 @@ test('one completed stream opens as editable voice text in version one, without 
   assert.equal(saved.meta.transcript.original_asset_id,saved.assets[0].id);
   await card.locator('[data-desktop-menu]').click();
   await page.getByRole('menuitem',{name:'Edit',exact:true}).click();
-  const editor=page.locator('[data-inline-writing] [contenteditable=true]:visible,[data-inline-writing] textarea:visible').first();
+  const editor=page.locator('[data-inline-writing] [contenteditable=true]:visible,[data-inline-writing] textarea:not([readonly]):visible').first();
   await editor.waitFor();
   assert.equal(await editor.evaluate(x=>x.value??x.innerText),finalWords);
   assert.equal(await page.locator('[data-inline-conflict]').innerText(),'');
@@ -386,7 +386,7 @@ test('opening Edit during file fallback follows the first result only in an unto
     const card=page.locator('#synthetic-board [data-record]').first();
     await card.locator('[data-desktop-menu]').evaluate(b=>b.click());
     await page.getByRole('menuitem',{name:'Edit',exact:true}).evaluate(b=>b.click());
-    const field=card.locator('[data-inline-writing] textarea:visible,[data-inline-writing] [contenteditable=true]:visible').first();
+    const field=card.locator('[data-inline-writing] textarea:not([readonly]):visible,[data-inline-writing] [contenteditable=true]:visible').first();
     const read=()=>field.evaluate(x=>x.value??x.innerText);
     assert.equal(await read(),'Synthetic tacos');
     if(dirty)await field.fill('My correction');
@@ -414,7 +414,7 @@ test('offline voice edits survive reload and synchronize once without duplicate 
   await page.reload();
   await pending.filter({hasText:first}).waitFor();
   await pending.locator('[data-edit-pending-voice]').click();
-  const editor=pending.locator('[data-inline-writing] [contenteditable=true]:visible,[data-inline-writing] textarea:visible').first();
+  const editor=pending.locator('[data-inline-writing] [contenteditable=true]:visible,[data-inline-writing] textarea:not([readonly]):visible').first();
   assert.equal(await editor.evaluate(el=>el.value??el.innerText),first);
   const second='Another offline correction.';
   await editor.fill(second);
@@ -530,7 +530,7 @@ test('Chinese dictation grows, respects scrollback, and saves once without showi
   await capture(page,'notes-search');
   await card.locator('[data-desktop-menu]').click();
   await page.getByRole('menuitem',{name:'Edit',exact:true}).click();
-  const editor=card.locator('[data-inline-writing] [contenteditable=true]:visible,[data-inline-writing] textarea:visible').first();
+  const editor=card.locator('[data-inline-writing] [contenteditable=true]:visible,[data-inline-writing] textarea:not([readonly]):visible').first();
   assert.match(await editor.evaluate(x=>x.value??x.innerText),/沿着河边[\s\S]*。\n+/);
   await capture(page,'notes-edit');
   await card.locator('[data-inline-save]').click();
