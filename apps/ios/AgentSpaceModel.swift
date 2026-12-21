@@ -68,8 +68,9 @@ import Observation
  }
  // A review sheet is read-only with respect to the Agent settings draft.
  // Opening it must not take the disk lease from a settings editor.
- func openTaskReview(owner:WorkspaceIdentity?,client:ServiceClient?)async {
+ func openTaskReview(owner:WorkspaceIdentity?,client:ServiceClient?,agentID:String="tormie")async {
   deactivate()
+  self.agentID=agentID
   lease=nil
   self.owner=owner;self.client=client;active=owner != nil && client != nil
   await reload()

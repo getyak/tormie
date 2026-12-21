@@ -51,12 +51,19 @@ export function installNoteIndex(store) {
   store.transaction(() => {
     db.exec('CREATE TABLE IF NOT EXISTS note_index_meta(name TEXT PRIMARY KEY)');
     const existing = Boolean(db.prepare("SELECT 1 FROM sqlite_master WHERE name='note_fulltext'").get());
-    if (!existing) db.exec(`
+    const rebuild = !db.prepare('SELECT 1 FROM note_index_meta WHERE name=?').get(speechIndexVersion);
+    // Removing every FTS5 posting with secure-delete enabled can block startup
+    // for minutes. Replace the derived table in this transaction, preserving
+    // the record triggers and restoring secure-delete before indexing any text.
+    if (existing && rebuild) db.exec('DROP TABLE note_fulltext');
+    if (!existing || rebuild) db.exec(`
       CREATE VIRTUAL TABLE note_fulltext USING fts5(
         record_id, user_id, body, transcript, tags, han_pairs, tokenize='trigram case_sensitive 1',
         detail=full, columnsize=0
       );
       INSERT INTO note_fulltext(note_fulltext,rank) VALUES('secure-delete',1);
+    `);
+    if (!existing) db.exec(`
       CREATE TABLE note_fulltext_pending(record_id TEXT PRIMARY KEY,user_id TEXT NOT NULL);
       CREATE INDEX note_fulltext_pending_owner ON note_fulltext_pending(user_id);
       INSERT INTO note_fulltext_pending SELECT id,user_id FROM records WHERE deleted_at IS NULL;
@@ -77,9 +84,8 @@ export function installNoteIndex(store) {
           DELETE FROM note_fulltext_pending WHERE record_id=old.id;
         END;
     `);
-    if (!db.prepare('SELECT 1 FROM note_index_meta WHERE name=?').get(speechIndexVersion)) {
+    if (rebuild) {
       if (existing) db.exec(`
-        DELETE FROM note_fulltext;
         DELETE FROM note_fulltext_pending;
         INSERT INTO note_fulltext_pending SELECT id,user_id FROM records WHERE deleted_at IS NULL;
       `);

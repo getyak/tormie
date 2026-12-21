@@ -1,12 +1,14 @@
+import {firstPath, openingCache, forgetOpening, watchOpening, scheduleExtras} from './web-opening.mjs';
 import {presentation} from './interface-language.mjs';
 import {createRecordTrash} from './record-trash.mjs';
 import {openingScreen} from './opening-screen.mjs';
-import {workTarget} from './workspace-conversations.mjs';
+import {workTarget} from './work-target.mjs';
 import {derivedRecordBody} from './record-text-layer.mjs';
 import {createVoiceRecords,voiceRecordMarkup,reconcileVoiceDOM} from './voice-player.mjs';
 import { createCaptureMedia, createLiveCaptionBridge } from './capture-media.mjs';
 import { createCaptionTransport } from './live-caption-host.mjs';
 import { loadWorkspaceStyles } from './desktop-workspace.mjs';
+import {installSelectMenus} from './select-menu.mjs';
 import {desktopCard,desktopMarkdown,desktopShareButton} from './desktop-view.mjs';
 import {createInlineCardEditor} from './desktop-inline-editor.mjs';
 import {icon as desktopIcon} from './desktop-icons.mjs';
@@ -30,6 +32,8 @@ import { createChatTools } from './workspace-chat-tools.mjs';
 import { mountChatAttachments } from './workspace-chat-attachments.mjs';
 import { readCitationSource } from './card-citation-read.mjs';
 import { createChatKeyboard } from './chat-keyboard.mjs';
+
+installSelectMenus(document);
 
 let desktopApplication,desktopOpening;
 const api = new TormieAPI();
@@ -230,8 +234,10 @@ function authProviderEnabled(provider) {
   const providers = state.config.auth?.providers || state.config.providers || {};
   return Array.isArray(providers) ? providers.includes(provider) : !!(providers[provider]?.enabled ?? providers[provider] ?? (provider === 'email'));
 }
-function providersMarkup(link = false) {
-  return ['google', 'apple'].filter(authProviderEnabled).map(provider => `<button type="button" class="provider-button" data-provider="${provider}">${link ? 'Link' : 'Continue with'} ${provider === 'google' ? 'Google' : 'Apple'}</button>`).join('');
+function linkProviderButtons() {
+  return ['google', 'apple'].filter(authProviderEnabled).map(provider =>
+    `<button type="button" class="provider-button" data-provider="${provider}">Link ${provider === 'google' ? 'Google' : 'Apple'}</button>`
+  ).join('');
 }
 function sharedSignInDetails() {
   if (authProviderEnabled('google') || authProviderEnabled('apple')) return null;
@@ -243,11 +249,42 @@ function sharedSignInDetails() {
     return { origin: url.origin, providers: shared.available === true ? ['google', 'apple'].filter(provider => shared.providers?.[provider] === true) : [] };
   } catch { return null; }
 }
-function sharedSignInMarkup(emailAvailable) {
-  const shared = sharedSignInDetails();
-  if (!shared) return '';
-  const choices = shared.providers.map(provider => `<button type="button" class="provider-button" data-provider="${provider}" data-shared-provider aria-describedby="sharedSignInScope">Continue with ${provider === 'google' ? 'Google' : 'Apple'}</button>`).join('');
-  return `<section class="auth-alternatives${emailAvailable ? '' : ' auth-provider-only'}" aria-label="Shared workspace sign-in"><p class="auth-alternative-label">Your shared workspace</p><div class="provider-group">${choices || `<a class="provider-button" href="${esc(shared.origin)}/" aria-describedby="sharedSignInScope">Open shared workspace</a>`}</div><p id="sharedSignInScope" class="auth-shared-scope">Opens your shared workspace.${emailAvailable ? ' Email sign-in above stays local.' : ''}</p></section>`;
+function signInProviders(t, providers, shared, emailAvailable) {
+  if (!providers.length && !shared) return '';
+  const attrs = shared ? 'data-shared-provider aria-describedby="sharedSignInScope"' : '';
+  const choices = providers.map(provider => `
+    <button type="button" class="provider-button" data-provider="${provider}" ${attrs}>
+      ${desktopIcon(provider, 20)}${esc(t('auth.' + provider))}
+    </button>`).join('');
+  return `<div class="provider-group">
+    ${choices || `<a class="provider-button" href="${esc(shared.origin)}/" aria-describedby="sharedSignInScope">Open shared workspace</a>`}
+    ${shared ? `<p id="sharedSignInScope" class="auth-shared-scope">Opens your shared workspace.${emailAvailable ? ' Email sign-in stays local.' : ''}</p>` : ''}
+  </div>`;
+}
+
+function emailSignIn(t, collapsed) {
+  return `${collapsed ? `
+    <button type="button" id="emailToggle" aria-expanded="false" aria-controls="authForm">
+      ${desktopIcon('mail', 19)}${esc(t('auth.continue'))}${desktopIcon('down', 16)}
+    </button>` : ''}
+    <form id="authForm" aria-busy="false" ${collapsed ? 'hidden' : ''}>
+      <div class="auth-field">
+        <label for="authEmail">${esc(t('auth.email'))}</label>
+        <input id="authEmail" name="email" type="email" autocomplete="username" spellcheck="false" autocapitalize="none" required maxlength="254">
+      </div>
+      <div class="auth-field">
+        <label for="authPassword">${esc(t('auth.password'))}</label>
+        <input id="authPassword" name="password" type="password" autocomplete="current-password" required minlength="6" maxlength="256">
+        <p id="authPasswordHint" class="auth-hint" hidden>${esc(t('auth.hint'))}</p>
+      </div>
+      <div id="authFeedback" class="auth-feedback" data-visible="false"><div>
+        <p id="authError" class="inline-error" role="alert" hidden></p>
+        <p id="authRecovery" class="auth-recovery" hidden></p>
+      </div></div>
+      <button id="authSubmit" class="solid-button" type="submit">${esc(t('auth.login'))}</button>
+      <button id="cancelAuth" class="quiet-button auth-cancel" type="button" aria-label="${esc(t('auth.cancelLogin'))}" hidden>${esc(t('auth.cancel'))}</button>
+      <button id="switchAuth" class="quiet-button" type="button">${esc(t('auth.create'))}</button>
+    </form>`;
 }
 const developerContinuation='tormie.web.developer-continuation';
 function wantsDeveloperSettings() {return new URLSearchParams(location.search).get('settings')==='developer';}
@@ -304,7 +341,13 @@ function beginAuthAttempt() {
   pendingAuthAttempt = attempt;
   return attempt;
 }
+watchOpening(() => {
+  // Never reload an active writer on another tab's account change. Its bound
+  // requests and draft queue already enforce the account boundary.
+  if (document.querySelector('[data-offline-reader]')) location.reload();
+});
 function authGate(message = '', unavailable = false) {
+  forgetOpening(!state.user || capabilitySession?.opening?.valid() === true);
   const {lang,t}=presentation(null);
   document.title = 'Tormie · '+t('auth.login');
   recordContinuation?.dispose(); recordContinuation = null;
@@ -346,14 +389,30 @@ function authGate(message = '', unavailable = false) {
     boot();
     return;
   }
-  const providers = providersMarkup();
+  const shared = sharedSignInDetails();
+  const providers = shared?.providers ?? ['google', 'apple'].filter(authProviderEnabled);
   const emailAvailable = authProviderEnabled('email');
-  const sharedProviders = sharedSignInMarkup(emailAvailable);
-  const retryOnly = unavailable || (!emailAvailable && !providers && !sharedProviders);
+  const retryOnly = unavailable || (!emailAvailable && !providers.length && !shared);
+  const methods = retryOnly ? `
+    <div class="auth-service-feedback">
+      <p class="inline-error" role="alert">${esc(message || 'Sign-in is not available on this service yet.')}</p>
+      <button id="retryBoot" class="solid-button" type="button">${esc(t('auth.retry'))}</button>
+      <button id="cancelBoot" class="quiet-button auth-cancel" type="button" aria-label="Cancel opening Tormie" hidden>${esc(t('auth.cancel'))}</button>
+    </div>` : `
+    ${message ? `<p class="inline-error" role="alert">${esc(message)}</p>` : ''}
+    ${signInProviders(t, providers, shared, emailAvailable)}
+    ${emailAvailable ? emailSignIn(t, providers.length > 0) : ''}`;
   $('#application').className = 'auth-screen';
   $('#application').removeAttribute('role');
   $('#application').removeAttribute('aria-busy');
-  $('#application').innerHTML = `<main class="auth-card" lang="${lang}" aria-labelledby="authTitle"><div class="auth-identity"><tormie-companion state="wave" motion="once"></tormie-companion><a class="auth-wordmark" href="/">Tormie</a></div><h1 id="authTitle">${esc(t('auth.title'))}</h1><p class="auth-intro">${esc(t('auth.intro'))}</p>${retryOnly ? `<div class="auth-service-feedback"><p class="inline-error" role="alert">${esc(message || 'Sign-in is not available on this service yet.')}</p><button id="retryBoot" class="solid-button" type="button">${esc(t('auth.retry'))}</button><button id="cancelBoot" class="quiet-button auth-cancel" type="button" aria-label="Cancel opening Tormie" hidden>${esc(t('auth.cancel'))}</button></div>` : `${emailAvailable ? `<form id="authForm" aria-busy="false"><div class="auth-field"><label for="authEmail">${esc(t('auth.email'))}</label><input id="authEmail" name="email" type="email" autocomplete="username" spellcheck="false" autocapitalize="none" aria-describedby="authError authRecovery" required maxlength="254"></div><div class="auth-field"><label for="authPassword">${esc(t('auth.password'))}</label><input id="authPassword" name="password" type="password" autocomplete="current-password" aria-describedby="authPasswordHint authError authRecovery" required minlength="6" maxlength="256"><p id="authPasswordHint" class="auth-hint" hidden>${esc(t('auth.hint'))}</p></div><div id="authFeedback" class="auth-feedback" data-visible="${!!message}"><div><p id="authError" class="inline-error" role="alert" ${message ? '' : 'hidden'}>${esc(message)}</p><p id="authRecovery" class="auth-recovery" ${message ? '' : 'hidden'}>${esc(t('auth.invalid'))}</p></div></div><button id="authSubmit" class="solid-button" type="submit">${esc(t('auth.login'))}</button><button id="cancelAuth" class="quiet-button auth-cancel" type="button" aria-label="${esc(t('auth.cancelLogin'))}" hidden>${esc(t('auth.cancel'))}</button><button id="switchAuth" class="quiet-button" type="button">${esc(t('auth.create'))}</button></form>` : `${message ? `<p class="inline-error" role="alert">${esc(message)}</p>` : ''}`}${providers ? `<section class="auth-alternatives${emailAvailable ? '' : ' auth-provider-only'}" aria-label="Other sign-in options">${emailAvailable ? `<p class="auth-alternative-label">${esc(t('auth.or'))}</p>` : ''}<div class="provider-group">${providers}</div></section>` : ''}${sharedProviders}`}</main>`;
+  $('#application').innerHTML = `
+    <div class="auth-scene" aria-hidden="true"></div>
+    <main class="auth-card" lang="${lang}" aria-labelledby="authTitle">
+      <tormie-companion state="wave" motion="once" loading="lazy"></tormie-companion>
+      <h1 id="authTitle">${esc(t('auth.welcome'))}</h1>
+      <p class="auth-intro">${esc(t(shared || state.config.auth?.mode === 'local' ? 'auth.intro' : 'auth.description'))}</p>
+      ${methods}
+    </main>`;
   $('#application').insertAdjacentHTML('beforeend', supportLauncher);
   if (signOutConfirmation) {
     const status = document.createElement('p');
@@ -364,18 +423,24 @@ function authGate(message = '', unavailable = false) {
     signOutConfirmation = undefined;
   }
   if (retryOnly) {
-    $('#retryBoot').onclick = boot;
+    $('#retryBoot').onclick = () => boot();
     return;
   }
-  for(const button of document.querySelectorAll('.auth-card [data-provider]')){
-    if(['apple','google'].includes(button.dataset.provider))button.textContent=t('auth.'+button.dataset.provider);
-  }
   bindProviders();
-  if (!emailAvailable) { $('.auth-provider-only .provider-button')?.classList.add('solid-button'); return; }
+  if (!emailAvailable) return;
   const form = $('#authForm');
   const email = $('#authEmail'), password = $('#authPassword'), submit = $('#authSubmit'), switchAuth = $('#switchAuth'), cancel = $('#cancelAuth'), passwordHint = $('#authPasswordHint');
   const authError = $('#authError'), authRecovery = $('#authRecovery');
   let registering = false, submitting = false, composing = false;
+  const emailToggle = $('#emailToggle');
+  if (emailToggle) emailToggle.onclick = () => {
+    form.hidden = !form.hidden;
+    emailToggle.setAttribute('aria-expanded', String(!form.hidden));
+    if (!form.hidden) {
+      form.scrollIntoView({ block: 'nearest' });
+      email.focus({ preventScroll: true });
+    }
+  };
   const submitLabel = () => registering ? t('auth.register') : t('auth.login');
   const describeFields = () => {
     const visibleIDs = nodes => nodes.filter(node => !node.hidden && node.textContent.trim()).map(node => node.id).join(' ');
@@ -415,6 +480,7 @@ function authGate(message = '', unavailable = false) {
     const attempt = beginAuthAttempt(), creating = registering;
     submitting = true;
     form.setAttribute('aria-busy', 'true');
+    if (emailToggle) emailToggle.disabled = true;
     submit.disabled = true; switchAuth.disabled = true;
     email.readOnly = true; password.readOnly = true;
     document.querySelectorAll('.auth-card [data-provider]').forEach(button => { button.disabled = true; });
@@ -457,6 +523,7 @@ function authGate(message = '', unavailable = false) {
       if (attempt.owns() && form.isConnected) {
         submitting = false;
         form.setAttribute('aria-busy', 'false');
+        if (emailToggle) emailToggle.disabled = false;
         submit.disabled = false; switchAuth.disabled = false; submit.textContent = submitLabel();
         cancel.hidden = true; cancel.onclick = null;
         email.readOnly = false; password.readOnly = false;
@@ -478,9 +545,10 @@ async function signOutBrowser({ accountDeleted = false, notice } = {}) {
   signOutConfirmation = accountDeleted ? notice : undefined;
   authGate();
 }
-async function boot() {
+async function boot(discovery) {
   restoreDeveloperContinuation();
   const attempt = beginAuthAttempt(), application = $('#application');
+  if (application.querySelector('[data-offline-reader]')) application.className = 'app-loading';
   bootNeedsRetry = false;
   if (application.classList.contains('app-loading')) {
     application.removeAttribute('role');
@@ -497,14 +565,15 @@ async function boot() {
     // The session carries the workspace contract. Public sign-in discovery
     // can finish later without changing the returning account's workspace.
     const configController = new AbortController();
-    const cancelConfig = () => configController.abort();
+    const first = discovery?.signal.aborted ? undefined : discovery;
+    const cancelConfig = () => { configController.abort(); first?.cancel(); };
     attempt.signal.addEventListener('abort', cancelConfig, { once: true });
     const configDeadline = setTimeout(cancelConfig, 20_000);
     let loadedConfig;
-    const configuration = new TormieAPI().request('/config', { signal: configController.signal })
+    const configuration = (first?.config ?? new TormieAPI().request('/config', { signal: configController.signal }))
       .then(value => { loadedConfig = value; return { value }; }, error => ({ error }))
       .finally(() => { clearTimeout(configDeadline); attempt.signal.removeEventListener('abort', cancelConfig); });
-    const result = await attempt.request('/auth/session');
+    const result = await (first ? attempt.wait(first.session) : attempt.request('/auth/session'));
     if (!(result.user || result.account)) {
       const outcome = await attempt.wait(configuration);
       if (outcome.error) throw outcome.error;
@@ -514,23 +583,28 @@ async function boot() {
     application.removeAttribute('aria-busy');
     attempt.finish();
     if (result.user || result.account) {
-      const opening = openSession(result), session = capabilitySession;
+      const opening = openSession(result, first?.notes), session = capabilitySession;
       session.configurationPending = true; session.configurationController = configController;
       configuration.then(outcome => {
         acceptWorkspaceConfiguration(session, outcome);
       });
       await opening;
     }
-    else authGate();
+    else { first?.notes?.abort(); authGate(); }
   } catch (error) {
+    discovery?.notes?.abort();
     if (!attempt.owns()) return;
     application.removeAttribute('aria-busy');
     attempt.finish();
     if (error.name === 'AbortError') {
-      bootRecovery(attempt.reason === 'timeout' ? 'Tormie did not respond in time. Opening your session was not confirmed. Try again.' : 'Opening Tormie was stopped. Try again when you’re ready.');
+      bootRecovery(attempt.reason !== 'cancelled' ? 'Tormie did not respond in time. Opening your session was not confirmed. Try again.' : 'Opening Tormie was stopped. Try again when you’re ready.');
       return;
     }
     if (error.status === 401) authGate();
+    else if (!navigator.onLine && discovery?.notes?.until && discovery.notes.valid()) {
+      bootRecovery('You are offline. Reconnect to verify your session.');
+      void offerOfflineNotes(discovery.notes);
+    }
     else bootRecovery(navigator.onLine ? 'Tormie could not be reached. Your sign-in has been kept. Try again when you’re ready.' : 'You are offline. Your sign-in and queued originals remain on this device. Reconnect to continue.');
   } finally { clearTimeout(slowTimer); attempt.finish(); }
 }
@@ -544,6 +618,55 @@ async function activateDesktopApplication() {
   const report = error => { if (current()) notice(error.message); };
   const recoverQueuedOriginals = () => navigator.onLine ? flushOutbox() : refreshOutbox();
   const promise = (async () => {
+    // Overlap the first verified, account-bound page with desktop code and styles.
+    // Only the initial default feed in this epoch may consume it, exactly once.
+    const initialPath = firstPath;
+    const session = capabilitySession;
+    const cache = session.opening = openingCache(state.user.id,session.expiresAt,session.openingProfile);
+    const probe = session.probe;
+    session.probe = null;
+    let local = probe?.local;
+    const readLocalNotes = async scope => {
+      if (scope.query || scope.tag || scope.from || scope.before || scope.sort !== 'newest') return null;
+      const page = await local;
+      local = null;
+      return current() && cache?.valid() && probe?.valid() ? page : null;
+    };
+    const bound = state.user.id;
+    const controller = new AbortController();
+    const {signal} = controller;
+    signal.addEventListener('abort',()=>probe?.abort(),{once:true});
+    const deadline = setTimeout(() => controller.abort(), 20_000);
+    async function loadFirst() {
+      const result = await probe?.pending;
+      signal.throwIfAborted();
+      if (!current()) throw new DOMException('Account changed','AbortError');
+      if (result && probe.valid()) return result;
+      return request(initialPath, {expectedUserID:bound,signal});
+    }
+    let firstPage = loadFirst()
+      .catch(error => {
+        if (signal.aborted) throw Error('Notes did not load in time.');
+        throw error;
+      }).finally(() => clearTimeout(deadline));
+    void firstPage.catch(() => {});
+    const savePage = page => {
+      if (current() && page.records) void cache?.save(page).catch(() => {});
+      return page;
+    };
+    const desktopRequest = (path, options = {}) => {
+      if (firstPage && path === initialPath && !options.method && options.expectedUserID === bound && current()) {
+        const result = firstPage;
+        firstPage = null;
+        if (!signal.aborted) {
+          options.signal?.throwIfAborted();
+          options.signal?.addEventListener('abort', () => controller.abort(), {once:true});
+          return result.then(savePage);
+        }
+      }
+      const next = request(path, options);
+      return !options.method && (path === initialPath || path.startsWith(initialPath+'&if_revision=')) ? next.then(savePage) : next;
+    };
     const { mountBrowserDesktop } = await import('./browser-desktop-entry.mjs');
     if (!current()) return;
     if (keepLegacyWriting()) {
@@ -553,7 +676,7 @@ async function activateDesktopApplication() {
     await sharedBrowserWorkspace?.prepareBoundary();
     if (!current()) return;
     const opened = await mountBrowserDesktop({
-      root: $('#application'), request, user: state.user, getConfig: () => state.config,
+      root: $('#application'), readLocalNotes, request: desktopRequest, user: state.user, getConfig: () => state.config,
       getIdentity: () => state.user ? { origin: location.origin, userId: state.user.id, generation: state.epoch } : null,
       beforeMount() {
         if (!current() || keepLegacyWriting()) return false;
@@ -591,7 +714,7 @@ async function activateDesktopApplication() {
     if (!current()) { opened.dispose(); return; }
     desktopApplication = opened;
     await opened.ready;
-    if (current()) void recoverQueuedOriginals();
+    if (current()) { void recoverQueuedOriginals(); scheduleExtras(current); }
   })();
   desktopOpening = { owner, promise };
   try { await promise; }
@@ -630,15 +753,42 @@ function retryWorkspaceConfiguration() {
     .then(value => acceptWorkspaceConfiguration(session, { value }), error => acceptWorkspaceConfiguration(session, { error }))
     .finally(() => clearTimeout(deadline));
 }
+// An offline document cannot establish a live account. Keep reading explicit,
+// text-only and separate from the signed-in workspace, drafts and delivery.
+async function offerOfflineNotes(probe) {
+  const retry = $('#retryBoot'), page = await probe.local;
+  if (!page?.records.length || !probe.valid() || !retry?.isConnected || navigator.onLine) return;
+  const read = document.createElement('button');
+  read.className = 'quiet-button';
+  read.textContent = 'Read cached notes offline';
+  retry.after(read);
+  read.onclick = () => {
+    if (!probe.valid() || navigator.onLine || !read.isConnected) return;
+    const app = $('#application');
+    app.className = 'desktop-surface';
+    const lock = () => {
+      if (!app.querySelector('[data-offline-reader]')) return;
+      if (!probe.valid()) location.reload();
+      else setTimeout(lock,Math.max(1000,probe.until-Date.now()));
+    };
+    setTimeout(lock,Math.max(1000,probe.until-Date.now()));
+    const cards = page.records.map(note => desktopCard({
+      id:note.id, timestamp:note.captured_at || note.created_at,
+      writing:esc(note.text || note.content || 'Attachment unavailable offline').replaceAll('\n','<br>')
+    })).join('');
+    app.innerHTML = '<main data-offline-reader style="overflow:auto;max-height:100dvh;max-width:760px;margin:auto;padding:24px"><p>Offline · Recent notes · Read only</p><button class="quiet-button" id="closeOffline">Close</button>'+cards+'</main>';
+    $('#closeOffline').onclick = () => location.reload();
+  };
+}
 function bootRecovery(message) {
   bootNeedsRetry = true;
   const application = $('#application');
   application.className = 'app-loading';
   application.removeAttribute('aria-busy');
   application.innerHTML = openingScreen(message, '<button id="retryBoot" class="solid-button" type="button">Try again</button><button id="cancelBoot" class="quiet-button auth-cancel" type="button" aria-label="Cancel opening Tormie" hidden>Cancel</button>', { failed: true });
-  $('#retryBoot').onclick = boot;
+  $('#retryBoot').onclick = () => boot();
 }
-async function openSession(result) {
+async function openSession(result, probe) {
   recordContinuation?.dispose(); recordContinuation = null;
   desktopApplication?.dispose();desktopApplication=null;
   capabilitySession?.configurationController?.abort();
@@ -665,6 +815,16 @@ async function openSession(result) {
     state.config = {...state.config, capabilities: verified.capabilities, voice: verified.voice};
   document.title = 'Tormie · Records';
   api.bindUser(state.user.id);
+  if (probe?.user === state.user.id && probe.valid()) capabilitySession.probe = probe;
+  else probe?.abort();
+  capabilitySession.expiresAt = result.session?.expires_at;
+  // Capture only the browser's public profile and workspace contract.
+  if (result.session?.realm === location.origin && verified?.capabilities?.desktop_application) {
+    const {id,email,email_verified,providers} = state.user;
+    capabilitySession.openingProfile = JSON.stringify({
+      user:{id,email,email_verified,providers},session:{expires_at:result.session.expires_at,realm:location.origin},workspace:verified
+    });
+  }
   clearSelectedFiles(); discardVoice();
   state.recordWork=[];state.records = []; state.messages = []; state.contexts = []; state.previous = []; state.cursor = null; state.query = ''; state.tag = ''; state.tagReturn = null; state.renderedTag = null; state.messageCursor = null; state.messageNextCursor = null; state.failedMessage = null; state.captureMutation = null; state.messageMutation = null; state.queued = [];
   state.onboarding = null; state.chatToolRuns = [];
@@ -711,6 +871,14 @@ async function mountLegacyAssistant(epoch) {
     sourceHTML: conversationSource, onSource: openOriginal,
     onShare: id => shareDocument(conversationDocument(state.messages, new Set([id]))),
     onSelect: selectSharingMessages,
+    onDraft: content => {
+      if (!isCurrent()) return;
+      const input = $('#chatInput');
+      if (input.disabled) return;
+      input.value += (input.value ? '\n' : '') + content;
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      input.focus();
+    },
     onReply: content => {
       if (!isCurrent()) return;
       const input = $('#chatInput');
@@ -978,6 +1146,8 @@ async function request(path, options) {
   if (deletesAccount) accountDeletionEpoch = epoch;
   try {
     const result = await api.request(path, options);
+    if (epoch === state.epoch && options?.method && options.method !== 'GET' && /^\/(records|trash|imports)(?:[/?]|$)/.test(path))
+      capabilitySession?.opening?.invalidate();
     if (epoch !== state.epoch) throw new APIError('The account changed. Reopen the requested item.');
     if (path === '/auth/session' && state.user && result.user?.id !== state.user.id) throw new APIError('Your session ended. Sign in to continue.', 401);
     if (deletesAccount && result.deleted === true) {
@@ -1773,7 +1943,7 @@ function account(options={}) {
   if(options.section==='data'){deviceDataSettings();return;}
   if(sharedWorkspaceAvailable(state.config)&&!options.legacy){void openCommonWorkspace('settings');return;}
   const identities = state.user.identities || (state.user.providers || []).map(provider => ({ provider }));
-  dialog('Your account', `<div class="profile-identity"><tormie-companion state="wave" motion="once"></tormie-companion><div><strong>Tormie</strong><p><a class="companion-gallery-link" href="/companion/">Explore the character ↗</a></p></div></div><p>${esc(state.user.email || 'Signed in')}</p>${state.config.auth?.mode === 'local' ? '<p class="dialog-note">Local development account. Records live on this service; cross-device access needs a reachable shared service.</p>' : ''}<details id="accountDetails"><summary>Sign-in and account details</summary><div class="account-id"><span>Account ID</span><code>${esc(state.user.id || state.user.uuid)}</code></div><p class="dialog-note">Link another sign-in with the same verified email to keep this account and its records. A different email, including an Apple private-relay address, uses a separate account.</p><h3>Connected sign-ins</h3>${identities.length ? identities.map(identity => `<div class="dialog-row"><span>${esc(identity.provider)}${identity.email ? '<small>' + esc(identity.email) + '</small>' : ''}</span><span class="muted">Connected</span></div>`).join('') : '<p class="muted">Email sign-in</p>'}<div class="provider-group">${providersMarkup(true)}</div></details><div class="dialog-actions"><button id="signOut" class="quiet-button">Sign out</button></div><p id="accountError" class="inline-error" role="alert" hidden></p>`);
+  dialog('Your account', `<div class="profile-identity"><tormie-companion state="wave" motion="once"></tormie-companion><div><strong>Tormie</strong><p><a class="companion-gallery-link" href="/companion/">Explore the character ↗</a></p></div></div><p>${esc(state.user.email || 'Signed in')}</p>${state.config.auth?.mode === 'local' ? '<p class="dialog-note">Local development account. Records live on this service; cross-device access needs a reachable shared service.</p>' : ''}<details id="accountDetails"><summary>Sign-in and account details</summary><div class="account-id"><span>Account ID</span><code>${esc(state.user.id || state.user.uuid)}</code></div><p class="dialog-note">Link another sign-in with the same verified email to keep this account and its records. A different email, including an Apple private-relay address, uses a separate account.</p><h3>Connected sign-ins</h3>${identities.length ? identities.map(identity => `<div class="dialog-row"><span>${esc(identity.provider)}${identity.email ? '<small>' + esc(identity.email) + '</small>' : ''}</span><span class="muted">Connected</span></div>`).join('') : '<p class="muted">Email sign-in</p>'}<div class="provider-group">${linkProviderButtons()}</div></details><div class="dialog-actions"><button id="signOut" class="quiet-button">Sign out</button></div><p id="accountError" class="inline-error" role="alert" hidden></p>`);
   $('#accountDetails').insertAdjacentHTML('beforebegin', `<button id="accountOutbox" class="quiet-button">Device outbox</button><button id="recoverUploads" class="quiet-button">Recover unsaved uploads</button><details><summary>${identities.some(identity => identity.provider === 'email') ? 'Update email password' : 'Add email password'}</summary><form id="passwordForm"><p class="muted">Changes the password for this account. Your account ID and records stay the same.</p><label for="newPassword">New password</label><input id="newPassword" type="password" autocomplete="new-password" minlength="6" maxlength="256" required><button type="submit" id="savePassword" class="solid-button">Save password</button><p id="passwordStatus" role="status"></p></form></details>`);
   $('#accountDetails').insertAdjacentHTML('beforebegin', '<button id="productFeedbackButton" type="button" class="quiet-button">Send feedback</button>');
   $('#productFeedbackButton').onclick = () => openProductFeedback({ owner: state.user.id, dialog, request });
@@ -2031,4 +2201,4 @@ document.addEventListener('visibilitychange', () => { if (document.visibilitySta
 window.addEventListener('beforeunload', event => {
   if ($('#captureInput')?.value || $('#chatInput')?.value || selectedMedia.length || voiceBlob || legacyVoice || state.saving || state.sending) { event.preventDefault(); event.returnValue = ''; }
 });
-await boot();
+export {boot as openWorkspace};

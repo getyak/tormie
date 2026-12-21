@@ -237,7 +237,7 @@ export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraf
   <div class="desktop-filter-bar">
    <div class="desktop-search-context" hidden><strong role="status">Search results</strong><span></span></div>
   </div>
-  <p class="desktop-note-cache" data-note-cache role="status" hidden>On this Mac · cached notes only</p>
+  <p class="desktop-note-cache" data-note-cache role="status" hidden>${host.source==='web'?'Cached notes · Checking for updates':'On this Mac · cached notes only'}</p>
   <div class="desktop-note-scope desktop-save-context"><span data-note-saved-status role="status" hidden></span><button data-view-new-note class="text-button" type="button" hidden>View note</button></div>
   ${host.source==='macos'&&host.syncNotes?'<div class="mac-notes-scroll-frame">':''}
   <div class="record-scroll">
@@ -249,12 +249,14 @@ export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraf
  const heading=titleRoot||document.createElement('div'),panelID='note-filters-'+crypto.randomUUID();
  heading.classList.add('desktop-note-heading');
  heading.innerHTML=`<h1><button type="button" class="desktop-feed-title" data-note-filter-toggle aria-label="Notes, filter notes" aria-haspopup="dialog" aria-controls="${panelID}" aria-describedby="${panelID}-scope" aria-expanded="false"><span class="wordmark">Notes</span>${icon('down',14)}</button></h1>
+  <button type="button" class="desktop-note-sync" data-note-sync aria-label="Sync notes" title="Sync notes">${icon('refresh',16)}</button>
   <span class="desktop-filter-status" data-note-filter-status hidden></span>
   <span id="${panelID}-scope" hidden></span>
   <section id="${panelID}" class="desktop-note-filters" popover="manual" role="dialog" aria-label="Filter notes" hidden>
    <button type="button" class="desktop-all-notes" data-all-notes>All notes<span data-all-check aria-hidden="true">${icon('check',14)}</span></button>
    <div class="desktop-note-scope"><span data-note-scope role="status"></span><button data-clear-scope type="button" hidden>Clear tag filter</button></div>
    <label class="desktop-note-order">Sort<select aria-label="Note order"><option value="newest">Newest first</option><option value="oldest">Oldest first</option></select></label><p class="desktop-note-order-hint">Pinned notes first</p>
+   <label class="desktop-reply-setting">Show Agent replies<input type="checkbox" data-note-replies disabled></label>
    <form class="desktop-date-panel">
     <fieldset><legend>Capture date</legend><label>From<input type="date" name="start"></label><label>Through<input type="date" name="end"></label></fieldset>
     <div><button type="button" data-clear-date>Clear dates</button><button type="submit">Apply</button></div>
@@ -278,6 +280,23 @@ export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraf
  const filters=heading.querySelector('.desktop-note-filters'),filterToggle=heading.querySelector('[data-note-filter-toggle]'),filterStatus=heading.querySelector('[data-note-filter-status]');
  const filterDescription=heading.querySelector('#'+panelID+'-scope');
  const order=filters.querySelector('select');
+ const replies=filters.querySelector('[data-note-replies]');
+ const replyKey='desktop-note-replies-v1';
+ // Preserve keyboard focus while the device confirms the preference.
+ replies.onclick=event=>{if(replies.getAttribute('aria-disabled')==='true')event.preventDefault();};
+ replies.onchange=async()=>{
+  if(!current())return;
+  replies.setAttribute('aria-disabled','true');
+  render();
+  try{await storage.save(replyKey,{show:replies.checked});}
+  catch{
+   if(current()){
+    replies.checked=!replies.checked;
+    render();
+    onError(Error('Could not save the reply display preference on this device.'));
+   }
+  }finally{if(current())replies.removeAttribute('aria-disabled');}
+ };
  function filterButton(kind,symbol,onClear){
   const button=document.createElement('button');
   button.type='button';
@@ -324,6 +343,7 @@ export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraf
   if(focusFirst)allNotes.focus({preventScroll:true});
  }
  filterToggle.onclick=()=>filters.hidden?openFilterMenu(true):closeFilters(true);
+ heading.querySelector('[data-note-sync]').onclick=()=>closeFilters();
  heading.addEventListener('keydown',event=>{
   if(event.isComposing||event.keyCode===229)return;
   if(event.key==='Escape'&&!filters.hidden){event.preventDefault();event.stopPropagation();closeFilters(true);}
@@ -408,11 +428,20 @@ export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraf
   scroller.toggleAttribute('data-search-pending',pending);
   scroller.setAttribute('aria-busy',String(searching));
  }
+ const unreadWriting=new Set();
+ function markWritingUnread(id,value){
+  if(!current()||!id||unreadWriting.has(id)===value)return;
+  if(value)unreadWriting.add(id);else unreadWriting.delete(id);
+  render();
+  void storage.save('desktop-writing-unread-v1',[...unreadWriting]).catch(onError);
+ }
  const storage=host.drafts.forIdentity?.(workspaceIdentity(host.getIdentity()))||host.drafts;
  let pendingPageScope=null,manualRevealGeneration=null;
- const feed=new DesktopFeed({getIdentity:host.getIdentity,readLocal:host.readLocalNotes,prefetch:host.prefetchNotes===true,onChange:state=>{render(state);resumeScrollPage(state);if(!state.loading)void refreshWork();},onRefreshUnchanged:()=>{resumeScrollPage(feed.summary());void refreshWork();},async read({query,tag,from,before,sort,cursor,signal,identity,knownRevision}){
+ let measureOpening=host.source==='web'&&!performance.getEntriesByName('tormie:notes-frame').length;
+ const feed=new DesktopFeed({onRead:host.onNotesRead,getIdentity:host.getIdentity,readLocal:host.readLocalNotes,prefetch:host.prefetchNotes===true,onChange:state=>{render(state);resumeScrollPage(state);if(!state.loading)void refreshWork();},onRefreshUnchanged:()=>{resumeScrollPage(feed.summary());void refreshWork();},async read({query,tag,from,before,sort,cursor,signal,identity,knownRevision}){
   if(host.readNotes)return host.readNotes({query,tag,from,before,sort,cursor,signal,identity,knownRevision});
-  const params=new URLSearchParams({limit:'50',sort});
+  const size=host.openingPageSize && !query && !tag && !from && !before && sort==='newest' ? host.openingPageSize : 50;
+  const params=new URLSearchParams({limit:String(size),sort});
   if(query){params.set('q',query);params.set('match','keywords');params.set('search_order','exact_first');}
   if(from)params.set('captured_from',from);
   if(before)params.set('captured_before',before);
@@ -663,8 +692,10 @@ export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraf
    ? `<a class="desktop-record-place" href="${esc(place.url)}" target="_blank" rel="noopener noreferrer">${label}</a>`
    : `<span class="desktop-record-place">${label}</span>`;
  }
+ // Keep requests for a decision reachable even with reply previews hidden.
+ const visibleWork=item=>replies.checked||item.status==='awaiting_approval';
  function workMarkup(note){
-  const item=work.find(item=>item.record_id===note.id);
+  const item=work.find(item=>item.record_id===note.id&&visibleWork(item));
   if(!item)return '';
   const name=item.agent_name||(item.agent_id==='tormie'?'Tormie':'Agent');
   const state=noteWorkStates.get(item.status)||{label:'Status unavailable'};
@@ -672,7 +703,7 @@ export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraf
   const version=Number(item.source_version??item.version);
   const earlier=Number.isSafeInteger(version)&&version>0&&version<Number(note.version);
   const label=[action+' from '+name,state.label,earlier?'Based on version '+version:'',item.scope==='local'?'On this Mac':''].filter(Boolean).join(' · ');
-  const preview=item.text?workPreview(item):'';
+  const preview=replies.checked&&item.text?workPreview(item):'';
   const previewID='note-work-preview-'+esc(item.run_id);
   return `<div class="record-work note-work">
    <button type="button" data-desktop-work="${esc(item.run_id)}" data-work-status="${esc(item.status)}"
@@ -804,7 +835,7 @@ export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraf
    (note.pendingSync||pending?'<span class="record-sync">'+esc(syncLabel)+'</span>':'')+placeMarkup(note);
   const pendingEditAction=note.canCorrectVoice&&note.captureVoicePreview&&host.correctPendingVoice?
    '<button type="button" class="text-button" data-edit-pending-voice>Edit</button>':'';
-  const actions=outbox?pendingEditAction:desktopInsightButton(note.id,{hint:canExplore(note)?t('reflection.open'):undefined})+desktopShareButton(note.id)+
+  const actions=outbox?pendingEditAction:desktopInsightButton(note.id,{unread:unreadWriting.has(note.id),hint:unreadWriting.has(note.id)?t('writing.unread'):canExplore(note)?t('reflection.open'):undefined})+desktopShareButton(note.id)+
    `<button type="button" class="icon-button" data-desktop-menu="${id}" data-card-menu="${id}" aria-label="Note actions" title="Note actions">${icon('more',16)}</button>`;
   const pendingMedia=note.pendingAttachments?`<p>${note.pendingAttachments} ${note.pendingAttachments===1?'attachment':'attachments'} saved on this device</p>`:'';
   const attachments=editing?mediaMarkup(note,true)+voiceRecordMarkup(note,{matchLocalOriginals:true}):readingMediaMarkup(preview);
@@ -864,7 +895,8 @@ export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraf
   const capabilityStamp=host.source+'|'+JSON.stringify(host.capabilities?.()||null);
   const workStamps=new Map();
   for(const item of work){
-   workStamps.set(item.record_id,(workStamps.get(item.record_id)||'')+JSON.stringify([item.run_id,item.version,item.source_version,item.status,item.scope,item.agent_name,item.agent_id,item.text,item.truncated?1:0]));
+   if(!visibleWork(item))continue;
+   workStamps.set(item.record_id,(workStamps.get(item.record_id)||'')+JSON.stringify([replies.checked,item.run_id,item.version,item.source_version,item.status,item.scope,item.agent_name,item.agent_id,item.text,item.truncated?1:0]));
   }
   windowRecords=records;
   const total=records.length;
@@ -885,7 +917,7 @@ export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraf
   let cursor=list.firstChild;
   for(const note of mounted){
    const id=note.id,isEditing=editing(id),hasDraft=drafts.has(id),receipt=libraryReceipts.get(id);
-   const signature=cardSignature(note,[isEditing?1:0,hasDraft?1:0,pins[id]?1:0,workStamps.get(id)||'',receipt?receipt.version+':'+JSON.stringify(receipt.organization||null):'',capabilityStamp].join('|'));
+   const signature=cardSignature(note,[isEditing?1:0,hasDraft?1:0,pins[id]?1:0,unreadWriting.has(id)?1:0,workStamps.get(id)||'',receipt?receipt.version+':'+JSON.stringify(receipt.organization||null):'',capabilityStamp].join('|'));
    let entry=cardNodes.get(id);
    if(!entry||isEditing||entry.signature!==signature){
     const markup=noteMarkup(note,isEditing,hasDraft);
@@ -1009,6 +1041,15 @@ export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraf
   // A different scope starts its own window at the top of its own records.
   if(changed)windowStart=0;
   reconcileCards(records,emptyMarkup,drafts,editing,anchorId);
+  // Browser-local timing only. Do not record note IDs, text or account details.
+  if(measureOpening&&state.records.length){
+   measureOpening=false;
+   requestAnimationFrame(()=>{
+    if(current()&&list.querySelector('[data-record]')?.getClientRects().length)
+     performance.mark('tormie:notes-frame');
+    else measureOpening=true;
+   });
+  }
   paintSearchMatches(state.query);
   renderDrafts(drafts);
   voices.sync(list,records);inline.attach(root.closest('.records-pane')||root);
@@ -1049,6 +1090,16 @@ export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraf
    if(continuation.textContent!==label)continuation.textContent=label;
   }
  }
+ // Twelve short notes may fit entirely on a large display. In that case the
+ // usual scroll event cannot fire. Recheck after layout, including a resize.
+ function fillViewport(){
+  if(!current()||root.hidden||!scroller.clientHeight||scroller.scrollHeight>scroller.clientHeight)return;
+  const state=feed.summary();
+  if(state.pages&&!state.loading&&!state.error&&!state.query&&!state.tag&&!state.from&&!state.before&&state.sort==='newest')void feed.next();
+ }
+ const viewportObserver=host.openingPageSize && typeof ResizeObserver!=='undefined' ? new ResizeObserver(fillViewport) : null;
+ viewportObserver?.observe(scroller);
+ viewportObserver?.observe(list);
  function autoPage(){
   const height=scroller.clientHeight;
   if(!current()||root.hidden||!height||scroller.scrollHeight-scroller.scrollTop-height>=Math.max(600,height)){
@@ -1460,6 +1511,17 @@ export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraf
  const ready=Promise.all([
   feed.open(),
   (async()=>{
+   const preference=await storage.read(replyKey).catch(()=>null);
+   if(!current())return;
+   replies.checked=preference?.show===true;
+   replies.disabled=false;
+   if(replies.checked)render();
+  })(),
+  (async()=>{
+   if(host.source==='macos'){
+    for(const id of await storage.read('desktop-writing-unread-v1')||[])unreadWriting.add(id);
+    if(unreadWriting.size&&current())render();
+   }
    pins=await storage.read('desktop-pins-v1')||host.initialPins||{};
    for(const key of await storage.keys('account-record-edit:')){
     if(key.endsWith(':media'))continue;
@@ -1486,6 +1548,7 @@ export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraf
    if(current()&&note?.version>0){recoveryOpen=null;void editAtSelection(note);}
   },
   scopeGeneration:()=>feed.scopeGeneration,repaint:()=>render(),
+  markWritingUnread,
   refreshManually:()=>feed.refresh({manual:true}),
   keepRefreshAtTop(){
    manualRevealGeneration=feed.scopeGeneration;
@@ -1529,6 +1592,7 @@ export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraf
    globalThis.CSS?.highlights?.delete(SEARCH_HIGHLIGHT);
    clearReferenceSwipe();swipeEvents.abort();
    closeFilters();filterEvents.abort();heading.replaceChildren();root.querySelector('.desktop-pending-receipt')?.remove();
+   viewportObserver?.disconnect();
    disposed=true;workSerial++;clearTimeout(searchTimer);clearTimeout(loadingTimer);
    document.removeEventListener('click',draftClick);document.removeEventListener('toggle',draftToggle,true);
    retireDraftLookup();

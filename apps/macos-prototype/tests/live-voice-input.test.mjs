@@ -151,6 +151,29 @@ test('Mac WebKit keeps words across a pause, accepts the final revision and can 
   await page.keyboard.press('Escape');
   assert.ok(await page.evaluate(()=>window.lastInput.getTracks().every(track=>track.readyState==='ended')));
   grant.resolve();
+  await page.route('**/api/shared/privacy', route => route.fulfill({status:503,json:{}}), {times:1});
+  await action('Record voice').click();
+  await action('Retry live transcription').waitFor();
+  await action('On this Mac').waitFor();
+  for (const width of [1200, 470]) {
+    await page.setViewportSize({width,height:820});
+    await snap('permission-'+width);
+    assert.ok(await live.locator('.capture-speech-heading').evaluate(heading => {
+      const composer = heading.closest('.mac-note-composer');
+      const controls = [...composer.querySelectorAll('.mac-composer-float,.mac-composer-close')];
+      const buttons = [...heading.querySelectorAll('button')];
+      return controls.length === 2 && buttons.every(button => {
+        const rect = button.getBoundingClientRect();
+        return rect.right <= heading.getBoundingClientRect().right && controls.every(control => {
+          const box = control.getBoundingClientRect();
+          return rect.right + 6 <= box.left || rect.top >= box.bottom + 6;
+        });
+      });
+    }), 'Transcription actions clear the window controls');
+  }
+  await page.setViewportSize({width:1200,height:820});
+  await action('Cancel recording').click();
+  await page.evaluate(() => { window.takes.length = 0; });
   await action('Record voice').click();
   await live.getByText(first,{exact:true}).waitFor();
   if (process.env.TORMIE_VOICE_EVIDENCE) await page.waitForTimeout(1800);

@@ -29,6 +29,7 @@ const routes = [
   ['GET', /^records\/month-counts$/, ['days']],
   ['GET', /^records\/share-stats$/],
   ['GET|PUT', /^privacy$/],
+  ['GET|PUT', /^account\/avatar$/],
   ['GET|PATCH', /^library\/settings$/],
   ['POST', /^library\/(?:captures|search|recall|changes)$/],
   ['GET', new RegExp(`^library/entities/${uuid}$`, 'i'), page],
@@ -77,6 +78,8 @@ const routes = [
     },
   }],
   ['PUT', /^onboarding$/],
+  ['GET|PUT|POST', /^writing-companion$/],
+  ['POST', /^writing-companion\/session$/],
   ['GET', new RegExp(`^records/${uuid}$`, 'i')],
   ['GET', new RegExp(`^records/${uuid}/related$`, 'i'), ['version', 'coordinate'], { values: {
     version: skillVersion.version, coordinate: value => ['original_text', 'derived_transcript'].includes(value),
@@ -221,6 +224,7 @@ export async function handleAccountAPI({ account, store, epoch, path, method = '
   }
   policy.checkBody?.(body);
   if (policy.binary) options.binary = true;
+  if(pathname==='writing-companion'&&method==='POST')Object.assign(options,{signal,timeout:180000});
   if (policy.events) {
     if(typeof onEvent!=='function' || body!==undefined)throw fail('Use the reply stream.');
     Object.assign(options,{events:true,signal,timeout:24000});

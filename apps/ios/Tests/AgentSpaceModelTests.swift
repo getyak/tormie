@@ -40,6 +40,18 @@ import Foundation
   await review.reload()
   check(!review.tasks.contains(where:{$0.id==schedule.id}) && review.tasks.contains(where:{$0.rrule==nil}),"Review excludes removed tasks")
   review.deactivate()
+  var follow=AgentTaskDraft(title:"Synthetic follow-up",prompt:"Report a useful next step.")
+  follow.trigger="note.created"
+  check(await model.saveTask(follow),"Save a paused note trigger without processing notes")
+  await model.reload()
+  var confirmed=model.tasks.first(where:{$0.id==follow.id})!.draft
+  check(confirmed.trigger=="note.created" && !confirmed.enabled,"Preserve trigger and paused state through reload")
+  confirmed.enabled=true
+  check(await model.saveTask(confirmed),"Enable an explicitly reviewed note trigger")
+  var stopped=model.tasks.first(where:{$0.id==follow.id})!.draft
+  stopped.enabled=false
+  check(await model.saveTask(stopped),"Pause a note trigger without turning it into a clock schedule")
+  check(await model.removeTask(follow.id),"Remove the synthetic follow-up")
   let before=model.document.version
   var edited=model.document;edited.prompt="A synthetic native edit."
   check(await model.commit(edited),"Native edits save through the real local module")

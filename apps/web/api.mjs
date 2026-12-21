@@ -33,12 +33,21 @@ export class TormieAPI {
     const options = { method, credentials: 'same-origin', cache: /^\/assets\/[0-9a-f-]+\/preview\?size=(480|960|1600)$/.test(path) ? 'no-cache' : 'no-store', signal,
       headers: { Accept: 'application/json', 'X-Tormie-Chat-Tools': '1', ...(body && !multipart ? { 'Content-Type': binary ? (body.type || 'application/octet-stream') : 'application/json' } : {}),
         ...(method !== 'GET' ? { 'Idempotency-Key': idempotencyKey || crypto.randomUUID(), ...(this.csrf ? { 'X-CSRF-Token': this.csrf } : {}) } : {}), ...headers } };
+    if (path === '/auth/session') options.priority = 'high';
+    if (path === '/config') options.priority = 'low';
     options.headers = new Headers(options.headers);
+    if (method === 'POST' && path === '/messages') options.headers.set('X-Tormie-Answer-View', '1');
     if (path === '/messages/message-only') options.headers.delete('X-Tormie-Chat-Tools');
     if (!publicRequest) options.headers.set('X-Tormie-User-ID', userID);
     if (body !== undefined) options.body = multipart || binary ? body : JSON.stringify(body);
     try {
       const response = await fetch('/api/v1' + path, options);
+      if (path === '/auth/session' && response.status === 204) {
+        const revision = options.headers.get('X-Tormie-If-Session');
+        if (!revision || response.redirected || response.headers.get('X-Tormie-Session-Revision') !== revision)
+          throw new APIError('The service did not confirm the session.');
+        return { confirmedRevision: revision };
+      }
       const contentType = response.headers.get('content-type') || '';
       if(responseType==='events' && response.ok){
         if(binding!==this.binding || userID!==this.userID){
@@ -75,6 +84,29 @@ export class TormieAPI {
       if (performance.getEntriesByType('measure').length > 100) performance.clearMeasures();
     }
   }
+}
+
+// One-shot reads for the initial navigation only. Never reuse a session on retry.
+export function beginDiscovery(resume) {
+  const controller = new AbortController();
+  const {signal} = controller;
+  const deadline = setTimeout(() => controller.abort(), 20_000);
+  const read = path => new TormieAPI().request(path,{signal});
+  const session = resume?.revision ? (async () => {
+    const value = await new TormieAPI().request('/auth/session', {
+      signal, headers: {'X-Tormie-If-Session':resume.revision}
+    });
+    if (value.confirmedRevision !== resume.revision) return value;
+    // A missing, corrupt or expired local copy needs a full live read.
+    return (await resume.confirm()) ?? read('/auth/session');
+  })() : read('/auth/session');
+  // Returning workspaces have their capabilities in the verified response.
+  // Don't compete with that request for the first network round trip.
+  const config = resume?.revision ? session.then(() => read('/config')) : read('/config');
+  // The module graph can arrive after either request has settled.
+  void Promise.allSettled([session,config]).then(() => clearTimeout(deadline));
+  const cancel = () => controller.abort();
+  return {session,config,cancel,signal};
 }
 
 export const escapeHTML = value => String(value ?? '').replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]));

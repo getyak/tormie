@@ -1,0 +1,178 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src 'self' file: data:">
+<title>Tormie · Interactive answer studies</title>
+<style>
+*{box-sizing:border-box}
+:root{font:16px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;color:#252a28;background:#f5f4ef;--green:#375a4b;--line:#dce3dd;--muted:#5b695f}
+body{margin:0}button,textarea{font:inherit;color:inherit}button{cursor:pointer;text-align:left;background:transparent;min-height:44px;border:none;padding:6px 10px;border-radius:8px}button:hover{background:#eef3ef}button:focus-visible,summary:focus-visible,textarea:focus-visible,input:focus-visible{outline:3px solid #60816e;outline-offset:2px}
+header,main{max-width:1080px;margin:auto;padding:0 32px}header,.row{display:flex;align-items:center;justify-content:space-between;gap:10px}
+header{padding-top:28px;padding-bottom:32px}header img{width:34px;height:34px;border-radius:9px}header b{font-size:20px;letter-spacing:-.6px;color:var(--green)}
+small,summary,.meta{color:var(--muted);font-size:13px}main{display:grid;grid-template-columns:218px minmax(0,1fr);gap:56px;padding-bottom:48px}
+nav{padding:14px 0}nav h2{margin:0 0 14px;padding-left:12px;font-size:14px}nav p{font-size:13px;line-height:1.6;color:var(--muted);margin:18px 12px}
+nav button{display:block;width:100%;padding:12px;font-size:15px;margin:4px 0}nav button[aria-pressed=true]{background:#e2e9e1;font-weight:600;color:#2c4e3e;box-shadow:inset 3px 0 var(--green)}
+section{min-width:0}h1,h2,p{margin:0}h1{font-size:16px;font-weight:450;background:#e3eae2;width:fit-content;padding:12px 18px;border-radius:17px 17px 5px 17px;margin:0 0 20px auto;max-width:90%}
+article,dialog,.draft{border-radius:16px;background:white;border:1px solid #e1e6de;padding:25px 28px}
+article>#answer{font-size:19px;line-height:1.5;letter-spacing:-.22px;font-weight:520}
+#ui:not(:empty){margin:22px 0 0}#ui+.meta{margin-top:14px}#scope:empty{display:none}
+.stack{display:grid;gap:16px}.columns{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,230px),1fr));gap:16px}
+.source{padding:16px;display:flex;flex-direction:column;justify-content:flex-start;gap:7px;background:#f5f7f5;border-radius:12px;width:100%}
+.source span{font-size:16px}.source small,.plain{color:var(--green);font-size:14px}.plain{padding:6px 0;text-decoration:underline;text-underline-offset:4px}.source strong{display:block;font-size:13px;color:var(--muted);font-weight:500}
+.choices{display:flex;gap:6px;flex-wrap:wrap}.choices button{padding:8px 14px;border:1px solid var(--line);font-size:14px}.choices [aria-pressed=true],.cta{background:var(--green);color:white}.cta{font-weight:500;font-size:14px;padding:10px 16px}.cta:hover{background:#284237}
+.list{display:grid;gap:8px}.list .source{gap:5px;padding:12px 14px}.result{padding:19px 18px;background:#eef3ef;border-radius:12px}
+.result output{font-size:34px;color:var(--green);font-weight:600;letter-spacing:-1px;display:block;font-variant-numeric:tabular-nums}
+input[type=range]{width:100%;min-height:38px;accent-color:var(--green);cursor:pointer;margin:2px 0}
+label b{font-size:16px;font-variant-numeric:tabular-nums;color:var(--green)}
+details{margin:22px 2px 0}summary{cursor:pointer;min-height:38px}pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:13px;background:#fff;padding:15px;border-radius:12px}
+footer{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;border-top:1px solid var(--line);padding-top:12px}
+.draft{margin-top:14px;padding:16px}textarea{width:100%;padding:8px 0;border:0;resize:vertical;display:block}
+dialog{color:inherit;width:min(440px,92vw)}dialog p{margin:18px 0;font-size:18px}dialog::backdrop{background:#1d281e55}
+@media(max-width:820px){main{display:block}header,main{padding-left:16px;padding-right:16px}header{padding-top:12px;padding-bottom:4px}nav{display:grid;grid-template-columns:1fr 1fr;gap:5px;padding:10px 0 20px}nav p,nav h2{display:none}nav button{font-size:14px;padding:8px;margin:0}article{padding:17px}article>#answer{font-size:17px}h1{max-width:94%;margin-bottom:12px;font-size:15px}.source{gap:9px}.brand{gap:7px}header b{font-size:17px}header small{font-size:12px}#ui:not(:empty){margin-top:15px}.choices button{padding:8px 10px}.stack{gap:12px}}
+</style>
+<header><div class="row brand"><img alt="" src="../../../design/assets/tormie/app-icon.png"><b>Tormie</b></div><small>Design preview · Synthetic notes</small></header>
+<main>
+<nav aria-label="Example questions"><h2>One podcast, four questions</h2><p>These examples use hand-authored specs. No account, model or network is connected.</p></nav>
+<section>
+<h1 id="question"></h1>
+<article><p id="answer"></p><div id="ui"></div><p class="meta" id="scope"></p></article>
+<div class="draft" id="editor" hidden><div class="row"><strong>Follow-up draft</strong><button class="plain" id="discard">Discard</button></div>
+<textarea aria-label="Unsent question" rows="3"></textarea><small>Unsent · Only available in this example</small></div>
+<details><summary id="summary"></summary><small>Hand-authored example · No live Agent</small><pre></pre></details>
+</section></main>
+<dialog aria-labelledby="title"><div class="row"><strong id="title"></strong><button class="plain" id="close">Close</button></div><p id="quote"></p><small id="version"></small></dialog>
+<script>
+// Local design fixture. Only these static specs are rendered here.
+const evidence = {
+  a:{date:'Sep 12',layer:'Original text',version:1,text:'I wrote ten questions. Reading them aloud feels like a job interview.'},
+  b:{date:'Sep 24',layer:'Original text',version:2,text:'I cut the list to three. I’ll start with “What did you take with you the last time you moved?”',later:3},
+  c:{date:'Oct 11',layer:'Voice transcript',version:1,text:'Five minutes on the street corner. I can barely hear a word over the wind.'},
+  d:{date:'Oct 24',layer:'Voice transcript',version:1,text:'We borrowed two mics and recorded the whole episode in the living room.'},
+  e:{date:'Nov 5',layer:'Original text',version:1,text:'I recorded the opening again today. The story about the cardboard box stayed in.'}
+};
+const examples = [
+  {name:'Compare two notes',q:'How did I change my approach to interviews?',
+    answer:'You cut ten questions down to three and picked a concrete memory to open with.',
+    scope:'Two cited notes · Recorded in September 2026',
+    spec:{root:'review',elements:{
+      review:{type:'Stack',props:{},children:['pair','ask']},
+      pair:{type:'Columns',props:{},children:['early','later']},
+      early:{type:'Passage',props:{ref:'a'}},
+      later:{type:'Passage',props:{ref:'b'}},
+      ask:{type:'Draft',props:{from:'pair'}}
+    }}},
+  {name:'Explore recordings',q:'Which parts of the recording process did I write about?',
+    answer:'I found a windy test, a full session indoors and a new opening. The dates below are when you made each note.',
+    scope:'Three cited notes · Topics grouped by Tormie',
+    spec:{root:'review',state:{topic:'all'},elements:{
+      review:{type:'Stack',props:{},children:['stage','list','ask']},
+      stage:{type:'Choice',props:{value:{$bindState:'/topic'},options:[{id:'all',label:'All'},{id:'test',label:'Test'},{id:'session',label:'Session'},{id:'intro',label:'Opening'}]}},
+      list:{type:'PassageList',props:{selected:{$state:'/topic'},groups:[{id:'test',refs:['c']},{id:'session',refs:['d']},{id:'intro',refs:['e']}]}},
+      ask:{type:'Draft',props:{from:'list'}}
+    }}},
+  {name:'Try an estimate',q:'I have 90 minutes of raw audio. How many evenings should I set aside to edit it?',
+    answer:'At 45 minutes each evening, allow about eight evenings if each minute of audio takes four minutes to edit.',
+    scope:'Local estimate · No schedule will be created.',
+    spec:{root:'estimate',state:{pace:4,time:45},elements:{
+      estimate:{type:'Stack',props:{},children:['total','pace','time']},
+      total:{type:'Estimate',props:{unit:'evenings',formula:['ceil',['divide',['multiply',90,{$state:'/pace'}],{$state:'/time'}]]}},
+      pace:{type:'Range',props:{label:'Editing per minute of audio',value:{$bindState:'/pace'},min:1,max:10,step:1,unit:'min'}},
+      time:{type:'Range',props:{label:'Time each evening',value:{$bindState:'/time'},min:15,max:120,step:15,unit:'min'}}
+    }}},
+  {name:'Look up a fact',q:'How many microphones did we borrow?',
+    answer:'Two microphones.',ref:'d',scope:'',spec:null}
+];
+const $=s=>document.querySelector(s);
+const create=(t,text,cl)=>{const e=document.createElement(t);if(text!=null)e.textContent=text;if(cl)e.className=cl;return e};
+const btn=(text,fn,cl)=>{const b=create('button',text,cl);b.onclick=fn;return b};
+const drafts=new Map();
+let active=0;
+function source(k){
+  const e=evidence[k];
+  $('#title').textContent=e.date+(e.layer==='Voice transcript'?' · '+e.layer:'');
+  $('#quote').textContent=e.text;
+  $('#version').textContent=e.later?'You edited this note later. This is the passage cited in the answer.':'Synthetic example';
+  $('dialog').showModal();
+}
+$('#close').onclick=()=>$('dialog').close();
+function passage(k){
+  const e=evidence[k],b=btn('',()=>source(k),'source');
+  b.append(create('strong',e.date+(e.layer==='Voice transcript'?' · '+e.layer:'')),create('span',e.text));
+  return b;
+}
+function draft(keys,correct){
+  const input=$('textarea');
+  const refs=keys.map(k=>evidence[k].date).join(', ');
+  input.value+=(input.value?'\n':'')+(correct?'I’d interpret this differently':'Tell me more')+' ('+refs+'). ';
+  drafts.set(active,input.value);$('#editor').hidden=false;input.focus();
+}
+$('textarea').oninput=()=>drafts.set(active,$('textarea').value);
+$('#discard').onclick=()=>{drafts.delete(active);$('textarea').value='';$('#editor').hidden=true;$('.cta')?.focus()};
+function choose(i){
+  active=i;
+  const x=examples[i],s=x.spec,state={...s?.state},updates=[];
+  $('#editor').hidden=!drafts.get(i);$('textarea').value=drafts.get(i)||'';
+  document.querySelectorAll('nav button').forEach((b,j)=>b.setAttribute('aria-pressed',String(i===j)));
+  $('#question').textContent=x.q;$('#answer').textContent=x.answer;$('#scope').textContent=x.scope;
+  $('#ui').replaceChildren();$('details').open=false;
+  $('#summary').textContent=s?'Inspect the component tree':'Why text alone?';
+  $('pre').textContent=s?JSON.stringify(s,null,2):'One fact and one citation answer the question. No generated view is needed.';
+  if(!s){$('#ui').append(btn('Oct 24 · Voice transcript',()=>source(x.ref),'plain'));return}
+  const read=v=>state[(v.$state||v.$bindState).slice(1)];
+  const set=(binding,v)=>{state[binding.$bindState.slice(1)]=v;updates.forEach(f=>f())};
+  function calc(v){
+    if(typeof v==='number')return v;
+    if(v.$state)return read(v);
+    const [op,a,b]=v;
+    if(op==='ceil')return Math.ceil(calc(a));
+    if(op==='divide')return calc(a)/calc(b);
+    if(op==='multiply')return calc(a)*calc(b);
+    throw Error('Unsupported estimate');
+  }
+  function refs(id){
+    const {type,props:p,children}=s.elements[id];
+    if(type==='Passage')return [p.ref];
+    if(type==='PassageList')return p.groups.filter(g=>read(p.selected)==='all'||g.id===read(p.selected)).flatMap(g=>g.refs);
+    return children.flatMap(refs);
+  }
+  function render(id){
+    const {type,props:p,children}=s.elements[id];
+    const node=create('div',null,type.toLowerCase());
+    switch(type){
+      case 'Stack':case 'Columns':node.append(...children.map(render));break;
+      case 'Passage':return passage(p.ref);
+      case 'Choice':
+        node.className='choices';
+        for(const o of p.options){
+          const b=btn(o.label,()=>set(p.value,o.id));updates.push(()=>b.setAttribute('aria-pressed',String(read(p.value)===o.id)));node.append(b)
+        }break;
+      case 'PassageList':
+        node.className='list';node.setAttribute('aria-live','polite');
+        updates.push(()=>node.replaceChildren(...refs(id).map(passage)));break;
+      case 'Draft':{
+        const foot=create('footer'),action=btn('',()=>draft(refs(p.from),false),'cta');
+        updates.push(()=>{const n=refs(p.from).length;action.textContent='Ask about '+(n===1?'this note':n+' notes')});
+        foot.append(btn('Suggest a correction',()=>draft(refs(p.from),true),'plain'),action);return foot}
+      case 'Estimate':{
+        const out=create('output'),bar=create('div',null,'row'),reset=btn('Reset',()=>{
+          Object.assign(state,s.state);updates.forEach(f=>f());
+        },'plain');
+        bar.append(create('small','Your estimate'),reset);node.className='result';
+        node.append(bar,out,create('small','90 min of audio × editing time ÷ time per evening, rounded up'));
+        updates.push(()=>{const n=calc(p.formula);out.textContent=n+' '+(n===1?'evening':p.unit)});break}
+      case 'Range':{
+        const label=create('label'),top=create('span',null,'row'),value=create('b'),slider=create('input');
+        top.append(create('span',p.label),value);label.append(top,slider);
+        Object.assign(slider,{type:'range',min:p.min,max:p.max,step:p.step,value:read(p.value)});
+        slider.oninput=()=>set(p.value,Number(slider.value));
+        updates.push(()=>{slider.value=read(p.value);value.textContent=read(p.value)+' '+p.unit;slider.setAttribute('aria-valuetext',value.textContent)});return label}
+      default:throw Error('Unsupported view');
+    }return node;
+  }
+  $('#ui').append(render(s.root));updates.forEach(f=>f());
+}
+examples.forEach((x,i)=>$('nav').insertBefore(btn(x.name,()=>choose(i)),$('nav p')));
+choose(0);
+</script>
+</html>

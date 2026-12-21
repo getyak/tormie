@@ -1,4 +1,5 @@
-import { useContext } from 'react';
+import { renderAnswerView } from '../answer-view.mjs';
+import { useContext, useLayoutEffect, useRef } from 'react';
 import { ActionBarPrimitive, MessagePrimitive, ThreadPrimitive, useAuiState, type ReasoningMessagePartProps } from '@assistant-ui/react';
 import { MarkdownTextPrimitive } from '@assistant-ui/react-markdown';
 import { ArrowDown, Check, ChevronDown, Copy, FileText, MessageSquareQuote, Share2 } from 'lucide-react';
@@ -6,6 +7,17 @@ import { ConversationContext, ToolCard } from './tool-card';
 import type { Run, SavedMessage } from './types';
 import { citationAttributes } from '../card-citation-core.mjs';
 import { collectMessageCitationSources } from '../insight-sources.mjs';
+
+function Answer({ original }: { original: SavedMessage }) {
+  const node = useRef<HTMLDivElement>(null);
+  const { host } = useContext(ConversationContext);
+  useLayoutEffect(() => {
+    const panel = renderAnswerView(original, { onSource:host.onCitationSource, onDraft:host.onDraft });
+    if (panel) node.current?.replaceChildren(panel);
+    return () => panel?.remove();
+  }, [original,host]);
+  return <div ref={node} />;
+}
 
 function Markdown() {
   const message = useAuiState(s => s.message);
@@ -41,6 +53,7 @@ export function Message() {
   return <MessagePrimitive.Root className={`${eventOnly ? 'aui-run-event' : `message ${assistant ? 'assistant' : 'user'}`} aui-message`} data-message-id={original?.id} data-saved-message-id={original?.id} data-run-id={run?.id}>
     {!eventOnly && <div className="aui-message-author">{assistant && <span className="aui-avatar"><img src="/design/assets/tormie/app-icon.png" alt="" /></span>}<span>{assistant ? 'Tormie' : 'You'}</span>{original?.created_at && <time dateTime={original.created_at}>{Number.isFinite(Date.parse(original.created_at)) ? new Intl.DateTimeFormat('en', { hour: 'numeric', minute: '2-digit' }).format(new Date(original.created_at)) : ''}</time>}</div>}
     <div className="aui-message-content"><MessagePrimitive.Parts components={{ Text: assistant ? Markdown : undefined, Reasoning, tools: { Fallback: ToolCard }, Empty: () => running ? <span className="aui-writing" role="status">Writing<span>…</span></span> : null }} /></div>
+    {assistant && !!original?.answer_view && <Answer original={original} />}
     {sources.length > 0 && <details className="message-sources aui-sources" open={!assistant || undefined}><summary><FileText size={14} />Sources <span>{sources.length}</span><ChevronDown size={13} /></summary><div className="aui-source-grid" onClick={event => { const button = (event.target as HTMLElement).closest<HTMLButtonElement>('[data-source-record]'); if (button) host.onSource(button.dataset.sourceRecord!, button.dataset.sourceVersion!); }} dangerouslySetInnerHTML={{ __html: sources.map(source => host.sourceHTML(source, assistant)).join('') }} /></details>}
     {failed && <p className="aui-error" role="alert">{run?.error?.message || 'The reply did not finish. Your message was saved.'}</p>}
     {original && <ActionBarPrimitive.Root className="aui-message-actions" hideWhenRunning={false}><CopyButton /><button type="button" className="aui-icon-button" aria-label="Reply to this message" title="Reply" onClick={() => host.onReply(original.text || original.content || '')}><MessageSquareQuote size={15} /></button><button type="button" className="aui-icon-button" aria-label="Share this message as a card" title="Share card" onClick={() => host.onShare(original.id)}><Share2 size={15} /></button><details className="aui-more-actions"><summary aria-label="More message actions">•••</summary><button type="button" className="aui-button" onClick={() => host.onSelect(original.id)}>Select messages</button></details></ActionBarPrimitive.Root>}

@@ -2,14 +2,18 @@ import {readFileSync} from 'node:fs';
 
 const section = heading => new RegExp('^##[ \\t]+'+heading+'[ \\t]*\\r?$(?:\\n(?!#{1,2}[ \\t])[^\\n]*)*','gim');
 const proactive = section('Proactive Mode');
+const writing = section('Writing Companion');
+export function writingGuide(markdown){
+  return markdown.replace(proactive,'').replace(reflection,'');
+}
 const reflection = section('Deep Reflection');
 
-// Owner input for these two actions stays out of the ordinary chat instructions.
+// Owner input for these actions stays out of the ordinary chat instructions.
 export function chatGuide(markdown) {
   return reviewGuide(markdown).replace(proactive, '');
 }
 export function reviewGuide(markdown) {
-  return markdown.replace(reflection, '');
+  return markdown.replace(reflection, '').replace(writing, '');
 }
 export function reflectionGuide(markdown) {
   return (markdown.match(reflection) || []).join('\n').trim();

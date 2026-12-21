@@ -1,22 +1,44 @@
 import {escapeHTML as esc} from './api.mjs';
 import {icon} from './desktop-icons.mjs';
 
-// Same device-only, owner-bound store as capture preferences. Never sent to /auth.
+// Owner-bound cache. Display names stay local, including on legacy profiles.
 const key='account-profile-v1';
 const tones=['sage','lake','clay','iris','ink'];
 export function profileValue(value){
   return {
+    revision:Number.isSafeInteger(value?.revision)&&value.revision>0?value.revision:0,
     name:typeof value?.name==='string'?Array.from(value.name.trim()).slice(0,60).join(''):'',
     tone:tones.includes(value?.tone)?value.tone:tones[0],
     photo:typeof value?.photo==='string'&&value.photo.length<240000&&/^data:image\/jpeg;base64,[a-zA-Z0-9+/]+=*$/.test(value.photo)?value.photo:''
   };
 }
-export async function readProfile(storage){
-  return profileValue(await storage.read(key));
+function checkedAvatar(value,userId){
+  const clean=profileValue(value);
+  if(!userId||value?.user_id!==userId||clean.revision!==value.revision||
+     clean.photo!==value.photo||clean.tone!==value.tone)throw Error('Invalid account avatar');
+  return {photo:clean.photo,tone:clean.tone,revision:clean.revision};
+}
+export async function readProfile(storage,request,userId){
+  let local=profileValue();
+  try{local=profileValue(await storage.read(key));}catch{}
+  try{
+    const avatar=checkedAvatar(await request('/account/avatar'),userId);
+    // No server history yet. Keep the old device-only image until explicit Save.
+    if(!avatar.revision||avatar.revision<=local.revision)return local;
+    const next={...local,...avatar};
+    try{await storage.save(key,next);}catch{}
+    return next;
+  }catch{return local;}
 }
 export function portrait(profile,name){
   const initial=Array.from(name?.trim()||'T')[0].toLocaleUpperCase();
   return `<span aria-hidden="true" class="ac-portrait" data-tone="${profile.tone}">${esc(initial)}${profile.photo?`<img alt="" src="${profile.photo}">`:''}</span>`;
+}
+
+export function renderAccountAvatar(avatar,profile,label){
+  avatar.innerHTML=portrait(profile,label);
+  const photo=avatar.querySelector('img');
+  photo?.addEventListener('error',()=>photo.remove(),{once:true});
 }
 
 // A two-ink landscape in the right margin of the card. The paper fades behind long names.
@@ -48,7 +70,7 @@ export function profileCard({profile,name,email,user,t}){
   </section>`;
 }
 
-export function editProfile({root,profile,fallback,storage,t,valid,finish}){
+export function editProfile({root,profile,fallback,storage,request,userId,t,valid,finish}){
   const dialog=document.createElement('dialog');
   dialog.className='ac-editor';
   dialog.setAttribute('aria-labelledby','ac-editor-title');
@@ -84,8 +106,8 @@ export function editProfile({root,profile,fallback,storage,t,valid,finish}){
       button.setAttribute('aria-pressed',String(button.dataset.tone===value.tone));
     }
   }
-  function done(saved){
-    version++;dialog.close();dialog.remove();finish(saved);
+  function done(saved,conflict=false){
+    version++;dialog.close();dialog.remove();finish(saved,conflict);
   }
   dialog.oncancel=e=>{e.preventDefault();if(!saving)done();};
   at('[data-cancel]').onclick=()=>done();
@@ -148,11 +170,19 @@ export function editProfile({root,profile,fallback,storage,t,valid,finish}){
     for(const el of e.target.elements)el.disabled=true;
     try{
       const canvas=at('canvas');
-      const next=profileValue({name:input.value,tone:value.tone,photo:canvas?canvas.toDataURL('image/jpeg',.89):value.photo});
+      const next=profileValue({revision:profile.revision,name:input.value,tone:value.tone,photo:canvas?canvas.toDataURL('image/jpeg',.89):value.photo});
       if(canvas&&!next.photo)throw Error();
+      const {photo,tone,revision}=next;
+      if(photo!==profile.photo||tone!==profile.tone||(!revision&&(photo||tone!=='sage'||profile.photo||profile.tone!=='sage'))){
+        const result=checkedAvatar(await request('/account/avatar',{method:'PUT',body:{photo,tone,revision}}),userId);
+        if(!result.revision||result.photo!==photo||result.tone!==tone)throw Error();
+        next.revision=result.revision;
+      }
+      if(!active())return;
       await storage.save(key,next);
       if(active())done(next);
-    }catch{
+    }catch(error){
+      if(active()&&error.status===409){done(null,true);return;}
       if(active()){showError('profile.failed');saving=false;for(const el of e.target.elements)el.disabled=false;}
     }
   };

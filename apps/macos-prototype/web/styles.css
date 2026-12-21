@@ -412,7 +412,7 @@ html.native .web-conversations-page[data-desktop-notes-search] { visibility: hid
         & :is(.as-group h3, .as-value, .as-disclosure p, .as-help-links span, .ad-activity, .ad-explanation, .ad-login-time, .ad-empty, .ad-history-description, .ad-toolbar p, .ad-updated, .ad-identity p, .ad-current-action, .ad-history header > span, .ad-history-row p, .ad-history-row > time, .ad-history details) { color: var(--as-muted); }
         & :is(.as-avatar, .ad-icon, .ad-current-label, .as-profile .as-verified, .as-provider, .as-status:not(.as-error), a, .ad-online) { color: var(--mac-accent-ink); }
         & :is(.as-avatar, .ad-icon, .ad-current-label) { background: var(--mac-accent-wash); }
-        & :is(.as-disclosure > div, .as-loading span, .as-password-form input, .as-field input, select) {
+        & :is(.as-disclosure > div, .as-loading span, .as-password-form input, .as-field input) {
           background: var(--mac-control);
           color: var(--as-ink);
           border-color: var(--as-line);

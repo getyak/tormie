@@ -7,6 +7,37 @@ let settingsTint = Color(uiColor: UIColor { traits in
     : UIColor(red: 0.216, green: 0.353, blue: 0.294, alpha: 1)
 })
 
+/// Present the current value in the row. The native picker owns the checkmark,
+/// accessible selection state and the scrollable list of choices.
+struct SettingsChoice<Options: View>: View {
+  let title: String
+  let value: String
+  @Binding var selection: String
+  @ViewBuilder let options: () -> Options
+  @Environment(\.dynamicTypeSize) private var typeSize
+
+  var body: some View {
+    LabeledContent {
+      Menu {
+        Picker(title, selection: $selection, content: options).pickerStyle(.inline)
+      } label: {
+        HStack(spacing: 8) {
+          Text(value).multilineTextAlignment(.trailing)
+            .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
+          Image(systemName: "chevron.down").font(.caption.weight(.medium)).accessibilityHidden(true)
+        }
+        .foregroundStyle(settingsTint)
+        .frame(minHeight: 44).contentShape(Rectangle())
+      }
+      .menuOrder(.fixed)
+      .accessibilityLabel(title)
+      .accessibilityValue(value)
+    } label: {
+      Text(title)
+    }
+  }
+}
+
 /// Retiring the whole navigation stack also retires secure fields and open reviews.
 struct LiveSettings: View {
   @Bindable var store: WorkspaceStore
@@ -52,6 +83,9 @@ private struct SettingsHome: View {
             SettingsRow(language.text(.languageUi), symbol: "globe")
           }
         }.accessibilityIdentifier("settings-interface-language")
+        NavigationLink { AutomationSettings(store: store) } label: {
+          SettingsRow(language.text(.settingsCapture), symbol: "clock.arrow.circlepath")
+        }.accessibilityIdentifier("settings-automations")
         NavigationLink { AISettings(store: store) } label: {
           SettingsRow(language.text(.iosAi), symbol: "sparkles")
             .accessibilityHint(language.text(.iosAiDetail))
@@ -139,25 +173,7 @@ struct AISettings: View {
   @Bindable var store: WorkspaceStore
   var body: some View {
     Form {
-      SettingsScope(title: "Choose how Tormie helps", detail: "Reply preferences, data processing and Agent access are separate choices.")
-      Section {
-        Toggle("Brief AI reply after saving", isOn: $store.aiAfterCapture)
-          .disabled(!store.aiProcessingAllowed && !store.aiAfterCapture)
-          .onChange(of: store.aiAfterCapture) { _, value in
-            UserDefaults.standard.set(value, forKey: "tormie.live.capture-ai")
-          }.accessibilityIdentifier("settings-capture-ai")
-        if !store.aiProcessingAllowed {
-          NavigationLink { PrivacyAccountSettings(store: store, processingOnly: true, showsDone: false) } label: {
-            Label("Review AI processing", systemImage: "hand.raised")
-          }
-          Text(store.aiAfterCapture
-            ? "Your reply preference is on, but replies are paused until AI processing is allowed. You can turn this preference off here."
-            : store.processingPrivacy == nil ? "Processing permission has not been checked. Review it before enabling replies." : "Allow AI processing before enabling replies.")
-            .font(.footnote).foregroundStyle(.secondary)
-        }
-      } header: { Text("After you save · This iPhone") } footer: {
-        Text("Applies to new captures on this device. Your original is saved first. Queued captures keep their saved choice; imports never request a reply automatically.")
-      }
+      SettingsScope(title: "Choose how Tormie helps", detail: "Review data processing and Agent access. Set up automatic replies in Automations.")
       if store.config?.capabilities.unifiedCapabilities == true {
         Section {
           NavigationLink { ConnectAgentPicker(store: store) } label: {
@@ -211,8 +227,8 @@ struct CaptureSettings: View {
         NavigationLink { PrivacyAccountSettings(store: store, processingOnly: true, showsDone: false) } label: {
           SettingsRow("Audio transcription", detail: "Provider and account-wide processing consent", symbol: "waveform")
         }.accessibilityIdentifier("capture-processing")
-        NavigationLink { AISettings(store: store) } label: {
-          SettingsRow("Replies after saving", detail: "Choose whether new captures request a brief reply", symbol: "bubble.left")
+        NavigationLink { AutomationSettings(store: store) } label: {
+          SettingsRow(language.text(.settingsCapture), detail: language.text(.autoReply), symbol: "bubble.left")
         }
       } footer: { Text("Original audio, transcripts and AI replies remain separate. Opening settings does not request transcription or AI work.") }
     }.navigationTitle(language.text(.iosCapture)).navigationBarTitleDisplayMode(.inline).settingsDone()
@@ -374,5 +390,202 @@ private struct InterfaceLanguagePicker: View {
       }.contentShape(Rectangle())
     }.accessibilityAddTraits(selected ? .isSelected : [])
       .accessibilityIdentifier("interface-language-" + code)
+  }
+}
+
+private struct CaptureReplySection: View {
+  @Environment(\.interfaceLanguage) private var language
+  @Bindable var store: WorkspaceStore
+  var body: some View {
+      Section {
+        Toggle(language.text(.autoReply), isOn: $store.aiAfterCapture)
+          .disabled(!store.aiProcessingAllowed && !store.aiAfterCapture)
+          .onChange(of: store.aiAfterCapture) { _, value in
+            UserDefaults.standard.set(value, forKey: "tormie.live.capture-ai")
+          }.accessibilityIdentifier("settings-capture-ai")
+        if !store.aiProcessingAllowed {
+          NavigationLink { PrivacyAccountSettings(store: store, processingOnly: true, showsDone: false) } label: {
+            Label("Review AI processing", systemImage: "hand.raised")
+          }
+          Text(store.aiAfterCapture
+            ? "Your reply preference is on, but replies are paused until AI processing is allowed. You can turn this preference off here."
+            : store.processingPrivacy == nil ? "Processing permission has not been checked. Review it before enabling replies." : "Allow AI processing before enabling replies.")
+            .font(.footnote).foregroundStyle(.secondary)
+        }
+      } header: { Text("After you save · This iPhone") } footer: {
+        Text("Applies to new captures on this device. Your original is saved first. Queued captures keep their saved choice; imports never request a reply automatically.")
+      }
+  }
+}
+
+struct AutomationSettings: View {
+  @Environment(\.interfaceLanguage) private var language
+  @Bindable var store: WorkspaceStore
+  @State private var filter: String
+  @State private var agents: [AgentIdentity] = []
+  @State private var rows: [AutomationRow] = []
+  @State private var loading = true
+  @State private var failed = false
+  @State private var requestID = UUID()
+
+  init(store: WorkspaceStore, agentID: String = "") {
+    self.store = store
+    _filter = State(initialValue: agentID)
+  }
+
+  private struct AutomationRow: Identifiable {
+    let agent: AgentIdentity
+    let task: AgentSpaceTask
+    var id: String { agent.id + "/" + task.id }
+  }
+  private var includesTormie: Bool { filter.isEmpty || filter == "tormie" }
+  private var selected: AgentIdentity? { agents.first { $0.id == filter } }
+  private var paused: Bool { store.onboarding.progress?.proactive?.enabled == false }
+  private var visible: [AutomationRow] { rows.filter { filter.isEmpty || filter == $0.agent.id } }
+
+  var body: some View {
+    Form {
+      if agents.count > 1 || !filter.isEmpty {
+        Section {
+          SettingsChoice(title: language.text(.autoFilter),
+                         value: filter.isEmpty ? language.text(.autoAll) : (selected?.name ?? language.text(.autoLoading)),
+                         selection: $filter) {
+            Text(language.text(.autoAll)).tag("")
+            ForEach(agents) { Text($0.name).tag($0.id) }
+            if !filter.isEmpty && selected == nil { Text(language.text(.autoLoading)).tag(filter) }
+          }
+        }
+      }
+      if includesTormie {
+        Section(language.text(.autoAccount)) {
+          ProactiveControls(model: store.onboarding)
+          if let error = store.onboarding.error {
+            Text(error).foregroundStyle(.secondary)
+            Button(language.text(.authRetry)) { Task { await refresh() } }
+          }
+        }
+        CaptureReplySection(store: store)
+        if store.config?.capabilities.sharedLibrary == true, let epoch = store.connectionOwnerEpoch {
+          LibraryOrganizationSection(access: LibraryAccess(store: store, epoch: epoch), showAccess: false)
+        }
+      } else if paused {
+        Text(language.text(.autoPause)).foregroundStyle(.secondary)
+      }
+      if selected?.isMac == true {
+        Text(language.text(.autoMac))
+      } else {
+        if visible.contains(where: { $0.task.trigger == "note.created" }) {
+          Section(language.text(.autoFollow)) { taskLinks(onSave: true) }
+        }
+        Section(language.text(.autoScheduled)) {
+          taskLinks(onSave: false)
+          if loading { ProgressView(language.text(.autoLoading)) }
+          else if failed {
+            Button { Task { await refresh() } } label: {
+              Label(language.text(.autoRetry) + " " + language.text(.authRetry), systemImage: "arrow.clockwise")
+            }
+          } else if !visible.contains(where: { $0.task.trigger != "note.created" }) {
+            Text(language.text(.autoEmpty)).foregroundStyle(.secondary)
+          }
+          if let agent = selected ?? agents.first(where: { $0.id == "tormie" }) {
+            NavigationLink {
+              AutomationTasks(store: store, agentID: agent.id)
+            } label: {
+              Label(language.text(.autoManage) + " · " + agent.name, systemImage: "calendar.badge.clock")
+            }
+          }
+        }
+      }
+    }
+    .navigationTitle(language.text(.settingsCapture)).navigationBarTitleDisplayMode(.inline)
+    .accessibilityIdentifier("automation-settings")
+    .onChange(of: store.connectionOwnerEpoch) { _, _ in agents = []; rows = []; filter = "" }
+    .task(id: store.connectionOwnerEpoch) { await refresh() }
+    .refreshable { await refresh() }
+  }
+
+  private func taskLinks(onSave: Bool) -> some View {
+    ForEach(visible.filter { ($0.task.trigger == "note.created") == onSave }) { row in
+      NavigationLink {
+        AutomationTasks(store: store, agentID: row.agent.id, taskID: row.task.id)
+      } label: {
+        SettingsRow(row.task.title, detail: row.agent.name + " · " + status(row.task),
+                    symbol: onSave ? "square.and.pencil" : "clock")
+      }
+    }
+  }
+
+  private func status(_ task: AgentSpaceTask) -> String {
+    if task.ended == true { return language.text(.autoEnded) }
+    if task.pendingReview == true { return language.text(.autoReview) }
+    if paused || !task.enabled { return language.text(.autoPaused) }
+    if let iso = task.nextRunAt, let next = RecordTimestamp.date(iso) {
+      return next.formatted(date: .abbreviated, time: .shortened)
+    }
+    return language.text(.prefsOn)
+  }
+
+  private func refresh() async {
+    let token = UUID()
+    requestID = token
+    loading = true
+    failed = false
+    guard let epoch = store.connectionOwnerEpoch, let client = store.client else {
+      agents = []; rows = []; loading = false; failed = true; return
+    }
+    if store.config?.capabilities.onboarding == true {
+      await store.onboarding.load(available: true, resolveEntry: false)
+    }
+    do {
+      var list = try await client.agents()
+      guard !Task.isCancelled, epoch == store.connectionOwnerEpoch, requestID == token else { return }
+      let known = Set(list.map(\.id))
+      list += store.conversationAgents.filter { $0.isMac && !known.contains($0.id) }
+      agents = list
+      if !filter.isEmpty && selected == nil { filter = "" }
+      var result: [AutomationRow] = []
+      var incomplete = false
+      for agent in list where !agent.isMac {
+        guard !Task.isCancelled, epoch == store.connectionOwnerEpoch, requestID == token else { return }
+        do {
+          let tasks = try await client.agentTasks(agentID: agent.id)
+          result += tasks.map { AutomationRow(agent: agent, task: $0) }
+        } catch { incomplete = true }
+      }
+      guard !Task.isCancelled, epoch == store.connectionOwnerEpoch, requestID == token else { return }
+      rows = result.sorted { ($0.task.nextRunAt ?? "~") < ($1.task.nextRunAt ?? "~") }
+      failed = incomplete
+    } catch {
+      guard !Task.isCancelled, epoch == store.connectionOwnerEpoch, requestID == token else { return }
+      failed = true
+    }
+    loading = false
+  }
+}
+
+private struct AutomationTasks: View {
+  let store: WorkspaceStore
+  let agentID: String
+  var taskID: String? = nil
+  @State private var model = AgentSpaceModel()
+  @State private var draft: AgentTaskDraft?
+  @Environment(\.interfaceLanguage) private var language
+
+  var body: some View {
+    Group {
+      if let taskID, let task = model.tasks.first(where: { $0.id == taskID }), model.owner == store.identity {
+        AgentTaskDetail(store: store, model: model, initial: task, agentID: agentID)
+      } else if model.tasksReady || model.error != nil {
+        ScrollView {
+          AgentSpaceActivity(store: store, model: model, onEdit: { draft = $0 }).padding()
+        }
+      } else { ProgressView() }
+    }
+    .navigationTitle(language.text(.autoManage)).navigationBarTitleDisplayMode(.inline)
+    .sheet(item: $draft) { AgentTaskEditor(model: model, initial: $0) }
+    .task(id: store.connectionOwnerEpoch) {
+      await model.openTaskReview(owner: store.identity, client: store.client, agentID: agentID)
+    }
+    .onChange(of: model.tasks.compactMap(\.card)) { _, _ in store.reconcileScheduleCards(model) }
   }
 }

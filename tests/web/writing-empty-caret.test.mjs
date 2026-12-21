@@ -77,6 +77,70 @@ const insertionPoint = page => page.evaluate(() => {
 });
 
 for (const [name, engine] of [['Chromium', chromium], ['WebKit', webkit]]) {
+  test(`${name}: pasting a structured note starts on line one and Bold preserves each item`, async t => {
+    const browser = await engine.launch();
+    t.after(() => browser.close());
+    const page = await browser.newPage({ viewport: { width: 900, height: 520 } });
+    const errors = await fixture(page);
+    const input = page.locator('.vditor-ir .vditor-reset');
+    const title = '合成示例：读书计划';
+    const items = ['周一：阅读', '周二：整理', '周三：交流', '周四：重读', '周五：回顾'];
+    const original = title + '\n\n' + items.map(text => '- **' + text.slice(0, 2) + '**' + text.slice(2)).join('\n');
+    const bold = '**' + title + '**\n\n' + items.map(text => '- **' + text + '**').join('\n');
+    const value = () => page.evaluate(() => writer.read().trimEnd());
+    await page.evaluate(() => writer.focus());
+    await input.evaluate((field, text) => {
+      const data = new DataTransfer();
+      data.setData('text/plain', text);
+      field.dispatchEvent(new ClipboardEvent('paste', {clipboardData: data, bubbles: true, cancelable: true}));
+    }, original);
+    assert.equal(await input.locator(':scope > :first-child').textContent(), title);
+    assert.equal(await value(), original);
+    await page.keyboard.press('ControlOrMeta+a');
+    const button = page.locator('.writing-format-bar:visible [data-writing-format="bold"]');
+    await button.click();
+    assert.equal(await value(), bold);
+    assert.deepEqual(await input.locator('ul > li > span > strong').allTextContents(), items);
+    await page.waitForSelector('[data-writing-format="bold"][aria-pressed="true"]');
+    await page.keyboard.press('ControlOrMeta+z');
+    assert.equal(await value(), original);
+    await page.keyboard.press('ControlOrMeta+z');
+    assert.equal(await value(), '');
+    await page.keyboard.press('ControlOrMeta+Shift+z');
+    assert.equal(await value(), original);
+    await page.keyboard.press('ControlOrMeta+Shift+z');
+    assert.equal(await value(), bold);
+    await page.keyboard.press('ControlOrMeta+a');
+    await button.click();
+    assert.equal(await value(), title + '\n\n' + items.map(text => '- ' + text).join('\n'));
+    assert.deepEqual(errors, []);
+  });
+
+  test(`${name}: a rich paste and partial keyboard formatting keep ordered items and existing styles`, async t => {
+    const browser = await engine.launch();
+    t.after(() => browser.close());
+    const page = await browser.newPage({ viewport: { width: 900, height: 520 } });
+    const errors = await fixture(page);
+    const input = page.locator('.vditor-ir .vditor-reset');
+    await page.evaluate(() => {
+      writer.focus();
+      const data = new DataTransfer();
+      data.setData('text/html', '<p>Plan</p><ol><li>first item</li><li>A <em>small</em> change</li><li>last item</li></ol>');
+      document.activeElement.dispatchEvent(new ClipboardEvent('paste', {clipboardData: data, bubbles: true, cancelable: true}));
+    });
+    await input.locator('li').last().waitFor();
+    assert.equal(await input.locator(':scope > :first-child').textContent(), 'Plan');
+    await input.evaluate(field => {
+      const items = field.querySelectorAll('li');
+      getSelection().setBaseAndExtent(items[0].firstChild, 6, items[2].firstChild, 4);
+    });
+    await page.keyboard.press('ControlOrMeta+b');
+    assert.equal(await page.evaluate(() => writer.read().trimEnd()), 'Plan\n\n1. first **item**\n2. **A *small* change**\n3. **last** item');
+    await page.keyboard.press('ControlOrMeta+b');
+    assert.equal(await page.evaluate(() => writer.read().trimEnd()), 'Plan\n\n1. first item\n2. A *small* change\n3. last item');
+    assert.deepEqual(errors, []);
+  });
+
   test(`${name}: the empty opening line shows an insertion point and hands the caret back to the system on the first character`, async () => {
     const browser = await engine.launch({ headless: true });
     try {

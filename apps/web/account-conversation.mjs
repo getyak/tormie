@@ -1,3 +1,4 @@
+import {renderAnswerView} from './answer-view.mjs';
 import {reviewTranscript} from './transcript-review.mjs';
 import {ruleParts,scheduleDate} from './task-schedule.mjs';
 import {presentation,translator} from './interface-language.mjs';
@@ -949,7 +950,7 @@ export function createAccountConversation({ root, request, onOpenSpace, onSpaces
       if(event.animationName==='reply-draft-start')ui.avatar.removeAttribute('data-draft-start');
     });
     if(onBack||onBackToMain){
-      const label=target?.writing?translateUI('chat.closeMainChat'):research?translateUI('chat.backNotesResearch'):onBackToMain?translateUI('chat.back'):contextBar?translateUI('chat.backNote'):translateUI('chat.backNotes');
+      const label=target?.writingID?translateUI('writing.close'):target?.writing?translateUI('chat.closeMainChat'):research?translateUI('chat.backNotesResearch'):onBackToMain?translateUI('chat.back'):contextBar?translateUI('chat.backNote'):translateUI('chat.backNotes');
       const back=button(label,runAction(onBackToMain||onBack),'conversation-back');
       back.setAttribute('aria-label',label);back.title=label;back.innerHTML=icon(target?.writing?'close':'left',18);
       if(contextBar)back.classList.add('conversation-icon-control');
@@ -981,7 +982,7 @@ export function createAccountConversation({ root, request, onOpenSpace, onSpaces
       heading.append(ui.avatar,identity,headerControls);
     }else if(contextBar){
       const identity=node('div',undefined,'discussion-identity');
-      ui.discussionLabel=node('span',target?.writing?translateUI('notes.main'):deepSearch?translateUI('notes.inquiry'):research?translateUI('notes.searchTitle',{query:research.q}):target?.kind==='card'?translateUI('chat.noteDiscussion'):translateUI('chat.chats'));
+      ui.discussionLabel=node('span',target?.writingID?translateUI('writing.draft'):target?.writing?translateUI('notes.main'):deepSearch?translateUI('notes.inquiry'):research?translateUI('notes.searchTitle',{query:research.q}):target?.kind==='card'?translateUI('chat.noteDiscussion'):translateUI('chat.chats'));
       identity.append(ui.discussionLabel,ui.title);
       if(research){
         const date=(value,offset=0)=>new Date(Date.parse(value)+offset).toLocaleDateString('sv-SE');
@@ -1263,6 +1264,22 @@ export function createAccountConversation({ root, request, onOpenSpace, onSpaces
     const replyArea=target?.researchHistory?node('div',undefined,'conversation-research-history'):ui.form;
     if(target?.researchHistory)replyArea.append(node('div','Notes research history'),ui.status);
     root.append(heading,...(contextBar?[contextBar]:[]),ui.selectBar,history,ui.recovery,replyArea);renderMessages();renderContexts();resizeInput();updateReplyAvailability();
+    if(target?.writingCompanion){
+      const companion=node('section',undefined,'writing-observation');
+      heading.after(companion);
+      target.writingCompanion.mount({node:companion,
+        changed:()=>{if(current()&&opened&&companion.isConnected)renderMessages();},
+        open:(ref,link)=>Promise.resolve(onOriginal(ref,link)).catch(()=>announce(translateUI('writing.error'),true)),
+        discuss:text=>{
+          if(!current()||!opened||sending||chatKeyboard.composing||captureBusy||ui.input.disabled||
+            hasDraftWords(composer)||composer.prepared||composer.noteEditTarget||capture.attachments().length||agentID!=='tormie'){
+            announce(translateUI('writing.busy'),true);return;
+          }
+          ui.input.value=translateUI('writing.explore')+'\n\n'+text.split('\n').map(line=>'> '+line).join('\n');
+          ui.input.dispatchEvent(new Event('input',{bubbles:true}));
+          ui.input.focus({preventScroll:true});
+        }});
+    }
   }
   function renderContexts() {
     updateSend();ui.contexts.replaceChildren();
@@ -1420,7 +1437,7 @@ export function createAccountConversation({ root, request, onOpenSpace, onSpaces
     if(run.metrics?.context_compacting&&run.status==='running')return translateUI('chat.phaseCondensing');
     if(run.question)return translateUI('chat.phaseAnswer');
     if(run.status==='pending'&&run.metrics?.retry_at)return translateUI('chat.phaseReconnecting');
-    if(run.status==='pending')return translateUI('chat.phaseQueued');
+    if(run.status==='pending'&&!run.analysis_coverage)return translateUI('chat.phaseQueued');
     if(run.status==='waiting_for_agent')return translateUI('chat.phaseWaitingAgent');
     if(run.partial_text)return translateUI('chat.phaseReplying');
     const event=(run.goal?.events||run.activity)?.at(-1)?.kind;
@@ -1520,6 +1537,21 @@ export function createAccountConversation({ root, request, onOpenSpace, onSpaces
     if(ui.replyActivity.dataset.motion!==motion)ui.replyActivity.dataset.motion=motion;
     ui.replyActivity.hidden=!motion;
   }
+  function appendCommentary(row,run){
+    if(!run || run.evidence_withheld)return;
+    const updates=Array.isArray(run.commentary)?run.commentary.filter(text=>typeof text==='string' && text.trim()):[];
+    const coverage=run.analysis_coverage;
+    if(['running','pending'].includes(run.status) && Number.isSafeInteger(coverage?.missing_text) && coverage.matched_records>0)
+      updates.push(translateUI('chat.scanScope',{matched:coverage.matched_records}));
+    if(!updates.length)return;
+    const complete=run.status==='complete';
+    const group=node(complete?'details':'div',undefined,'chat-commentary');
+    if(complete)group.append(node('summary',translateUI('chat.activity')+' · '+updates.length));
+    // A progress update is never a second answer, an actionable proposal
+    // or a Markdown source. Keep it outside the copy/quote target.
+    for(const text of updates)group.append(node('p',text));
+    row.append(group);
+  }
   function appendActivity(row,run){
     const goal=run?.goal;
     const events=goal?.events||run?.activity;
@@ -1617,8 +1649,10 @@ export function createAccountConversation({ root, request, onOpenSpace, onSpaces
     let previousDay=null,previousMessage=null;
     const retainedDays=inlineTurns?new Map([...ui.list.querySelectorAll('.chat-date')].map(row=>[row.dataset.day,row])):null;
     const followsTrigger = message => message.role==='assistant'&&userIDs.has(replyAnchors.get(message.id));
-    const displayMessages = inlineTurns ? messages.filter(message=>!followsTrigger(message))
+    const orderedMessages = inlineTurns ? messages.filter(message=>!followsTrigger(message))
       .flatMap(message=>[message,...(replies.get(message.id)||[])]) : messages;
+    const displayedOffer=target?.writingCompanion?.shownMessage?.();
+    const displayMessages=displayedOffer?orderedMessages.filter(message=>message.id!==displayedOffer):orderedMessages;
     // Merge device-only rows at turn boundaries without reordering server replies or tools.
     const before = new Map(), pendingRows = [];
     let turnIndex=0;
@@ -1676,7 +1710,7 @@ export function createAccountConversation({ root, request, onOpenSpace, onSpaces
       previousMessage=message;
       const run=byAnswer.get(message.id);
       const trustedSources=sourcesFor(message,run);
-      const signature=JSON.stringify([message,trustedSources,run?.goal,run?.activity,run?.connection_reviews,run?.tool_requests?.length]),retained=messageRows.get(message.id);
+      const signature=JSON.stringify([message,trustedSources,run?.goal,run?.activity,run?.commentary,run?.connection_reviews,run?.tool_requests?.length]),retained=messageRows.get(message.id);
       const statusSlot = inlineTurns && message.role==='user' ? retained?.statusSlot || node('div',undefined,'chat-turn-status') : null;
       const appendRow = row => {
         if(message.role==='assistant'&&agentID==='tormie'&&run?.connection_reviews?.length&&!row.querySelector('.chat-mcp-actions')){
@@ -1708,7 +1742,7 @@ export function createAccountConversation({ root, request, onOpenSpace, onSpaces
         if(statusSlot)ordered.push(statusSlot);
         ordered.push(...(after.get(message.id)||[]));
       };
-      if(retained?.signature===signature){retained.trigger=replyAnchors.get(message.id);retained.row.classList.toggle('is-continuation',continuation);retained.row.querySelector('input[type="checkbox"]').checked=selected.has(message.id);appendRow(retained.row);continue;}
+      if(retained?.signature===signature){retained.trigger=replyAnchors.get(message.id);retained.row.classList.toggle('is-continuation',continuation);retained.row.querySelector('.conversation-message-menu input[type="checkbox"]').checked=selected.has(message.id);appendRow(retained.row);continue;}
       const row=node('article',undefined,'message '+(message.role==='assistant'?'assistant':'user'));row.dataset.messageId=message.id;
       if(continuation)row.classList.add('is-continuation');
       const byline=node('div',undefined,'conversation-byline');
@@ -1721,7 +1755,26 @@ export function createAccountConversation({ root, request, onOpenSpace, onSpaces
       body.innerHTML=inlineTurns && message.role==='assistant' && !message.note_edit_proposal && !research
         ? chatReplyMarkdown(textOf(message),trustedSources)
         : markdown(textOf(message),{preserveLineBreaks:message.role!=='assistant',sources:trustedSources});
-      row.append(byline);if(message.reply_to?.quote)row.append(node('blockquote',message.reply_to.quote));row.append(body);
+      row.append(byline);if(message.reply_to?.quote)row.append(node('blockquote',message.reply_to.quote));
+      if(message.role==='assistant' && !message.evidence_withheld)appendCommentary(row,run);
+      row.append(body);
+      if(message.answer_view){
+        const owner=copy(bound),token=epoch;
+        const panel=renderAnswerView(message,{
+          lang:interfaceLang,translate:translateUI,
+          onSource:(source,anchor)=>{
+            if(current(owner,token))Promise.resolve(onOriginal({...copy(source),identity:copy(owner)},anchor))
+              .catch(error=>{if(current(owner,token))announce(error.message,true);});
+          },
+          onDraft:target?.researchHistory?undefined:text=>{
+            if(!current(owner,token)||!opened||sending||ui.input.disabled)return;
+            ui.input.value+=(ui.input.value?'\n':'')+text;
+            ui.input.dispatchEvent(new Event('input',{bubbles:true}));
+            ui.input.focus();
+          }
+        });
+        if(panel)row.append(panel);
+      }
       const action=message.transcript_action;
       if(action && capability('transcript_chat') && action.record_id===(target?.anchor||target?.cardContext)?.record_id){
         const view=node('section',undefined,'transcript-review');
@@ -1764,7 +1817,10 @@ export function createAccountConversation({ root, request, onOpenSpace, onSpaces
       if(message.role==='assistant')appendActivity(row,run);
       const coverage=message.analysis_coverage;
       if(Number.isSafeInteger(coverage?.inspected_records) && Number.isSafeInteger(coverage?.matched_records)){
-        const label=coverage.excerpted
+        const label=Number.isSafeInteger(coverage.missing_text)
+          ? translateUI('chat.scanCoverage',{inspected:coverage.inspected_records,matched:coverage.matched_records})+
+            (coverage.missing_text?' · '+translateUI('chat.scanMissing',{missing:coverage.missing_text}):'')
+          : coverage.excerpted
           ? `Reviewed ${coverage.inspected_records} of ${coverage.matched_records} matching notes. Included passages from ${coverage.supplied_records} notes.`
           : `Analyzed ${coverage.inspected_records} of ${coverage.matched_records} matching notes`;
         row.append(node('small',label,'conversation-analysis-coverage'));
@@ -2375,6 +2431,7 @@ export function createAccountConversation({ root, request, onOpenSpace, onSpaces
         }
         else row.append(node('small',status));
       }
+      appendCommentary(row,run);
       const fragment=run.partial_text||'';
       const body=node('div',undefined,'message-body');
       const words=streaming?pendingCitationText(fragment):fragment;
@@ -2864,7 +2921,7 @@ export function createAccountConversation({ root, request, onOpenSpace, onSpaces
     const neutral=shared()||!target?.title||['daily','primary'].includes(target?.kind)||target?.title==='With '+agentName;
     const title=neutral?defaultTitle:target.title;
     ui.title.textContent=source==='macos'&&ui.responderPicker&&shared()?translateUI('nav.conversation'):title;
-    if(target?.writing&&ui.discussionLabel)ui.discussionLabel.textContent=translateUI('notes.main');
+    if(target?.writing&&ui.discussionLabel)ui.discussionLabel.textContent=translateUI(target.writingID?'writing.draft':'notes.main');
     ui.avatar.removeAttribute('data-draft-start');
     ui.avatar.innerHTML=agentPortrait(selectedContact()||{id:agentID,name:agentName});
     ui.avatar.setAttribute('aria-label','Open '+agentName+' Agent space');

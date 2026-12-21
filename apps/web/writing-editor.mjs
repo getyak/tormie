@@ -1,6 +1,6 @@
 import {tagSpans} from './record-tags.mjs';
 import {hasSingleLineListItem} from './workspace-markdown.mjs';
-import {createWritingSelection, inlineMarkers, selectionTools, toggleBlock, toggleInline} from './writing-selection.mjs';
+import {createWritingSelection, inlineMarkers, selectionTools, toggleBlock, toggleInline, toggleLiveInline} from './writing-selection.mjs';
 
 // Saved Notes never load Markdown images or raw HTML as remote resources.
 export const canRenderNoteLive = text => !/!\[|<[!/]|<[a-z][\w-]*[\s/>]/i.test(text);
@@ -40,8 +40,14 @@ function anchorOffset(value, {text, offset, occurrence}) {
 
 const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
 function noteCharacterCount(text) {
+  const trimmed = text.trim();
+  // Single-code-unit Latin, Han and punctuation need no grapheme iterator.
+  // Keep Intl.Segmenter for combining marks, joined emoji and other scripts.
+  if (/^[\x20-\x7e\t\r\n\u3000-\u3029\u4e00-\u9fff\uff01-\uff5e]*$/u.test(trimmed)) {
+    return trimmed.replace(/[\r\n]/g, '').length;
+  }
   let count = 0;
-  for (const {segment} of graphemes.segment(text.trim())) {
+  for (const {segment} of graphemes.segment(trimmed)) {
     if (segment !== '\n' && segment !== '\r' && segment !== '\r\n') count++;
   }
   return count;
@@ -130,7 +136,7 @@ function returnAtListEnd(root, vditor, event) {
 
 // One editor per account epoch. Application renders move this node, not its document.
 export function createCaptureEditor({
-  owner, change, save, modeChanged, authored, inputID = 'capture',
+  owner, change, save, modeChanged, authored, completionOnly = false, inputID = 'capture',
   accessibilityName = 'New record', sourceAccessibilityName = accessibilityName + ' Markdown source',
   placeholder = capturePlaceholder, highlightTags = false, startInSource = false, canRenderLive = () => true, losslessSource = false, loadRuntime
 }) {
@@ -194,6 +200,13 @@ export function createCaptureEditor({
       return;
     }
 
+    // Vditor appends pasted blocks after the current paragraph. Only discard
+    // the untouched caret placeholder that was present when this paste began.
+    const placeholder = current.pastePlaceholder;
+    if (placeholder && input.firstChild === placeholder && placeholder.nextSibling &&
+        placeholder.childNodes.length === 1 && placeholder.firstChild.nodeName === 'BR') {
+      placeholder.remove();
+    }
     // An empty PRE has no line box for WebKit to align the insertion point to.
     // A blank Vditor paragraph establishes the same first line as authored text.
     const first = input.firstChild;
@@ -211,14 +224,16 @@ export function createCaptureEditor({
       if (document.activeElement === input) window.getSelection()?.collapse(line, 0);
     }
     const line = input.firstChild;
-    input.toggleAttribute('data-writing-empty', input.childNodes.length === 1
-      && line.nodeName === 'P' && line.childNodes.length === 1 && line.firstChild.nodeName === 'BR');
+    const empty = input.childNodes.length === 1
+      && line.nodeName === 'P' && line.childNodes.length === 1 && line.firstChild.nodeName === 'BR';
+    input.toggleAttribute('data-writing-empty', empty);
+    if (!empty) current.pastePlaceholder = null;
   }
   function paintTags(current) {
     if (!highlightTags || !globalThis.CSS?.highlights || !globalThis.Highlight) return;
     const name = 'tormie-capture-tags', input = editable(current);
-    if (!input || current.source) {
-      CSS.highlights.delete(name);
+    if (!input || current.source || !input.textContent.includes('#')) {
+      if (CSS.highlights.has(name)) CSS.highlights.delete(name);
       return;
     }
     // CSS highlights paint text ranges without inserting markup into the
@@ -232,6 +247,7 @@ export function createCaptureEditor({
       const nodes = [node];
       while (nodes.at(-1).nextSibling?.nodeType === Node.TEXT_NODE) nodes.push(nodes.at(-1).nextSibling);
       const text = nodes.map(part => part.data).join('').replace(/\u00a0/g, ' ');
+      if (!text.includes('#')) continue;
       const point = offset => {
         for (const part of nodes) {
           if (offset <= part.length) return [part, offset];
@@ -245,7 +261,8 @@ export function createCaptureEditor({
         ranges.add(range);
       }
     }
-    CSS.highlights.set(name, ranges);
+    if (ranges.size) CSS.highlights.set(name, ranges);
+    else if (CSS.highlights.has(name)) CSS.highlights.delete(name);
   }
   function setTagCatalog(tags) {
     tagCatalog = tags;
@@ -254,6 +271,7 @@ export function createCaptureEditor({
   function notify(current) {
     if (!owned(current) || !current.host.isConnected || current.updating) return;
     syncEmptyLine(current);
+    if (current.composing && !current.source && completionOnly) return;
     paintTags(current);
     const value = read(); current.value = value; change(value);
     current.selectionUI?.refresh();
@@ -292,9 +310,29 @@ export function createCaptureEditor({
       return start===null||end===null?null:{start,end};
     } catch {return null;}
   }
+  function completionInfo(text) {
+    const current = session;
+    if (!current || current.composing || !/[@#]/.test(text)) return null;
+    if (!current.source) {
+      const selection = window.getSelection();
+      if (!selection?.isCollapsed || !selection.rangeCount) return null;
+      const range = selection.getRangeAt(0).cloneRange();
+      const node = range.startContainer;
+      const block = (node.nodeType === Node.TEXT_NODE ? node.parentElement : node)?.closest?.('[data-block]');
+      // Filter on the current block, including tokens split across inline
+      // elements. Only a potential match needs exact Markdown coordinates.
+      if (block && editable(current)?.contains(block)) {
+        range.setStart(block, 0);
+        if (!/[@#]\S*$/u.test(range.toString())) return null;
+      }
+    }
+    return selectionInfo(text);
+  }
   function authoredInput(current,event) {
     if(!authored||!owned(current)||!current.host.isConnected)return;
-    const selection=selectionInfo(current.value);
+    // Completion is the only consumer of these offsets in Notes. A normal
+    // word or a Markdown heading cannot open a tag or mention picker.
+    const selection=completionOnly ? completionInfo(current.value) : selectionInfo(current.value);
     authored({text:current.value,...selection,inputType:current.pasted?'insertFromPaste':event?.inputType||current.inputType||'',isComposing:!!(current.composing||event?.isComposing),collapsed:selection?.collapsed??false});
     current.pasted=false;
   }
@@ -442,8 +480,19 @@ export function createCaptureEditor({
         if (loadRuntime && !current.ready) current.keepRawInput = true;
       });
       raw.addEventListener('compositionend', () => { current.composing = false; if (!current.ready) activateLive(current); });
-      host.addEventListener('beforeinput',event=>{current.inputType=event.inputType;},true);
-      host.addEventListener('paste',()=>{current.pasted=true;authored?.({inputType:'insertFromPaste'});},true);
+      host.addEventListener('beforeinput', event => {
+        current.inputType = event.inputType;
+        if (event.inputType !== 'insertFromPaste') current.pastePlaceholder = null;
+      }, true);
+      host.addEventListener('paste', event => {
+        const field = editable(current);
+        if (!current.source && field?.hasAttribute('data-writing-empty') && field.contains(event.target)
+            && (event.clipboardData?.getData('text/plain') || event.clipboardData?.getData('text/html'))) {
+          current.pastePlaceholder = field.firstChild;
+        }
+        current.pasted = true;
+        authored?.({inputType:'insertFromPaste'});
+      }, true);
       host.addEventListener('compositionstart', () => {
         current.composing = true;
         syncEmptyLine(current);
@@ -452,10 +501,14 @@ export function createCaptureEditor({
       host.addEventListener('compositionend', event => {
         current.composing = false;
         current.compositionEndedAt = event.timeStamp;
-        queueMicrotask(() => { if (owned(current)) syncEmptyLine(current); });
+        queueMicrotask(() => {
+          if (!owned(current)) return;
+          if (completionOnly && !current.source) notify(current);
+          else syncEmptyLine(current);
+        });
       }, true);
       host.addEventListener('input',event=>{
-        if(event.target===raw||current.updating)return;
+        if(event.target===raw||current.updating||(completionOnly&&current.composing))return;
         Promise.resolve().then(()=>{if(owned(current)){notify(current);authoredInput(current,event);}});
       });
       host.addEventListener('tormie-edit-history', event => {
@@ -772,13 +825,15 @@ export function createCaptureEditor({
       return;
     }
     if (!current.source && liveFormats[action]) {
-      // Delegate cursor placement and toggling to the editor's own formatting action.
       const control = current.surface.querySelector('[data-type="' + liveFormats[action] + '"]');
       if (control) {
         const input = editable(current), before = window.getSelection();
-        const hadRange = toggle && !!input && !!before && !before.isCollapsed && input.contains(before.anchorNode);
-        control.click();
-        if (hadRange) keepBlockSelected(input, action);
+        const hadRange = !!input && !!before && !before.isCollapsed && input.contains(before.anchorNode);
+        const inline = hadRange && inlineMarkers[action], editor = current.live.vditor;
+        // Flush a recent paste, but don't record a selection-only undo step.
+        if (inline && current.live.getValue() !== current.historyValue) editor.undo.addToUndoStack(editor);
+        if (!inline || !toggleLiveInline(editor, action)) control.click();
+        if (toggle && hadRange) keepBlockSelected(input, action);
         notify(current); authoredInput(current,{inputType:kind === 'bold' ? 'formatBold' : 'format' + kind}); return;
       }
     }
@@ -831,5 +886,5 @@ export function createCaptureEditor({
       node.setAttribute('aria-placeholder',hint);
     }
   }
-  return { setInterfaceCopy, mount, beforeRender, restoreFocus, setValue, read, characterCount, input, focus, focusAt, toggleSource, insert, insertText, clear, dispose, selectionInfo, setTagCatalog, replaceMention, replaceTag: (query, token) => replaceMention(query, token, '#'), contains: node => !!session?.host.contains(node) };
+  return { setInterfaceCopy, mount, beforeRender, restoreFocus, setValue, read, characterCount, input, focus, focusAt, toggleSource, insert, insertText, clear, dispose, selectionInfo, completionInfo, setTagCatalog, replaceMention, replaceTag: (query, token) => replaceMention(query, token, '#'), contains: node => !!session?.host.contains(node) };
 }

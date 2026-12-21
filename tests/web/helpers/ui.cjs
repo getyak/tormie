@@ -33,4 +33,10 @@ async function openOriginal(page, index = 0) {
   await page.getByRole('menuitem', { name: 'Original and versions', exact: true }).click();
   await page.locator('#accountDialog').waitFor({ state: 'visible' });
 }
-module.exports = { openWorkspaceOptions, chooseView, refreshRecords, openSearch, referenceRecord, openOriginal };
+async function showAgentReplies(page) {
+  await page.locator('[data-note-filter-toggle]').click();
+  const replies = page.getByRole('checkbox', { name: 'Show Agent replies' });
+  await replies.check();
+  await replies.press('Escape');
+}
+module.exports = { showAgentReplies, openWorkspaceOptions, chooseView, refreshRecords, openSearch, referenceRecord, openOriginal };

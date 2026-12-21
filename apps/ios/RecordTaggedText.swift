@@ -125,7 +125,12 @@ extension NoteMediaKind {
   }
 }
 
+enum NoteDisplayPreference {
+  static let showReplies = "notes.showAgentReplies"
+}
+
 struct NoteViewOptions: View {
+  @AppStorage(NoteDisplayPreference.showReplies) private var showReplies = true
   let scope: RecordTagScope
   @Environment(\.interfaceLanguage) private var language
   @Environment(\.dismiss) private var dismiss
@@ -173,6 +178,10 @@ struct NoteViewOptions: View {
       }
       .padding(3).background(Color(uiColor: .quaternarySystemFill), in: RoundedRectangle(cornerRadius: 15))
       .padding(.horizontal, 3)
+      Divider().padding(.vertical, 8)
+      Toggle(language.text(.notesShowReplies), isOn: $showReplies)
+        .padding(.horizontal, 10).frame(minHeight: 44)
+        .accessibilityIdentifier("notes-show-replies")
     }.padding(.horizontal, 12).padding(.top, 10).padding(.bottom, 14)
   }
 

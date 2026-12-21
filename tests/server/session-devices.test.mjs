@@ -111,3 +111,29 @@ test('a credential refresh admitted before remote sign-out cannot revive the rev
  assert.equal(await completed,401);
  assert.equal((await request('/auth/devices',{token:owner.access_token})).body.devices.length,1);
 });
+
+test('Web session validation confirms only live, identical cookie profiles',async t=>{
+ const {origin,login,app}=await fixture(t);
+ const a=await login('first@example.invalid',true),b=await login('second@example.invalid',true);
+ const read=(token,revision,extra={})=>fetch(origin+'/api/v1/auth/session',{headers:{
+   cookie:'tormie_session='+token,...(revision?{'X-Tormie-If-Session':revision}:{}),...extra
+ }});
+ const first=await read(a.access_token);
+ const payload=await first.text(),tag=sha(payload);
+ assert.equal(JSON.parse(payload).user.id,a.user.id);
+ const unchanged=await read(a.access_token,tag);
+ assert.equal(unchanged.status,204);
+ assert.equal(unchanged.headers.get('x-tormie-session-revision'),tag);
+ assert.equal(unchanged.headers.get('cache-control'),'private, no-store');
+ assert.equal(await unchanged.text(),'');
+ assert.equal((await read(a.access_token,'0'.repeat(64))).status,200);
+ const changed=await read(b.access_token,tag);
+ assert.equal(changed.status,200);
+ assert.equal((await changed.json()).user.id,b.user.id);
+ assert.equal((await read(a.access_token,tag,{'X-Tormie-User-ID':b.user.id})).status,409);
+ assert.equal((await read(a.access_token,tag,{authorization:'Bearer '+a.access_token})).status,200);
+ app.store.revoke(a.access_token);
+ const revoked=await read(a.access_token,tag);
+ assert.equal(revoked.status,200);
+ assert.deepEqual(await revoked.json(),{user:null});
+});

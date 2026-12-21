@@ -20,7 +20,7 @@ async function fixture(t,engine,{before,entry='/',model}={}){
  await context.addCookies([{name:'tormie_session',value:app.store.issueSession(user.id).token,url:origin}]);const page=await context.newPage();page.setDefaultTimeout(10000);const errors=[];page.on('pageerror',e=>errors.push(e.message));
  t.after(async()=>{await context.close();await closePreviewServer(server,app);await rm(dir,{recursive:true,force:true});await rm(profile,{recursive:true,force:true});assert.deepEqual(errors,[]);});
  await before?.(page,{user,origin});await page.goto(origin+entry,{waitUntil:'domcontentloaded'});
- return {page,app,user,text,origin,ready:()=>page.locator('[data-capture-ready][data-editor-ready=true]').waitFor({state:'attached'})};
+ return {page,app,user,text,origin,ready:()=>page.locator('[data-capture-ready]').waitFor({state:'attached'})};
 }
 function harnessHTML({origin,user},{desktop=false,initial='agent',source='web',hostNavigation=false}={}){
  return `<!doctype html><meta charset="utf-8"><div id="application" class="card-main-frame app-loading"></div><script type="module">const identity={origin:${JSON.stringify(origin)},userId:${JSON.stringify(user.id)},generation:1,workspaceKey:'synthetic-transitions'};const getIdentity=()=>identity;const {TormieAPI}=await import('/api.mjs');const api=new TormieAPI();api.bindUser(identity.userId);window.harnessCalls=[];const request=(path,options={})=>{window.harnessCalls.push(path);return api.request(path,options);};const config=await request('/config');${desktop?`const {mountBrowserDesktop}=await import('/browser-desktop-entry.mjs');window.desktop=await mountBrowserDesktop({root:document.getElementById('application'),getIdentity,request,user:${JSON.stringify(user)},getConfig:()=>config,onError:()=>{}});window.readyResult='pending';window.desktop.ready.then(()=>window.readyResult='resolved',()=>window.readyResult='rejected');`:`const {createDesktopWorkspace}=await import('/desktop-workspace.mjs');const {WorkspaceDrafts}=await import('/workspace-drafts.mjs');window.drafts=new WorkspaceDrafts({getIdentity});window.workspace=createDesktopWorkspace({request,getIdentity,drafts:window.drafts,source:${JSON.stringify(source)},hostNavigation:${hostNavigation},presentation:'desktop',capabilities:config.capabilities});if(${JSON.stringify(initial)})await window.workspace.open(${JSON.stringify(initial)});`}document.body.dataset.harnessReady='true';</script>`;
@@ -706,6 +706,9 @@ test('WebKit resumes a pending transcript and refreshes a long merge if the note
  };
  const {page,app,user,ready}=await fixture(t,webkit,{model});
  await ready();
+ // The writer can be ready before the initial Notes and calendar reads finish.
+ // Reloading mid-read makes WebKit report the cancelled requests as page errors.
+ await page.waitForLoadState('networkidle');
  const {grantSyntheticProcessing}=await import('../helpers/privacy.mjs');
  grantSyntheticProcessing(app,user);
  const asset=randomUUID(),words='Synthetic recording. '.repeat(200).trim();

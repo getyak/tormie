@@ -180,6 +180,12 @@
 }
 .capture-live .vditor-reset ul > li:not(.vditor-task)::marker { content: "- "; color: var(--writing-ink, #34483c); }
 .capture-live .vditor-reset ol > li::marker { color: var(--writing-ink, #34483c); font-variant-numeric: tabular-nums; }
+/* WebKit can align the list marker below the text when a hidden Markdown
+   delimiter opens the line. Give it a baseline without adding editable text. */
+.capture-live .vditor-reset li:has(> span.vditor-ir__node:first-child)::before {
+  content: "";
+  display: inline-block;
+}
 /* WebKit can skip the native marker until a list item has text. Keep
    the first prefix outside the editable contents and the saved Markdown. */
 .capture-live .vditor-reset > :is(ul,ol):only-child > li[data-marker]:only-child:has(> br:only-child) {

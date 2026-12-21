@@ -59,8 +59,8 @@ export function mergeDesktopRecords(previous,incoming){
 
 /** The current account owns each scope's records, cursor and last successful read. */
 export class DesktopFeed{
- constructor({getIdentity,read,readLocal,onChange=()=>{},onRefreshUnchanged=()=>{},prefetch=false}={}){
-  Object.assign(this,{getIdentity,read,readLocal,onChange,onRefreshUnchanged});
+ constructor({getIdentity,read,readLocal,onRead=()=>{},onChange=()=>{},onRefreshUnchanged=()=>{},prefetch=false}={}){
+  Object.assign(this,{getIdentity,read,readLocal,onRead,onChange,onRefreshUnchanged});
   this.prefetchEnabled=prefetch===true;
   this.serial=0;
   this.scopeGeneration=0;
@@ -140,7 +140,11 @@ export class DesktopFeed{
  async load(kind,options){
   const flight=this.performLoad(kind,options);
   this.readFlight=flight;
-  try{return await flight;}
+  try{
+   const result=await flight;
+   if(this.readFlight===flight&&kind!=='append'&&result!=='retired')this.onRead(result);
+   return result;
+  }
   finally{if(this.readFlight===flight)this.readFlight=null;}
  }
  async performLoad(kind,{quiet=false,conditional=false,opening=false}={}){

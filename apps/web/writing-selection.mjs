@@ -207,9 +207,104 @@ export function sourceFormats(value, start, end) {
   return active;
 }
 
+// IR includes Markdown delimiters as text nodes. They aren't editable prose
+// and mustn't count against a selection's pressed state.
+function prose(parts) {
+  return parts.filter(part => part.toString().trim() &&
+    !part.startContainer.parentElement.closest('.vditor-ir__marker, .vditor-ir__preview, [contenteditable=false]'));
+}
+
+// Keep a fully selected link or emphasis together with its surrounding prose.
+// Never lift a partial selection or a block into the new inline wrapper.
+function inlineUnits(selected, selector) {
+  const included = new Set(selected), units = new Set();
+  for (const text of selected) {
+    if (text.parentElement.closest(selector)) continue;
+    let unit = text;
+    for (let node = text.parentElement.closest('span.vditor-ir__node'); node; node = node.parentElement.closest('span.vditor-ir__node')) {
+      if (node.querySelector(selector)) break;
+      const range = document.createRange();
+      range.selectNodeContents(node);
+      if (!prose(textRanges(range)).every(part => included.has(part.startContainer))) break;
+      unit = node;
+    }
+    units.add(unit);
+  }
+  return units;
+}
+
+// Vditor inserts range.toString() for its inline commands, losing every block
+// boundary in the range. Move the selected text in place instead, leaving list
+// items, paragraphs and other inline content in their original containers.
+export function toggleLiveInline(editor, kind) {
+  const field = editor.ir.element, selection = field.ownerDocument.getSelection();
+  if (!selection?.rangeCount || selection.isCollapsed || !field.contains(selection.getRangeAt(0).commonAncestorContainer)) return false;
+  const range = selection.getRangeAt(0);
+  if (range.startContainer === range.endContainer && range.startContainer.nodeType === 3 && !range.toString().includes('\n')) return false;
+  const marker = inlineMarkers[kind], selector = LIVE_MARKERS[kind];
+  const template = document.createElement('template');
+  template.innerHTML = editor.lute.Md2VditorIRDOM(marker + 'x' + marker);
+  const wrapper = template.content.querySelector('.vditor-ir__node');
+  if (!wrapper?.querySelector(selector)) return true;
+
+  const parts = prose(textRanges(range)).filter(part => !part.startContainer.parentElement.closest('code'));
+  const remove = parts.every(part => part.startContainer.parentElement.closest(selector));
+  const marks = new Set();
+  const selected = [];
+  for (const part of parts) {
+    const text = part.startContainer, mark = text.parentElement.closest(selector);
+    if (mark) marks.add(mark);
+    const start = part.startOffset, end = part.endOffset;
+    if (end < text.length) text.splitText(end);
+    selected.push(start ? text.splitText(start) : text);
+  }
+  if (!selected.length) return true;
+  const first = selected[0], last = selected.at(-1);
+  if (remove) {
+    for (const mark of marks) {
+      const node = mark.parentElement.matches('span.vditor-ir__node') ? mark.parentElement : mark;
+      // Split partially selected marks at the two edges of the selection.
+      for (const edge of ['before', 'after']) {
+        const boundary = edge === 'before' ? first : last;
+        if (!mark.contains(boundary)) continue;
+        const rest = document.createRange();
+        rest.selectNodeContents(mark);
+        if (edge === 'before') rest.setEndBefore(boundary);
+        else rest.setStartAfter(boundary);
+        if (!rest.toString()) continue;
+        const copy = node.cloneNode(true);
+        (copy.querySelector(selector) || copy).replaceChildren(rest.extractContents());
+        node[edge](copy);
+      }
+      node.replaceWith(...mark.childNodes);
+    }
+  } else {
+    const adjacent = node => node?.matches?.('.vditor-ir__node') && node.querySelector(':scope > :is(' + selector + ')');
+    for (const unit of inlineUnits(selected, selector)) {
+      // Extend existing emphasis rather than emitting adjacent **...****...**.
+      const previous = adjacent(unit.previousSibling), next = adjacent(unit.nextSibling);
+      if (previous) {
+        previous.append(unit);
+        if (next) {
+          previous.append(...next.childNodes);
+          next.parentElement.remove();
+        }
+      } else if (next) next.prepend(unit);
+      else {
+        const copy = wrapper.cloneNode(true);
+        unit.before(copy);
+        copy.querySelector(selector).replaceChildren(unit);
+      }
+    }
+  }
+  selection.setBaseAndExtent(first, 0, last, last.length);
+  editor.undo.addToUndoStack(editor);
+  return true;
+}
+
 /** Keep a format pressed only when it applies to all selected text. */
 function liveFormats(parts, field) {
-  const nodes = parts.filter(part => part.toString().trim()).map(part => part.startContainer.parentElement);
+  const nodes = prose(parts).map(part => part.startContainer.parentElement);
   if (!nodes.length) return [];
   return Object.keys(LIVE_MARKERS).filter(kind => nodes.every(node => {
     const mark = node?.closest(LIVE_MARKERS[kind]);

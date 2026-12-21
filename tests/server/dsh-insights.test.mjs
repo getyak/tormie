@@ -42,7 +42,7 @@ async function fixture(t, fetchImpl, loopback=false, extra={}) {
     const response = await fetch('http://127.0.0.1:' + host.address().port + '/api/v1' + path, {
       method,
       headers: { Authorization: 'Bearer ' + (terminalToken || token), 'Content-Type': 'application/json',
-        'Idempotency-Key': randomUUID(), ...(extra.TEST_CARDS?{'X-Tormie-Schedule-Cards':'1'}:{}), 'X-Tormie-Chat-Tools': terminalToken ? 'read' : '1' },
+        'Idempotency-Key': randomUUID(), ...(extra.TEST_VIEW?{'X-Tormie-Answer-View':'1'}:{}), ...(extra.TEST_CARDS?{'X-Tormie-Schedule-Cards':'1'}:{}), 'X-Tormie-Chat-Tools': terminalToken ? 'read' : '1' },
       body: body && JSON.stringify(body)
     });
     return { status: response.status, ...await response.json() };
@@ -1277,4 +1277,92 @@ for(const mobile of [false,true]) test('Main creates a paused RRULE through the 
  assert.equal(next.tasks.get(user,task.id).next_run_at,null);
  await request('/agents/tormie/tasks/'+task.id,undefined,'DELETE');
  assert.deepEqual(await readCards(),[]);
+});
+
+test('a Draft chat review carries every batch through to the last source without copying the draft into extraction',
+ {skip:!ready,timeout:120000},async t=>{
+  const batches=[],totals=[];
+  const draft='SYNTHETIC_UNPUBLISHED_DRAFT_ONLY';
+  let final;
+  const {app,user,peer,request}=await fixture(t,async(_url,{body})=>{
+    const current=app.runs.get(user,sent.run.id);
+    totals.push(current.analysis_coverage?.inspected_records);
+    if(body.includes('Inspect every supplied text range')){
+      batches.push(body);
+      return events({type:'text',text:body.includes('SYNTHETIC_ITEM_2637 ')?finding:'No relevant events.'},'end_turn');
+    }
+    final=body;
+    return events({type:'text',text:finding},'end_turn');
+  });
+  const discussion=app.agents.contexts.writing(user,randomUUID());
+  app.store.createRecord(peer,{text:'OTHER_ACCOUNT_SYNTHETIC'},randomUUID());
+  let last;
+  for(let i=0;i<2638;i++){
+    last=app.store.createRecord(user,{text:'SYNTHETIC_ITEM_'+i+' '+('Note '.repeat(15)),
+      captured_at:new Date(Date.UTC(2026,0,1,0,i)).toISOString()},randomUUID());
+  }
+  const finding='Late finding [source](#tormie-source/'+last.id+'/1/original_text)';
+  const sent=await request('/messages',{conversation_id:discussion.id,writing_draft:draft,
+    text:'不应该是看所有的笔记，然后调研一下今年到底做了什么、我今年经历了什么',context_timezone:'Asia/Shanghai'});
+  assert.equal(sent.status,201,JSON.stringify(sent.error));
+  let result;
+  do{
+    await new Promise(resolve=>setTimeout(resolve,100));
+    result=(await request('/runs/'+sent.run.id)).run;
+  }while(!['complete','failed','cancelled'].includes(result.status));
+  assert.equal(result.status,'complete',JSON.stringify(result.error));
+  assert.ok(batches.length>1);
+  assert.ok(batches.every(batch=>!batch.includes(draft)&&!batch.includes('OTHER_ACCOUNT_SYNTHETIC')));
+  const ids=new Set(batches.join('').match(/SYNTHETIC_ITEM_\d+/g));
+  assert.equal(ids.size,2638);
+  assert.ok(final.includes(draft)&&final.includes('Late finding'));
+  assert.equal(totals[0],0);
+  assert.equal(totals.at(-1),2638);
+  assert.equal(result.analysis_coverage.complete,true);
+  assert.equal(result.grounding.state,'verified_sources');
+  assert.match(result.partial_text,/Late finding/);
+});
+
+test('hosted json-render view survives the committed receipt and history, tied to the exact read',{skip:!ready},async t=>{
+  let note,step=0,providerFailure;
+  const {app,user,request}=await fixture(t,async(_url,{body})=>{
+    const data=JSON.parse(body),messages=JSON.stringify(data.messages);
+    const call=(name,input)=>events({type:'tool_use',id:'ui'+step,name:'mcp__tormie__'+name,input},'tool_use');
+    try{
+      switch(++step){
+        case 1:
+          assert.ok(data.tools.some(tool=>tool.name==='mcp__tormie__ui_catalog'));
+          return call('tormie_notes_read',{record_id:note.id,version:1});
+        case 2:return call('ui_catalog',{});
+        case 3:
+          assert.match(messages,/s1/);
+          return call('ui_present',{spec:JSON.stringify({root:'note',elements:{note:{type:'Passage',props:{ref:'s1'}}}})});
+        default:
+          assert.match(messages,/prepared/);
+          return events({type:'text',text:'A synthetic rehearsal. [Recording](#tormie-source/'+note.id+'/1/original_text)'},'end_turn');
+      }
+    }catch(error){providerFailure=error;throw error;}
+  },false,{TEST_VIEW:true});
+  note=app.store.createRecord(user,{text:'Synthetic rehearsal.'},randomUUID());
+  const conversation_id=app.agents.sharedConversation(user).id;
+  const {run}=await request('/messages',{conversation_id,text:'Show me the rehearsal note.'});
+  for(let i=0;i<600;i++){
+    if(providerFailure)throw providerFailure;
+    const state=app.runs.get(user,run.id);
+    assert.notEqual(state.status,'failed',JSON.stringify(state.error));
+    if(state.status==='complete'){
+      const {message}=await request('/runs/'+run.id+'?receipt=1');
+      assert.equal(message.answer_view?.refs.s1,note.id+':1:original_text');
+      const history=await request('/messages?conversation_id='+conversation_id);
+      assert.deepEqual(history.messages.find(m=>m.id===message.id).answer_view,message.answer_view);
+      assert.equal(step,4);
+      assert.equal(state.tool_requests.length,1);
+      app.store.db.prepare('INSERT INTO library_exclusions VALUES(?,?,?)').run(user,note.id,new Date().toISOString());
+      const reopened=await request('/runs/'+run.id+'?receipt=1');
+      assert.equal(reopened.message.answer_view,undefined);
+      return;
+    }
+    await new Promise(resolve=>setTimeout(resolve,50));
+  }
+  assert.fail('No committed answer');
 });

@@ -85,6 +85,7 @@ function requestOnce(origin, path, { method = 'GET', body, token, owner, receipt
     if (receipt) headers['Idempotency-Key'] = receipt;
     if (range) headers.Range = range;
     if (ifNoneMatch && /^\"[a-f0-9]{64}\"$/i.test(ifNoneMatch)) headers['If-None-Match'] = ifNoneMatch;
+    if (chatTools === true && method === 'POST' && url.pathname.endsWith('/messages')) headers['X-Tormie-Answer-View'] = '1';
     if (chatTools === true) headers['X-Tormie-Chat-Tools'] = '1';
     const transport = url.protocol === 'https:' ? https : http;
     const request = transport.request(url, { method, headers, signal, ...(fresh?{agent:false}:{}) }, response => {

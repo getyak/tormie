@@ -97,7 +97,7 @@ test('the Linux worker reaches only its Unix broker and its own scratch tree',
   }
 });
 
-function anthropic(content,stop_reason,inputTokens=1){
+function anthropic(content,stop_reason,inputTokens=1,preface){
  const block=content.type==='text'?{type:'text',text:''}:{...content,input:{}};
  const delta=content.type==='text'
   ?{type:'text_delta',text:content.text}
@@ -107,6 +107,11 @@ function anthropic(content,stop_reason,inputTokens=1){
   ['content_block_start',{index:0,content_block:block}],['content_block_delta',{index:0,delta}],
   ['content_block_stop',{index:0}],['message_delta',{delta:{stop_reason,stop_sequence:null},usage:{output_tokens:1}}],['message_stop',{}]
  ];
+ if(preface){
+  for(const [,block] of events)if(block.index===0)block.index=1;
+  events.splice(1,0,['content_block_start',{index:0,content_block:{type:'text',text:''}}],
+    ['content_block_delta',{index:0,delta:{type:'text_delta',text:preface}}],['content_block_stop',{index:0}]);
+ }
  return new Response(events.map(([type,payload])=>'event: '+type+'\ndata: '+JSON.stringify({type,...payload})+'\n\n').join(''),{headers:{'content-type':'text/event-stream'}});
 }
 
@@ -270,7 +275,12 @@ for(const mode of ['complete','cancel','revoke','baseline','goal','steer']) test
    const read=input.tools.find(tool=>tool.name.endsWith('__tormie_notes_read'));
    assert.ok(read);
    if(requests.length===1)
-    return anthropic({type:'tool_use',id:'call_exact',name:read.name,input:{record_id:note.id,version:1}},'tool_use');
+    return anthropic({type:'tool_use',id:'call_exact',name:read.name,input:{record_id:note.id,version:1}},'tool_use',1,'Checking the original.');
+   if(requests.length===2){
+    const running=runs.get(user,run.id);
+    assert.deepEqual(running.commentary,['Checking the original.']);
+    assert.equal(running.partial_text,'');
+   }
    assert.match(JSON.stringify(input.messages),/SYNTHETIC_DSH_EXACT_ORIGINAL/);
    if(steer && requests.length===2){
     const replacement=store.receipt(user,'messages:withrun','amend',{},()=>{
@@ -328,6 +338,9 @@ for(const mode of ['complete','cancel','revoke','baseline','goal','steer']) test
  if(expected==='complete'){
   if(!baseline){
    assert.equal(result.metrics.execution_engine,'dsh');
+   assert.deepEqual(result.commentary,steer?undefined:['Checking the original.']);
+   assert.doesNotMatch(result.partial_text,/Checking the original/);
+   assert.ok(store.sync(user).changes.every(change=>!change.data.commentary));
    assert.equal(result.metrics.provider_requests,steer?3:2);
   }
   assert.equal(result.grounding.state,'verified_sources');
@@ -335,6 +348,7 @@ for(const mode of ['complete','cancel','revoke','baseline','goal','steer']) test
  }else{
   assert.equal(result.message_id,null);
   assert.equal(result.partial_text,'');
+  assert.equal(result.commentary,undefined);
   if(mode==='revoke')assert.equal(result.error.code,'tool_permission_changed');
  }
 });

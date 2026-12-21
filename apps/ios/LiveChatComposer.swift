@@ -2,6 +2,25 @@ import PhotosUI
 import SwiftUI
 import UniformTypeIdentifiers
 
+extension View {
+  func chatComposerSurface() -> some View {
+    padding(.horizontal, 3).padding(.vertical, 2)
+      .background(chatInputSurface, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+  }
+
+  func chatComposerField(_ typeSize: DynamicTypeSize) -> some View {
+    self
+      .textFieldStyle(.plain)
+      .scrollContentBackground(.hidden)
+      // No lineSpacing here: the field measures its height without it, so a
+      // six-line draft had its first line cut off.
+      .font(.callout).lineLimit(1...(typeSize.isAccessibilitySize ? 2 : 6))
+      .foregroundStyle(liveInk)
+      .padding(.vertical, 10).padding(.horizontal, 4)
+      .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+  }
+}
+
 struct LiveMessageComposer: View {
   @Environment(\.interfaceLanguage) private var language
   @Bindable var store: WorkspaceStore
@@ -10,11 +29,12 @@ struct LiveMessageComposer: View {
   var isActive = true
   var maximumVoiceHeight: CGFloat = 420
   var resignToken = 0
+  var onBeginEditing: () -> Void
   var openRecorder: () -> Void
   @Environment(\.dynamicTypeSize) private var typeSize
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @State private var source: SourcePresentation?
-  private enum AttachmentDestination { case photos, files, text, voice, messageOnly(String) }
+  private enum AttachmentDestination { case photos, files, text, voice, savedVoice, messageOnly(String) }
   @State private var attachmentDestination: AttachmentDestination?
   @State private var attachments = false
   @State private var pickerConversationKey: String?
@@ -33,8 +53,6 @@ struct LiveMessageComposer: View {
   @State private var textSelection: TextSelection?
   @Namespace private var sourceZoom
   @FocusState private var focused: Bool
-  @State private var inputBarHeight: CGFloat = 48
-  @State private var inputVoiceHeld = false
   private var canAttach: Bool { store.canAttachChatMedia }
   private var canSendMessageOnly: Bool { isActive && !busy && !chatVoice.active && store.canSendMessageOnly }
   private var conversationBusy: Bool { importing || chatVoice.active || chatVoice.finishing || attachments || photos || files || voice || editor || emoji != nil || source != nil }
@@ -45,10 +63,6 @@ struct LiveMessageComposer: View {
   }
   private var composerContent: some View {
     VStack(alignment: .leading, spacing: 6) {
-      if !setupAssistant.active, let context = store.conversationContextLabel {
-        Text(context).font(.caption2.monospacedDigit()).foregroundStyle(.secondary)
-          .accessibilityIdentifier("conversation-context-usage")
-      }
       if let quote = ChatReplyText.split(store.messageDraft) {
         HStack(alignment: .top, spacing: 8) {
           ChatReplyPreview(quote: quote.quote, caption: "Replying to " + quote.author)
@@ -99,24 +113,7 @@ struct LiveMessageComposer: View {
         Text(notice).font(.footnote).foregroundStyle(liveInk.opacity(0.65)).fixedSize(horizontal: false, vertical: true)
           .accessibilityIdentifier("chat-voice-notice")
       }
-      if !chatVoice.active, chatVoice.capture.savedURL != nil {
-        Button("Saved recording", systemImage: "waveform") { focused = false; voice = true }
-          .font(.footnote).frame(minHeight: 44)
-      }
       inputBar
-        .padding(.horizontal, 3).padding(.vertical, 2)
-        .background(chatInputSurface, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
-        .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { inputBarHeight = $0 }
-        .overlay(alignment: .bottom) {
-          if chatVoice.active, !voice {
-            VoiceRecordingModule(capture: chatVoice.capture, store: store, cancelArmed: chatVoice.cancelArmed,
-              holding: chatVoice.holding, locked: chatVoice.locked,
-              maximumHeight: maximumVoiceHeight, progress: chatVoice.progress,
-              finish: { chatVoice.finish(store) }, cancel: { chatVoice.interrupt(explicitCancel: true) },
-              allowDeferredTranscription: true, finishing: chatVoice.finishing, destination: .chat)
-              .padding(.bottom, max(56, inputBarHeight + 8)).transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
-          }
-        }
       if ProcessInfo.processInfo.environment["TORMIE_QA_RUN"] != nil {
         Text(emojiInput.metadata).font(.system(size: 1)).foregroundStyle(.clear).frame(height: 1)
           .accessibilityIdentifier("chat-input-state").accessibilityValue(Text(emojiInput.diagnosticTextState))
@@ -142,6 +139,9 @@ struct LiveMessageComposer: View {
       .onChange(of: store.chatMedia) { _, _ in store.scheduleChatDraftSave() }
       .onChange(of: store.analyzeChatImages) { _, _ in store.scheduleChatDraftSave() }
       .onChange(of: store.replySelectionRevision) { _, _ in attachments = false; if !chatVoice.active { focused = true } }
+      .onChange(of: focused) { _, active in
+        if active && isActive { onBeginEditing() }
+      }
       .onChange(of: resignToken) { _, _ in focused = false }
       .onChange(of: isActive) { _, active in
         if !active {
@@ -192,6 +192,7 @@ struct LiveMessageComposer: View {
     case .files: files = true
     case .text: focused = true
     case .voice: openRecorder()
+    case .savedVoice: voice = true
     case .messageOnly(let text):
       let owner = pickerOwner, context = pickerConversationKey
       Task {
@@ -210,6 +211,9 @@ struct LiveMessageComposer: View {
       text: { attachmentDestination = .text; attachments = false },
       selectRecent: stageRecentImage, onPreparing: { importing = $0 }, requestsPhotoAccessOnOpen: !canSendMessageOnly,
       voice: canAttach ? { attachmentDestination = .voice; attachments = false } : nil,
+      savedRecording: chatVoice.capture.savedURL == nil ? nil : {
+        attachmentDestination = .savedVoice; attachments = false
+      }, contextLabel: setupAssistant.active ? nil : store.conversationContextLabel,
       showsAttachments: canAttach, sendMessageOnly: canSendMessageOnly ? {
         attachmentDestination = .messageOnly(store.messageDraft)
         attachments = false
@@ -273,101 +277,30 @@ struct LiveMessageComposer: View {
 
     }
   }
-  @ViewBuilder private var inputBar: some View {
-    if typeSize.isAccessibilitySize {
-      VStack(spacing: 4) {
-        messageField
-        HStack(spacing: 10) {
-          attachmentMenu
-          emojiButton
-          Button(action: openEditor) { icon("arrow.up.left.and.arrow.down.right", size: 44) }
-            .buttonStyle(.plain).accessibilityLabel("Expand draft")
-            .accessibilityIdentifier("chat-expand-draft")
-          Spacer(minLength: 0)
-          primaryButton
-        }
-      }
-    } else {
-      HStack(alignment: .bottom, spacing: 0) {
-        attachmentMenu
-        messageField
-        emojiButton
-        VStack(spacing: 0) {
-          if draftBody.utf8.count > 240 || draftBody.contains("\n") {
-            Button(action: openEditor) { icon("arrow.up.left.and.arrow.down.right", size: 44) }
-              .buttonStyle(.plain).accessibilityLabel("Expand draft")
-              .accessibilityIdentifier("chat-expand-draft")
-          }
-          primaryButton
-        }
-      }
-    }
-  }
-  private var offersInputVoice: Bool {
-    store.messageDraft.isEmpty && !focused && store.canRecordChatVoice
-      && (!chatVoice.active || inputVoiceHeld)
-  }
-  private var messageLabel: String {
-    language.text(.iosChatTo).replacingOccurrences(of: "{name}", with: store.selectedConversationAgentName)
-  }
-  private var messagePrompt: String {
-    if typeSize.isAccessibilitySize { return language.text(.chatInput) }
-    return offersInputVoice ? language.text(.iosChatPrompt) : messageLabel
-  }
-  private var messageField: some View {
-    TextField(messageLabel, text: Binding(
+  private var inputBar: some View {
+    ChatInputBar(store: store, chatVoice: chatVoice, draftBody: Binding(
       get: { draftBody }, set: { value in
         store.messageDraft = ChatReplyText.split(store.messageDraft)?.replacingBody(value) ?? value
-      }), selection: $textSelection, prompt: Text(messagePrompt)
-        .foregroundColor(liveReadingAnnotation), axis: .vertical)
-      .textFieldStyle(.plain)
-      .scrollContentBackground(.hidden)
-      // No lineSpacing here: the field measures its height without it, so a
-      // six-line draft had its first line cut off.
-      .font(.callout).lineLimit(1...(typeSize.isAccessibilitySize ? 2 : 6))
-      .foregroundStyle(liveInk)
-      .padding(.vertical, 10).padding(.horizontal, 4)
-      .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).focused($focused)
-      .submitLabel(.return).textInputAutocapitalization(.sentences)
-      .accessibilityLabel(messageLabel).accessibilityIdentifier("message-draft")
-      .background(ChatEmojiInputProbe(state: emojiInput, bodyText: draftBody).allowsHitTesting(false))
-      .onChange(of: textSelection) { _, _ in
-        if emojiInput.tracksDiagnostics { emojiInput.inspect(body: draftBody) }
-      }
-      .onKeyPress(keys: [.return], phases: .down) { press in
-        guard press.modifiers.contains(EventModifiers.command), keyboardEnabled else { return .ignored }
-        send(); return .handled
-      }
-      .overlay {
-        if offersInputVoice {
-          // Keep the same UIKit touch owner mounted as the recording module
-          // appears. A tap exposes native editing; a hold never focuses it.
-          DirectVoiceControl(active: chatVoice.active, recording: chatVoice.capture.recording,
-            action: { chatVoice.handle($0, store: store) },
-            cancelArmed: { if inputVoiceHeld { chatVoice.cancelArmed = $0 } },
-            holding: { held in
-              let wasHeld = inputVoiceHeld
-              inputVoiceHeld = held
-              if held || wasHeld { chatVoice.holding = held }
-            }, progress: { if inputVoiceHeld { chatVoice.progress = $0 } },
-            tap: { focused = true }, activation: .hold,
-            interrupted: { chatVoice.interrupt() }, identifier: "chat-input-voice", showsSymbol: false)
-            .disabled(busy || !isActive)
-            // VoiceOver keeps the native text field and explicit mic button.
-            .accessibilityHidden(true)
-        }
-      }
+      }), textSelection: $textSelection, focused: $focused, emojiInput: emojiInput,
+      agentName: store.selectedConversationAgentName, fieldID: "message-draft", primary: primary,
+      isActive: isActive, busy: busy, canRecord: store.canRecordChatVoice, allowsHold: store.messageDraft.isEmpty,
+      canEmoji: store.canUseChatEmoji, canSend: store.canSendChat, keyboardEnabled: keyboardEnabled,
+      saving: store.savingMessage, waiting: store.conversationWaitingForReply,
+      showsActions: canAttach || canSendMessageOnly || chatVoice.capture.savedURL != nil || store.conversationContextLabel != nil,
+      attachments: attachments, canAttach: canAttach, canSendMessageOnly: canSendMessageOnly,
+      maximumVoiceHeight: maximumVoiceHeight, reviewingVoice: voice, openActions: {
+        if !attachments { stopForPresentation() }
+        pickerOwner = store.identity
+        pickerConversationKey = store.conversationPresentationKey
+        attachments.toggle()
+      }, openEmoji: openEmoji, openEditor: openEditor, openRecorder: openRecorder,
+      voiceAction: { chatVoice.handle($0, store: store) }, send: send)
   }
   private var keyboardEnabled: Bool {
     isActive && emoji == nil && !editor && !attachments && !photos && !files && !voice && source == nil
       && !busy && (chatVoice.active || store.canSendChat)
   }
   private var draftBody: String { ChatReplyText.split(store.messageDraft)?.body ?? store.messageDraft }
-  private var emojiButton: some View {
-    Button(action: openEmoji) { icon("face.smiling", size: 44) }
-      .buttonStyle(TormiePressStyle()).disabled(busy || chatVoice.active || !isActive || !store.canUseChatEmoji)
-      .accessibilityLabel("Add emoji").accessibilityIdentifier("chat-emoji")
-  }
   private func openEmoji() {
     guard isActive, !busy, !chatVoice.active, store.canUseChatEmoji else { return }
     let original = Data(store.messageDraft.utf8)
@@ -408,52 +341,6 @@ struct LiveMessageComposer: View {
     guard isActive, !busy, !chatVoice.active, !editor, !attachments, !photos, !files, !voice, source == nil,
       let context = emojiRestore, store.chatEmojiContext == context else { return }
     focused = true
-  }
-  @ViewBuilder private var attachmentMenu: some View {
-    if canAttach || canSendMessageOnly {
-      Button {
-        if !attachments { stopForPresentation() }
-        focused = false
-        pickerOwner = store.identity
-        pickerConversationKey = store.conversationPresentationKey
-        attachments.toggle()
-      } label: {
-        Image(systemName: attachments ? "xmark" : "plus")
-          .font(.system(size: 17, weight: .semibold)).foregroundStyle(conversationCanvas)
-          .frame(width: 34, height: 34).background(liveGreen, in: Circle())
-          .frame(width: 44, height: 44).contentShape(Circle())
-      }
-        .buttonStyle(TormiePressStyle()).disabled(busy || chatVoice.active)
-        .accessibilityLabel(attachments ? "Close message actions" : (canAttach ? "Attach an original" : "Message actions"))
-        .accessibilityHint(canSendMessageOnly ? "Includes Send without Notes." : "")
-        .accessibilityIdentifier("chat-attach")
-    }
-  }
-  @ViewBuilder private var primaryButton: some View {
-    if primary == .voice {
-      DirectVoiceControl(active: chatVoice.active, recording: chatVoice.capture.recording,
-        action: { chatVoice.handle($0, store: store) }, cancelArmed: { chatVoice.cancelArmed = $0 },
-        holding: { chatVoice.holding = $0 }, progress: { chatVoice.progress = $0 },
-        tap: { focused = false; openRecorder() }, activation: .hold,
-        interrupted: { chatVoice.interrupt() }, symbolTint: chatVoice.active ? UIColor(conversationCanvas) : UIColor(liveInk),
-        label: chatVoice.active ? "Send recording" : "Record a voice message",
-        hint: "Tap to record an attachment. Hold and release to send. Slide up to lock or left to cancel.", identifier: "chat-voice")
-        .frame(width: 44, height: 44)
-        .background { if chatVoice.active { Circle().fill(liveGreen).frame(width: 34, height: 34) } }
-        .disabled(busy || !isActive || (!chatVoice.active && !store.canRecordChatVoice))
-    } else { sendButton }
-  }
-  private var sendButton: some View {
-    Button(action: send) {
-      Group {
-        if store.savingMessage { ProgressView().tint(Color(.systemBackground)) }
-        else { Image(systemName: "arrow.up").font(.body.weight(.semibold)).dynamicTypeSize(...DynamicTypeSize.xxxLarge) }
-      }.frame(width: 34, height: 34).background(liveGreen, in: Circle()).foregroundStyle(conversationCanvas)
-        .frame(width: 44, height: 44).contentShape(Circle())
-    }.buttonStyle(TormiePressStyle()).disabled(busy || !store.canSendChat)
-      .accessibilityLabel(store.savingMessage ? "Saving message" : "Send message")
-      .accessibilityHint(store.conversationWaitingForReply ? "Available after the current reply." : "")
-      .accessibilityIdentifier("message-send")
   }
   private func icon(_ name: String, size: CGFloat) -> some View {
     Image(systemName: name).font(.title3).dynamicTypeSize(...DynamicTypeSize.xxxLarge)
@@ -537,5 +424,190 @@ private struct ChatFullDraftEditor: View {
           }
         }.task { focused = true }.onChange(of: store.messageDraft) { _, _ in store.scheduleChatDraftSave() }
     }
+  }
+}
+
+/// Both conversations share the same controls and touch targets. The owner
+/// supplies the draft and actions so a card cannot send through the main queue.
+struct ChatInputBar: View {
+  let store: WorkspaceStore
+  @Bindable var chatVoice: ChatVoiceController
+  @Binding var draftBody: String
+  @Binding var textSelection: TextSelection?
+  @FocusState.Binding var focused: Bool
+  let emojiInput: ChatEmojiInputState
+  let agentName: String
+  let fieldID: String
+  let primary: ChatComposerPrimary
+  let isActive: Bool
+  let busy: Bool
+  let canRecord: Bool
+  let allowsHold: Bool
+  let canEmoji: Bool
+  let canSend: Bool
+  let keyboardEnabled: Bool
+  let saving: Bool
+  let waiting: Bool
+  let showsActions: Bool
+  let attachments: Bool
+  var canAttach = false
+  var canSendMessageOnly = false
+  let maximumVoiceHeight: CGFloat
+  var reviewingVoice = false
+  var voiceDestination: VoiceRecordingModule.Destination = .chat
+  var voiceHint = "Tap to record an attachment. Hold and release to send. Slide up to lock or left to cancel."
+  let openActions: () -> Void
+  let openEmoji: () -> Void
+  let openEditor: () -> Void
+  let openRecorder: () -> Void
+  let voiceAction: (VoicePressIntent.Action) -> Void
+  let send: () -> Void
+  @Environment(\.dynamicTypeSize) private var typeSize
+  @Environment(\.interfaceLanguage) private var language
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @State private var inputBarHeight: CGFloat = 48
+  @State private var inputVoiceHeld = false
+
+  var body: some View {
+      controls
+        .chatComposerSurface()
+        .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { inputBarHeight = $0 }
+        .overlay(alignment: .bottom) {
+          if chatVoice.active, !reviewingVoice {
+            VoiceRecordingModule(capture: chatVoice.capture, store: store, cancelArmed: chatVoice.cancelArmed,
+              holding: chatVoice.holding, locked: chatVoice.locked,
+              maximumHeight: maximumVoiceHeight, progress: chatVoice.progress,
+              finish: { voiceAction(.finish) }, cancel: { chatVoice.interrupt(explicitCancel: true) },
+              allowDeferredTranscription: true, finishing: chatVoice.finishing, destination: voiceDestination)
+              .padding(.bottom, max(56, inputBarHeight + 8)).transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
+          }
+        }
+  }
+  @ViewBuilder private var controls: some View {
+    if typeSize.isAccessibilitySize {
+      VStack(spacing: 4) {
+        messageField
+        HStack(spacing: 10) {
+          attachmentMenu
+          emojiButton
+          Button(action: openEditor) { icon("arrow.up.left.and.arrow.down.right", size: 44) }
+            .buttonStyle(.plain).accessibilityLabel("Expand draft")
+            .accessibilityIdentifier("chat-expand-draft")
+          Spacer(minLength: 0)
+          primaryButton
+        }
+      }
+    } else {
+      HStack(alignment: .bottom, spacing: 0) {
+        attachmentMenu
+        messageField
+        emojiButton
+        VStack(spacing: 0) {
+          if draftBody.utf8.count > 240 || draftBody.contains("\n") {
+            Button(action: openEditor) { icon("arrow.up.left.and.arrow.down.right", size: 44) }
+              .buttonStyle(.plain).accessibilityLabel("Expand draft")
+              .accessibilityIdentifier("chat-expand-draft")
+          }
+          primaryButton
+        }
+      }
+    }
+  }
+  private var offersInputVoice: Bool {
+    draftBody.isEmpty && allowsHold && !focused && canRecord
+      && (!chatVoice.active || inputVoiceHeld)
+  }
+  private var messageLabel: String {
+    language.text(.iosChatTo).replacingOccurrences(of: "{name}", with: agentName)
+  }
+  private var messagePrompt: String {
+    if typeSize.isAccessibilitySize { return language.text(.chatInput) }
+    return offersInputVoice ? language.text(.iosChatPrompt) : messageLabel
+  }
+  private var messageField: some View {
+    TextField(messageLabel, text: $draftBody, selection: $textSelection, prompt: Text(messagePrompt)
+        .foregroundColor(liveReadingAnnotation), axis: .vertical)
+      .chatComposerField(typeSize).focused($focused)
+      .submitLabel(.return).textInputAutocapitalization(.sentences)
+      .accessibilityLabel(messageLabel).accessibilityIdentifier(fieldID)
+      .background(ChatEmojiInputProbe(state: emojiInput, bodyText: draftBody).allowsHitTesting(false))
+      .onChange(of: textSelection) { _, _ in
+        if emojiInput.tracksDiagnostics { emojiInput.inspect(body: draftBody) }
+      }
+      .onKeyPress(keys: [.return], phases: .down) { press in
+        guard press.modifiers.contains(EventModifiers.command), keyboardEnabled else { return .ignored }
+        send(); return .handled
+      }
+      .overlay {
+        if offersInputVoice {
+          // Keep the same UIKit touch owner mounted as the recording module
+          // appears. A tap exposes native editing; a hold never focuses it.
+          DirectVoiceControl(active: chatVoice.active, recording: chatVoice.capture.recording,
+            action: { voiceAction($0) },
+            cancelArmed: { if inputVoiceHeld { chatVoice.cancelArmed = $0 } },
+            holding: { held in
+              let wasHeld = inputVoiceHeld
+              inputVoiceHeld = held
+              if held || wasHeld { chatVoice.holding = held }
+            }, progress: { if inputVoiceHeld { chatVoice.progress = $0 } },
+            tap: { focused = true }, activation: .hold,
+            interrupted: { chatVoice.interrupt() }, identifier: "chat-input-voice", showsSymbol: false)
+            .disabled(busy || !isActive)
+            // VoiceOver keeps the native text field and explicit mic button.
+            .accessibilityHidden(true)
+        }
+      }
+  }
+  private var emojiButton: some View {
+    Button(action: openEmoji) { icon("face.smiling", size: 44) }
+      .buttonStyle(TormiePressStyle()).disabled(busy || chatVoice.active || !isActive || !canEmoji)
+      .accessibilityLabel("Add emoji").accessibilityIdentifier("chat-emoji")
+  }
+  @ViewBuilder private var attachmentMenu: some View {
+    if showsActions {
+      Button {
+        focused = false
+        openActions()
+      } label: {
+        Image(systemName: attachments ? "xmark" : "plus")
+          .font(.system(size: 17, weight: .semibold)).foregroundStyle(conversationCanvas)
+          .frame(width: 34, height: 34).background(liveGreen, in: Circle())
+          .frame(width: 44, height: 44).contentShape(Circle())
+      }
+        .buttonStyle(TormiePressStyle()).disabled(busy || chatVoice.active)
+        .accessibilityLabel(attachments ? "Close message actions" : (canAttach ? "Attach an original" : "Message actions"))
+        .accessibilityHint(canSendMessageOnly ? "Includes Send without Notes." : "")
+        .accessibilityIdentifier("chat-attach")
+    }
+  }
+  @ViewBuilder private var primaryButton: some View {
+    if primary == .voice {
+      DirectVoiceControl(active: chatVoice.active, recording: chatVoice.capture.recording,
+        action: { voiceAction($0) }, cancelArmed: { chatVoice.cancelArmed = $0 },
+        holding: { chatVoice.holding = $0 }, progress: { chatVoice.progress = $0 },
+        tap: { focused = false; openRecorder() }, activation: .hold,
+        interrupted: { chatVoice.interrupt() }, symbolTint: chatVoice.active ? UIColor(conversationCanvas) : UIColor(liveInk),
+        label: chatVoice.active ? voiceDestination.accessibilityTitle : "Record a voice message",
+        hint: voiceHint, identifier: "chat-voice")
+        .frame(width: 44, height: 44)
+        .background { if chatVoice.active { Circle().fill(liveGreen).frame(width: 34, height: 34) } }
+        .disabled(busy || !isActive || (!chatVoice.active && !canRecord))
+    } else { sendButton }
+  }
+  private var sendButton: some View {
+    Button(action: send) {
+      Group {
+        if saving { ProgressView().tint(Color(.systemBackground)) }
+        else { Image(systemName: "arrow.up").font(.body.weight(.semibold)).dynamicTypeSize(...DynamicTypeSize.xxxLarge) }
+      }.frame(width: 34, height: 34).background(liveGreen, in: Circle()).foregroundStyle(conversationCanvas)
+        .frame(width: 44, height: 44).contentShape(Circle())
+    }.buttonStyle(TormiePressStyle()).disabled(busy || !canSend)
+      .accessibilityLabel(saving ? "Saving message" : "Send message")
+      .accessibilityHint(waiting ? "Available after the current reply." : "")
+      .accessibilityIdentifier("message-send")
+  }
+  private func icon(_ name: String, size: CGFloat) -> some View {
+    Image(systemName: name).font(.title3).dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+      .foregroundStyle(liveInk).frame(width: size, height: size).contentShape(Rectangle())
   }
 }

@@ -182,7 +182,7 @@ struct SystemRecordingView: View {
         }
         Text(language.text(.iosRecDevice)).tag(RecordingCaptionSource.device)
         Text(language.text(.prefsOff)).tag(RecordingCaptionSource.off)
-      }
+      }.pickerStyle(.inline)
       if recording.canStream { Text(language.text(.iosRecWait)) }
     } label: {
       HStack(spacing: 6) {

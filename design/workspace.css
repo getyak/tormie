@@ -55,7 +55,6 @@ textarea::placeholder, input::placeholder { color: var(--tormie-muted); opacity:
 .app-loading, .boot-error { padding: 48px 32px; color: var(--tormie-muted); }
 .auth-screen { height: 100dvh; overflow: auto; }
 .auth-card { width: min(400px, calc(100% - 48px)); margin: clamp(36px, 10dvh, 120px) auto 48px; }
-.auth-wordmark { display: inline-block; font-size: 22px; font-weight: 600; color: var(--tormie-text) !important; text-decoration: none; margin-bottom: 48px; }
 .auth-card h1 { font-size: 27px; line-height: 1.25; letter-spacing: -.6px; font-weight: 550; max-width: 340px; margin: 0 0 12px; }
 .auth-card > p { line-height: 1.65; color: var(--tormie-muted); margin: 0 0 30px; }
 .provider-group { display: grid; gap: 8px; }
@@ -158,7 +157,6 @@ textarea::placeholder, input::placeholder { color: var(--tormie-muted); opacity:
 }
 @media (max-width: 480px) {
   .auth-card { width: calc(100% - 40px); margin-top: 36px; }
-  .auth-wordmark { margin-bottom: 36px; }
   .connected-app .toolbar { padding-inline: 12px; }
   .connected-app .toolbar-right { gap: 2px; }
   .connected-app .tormie-wordmark { font-size: 18px; }

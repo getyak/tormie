@@ -177,6 +177,9 @@ struct NativeAttachmentPanel: View {
   let onPreparing: (Bool) -> Void
   var requestsPhotoAccessOnOpen = false
   var voice: (() -> Void)? = nil
+  var savedRecording: (() -> Void)? = nil
+  var contextLabel: String? = nil
+  @Environment(\.interfaceLanguage) private var language
   var isNote = false
   var showsAttachments = true
   var sendMessageOnly: (() -> Void)? = nil
@@ -187,6 +190,12 @@ struct NativeAttachmentPanel: View {
     NavigationStack {
       ScrollView {
         VStack(alignment: .leading, spacing: 12) {
+          if let savedRecording {
+            Button(action: savedRecording) {
+              Label(language.text(.iosSavedRecording), systemImage: "waveform")
+                .frame(maxWidth: .infinity, minHeight: 44)
+            }.accessibilityIdentifier("chat-saved-recording")
+          }
           if let sendMessageOnly {
             Button(action: sendMessageOnly) { Label("Send without Notes", systemImage: "bubble.left")
               .font(.subheadline).frame(maxWidth: .infinity, minHeight: 44).contentShape(Rectangle())
@@ -200,6 +209,10 @@ struct NativeAttachmentPanel: View {
             ChatAttachmentPicker(disabled: disabled, photos: photos, files: files,
               text: text, selectRecent: selectRecent, onPreparing: onPreparing, textTitle: textTitle, isNote: isNote,
               requestsPhotoAccessOnOpen: requestsPhotoAccessOnOpen, voice: voice)
+          }
+          if let contextLabel {
+            Text(contextLabel).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+              .accessibilityIdentifier("conversation-context-usage")
           }
         }.padding(20)
       }.navigationTitle(title).navigationBarTitleDisplayMode(.inline)

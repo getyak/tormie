@@ -21,17 +21,20 @@ async function brand(page) {
 
 for (const width of [1440, 320]) test(`the ${width}px first paint keeps its brand through real stylesheet and session waits`, async t => {
   const { page, calls } = await workspace(t, { signedIn: false, count: 0, viewport: { width, height: 844 } });
-  const styles = held(t), session = held(t);
-  await page.route('**/design/workspace.css', async route => { await styles.waiting; await route.continue().catch(() => {}); }, { times: 1 });
+  const styles = held(t), session = held(t), checkingSession = held(t);
+  await page.route('**/design/workspace.css', async route => { await styles.waiting; await route.continue().catch(() => {}); });
   await page.route('**/api/v1/auth/session', async route => {
+    checkingSession.release();
     await session.waiting;
     await route.fulfill({ json: { user: null } });
-  }, { times: 1 });
+  });
   await page.reload({ waitUntil: 'commit' });
   const { screen, image } = await brand(page);
   await screen.getByRole('status').filter({ hasText: 'Opening Tormie…' }).waitFor();
   await page.waitForFunction(() => document.querySelector('.opening-companion')?.naturalWidth > 0);
   const first = await image.boundingBox();
+  // Discovery now overlaps the held stylesheet. Keep both routes installed until handoff.
+  await checkingSession.waiting;
   styles.release();
   await page.getByRole('status').filter({ hasText: 'Checking your sign-in…' }).waitFor();
   const checking = await page.locator('.opening-companion').boundingBox();
@@ -134,4 +137,25 @@ test('reduced motion and 200% zoom keep the opening still and inside a narrow vi
   await retry.scrollIntoViewIfNeeded();
   const bounds = await retry.boundingBox();
   assert.ok(bounds.y >= 0 && bounds.y + bounds.height <= 568);
+});
+
+test('verified Notes opens without settings, chat or the rich editor and preserves early input', async t => {
+  const {page,user,records}=await workspace(t,{count:1});
+  const editor=held(t), requests=[];
+  page.on('request',r=>requests.push(new URL(r.url()).pathname));
+  await page.route('**/api/v1/auth/session',r=>r.fulfill({json:{user,workspace:{capabilities:{desktop_application:true,shared_workspace:true}}}}));
+  await page.route('**/account-devices.css',r=>r.abort());
+  await page.route('**/vendor/vditor/dist/js/lute/lute.min.js',async r=>{await editor.waiting;await r.continue().catch(()=>{});});
+  await page.reload({waitUntil:'domcontentloaded'});
+  await page.locator('.desktop-surface [data-record="'+records[0].id+'"]').first().waitFor();
+  assert.equal(requests.filter(p=>p==='/api/v1/records').length,1);
+  assert.deepEqual(requests.filter(p=>/account-(devices|settings)\.css|account-conversation\.mjs|\/vendor\/vditor\//.test(p)),[]);
+  await page.locator('[data-capture-rest]').click();
+  const raw=page.locator('#desktop-capture');
+  await raw.pressSequentially('Synthetic early input');
+  editor.release();
+  await page.locator('[data-editor-ready=true]').waitFor();
+  assert.equal(await raw.inputValue(),'Synthetic early input');
+  assert.equal(await raw.isVisible(),true);
+  assert.equal(requests.filter(p=>p.endsWith('/lute.min.js')).length,1);
 });

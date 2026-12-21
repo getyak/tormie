@@ -9,6 +9,7 @@ import {mountMacDesktop} from './mac-desktop-entry.mjs';
 import {createReinstallPanel} from './moving-day-settings.mjs';
 import {createMovingDay} from './moving-day.mjs';
 import {createRecordTrash} from '/record-trash.mjs';
+import {installSelectMenus} from './select-menu.mjs';
 import {workTarget} from './workspace-conversations.mjs';
 import { isNoteDiscussion, localRows, rowKey } from './conversation-directory.mjs';
 import {createVoiceRecords,voiceRecordMarkup,reconcileVoiceDOM} from './voice-player.mjs';
@@ -39,6 +40,8 @@ import { loadWorkspaceStyles } from '/desktop-workspace.mjs';
 import {createCapabilitySettings} from '/capability-settings.mjs';
 import {createDeviceCapabilities} from './device-capabilities.mjs';
 import {createMacRequest} from './host-adapters.mjs';
+
+installSelectMenus(document);
 
 const $ = value => document.querySelector(value);
 const esc = value => String(value ?? '').replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]);
@@ -160,6 +163,7 @@ function accountWorkspace() {
     onCapture:async frozen=>{
       const intent=frozen.intent||{recipient_agent_ids:[],mentions:[],dispatch_mode:'none',reception:'none'};
       const record=await saveLocalCapture({text:frozen.body.text,receipt:frozen.key,capture_intent:'feedback',
+        ...(frozen.writingRecordID?{writingRecordID:frozen.writingRecordID}:{}),
         ...(frozen.body.tags?.length?{tags:frozen.body.tags}:{}),
         ...(frozen.body.meta?.capture_context?{captureContext:frozen.body.meta.capture_context}:{}),
         ...(frozen.body.task_capture?{task_capture:frozen.body.task_capture}:{}),

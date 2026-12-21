@@ -1392,6 +1392,7 @@ for(const engine of [chromium,webkit]){
    assert.equal(ref.coordinate,'original_text');
   };
   try{
+   await require('./helpers/ui.cjs').showAgentReplies(page);
    await show('A');
    const a=await send('A');
    await received.A.promise;

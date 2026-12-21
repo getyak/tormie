@@ -27,12 +27,70 @@ const descriptions=t=>({privacy:t('prefs.youDecideWhatTormieCanProcess'),advance
 
 const switchFace=(checked,t)=>`<span class="as-switch" aria-hidden="true"></span><span class="as-switch-text">${checked?t('prefs.on'):t('prefs.off')}</span>`;
 const sectionIcons={
- general:'settings', account:'person', security:'lock', capture:'compose', devices:'laptop',
+ general:'settings', account:'person', security:'lock', capture:'clock', devices:'laptop',
  privacy:'shield', permissions:'agentSpace', library:'library', developer:'code', advanced:'sliders'
 };
 
+function libraryControls(state,t,access=true){
+  const {enabled,agent_read_enabled,organization,loading:libraryLoading,error}=state;
+  const organizationLabel=organization?t('prefs.organizeNewTextNotesWithTormie'):t('prefs.organizeText');
+  const unavailable=organization&&!enabled&&(!organization.supported||!organization.ai_allowed);
+  const organizationDetail=!organization?t('prefs.libraryScope')
+    :!organization.supported?t('prefs.libraryNeedsProvider')
+    :!organization.ai_allowed?t('prefs.allowAiProcessingInPrivacyToUse')
+    :t('prefs.tormieSendsTextFromNewNotesTo',{provider:organization.provider});
+  const control=typeof enabled==='boolean'?button(switchFace(enabled,t),`id="as-library-organize" data-library-organize role="switch" aria-checked="${enabled}" aria-label="${organizationLabel}" ${unavailable?'disabled':''}`):'';
+  const agentControl=typeof enabled==='boolean'?button(switchFace(agent_read_enabled,t),`id="as-library-agent" data-library-agent role="switch" aria-checked="${!!agent_read_enabled}" aria-label="${t('prefs.useLibraryInAgentReplies')}"`):'';
+  return row(organizationLabel,'',organizationDetail,control)+
+    (access?row(t('prefs.useLibraryInAgentReplies'),'',t('prefs.libraryLookupHint'),agentControl):'')+
+    (libraryLoading?`<p class="as-note" role="status">${t('prefs.readingLibrarySettings')}</p>`:'')+
+    (error?`<p class="as-note as-error" role="status">${esc(settingText(t,error))}</p>${button(t('prefs.retryLibrarySettings'),'data-library-settings-retry')}`:'');
+}
+
+function automationsView({t,captureState,device,busy,onboarding,libraryState,libraryAvailable}){
+  const {filter,agents,items,loading,error,supported}=captureState.automation;
+  const selected=agents.find(a=>a.id===filter);
+  const includeTormie=!filter||filter==='tormie';
+  const mode=onboarding?.proactive;
+  const held=mode?.configured&&!mode.enabled;
+  const disabled=busy?'disabled':'';
+  const options=captureState.options.map(option=>{
+    const label=option.value?captureLabel(option,t):t('auto.none');
+    return `<option value="${esc(option.value)}" ${option.value===captureState.value?'selected':''} ${option.disabled?'disabled':''}>${esc(label)}</option>`;
+  }).join('');
+  const picker=`<select id="as-capture-default" data-capture-default aria-label="${t('auto.reply')}" aria-describedby="as-capture-help" ${busy||captureState.error?'disabled':''}>${options}</select>`;
+  const reply=!filter||filter===captureState.value||(!captureState.value&&includeTormie)
+    ?row(t('auto.reply'),picker,'','')+`<p class="as-note" id="as-capture-help">${t('auto.scope',{device:device?'Mac':t('prefs.captureBrowser')})}</p>`:'';
+  const filterPicker=agents.length>1||filter?`<select id="as-automation-filter" aria-label="${t('auto.filter')}" data-auto-filter ${disabled}>
+    <option value="">${t('auto.all')}</option>
+    ${agents.map(a=>`<option value="${esc(a.id)}" ${a.id===filter?'selected':''}>${esc(a.name)}</option>`).join('')}
+  </select>`:'';
+  const taskRows=onSave=>items.filter(({agent,item})=>(!filter||agent.id===filter)&&(item.trigger==='note.created')===onSave).map(({agent,item})=>{
+    const state=item.ended?t('auto.ended'):item.pending_review?t('auto.review'):!item.enabled||held?t('auto.paused'):
+      item.next_run_at?new Date(item.next_run_at).toLocaleString(undefined,{dateStyle:'short',timeStyle:'short'}):t('prefs.on');
+    return `<button type="button" class="as-auto-task" data-auto-agent="${esc(agent.id)}" data-auto-task="${esc(item.id)}" ${disabled}>
+      <span><strong>${esc(item.title)}</strong><small>${esc(agent.name)}</small></span><span>${esc(state)} ›</span></button>`;
+  }).join('');
+  const follow=taskRows(true),scheduled=taskRows(false);
+  const manage=selected?.location==='mac'?`<p class="as-note">${t('auto.mac')}</p>`:button(t('auto.manage')+(!filter&&agents.length>1?' · '+esc(agents.find(a=>a.id==='tormie')?.name||'Tormie'):''),`data-auto-agent="${esc(filter||'tormie')}" ${disabled}`);
+  const modeRow=mode&&includeTormie?row(t('mode.title'),'',t(held?'auto.pause':'auto.scopeMode'),
+    button(switchFace(mode.enabled,t),`id="as-proactive" data-auto-mode role="switch" aria-checked="${mode.enabled}" aria-label="${t('mode.title')}" ${disabled}`)):'';
+  const library=includeTormie&&libraryAvailable?libraryControls(libraryState,t,false):'';
+  return `<div class="as-automations">
+    ${filterPicker||modeRow||held?`<section class="as-group"><div class="as-auto-heading"><h3>${t('auto.account')}</h3>${filterPicker}</div>
+      ${modeRow|| (held?`<p class="as-note">${t('auto.pause')}</p>`:'')}</section>` : ''}
+    ${reply||library||follow?`<section class="as-group"><h3>${t('auto.after')}</h3>${reply}
+      ${captureState.error?`<p class="as-note as-error" role="alert">${esc(settingText(t,captureState.error))}</p>`:''}
+      ${library}${follow}</section>`:''}
+    ${supported?`<section class="as-group"><div class="as-auto-heading"><h3>${t('auto.scheduled')}</h3>${manage}</div>
+      ${scheduled}${loading?`<p role="status" class="as-note">${t('auto.loading')}</p>`:''}
+      ${error?`<p role="alert" class="as-error">${t('auto.retry')} ${button(t('auth.retry'),'data-auto-retry')}</p>`:''}
+      ${!scheduled&&!error&&!loading&&selected?.location!=='mac'?`<p class="as-note">${t('auto.empty')}</p>`:''}</section>`:''}
+  </div>`;
+}
+
 export function settingsSections(device,libraryAvailable=false,developerAvailable=false,captureAvailable=false,permissionsAvailable=false){
- return [['account','Account'],['general','General'],['security','Security'],...(captureAvailable?[['capture','Capture']]:[]),['devices','Devices'],['privacy','Privacy'],...(permissionsAvailable?[['permissions','Saved permissions']]:[]),...(libraryAvailable?[['library','Library']]:[]),...(developerAvailable?[['developer','Developer access']]:[]),['advanced','Advanced']];
+ return [['account','Account'],['general','General'],['security','Security'],...(captureAvailable?[['capture','Automations']]:[]),['devices','Devices'],['privacy','Privacy'],...(permissionsAvailable?[['permissions','Saved permissions']]:[]),...(libraryAvailable?[['library','Library']]:[]),...(developerAvailable?[['developer','Developer access']]:[]),['advanced','Advanced']];
 }
 
 function developerWorkspace(t,user){
@@ -186,11 +244,7 @@ export function accountSettingsMarkup({profile=profileValue(),accountEmail,previ
    <section class="as-group" aria-label="${t('prefs.gettingStarted')}"><h3>${t('prefs.gettingStarted')}</h3>${row(t('prefs.yourGuide'),'',onboarding?.status==='active'?t('prefs.pickUpWhereYouLeftOff'):t('prefs.aLittleHelpWheneverYouNeedIt'),onboarding?.status==='active'?button(t('prefs.continue'),`data-guide-continue aria-label="${t('prefs.continueGettingStarted')}"`):button(t('prefs.restart'),`data-guide-restart aria-label="${t('prefs.restartGettingStarted')}" `+(!onboarding||!guideReady?'disabled':'')))}<details class="as-guide" ${guideOpen?'open':''} data-guide-details><summary>${t('prefs.guideOptions')}</summary><div>${onboarding?.status==='active'?button(t('prefs.restartGettingStarted'),'data-guide-restart '+(busy||!guideReady?'disabled':''))+button(t('prefs.skipGettingStarted'),'data-guide-skip '+(busy||!guideReady?'disabled':'')):''}<p class="as-note">${t('prefs.restartGuideHint')}</p></div></details></section>
    <footer class="as-account-footer" aria-label="${t('prefs.accountActions')}">${hasSignOut?button(t('prefs.signOut'),'data-settings-signout'):''}${button(t('prefs.deleteAccountAction'),'id="as-delete-open" data-account-delete-open','as-text-danger')}</footer>`;
  }else if(section==='capture'){
-  body=`<section class="as-group" aria-label="${t('prefs.captureDefaults')}">
-   <label class="as-field" for="as-capture-default">${t('prefs.defaultAfterSaving')}<select id="as-capture-default" data-capture-default aria-describedby="as-capture-help" ${busy||captureState.error?'disabled':''}>${captureState.options.map(option=>`<option value="${esc(option.value)}" ${option.value===captureState.value?'selected':''} ${option.disabled?'disabled':''}>${esc(captureLabel(option,t))}</option>`).join('')}</select></label>
-   <p class="as-note" id="as-capture-help">${t('prefs.captureScope',{device:device?'Mac':t('prefs.captureBrowser')})}</p>
-   <p class="as-note">${t('prefs.captureOverride')}</p>
-   ${captureState.error?`<p class="as-note as-error" role="status">${esc(settingText(t,captureState.error))}</p>`:''}</section>`;
+  body=automationsView({t,captureState,device,busy,onboarding,libraryState,libraryAvailable});
  }else if(section==='permissions'){
   body=`<p class="as-note">${t('approval.intro')}</p><section data-saved-permissions></section>`;
  }else if(section==='privacy'){
@@ -200,16 +254,8 @@ export function accountSettingsMarkup({profile=profileValue(),accountEmail,previ
  }else if(section==='developer'){
   body=developerMarkup(t,lang,user,developerState);
  }else if(section==='library'){
-  const {enabled,agent_read_enabled,organization,loading:libraryLoading,error}=libraryState;
-  const organizationLabel=organization?t('prefs.organizeNewTextNotesWithTormie'):t('prefs.organizeText');
-  const unavailable=organization&&!enabled&&(!organization.supported||!organization.ai_allowed);
-  const organizationDetail=!organization?t('prefs.libraryScope')
-    :!organization.supported?t('prefs.libraryNeedsProvider')
-    :!organization.ai_allowed?t('prefs.allowAiProcessingInPrivacyToUse')
-    :t('prefs.tormieSendsTextFromNewNotesTo',{provider:organization.provider});
-  const control=typeof enabled==='boolean'?button(switchFace(enabled,t),`id="as-library-organize" data-library-organize role="switch" aria-checked="${enabled}" aria-label="${organizationLabel}" ${unavailable?'disabled':''}`):'';
-  const agentControl=typeof enabled==='boolean'?button(switchFace(agent_read_enabled,t),`id="as-library-agent" data-library-agent role="switch" aria-checked="${!!agent_read_enabled}" aria-label="${t('prefs.useLibraryInAgentReplies')}"`):'';
-  body=`<section class="as-group">${row(organizationLabel,'',organizationDetail,control)}${row(t('prefs.useLibraryInAgentReplies'),'',t('prefs.libraryLookupHint'),agentControl)}${libraryLoading?`<p class="as-note" role="status">${t('prefs.readingLibrarySettings')}</p>`:''}${error?`<p class="as-note as-error" role="status">${esc(settingText(t,error))}</p>${button(t('prefs.retryLibrarySettings'),'data-library-settings-retry')}`:''}</section>`;
+  body=`<section class="as-group">${libraryControls(libraryState,t)}
+   ${captureState?button(t('settings.capture')+' ›','data-open-automations'):''}</section>`;
  }else if(section==='security'){
   body=`<section class="as-group" aria-label="${t('prefs.password')}"><h3>${t('prefs.password')}</h3>${row(t('prefs.emailAndPassword'),'',providers.includes('email')?t('prefs.updateThePasswordYouUseToSign'):t('prefs.addAPasswordForYourEmailAddress'),button(providers.includes('email')?t('prefs.changePassword'):t('prefs.addAPassword'),`id="as-password-toggle" data-password-toggle aria-expanded="${passwordOpen}"`))}${passwordOpen?`<form data-password-form class="as-password-form"><label>${t('prefs.newPassword')}<input name="password" type="password" autocomplete="new-password" minlength="6" maxlength="1024" aria-label="${t('prefs.newPassword')}" required></label><label>${t('prefs.confirmPassword')}<input name="confirmation" type="password" autocomplete="new-password" minlength="6" maxlength="1024" aria-label="${t('prefs.confirmPassword')}" required></label><p class="as-note">${t('prefs.passwordHint')}</p><div class="as-form-actions">${button(t('prefs.cancel'),'data-password-cancel')}<button class="as-primary" type="submit" ${busy?'disabled':''}>${busy?t('prefs.saving'):t('prefs.savePassword')}</button></div></form>`:''}</section>
    <section class="as-group" aria-label="${t('prefs.linkedSignInMethods')}"><h3>${t('prefs.signInMethods')}</h3>${providers.includes('email')?row(t('prefs.email'),`<span class="as-connected">${t('prefs.connected')}</span>`):''}${['google','apple'].map(provider=>providers.includes(provider)?row(providerName(provider),`<span class="as-connected">${t('prefs.connected')}</span>`):config?.auth?.providers?.[provider]?row(providerName(provider),'','',button(t('prefs.link')+providerName(provider),`data-link-provider="${provider}" ${busy||!canLink?'disabled':''}`)):'').join('')}<p class="as-note">${t('prefs.useTheSameVerifiedEmailToLink')}${esc(user.email)}.</p>${canLink?'':`<p class="as-note">${t('prefs.linkingUnavailable')}</p>`}</section>

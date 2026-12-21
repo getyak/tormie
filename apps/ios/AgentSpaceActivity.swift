@@ -51,7 +51,7 @@ struct AgentSpaceActivity:View {
      .accessibilityIdentifier("agent-add-task").disabled(!model.tasksReady)
    }
    if model.tasksPaused {
-    Label("Automatic runs are paused for this account. Change Proactive mode in Overview.",systemImage:"pause.circle").font(.subheadline)
+    Label("Automatic runs are paused for this account. Change Proactive Mode in Automations.",systemImage:"pause.circle").font(.subheadline)
    }
    if let error=model.error {
     Text(error).font(.footnote).foregroundStyle(.secondary)
@@ -104,6 +104,26 @@ private struct ScheduleFields:View {
  }
 }
 
+private let noteTriggers = ["note.created", "digest.daily", "digest.weekly"]
+private func triggerLabel(_ trigger: String) -> String {
+ switch trigger {
+ case "note.created": "After a new text note"
+ case "digest.daily": "Daily digest"
+ case "digest.weekly": "Weekly digest"
+ default: "Scheduled"
+ }
+}
+private struct TriggerDisclosure: View {
+ let trigger: String
+ var body: some View {
+  VStack(alignment: .leading, spacing: 6) {
+   Text(triggerLabel(trigger)).font(.subheadline.weight(.medium))
+   Text(trigger == "note.created" ? "Checks new Mac and Web text notes unless you requested a reply." : "Reviews new Mac and Web text notes since the last check.")
+   Text("Enabling shares eligible text with the AI provider. Imports and attachments stay out. Only useful findings appear in Chat.")
+  }.font(.footnote).foregroundStyle(.secondary)
+ }
+}
+
 struct AgentTaskEditor:View {
  @Bindable var model:AgentSpaceModel
  @State private var value:AgentTaskDraft
@@ -112,22 +132,37 @@ struct AgentTaskEditor:View {
  init(model:AgentSpaceModel,initial:AgentTaskDraft){original=TaskRule.suffix(initial.rrule ?? "");self.model=model;_value=State(initialValue:initial)}
  private var repeatKind:Binding<Int>{Binding(get:{if value.weekdays==Array(1...7){return 0};if value.weekdays==[1,2,3,4,5]{return 1};if value.weekdays==[6,7]{return 2};return value.weekdays.count==1 ? 3:4},set:{switch $0{case 0:value.weekdays=Array(1...7);case 1:value.weekdays=[1,2,3,4,5];case 2:value.weekdays=[6,7];case 3:value.weekdays=[value.weekdays.first ?? 1];default:break}})}
  private var time:Binding<Date>{Binding(get:{var calendar=Calendar(identifier:.gregorian);calendar.timeZone=TimeZone(identifier:value.timezone) ?? .current;return calendar.date(from:DateComponents(year:2001,month:1,day:15,hour:value.hour,minute:value.minute)) ?? Date()},set:{var calendar=Calendar(identifier:.gregorian);calendar.timeZone=TimeZone(identifier:value.timezone) ?? .current;value.hour=calendar.component(.hour,from:$0);value.minute=calendar.component(.minute,from:$0)})}
+ private var triggerChoice:Binding<String> {
+  Binding(get:{ value.trigger ?? "" },set:{ trigger in
+   value.trigger=trigger.isEmpty ? nil : trigger
+   value.rrule=trigger.isEmpty && model.runtime?.scheduleRules==true ? TaskRule.make(Date().addingTimeInterval(3600),zone:value.timezone) : nil
+   value.weekdays=trigger=="digest.weekly" ? [1] : Array(1...7)
+  })
+ }
  var body:some View {
   NavigationStack {
    Form {
     Section{TextField("Task name",text:$value.title)}
     Section("What should this agent do?"){TextEditor(text:$value.prompt).frame(minHeight:180).accessibilityLabel("Task prompt")}
     Section("Schedule") {
-     if value.rrule != nil {ScheduleFields(value:$value,original:original)} else {
+     if value.expectedVersion==0 && model.runtime?.agentTaskTriggers==true {
+      Picker("When to run",selection:triggerChoice) {
+       Text("Scheduled").tag("")
+       ForEach(noteTriggers,id:\.self){Text(triggerLabel($0)).tag($0)}
+      }
+     }
+     if let trigger=value.trigger {TriggerDisclosure(trigger:trigger)}
+     if value.trigger=="note.created" {EmptyView()}
+     else if value.rrule != nil {ScheduleFields(value:$value,original:original)} else {
      DatePicker("Time",selection:time,displayedComponents:.hourAndMinute).environment(\.timeZone,TimeZone(identifier:value.timezone) ?? .current)
-     Picker("Repeat",selection:repeatKind){Text("Every day").tag(0);Text("Weekdays").tag(1);Text("Weekends").tag(2);Text("Weekly").tag(3);if repeatKind.wrappedValue==4{Text("Custom days").tag(4)}}
+     if value.trigger==nil {Picker("Repeat",selection:repeatKind){Text("Every day").tag(0);Text("Weekdays").tag(1);Text("Weekends").tag(2);Text("Weekly").tag(3);if repeatKind.wrappedValue==4{Text("Custom days").tag(4)}}}
      if repeatKind.wrappedValue==3{Picker("Day",selection:Binding(get:{value.weekdays.first ?? 1},set:{value.weekdays=[$0]})){ForEach(1...7,id:\.self){Text(["Monday","Tuesday","Wednesday","Thursday","Friday","Saturday","Sunday"][$0-1]).tag($0)}}}
      if repeatKind.wrappedValue==4{Text(taskDays(value.weekdays)).font(.footnote).foregroundStyle(.secondary)}
      NavigationLink{AgentTimeZonePicker(selection:$value.timezone)}label:{LabeledContent("Time zone",value:value.timezone.replacingOccurrences(of:"_",with:" "))}
      }
     }
     if value.expectedVersion>0{Section{Toggle("Enabled",isOn:$value.enabled)}}
-    Section{Text(value.expectedVersion==0 ? "This task will be saved paused. Enable it from its detail page when you’re ready." : "Pausing stops future runs. An active run can be cancelled from its activity.").font(.footnote).foregroundStyle(.secondary);Text("Runs use this task prompt and enabled agent preferences. They do not scan your record library or send external messages.").font(.footnote).foregroundStyle(.secondary)}
+    Section{Text(value.expectedVersion==0 ? "This task will be saved paused. Enable it from its detail page when you’re ready." : "Pausing stops future runs. An active run can be cancelled from its activity.").font(.footnote).foregroundStyle(.secondary);if value.trigger==nil {Text("Runs use this task prompt and enabled agent preferences. They do not scan your record library or send external messages.").font(.footnote).foregroundStyle(.secondary)}}
     if let error=model.error{Text(error).font(.footnote).foregroundStyle(.red)}
    }.disabled(model.busy).navigationTitle(value.expectedVersion==0 ? "New task":"Edit task").navigationBarTitleDisplayMode(.inline)
     .toolbar{ToolbarItem(placement:.cancellationAction){Button("Cancel"){dismiss()}.disabled(model.busy)};ToolbarItem(placement:.confirmationAction){Button(model.busy ? "Saving…":"Save"){Task{if await model.saveTask(value){dismiss()}}}.disabled(model.busy||value.title.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty||value.prompt.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty).accessibilityIdentifier("agent-task-save")}}
@@ -182,6 +217,9 @@ struct AgentTaskDetail:View {
  private func ownsTask(_ scope:HistoryScope)->Bool {
   scope.ownerEpoch != nil && scope.identifiesSameTask(as:historyScope) && model.owner==store.identity && model.agentID==scope.agentID
  }
+ private var editableTrigger:Bool {
+  task.trigger == nil || (model.runtime?.agentTaskTriggers == true && noteTriggers.contains(task.trigger ?? ""))
+ }
  private var canStartRun:Bool {
   ownsTask(historyScope) && loadedHistoryScope==historyScope && historyError==nil
    && !startingRun && !model.busy && pendingRunID==nil
@@ -207,13 +245,14 @@ struct AgentTaskDetail:View {
      Text(task.detailLine)
     }
     if let next=task.nextRunAt,let date=RecordTimestamp.date(next){LabeledContent("Next run"){Text(taskDate(date,task.timezone))}}
-    if task.ended != true && task.trigger == nil {
+    if let trigger=task.trigger,noteTriggers.contains(trigger){TriggerDisclosure(trigger:trigger)}
+    if task.ended != true && editableTrigger {
      Button{var value=task.draft;value.enabled.toggle();Task{_=await model.saveTask(value)}} label:{
       Text(task.enabled ? "Pause task":task.pendingReview==false ? "Resume task":"Enable task").frame(maxWidth:.infinity,minHeight:36)
      }.buttonStyle(.borderedProminent).tint(liveGreen)
       .disabled(model.busy || (!task.enabled && model.runtime?.configured != true))
     }else if task.trigger != nil {Text("Manage this trigger on Mac.").font(.footnote)}
-    Button("Run now",action:startRun).disabled(!canStartRun)
+    if task.trigger==nil {Button("Run now",action:startRun).disabled(!canStartRun)}
     if model.runtime?.configured != true{Text("AI isn’t configured on this service. Your task can remain paused.").font(.footnote).foregroundStyle(.secondary)}
    }
    Section("Activity") {
@@ -239,7 +278,7 @@ struct AgentTaskDetail:View {
     Button("Delete task",role:.destructive){confirmingDelete=true}.disabled(model.busy)
    }
   }.navigationTitle("Scheduled task").navigationBarTitleDisplayMode(.inline)
-   .toolbar{ToolbarItem(placement:.primaryAction){if task.trigger==nil{Button("Edit"){editing=true}}}}
+   .toolbar{ToolbarItem(placement:.primaryAction){if editableTrigger{Button("Edit"){editing=true}}}}
    .confirmationDialog("Delete this scheduled task?",isPresented:$confirmingDelete,titleVisibility:.visible){
     Button("Delete task",role:.destructive){Task{if await model.removeTask(task.id){dismiss()}}}
    }message:{Text("Future runs will stop. Previous replies stay in Main.")}

@@ -41,7 +41,9 @@ test('Words is built in for an empty workspace and reopens exact sources as note
   await shot('gallery');
   await p.locator('[data-page=words]').click();
   await p.getByText(/Repeated words appear/).waitFor();
-  assert.equal(await p.locator('[data-desktop-capture][data-capture-ready]').count(),0);
+  // Library remains usable without loading the rich editor, even after draft recovery.
+  await p.locator('[data-desktop-capture][data-capture-ready]').waitFor({state:'attached'});
+  assert.equal(await p.locator('script[src*="/vendor/vditor/"]').count(),0);
   resume();
   await p.locator('[data-desktop-capture][data-capture-ready]').waitFor({state:'attached'});
   await p.getByText(/Repeated words appear/).waitFor();

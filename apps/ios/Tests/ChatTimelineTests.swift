@@ -4,6 +4,16 @@ import Foundation
   static func main() {
     var checks = 0
     func check(_ value: Bool, _ label: String) { checks += 1; if !value { print("FAIL \(label)"); exit(1) } }
+    let decoder = JSONDecoder()
+    decoder.keyDecodingStrategy = .convertFromSnakeCase
+    let fixture = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../../tests/fixtures/answer-view.json")
+    let saved = try! decoder.decode(ServiceMessage.self, from: Data(contentsOf: fixture))
+    if case .object(let view) = saved.answerView, case .object(let refs) = view["refs"],
+       case .object(let spec) = view["spec"], case .object(let nodes) = spec["elements"],
+       case .object(let filter) = nodes["filter"], case .object(let props) = filter["props"] {
+      check(refs["s2"] == .string(saved.citationSources![1].citationKey), "The transcript keeps its exact version and layer")
+      check(props["value"] == .object(["$bindState":.string("/topic")]), "The service decoder keeps control bindings")
+    } else { check(false, "The interactive answer fixture must decode") }
     let firstID = UUID(), secondID = UUID(), answerID = UUID()
     let first = ServiceMessage(id: firstID.uuidString.lowercased(), role: "user", text: "Synthetic first",
       createdAt: "2026-11-04T01:00:00Z")

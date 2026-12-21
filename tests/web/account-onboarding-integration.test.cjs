@@ -147,6 +147,7 @@ test('a proactive reply opens on its note and accepts a follow-up in the same di
  await composer.getByRole('button',{name:'Save',exact:true}).click();
  const {record}=await (await saved).json();
  app.tasks.tick();
+ await require('./helpers/ui.cjs').showAgentReplies(page);
  await page.locator('[data-record="'+record.id+'"] [data-desktop-work]').click({timeout:30000});
  const db=app.store.db;
  const reply=db.prepare("SELECT * FROM messages WHERE role='assistant'").get();
@@ -238,4 +239,86 @@ test('sparkle explores with real Notes and Library receipts, reopens once and su
  assert.doesNotMatch(JSON.stringify(calls[1].messages.filter(m=>m.role==='system')),/SYN_NEXT_REFLECTION/);
  assert.equal(rows()[0].conversation_id,rows()[1].conversation_id);
  assert.notEqual(rows()[0].conversation_id,app.store.primaryConversation(user.id).id);
+});
+
+test('Automations shares the Agent filter, account switch and task editor without running work',async t=>{
+ const {page,progress,app,user,requests}=await fixture(t,{firstVisit:true});
+ await openTormie(page);
+ await page.locator('[data-automations]').click();
+ const filter=page.locator('[data-auto-filter]');
+ await filter.waitFor();
+ assert.equal(await filter.inputValue(),'tormie');
+ await filter.selectOption('');
+ const mode=page.locator('[data-auto-mode]');
+ await mode.waitFor();
+ const before=(await progress()).proactive;
+ const saved=page.waitForResponse(r=>r.url().endsWith('/onboarding')&&r.request().method()==='PUT');
+ await mode.click();await saved;
+ assert.equal((await progress()).proactive.enabled,!before.enabled);
+ await page.locator('[data-auto-agent="tormie"]:enabled').first().waitFor();
+ if(process.env.DEV_ARTIFACT_DIR)await page.locator('.account-settings').screenshot({path:join(process.env.DEV_ARTIFACT_DIR,'automations.png')});
+ await page.locator('[data-auto-agent="tormie"]').first().click();
+ await page.locator('.agent-workspace [data-new-task]').waitFor();
+ noAutomaticProcessing(app,user,requests);
+});
+
+test('Automations deep link separates Agent tasks and keeps failed loads visible',async t=>{
+ const {page,origin,app,user,requests}=await fixture(t,{firstVisit:true});
+ const other='20000000-0000-4000-8000-000000000047';
+ const roster=[{id:'tormie',name:'Tormie'},{id:other,name:'Synthetic research'}];
+ await page.route('**/api/v1/agents',r=>r.fulfill({json:{agents:roster}}));
+ let fail=true;
+ await page.route('**/api/v1/agents/*/tasks',r=>{
+   const builtin=r.request().url().includes('/tormie/');
+   if(!builtin&&fail)return r.fulfill({status:503,json:{error:{message:'Synthetic failure'}}});
+   return r.fulfill({json:builtin?{tasks:[],schedules:[{id:'weekly',title:'Weekly review',pending_review:true,enabled:false}]}:
+     {tasks:[{id:'follow',title:'Follow up <safely>',trigger:'note.created',enabled:true}]}});
+ });
+ await page.goto(origin+'/?settings=automations');
+ await page.locator('[data-auto-retry]').waitFor();
+ assert.equal(await page.locator('[data-auto-task=weekly]').count(),1);
+ fail=false;await page.locator('[data-auto-retry]').click();
+ await page.locator('[data-auto-task=follow]').waitFor();
+ assert.match(await page.locator('[data-auto-task=follow]').innerText(),/Follow up <safely>/);
+ const filter=page.locator('[data-auto-filter]');
+ const list=page.locator('.choice-menu:popover-open');
+ await filter.click();
+ await list.getByRole('option',{selected:true}).waitFor();
+ await page.keyboard.press('End');
+ assert.equal(await filter.inputValue(),'');
+ await page.keyboard.press('Escape');
+ assert.ok(await filter.evaluate(node=>node===document.activeElement));
+ await filter.click();
+ await list.getByRole('option',{name:'Synthetic research',exact:true}).click();
+ assert.equal(await filter.inputValue(),other);
+ assert.equal(await page.locator('[data-auto-task=weekly],[data-auto-mode],[data-library-organize]').count(),0);
+ assert.equal(await page.locator('[data-auto-task=follow]').getAttribute('data-auto-agent'),other);
+ await filter.press('Space');
+ await list.waitFor();
+ await page.keyboard.press('Home');
+ await page.keyboard.press('Enter');
+ assert.equal(await filter.inputValue(),'');
+ assert.equal(await page.locator('[data-auto-task]').count(),2);
+ for(const width of [390,1280]){
+  await page.setViewportSize({width,height:860});
+  await page.mouse.move(0,0);
+  await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+  assert.ok(await page.locator('.as-panel').evaluate(n=>n.scrollWidth<=n.clientWidth+1));
+  const choices=await page.locator('[data-auto-filter],[data-capture-default]').evaluateAll(nodes=>nodes.map(n=>{
+    const style=getComputedStyle(n),rect=n.getBoundingClientRect();
+    return {right:rect.right,height:rect.height,appearance:style.appearance,arrow:style.backgroundImage,
+      inset:parseFloat(style.paddingInlineEnd),fill:style.backgroundColor};
+  }));
+  assert.equal(choices.length,2);
+  for(const choice of choices){
+    assert.equal(choice.appearance,'none');
+    assert.match(choice.arrow,/svg/);
+    assert.ok(choice.inset>=28);
+    assert.equal(choice.fill,'rgba(0, 0, 0, 0)');
+    assert.ok(choice.height>=(width===390?44:32));
+    assert.ok(Math.abs(choice.right-choices[0].right)<1);
+  }
+  if(process.env.DEV_ARTIFACT_DIR)await page.locator('.account-settings').screenshot({path:join(process.env.DEV_ARTIFACT_DIR,'automations-'+width+'.png')});
+ }
+ noAutomaticProcessing(app,user,requests);
 });

@@ -43,6 +43,7 @@ enum InterfaceMessage: CaseIterable {
   case profileName
   case profileSave
   case profileLocal
+  case profileConflict
   case profileZoom
   case profileMove
   case profileInvalid
@@ -64,6 +65,25 @@ enum InterfaceMessage: CaseIterable {
   case settingsAccount
   case settingsSecurity
   case settingsCapture
+  case autoAll
+  case autoAfter
+  case autoReply
+  case autoNone
+  case autoScope
+  case autoScheduled
+  case autoManage
+  case autoAccount
+  case autoPause
+  case autoScopeMode
+  case autoEmpty
+  case autoRetry
+  case autoReview
+  case autoPaused
+  case autoEnded
+  case autoLoading
+  case autoMac
+  case autoFollow
+  case autoFilter
   case settingsDevices
   case settingsConnectIphone
   case settingsPermissions
@@ -149,6 +169,8 @@ enum InterfaceMessage: CaseIterable {
   case notesTypeVideo
   case notesClearFilters
   case notesClearType
+  case notesShowReplies
+  case iosSavedRecording
   case notesSortDate
   case notesOrderOldest
   case notesOrderNewest
@@ -365,6 +387,24 @@ enum InterfaceMessage: CaseIterable {
   case chatFeedback
   case chatInput
   case chatPlaceholder
+  case writingDraft
+  case writingClose
+  case writingUnread
+  case writingFiles
+  case writingName
+  case writingChat
+  case writingMemory
+  case writingScope
+  case writingRequires
+  case writingPause
+  case writingResume
+  case writingSource
+  case writingDiscuss
+  case writingDismiss
+  case writingTools
+  case writingExplore
+  case writingBusy
+  case writingError
   case chatWritingDraft
   case chatSend
   case chatOnly
@@ -380,6 +420,17 @@ enum InterfaceMessage: CaseIterable {
   case chatPhasePlanning
   case chatPhasePreparing
   case chatPhaseReading
+  case chatScanScope
+  case viewAsk
+  case viewCorrect
+  case viewFollow
+  case viewRevise
+  case viewTranscript
+  case viewBasis
+  case viewReset
+  case viewEstimate
+  case chatScanCoverage
+  case chatScanMissing
   case chatPhaseReviewingNotes
   case chatPhaseThinking
   case chatTurnAnswered
@@ -1016,11 +1067,12 @@ enum InterfaceMessage: CaseIterable {
     case .profileColor: return ["Card color","名片配色","名片配色","カードの色"]
     case .profileName: return ["Display name","显示名称","顯示名稱","表示名"]
     case .profileSave: return ["Save","保存","儲存","保存"]
-    case .profileLocal: return ["Only on this device. Your sign-in details stay the same.","仅保存在此设备，登录信息保持不变。","只儲存在這部裝置，登入資訊維持不變。","この端末のみに保存されます。ログイン情報は変更されません。"]
+    case .profileLocal: return ["Save to sync your photo and color across Web and Mac. Your display name stays on this device.","保存后，头像和底色会同步到网页版和 Mac。显示名称仅保存在本机。","儲存後，頭像和底色會同步到網頁版和 Mac。顯示名稱只儲存在本機。","保存すると写真と背景色が Web と Mac で同期されます。表示名はこの端末にのみ保存されます。"]
+    case .profileConflict: return ["Your avatar changed on another device. Review it before editing again.","其他设备已更改头像，请查看后重新编辑。","其他裝置已變更頭像，請查看後重新編輯。","別の端末で写真が変更されました。確認してから再度編集してください。"]
     case .profileZoom: return ["Zoom","缩放","縮放","ズーム"]
     case .profileMove: return ["Drag or use arrow keys to position your photo","拖动或使用方向键调整照片位置","拖曳或使用方向鍵調整照片位置","ドラッグまたは矢印キーで位置を調整"]
     case .profileInvalid: return ["Couldn’t open this photo. Try a JPEG, PNG or WebP.","无法读取照片，请尝试 JPEG、PNG 或 WebP。","無法讀取照片，請嘗試 JPEG、PNG 或 WebP。","JPEG、PNG、WebP の写真でお試しください。"]
-    case .profileFailed: return ["Couldn’t save your profile on this device. Try again.","无法在此设备保存名片，请重试。","無法在這部裝置儲存名片，請重試。","この端末に保存できませんでした。もう一度お試しください。"]
+    case .profileFailed: return ["Couldn’t confirm your changes. Try saving again.","无法确认修改是否已保存，请重试。","無法確認變更是否已儲存，請再試一次。","変更の保存を確認できませんでした。もう一度お試しください。"]
     case .profileSage: return ["Sage","鼠尾草绿","鼠尾草綠","セージ"]
     case .profileLake: return ["Lake","湖蓝","湖藍","湖水色"]
     case .profileClay: return ["Clay","陶土","陶土","テラコッタ"]
@@ -1037,7 +1089,26 @@ enum InterfaceMessage: CaseIterable {
     case .settingsGeneral: return ["General","通用","一般","一般"]
     case .settingsAccount: return ["Account","账号","帳號","アカウント"]
     case .settingsSecurity: return ["Security","安全","安全性","セキュリティ"]
-    case .settingsCapture: return ["Capture","记录","記錄","記録"]
+    case .settingsCapture: return ["Automations","自动化","自動化","オートメーション"]
+    case .autoAll: return ["All Agents","所有 Agent","所有 Agent","すべてのエージェント"]
+    case .autoAfter: return ["When I save a note","保存笔记时","儲存筆記時","ノートの保存時"]
+    case .autoReply: return ["Request a brief reply","请求简短回复","請求簡短回覆","短い返信を依頼"]
+    case .autoNone: return ["No default Agent","不指定 Agent","不指定 Agent","指定しない"]
+    case .autoScope: return ["This {device} only. Use @ to choose for one note. Background tasks and Library organization have separate settings.","仅限本{device}。输入 @ 可为单条笔记选择。后台任务和资料库整理由各自的设置控制。","僅限此{device}。輸入 @ 可為單則筆記選擇。背景任務和資料庫整理由各自的設定控制。","この{device}のみ。@ でノートごとに選択できます。バックグラウンドタスクとライブラリ整理は個別に設定します。"]
+    case .autoScheduled: return ["Scheduled","定时运行","定時執行","スケジュール"]
+    case .autoManage: return ["Manage tasks","管理任务","管理任務","タスクを管理"]
+    case .autoAccount: return ["Across this account","整个账号","整個帳號","アカウント全体"]
+    case .autoPause: return ["Automatic reviews, tasks and organization are paused. You can still request replies.","自动回顾、任务和整理已暂停，仍可主动请求回复。","自動回顧、任務和整理已暫停，仍可主動請求回覆。","自動レビュー、タスク、整理は一時停止中です。返信は依頼できます。"]
+    case .autoScopeMode: return ["Review new notes and reply when helpful. Turning this off also pauses tasks and automatic organization across this account.","查看新笔记，在有帮助时回复。关闭后，整个账号的任务和自动整理也会暂停。","檢視新筆記，在有幫助時回覆。關閉後，整個帳號的任務和自動整理也會暫停。","新しいノートを確認し、役立つ場合に返信します。オフにするとアカウント全体のタスクと自動整理も停止します。"]
+    case .autoEmpty: return ["No scheduled tasks","还没有定时任务","還沒有定時任務","予定されたタスクはありません"]
+    case .autoRetry: return ["Some tasks could not be loaded.","部分任务加载失败。","部分任務載入失敗。","一部のタスクを読み込めませんでした。"]
+    case .autoReview: return ["Needs review","待确认","待確認","確認が必要"]
+    case .autoPaused: return ["Paused","已暂停","已暫停","一時停止中"]
+    case .autoEnded: return ["Ended","已结束","已結束","終了"]
+    case .autoLoading: return ["Loading tasks…","正在加载任务…","正在載入任務…","タスクを読み込み中…"]
+    case .autoMac: return ["Manage local tasks on the host Mac.","请在运行此 Agent 的 Mac 上管理本地任务。","請在執行此 Agent 的 Mac 上管理本機任務。","ローカルタスクはホストの Mac で管理してください。"]
+    case .autoFollow: return ["New note follow-ups","新笔记跟进","新筆記跟進","新規ノートのフォローアップ"]
+    case .autoFilter: return ["Agent","Agent","Agent","エージェント"]
     case .settingsDevices: return ["Devices","设备","裝置","デバイス"]
     case .settingsConnectIphone: return ["Connect iPhone","连接 iPhone","連接 iPhone","iPhone を接続"]
     case .settingsPermissions: return ["Saved permissions","已保存的授权","已儲存的授權","保存した許可"]
@@ -1123,6 +1194,8 @@ enum InterfaceMessage: CaseIterable {
     case .notesTypeVideo: return ["Video","视频","影片","動画"]
     case .notesClearFilters: return ["Clear","清空","清除","クリア"]
     case .notesClearType: return ["Clear type filter","清除类型筛选","清除類型篩選","種類の絞り込みを解除"]
+    case .notesShowReplies: return ["Show Agent replies","显示 AI 回复标记","顯示 AI 回覆標記","AI の返信マークを表示"]
+    case .iosSavedRecording: return ["Saved recording","已保存的录音","已儲存的錄音","保存した録音"]
     case .notesSortDate: return ["Sort by date","按记录时间排序","按記錄時間排序","記録日時順"]
     case .notesOrderOldest: return ["Oldest","最早","最舊","古い順"]
     case .notesOrderNewest: return ["Newest","最新","最新","新しい順"]
@@ -1339,6 +1412,24 @@ enum InterfaceMessage: CaseIterable {
     case .chatFeedback: return ["Note feedback","笔记反馈","筆記回饋","ノートへのフィードバック"]
     case .chatInput: return ["Message","消息","訊息","メッセージ"]
     case .chatPlaceholder: return ["Write a message…","写消息…","輸入訊息…","メッセージを入力…"]
+    case .writingDraft: return ["Draft chat","草稿对话","草稿對話","下書きのチャット"]
+    case .writingClose: return ["Close draft chat","关闭草稿对话","關閉草稿對話","下書きのチャットを閉じる"]
+    case .writingUnread: return ["New suggestion","有新建议","有新建議","新しい提案があります"]
+    case .writingFiles: return ["Draft attachments · {count} · Writing Companion sees only the count","草稿附件 {count} 个，写作陪伴只看到数量","草稿附件 {count} 個，寫作陪伴只看到數量","下書きの添付ファイル {count} 件。執筆パートナーには件数だけを共有します"]
+    case .writingName: return ["Writing Companion","写作陪伴","寫作陪伴","執筆パートナー"]
+    case .writingChat: return ["Conversation","历史对话","歷史對話","過去の会話"]
+    case .writingMemory: return ["Memory","记忆","記憶","メモリー"]
+    case .writingScope: return ["While you write a new note on this Mac, Tormie can send unsaved text to your AI provider and look up permitted notes, memories and conversations. Suggestions stay in the draft chat, which becomes the saved note’s discussion.","在这台 Mac 上写新笔记时，Tormie 可以将未保存的文字发给模型，查阅获准使用的笔记、记忆和对话。建议会保留在草稿对话中，保存后可在这张笔记的对话里继续。","在這台 Mac 上寫新筆記時，Tormie 可將未儲存的文字傳給模型，查閱獲准使用的筆記、記憶和對話。建議會保留在草稿對話中，儲存後可在這張筆記的對話裡繼續。","この Mac で新しいノートを書く間、未保存の文章を AI に送り、許可されたノート、メモリー、会話を参照します。提案は下書きのチャットに残り、ノートの保存後も同じ会話を続けられます。"]
+    case .writingRequires: return ["Requires Proactive Mode, AI processing consent and a configured model.","需要开启主动模式、允许 AI 处理并配置模型。","需要開啟主動模式、允許 AI 處理並設定模型。","プロアクティブモード、AI 処理の許可、モデルの設定が必要です。"]
+    case .writingPause: return ["Pause for this note","这篇暂停","這篇暫停","このノートで一時停止"]
+    case .writingResume: return ["Resume","继续陪伴","繼續陪伴","再開"]
+    case .writingSource: return ["View note","查看原文","查看原文","原文を見る"]
+    case .writingDiscuss: return ["Discuss","讨论","討論","話し合う"]
+    case .writingDismiss: return ["Dismiss","忽略","略過","閉じる"]
+    case .writingTools: return ["Tools used","使用的工具","使用的工具","使用したツール"]
+    case .writingExplore: return ["Help me explore this thought.","和我聊聊这个想法。","和我聊聊這個想法。","この考えを一緒に掘り下げたいです。"]
+    case .writingBusy: return ["Choose Tormie and finish your current message first.","请先选中 Tormie 并处理当前消息草稿。","請先選擇 Tormie 並處理目前的訊息草稿。","Tormie を選び、現在のメッセージを先に仕上げてください。"]
+    case .writingError: return ["Writing Companion couldn’t finish. Your note is unchanged.","写作陪伴未能完成，笔记未改动。","寫作陪伴未能完成，筆記未變更。","処理を完了できませんでした。ノートに変更はありません。"]
     case .chatWritingDraft: return ["Text typed by the user so far:","用户正在输入过程中的文字如下：","使用者正在輸入過程中的文字如下：","ユーザーが入力中の文章は次のとおりです："]
     case .chatSend: return ["Send","发送","傳送","送信"]
     case .chatOnly: return ["Send without Notes","不使用笔记发送","不使用筆記傳送","ノートを使わずに送信"]
@@ -1354,6 +1445,17 @@ enum InterfaceMessage: CaseIterable {
     case .chatPhasePlanning: return ["Working through the plan…","正在按计划推进…","正在按計畫推進…","計画に沿って進行中…"]
     case .chatPhasePreparing: return ["Preparing your answer…","正在整理回答…","正在整理回答…","回答を準備中…"]
     case .chatPhaseReading: return ["Reading notes · {inspected} / {matched}","正在阅读笔记 · {inspected} / {matched}","正在閱讀筆記 · {inspected} / {matched}","ノートを確認中 · {inspected} / {matched}"]
+    case .chatScanScope: return ["I’ll check the available text and existing transcripts across all {matched} matching notes before summarizing.","我会分批读完这 {matched} 条笔记里已有的文字和转写，再整理结果。","我會分批讀完這 {matched} 則筆記裡已有的文字和轉寫，再整理結果。","該当する {matched} 件のノートの本文と既存の文字起こしをすべて確認してから、結果をまとめます。"]
+    case .viewAsk: return ["Ask about selection","围绕所选笔记追问","就所選筆記追問","選んだメモについて質問"]
+    case .viewCorrect: return ["Correct interpretation","纠正理解","修正理解","解釈を訂正"]
+    case .viewFollow: return ["About these passages","关于这些记录","關於這些記錄","これらの記録について"]
+    case .viewRevise: return ["I’d like to clarify my meaning here","这里我想补充说明","這裡我想補充說明","ここで意図を補足します"]
+    case .viewTranscript: return ["Transcript","录音转写","錄音轉寫","文字起こし"]
+    case .viewBasis: return ["Cited notes per topic · Topics may overlap","各主题引用的笔记数，主题可能重叠","各主題引用的筆記數，主題可能重疊","テーマ別の引用メモ数。重複を含む場合があります"]
+    case .viewReset: return ["Reset","重置","重設","リセット"]
+    case .viewEstimate: return ["Estimate","估算","估算","概算"]
+    case .chatScanCoverage: return ["Checked {inspected} of {matched} notes","已检查 {inspected} / {matched} 条笔记","已檢查 {inspected} / {matched} 則筆記","ノート {matched} 件中 {inspected} 件を確認"]
+    case .chatScanMissing: return ["{missing} without text","其中 {missing} 条没有可读文字","其中 {missing} 則沒有可讀文字","本文なし {missing} 件"]
     case .chatPhaseReviewingNotes: return ["Reviewing matching notes…","正在梳理匹配的笔记…","正在梳理符合的筆記…","該当ノートを確認中…"]
     case .chatPhaseThinking: return ["Thinking…","思考中…","思考中…","考え中…"]
     case .chatTurnAnswered: return ["Answered","已回答","已回覆","回答済み"]

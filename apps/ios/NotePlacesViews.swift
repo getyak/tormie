@@ -113,7 +113,7 @@ struct NotePlacesSheet: View {
             Menu {
               Picker("Map style", selection: $style) {
                 ForEach(NotesMapStyle.allCases) { style in Text(style.rawValue).tag(style) }
-              }
+              }.pickerStyle(.inline)
             } label: {
               Label("Map style", systemImage: "map").labelStyle(.iconOnly)
             }.accessibilityIdentifier("places-map-style")
@@ -122,7 +122,7 @@ struct NotePlacesSheet: View {
       }
       .navigationDestination(for: NotePlaceReference.self) { note in
         PlaceOriginalReader(access: access, note: note, onReference: {
-          access.store.referenceRecord($0)
+          access.store.requestNoteChat($0)
           dismiss()
         }, onPlacesChanged: replacePage)
       }

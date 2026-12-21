@@ -513,3 +513,27 @@ Interactive Main uses the official DSH schedule tools with an account-owned adap
 ## 2026-12-16 — Proactive Mode
 
 The owner selected one account switch, visible and on at first use, with quiet decisions for most inputs. Show this switch in the introduction and the built-in Tormie Agent overview. Keep existing availability and reflection choices, with their controls hidden for now. A diary can support a reflection linked to older notes. A specific open matter may warrant a later question. Silence alone is not evidence that the owner needs attention. The [local implementation](proactive-mode.md) keeps an automatic review outside Chat. Only a visible reply creates or reuses the triggering note’s discussion. Main remains unchanged. Follow-up messages use the same tools and approvals as Main, with the discussion’s context. Owners edit the review guidance in the built-in Agent’s AGENTS.md through its avatar. The owner chose Agent-controlled timing, frequency and follow-up. Free time is an optional preference and starts blank. Both quiet and visible actions can schedule future checks. Switching off suspends the agenda. Current evidence, user consent and the separate reflection-card permission remain enforceable.
+
+## 2026-12-21 — Automations across Settings and Agent Space
+
+The owner selected a shared automation overview with an Agent filter. Settings starts with all Agents. An Agent entry selects that Agent. Both use the existing account endpoints and version checks. Device reply defaults, account processing consent, Agent access, and automatic task enrollment remain separate. On Mac and Web, a default of no recipient can still allow opted-in background review. An explicit per-note Save only excludes the note from task enrollment, while Library organization follows its own setting. Imports remain excluded.
+
+Main chat can propose a paused time-based schedule. Note follow-ups and digests use their explicit trigger editor and review. General chat-authored conditional routing remains a proposal. Windows links to the Web overview for the official service and carries no session or identity in the link.
+
+## 2026-12-21 — Opt-in writing companionship on Mac
+
+The owner chose proactive writing support with discretion over timing, tool selection and silence. The [local implementation](writing-companion.md) uses a separate session switch, ephemeral review of the foreground Notes draft, and the Ask Tormie pane. This extends the December 16 send-only boundary for opted-in Mac writing. Opening Ask Tormie or enabling Proactive Mode alone never authorizes this processing.
+
+### One discussion from draft to saved card
+
+The owner chose a separate discussion for each Mac draft. The sparkle on the draft and the saved card opens the same conversation. The Mac keeps the unread mark locally. Verified writing suggestions and explicit turns persist in the discussion. Silent checks and unsent edits stay out of chat history. Attachment handling uses the same record identity and retains existing processing permissions. Older Main chat messages stay in place.
+
+## 2026-12-21 — Progress in Chat and complete text reviews in Draft chat
+
+The owner requested visible updates during longer tasks and a review that follows the material to the end. Apply this to the hosted DSH service and the shared Web and Mac conversation. Local implementation, pending rollout.
+
+[DSH session events](https://deepseek-harness.github.io/deepseek-harness/reference/persistence-catalog) settle one assistant message per step. [Codex](https://developers.openai.com/codex/app-server/) distinguishes commentary from answer text. [AI SDK](https://ai-sdk.dev/docs/ai-sdk-ui/streaming-data) can send transient status without retaining it. Use the DSH step boundary to retain only user-facing text accompanying tool calls on eligible turns. The current text can stream immediately. In Web and Mac, show updates in order, then fold them beside the saved answer. Tool decisions and source receipts keep their own controls. Never replay raw reasoning or tool arguments as prose. A model may call tools silently.
+
+An explicit full read in Draft chat can use the existing resumable Notes scanner. It freezes eligible versions, checkpoints batches and completes text coverage before synthesis. Speak about coverage from receipts. Keep internal batch findings private. A question about this year's experiences may require older and later notes. A request for this year's notes constrains capture dates instead. Photos and original audio receive no additional processing. Ordinary queries keep relevance search. The automatic Writing Companion never opts into a scan.
+
+[DSH integration tests](../tests/server/dsh-insights.test.mjs) use a synthetic provider to verify the last source across 2,638 synthetic notes and recovery after a restart. This proves text delivery and citation identity, not model recall.

@@ -86,4 +86,8 @@ test('existing indexed rows are rebuilt once for displayed speech search', t => 
   assert.deepEqual(ids(reopened, user, '北京'), [derived.id]);
   assert.deepEqual(ids(reopened, user, '北 京').sort(), [derived.id, edited.id].sort());
   assert.equal(reopened.getRecord(user, derived.id).record.text, raw);
+  assert.equal(reopened.db.prepare("SELECT v FROM note_fulltext_config WHERE k='secure-delete'").get().v, 1);
+  reopened.db.prepare('UPDATE records SET text=? WHERE id=?').run('Synthetic replacement', derived.id);
+  assert.equal(reopened.db.prepare('SELECT count(*) AS n FROM note_fulltext WHERE record_id=?').get(derived.id).n, 0);
+  assert.equal(reopened.db.prepare('SELECT count(*) AS n FROM note_fulltext_pending WHERE record_id=?').get(derived.id).n, 1);
 });

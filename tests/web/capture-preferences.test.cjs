@@ -12,7 +12,7 @@ async function current(t,triggers=false){
 }
 async function settings(page){
  await page.locator('#accountButton').click();await page.locator('[data-settings-section="capture"]').click();
- return page.getByRole('combobox',{name:'Default after saving',exact:true});
+ return page.getByRole('combobox',{name:'Request a brief reply',exact:true});
 }
 async function configure(page,value){const picker=await settings(page);await picker.selectOption(value);await page.locator('[data-settings-status]').getByText('Saved on this device.',{exact:true}).waitFor();await page.locator('[data-workspace-close]').click();}
 
@@ -31,7 +31,7 @@ test('Capture settings preserve Save only, persist a default after reload and re
   await page.waitForFunction(()=>document.querySelector('[data-capture-status]')?.textContent.includes('Saved to your account.'));
  }
  assert.equal(calls.filter(call=>call.endpoint.endsWith('/feedback')).length,2);
- if(process.env.DEV_ARTIFACT_DIR)await page.locator('[data-desktop-capture]').screenshot({path:path.join(process.env.DEV_ARTIFACT_DIR,'synthetic-clean-composer.png')});
+ if(process.env.DEV_ARTIFACT_DIR)await page.screenshot({path:path.join(process.env.DEV_ARTIFACT_DIR,'synthetic-clean-composer.png')});
 });
 
 test('an acknowledged default survives a failed Settings write',async t=>{

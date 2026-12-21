@@ -44,6 +44,7 @@
     "@assistant-ui/react": "0.15.35",
     "@assistant-ui/react-markdown": "0.14.25",
     "@deepseek-ai/dsh-util-time": "0.3.0-rc.1",
+    "@json-render/core": "0.24.0",
     "@modelcontextprotocol/sdk": "1.32.2",
     "jose": "6.2.14",
     "lucide-react": "1.72.0",

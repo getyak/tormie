@@ -164,6 +164,8 @@ export class ProactiveMode {
     if(held && note.version===2)this.collect(user,note,held.intent,held.grant_generation);
   }
   capture(user,note,intent){
+    // A visible writing observation already used the immediate reply. Keep future checks.
+    if(intent==='accompanied'&&note.meta?.source==='macos')intent='digest';
     if(note.version===1 && ['new','digest'].includes(intent))this.collect(user,note,intent);
   }
   revised(user,note){

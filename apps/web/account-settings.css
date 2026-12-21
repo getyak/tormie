@@ -1,3 +1,4 @@
+@import './account-portrait.css';
 @import './account-devices.css';
 /* Tormie's shared root is 14px. Keep type proportional to user text scaling. */
 
@@ -33,14 +34,6 @@
 .account-settings .as-header {margin:0 0 22px;padding:0;}
 .account-settings .as-header h2 {font-size:calc(19 / 14 * 1rem);line-height:1.25;font-weight:600;letter-spacing:-.02em;margin:0;color:var(--as-ink);}
 .account-settings .as-header>p {font-size:calc(13 / 14 * 1rem);line-height:1.6;margin:7px 0 0;color:var(--as-muted);}
-/* Account stationery. The same ink follows the owner into the two navigation rows. */
-:where(.account-settings,.account-row) [data-tone] {--ac-ink:#406953;--ac-stock:#dae8dc;}
-:where(.account-settings,.account-row) [data-tone=lake] {--ac-ink:#375f84;--ac-stock:#d8e8f3;}
-:where(.account-settings,.account-row) [data-tone=clay] {--ac-ink:#97533d;--ac-stock:#f5ded0;}
-:where(.account-settings,.account-row) [data-tone=iris] {--ac-ink:#705885;--ac-stock:#eae0f4;}
-:where(.account-settings,.account-row) [data-tone=ink] {--ac-ink:#4b5561;--ac-stock:#e1e5eb;}
-.ac-portrait {position:relative;display:grid;place-items:center;flex:none;width:100%;height:100%;overflow:hidden;border-radius:50%;background:var(--ac-stock);color:var(--ac-ink);font-weight:600;line-height:1;}
-.ac-portrait img {position:absolute;inset:0;width:100%;height:100%;object-fit:cover;}
 .account-settings #as-nav-account {margin-bottom:12px;padding:9px 10px;gap:10px;border-radius:10px;}
 .account-settings #as-nav-account .ac-portrait {width:34px;height:34px;font-size:1.05rem;box-shadow:0 0 0 1px #fff9;}
 .ac-nav-copy {display:grid;min-width:0;line-height:1.4;gap:1px;}
@@ -128,7 +121,7 @@
  border-top-left-radius:0;border-top-right-radius:0;
 }
 .account-settings .as-group>.as-row+.as-note {margin:7px 3px 0;}
-.account-settings .as-row :is(button,select) {min-height:30px;padding-block:4px;border-radius:7px;}
+.account-settings .as-row button {min-height:30px;padding-block:4px;border-radius:7px;}
 .account-settings .as-row button {padding-inline:11px;}
 .account-settings .as-row .as-control {flex-wrap:wrap;}
 .account-settings .as-row .as-control>* {max-width:100%;}
@@ -141,7 +134,20 @@
 .account-settings .as-value code {font:calc(12 / 14 * 1rem)/1.6 ui-monospace,SFMono-Regular,Menlo,monospace;word-break:break-all;}
 .account-settings .as-row button {flex:none;}
 .account-settings .as-connected {display:inline-flex;align-items:center;gap:6px;}
-.account-settings select {max-width:100%;min-height:36px;border:1px solid #dfe4da;border-radius:8px;padding:7px 30px 7px 11px;background:#fff;color:#3b4939;font:inherit;font-size:calc(13 / 14 * 1rem);cursor:pointer;}
+.account-settings select {
+ max-width:100%;min-height:36px;padding:6px 10px;border-radius:8px;border:1px solid var(--as-line);
+ background-color:var(--mac-paper,#fff);color:var(--as-ink);font:inherit;font-size:calc(13 / 14 * 1rem);
+}
+.account-settings :is(.as-value,.as-auto-heading) select {
+ field-sizing:content;min-height:32px;padding-block:5px;text-align:end;text-align-last:end;
+ border-color:transparent;background-color:transparent;color:var(--mac-accent-ink,#435740);font-weight:500;
+}
+.account-settings :is(.as-value,.as-auto-heading) select option {text-align:start;}
+.account-settings .as-auto-heading select {margin-inline-end:5px;max-width:calc(100% - 5px);}
+.account-settings .as-group>.as-row:has(>.as-control>.as-value>select) {padding-inline-end:4px;}
+@media (hover:hover) {
+ .account-settings :is(.as-value,.as-auto-heading) select:enabled:hover {background-color:color-mix(in srgb,currentColor 8%,transparent);}
+}
 .account-settings .as-guide {margin:3px 0 0;font-size:calc(13 / 14 * 1rem);}
 .account-settings .as-guide>summary {font:inherit;width:max-content;max-width:100%;cursor:pointer;color:var(--as-muted);padding-block:5px;}
 .account-settings .as-guide>div {padding:11px 0;}
@@ -215,7 +221,7 @@
  .account-settings .as-nav button {white-space:nowrap;flex:none;min-height:35px;padding:8px 12px;}
  .account-settings .as-panel {padding:25px 24px;}
  .account-settings .as-header {margin-bottom:26px;}
- .account-settings .as-row :is(button,select) {min-height:40px;}
+ .account-settings .as-row button,.account-settings :is(.as-value,.as-auto-heading) select {min-height:44px;}
  .account-settings .as-row {gap:14px;flex-wrap:wrap;}
  .account-settings .as-copy {flex:1 1 140px;}
  .account-settings .as-control {max-width:100%;margin-left:auto;}
@@ -353,3 +359,15 @@ dialog.tm-agenda {color:var(--ink,#24362d);background:var(--paper,Canvas);border
 .account-settings .permission-rows bdi { display:block; white-space:pre-wrap; margin:4px 0; }
 .account-settings .permission-rows summary { cursor:pointer; color:var(--mac-accent-ink,var(--as-accent)); font-size:.92rem; }
 .account-settings .permission-rows pre { white-space:pre-wrap; overflow-wrap:anywhere; font-size:.88rem; margin:6px 0 0; }
+
+.account-settings .as-auto-heading,.account-settings .as-auto-task {
+ display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;
+}
+.account-settings .as-auto-heading {margin:0 0 10px}
+.account-settings .as-auto-heading h3,.account-settings .as-automations .as-group>h3 {margin:0;color:var(--as-ink);font-size:1rem;font-weight:600}
+.account-settings .as-automations .as-group>h3 {margin-bottom:10px}
+.account-settings .as-automations .as-control {min-width:0;max-width:100%}
+.account-settings .as-automations .as-note+.as-row {margin-top:16px}
+.account-settings button.as-auto-task {width:100%;margin-top:6px;text-align:left;border-color:var(--as-line);min-height:48px}
+.account-settings .as-auto-task small {display:block;font-size:inherit;color:var(--as-muted);font-weight:400}
+.account-settings .as-auto-task span:last-child {color:var(--as-accent);font-variant-numeric:tabular-nums}

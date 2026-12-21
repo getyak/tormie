@@ -235,13 +235,13 @@ private struct AgentSpaceWorkspace:View {
      Text("Changes wait for acknowledgement from this Mac. New replies use its acknowledged settings.").font(.footnote).foregroundStyle(.secondary)
     }
    }
-   if isTormie && model.runtime?.scheduledTasks==true {
-    NavigationLink {
-     ScrollView{AgentSpaceActivity(store:store,model:model,onEdit:{editor = .task($0)}).padding()}
-      .navigationBarTitleDisplayMode(.inline).refreshable{await model.reload()}
-    }label:{SpaceRowLabel(symbol:"calendar.badge.clock",title:"Scheduled tasks",detail:model.scheduleSummary)}
-     .buttonStyle(.plain).background(livePaper,in:RoundedRectangle(cornerRadius:20))
-   }
+   NavigationLink {
+    AutomationSettings(store: store, agentID: agentID)
+   } label: {
+    SpaceRowLabel(symbol:"clock.arrow.circlepath",title:language.text(.settingsCapture),
+                  detail:isRemoteSpace ? language.text(.autoMac) : model.scheduleSummary)
+   }.buttonStyle(.plain).background(livePaper,in:RoundedRectangle(cornerRadius:20))
+    .accessibilityIdentifier("agent-automations")
    if isTormie && store.config?.capabilities.onboarding == true {
     if store.onboarding.progress?.proactive != nil || store.onboarding.error != nil {
      VStack(alignment: .leading, spacing: 8) {

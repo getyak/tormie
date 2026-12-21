@@ -1,6 +1,6 @@
 // Layout observes the retained writer; it never reads/writes its Markdown API,
 // replaces a document node, or changes the user's selection/composition.
-export function createCaptureLayout({ getIdentity, documentPane }) {
+export function createCaptureLayout({ getIdentity, documentPane, animateLines = true }) {
   let current, disposed = false;
   const owned = state => current === state && state.shell.isConnected && state.identity === getIdentity();
 
@@ -132,7 +132,7 @@ export function createCaptureLayout({ getIdentity, documentPane }) {
         editor.querySelector('textarea:not([hidden]), .capture-live:not([hidden]) [contenteditable=true]')?.focus({preventScroll:true});
       }
     });
-    if (state.slot?.animate) {
+    if (animateLines && state.slot?.animate) {
       const reduced = window.matchMedia('(prefers-reduced-motion: reduce)');
       listen(editor, 'keydown', event => {
         if (!owned(state) || reduced.matches || event.isComposing || event.keyCode === 229 ||

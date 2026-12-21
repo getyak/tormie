@@ -1,3 +1,4 @@
+import {privateAnswerView} from './answer-view.mjs';
 import { capturePlaceContext, replaceCapturePlace } from '../apps/web/note-location.mjs';
 import { installNoteIndex, noteFeedTextFilter } from './note-index.mjs';
 import { installPlaces, recordPlaceFilter } from './record-places.mjs';
@@ -66,6 +67,7 @@ export class Store {
     chmodSync(join(directory, 'tormie.sqlite'), 0o600);
     this.db.exec(`PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000;
       CREATE TABLE IF NOT EXISTS users(id TEXT PRIMARY KEY,email TEXT NOT NULL UNIQUE,password_hash TEXT,salt TEXT,email_verified INTEGER NOT NULL DEFAULT 0,created_at TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS account_avatars(user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,revision INTEGER NOT NULL,photo TEXT NOT NULL,tone TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS identities(provider TEXT,subject TEXT,realm TEXT DEFAULT '',user_id TEXT NOT NULL REFERENCES users(id),email TEXT,PRIMARY KEY(provider,subject,realm));
       CREATE TABLE IF NOT EXISTS sessions(hash TEXT PRIMARY KEY,user_id TEXT NOT NULL REFERENCES users(id),kind TEXT NOT NULL,scopes TEXT NOT NULL,expires_at TEXT NOT NULL,name TEXT,created_at TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS token_activity(
@@ -139,7 +141,12 @@ export class Store {
   }
   event(user, entity, id, data, operation = 'upsert') {
     if(entity==='record')this.words?.changed(user);
-    if(entity==='run')this.runEvents?.changed(id);
+    if(entity==='run'){
+      this.runEvents?.changed(id);
+      // Step text belongs to the reauthorized run projection. Do not copy
+      // it into historical sync rows at every tool transition.
+      if(data?.commentary){data={...data};delete data.commentary;}
+    }
     return Number(this.db.prepare('INSERT INTO changes(user_id,entity,id,operation,data,created_at) VALUES(?,?,?,?,?,?)').run(user, entity, id, operation, json(data), now()).lastInsertRowid); }
   recordChangeSequence(user,id){return this.db.prepare("SELECT max(seq) seq FROM changes WHERE user_id=? AND entity='record' AND id=?").get(user,id).seq||0;}
   lookupReceipt(user, route, key, payload) {
@@ -395,6 +402,7 @@ export class Store {
   createRecord(user, input, key, { organizePanel = false, interactive = false } = {}) {
     return this.receipt(user, 'records:create', key, input, () => {
       const record = this.insertRecord(user, input);
+      if(interactive && record.meta?.source==='macos')this.cardContexts?.bindWriting(user,record);
       if(interactive && !this.proactive?.paused(user)){
         this.taskInbox?.capture(user,record,input.task_capture);
         this.proactive?.capture(user,record,input.task_capture);
@@ -978,6 +986,7 @@ export class Store {
     const citationSources=projectCitationSources({sources:message.sources,input,remotePayload,remoteCalls});
     if (completedNoteEdit(message.text, input, message.sources)) authored.note_edit_proposal = true;
     return {...authored,
+      ...(input.answer_view ? {[privateAnswerView]:input.answer_view} : {}),
       ...(input.message_id ? {trigger_message_id:input.message_id} : {}),
       ...(input.note_grounding_receipt?.source_scope==='reply' ? {source_scope:'reply'} : {}),
       ...(input.scoped_analysis?{analysis_coverage:input.scoped_analysis.coverage}:{}),...(citationSources !== undefined ? {citation_sources:citationSources} : {}),context_revision:admittedRunContextRevision(input)??null,memory_space_version:input.memory_space_version??null,history_sources:input.history_sources||[],...(input.context_requires_space?{context_requires_space:true}:{}),conversation_sources:input.conversation_sources||[],memory_manifest:input.memory_manifest||[],agent_id:author?.agent_id || input.agent_id || 'tormie',agent_name:author?.name || input.agent_name || (input.agent_id && input.agent_id!=='tormie'?null:'Tormie'),space_version:input.space_version ?? null,memory_sources:input.memory_sources || []};

@@ -8,6 +8,7 @@
       if (!this.image) {
         this.image = document.createElement('img');
         this.image.alt = '';
+        if (this.getAttribute('loading') === 'lazy') this.image.loading = 'lazy';
         this.image.decoding = 'async';
         this.image.draggable = false;
         this.image.width = this.image.height = 256;
@@ -42,7 +43,8 @@
       const state = states.has(this.getAttribute('state')) ? this.getAttribute('state') : 'idle';
       this.dataset.pose = state;
       const src = `/design/assets/tormie/${state}.png`;
-      if (this.image.getAttribute('src') !== src) this.image.src = src;
+      const asset = typeof TORMIE_POSES === 'undefined' ? src : TORMIE_POSES[state] || src;
+      if (this.image.getAttribute('src') !== asset) this.image.src = asset;
       const label = this.getAttribute('label');
       if (label) {
         this.setAttribute('role', 'img');
