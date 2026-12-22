@@ -430,7 +430,7 @@ public sealed partial class WorkspaceController : IWorkspaceController
         var store = RequireStore();
         var generation = CurrentGeneration;
         await store.SaveDraftAsync(draft with { UpdatedAt = _clock.UtcNow }, ct).ConfigureAwait(false);
-        if (IsCurrent(generation)) Publish();
+        if (draft.Kind != DraftKind.Chat && IsCurrent(generation)) Publish();
     }
 
     public async Task<StagedAsset> StageAssetAsync(string sourcePath, string fileName, string mimeType, CancellationToken ct = default)
@@ -495,10 +495,49 @@ public sealed partial class WorkspaceController : IWorkspaceController
 
     // ------------------------------------------------------------------- chat
 
+    private async Task<T[]> ReadChatAsync<T>(string key, CancellationToken ct)
+    {
+        var generation = CurrentGeneration;
+        try
+        {
+            var rows = await RequireStore().ReadChatPageAsync<T>(key, ct).ConfigureAwait(false);
+            if (IsCurrent(generation)) return rows;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException) { _log.Error("chat cache read failed", ex); }
+        return Array.Empty<T>();
+    }
+
+    private async Task CacheChatAsync<T>(ILocalStore store, string key, IReadOnlyList<T> rows, CancellationToken ct)
+    {
+        try { await store.WriteChatPageAsync(key, rows, ct).ConfigureAwait(false); }
+        catch (Exception ex) when (ex is not OperationCanceledException) { _log.Error("chat cache update failed", ex); }
+    }
+
+    public Task<Conversation[]> CachedConversationsAsync(CancellationToken ct = default) =>
+        ReadChatAsync<Conversation>("directory", ct);
+
+    public async Task<ChatMessage[]> CachedMessagesAsync(string conversationId, CancellationToken ct = default)
+    {
+        var rows = await ReadChatAsync<ChatMessage>("messages:" + conversationId, ct).ConfigureAwait(false);
+        return rows.Where(row => row?.ConversationId == conversationId && row.Sources != null).ToArray();
+    }
+
     public async Task<IReadOnlyList<Conversation>> LoadConversationsAsync(CancellationToken ct = default)
     {
         var api = RequireApi();
-        return await api.ListConversationsAsync(ct).ConfigureAwait(false);
+        var generation = CurrentGeneration;
+        var store = RequireStore();
+        try
+        {
+            var rows = await api.ListConversationsAsync(ct).ConfigureAwait(false);
+            if (IsCurrent(generation)) await CacheChatAsync(store, "directory", rows, ct).ConfigureAwait(false);
+            return IsCurrent(generation) ? rows : Array.Empty<Conversation>();
+        }
+        catch (ApiException error) when (error.Status is 401 or 403)
+        {
+            await CacheChatAsync(store, "directory", Array.Empty<Conversation>(), ct).ConfigureAwait(false);
+            throw;
+        }
     }
 
 
@@ -506,20 +545,33 @@ public sealed partial class WorkspaceController : IWorkspaceController
     {
         var api = RequireApi();
         var generation = CurrentGeneration;
+        var store = RequireStore();
+        var key = "messages:" + conversationId;
         var limit = _config?.Limits.MessagePage ?? 60;
         try
         {
             var page = await api.ListMessagesAsync(conversationId, limit, null, ct).ConfigureAwait(false);
             if (!IsCurrent(generation)) return new MessagesView(Array.Empty<ChatMessage>(), Array.Empty<RunInfo>(), null, false);
+            // Restore text and citations only. Runs must come from a live page.
+            var rows = page.Messages.Where(row => row.ConversationId == conversationId).ToArray();
+            await CacheChatAsync(store, key, rows, ct).ConfigureAwait(false);
+            if (!IsCurrent(generation)) return new MessagesView(Array.Empty<ChatMessage>(), Array.Empty<RunInfo>(), null, false);
             _connection = ConnectionState.Online;
-            return new MessagesView(page.Messages, page.Runs, page.NextCursor, false);
+            return new MessagesView(rows, page.Runs, page.NextCursor, false);
+        }
+        catch (ApiException error) when (error.Status is 401 or 403 or 404 or 410)
+        {
+            await CacheChatAsync(store, key, Array.Empty<ChatMessage>(), ct).ConfigureAwait(false);
+            throw;
         }
         catch (ApiException error) when (error.Status == 0 || error.Retryable)
         {
+            if (!IsCurrent(generation)) return new MessagesView(Array.Empty<ChatMessage>(), Array.Empty<RunInfo>(), null, false);
             _connection = ConnectionState.Offline;
             _lastError = error.Message;
             Publish();
-            return new MessagesView(Array.Empty<ChatMessage>(), Array.Empty<RunInfo>(), null, true);
+            var local = await CachedMessagesAsync(conversationId, ct).ConfigureAwait(false);
+            return new MessagesView(local, Array.Empty<RunInfo>(), null, true);
         }
     }
 
