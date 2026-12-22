@@ -110,6 +110,8 @@ public interface IWorkspaceController : IAsyncDisposable
     IReadOnlyList<MessageSource> StagedReferences { get; }
     void StageReference(MessageSource source);
     void ClearStagedReferences();
+    Task<Conversation[]> CachedConversationsAsync(CancellationToken ct = default) => Task.FromResult(Array.Empty<Conversation>());
+    Task<ChatMessage[]> CachedMessagesAsync(string conversationId, CancellationToken ct = default) => Task.FromResult(Array.Empty<ChatMessage>());
     Task<IReadOnlyList<Conversation>> LoadConversationsAsync(CancellationToken ct = default);
     Task<ConversationCreateOutcome> CreateConversationAsync(string? title, CancellationToken ct = default);
     Task<MessagesView> LoadMessagesAsync(string conversationId, CancellationToken ct = default);

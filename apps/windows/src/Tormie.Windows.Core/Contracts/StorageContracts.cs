@@ -145,6 +145,10 @@ public interface ILocalStore : IAsyncDisposable
     Task SaveDraftAsync(Draft draft, CancellationToken ct = default);
     Task DeleteDraftAsync(string contextKey, CancellationToken ct = default);
 
+    // Recently opened chat pages, scoped to this account database.
+    Task<T[]> ReadChatPageAsync<T>(string key, CancellationToken ct = default);
+    Task WriteChatPageAsync<T>(string key, IReadOnlyList<T> rows, CancellationToken ct = default);
+
     // Cached originals
     /// <summary>
     /// Caches server originals. With <paramref name="respectPendingOperations"/> the
