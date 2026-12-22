@@ -17,7 +17,7 @@ function safeLink(value) {
  try { const url=new URL(value);const forbidden=/^(token|access_token|api_key|secret|password|authorization)$/i;
  return url.protocol==='https:'&&!url.username&&!url.password&&url.href.length<=2000&&![...url.searchParams.keys(),...new URLSearchParams(url.hash.slice(1).replaceAll('?','&')).keys()].some(key=>forbidden.test(key)); } catch{return false;}
 }
-export function createAgentWorkspace({root,onAutomations,onTaskChange,openCalendar,request,getIdentity,drafts,sharing,onConversation=()=>{},onManageLocalAgents,getSelectedAgent=()=>null,onPreviousConversation=()=>{},capabilities={},macSettings=false,webInspector=false,onPlugins,onOriginal=()=>{},openExternal=url=>window.open(url,'_blank','noopener,noreferrer')}) {
+export function createAgentWorkspace({root,onAutomations,onTaskChange,openCalendar,request,getIdentity,drafts,sharing,onConversation=()=>{},onManageLocalAgents,getSelectedAgent=()=>null,onPreviousConversation=()=>{},capabilities={},macSettings=false,discussionInspector=false,webInspector=false,onPlugins,onOriginal=()=>{},openExternal=url=>window.open(url,'_blank','noopener,noreferrer')}) {
  let disposed=false,revision=0,owner='',agentID='tormie',tab='overview',baseline=null,document=null,incoming=null,runtime=null,agents=[],tasks=[],taskDraft=null,taskIncoming=null,history=[],spaceHistory=null,connections=[],presets=[],message='',busy=false,keys={},writeQueue=Promise.resolve(),readRevision=0;
  let rosterRead=0,rosterError=false,spaceError=false,taskRead=0,taskStatus='idle',pendingTaskSource=null,draftReadError='';
  let tasksSuspended=false,historyTask='';
@@ -440,7 +440,7 @@ export function createAgentWorkspace({root,onAutomations,onTaskChange,openCalend
   const ordered=macSettings?[...agents.filter(a=>a.location!=='mac'),...agents.filter(a=>a.location==='mac')]:agents;
   list.innerHTML=ordered.map((agent,index)=>{
    const name=esc(agent.name),label=esc(availabilityLabel(agent)),state=esc(availability(agent));
-   const group=agent.location==='mac'?'Mac Agents':'Account Agents';
+   const group=agent.location==='mac'?'Mac Agents':presentation(getIdentity()).t('agent.account');
    const heading=macSettings&&(!index||agent.location==='mac'&&ordered[index-1].location!=='mac')?
     `<h3>${group}</h3>`:'';
    return heading+`<button type="button" data-inspect-agent="${esc(agent.id)}" aria-pressed="${agent.id===agentID}" aria-label="Inspect ${name} · ${label}" title="${name} · ${label}" data-availability="${state}"><span class="aw-agent-mark" aria-hidden="true">${agentPortrait(agent,24)}</span><strong>${name}</strong>${macSettings&&agent.location==='mac'?`<small>${esc(agent.host_name||'Mac')}</small>`:''}<span class="aw-agent-state" aria-hidden="true"></span></button>`;
@@ -479,7 +479,7 @@ export function createAgentWorkspace({root,onAutomations,onTaskChange,openCalend
   const row=(title,value)=>`<div class="aw-route"><div><strong>${esc(title)}</strong></div><span>${esc(value)}</span></div>`;
   const context=webInspector&&!macSettings?`${modelControl?row('Runs on',host):''}${row('Availability',availabilityLabel(selected()||responderState()))}`:'';
   const routes=modelControl?`<div data-chat-routes>${modelControl.markup(runtime)}</div>`:fixedRuntime(runtime,host);
-  return `<section class="aw-runtime" aria-label="Runtime"><h2>${modelControl&&!webInspector?'Models':'Runtime'}</h2>
+  return `<section class="aw-runtime" aria-label="Runtime"><h2>${modelControl&&!webInspector?esc(presentation(getIdentity()).t('agent.models')):'Runtime'}</h2>
    <div class="aw-group">${context}${routes}</div></section>${mode}`;
  }
  function settingsIdentity(){
@@ -492,13 +492,18 @@ export function createAgentWorkspace({root,onAutomations,onTaskChange,openCalend
    <div><h1 tabindex="-1">${esc(name)}</h1><p><span class="aw-agent-state" data-state="${esc(availability(contact))}" aria-hidden="true"></span>${esc(availabilityLabel(contact))} <span aria-hidden="true">·</span> ${esc(contact.location==='mac'?contact.host_name||'Mac Agent':'Tormie service')}</p></div>`;
  }
  function macMarkup(tabs,content,statusText){
-  const manage=onManageLocalAgents?`<button type="button" data-manage-local-agents>${icon('laptop',16)} Configure Mac Agents</button>`:'';
-  const create=`<details data-profile-disclosure="create"><summary>${icon('plus',16)} New shared Agent</summary><form data-create-agent>${field('Name','name','',{extra:'required maxlength="120"'})}<button type="submit">Create Agent</button></form></details>`;
-  const nav=tabs.map(([id,label])=>`<button type="button" data-tab="${id}" aria-pressed="${tab===id}"><span>${label}</span></button>`).join('');
-  return `<aside class="aw-sidebar" aria-label="Agent directory">
+  const {t}=presentation(getIdentity());
+  const tabKeys={overview:'agent.overview',workspace:'prefs.workspace',tools:'agent.tools',tasks:'agent.tasks',connections:'agent.connections',activity:'chat.activity'};
+  const manage=onManageLocalAgents?`<button type="button" data-manage-local-agents>${icon('laptop',16)} ${esc(t('agent.configureMac'))}</button>`:'';
+  const create=`<details data-profile-disclosure="create"><summary>${icon('plus',16)} ${esc(t('agent.newShared'))}</summary><form data-create-agent>${field('Name','name','',{extra:'required maxlength="120"'})}<button type="submit">Create Agent</button></form></details>`;
+  const nav=tabs.map(([id,label])=>`<button type="button" data-tab="${id}" aria-pressed="${tab===id}"><span>${esc(tabKeys[id]?t(tabKeys[id]):label)}</span></button>`).join('');
+  const directory=`<aside class="aw-sidebar" aria-label="Agent directory">
    <h2>Agents</h2><label class="aw-compact-agent" hidden><span>Agent</span><select data-compact-agent aria-label="Choose Agent"></select></label><div class="aw-roster" role="group" aria-label="Agents" hidden></div>
    <div class="aw-directory-actions">${create}${manage}</div>
-  </aside><div class="aw-settings-pane">
+  </aside>`;
+  const directoryMenu=discussionInspector?`<details class="aw-discussion-directory" data-profile-disclosure="directory">
+   <summary>${icon('down',14)}${esc(t('chat.manageAgents'))}</summary>${directory}</details>`:directory;
+  return `${directoryMenu}<div class="aw-settings-pane">
    <header class="aw-settings-header">
     <div class="aw-settings-title"></div>
     <div class="aw-settings-actions">${onPlugins&&capability('unified_capabilities')?`<button type="button" data-agent-plugins aria-label="Plugins" title="Plugins">${icon('plugins',15)} Plugins</button>`:''}<button type="button" data-chat>Open Chat</button><button type="button" data-refresh aria-label="Refresh Agent settings" title="Refresh Agent settings">${icon('refresh',16)}</button></div>
@@ -507,7 +512,7 @@ export function createAgentWorkspace({root,onAutomations,onTaskChange,openCalend
    <div class="aw-settings-scroll"><div class="aw-settings-body" data-section="${tab}">
     <p role="status" aria-live="polite" data-space-status>${esc(statusText)}</p>
     <div class="aw-content">${content}</div>
-    ${tab==='overview'?`<footer><button type="button" data-previous-conversation>${icon('history',15)} Previous conversation</button></footer>`:''}
+    ${tab==='overview'?`<footer><button type="button" data-previous-conversation>${icon('history',15)} ${esc(t('agent.previous'))}</button></footer>`:''}
    </div></div>
   </div>`;
  }

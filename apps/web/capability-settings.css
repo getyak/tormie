@@ -1,3 +1,4 @@
+@import url('./plugin-art.css');
 .unified-capability-settings{box-sizing:border-box;width:min(720px,calc(100vw - 32px));max-height:calc(100dvh - 48px);overflow:auto;padding:24px;color:#28322b;background:#fff;border:1px solid #dce2d9;border-radius:18px;font:15px/1.5 system-ui,sans-serif}
 .unified-capability-settings::backdrop{background:rgb(25 35 28/.25)}
 .unified-capability-settings p{color:#536050}.unified-capability-settings [role=status]:empty{display:none}.unified-capability-settings [role=status]{padding:10px 0;color:#445a3e}
@@ -172,21 +173,6 @@
 }
 .unified-capability-settings .unified-app-row h4 button:hover { text-decoration:underline; text-underline-offset:3px; }
 .unified-app-info > p { margin:0; font-size:12px; line-height:1.45; }
-.unified-app-mark {
- position:relative; display:grid; place-items:center; overflow:hidden;
- width:38px; height:38px; border-radius:9px; font-size:12px; font-weight:730;
- background:var(--plugin-selection); color:var(--plugin-selection-ink);
- box-shadow:inset 0 0 0 1px rgb(0 0 0/.08);
-}
-.unified-app-mark svg { width:52%; height:52%; }
-.unified-app-mark img {
- position:absolute; inset:0; width:100%; height:100%; padding:5px; object-fit:contain;
- box-sizing:border-box; background:#fff;
-}
-.unified-capability-settings .unified-app-mark[data-app-icon="context7"] { background:#e7efe9; color:#20583d; }
-.unified-capability-settings .unified-app-mark[data-app-icon="deepwiki"] { background:#282745; color:#f3efff; }
-.unified-capability-settings .unified-app-mark[data-app-icon="gmail"] { background:#fae6e2; color:#9e342a; }
-.unified-app-mark[data-app-icon="linear"] img { padding:0; }
 .unified-app-footer {
  grid-column:1 / -1; align-self:end;
  display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:5px 8px;
@@ -459,8 +445,8 @@
 }
 .method-browser button[data-inspect-skill]:hover { background:var(--wash); }
 .method-browser button[data-inspect-skill] span { min-width:0; }
-.method-browser button[data-inspect-skill] svg:not(.method-mark) { vertical-align:middle; margin-left:5px; color:var(--quiet); }
-.method-browser button[aria-expanded=true] svg:not(.method-mark) { transform:rotate(90deg); }
+.method-browser button[data-inspect-skill] strong + svg { vertical-align:middle; margin-left:5px; color:var(--quiet); }
+.method-browser button[aria-expanded=true] strong + svg { transform:rotate(90deg); }
 .method-browser .method-switch { margin:0; gap:8px; font-size:12px; color:var(--quiet); cursor:pointer; }
 .method-switch input[type=checkbox] {
  appearance:none; width:34px; height:20px; border:0; background:#818985; border-radius:20px; margin:0; padding:3px; cursor:pointer;
@@ -469,10 +455,6 @@
 .method-switch input:checked { background:var(--green); }
 .method-switch input:checked:after { transform:translateX(14px); }
 .method-switch input:disabled { opacity:.55; cursor:default; }
-.method-mark { box-sizing:border-box; width:40px; height:40px; flex:none; padding:9px; border-radius:12px; background:#e3efe7; color:#356147; }
-.method-mark.blue { background:#e6eff6; color:#346482; }
-.method-mark.clay { background:#f9eade; color:#955937; }
-.method-mark.iris { background:#eeebf8; color:#665699; }
 .method-description,.unified-capability-settings .skill-suggestion p {
  display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden; font-size:13px; line-height:1.5; color:var(--quiet); margin:3px 0 0;
 }
@@ -513,7 +495,7 @@ dialog.skill-reader {
 .skill-reader[open] { display:flex; flex-direction:column; }
 .skill-reader::backdrop { background:#14261c36; backdrop-filter:blur(3px); }
 .skill-reader > header { display:flex; align-items:flex-start; gap:15px; padding:26px 24px; border-bottom:1px solid var(--rule); }
-.skill-reader header .method-mark { width:52px; height:52px; padding:12px; border-radius:15px; }
+.skill-reader header .method-mark { width:52px; height:52px; border-radius:13px; }
 .skill-reader h2 { margin:0; font-size:21px; font-weight:650; line-height:1.3; letter-spacing:-.03em; }
 .skill-reader header p { margin:4px 0 0; color:var(--quiet); font-size:13px; }
 .skill-reader button[data-dismiss] { display:grid; place-items:center; padding:0; flex:none; width:30px; height:30px; margin-left:auto; border-radius:50%; background:var(--mac-hover,#f1f3f2); border:0; }
@@ -533,7 +515,7 @@ dialog.skill-reader {
 .skill-reader button[data-install]:hover { background:#284b3d; }
 @media(max-width:500px) {
  .skill-reader > header { gap:10px; padding:18px 16px; }
- .skill-reader header .method-mark { width:40px; height:40px; padding:9px; }
+ .skill-reader header .method-mark { width:40px; height:40px; }
  .skill-reader h2 { font-size:18px; }
  .skill-reader article { padding:16px 20px; }
  .skill-reader > footer { padding:12px 16px; }

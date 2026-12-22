@@ -7,6 +7,20 @@ struct MCPTool:Decodable,Identifiable,Equatable,Sendable {
  var id:String{name}
 }
 struct MCPConnection:Decodable,Identifiable,Equatable,Sendable {
+ struct Grant:Decodable,Equatable,Sendable {
+  var agentId:String
+  var enabled:Bool
+  var tools:[String]
+  var autoApprovedTools:[String]?
+ }
+ var grants:[Grant]?=nil
+ var accessCaption:String? {
+  guard isConnected,let grants else{return nil}
+  if !grants.contains(where:{$0.enabled && !$0.tools.isEmpty}){return "No Agent access"}
+  guard let main=grants.first(where:{$0.agentId=="tormie" && $0.enabled && !$0.tools.isEmpty}) else{return nil}
+  let count=main.autoApprovedTools?.count ?? 0
+  return count>0 ? "Tormie · \(count) of \(main.tools.count) tools can run without asking":"Tormie · Approval required"
+ }
  struct Account:Decodable,Equatable,Sendable{var email:String?}
  var id:String
  var name:String
@@ -21,6 +35,7 @@ struct MCPConnection:Decodable,Identifiable,Equatable,Sendable {
  var account:Account?=nil
  var updatedAt:String?
  var error:MCPJSON?
+ var retrying:Bool?=nil
  var isConnected:Bool{status=="connected"}
  var statusLabel:String {
   switch status{case "connected":"Connected";case "connecting":"Connecting";case "authorization_required":"Authorization needed";case "disconnected":"Disconnected";default:"Unavailable"}

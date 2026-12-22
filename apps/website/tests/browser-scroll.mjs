@@ -154,6 +154,21 @@ try {
     if (path === '/api/v1/auth/web-status' && request.method() === 'GET') return;
     if (path.startsWith('/api/')) api.push(request.method() + ' ' + path);
   });
+  for (const [width, expected] of [[390, 'mac-compact'], [1024, 'mac-compact'], [1440, 'mac']]) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto(new URL('/download/#mac', base).href);
+    const mac = page.locator('#mac .shot img');
+    await mac.scrollIntoViewIfNeeded();
+    await mac.evaluate(image => image.decode());
+    const preview = await mac.evaluate(image => image.currentSrc);
+    assert.ok(preview.endsWith('/' + expected + '.webp'));
+    await mac.click();
+    const enlarged = page.locator('.viewer[open] img');
+    await enlarged.evaluate(image => image.decode());
+    assert.ok((await enlarged.getAttribute('src')).endsWith('/mac.webp'));
+    await page.keyboard.press('Escape');
+    console.log(JSON.stringify({ width, macPreview: expected, enlarged: 'mac' }));
+  }
   for (const [width, height] of viewports) await checkHomepage(page, base, width, height);
 
   await page.goto(new URL('/story/', base).href, { waitUntil: 'networkidle' });

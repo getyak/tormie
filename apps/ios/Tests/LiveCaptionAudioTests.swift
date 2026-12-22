@@ -41,6 +41,23 @@ import Foundation
     let duration = try await AVURLAsset(url: url).load(.duration).seconds
     check(duration > 5 && duration < 5.6, "The complete original survives after caption overflow")
     if #available(iOS 26.0, macOS 26.0, *) {
+      check(FinishedVoiceRecording.dictationHint(keyboard: "en-US", interface: "zh-Hans") == "zh-Hans",
+        "An English keyboard on a Chinese interface cannot force English dictation")
+      check(FinishedVoiceRecording.dictationHint(keyboard: "zh-Hant", interface: "en") == "zh-Hant",
+        "A Chinese keyboard selects Chinese even with English UI")
+      check(FinishedVoiceRecording.dictationHint(keyboard: "emoji", interface: "ja") == "ja",
+        "Emoji has no dictation language")
+      let english = Locale(identifier: "en-US"), simplified = Locale(identifier: "zh-CN")
+      let traditional = Locale(identifier: "zh-TW")
+      let installed = [english, traditional, simplified]
+      check(FinishedVoiceRecording.preferredLocale(from: installed, language: "zh-Hans") == simplified,
+        "Simplified Chinese dictation does not use the first installed English or Traditional model")
+      check(FinishedVoiceRecording.preferredLocale(from: installed, language: "zh-Hant") == traditional,
+        "Traditional Chinese input selects the matching script")
+      check(FinishedVoiceRecording.preferredLocale(from: [english], language: "zh-Hans") == nil,
+        "Missing Chinese assets cannot fall back to a wrong-language silence decision")
+      check(FinishedVoiceRecording.preferredLocale(from: installed, language: "en-GB") == english,
+        "Regional variants can use an installed model for their language")
       func recording(frames: AVAudioFrameCount, signal: Float, name: String) throws -> URL {
         let target = root.appendingPathComponent(name + ".wav")
         let file = try AVAudioFile(forWriting: target, settings: format.settings)
@@ -61,6 +78,12 @@ import Foundation
         == .ready(duration: 2, text: "静静的一句话"), "On-device words can admit short audio without live text")
       check(await FinishedVoiceRecording.inspect(shortSound) { _ in " \n… " } == .noWords,
         "A successful recognition with no words does not admit a short recording")
+      var phrase = LiveCaptionWindow.Dictation()
+      _ = phrase.update("明天上午", final: false)
+      _ = phrase.update("明天上午去公园散步", final: false)
+      check(await FinishedVoiceRecording.inspect(shortSound) { _ in phrase.latest }
+        == .ready(duration: 2, text: "明天上午去公园散步"),
+        "A clean short utterance with only interim revisions keeps the last one, once")
       check(await FinishedVoiceRecording.inspect(shortSound) { _ in nil } == .needsReview,
         "An unavailable on-device model leaves the short original for review")
       check(await FinishedVoiceRecording.inspect(shortSound) { _ in throw CancellationError() } == .needsReview,

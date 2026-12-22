@@ -405,6 +405,7 @@ export function createAccountSettings({ accountEmail,onProfileChange,root, reque
       if (updated.user?.id !== identity.userId) throw new Error('The linked account identity was not confirmed.');
       session = updated; status('Sign-in methods refreshed from the service.');
     }));
+    bind('[data-guide-import]', 'click', () => onNavigate('onboarding',{importNotes:true}));
     bind('[data-guide-continue]', 'click', () => { onNavigate('onboarding'); });
     bind('[data-guide-restart]', 'click', () => act(token => updateGuide({ restart: true }, token)));
     bind('[data-guide-skip]', 'click', () => act(token => updateGuide({ status: 'skipped', step: 'finish' }, token)));

@@ -80,7 +80,9 @@ test('filtered Notes analysis in Main keeps previous searches and Memory outside
    assert.equal(input.messages.some(message=>message.role==='user'&&message.content===label),true);
    assert.equal(JSON.stringify(input).includes(excluded.text),false);
    assert.equal(JSON.stringify(input).includes('SYNTHETIC OUTSIDE MEMORY'),false);
-   assert.equal(input.tools,undefined);
+   const discovery=input.tools.find(t=>t.function.name==='search_tools');
+   const groups=discovery.function.parameters.properties.namespace.enum;
+   for(const name of ['memory','notes','conversations','workspace'])assert.ok(groups.includes(name),name);
    assert.ok(JSON.stringify(input.messages).includes(record.text));
   }
   assert.deepEqual(run.analysis_coverage,{matched_records:1,inspected_records:1,batches:1,complete:true});
@@ -125,10 +127,12 @@ test('filtered Notes analysis in Main keeps previous searches and Memory outside
  assert.ok(prompts[2].messages.some(message=>message.role==='user'&&message.content==='SYNTHETIC FIRST RESEARCH TURN'));
  assert.ok(prompts[2].messages.some(message=>message.role==='user'&&message.content==='SYNTHETIC RESEARCH FOLLOWUP'));
  for(const prompt of prompts){
-  assert.ok(prompt.tools.every(tool=>![historyTool,'tormie_collection_save','web_search','tormie_create_note'].includes(tool.function.name)));
+  assert.ok(prompt.tools.every(tool=>!['tormie_collection_save','web_search','tormie_create_note'].includes(tool.function.name)));
   assert.equal(JSON.stringify(prompt).includes('SYNTHETIC OUTSIDE MEMORY'),false);
   assert.equal(JSON.stringify(prompt).includes('SYNTHETIC QUESTION FIRST'),false);
  }
+ assert.ok(!prompts[0].tools.some(t=>t.function.name===historyTool));
+ assert.ok(prompts[1].tools.some(t=>t.function.name===historyTool));
  assert.ok(prompts[1].tools.some(tool=>tool.function.name==='tormie_notes_read'));
  assert.deepEqual(app.store.listMessages(owner,{conversation_id:topic.id}).messages.filter(item=>item.role==='user').map(item=>item.text),
   ['SYNTHETIC FIRST RESEARCH TURN','SYNTHETIC RESEARCH FOLLOWUP']);

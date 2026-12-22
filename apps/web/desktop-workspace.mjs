@@ -1,4 +1,5 @@
-import {mountCompanion} from './desktop-companion.mjs';
+import {mountCompanion,discussionClose,labelDiscussionClose} from './desktop-companion.mjs';
+import {presentation} from './interface-language.mjs';
 import { icon } from './desktop-icons.mjs';
 import { createWorkspaceReminders } from './workspace-reminders.mjs';
 import { createCardCitations } from './card-citations.mjs';
@@ -14,6 +15,7 @@ const panelStyles = {
   records: ['account-records.css'],
   related: ['account-records.css'],
   settings: ['account-settings.css'],
+  onboarding: ['account-settings.css'],
   plugins: ['account-settings.css'],
 };
 const styleLoads=new WeakMap();
@@ -115,7 +117,8 @@ export function createDesktopWorkspace(options) {
     open('settings',{section:'capture',automationAgent}).catch(showError):undefined;
   async function openInspector(detail={}){
     if(!controllerKey?.startsWith('conversation:'))return;
-    const returnToDiscussion=controllerKey==='conversation:card';
+    const paneMode=dialog?.dataset.noteDiscussion;
+    const returnToDiscussion=!!paneMode;
     const expected=owner,conversation=controller,token=generation,attempt=++inspectorRequest;
     const current=()=>token===generation&&attempt===inspectorRequest&&expected===owner&&expected===fingerprint(getIdentity())&&conversation===controller;
     if(!current())return;
@@ -124,16 +127,17 @@ export function createDesktopWorkspace(options) {
       const {createAgentWorkspace}=await import('./agent-workspace.mjs');if(!current())return;
       inspectorRoot=document.createElement('aside');inspectorRoot.dataset.agentInspector='';inspectorRoot.setAttribute('aria-label',macAgentSettings?'Agent settings':'Agent space');
       if(macAgentSettings)inspectorRoot.classList.add('mac-agent-inspector');
-      const closeButton=document.createElement('button');closeButton.type='button';closeButton.className='agent-inspector-close';closeButton.textContent=returnToDiscussion?'Back to discussion':macAgentSettings?'Back to Chat':'Close';
+      const closeButton=document.createElement('button');closeButton.type='button';closeButton.className='agent-inspector-close';closeButton.textContent=macAgentSettings?'Back to Chat':'Close';
       if(!returnToDiscussion&&!macAgentSettings)closeButton.setAttribute('aria-label','Close Agent space');closeButton.addEventListener('click',()=>void closeInspector());
       const mount=document.createElement('section');
       if(returnToDiscussion){
         const header=document.createElement('header');
         header.className='discussion-agent-heading';
-        const title=document.createElement('h2');title.textContent='Agent space';
+        const {t}=presentation(getIdentity());
+        const title=document.createElement('h2');title.textContent=t(macAgentSettings?'chat.agentSettings':'chat.agentSpace');
         closeButton.innerHTML=icon('left',16);
-        closeButton.append('Back to discussion');
-        header.append(closeButton,title);inspectorRoot.append(header);
+        closeButton.append(t('chat.backDiscussion'));
+        header.append(closeButton,title,discussionClose(t,()=>void close().catch(showError),paneMode));inspectorRoot.append(header);
       }else if(macAgentSettings){
         const header=document.createElement('header');
         header.className='mac-agent-back';
@@ -141,8 +145,8 @@ export function createDesktopWorkspace(options) {
         header.append(closeButton);inspectorRoot.append(header);
       }else inspectorRoot.append(closeButton);
       inspectorRoot.append(mount);content.append(inspectorRoot);content.dataset.agentInspectorOpen='true';
-      inspectorRoot.addEventListener('keydown',event=>{if(event.key==='Escape'&&!event.isComposing&&event.keyCode!==229){event.preventDefault();event.stopPropagation();void closeInspector();}});
-      inspector=createAgentWorkspace({root:mount,onAutomations,onTaskChange:conversation.updateTaskCard,openCalendar:options.openCalendar,macSettings:macAgentSettings,webInspector:!macAgentSettings,onPlugins:options.onPlugins,openExternal:macAgentSettings?openExternal:undefined,onManageLocalAgents:options.onManageLocalAgents,capabilities:options.capabilities,request,getIdentity,drafts,sharing,onOriginal:source=>open('records',{source}),onPreviousConversation:previousConversation,getSelectedAgent:()=>conversation.selectedAgent(),onConversation:async(id,agent)=>{if(conversation.selectedAgent()?.id!==id)await conversation.selectAgent(agent||{id});if(inspectorRoot?.contains(mount))await closeInspector();}});
+      inspectorRoot.addEventListener('keydown',event=>{if(event.key==='Escape'&&!event.defaultPrevented&&!event.isComposing&&event.keyCode!==229){event.preventDefault();event.stopPropagation();void closeInspector();}});
+      inspector=createAgentWorkspace({root:mount,discussionInspector:returnToDiscussion,onAutomations,onTaskChange:conversation.updateTaskCard,openCalendar:options.openCalendar,macSettings:macAgentSettings,webInspector:!macAgentSettings,onPlugins:options.onPlugins,openExternal:macAgentSettings?openExternal:undefined,onManageLocalAgents:options.onManageLocalAgents,capabilities:options.capabilities,request,getIdentity,drafts,sharing,onOriginal:source=>open('records',{source}),onPreviousConversation:previousConversation,getSelectedAgent:()=>conversation.selectedAgent(),onConversation:async(id,agent)=>{if(conversation.selectedAgent()?.id!==id)await conversation.selectAgent(agent||{id});if(inspectorRoot?.contains(mount))await closeInspector();}});
     }
     resetAgentHistory(inspectorRoot);
     const opened=inspector;inspectorLayout();inspectorRoot?.querySelector('.agent-inspector-close')?.focus({preventScroll:true});await opened.open({agentID:detail.agentID||conversation.selectedAgent().id,tab:detail.tab,taskID:detail.taskID,taskSource:detail.taskSource,isCurrent:current});
@@ -265,11 +269,27 @@ export function createDesktopWorkspace(options) {
         if(cardMount)frameObserver.observe(cardMount);
         alignFrame(frame);
       }
-      dialog.addEventListener('keydown',event=>{if(event.key==='Escape' && !event.isComposing && event.keyCode!==229 && !event.defaultPrevented && !dialog.matches(':modal')){event.preventDefault();void close().catch(()=>{});}});
+      dialog.addEventListener('keydown',event=>{
+        if(event.key!=='Escape'||event.isComposing||event.keyCode===229||event.defaultPrevented||dialog.matches(':modal'))return;
+        event.preventDefault();
+        // WebKit can move focus to the dialog after a pointer click on a checkbox.
+        if(event.target===dialog&&dialog.hasAttribute('data-note-discussion')){
+          const back=dialog.querySelector('.discussion-agent-heading .agent-inspector-close')
+            ||dialog.querySelector('.discussion-inspection > header button:first-child')
+            ||dialog.querySelector('.conversation-header-tools details[open] > summary');
+          if(back){back.click();return;}
+        }
+        void close().catch(()=>{});
+      });
       monitor=setInterval(()=>{if(owner!==fingerprint(getIdentity()))void close().catch(()=>{});},100);
     }
     const asking=next==='conversation'&&!!detail.askNotes, related=next==='related';
-    const side=related || next==='conversation' && (writing||!!detail.card||asking);dialog.classList.toggle('card-discussion-pane',side);
+    const noteInfo=source==='macos'&&next==='records'&&!!detail.source&&!detail.reminder&&!detail.edit&&!!options.getCardMount?.();
+    const followUp=source==='macos'&&next==='annotation'&&detail.followUp===true&&!!options.getCardMount?.();
+    dialog.toggleAttribute('data-note-info',noteInfo);
+    dialog.toggleAttribute('data-note-followup',followUp);
+    dialog.toggleAttribute('data-quick-reminder',source==='macos'&&next==='records'&&!!detail.reminder);
+    const side=noteInfo||followUp||related || next==='conversation' && (writing||!!detail.card||asking);dialog.classList.toggle('card-discussion-pane',side);
     const workspacePage=next==='conversation' && !side && (source==='web'||options.presentation==='desktop') && available?.conversation_context_management;dialog.classList.toggle('web-conversations-page',!!workspacePage);
     dialog.querySelector('[data-workspace-close]').hidden=!!workspacePage&&options.hostNavigation!==true;
     const macDetail=next==='conversation'&&!side&&options.hasConversationDirectory?.()&&innerWidth>=1000;
@@ -293,19 +313,35 @@ export function createDesktopWorkspace(options) {
       if(nonmodal)dialog.show();else dialog.showModal();
     }
     const back=dialog.querySelector('[data-workspace-close]');
-    if(side){
-      back.innerHTML=writing||asking||related?icon('left',16):icon('file',15);
-      back.append(writing?'Close main chat':asking?'Back to Notes':'Back to note');
-    }else back.textContent='Close';
-    back.setAttribute('aria-label',side?(writing?'Close main chat':asking?'Back to Notes':'Back to note'):'Close workspace');
+    const paneMode=nextKey==='conversation:card'?'note':source==='macos'&&writing?(detail.writingSession.draftID?'draft':'main'):null;
+    const notePane=!!paneMode;
+    if(notePane)dialog.dataset.noteDiscussion=paneMode;
+    else delete dialog.dataset.noteDiscussion;
+    if(noteInfo||notePane)back.innerHTML=icon('close',17);
+    else if(side){
+      back.innerHTML=writing||asking||related||noteInfo||followUp?icon('left',16):icon('file',15);
+      const label=document.createElement('span');
+      label.textContent=writing?'Close main chat':asking?'Back to Notes':'Back to note';
+      back.append(label);
+    }else back.textContent=presentation(identity).t('settings.close');
+    back.setAttribute('aria-label',side?(writing?'Close main chat':asking?'Back to Notes':'Back to note'):presentation(identity).t('settings.closeWindow'));
+    if(notePane){
+      const {t}=presentation(identity);
+      labelDiscussionClose(back,t,paneMode);
+    }else if(side)back.title=back.getAttribute('aria-label');
+    else back.removeAttribute('title');
     if(owner!==expected){close();throw new Error('The account changed. Reopen your workspace.');}
     dialog.setAttribute('aria-busy','true');
     dialog.dataset.workspaceKind=next;
-    const writerTitle=next==='annotation'?'Annotation':next==='capture'?'New note':'';
-    dialog.setAttribute('aria-label',writerTitle||(next==='settings'?'Settings':related?'Related notes':side?(writing?'Main chat':asking?(detail.askNotes?.mode==='question'?'Ask Agent':'Ask AI'):'Note discussion'):'Tormie workspace'));
+    const writerTitle=next==='annotation'?(followUp?'Add a follow-up':'Annotation'):next==='capture'?'New note':'';
+    dialog.setAttribute('aria-label',noteInfo?'Note details':dialog.hasAttribute('data-quick-reminder')?'Remind me':writerTitle||(next==='settings'?'Settings':related?'Related notes':side?(writing?'Main chat':asking?(detail.askNotes?.mode==='question'?'Ask Agent':'Ask AI'):'Note discussion'):'Tormie workspace'));
     const heading=dialog.querySelector('[data-workspace-title]');
-    heading.textContent=writerTitle||(next==='settings'?'Settings':workspacePage?'Conversations':'Tormie');
-    if(writerTitle){
+    heading.textContent=noteInfo?'Note details':dialog.hasAttribute('data-quick-reminder')?'Remind me':writerTitle||(next==='settings'?'Settings':workspacePage?'Conversations':'Tormie');
+    if(noteInfo){
+      heading.tabIndex=-1;
+      if(document.activeElement===back)heading.focus({preventScroll:true});
+    }else heading.removeAttribute('tabindex');
+    if(writerTitle||noteInfo){
       heading.setAttribute('role','heading');
       heading.setAttribute('aria-level','2');
     }else{
@@ -325,7 +361,12 @@ export function createDesktopWorkspace(options) {
       dialog.setAttribute('aria-label',agentMount?'Agent settings':'Plugins');
     }else dialog.removeAttribute('role');
     options.onViewChange?.({kind:next,mode:writing?'writing':side?'card':workspacePage||pageMount?'page':'overlay'});
-      const common={onAutomations,openCalendar:options.openCalendar,accountEmail:options.accountEmail,onProfileChange:options.onProfileChange,agentBridge:options.agentBridge,capturePreferences:options.capturePreferences,onManageLocalAgents:options.onManageLocalAgents,onPlugins:options.onPlugins,cardPane:side&&!sharedMacChat,composeConversationHeader:sharedMacChat||options.hostNavigation===true&&!!workspacePage,onBack:options.onNotes?async()=>{const committed=await close();if(committed&&expected===fingerprint(getIdentity()))await options.onNotes();}:close,hasConversationDirectory:options.hasConversationDirectory,embedded:true,deviceSettings,readPastedImage:options.readPastedImage,onDeviceTools:typeof onMoreSettings==='function'?async()=>{const expected=fingerprint(getIdentity());const committed=await close();if(committed&&expected===fingerprint(getIdentity()))await onMoreSettings();}:undefined,onSignOut: typeof onSignOut === 'function' ? async intent => {
+      const common={paneMode,desktopMarkdown:options.desktopMarkdown,icon,onNoteAction:options.onNoteAction,
+      onFollowUp:source=>open('annotation',{source,followUp:true}).catch(showError),
+      onMainReference:async source=>{
+        if(expected!==fingerprint(getIdentity())||!await close()||expected!==fingerprint(getIdentity()))return;
+        await reference(source);
+      },onAutomations,openCalendar:options.openCalendar,accountEmail:options.accountEmail,onProfileChange:options.onProfileChange,agentBridge:options.agentBridge,capturePreferences:options.capturePreferences,onManageLocalAgents:options.onManageLocalAgents,onPlugins:options.onPlugins,cardPane:side&&!sharedMacChat,composeConversationHeader:sharedMacChat||options.hostNavigation===true&&!!workspacePage,onBack:options.onNotes?async()=>{const committed=await close();if(committed&&expected===fingerprint(getIdentity()))await options.onNotes();}:close,hasConversationDirectory:options.hasConversationDirectory,embedded:true,deviceSettings,readPastedImage:options.readPastedImage,onDeviceTools:typeof onMoreSettings==='function'?async()=>{const expected=fingerprint(getIdentity());const committed=await close();if(committed&&expected===fingerprint(getIdentity()))await onMoreSettings();}:undefined,onSignOut: typeof onSignOut === 'function' ? async intent => {
         if (expected !== fingerprint(getIdentity())) return;
         if (source === 'web' && intent?.accountDeleted) return onSignOut(intent);
         const committed = await close();
@@ -360,13 +401,13 @@ export function createDesktopWorkspace(options) {
       if(token!==generation||owner!==fingerprint(getIdentity()))return;
       const mount=document.createElement('section');content.replaceChildren(mount);
       if(next==='conversation')mount.className='workspace-conversation-panel';
-      controller=create({...common,...(annotationSource?{draftKey:nextKey,annotationSource,heading:writerTitle}:{}),root:mount,macSettings:!!agentMount,assetURL:options.assetURL,readLocalOriginal:options.readLocalOriginal,saveLocalEdit:options.saveLocalEdit,readLocalChat:options.readLocalChat,capabilities:typeof options.capabilities==='function'?options.capabilities():options.capabilities,linkProvider,scheduleReminder,cancelReminder});
+      controller=create({...common,...(annotationSource?{draftKey:nextKey,annotationSource,followUp,heading:writerTitle}:{}),root:mount,macSettings:!!agentMount,assetURL:options.assetURL,readLocalOriginal:options.readLocalOriginal,saveLocalEdit:options.saveLocalEdit,readLocalChat:options.readLocalChat,capabilities:typeof options.capabilities==='function'?options.capabilities():options.capabilities,linkProvider,scheduleReminder,cancelReminder});
     }
     if(reuseMain){
       if(asking)await controller.useNotesSearch(detail.askNotes);
     }else{
       if(agentMount)resetAgentHistory(content);
-      await controller.open(next==='annotation'?{}:detail);
+      await controller.open(next==='annotation'?{}:next==='records'?{...detail,noteInfo,quickReminder:dialog.hasAttribute('data-quick-reminder')}:detail);
     }
     if(token!==generation||owner!==fingerprint(getIdentity()))return;
     dialog.setAttribute('aria-busy','false');
@@ -375,7 +416,7 @@ export function createDesktopWorkspace(options) {
     else if(writing && !(source==='macos' && available?.shared_agent_conversation) && !content.contains(document.activeElement))
       content.querySelector('textarea[name=message]')?.focus({preventScroll:true});
     else if(side&&[document.body,back].includes(document.activeElement))
-      content.querySelector('.account-conversation-heading .conversation-back')?.focus({preventScroll:true});
+      content.querySelector('.account-conversation-heading[tabindex], .account-conversation-heading .conversation-back')?.focus({preventScroll:true});
     return controller;
     }catch(error){if(token!==generation||expected!==fingerprint(getIdentity()))return;throw error;}
   }

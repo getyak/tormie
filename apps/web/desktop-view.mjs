@@ -24,6 +24,9 @@ export function desktopCard({
  const title=heading||`<time class="card-record-time" datetime="${esc(timestamp)}" title="${esc(stampTitle)}">${esc(stampLabel)}</time>`;
  return `<article class="record note-card${editing?' is-editing':''} ${esc(classes)}"${record} aria-label="${esc(label)}" ${attributes}><div class="record-top card-record-header">${title}${badges}<div class="record-actions">${actions}</div></div>${body}${details}</article>`;
 }
+export function desktopDiscussionButton(id,label){
+ return `<button type="button" class="record-discussion" data-open-discussion="${esc(id)}" aria-label="${esc(label)}" title="${esc(label)}">${icon('conversation',16)}</button>`;
+}
 export function desktopInsightButton(id,{local=false,hint,unread=false}={}){
  return `<button type="button" class="record-insight" ${unread?'data-unread ':''}${local?'data-action="card-insight" data-id':'data-desktop-discuss'}="${esc(id)}" aria-label="${esc(hint||'Discuss with AI')}" title="${esc(hint||'Discuss with AI')}">${icon('insight',16)}</button>`;
 }
@@ -46,7 +49,7 @@ export function desktopMoreMenu(items){
   ${items.map(([route,label,symbol])=>`<div role="none" data-choice="${esc(route)}">
    <button type="button" role="menuitem" tabindex="-1" data-more-route="${esc(route)}">${icon(symbol,17)}<span>${esc(label)}</span></button>
    ${pin(route,label)}</div>`).join('')}
-  <div role="none" class="sidebar-calendar">${pin('calendar','Calendar',icon('calendar',17)+'<span>Calendar</span>')}</div>
+  <div role="none" class="sidebar-calendar">${pin('calendar','Note calendar',icon('calendar',17)+'<span>Note calendar</span>')}</div>
  </div></details>`;
 }
 

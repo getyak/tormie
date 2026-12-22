@@ -148,7 +148,7 @@ export class ConnectionManagement{
  }
  async existing(path,input,session,origin,key,method='POST',check_context){
   let result;const request={headers:{origin,'idempotency-key':key}},response={};
-  const handled=await this.connections.handle(request,response,{path,method,session,origin,url:new URL(path,origin),key:()=>key,data:async()=>input,check_context,json:(_response,_status,body)=>{result=body;}});
+  const handled=await this.connections.handle(request,response,{path,method,session,origin,setup_request:true,url:new URL(path,origin),key:()=>key,data:async()=>input,check_context,json:(_response,_status,body)=>{result=body;}});
   if(!handled)fail(404,'not_found','Connection operation unavailable.');return result;
  }
  async decide(row,input,session,origin){

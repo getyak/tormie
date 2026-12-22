@@ -3,8 +3,8 @@ import { createPlaceSearch, placeButton, placeContext, placeNode } from './place
 const roles = { captured: 'Captured at', mentioned: 'Mentioned in the note' };
 const recordedAt = (places, id, role) => places.find(place => place.notes.some(note => note.id === id && note.role === role));
 
-export function openPlaceEditor({ root, note, opener, request, isCurrent, onSaved, onClose }) {
-  const dialog = document.createElement('dialog');
+export function openPlaceEditor({ root, inline=false, note, opener, request, isCurrent, onSaved, onClose }) {
+  const dialog = document.createElement(inline?'section':'dialog');
   dialog.className = 'places-editor';
   dialog.setAttribute('aria-labelledby', 'place-editor-heading');
   dialog.innerHTML = `
@@ -34,6 +34,13 @@ export function openPlaceEditor({ root, note, opener, request, isCurrent, onSave
       <button type="button" class="places-control places-primary" data-place-save disabled>Save place</button>
     </footer>`;
   const find = selector => dialog.querySelector(selector);
+  if(inline){
+    find('[data-place-close]').textContent='Cancel';
+  }else if(document.documentElement.hasAttribute('data-native-workspace-toolbar')&&note.text){
+    const excerpt=document.createElement('blockquote');
+    excerpt.textContent=note.text.slice(0,180);
+    find('.places-editor-heading').after(excerpt);
+  }
   const buttons = [...dialog.querySelectorAll('[data-scope]')];
   const discoverButton = find('[data-scope=discover]');
   const input = find('[data-editor-query]');
@@ -184,7 +191,7 @@ export function openPlaceEditor({ root, note, opener, request, isCurrent, onSave
     closed = true;
     end.abort();
     search.cancel();
-    dialog.close();
+    if(!inline)dialog.close();
     dialog.remove();
     if (restoreFocus && isCurrent()) opener?.focus({ preventScroll: true });
     onClose();
@@ -212,7 +219,7 @@ export function openPlaceEditor({ root, note, opener, request, isCurrent, onSave
   save.addEventListener('click', () => { if (chosen) void write(chosen.selection_token); });
   remove.addEventListener('click', () => void write(null));
   root.append(dialog);
-  dialog.showModal();
+  if(!inline)dialog.showModal();
   input.focus();
   void load();
   return { close };

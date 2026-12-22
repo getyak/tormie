@@ -148,7 +148,7 @@ for (const scenario of ['fetch','revoke','discovery','masked','namespaced']) tes
  assert.deepEqual(pages,[{url:link.url}]);
 });
 
-test('loading the web namespace adds only web schemas after the load call',async t=>{
+test('web search and fetch are resident and repeated discovery is idempotent',async t=>{
  const directory=mkdtempSync(join(tmpdir(),'tormie-namespace-runtime-'));
  const store=new Store(directory);
  const user=store.createUser('namespace-runtime@example.invalid','synthetic-password');
@@ -176,7 +176,8 @@ test('loading the web namespace adds only web schemas after the load call',async
  const before=inputs[0].tools.map(entry=>entry.function.name);
  const after=inputs[1].tools.map(entry=>entry.function.name);
  assert.ok(before.includes('load_tool_namespace'));
- assert.deepEqual(after.filter(name=>!before.includes(name)).sort(),['web_fetch','web_search']);
+ assert.deepEqual(before.filter(name=>name.startsWith('web_')).sort(),['web_fetch','web_search']);
+ assert.deepEqual(after,before);
  assert.equal(connectorQueries,0);
  assert.deepEqual(result.tool_requests,[]);
 });

@@ -981,6 +981,7 @@ struct LiveRecordDetail: View {
   }
 }
 struct SourcePreviewButton: View {
+  @Environment(\.interfaceLanguage) private var language
   let sources: [SourceReference]
   var heading = "Sources"
   var label: String? = nil
@@ -996,12 +997,16 @@ struct SourcePreviewButton: View {
         beforeOriginalPresentation()
         showing = true
       } label: {
-        Label(label ?? (sources.count == 1 ? "1 source" : "\(sources.count) sources"),
-          systemImage: heading == "Sources" ? "link" : "book")
-          .font(.caption.weight(.medium)).foregroundStyle(.secondary)
-          .padding(.horizontal, 4).frame(minHeight: 44, alignment: .leading)
-          .contentShape(Rectangle())
-      }.buttonStyle(.plain)
+        HStack(spacing: 5) {
+          Image(systemName: heading == "Sources" ? "doc.on.doc" : "book")
+          Text(label ?? language.text(sources.count == 1 ? .chatOneSource : .chatSourceCount)
+            .replacingOccurrences(of: "{n}", with: String(sources.count)))
+          Image(systemName: "chevron.forward").imageScale(.small)
+        }.font(.caption.weight(.medium)).foregroundStyle(liveGreen)
+          .padding(.horizontal, 10).padding(.vertical, 6)
+          .background(liveGreen.opacity(0.08), in: Capsule())
+          .frame(minHeight: 44).contentShape(Rectangle())
+      }.buttonStyle(TormiePressStyle())
         .accessibilityIdentifier("source-preview-trigger")
         .sheet(isPresented: $showing, onDismiss: {
           if let selected {
@@ -1019,6 +1024,7 @@ struct SourcePreviewButton: View {
 }
 
 struct SourcePreviewSheet: View {
+  @Environment(\.interfaceLanguage) private var language
   let sources: [SourceReference]
   var heading = "Sources"
   var assets: (SourceReference) -> [ServiceAsset] = { $0.assets ?? [] }
@@ -1028,67 +1034,63 @@ struct SourcePreviewSheet: View {
   private let ink = Color(uiColor: .label)
   private let annotation = Color(uiColor: .secondaryLabel)
   private var detents: Set<PresentationDetent> {
-    sources.count == 1 && !dynamicTypeSize.isAccessibilitySize ? [.fraction(0.34), .large] : [.medium, .large]
+    dynamicTypeSize.isAccessibilitySize ? [.large] : [.medium, .large]
   }
 
   var body: some View {
     NavigationStack {
       ScrollView {
-        LazyVStack(alignment: .leading, spacing: 0) {
-          ForEach(Array(sources.enumerated()), id: \.offset) { index, source in
-            if index > 0 { Divider() }
-            entry(source).padding(.vertical, 14)
+        LazyVStack(alignment: .leading, spacing: 8) {
+          ForEach(Array(sources.enumerated()), id: \.offset) { _, source in
+            entry(source)
           }
-        }.frame(maxWidth: 480).padding(.horizontal, 24).frame(maxWidth: .infinity)
+        }.frame(maxWidth: 540).padding(14).frame(maxWidth: .infinity)
       }
-      .navigationTitle(heading).navigationBarTitleDisplayMode(.inline)
+      .navigationTitle(heading == "Sources" ? language.text(.chatSources) : heading).navigationBarTitleDisplayMode(.inline)
       .toolbar {
         ToolbarItem(placement: .topBarTrailing) {
-          Button("Close sources", systemImage: "xmark", action: onClose).labelStyle(.iconOnly)
+          Button(language.text(.settingsClose), systemImage: "xmark", action: onClose).labelStyle(.iconOnly)
         }
       }
     }
     .foregroundStyle(ink)
     .tint(ink)
-    .presentationBackground(Color(uiColor: .systemBackground))
+    .presentationBackground(notesCanvas)
     .presentationDetents(detents)
     .presentationDragIndicator(.visible)
   }
 
   private func entry(_ source: SourceReference) -> some View {
     let transcript = source.coordinate == "derived_transcript"
-    let layer = transcript ? "Derived transcript" : source.purpose == "attachment" ? "Attachment record" : "Original"
-    let excerpt = source.quote.trimmingCharacters(in: .whitespacesAndNewlines)
-    let prefix = String(excerpt.prefix(420))
-    return VStack(alignment: .leading, spacing: 8) {
-      Label("\(layer) · v\(source.version)", systemImage: transcript ? "text.alignleft" : "doc.text")
-        .font(.caption.weight(.semibold)).foregroundStyle(annotation)
-      if !prefix.isEmpty {
-        Text(prefix + (prefix.count < excerpt.count ? "…" : ""))
-          .font(.subheadline).lineSpacing(3).lineLimit(5)
-          .fixedSize(horizontal: false, vertical: true).padding(.leading, 10)
-          .overlay(alignment: .leading) {
-            Capsule().fill(annotation.opacity(0.35)).frame(width: 2).accessibilityHidden(true)
-          }
-      }
-      ForEach(assets(source)) { asset in
-        Label(asset.filename ?? "Original attachment", systemImage: "paperclip")
-          .font(.caption).foregroundStyle(annotation).lineLimit(2)
-      }
-      Button {
-        onOpen(source)
-      } label: {
-        Label(transcript ? "Open transcript" : "Open original", systemImage: "arrow.up.right")
-          .font(.footnote.weight(.semibold)).frame(minHeight: 44)
-          .contentShape(Rectangle())
-      }.buttonStyle(.plain)
-        .accessibilityLabel("\(transcript ? "Open transcript" : "Open original"), version \(source.version)")
-        .accessibilityIdentifier("source-preview-open")
-    }.frame(maxWidth: .infinity, alignment: .leading)
+    let layer = language.text(transcript ? .viewTranscript : source.purpose == "attachment" ? .calendarAttachment : .chatOriginalText)
+    let version = language.text(.chatSourceVersion).replacingOccurrences(of: "{n}", with: String(source.version))
+    let excerpt = String(source.quote.prefix(420)).trimmingCharacters(in: .whitespacesAndNewlines)
+    return Button { onOpen(source) } label: {
+      VStack(alignment: .leading, spacing: 9) {
+        HStack(spacing: 6) {
+          Image(systemName: transcript ? "waveform" : "doc.text").foregroundStyle(liveGreen)
+          Text(layer + " · " + version)
+          Spacer(minLength: 4)
+          Image(systemName: "chevron.forward").imageScale(.small)
+        }.font(.caption.weight(.medium)).foregroundStyle(annotation)
+        if !excerpt.isEmpty {
+          Text(RecordMarkdown.previewText(excerpt)).font(.subheadline).allowsHitTesting(false)
+            .lineSpacing(3).lineLimit(5).fixedSize(horizontal: false, vertical: true)
+        }
+        ForEach(assets(source)) { asset in
+          Label(asset.filename ?? language.text(.calendarAttachment), systemImage: "paperclip")
+            .font(.caption).foregroundStyle(annotation).lineLimit(2)
+        }
+      }.multilineTextAlignment(.leading)
+        .frame(maxWidth: .infinity, minHeight: 30, alignment: .leading).padding(15).noteCardSurface()
+    }.buttonStyle(TormiePressStyle())
+      .accessibilityHint(language.text(.chatViewSource))
+      .accessibilityIdentifier("source-preview-open")
   }
 }
 
 struct LiveSourceSheet: View {
+  @Environment(\.interfaceLanguage) private var language
   @Bindable var store: WorkspaceStore
   let source: SourceReference
   var referencedAssets: [ServiceAsset] = []
@@ -1117,10 +1119,20 @@ struct LiveSourceSheet: View {
   var body: some View {
     NavigationStack {
       ScrollView {
-        LazyVStack(alignment: .leading, spacing: 20) {
-          Text("Referenced record · version \(source.version)").font(.headline)
+        LazyVStack(alignment: .leading, spacing: 14) {
+          let layer = source.coordinate == "derived_transcript" ? language.text(.viewTranscript) : language.text(.chatOriginalText)
+          let version = language.text(.chatSourceVersion).replacingOccurrences(of: "{n}", with: String(source.version))
+          HStack {
+            Text(layer + " · " + version)
+            Spacer(minLength: 4)
+            if let original = currentOriginal, let date = RecordTimestamp.date(original.capturedAt) {
+              Text(date.formatted(.dateTime.year().month().day().hour().minute()
+                .locale(Locale(identifier: language.rawValue))))
+            }
+          }.font(.caption.weight(.medium)).foregroundStyle(liveReadingAnnotation)
+            .accessibilityIdentifier("source-version")
           if !exactText.isEmpty {
-            Text(exactText).font(.body).lineSpacing(5).textSelection(.enabled)
+            RecordTaggedText(text: exactText).textSelection(.enabled)
           }
           if let epoch = noteEditEpoch, epoch == store.connectionOwnerEpoch,
             store.noteEditDraftAvailable, let original = currentOriginal, original.version == source.version,
@@ -1140,7 +1152,7 @@ struct LiveSourceSheet: View {
             DisclosureGroup(isExpanded: $showCurrent) {
               if showCurrent {
                 VStack(alignment: .leading, spacing: 16) {
-                  Text(original.text).font(.body).textSelection(.enabled)
+                  RecordTaggedText(text: original.text).textSelection(.enabled)
                   ForEach(original.assets ?? []) { asset in
                     LiveAssetView(client: store.client, asset: asset, identity: store.identity)
                   }
@@ -1156,11 +1168,11 @@ struct LiveSourceSheet: View {
             WorkspaceStateView(kind: .error, title: "Couldn’t load the cited version", message: error,
               compact: true, actionTitle: "Try again", action: { Task { await loadOriginal() } })
           }
-        }.padding(24)
-      }.navigationTitle("Source").navigationBarTitleDisplayMode(.inline).toolbar {
+        }.padding(18).noteCardSurface().frame(maxWidth: 640).padding(14)
+      }.background(notesCanvas).navigationTitle(language == .english ? "Source" : language.text(.chatView)).navigationBarTitleDisplayMode(.inline).toolbar {
         ToolbarItem(placement: .topBarTrailing) {
           if presentedFromChat {
-            Button("Back to chat") { dismiss() }
+            Button(language.text(.iosNoteClose)) { dismiss() }
               .accessibilityIdentifier("source-return-to-chat")
           } else {
             Button("Done", systemImage: "xmark") { dismiss() }.labelStyle(.iconOnly)

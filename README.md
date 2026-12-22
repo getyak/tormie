@@ -6,6 +6,8 @@ Tormie is an English-first product being designed for quick, voice-first capture
 
 ## Project status
 
+See [Tormie Docs](https://tormie.com/docs/) for platform availability and user guides. The [product help contract](docs/product-help.md) covers the shared Chat tool and publishing workflow.
+
 Tormie includes a shared account service, Web and macOS clients, a SwiftUI iOS client, a CLI, scoped MCP and a bounded AI harness. Email sign-in is available, and deployments can configure Google and Apple sign-in. The [shared-service acceptance record](docs/delivery-2026-10-30.md) documents the scope of earlier verification.
 
 Visit the [Tormie website](https://tormie.com/) for the product and download options. The hosted app uses the [Tormie account service](https://api.tormie.com/).

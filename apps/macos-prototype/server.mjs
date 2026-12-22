@@ -10,6 +10,7 @@ import {timingSafeEqual} from 'node:crypto';
 import {MovingDayState} from './onboarding-state.mjs';
 import {proxyAccountAsset} from './asset-proxy.mjs';
 import {ownedAsset} from './owned-media-cache.mjs';
+import { localCalendar } from './local-calendar.mjs';
 import { orderedRecords, readCard, setPinned, relatedRecords, savedVersion, recordVisible, assertNotDeleting, assertDeletable, deletionReceipt, finishDeletion, setRecordMutationBarrier, localTrash, restoreLocalTrash, cleanupLocalTrash, cardState, commonEditDraftRecordID } from './card-state.mjs';
 import { normalizeRecord, mergeRemoteRecord } from './account-sync.mjs';
 import { installCaptionProxy } from './caption-proxy.mjs';
@@ -947,6 +948,12 @@ async function route(method, path, input, query, context) {
     const versions=known.slice(1).filter(version=>Number.isSafeInteger(version)&&version>0).map(version=>readCard(store,id,version).record);
     return {data:{record,versions,cached:true}};
   }
+  if (method === 'GET' && path === '/api/local-calendar') {
+    if (account.status !== 'signed_in' || account.store !== store || !account.session ||
+        store.data.owner?.id !== account.session.user.id || store.data.owner.origin !== account.origin ||
+        !(Date.parse(account.session.expiresAt) > Date.now())) throw error('Sign in to open your saved notes.',401);
+    return localCalendar(store,query,recordCaptureRange(query),recordSort(query));
+  }
   if (method === 'GET' && path === '/api/records/page') {
     if(account.status==='signed_in'&&!(Date.parse(account.session?.expiresAt)>Date.now()))throw error('Sign in to open your saved notes.',401);
     const offset = Math.max(0, Number(query.get('offset')) || 0); const text = (query.get('q') || '').toLowerCase();
@@ -1117,6 +1124,14 @@ async function route(method, path, input, query, context) {
         account.persist(store);
       }
       if (!current()) throw error('The workspace changed before this source opened.',409);
+      // The floating reader advances only after its own queued edit is
+      // acknowledged. A competing edit can have identical text and different files.
+      if (cardMatch[2]==='card' && query.has('editReceipt')) {
+        const receipt=query.get('editReceipt');
+        const edit=store.data.noteEditReceipts?.[receipt];
+        const queued=store.data.outbox?.find(item=>item.recordId===id && item.receipt===receipt);
+        return {confirmed:edit?.recordId===id && edit.confirmed===true, pending:queued?.status==='pending'};
+      }
       return cardMatch[2]==='related' ? relatedRecords(store,source.record) : {...source,record:{...source.record,canDeleteFromAccount},canDeleteFromAccount};
     }
   }
@@ -1502,7 +1517,7 @@ const server = http.createServer(async (req, res) => {
         const packaged=join(here,'web',path.slice(1)),source=existsSync(packaged)?packaged:join(here,'../website/public',path.slice(1));
         res.writeHead(200,{'Content-Type':'image/png'});res.end(readFileSync(source));return;
       }
-      if (['/assets/plugins/github.png','/assets/plugins/linear.png','/assets/plugins/notion.png'].includes(path)) {
+      if (/^\/assets\/plugins\/(github|linear|notion|gmail|context7|deepwiki|skill-(journal|enrich|audio|polish|clarity|writer))\.png$/.test(path)) {
         const name=path.split('/').at(-1),packaged=join(here,'web',path.slice(1));
         const source=existsSync(packaged)?packaged:join(here,'../ios/Resources/ConnectApps',name);
         res.writeHead(200,{'Content-Type':'image/png'});res.end(readFileSync(source));return;

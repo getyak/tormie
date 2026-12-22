@@ -5,7 +5,7 @@ export function createNavigation({nav,host,mac,tags,identity,calendar,signal,cur
  const month=calendar.element;
  const primary=[
   ['notes','Notes','records'],['conversation','Chat','conversation'],
-  ['library','Library','library'],['tags','Tags','hash'],
+  ['calendar-page','Calendar','calendar'],['library','Library','library'],['tags','Tags','hash'],
   ...(mac?[['plugins','Plugins','plugins']]:[]),
  ];
  const items=[...primary,
@@ -28,6 +28,12 @@ export function createNavigation({nav,host,mac,tags,identity,calendar,signal,cur
    calendar.setFolded(saved.calendarFolded===true);
    order=[...new Set([...saved.order.filter(id=>ids.includes(id)),...ids])];
    pinned=new Set(saved.pinned.filter(id=>ids.includes(id)));
+   // The 'calendar' pin belongs to the existing sidebar widget.
+   if(!saved.order.includes('calendar-page')){
+    order.splice(order.indexOf('calendar-page'),1);
+    order.splice(order.indexOf('conversation')+1,0,'calendar-page');
+    pinned.add('calendar-page');
+   }
    if(sidebarPreferences?.canImport&&!sidebarPreferences.navigation)save();
   }
  }catch{}
@@ -108,7 +114,7 @@ export function createNavigation({nav,host,mac,tags,identity,calendar,signal,cur
  const visible=()=>order.map(id=>blocks.get(id)).filter(node=>!node.hidden&&node.getClientRects().length);
  const blockId=node=>node.dataset.sidebarItem||node.dataset.sidebarBlock;
  const handle=target=>target.closest('[data-sidebar-item]')||
-  (target===month||target.closest('.month-title strong')?month:null);
+  (target===month||target.closest('.month-title [data-action-key=browse]')?month:null);
  function move(source,target,after){
   const id=blockId(source);
   order=order.filter(key=>key!==id);
@@ -140,7 +146,8 @@ export function createNavigation({nav,host,mac,tags,identity,calendar,signal,cur
  nav.addEventListener('pointerdown',event=>{
   const source=handle(event.target);
   if(!source||event.target===month||event.button!==0||!event.isPrimary||event.pointerType==='touch')return;
-  source.setPointerCapture(event.pointerId);
+  const handleNode=source===month?event.target.closest('button'):source;
+  handleNode.setPointerCapture(event.pointerId);
   drag={source,x:event.clientX,y:event.clientY,id:event.pointerId,top:source.getBoundingClientRect().top};
  },{signal});
  nav.addEventListener('pointermove',event=>{

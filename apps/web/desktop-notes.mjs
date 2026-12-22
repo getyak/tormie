@@ -1,3 +1,4 @@
+import {desktopTimestamp} from './desktop-view.mjs';
 import {coarsePointer,presentation} from './interface-language.mjs';
 import {compareRecordOrder} from './record-order.mjs';
 import {noteLocation} from './note-location.mjs';
@@ -5,7 +6,7 @@ import {imagePreviewURL,supportsImagePreview} from './api.mjs';
 import {writingAnchor} from './writing-editor.mjs';
 import {derivedRecordBody,noteCopyLength,readableNoteText,spokenParagraphs} from './record-text-layer.mjs';
 import {DesktopFeed,desktopScopeKey,isUnfilteredDesktopScope} from './desktop-feed.mjs';
-import {desktopCard,desktopMarkdown,desktopInsightButton,desktopShareButton,standaloneNoteURL,desktopNoteLink} from './desktop-view.mjs';
+import {desktopCard,desktopMarkdown,desktopDiscussionButton,desktopInsightButton,desktopShareButton,standaloneNoteURL,desktopNoteLink} from './desktop-view.mjs';
 import {createCardMenu} from './desktop-card-menu.mjs';
 import {createInlineCardEditor} from './desktop-inline-editor.mjs';
 import {createVoiceRecords,voiceRecordMarkup,reconcileVoiceDOM,reconcileVoiceNode} from './voice-player.mjs';
@@ -567,7 +568,7 @@ export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraf
  const canExplore=note=>host.capabilities?.()?.card_reflection===true && host.capabilities()?.ai!==false &&
   !note.pendingSync && !note.pendingEdit && (!!note.text?.trim() || (host.capabilities()?.image_tools && note.assets?.some(a=>a.mime_type?.startsWith('image/'))));
  const source=note=>({record_id:note.id,version:note.version,quote:note.text,coordinate:derivedRecordBody(note)?'derived_transcript':'original_text'});
- const menu=createCardMenu({getIdentity:identity,icon,canFloat:!!host.platformActions?.openRecordWindow,unavailable:(action,note)=>note.pendingSync&&!['pin','share','copy-text','copy-link','export-markdown'].includes(action)?'Finish syncing this original before using this account action.':null,onAction:async(action,note,context)=>{
+ const menu=createCardMenu({getIdentity:identity,icon,canFloat:!!host.platformActions?.openRecordWindow,unavailable:(action,note)=>!['send','later'].includes(action)&&note.pendingSync&&!['pin','share','copy-text','copy-link','export-markdown'].includes(action)?'Finish syncing this original before using this account action.':null,onAction:async(action,note,context)=>{
   if(!current()||!context.isCurrent())return;
   try{
    if(action==='edit')return editAtSelection(note);
@@ -580,7 +581,7 @@ export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraf
    if(action==='related')return onRelated({source:source(note),nearby:()=>feed.snapshot().records});
    if(action==='annotate')return onAnnotate(source(note));
    if(action==='agenda')return (await import('./agenda.mjs')).openAgenda({request:host.request,getIdentity:host.getIdentity,record:note.id,openCalendar:host.platformActions?.openCalendar});
-   if(action==='reminder')return onReminder(source(note));
+   if(action==='reminder')return onReminder(source(note),context.opener);
    if(action==='delete'){if(inline.isEditing(note.id))throw Error('Save or discard this edit before deleting it.');return host.trash.remove(note);}
    if(action==='pin'){const next={...pins};if(next[note.id])delete next[note.id];else next[note.id]=true;await storage.save('desktop-pins-v1',next);if(current()){pins=next;render();}return;}
    if(action==='copy-text')return host.copyText(note.text);
@@ -822,6 +823,25 @@ export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraf
  document.addEventListener('click',draftClick);
  document.addEventListener('toggle',draftToggle,true);
 
+ const followUps=new Map();
+ function followUpMarkup(note){
+  if(!mac||note.pendingSync)return '';
+  const parent=note.meta?.annotation_source;
+  const replies=followUps.get(note.id)||[];
+  const origin=parent?.record_id&&parent.version>0?'<button type="button" data-followup-origin>View original note</button>':'';
+  if(!origin&&!replies.length)return '';
+  return '<div class="note-followups">'+origin+replies.map(item=>
+   '<button type="button" data-followup-id="'+esc(item.id)+'"><time>'+esc(desktopTimestamp(item.captured_at||item.created_at))+'</time>'+esc(item.text?.slice(0,120)||'Follow-up')+'</button>'
+  ).join('')+'</div>';
+ }
+ list.addEventListener('click',event=>{
+  const button=event.target.closest('[data-followup-id],[data-followup-origin]');
+  if(!button||!current())return;
+  const note=record(button.closest('[data-record]').dataset.record),parent=note?.meta?.annotation_source;
+  const child=followUps.get(note?.id)?.find(item=>item.id===button.dataset.followupId);
+  if(child)onOriginal(source(child),button);
+  else if(parent&&button.hasAttribute('data-followup-origin'))onOriginal({record_id:parent.record_id,version:parent.version,quote:''},button);
+ });
  function noteMarkup(note,editing,hasDraft){
   const stamp=note.captured_at||note.created_at,id=esc(note.id),outbox=note.version===0;
   const pending=host.pendingEdit?.(note.id)||note.pendingEdit;
@@ -835,7 +855,13 @@ export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraf
    (note.pendingSync||pending?'<span class="record-sync">'+esc(syncLabel)+'</span>':'')+placeMarkup(note);
   const pendingEditAction=note.canCorrectVoice&&note.captureVoicePreview&&host.correctPendingVoice?
    '<button type="button" class="text-button" data-edit-pending-voice>Edit</button>':'';
-  const actions=outbox?pendingEditAction:desktopInsightButton(note.id,{unread:unreadWriting.has(note.id),hint:unreadWriting.has(note.id)?t('writing.unread'):canExplore(note)?t('reflection.open'):undefined})+desktopShareButton(note.id)+
+  // Opening a discussion never requests an Insight. Keep the sparkle separate.
+  const discussion=!note.pendingSync&&!note.pendingEdit&&host.capabilities?.()?.focused_card_discussions
+   ?desktopDiscussionButton(note.id,t('ios.discussNote')):'';
+  const unread=unreadWriting.has(note.id),explore=canExplore(note);
+  const insight=!discussion||unread||explore
+   ?desktopInsightButton(note.id,{unread,hint:unread?t('writing.unread'):explore?t('reflection.open'):undefined}):'';
+  const actions=outbox?pendingEditAction:discussion+insight+desktopShareButton(note.id)+
    `<button type="button" class="icon-button" data-desktop-menu="${id}" data-card-menu="${id}" aria-label="Note actions" title="Note actions">${icon('more',16)}</button>`;
   const pendingMedia=note.pendingAttachments?`<p>${note.pendingAttachments} ${note.pendingAttachments===1?'attachment':'attachments'} saved on this device</p>`:'';
   const attachments=editing?mediaMarkup(note,true)+voiceRecordMarkup(note,{matchLocalOriginals:true}):readingMediaMarkup(preview);
@@ -847,7 +873,7 @@ export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraf
   const caption=provisional?`<section class="voice-transcript capture-voice-preview" aria-label="Live transcript preview"><div>${esc(note.voicePreviewEdited?provisional:spokenParagraphs(provisional))}</div></section>`:'';
   const link=!editing&&!derivedRecordBody(note)&&standaloneNoteURL(preview.text||'');
   const writing=editing?'':`${link?desktopNoteLink(link):desktopMarkdown(readableNoteText(preview),{id:note.id,tags:note.tags||[]})}${caption}${voiceRecordMarkup(note,{matchLocalOriginals:true})}${pendingMedia}`;
-  const details=editing?'':`${hasDraft?'<button type="button" class="text-button" data-resume-inline-edit="'+id+'">Resume edit</button>':''}${libraryMarkup(note)}${workMarkup(note)}`;
+  const details=editing?'':`${hasDraft?'<button type="button" class="text-button" data-resume-inline-edit="'+id+'">Resume edit</button>':''}${followUpMarkup(note)}${libraryMarkup(note)}${workMarkup(note)}`;
   const canSwipe = !editing && !note.pendingSync && Number.isSafeInteger(note.version) && note.version > 0
    && host.capabilities?.()?.focused_card_discussions === true;
   const attributes = outbox ? 'data-local-pending' : canSwipe ? 'data-note-reference-swipe="' + note.version + '"' : '';
@@ -877,7 +903,7 @@ export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraf
    note.meta?.transcript,note.captureVoicePreview||voicePreviews.get(note.id),
    note.meta?.capture_context?JSON.stringify(note.meta.capture_context):'',
    note.library_organization?JSON.stringify(note.library_organization):'',
-   flags
+   note.meta?.annotation_source?.record_id,followUps.get(note.id)?.map(item=>[item.id,item.version]),flags
   ]);
  }
  // Cards that must stay in the document whatever the window is: an open editor,
@@ -1040,6 +1066,15 @@ export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraf
   revealId=null;
   // A different scope starts its own window at the top of its own records.
   if(changed)windowStart=0;
+  if(mac){
+   followUps.clear();
+   for(const item of records){
+    const parent=item.meta?.annotation_source;
+    if(!parent?.record_id||item.pendingSync||parent.record_id===item.id||!Number.isSafeInteger(parent.version))continue;
+    if(!followUps.has(parent.record_id))followUps.set(parent.record_id,[]);
+    followUps.get(parent.record_id).push(item);
+   }
+  }
   reconcileCards(records,emptyMarkup,drafts,editing,anchorId);
   // Browser-local timing only. Do not record note IDs, text or account details.
   if(measureOpening&&state.records.length){
@@ -1337,7 +1372,7 @@ export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraf
   void openFilters('');
   return true;
  };
- const click=event=>{const button=event.target.closest('[data-desktop-work],[data-desktop-library-note],[data-desktop-share],[data-desktop-menu],[data-desktop-discuss],[data-desktop-original],[data-record-tag]');if(!button||!current())return;event.preventDefault();event.stopPropagation();if(button.dataset.desktopWork){const selected=work.find(item=>item.run_id===button.dataset.desktopWork);if(selected){const note=record(selected.record_id),ref=note?.version===selected.version?source(note):null;onWork(structuredClone(selected),ref&&(!selected.coordinate||selected.coordinate===ref.coordinate)?ref:null);}return;}if(button.dataset.recordTag){void selectTag(button.dataset.recordTag);return;}const note=record(button.dataset.desktopShare||button.dataset.desktopMenu||button.dataset.desktopDiscuss||button.dataset.desktopOriginal||button.dataset.desktopLibraryNote);if(!note)return;if(button.hasAttribute('data-desktop-share'))return onShare(note);if(button.hasAttribute('data-desktop-library-note'))return onLibrary(note);if(button.hasAttribute('data-desktop-menu'))menu.open({anchor:button,record:{...note,pinned:!!pins[note.id],discussionEntry:true,legacyReference:host.capabilities?.()?.focused_card_discussions===true,canOpenLibrary:!note.pendingSync&&host.capabilities?.()?.shared_library===true,canEditPlaces:!note.pendingSync&&!note.pendingEdit&&host.capabilities?.()?.note_places===true,canDeleteFromAccount:host.capabilities()?.record_trash===true}});else if(button.hasAttribute('data-desktop-discuss'))onDiscuss(source(note),{explore:canExplore(note)});else onOriginal(source(note),button);};
+ const click=event=>{const button=event.target.closest('[data-desktop-work],[data-desktop-library-note],[data-desktop-share],[data-desktop-menu],[data-open-discussion],[data-desktop-discuss],[data-desktop-original],[data-record-tag]');if(!button||!current())return;event.preventDefault();event.stopPropagation();if(button.dataset.desktopWork){const selected=work.find(item=>item.run_id===button.dataset.desktopWork);if(selected){const note=record(selected.record_id),ref=note?.version===selected.version?source(note):null;onWork(structuredClone(selected),ref&&(!selected.coordinate||selected.coordinate===ref.coordinate)?ref:null);}return;}if(button.dataset.recordTag){void selectTag(button.dataset.recordTag);return;}const note=record(button.dataset.desktopShare||button.dataset.desktopMenu||button.dataset.openDiscussion||button.dataset.desktopDiscuss||button.dataset.desktopOriginal||button.dataset.desktopLibraryNote);if(!note)return;if(button.hasAttribute('data-open-discussion'))return onDiscuss(source(note));if(button.hasAttribute('data-desktop-share'))return onShare(note);if(button.hasAttribute('data-desktop-library-note'))return onLibrary(note);if(button.hasAttribute('data-desktop-menu'))menu.open({anchor:button,record:{...note,macSheet:mac&&!!host.platformActions?.openRecordWindow,referenceDraft:host.capabilities?.()?.focused_card_discussions===true&&!!root.ownerDocument.querySelector('[data-chat-page] textarea[name=message]')?.value.trim(),pinned:!!pins[note.id],discussionEntry:true,legacyReference:host.capabilities?.()?.focused_card_discussions===true,canOpenLibrary:!note.pendingSync&&host.capabilities?.()?.shared_library===true,canEditPlaces:!note.pendingSync&&!note.pendingEdit&&host.capabilities?.()?.note_places===true,canDeleteFromAccount:host.capabilities()?.record_trash===true}});else if(button.hasAttribute('data-desktop-discuss'))onDiscuss(source(note),{explore:canExplore(note)});else onOriginal(source(note),button);};
 
  const referenceSwipeStart = '.card-record-header,.note-markdown > :is(p,h1,h2,h3,h4,h5,h6)';
  const swipeEvents = new AbortController();

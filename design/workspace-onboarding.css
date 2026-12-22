@@ -1,3 +1,4 @@
+@import url('/plugin-art.css');
 .connected-app .onboarding-guide { max-width: 600px; margin: 24px auto 32px; padding: 0 8px; color: var(--text, #252a28); }
 .connected-app .onboarding-author { display: flex; align-items: center; gap: 10px; color: #66736b; font-size: 13px; }
 .connected-app .onboarding-author tormie-companion { width: 40px; height: 40px; }
@@ -40,3 +41,6 @@
 .connected-app .connection-preset h3, .connected-app .connection-preset p { margin: 0 0 8px; }
 .connected-app .connection-policy { display: grid; gap: 12px; margin: 16px 0; }
 .connected-app .connection-policy label { display: flex; align-items: center; gap: 8px; }
+
+.connected-app :is(.service-connection-heading,.connection-preset) h3 { display:flex; align-items:center; gap:10px; }
+.connected-app :is(.service-connection-heading,.connection-preset) .unified-app-mark { flex:none; width:32px; height:32px; }

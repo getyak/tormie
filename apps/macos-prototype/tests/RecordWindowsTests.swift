@@ -88,6 +88,18 @@ import WebKit
             precondition(manager.count == 0 && !manager.contains(first, owner: owner))
             let second = manager.open(target, owner: next, origin: origin, floating: false, mainWebView: main, handler: handler, navigationDelegate: nil, uiDelegate: nil)!
             precondition(manager.close(second, owner: next))
+            let sheet = manager.open(target, owner: next, origin: origin, floating: true, mainWebView: main, handler: handler, navigationDelegate: nil, uiDelegate: nil)!
+            let window = sheet.window!
+            precondition(window.titleVisibility == .hidden && window.titlebarAppearsTransparent)
+            precondition(window.titlebarAccessoryViewControllers.first?.view.subviews.count == 5)
+            let top = window.frame.maxY
+            manager.fitReader(sheet, owner: next, height: 245)
+            precondition(window.frame.maxY == top && sheet.bounds.height == 245)
+            let updated = RecordWindowTarget(recordID: target.recordID, version: target.version + 1)!
+            precondition(!manager.advance(sheet, to: updated, owner: owner, origin: origin))
+            precondition(manager.advance(sheet, to: updated, owner: next, origin: origin))
+            precondition(manager.target(for: sheet, owner: next) == updated && sheet.window === window && window.level == .floating)
+            precondition(manager.close(sheet, owner: next))
             precondition(manager.count == 0)
             precondition(!manager.close(main, owner: next))
             print("Real AppKit window deduplication, shared store, floating, close and generation retirement passed")

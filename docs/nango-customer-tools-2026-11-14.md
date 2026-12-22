@@ -14,6 +14,22 @@ New remote OAuth connections use Nango when configured. Existing direct OAuth, b
 
 Disconnect immediately removes local access and queues encrypted credential/session cleanup in the same transaction. Revoked pending initiators are swept without the UI. Cleanup retries and late-grant watches survive restart and account erasure; they retain only the encrypted information needed to delete outstanding broker resources. A successful session deletion or an empty poll alone cannot prove that an earlier OAuth callback has closed. The original connection encryption key remains mandatory for startup, backup and restore while these tombstones exist.
 
+## Notion access for the main Agent
+
+For new direct setups from Plugins, the official Notion preset gives the main Tormie Agent access to the current tool catalog after successful OAuth and discovery. Tormie pins the tool schemas. Ordinary page search, listing and reading can run without a prompt. Searching users or requesting transcripts, discussions or file URLs needs review. Changes and deletions require confirmation. Other Agents receive no access.
+
+The default is applied once. Reconnecting does not restore revoked selections. Existing connections, Agent setup proposals, workspace inheritance and conversation-only settings retain their choices. A custom endpoint named Notion does not qualify. To check the default, search for a synthetic page and verify the result without approving a call. Verify that a proposed edit pauses before the provider receives it.
+
+## Public documentation for the main Agent
+
+New direct additions of Context7 Docs and DeepWiki follow the same one-time selection rules. Tool discovery alone sends no query. Subsequent automatic reads send the requested library identifiers and queries to Context7 or public repository names and questions to DeepWiki. The approved operations are `resolve-library-id`, `query-docs`, `read_wiki_structure`, `read_wiki_contents` and `ask_wiki_question` on their respective official, unauthenticated endpoints. Other discovered operations, including MCP resource access, start with review. A change to the selected tool schema invalidates its automatic grant. Adding the Context7 account preset or pasting a custom URL does not select the public preset.
+
+## Recovering interrupted Notion setup
+
+If an attempt shows “Connection interrupted”, open Plugins → Notion → Manage and retry that account. Complete the [Notion OAuth flow](https://developers.notion.com/guides/mcp/build-mcp-client) for the intended workspace. Check the callback against the configured Tormie service origin and the path `/api/v1/connections/oauth/callback`. Return to Tormie to check effective access. For an identity check, confirm a `notion-get-self` call and compare the workspace and user IDs. Tool discovery alone does not verify a call.
+
+If retry returns HTTP 502, check the service error code and reachability of both configured Nango origins from the API host. An edge proxy can hide the original error. Do not log authorization URLs, cookies or credentials. On `nango_unavailable` or `nango_timeout`, an account-library browser preset with the exact official endpoint and empty broker state can start direct OAuth on initial setup or retry from `unavailable`. Existing broker sessions retain their binding. Custom endpoints still require a working broker when configured. A successful direct connection does not establish Nango health.
+
 ## Operator configuration
 
 Use a dedicated `tormie-mcp-generic` integration backed by Nango's `mcp-generic` provider. Configure the exact API origin, Connect UI origin, integration, environment and Tormie service key with the `TORMIE_NANGO_*` variables in [the environment example](../.env.example). Only the operator can select trusted broker origins. The key needs exactly:

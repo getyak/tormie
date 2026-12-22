@@ -19,7 +19,7 @@ final class RecordReplyUITests: XCTestCase {
     let card = app.descendants(matching: .any).matching(identifier: "record-card-" + recordID).firstMatch
     let height = card.frame.height
     app.buttons["workspace-menu"].tap(); app.buttons["workspace-menu-chat"].tap()
-    let composer = app.textViews.firstMatch
+    let composer = app.textViews["message-draft"]
     XCTAssertTrue(composer.waitForExistence(timeout: 8)); composer.tap(); composer.typeText("A newer unsent draft")
     app.buttons["workspace-menu"].tap(); app.buttons["workspace-menu-notes"].tap()
     indicator.tap()
@@ -30,7 +30,7 @@ final class RecordReplyUITests: XCTestCase {
     XCTAssertTrue(app.staticTexts["Maybe keep those ten minutes unplanned tomorrow."].waitForExistence(timeout: 5))
     let screenshot = XCTAttachment(screenshot: app.screenshot()); screenshot.name = "Synthetic saved replies"; screenshot.lifetime = .keepAlways; add(screenshot)
     app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "record-reply-source-")).firstMatch.tap()
-    XCTAssertTrue(app.staticTexts["Referenced record · version 1"].waitForExistence(timeout: 5))
+    XCTAssertTrue(app.staticTexts["Original text · Version 1"].waitForExistence(timeout: 5))
     XCTAssertFalse(app.staticTexts["A quieter morning. Coffee, an open window, and ten minutes with nothing to finish."].isHittable)
     app.buttons["Done"].tap()
     if app.buttons["record-replies-close"].waitForExistence(timeout: 2) { app.buttons["record-replies-close"].tap() }

@@ -1,3 +1,4 @@
+@import url('./plugin-art.css');
 /* Capability configuration stays quieter than the capture and reading surface. */
 .cap-library,.cap-abilities,.cap-modal-content{
   --cap-paper:var(--paper,#fff);
@@ -158,3 +159,7 @@ textarea.cap-field{resize:vertical}
 .cap-card-scope .cap-dependency { margin-top:6px; font-size:13px; }
 
 .cap-email-review .cap-call-details dd {white-space:pre-wrap;overflow-wrap:anywhere}.cap-email-body {font:inherit;line-height:1.6;white-space:pre-wrap;overflow-wrap:anywhere;max-height:none;overflow:visible;margin:12px 0 24px}.cap-email-review h3{font-size:14px;margin-top:20px}
+
+:is(.cap-library,.cap-abilities) [data-app-icon] { display:inline-block; vertical-align:middle; width:32px; height:32px; }
+:is(.cap-resource-heading,.cap-connection-heading):has([data-app-icon]) { align-items:center; }
+.cap-choice-copy label .method-mark { margin-right:10px; }

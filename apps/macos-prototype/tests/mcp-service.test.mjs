@@ -23,6 +23,10 @@ async function fixture(t, options = {}) {
     if (req.method !== 'POST') { res.writeHead(405); res.end(); return; }
     let raw = ''; for await (const chunk of req) raw += chunk;
     const body = JSON.parse(raw);
+    if (state.throttle === body.method) {
+      state.throttled = (state.throttled || 0) + 1;
+      if (state.throttled === 1) { res.writeHead(429, {'Retry-After':'0'}).end(); return; }
+    }
     const server = new Server({ name: 'synthetic-only', version: '1.0.0' }, { capabilities: { tools: {} } });
     server.setRequestHandler(ListToolsRequestSchema, async request => {
       await state.onList?.(request);
@@ -232,4 +236,16 @@ test('account authority is checked after asynchronous local discovery immediatel
  f.state.onList=async()=>{entered.resolve();await release.promise;};
  const pending=f.service.call(f.connection,{name:'echo',arguments:{value:'synthetic'},expectedSchemaHash:schema,beforeDispatch:async()=>{if(!allowed)throw Error('Synthetic account lease revoked');}});
  await entered.promise;allowed=false;release.resolve();await assert.rejects(pending,error=>error.dispatched===false);assert.equal(f.state.calls,0);
+});
+
+
+test('local Mac MCP retries discovery but never replays an arbitrary tool', async t => {
+  const f = await fixture(t, { throttle:'tools/list' });
+  await ready(f);
+  assert.equal(f.state.throttled,2);
+  f.state.throttle='tools/call';
+  f.state.throttled=0;
+  await assert.rejects(invoke(f),code('connection_call_uncertain'));
+  assert.equal(f.state.throttled,1);
+  assert.equal(f.state.calls,0);
 });

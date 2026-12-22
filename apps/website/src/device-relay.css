@@ -54,5 +54,8 @@
 @media(max-width:799px){.relay-record-crop{width:min(330px,86vw);max-height:none}.relay-object-card0 .relay-record-crop{max-height:none}}
 .relay-mac{width:min(890px,62vw)}
 .relay-record-crop{width:min(330px,26vw)}
-@media(min-width:800px) and (max-height:760px){.relay-mac{width:min(790px,61vw)}}
+@media(min-width:800px){
+  /* Keep the Mac title bar below the place label and the window above the route. */
+  .relay-stage .relay-mac{transform:translateY(32px);max-width:max(260px,calc((100svh - 260px) * 1800 / 1128))}
+}
 @media(max-width:799px){.relay-mac{width:93vw}.relay-record-crop{width:min(330px,86vw)}}

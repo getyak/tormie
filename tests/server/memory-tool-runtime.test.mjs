@@ -12,7 +12,9 @@ function reply(name,args){
  return new Response(JSON.stringify({choices:[{message,finish_reason:name?'tool_calls':'stop'}]}),{headers:{'content-type':'application/json'}});
 }
 
-for(const revoke of [false,true]) test(revoke
+for(const [revoke,legacyNamespace] of [[false,true],[true,true],[false,false]]) test(!legacyNamespace
+ ?'Memory is discoverable in Main without the legacy namespace entry point'
+ :revoke
  ?'correcting recalled Memory before completion prevents publishing its stale answer'
  :'Memory loads on demand and records exact provenance for the returned item',async t=>{
  const directory=mkdtempSync(join(tmpdir(),'tormie-memory-runtime-'));
@@ -26,7 +28,10 @@ for(const revoke of [false,true]) test(revoke
  const fetchImpl=async(_url,options)=>{
   const input=JSON.parse(options.body);
   inputs.push(input);
-  if(inputs.length===1)return reply('load_tool_namespace',{namespace:'memory'});
+  if(inputs.length===1){
+   assert.equal(input.tools.some(t=>t.function.name==='load_tool_namespace'),legacyNamespace);
+   return reply(legacyNamespace?'load_tool_namespace':'search_tools',{namespace:'memory'});
+  }
   if(inputs.length===2)return reply('tormie_memory_search',{query:'Travel',limit:1});
   if(revoke){
    const space=runs.agents.readSpace(user);
@@ -34,7 +39,7 @@ for(const revoke of [false,true]) test(revoke
   }
   return reply();
  };
- const config={ai:{enabled:true,key:'synthetic',base_url:'https://model.invalid',model:'synthetic',tool_namespaces:true,input_budget:18000,timeout_ms:5000}};
+ const config={ai:{enabled:true,key:'synthetic',base_url:'https://model.invalid',model:'synthetic',tool_namespaces:legacyNamespace,input_budget:18000,timeout_ms:5000}};
  const runs=new RunService({store,config,fetchImpl,connections:{searchTools:async()=>[]}});
  t.after(async()=>{await runs.close();store.close();rmSync(directory,{recursive:true,force:true});});
  runs.agents.writeSpace(user,{expected_version:0,profile:{name:'Tormie'},memory:[memory,other]},'save-memory');

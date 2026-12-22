@@ -13,6 +13,14 @@ extension ChatMediaStore {
       checks += 1
       if !value { print("FAIL \(label)"); exit(1) }
     }
+    check(ChatTranscript.heldVoice(final: nil, local: "wrong language", transcribe: true) == nil,
+      "A short local admission does not replace the requested Doubao file transcript")
+    check(ChatTranscript.heldVoice(final: "你好 Tormie", local: "wrong", transcribe: true) ==
+      ChatTranscript(text: "你好 Tormie", provider: "doubao"), "Keep a complete bilingual stream without a second request")
+    check(ChatTranscript.heldVoice(final: "  ", local: nil, transcribe: true) == nil,
+      "An empty final cannot suppress file transcription")
+    check(ChatTranscript.heldVoice(final: nil, local: "本机", transcribe: false) ==
+      ChatTranscript(text: "本机", provider: "apple-on-device"), "A disabled cloud preference stays local")
     let origin = URL(string: "https://synthetic.example.invalid")!
     let user = ServiceUser(id: UUID(), email: "synthetic@example.invalid")
     let owner = try WorkspaceIdentity(baseURL: origin, userID: user.id)

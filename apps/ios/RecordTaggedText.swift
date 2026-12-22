@@ -51,11 +51,21 @@ struct RecordPreviewLines: ViewModifier {
 
 /// Restrained Markdown reading projection with interactive original hashtags.
 struct RecordTaggedText: View {
+  enum Layout {
+    case reader
+    case card(lineLimit: Int?)
+
+    var lineLimit: Int? {
+      if case .card(let limit) = self { return limit }
+      return nil
+    }
+  }
+
   let text: String
   var sourceText: String? = nil
   var catalog: [String] = []
   var onTag: ((String) -> Void)? = nil
-  var previewLines: Int? = nil
+  var layout: Layout = .reader
   var omitted = false
   var overflows: Binding<Bool> = .constant(false)
   var proseFont: Font = .body
@@ -64,7 +74,12 @@ struct RecordTaggedText: View {
   @ScaledMetric(relativeTo: .body) private var lineSpacing = ReadingTypography.noteLineSpacing
   @Environment(\.selectRecordTag) private var selectTag
   private var presentation: (text: AttributedString, tags: [RecordTagSpan]) {
-    var value = previewLines == nil ? RecordMarkdown.cardText(text) : RecordMarkdown.previewText(text)
+    // Expanding a card removes its line limit without moving visible paragraphs.
+    var value: AttributedString
+    switch layout {
+    case .card: value = RecordMarkdown.previewText(text)
+    case .reader: value = RecordMarkdown.cardText(text)
+    }
     for run in value.runs {
       if run[RecordMarkdown.Heading.self] != nil, run.inlinePresentationIntent?.contains(.code) != true {
         value[run.range].font = proseFont.weight(.semibold)
@@ -97,7 +112,7 @@ struct RecordTaggedText: View {
       .foregroundStyle(colorScheme == .dark ? Color.primary : liveInk)
     content.tint(liveVoiceTint)
       .multilineTextAlignment(.leading)
-      .modifier(RecordPreviewLines(limit: previewLines, omitted: omitted, overflows: overflows))
+      .modifier(RecordPreviewLines(limit: layout.lineLimit, omitted: omitted, overflows: overflows))
       .environment(\.openURL, OpenURLAction { url in
         guard let tag = RecordTags.tag(from: url) else {
           return ["https", "http", "mailto"].contains(url.scheme?.lowercased() ?? "") ? .systemAction : .discarded

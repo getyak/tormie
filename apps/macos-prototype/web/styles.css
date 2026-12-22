@@ -27,7 +27,7 @@
 
 
 /* AppKit owns the titlebar. WebKit presents the account workspace beneath it. */
-html.native[data-native-workspace-toolbar] #app.common-desktop-root > .desktop-app-titlebar { display: none; }
+html.native:is([data-native-toolbar-pending],[data-native-workspace-toolbar]) #app.common-desktop-root > .desktop-app-titlebar { display: none; }
 html.native #app.common-desktop-root .shell.quick-note .records-pane { padding: 10px 14px 12px; }
 html.native #app.common-desktop-root .shell.quick-note .capture-dock {
   flex: 1;
@@ -60,7 +60,7 @@ html.native #app.common-desktop-root .desktop-quick-heading {
   margin: 0 2px 8px;
 }
 html.native #app.common-desktop-root .desktop-quick-heading h1 { font-size: 14px; font-weight: 600; }
-html.native[data-native-workspace-toolbar] #app.common-desktop-root .desktop-quick-heading { display: none; }
+html.native:is([data-native-toolbar-pending],[data-native-workspace-toolbar]) #app.common-desktop-root .desktop-quick-heading { display: none; }
 html.native body:has(#app.common-desktop-root .shell.quick-note) > .web-conversations-page,
 html.native .web-conversations-page[data-desktop-notes-search] { visibility: hidden; pointer-events: none; }
 
@@ -249,7 +249,7 @@ html.native .web-conversations-page[data-desktop-notes-search] { visibility: hid
 @keyframes mac-note-search-in {
   from { opacity: 0; transform: translateY(-3px); }
 }
-:root[data-native-note-actions] #app.common-desktop-root .desktop-notes-search:not(:focus-within):not(:has(input:not(:placeholder-shown))) {
+:root:is([data-native-toolbar-pending],[data-native-note-actions]) #app.common-desktop-root .desktop-notes-search:not(:focus-within):not(:has(input:not(:placeholder-shown))) {
   position: absolute;
   clip-path: inset(50%);
 }
@@ -280,10 +280,6 @@ html.native .web-conversations-page[data-desktop-notes-search] { visibility: hid
   background: var(--mac-paper);
   color: var(--mac-ink);
   box-shadow: var(--mac-float);
-}
-:root [data-workspace-navigation="host"] [data-chat-page] .account-conversation .message:is(.user, .assistant)[data-message-id] {
-  border-color: var(--mac-surface-ring);
-  box-shadow: none;
 }
 :root [data-workspace-navigation="host"] [data-chat-page] .account-conversation .message.user.chat-send-failed {
   border: 1px solid var(--mac-failed-send-border);

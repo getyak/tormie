@@ -166,3 +166,17 @@ test('goal timeout renews on progress, only stops stalled attempts, and closes c
   assert.equal(done.signal.aborted,false);
   first.close();second.close();
 });
+
+test('the built-in import Skill is guidance only and follows active Tormie onboarding',()=>{
+ let active=true;
+ const input={agent_id:'tormie',conversation_mode:'main',onboarding_context:{version:0},capability_manifest:{mode:'custom',skills:[]}};
+ const runtime={input,service:{capabilities:{},onboarding:{snapshot:()=>active}},row:{user_id:'owner'},
+  authorize(){},persist(){},readsOnly:()=>false};
+ const [skill]=dshSkills(runtime);
+ assert.equal(skill.name,'import-notes');assert.equal(input.note_import_guide,undefined);
+ assert.match(skill.load(),/Google Keep/);assert.equal(input.note_import_guide,true);
+ assert.deepEqual(input.capability_manifest.skills,[]);
+ active=false;assert.throws(()=>skill.load(),e=>e.code==='onboarding_finished');
+ for(const override of [{agent_id:'other'},{onboarding_context:null},{conversation_mode:'card'},{capability_manifest:{mode:'none',skills:[]}}])
+  assert.deepEqual(dshSkills({...runtime,input:{...input,...override}}),[]);
+});

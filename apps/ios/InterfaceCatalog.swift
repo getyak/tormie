@@ -12,6 +12,45 @@ enum InterfaceMessage: CaseIterable {
   case agendaSave
   case agendaHelp
   case modeUpdate
+  case bringTitle
+  case bringPair
+  case chatUnsentRef
+  case chatRemoveRef
+  case chatOriginalVersion
+  case chatTranscriptVersion
+  case chatLatestMessages
+  case bringOpening
+  case bringHelp
+  case bringCompare
+  case bringPrompt
+  case bringBusy
+  case bringQuestion
+  case bringLocal
+  case bringMarkdown
+  case bringFiles
+  case bringFolder
+  case bringKeep
+  case bringJournal
+  case bringDates
+  case bringNotion
+  case bringLive
+  case bringReading
+  case bringEmpty
+  case bringPreview
+  case bringRepeat
+  case bringSelect
+  case bringAll
+  case bringSkipped
+  case bringSave
+  case bringTarget
+  case bringProgress
+  case bringPause
+  case bringResume
+  case bringFailure
+  case bringSaved
+  case bringGuideError
+  case bringModified
+  case bringFilename
   case modeOpening
   case modeWrite
   case modeTitle
@@ -178,6 +217,16 @@ enum InterfaceMessage: CaseIterable {
   case notesLoadNext
   case notesPins
   case calendarTitle
+  case calendarMonth
+  case calendarYear
+  case calendarPrevYear
+  case calendarNextYear
+  case calendarPrevDay
+  case calendarNextDay
+  case calendarEmpty
+  case calendarFailed
+  case calendarQuestion
+  case calendarPreviewFailed
   case calendarToday
   case calendarAttachment
   case calendarPrevious
@@ -187,6 +236,7 @@ enum InterfaceMessage: CaseIterable {
   case calendarNotes
   case calendarOneDay
   case calendarDays
+  case calendarLocal
   case calendarCachedEmpty
   case calendarSearch
   case notesDate
@@ -196,6 +246,30 @@ enum InterfaceMessage: CaseIterable {
   case notesApply
   case notesAskAI
   case notesResearch
+  case notesDrafted
+  case notesAddition
+  case notesDeletion
+  case notesAddedLines
+  case notesRemovedLines
+  case notesEditPreview
+  case notesFullDiff
+  case notesApplyEdit
+  case notesApplied
+  case notesOutdated
+  case notesFormatOnly
+  case notesReview
+  case notesChanges
+  case notesRevised
+  case notesUnchanged
+  case notesSaveVersion
+  case notesSavedVersion
+  case notesSaving
+  case notesHistoryKept
+  case notesMarkdown
+  case notesStale
+  case notesRedraft
+  case notesUnchangedNote
+  case notesUnconfirmed
   case notesDraftUpdate
   case notesMain
   case notesFollowUp
@@ -440,7 +514,34 @@ enum InterfaceMessage: CaseIterable {
   case chatTurnNeedsApproval
   case chatTurnQueued
   case chatAttachedNote
+  case chatViewSource
+  case chatOlderVersion
+  case chatViewLatest
+  case chatDiscussLatest
   case chatNoteDiscussion
+  case chatAgentSettings
+  case agentOverview
+  case agentTasks
+  case agentTools
+  case agentConnections
+  case agentAccount
+  case agentNewShared
+  case agentConfigureMac
+  case agentModels
+  case agentPrevious
+  case chatManageAgents
+  case chatDiscussionActivity
+  case chatActivityLoading
+  case chatNoRecentActivity
+  case chatActivityEmpty
+  case chatDiscussionReply
+  case chatSourceDraft
+  case chatSourceFollow
+  case chatOriginalText
+  case chatSourceVersion
+  case chatAgentSpace
+  case chatCloseDiscussion
+  case chatBackDiscussion
   case chatBackNote
   case chatBackNotes
   case chatBackNotesResearch
@@ -604,6 +705,12 @@ enum InterfaceMessage: CaseIterable {
   case iosRecLive
   case iosRecDevice
   case iosRecDoubao
+  case iosNewLine
+  case iosRecSlideCancel
+  case iosRecReleaseCancel
+  case iosRecLock
+  case iosRecTranscribe
+  case iosRecSending
   case iosRecWait
   case iosRecUnavailable
   case iosRecOff
@@ -1037,6 +1144,45 @@ enum InterfaceMessage: CaseIterable {
     case .agendaSave: return ["Save in Tormie","保存到 Tormie","儲存到 Tormie","Tormie に保存"]
     case .agendaHelp: return ["Tormie checks again at these times and may stay quiet. Changes apply across your account.","到时 Tormie 会重新判断是否联系你。修改对整个账号生效。","屆時 Tormie 會重新判斷是否聯絡你。變更適用於整個帳號。","指定時刻に再確認し、必要な場合にご連絡します。変更はアカウント全体に適用されます。"]
     case .modeUpdate: return ["New message from Tormie","Tormie 有新消息","Tormie 有新訊息","Tormie からの新しいメッセージ"]
+    case .bringTitle: return ["Import notes","导入笔记","匯入筆記","メモを取り込む"]
+    case .bringPair: return ["Select just these two","先只选这两条","先只選這兩則","この2件だけ選択"]
+    case .chatUnsentRef: return ["Unsent reference","待发送的引用","待傳送的引用","未送信の参照"]
+    case .chatRemoveRef: return ["Remove reference","移除引用","移除引用","参照を外す"]
+    case .chatOriginalVersion: return ["Original · version {n}","原文 · 版本 {n}","原文 · 版本 {n}","原文 · バージョン {n}"]
+    case .chatTranscriptVersion: return ["Derived transcript · version {n}","转写稿 · 版本 {n}","轉錄稿 · 版本 {n}","文字起こし · バージョン {n}"]
+    case .chatLatestMessages: return ["Latest messages","最新消息","最新訊息","最新のメッセージ"]
+    case .bringOpening: return ["Start with a new note or revisit something you’ve written before.","可以从今天写起，也可以回来看看以前写过的话。","可以從今天寫起，也可以回來看看以前寫過的話。","今日のメモを書くか、以前書いたものを振り返りましょう。"]
+    case .bringHelp: return ["Ask Tormie how","让 Tormie 带我导入","請 Tormie 帶我匯入","取り込み方を聞く"]
+    case .bringCompare: return ["Draft a question about these two notes","用这两条笔记起草问题","用這兩則筆記草擬問題","この2件について質問を下書き"]
+    case .bringPrompt: return ["What changed between these two notes? Quote each one and tell me what stayed the same.","这两条笔记之间，我的想法有什么变化？请分别引用原文，也说说哪些想法一直没变。","這兩則筆記之間，我的想法有什麼變化？請分別引用原文，也說說哪些想法一直沒變。","この2件のメモで私の考えはどう変わりましたか？それぞれの原文を引用し、変わらない点も教えてください。"]
+    case .bringBusy: return ["Your existing draft is intact. Finish it before starting a new question with Tormie.","原有草稿已保留。请先处理草稿，再向 Tormie 提问。","原有草稿已保留。請先處理草稿，再向 Tormie 提問。","下書きは保持されています。先に下書きを確認してから Tormie に質問してください。"]
+    case .bringQuestion: return ["Can you guide me through importing my old notes? Ask me which app I use first.","带我导入以前的笔记吧。先问我用的是哪个应用。","帶我匯入以前的筆記吧。先問我用的是哪個應用程式。","以前のメモを取り込む手順を教えてください。まず使っているアプリを聞いてください。"]
+    case .bringLocal: return ["Choose an export to preview on this device. Only selected text, dates, tags and source details are saved. Attachments stay in the export.","选择导出文件，在本机预览。仅保存选中的文字、日期、标签和来源信息，附件留在原文件中。","選擇匯出檔案，在本機預覽。僅儲存選取的文字、日期、標籤和來源資訊，附件留在原檔案中。","書き出したファイルをこの端末で確認します。選んだ本文、日付、タグ、出典のみを保存します。添付ファイルは含まれません。"]
+    case .bringMarkdown: return ["Markdown or text","Markdown 或纯文本","Markdown 或純文字","Markdown・テキスト"]
+    case .bringFiles: return ["Choose files","选择文件","選擇檔案","ファイルを選択"]
+    case .bringFolder: return ["Choose folder","选择文件夹","選擇資料夾","フォルダを選択"]
+    case .bringKeep: return ["Unzip your Google Takeout export. Choose JSON files in the Keep folder.","解压 Google Takeout，选择 Keep 文件夹中的 JSON 文件。","解壓縮 Google Takeout，選擇 Keep 資料夾中的 JSON 檔案。","Google Takeout を解凍し、Keep フォルダの JSON を選びます。"]
+    case .bringJournal: return ["Unzip your Day One export and choose the journal JSON file.","解压 Day One 导出包，选择日记的 JSON 文件。","解壓縮 Day One 匯出檔，選擇日記的 JSON 檔案。","Day One の書き出しを解凍し、日記の JSON を選びます。"]
+    case .bringDates: return ["Use .md or .txt files from Obsidian, Apple Notes or Bear. Dates come from YYYY-MM-DD filenames or file modification times.","选择 Obsidian、Apple 备忘录或 Bear 导出的 .md 或 .txt。优先采用文件名中的年月日（YYYY-MM-DD），否则采用修改时间。","選擇 Obsidian、Apple 備忘錄或 Bear 匯出的 .md 或 .txt。優先採用檔名中的年月日（YYYY-MM-DD），否則採用修改時間。","Obsidian、Apple のメモ、Bear の .md または .txt を選びます。ファイル名の年月日（YYYY-MM-DD）または更新日を使います。"]
+    case .bringNotion: return ["Connect Notion","连接 Notion","連接 Notion","Notion を接続"]
+    case .bringLive: return ["Look up pages when you need them. No bulk copy.","按需查阅页面，不批量复制。","按需查閱頁面，不批次複製。","必要なときにページを参照します。一括コピーは行いません。"]
+    case .bringReading: return ["Reading files on this device…","正在本机读取文件…","正在本機讀取檔案…","端末で読み込み中…"]
+    case .bringEmpty: return ["No readable notes. Check the export format and choose unzipped files with text.","没有找到可读的笔记。请核对格式，选择解压后包含文字的文件。","找不到可讀的筆記。請核對格式，選擇解壓縮後包含文字的檔案。","読み取れるメモがありません。形式を確認し、解凍した本文のあるファイルを選んでください。"]
+    case .bringPreview: return ["Local preview","本机预览","本機預覽","端末上のプレビュー"]
+    case .bringRepeat: return ["{tag} appears in {count} notes","有 {count} 条笔记提到 {tag}","有 {count} 則筆記提到 {tag}","{count} 件に {tag} があります"]
+    case .bringSelect: return ["Choose notes ({count})","选择笔记（{count}）","選擇筆記（{count}）","メモを選択（{count}）"]
+    case .bringAll: return ["Select all","全选","全選","すべて選択"]
+    case .bringSkipped: return ["Skipped {count} empty, duplicate, trashed or unsupported items.","已跳过 {count} 个空白、重复、已删除或不支持的项目。","已跳過 {count} 個空白、重複、已刪除或不支援的項目。","空白、重複、削除済み、未対応の項目を {count} 件除外しました。"]
+    case .bringSave: return ["Import selected ({count})","导入选中项（{count}）","匯入選取項目（{count}）","選択したメモを取り込む（{count}）"]
+    case .bringTarget: return ["Save to {account}. Importing does not run AI.","保存到 {account}。导入不会触发 AI 处理。","儲存到 {account}。匯入不會觸發 AI 處理。","{account} に保存します。取り込み時に AI は使いません。"]
+    case .bringProgress: return ["Confirmed {done} of {count}","已确认 {done} / {count} 条","已確認 {done} / {count} 則","{count} 件中 {done} 件を確認済み"]
+    case .bringPause: return ["Pause after this batch","这批完成后暂停","這批完成後暫停","この処理の後で一時停止"]
+    case .bringResume: return ["Resume import","继续导入","繼續匯入","取り込みを再開"]
+    case .bringFailure: return ["The last batch is unconfirmed. Retry safely or choose the same files later. Saved copies will be skipped.","上一批尚未确认。可以重试，或稍后重新选择相同文件，已保存的内容会跳过。","上一批尚未確認。可以重試，或稍後重新選擇相同檔案，已儲存的內容會跳過。","前の処理を確認できません。再試行や同じファイルの選び直しで保存済みの項目はスキップされます。"]
+    case .bringSaved: return ["Imported {count} · Already saved {duplicates}","已导入 {count} 条 · 已有 {duplicates} 条","已匯入 {count} 則 · 已有 {duplicates} 則","取り込み {count} 件 · 保存済み {duplicates} 件"]
+    case .bringGuideError: return ["Your notes were saved. Reopen the guide to refresh its progress.","笔记已保存。重新打开引导即可查看最新进度。","筆記已儲存。重新開啟引導即可查看最新進度。","メモは保存されました。ガイドを開き直して進行状況を確認してください。"]
+    case .bringModified: return ["File modified","文件修改时间","檔案修改時間","更新日"]
+    case .bringFilename: return ["File date","文件名日期","檔名日期","ファイル名の日付"]
     case .modeOpening: return ["Start with a thought, a voice note or a photo. Your original always stays separate from Tormie’s replies.","可以写几句话、录一段语音，或放一张照片。Tormie 的回复会和原文分开保存。","可以寫幾句話、錄一段語音，或放一張照片。Tormie 的回覆會和原文分開儲存。","文章や音声、写真を残しましょう。原文と Tormie の返信は別々に保存されます。"]
     case .modeWrite: return ["Write or record my first note","写下或录制第一条笔记","寫下或錄製第一則筆記","最初のメモを書く・録音する"]
     case .modeTitle: return ["Proactive Mode","主动模式","主動模式","プロアクティブモード"]
@@ -1203,6 +1349,16 @@ enum InterfaceMessage: CaseIterable {
     case .notesLoadNext: return ["Load more notes","加载更多笔记","載入更多筆記","ノートをさらに読み込む"]
     case .notesPins: return ["Pinned notes first","置顶笔记优先","置頂筆記優先","ピン留めを優先"]
     case .calendarTitle: return ["Note calendar","笔记月历","筆記月曆","ノートカレンダー"]
+    case .calendarMonth: return ["Month","月","月","月"]
+    case .calendarYear: return ["Year","年","年","年"]
+    case .calendarPrevYear: return ["Previous year","上一年","上一年","前年"]
+    case .calendarNextYear: return ["Next year","下一年","下一年","翌年"]
+    case .calendarPrevDay: return ["Previous day with notes","上一个有笔记的日期","上一個有筆記的日期","ノートがある前の日"]
+    case .calendarNextDay: return ["Next day with notes","下一个有笔记的日期","下一個有筆記的日期","ノートがある次の日"]
+    case .calendarEmpty: return ["No notes on this day.","这天没有笔记。","這天沒有筆記。","この日のノートはありません。"]
+    case .calendarFailed: return ["Couldn’t load notes.","无法加载笔记。","無法載入筆記。","ノートを読み込めませんでした。"]
+    case .calendarQuestion: return ["Ask about this day’s notes","问问这天的笔记","詢問當天的筆記","この日のノートについて質問する"]
+    case .calendarPreviewFailed: return ["Some previews are unavailable.","部分预览暂不可用。","部分預覽暫時無法使用。","一部のプレビューを表示できません。"]
     case .calendarToday: return ["Today","今天","今天","今日"]
     case .calendarAttachment: return ["Attachment","附件","附件","添付ファイル"]
     case .calendarPrevious: return ["Previous month","上个月","上個月","前の月"]
@@ -1212,6 +1368,7 @@ enum InterfaceMessage: CaseIterable {
     case .calendarNotes: return ["{n} notes","{n} 条笔记","{n} 則筆記","ノート {n} 件"]
     case .calendarOneDay: return ["{n} day","{n} 天","{n} 天","{n} 日"]
     case .calendarDays: return ["{n} days","{n} 天","{n} 天","{n} 日"]
+    case .calendarLocal: return ["On this device","本机记录","本機記錄","この端末の記録"]
     case .calendarCachedEmpty: return ["No matching notes on this iPhone.","此 iPhone 上没有符合条件的笔记。","此 iPhone 上沒有符合條件的筆記。","この iPhone に該当するノートはありません。"]
     case .calendarSearch: return ["Search this day","搜索当天笔记","搜尋當天筆記","この日のノートを検索"]
     case .notesDate: return ["Capture date","记录日期","記錄日期","記録日"]
@@ -1221,6 +1378,30 @@ enum InterfaceMessage: CaseIterable {
     case .notesApply: return ["Apply","应用","套用","適用"]
     case .notesAskAI: return ["Ask AI","问 AI","詢問 AI","AI に聞く"]
     case .notesResearch: return ["What do my notes say about “{query}”? Summarize the key points and link each one to its source.","帮我梳理笔记里关于「{query}」的记录，按要点列出，并附上对应的原文。","幫我整理筆記中關於「{query}」的紀錄，列出重點並附上對應的原文。","「{query}」についてのノートを整理して、要点ごとに出典を示してください。"]
+    case .notesDrafted: return ["Drafted a note update","已起草笔记修改","已起草筆記修改","ノートの変更案を作成しました"]
+    case .notesAddition: return ["Added","新增","新增","追加"]
+    case .notesDeletion: return ["Removed","删除","刪除","削除"]
+    case .notesAddedLines: return ["{count} lines added","新增 {count} 行","新增 {count} 行","{count} 行追加"]
+    case .notesRemovedLines: return ["{count} lines removed","删除 {count} 行","刪除 {count} 行","{count} 行削除"]
+    case .notesEditPreview: return ["Note changes","笔记修改","筆記修改","ノートの変更"]
+    case .notesFullDiff: return ["Full diff","完整对比","完整對比","差分をすべて表示"]
+    case .notesApplyEdit: return ["Apply changes","应用修改","套用修改","変更を適用"]
+    case .notesApplied: return ["Saved · v{version}","已保存 · v{version}","已儲存 · v{version}","保存済み · v{version}"]
+    case .notesOutdated: return ["The note has changed. This draft is out of date.","笔记已更新，这份修改已过期。","筆記已更新，這份修改已過期。","ノートが更新されたため、この変更案は適用できません。"]
+    case .notesFormatOnly: return ["Formatting changes","格式调整","格式調整","書式の変更"]
+    case .notesReview: return ["Review note update","审阅笔记修改","檢視筆記修改","ノートの変更を確認"]
+    case .notesChanges: return ["Changes","改动","變更","変更点"]
+    case .notesRevised: return ["Revised","修改后","修改後","変更後"]
+    case .notesUnchanged: return ["Show {count} unchanged lines","展开 {count} 行未改动的内容","展開 {count} 行未變更的內容","変更のない {count} 行を表示"]
+    case .notesSaveVersion: return ["Save note version","保存新版本","儲存新版本","新しい版を保存"]
+    case .notesSavedVersion: return ["Saved as note version {version}.","已保存为第 {version} 版。","已儲存為第 {version} 版。","第 {version} 版として保存しました。"]
+    case .notesSaving: return ["Saving…","正在保存…","正在儲存…","保存中…"]
+    case .notesHistoryKept: return ["Previous versions are kept","保留历史版本","保留歷史版本","以前の版は残ります"]
+    case .notesMarkdown: return ["Markdown source","Markdown 源文","Markdown 原始碼","Markdown ソース"]
+    case .notesStale: return ["The note changed. Comparing with v{version}.","笔记已更改，正在与第 {version} 版对比。","筆記已變更，正在與第 {version} 版比較。","ノートが更新されたため、第 {version} 版と比較しています。"]
+    case .notesRedraft: return ["Draft again","重新起草","重新起草","再作成"]
+    case .notesUnchangedNote: return ["No changes to save.","没有需要保存的改动。","沒有需要儲存的變更。","変更はありません。"]
+    case .notesUnconfirmed: return ["Couldn’t confirm the save. Try again.","保存结果未确认，请重试。","無法確認儲存結果，請重試。","保存を確認できません。もう一度お試しください。"]
     case .notesDraftUpdate: return ["Draft updated wording for this note based on what we just found.","根据刚找到的信息，帮我起草这条笔记的更新文字。","根據剛找到的資訊，幫我起草這則筆記的更新文字。","さっき見つけた情報をもとに、このノートの更新文を下書きしてください。"]
     case .notesMain: return ["Main chat","主对话","主對話","メインチャット"]
     case .notesFollowUp: return ["Ask a follow-up…","继续追问…","繼續追問…","追加で質問…"]
@@ -1465,7 +1646,34 @@ enum InterfaceMessage: CaseIterable {
     case .chatTurnNeedsApproval: return ["Needs approval","需要确认","需要確認","承認が必要"]
     case .chatTurnQueued: return ["Queued","排队中","排隊中","順番待ち"]
     case .chatAttachedNote: return ["Attached note","附加的笔记","附加的筆記","添付されたノート"]
+    case .chatViewSource: return ["View source","查看原文","查看原文","原文を見る"]
+    case .chatOlderVersion: return ["Earlier version","引用的是旧版","引用的是舊版","以前の版"]
+    case .chatViewLatest: return ["View latest","查看最新版","查看最新版","最新版を見る"]
+    case .chatDiscussLatest: return ["Discuss latest","讨论最新版","討論最新版","最新版で話す"]
     case .chatNoteDiscussion: return ["Note discussion","笔记讨论","筆記討論","ノートの会話"]
+    case .chatAgentSettings: return ["Agent settings","Agent 设置","Agent 設定","エージェント設定"]
+    case .agentOverview: return ["Overview","概览","概覽","概要"]
+    case .agentTasks: return ["Tasks","任务","任務","タスク"]
+    case .agentTools: return ["Tools","工具","工具","ツール"]
+    case .agentConnections: return ["Connections","连接","連線","接続"]
+    case .agentAccount: return ["Account Agents","账号中的 Agent","帳號中的 Agent","アカウントのエージェント"]
+    case .agentNewShared: return ["New shared Agent","新建共享 Agent","新增共享 Agent","共有エージェントを作成"]
+    case .agentConfigureMac: return ["Configure Mac Agents","配置 Mac 上的 Agent","設定 Mac 上的 Agent","Mac のエージェントを設定"]
+    case .agentModels: return ["Models","模型","模型","モデル"]
+    case .agentPrevious: return ["Previous conversation","以往对话","以往對話","以前の会話"]
+    case .chatManageAgents: return ["Manage Agents","管理 Agent","管理 Agent","エージェントを管理"]
+    case .chatDiscussionActivity: return ["Discussion activity","讨论记录","討論記錄","会話のアクティビティ"]
+    case .chatActivityLoading: return ["Loading activity…","正在加载记录…","正在載入記錄…","読み込み中…"]
+    case .chatNoRecentActivity: return ["No recent activity in this chat.","这段对话还没有最近的操作记录。","這段對話還沒有最近的操作記錄。","このチャットに最近のアクティビティはありません。"]
+    case .chatActivityEmpty: return ["No activity for this note version yet.","这版笔记还没有操作记录。","這版筆記還沒有操作記錄。","この版のアクティビティはまだありません。"]
+    case .chatDiscussionReply: return ["Discussion reply","讨论回复","討論回覆","会話の返信"]
+    case .chatSourceDraft: return ["Add to main chat draft","添加到主对话草稿","加入主對話草稿","メインチャットの下書きに追加"]
+    case .chatSourceFollow: return ["Add a follow-up","给笔记写补充","為筆記寫補充","ノートに追記する"]
+    case .chatOriginalText: return ["Original text","原文","原文","原文"]
+    case .chatSourceVersion: return ["Version {n}","第 {n} 版","第 {n} 版","バージョン {n}"]
+    case .chatAgentSpace: return ["Agent space","智能体设置","智慧體設定","エージェント設定"]
+    case .chatCloseDiscussion: return ["Close discussion","关闭讨论侧栏","關閉討論側欄","会話パネルを閉じる"]
+    case .chatBackDiscussion: return ["Back to discussion","返回讨论","返回討論","会話に戻る"]
     case .chatBackNote: return ["Back to note","返回笔记","返回筆記","ノートに戻る"]
     case .chatBackNotes: return ["Back to notes","返回笔记","返回筆記","ノートに戻る"]
     case .chatBackNotesResearch: return ["Back to Notes","返回笔记","返回筆記","ノートに戻る"]
@@ -1629,6 +1837,12 @@ enum InterfaceMessage: CaseIterable {
     case .iosRecLive: return ["Live text","实时转写","即時轉錄","ライブ文字起こし"]
     case .iosRecDevice: return ["On device","本机听写","裝置聽寫","デバイス上"]
     case .iosRecDoubao: return ["Doubao","豆包","豆包","Doubao"]
+    case .iosNewLine: return ["New line","换行","換行","改行"]
+    case .iosRecSlideCancel: return ["Slide left to cancel","左滑取消","向左滑動取消","左にスライドしてキャンセル"]
+    case .iosRecReleaseCancel: return ["Release to cancel","松开取消","放開取消","指を離してキャンセル"]
+    case .iosRecLock: return ["Lock","锁定","鎖定","ロック"]
+    case .iosRecTranscribe: return ["Transcribe","转写","轉錄","文字起こし"]
+    case .iosRecSending: return ["Sending…","正在发送…","正在傳送…","送信中…"]
     case .iosRecWait: return ["Audio streams to Doubao after 5 seconds.","录满 5 秒后，音频会发送给豆包实时转写。","錄滿 5 秒後，音訊會傳給豆包即時轉錄。","5 秒後に音声を Doubao に送信します。"]
     case .iosRecUnavailable: return ["Live text paused. Audio is still recording.","实时转写中断，录音仍在继续。","即時轉錄中斷，錄音仍在繼續。","文字起こしが中断しました。録音は続いています。"]
     case .iosRecOff: return ["Live text is off","实时转写已关闭","即時轉錄已關閉","ライブ文字起こしはオフです"]

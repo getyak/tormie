@@ -193,8 +193,8 @@ const server = createServer(async (req, res) => {
     if (latest?.content === 'SYNTHETIC GET-366 SHORT' || latest?.content === 'What do my notes say about “SYNTHETIC GET-366 SHORT”?') {
       const note = fixtures.find(item => item.index === 2);
       const evidence = messages.find(message => message.content?.startsWith?.('Saved Notes from the active search'));
-      if (!evidence?.content.includes(note.id) || input.tools?.length) {
-        res.writeHead(422).end('Expected the exact scoped note without model tools.');
+      if (!evidence?.content.includes(note.id) || !input.tools?.some(t=>t.function.name==='search_tools')) {
+        res.writeHead(422).end('Expected the exact scoped note and a tool discovery entry point.');
         return;
       }
       const message = {content: 'Synthetic reply about the short note.\n\n[Source](#tormie-source/'+note.id+'/1/original_text)'};

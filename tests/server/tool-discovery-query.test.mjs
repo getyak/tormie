@@ -97,3 +97,10 @@ test('query terms stay bounded and only expand Han script', () => {
   assert.ok(queryTerms('search '.repeat(400)).length <= 20);
   assert.ok(queryTerms('搜索 笔记 邮件 页面 任务 项目 代码 图片 视频 表格 联系人 统计 翻译 联网 网址 知识库 评论 审批 新闻 天气 地图 订单 发票 客户 报告').length <= 40);
 });
+
+test('the broker can page past the public search limit and reach every operation by service name',()=>{
+  const rows=[row('conn-archive','Archive',Array.from({length:12},(_,i)=>({name:'read_'+i,inputSchema:schema})))];
+  assert.equal(selectTools(rows,'Archive').length,5);
+  assert.equal(selectTools(rows,'Archive',5,{catalog:true}).length,12);
+  assert.equal(selectTools(rows,'read_11',5,{catalog:true})[0].name,'read_11');
+});

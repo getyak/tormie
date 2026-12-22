@@ -1,4 +1,5 @@
 // Source-only production payload. Install locked dependencies on the target OS.
+import {pluginFiles} from '../../apps/web/plugin-art.mjs';
 import {createHash} from 'node:crypto';
 import {copyFile,lstat,mkdir,readFile,readdir,realpath,rm,writeFile} from 'node:fs/promises';
 import {basename,dirname,extname,isAbsolute,join,relative,resolve,sep} from 'node:path';
@@ -7,6 +8,7 @@ import {fileURLToPath} from 'node:url';
 const manifestName='runtime-manifest.json';
 const sourceRoots=['server','packages','apps/web','design','scripts'];
 const publicPortraits=['pi','codex','claude'].map(kind=>'apps/website/public/assets/agents/'+kind+'.png');
+const pluginAssets=pluginFiles.map(key=>'apps/ios/Resources/ConnectApps/'+key+'.png');
 const entryPoints=['scripts/serve.mjs','scripts/ops/backup-production.mjs'];
 const matcher='packages/knowledge/word-matcher.wasm';
 const extensions=new Set(['.mjs','.js','.cjs','.json','.css','.html','.png','.webp','.jpg','.jpeg','.gif','.svg','.woff2','.woff','.ttf','.txt','.md','.py','.xml']);
@@ -28,7 +30,7 @@ async function regularSource(root,path){
  return name;
 }
 async function inventory(root){
- const files=new Set(['package.json','package-lock.json',...publicPortraits]);
+ const files=new Set(['package.json','package-lock.json',...publicPortraits,...pluginAssets]);
  async function walk(directory){
   for(const entry of await readdir(join(root,directory),{withFileTypes:true})){
    if(entry.name.startsWith('.')||excluded.has(entry.name)||(directory==='apps/web'&&entry.name==='optimized')||(directory==='packages/cli-rs'&&entry.name==='target'))continue;

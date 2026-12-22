@@ -27,11 +27,21 @@ function usable(item, source) {
     && ['original_text', 'derived_transcript'].includes(ref.coordinate) && typeof item.preview === 'string';
 }
 
-export function createRelatedNotes({ root, request, getIdentity, capabilities, onOriginal }) {
-  let revision = 0, pending;
+export function createRelatedNotes({ root, request, getIdentity, capabilities, onOriginal, source:platform, onFollowUp }) {
+  let revision = 0, pending, anchor;
   function render(status, items, token, isCurrent) {
     const heading = document.createElement('h2'); heading.textContent = 'Related notes';
     root.className = 'related-notes-reader'; root.replaceChildren(heading);
+    if(platform==='macos'&&anchor){
+      const excerpt=document.createElement('blockquote');
+      excerpt.textContent=anchor.quote?.slice(0,180)||'Saved note';
+      root.append(excerpt);
+      if(onFollowUp){
+        const add=document.createElement('button');add.type='button';add.className='related-followup';add.textContent='Add a follow-up';
+        add.onclick=()=>{if(token===revision&&isCurrent())void onFollowUp(anchor);};
+        root.append(add);
+      }
+    }
     if (status) {
       const state = document.createElement('p'); state.setAttribute('role', 'status'); state.textContent = status;
       root.append(state);
@@ -49,9 +59,9 @@ export function createRelatedNotes({ root, request, getIdentity, capabilities, o
       const excerpt = document.createElement('span'); excerpt.className = 'related-note-preview';
       excerpt.textContent = item.preview || 'Saved note'; action.append(excerpt);
       const matched = Array.isArray(item.matched_terms) ? item.matched_terms.filter(term => typeof term === 'string').slice(0, 3) : [];
-      if (matched.length) {
+      if (matched.length||item.relationship) {
         const reasons = document.createElement('span'); reasons.className = 'related-note-matches';
-        reasons.textContent = matched.join(' · '); action.append(reasons);
+        reasons.textContent = item.relationship || (platform==='macos'?'Shared words · ':'')+matched.join(' · '); action.append(reasons);
       }
       action.onclick = () => { if (token === revision && isCurrent()) void onOriginal({ ...item.ref, quote: item.preview }); };
       row.append(action); list.append(row);
@@ -59,13 +69,13 @@ export function createRelatedNotes({ root, request, getIdentity, capabilities, o
     root.append(list);
   }
   async function open({ source, nearby = () => [] }) {
-    pending?.abort();
+    anchor=source;pending?.abort();
     const controller = new AbortController(); pending = controller;
     const token = ++revision, owner = workspaceIdentity(getIdentity());
     const key = identityKey(owner);
     const isCurrent = () => !controller.signal.aborted && !!key && key === identityKey(workspaceIdentity(getIdentity()));
     render('Looking for related notes…', [], token, isCurrent);
-    let items, status = '';
+    let items, status = '', unavailable=false;
     if (capabilities?.related_note_sources === true) {
       try {
         const query = new URLSearchParams({ version: source.version, coordinate: source.coordinate });
@@ -73,6 +83,7 @@ export function createRelatedNotes({ root, request, getIdentity, capabilities, o
         if (!Array.isArray(items)) throw new Error('Related notes did not return a verified result.');
       } catch (error) {
         if (error.status && error.status < 500) {
+          unavailable=true;
           items = [];
           status = error.code === 'source_unavailable' ? 'This note is excluded from related results.' : 'Related notes could not be loaded for this version.';
         }
@@ -85,6 +96,30 @@ export function createRelatedNotes({ root, request, getIdentity, capabilities, o
       status = items.length ? 'From loaded notes' : 'No related notes in the loaded view.';
     }
     const exact = items.filter(item => usable(item, source)).slice(0, 8);
+    if(platform==='macos'){
+      const loaded=nearby(),base=loaded.find(n=>n.id===source.record_id&&n.version===source.version);
+      const follows=(child,parent)=>parent&&child?.meta?.annotation_source?.record_id===parent.id&&child.meta.annotation_source.version===parent.version;
+      if(base&&isAvailable(base)&&!unavailable){
+        const linked=loaded.filter(n=>isAvailable(n)&&(follows(n,base)||follows(base,n)));
+        for(const note of linked.reverse()){
+          const item={ref:{record_id:note.id,version:note.version,coordinate:coordinate(note)},
+            captured_at:note.captured_at,preview:(note.text||'').slice(0,180)};
+          if(!usable(item,source))continue;
+          const index=exact.findIndex(i=>i.ref.record_id===note.id);
+          if(index>=0)exact.splice(index,1);
+          exact.unshift(item);
+          if(status)status='From loaded notes';
+        }
+        exact.splice(8);
+      }
+      for(const item of exact){
+        const note=loaded.find(n=>n.id===item.ref.record_id&&n.version===item.ref.version);
+        const shared=note?.tags?.filter(tag=>base?.tags?.includes(tag));
+        if(follows(note,base))item.relationship='Follow-up';
+        else if(follows(base,note))item.relationship='Original note';
+        else if(shared?.length)item.relationship='Shared tags · '+shared.map(t=>t.startsWith('#')?t:'#'+t).join(' · ');
+      }
+    }
     render(status || (exact.length ? '' : 'No related notes found.'), exact, token, isCurrent);
   }
   return { open, dispose() { revision++; pending?.abort(); root.replaceChildren(); } };

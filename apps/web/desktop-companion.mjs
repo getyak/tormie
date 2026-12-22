@@ -1,3 +1,22 @@
+import {icon} from './desktop-icons.mjs';
+
+// Closing the entire pane always goes back to Notes. Only nested views
+// have a separate leading control that returns to the mounted discussion.
+export function labelDiscussionClose(control,t,mode){
+  const key=mode==='draft'?'writing.close':mode==='main'?'chat.closeMainChat':null;
+  control.setAttribute('aria-label',t(key||'chat.backNote'));
+  control.title=t(key||'chat.closeDiscussion')+' (Esc)';
+}
+export function discussionClose(t,onClose,mode){
+  const control=document.createElement('button');
+  control.type='button';
+  control.className='discussion-close';
+  control.innerHTML=icon('close',17);
+  labelDiscussionClose(control,t,mode);
+  control.onclick=onClose;
+  return control;
+}
+
 // Layout belongs to the Notes workspace. Keep the same dialog, editor and
 // conversation mounted when the available width changes.
 const splitAt = 800, minPane = 320, maxPane = 520, minNotes = 420;
@@ -47,7 +66,12 @@ export function mountCompanion({slot, dialog, options, close, preferred}) {
     if (drawer && notes && !notes.inert) {
       const coveredFocus = notes.contains(document.activeElement);
       notes.inert = covered = true;
-      if (coveredFocus) dialog.querySelector('.conversation-back,[data-workspace-close]')?.focus({preventScroll:true});
+      if (coveredFocus) {
+        const destination=dialog.querySelector('.discussion-agent-heading .agent-inspector-close')
+          || dialog.querySelector('.discussion-inspection > header button')
+          || dialog.querySelector('.account-conversation-heading[tabindex],.conversation-back') || dialog.querySelector('[data-workspace-close]');
+        destination?.focus({preventScroll:true});
+      }
     } else if (!drawer && covered) {
       notes.inert = covered = false;
     }

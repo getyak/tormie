@@ -156,9 +156,16 @@ export class WebSearchTools {
     const settings = this.config?.web_search;
     return settings?.enabled === true && typeof settings.key === 'string' && settings.key.length > 0 && settings.key.length <= 8192 && !/[\s\x00-\x1f\x7f]/u.test(settings.key);
   }
+  catalog() {
+    if(!this.available)return [];
+    return definitions.map(({keywords:_keywords,...definition})=>({
+      ...structuredClone(definition),connection_id:WEB_CONNECTION_ID,service:'DeepSeek web',function_name:definition.name,generation:1
+    }));
+  }
   searchTools(_user, _agent, query, limit = 5) {
     if (!this.available || typeof query !== 'string' || query.length > 500 || !allowsPublicWeb(query)) return [];
     const words = queryTerms(query);
+    const catalog=this.catalog();
     const scored = definitions.map((definition, index) => ({ definition, index, score: words.reduce((score, word) => score + (definition.name.includes(word) ? 6 : 0) + (`${definition.description} ${definition.keywords}`.toLowerCase().includes(word) ? 1 : 0), 0) }));
     // These descriptions are English, so a Chinese request that names the
     // public web can still match no word at all. Such a request reaches both
@@ -166,7 +173,7 @@ export class WebSearchTools {
     const floor = /\p{Script=Han}/u.test(query) && scored.every(item => item.score === 0) ? 1 : 0;
     return scored.map(item => ({ ...item, score: item.score + floor }))
       .filter(item => item.score > 0).sort((a, b) => b.score - a.score || a.index - b.index).slice(0, Math.min(5, Math.max(1, Number.isInteger(limit) ? limit : 5)))
-      .map(({ definition: { keywords: _keywords, ...definition } }) => ({ ...structuredClone(definition), connection_id: WEB_CONNECTION_ID, service: 'DeepSeek web', function_name: definition.name, generation: 1 }));
+      .map(({index})=>catalog[index]);
   }
   toolPolicy(_user, _agent, name) {
     const definition = definitions.find(item => item.name === name);

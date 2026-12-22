@@ -1,3 +1,4 @@
+import { recoverRead, replayableMCP } from '../../packages/capabilities/connection-recovery.mjs';
 import { createHash } from 'node:crypto';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
@@ -124,6 +125,7 @@ export class MCPService {
     const cancel = () => controller.abort(mcpError('connection_aborted'));
     if (callerSignal?.aborted) cancel();
     else callerSignal?.addEventListener('abort', cancel, { once: true });
+    const expires = Date.now() + this.network.timeout;
     const deadline = setTimeout(() => controller.abort(mcpError('connection_timeout')), this.network.timeout);
     let client, transport, dispatched = false;
     const check = () => {
@@ -141,10 +143,14 @@ export class MCPService {
       transport = new StreamableHTTPClientTransport(new URL(selected.url), {
         requestInit: { redirect: 'manual', ...(token ? { headers: { Authorization: `Bearer ${token}` } } : {}) },
         reconnectionOptions: { maxRetries: 0, initialReconnectionDelay: 1000, maxReconnectionDelay: 1000, reconnectionDelayGrowFactor: 1 },
-        fetch: (url, init = {}) => this.network.fetch(selected, url, init, { signal, check, beforeDispatch: () => {
-          check();
-          if (init.method === 'POST' && typeof init.body === 'string') { const message = JSON.parse(init.body); if (message.method === 'tools/call') dispatched = true; }
-        } })
+        fetch: (url, init = {}) => {
+          const combined = init.signal ? AbortSignal.any([signal,init.signal]) : signal;
+          const send = () => this.network.fetch(selected, url, init, { signal:combined, check, beforeDispatch: () => {
+            check();
+            if (init.method === 'POST' && typeof init.body === 'string' && JSON.parse(init.body).method === 'tools/call') dispatched = true;
+          } });
+          return replayableMCP(init) ? recoverRead(send,{signal:combined,check,deadline:expires}) : send();
+        }
       });
       client = new Client({ name: 'tormie-macos-capabilities', version: '1.0.0' }, { capabilities: {} });
       client.onerror = () => {}; // Untrusted server diagnostics must never reach logs.

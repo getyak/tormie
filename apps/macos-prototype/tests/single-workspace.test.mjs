@@ -116,7 +116,7 @@ test('Ask Tormie and Chat share the main draft, saved turn order and Mac respond
  assert.match(await firstRow.evaluate(row=>row.nextElementSibling.textContent),/Reply interrupted/);
 
  await input.fill('Draft retained from Agent settings.');
- await page.getByRole('button',{name:'Open Tormie Agent space',exact:true}).click();
+ await page.getByRole('button',{name:'Tormie · Agent settings',exact:true}).click();
  const inspector=page.locator('.mac-agent-inspector');
  await inspector.getByRole('button',{name:'Back to Chat',exact:true}).click();
  assert.equal(await input.evaluate(node=>node===window.originalComposer),true);
@@ -160,7 +160,7 @@ test('Mac sidebar and Agent settings open the same Plugins page with reviewed ac
   if(path==='/connection-catalog')return reply(route,{presets:connectionPresets({accountLibrary:true,gmailAvailable:true})});
   if(path==='/connection-presets')return reply(route,{presets:[]});
   if(path==='/connections'&&method==='GET')return reply(route,{connections:[
-   {id:'synthetic-context7',preset_id:'context7-public',status:'connected'},
+   {id:'synthetic-context7',preset_id:'context7-public',status:'connected',grants:[]},
    {id:'71c4a738-6df7-4c2a-8efb-dcb195d24cd1',preset_id:'linear',status:'connecting'},
    {id:'69bc3a0b-7d12-42cb-8829-59c242901c80',preset_id:'linear',status:'authorization_required'},
   ]});
@@ -204,8 +204,14 @@ test('Mac sidebar and Agent settings open the same Plugins page with reviewed ac
  await plugins.getByRole('heading',{name:'Plugins',exact:true}).waitFor();
  await plugins.getByRole('button',{name:'Connect Apps',exact:true,pressed:true}).waitFor();
  await plugins.getByRole('heading',{name:'Context7 Docs',exact:true}).waitFor();
+ // The first visit must fill the workspace without loading Agent settings first.
+ assert.equal(await plugins.locator(':scope > .desktop-workspace-heading').isVisible(),false);
+ assert.equal(await plugins.evaluate(node=>{
+  const frame=node.parentElement.getBoundingClientRect(),page=node.getBoundingClientRect();
+  return frame.width>0&&frame.x===page.x&&frame.width===page.width&&frame.height===page.height;
+ }),true);
  const context7=plugins.locator('article').filter({has:page.getByRole('heading',{name:'Context7 Docs',exact:true})});
- await context7.getByText('Connected',{exact:true}).waitFor();
+ await context7.getByText('Connected · No Agent access',{exact:true}).waitFor();
  await context7.getByRole('button',{name:'Manage Context7 Docs',exact:true}).waitFor();
  const recommendations=plugins.getByRole('heading',{name:'Recommended for Tormie'}).locator('..');
  assert.deepEqual(await recommendations.getByRole('heading',{level:4}).allTextContents(),['Notion','DeepWiki','Gmail']);
@@ -221,6 +227,19 @@ test('Mac sidebar and Agent settings open the same Plugins page with reviewed ac
  await page.setViewportSize({width:1200,height:820});
  const notionMark=plugins.locator('img[src="/assets/plugins/notion.png"]');
  await notionMark.evaluate(node=>node.decode());
+ const appImages=plugins.locator('[data-catalog-app] .unified-app-mark img');
+ assert.equal(await plugins.locator('[data-catalog-app] .unified-app-mark :is(img,svg)').count(),10);
+ assert.equal(await appImages.count(),8);
+ await appImages.evaluateAll(nodes=>Promise.all(nodes.map(node=>node.decode())));
+ assert.equal(await context7.getByText('Connected · No Agent access',{exact:true}).count(),1);
+ if(process.env.TORMIE_PLUGIN_PREVIEW){
+  await plugins.locator('[data-catalog-advanced] > summary').click();
+  await page.setViewportSize({width:1270,height:1024});
+  await plugins.evaluate(node=>Promise.all(node.getAnimations({subtree:true}).filter(a=>a.effect.getTiming().iterations!==Infinity).map(a=>a.finished.catch(()=>{}))));
+  await page.screenshot({path:process.env.TORMIE_PLUGIN_PREVIEW+'/apps.png',animations:'disabled'});
+  await page.setViewportSize({width:1200,height:820});
+  await plugins.locator('[data-catalog-advanced] > summary').click();
+ }
  const linkInput=plugins.getByRole('textbox',{name:'HTTPS URL',exact:true});
  assert.equal(await linkInput.isVisible(),false);
  await plugins.getByText('Add from link',{exact:true}).first().click();
@@ -289,6 +308,13 @@ test('Mac sidebar and Agent settings open the same Plugins page with reviewed ac
  await plugins.getByRole('button',{name:'Skills',exact:true}).click();
  assert.equal(await plugins.getByText('Connection verified. Choose its tools in this setup.',{exact:true}).count(),0);
  assert.equal(await plugins.locator('[data-add-from-link]').count(),0);
+ const methodImages=plugins.locator('.skill-summary .method-mark img');
+ assert.equal(await methodImages.count(),6);
+ assert.equal(await methodImages.evaluateAll(async nodes=>{
+  await Promise.all(nodes.map(node=>node.decode()));
+  return new Set(nodes.map(node=>node.src)).size;
+ }),6);
+ if(process.env.TORMIE_PLUGIN_PREVIEW)await plugins.screenshot({path:process.env.TORMIE_PLUGIN_PREVIEW+'/skills.png'});
  await plugins.getByText('Add a shared Skill',{exact:true}).click();
  const editor=plugins.locator('#unified-skill-create');
  await editor.getByLabel('Name',{exact:true}).fill('Synthetic reading Skill');
@@ -297,6 +323,7 @@ test('Mac sidebar and Agent settings open the same Plugins page with reviewed ac
  await editor.getByRole('button',{name:'Save Skill',exact:true}).click();
  await plugins.getByRole('checkbox',{name:'Synthetic reading Skill',exact:true}).check();
  assert.equal(await plugins.getByLabel('Skill version for Synthetic reading Skill').isVisible(),false);
+ assert.equal(await plugins.locator('[data-inspect-skill] .method-mark[data-app-icon="custom"] svg').count(),1);
  assert.equal(await editor.isVisible(),false);
  await plugins.getByRole('button',{name:'Reference links',exact:true}).click();
  await plugins.getByText('No reference links yet.',{exact:true}).waitFor();

@@ -55,7 +55,9 @@ for(const engine of [chromium,webkit]){
   assert.equal(await composer.inputValue(),'Retained synthetic chat draft');
   await composer.fill('Typed while history was waiting');
   assert.equal(await send.isDisabled(),true);
+  await chat.locator('.conversation-header-tools summary').click();
   assert.equal(await chat.getByRole('button',{name:'Sources',exact:true}).isDisabled(),true);
+  await page.keyboard.press('Escape');
   await composer.press('Meta+Enter');
   assert.deepEqual(posts,[]);
   await page.evaluate(async()=>{await window.workspace.close();});
@@ -547,6 +549,7 @@ test('Mac Chat can inspect, correct and forget the Memory cited by a reply witho
  await page.evaluate(()=>window.workspace.open('conversation'));
  const click=name=>page.getByRole('button',{name,exact:true}).click();
  await page.getByText('Synthetic reply about writing.',{exact:true}).first().waitFor();
+ await page.locator('.conversation-header-tools summary').click();
  await click('Sources');
  await click('Memory used for this reply');
  await click('Review Memory');

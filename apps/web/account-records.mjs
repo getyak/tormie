@@ -59,7 +59,7 @@ const dateInput = value => { const date = new Date(value); return new Date(date 
 
 /** Unchanged shared Web/WKWebView surface. Requests and callbacks carry the
  * captured account; importing or inspecting a source never authorizes a run. */
-export function createAccountRecords({ root, request, assetURL, readLocalOriginal, saveLocalEdit, getIdentity, drafts, sharing, onReference = () => {}, onChanged = () => {}, scheduleReminder, cancelReminder, openExternal, reminders: reminderManager, onClose, onTag,capabilities={} }) {
+export function createAccountRecords({ root, request, assetURL, readLocalOriginal, saveLocalEdit, getIdentity, drafts, sharing, onReference = () => {}, onChanged = () => {}, scheduleReminder, cancelReminder, openExternal, reminders: reminderManager, desktopMarkdown, icon=()=>'', onNoteAction, onClose, onTag,capabilities={} }) {
   let disposed = false, revision = 0, identity = null, storage = drafts, args = {}, mode = '', result = null, selected = null, selectedVersion = null;
   let edit = null, latest = null, busy = false, message = '', records = [], catalog = [], cursor = null, total = 0, reminders = [], reminderDate = '', editingReminder = null;
   let writeQueue = Promise.resolve(), reminderTimer = null, transcription = null, reviewedTranscriptVersion = null, loadRevision = 0;
@@ -255,9 +255,20 @@ export function createAccountRecords({ root, request, assetURL, readLocalOrigina
     try { await operation(token); } catch (error) { if (valid(token)) status(error.message || 'The action was not confirmed. Try again.'); }
     finally { if (valid(token)) { busy = false; render(); } }
   }
+  function quickTimes(){
+    const now=new Date();
+    return [['Tonight',0,20],['Tomorrow',1,9],['Next Monday',8-(now.getDay()||7),9]].map(([label,days,hour])=>{
+      const time=new Date(now);
+      time.setDate(now.getDate()+days);time.setHours(hour,0,0,0);
+      if(time<=now)return '';
+      const value=dateInput(time);
+      return `<button type="button" data-quick-time="${value}" aria-pressed="${value===reminderDate}">${label}<span>${time.toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'})}</span></button>`;
+    }).join('');
+  }
   function reminderUI() {
+    if(args.noteInfo)return '';
     const relevant = reminders.filter(item => item.source?.record_id === result?.record?.id);
-    return `<section class="ar-reminders" aria-label="Record reminders"><h3>Reminders</h3><p>${scheduleReminder ? 'This device can schedule notifications using private, generic text.' : 'Browser reminders work only while this tab remains open. Closing this tab stops checks; overdue reminders appear when you reopen it.'}</p>${relevant.map(item => `<div class="ar-reminder"><strong>${item.state === 'due' ? 'Reminder due' : 'Saved reminder'}</strong><span>Version ${item.source.version} · ${esc(new Date(item.at).toLocaleString())}</span><button type="button" data-reminder-open="${esc(item.id)}">Inspect reminder version ${item.source.version}</button><button type="button" data-reminder-change="${esc(item.id)}">Change reminder</button><button type="button" data-reminder-cancel="${esc(item.id)}">Cancel reminder</button></div>`).join('')}<form data-reminder><label>Reminder time<input type="datetime-local" aria-label="Reminder time" value="${esc(reminderDate)}" required></label><p>For this original, version ${selected?.version ?? selectedVersion}.</p><button type="submit" ${busy || !selected ? 'disabled' : ''}>Save reminder</button></form></section>`;
+    return `<section class="ar-reminders" aria-label="Record reminders"><h3>Reminders</h3><p>${scheduleReminder ? 'This device can schedule notifications using private, generic text.' : 'Browser reminders work only while this tab remains open. Closing this tab stops checks; overdue reminders appear when you reopen it.'}</p>${relevant.map(item => `<div class="ar-reminder"><strong>${item.state === 'due' ? 'Reminder due' : 'Saved reminder'}</strong><span>Version ${item.source.version} · ${esc(new Date(item.at).toLocaleString())}</span><button type="button" data-reminder-open="${esc(item.id)}">Inspect reminder version ${item.source.version}</button><button type="button" data-reminder-change="${esc(item.id)}">Change reminder</button><button type="button" data-reminder-cancel="${esc(item.id)}">Cancel reminder</button></div>`).join('')}<form data-reminder>${args.quickReminder?`<div class="quick-times">${quickTimes()}</div>`:''}<label>Reminder time<input type="datetime-local" aria-label="Reminder time" value="${esc(reminderDate)}" required></label><p>For this original, version ${selected?.version ?? selectedVersion}.</p><button type="submit" ${busy || !selected ? 'disabled' : ''}>Save reminder</button></form></section>`;
   }
   function transcriptRecoveryUI() {
     if (!transcription?.conflict) return '';
@@ -358,18 +369,147 @@ export function createAccountRecords({ root, request, assetURL, readLocalOrigina
     const audioSources=[...new Map((result.record.assets||[]).filter(asset=>asset.mime_type?.startsWith('audio/')||capabilities.voice_jobs===true&&asset.mime_type?.startsWith('video/')).map(asset=>[asset.id,asset])).values()],audio=audioSources[0];
     const canRequestTranscript = transcribable(result.record) || !!transcription && !transcription.conflict;
     const transcriptionButtons = selected && audio ? transcriptActions(audioSources, canRequestTranscript) : '';
-    return `<h2>Original and versions</h2><label>Saved version<select aria-label="Saved version">${versions.includes(selectedVersion) ? '' : `<option value="${esc(selectedVersion)}" selected disabled>Version ${esc(selectedVersion)}${readingVersion ? '' : ' · unavailable'}</option>`}${versions.map(version => `<option value="${version}" ${version === selectedVersion ? 'selected' : ''}>Version ${version}${version === result.record.version ? ' · latest' : ''}</option>`).join('')}</select></label>${result.history?.before ? '<button type="button" data-more-versions>More versions</button>' : ''}${selected ? `<p class="ar-meta">${esc(selected.captured_at)} · Version ${selected.version}${selected.version !== result.record.version ? ` · Latest is version ${result.record.version}` : ''}</p>${metadata.text_restoration?.to_version === selected.version ? `<p class="ar-meta">Text restored from version ${esc(metadata.text_restoration.from_version)}.</p>` : ''}${noteEditSourceUI(selected)}<h3>${derived ? 'Derived transcript' : 'Original text'}</h3><pre class="ar-original" data-record-text>${originalMarkup(selected.text || '', args.highlightQuote && args.source?.version === selected.version ? args.source : null)}</pre>${metadata.transcript?.text && !derived ? `<section aria-label="Derived transcript"><h3>Derived transcript</h3><pre data-derived-transcript>${esc(metadata.transcript.text)}</pre><p class="ar-meta">Derived from original audio. The saved original text and audio remain unchanged.</p></section>` : derived ? '<p class="ar-meta">Derived from original audio. Original audio and earlier saved versions remain available.</p>' : ''}${sentenceTimingUI(selected)}<div class="ar-actions"><button type="button" data-copy>${derived ? 'Copy transcript text' : 'Copy original text'}</button><button type="button" data-share ${sharing?.shareNote ? '' : 'disabled'}>Share note</button><button type="button" data-reference>Reference in conversation</button>${selected.version === result.record.version ? '<button type="button" data-edit>Edit as new version</button>' : canRestoreText() ? '<button type="button" data-review-restoration>Review text restoration</button>' : ''}</div><p class="ar-meta">Reference attaches this exact version to an unsent draft.</p>${(selected.tags || []).length ? `<nav class="ar-tags" aria-label="Record tags">${selected.tags.map(tag => {const path=recordTagPath(tag);return path?`<button type="button" data-tag="${esc(path)}">${esc(tag)}</button>`:`<span class="ar-meta">${esc(tag)}</span>`;}).join('')}</nav>` : ''}${(selected.assets || []).length ? `<section aria-label="Original attachments"><h3>Original attachments</h3>${selected.assets.map((asset, index) => `<div class="ar-asset"><span>${esc(asset.filename || 'Original file')} · ${esc(asset.mime_type || 'file')}</span><button type="button" data-inspect-asset="${index}">Inspect ${esc(asset.filename || 'original file')}</button><button type="button" data-download-asset="${index}">Download original</button></div>`).join('')}</section>` : ''}${audio ? `<section><p>Transcription sends the saved original audio to the configured speech provider and creates a new text version.</p>${transcriptionButtons}${canRequestTranscript ? '' : '<p>The written original is retained. Transcription cannot replace its caption.</p>'}</section>` : ''}<p role="status">${esc(transcriptionStatus())}</p>${transcriptRecoveryUI()}<details><summary>Source metadata</summary><pre>${esc(JSON.stringify(metadata, null, 2))}</pre></details>${metadata.original_html ? `<details><summary>Imported original HTML</summary><pre data-original-html>${esc(metadata.original_html)}</pre></details>` : ''}` : readingVersion ? `<p role="status">Loading version ${esc(selectedVersion)}…</p>` : `<p role="alert">Version ${esc(selectedVersion)} is unavailable.</p>`}${editUI()}${latest ? `<section class="ar-conflict" role="region" aria-label="Record conflict"><h3>This original changed on another device</h3><div class="ar-comparison"><div><h4>Your draft</h4><pre>${esc(edit.text)}</pre></div><div><h4>Latest saved version ${latest.version}</h4><pre>${esc(latest.text)}</pre></div></div><button type="button" data-use-latest>Use latest</button><button type="button" data-keep-draft>Keep my draft</button><p>Keeping your draft updates its comparison base. Save explicitly to create a new version.</p></section>` : ''}${reminderUI()}`;
+    return `<h2>Original and versions</h2><label>Saved version<select aria-label="Saved version">${versions.includes(selectedVersion) ? '' : `<option value="${esc(selectedVersion)}" selected disabled>Version ${esc(selectedVersion)}${readingVersion ? '' : ' · unavailable'}</option>`}${versions.map(version => `<option value="${version}" ${version === selectedVersion ? 'selected' : ''}>Version ${version}${version === result.record.version ? ' · latest' : ''}</option>`).join('')}</select></label>${result.history?.before ? '<button type="button" data-more-versions>More versions</button>' : ''}${selected ? `<p class="ar-meta">${esc(selected.captured_at)} · Version ${selected.version}${selected.version !== result.record.version ? ` · Latest is version ${result.record.version}` : ''}</p>${metadata.text_restoration?.to_version === selected.version ? `<p class="ar-meta">Text restored from version ${esc(metadata.text_restoration.from_version)}.</p>` : ''}${noteEditSourceUI(selected)}<h3>${derived ? 'Derived transcript' : 'Original text'}</h3><pre class="ar-original" data-record-text>${originalMarkup(selected.text || '', args.highlightQuote && args.source?.version === selected.version ? args.source : null)}</pre>${metadata.transcript?.text && !derived ? `<section aria-label="Derived transcript"><h3>Derived transcript</h3><pre data-derived-transcript>${esc(metadata.transcript.text)}</pre><p class="ar-meta">Derived from original audio. The saved original text and audio remain unchanged.</p></section>` : derived ? '<p class="ar-meta">Derived from original audio. Original audio and earlier saved versions remain available.</p>' : ''}${sentenceTimingUI(selected)}<div class="ar-actions"><button type="button" data-copy>${derived ? 'Copy transcript text' : 'Copy original text'}</button><button type="button" data-share ${sharing?.shareNote ? '' : 'disabled'}>Share note</button><button type="button" data-reference>Reference in conversation</button>${selected.version === result.record.version ? '<button type="button" data-edit>Edit as new version</button>' : canRestoreText() ? '<button type="button" data-review-restoration>Review text restoration</button>' : ''}</div><p class="ar-meta">Reference attaches this exact version to an unsent draft.</p>${(selected.tags || []).length ? `<nav class="ar-tags" aria-label="Record tags">${selected.tags.map(tag => {const path=recordTagPath(tag);return path?`<button type="button" data-tag="${esc(path)}">${esc(tag)}</button>`:`<span class="ar-meta">${esc(tag)}</span>`;}).join('')}</nav>` : ''}${(selected.assets || []).length ? `<section aria-label="Original attachments"><h3>Original attachments</h3>${selected.assets.map((asset, index) => `<div class="ar-asset"><span>${esc(asset.filename || 'Original file')} · ${esc(asset.mime_type || 'file')}</span><button type="button" data-inspect-asset="${index}">Inspect ${esc(asset.filename || 'original file')}</button><button type="button" data-download-asset="${index}">Download original</button></div>`).join('')}</section>` : ''}${audio ? `<section><p>Transcription sends the saved original audio to the configured speech provider and creates a new text version.</p>${transcriptionButtons}${canRequestTranscript ? '' : '<p>The written original is retained. Transcription cannot replace its caption.</p>'}</section>` : ''}<p role="status">${esc(transcriptionStatus())}</p>${transcriptRecoveryUI()}${args.noteInfo?'':`<details><summary>Source metadata</summary><pre>${esc(JSON.stringify(metadata, null, 2))}</pre></details>${metadata.original_html ? `<details><summary>Imported original HTML</summary><pre data-original-html>${esc(metadata.original_html)}</pre></details>` : ''}`}` : readingVersion ? `<p role="status">Loading version ${esc(selectedVersion)}…</p>` : `<p role="alert">Version ${esc(selectedVersion)} is unavailable.</p>`}${editUI()}${latest ? `<section class="ar-conflict" role="region" aria-label="Record conflict"><h3>This original changed on another device</h3><div class="ar-comparison"><div><h4>Your draft</h4><pre>${esc(edit.text)}</pre></div><div><h4>Latest saved version ${latest.version}</h4><pre>${esc(latest.text)}</pre></div></div><button type="button" data-use-latest>Use latest</button><button type="button" data-keep-draft>Keep my draft</button><p>Keeping your draft updates its comparison base. Save explicitly to create a new version.</p></section>` : ''}${reminderUI()}`;
   }
   function tagUI() {
     return `<h2>${esc(args.tag || 'Tags')}</h2><nav class="ar-tags" aria-label="Tag catalog">${catalog.map(tag => `<button type="button" data-tag="${esc(tag.path)}" ${tag.path === args.tag ? 'aria-current="page"' : ''}>${esc(tag.path)} (${tag.count})</button>`).join('')}</nav>${args.tag ? `<p>Includes this tag and its descendants.</p><form data-tag-search><label>Search this tag<input type="search" aria-label="Search this tag" value="${esc(args.query || '')}" maxlength="500"></label><button type="submit">Search</button></form><p>${total} records in this search</p><div class="ar-tag-records">${records.map((record, index) => `<article><p class="ar-meta">${esc(record.captured_at)}</p><pre>${esc(record.text)}</pre><button type="button" data-open-record="${index}">Inspect version ${record.version}</button></article>`).join('')}</div>${cursor ? '<button type="button" data-more>More records</button>' : ''}` : '<p>Choose a tag to read its records.</p>'}`;
   }
+  function decorateNote(){
+    const header=root.querySelector('.ar-header');
+    if(args.quickReminder||args.noteInfo)header?.remove();
+    if(args.noteInfo)root.querySelector('h2')?.remove();
+    if(!result||!selected)return;
+    if(args.quickReminder){
+      const preview=document.createElement('blockquote');
+      preview.textContent=selected.text?.slice(0,220)||'Attachment';
+      const section=root.querySelector('.ar-reminders');
+      section.prepend(preview);
+      section.querySelector('h3')?.remove();
+      section.querySelector('form p')?.remove();
+      return;
+    }
+    if(!args.noteInfo)return;
+    const picker=root.querySelector('[aria-label="Saved version"]');
+    const latestVersion=selected.version===result.record.version;
+    if(picker?.options.length===1&&!result.history?.before&&latestVersion)picker.closest('label').hidden=true;
+    if(latestVersion)root.querySelector('.ar-meta')?.remove();
+    const original=root.querySelector('[data-record-text]');
+    if(!original)return;
+    if(!hasDerivedBody(selected)){
+      original.previousElementSibling?.remove();
+      if(desktopMarkdown&&!args.highlightQuote&&!selected.meta?.transcript){
+        const body=document.createElement('div');
+        body.className='ar-original note-markdown';
+        body.dataset.recordText='';
+        body.innerHTML=desktopMarkdown(selected.text||'',{tags:selected.tags||[]});
+        for(const tag of body.querySelectorAll('[data-record-tag]'))tag.dataset.tag=tag.dataset.recordTag;
+        original.replaceWith(body);
+        const tags=root.querySelector('.ar-tags');
+        const inline=new Set([...body.querySelectorAll('[data-tag]')].map(tag=>tag.dataset.tag));
+        if(tags){
+          for(const tag of tags.querySelectorAll('[data-tag]'))if(inline.has(tag.dataset.tag))tag.remove();
+          if(tags.children.length)body.after(tags);else tags.remove();
+        }
+      }
+    }
+    const format=value=>value&&Number.isFinite(Date.parse(value))?new Date(value).toLocaleString(undefined,{dateStyle:'medium',timeStyle:'short'}):'';
+    const created=format(selected.captured_at||selected.createdAt||selected.created_at);
+    const updated=format(selected.updated_at||selected.updatedAt);
+    const rows=[['Captured',created],['Updated',updated!==created?updated:''],['Source',typeof selected.meta?.source==='string'?selected.meta.source:'']];
+    for(const reminder of reminders)if(reminder.source?.record_id===selected.id&&reminder.source.version===selected.version)
+      rows.push([reminder.state==='due'?'Reminder due':'Reminder',format(reminder.at)]);
+    const facts=document.createElement('dl');facts.className='note-facts';
+    for(const [name,value] of rows)if(value){
+      const term=document.createElement('dt'),description=document.createElement('dd');
+      term.textContent=name;description.textContent=value;facts.append(term,description);
+    }
+    const actions=root.querySelector('.ar-actions');
+    if(!actions)return;
+    const tools=document.createElement('div');tools.className='note-tools';
+    const length=document.createElement('span');
+    const count=Array.from(selected.text||'').length;
+    length.textContent=count.toLocaleString()+(count===1?' character':' characters');
+    tools.append(length);
+    const tool=(button,label,symbol)=>{
+      button.type='button';button.title=label;button.setAttribute('aria-label',label);
+      button.innerHTML=icon(symbol,16);tools.append(button);
+    };
+    tool(actions.querySelector('[data-reference]'),'Add to chat draft','conversation');
+    actions.nextElementSibling?.remove();
+    if(latestVersion)actions.remove();
+    let place;
+    if(onNoteAction){
+      const action=(kind,payload)=>{
+        const button=document.createElement('button');button.type='button';
+        button.onclick=()=>{if(valid())Promise.resolve(onNoteAction(kind,clone(payload),button)).catch(error=>{if(valid())status(error.message);});};
+        return button;
+      };
+      tool(action('followup',source(selected)),'Add a follow-up','annotation');
+      if(latestVersion&&selected.library_organization?.entry_count&&capabilities.shared_library)
+        tool(action('library',selected),'View in Library','book');
+      if(latestVersion&&capabilities.note_places&&!selected.pendingEdit){
+        place=document.createElement('div');place.className='note-place';
+        const button=action('place',selected);
+        button.innerHTML=icon('location',15)+'Edit places';
+        place.append(button);
+
+      }
+    }
+    root.querySelector('[data-status]').before(tools,facts);
+    if(place)facts.after(place);
+    if(latestVersion&&capabilities.shared_library&&!selected.pendingEdit)showAccess(place||facts,selected);
+  }
+
+  function showAccess(after,note){
+    const row=document.createElement('div');row.className='note-access';after.after(row);
+    const token=revision, current=()=>valid(token)&&row.isConnected&&selected===note;
+    const button=document.createElement('button');button.type='button';
+    button.innerHTML=icon('shield',15)+'Agent access';
+    const state=document.createElement('span');row.append(button,state);
+    const excluded=()=>{state.textContent='Excluded';button.disabled=true;};
+    if(note.library_organization?.excluded){excluded();return;}
+    let proposal;
+    const key=crypto.randomUUID(), confirmKey=crypto.randomUUID();
+    button.onclick=async()=>{
+      if(!current()||button.disabled)return;
+      button.disabled=true;
+      try{
+        const data=await call('/library/records/'+encodeURIComponent(note.id)+'/organization',{},token);
+        if(!current())return;
+        if(data.record_id!==note.id||data.version!==note.version||!data.organization)throw new Error('Reopen the latest note to review access.');
+        if(data.organization.excluded){excluded();return;}
+        const review=document.createElement('div');review.className='note-access-review';
+        review.innerHTML='<p>Exclude this note from Agent use? The original stays in Notes.</p><button type="button">Cancel</button><button type="button">Exclude note</button>';
+        const [cancel,confirm]=review.querySelectorAll('button');
+        row.append(review);cancel.focus();
+        cancel.onclick=()=>{review.remove();button.disabled=false;button.focus();};
+        confirm.onclick=async()=>{
+          if(!current()||!review.isConnected)return;
+          cancel.disabled=confirm.disabled=true;
+          try{
+            const body={operation:'exclude_source',target_id:note.id,expected_revision:note.version};
+            proposal??=await call('/library/changes',{method:'POST',body,idempotencyKey:key},token);
+            if(!current())return;
+            if(!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(proposal.id)||proposal.status!=='pending'||proposal.operation!==body.operation||proposal.target_id!==note.id||proposal.expected_revision!==note.version)
+              throw new Error('Reopen the latest note to verify this change.');
+            const saved=await call('/library/changes/'+proposal.id+'/confirm',{method:'POST',body:{},idempotencyKey:confirmKey},token);
+            if(!current())return;
+            if(saved.id!==proposal.id||saved.status!=='applied')throw new Error('The change could not be confirmed.');
+            review.remove();excluded();status('');
+            note.library_organization={...data.organization,excluded:true};onChanged(note);
+          }catch(error){if(current()){status(error.message);cancel.disabled=confirm.disabled=false;}}
+        };
+      }catch(error){if(current()){button.disabled=false;status(error.message);}}
+    };
+  }
   function render() {
     if (!valid()) return;
     root.classList.add('account-records'); root.hidden = false;
-    root.innerHTML = `<header class="ar-header"><span>Saved originals</span><button type="button" data-close>Close</button></header>${mode === 'tags' ? tagUI() : result ? inspectorUI() : message ? '<p>The original could not be opened.</p>' : '<p>Loading original…</p>'}<p data-status role="status">${esc(message)}</p>`;
+    root.innerHTML = `<header class="ar-header"><span>Saved originals</span><button type="button" data-close>Close</button></header>${mode === 'tags' ? tagUI() : result ? (args.quickReminder?reminderUI():inspectorUI()) : message ? '<p>The original could not be opened.</p>' : '<p>Loading original…</p>'}<p data-status role="status">${esc(message)}</p>`;
+    decorateNote();
     root.setAttribute('aria-busy', String(busy));
     root.querySelectorAll('button,input,textarea,select').forEach(control => { if (busy && !control.hasAttribute('data-close')) control.disabled = true; });
-    if (selected) bindSentenceTimings();
+    if (selected&&!args.quickReminder) bindSentenceTimings();
     bind('[data-close]', 'click', () => { revision++; releaseMedia(); if(onClose)onClose();else root.hidden = true; if(!reminderManager)armReminders(); });
     bind('[aria-label="Saved version"]', 'change', (_, node, token) => changeVersion(Number(node.value), token));
     bind('[data-more-versions]', 'click', () => act(loadOlderVersions));
@@ -427,7 +567,15 @@ export function createAccountRecords({ root, request, assetURL, readLocalOrigina
     bind('[data-tag-search]', 'submit', event => { event.preventDefault(); args.query = event.target.querySelector('input').value; return loadTags(false); });
     bind('[data-more]', 'click', () => loadTags(true));
     bind('[data-open-record]', 'click', (_, node) => open({ record: records[Number(node.dataset.openRecord)] }));
-    bind('[data-reminder] input', 'input', (_, node) => { reminderDate = node.value; });
+    bind('[data-quick-time]', 'click', (_,node)=>{
+      reminderDate=node.dataset.quickTime;
+      root.querySelector('[data-reminder] input').value=reminderDate;
+      root.querySelectorAll('[data-quick-time]').forEach(b=>b.setAttribute('aria-pressed',String(b===node)));
+    });
+    bind('[data-reminder] input', 'input', (_, node) => {
+      reminderDate = node.value;
+      root.querySelectorAll('[data-quick-time]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.quickTime===reminderDate)));
+    });
     bind('[data-reminder]', 'submit', event => { event.preventDefault(); reminderDate = event.target.querySelector('input').value; return act(saveReminder); });
     bind('[data-reminder-change]', 'click', (_, node, token) => act(async () => {
       const item = reminders.find(value => value.id === node.dataset.reminderChange);

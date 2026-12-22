@@ -1,3 +1,5 @@
+import {localMatches} from './tool-exposure.mjs';
+import {helpAvailable,normalizeHelpLinks} from './product-help.mjs';
 import {viewTools,viewGuide,presentAnswer,finishAnswer} from './answer-view.mjs';
 import {scheduleBroker,scheduleInstructions} from './dsh-schedule.mjs';
 import {reflectionGuide,reviewGuide} from './proactive-guide.mjs';
@@ -75,6 +77,7 @@ function publicRun(row) {
   return { ...(input.steered_from?.length?{steering_revision:input.steered_from.length}:{}),
     ...(input.commentary?.length && !['cancelled','failed'].includes(row.status) ? {commentary:input.commentary} : {}),
     ...(input.card_reflection?{card_reflection:input.card_reflection}:{}),
+    ...(input.note_import_guide && row.status==='complete'?{note_import_guide:true}:{}),
     ...(input.task_trigger?{task_trigger:input.task_trigger,delivery:input.delivery}:{}), ...(input.activity?{activity:input.activity.events}:{}), ...(input.goal?{goal:goalView(input.goal,row.status)}:{}), ...(reviews?.length&&row.status==='complete'?{connection_reviews:[...new Set(reviews)]}:{}),trigger_message_id:input.message_id??null,retry_of:input.retry_of??null,can_retry:canRetryConversation(row,input), ...(input.harness?{harness:input.harness}:{}), grounding:input.note_grounding_receipt || null,...(input.context_mode?{context_mode:input.context_mode}:{}),...(input.scoped_analysis?{analysis_coverage:input.scoped_analysis.coverage}:input.research?{analysis_coverage:scanCoverage(input.research)}:{}),agent_name:input.agent_name||null,...(input.context_requires_space?{context_requires_space:true}:{}),...(workspace_manifest?{workspace_manifest}:{}),context_revision:admittedRunContextRevision(input)??null,memory_space_version:input.memory_space_version??null,history_sources:row.status==='complete'?(input.history_sources||[]):[],conversation_sources:input.conversation_sources||[],memory_manifest:input.memory_manifest||[],memory_sources:input.memory_sources || [], agent_id:input.agent_id||'tormie',space_version:input.space_version ?? null, id: row.id, conversation_id: row.conversation_id, kind: row.kind, status: row.status, attempt: row.attempt, error: row.error ? JSON.parse(row.error) : null, message_id: row.message_id, partial_text: row.partial_text || '', ...researchProgress(input),tool_requests: publicToolRequests(input), metrics: {...JSON.parse(row.metrics),...(input.remote_chat && input.history_retained!==undefined ? {
       retained_turns:input.history_retained,history_compacted:!!input.history_compacted,history_omitted:input.history_omitted||0
     }:{})}, created_at: row.created_at, updated_at: row.updated_at };
@@ -140,7 +143,7 @@ export class RunService {
 
   // This method intentionally does not open a transaction. The HTTP caller
   // inserts the durable user message and this run in one store.receipt.
-  insert(user, { kind, dshClient, chatSequence, card_reflection, conversation_id, message_id, context_mode, writing_draft, accept_while_replying = false, reply_to_message_id, reply_space_id, reference_day, note_create_review = false, history_sources_authorized = true, history_space_authorized = true, sources = [], record_id, retry_run_id, include_transcript = false, analyze_images = false, analyze_card_images = false, image_tools = false, note_research = false, note_research_session = false, note_research_scope, calendar_note_search, note_edit_target, allow_reaction = false, include_space = false, include_workspace = false, include_onboarding = false, task_id, task_title, task_prompt, task_version, proactive, task_trigger, task_space, task_watch_id, task_automatic = false, task_workspace_proposals = null, agent_id = 'tormie', agentroom_connector = null, space_sources_authorized = false, tools_authorized = false, terminal_read_tools = false, builtin_tools_only = false, tool_session_hash = null, tool_origin = null } = {}) {
+  insert(user, { kind, dshClient, chatSequence, card_reflection, conversation_id, message_id, context_mode, writing_draft, accept_while_replying = false, reply_to_message_id, reply_space_id, reference_day, note_edit_review = false, note_create_review = false, history_sources_authorized = true, history_space_authorized = true, sources = [], record_id, retry_run_id, include_transcript = false, analyze_images = false, analyze_card_images = false, image_tools = false, note_research = false, note_research_session = false, note_research_scope, calendar_note_search, note_edit_target, allow_reaction = false, include_space = false, include_workspace = false, include_onboarding = false, task_id, task_title, task_prompt, task_version, proactive, task_trigger, task_space, task_watch_id, task_automatic = false, task_workspace_proposals = null, agent_id = 'tormie', agentroom_connector = null, space_sources_authorized = false, tools_authorized = false, terminal_read_tools = false, builtin_tools_only = false, tool_session_hash = null, tool_origin = null } = {}) {
     if (!['conversation', 'feedback', 'scheduled', 'delegation'].includes(kind)) fail(400, 'invalid_run_kind', 'Unknown AI request kind.');
     if (!Array.isArray(sources)) fail(400, 'invalid_sources', 'Use a bounded list of source references.');
     const messageOnly=context_mode==='message_only';
@@ -152,6 +155,7 @@ export class RunService {
     let responder=this.agents.resolve(user,agent_id);
     if(responder.location==='mac')fail(400,'remote_conversation_required','Send a direct message to this Mac Agent while it is online.');
     let input; let conversation;
+    const automaticCard=kind==='scheduled' && proactive?.retrieval && proactive.catalog==='card';
     if (kind === 'scheduled' || kind === 'delegation') {
       validateID(task_id);
       if (typeof task_prompt !== 'string' || !task_prompt.trim() || Buffer.byteLength(task_prompt) > 8000) fail(400, 'invalid_task', 'Use a bounded task prompt.');
@@ -167,6 +171,17 @@ export class RunService {
       if(kind==='scheduled' && task_trigger)input.task_trigger=task_trigger;
       if(kind==='scheduled' && task_trigger==='space.monthly')input.task_space=task_space;
       if(proactive)input.proactive=proactive;
+      if(proactive?.retrieval && this.cardTools){
+        input.card_tool_grant=this.cardTools.snapshot(user,agent_id);
+        input.builtin_tools_only=!automaticCard;
+        if(automaticCard){
+          input.conversation_tool_grant=this.conversationTools.snapshot(user,agent_id);
+          input.note_create_review=true;
+          include_workspace=true;
+          space_sources_authorized=true;
+        }
+        input.tools_authorized=true;
+      }
       if(kind==='scheduled' && task_watch_id)input.task_watch_id=validateID(task_watch_id);
     } else if (kind === 'feedback') {
       const { record } = this.store.getRecord(user, record_id);
@@ -211,6 +226,8 @@ export class RunService {
       if (analyze_card_images === true) input.analyze_card_images = true;
       if (reference_day) input.reference_day = reference_day;
       if (note_create_review) input.note_create_review = true;
+      if (note_edit_review && tools_authorized && tool_session_hash && !terminal_read_tools && !messageOnly &&
+          !card_reflection && !note_research && agent_id==='tormie') input.note_edit_review=true;
     }
     if(note_research_session)this.assertResearchIdle(user,conversation.id);
     if(kind==='conversation' && !accept_while_replying)this.agents.assertConversationIdle?.(user,conversation.id);
@@ -253,6 +270,8 @@ export class RunService {
     if (kind === 'conversation' && note_research) {
       input.note_research = true;
       if (note_research_session) input.note_research_session = true;
+      if(tools_authorized && tool_session_hash && !terminal_read_tools && !note_edit_target && !calendar_note_search)
+        input.interactive_search=true;
       if (note_research_scope) input.note_research_scope = note_research_scope;
       if (calendar_note_search) input.calendar_note_search = calendar_note_search;
     }
@@ -271,7 +290,7 @@ export class RunService {
     }
     input.collect_evidence=!messageOnly&&kind==='conversation'&&this.agents.isSharedConversation?.(user,conversation.id)===true;
     input.note_grounding = !messageOnly && kind==='conversation' && note_research===true;
-    if (!messageOnly && kind==='conversation' && tools_authorized && !terminal_read_tools && !builtin_tools_only && !note_research && !note_research_scope && !note_research_session && !note_edit_target) {
+    if (automaticCard || (!messageOnly && kind==='conversation' && tools_authorized && !terminal_read_tools && !builtin_tools_only && (input.interactive_search || !note_research && !note_research_scope && !note_research_session) && !note_edit_target)) {
       const grant=this.library?.pages?.grant(user,agent_id);
       if(grant&&grant.mode!=='off')Object.assign(input,{page_access:grant.mode,page_generation:grant.generation});
       const collectionMode=agent_id==='tormie'?this.library?.collections?.settings(user).mode:null;
@@ -286,7 +305,8 @@ export class RunService {
       const progress=this.onboarding?.snapshot(user);
       if(progress)input.onboarding_context=progress;
     }
-    const state=proactive ? {revision:1,anchor:null,sources:[],excluded_sources:[],excluded_conversations:[]} :
+    const state=proactive ? {revision:1,anchor:null,sources:[],excluded_conversations:[],
+      excluded_sources:[],...(proactive.retrieval?this.store.proactive.exclusions(user,input.sources[0]):{})} :
       this.agents.contexts.state(user,conversation.id);
     if (messageOnly && (state.anchor || state.sources.length))
       fail(400,'invalid_message_only_context','Send plain text to Tormie in Main to use only this message.');
@@ -335,9 +355,9 @@ export class RunService {
         purpose: kind === 'conversation' && note_research ? 'research' : input.conversation_mode,
         at: date, journal: kind === 'conversation' && include_onboarding
       });
-      if(kind==='conversation'&&include_onboarding&&tools_authorized&&!terminal_read_tools)
+      if(automaticCard || kind==='conversation'&&(include_onboarding || input.interactive_search)&&tools_authorized&&!terminal_read_tools)
         input.workspace_tools_authorized=true;
-      if(['feedback','scheduled','delegation'].includes(kind))input.workspace_source_ceiling=this.references(input.sources);
+      if(!automaticCard && ['feedback','scheduled','delegation'].includes(kind))input.workspace_source_ceiling=this.references(input.sources);
       if(kind==='scheduled'&&task_workspace_proposals){
         const target=this.workspace.current(user,task_workspace_proposals,{paths:[],metadataOnly:true});
         if(target)Object.assign(input,{workspace_tools_authorized:true,workspace_proposal_only:true,
@@ -494,6 +514,7 @@ export class RunService {
       const reads=input.tool_state?.requests||[];
       if(!(previous.status==='failed' && reads.length && reads.every(req=>req.status==='complete' && recoverableNoteRead(req)))){
         delete input.tool_state;
+        delete input.card_edit_draft;
         delete input.workspace_tool_reads;
       }else{
         const tools=new RunTools(this,previous,input);
@@ -626,8 +647,11 @@ export class RunService {
     if(revision!==expected)throw failure('context_revision_conflict','The conversation context changed. Review it and send again.');
   }
   deferMemory(input) {
-    return !input.note_research_scope && this.config.ai.tool_namespaces===true && input.tools_authorized===true &&
-      input.space_sources_authorized===true && Number.isInteger(input.space_version) &&
+    // The legacy namespace switch controls the compatibility entry point.
+    // An interactive owner can always discover Memory via search_tools.
+    const interactive=input.tool_session_hash && !input.terminal_read_tools && !input.note_edit_target && !input.proactive;
+    return (!input.note_research_scope || input.interactive_search) && (interactive || input.proactive?.catalog==='card' || this.config.ai.tool_namespaces===true) &&
+      input.tools_authorized===true && input.space_sources_authorized===true && Number.isInteger(input.space_version) &&
       input.capability_manifest?.mode!=='none';
   }
   chatRoute(input) {
@@ -988,15 +1012,18 @@ export class RunService {
       target_role:message.role,target_excerpt:excerpt(message.text)})));
     const budget=Math.min(this.inputBudget(input),row.kind==='feedback'?8000:Infinity)-reservedInput;
     const workspaceBudget = Math.min(6000, Math.max(0, Math.floor(budget * (row.kind === 'feedback' ? 0.16 : 0.18))));
-    const workspace = this.invocationWorkspace(row.user_id, input, workspaceBudget);
+    // Search may discover the workspace without preloading its private
+    // files, Main history, profile or memory into the search evidence.
+    const scoped=!!(input.note_research_session || input.note_research_scope);
+    const workspace = scoped || input.proactive ? null : this.invocationWorkspace(row.user_id, input, workspaceBudget);
     if(workspace?.identity?.name)input.agent_name=workspace.identity.name;
-    const agentSpace = row.kind==='feedback'||input.note_research_session?null:this.agents.context(row.user_id,input);
+    const agentSpace = row.kind==='feedback'||scoped?null:this.agents.context(row.user_id,input);
     const spaceSkills=input.execution_engine==='dsh' && agentSpace ? agentSpace.skills : [];
     if(spaceSkills?.length)agentSpace.skills=[];
     const workspaceMemory=workspace&&agentSpace?agentSpace.memory.filter(item=>workspace.manifest.memory_ids?.includes(item.id)):[];
     if(agentSpace) {
       if(input.proactive)agentSpace.prompt='';
-      agentSpace.memory=workspace||input.note_research_scope||this.deferMemory(input)?[]:agentSpace.memory.filter(item=>contextAllows(input,item.sources));
+      agentSpace.memory=workspace||input.proactive||input.note_research_scope||this.deferMemory(input)?[]:agentSpace.memory.filter(item=>contextAllows(input,item.sources));
       if (workspace) {
         agentSpace.soul = '';
         agentSpace.prompt = '';
@@ -1020,7 +1047,9 @@ export class RunService {
       scopedResearch:!agentSearch(input) && !!input.note_research_session && !!input.note_research_scope,
       researchSkill:input.research_skill,
       verbatimNoteSearch:!!input.note_research_scope && history.at(-1)?.text===input.note_research_scope.q,
-      publicNotesFallback:!input.note_research_scope || input.scoped_notes_empty===true, noteEditTarget:input.note_edit_target, knowledgeTools:input.card_tool_grant?.enabled === true || this.library?.settings(row.user_id).agent_read_enabled === true, toolsAvailable: !scopedAnalysis && input.tools_authorized === true && row.kind === 'conversation' && !!this.connections, toolDiscovery, searchEvidence:scopedAnalysis, referenceDay, referenceDayRequested:!!input.reference_day });
+      publicNotesFallback:!input.note_research_scope || input.scoped_notes_empty===true, noteEditTarget:input.note_edit_target, knowledgeTools:input.card_tool_grant?.enabled === true || this.library?.settings(row.user_id).agent_read_enabled === true, toolsAvailable: (!scopedAnalysis || input.interactive_search && !input.exhaustive_notes) && input.tools_authorized === true && (input.proactive?.retrieval || row.kind === 'conversation' && !!this.connections), toolDiscovery, searchEvidence:scopedAnalysis, referenceDay, referenceDayRequested:!!input.reference_day });
+    if(helpAvailable(row,input) && localMatches('tormie_help',null,history.find(m=>m.id===input.message_id)?.text?.toLowerCase()??''))
+      compiled.messages[0].content+='\nFor Tormie availability, features or usage, consult tormie_help (discover by name if needed) and cite its dated source. For platform counts, lead with availability.public_entry_count and public_entry_points. Label invitations, private previews and companions separately. For current access use capabilities and distinguish grants from public facts. Never infer product facts from personal history. If unavailable, state the gap.';
     if(!input.page_access && !preview && input.tools_authorized && input.card_tool_grant?.tools?.includes('tormie_collection_save') && !input.note_research_scope)
       compiled.messages[0].content+='\nIf asked to save a document to Spaces, explain how to enable this Agent in Library → Spaces → More options → Agent access. Do not substitute a collection or a note.';
     if(input.page_access && !preview && input.capability_manifest?.mode!=='none'){
@@ -1052,7 +1081,7 @@ export class RunService {
       compiled.messages[0].content += input.note_edit_target_admitted
         ? '\nUse the complete selected original and any verified earlier decisions supplied here. Look up another note only to resolve a material evidence gap. Request short exact passages and cite the sources you inspected.'
         : '\nThis turn was explicitly sent from Notes search. Look up the question in available notes, verify exact versions for any findings and cite the sources. If no evidence is available, say so plainly.';
-      if (input.note_research_session) compiled.messages[0].content += '\nThis is a separate, read-only Notes research conversation. Use only this conversation and the Notes reading tools. Keep exact source versions inspectable.';
+      if (input.note_research_session && !input.interactive_search) compiled.messages[0].content += '\nThis is a separate, read-only Notes research conversation. Use only this conversation and the Notes reading tools. Keep exact source versions inspectable.';
       if (input.note_research_scope) compiled.messages[0].content += '\nThe Notes tools are limited to the keyword, tag, and capture dates of the original search. List those notes to start the analysis and verify their exact versions before drawing conclusions.';
     }
     const admittedReactions = new Set(compiled.reaction_message_ids);
@@ -1106,6 +1135,7 @@ export class RunService {
     mergeCapabilityEvidence(input,{sources:dependencies.flatMap(d=>d.capability_evidence?.sources||[])});
   }
   progress(row, input, text, metrics, authorize, publish=false) {
+    text=normalizeHelpLinks(text,input);
     const snapshot=this.store.transaction(() => {
       if (!this.current(row)) return;
       if(authorize)authorize();
@@ -1130,6 +1160,12 @@ export class RunService {
     const reactionTrace = input.reaction_action && this.tracing?.inline?.(row, 'reaction');
     const committed = this.store.transaction(() => {
       if (!this.current(row)) return;
+      // Only a completed conversation may expose a draft for owner review.
+      if(input.card_edit_draft){
+        input.note_edit_target=input.card_edit_draft.target;
+        input.note_edit_target_admitted=true;
+        input.note_grounding=true;
+      }
       const originalText=text;
       let sources = this.sources(row, input);
       let destination = row.conversation_id;
@@ -1143,6 +1179,7 @@ export class RunService {
       if(input.context_mode==='message_only')input.note_grounding_receipt={state:'not_required',response_basis:'message_only'};
       if(row.kind==='scheduled' && input.task_trigger) {
         this.store.privacy?.requireRun(row.user_id,input);
+        if(input.proactive?.reads?.length)sources.push(...this.store.proactive.evidence(row.user_id,input));
         let decision=initiativeDecision(text,sources);
         if(input.proactive && decision)decision=this.store.proactive.deliver(row.user_id,input,decision);
         if(!decision)throw failure('invalid_task_result','The Agent returned an invalid review. Nothing was posted.');
@@ -1259,7 +1296,8 @@ export class RunService {
       const toolState = input.tool_state;
       const canPrepareScopedNotes = !!input.scoped_analysis ||
         !(toolState?.model_turns || toolState?.turns?.length || toolState?.requests?.length);
-      let toolRuntime = (input.tools_authorized === true && row.kind === 'conversation' && this.connections ||
+      let toolRuntime = (input.tools_authorized === true && (row.kind === 'conversation' && this.connections ||
+        row.kind==='scheduled' && input.proactive?.retrieval) ||
         input.workspace_proposal_only===true && row.kind==='scheduled' && this.workspace)
         ? new RunTools(this, row, input) : null;
       if (toolRuntime?.imageRead) {
@@ -1295,13 +1333,18 @@ export class RunService {
             cacheMetrics:metrics,onCacheRead:value=>{cachedInGeneration=value;}},status);
         return requestModel(options,status);
       };
-      if(input.card_reflection)await toolRuntime?.prefetchReflection(budget,controller.signal);
       await toolRuntime?.prefetchReferenceDay(budget,controller.signal);
       let context;
       if(agentSearch(input)&&!input.exhaustive_notes){
         if(!toolRuntime)fail(403,'card_tool_denied','Enable Notes tools to search.');
         await toolRuntime.prepareResearch(budget,controller.signal);
       }
+      const scopedTurn=input.interactive_search && input.note_research_scope && !agentSearch(input) && !input.exhaustive_notes;
+      // Reserve the same tool surface for a scoped answer as for an empty search.
+      // Packet membership and revalidation stay independent from discovery.
+      if(!input.exhaustive_notes && !input.calendar_note_search)toolRuntime?.prepareCatalog();
+      const dshTools=productionDsh && !input.exhaustive_notes && !input.calendar_note_search ? toolRuntime?.prepareDshTools() ?? [] : [];
+      const packetReserve=scopedTurn ? toolRuntime?.contextReserve()??0 : 0;
       if(canPrepareScopedNotes && (!agentSearch(input)||input.exhaustive_notes) && toolRuntime && input.note_research_scope && this.cardTools &&
         ['tormie_notes_list','tormie_notes_read'].every(name=>input.card_tool_grant?.enabled && input.card_tool_grant.tools.includes(name))){
         toolRuntime.authorize();
@@ -1365,14 +1408,14 @@ export class RunService {
           }
           if(!input.exhaustive_notes && !input.calendar_note_search && plan && !plan.empty){
             if(plan.message){
-              try {context=this.context(row,input,[],0,plan);}
+              try {context=this.context(row,input,[],packetReserve,plan);}
               catch(error){if(!(error instanceof Fault) || error.code!=='context_too_large')throw error;}
             }
             if(!context){
-              // Budget excerpts against the final tool-free prompt, including its framing and recent turns.
+              // Budget excerpts against the final prompt, including its tools and recent turns.
               const marker='Scoped Notes evidence packet';
               const {total,refs}=plan.selection;
-              const base=this.context(row,structuredClone(input),[],0,{message:marker,receipt:{mode:'passages',
+              const base=this.context(row,structuredClone(input),[],packetReserve,{message:marker,receipt:{mode:'passages',
                 coverage:{matched_records:total,inspected_records:refs.length,supplied_records:refs.length}}},true);
               const evidenceIndex=base.messages.findIndex(message=>message.content===marker);
               const measure=content=>{
@@ -1382,11 +1425,11 @@ export class RunService {
               };
               const analysis=await extractScopedPassages({store:this.store,user:row.user_id,plan,
                 prioritizeQuery:input.note_research_session && !base.messages.some(turn=>turn.role==='assistant'),
-                question:base.messages.at(-1).content,query:input.note_research_scope.q,budget,signal:controller.signal,measure,
+                question:base.messages.at(-1).content,query:input.note_research_scope.q,budget:budget-packetReserve,signal:controller.signal,measure,
                 authorize:()=>{if(!this.current(row))throw failure('aborted','The run was interrupted.');toolRuntime.authorize();progress();}});
-              context=this.context(row,input,[],0,analysis);
+              context=this.context(row,input,[],packetReserve,analysis);
             }
-            toolRuntime=null;
+            if(!scopedTurn)toolRuntime=null;
           }
         } catch(error) {
           if(input.exhaustive_notes || input.calendar_note_search || input.scoped_analysis || !(error instanceof Fault) || !['context_too_large','card_tool_denied'].includes(error.code))throw error;
@@ -1396,7 +1439,7 @@ export class RunService {
       }
       if(input.calendar_note_search && !context)
         fail(403,'card_tool_denied','Enable Notes search and read access for Tormie before summarizing this month.');
-      const dshTools = productionDsh ? toolRuntime?.prepareDshTools() ?? [] : null;
+
       // Keep the current message and exact selected versions while fitting older
       // history around the request's tool schemas and saved interaction turns.
       // Image blocks also occupy context even though their wire bytes are counted separately.
@@ -1418,8 +1461,13 @@ export class RunService {
         userTurn.content=[{type:'text',text:userTurn.content || 'Respond naturally to the selected photos.'},imageEvidenceLabel,...images.parts];
       }
       context.token_upper_bound += imageReserve;
+      // DSH includes reasoning in the output allowance. A guided comparison can
+      // exhaust the short default before emitting any visible text.
+      const guidedChat=productionDsh && input.onboarding_context && !input.proactive &&
+        ['main','conversation'].includes(input.conversation_mode);
+      const extendedOutput=input.task_space || input.page_access==='edit' || guidedChat;
       Object.assign(metrics, { ...(context.history_compacted?{history_compacted:true}:{}),
-        ...(context.history_omitted?{history_omitted:context.history_omitted}:{}), context_input_bytes: context.input_bytes, context_token_upper_bound: context.token_upper_bound, history_messages: context.history_messages, retained_turns: context.retained_turns, summarized_messages: context.summarized_message_ids.length, summary_reused: context.summary_reused, historical_coverage: context.historical_coverage, output_token_limit: Math.min(((input.task_space||input.page_access==='edit') && this.config.ai.page_output_tokens) || this.config.ai.output_tokens || 768, row.kind === 'feedback' ? 192 : 4096) });
+        ...(context.history_omitted?{history_omitted:context.history_omitted}:{}), context_input_bytes: context.input_bytes, context_token_upper_bound: context.token_upper_bound, history_messages: context.history_messages, retained_turns: context.retained_turns, summarized_messages: context.summarized_message_ids.length, summary_reused: context.summary_reused, historical_coverage: context.historical_coverage, output_token_limit: Math.min((extendedOutput && this.config.ai.extended_output_tokens) || this.config.ai.output_tokens || 768, row.kind === 'feedback' ? 192 : 4096) });
       if (!this.current(row)) return;
       progress();
       let text;
@@ -1474,7 +1522,8 @@ export class RunService {
         if (context.expanded_note_edit) toolRuntime?.rememberDshPrompt(context.messages);
         const stopWorker = new AbortController();
         const skills=dshSkills(toolRuntime,context.spaceSkills);
-        const interactive=!!(session && input.dsh_interactive && toolRuntime && !toolRuntime.readsOnly());
+        const interactive=!!(input.dsh_interactive && toolRuntime && !toolRuntime.readsOnly() &&
+          input.capability_manifest?.mode!=='none' && (session || input.interactive_search && !input.goal));
         const goal=input.goal;
         const activity=goal || (interactive ? input.activity??={events:[]} : null);
         if(activity && !goal)record(activity,'started');
@@ -1489,9 +1538,9 @@ export class RunService {
         }
         if(skills.some(skill=>skill.hasResources))dshTools.push(skillResourceTool);
         if(interactive)context.messages[0].content+='\nUse ask_user_question only for missing information. An answer or skip never approves an action. Never ask for credentials. If no answer arrives, state what remains unknown.';
-        const scheduleClient=interactive || (session && input.schedule_cards && toolRuntime && !toolRuntime.readsOnly());
-        const schedules=scheduleClient && this.tasks && input.agent_id==='tormie' && input.conversation_mode==='main' &&
-          !input.builtin_tools_only && !input.note_research && !input.terminal_read_tools && !goal &&
+        const scheduleClient=interactive || (input.schedule_cards && toolRuntime && !toolRuntime.readsOnly());
+        const schedules=scheduleClient && this.tasks && input.agent_id==='tormie' && row.kind==='conversation' &&
+          !input.builtin_tools_only && !input.terminal_read_tools && !goal &&
           input.capability_manifest?.mode!=='none' ? scheduleBroker(this.tasks,row.user_id,row.id) : null;
         if(schedules)context.messages[0].content+='\n'+scheduleInstructions;
         const profile={
@@ -1523,7 +1572,7 @@ export class RunService {
             ? this.store.db.prepare("SELECT text FROM messages WHERE user_id=? AND conversation_id=? AND id=? AND role='user' AND status='complete'")
               .get(row.user_id,row.conversation_id,input.message_id)?.text : undefined,
           compactUser:!!session && !goal && !input.note_research && !images.parts.length && route?.model==='gpt-6.2-sol',
-          skills,plans:!!session,timeZone:input.dsh_timezone || (input.workspace_selection && this.workspace?.current(row.user_id,input.agent_id,{paths:[],metadataOnly:true})?.settings?.timezone) || 'UTC',
+          skills,plans:!!session || interactive,timeZone:input.dsh_timezone || (input.workspace_selection && this.workspace?.current(row.user_id,input.agent_id,{paths:[],metadataOnly:true})?.settings?.timezone) || 'UTC',
           onTodos:todos=>{
             if(!this.current(row))return;
             this.interactions.plan(row,todos);
@@ -1624,6 +1673,7 @@ export class RunService {
                   return { type: 'image', source: { type: 'base64', media_type: match[1], data: match[2] } };
                 })];
             }
+            metrics.initial_tool_count??=body.tools?.length??0;
             const payload = encodeModelRequest(body);
             const upstream = await dispatch(payload, round, `${row.id}:${row.attempt}:dsh:${round}`, { protocol: 'anthropic', signal });
             let visible = '', lastFlush = 0;
@@ -1685,6 +1735,7 @@ export class RunService {
         if (Buffer.byteLength(text) > (row.kind === 'feedback' ? 1200 : MAX_OUTPUT_BYTES))
           throw failure('provider_output_limit', 'The reply exceeded the supported output size.');
         metrics.tool_calls = toolRuntime?.state.requests.length ?? 0;
+        if(toolRuntime)metrics.tool_activity=toolRuntime.toolActivity();
         if (toolRuntime?.usedNoteTools()) input.note_grounding = true;
       } else if (toolRuntime) {
         if (toolTurn) context.messages[0].content += reactionToolInstruction;
@@ -1701,6 +1752,7 @@ export class RunService {
             metrics.vision_images=toolRuntime.imageParts.length;
           }
           const toolContext = toolRuntime.requestContext(context,metrics);
+          metrics.initial_tool_count??=toolContext.tools?.length??0;
           if (input.reaction_action) toolContext.tool_choice = 'none';
           if (metrics.parallel_tool_corrections) toolContext.parallel_tool_calls = false;
           const requestBody = encodeModelRequest({ model: this.config.ai.model, ...toolContext, ...(compactPageTurn?{thinking:{type:'disabled'}}:{}), stream: true, stream_options: { include_usage: true }, max_tokens: metrics.output_token_limit });
@@ -1773,6 +1825,7 @@ export class RunService {
         const exactInputCost=modelInputCost(context.messages,toolTurn ? [reactionTool]:[]);
         if (exactInputCost>budget) throw failure('context_too_large','The current message and optional actions exceed the input budget. Shorten this message.');
         metrics.context_input_bytes=exactInputCost;
+        metrics.initial_tool_count??=toolTurn?1:0;
         const requestBody = encodeModelRequest({ model: this.config.ai.model, messages: context.messages, stream: true, stream_options: { include_usage: true }, max_tokens: metrics.output_token_limit,
           ...(input.task_space?{response_format:{type:'json_object'},
             ...(this.config.ai.provider==='deepseek'&&new URL(this.config.ai.base_url).origin==='https://api.deepseek.com'?{thinking:{type:'disabled'}}:{})}:{}),
@@ -1819,6 +1872,7 @@ export class RunService {
         if (!text.trim()) throw failure('provider_empty_response', 'The model returned no reply.');
         if (controller.signal.aborted || !this.current(row)) return;
       }
+      text=normalizeHelpLinks(text,input);
       Object.assign(metrics, { duration_ms: Date.now() - began, output_bytes: Buffer.byteLength(text), completed_at: now() });
       timing.phase='save';
       this.complete(row, input, text, metrics,context?.session);

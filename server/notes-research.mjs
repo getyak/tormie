@@ -1,3 +1,4 @@
+import {exactSearchText,inlineNoteSearch} from './citation-sources.mjs';
 import {readFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 import {segmentNoteQuery} from '../apps/web/note-filter-terms.mjs';
@@ -30,7 +31,8 @@ export function researchTopic(seed,skill){
   const query=seed.trim().normalize('NFKC').toLowerCase();
   if(!skill || skill.modules.includes('exact') || broadNotesQuestion(query))return;
   const terms=segmentNoteQuery(query);
-  const topic=terms.length===1?terms[0]:query;
+  if(terms.length!==1)return;
+  const topic=terms[0];
   if(topic.length<=100 && /^(?:\p{Script=Han}+|\p{Script=Latin}[\p{Script=Latin}\p{M}\d]*)$/u.test(topic))return topic;
 }
 export function observationConcept(q){
@@ -50,8 +52,8 @@ export function researchSkill(seed,question){
 }
 export function researchInstructions(skill,hasEvidence){
   const rules=hasEvidence ? 'This turn has an evidence packet. Use it directly and respect its coverage.' :
-    'Use the supplied read-only Notes tools autonomously. Inspect recorded receipts first. A first page of seed matches does not establish topic coverage. Reuse sufficient exact reads. Check truncation, missing versions and next_requests. Read exact versions with the returned arguments. Do not stop at a plan, a preview or an empty initial probe.';
-  return ['Notes research · '+skill.version,core,'Question mode. Only this research conversation and authorized Notes within the selected filters are available. The opening question is a search seed, not a required substring. No web, plugins or writes.',rules,
+    'Use the supplied read-only Notes tools autonomously. Inspect recorded receipts first. A first page of seed matches does not establish topic coverage. Use exact_text=true previews directly as full verified text. Read gaps in truncated results if needed. Check truncation, missing versions and next_requests. Read exact versions with the returned arguments. Do not stop at a plan, a preview or an empty initial probe.';
+  return ['Notes research · '+skill.version,core,'Question mode. The opening question is a search seed, not a required substring. Apply the selected filters to Notes. Other granted tools can support the request. Distinguish personal evidence from public sources and never export private terms.',rules,
     ...modules.filter(m=>skill.modules.includes(m.name)).map(m=>m.text)].join('\n');
 }
 
@@ -73,7 +75,8 @@ export function researchReceipts(receipts){
     const {tool,result}=receipt;
     if(!Array.isArray(result?.items) || !['tormie_notes_search','tormie_notes_word_links'].includes(tool))return receipt;
     const items=result.items.map(item=>{
-      if(!item.ref || !item.range_codepoints)return item;
+      // A read covering just the hit does not supersede the opening or ending.
+      if(!item.ref || !item.range_codepoints || item.opening || item.ending)return item;
       const [start,end]=item.range_codepoints;
       if(!ranges.get(key(item.ref))?.some(([a,b])=>a<=start&&end<=b))return item;
       const {ref,matched_terms,match_kind,via}=item;
@@ -99,7 +102,7 @@ export function researchProgress(input){
       if(!ref?.record_id)continue;
       const key=ref.record_id+'/'+ref.version;
       found.add(key);
-      if(reading&&item.text?.length)read.add(key);
+      if(!r.evidence_withheld && (reading&&item.text?.length || inlineNoteSearch(r.tool)&&exactSearchText(item)))read.add(key);
     }
   }
   return {research_progress:{...input.research_skill,searches,reads,failed,candidates:found.size,inspected:read.size}};
