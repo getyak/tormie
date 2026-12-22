@@ -516,17 +516,19 @@ test('Chinese dictation grows, respects scrollback, and saves once without showi
   const saved=app.store.getRecord(user.id,await card.getAttribute('data-record')).record;
   assert.equal(saved.text,speech);
   assert.equal(saved.meta.transcript.text,speech);
-  assert.ok(await card.locator('.record-body p').count()>1);
+  // The audio attachment has a separate, asynchronously updated waveform status paragraph.
+  const textParagraphs=card.locator('.record-body > p');
+  assert.ok(await textParagraphs.count()>1);
   await page.setViewportSize({width:1160,height:800});
   if(process.env.TORMIE_FFMPEG_PATH)await card.locator('[data-waveform=complete]').waitFor();
   await capture(page,'notes-paragraphs');
-  const paragraphs=await card.locator('.record-body p').allTextContents();
+  const paragraphs=await textParagraphs.allTextContents();
   const search=page.getByRole('searchbox',{name:'Search Notes'});
   const found=page.waitForResponse(res=>new URL(res.url()).searchParams.get('q')==='黑胶唱片');
   await search.fill('黑胶唱片');
   await found;
   await page.waitForFunction(()=>CSS.highlights.get('tormie-notes-search')?.size>0);
-  assert.deepEqual(await card.locator('.record-body p').allTextContents(),paragraphs);
+  assert.deepEqual(await textParagraphs.allTextContents(),paragraphs);
   await capture(page,'notes-search');
   await card.locator('[data-desktop-menu]').click();
   await page.getByRole('menuitem',{name:'Edit',exact:true}).click();

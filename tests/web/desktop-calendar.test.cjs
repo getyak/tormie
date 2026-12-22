@@ -109,8 +109,13 @@ test('Calendar is a full desktop page with month previews, scoped reading and a 
  assert.equal(await root.locator('.cal-entry img').count(),0);
  assert.ok(reads.some(r=>r.captured_from==='2026-03-08T08:00:00.000Z'&&r.captured_before==='2026-03-09T07:00:00.000Z'));
  await root.locator('[data-cal=back]').click();
+ // Let the year finish replacing local counts before WebKit scrolls the last row into view.
+ await root.locator('.cal-summary').filter({hasText:/^\d+ notes/}).waitFor();
  await root.locator('[data-cal=month-11]').click();
+ await cell('2026-12-22').locator('.cal-copy').waitFor();
  await page.setViewportSize({width:390,height:844});
+ // The CSS container can show the agenda before the resize handler collapses the sidebar.
+ await page.locator('.shell[data-sidebar-mode="drawer"]').waitFor();
  await root.locator('.cal-agenda [data-day="2026-12-22"]').waitFor();
  assert.ok(await root.evaluate(el=>el.scrollWidth<=el.clientWidth));
  await shot('narrow');
