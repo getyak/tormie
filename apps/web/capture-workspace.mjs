@@ -5,6 +5,7 @@ import { createCaptureEditor } from './writing-editor.mjs';
 import { createCaptureMedia, createLiveCaptionBridge, reviewableVoiceNote } from './capture-media.mjs';
 import { WorkspaceDrafts, workspaceIdentity, identityKey } from './workspace-drafts.mjs';
 import { WorkspaceDelivery } from './workspace-delivery.mjs';
+import { presentation } from './interface-language.mjs';
 
 let editorRuntime;
 const node = (tag, text, properties = {}) => Object.assign(document.createElement(tag), { textContent: text, ...properties });
@@ -57,35 +58,37 @@ export function createCaptureWorkspace({ root, request, getIdentity, drafts, sha
   const owns = (bound, generation = epoch) => !disposed && generation === epoch && identityKey(bound) === identityKey(currentIdentity());
   const owner = () => identity ? { key: identityKey(identity), generation: epoch } : null;
   const pinned = bound => drafts.forIdentity?.(bound) || drafts;
+  const tr = () => presentation(getIdentity()).t;
+  const localizedHeading = heading === 'New note' ? tr()('notes.new') : heading === 'Annotation' ? tr()('capture.annotation') : heading;
   const panel = node('section', '', { className: 'capture-workspace', hidden: true });
-  panel.setAttribute('aria-label', heading);
+  panel.setAttribute('aria-label', localizedHeading);
   const button = (label, action, name = label) => { const result = node('button', label, {type:'button'}); result.setAttribute('aria-label', name); result.onclick = action; return result; };
   if (!embedded) {
     const header = node('header');
-    header.append(node('h2',heading));
-    const close = button('Close', async () => { close.disabled=true;try{await prepareClose();if(onClose)await onClose();else panel.hidden=true;}catch{announce('This draft could not be kept. Keep the editor open.');}finally{close.disabled=false;} }, 'Close note editor'); header.append(close);
+    header.append(node('h2',localizedHeading));
+    const close = button(tr()('settings.close'), async () => { close.disabled=true;try{await prepareClose();if(onClose)await onClose();else panel.hidden=true;}catch{announce(tr()('capture.keepDraft'));}finally{close.disabled=false;} }, tr()('capture.closeEditor')); header.append(close);
     panel.append(header);
   }
-  const tools = node('div', '', { className: 'capture-workspace-tools' }); tools.setAttribute('aria-label','Note formatting');
+  const tools = node('div', '', { className: 'capture-workspace-tools' }); tools.setAttribute('aria-label',tr()('capture.formatting'));
   const slot = node('div');
-  const toggle = button('Markdown source', () => {
+  const toggle = button(tr()('capture.source'), () => {
     editor?.toggleSource();
     // Live display may normalize whitespace. Restore the exact authored source
     // when entering source mode without treating a view change as an edit.
     if (sourceMode && editor) { const anchor = node('div'); slot.append(anchor); editor.mount(anchor, owner(), text); }
-  }, 'Show Markdown source');
-  for (const [label, kind] of [['Bold','bold'],['Heading','heading'],['List','list'],['Task','task'],['Quote','quote'],['Code','code'],['Table','table'],['Tag','tag']]) tools.append(button(label, () => { if (!identity) return; editor.insert(kind); authored(); }));
+  }, tr()('capture.showSource'));
+  for (const [key, kind] of [['capture.bold','bold'],['capture.heading','heading'],['capture.list','list'],['capture.task','task'],['capture.quote','quote'],['capture.code','code'],['capture.table','table'],['capture.tag','tag']]) tools.append(button(tr()(key), () => { if (!identity) return; editor.insert(kind); authored(); }));
   tools.append(toggle);
   const mediaRoot = node('div'), actions = node('div','',{className:'capture-workspace-actions'});
   const live = node('div', '', { className: 'capture-live-words', tabIndex: 0, hidden: true });
   live.dataset.captureLiveWords = '';
   live.setAttribute('role', 'region');
-  live.setAttribute('aria-label', 'Live transcript');
-  const location = button('Location', addLocation, 'Add current location');
+  live.setAttribute('aria-label', tr()('capture.liveTranscript'));
+  const location = button(tr()('capture.location'), addLocation, tr()('capture.addLocation'));
   const mediaTools = node('div', '', { className: 'capture-media-tools' });
   const captionTools = node('div', '', { className: 'capture-workspace-captions' });
-  const feedback = node('input','',{type:'checkbox'}), feedbackLabel=node('label'); feedbackLabel.append(feedback,document.createTextNode(' Brief response to typed text'));
-  const save = button('Save', submit, 'Save note'); save.className='capture-workspace-save';
+  const feedback = node('input','',{type:'checkbox'}), feedbackLabel=node('label'); feedbackLabel.append(feedback,document.createTextNode(' '+tr()('capture.feedback')));
+  const save = button(tr()('capture.save'), submit, tr()('capture.saveNote')); save.className='capture-workspace-save';
   if (annotationSource) feedbackLabel.hidden = true;
   actions.append(mediaTools,location,feedbackLabel,save);
   const status = node('p','',{className:'capture-workspace-status'}); status.setAttribute('role','status');
@@ -100,8 +103,8 @@ export function createCaptureWorkspace({ root, request, getIdentity, drafts, sha
     location.disabled = !valid || locating; mediaTools.inert = captionTools.inert = !valid || saving;
     feedback.disabled = !valid; for(const control of tools.querySelectorAll('button')) control.disabled=!valid;
     toggle.disabled=!valid || !editorReady;
-    toggle.textContent = editorReady ? sourceMode ? 'Live formatting' : 'Markdown source' : 'Markdown source';
-    toggle.setAttribute('aria-label', sourceMode && editorReady ? 'Show live formatting' : 'Show Markdown source');
+    toggle.textContent = editorReady && sourceMode ? tr()('capture.live') : tr()('capture.source');
+    toggle.setAttribute('aria-label', sourceMode && editorReady ? tr()('capture.showLive') : tr()('capture.showSource'));
   }
   function persistText() {
     const bound=identity, value={version:1,text,captureContext,startedAt,submission,updatedAt:new Date().toISOString()};
@@ -113,7 +116,7 @@ export function createCaptureWorkspace({ root, request, getIdentity, drafts, sha
   function mountEditor() {
     const placeholder=node('div'); if(editor) editor.dispose();
     slot.replaceChildren(placeholder);
-    editor=createCaptureEditor({owner,change:()=>{},authored:()=>authored(),save:submit,inputID:'note-capture-'+crypto.randomUUID(),accessibilityName:'Note',modeChanged:(isSource,ready)=>{sourceMode=isSource;editorReady=ready;controls();}});
+    editor=createCaptureEditor({placeholder:tr()('capture.placeholder'),owner,change:()=>{},authored:()=>authored(),save:submit,inputID:'note-capture-'+crypto.randomUUID(),accessibilityName:'Note',modeChanged:(isSource,ready)=>{sourceMode=isSource;editorReady=ready;controls();}});
     editor.mount(placeholder,owner(),text);
   }
   function renderQueue() {
@@ -153,8 +156,8 @@ export function createCaptureWorkspace({ root, request, getIdentity, drafts, sha
     media.bindInput(slot,{canReceive:()=>initialized&&!saving&&owns(bound,generation)});
     delivery=WorkspaceDelivery({request,getIdentity,drafts,onChange:event=>{
       if(!owns(bound,generation))return;
-      if(event.type==='saved' && event.item?.kind==='record'){announce('Saved to your account.');onSaved(event.receipt,event.item);}
-      if(event.type==='failed' && event.item?.kind==='record')announce(event.item.error?.message || 'Saved on this device. Account delivery did not finish.');
+      if(event.type==='saved' && event.item?.kind==='record'){announce(tr()('capture.account'));onSaved(event.receipt,event.item);}
+      if(event.type==='failed' && event.item?.kind==='record')announce(event.item.error?.message || tr()('capture.deliveryFailed'));
       void updateQueue(bound, generation, event.type === 'change' ? event.items : undefined);
     }});
     mountEditor(); announce('');controls();
@@ -195,8 +198,8 @@ export function createCaptureWorkspace({ root, request, getIdentity, drafts, sha
       // Insert into the current draft only after permission and identity succeed.
       const insertion='\n[Location: '+label+']('+locationURL(latitude,longitude)+')\n';
       if(Number.isFinite(coords.accuracy)&&coords.accuracy>=0)captureContext={...captureContext,location:{latitude,longitude,horizontal_accuracy_meters:coords.accuracy,captured_at:timestamp,precision:result?.precision==='reduced'?'reduced':'full',source:'device_one_shot'}};
-      editor.insertText(insertion);authored();announce('Location added to this draft.');
-    }catch{if(owns(bound,generation))announce('Location was not added. Your previous text is unchanged.');}
+      editor.insertText(insertion);authored();announce(tr()('capture.locationAdded'));
+    }catch{if(owns(bound,generation))announce(tr()('capture.locationFailed'));}
     finally{if(owns(bound,generation)){locating=false;controls();}}
   }
   async function submit() {
@@ -230,7 +233,7 @@ export function createCaptureWorkspace({ root, request, getIdentity, drafts, sha
       if(!owns(bound,generation))return;
       submission=null;await persistText();if(!owns(bound,generation))return;
       const item={id:receipt.id,key:receipt.key,kind:'record',owner:bound,body:frozen.body,media:originals,status:receipt.status};
-      announce('Saved on this device.');onQueued(receipt,item);
+      announce(tr()('capture.local'));onQueued(receipt,item);
       if(owns(bound,generation))void delivery.flush().catch(error=>{if(owns(bound,generation))announce(error.message);});
     }catch(error){if(owns(bound,generation))announce(receipt?'Saved on this device. The current draft could not be cleared.':error.message || 'Device storage did not confirm this note. Your draft is retained.');}
     finally{if(owns(bound,generation)){saving=false;controls();}}

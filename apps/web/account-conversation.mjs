@@ -393,9 +393,10 @@ export function createAccountConversation({ root, request, onOpenSpace, onSpaces
   function updateReplyAvailability() {
     const available=replyAvailable();
     const run=currentVisibleReply();
-    const waiting=canStopReply(run)?'You can keep typing while you wait.':capability('conversation_run_retry')===true
-      ?'Type “stop” to end the current reply. Your next draft stays here.':'Wait for this reply to finish before sending.';
-    ui.replyAvailability.textContent = replyBlocksSend() ? waiting : available ? '' : remoteSelected() ? 'This Mac Agent is not available to reply.' : 'Agent unavailable · messages still save';
+    const t=presentation(getIdentity()).t;
+    const waiting=canStopReply(run)?t('chat.keepTyping'):capability('conversation_run_retry')===true
+      ?t('chat.stopToEnd'):t('chat.waitForReply');
+    ui.replyAvailability.textContent = replyBlocksSend() ? waiting : available ? '' : remoteSelected() ? t('chat.macUnavailable') : t('chat.agentUnavailable');
     ui.replyAvailability.hidden = !ui.replyAvailability.textContent;
     if(ui.replyOptions)ui.replyOptions.hidden=ui.replyAvailability.hidden;
     if(contextBar)ui.replyAvailability.classList.toggle('discussion-sr-only',!replyBlocksSend()&&(!remoteSelected()||available));
@@ -1636,9 +1637,9 @@ export function createAccountConversation({ root, request, onOpenSpace, onSpaces
           const portrait=node('img');
           portrait.src='/design/assets/tormie/wave.png';
           portrait.alt='';portrait.width=64;portrait.height=64;
-          welcome.append(portrait,node('p','What’s on your mind?'));
+          welcome.append(portrait,node('p',presentation(getIdentity()).t('capture.placeholder')));
           ordered.push(welcome);
-        }else if(!chatPage)ordered.push(node('p','Leave a message when you want to talk.','conversation-empty'));
+        }else if(!chatPage)ordered.push(node('p',presentation(getIdentity()).t('chat.leaveMessage'),'conversation-empty'));
       }
     }
     selected=new Set([...selected].filter(id=>visible.has(id)));

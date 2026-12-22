@@ -1,4 +1,5 @@
 import {mountCompanion} from './desktop-companion.mjs';
+import {presentation} from './interface-language.mjs';
 import { icon } from './desktop-icons.mjs';
 import { createWorkspaceReminders } from './workspace-reminders.mjs';
 import { createCardCitations } from './card-citations.mjs';
@@ -235,7 +236,7 @@ export function createDesktopWorkspace(options) {
       if(!resolveOpener)opener=detail.card?document.querySelector('[data-card-menu="'+CSS.escape(detail.card.record_id)+'"]')||document.activeElement:document.activeElement;
       owner=expected;
       dialog=document.createElement('dialog');dialog.className='desktop-workspace-dialog';dialog.dataset.workspaceNavigation=options.hostNavigation?'host':'local';
-      dialog.innerHTML='<header class="desktop-workspace-heading"><strong data-workspace-title>Tormie</strong><nav aria-label="Account workspace"></nav><button type="button" data-workspace-more hidden>More settings</button><button type="button" data-workspace-signout hidden>Sign out</button><button type="button" data-workspace-close aria-label="Close workspace">Close</button></header><main class="desktop-workspace-content"></main>';
+      dialog.innerHTML='<header class="desktop-workspace-heading"><strong data-workspace-title>Tormie</strong><nav aria-label="Account workspace"></nav><button type="button" data-workspace-more hidden>More settings</button><button type="button" data-workspace-signout hidden>Sign out</button><button type="button" data-workspace-close aria-label="'+presentation(getIdentity()).t('settings.closeWindow')+'">'+presentation(getIdentity()).t('settings.close')+'</button></header><main class="desktop-workspace-content"></main>';
       content=dialog.querySelector('main');
       const nav=dialog.querySelector('nav');
       for(const [value,label] of Object.entries(labels)){const button=document.createElement('button');button.type='button';button.dataset.workspacePage=value;button.textContent=label;button.addEventListener('click',()=>{if(value==='records' && options.onNotes)void close().then(committed=>committed&&options.onNotes()).catch(showError);else void open(value).catch(showError);});nav.append(button);}
@@ -292,16 +293,17 @@ export function createDesktopWorkspace(options) {
       if(attached&&!companion)companion=mountCompanion({slot:mount,dialog,options,preferred,close:()=>void close().catch(showError)});
       if(nonmodal)dialog.show();else dialog.showModal();
     }
+    const wt=presentation(getIdentity()).t;
     const back=dialog.querySelector('[data-workspace-close]');
     if(side){
       back.innerHTML=writing||asking||related?icon('left',16):icon('file',15);
       back.append(writing?'Close main chat':asking?'Back to Notes':'Back to note');
-    }else back.textContent='Close';
-    back.setAttribute('aria-label',side?(writing?'Close main chat':asking?'Back to Notes':'Back to note'):'Close workspace');
+    }else back.textContent=wt('settings.close');
+    back.setAttribute('aria-label',side?(writing?'Close main chat':asking?'Back to Notes':'Back to note'):wt('settings.closeWindow'));
     if(owner!==expected){close();throw new Error('The account changed. Reopen your workspace.');}
     dialog.setAttribute('aria-busy','true');
     dialog.dataset.workspaceKind=next;
-    const writerTitle=next==='annotation'?'Annotation':next==='capture'?'New note':'';
+    const writerTitle=next==='annotation'?wt('capture.annotation'):next==='capture'?wt('notes.new'):'';
     dialog.setAttribute('aria-label',writerTitle||(next==='settings'?'Settings':related?'Related notes':side?(writing?'Main chat':asking?(detail.askNotes?.mode==='question'?'Ask Agent':'Ask AI'):'Note discussion'):'Tormie workspace'));
     const heading=dialog.querySelector('[data-workspace-title]');
     heading.textContent=writerTitle||(next==='settings'?'Settings':workspacePage?'Conversations':'Tormie');

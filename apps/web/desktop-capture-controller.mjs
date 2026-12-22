@@ -100,10 +100,10 @@ export function createDesktopCapture({root,docked=false,draftRoot=root,outboxRoo
  recoveryRoot.className='desktop-other-drafts';
  recoveryRoot.inert=true;
  recoveryRoot.innerHTML=`
-  <summary aria-label="Other drafts on this device" title="Other drafts on this device">${icon('drafts',16)}<span>Drafts</span></summary>
+  <summary aria-label="Other drafts on this device" title="Other drafts on this device">${icon('drafts',16)}<span data-interface="drafts.summary">Drafts</span></summary>
   <div class="desktop-draft-panel">
-   <h2>Other drafts on this device</h2>
-   <button type="button">Find other drafts</button>
+   <h2 data-interface="drafts.title">Other drafts on this device</h2>
+   <button type="button" data-interface="drafts.find">Find other drafts</button>
    <p class="desktop-draft-status" role="status"></p>
    <div class="desktop-draft-items"></div>
    <section class="desktop-draft-items" data-inline-edit-drafts hidden aria-label="Unfinished note edits"></section>
@@ -574,6 +574,9 @@ export function createDesktopCapture({root,docked=false,draftRoot=root,outboxRoo
  return {setLanguage(translate){
    t=translate;
    if(!importedDraft)editor.setInterfaceCopy(t('capture.input'),t('capture.write'));
+   recoverySummary.setAttribute('aria-label',t('drafts.title'));recoverySummary.title=t('drafts.title');
+   queueSummary.textContent=t('drafts.pending');
+   recoveryRoot.querySelector('[data-inline-edit-drafts]')?.setAttribute('aria-label',t('drafts.unfinished'));
    updateLabel();
    if(receiptKey)status.textContent=t(receiptKey);
   },setAgents,correctPendingVoice:async(...args)=>pendingNote(await delivery.correctPendingVoice(...args)),ready:initialization,focus:()=>editor.focus(),flush:()=>delivery.flush().catch(error=>announce(error.message)),

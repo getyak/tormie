@@ -1427,3 +1427,112 @@
   & [data-current] { background:var(--choice-hover); }
   & [aria-disabled=true] { opacity:.55; cursor:default; }
 }
+
+/* First-run Getting started card in Notes. It renders before the account
+   settings sheet loads its own stylesheet, so its frame lives here. */
+.feed-column > .account-settings.account-guide {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  max-width: none;
+  margin: 4px auto 14px;
+  padding: 22px 24px 18px;
+  background: #fff;
+  border: 1px solid #e6ebe4;
+  border-radius: 14px;
+  box-shadow: 0 1px 2px rgba(31, 44, 36, .04);
+  color: #292e29;
+  font: 1rem/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  text-align: start;
+}
+.feed-column > .account-settings.account-guide h2 {
+  margin: 0 0 6px;
+  font-size: 1.3rem;
+  font-weight: 600;
+  letter-spacing: -.02em;
+  color: #243029;
+}
+.feed-column > .account-settings.account-guide > p {
+  margin: 0 0 16px;
+  color: #626d64;
+  font-size: .96rem;
+  line-height: 1.6;
+}
+.feed-column > .account-settings.account-guide .proactive-mode {
+  display: block;
+  margin: 0 0 16px;
+  padding: 12px 14px;
+  background: #f7f8f5;
+  border: 1px solid #edf0ea;
+  border-radius: 10px;
+}
+.feed-column > .account-settings.account-guide .proactive-mode > label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  font-weight: 600;
+  font-size: .96rem;
+  color: #2b372f;
+  cursor: pointer;
+}
+.feed-column > .account-settings.account-guide .proactive-mode input[role="switch"] {
+  appearance: none;
+  flex: none;
+  width: 40px;
+  height: 24px;
+  margin: 0;
+  padding: 4px;
+  border: 0;
+  border-radius: 20px;
+  background: #858d89;
+  cursor: pointer;
+  transition: background 130ms ease;
+}
+.feed-column > .account-settings.account-guide .proactive-mode input[role="switch"]::before {
+  content: "";
+  display: block;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #fff;
+  transition: transform 130ms ease;
+}
+.feed-column > .account-settings.account-guide .proactive-mode input[role="switch"]:checked { background: #397356; }
+.feed-column > .account-settings.account-guide .proactive-mode input[role="switch"]:checked::before { transform: translateX(16px); }
+.feed-column > .account-settings.account-guide .proactive-mode input[role="switch"]:focus-visible { outline: 2px solid #68815d; outline-offset: 3px; }
+.feed-column > .account-settings.account-guide .proactive-mode .as-note {
+  margin: 6px 0 0;
+  color: #68736a;
+  font-size: .88rem;
+  line-height: 1.55;
+}
+.feed-column > .account-settings.account-guide button {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  min-height: 38px;
+  margin: 0 8px 8px 0;
+  padding: 8px 15px;
+  border: 1px solid #dfe4da;
+  border-radius: 8px;
+  background: #fff;
+  color: #3b4939;
+  font: inherit;
+  font-size: .93rem;
+  font-weight: 500;
+  line-height: 1.4;
+  cursor: pointer;
+  transition: background 130ms ease, border-color 130ms ease;
+}
+.feed-column > .account-settings.account-guide button:hover { background: #f4f6f1; border-color: #cbd4c5; }
+.feed-column > .account-settings.account-guide button:focus-visible { outline: 2px solid #68815d; outline-offset: 3px; }
+.feed-column > .account-settings.account-guide button.as-primary { background: #45694c; border-color: #45694c; color: #fff; }
+.feed-column > .account-settings.account-guide button.as-primary:hover { background: #38593e; border-color: #38593e; }
+.feed-column > .account-settings.account-guide button[data-guide="skip"] { border-color: transparent; background: transparent; color: #6d746b; padding-inline: 10px; }
+.feed-column > .account-settings.account-guide button[data-guide="skip"]:hover { background: #f4f6f1; color: #3b4939; }
+.feed-column > .account-settings.account-guide [role="status"]:empty { display: none; }
+.feed-column > .account-settings.account-guide > [role="status"] { margin: 4px 0 0; color: #626d64; font-size: .9rem; }
+.feed-column:has(> .account-guide) .no-records { display: none; }

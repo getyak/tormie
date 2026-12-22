@@ -78,7 +78,7 @@ export function mountLanguage(root,host,current,signal,refreshCapture){
    if(node.hasAttribute('aria-label'))node.setAttribute('aria-label',text);
    if(node.hasAttribute('title'))node.title=text;
   }
-  for(const route of ['notes','conversation','library','tags','plugins','capture','drafts','references','agent','places','spaces','settings','trash','local','local-notes'])
+  for(const route of ['notes','conversation','library','tags','plugins','capture','drafts','references','agent','places','spaces','settings','trash','recovery','local','local-notes'])
   {
    control('[data-sidebar-item="'+route+'"]','nav.'+route,':scope > span');
    control('[data-more-route="'+route+'"]','nav.'+route,':scope > span');
@@ -102,6 +102,7 @@ export function mountLanguage(root,host,current,signal,refreshCapture){
    const text=t(key);
    element.textContent=text;
    if(element.hasAttribute('title'))element.title=text;
+   if(element.hasAttribute('aria-label'))element.setAttribute('aria-label',text);
   }
   control('[data-writing-ai]','notes.ask','span');
   const search=root.querySelector('.desktop-notes-search input');

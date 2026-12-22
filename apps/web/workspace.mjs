@@ -204,6 +204,9 @@ function dialog(title, html) {
   dialogURLs.forEach(URL.revokeObjectURL); dialogURLs = [];
   dialogRevision++;
   $('#dialogTitle').textContent = title;
+  const {t} = presentation(state.user ? { origin: location.origin, userId: state.user.id, generation: state.epoch } : null);
+  $('#closeDialog').textContent = t('settings.close');
+  $('#closeDialog').setAttribute('aria-label', t('settings.closeDialog'));
   clearIssue($('#dialogBody'));
   $('#dialogBody').innerHTML = html;
   motion.openDialog($('#accountDialog'));
@@ -211,14 +214,15 @@ function dialog(title, html) {
 const supportLauncher = `<button type="button" class="web-support-trigger web-support-corner" data-web-support aria-haspopup="dialog" aria-label="Help & support" title="Help & support">${desktopIcon('conversation', 18)}<span>Help &amp; support</span></button>`;
 document.addEventListener('click', event => {
   if (!event.target.closest('button[data-web-support]')) return;
-  dialog('Help & support', `<div class="web-support-content">
-    <p>Find a quick answer, or send us an email.</p>
-    <details><summary>I can’t find my notes</summary><p>Check the email in Settings. Use the same sign-in method and email you used when you saved the notes.</p></details>
-    <details><summary>A note is waiting to sync</summary><p>Reconnect and check the note’s save status. Keep the original device and its app data until the upload finishes.</p></details>
-    <details><summary>How do I restore a deleted note?</summary><p>Open Trash from the sidebar and select Restore. Notes stay there for seven days.</p></details>
+  const {t}=presentation(state.user?{origin:location.origin,userId:state.user.id,generation:state.epoch}:null);
+  dialog(t('help.title'), `<div class="web-support-content">
+    <p>${esc(t('help.intro'))}</p>
+    <details><summary>${esc(t('help.findNotes'))}</summary><p>${esc(t('help.findNotesAnswer'))}</p></details>
+    <details><summary>${esc(t('help.syncQuestion'))}</summary><p>${esc(t('help.syncAnswer'))}</p></details>
+    <details><summary>${esc(t('help.restoreQuestion'))}</summary><p>${esc(t('help.restoreAnswer'))}</p></details>
     <div class="web-support-links">
-      <a href="https://tormie.com/support/" target="_blank" rel="noopener noreferrer">Read the help guide <span aria-hidden="true">↗</span></a>
-      <a href="mailto:3293172751nss@gmail.com?subject=Tormie%20support">Email support <span aria-hidden="true">↗</span></a>
+      <a href="https://tormie.com/support/" target="_blank" rel="noopener noreferrer">${esc(t('help.guide'))} <span aria-hidden="true">↗</span></a>
+      <a href="mailto:3293172751nss@gmail.com?subject=Tormie%20support">${esc(t('help.email'))} <span aria-hidden="true">↗</span></a>
     </div>
   </div>`);
 });

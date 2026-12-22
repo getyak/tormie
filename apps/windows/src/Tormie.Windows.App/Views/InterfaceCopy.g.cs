@@ -87,4 +87,5 @@ public sealed class InterfaceCopy
     public string WindowsRetryLogin => new string[] { "Retry sign in","重新登录","重新登入","ログインを再試行" }[column];
     public string WindowsBusy => new string[] { "Working","处理中","處理中","処理中" }[column];
     public string WindowsNavigation => new string[] { "Workspace navigation","工作空间导航","工作區導覽","ワークスペースのナビゲーション" }[column];
+    public string NavRecovery => new string[] { "Data on this device","此设备上的数据","此裝置上的資料","このデバイスのデータ" }[column];
 }
