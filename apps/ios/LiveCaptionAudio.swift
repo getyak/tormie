@@ -16,13 +16,13 @@ enum FinishedVoiceRecording: Equatable {
   static let reviewNotice = "Speech couldn’t be checked. The original is saved on this device."
   @MainActor private static var preparingModel = false
 
-  @MainActor static func prepareOnDeviceModel() {
+  @MainActor static func prepareOnDeviceModel(language: String? = nil) {
     guard !preparingModel else { return }
     preparingModel = true
     Task {
       defer { preparingModel = false }
-      guard preferredLocale(from: await DictationTranscriber.installedLocales) == nil,
-        let locale = preferredLocale(from: await DictationTranscriber.supportedLocales) else { return }
+      guard preferredLocale(from: await DictationTranscriber.installedLocales, language: language) == nil,
+        let locale = preferredLocale(from: await DictationTranscriber.supportedLocales, language: language) else { return }
       let transcriber = DictationTranscriber(locale: locale, preset: .shortDictation)
       // The system downloads the language model. The original stays local.
       if let request = try? await AssetInventory.assetInstallationRequest(supporting: [transcriber]) {
@@ -66,26 +66,48 @@ enum FinishedVoiceRecording: Equatable {
     return trimmed.rangeOfCharacter(from: .alphanumerics) == nil ? nil : trimmed
   }
 
-  static func preferredLocale(from locales: [Locale]) -> Locale? {
-    for language in Locale.preferredLanguages {
-      let preferred = Locale(identifier: language)
-      if let match = locales.first(where: { $0.identifier(.bcp47) == preferred.identifier(.bcp47) })
-        ?? locales.first(where: { $0.language.languageCode == preferred.language.languageCode }) { return match }
+  static func dictationHint(keyboard: String?, interface: String) -> String {
+    guard let keyboard, keyboard != "emoji", keyboard != "und", !keyboard.isEmpty else { return interface }
+    // Bilingual keyboards can report English even when typing Chinese.
+    if interface.hasPrefix("zh"), keyboard.hasPrefix("en") { return interface }
+    return keyboard
+  }
+
+  // This hint applies only to Apple's single-language recognizer. An unrelated
+  // installed language must not decide that a short recording contains no words.
+  static func preferredLocale(from locales: [Locale], language: String? = nil) -> Locale? {
+    for identifier in language.map({ [$0] }) ?? Locale.preferredLanguages {
+      let preferred = Locale(identifier: identifier)
+      let candidates = locales.filter { $0.language.languageCode == preferred.language.languageCode }
+      if let match = candidates.first(where: { $0.identifier(.bcp47) == preferred.identifier(.bcp47) })
+        ?? candidates.first(where: { $0.language.script == preferred.language.script })
+        ?? candidates.first { return match }
     }
     return nil
   }
 
+  static func inspect(_ url: URL, language: String?) async -> Self {
+    await inspect(url) { file in try await transcribeOnDevice(file, language: language) }
+  }
   private static func transcribeOnDevice(_ file: AVAudioFile) async throws -> String? {
-    guard let locale = preferredLocale(from: await DictationTranscriber.installedLocales) else { return nil }
+    try await transcribeOnDevice(file, language: nil)
+  }
+  private static func transcribeOnDevice(_ file: AVAudioFile, language: String?) async throws -> String? {
+    guard let locale = preferredLocale(from: await DictationTranscriber.installedLocales, language: language) else { return nil }
     let transcriber = DictationTranscriber(locale: locale, preset: .shortDictation)
     let analyzer = SpeechAnalyzer(modules: [transcriber])
     return try await withThrowingTaskGroup(of: String.self) { group in
       group.addTask {
         try await withTaskCancellationHandler {
           async let words: String = {
-            var text = ""
-            for try await result in transcriber.results where result.isFinal { text += String(result.text.characters) }
-            return text
+            // Short Mandarin dictation may finish the file with just a volatile
+            // phrase. Use the last revision only after clean end-of-stream.
+            var phrases = LiveCaptionWindow.Dictation()
+            for try await result in transcriber.results {
+              _ = phrases.update(String(result.text.characters), final: result.isFinal)
+            }
+            try Task.checkCancellation()
+            return phrases.latest
           }()
           do { try await analyzer.start(inputAudioFile: file, finishAfterFile: true) }
           catch { await analyzer.cancelAndFinishNow(); throw error }
@@ -115,7 +137,7 @@ enum FinishedVoiceRecording: Equatable {
     return defaults.object(forKey: "tormie.voice.device-preview") as? Bool
       ?? defaults.object(forKey: "tormie.voice.live-captions.doubao") as? Bool ?? true
   }
-  func start(sink: VoiceAudioSink, format: AVAudioFormat) {
+  func start(sink: VoiceAudioSink, format: AVAudioFormat, language: String? = nil) {
     stop()
     let queue = LivePCMQueue(capacitySeconds: 12)
     guard sink.setDevicePreview(queue, format: format) else { unavailable = true; return }
@@ -123,7 +145,7 @@ enum FinishedVoiceRecording: Equatable {
     task = Task { [weak self] in
       defer { queue.close() }
       do {
-        try await DeviceDictation.run(queue) { [weak self] words in
+        try await DeviceDictation.run(queue, language: language) { [weak self] words in
           guard let self, self.input === queue, !Task.isCancelled else { return }
           self.text = words
         }
@@ -143,8 +165,8 @@ enum FinishedVoiceRecording: Equatable {
 
 @available(iOS 26.0, macOS 26.0, *)
 enum DeviceDictation {
-  static func run(_ queue: LivePCMQueue, onText: @escaping @MainActor @Sendable (String) -> Void) async throws {
-    guard let locale = FinishedVoiceRecording.preferredLocale(from: await DictationTranscriber.installedLocales)
+  static func run(_ queue: LivePCMQueue, language: String? = nil, onText: @escaping @MainActor @Sendable (String) -> Void) async throws {
+    guard let locale = FinishedVoiceRecording.preferredLocale(from: await DictationTranscriber.installedLocales, language: language)
       else { throw LiveCaptionError.unavailable }
     let transcriber = DictationTranscriber(locale: locale, preset: .progressiveLongDictation)
     guard let source = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 16000, channels: 1, interleaved: false),

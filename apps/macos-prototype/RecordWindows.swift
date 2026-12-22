@@ -60,12 +60,129 @@ struct PendingRecordLinks {
     mutating func invalidate() { entries.removeAll() }
 }
 
+/// Keep window controls in AppKit. The web reader owns the selected record
+/// and checks the workspace lease again when an action is invoked.
+private final class NoteTitlebar: NSTitlebarAccessoryViewController {
+    private static let colors = [
+        ("Ivory", 0xFCF8EE), ("White", 0xFFFFFF), ("Sage", 0xE5EFE4),
+        ("Mist", 0xE6EFF9), ("Blush", 0xF9E7E2), ("Ink", 0x25292D)
+    ]
+    private static let preference = "noteWindowPaper"
+    private weak var reader: WKWebView?
+    private let pin = NSButton()
+    private let palette = NSButton()
+    private var selected = 0
+
+    func install(in window: NSWindow, reader: WKWebView) {
+        self.reader = reader
+        layoutAttribute = .right
+        let strip = NSView(frame: NSRect(x: 0, y: 0, width: 164, height: 28))
+        view = strip
+        let tools = [
+            (palette, "paintpalette", "Background", "paper"),
+            (NSButton(), "square.and.pencil", "Edit", "edit"),
+            (NSButton(), "square.and.arrow.up", "Share", "share"),
+            (NSButton(), "clock.arrow.circlepath", "Original and versions", "inspect"),
+            (pin, "pin", "Keep on top", "float")
+        ]
+        for (index, tool) in tools.enumerated() {
+            let (button, symbol, label, id) = tool
+            button.frame = NSRect(x: index * 30, y: 0, width: 28, height: 28)
+            button.autoresizingMask = [.minYMargin, .maxYMargin]
+            button.identifier = NSUserInterfaceItemIdentifier(id)
+            button.title = ""
+            button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: label)
+            button.imagePosition = .imageOnly
+            button.toolTip = label
+            button.setAccessibilityLabel(label)
+            button.bezelStyle = .accessoryBarAction
+            button.showsBorderOnlyWhileMouseInside = true
+            button.target = self
+            button.action = #selector(performTool(_:))
+            strip.addSubview(button)
+        }
+        window.addTitlebarAccessoryViewController(self)
+        let name = UserDefaults.standard.string(forKey: Self.preference)
+        selected = Self.colors.firstIndex { $0.0 == name } ?? 0
+        applyPaper()
+        updatePin()
+    }
+
+    func updatePin() {
+        let active = reader?.window?.level == .floating
+        pin.image = NSImage(systemSymbolName: active ? "pin.fill" : "pin", accessibilityDescription: "Keep on top")
+        pin.contentTintColor = active ? .controlAccentColor : nil
+        pin.setAccessibilityValue(active)
+        pin.toolTip = active ? "Stop keeping on top" : "Keep on top"
+    }
+
+    private func swatch(_ rgb: Int) -> NSImage {
+        NSImage(size: NSSize(width: 18, height: 18), flipped: false) { _ in
+            let circle = NSBezierPath(ovalIn: NSRect(x: 2, y: 2, width: 14, height: 14))
+            Self.color(rgb).setFill()
+            circle.fill()
+            NSColor.labelColor.withAlphaComponent(0.35).setStroke()
+            circle.stroke()
+            return true
+        }
+    }
+
+    private static func color(_ rgb: Int) -> NSColor {
+        NSColor(srgbRed: CGFloat(rgb >> 16) / 255, green: CGFloat(rgb >> 8 & 255) / 255,
+                blue: CGFloat(rgb & 255) / 255, alpha: 1)
+    }
+
+    @objc private func performTool(_ sender: NSButton) {
+        if sender === palette {
+            let menu = NSMenu()
+            for (index, paper) in Self.colors.enumerated() {
+                let item = menu.addItem(withTitle: paper.0, action: #selector(choosePaper(_:)), keyEquivalent: "")
+                item.target = self
+                item.tag = index
+                item.state = selected == index ? .on : .off
+                item.image = swatch(paper.1)
+            }
+            menu.popUp(positioning: nil, at: .zero, in: palette)
+        } else if let id = sender.identifier?.rawValue {
+            reader?.evaluateJavaScript("document.getElementById('\(id)')?.click()")
+        }
+    }
+
+    @objc private func choosePaper(_ item: NSMenuItem) {
+        selected = item.tag
+        UserDefaults.standard.set(Self.colors[selected].0, forKey: Self.preference)
+        applyPaper()
+    }
+
+    private func applyPaper() {
+        guard let reader, let window = reader.window else { return }
+        let (name, rgb) = Self.colors[selected]
+        let dark = name == "Ink"
+        window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+        window.backgroundColor = Self.color(rgb)
+        reader.underPageBackgroundColor = window.backgroundColor
+        palette.image = swatch(rgb)
+        palette.toolTip = "Background · " + name
+        let hex = String(format: "#%06X", rgb)
+        let script = """
+        document.documentElement.dataset.noteTitlebar = 'native';
+        document.documentElement.style.setProperty('--paper', '\(hex)');
+        document.documentElement.dataset.ink = '\(dark)';
+        """
+        let controller = reader.configuration.userContentController
+        controller.removeAllUserScripts()
+        controller.addUserScript(WKUserScript(source: script, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        if reader.url != nil { reader.evaluateJavaScript(script) }
+    }
+}
+
 /// Each real AppKit window is bound to its exact version and workspace lease.
 /// The main application retains the sole authority to replace that lease.
 final class RecordWindows: NSObject, NSWindowDelegate {
     private struct Entry {
         let owner: RecordWindowOwner
-        let target: RecordWindowTarget
+        var target: RecordWindowTarget
+        var fitOnOpen: Bool
         let window: NSWindow
         let webView: WKWebView
     }
@@ -91,20 +208,53 @@ final class RecordWindows: NSObject, NSWindowDelegate {
         let webView = WKWebView(frame: .zero, configuration: configuration)
         webView.navigationDelegate = navigationDelegate; webView.uiDelegate = uiDelegate
         webView.allowsBackForwardNavigationGestures = false
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 620, height: 720), styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
-        window.title = "Tormie · Original · v\(target.version)"
-        window.minSize = NSSize(width: 380, height: 320)
-        window.backgroundColor = NSColor(calibratedWhite: 0.98, alpha: 1)
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: floating ? 432 : 620, height: floating ? 384 : 720), styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
+        window.title = "Tormie"
+        window.titleVisibility = .hidden
+        window.titlebarAppearsTransparent = true
+        window.titlebarSeparatorStyle = .none
+        window.minSize = NSSize(width: 326, height: 220)
+
         window.isReleasedWhenClosed = false
         window.contentView = webView; window.delegate = self
         window.level = floating ? .floating : .normal
+        NoteTitlebar().install(in: window, reader: webView)
         window.center(); window.setFrameOrigin(NSPoint(x: window.frame.minX + CGFloat(entries.count % 6) * 22, y: window.frame.minY - CGFloat(entries.count % 6) * 22))
-        entries.append(Entry(owner: owner, target: target, window: window, webView: webView))
+        entries.append(Entry(owner: owner, target: target, fitOnOpen: floating, window: window, webView: webView))
         webView.load(URLRequest(url: document))
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
         return webView
     }
+    func fitReader(_ reader: WKWebView, owner: RecordWindowOwner, height: CGFloat) {
+        guard let index = entries.firstIndex(where: { $0.webView === reader && $0.owner == owner }),
+              entries[index].fitOnOpen, height.isFinite, height > 0 else { return }
+        entries[index].fitOnOpen = false
+        let window = entries[index].window
+        guard window.level == .floating, reader.bounds.size == NSSize(width: 432, height: 384),
+              let screen = window.screen else { return }
+        let chrome = window.frame.height - reader.bounds.height
+        var frame = window.frame
+        let limit = min(screen.visibleFrame.height * 0.75, frame.maxY - screen.visibleFrame.minY)
+        let fitted = max(window.minSize.height, min(ceil(height) + chrome, limit))
+        frame.origin.y = frame.maxY - fitted
+        frame.size.height = fitted
+        window.setFrame(frame, display: true)
+    }
+
+    // Only called after the helper verifies the new version. Keep this
+    // window's position, paper and level, and never replace another editor.
+    func advance(_ reader: WKWebView, to target: RecordWindowTarget, owner: RecordWindowOwner, origin: URL) -> Bool {
+        guard let index = entries.firstIndex(where: { $0.webView === reader && $0.owner == owner }),
+              entries[index].target.recordID == target.recordID,
+              entries[index].target.version + 1 == target.version,
+              !entries.contains(where: { $0.owner == owner && $0.target == target }),
+              let url = target.documentURL(origin: origin, owner: owner) else { return false }
+        entries[index].target = target
+        reader.load(URLRequest(url: url))
+        return true
+    }
+
     func setFloating(_ floating: Bool, for webView: WKWebView, owner: RecordWindowOwner) -> Bool {
         guard let entry = entries.first(where: { $0.webView === webView && $0.owner == owner }) else { return false }
         entry.window.level = floating ? .floating : .normal
@@ -117,6 +267,7 @@ final class RecordWindows: NSObject, NSWindowDelegate {
     }
     func reportState(for webView: WKWebView, owner: RecordWindowOwner) {
         guard let entry = entries.first(where: { $0.webView === webView && $0.owner == owner }) else { return }
+        (entry.window.titlebarAccessoryViewControllers.first as? NoteTitlebar)?.updatePin()
         let floating = entry.window.level == .floating ? "true" : "false"
         webView.evaluateJavaScript("window.dispatchEvent(new CustomEvent('tormie-record-window-state',{detail:{floating:" + floating + "}}));", completionHandler: nil)
     }

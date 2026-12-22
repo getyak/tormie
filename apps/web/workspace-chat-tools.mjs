@@ -59,6 +59,8 @@ function describeTool(item, t = translator('en')) {
   const localize = values => values.map((value, index) => index === 2 ? value : t(value));
   const [action, past, symbol, present] = imageRead(item)
     ? localize(['chat.toolInspectImages', 'chat.toolInspectedImages', 'image', 'chat.toolInspectingImages'])
+    : item.connection_id==='tormie-note-edits' && item.tool==='tormie_edit_note'
+      ? [t('notes.review'),t('notes.drafted'),'edit']
     : notes ? localize(noteTools[item.tool])
     : item.tool === 'gmail_send_message' ? localize(['chat.toolReviewEmail', 'chat.toolSentEmail', 'file', 'chat.toolSendingEmail'])
     : [externalAction(item.tool), null, complete ? 'check' : 'link'];

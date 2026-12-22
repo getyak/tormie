@@ -4,8 +4,16 @@ import Foundation
  static func main()throws {
   var checks=0
   func check(_ value:Bool,_ label:String){checks+=1;if !value{print("FAIL \(label)");exit(1)}}
+  check(PluginArtwork.file(name:"Notion",preset:nil,skill:false)==nil,"Custom names cannot impersonate a provider")
+  check(PluginArtwork.file(name:"Custom",preset:"context7-public",skill:false)=="context7","Both Context7 entries share the brand")
+  check(PluginArtwork.file(name:"Writer",preset:nil,skill:true)=="skill-writer","Installed methods keep their artwork")
+  check(PluginArtwork.seed("文章")==PluginArtwork.seed("文章 ") && PluginArtwork.seed("文章") != PluginArtwork.seed("writing"),"Custom artwork is stable")
   let decoder=JSONDecoder();decoder.keyDecodingStrategy = .convertFromSnakeCase
   let connections=try decoder.decode([MCPConnection].self,from:Data(#"[{"id":"custom","name":"Notion","url":"https://mcp.notion.com/mcp","status":"connected","auth_type":"none","tools":[]},{"id":"pending","name":"Synthetic Linear","url":"https://synthetic.invalid/mcp","status":"authorization_required","auth_type":"oauth","preset_id":"linear","tools":[]},{"id":"notion","name":"Synthetic workspace","url":"https://mcp.notion.com/mcp","status":"connected","auth_type":"oauth","preset_id":"notion","tools":[]},{"id":"old","name":"Synthetic docs","url":"https://synthetic.invalid/docs","status":"disconnected","auth_type":"bearer","preset_id":"context7","tools":[]}]"#.utf8))
+  var verified=try decoder.decode(MCPConnection.self,from:Data(#"{"id":"doc","name":"Docs","url":"https://example.invalid","auth_type":"none","status":"connected","tools":[],"grants":[{"agent_id":"tormie","enabled":true,"tools":["query","save"],"auto_approved_tools":["query"]}]}"#.utf8))
+  check(verified.accessCaption=="Tormie · 1 of 2 tools can run without asking","Agent access comes from server grants")
+  verified.grants=[]
+  check(verified.accessCaption=="No Agent access","Connected accounts can have no Agent access")
   let presets=try decoder.decode([MCPConnectionPreset].self,from:Data(#"[{"id":"notion","name":"Notion","description":"Find pages and notes","auth_type":"oauth","available":true,"category":"productivity","recommended":true},{"id":"context7","name":"Context7","description":"Read library documentation","auth_type":"oauth","available":true,"category":"development","icon":"context7","flow":"browser","recommended":true},{"id":"linear","name":"Linear","description":"Plan work","auth_type":"oauth","available":true,"category":"productivity","recommended":true},{"id":"future-provider","name":"Synthetic planner","description":"Organize a project","auth_type":"oauth","available":false,"reason":"Not configured"}]"#.utf8))
   check(ConnectAppsCatalog.connectedCount(connections)==2,"Only verified connected services contribute to the count")
   check(ConnectAppsCatalog.existing(preset:presets[0],connections:connections).map(\.id)==["notion"],"A custom name and URL cannot impersonate a known service")

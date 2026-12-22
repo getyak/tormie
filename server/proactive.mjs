@@ -1,6 +1,6 @@
+import {exactSearchText} from './citation-sources.mjs';
 import {seedReviewGuide,seedReflectionGuide} from './proactive-guide.mjs';
 import {Agenda} from './agenda.mjs';
-import {relatedNoteTerms} from '../apps/web/note-filter-terms.mjs';
 import {randomUUID} from 'node:crypto';
 import {fail,sha,Fault} from './store.mjs';
 import {derivedRecordBody} from '../apps/web/record-text-layer.mjs';
@@ -206,8 +206,6 @@ export class ProactiveMode {
       ON CONFLICT(record_id) DO UPDATE SET version=excluded.version,pending=excluded.pending,signal=excluded.signal`)
       .run(user,note.id,note.version,note.captured_at,pending,sha(evidence));
     this.db.prepare('DELETE FROM proactive_terms WHERE record_id=?').run(note.id);
-    const index=this.db.prepare('INSERT OR IGNORE INTO proactive_terms VALUES(?,?,?)');
-    for(const term of relatedNoteTerms(evidence))index.run(user,sha(term),note.id);
   }
   tick(at,processOne){
     const ready=this.db.prepare(`WITH ready AS (
@@ -236,33 +234,19 @@ export class ProactiveMode {
       (SELECT 1 FROM proactive_schedule w WHERE w.record_id=n.record_id AND w.wake_at<=?))
       ORDER BY n.at,n.record_id LIMIT 1`).get(user,at);
     if(!first)return;
-    // One message can cite up to 20 sources. Other due work stays in the queue.
-    const selected=[first,...this.db.prepare(eligible+` AND n.record_id<>? AND
-      (n.record_id IN (SELECT other.record_id FROM proactive_terms seed JOIN proactive_terms other
-        ON other.user_id=seed.user_id AND other.term=seed.term WHERE seed.record_id=?)
-      OR (?=0 AND n.at>=?)) ORDER BY n.at DESC LIMIT 19`)
-      .all(user,first.record_id,first.record_id,first.pending,first.at)];
-    const plans=this.db.prepare('SELECT wake_at FROM proactive_schedule WHERE record_id=? ORDER BY wake_at');
-    const context=[],stamps=[],sources=[];
-    for(const n of selected){
-      const {reference,original}=this.store.readAgentSourceRevision(user,n.record_id,n.version);
-      // A written caption and its recording have independent coordinates on
-      // the same revision. Never duplicate a voice-only body as written text.
-      const spoken=original.assets.length && reference.coordinate==='original_text' && voiceText(original);
-      const parts=[];
-      if(original.text.trim())parts.push({...reference,quote:original.text});
-      if(spoken)parts.push({...reference,coordinate:'derived_transcript',quote:spoken});
-      if(sources.length+parts.length>20)break;
-      const stamp=this.agenda.item(user,n.record_id).stamp;
-      const {event,edited}=this.agenda.read(user,n);
-      const info={event,owner_edited:edited,at:n.at,author:original.meta?.source==='tormie'?'Tormie':'owner',
-        scheduled:plans.all(n.record_id).map(w=>w.wake_at)};
-      for(const part of parts){
-        stamps.push(stamp);
-        context.push(info);
-        sources.push(part);
-      }
-    }
+    // Start from the trigger alone. The model decides what historical
+    // evidence could change the reply, including on scheduled revisits.
+    const {reference,original}=this.store.readAgentSourceRevision(user,first.record_id,first.version);
+    // A caption and a recording have independent coordinates on one revision.
+    const spoken=original.assets.length && reference.coordinate==='original_text' && voiceText(original);
+    const sources=[];
+    if(original.text.trim())sources.push({...reference,quote:original.text});
+    if(spoken)sources.push({...reference,coordinate:'derived_transcript',quote:spoken});
+    const detail=this.agenda.read(user,first);
+    const scheduled=this.db.prepare('SELECT wake_at FROM proactive_schedule WHERE record_id=? ORDER BY wake_at')
+      .all(first.record_id).map(w=>w.wake_at);
+    const context=sources.map(()=>({event:detail.event,owner_edited:detail.edited,at:first.at,
+      author:original.meta?.source==='tormie'?'Tormie':'owner',scheduled}));
     const share=Math.floor(this.runs.inputBudget({})/Math.max(4,sources.length*2));
     for(const s of sources)s.quote=Buffer.from(s.quote).subarray(0,share).toString('utf8').replace(/\uFFFD$/u,'');
     const event=['self-wake','note created','note created with separate feedback or routing'][first.pending];
@@ -271,19 +255,60 @@ export class ProactiveMode {
       last_contact:row.last_sent,can_save_reflection:mode.cards});
     this.db.prepare('DELETE FROM proactive_schedule WHERE record_id=? AND wake_at<=?').run(first.record_id,at);
     const currentStamp=this.agenda.item(user,first.record_id).stamp;
-    sources.forEach((s,i)=>{if(s.record_id===first.record_id)stamps[i]=currentStamp;});
+    const stamps=sources.map(()=>currentStamp);
     const run=this.runs.insert(user,{kind:'scheduled',task_id:randomUUID(),task_title:'Tormie',task_prompt:prompt,
-      task_trigger:first.pending?'proactive.note':'proactive.checkin',proactive:{revision:row.revision,grant,context,stamps,at,separateFeedback:first.pending===2},
+      task_trigger:first.pending?'proactive.note':'proactive.checkin',proactive:{retrieval:true,catalog:'card',revision:row.revision,grant,context,stamps,at,separateFeedback:first.pending===2},
       sources,include_space:true,agent_id:'tormie'});
     this.db.prepare('UPDATE proactive_notes SET pending=0 WHERE user_id=? AND record_id=?').run(user,first.record_id);
     return run;
   }
+  // Only verified reads acquire citation numbers. A search preview cannot
+  // become evidence, change the trigger or create a calendar permission.
+  registerRead(user,input,result,search=false){
+    const refs=input.proactive.reads??=[];
+    for(const item of result.items??[result]){
+      const quote=search?exactSearchText(item):item.text;
+      if(!quote || !item.ref)continue;
+      const source={...item.ref,quote};
+      this.store.validateSources(user,[source]);
+      const original=input.sources.findIndex(r=>r.record_id===source.record_id && r.version===source.version &&
+        r.coordinate===source.coordinate && r.quote===source.quote);
+      if(original>=0){item.citation_number=original+1;continue;}
+      let index=refs.findIndex(r=>r.record_id===source.record_id && r.version===source.version &&
+        r.coordinate===source.coordinate && r.quote===source.quote);
+      if(index<0)index=refs.push(source)-1;
+      item.citation_number=input.sources.length+index+1;
+    }
+  }
+  evidence(user,input){
+    const reads=input.proactive.reads??[],sources=[];
+    for(let i=0;i<reads.length;i+=20)sources.push(...this.store.validateSources(user,reads.slice(i,i+20)));
+    return sources;
+  }
+  // Respect a discussion's removals without creating a thread or loading
+  // its conversation history for an automatic review.
+  exclusions(user,source){
+    const {record_id,version,coordinate,source_hash}=source;
+    const contexts=this.runs.agents.contexts;
+    const {conversation}=contexts.lookupCard(user,'tormie',{record_id,version,coordinate,source_hash,reuse_across_agents:true});
+    const state=conversation && contexts.state(user,conversation.id);
+    return {excluded_sources:state?.excluded_sources??[],excluded_conversations:state?.excluded_conversations??[]};
+  }
   verify(user,input){
     const row=this.row(user);
     if(!row||!JSON.parse(row.settings).enabled||row.revision!==input.proactive.revision||this.grant(user)!==input.proactive.grant||
-      input.sources.some(s=>!this.db.prepare(`SELECT 1 FROM proactive_notes n JOIN records r ON n.record_id=r.id
+      // Enrollment governs triggers and scheduling. Evidence discovered with
+      // the card catalog is validated against its own frozen grants and version.
+      (input.proactive.catalog==='card'?input.sources:[...input.sources,...(input.proactive.reads??[]),...(input.card_record_sources??[])]).some(s=>!this.db.prepare(`SELECT 1 FROM proactive_notes n JOIN records r ON n.record_id=r.id
         WHERE n.user_id=? AND n.record_id=? AND n.version=? AND n.version=r.version AND r.deleted_at IS NULL`).get(user,s.record_id,s.version)))
       fail(409,'proactive_changed','The note or Proactive Mode changed. Nothing was sent.');
+    if(input.proactive.retrieval){
+      const {excluded_sources,excluded_conversations}=this.exclusions(user,input.sources[0]);
+      if(JSON.stringify(excluded_sources)!==JSON.stringify(input.excluded_sources??[]) ||
+         input.proactive.catalog==='card' && JSON.stringify(excluded_conversations)!==JSON.stringify(input.excluded_conversations??[]))
+        fail(409,'proactive_changed','The discussion’s excluded sources changed. Nothing was sent.');
+      this.runs.requireAllowed({excluded_sources,excluded_conversations},[...input.sources,...(input.proactive.reads??[]),...(input.card_record_sources??[])],input.conversation_sources);
+    }
     return row;
   }
   // Called inside the final message transaction, after validation. The first
@@ -295,7 +320,7 @@ export class ProactiveMode {
     const {conversation}=contexts.lookupCard(user,'tormie',ref);
     if(conversation?.archived_at)fail(409,'proactive_changed','This discussion was archived.');
     const thread=conversation??contexts.card(user,'tormie',ref,'card','Note discussion');
-    this.runs.requireAllowed(contexts.state(user,thread.id),[...input.sources,...(input.space_references||[])]);
+    this.runs.requireAllowed(contexts.state(user,thread.id),[...input.sources,...(input.card_record_sources||[]),...(input.space_references||[]),...(input.conversation_record_sources||[])],input.conversation_sources);
     return thread;
   }
   deliver(user,input,decision,at=new Date().toISOString()){
@@ -319,9 +344,10 @@ export class ProactiveMode {
     if(card!==undefined){
       if(!mode.cards||!card||typeof card.text!=='string'||!card.text.trim()||
         !Array.isArray(card.sources)||!card.sources.length)invalid();
+      const evidence=[...input.sources,...(input.proactive.reads??[])];
       const refs=[...new Set(card.sources)].map(index=>{
-        if(!Number.isInteger(index)||!input.sources[index-1])invalid();
-        const {record_id,version,source_hash}=input.sources[index-1];
+        if(!Number.isInteger(index)||!evidence[index-1])invalid();
+        const {record_id,version,source_hash}=evidence[index-1];
         return {record_id,version,source_hash};
       });
       const note=this.store.insertRecord(user,{text:card.text.trim(),

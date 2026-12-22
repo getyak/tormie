@@ -59,14 +59,14 @@ for(const engine of [chromium,webkit]){
   assert.equal(url.searchParams.get('record'),recordID);assert.equal(url.searchParams.get('version'),'2');
   if(scenario.kind==='image')await page.waitForFunction(()=>document.querySelector('#original-files img').naturalWidth===1);
   else{assert.equal(await media.getAttribute('controls'),'');await media.evaluate(node=>{node.preload='auto';node.load();});}
-  await page.waitForFunction(()=>document.querySelector('#notice').textContent.includes('keeps version 2'));
+  await page.waitForFunction(()=>document.querySelector('#notice').textContent.includes('Viewing an earlier version'));
   // Explicit original recovery traverses the actual sharing/native export adapter.
   await page.getByRole('button',{name:'Download original',exact:true}).click();await page.waitForFunction(()=>nativeCalls.some(call=>call.kind==='saveOriginal'));
   const exported=await page.evaluate(()=>nativeCalls.find(call=>call.kind==='saveOriginal'));assert.equal(exported.filename,record.assets[0].filename);assert.deepEqual(Buffer.from(exported.base64,'base64'),scenario.kind==='image'?image:audio);
   const source=requests.find(request=>request.path.endsWith('/card'));assert.equal(source.query.version,'2');assert.equal(source.headers['x-tormie-workspace'],'synthetic-reader');assert.equal(source.headers['x-tormie-epoch'],'4');
   const mediaRequest=requests.find(request=>request.path.includes('/assets/'));assert.match(mediaRequest.headers.cookie,/synthetic-session=reader-owner/);assert.equal(mediaRequest.query.workspace,'synthetic-reader');assert.equal(mediaRequest.query.epoch,'4');
   control.account={...control.account,workspaceKey:'synthetic-other',generation:5};
-  await page.getByRole('status').filter({hasText:'The workspace changed.'}).waitFor();assert.equal(await page.locator('#original').textContent(),'');assert.equal(await page.locator('#original-files').textContent(),'');assert.equal(await page.locator('#provenance').textContent(),'');
+  await page.getByRole('status').filter({hasText:'The workspace changed.'}).waitFor();assert.equal(await page.locator('#card').textContent(),'');assert.equal(await page.locator('#original-files').textContent(),'');assert.equal(await page.locator('#provenance').textContent(),'');
   for(const id of ['share','edit','inspect','float'])assert.equal(await page.locator('#'+id).isDisabled(),true);
   assert.equal(await page.getByRole('button',{name:'Close',exact:true}).isEnabled(),true);
   assert.deepEqual(requests.filter(request=>request.method!=='GET'),[]);assert.deepEqual(errors,[]);
@@ -111,6 +111,6 @@ for(const engine of [chromium,webkit]){
   assert.equal(await page.evaluate(()=>nativeCalls.some(call=>call.kind==='saveOriginal')),false);assert.equal(await page.locator('#original-files').textContent(),'');assert.deepEqual(requests.filter(request=>request.method!=='GET'),[]);assert.deepEqual(errors,[]);
  });
  test(`${engine.name()}: a mismatched saved version never becomes the selected original`,async t=>{
-  const {page,requests,errors}=await fixture(t,engine,{returnedVersion:3});await page.getByRole('status').filter({hasText:'This exact saved version is unavailable.'}).waitFor();assert.equal(await page.locator('#original').textContent(),'');assert.equal(await page.locator('#original-files').textContent(),'');assert.equal(await page.getByRole('button',{name:'Share',exact:true}).isDisabled(),true);assert.equal(requests.some(request=>request.path.includes('/assets/')),false);assert.deepEqual(errors,[]);
+  const {page,requests,errors}=await fixture(t,engine,{returnedVersion:3});await page.getByRole('status').filter({hasText:'This exact saved version is unavailable.'}).waitFor();assert.equal(await page.locator('#card').textContent(),'');assert.equal(await page.locator('#original-files').textContent(),'');assert.equal(await page.getByRole('button',{name:'Share',exact:true}).isDisabled(),true);assert.equal(requests.some(request=>request.path.includes('/assets/')),false);assert.deepEqual(errors,[]);
  });
 }

@@ -4,6 +4,7 @@ struct CapabilitySettingsView:View {
  let store:WorkspaceStore
  var agentID:String?=nil
  var proposal:SetupProposal?=nil
+ var appPresets:[String:String]=[:]
  @State private var appliedProposal:UUID?
  @State private var model=CapabilitySetupModel()
  @State private var review:CapabilityReview?
@@ -39,7 +40,12 @@ struct CapabilitySettingsView:View {
      ForEach(model.library.connections){connection in
       NavigationLink {
        CapabilityConnectionEditor(model:model,connection:connection,editable:editable)
-      }label:{VStack(alignment:.leading,spacing:5){Text(connection.name);Text(connectionDetail(connection)).font(.caption).foregroundStyle(.secondary)}}
+      }label:{
+       HStack(spacing:12){
+        ConnectAppMark(name:connection.name,presetID:appPresets[connection.id] ?? (connection.id=="tormie-cards" ? "tormie-notes":connection.id=="account-conversations" ? "account-conversations":nil))
+        VStack(alignment:.leading,spacing:5){Text(connection.name);Text(connectionDetail(connection)).font(.caption).foregroundStyle(.secondary)}
+       }
+      }
      }
      ForEach(model.effectiveDraft.connections.filter{selection in !model.library.connections.contains{$0.id==selection.id}},id:\.id){selection in
       VStack(alignment:.leading,spacing:6){Text("Unavailable connection");Text("Its existing selection is kept until you remove it.").font(.caption).foregroundStyle(.secondary);Button("Remove selected access",role:.destructive){model.draft.connections.removeAll{$0.id==selection.id}}.disabled(!editable)}
@@ -106,7 +112,7 @@ private struct CapabilitySkillLabel:View {
  let reasons:[String]
  var body:some View {
   VStack(alignment:.leading,spacing:5) {
-   Text(skill.name)
+   HStack(spacing:12){ConnectAppMark(name:skill.name,skill:true);Text(skill.name)}
    Text("Version \(skill.version) · \(skill.resources.count) resources").font(.caption).foregroundStyle(.secondary)
    if let description=skill.description,!description.isEmpty{Text(description).font(.caption).foregroundStyle(.secondary)}
    if skill.requires?.isEmpty==false{Text("Selecting this Skill does not enable its required tools.").font(.caption).foregroundStyle(.secondary)}

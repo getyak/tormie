@@ -1,4 +1,8 @@
+using Microsoft.UI.Input;
+using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml;
+using Windows.System;
+using Windows.UI.Core;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Automation;
 using Tormie.Windows.App.ViewModels;
@@ -11,6 +15,7 @@ public sealed partial class ChatPage : Page, IWorkspacePage
     private readonly ChatViewModel _viewModel;
     private readonly IWorkspaceController _controller;
     private bool _openingSource;
+    private bool _composing;
     private bool _narrow;
     private bool _showingThread;
 
@@ -100,6 +105,27 @@ public sealed partial class ChatPage : Page, IWorkspacePage
     }
 
     private void OnNewConversationClick(object sender, RoutedEventArgs e) => _viewModel.NewConversationCommand.Execute(null);
+
+    private void OnCompositionStarted(TextBox sender, TextCompositionStartedEventArgs args) => _composing = true;
+
+    private void OnCompositionEnded(TextBox sender, TextCompositionEndedEventArgs args) => _composing = false;
+
+    private void OnComposerLostFocus(object sender, RoutedEventArgs e) => _composing = false;
+
+    private void OnComposerKeyDown(object sender, KeyRoutedEventArgs e)
+    {
+        if (e.Handled || _composing || e.Key != VirtualKey.Enter ||
+            InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Shift).HasFlag(CoreVirtualKeyStates.Down))
+        {
+            return;
+        }
+
+        e.Handled = true;
+        if (!e.KeyStatus.WasKeyDown && !string.IsNullOrWhiteSpace(Composer.Text) && _viewModel.SendCommand.CanExecute(null))
+        {
+            _viewModel.SendCommand.Execute(null);
+        }
+    }
 
     private void OnSendClick(object sender, RoutedEventArgs e) => _viewModel.SendCommand.Execute(null);
 

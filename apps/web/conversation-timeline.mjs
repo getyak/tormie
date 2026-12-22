@@ -91,3 +91,39 @@ export function runEventDecoder(id) {
     if(buffer.length>16*1024*1024)invalid();
   };
 }
+
+// Only keep the routing data needed to open a previously verified discussion.
+// The live context still owns source controls, permissions and tool decisions.
+export function cardHead(path,result,user) {
+  const query=new URL(path,'https://local.invalid').searchParams;
+  const anchor=result?.anchor, row=result?.conversation, context=result?.context;
+  const matches=ref=>ref?.record_id===query.get('record_id') && ref.version===Number(query.get('version')) &&
+    ref.coordinate===query.get('coordinate');
+  if(!matches(anchor))return null;
+  const source={record_id:anchor.record_id,version:anchor.version,coordinate:anchor.coordinate};
+  if(row===null && Number.isSafeInteger(result.latest_space_version) && result.latest_configuration_key){
+    return {anchor:source,conversation:null,context:null,latest_space_version:result.latest_space_version,
+      latest_configuration_key:result.latest_configuration_key,cached:true};
+  }
+  if(!row?.id||row.kind!=='card'||row.archived_at||row.is_primary||
+    (row.user_id && row.user_id!==user)||!matches(context?.anchor)||!Number.isSafeInteger(context.revision)||
+    (row.agent_id!==query.get('agent_id') && query.get('reuse_across_agents')!=='true'))return null;
+  return {anchor:source,conversation:{id:row.id,kind:'card',agent_id:row.agent_id,title:row.title,anchor:source},
+    context:{anchor:source,revision:context.revision,saved_configuration_key:context.saved_configuration_key,
+      space_version:context.space_version},latest_space_version:result.latest_space_version,cached:true};
+}
+
+export function recentChatRows(rows,id,user) {
+  if(!Array.isArray(rows))return null;
+  const messages=[], encoder=new TextEncoder();
+  let remaining=256*1024-256;
+  for(const row of rows.slice(-50).reverse()){
+    if(!row?.id || row.conversation_id!==id || (row.user_id && row.user_id!==user))return null;
+    const {answer_view,sync_tag,...text}=row;
+    const safe=answer_view?text:row;
+    remaining-=encoder.encode(JSON.stringify(safe)).length+1;
+    if(remaining<0)break;
+    messages.unshift(safe);
+  }
+  return {conversation_id:id,messages,cached:true};
+}

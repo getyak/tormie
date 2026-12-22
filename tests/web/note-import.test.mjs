@@ -1,0 +1,50 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {previewNotes,revisit,importBatches} from '../../apps/web/note-import.mjs';
+import {mkdtempSync,rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {Store} from '../../server/store.mjs';
+const file=(name,value)=>new File([typeof value==='string'?value:JSON.stringify(value)],name,{lastModified:1234567890000});
+test('Keep reads only selected text, titles, lists and tags and ignores trashed, binary and unrelated exports',async()=>{
+ const memo={title:'Synthetic groceries',listContent:[{text:'Tea',isChecked:true},{text:'Bread',isChecked:false}],createdTimestampUsec:1741017600000000,labels:[{name:'Cooking'}],attachments:[{filePath:'private.jpeg'}]};
+ const {rows,skipped}=await previewNotes([file('first.json',memo),file('duplicate.json',memo),file('trash.json',{...memo,isTrashed:true}),file('bad.json','{'),file('other.json',{text:'Private'}),file('other.html','<img>')],'google-keep');
+ assert.equal(skipped,5);assert.equal(rows.length,1);
+ assert.equal(rows[0].record.text,'Synthetic groceries\n\n- [x] Tea\n- [ ] Bread');
+ assert.deepEqual(rows[0].tags,['#Cooking']);assert.doesNotMatch(JSON.stringify(rows),/private\.jpeg/);
+ assert.equal(Date.parse(rows[0].record.captured_at),memo.createdTimestampUsec/1000);
+});
+test('Day One preserves entry dates and originals, showing an explicit pair in chronological order',async()=>{
+ const entry={text:'  Synthetic journal\n',uuid:'one',creationDate:'2024-05-01T06:00:00+08:00',tags:['art']};
+ const {rows,skipped}=await previewNotes([file('journal.json',{entries:[{...entry,uuid:'two',creationDate:'2025-01-01T00:00:00Z'},entry,null,{...entry,deleted:true},{...entry,creationDate:'bad'}]})],'day-one');
+ assert.equal(skipped,3);assert.equal(rows.length,2);
+ assert.equal(rows[0].record.captured_at,'2024-04-30T22:00:00.000Z');assert.equal(rows[0].record.text,entry.text);
+ assert.deepEqual(revisit(rows),{tag:'#art',count:2,pair:rows});
+});
+test('Markdown preserves exact text, avoids hidden files, batches by encoded size and stops on identity change',async()=>{
+ const note=file('note.md','\uFEFF  #hello\r\n<literal>\n');
+ const {rows}=await previewNotes([note,file('.private.txt','Synthetic'),file('invalid.txt','a\0b')],'markdown');
+ assert.equal(rows.length,1);assert.equal(rows[0].record.text,await note.text().then(value=>'\uFEFF'+value));
+ assert.equal(rows[0].record.meta.date_source,'modified');
+ assert.equal((await previewNotes([note],'markdown',()=>false)).rows.length,0);
+ assert.deepEqual(importBatches(Array(101).fill(rows[0])).map(b=>b.records.length),[100,1]);
+ const huge=await previewNotes([file('1.txt','a'.repeat(1024*1024)),file('2.txt','b'.repeat(1024*1024))],'markdown');
+ assert.equal(importBatches(huge.rows).length,2);
+});
+test('import is scoped per account and source, transactional, and never calls interactive hooks',async t=>{
+ const dir=mkdtempSync(join(tmpdir(),'tormie-note-import-')),store=new Store(dir);
+ t.after(()=>{store.close();rmSync(dir,{force:true,recursive:true});});
+ const user=store.createUser('one@example.invalid','synthetic-password').id;
+ const other=store.createUser('two@example.invalid','synthetic-password').id;
+ const {rows}=await previewNotes([file('idea.md','Synthetic first thought')],'markdown');
+ const record=rows[0].record;
+ store.proactive={capture:()=>assert.fail('unexpected capture'),paused:()=>false};
+ store.panels={enqueue:()=>assert.fail('unexpected organization')};
+ assert.throws(()=>store.importRecords(user,[record,{...record,meta:{source:'web'}}],'bad'),e=>e.code==='source_id_required');
+ assert.equal(store.listRecords(user).records.length,0);
+ const first=store.importRecords(user,[record],'first');assert.equal(first.first_imported_id,first.record_ids[0]);
+ assert.deepEqual(store.importRecords(user,[record],'first'),first);
+ assert.equal(store.importRecords(user,[record],'repeat').duplicates,1);
+ assert.equal(store.importRecords(other,[record],'first').imported,1);
+ assert.equal(store.importRecords(user,[{...record,meta:{...record.meta,source:'day-one'}}],'third').imported,1);
+});

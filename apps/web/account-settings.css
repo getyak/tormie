@@ -371,3 +371,36 @@ dialog.tm-agenda {color:var(--ink,#24362d);background:var(--paper,Canvas);border
 .account-settings button.as-auto-task {width:100%;margin-top:6px;text-align:left;border-color:var(--as-line);min-height:48px}
 .account-settings .as-auto-task small {display:block;font-size:inherit;color:var(--as-muted);font-weight:400}
 .account-settings .as-auto-task span:last-child {color:var(--as-accent);font-variant-numeric:tabular-nums}
+
+dialog.tm-agenda { width:min(448px,94vw); padding:20px 22px; font:14px/1.5 system-ui; background:#fff; color:#242824 }
+dialog.tm-agenda header { margin-bottom:14px }
+dialog.tm-agenda h2 { font-size:17px }
+dialog.tm-agenda [data-close] { width:26px; height:26px; border-radius:50%; padding:0; font-size:18px; line-height:1 }
+dialog.tm-agenda .tm-source { background:#f4f6f4; border-radius:10px; padding:12px; max-height:6em; overflow:auto; opacity:1 }
+dialog.tm-agenda .tm-dates { display:grid; gap:4px }
+dialog.tm-agenda .tm-dates label { display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; margin:0 }
+dialog.tm-agenda [data-export] button { width:100%; background:#346648; color:white; font-weight:500; margin-top:14px }
+dialog.tm-agenda [data-checks]:empty {display:none}
+
+/* First-use import stays in the guide, separate from the chat composer. */
+.account-guide .guide-live{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap;color:var(--as-muted);margin-top:10px}
+.account-guide .guide-live button,.account-guide .ni-head button{margin:0}
+.account-guide .ni-head{display:flex;align-items:center;justify-content:space-between;gap:16px;margin:0 0 16px}
+.account-guide .ni-head h2{margin:0;outline:none}
+.account-guide .ni-head button{flex-shrink:0;border-color:transparent;color:var(--as-muted)}
+.account-guide .ni-sources{border-top:1px solid var(--as-line);margin-bottom:18px}
+.account-guide .ni-sources section{padding:14px 0 8px;border-bottom:1px solid var(--as-line)}
+.account-guide.note-import h3{font-size:1.08rem;line-height:1.4;margin:0;font-weight:600}
+.account-guide .ni-sources p{margin:4px 0 12px;color:var(--as-muted)}
+.account-guide.note-import [role=alert]{color:var(--as-danger)}
+.account-guide .ni-pair{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(min(100%,196px),1fr));margin:14px 0 18px}
+.account-guide .ni-pair blockquote{border:0;margin:0;padding:14px 16px;background:var(--as-field);border-radius:12px;min-width:0}
+.account-guide .ni-pair p{margin:6px 0 0;white-space:pre-wrap;line-height:1.55;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:5;overflow:hidden}
+.account-guide.note-import small{color:#52644f;font-variant-numeric:tabular-nums;font-size:.88rem}
+.account-guide.note-import details{margin:0 0 16px;padding:10px 0;border-block:1px solid var(--as-line)}
+.account-guide.note-import summary{cursor:pointer;font-weight:550;padding:4px 0}
+.account-guide.note-import label{display:flex;align-items:center;gap:9px;padding:7px 4px;cursor:pointer}
+.account-guide .ni-list{max-height:32vh;overflow:auto;overscroll-behavior:contain}
+.account-guide .ni-list label{border-top:1px solid var(--as-line)}
+.account-guide .ni-list span{min-width:0;white-space:nowrap;text-overflow:ellipsis;overflow:hidden;flex:1}
+.account-guide.note-import input[type=checkbox]{width:16px;height:16px;margin:0;flex:none;accent-color:var(--as-accent)}

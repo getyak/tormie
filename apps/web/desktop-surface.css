@@ -1427,3 +1427,49 @@
   & [data-current] { background:var(--choice-hover); }
   & [aria-disabled=true] { opacity:.55; cursor:default; }
 }
+
+.note-followups { margin-top:12px; padding-left:12px; border-left:2px solid #b3c8b7 }
+.note-followups button { display:block; padding:4px 0; width:100%; border:0; background:none; color:#355543; text-align:left; font:14px/1.5 system-ui; overflow-wrap:anywhere }
+.note-followups time { display:block; font-size:12px; color:#656d66 }
+.note-followups button:hover { text-decoration:underline }
+
+/* A read-only version of the Notes frame in the discussion timeline. */
+:is(#app,#application,.discussion-note) .note-card.discussion-miniature {
+  --note-card-type-size:14px;
+  --note-card-type-leading:1.55;
+  position:relative;
+  padding:10px 14px 13px;
+  cursor:pointer;
+  & .card-record-header { min-height:20px; gap:2px 8px; margin-bottom:6px; font-size:12px; }
+  & .record-actions { gap:6px; }
+  & .record-actions > button {
+    display:inline-flex; align-items:center; gap:3px; padding:0;
+    width:auto; height:22px; min-height:22px; margin:0;
+    background:none; border:0; color:inherit; font:inherit;
+  }
+  & .record-actions > .source-preview-trigger { position:relative; z-index:1; padding-inline:4px; }
+  & .record-actions > svg { color:var(--conversation-action); }
+  & .discussion-note-photo {
+    float:inline-end; width:60px; height:60px; object-fit:cover;
+    margin-inline-start:10px; border-radius:7px;
+  }
+  &:has(.discussion-note-photo) { display:flow-root; }
+  & > button.discussion-note-open { position:absolute; inset:0; width:100%; height:100%; background:none; border:0; border-radius:inherit; }
+  & .discussion-note-open:focus-visible { outline:none; }
+  &:has(.discussion-note-open:focus-visible) { outline:2px solid var(--conversation-action); outline-offset:2px; }
+  &:hover { border-color:var(--note-card-focus,var(--conversation-action)); }
+  & .record-body {
+    display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:4;
+    max-height:6.2em; overflow:hidden; overflow-wrap:anywhere;
+  }
+  & .record-body :is(p,h1,h2,h3,h4,h5,h6,pre,blockquote) { font-size:inherit; line-height:inherit; margin:0; }
+}
+
+:is(#app,#application,.discussion-source-card) .note-card.discussion-source-paper {
+  --note-card-type-size:15px;
+  --note-card-type-leading:1.78;
+  padding:14px 16px 18px;
+  &:has(footer) { padding-bottom:10px; }
+  & .card-record-header { min-height:22px; margin-bottom:12px; gap:0; }
+  & .record-actions:empty { display:none; }
+}

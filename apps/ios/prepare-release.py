@@ -30,7 +30,8 @@ def main():
         shutil.copy2(source, portraits / source.name)
     connectors = OUTPUT / "ConnectApps"
     connectors.mkdir()
-    for name in ("github", "linear", "notion"):
+    for name in ("github", "linear", "notion", "gmail", "context7", "deepwiki",
+                 "skill-journal", "skill-enrich", "skill-audio", "skill-polish", "skill-clarity", "skill-writer"):
         shutil.copy2(IOS / "Resources" / "ConnectApps" / f"{name}.png", connectors / f"{name}.png")
     fonts = destination / "Fonts"
     fonts.mkdir()

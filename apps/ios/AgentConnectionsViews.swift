@@ -39,7 +39,7 @@ struct LegacyAgentConnectionsView:View {
     Section("Common services") {
      ForEach(model.presets){preset in
       VStack(alignment:.leading,spacing:8){
-       Text(preset.name).font(.headline)
+       HStack(spacing:12){ConnectAppMark(name:preset.name,presetID:preset.id);Text(preset.name).font(.headline)}
        Text(preset.description).font(.subheadline).foregroundStyle(.secondary)
        if preset.available{Button("Connect \(preset.name)"){selectedPreset=preset}}
        else{Text(preset.reason ?? "This service is not available yet.").font(.footnote).foregroundStyle(.secondary)}
@@ -51,7 +51,7 @@ struct LegacyAgentConnectionsView:View {
    if let error=model.error {Section{Text(error).font(.footnote).foregroundStyle(.secondary);Button("Refresh"){Task{await model.reload()}}}}
    ForEach(model.connections){connection in
     Section {
-     VStack(alignment:.leading,spacing:6){Text(connection.name).font(.headline);Text(connection.url).font(.caption).foregroundStyle(.secondary).textSelection(.enabled);Label(connection.isEnabled ? connection.statusLabel:"Disabled in Chat",systemImage:connection.isConnected ? "checkmark.circle":"exclamationmark.circle").font(.subheadline).foregroundStyle(connection.isConnected ? liveGreen:Color.secondary)}
+     VStack(alignment:.leading,spacing:6){HStack(spacing:12){ConnectAppMark(name:connection.name,presetID:connection.presetId);Text(connection.name).font(.headline)};Text(connection.url).font(.caption).foregroundStyle(.secondary).textSelection(.enabled);Label(connection.isEnabled ? connection.statusLabel:"Disabled in Chat",systemImage:connection.isConnected ? "checkmark.circle":"exclamationmark.circle").font(.subheadline).foregroundStyle(connection.isConnected ? liveGreen:Color.secondary)}
      if connection.isConnected && !accountLibrary {
       if connection.tools.isEmpty{Text("No tools are available through this grant.").font(.footnote).foregroundStyle(.secondary)}
       DisclosureGroup("Advanced tools and permissions") {
@@ -189,7 +189,7 @@ struct MCPPresetForm:View {
  var body:some View {
   NavigationStack {
    Form {
-    Section{Text(preset.name).font(.headline);Text(preset.description).foregroundStyle(.secondary)}
+    Section{HStack(spacing:12){ConnectAppMark(name:preset.name,presetID:preset.id);Text(preset.name).font(.headline)};Text(preset.description).foregroundStyle(.secondary)}
     if preset.authType=="bearer"{Section("Authentication"){SecureField("Service access token",text:$token).textInputAutocapitalization(.never).autocorrectionDisabled().privacySensitive()}}
     Section{Text("Connecting discovers available tools. Chat asks before running a tool unless you explicitly allow it in this connection’s permissions. Credentials stay outside Chat.").font(.footnote).foregroundStyle(.secondary)}
     if let error=model.error{Section{Text(error).font(.footnote).foregroundStyle(.secondary)}}

@@ -280,3 +280,55 @@ test('legacy connection grant writes atomically detach workspace inheritance',as
 test('confirmed MCP response persists its prepared receipt before postresponse session revocation blocks evidence release',async t=>{const f=await fixture(t);const added=await f.request('POST','/agents/tormie/connections',{name:'Synthetic confirmed receipt',url:f.remoteOrigin+'/mcp',auth:{type:'none'}}),connection_id=added.body.connection.id;const base={user:f.owner,agent:'tormie',connection_id,session_hash:f.store.authenticate(f.token).hash,origin:f.base};const prepared=await f.routes.prepareRemoteToolCall({...base,name:'echo',arguments:{value:'Synthetic confirmed wire outcome'},key:'confirmed-prepare'});f.state.onCall=()=>f.store.revoke(f.token);let confirmed=0;await assert.rejects(f.routes.decideRemoteToolCall({...base,call_id:prepared.call.id,key:'confirmed-decision',decision:{approved:true},on_confirmed:result=>{confirmed++;assert.match(JSON.stringify(result),/Synthetic confirmed wire outcome/);}}),{code:'session_expired'});const receipt=f.store.db.prepare('SELECT status,result FROM connection_calls WHERE id=?').get(prepared.call.id);assert.equal(receipt.status,'complete');assert.match(receipt.result,/Synthetic confirmed wire outcome/);assert.equal(confirmed,1);assert.equal(f.state.calls,1);});
 
 test('remote prepared calls require the exact private task lease binding and close without authorizing ordinary HTTP decisions',async t=>{const f=await fixture(t),added=await f.request('POST','/agents/tormie/connections',{name:'Synthetic bound remote',url:f.remoteOrigin+'/mcp',auth:{type:'none'}}),connection_id=added.body.connection.id,remote_binding={task_id:randomUUID(),lease_id:randomUUID(),runtime_id:'synthetic-runtime',host_id:randomUUID()},base={user:f.owner,agent:'tormie',connection_id,session_hash:f.store.authenticate(f.token).hash,origin:f.base,remote_binding};const prepared=await f.routes.prepareRemoteToolCall({...base,name:'echo',arguments:{value:'Synthetic remote bound call'},key:'bound-prepare'});const publicDecision=await f.request('POST',`/agents/tormie/connections/${connection_id}/calls/${prepared.call.id}/decision`,{approved:true});assert.equal(publicDecision.status,403);assert.equal(publicDecision.body.error.code,'remote_call_bound');await assert.rejects(f.routes.decideRemoteToolCall({...base,remote_binding:{...remote_binding,runtime_id:'another-runtime'},call_id:prepared.call.id,key:'forged-bound-decision',decision:{approved:true}}),{code:'remote_call_bound'});assert.equal(f.state.calls,0);assert.equal(f.routes.cancelRemoteToolCall({...base,call_id:prepared.call.id}).status,'cancelled');await assert.rejects(f.routes.decideRemoteToolCall({...base,call_id:prepared.call.id,key:'cancelled-bound-decision',decision:{approved:true}}),{code:'tool_already_decided'});const next=await f.routes.prepareRemoteToolCall({...base,name:'echo',arguments:{value:'Second synthetic remote call'},key:'bound-second'});f.routes.closeRemoteCalls({user:f.owner,task_id:remote_binding.task_id});assert.equal(f.store.db.prepare('SELECT status FROM connection_calls WHERE id=?').get(next.call.id).status,'cancelled');assert.equal(f.state.calls,0);});
+
+test('two OAuth windows complete in reverse order without overwriting cookies',async t=>{
+ const f=await fixture(t,{oauth:true});
+ async function start(name){
+  const add=await f.request('POST','/agents/tormie/connections',{name,url:f.remoteOrigin+'/mcp',auth:{type:'oauth'}});
+  const open=await fetch(add.body.authorization_url,{redirect:'manual'});
+  const state=new URL(open.headers.get('location')).searchParams.get('state');
+  return {cookie:open.headers.get('set-cookie').split(';')[0],url:f.base+'/api/v1/connections/oauth/callback?state='+state+'&code=synthetic-code'};
+ }
+ const [a,b]=await Promise.all([start('First'),start('Second')]);
+ assert.notEqual(a.cookie.split('=')[0],b.cookie.split('=')[0]);
+ assert.equal((await fetch(a.url,{headers:{cookie:b.cookie}})).status,400);
+ const both=a.cookie+'; '+b.cookie;
+ const second=await fetch(b.url,{headers:{cookie:both}});
+ assert.equal(second.status,200);
+ assert.ok(second.headers.get('set-cookie').startsWith(b.cookie.split('=')[0]+'=;'));
+ assert.equal((await fetch(a.url,{headers:{cookie:a.cookie}})).status,200);
+ assert.equal(f.state.tokens,2);
+ const list=await f.request('GET','/agents/tormie/connections');
+ assert.deepEqual(list.body.connections.map(c=>c.status),['connected','connected']);
+});
+
+test('a slow custom MCP discovery backs off independently, with no replay of unknown tools',async t=>{
+ let listings=0,actions=0,markLimited;
+ const limited=new Promise(resolve=>{markLimited=resolve;});
+ const f=await fixture(t,{timeout:5000,fetchImpl:async(url,init)=>{
+  const rpc=init.body&&JSON.parse(init.body);
+  if(rpc?.method==='tools/list'&&++listings===1){
+   markLimited();
+   return new Response(null,{status:429,headers:{'retry-after':'1'}});
+  }
+  if(rpc?.method==='tools/call'&&++actions===1)return new Response(null,{status:503});
+  return fetch(url,init);
+ }});
+ const add=name=>f.request('POST','/agents/tormie/connections',{name,url:f.remoteOrigin+'/mcp',auth:{type:'none'}});
+ const slow=add('Delayed');
+ await limited;
+ const fast=await add('Healthy');
+ const view=await f.request('GET','/agents/tormie/connections');
+ assert.equal(view.body.connections.find(c=>c.name==='Delayed').retrying,true);
+ assert.equal(view.body.connections.find(c=>c.name==='Healthy').retrying,undefined);
+ assert.equal(fast.body.connection.status,'connected');
+ assert.equal(listings,2);
+ const result=await slow;
+ assert.equal(result.body.connection.status,'connected');assert.equal(listings,3);
+ const path='/agents/tormie/connections/'+result.body.connection.id+'/call';
+ const body={name:'echo',arguments:{value:'synthetic'},approved:true};
+ const first=await f.request('POST',path,body);
+ assert.equal(first.body.error.code,'connection_call_uncertain');assert.equal(actions,1);
+ const retry=await f.request('POST',path,body);
+ assert.equal(retry.status,200);assert.equal(actions,2);assert.equal(f.state.calls,1);
+});

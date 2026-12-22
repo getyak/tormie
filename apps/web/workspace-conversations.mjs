@@ -1,3 +1,5 @@
+import {browserCardCache} from './web-opening.mjs';
+import {cardHead,recentChatRows} from './conversation-timeline.mjs';
 import {workTarget,exact} from './work-target.mjs';
 export {workTarget};
 import {mountPermissions} from './saved-permissions.mjs';
@@ -5,8 +7,10 @@ import {createAccountConversation, readNoteUpdateDraft} from './account-conversa
 import {workspaceIdentity,identityKey} from './workspace-drafts.mjs';
 import {presentation} from './interface-language.mjs';
 import {icon} from './desktop-icons.mjs';
+import {discussionClose} from './desktop-companion.mjs';
+import {desktopCard} from './desktop-view.mjs';
 import {citationPassageOffset} from './card-citation-core.mjs';
-import {agentNoteCard} from './agent-note-card.mjs';
+import {noteReviewCard,noteReviewDialog} from './note-review.mjs';
 import {derivedRecordBody} from './record-text-layer.mjs';
 
 function element(tag,text) {
@@ -14,95 +18,41 @@ function element(tag,text) {
   if(text!==undefined)node.textContent=text;
   return node;
 }
-function changedNoteEditLines(current, suggested) {
-  if (current.length + suggested.length < 1200) return;
-  const before = current.split('\n');
-  const after = suggested.split('\n');
-  const shorter = Math.min(before.length, after.length);
-  let start = 0;
-  let offset = 0;
-  while (start < shorter && before[start] === after[start]) {
-    offset += before[start].length + 1;
-    start++;
-  }
-  let tail = 0;
-  while (start + tail < shorter && before[before.length - 1 - tail] === after[after.length - 1 - tail]) tail++;
-  const beforeEnd = before.length - tail;
-  const afterEnd = after.length - tail;
-  if (start + tail < 3 || Math.max(beforeEnd, afterEnd) - start > 5) return;
-  const previous = before.slice(start, beforeEnd);
-  const next = after.slice(start, afterEnd);
-  // Full text stays visible when a compact view could obscure blank-line changes.
-  if ([...previous, ...next].some(line => !line.trim())) return;
-  const words = [previous.join('\n'), next.join('\n')];
-  if (Math.max(words[0].length, words[1].length) <= 240 && words[0].trim() !== words[1].trim()) {
-    return { line: start + 1, offset, words };
+// Keep the original line breaks in selections and in verified passages. Give
+// single breaks some breathing room without adding blank lines to the source.
+function appendSourceText(parent,text) {
+  for (const part of text.split(/((?:\r?\n)+)/)) {
+    if (part === '\n' || part === '\r\n') {
+      const gap=element('span',part);
+      gap.className='source-break';
+      parent.append(gap);
+    } else if (part) parent.append(part);
   }
 }
-
-function noteEditWording(text, { focused, excerpt, offset }) {
-  if (focused && text === '') {
-    const empty = element('span', 'No text at this position');
-    empty.className = 'discussion-note-edit-empty';
-    return empty;
-  }
-  if (focused || !excerpt) return element('pre', text);
-  const content = element('pre');
-  content.append(text.slice(0, offset), element('mark', excerpt), text.slice(offset + excerpt.length));
-  return content;
-}
-
-function noteEditComparison(proposal, change, focused = false) {
-  const comparison = element('div');
-  comparison.className = 'discussion-note-edit-comparison';
-  const [before, after] = focused ? change.words : [proposal.current_text, proposal.text];
-  const [oldExcerpt, newExcerpt] = change?.words ?? [];
-  const offset = change?.offset;
-  for (const [label, text, excerpt, symbol] of [
-    ['Current version ' + proposal.current_version, before, oldExcerpt, 'records'],
-    ['Suggested wording', after, newExcerpt, 'edit'],
-  ]) {
-    const words = noteEditWording(text, {focused, excerpt, offset});
-    if (focused) {
-      const section = element('section');
-      section.append(element('h4', label), words);
-      comparison.append(section);
-      continue;
-    }
-    const surface = agentNoteCard(text, label, {symbol});
-    const source = element('details');
-    source.className = 'agent-note-source';
-    source.append(element('summary', 'Markdown source'), words);
-    surface.firstElementChild.append(source);
-    comparison.append(surface);
-  }
-  return comparison;
-}
-
-function noteEditReview(proposal, heading) {
-  const change = changedNoteEditLines(proposal.current_text, proposal.text);
-  if (!change) return [heading, noteEditComparison(proposal)];
-
-  const title = element('div');
-  title.className = 'discussion-note-edit-heading';
-  title.append(heading, element('span', 'Changes from line ' + change.line));
-  const comparison = noteEditComparison(proposal, change, true);
-  comparison.classList.add('discussion-note-edit-focused');
-  const full = element('details');
-  full.className = 'discussion-note-edit-full';
-  full.append(element('summary', 'Full current and suggested text'));
-  full.addEventListener('toggle', () => {
-    if (full.open && full.childElementCount === 1) full.append(noteEditComparison(proposal, change));
+function sourceCard(heading,body,actions) {
+  const surface=element('div');
+  surface.className='agent-note-surface discussion-source-card';
+  surface.innerHTML=desktopCard({
+    classes:'discussion-source-paper', label:heading.querySelector('h3').ariaLabel, heading:heading.outerHTML,
   });
-  return [title, comparison, full];
+  surface.querySelector('.record-body').append(body);
+  if(actions.length) {
+    const footer=element('footer');
+    footer.append(...actions);
+    surface.querySelector('.note-card').append(footer);
+  }
+  return surface;
 }
-
 const coordinate=record=>derivedRecordBody(record)?'derived_transcript':'original_text';
 function layerText(record,layer) {
   if(!record)return;
   const body=coordinate(record);
   if(!layer||layer===body)return record.text;
   if(layer==='derived_transcript'&&record.meta?.transcript?.derived===true)return record.meta.transcript.text;
+}
+function notePreview(record,ref){
+  return {...exact(ref),...(ref.source_hash?{source_hash:ref.source_hash}:{}),captured_at:record.captured_at,quote:layerText(record,ref.coordinate)||'',
+    assets:record.assets,duration:record.meta?.audio_duration_seconds};
 }
 async function digest(value){
   const bytes=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(value));
@@ -130,6 +80,11 @@ export function createConversationWorkspace(options) {
   const {lang,t}=presentation(getIdentity());
   const filterLabels={'All':t('chat.all'),'Active':t('chat.active'),'Needs attention':t('chat.attention'),'Archived':t('chat.archived')};
   let directoryScope='chat';
+  const macNote=()=>macDiscussion&&target?.kind==='card';
+  // Capability differences affect the menu contents, not the header layout.
+  const macPanel=()=>macDiscussion&&(target?.kind==='card'||!!target?.writing);
+  const macChat=()=>macPanel()||options.source==='macos'&&chatPage&&!target?.researchScope&&!target?.researchHistory;
+  let panelReturn=null;
   let panelOpener=null,panelRequest=0,discussionSource=null,discussionWorkSerial=0;
   let serial=0,listSerial=0,chat=null,chatReady=false,disposed=false,target=null,context=null,selection={},search='',filter='All',cursor=null,directoryTouched=false;
   const live=token=>!disposed && token===serial && identityKey(workspaceIdentity(getIdentity()))===ownerKey;
@@ -159,7 +114,7 @@ export function createConversationWorkspace(options) {
       const token=serial;
       try{
         assertLive(token);
-        if(cardPane&&(tools.contains(node)||headerTools.contains(node))){
+        if((cardPane||macChat())&&(tools.contains(node)||headerTools.contains(node))){
           const menu=node.closest('.discussion-more-actions')?.parentElement;
           if(menu){menu.open=false;menu.querySelector('summary').focus({preventScroll:true});}
           else node.focus({preventScroll:true});
@@ -506,6 +461,7 @@ export function createConversationWorkspace(options) {
     ++panelRequest;
     dismissReader(restore&&!toComposer);
     previewObserver?.disconnect();
+    panelReturn=null;
     const sourcesOpen=panel.hasAttribute('data-sources');
     delete panel.dataset.sources;
     sourceToggle?.setAttribute('aria-expanded','false');
@@ -528,21 +484,29 @@ export function createConversationWorkspace(options) {
       }
     }
   }
-  function renderPanel(nodes, heading){
+  function renderPanel(nodes, heading, returnToSources=false){
+    previewObserver?.disconnect();
+    panelReturn=returnToSources?inspectContext:null;
     dismissReader(false);
     ++panelRequest;
     if(chatPage){
       if(shelf.open)setDrawer(false);
-      previewObserver?.disconnect();
       delete panel.dataset.sources;
       sourceToggle?.setAttribute('aria-expanded','false');
     }
     const fromNote=panel.dataset.resultOrigin==='notes';
-    const back=button('Close details',()=>fromNote?options.onClose():closePanel());
+    const back=button('Close details',panelReturn||(()=>closePanel()));
     if(!cardPane){panel.replaceChildren(back,...(heading?[heading]:[]),...nodes);return;}
     if(!panel.firstChild&&!panelOpener&&detail.contains(document.activeElement))panelOpener=document.activeElement;
-    back.innerHTML=icon('left',16);back.append(fromNote?'Back to note':'Back to discussion');
-    const header=element('header');header.append(back);
+    const header=element('header');
+    const closePane=async()=>{
+      try{await options.onClose();}catch(error){if(!disposed)status.textContent=error.message;}
+    };
+    if(!fromNote){
+      back.innerHTML=icon('left',16);back.append(t(panelReturn?'chat.sources':'chat.backDiscussion'));
+      header.append(back);
+    }
+    if(fromNote||target?.kind==='card'||macPanel())header.append(discussionClose(t,closePane,options.paneMode));
     const body=element('div');body.className='discussion-inspection-body';body.append(...nodes);
     // A note reply can finish loading after the user starts writing beside it.
     // Keep focus in the editor so its empty-draft blur handler won't close it.
@@ -551,13 +515,15 @@ export function createConversationWorkspace(options) {
       (active?.isContentEditable||active?.matches('input,textarea,[role="textbox"]'));
     panel.replaceChildren(header,...(heading?[heading]:[]),body);
     detail.inert=true;
-    if(!editingOutside)back.focus({preventScroll:true});
+    if(!editingOutside)header.firstElementChild.focus({preventScroll:true});
   }
   const showPanel=(...nodes)=>renderPanel(nodes);
   panel.addEventListener('keydown',event=>{
-    if((!cardPane&&!panel.hasAttribute('data-sources'))||event.key!=='Escape'||event.isComposing||event.keyCode===229)return;
+    if((!cardPane&&!panel.hasAttribute('data-sources'))||event.key!=='Escape'||event.defaultPrevented||event.isComposing||event.keyCode===229)return;
     event.preventDefault();event.stopPropagation();
-    if(panel.dataset.resultOrigin==='notes')void options.onClose();else closePanel();
+    if(panel.dataset.resultOrigin==='notes')void options.onClose();
+    else if(panelReturn)panelReturn();
+    else closePanel();
   });
   async function beginNoteUpdateDraft(ref) {
     const activePanel = panelRequest;
@@ -675,9 +641,19 @@ export function createConversationWorkspace(options) {
     const {heading,body,actions,mark}=result;
     if(ticket!==panelRequest||!live(token))return;
     if(cardPane&&!panel.firstChild&&detail.contains(opener))panelOpener=opener;
-    renderPanel([body,...actions,...(back?[button('Back',back)]:[])],heading);
+    const fromSources=macPanel()&&back===inspectContext;
+    const navigation=back&&!fromSources?[button('Back',back)]:[];
+    if(macNote()&&discussionSource&&ref.record_id===discussionSource.record_id&&ref.version===discussionSource.version
+        &&(!ref.coordinate||ref.coordinate===discussionSource.coordinate)&&body.classList.contains('discussion-source-text')){
+      const note={...exact(discussionSource),quote:discussionSource.preview||''};
+      if(focused&&options.onMainReference)actions.push(action(t('chat.sourceDraft'),'conversation',()=>options.onMainReference(note)));
+      if(options.onFollowUp)actions.push(action(t('chat.sourceFollow'),'annotation',()=>options.onFollowUp(note)));
+    }
+    if(cardPane && body.classList.contains('discussion-source-text')) {
+      renderPanel([sourceCard(heading,body,actions),...navigation],null,fromSources);
+    } else renderPanel([body,...actions,...navigation],heading,fromSources);
     const scroller = mark?.closest('.discussion-inspection-body');
-    if (scroller) scroller.scrollTop += mark.getBoundingClientRect().top - scroller.getBoundingClientRect().top - 16;
+    if (scroller) scroller.scrollTop = mark.getBoundingClientRect().top - scroller.getBoundingClientRect().top - scroller.clientHeight / 3;
   }
   async function sourceContent(ref,token) {
     let old,current;
@@ -702,6 +678,10 @@ export function createConversationWorkspace(options) {
       title.setAttribute('aria-description',label.textContent);
       title.textContent = label.textContent;
       label.textContent = 'Version '+ref.version;
+      if(macPanel()){
+        title.textContent=t(layer==='derived_transcript'?'view.transcript':'chat.originalText');
+        label.textContent=t('chat.sourceVersion',{n:ref.version});
+      }
     }
     heading.append(title,label);
     if (Number.isFinite(Date.parse(old?.captured_at))) {
@@ -714,62 +694,67 @@ export function createConversationWorkspace(options) {
     body.className = 'discussion-source-text';
     const offset = typeof text === 'string' ? citationPassageOffset(text,ref) : -1;
     let mark;
-    if (offset >= 0) {
-      mark = element('mark', ref.quote);
-      body.append(text.slice(0,offset),mark,text.slice(offset+ref.quote.length));
-    } else body.textContent = text ?? 'This source layer is unavailable.';
+    if (offset >= 0 && ref.quote.trim() && ref.quote.trim() !== text.trim()) {
+      mark = element('mark');
+      appendSourceText(body,text.slice(0,offset));
+      appendSourceText(mark,ref.quote);
+      body.append(mark);
+      appendSourceText(body,text.slice(offset+ref.quote.length));
+    } else appendSourceText(body,text ?? 'This source layer is unavailable.');
     const actions = [];
     if (options.capabilities?.note_edit_proposals === true && chat?.isShowingMain() && chat.selectedAgent().id === 'tormie' && layer === 'original_text' && current?.version === ref.version && text?.trim()) {
-      actions.push(button('Draft note update', () => beginNoteUpdateDraft({
+      const draft=button('Draft note update', () => beginNoteUpdateDraft({
         ...exact(ref), ...(ref.source_hash ? { source_hash: ref.source_hash } : {}), coordinate: layer, quote: text,
-      })));
+      }));
+      if(cardPane)draft.insertAdjacentHTML('afterbegin',icon('edit',14));
+      actions.push(draft);
     }
     return {heading,body,actions,mark};
   }
-  async function reviewNoteEdit(message, opener) {
-    const ticket = ++panelRequest;
-    let proposal;
-    try { ({ proposal } = await call('/messages/' + encodeURIComponent(message.id) + '/note-edit')); }
-    catch (error) { if (ticket === panelRequest) throw error; return; }
-    if (ticket !== panelRequest) return;
-    status.textContent = '';
-    if (cardPane && !panel.firstChild && detail.contains(opener)) panelOpener = opener;
-    const heading = element('h3', 'Review note update');
-    if (proposal.applied_version) {
-      showPanel(heading, element('p', 'Saved as note version ' + proposal.applied_version + '.'));
-      return;
-    }
-    if (proposal.current_version !== proposal.base_version) {
-      const actions = chat?.selectedAgent().id === 'tormie' && proposal.current_text.trim() ? [button('Draft update for current version', () => beginNoteUpdateDraft({
-        record_id: proposal.record_id, version: proposal.current_version, coordinate: 'original_text', quote: proposal.current_text,
-      }))] : [];
-      showPanel(heading, element('p', 'This suggestion was drafted for version ' + proposal.base_version + '. Request a new update for the current version.'), ...actions, noteEditComparison(proposal));
-      return;
-    }
-    if (proposal.current_text === proposal.text) {
-      showPanel(heading, noteEditComparison(proposal), element('p', 'The current version already has these words.'));
-      return;
-    }
-    const save = button('Save note version', async () => {
-      const savingPanel = panelRequest;
-      save.disabled = true;
-      try {
-        const response = await write('/records/' + encodeURIComponent(proposal.record_id) + '/note-edit', 'POST', {
-          message_id: message.id, expected_version: proposal.base_version,
-        }, 'note-edit:' + message.id);
-        const record = response.record;
-        if (record?.id !== proposal.record_id || record.version !== proposal.base_version + 1 || record.text !== proposal.text
-          || record.meta?.note_edit?.message_id !== message.id) throw new Error('The new version was not confirmed. Try again.');
-        options.onSaved?.(response, { kind: 'record', id: record.id });
-        if (savingPanel === panelRequest) showPanel(heading, element('p', 'Saved as note version ' + record.version + '.'));
-      } catch (error) {
-        if (savingPanel !== panelRequest) return;
-        if (error.status === 409 && error.code === 'version_conflict') return reviewNoteEdit(message, opener);
+  async function loadNoteEdit(message) {
+    return (await call('/messages/' + encodeURIComponent(message.id) + '/note-edit')).proposal;
+  }
+  async function saveNoteEdit(message,proposal) {
+    const response = await write('/records/' + encodeURIComponent(proposal.record_id) + '/note-edit', 'POST', {
+      message_id: message.id, expected_version: proposal.base_version,
+    }, 'note-edit:' + message.id);
+    const record = response.record;
+    if (record?.id !== proposal.record_id || record.version !== proposal.base_version + 1 || record.text !== proposal.text
+      || record.meta?.note_edit?.message_id !== message.id) throw new Error(t('notes.unconfirmed'));
+    options.onSaved?.(response, { kind: 'record', id: record.id });
+    return record;
+  }
+  function noteEditView(message,update) {
+    return noteReviewCard({t,update,load:()=>loadNoteEdit(message),
+      save:proposal=>saveNoteEdit(message,proposal),
+      open:(opener,show)=>reviewNoteEdit(message,opener,show)});
+  }
+  async function reviewNoteEdit(message,opener,show) {
+    const ticket=++panelRequest;
+    const proposal=await loadNoteEdit(message);
+    if(ticket!==panelRequest)return;
+    show(proposal);
+    status.textContent='';
+    closePanel({restore:false});
+    const save=async()=>{
+      try{
+        const record=await saveNoteEdit(message,proposal);
+        show({...proposal,base_text:proposal.current_text,applied_version:record.version});
+        return record;
+      }catch(error){
+        if(reader?.dialog===dialog && error.status===409 && ['version_conflict','note_edit_target_changed'].includes(error.code)){
+          await reviewNoteEdit(message,opener,show);
+        }
         throw error;
-      } finally { save.disabled = false; }
-    });
-    save.classList.add('discussion-note-edit-save');
-    showPanel(...noteEditReview(proposal, heading), save);
+      }
+    };
+    const restart=chat?.selectedAgent().id==='tormie' && proposal.current_text.trim() ? ()=>beginNoteUpdateDraft({
+      record_id:proposal.record_id,version:proposal.current_version,coordinate:'original_text',quote:proposal.current_text,
+    }) : null;
+    const dialog=noteReviewDialog({proposal,t,save,restart,close:()=>dismissReader()});
+    reader={dialog,opener};
+    root.append(dialog);
+    dialog.showModal();
   }
   async function reviewNoteTarget(item) {
     const ticket = ++panelRequest;
@@ -808,6 +793,11 @@ export function createConversationWorkspace(options) {
     catch(error){if(error.status===409 && live(serial) && target.conversationID===id){showPanel(element('p','Context changed on another device.'),button('Review latest context',async()=>{context=(await call('/conversations/'+id+'/context')).context;target.revision=context.revision;inspectContext();}));}else throw error;}
   }
   function showSources(title,content,back){
+    if(macPanel()){
+      content.classList.add('discussion-sources');
+      renderPanel(back?[element('h3',title),content]:[content],null,!!back);
+      return;
+    }
     setDrawer(false);
     ++panelRequest;
     previewObserver?.disconnect();
@@ -829,13 +819,13 @@ export function createConversationWorkspace(options) {
     const token=serial;
     const list=element('section'),body=element('div');
     list.className='chat-permissions';
-    if(!chatPage){
+    if(!chatPage&&!macPanel()){
       const title=element('header');
       title.append(element('h3',t('settings.permissions')),button('Back to context',inspectContext));
       list.append(title);
     }
     list.append(element('p',t('approval.intro')),body);
-    if(chatPage)showSources(t('settings.permissions'),list,inspectContext);
+    if(chatPage||macPanel())showSources(t('settings.permissions'),list,inspectContext);
     else showPanel(list);
     return mountPermissions(body,(path,opts)=>call(path,opts,token),t);
   }
@@ -843,7 +833,7 @@ export function createConversationWorkspace(options) {
     const body=element('div'),section=element('section');
     const add=action(t('chat.add'),'plus',()=>pickSources(false));
     const heading=element('header');
-    heading.append(element('h4',t('chat.added')),add);
+    heading.append(macPanel()?element('h3',t('chat.sources')):element('h4',t('chat.added')),add);
     section.append(heading);
     // The service only sends IDs for inherited notes. Read exact versions
     // as they become visible, leaving a collapsed history completely idle.
@@ -867,7 +857,7 @@ export function createConversationWorkspace(options) {
       const row=element('div');row.className='chat-source-row';
       const label=ref.quote?.trim()||ref.assets?.[0]?.filename||(ref===anchor&&discussionSource?.preview);
       const preview=element('span',label||[t('chat.view'),index].join(' ').trim());
-      const view=action('','records',()=>openReader(ref,view));
+      const view=action('','records',()=>macPanel()?sourceView(ref,inspectContext,view):openReader(ref,view));
       view.append(preview,element('small','v'+ref.version));
       if(!label){pending.set(preview,ref);observer.observe(preview);}
       row.append(view);
@@ -912,7 +902,7 @@ export function createConversationWorkspace(options) {
   }
   function inspectContext(){
     const anchor=context?.anchor||target.cardContext,sources=context?.sources||[];
-    if(chatPage)return chatSources(anchor,sources);
+    if(chatPage||macPanel())return chatSources(anchor,sources);
     const nodes=[element('h3','Selected notes')];
     if(anchor)nodes.push(element('small','Discussion anchor'),sourceButton(anchor,inspectContext));
     for(const ref of sources)nodes.push(sourceButton(ref,inspectContext),button('Remove source',()=>editSelection(sources.filter(item=>item!==ref))));
@@ -934,9 +924,10 @@ export function createConversationWorkspace(options) {
     showPanel(...nodes);
   }
   async function pickSources(topic) {
+    const compact=chatPage||(!topic&&macPanel());
     const token=serial,form=element('form'),name=element('input'),picked=new Map();
     if(topic){name.placeholder=chatPage?t('chat.titleField'):'Topic title';name.setAttribute('aria-label',name.placeholder);form.append(name);}
-    const query=element('input'),choices=element('div'),pages=element('div');query.type='search';query.placeholder=chatPage?t('notes.search'):'Find notes';query.setAttribute('aria-label',query.placeholder);
+    const query=element('input'),choices=element('div'),pages=element('div');query.type='search';query.placeholder=compact?t('notes.search'):'Find notes';query.setAttribute('aria-label',query.placeholder);
     let queryText='',requestNumber=0;
     async function load(pageCursor=null){
       const number=++requestNumber,params=new URLSearchParams({limit:'30',q:queryText});
@@ -951,15 +942,15 @@ export function createConversationWorkspace(options) {
         check.onchange=()=>{if(check.checked)picked.set(id,ref);else picked.delete(id);};
         label.append(check,document.createTextNode(record.text?.slice(0,100)||'Original attachment'));choices.append(label);
       }
-      if(chatPage&&!choices.childElementCount&&!next_cursor)choices.append(element('p',t('notes.empty')));
+      if(compact&&!choices.childElementCount&&!next_cursor)choices.append(element('p',t('notes.empty')));
       pages.replaceChildren();if(next_cursor)pages.append(button(t('chat.moreNotes'),()=>load(next_cursor)));
     }
     const searchNotes=()=>{queryText=query.value;return load();};
     const noteFields=element(topic?'details':'div');
     if(topic){noteFields.className='topic-optional-notes';noteFields.append(element('summary',t('chat.optional')));noteFields.addEventListener('toggle',()=>{if(noteFields.open&&!noteFields.dataset.loaded){noteFields.dataset.loaded='true';void load().catch(error=>{delete noteFields.dataset.loaded;if(live(token))status.textContent=error.message;});}});}
     if(chatPage&&topic)noteFields.querySelector('summary').insertAdjacentHTML('afterbegin',icon('right',15));
-    const find=button(chatPage?t('notes.placeholder'):'Find notes',searchNotes);
-    if(chatPage){
+    const find=button(compact?t('notes.placeholder'):'Find notes',searchNotes);
+    if(compact){
       const searchBar=element('div');searchBar.className='chat-find-notes';
       searchBar.append(query,find);noteFields.append(searchBar);
       choices.className='chat-note-choices';
@@ -967,7 +958,7 @@ export function createConversationWorkspace(options) {
     noteFields.append(choices,pages);form.append(noteFields);
     const key=crypto.randomUUID();
     form.onsubmit=e=>{e.preventDefault();if(document.activeElement===query)void searchNotes().catch(error=>{if(live(token))status.textContent=error.message;});else start.click();};
-    const start=button(chatPage?t(topic?'chat.start':'chat.selected'):topic?'Start topic':'Add selected',async()=>{
+    const start=button(compact?t(topic?'chat.start':'chat.selected'):topic?'Start topic':'Add selected',async()=>{
       const refs=[...picked.values()];
       if(topic){
         if(!name.value.trim())throw new Error(chatPage?t('chat.titleRequired'):'Enter a topic title.');
@@ -978,7 +969,7 @@ export function createConversationWorkspace(options) {
       else {for(const ref of refs)await chat.reference(ref,{identity:owner});closePanel({toComposer:true});}
     });form.append(start);
     form.addEventListener('keydown',event=>{if(event.key!=='Enter'||event.isComposing||event.keyCode===229||![name,query].includes(event.target))return;event.preventDefault();if(event.target===name)start.click();else void searchNotes().catch(error=>{if(live(token))status.textContent=error.message;});});
-    if(chatPage){
+    if(compact){
       if(topic)name.required=true;
       else {
         start.disabled=true;
@@ -1213,21 +1204,52 @@ export function createConversationWorkspace(options) {
     return work.filter(row=>row.version===ref.version && row.agent_id===agentID &&
       (row.kind==='feedback' ? !row.coordinate||row.coordinate===(ref.coordinate||discussionSource?.coordinate) : row.conversation_id===conversationID));
   }
-  async function openDiscussionActivity(ref){
+  function openDiscussionActivity(ref){
     const token=serial;
-    const heading=element('h3','Discussion activity');
-    showPanel(heading,element('p','Loading activity…'));
+    const body=element('div'),heading=element('header'),list=element('section');
+    body.className='discussion-activity';
+    heading.className='discussion-activity-heading';
+    const title=t(ref?'chat.discussionActivity':'chat.activity');
+    const reload=action(t('prefs.refresh'),'refresh',()=>load(true));
+    if(!chatPage)heading.append(element('h3',title));
+    heading.append(reload);
+    list.className='discussion-activity-list';
+    list.setAttribute('aria-live','polite');
+    body.append(heading,list);
+    if(chatPage)showSources(title,body);
+    else showPanel(body);
     const requestedPanel=panelRequest;
-    try{
-      const rows=await discussionWork(ref,selection.agentID||'tormie',target.conversationID,token);
-      if(!live(token)||panelRequest!==requestedPanel)return;
-      const content=rows.map(row=>button((row.kind==='feedback'?'Note feedback':'Discussion reply')+' · '+row.status,()=>workView(row)));
-      if(!content.length)content.push(element('p','No recorded activity for this discussion.'));
-      showPanel(heading,...content);
-    }catch(error){
-      if(!live(token)||panelRequest!==requestedPanel)return;
-      showPanel(heading,element('p',error.message),button('Try again',()=>openDiscussionActivity(ref)));
+    const current=()=>live(token)&&panelRequest===requestedPanel;
+    async function load(refresh){
+      reload.disabled=true;
+      list.replaceChildren(element('p',t('chat.activityLoading')));
+      try{
+        if(refresh)await chat?.refresh();
+        if(!current())return;
+        const rows=ref?await discussionWork(ref,chat?.selectedAgent()?.id||selection.agentID||'tormie',target.conversationID,token):chat?.turnActivity()||[];
+        if(!current())return;
+        const states={complete:'chat.turnAnswered',failed:'chat.turnInterrupted',pending:'chat.turnQueued',running:'chat.phaseReplying',awaiting_approval:'chat.turnNeedsApproval',waiting_for_agent:'chat.phaseWaitingAgent',cancelled:'chat.turnStopped'};
+        list.replaceChildren(...rows.map(row=>{
+          const feedback=row.kind==='feedback';
+          const item=action('',feedback?'insight':'conversation',()=>{
+            if(ref)return workView(row);
+            closePanel({restore:false});
+            chat?.revealTurn(row.id);
+          });
+          const stamp=ref?row.updated_at:row.time;
+          const time=Number.isFinite(Date.parse(stamp))?new Date(stamp).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'}):'';
+          const state=ref?(states[row.status]?t(states[row.status]):row.status):row.label;
+          const label=ref?t(feedback?'chat.feedback':'chat.discussionReply'):row.question;
+          item.append(element('span',label),element('small',[time,state].filter(Boolean).join(' · ')));
+          item.insertAdjacentHTML('beforeend',icon('right',14));
+          return item;
+        }));
+        if(!rows.length)list.append(element('p',t(ref?'chat.activityEmpty':'chat.noRecentActivity')));
+      }catch(error){
+        if(current())list.replaceChildren(element('p',error.message));
+      }finally{reload.disabled=false;}
     }
+    return load(false);
   }
   async function reviewChanged(item){
     const card=item.body.card_context;
@@ -1251,6 +1273,55 @@ export function createConversationWorkspace(options) {
     control.title=count?'Context · '+count+' selected '+(count===1?'note':'notes'):'View chat context';
     if(count)control.append(element('span',String(count)));
   }
+  function appendExplore(actions){
+    if(options.capabilities?.card_reflection && options.capabilities.ai!==false && target.kind==='card' && !target.archived){
+      const label=presentation(getIdentity()).t(target.conversationID?'reflection.further':'reflection.start');
+      const explore=action(label,'insight',()=>chat?.reflect());
+      explore.dataset.exploreNote='';
+      actions.append(explore);
+    }
+  }
+  function macChatMenu(more,summary,sources,archive){
+    summary.innerHTML=icon('more',18);
+    summary.setAttribute('aria-label',t('nav.more'));
+    summary.title=t('chat.actions');
+    const actions=element('div');
+    actions.className='discussion-more-actions'+(chatPage?' chat-actions-menu':'');
+    if(chatPage){
+      // Restore keyboard focus to the visible trigger when a popover closes.
+      sourceToggle=summary;
+      summary.setAttribute('aria-controls',panel.id);
+    }
+    sources.className='chat-header-icon';
+    sources.innerHTML=icon('book',16);
+    sources.append(t('chat.sources'));
+    sources.setAttribute('aria-label',t('chat.sources'));
+    const activity=action(t('chat.activity'),'history',()=>openDiscussionActivity(
+      macNote()?discussionSource||context?.anchor||selection.card:null));
+    actions.append(sources,activity);
+    if(chatPage)actions.append(action(t('chat.withNotes'),'records',()=>pickSources(true)));
+    if(cardPane)appendExplore(actions);
+    actions.append(element('hr'),action(t('chat.agentSettings'),'settings',()=>chat?.openAgentSettings()));
+    if(archive){
+      archive.insertAdjacentHTML('afterbegin',icon(target.archived?'history':'folder',16));
+      actions.append(archive);
+    }
+    more.append(actions);
+    more.addEventListener('keydown',event=>{
+      if(event.isComposing)return;
+      if(event.key==='Tab')requestAnimationFrame(()=>{
+        if(!more.contains(document.activeElement))more.open=false;
+      });
+      if(!['ArrowDown','ArrowUp','Home','End'].includes(event.key))return;
+      event.preventDefault();
+      more.open=true;
+      const items=[...actions.querySelectorAll('button:enabled')];
+      const index=items.indexOf(document.activeElement);
+      const next=event.key==='Home'?0:event.key==='End'?items.length-1:
+        event.key==='ArrowDown'?index+1:index<=0?items.length-1:index-1;
+      items[next%items.length]?.focus();
+    });
+  }
   function toolbar(){
     headerTools.querySelector('[data-context-action]')?.remove();
     for(const node of tools.querySelectorAll('[data-context-action],[data-configuration-warning],[data-draft-recovery]'))node.remove();
@@ -1258,7 +1329,7 @@ export function createConversationWorkspace(options) {
     const group=element('div');group.dataset.contextAction='';
     if(cardPane)headerTools.append(group);
     else (options.composeConversationHeader?headerTools:tools).prepend(group);
-    const contextButton=button('Context',()=>chatPage&&panel.hasAttribute('data-sources')?closePanel():inspectContext());
+    const contextButton=button('Context',()=>chatPage&&!macChat()&&panel.hasAttribute('data-sources')?closePanel():inspectContext());
     if(options.source==='macos'&&(chatPage||target.writing)&&target.kind==='daily'){
       contextButton.dataset.mainChatContext='';
       contextButton.disabled=!context;
@@ -1269,11 +1340,13 @@ export function createConversationWorkspace(options) {
         main.className='main-chat-return';main.innerHTML=icon('left',16);main.append(t('notes.main'));main.setAttribute('aria-label',t('chat.back'));
         group.append(main);
       }
-      sourceToggle=contextButton;
-      contextButton.className='chat-header-icon';contextButton.innerHTML=icon('book',17);
-      contextButton.append(element('span',t('chat.sources')));
-      contextButton.setAttribute('aria-label',t('chat.sources'));contextButton.title=t('chat.sources');
-      contextButton.setAttribute('aria-controls',panel.id);contextButton.setAttribute('aria-expanded',String(panel.hasAttribute('data-sources')));
+      if(!macChat()){
+        sourceToggle=contextButton;
+        contextButton.className='chat-header-icon';contextButton.innerHTML=icon('book',17);
+        contextButton.append(element('span',t('chat.sources')));
+        contextButton.setAttribute('aria-label',t('chat.sources'));contextButton.title=t('chat.sources');
+        contextButton.setAttribute('aria-controls',panel.id);contextButton.setAttribute('aria-expanded',String(panel.hasAttribute('data-sources')));
+      }
       drawerButton=button('',()=>shelf.open?setDrawer(false,{restoreFocus:true}):openDrawer());
       drawerButton.className='side-chats-toggle';drawerButton.innerHTML=icon('history',17);
       drawerButton.append(element('span',t('chat.history')));
@@ -1281,7 +1354,7 @@ export function createConversationWorkspace(options) {
       drawerButton.setAttribute('aria-controls',shelf.id);drawerButton.setAttribute('aria-expanded',String(shelf.open));
       group.append(drawerButton);
     }
-    if(!cardPane&&!target.researchHistory)group.append(contextButton);
+    if(!cardPane&&!target.researchHistory&&!macChat())group.append(contextButton);
     if(!target.researchHistory && !target.researchScope && context?.configuration_changed && (context.anchor || target.kind==='topic')){
       const warning=element('div');warning.dataset.configurationWarning='';warning.append(element('span','Assistant settings changed'),button('Use updated settings',()=>context.anchor?open({card:context.anchor,agentID:selection.agentID,updated:true}):startUpdatedTopic()));tools.append(warning);
     }
@@ -1295,11 +1368,12 @@ export function createConversationWorkspace(options) {
     const canArchive=target?.conversationID&&target.kind&&!['daily','primary'].includes(target.kind);
     if(!cardPane&&!chatPage&&!canArchive)return;
     const more=element('details'),summary=element('summary','More');
-    const archive=canArchive?button(chatPage?t(target.archived?'chat.restore':'chat.archive'):target.archived?'Restore':'Archive',async()=>{
+    const archive=canArchive?button(chatPage||macChat()?t(target.archived?'chat.restore':'chat.archive'):target.archived?'Restore':'Archive',async()=>{
       await write('/conversations/'+target.conversationID,'PATCH',{archived:!target.archived});target.archived=!target.archived;toolbar();if(shelf.open)await list();
     }):null;
     more.append(summary);
-    if(chatPage){
+    if(macChat())macChatMenu(more,summary,contextButton,archive);
+    else if(chatPage){
       summary.innerHTML=icon('more',17);summary.setAttribute('aria-label',t('chat.actions'));summary.title=t('chat.actions');
       const actions=element('div');actions.className='chat-actions-menu';
       actions.append(action(t('chat.withNotes'),'records',()=>pickSources(true)),action(t('prefs.refresh'),'refresh',()=>chat?.refresh()));
@@ -1316,19 +1390,14 @@ export function createConversationWorkspace(options) {
         group.append(contextButton);
       }
       const actions=element('div');actions.className='discussion-more-actions';
-      if(!target.researchScope && !target.writing)actions.append(contextButton);
-      if(options.capabilities?.card_reflection && options.capabilities.ai!==false && target.kind==='card' && !target.archived){
-        const label=presentation(getIdentity()).t(target.conversationID?'reflection.further':'reflection.start');
-        const explore=button(label,()=>chat?.reflect());
-        explore.dataset.exploreNote='';
-        actions.append(explore);
+      if(!target.researchScope&&!target.writing)actions.append(contextButton);
+      appendExplore(actions);
+      actions.append(action('Refresh','refresh',()=>chat?.refresh()));
+      if(archive){
+        archive.insertAdjacentHTML('afterbegin',icon(target.archived?'history':'folder',15));
+        actions.append(archive);
       }
-      actions.append(button('Refresh',()=>chat?.refresh()));
-      const source=context?.anchor||selection.card;
-      if(macDiscussion&&source)actions.append(button('Activity',()=>openDiscussionActivity(source)));
-      if(archive)actions.append(archive);
-      const symbols={Context:'book',Refresh:'refresh',Activity:'history',Archive:'folder',Restore:'history'};
-      for(const action of actions.children)action.insertAdjacentHTML('afterbegin',icon(action.hasAttribute('data-explore-note')?'insight':symbols[action.textContent]||'more',15));
+      if(actions.contains(contextButton))contextButton.insertAdjacentHTML('afterbegin',icon('book',15));
       if(target.writing){
         const recent=element('section');
         recent.className='chat-recent-activity';
@@ -1399,7 +1468,7 @@ export function createConversationWorkspace(options) {
     await chat?.prepareClose?.();if(!live(token))return;
     ++listSerial;chat?.dispose();chat=null;target=null;context=null;discussionSource=null;
     tools.replaceChildren();headerTools.replaceChildren();root.insertBefore(tools,status);closePanel({restore:false});detail.replaceChildren();directory.replaceChildren();shelf.open=false;shelf.hidden=cardPane||!managed||!!options.hasConversationDirectory?.();status.textContent='';directoryTouched=false;
-    const {resumeRecent,rememberSelection,transcriptReview,...explicit}=detailOptions;
+    const {resumeRecent,rememberSelection,transcriptReview,forceLive,...explicit}=detailOptions;
     let value=explicit,rememberRecent=false;
     if(chatPage&&!Object.keys(value).length)value={daily:true};
     if(managed&&!Object.keys(value).length){
@@ -1461,7 +1530,7 @@ export function createConversationWorkspace(options) {
       value=session.conversationID?{...value,conversationID:session.conversationID}
         :{...value,topic:{id:session.id,title:'Notes · '+[...q].slice(0,90).join(''),sources:[]}};
     }
-    let conversation,card=value.card,result;
+    let conversation,card=value.card,result,cardIO;
     if(cardPane && card && transcriptReview){
       // Only the explicit recording action sends. Keep the ordinary Chat draft intact.
       const path='/records/'+encodeURIComponent(card.record_id)+'/transcript-review';
@@ -1534,7 +1603,64 @@ export function createConversationWorkspace(options) {
       const ref=exact(card);
       if(options.capabilities?.shared_card_discussions===true && !value.updated)ref.reuse_across_agents=true;
       const params=new URLSearchParams({...ref,agent_id:agentID});
-      result=await call('/conversations/card-context?'+params,{},token);
+      const path='/conversations/card-context?'+params;
+      // Only a plain reopen can take the fast path. Exploration, transcript
+      // review and settings changes must resolve a fresh context first.
+      const eligible=focused && cardPane && !value.updated && !transcriptReview && !value.work && !!ref.coordinate;
+      const browser=eligible && !options.readLocalChat && browserCardCache(owner,path);
+      const remote=call(path,{},token).then(data=>({data}),error=>({error}));
+      const cached=eligible && !forceLive && !value.explore && typeof card.quote==='string'
+        ? await (options.readLocalChat?options.readLocalChat(path,owner):browser?.read())?.catch(()=>null) : null;
+      assertLive(token);
+      const head=cached && cardHead(path,cached,owner.userId);
+      let local=head?.conversation && cached.latest?.conversation_id===head.conversation.id &&
+        recentChatRows(cached.latest.messages,head.conversation.id,owner.userId);
+      const warm=!!local || head?.conversation===null;
+      let previousAI=cached?.previousAI;
+      let verified=head;
+      const write=()=>{
+        if(browser && live(token) && verified && (!verified.conversation || local?.conversation_id===verified.conversation.id))
+          void browser.write({...verified,latest:local,previousAI}).catch(()=>{});
+      };
+      const clear=()=>{verified=null;local=null;if(browser)void browser.write(null).catch(()=>{});};
+      async function fresh(promise){
+        const {data,error}=await promise;
+        assertLive(token);
+        if(error){if([401,403,404,410].includes(error.status))clear();throw error;}
+        verified=cardHead(path,data,owner.userId);
+        if(!verified)clear();
+        else if(!verified.conversation){local=null;write();}
+        return data;
+      }
+      result=warm?head:await fresh(remote);
+      if(eligible){
+        let opening=warm?remote:null;
+        cardIO={
+          snapshot:warm?{latest:local,previousAI}:null,
+          clear,
+          permission(allowed){previousAI=allowed;write();},
+          rows(rows,id){if(!browser||!id)return;local=recentChatRows(rows,id,owner.userId);write();},
+          resolved(){
+            fresh(call(path,{},token).then(data=>({data}),error=>({error}))).then(write).catch(()=>{});
+          },
+          async refreshEmpty(){
+            const data=await fresh(opening);
+            if(live(token) && !target.conversationID && data.conversation)
+              await open({...detailOptions,forceLive:true});
+          },
+          async refresh(){
+            const next=opening||call(path,{},token).then(data=>({data}),error=>({error}));
+            opening=null;
+            const data=await fresh(next);
+            if(!verified||data.conversation?.id!==target.conversationID){
+              clear();throw Object.assign(new Error('This discussion changed. Reopen the note.'),{status:410});
+            }
+            if(data.context.revision<target.revision)return;
+            context=data.context;target.revision=context.revision;
+            toolbar();write();
+          }
+        };
+      }
       if(value.updated){params.set('space_version',result.latest_space_version);ref.space_version=result.latest_space_version;result=await call('/conversations/card-context?'+params,{},token);}
       conversation=focused&&result.conversation?.archived_at?null:result.conversation;context=conversation?result.context:null;
       ref.coordinate=result.anchor?.coordinate||ref.coordinate;
@@ -1602,7 +1728,6 @@ export function createConversationWorkspace(options) {
       target.revision=context.revision;
       const contextButton=headerTools.querySelector('[data-main-chat-context]');
       if(contextButton){
-        if(target.writing)writingContextButton(contextButton);
         contextButton.disabled=false;
       }
     }
@@ -1620,10 +1745,15 @@ export function createConversationWorkspace(options) {
     toolbar();
     if(!chatPage && !card && !shelf.hidden && matchMedia('(min-width:1120px)').matches)shelf.open=true;
     const ref=context?.anchor||card;
+    let initialNotePreview,latestNoteAction;
     if(ref){
       let original;
       try{
-        if(openingSource&&ref.record_id===card.record_id&&ref.version===card.version){
+        if(cardIO?.snapshot && ref.record_id===card.record_id && ref.version===card.version){
+          const saved={id:card.record_id,version:card.version,text:card.quote,assets:card.assets,
+            ...(card.coordinate==='derived_transcript'?{meta:{text_layer:'derived_transcript'}}:{})};
+          original={saved,current:ref};
+        }else if(openingSource&&ref.record_id===card.record_id&&ref.version===card.version){
           const prefetched=await openingSource;
           assertLive(token);
           if(prefetched.error)throw prefetched.error;
@@ -1646,16 +1776,19 @@ export function createConversationWorkspace(options) {
         });
         const wording=layerText(snap,ref.coordinate);
         discussionSource={...ref,coordinate:ref.coordinate||coordinate(snap),preview:wording?.trim().slice(0,320)};
-        const source=button('View source',()=>sourceView(ref));
-        if(cardPane){
-          source.className='discussion-source-link';
-          source.innerHTML=icon('file',15);
-          const preview=layerText(snap,ref.coordinate)?.trim().split('\n',1)[0].slice(0,140);
-          source.setAttribute('aria-label','View source');
-          source.title=preview?preview+' · v'+ref.version:'View source · v'+ref.version;
-          headerTools.prepend(source);
-        }else tools.append(source);
-        if(original.current.version!==ref.version)tools.append(element('span','Based on an earlier version'),button('Discuss latest',()=>open({card:{record_id:ref.record_id,version:original.current.version,coordinate:original.current.coordinate},agentID})));
+        if(original.current.version>ref.version){
+          const latest={record_id:ref.record_id,version:original.current.version,coordinate:original.current.coordinate};
+          // A lookup for the latest version can still return a discussion pinned
+          // to an earlier revision. Repeating that lookup would reopen this view.
+          latestNoteAction=result?.anchor?.version===latest.version && context?.anchor
+            ? {label:'chat.viewLatest',run:opener=>sourceView(latest,null,opener)}
+            : {label:'chat.discussLatest',run:()=>open({card:latest,agentID})};
+        }
+        if(cardPane)initialNotePreview=notePreview(snap,discussionSource);
+        else{
+          tools.append(button(t('chat.viewSource'),()=>sourceView(ref)));
+          if(latestNoteAction)tools.append(element('span',t('chat.olderVersion')),button(t(latestNoteAction.label),()=>latestNoteAction.run(document.activeElement)));
+        }
         if(!macDiscussion){
           let workError='';
           const loadWork=()=>{
@@ -1684,6 +1817,7 @@ export function createConversationWorkspace(options) {
         toolbar();
         return;
       }
+      cardIO?.resolved();
       target.kind='card';target.archived=!!row.archived_at;
       delete target.draftRecovery;
       if(focused)drafts.save('conversation-draft-scope:'+row.id,{scope:target.draftScope,agentID:target.draftAgentID})
@@ -1698,7 +1832,7 @@ export function createConversationWorkspace(options) {
     root.dataset.composedHeader=String(composedHeader);
     const sideDraftID=value.sideDraftID||value.topic?.id;
     if(transcriptReview)target.transcriptionRequested=true;
-    chat=createAccountConversation({...options,root:detail,target,chatPage,
+    chat=createAccountConversation({...options,root:detail,target,chatPage,macChat:macChat(),notePreview:initialNotePreview,latestNoteAction,
       onTranscriptRecord(saved){
         if(!live(token))return;
         (transcriptReview?.onRecord||options.onTranscriptRecord)?.(saved);
@@ -1715,11 +1849,10 @@ export function createConversationWorkspace(options) {
           if(target.cardContext)Object.assign(target.cardContext,target.anchor);
           Object.assign(ref,target.anchor);
           discussionSource={...target.anchor,preview:layerText(saved,next.anchor.coordinate)?.trim().slice(0,320)};
-          const source=headerTools.querySelector('.discussion-source-link');
-          if(source)source.title='View source · v'+saved.version;
+          if(cardPane)chat.updateNotePreview(notePreview(saved,discussionSource));
         }).catch(()=>{}); // A stale Send still uses the service's context guard.
       },
-      prepareContext:openMacMain?()=>loadInitialContext(target.conversationID):null,onSaved(receipt,item){
+      cardIO,prepareContext:openMacMain?()=>loadInitialContext(target.conversationID):cardIO?.snapshot && conversation?cardIO.refresh:null,onSaved(receipt,item){
       if(chatPage&&sideDraftID&&target?.conversationID&&receipt.message?.conversation_id===target.conversationID){
         void drafts.remove(sideDraftKey(sideDraftID)).catch(error=>{if(live(token))status.textContent=error.message;});
       }
@@ -1727,7 +1860,7 @@ export function createConversationWorkspace(options) {
     },headerActions:cardPane||composedHeader?headerTools:null,contextBar:cardPane?tools:null,onBack:cardPane?options.onClose:composedHeader?options.onBack:null,
       onBackToMain:chatPage&&target.kind&&!['daily','primary'].includes(target.kind)?()=>choose(null):null,
       getIdentity:()=>identityKey(workspaceIdentity(getIdentity()))===ownerKey?owner:null,
-      onOriginal:(source,opener,entries)=>sourceView(source,null,opener,entries),onInspect:inspectResult,onReviewContext:reviewChanged,onReviewNoteEdit:reviewNoteEdit,onReviewNoteTarget:reviewNoteTarget,onResolved:resolved});
+      onOriginal:(source,opener,entries)=>sourceView(source,null,opener,entries),onInspect:inspectResult,onReviewContext:reviewChanged,noteEditView,onReviewNoteTarget:reviewNoteTarget,onResolved:resolved});
     // A daily conversation's nominal owner is not a request to replace this
     // device's retained next responder. Only an explicit Agent choice does that.
     const sharedDaily=sharedMain && !target.draftScope && !target.cardContext && !target.prepareTopic;
@@ -1743,6 +1876,11 @@ export function createConversationWorkspace(options) {
     };
     await chat.open(responder);
     assertLive(token);
+    if(cardIO?.snapshot && !conversation)void cardIO.refreshEmpty().catch(error=>{
+      if(live(token) && [401,403,404,410].includes(error.status)){
+        chat.dispose();status.textContent=error.message;
+      }
+    });
     if(writing?.draftID)writing.companion?.readDiscussion();
     if(card&&conversation)value.onDiscussionRead?.();
     // Consume a sparkle click once. Refresh, review, history navigation and
@@ -1753,6 +1891,7 @@ export function createConversationWorkspace(options) {
         await chat.reflect({initial:true});
       assertLive(token);
     }
+    if(value.importGuide){chat.offerImportGuide(value.importGuide);delete value.importGuide;}
     if(value.askNotes&&(research?.mode==='question'||!(research&&conversation)))await useNotesSearch(value.askNotes);
     assertLive(token);
     if(rememberRecent)resumeRecent.value=value;

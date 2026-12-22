@@ -1,7 +1,8 @@
 import {parseSkillProject,skillProjects,skillExamples} from './skill-projects.mjs';
 import {escapeHTML as esc} from './api.mjs';
 import {icon} from './desktop-icons.mjs';
-import {authorizationActions,connectionStates,pluginCatalogMarkup,pluginDetailsMarkup,pluginMark,starterDirectory} from './plugin-catalog.mjs';
+import {accessCaption,authorizationActions,connectionStates,pluginCatalogMarkup,pluginDetailsMarkup,starterDirectory} from './plugin-catalog.mjs';
+import {pluginMark,skillSymbol} from './plugin-art.mjs';
 
 const list=value=>Array.isArray(value)?value:[];
 const empty=()=>({connections:[],skills:[],links:[]});
@@ -13,27 +14,20 @@ const setupControlAttributes=['data-tool','data-auto','data-skill','data-skill-v
 const safePath=path=>typeof path==='string'&&path.length<=240&&!/[:%\\\x00-\x1f\x7f]/.test(path)&&path.split('/').every(part=>part&&part!=='.'&&part!=='..');
 const privateContent=text=>/\b(?:sk-(?:proj-)?[A-Za-z0-9_-]{16,}|Bearer\s+[A-Za-z0-9._~-]{16,})|(?:api[_-]?key|access[_-]?token|password|secret)\s*[:=]\s*["']?[^\s"']{12,}|\/(?:Users|home)\/[^\s/]+\/|[A-Z]:\\Users\\/i.test(text);
 
-  const skillMarks=new Map([
-   ['Decision Journal',['fern','M5 4h14v16H5z M8 4v16 M11 11l2 2 4-5']],
-   ['Enrich Note',['blue','M5 4h9v4 M5 4v16h14v-6 M8 9h3 M8 13h4 M8 17h8 M18 4q0 5 4 5-4 0-4 5 0-5-4-5 4 0 4-5']],
-   ['Audio to Action',['clay','M3 10v4 M7 6v12 M11 3v14 M15 7v4 M19 9v2 M14 17l2 2 5-6']],
-   ['Transcript Polisher',['iris','M4 5h16 M4 10h12 M4 15h7 M4 20h5 M13 20l1-3 6-6 2 2-6 6z']],
-   ['Clarity',['blue','M12 3Q11 11 4 12q7 1 8 9 1-8 8-9-7-1-8-9 M18 3v5 M15.5 5.5h5']],
-   ['Writer',['fern','M4 20l6-1L20 9q3-7-5-5L6 14z M3 21l12-12 M12 12V7 M10 14h5']]
-  ]);
-
 /** One account-bound setup surface shared by Web and the Mac host. */
 export function createCapabilitySettings({request,getIdentity=()=>true,getServiceOrigin=()=>getIdentity()?.origin||location.origin,onChanged=()=>{},manageLocal,openExternal,root,pluginPreview={}}){
  let dialog,owner,library,workspace,target='workspace',selection,mode='custom',draft=empty(),busy=false,ready=false,revision=0,notice='',tab='connections',generation=0,disposed=false,watcher,conflict=false,editor=newEditor(),inspecting,preview,migrationReview;
  let linkImport=null,linkImportUrl='',linkImportLabel='',linkImportName='';
  let directory=null,accountConnections=[],directoryError='',pendingAuthorization=null,appQuery='',appFilter='all',appDetail=null,advancedOpen=false,reviewedApp=false;
- let authorizationTimer,authorizationCheck=null;
+ let authorizationTimer,authorizationCheck=null,authorizationDelay=1200;
+ const startingApps=new Map();
+ let catalogRevision=0;
  let localProject=null,previewApps=null,directoryRead=0;
  let referenceDraft={label:'',url:''};
  const expandedSections=new Set(),downloadKeys=new Map();
  const launchExternal=openExternal??(url=>window.open(url,'_blank','noopener,noreferrer'));
  const drafts=new Map(),versions=new Map(),expandedConnections=new Set(),saveReviews=new Map();
- function clear(){generation++;downloadKeys.clear();localProject=previewApps=null;clearAuthorization();clearInterval(watcher);watcher=null;drafts.clear();versions.clear();saveReviews.clear();expandedConnections.clear();expandedSections.clear();referenceDraft={label:'',url:''};inspecting=null;library=workspace=selection=null;draft=empty();editor=newEditor();preview=null;migrationReview=null;directory=null;accountConnections=[];directoryError='';authorizationCheck=null;appQuery='';appFilter='all';appDetail=null;advancedOpen=reviewedApp=false;linkImport=null;linkImportUrl='';linkImportLabel='';linkImportName='';ready=false;dialog?.close?.();dialog?.remove();dialog=null;}
+ function clear(){generation++;startingApps.clear();catalogRevision++;downloadKeys.clear();localProject=previewApps=null;clearAuthorization();clearInterval(watcher);watcher=null;drafts.clear();versions.clear();saveReviews.clear();expandedConnections.clear();expandedSections.clear();referenceDraft={label:'',url:''};inspecting=null;library=workspace=selection=null;draft=empty();editor=newEditor();preview=null;migrationReview=null;directory=null;accountConnections=[];directoryError='';authorizationCheck=null;appQuery='';appFilter='all';appDetail=null;advancedOpen=reviewedApp=false;linkImport=null;linkImportUrl='';linkImportLabel='';linkImportName='';ready=false;dialog?.close?.();dialog?.remove();dialog=null;}
  const current=()=>{const valid=!disposed&&owner===JSON.stringify(getIdentity())&&(root?dialog?.isConnected:dialog?.open);if(!valid&&dialog&&owner!==JSON.stringify(getIdentity()))clear();return valid;};
  const call=async(path,options={})=>{if(!current())throw Error('The account changed. Reopen settings.');const activeDialog=dialog,value=await request(path,options);if(dialog!==activeDialog||!current())throw Error('The account changed. Reopen settings.');return value;};
  function status(value){notice=value;const node=dialog?.querySelector('[role="status"]');if(node)node.textContent=value;}
@@ -90,7 +84,7 @@ export function createCapabilitySettings({request,getIdentity=()=>true,getServic
  }
  function connectionMarkup(connection,setup,duplicate){
   const account=accountConnections.find(item=>item.id===connection.id);
-  const preset=directory?.find(item=>item.id===account?.preset_id);
+  const presetID=account?.preset_id||(connection.kind==='gmail'?'gmail':null);
   const builtIn=['tormie-cards','account-conversations'].includes(connection.id);
   const onMac=['host','local'].includes(connection.location);
   const grant=list(setup.connections).find(item=>item.id===connection.id);
@@ -103,7 +97,7 @@ export function createCapabilitySettings({request,getIdentity=()=>true,getServic
    tools.length?selected.length+' of '+tools.length+' tools selected':null,
   ].filter(Boolean).join(' · ');
   const symbol=connection.id==='tormie-cards'?'records':builtIn?'conversation':onMac?'laptop':connection.kind==='gmail'?'mail':'plugins';
-  const mark=preset?pluginMark(preset):`<span class="unified-app-mark" aria-hidden="true">${icon(symbol,20)}</span>`;
+  const mark=!builtIn&&!onMac?pluginMark({id:presetID,name:connection.name}):`<span class="unified-app-mark" aria-hidden="true">${icon(symbol,20)}</span>`;
   return `<details class="unified-connection-card" data-connection="${esc(connection.id)}" ${selected.length||expandedConnections.has(connection.id)?'open':''}>
    <summary class="unified-connection-summary">
     ${mark}
@@ -138,10 +132,6 @@ ${connection.error?`<p class="unified-warning">${esc(connection.error)}</p>`:''}
    <div class="unified-library-row">${mark}<div class="unified-library-title">${content}</div>${action}</div>
    ${details}
   </article>`;
- }
- function skillSymbol(name){
-  const [tone,path]=skillMarks.get(name)||['fern','M12 6Q7 3 3 5v14q4-2 9 1 5-3 9-1V5q-4-2-9 1v14'];
-  return `<svg class="method-mark ${tone}" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round"><path d="${path}"/></svg>`;
  }
  function skillMarkup(head,setup){
   const chosen=list(setup.skills).find(row=>row.id===head.id);
@@ -415,6 +405,7 @@ ${connection.error?`<p class="unified-warning">${esc(connection.error)}</p>`:''}
    if(attempt!==directoryRead||dialog!==activeDialog||!current())return;
    if(!Array.isArray(catalog.presets)||!Array.isArray(account.connections))throw Error('Invalid app directory');
    directory=catalog.presets;accountConnections=account.connections;directoryError='';
+   queueAuthorizationCheck(true);
    if(root){
     // Whitelist display fields. Never retain account connections, tools or setup.
     pluginPreview.entries=directory.map(({id,name,mark,icon,description,category,flow,available})=>
@@ -451,31 +442,53 @@ ${connection.error?`<p class="unified-warning">${esc(connection.error)}</p>`:''}
  async function createPreset(event){
   event.preventDefault();
   const form=event.currentTarget,preset=directory?.find(item=>item.id===form.dataset.createPreset);
-  if(busy||!preset?.available)return;
+  if(busy||!preset?.available||startingApps.has(preset.id))return;
   const credential=form.elements.token,token=credential?.value;
   if(credential)credential.value='';
   const sameBrowserOrigin=new URL(getServiceOrigin()).origin===location.origin;
   const popup=preset.flow==='browser'&&sameBrowserOrigin?window.open('about:blank','_blank'):null;
   if(popup)popup.opener=null;
   const activeDialog=dialog;
-  remember();appDetail=preset.id;busy=true;notice='Starting '+preset.name+'…';render();
+  const attempt=crypto.randomUUID();
+  startingApps.set(preset.id,attempt);
+  remember();appDetail=preset.id;notice='Starting '+preset.name+'…';render();
   try{
-   const result=await call('/connections',{method:'POST',idempotencyKey:crypto.randomUUID(),body:{preset_id:preset.id,...(credential?{auth:{type:'bearer',token}}:{})}});
+   const result=await call('/connections',{method:'POST',idempotencyKey:attempt,body:{preset_id:preset.id,...(credential?{auth:{type:'bearer',token}}:{})}});
    if(result.authorization_url){
     const url=trackAuthorization(result);
     if(popup&&!popup.closed)popup.location.replace(url);
     else if(openExternal)openExternal(url);
    }else popup?.close();
-   await Promise.all([readDirectory(),call('/capability-library').then(value=>{library=value.library;})]);
-   const state=accountConnections.find(item=>item.id===result.connection?.id)?.status??result.connection?.status;
-   if(state==='connected'&&pendingAuthorization?.id===result.connection?.id)clearAuthorization();
-   notice=pendingAuthorization?.id===result.connection?.id&&result.authorization_url?'Authorization pending. Finish signing in with the provider.':state==='connected'?'Connection verified. Choose its tools under Connections.':'Connection saved. Check its current status under Connections.';
+   const revision=++catalogRevision;
+   const [,snapshot]=await Promise.all([readDirectory(),call('/capability-library')]);
+   if(catalogRevision!==revision||dialog!==activeDialog||!current())return;
+   library=snapshot.library;
+   const connectedAccount=accountConnections.find(item=>item.id===result.connection?.id)??result.connection;
+   const state=connectedAccount?.status;
+   if(state==='connected'&&pendingAuthorization?.id===result.connection?.id){clearAuthorization();queueAuthorizationCheck();}
+   if(appDetail===preset.id||!appDetail)notice=pendingAuthorization?.id===result.connection?.id&&result.authorization_url?'Authorization pending. Finish signing in with the provider.':state==='connected'?connectionNotice(connectedAccount):connectedAccount?.error||'Connection saved. Check its current status under Connections.';
   }catch(error){popup?.close();if(dialog===activeDialog&&current())notice=error.message;}
-  finally{if(dialog===activeDialog&&current()){busy=false;render();}}
+  finally{
+   if(startingApps.get(preset.id)===attempt){
+    startingApps.delete(preset.id);
+    if(dialog===activeDialog&&current()){remember();render();}
+   }
+  }
  }
- function reviewAppTools(id){
+ function connectionNotice(account){
+  const access=accessCaption(account);
+  return access?'Connection verified. '+access+'.':'Connection verified. Review access under Connections.';
+ }
+ async function reviewAppTools(id){
   if(busy||!library.connections.some(connection=>connection.id===id))return;
-  remember();reviewedApp=!!appDetail;tab='connections';expandedConnections.add(id);render();
+  remember();reviewedApp=!!appDetail;tab='connections';expandedConnections.add(id);
+  // A new preset may already have granted the main Agent access. Fetch
+  // that selection instead of showing an empty workspace or a stale draft.
+  if(target==='workspace'&&root&&!drafts.has(target)&&list(library.agents).some(a=>a.id==='tormie'))target='tormie';
+  if(target==='tormie'&&!drafts.has(target)){
+   await loadTarget();
+   if(!current()||!ready)return;
+  }else render();
   const connection=dialog.querySelector(`[data-connection="${CSS.escape(id)}"]`);
   const history=connection?.closest('[data-connection-history]');
   if(history)history.open=true;
@@ -485,59 +498,67 @@ ${connection.error?`<p class="unified-warning">${esc(connection.error)}</p>`:''}
   const url=authorizeURL(result.authorization_url);
   if(typeof result.connection?.id!=='string')throw Error('The authorization handoff could not be verified.');
   pendingAuthorization={id:result.connection.id,url};
-  queueAuthorizationCheck(5);
+  queueAuthorizationCheck(true);
   return url;
  }
  function clearAuthorization(){
   pendingAuthorization=null;clearTimeout(authorizationTimer);
  }
- function queueAuthorizationCheck(retries){
-  clearTimeout(authorizationTimer);
-  if(!pendingAuthorization||retries<=0||document.hidden)return;
-  authorizationTimer=setTimeout(()=>void checkAuthorization(retries-1),1600);
+ // Pending grants belong to the account, not to the most recent popup.
+ // Reopening Plugins resumes observation without persisting sign-in URLs.
+ function waitingForAuthorization(item){
+  return item.retrying===true||item.status==='connecting'||(item.status==='authorization_required'&&!item.error);
  }
- async function checkAuthorization(retries=0, manual=false){
-  if(!pendingAuthorization||!current()||authorizationCheck===pendingAuthorization)return;
-  if(busy){queueAuthorizationCheck(retries);return;}
-  const attempt=pendingAuthorization;
-  authorizationCheck=attempt;
+ function queueAuthorizationCheck(reset=false){
+  clearTimeout(authorizationTimer);
+  if(reset)authorizationDelay=1200;
+  if(document.hidden||!pendingAuthorization&&!accountConnections.some(waitingForAuthorization))return;
+  authorizationTimer=setTimeout(()=>void checkAuthorization(),authorizationDelay);
+  authorizationDelay=Math.min(12000,Math.round(authorizationDelay*1.45));
+ }
+ async function checkAuthorization(manual=false){
+  if(!current()||authorizationCheck||document.hidden)return;
+  const waiting=accountConnections.filter(waitingForAuthorization).map(item=>item.id);
+  if(!pendingAuthorization&&!waiting.length)return;
+  if(busy){queueAuthorizationCheck();return;}
+  const attempt=pendingAuthorization,activeDialog=dialog,snapshot=accountConnections;
+  const ticket=authorizationCheck={};
+  const valid=()=>authorizationCheck===ticket&&dialog===activeDialog&&current()&&
+   !busy&&pendingAuthorization===attempt&&accountConnections===snapshot;
   if(manual)status('Checking connection…');
   try{
    const result=await call('/connections');
-   if(pendingAuthorization!==attempt||busy){queueAuthorizationCheck(retries);return;}
+   if(!valid())return;
    if(!Array.isArray(result.connections))throw Error('The service did not confirm this connection.');
-   const connection=result.connections.find(item=>item.id===attempt.id);
-   if(!connection||connection.status==='disconnected'){
-    remember();clearAuthorization();accountConnections=result.connections;
-    status('This connection is no longer active.');render();return;
-   }
-   if(connection.status!=='connected'){
-    if(connection.status!=='authorization_required'||connection.error){
-     remember();accountConnections=result.connections;clearAuthorization();
-     status(connection.error||'Connection needs attention. Open its details to reconnect.');render();return;
-    }
+   const byId=new Map(result.connections.map(item=>[item.id,item]));
+   if(attempt&&!waiting.includes(attempt.id))waiting.push(attempt.id);
+   const finished=waiting.filter(id=>!byId.has(id)||!waitingForAuthorization(byId.get(id)));
+   if(!finished.length){
     if(manual)status('Authorization is still pending. Finish in your browser and return here.');
-    queueAuthorizationCheck(retries);return;
+    return;
    }
    const catalog=await call('/capability-library');
-   if(pendingAuthorization!==attempt||busy){queueAuthorizationCheck(retries);return;}
-   if(!catalog.library?.connections?.some(item=>item.id===attempt.id&&item.status==='connected')){
-    queueAuthorizationCheck(retries);return;
-   }
+   if(!valid()||!catalog.library?.connections)return;
+   if(finished.some(id=>byId.get(id)?.status==='connected'&&
+    !catalog.library.connections.some(item=>item.id===id&&item.status==='connected')))return;
    remember();
    library=catalog.library;accountConnections=result.connections;
-   clearAuthorization();
-   status('Connection verified. Review the tools before giving an Agent access.');render();
+   if(attempt&&finished.includes(attempt.id))clearAuthorization();
+   const connection=byId.get(finished.includes(attempt?.id)?attempt.id:finished[0]);
+   if(!connection||connection.status==='disconnected')status('This connection is no longer active.');
+   else if(connection.status==='connected')status(connection.error||connectionNotice(connection));
+   else status(connection.error||'Connection needs attention. Open its details to reconnect.');
+   render();
   }catch(error){
-   if(current()&&pendingAuthorization===attempt){
-    if(manual)status(error.message);
-    queueAuthorizationCheck(retries);
-   }
+   if(valid())status(manual?error.message:'Waiting for the service. The connection will be checked again.');
   }finally{
-   if(authorizationCheck===attempt)authorizationCheck=null;
+   if(authorizationCheck===ticket){
+    authorizationCheck=null;
+    if(dialog===activeDialog&&current())queueAuthorizationCheck();
+   }
   }
  }
- function onBrowserFocus(){if(!document.hidden)void checkAuthorization(5);}
+ function onBrowserFocus(){if(!document.hidden){authorizationDelay=1200;void checkAuthorization();}}
  window.addEventListener('focus',onBrowserFocus);
  document.addEventListener('visibilitychange',onBrowserFocus);
  function connectionForm(){
@@ -584,6 +605,13 @@ ${connection.error?`<p class="unified-warning">${esc(connection.error)}</p>`:''}
   dialog.innerHTML=`${heading}<p role="status" aria-live="polite">${esc(notice)}</p>${authorization}${backToApp}
    ${conflict?'<button type="button" data-review-latest>Review latest saved setup</button>':''}
    ${library?setupMarkup(historyOpen):initialMarkup()}`;
+  // A slow provider only disables its own add button. Keep other apps usable.
+  for(const form of dialog.querySelectorAll('[data-create-preset]')){
+   if(startingApps.has(form.dataset.createPreset)){
+    const button=form.querySelector('button[type="submit"]');
+    if(button){button.disabled=true;button.textContent='Connecting…';}
+   }
+  }
   dialog.querySelector('[data-close]')?.addEventListener('click',()=>dialog.close());
   dialog.querySelector('[data-retry-setup]')?.addEventListener('click',()=>void load());
   if(library){if(tab!=='apps')dialog.querySelector('#unified-target').value=target;bind();}
@@ -729,7 +757,7 @@ ${connection.error?`<p class="unified-warning">${esc(connection.error)}</p>`:''}
     target='tormie';void loadTarget();return;
    }
    render();
-   if((tab==='apps'||root&&tab==='connections')&&!directory&&!directoryError)void loadDirectory();
+   if(!directory&&(tab==='apps'||tab==='connections'&&!directoryError))void loadDirectory();
   };
   bindSearch();
   for(const button of dialog.querySelectorAll('[data-app-filter]'))button.onclick=()=>{appFilter=button.dataset.appFilter;render();};
@@ -739,7 +767,7 @@ ${connection.error?`<p class="unified-warning">${esc(connection.error)}</p>`:''}
    if(busy)return;
    remember();tab='apps';openApp(appDetail);
   });
-  dialog.querySelector('[data-check-authorization]')?.addEventListener('click',()=>void checkAuthorization(5,true));
+  dialog.querySelector('[data-check-authorization]')?.addEventListener('click',()=>void checkAuthorization(true));
   if(openExternal)dialog.querySelector('[data-continue-authorization]')?.addEventListener('click',event=>{
    event.preventDefault();
    if(pendingAuthorization)openExternal(pendingAuthorization.url);
@@ -832,7 +860,7 @@ ${connection.error?`<p class="unified-warning">${esc(connection.error)}</p>`:''}
  }
  async function refresh(rebase=false){
   if(busy)return;remember();saveReviews.clear();busy=true;render();
-  try{const [catalog,defaults]=await Promise.all([call('/capability-library'),call('/workspace-setup'),...(tab==='apps'||root&&tab==='connections'||pendingAuthorization?[readDirectory()]:[])]);library=catalog.library;workspace=defaults;if(rebase){selection=target==='workspace'?defaults:await call('/agents/'+encodeURIComponent(target)+'/capabilities');revision=selection.revision;drafts.set(target,{draft:structuredClone(draft),mode,revision});conflict=false;}await hydrate(chosenSetup());notice=rebase?'Latest saved setup checked. Your draft is kept; review it before applying.':'Connection and Skill status refreshed. Your draft is kept.';}
+  try{const [catalog,defaults]=await Promise.all([call('/capability-library'),call('/workspace-setup'),...(tab==='apps'||tab==='connections'||pendingAuthorization?[readDirectory()]:[])]);library=catalog.library;workspace=defaults;if(rebase){selection=target==='workspace'?defaults:await call('/agents/'+encodeURIComponent(target)+'/capabilities');revision=selection.revision;drafts.set(target,{draft:structuredClone(draft),mode,revision});conflict=false;}await hydrate(chosenSetup());notice=rebase?'Latest saved setup checked. Your draft is kept; review it before applying.':'Connection and Skill status refreshed. Your draft is kept.';}
   catch(error){notice=error.message;}finally{if(current()){busy=false;render();}}
  }
  async function save(event){
@@ -956,7 +984,7 @@ ${connection.error?`<p class="unified-warning">${esc(connection.error)}</p>`:''}
    const [catalog,defaults,agent]=await Promise.all([
     call('/capability-library'),call('/workspace-setup'),
     target==='workspace'?null:call('/agents/'+encodeURIComponent(target)+'/capabilities'),
-    root||tab==='apps'?readDirectory(!!root):null
+    root||tab==='apps'||tab==='connections'?readDirectory(!!root):null
    ]);
    if(dialog!==activeDialog||!current())return;
    library=catalog.library;workspace=defaults;
@@ -971,7 +999,7 @@ ${connection.error?`<p class="unified-warning">${esc(connection.error)}</p>`:''}
   }
  }
  return {
-  async open({agentId,section}={}){
+  async open({agentId,section,presetId}={}){
    if(disposed)return;
    if(dialog?.open){dialog.focus();return;}
    clear();
@@ -992,6 +1020,7 @@ ${connection.error?`<p class="unified-warning">${esc(connection.error)}</p>`:''}
     dialog.addEventListener('close',()=>{clearInterval(watcher);watcher=null;});
     dialog.showModal();watcher=setInterval(()=>{current();},150);
    }
+   if(tab==='apps'&&presetId==='notion')appDetail=presetId;
    await load();
   },
   dispose(){disposed=true;window.removeEventListener('focus',onBrowserFocus);document.removeEventListener('visibilitychange',onBrowserFocus);clear();}

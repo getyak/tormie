@@ -405,7 +405,7 @@ function assembleApplication({
         voice: config.voice.provider === 'doubao' ? !!(config.voice.doubao?.app_id && config.voice.doubao?.access_token) : !!config.voice.key,
         sync: true, voice_sentence_timing: supportsSentenceTiming(config.voice), exact_record_versions: true,
         record_version_pages: true, record_text_restoration: true, related_note_sources: true,
-        notes_page_revisions: true, note_edit_proposals: true, continuous_chat: true, chat_steering: true, note_research_scope: true, verbatim_note_research: true, note_research_sessions: true, scoped_note_research_sessions: true, agent_note_search: true, agent_search_start: true,
+        notes_page_revisions: true, note_edit_proposals: true, note_edit_review: true, continuous_chat: true, chat_steering: true, note_research_scope: true, verbatim_note_research: true, note_research_sessions: true, scoped_note_research_sessions: true, agent_note_search: true, agent_search_start: true,
         card_vision: !!config.ai.vision, image_tools: !!config.ai.vision, card_text_layers: true, reference_day_context: true,
         note_places: true, note_create_review: true, external_note_actions: true, agent_markdown_workspace: !!workspace, agent_markdown_memory_safe_edits: !!workspace,
         message_only_chat: true, writing_draft_context: true,
@@ -417,7 +417,7 @@ function assembleApplication({
         library_pages:true, library_collections:true, main_writing_draft:true,
         ...(phone ? { phone_code_v1: true } : {}),
         answer_view_v1:true, chat_timeline:true, chat_run_events:true, card_reflection:true, proactive_mode:true, agenda:true, agent_task_triggers:true, note_words:true,
-        note_voice_edits: true, transcript_review: true, transcript_chat: true, writing_companion:true, writing_sessions:true,
+        note_voice_edits: true, transcript_review: true, transcript_chat: true, writing_companion:true, writing_sessions:true, note_import:true,
       },
     };
   }
@@ -997,7 +997,7 @@ function assembleApplication({
     if (path === '/records/import' && method === 'POST') {
       scope(session, 'records:write'); const input = await data(request); checkAssetReferences(input.records);
       const result = store.importRecords(user, input.records, key(request) || input.batch_id);
-      if(session.kind==='api')result.record_ids=result.record_ids.filter(id=>!library.isExcluded(user,id));
+      if(session.kind==='api'){delete result.first_imported_id;result.record_ids=result.record_ids.filter(id=>!library.isExcluded(user,id));}
       return json(response, 200, result);
     }
     if (path === '/records/bundle-import' && method === 'POST') {
@@ -1139,7 +1139,7 @@ function assembleApplication({
       }
       return json(response, 200, { proposal: {
         record_id: current.id, base_version: edit.target.version, current_version: current.version, current_text: original.text, text: edit.text,
-        ...(applied_version ? { applied_version } : {}),
+        ...(applied_version ? { applied_version, base_text: edit.baseText } : {}),
       } });
     }
     const recordPath = path.match(/^\/records\/([0-9a-f-]+)(\/feedback)?$/i);
@@ -1445,7 +1445,7 @@ function assembleApplication({
         typeof input.text!=='string' || !input.text.trim() ||
         (Object.hasOwn(input,'sources')&&(!Array.isArray(input.sources)||input.sources.length)) ||
         ['card_context','card_handoff','reply_to_message_id','note_research_scope','note_edit_target','reference_day','context_timezone','calendar_note_search'].some(key=>Object.hasOwn(input,key)) ||
-        ['note_research','note_create_review','analyze_images','analyze_card_images','image_tools','include_card_text_layers'].some(key=>input[key]!==undefined&&input[key]!==false)))
+        ['note_research','note_edit_review','note_create_review','analyze_images','analyze_card_images','image_tools','include_card_text_layers'].some(key=>input[key]!==undefined&&input[key]!==false)))
         fail(400,'invalid_message_only_context','Send plain text to Tormie in Main to use only this message.');
       if (Object.hasOwn(input, 'note_edit_target')) {
         sessionOnly(session);
@@ -1484,7 +1484,7 @@ function assembleApplication({
             requested?.kind!=='topic' || requested.agent_id!=='tormie' || (input.agent_id??'tormie')!=='tormie' ||
             requested.sources?.length || input.sources?.length ||
             ['card_context','card_handoff','reply_to_message_id','note_edit_target','reference_day'].some(key=>Object.hasOwn(input,key)) ||
-            ['analyze_images','analyze_card_images','image_tools','include_card_text_layers','note_create_review','allow_reaction'].some(key=>input[key]===true))
+            ['analyze_images','analyze_card_images','image_tools','include_card_text_layers','allow_reaction'].some(key=>input[key]===true))
           fail(400,'invalid_note_research_session','Open a separate Tormie research conversation to search notes.');
       }
       if(messageOnly && (!requested || !agents.isSharedConversation(user,requested.id) ||
@@ -1642,12 +1642,15 @@ function assembleApplication({
           ...(messageOnly?{context_mode:'message_only'}:{}),
           writing_draft:input.writing_draft,
           sources:message.sources,reply_to_message_id:input.reply_to_message_id,reply_space_id:input.reply_space_id,reference_day:referenceDay,
+          note_edit_review:signedIn && !agentRoomBinding && input.note_edit_review===true && !!input.text?.trim() && !reflection &&
+            !input.note_research && !calendarNoteSearch && !messageOnly && agent.id==='tormie' && conversation.anchor?.coordinate==='original_text',
           note_create_review:signedIn && input.note_create_review===true && !calendarNoteSearch, agentroom_connector: agentRoomBinding?.conversation_id || null,
           note_research:input.note_research===true||!!calendarNoteSearch,note_research_scope:noteResearchScope,calendar_note_search:calendarNoteSearch,note_edit_target:input.note_edit_target,analyze_images:input.analyze_images===true,analyze_card_images:cardVision,image_tools:imageTools,allow_reaction:!researchSession&&!input.note_edit_target&&!terminalReadTools&&input.allow_reaction===true,
           tools_authorized:!messageOnly&&(terminalReadTools||signedIn&&request.headers['x-tormie-chat-tools']==='1'),terminal_read_tools:terminalReadTools,
-          builtin_tools_only:researchSession||input.builtin_tools_only===true,note_research_session:researchSession,
+          builtin_tools_only:input.builtin_tools_only===true,note_research_session:researchSession,
           tool_session_hash:signedIn||terminalReadTools?session.hash:null,tool_origin:origin,include_onboarding:signedIn&&!noteResearchScope&&!researchSession,
-          include_space:!agentRoomBinding&&!researchSession&&(signedIn||session.scopes.includes('space:read')),include_workspace:signedIn&&!noteResearchScope&&!researchSession,
+          include_space:!agentRoomBinding&&(signedIn||session.scopes.includes('space:read')),
+          include_workspace:signedIn&&!agentRoomBinding&&!calendarNoteSearch,
           history_space_authorized:!agentRoomBinding&&(signedIn||session.scopes.includes('space:read')),history_sources_authorized:canReadSources,space_sources_authorized:!agentRoomBinding&&canReadSources
         }):{id:null,status:'not_requested'};
         return {conversation:contexts.get(user,conversation.id),message,run,...(discussion_resolution?{discussion_resolution}:{})};

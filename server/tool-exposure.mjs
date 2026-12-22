@@ -1,0 +1,61 @@
+// Ranking is not authorization. Build the visible subset from an already
+// authorized catalog. The runner rechecks permissions at dispatch and resume.
+const core = ['tormie_notes_search','tormie_notes_read','tormie_notes_stats'];
+const web = ['web_search','web_fetch'];
+export const webNames = new Set(web);
+
+export function exposure(input) {
+  const scene = input.proactive ? 'capture' :
+    input.note_research ? 'search' :
+    input.context_anchor || input.card_reflection ? 'card' : 'chat';
+  const first = new Set([...core,...web]);
+  if(scene!=='chat')first.add('tormie_notes_related');
+  if(scene==='search'){
+    first.add('tormie_notes_on_date');
+    first.add('tormie_notes_list');
+    first.add('tormie_notes_word_links');
+  }
+  // Result packets already carry exact evidence. Keep expansion on demand.
+  if(input.interactive_search && input.note_research_scope && input.note_research_scope.mode!=='question')
+    return {scene,first:new Set(web)};
+  const granted=input.card_tool_grant?.tools||[];
+  if(!granted.includes('tormie_notes_search')){
+    first.add('tormie_notes_list');
+    for(const n of granted)if(n.startsWith('tormie_notes_word'))first.add(n);
+  }
+  return {scene,first};
+}
+
+// Local definitions, unlike connector operations, are routed by name. Keep
+// their current schemas in the runner instead of persisting a second grant.
+export function localCategory(name){
+  if(name==='tormie_help')return 'product';
+  if(name.startsWith('tormie_connection'))return 'setup';
+  if(name.startsWith('tormie_page_'))return 'pages';
+  if(name.startsWith('tormie_collection_') && name!=='tormie_collection_save')return 'collections';
+  if(name==='tormie_library_recall')return 'library';
+  if(name==='tormie_agent_workspace')return 'workspace';
+  if(name==='tormie_create_note'||name==='tormie_edit_note')return 'notes';
+}
+
+const aliases = {
+  product:/\b(?:tormie|platforms?|clients?|compatibility|downloads?|testflight|flomo|product help|capabilities|supported devices|what can you do|how (?:can|do) i (?:import|sync|connect)|can you (?:access|read) my)\b|支持.{0,14}(端|设备|平台|系统)|你(能做什么|有什么功能|能访问)|(?:哪些|几个|多少个)(?:端|平台|设备)|(?:如何|怎么)(?:导入|同步|连接)|客户端|产品文档|使用指南|怎么下载|怎么安装|支援.{0,14}(端|平台|裝置)|対応端末|対応機種/iu,
+  setup:/\b(?:mcp|connect|connector|connections?|setup|set up|install)\b|连接|配置|接入/iu,
+  pages:/\b(?:pages?|spaces?|documents?)\b|文档|页面/iu,
+  collections:/\bcollections?\b|收藏|合集/iu,
+  workspace:/workspace|工作空间|工作区/iu,
+  library:/library|资料库|知识库/iu
+};
+export function localMatches(name,namespace,query){
+  const group=localCategory(name);
+  if(!group)return false;
+  if(namespace)return group===namespace && (!query || name.includes(query) || aliases[group]?.test(query));
+  return name===query || aliases[group]?.test(query) ||
+    (name==='tormie_create_note' && /(?:create|save|write).*note|新建笔记|保存笔记/iu.test(query));
+}
+
+export const recallGuide = [
+  'Decide what would help with this fragment and what missing evidence could change the reply. It may stand on its own.',
+  'Choose events, names, actions or wording from that stage of life. Try earlier and later periods separately. Verify passages, counterexamples and corrections.',
+  'Shared mood, common words and recency alone are weak. Distinguish capture time, event time and current views. Never infer age or continuity from gaps or send private clues to the web.'
+].join(' ');

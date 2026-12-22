@@ -65,6 +65,7 @@ const routes = [
     {values:{timeline:value=>value==='0'||/^[\w-]{22}(?:\.[\w-]{22}){0,99}$/.test(value)},error:'Invalid saved message versions.'}],
   ['POST', /^(records|assets|messages|agent\/run|conversations|agents|auth\/email\/password|auth\/link\/native(?:\/complete)?|voice\/transcribe)$/],
   ['POST', /^messages\/message-only$/, [], { chatTools: false, checkBody: validateMessageOnly }],
+  ['POST', /^records\/import$/],
   ['GET', /^records\/trash$/, page],
   ['POST', new RegExp(`^records/${uuid}/restore$`, 'i')],
   ['GET', /^record-work$/, ['record_ids']],

@@ -108,6 +108,6 @@ test('a request that names a connected service keeps its tools beside the note t
   assert.ok(names.includes(identity('search_pages').function_name), JSON.stringify(names));
   assert.ok(names.includes(identity('create_page').function_name), JSON.stringify(names));
   assert.ok(names.some(name => name.startsWith('tormie_notes_')), JSON.stringify(names));
-  assert.deepEqual(f.loaded(run).sort(), ['create_page', 'search_pages', 'tormie_notes_on_date', 'tormie_notes_read', 'tormie_notes_search'].sort());
+  assert.deepEqual(f.loaded(run).sort(), ['create_page', 'search_pages', 'tormie_notes_on_date', 'tormie_notes_read', 'tormie_notes_search', 'tormie_notes_stats'].sort());
   assert.equal(f.invocations.length, 0);
 });

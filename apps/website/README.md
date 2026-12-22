@@ -78,3 +78,7 @@ The owner can review applications or honor a privately verified removal request 
 - [Product-template reference](https://www.framer.com/marketplace/templates/cofounder/)
 
 A source build, local synthetic API result, public domain/TLS result, actual applicant use and TestFlight invitation are distinct evidence.
+
+## Public guides
+
+The [Docs page](https://tormie.com/docs/) is rendered by Vite from the [public product guide](../../packages/knowledge/product-guide.mjs). Each topic is a stable section link. Search filters the rendered document locally. With JavaScript disabled the entire guide and its links remain available. The download page uses the same availability labels. Follow the [edition checklist](../../docs/product-help.md) when a client or access condition changes.

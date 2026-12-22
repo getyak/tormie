@@ -3,6 +3,9 @@ import { fail, sha, validateID } from './store.mjs';
 import { recordTextLayer } from './record-text.mjs';
 import { z } from 'zod';
 
+// Hosted chat can devote more of its remaining context to one search
+// page. Other clients retain their own transport budgets.
+export const hostedSearchBudget = 32768;
 export const CARD_CONNECTION_ID = 'tormie_cards';
 const WRITE_TOOL = 'tormie_collection_save';
 const emptyScope = () => ({ kind: 'selected', refs: [] });
@@ -149,10 +152,17 @@ export class CardToolRoutes {
     const scope = frozen.current_sources === true && current.scope.kind === 'selected' && current.scope.refs.length === 0 ? frozen.scope : this.narrowedScope(user, current.scope, frozen.scope);
     return this.validateReferences(user, scope, evidenceRefs(result));
   }
+  catalog(user, agent, frozen) {
+    const current=this.currentPolicy(user,agent,frozen);
+    if(!current.enabled || !frozen.enabled)return [];
+    return cardToolDefinitions.filter(d=>current.tools.includes(d.name) && frozen.tools.includes(d.name) &&
+      (d.name!==WRITE_TOOL || current.allow_collection_save && frozen.allow_collection_save))
+      .map(d=>({...d,function_name:d.name,connection_id:CARD_CONNECTION_ID,service:'Tormie cards',
+        generation:current.generation,schema_hash:schemaHash(d)}));
+  }
   searchTools(user, agent, query, limit = 5, frozen) {
-    let current;
-    try { current = this.currentPolicy(user, agent, frozen); } catch { return []; }
-    if (!current.enabled || !frozen.enabled) return [];
+    let catalog;
+    try { catalog=this.catalog(user,agent,frozen); } catch { return []; }
     const intent = String(query).trim().toLowerCase();
     const terms = intent.split(/[\s_\-/]+/u).filter(term => Array.from(term).length > 1 && term !== 'agent' && term !== 'agents');
     // "记录" names records, but only when no other kind of record precedes
@@ -169,7 +179,7 @@ export class CardToolRoutes {
     // Without a card noun, a chat, call, mail or voice record leaves the whole
     // family out, so counting or listing those never reaches a note tool.
     if(!allCards&&new RegExp(`${otherRecord}|搜索记录`,'u').test(intent))return [];
-    return cardToolDefinitions.map((definition, index) => {
+    return catalog.map((definition, index) => {
       const text = `${definition.name} ${definition.description}`.toLowerCase();
       // Ordinary words such as "list" or "every" also occur in these English
       // descriptions, so plain word overlap only counts for a request that
@@ -191,7 +201,7 @@ export class CardToolRoutes {
       // note list, in either language.
       if(definition.name==='tormie_notes_list'&&listNoun&&(/\b(?:list(?:s|ing)?|all notes|every note)\b/u.test(intent)||/全部|所有|遍历/u.test(intent)))score+=3;
       if(definition.name==='tormie_notes_on_date'&&/\b(?:dates?|calendar|day)\b|日期|某天/u.test(intent))score+=3;
-      if(definition.name==='tormie_notes_related'&&/\b(?:related|similar)\b|相似|相关/u.test(intent))score+=3;
+      if(definition.name==='tormie_notes_related'&&/\b(?:related|similar)\b|相似|相关|关联|有联系/u.test(intent))score+=7;
       // The remaining tools need their own word in either language: a Chinese
       // request requires a card noun, so the same words about something else
       // never reach the note family.
@@ -205,9 +215,9 @@ export class CardToolRoutes {
       // waits for a grouping word rather than arriving on that fallback.
       const fallback = allCards && !(definition.name === 'tormie_groups_preview' && agentWord) ? 0.5 : 0;
       return { definition, score: score || fallback, index };
-    }).filter(({ definition, score }) => score && current.tools.includes(definition.name) && frozen.tools.includes(definition.name) && (definition.name !== WRITE_TOOL || current.allow_collection_save && frozen.allow_collection_save))
-      .sort((a, b) => Number(b.definition.name === intent) - Number(a.definition.name === intent) || b.score - a.score || a.index - b.index)
-      .slice(0, limit).map(({ definition }) => ({ ...definition, function_name: definition.name, connection_id: CARD_CONNECTION_ID, service: 'Tormie cards', generation: current.generation, schema_hash: schemaHash(definition) }));
+    }).filter(({score})=>score)
+      .sort((a,b)=>Number(b.definition.name===intent)-Number(a.definition.name===intent)||b.score-a.score||a.index-b.index)
+      .slice(0,limit).map(item=>item.definition);
   }
   narrowedScope(user, granted, requested, options) {
     if (requested === undefined) return this.scope(user, granted, options);
@@ -216,12 +226,14 @@ export class CardToolRoutes {
     if (scope.kind !== 'selected' || scope.refs.some(ref => !granted.refs.some(allowed => allowed.record_id === ref.record_id && allowed.version === ref.version))) fail(403, 'card_scope_denied', 'A call can only narrow the Agent’s saved card scope.');
     return scope;
   }
-  async invokeTool({ user, agent = 'tormie', name, arguments: args = {}, frozen, expected_generation, expected_schema_hash, scope, key, runId, approved = false, signal, resultBudget, excludedSources = [], noteResearchScope }) {
+  async invokeTool({ user, agent = 'tormie', name, arguments: args = {}, frozen, expected_generation, expected_schema_hash, scope, key, runId, approved = false, signal, resultBudget, excludedSources = [], noteResearchScope, proactiveRun, inlineSearch=false }) {
     const policy = this.toolPolicy(user, agent, name, frozen);
     if (expected_generation !== undefined && expected_generation !== policy.generation || expected_schema_hash !== undefined && expected_schema_hash !== policy.schema_hash) fail(409, 'tool_permission_changed', 'The card tool grant or schema changed.');
     if (name === WRITE_TOOL && approved !== true) fail(403, 'card_approval_required', 'Review this exact collection save before approving it.');
     const authorizedScope = { ...this.narrowedScope(user, policy.scope, scope,{validateSources:name!=='tormie_notes_stats'}), agent_id: agent, policy_generation: policy.generation };
-    const result = await this.executor.execute(user, name, args, { scope: authorizedScope, budget: Math.min(resultBudget ?? Infinity, cardToolBudget(name)), key, runId, allowCollectionSave: name === WRITE_TOOL && approved === true, signal, excludedSources, noteResearchScope });
+    const inline=inlineSearch && ['tormie_notes_search','tormie_notes_related'].includes(name);
+    if(inline)this.toolPolicy(user,agent,'tormie_notes_read',frozen);
+    const result = await this.executor.execute(user, name, args, { scope: authorizedScope, inlineSearch:inline, budget: Math.min(resultBudget ?? cardToolBudget(name), inline?hostedSearchBudget:cardToolBudget(name)), key, runId, allowCollectionSave: name === WRITE_TOOL && approved === true, signal, excludedSources, noteResearchScope, proactiveRun });
     this.toolPolicy(user, agent, name, frozen);
     return result;
   }

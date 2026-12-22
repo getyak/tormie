@@ -48,3 +48,18 @@ enum ConnectAppsCatalog {
   return query.split(whereSeparator:\.isWhitespace).allSatisfy{haystack.range(of:String($0),options:[.caseInsensitive,.diacriticInsensitive]) != nil}
  }
 }
+
+// Asset names are local constants. Display names cannot identify an MCP provider.
+enum PluginArtwork {
+ static let skills=["decision journal":"journal","enrich note":"enrich","audio to action":"audio",
+                    "transcript polisher":"polish","clarity":"clarity","writer":"writer"]
+ static func file(name:String,preset:String?,skill:Bool)->String? {
+  if skill{return skills[name.trimmingCharacters(in:.whitespacesAndNewlines).lowercased()].map{"skill-"+$0}}
+  guard let preset else{return nil}
+  if preset=="context7-public"{return "context7"}
+  return ["github","linear","notion","gmail","context7","deepwiki"].contains(preset) ? preset:nil
+ }
+ static func seed(_ name:String)->UInt32 {
+  name.trimmingCharacters(in:.whitespacesAndNewlines).lowercased().utf8.reduce(2166136261){($0 ^ UInt32($1)) &* 16777619}
+ }
+}

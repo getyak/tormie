@@ -6,7 +6,10 @@ const {join}=require('node:path');
 const {chromium,webkit}=require('playwright');
 
 async function fixture(t,{local=false}={}){
- const server=createServer(async(req,res)=>{if(req.url==='/')return res.end('<!doctype html><html lang="en"><title>Synthetic unified setup</title><body></body></html>');try{res.setHeader('Content-Type',req.url.endsWith('.css')?'text/css':'text/javascript');res.end(await readFile(join(__dirname,'../../apps/web',req.url)));}catch{res.writeHead(404).end();}});
+ const server=createServer(async(req,res)=>{if(req.url==='/')return res.end('<!doctype html><html lang="en"><title>Synthetic unified setup</title><body></body></html>');try{if(/^\/assets\/plugins\/[a-z-]+\.png$/.test(req.url)){
+  res.setHeader('Content-Type','image/png');
+  return res.end(await readFile(join(__dirname,'../../apps/ios/Resources/ConnectApps',req.url.split('/').pop())));
+ }res.setHeader('Content-Type',req.url.endsWith('.css')?'text/css':'text/javascript');res.end(await readFile(join(__dirname,'../../apps/web',req.url)));}catch{res.writeHead(404).end();}});
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));const browser=await chromium.launch();const page=await browser.newPage();page.setDefaultTimeout(1500);t.after(async()=>{await browser.close();await new Promise(resolve=>server.close(resolve));});await page.goto('http://127.0.0.1:'+server.address().port,{timeout:10000});
  await page.evaluate(async(addLocal)=>{
   window.calls=[];window.owner='synthetic-owner';window.setup={connections:[],skills:[],links:[]};
@@ -393,7 +396,9 @@ test('project preview validates local data without submitting it and clears on c
  await page.getByRole('status').filter({hasText:'GitHub'}).waitFor();
  await upload([item]);
  await page.getByRole('button',{name:'Review Local example'}).click();
- assert.equal(await page.locator('.skill-project img').count(),0);
+ assert.equal(await page.locator('.skill-project').first().locator('img').count(),0);
+ assert.equal(await page.locator('.skill-project img:not([src^="/assets/plugins/skill-"])').count(),0);
+ assert.equal(await page.locator('.skill-project .method-mark img').count(),6);
  assert.equal(await page.getByLabel('Instructions',{exact:true}).inputValue(),item.instructions);
  assert.equal(await page.evaluate(()=>calls.some(call=>call.method==='POST')),false);
  await page.getByRole('button',{name:'Close settings'}).click();
@@ -603,4 +608,63 @@ test('one-click Skill download retries a lost receipt without duplicating the Sk
  assert.equal(app.capabilities.skills.list(user.id).filter(skill=>skill.name==='Enrich Note').length,1);
  assert.equal(await draft.inputValue(),'Keep this synthetic work in progress.');
  assert.equal(await page.getByLabel('Enrich Note',{exact:true}).isChecked(),false);
+});
+
+test('plugin graphics rely on preset identity and keep custom names out of markup',async()=>{
+ const {skillSymbol,pluginMark}=await import('../../apps/web/plugin-art.mjs');
+ assert.equal(pluginMark({id:'context7-public'}),pluginMark({id:'context7'}));
+ assert.match(pluginMark({id:'notion',name:'Custom alias'}),/notion\.png/);
+ assert.doesNotMatch(pluginMark({id:'custom',name:'Notion',icon:'notion'}),/notion\.png/);
+ assert.doesNotMatch(skillSymbol('<img src=x onerror=alert(1)>'),/img|onerror/);
+ assert.equal(skillSymbol('写作'),skillSymbol(' 写作 '));
+ assert.notEqual(skillSymbol('写作'),skillSymbol('Reading'));
+});
+
+test('plugin detail separates connection health from current Agent access',async()=>{
+ const {accessCaption}=await import('../../apps/web/plugin-catalog.mjs');
+ const account={status:'connected',grants:[]};
+ assert.equal(accessCaption(account),'No Agent access');
+ account.grants.push({agent_id:'tormie',enabled:true,tools:['search','resource'],auto_approved_tools:['search']});
+ assert.equal(accessCaption(account),'Tormie · 1 of 2 tools can run without asking');
+ account.grants[0].enabled=false;
+ assert.equal(accessCaption(account),'No Agent access');
+ account.status='disconnected';
+ assert.equal(accessCaption(account),'');
+});
+
+test('Plugins observes pending connections on return without another sign-in or a focused popup',async t=>{
+ const page=await fixture(t);
+ await page.evaluate(()=>{
+  window.presets=[{id:'notion',name:'Notion',flow:'browser',available:true,description:'Synthetic pages',access_summary:'Read selected pages.'}];
+  window.accountConnections=[{id:'waiting',name:'Synthetic Notion',preset_id:'notion',status:'authorization_required'}];
+ });
+ await page.getByRole('button',{name:'Connect Apps',exact:true}).click();
+ await page.getByRole('heading',{name:'Recommended for Tormie'}).waitFor();
+ await page.evaluate(()=>{
+  window.accountConnections=[{...accountConnections[0],status:'connected',tools:[]}];
+  library.connections.push(accountConnections[0]);
+ });
+ await page.getByRole('status').filter({hasText:'Connection verified'}).waitFor({timeout:6500});
+ assert.equal(await page.evaluate(()=>calls.filter(c=>c.path==='/connections'&&c.method==='POST').length),0);
+});
+
+
+test('slow preset setup leaves other plugins usable without allowing duplicate starts',async t=>{
+ const page=await fixture(t);
+ await page.evaluate(()=>{
+  window.presets=['deepwiki','context7-public'].map(id=>({id,name:id,flow:'public',available:true,description:'Synthetic docs',access_summary:'Read docs'}));
+  window.accountConnections=[];
+  window.connectionResponse=new Promise(resolve=>{window.finishSetup=resolve;});
+ });
+ await page.getByRole('button',{name:'Connect Apps',exact:true}).click();
+ await page.getByRole('button',{name:'Add deepwiki',exact:true}).click();
+ await page.getByRole('button',{name:'Browse plugins'}).click();
+ assert.equal(await page.getByRole('button',{name:'Add deepwiki',exact:true}).isDisabled(),true);
+ assert.equal(await page.getByRole('button',{name:'Add context7-public',exact:true}).isEnabled(),true);
+ await page.evaluate(()=>{
+  const connection={id:'done',name:'deepwiki',preset_id:'deepwiki',status:'connected',tools:[]};
+  window.accountConnections=[connection];library.connections.push(connection);
+  finishSetup({connection});
+ });
+ await page.getByRole('button',{name:'Manage deepwiki',exact:true}).waitFor({timeout:5000});
 });

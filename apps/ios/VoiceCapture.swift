@@ -14,6 +14,7 @@ import Observation
   var startedAt: Date?
   var liveTranscript = ""
   let devicePreview = DeviceCaptionPreview()
+  var dictationLanguage: String?
   private(set) var devicePreviewEnabled = DeviceCaptionPreview.enabled
   var visiblePreview: String { LiveCaptionWindow.continued(prefix: liveTranscript, stream: devicePreview.text) }
   var duration = 0.0
@@ -125,14 +126,14 @@ import Observation
       startedAt = Date()
       recording = true
       drafts.insert(draft, at: 0)
-      FinishedVoiceRecording.prepareOnDeviceModel()
+      FinishedVoiceRecording.prepareOnDeviceModel(language: dictationLanguage)
       liveCaptions = UserDefaults.standard.object(forKey: "tormie.voice.live-captions.doubao") as? Bool ?? true
       // The compact Notes and Chat recorders should not guess the opening
       // language while Doubao buffers. Keep explicitly requested local text.
       devicePreviewEnabled = liveCaptions && liveCaptionsAvailable
         ? UserDefaults.standard.bool(forKey: "tormie.voice.device-preview")
         : DeviceCaptionPreview.enabled
-      if devicePreviewEnabled { devicePreview.start(sink: writer, format: next.inputNode.outputFormat(forBus: 0)) }
+      if devicePreviewEnabled { devicePreview.start(sink: writer, format: next.inputNode.outputFormat(forBus: 0), language: dictationLanguage) }
       if liveCaptions, liveCaptionsAvailable { startLiveCaptions(atBeginning: true) }
     } catch {
       try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
@@ -224,7 +225,7 @@ import Observation
     devicePreviewEnabled = enabled
     UserDefaults.standard.set(enabled, forKey: "tormie.voice.device-preview")
     if enabled, recording, let engine, let sink {
-      devicePreview.start(sink: sink, format: engine.inputNode.outputFormat(forBus: 0))
+      devicePreview.start(sink: sink, format: engine.inputNode.outputFormat(forBus: 0), language: dictationLanguage)
     } else { devicePreview.stop() }
   }
   func setLiveCaptions(_ enabled: Bool) {
@@ -240,7 +241,7 @@ import Observation
   }
   private func resumeDevicePreviewIfNeeded() {
     guard devicePreviewEnabled, devicePreview.text.isEmpty, recording, let engine, let sink else { return }
-    devicePreview.start(sink: sink, format: engine.inputNode.outputFormat(forBus: 0))
+    devicePreview.start(sink: sink, format: engine.inputNode.outputFormat(forBus: 0), language: dictationLanguage)
   }
   func retryLiveCaptions() {
     guard recording, liveCaptions, liveCaptionsAvailable else { return }
@@ -261,7 +262,7 @@ import Observation
     // phrases, but let the first full cloud result replace its local preview.
     if !atBeginning, devicePreviewEnabled {
       liveTranscript = visiblePreview
-      devicePreview.start(sink: sink, format: engine.inputNode.outputFormat(forBus: 0))
+      devicePreview.start(sink: sink, format: engine.inputNode.outputFormat(forBus: 0), language: dictationLanguage)
     }
     let prefix = liveTranscript
     captionSequence += 1

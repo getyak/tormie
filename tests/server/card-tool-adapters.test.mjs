@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createServer } from 'node:http';
 import { randomUUID } from 'node:crypto';
+import {CARD_TOOL_NAMES} from '../../packages/knowledge/card-schema.mjs';
 import { Store, sha } from '../../server/store.mjs';
 import { AgentModule } from '../../server/agents.mjs';
 import { CardToolRoutes } from '../../server/card-tool-routes.mjs';
@@ -402,6 +403,76 @@ test('Related notes uses the same earlier shared words as the Agent without star
   assert.equal(items[0].ref.record_id,earlier.id);
   assert.ok(items[0].matched_terms.includes('误刷'));
   assert.equal(app.store.db.prepare('SELECT count(*) n FROM runs').get().n,0);
+});
+
+test('Main, card and search prioritize different tools but can reach every granted Notes operation',async t=>{
+  const f=fixture(t),user=f.user.id;
+  grant(f,{tools:CARD_TOOL_NAMES,allow_collection_save:true,scope:{kind:'library'}});
+  const service=new RunService({store:f.store,agents:f.agents,connections:{searchTools:async()=>[]},cardTools:f.cards,
+    config:{ai:{enabled:false,input_budget:96000,tool_namespaces:true}}});
+  const message=f.store.createMessage(user,{text:'Consider this fragment.'},'catalog');
+  const id=service.insert(user,{kind:'conversation',message_id:message.id,tools_authorized:true,include_space:true,
+    space_sources_authorized:true,tool_session_hash:sha(f.store.issueSession(user).token)}).id;
+  f.store.db.prepare("UPDATE runs SET status='running',lease='synthetic' WHERE id=?").run(id);
+  const row=service.owned(user,id);
+  for(const scene of ['chat','card','search']){
+    const input=JSON.parse(row.input);
+    if(scene==='card')input.card_reflection='start';
+    if(scene==='search')Object.assign(input,{note_research:true,interactive_search:true});
+    const runtime=new RunTools(service,row,input);
+    const wire=runtime.prepareDshTools().map(t=>t.name);
+    for(const name of ['search_tools','tormie_call_tool','tormie_notes_search','tormie_notes_read','tormie_notes_stats'])assert.ok(wire.includes(name),name);
+    assert.equal(wire.includes('tormie_notes_related'),scene!=='chat');
+    assert.equal(wire.includes('tormie_notes_on_date'),scene==='search');
+    assert.ok(!wire.includes('tormie_notes_compare_versions') && !wire.includes('web_search'));
+    runtime.checkBudget({messages:[{role:'user',content:message.text}]});
+    const invoke=(name,args)=>runtime.invokeDshTool(name,args,new AbortController().signal);
+    const discovered=[];
+    for(const namespace of ['notes','analysis']){
+      let offset=0;
+      do{
+        const page=await invoke('search_tools',{namespace,offset,limit:2});
+        discovered.push(...page.tools.map(t=>t.name));
+        offset=page.next_offset;
+      }while(offset!==undefined);
+    }
+    assert.deepEqual(discovered.sort(),[...CARD_TOOL_NAMES].sort());
+    const memory=await invoke('search_tools',{query:'tormie_memory_search'});
+    assert.equal(memory.tools[0].name,'tormie_memory_search');
+    const versions=await invoke('search_tools',{namespace:'notes',query:'比较版本',limit:1});
+    assert.equal(versions.tools[0].name,'tormie_notes_compare_versions');
+    const schema=await invoke('tormie_call_tool',{name:'tormie_notes_compare_versions',inspect_only:true});
+    assert.deepEqual(versions.tools[0].parameters,schema.tool.parameters);
+    assert.equal(runtime.state.requests.length,0);
+  }
+});
+
+test('legacy discovery keeps core and newest schemas under pressure and can reopen older ones',async t=>{
+  const f=fixture(t),user=f.user.id;
+  grant(f,{tools:CARD_TOOL_NAMES,scope:{kind:'library'}});
+  const config={ai:{enabled:false,input_budget:96000}};
+  const service=new RunService({store:f.store,agents:f.agents,connections:{searchTools:async()=>[]},cardTools:f.cards,config});
+  const message=f.store.createMessage(user,{text:'Inspect my notes.'},'legacy-pages');
+  const id=service.insert(user,{kind:'conversation',message_id:message.id,tools_authorized:true,
+    tool_session_hash:sha(f.store.issueSession(user).token)}).id;
+  f.store.db.prepare("UPDATE runs SET status='running',lease='synthetic' WHERE id=?").run(id);
+  const row=service.owned(user,id),runtime=new RunTools(service,row,JSON.parse(row.input));
+  runtime.prepareCatalog();
+  const context={messages:[{role:'user',content:message.text}]};
+  runtime.checkBudget(context);
+  const find=query=>runtime.accept([{id:randomUUID(),type:'function',function:{
+    name:'search_tools',arguments:JSON.stringify({query,limit:1})}}],'',new AbortController().signal);
+  const first='tormie_notes_compare_versions',second='tormie_notes_related';
+  await find(first);
+  await find(second);
+  const metrics={};
+  runtime.checkBudget(context,metrics);
+  config.ai.input_budget=metrics.context_input_bytes-1;
+  const names=()=>runtime.checkBudget(context).tools.map(t=>t.function.name);
+  assert.ok(names().includes('tormie_notes_read') && names().includes(second) && !names().includes(first));
+  await find(first);
+  assert.ok(names().includes(first));
+  assert.equal(runtime.state.requests.length,0);
 });
 
 test('cloud Agent can discover and compose word counts, earlier notes, matching cards and exact reads',async t=>{

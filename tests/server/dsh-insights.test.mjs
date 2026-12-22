@@ -395,6 +395,34 @@ test('PRODUCT-24 DSH proposes once and a reviewed local write needs no second mo
  assert.deepEqual(app.store.listRecords(user).records.map(note=>note.text),[edited]);
 });
 
+test('DSH preserves one full original and three sections of a longer search hit on the wire',{skip:!ready},async t=>{
+  const bodies=[];
+  const {app,user,request}=await fixture(t,async(_url,{body})=>{
+    bodies.push(JSON.parse(body));
+    if(bodies.length===1)return events({type:'tool_use',id:'search',name:'mcp__tormie__tormie_notes_search',
+      input:{query:'通讯录'}},'tool_use');
+    return events({type:'text',text:'限同学查阅。[原文](#tormie-source/'+short.id+'/1/original_text)'},'end_turn');
+  });
+  const add=text=>app.store.createRecord(user,{text},randomUUID());
+  const short=add('通讯录只给同学看。'+'同意。'.repeat(500)+'仅限本班。');
+  add('开始时打算公开。'+'去看候鸟。'.repeat(2400)+'中途修改通讯录。'+'走回家。'.repeat(2800)+'最后撤销公开。');
+  const submitted=await request('/messages',{text:'我怎么决定谁能看？',agent_id:'tormie',request_ai:true,
+    conversation_id:app.store.primaryConversation(user).id});
+  let run;
+  for(let i=0;i<300;i++){
+    ({run}=await request('/runs/'+submitted.run.id));
+    if(['complete','failed'].includes(run.status))break;
+    await new Promise(resolve=>setTimeout(resolve,30));
+  }
+  assert.equal(run.status,'complete',JSON.stringify(run.error));
+  assert.equal(bodies.length,2);
+  const wire=JSON.stringify(bodies[1].messages);
+  for(const phrase of [short.text,'开始时打算公开','中途修改通讯录','最后撤销公开','unread_ranges','exact_text'])
+    assert.ok(wire.includes(phrase),phrase.slice(0,20));
+  assert.deepEqual(run.tool_requests.map(r=>r.tool),['tormie_notes_search']);
+  assert.equal(run.grounding.state,'verified_sources');
+});
+
 test('the production DSH route serves Search Ask AI, exact card discussion, sidebar chat and card feedback',
   { skip: !ready }, async t => {
     let expected, failure, calls = 0;
@@ -415,6 +443,12 @@ test('the production DSH route serves Search Ask AI, exact card discussion, side
           return events({ type: 'text', text: 'This note records the original version.' }, 'end_turn');
         }
         if (calls === 1) {
+          const names=new Set(body.tools.map(t=>t.name.replace(/^mcp__tormie__/,'')));
+          for(const entry of ['web_search','web_fetch','search_tools','tormie_call_tool','tormie_notes_read','tormie_notes_stats'])
+            assert.ok(names.has(entry),entry);
+          assert.equal(names.has('tormie_notes_related'),!!(expected.anchor || expected.search));
+          assert.equal(names.has('tormie_notes_on_date'),!!expected.search);
+          assert.ok(!names.has('tormie_notes_compare_versions'));
           const direct = body.tools.find(tool => tool.name === 'mcp__tormie__tormie_notes_search');
           assert.ok(direct);
           return events({ type: 'tool_use', id: 'search', name: direct.name,
@@ -440,7 +474,7 @@ test('the production DSH route serves Search Ask AI, exact card discussion, side
     const primary = app.store.primaryConversation(user).id;
     const verify = async ({ path = '/messages', text, search, card, feedback, reaction }) => {
       calls = 0;
-      expected = { note, foreign, question: feedback ? /SYNTHETIC_FEEDBACK_ANCHOR/ : new RegExp(text), anchor: card, feedback, reaction };
+      expected = { note, foreign, question: feedback ? /SYNTHETIC_FEEDBACK_ANCHOR/ : new RegExp(text), anchor: card, search, feedback, reaction };
       const requestBody = feedback ? { expected_version: 1 }
         : { text, agent_id: 'tormie', request_ai: true, allow_reaction: true,
           ...(search ? { note_research: true } : {}),
@@ -624,7 +658,7 @@ for(const dedicated of [false,true])test('PRODUCT-17 DSH receives every exact ma
   const input=JSON.parse(body);
   const context=JSON.stringify(input.messages);
   seen.push({count:records.filter(record=>context.includes(record.id)&&context.includes(record.text)).length,
-   research:JSON.stringify(input).includes('Notes research · v1'),tools:input.tools?.length||0});
+   research:JSON.stringify(input).includes('Notes research · v1'),discovery:input.tools?.some(t=>t.name==='mcp__tormie__search_tools')});
   const anchor=records[20];
   return events({type:'text',text:'The final constraint is visible. [Constraint](#tormie-source/'+
    anchor.id+'/1/original_text)'},'end_turn');
@@ -648,7 +682,7 @@ for(const dedicated of [false,true])test('PRODUCT-17 DSH receives every exact ma
  }
  assert.equal(completed.status,'complete',JSON.stringify(completed.error));
  assert.equal(completed.metrics.execution_engine,'dsh');
- assert.deepEqual(seen,[{count:24,research:dedicated,tools:0}]);
+ assert.deepEqual(seen,[{count:24,research:dedicated,discovery:true}]);
  assert.deepEqual(completed.analysis_coverage,{matched_records:24,inspected_records:24,batches:1,complete:true});
  assert.equal(completed.grounding.state,'verified_sources');
  assert.match(completed.partial_text,new RegExp(records[20].id));
@@ -685,7 +719,7 @@ test('PRODUCT-19 DSH measures escaped passage evidence before sending a large sc
  assert.equal(complete.grounding.state,'verified_sources');
  assert.equal(wire.length,1);
  assert.equal(wire[0].fact,true);
- assert.equal(wire[0].tools,0);
+ assert.ok(wire[0].tools>0);
  assert.ok(wire[0].bytes<=13500);
 });
 
@@ -1365,4 +1399,94 @@ test('hosted json-render view survives the committed receipt and history, tied t
     await new Promise(resolve=>setTimeout(resolve,50));
   }
   assert.fail('No committed answer');
+});
+
+test('DSH card edit appends only after review and rejects stale saves',{skip:!ready},async t=>{
+ const bodies=[];
+ const {app,user,request}=await fixture(t,async(_url,{body})=>{
+  const payload=JSON.parse(body);bodies.push(payload);
+  if(bodies.length===1){
+   const tool=payload.tools.find(item=>item.name.endsWith('__tormie_edit_note'));
+   assert.ok(tool);
+   return events({type:'tool_use',id:'draft',name:tool.name,input:{action:'append',text:'简体中文版'}},'tool_use');
+  }
+  return events({type:'text',text:'已起草简体版，请审阅。'},'end_turn');
+ });
+ const note=app.store.createRecord(user,{text:'合成介紹\n\n```text\n合成繁體版\n```'},randomUUID());
+ const sent=await request('/messages',{text:'补充一个简体中文版进去',note_edit_review:true,
+   card_context:{record_id:note.id,version:1}});
+ assert.equal(sent.status,201,JSON.stringify(sent.error));
+ let run;
+ do{
+  await new Promise(resolve=>setTimeout(resolve,50));
+  ({run}=await request('/runs/'+sent.run.id));
+ }while(['pending','running'].includes(run.status));
+ assert.equal(run.status,'complete',JSON.stringify(run.error));
+ assert.equal(run.tool_requests.find(r=>r.tool==='tormie_edit_note')?.result?.status,'pending_review');
+ const {proposal}=await request('/messages/'+run.message_id+'/note-edit');
+ assert.ok(JSON.stringify(bodies[0].messages).includes('```text'));
+ assert.equal(proposal.text,note.text+'\n\n```text\n简体中文版\n```');
+ assert.equal(app.store.getCurrentRecord(user,note.id).version,1);
+ app.store.updateRecord(user,note.id,{text:'Another edit',expected_version:1},randomUUID());
+ const stale=await request('/records/'+note.id+'/note-edit',{message_id:run.message_id,expected_version:1});
+ assert.equal(stale.status,409);
+ assert.equal(app.store.getCurrentRecord(user,note.id).text,'Another edit');
+});
+
+test('first-use chat loads the import Skill and returns a local picker action without writing', {skip:!ready},async t=>{
+ const bodies=[];
+ const {app,user,request}=await fixture(t,async(_url,{body})=>{
+  bodies.push(JSON.parse(body));
+  return bodies.length===1?events({type:'tool_use',name:'skill',id:'call_1',input:{name:'import-notes'}},'tool_use')
+    :events({type:'text',text:'Choose the exported Markdown files in Import notes.'},'end_turn');
+ });
+ app.config.ai.timeout_ms=90000;
+ const sent=await request('/messages',{conversation_id:app.agents.sharedConversation(user).id,text:'Help me import my Obsidian notes',dsh_interactive:true});
+ assert.equal(sent.status,201);
+ let run=sent.run;
+ while(['pending','running'].includes(run.status)){
+  await new Promise(resolve=>setTimeout(resolve,80));
+  run=(await request('/runs/'+run.id)).run;
+ }
+ assert.equal(run.status,'complete',JSON.stringify(run.error));
+ assert.equal(run.note_import_guide,true);
+ assert.equal(bodies[0].max_tokens,4096);
+ assert.match(JSON.stringify(bodies[1].messages),/Google Takeout/);
+ assert.equal(app.store.listRecords(user).records.length,0);
+ const records=['SYNTHETIC_SOW','SYNTHETIC_HARVEST','SYNTHETIC_UNSHARED'].map((text,i)=>({
+  text,kind:'text',captured_at:'2025-01-0'+(i+1)+'T00:00:00Z',meta:{source:'markdown',source_id:sha(text)}
+ }));
+ const imported=await request('/records/import',{records});
+ assert.equal(imported.imported,3);
+ assert.equal(bodies.length,2);
+ const sources=imported.record_ids.slice(0,2).map((record_id,i)=>({record_id,version:1,coordinate:'original_text',quote:records[i].text}));
+ const next=await request('/messages',{conversation_id:app.agents.sharedConversation(user).id,text:'Compare the two selected notes.',sources,dsh_interactive:true});
+ assert.equal(next.status,201);
+ run=next.run;
+ while(['pending','running'].includes(run.status)){
+  await new Promise(resolve=>setTimeout(resolve,80));
+  run=(await request('/runs/'+run.id)).run;
+ }
+ assert.equal(run.status,'complete',JSON.stringify(run.error));
+ assert.equal(run.note_import_guide,undefined);
+ const comparison=JSON.stringify(bodies.at(-1).messages);
+ assert.equal(bodies.at(-1).max_tokens,4096);
+ assert.match(comparison,/SYNTHETIC_SOW/);
+ assert.match(comparison,/SYNTHETIC_HARVEST/);
+ assert.doesNotMatch(comparison,/SYNTHETIC_UNSHARED/);
+});
+
+test('a configured onboarding limit is respected and exhaustion is reported as an output limit', {skip:!ready},async t=>{
+ let limit;
+ const {app,user,request}=await fixture(t,async(_url,{body})=>{
+  limit=JSON.parse(body).max_tokens;
+  return events({type:'text',text:'Synthetic partial'},'max_tokens');
+ },false,{TORMIE_AI_OUTPUT_TOKENS:'512'});
+ let {run}=await request('/messages',{conversation_id:app.agents.sharedConversation(user).id,text:'Help me import old notes',dsh_interactive:true});
+ while(['pending','running'].includes(run.status)){
+  await new Promise(resolve=>setTimeout(resolve,80));
+  run=(await request('/runs/'+run.id)).run;
+ }
+ assert.equal(limit,512);
+ assert.equal(run.error?.code,'provider_output_limit');
 });

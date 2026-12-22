@@ -126,8 +126,12 @@
           AutomationProperties.Name="Messages">
         <ListView.ItemTemplate>
           <DataTemplate>
-            <Border Style="{StaticResource TormiePaperCard}" Padding="14,10">
-              <StackPanel Spacing="5">
+            <Grid HorizontalAlignment="{Binding BubbleAlignment}" MaxWidth="650">
+              <Border CornerRadius="17,17,6,17" Background="{ThemeResource TormieActionSurfaceBrush}"
+                  Visibility="{Binding IsUser, Converter={StaticResource BooleanVisibility}}" />
+              <Border CornerRadius="17,17,17,6" Background="{ThemeResource TormieSurfaceBrush}"
+                  Visibility="{Binding IsAssistant, Converter={StaticResource BooleanVisibility}}" />
+              <StackPanel Padding="13,9" Spacing="5">
                 <TextBlock Text="{Binding RoleLabel}" Style="{StaticResource TormieMetaText}"
                     FontWeight="SemiBold" AutomationProperties.AutomationId="Tormie.Chat.MessageRole" />
                 <TextBlock
@@ -147,7 +151,9 @@
                         </Grid.ColumnDefinitions>
                         <Border CornerRadius="4" Background="{ThemeResource TormieSourceHighlightBrush}" Padding="8,4" VerticalAlignment="Center">
                           <TextBlock
-                              Text="{Binding Label}"
+                              Text="{Binding Preview}"
+                              TextWrapping="Wrap" MaxLines="2"
+                              AutomationProperties.Name="{Binding Label}"
                               TextTrimming="CharacterEllipsis"
                               ToolTipService.ToolTip="{Binding Label}"
                               FontSize="12"
@@ -167,7 +173,7 @@
                   </ItemsControl.ItemTemplate>
                 </ItemsControl>
               </StackPanel>
-            </Border>
+            </Grid>
           </DataTemplate>
         </ListView.ItemTemplate>
       </ListView>
@@ -233,6 +239,10 @@
 
           <TextBox
               x:Name="Composer"
+              PreviewKeyDown="OnComposerKeyDown"
+              TextCompositionStarted="OnCompositionStarted"
+              TextCompositionEnded="OnCompositionEnded"
+              LostFocus="OnComposerLostFocus"
               AcceptsReturn="True"
               TextWrapping="Wrap"
               MinHeight="72"

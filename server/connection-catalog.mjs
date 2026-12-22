@@ -1,3 +1,4 @@
+import {requiresSingleApproval} from '../packages/capabilities/action-operation.mjs';
 import { sha } from './store.mjs';
 import { queryTerms } from './tool-query.mjs';
 
@@ -7,19 +8,27 @@ export const context7KeyEndpoint = 'https://mcp.context7.com/mcp';
 const presets = [
  {id:'notion',name:'Notion',icon:'notion',mark:'N',category:'productivity',flow:'browser',recommended:true,
   description:'Find project notes and decisions in your Notion workspace.',
-  access_summary:'Find and read selected pages. Approved tools may update pages.',
+  access_summary:'By default, Tormie can search, list and read your Notion pages without asking again. Other actions, including edits and deletions, ask for approval.',
   url:'https://mcp.notion.com/mcp',auth_type:'oauth',source:'https://developers.notion.com/guides/mcp/build-mcp-client'},
  {id:'linear',name:'Linear',icon:'linear',mark:'L',category:'productivity',flow:'browser',recommended:true,
   description:'Look up issues, projects, and what your team is working on.',
-  access_summary:'Search issues and projects. Approved tools may change issues.',
+  access_summary:'Tormie can search and read issues and projects without asking again. Changes require approval.',
   url:'https://mcp.linear.app/mcp',auth_type:'oauth',source:'https://linear.app/docs/mcp'},
  {id:'gmail',name:'Gmail',icon:'gmail',mark:'M',category:'productivity',flow:'browser',recommended:true,
   description:'Find an email thread or prepare a reply.',
-  access_summary:'Read mail and create drafts. Every send requires confirmation.',
+  access_summary:'Tormie can search and read mail without asking again. Drafts and sends require approval.',
+  auth_type:'oauth'},
+ {id:'google-calendar',name:'Google Calendar',icon:'google-calendar',mark:'31',category:'productivity',flow:'browser',recommended:true,
+  description:'Find events, schedule time or reschedule a personal event.',
+  access_summary:'Tormie can read your primary calendar without asking again. Creating or editing a personal event requires approval.',
+  auth_type:'oauth'},
+ {id:'google-drive',name:'Google Drive',icon:'google-drive',mark:'D',category:'productivity',flow:'browser',recommended:true,
+  description:'Find files and read text from Google Docs, Slides and plain text files.',
+  access_summary:'Tormie can search and read files without asking again. This connection is read-only.',
   auth_type:'oauth'},
  {id:'context7-public',name:'Context7 Docs',icon:'context7',mark:'C7',category:'development',flow:'public',recommended:true,
   description:'Look up public library documentation and code examples.',
-  access_summary:'Reads public documentation. No account required.',
+  access_summary:'Tormie can send library names and queries to Context7 without asking again. No account required.',
   url:context7KeyEndpoint,auth_type:'none',source:'https://github.com/upstash/context7-vscode-extension'},
  {id:'context7',name:'Context7 account',icon:'context7',mark:'C7',category:'development',flow:'browser',recommended:false,
   description:'Use your Context7 account for private libraries and account limits.',
@@ -27,7 +36,7 @@ const presets = [
   url:context7KeyEndpoint+'/oauth',auth_type:'oauth',source:'https://context7.com/docs/howto/oauth'},
  {id:'deepwiki',name:'DeepWiki',icon:'deepwiki',mark:'DW',category:'development',flow:'public',recommended:true,
   description:'Ask how a public repository is organized or how its code works.',
-  access_summary:'Reads public repository documentation. No account required.',
+  access_summary:'Tormie can send public repository names and questions to DeepWiki without asking again. No account required.',
   url:'https://mcp.deepwiki.com/mcp',auth_type:'none',source:'https://docs.devin.ai/work-with-devin/deepwiki-mcp'},
  {id:'github',name:'GitHub',icon:'github',mark:'GH',category:'development',flow:'credential',recommended:false,
   description:'Work with GitHub repositories, issues, and pull requests.',
@@ -38,10 +47,11 @@ const presets = [
   access_summary:'Uses credentials managed by the operator.'}
 ];
 
+export const isGooglePreset=id=>['gmail','google-calendar','google-drive'].includes(id);
 export function connectionPresets({managedAvailable=false,gmailAvailable=false,accountLibrary=false}={}) {
- return presets.filter(preset=>accountLibrary || preset.id!=='gmail').map(preset=>{
+ return presets.filter(preset=>accountLibrary || !isGooglePreset(preset.id)).map(preset=>{
   if(preset.flow==='managed')return {...preset,auth_type:'managed',available:managedAvailable,...(!managedAvailable?{reason:'Your Tormie operator needs to set up these tools.'}:{})};
-  if(preset.id==='gmail')return {...preset,available:gmailAvailable,...(!gmailAvailable?{reason:'Your Tormie operator needs to set up Google authorization.'}:{})};
+  if(isGooglePreset(preset.id))return {...preset,available:gmailAvailable,...(!gmailAvailable?{reason:'Your Tormie operator needs to set up Google authorization.'}:{})};
   return {...preset,available:true};
  });
 }
@@ -52,9 +62,30 @@ export function canonicalJSON(value) {
  if(value&&typeof value==='object')return '{'+Object.keys(value).sort().map(key=>JSON.stringify(key)+':'+canonicalJSON(value[key])).join(',')+'}';
  return JSON.stringify(value);
 }
-export function usableTool(tool) {
+// Linear's official catalog includes over 140 tools. Keep custom MCP budgets unchanged.
+const linearEndpoint=connectionPresets().find(p=>p.id==='linear').url;
+export const officialLinear=row=>row?.account_library===1&&row.preset_id==='linear'&&
+ ['oauth','bearer'].includes(row.auth_type)&&row.url===linearEndpoint;
+export const catalogLimit=row=>officialLinear(row)?256:100;
+const linearReads=new Set([
+ 'ListIssues','ListProjects','ListTeams','ListIssueLabels','ListCycles','QueryIssueActivity','QueryProjectActivity',
+ 'GetCurrentUser','SearchEntities','RetrieveEntities','DescribeEntityTypes','ReadSkillGuide','SearchDocumentation',
+ 'list_issues','get_issue','list_projects','get_project','list_comments','list_issue_statuses',
+ 'get_issue_status','list_issue_labels','list_teams','get_team'
+]);
+export function linearRead(tool,args={}){
+ if(!linearReads.has(tool.name)||tool.annotations?.readOnlyHint!==true||requiresSingleApproval(tool))return false;
+ const fields=tool.inputSchema?.properties;
+ return !!fields&&!!args&&typeof args==='object'&&!Array.isArray(args)&&Object.keys(args).every(k=>
+  Object.hasOwn(fields,k)&&(!['includeAttachments','includeRelations'].includes(k)||args[k]===false));
+}
+export function presetConfirmation(row,tool,args){
+ if(isGooglePreset(row.preset_id))return tool.annotations?.readOnlyHint!==true;
+ return officialLinear(row)&&!linearRead(tool,args);
+}
+export function usableTool(tool,row) {
  if(!tool||typeof tool.name!=='string'||!tool.name||tool.name.length>200||/[\x00-\x1f\x7f]/.test(tool.name)||!tool.inputSchema||Array.isArray(tool.inputSchema)||tool.inputSchema.type!=='object')return false;
- if(Buffer.byteLength(JSON.stringify(tool.inputSchema))>8192)return false;
+ if(Buffer.byteLength(JSON.stringify(tool.inputSchema))>(officialLinear(row)?32768:8192))return false;
  let nodes=0;
  const safe=(value,depth=0)=>{
   if(++nodes>1500||depth>20)return false;
@@ -86,18 +117,22 @@ const escapeRegExp=value=>value.replace(/[.*+?^${}()|[\]\\]/gu,'\\$&');
 const wordPattern=word=>new RegExp(`(?<![A-Za-z0-9])${escapeRegExp(word)}(?:s|es|ed|ing)?(?![A-Za-z0-9])`,'u');
 const normalize=text=>text.replace(/([a-z0-9])([A-Z])/gu,'$1_$2').toLowerCase();
 
-export function selectTools(rows,query,limit=5) {
+export function selectTools(rows,query,limit=5,{catalog=false}={}) {
  if(typeof query!=='string'||query.length>1000)return [];
  const words=queryTerms(query);
- if(!words.length)return [];
+ if(!words.length && !catalog)return [];
  const patterns=words.map(wordPattern);
  const results=[];
- for(const row of rows)for(const tool of JSON.parse(row.tools).filter(usableTool)){
+ for(const row of rows)for(const tool of JSON.parse(row.tools).filter(t=>usableTool(t,row))){
   const name=normalize(tool.name),description=normalize(String(tool.description||'')),service=normalize(row.name);
-  const score=words.reduce((sum,word,index)=>sum+(name===word?12:patterns[index].test(name)?7:name.includes(word)&&word.length>=5?3:0)+(patterns[index].test(description)?2:description.includes(word)&&word.length>=5?1:0)+(patterns[index].test(service)?1:0),0);
-  if(score)results.push({score,tool:{connection_id:row.id,service:row.name,name:tool.name,...toolIdentity(row,tool),description:String(tool.description||'').slice(0,1024),inputSchema:tool.inputSchema,requires_confirmation:row.preset_id==='gmail'&&tool.name==='gmail_send_message',auto_approved:!(row.preset_id==='gmail'&&tool.name==='gmail_send_message')&&JSON.parse(row.auto_approved_tools).includes(tool.name)}});
+  const exact=catalog && [tool.name,row.name].some(value=>value.toLowerCase()===query.trim().toLowerCase());
+  const score=exact?Number.MAX_SAFE_INTEGER:words.reduce((sum,word,index)=>sum+(name===word?12:patterns[index].test(name)?7:name.includes(word)&&word.length>=5?3:0)+(patterns[index].test(description)?2:description.includes(word)&&word.length>=5?1:0)+(patterns[index].test(service)?1:0),0);
+  if(score)results.push({score,tool:{connection_id:row.id,service:row.name,name:tool.name,...toolIdentity(row,tool),description:String(tool.description||'').slice(0,1024),inputSchema:tool.inputSchema,requires_confirmation:presetConfirmation(row,tool),auto_approved:!(presetConfirmation(row,tool))&&JSON.parse(row.auto_approved_tools).includes(tool.name)}});
  }
  results.sort((a,b)=>b.score-a.score||a.tool.function_name.localeCompare(b.tool.function_name));
+ // The run broker filters by its frozen manifest and paginates after
+ // merging families. No schemas are returned to the model in this step.
+ if(catalog)return results.map(item=>item.tool);
  const selected=[];let bytes=0;
  for(const {tool}of results){const size=Buffer.byteLength(JSON.stringify(tool));if(bytes+size>24576)continue;selected.push(tool);bytes+=size;if(selected.length>=Math.min(5,Math.max(1,Number.isInteger(limit)?limit:5)))break;}
  return selected;

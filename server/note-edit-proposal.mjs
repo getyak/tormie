@@ -5,7 +5,7 @@ export function completedNoteEdit(answer, input, sources) {
   const target = input.note_edit_target;
   if (!target || input.note_edit_target_admitted !== true || input.note_grounding_receipt?.state !== 'verified_sources') return null;
   if (!sources.some(source => sameNoteEditTarget(target, source) && source.source_hash === target.source_hash)) return null;
-  return noteEditText(answer);
+  return input.card_edit_draft?.text ?? noteEditText(answer);
 }
 
 export function noteEditText(answer) {

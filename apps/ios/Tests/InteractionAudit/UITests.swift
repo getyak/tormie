@@ -331,7 +331,7 @@ import XCTest
     launch(requireFirstFixture: false); conversation()
     let before = try await setupStatus()
     XCTAssertEqual((before["agent"] as? [String: Any])?["mode"] as? String, "none")
-    let input = app.textFields["Message Tormie"]
+    let input = app.textViews["message-draft"]
     let draft = "SYNTHETIC unsent ordinary draft"
     replaceChatDraft(input, with: draft)
     openSettingsHome(); settingsControl("settings-connect-apps").tap()
@@ -410,7 +410,7 @@ import XCTest
     XCTAssertTrue(review.isHittable, "Review remains reachable at accessibility text sizes")
     snapshot("setup-proposal-accessibility")
     app.buttons["Close"].tap()
-    XCTAssertTrue(app.textFields["Message Tormie"].waitForExistence(timeout: 5))
+    XCTAssertTrue(app.textViews["message-draft"].waitForExistence(timeout: 5))
   }
 
   override func tearDownWithError() throws {
@@ -564,7 +564,7 @@ import XCTest
     action.tap()
     snapshot("baseline-conversation-inspection")
     try? app.debugDescription.write(toFile: root + "/" + phase + "-conversation-hierarchy.txt", atomically: true, encoding: .utf8)
-    XCTAssertTrue(app.textFields["Message Tormie"].waitForExistence(timeout: 10))
+    XCTAssertTrue(app.textViews["message-draft"].waitForExistence(timeout: 10))
   }
   func records(requireFirstFixture: Bool = true) {
     let action = app.buttons["workspace-menu-notes"]
@@ -677,7 +677,7 @@ import XCTest
     XCTAssertTrue(app.buttons["Remove unsent reference"].exists)
     preview.tap()
     XCTAssertTrue(app.navigationBars["Source"].waitForExistence(timeout: 5))
-    XCTAssertTrue(app.staticTexts["Referenced record · version \(version)"].exists)
+    XCTAssertTrue(app.staticTexts["Original text · Version \(version)"].exists)
     XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label == %@", text)).firstMatch.exists,
       "Source inspection must retain the complete selected original, not a summary or changed version")
     closeChatSource(app.navigationBars["Source"])
@@ -745,13 +745,19 @@ import XCTest
     XCTAssertFalse(app.buttons["record-expand-lines-6"].exists)
     XCTAssertGreaterThanOrEqual(disclosure.frame.height, 44)
     let card = app.descendants(matching: .any)["record-card-lines-7"].firstMatch
-    let height = card.frame.height
+    let collapsed = card.frame
+    let previewHeight = disclosure.frame.minY - app.buttons["record-more-lines-7"].frame.maxY
+    XCTAssertGreaterThan(previewHeight, 0)
     disclosure.tap()
     waitLabel(disclosure, "Collapse")
-    XCTAssertGreaterThan(card.frame.height, height)
+    XCTAssertEqual(card.frame.minY, collapsed.minY, accuracy: 1)
+    // Five visible lines become seven. Allow for rounding and the missing
+    // trailing line spacing, but no new gaps between existing paragraphs.
+    XCTAssertEqual(card.frame.height - collapsed.height, 2 * previewHeight / 5, accuracy: 4)
     disclosure.tap()
     waitLabel(disclosure, "Show More")
-    XCTAssertEqual(card.frame.height, height, accuracy: 1)
+    XCTAssertEqual(card.frame.height, collapsed.height, accuracy: 1)
+    XCTAssertEqual(card.frame.minY, collapsed.minY, accuracy: 1)
   }
   func test01TapAndDoubleTap() {
     launch(waitForInitialRecordsLayout: true); snapshot("baseline-records")
@@ -791,7 +797,7 @@ import XCTest
     for round in 0..<3 {
       if round == 1 { pageFromRecordGutter() } else { pageFromRecordCard() }
       snapshot("baseline-after-horizontal")
-      waitPage("Conversation", target: app.textFields["Message Tormie"])
+      waitPage("Conversation", target: app.textViews["message-draft"])
       if round == 0 { assertFirstDragTrackedBeforeRelease() }
       let eventCount = try? currentRunEvents().count
       drag(from: returnStart, to: returnEnd)
@@ -825,9 +831,9 @@ import XCTest
   }
   func test03KeyboardComposerAndHistory() {
     launch(); conversation()
-    let input = app.textFields["Message Tormie"]
+    let input = app.textViews["message-draft"]
     snapshot("chat-composer-idle")
-    input.tap(); input.typeText("SYNTHETIC GET-366 draft\nSecond line\nThird line")
+    input.tap(); typeDraft("SYNTHETIC GET-366 draft\nSecond line\nThird line", into: input)
     XCTAssertTrue(app.keyboards.firstMatch.exists)
     XCTAssertTrue(app.buttons["Send message"].isHittable)
     snapshot("baseline-keyboard")
@@ -871,7 +877,7 @@ import XCTest
     for _ in 0..<7 { app.swipeDown(velocity: .fast) }
     XCTAssertFalse(app.navigationBars["Edit record"].exists)
     app.buttons["workspace-menu"].tap(); app.buttons["workspace-menu-chat"].tap()
-    XCTAssertTrue(app.textFields["Message Tormie"].waitForExistence(timeout: 10))
+    XCTAssertTrue(app.textViews["message-draft"].waitForExistence(timeout: 10))
     for _ in 0..<3 { app.swipeDown(velocity: .fast); app.swipeUp(velocity: .fast) }
     snapshot("baseline-chat-scroll")
   }
@@ -937,7 +943,7 @@ import XCTest
     launch(requireFirstFixture: false)
     let before = try await referenceStatus()
     let fixtures = try XCTUnwrap(config["fixtures"] as? [[String: Any]])
-    let composer = app.textFields["Message Tormie"]
+    let composer = app.textViews["message-draft"]
     for (index, keyword) in [(2, "SHORT"), (1, "UNICODE"), (0, "LONG FIRST")] {
       let id = try XCTUnwrap(fixtures.first { $0["index"] as? Int == index }?["id"] as? String)
       let query = app.textFields["record-search-query"]
@@ -974,7 +980,7 @@ import XCTest
     launch(requireFirstFixture: false)
     conversation()
     let draftMarker = "SYNTHETIC ordinary chat draft " + UUID().uuidString
-    let chatInput = app.textFields["Message Tormie"]
+    let chatInput = app.textViews["message-draft"]
     tapAndWait(chatInput, for: app.keyboards.firstMatch)
     replaceChatDraft(chatInput, with: draftMarker)
     browseChatHistory()
@@ -1037,7 +1043,7 @@ import XCTest
   }
   func test08HistoryDuringDelayedUpdates() {
     launch(); conversation()
-    let input = app.textFields["Message Tormie"]
+    let input = app.textViews["message-draft"]
     input.tap(); input.typeText("SYNTHETIC GET-366 streaming viewport check")
     app.buttons["Send message"].tap()
     let reply = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Synthetic reply")).firstMatch
@@ -1082,7 +1088,7 @@ import XCTest
     launch(dark: true, requireFirstFixture: false)
     let notes = app.buttons["workspace-page-notes"]
     let chat = app.buttons["workspace-page-chat"]
-    let composer = app.textFields["Message Tormie"]
+    let composer = app.textViews["message-draft"]
     let draft = "SYNTHETIC draft kept across the workspace"
     XCTAssertTrue(chat.waitForExistence(timeout: 5))
     XCTAssertTrue(chat.isHittable)
@@ -1184,15 +1190,15 @@ import XCTest
     app.buttons["Done"].tap()
     for _ in 0..<4 { if firstCard.isHittable { break }; app.swipeDown(velocity: .fast) }
     app.buttons["record-more-" + firstID].tap()
-    app.buttons["Reference in conversation"].tap()
+    app.buttons["record-focus-reference"].tap()
     XCTAssertTrue(app.buttons["discussion-source"].waitForExistence(timeout: 8))
-    XCTAssertTrue(app.textFields["discussion-draft"].exists)
+    XCTAssertTrue(app.textViews["discussion-draft"].exists)
     for id in ["chat-attach", "chat-emoji", "chat-voice"] {
       XCTAssertTrue(app.buttons[id].exists, "Missing shared input control: " + id)
     }
     snapshot("baseline-note-discussion")
     app.buttons["close-note-discussion"].tap()
-    XCTAssertTrue(app.textFields["Message Tormie"].waitForExistence(timeout: 8))
+    XCTAssertTrue(app.textViews["message-draft"].waitForExistence(timeout: 8))
     XCTAssertFalse(app.buttons["Remove unsent reference"].exists)
   }
   func test11CloseRowBeforePaging() throws {
@@ -1200,7 +1206,7 @@ import XCTest
     // This app retains owner-bound drafts across launches. Establish an empty
     // reference through normal UI before testing whether a canceled swipe adds one.
     conversation()
-    waitPage("Conversation", target: app.textFields["Message Tormie"])
+    waitPage("Conversation", target: app.textViews["message-draft"])
     if app.buttons["Remove unsent reference"].exists { app.buttons["Remove unsent reference"].tap() }
     XCTAssertFalse(app.buttons["Remove unsent reference"].exists)
     records()
@@ -1213,7 +1219,7 @@ import XCTest
     XCTAssertFalse(app.buttons["record-insight-" + firstID].isHittable)
     XCTAssertTrue(try referenceSelections().isEmpty, "Reversing a partial reveal must close it without selection")
     pageFromRecordCard()
-    waitPage("Conversation", target: app.textFields["Message Tormie"])
+    waitPage("Conversation", target: app.textViews["message-draft"])
     XCTAssertFalse(app.buttons["Remove unsent reference"].exists)
   }
   func test12ReturnToLatestAndAttachmentTray() {
@@ -1238,7 +1244,7 @@ import XCTest
     XCTAssertFalse(app.buttons["records-latest"].exists)
     // A recycled/returned row must not leave the pager waiting on old cells.
     pageFromRecordGutter()
-    waitPage("Conversation", target: app.textFields["Message Tormie"])
+    waitPage("Conversation", target: app.textViews["message-draft"])
     drag(from: CGVector(dx: 0.2, dy: 0.45), to: CGVector(dx: 0.8, dy: 0.45))
     waitPage("Records", target: firstCard)
     conversation()
@@ -1248,7 +1254,7 @@ import XCTest
     XCTAssertTrue(app.buttons["Message"].exists)
     snapshot("attachment-tray")
     app.buttons["Message"].tap()
-    let input = app.textFields["Message Tormie"]
+    let input = app.textViews["message-draft"]
     input.typeText("x")
     XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 4))
     XCTAssertTrue(app.keyboards.buttons["Return"].isHittable)
@@ -1442,7 +1448,7 @@ import XCTest
     app.launch()
     XCTAssertTrue(app.buttons["workspace-menu"].waitForExistence(timeout: 40))
     app.buttons["workspace-menu"].tap(); app.buttons["workspace-menu-chat"].tap()
-    XCTAssertTrue(app.textFields["Message Tormie"].waitForExistence(timeout: 10))
+    XCTAssertTrue(app.textViews["message-draft"].waitForExistence(timeout: 10))
     return live
   }
 
@@ -1478,12 +1484,12 @@ import XCTest
     let live = try launchLiveChat()
     let initial = try await liveMessages(live)
     XCTAssertTrue(initial.isEmpty, "This send demo requires a fresh isolated conversation")
-    let input = app.textFields["Message Tormie"]
+    let input = app.textViews["message-draft"]
     if app.buttons["chat-remove-quote"].exists { app.buttons["chat-remove-quote"].tap() }
     if let existing = input.value as? String, !existing.isEmpty, existing != "Message Tormie" {
       input.tap(); input.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: existing.count))
     }
-    input.tap(); input.typeText(live["prompt"] as! String)
+    input.tap(); typeDraft(live["prompt"] as! String, into: input)
     snapshot("real-markdown-before-send")
     app.buttons["message-send"].tap()
     snapshot("real-markdown-replying")
@@ -1519,7 +1525,7 @@ import XCTest
     showReplyActions(actions)
     actions.press(forDuration: 0.65); app.buttons["Reply"].tap()
     XCTAssertTrue(app.buttons["chat-remove-quote"].waitForExistence(timeout: 5))
-    input.tap(); input.typeText("Synthetic follow-up.\nPlease summarize the quoted example in one sentence.")
+    input.tap(); typeDraft("Synthetic follow-up.\nPlease summarize the quoted example in one sentence.", into: input)
     let typed = input.value as? String ?? ""
     snapshot("real-quote-composer")
     app.buttons["chat-remove-quote"].tap()
@@ -1549,7 +1555,7 @@ import XCTest
 
   func test16RealChatKeyboardCycles() throws {
     _ = try launchLiveChat()
-    let input = app.textFields["Message Tormie"]
+    let input = app.textViews["message-draft"]
     for index in 0..<5 {
       input.tap()
       input.typeText("x")
@@ -1571,7 +1577,7 @@ import XCTest
   func test17RealMarkdownAccessibilityAndReducedMotion() throws {
     _ = try launchLiveChat(accessibility: true, reduced: true)
     snapshot("real-accessibility-bottom")
-    let input = app.textFields["Message Tormie"]
+    let input = app.textViews["message-draft"]
     input.tap()
     input.typeText("x")
     XCTAssertTrue(app.buttons["Send message"].exists)
@@ -1940,7 +1946,7 @@ import XCTest
       openChatAttachments()
       XCTAssertTrue(app.buttons["Message"].waitForExistence(timeout: 4))
       app.buttons["Message"].tap()
-      let input = app.textFields["Message Tormie"]
+      let input = app.textViews["message-draft"]
       input.typeText("x")
       XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 4))
       XCTAssertGreaterThan(app.keyboards.firstMatch.frame.intersection(app.frame).height, 160)
@@ -1957,8 +1963,8 @@ import XCTest
   func test21NewRepliesKeepFollowing() {
     launch(); conversation()
     let marker = "TAIL-" + UUID().uuidString
-    let input = app.textFields["Message Tormie"]
-    input.tap(); input.typeText("\nSYNTHETIC GET-386 tail-follow check " + marker)
+    let input = app.textViews["message-draft"]
+    input.tap(); typeDraft("\nSYNTHETIC GET-386 tail-follow check " + marker, into: input)
     app.buttons["Send message"].tap()
     let reply = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "SYNTHETIC COMPLETE " + marker)).firstMatch
     XCTAssertTrue(reply.waitForExistence(timeout: 25))
@@ -2086,14 +2092,15 @@ import XCTest
     XCTAssertTrue(previewTrigger.waitForExistence(timeout: 6))
     let sourcePreview = app.navigationBars["Sources"]
     tapAndWait(previewTrigger, for: sourcePreview)
-    XCTAssertTrue(app.staticTexts["Original · v1"].exists)
-    XCTAssertTrue(app.staticTexts["SYNTHETIC quoted version one."].exists)
-    XCTAssertFalse(app.staticTexts["SYNTHETIC later version two."].exists)
+    let preview = app.buttons["source-preview-open"]
+    XCTAssertTrue(preview.label.contains("Original text · Version 1"))
+    XCTAssertTrue(preview.label.contains("SYNTHETIC quoted version one."))
+    XCTAssertFalse(preview.label.contains("SYNTHETIC later version two."))
     snapshot("chat-source-preview")
     app.buttons["source-preview-open"].tap()
     let previewOriginal = app.navigationBars["Source"]
     XCTAssertTrue(previewOriginal.waitForExistence(timeout: 6))
-    XCTAssertTrue(app.staticTexts["Referenced record · version 1"].exists)
+    XCTAssertTrue(app.staticTexts["Original text · Version 1"].exists)
     XCTAssertTrue(app.staticTexts["Current original · version 2"].waitForExistence(timeout: 12))
     XCTAssertTrue(app.staticTexts["SYNTHETIC quoted version one."].exists)
     XCTAssertFalse(app.staticTexts["SYNTHETIC later version two."].exists)
@@ -2133,7 +2140,7 @@ import XCTest
     app.buttons["Sources"].tap()
     let source = app.navigationBars["Source"]
     XCTAssertTrue(source.waitForExistence(timeout: 6))
-    XCTAssertTrue(app.staticTexts["Referenced record · version 1"].exists)
+    XCTAssertTrue(app.staticTexts["Original text · Version 1"].exists)
     XCTAssertTrue(app.staticTexts["SYNTHETIC quoted version one."].exists)
     XCTAssertFalse(app.staticTexts["SYNTHETIC later version two."].exists)
     snapshot("reply-exact-historical-source")
@@ -2160,10 +2167,10 @@ import XCTest
     app.buttons["More actions"].tap()
     app.buttons["Select messages"].tap()
     XCTAssertTrue(app.staticTexts["1 selected"].waitForExistence(timeout: 4))
-    XCTAssertFalse(app.textFields["Message Tormie"].exists)
+    XCTAssertFalse(app.textViews["message-draft"].exists)
     snapshot("quiet-multi-selection")
     app.buttons["Done"].tap()
-    XCTAssertTrue(app.textFields["Message Tormie"].waitForExistence(timeout: 4))
+    XCTAssertTrue(app.textViews["message-draft"].waitForExistence(timeout: 4))
     target.press(forDuration: 0.65)
     app.buttons["More actions"].tap()
     app.buttons["More reactions"].tap()
@@ -2328,7 +2335,7 @@ import XCTest
     app.buttons["record-replies-" + firstID].tap()
     XCTAssertTrue(app.buttons["discussion-source"].waitForExistence(timeout: 6))
     XCTAssertFalse(app.navigationBars["Replies"].exists)
-    XCTAssertTrue(app.textFields["discussion-draft"].exists)
+    XCTAssertTrue(app.textViews["discussion-draft"].exists)
     for id in ["chat-attach", "chat-emoji", "chat-voice"] {
       XCTAssertTrue(app.buttons[id].exists, "Missing shared input control: " + id)
     }
@@ -2439,7 +2446,7 @@ import XCTest
 
   func test29MainReferenceOncePreservesDraft() async throws {
     launch(requireFirstFixture: false); conversation()
-    let input = app.textFields["Message Tormie"]
+    let input = app.textViews["message-draft"]
     if app.buttons["Remove unsent reference"].exists { app.buttons["Remove unsent reference"].tap() }
     input.tap()
     let old = (input.value as? String).flatMap { ["Message Tormie", "Type or hold to talk"].contains($0) ? nil : $0 } ?? ""
@@ -2514,7 +2521,7 @@ import XCTest
     link.tap()
     let sourceSheet = app.navigationBars["Source"]
     XCTAssertTrue(sourceSheet.waitForExistence(timeout: 6))
-    XCTAssertTrue(app.staticTexts["Referenced record · version \(version)"].exists)
+    XCTAssertTrue(app.staticTexts["Original text · Version \(version)"].exists)
     snapshot("card-only-exact-source")
     closeChatSource(sourceSheet)
     records(requireFirstFixture: false)
@@ -2563,7 +2570,7 @@ import XCTest
       app.links["Citation \(index+1)"].tap()
       let sheet = app.navigationBars["Source"]
       XCTAssertTrue(sheet.waitForExistence(timeout: 6))
-      XCTAssertTrue(app.staticTexts["Referenced record · version 1"].exists)
+      XCTAssertTrue(app.staticTexts["Original text · Version 1"].exists)
       XCTAssertTrue(app.staticTexts["SYNTHETIC citation original \(label)."].waitForExistence(timeout: 8))
       XCTAssertTrue(app.staticTexts["Current original · version 2"].exists)
       XCTAssertFalse(app.staticTexts["SYNTHETIC replacement \(label)."].exists)
@@ -2582,7 +2589,7 @@ import XCTest
     launch(requireFirstFixture: false)
     conversation()
     let prompt = "Compare this note with notes from today using my saved guidance."
-    let input = app.textFields["Message Tormie"]
+    let input = app.textViews["message-draft"]
     let priorQuote = app.buttons["chat-remove-quote"]
     if priorQuote.exists { tapAndWait(priorQuote, for: priorQuote, toAppear: false) }
     XCTAssertFalse(app.buttons["Remove unsent reference"].exists)
@@ -2895,7 +2902,7 @@ import XCTest
     let id = try XCTUnwrap(saved["id"] as? String)
     launch(requireFirstFixture: false); conversation()
     let target = app.descendants(matching: .any).matching(identifier: "chat-message-" + id).firstMatch
-    let input = app.textFields["Message Tormie"]
+    let input = app.textViews["message-draft"]
     if app.buttons["chat-remove-quote"].exists { app.buttons["chat-remove-quote"].tap() }
     let draft = "SYNTHETIC draft retained"
     let old = try XCTUnwrap(composerDraftValue(input))
@@ -2964,7 +2971,7 @@ import XCTest
     let before = try await referenceStatus()
     let message = app.descendants(matching: .any)["chat-message-" + id].firstMatch
     let menu = app.buttons["workspace-menu"].firstMatch
-    let input = app.textFields["Message Tormie"]
+    let input = app.textViews["message-draft"]
     func swipeLongMessage(by distance: CGFloat) {
       let window = app.frame
       let top = max(window.minY, menu.frame.maxY) + 12
@@ -3011,6 +3018,13 @@ import XCTest
     snapshot("chat-long-large-reduced-reply")
     let quote = app.buttons["chat-remove-quote"]
     tapAndWait(quote, for: quote, toAppear: false)
+  }
+
+  private func typeDraft(_ text: String, into input: XCUIElement) {
+    for (index, line) in text.components(separatedBy: "\n").enumerated() {
+      if index > 0 { input.typeKey(.return, modifierFlags: .shift) }
+      if !line.isEmpty { input.typeText(line) }
+    }
   }
 
   func clearComposer(_ input: XCUIElement, exerciseWordSelection: Bool = false) {
@@ -3077,7 +3091,7 @@ import XCTest
 
   func test37EmojiInsertionSelectionDeletionAndExplicitSend() async throws {
     launch(composerVoice: true, requireFirstFixture: false); conversation()
-    let input = app.textFields["Message Tormie"]
+    let input = app.textViews["message-draft"]
     clearComposer(input)
     records(requireFirstFixture: false)
     waitPage("Records", target: app.descendants(matching: .any)["workspace-records"].firstMatch)
@@ -3167,7 +3181,7 @@ import XCTest
     let saved = try XCTUnwrap(messages.first { ($0["text"] as? String)?.contains(sentinel) == true })
     let id = try XCTUnwrap(saved["id"] as? String)
     launch(requireFirstFixture: false); conversation()
-    let input = app.textFields["Message Tormie"]
+    let input = app.textViews["message-draft"]
     // Exercise partial selection during cleanup of this case's own multiword draft.
     clearComposer(input)
     let text = "SYNTHETIC GET-413 中文 e\u{301} keep this body "
@@ -3200,7 +3214,7 @@ import XCTest
 
   func test39EmojiLargeTextReducedMotionAndVoiceExclusion() async throws {
     launch(reduced: true, dark: true, accessibility: true, composerVoice: true, requireFirstFixture: false); conversation()
-    let input = app.textFields["Message Tormie"]
+    let input = app.textViews["message-draft"]
     clearComposer(input)
     let before = try await referenceStatus()
     app.buttons["chat-voice"].tap()
@@ -3210,7 +3224,7 @@ import XCTest
     XCTAssertFalse(app.buttons["chat-emoji-done"].exists)
     app.buttons["capture-voice-cancel"].tap()
     input.tap()
-    let prompt = try XCTUnwrap(input.placeholderValue)
+    let prompt = "Message Tormie"
     input.typeText(prompt)
     let nativeDraftReady = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "nonempty"),
       object: app.staticTexts["chat-input-state"])
@@ -3264,14 +3278,14 @@ import XCTest
   func test32ComposerPrimaryNewlinesAndVoiceFallback() async throws {
     launch(composerVoice: true, requireFirstFixture: false); conversation()
     XCTAssertTrue(app.staticTexts["qa-synthetic-chat-voice"].exists)
-    let input = app.textFields["Message Tormie"]
+    let input = app.textViews["message-draft"]
     clearComposer(input)
     XCTAssertTrue(app.buttons["chat-voice"].isHittable)
     XCTAssertFalse(app.buttons["message-send"].exists)
     let before = try await referenceStatus()
     let text = "SYNTHETIC GET-412 first line\nSecond line 中文 🌿"
-    input.typeText(text)
-    XCTAssertEqual(input.value as? String, text, "Return inserts a native newline without sending")
+    typeDraft(text, into: input)
+    XCTAssertEqual(input.value as? String, text, "Shift-Return inserts a native newline without sending")
     XCTAssertTrue(app.buttons["message-send"].isEnabled)
     XCTAssertFalse(app.buttons["chat-voice"].exists)
     snapshot("composer-multiline-send-primary")
@@ -3297,12 +3311,19 @@ import XCTest
     XCTAssertTrue(app.buttons["message-send"].exists)
     XCTAssertFalse(app.buttons["message-send"].isEnabled, "Whitespace retains disabled Send, never a surprise recorder")
     XCTAssertFalse(app.buttons["chat-voice"].exists)
+    input.typeText("\n")
+    XCTAssertEqual(input.value as? String, " ")
+    try await assertNoReferenceDispatch(since: before)
     clearComposer(input)
+    let prompt = "SYNTHETIC Return " + UUID().uuidString
+    input.typeText(prompt + "\n")
+    XCTAssertTrue(app.staticTexts[prompt].waitForExistence(timeout: 8))
+    XCTAssertEqual(composerDraftValue(input), "")
   }
 
   func assertComposerPlaceholderHoldAndTapToType() async throws {
     launch(composerVoice: true, requireFirstFixture: false); conversation()
-    let input = app.textFields["Message Tormie"]
+    let input = app.textViews["message-draft"]
     XCTAssertTrue(input.waitForExistence(timeout: 4))
     XCTAssertFalse(app.keyboards.firstMatch.exists)
     let before = try await referenceStatus()
@@ -3369,7 +3390,7 @@ import XCTest
     try await assertIdleMicrophoneHoldKeepsSlideFeedback()
     try await assertComposerPlaceholderHoldAndTapToType()
     launch(composerVoice: true, requireFirstFixture: false); conversation()
-    let input = app.textFields["Message Tormie"]
+    let input = app.textViews["message-draft"]
     clearComposer(input); input.tap()
     XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 4))
     let before = try await referenceStatus()
@@ -3404,7 +3425,7 @@ import XCTest
 
   func test34ComposerPendingPermissionReleaseAndPageExit() async throws {
     launch(composerVoice: true, delayedVoice: true, requireFirstFixture: false); conversation()
-    let input = app.textFields["Message Tormie"]
+    let input = app.textViews["message-draft"]
     let before = try await referenceStatus()
     input.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(forDuration: 1.2)
     try await Task.sleep(for: .milliseconds(1400))
@@ -3433,7 +3454,7 @@ import XCTest
 
   func test35ComposerLargeTextLockAndExplicitCancel() async throws {
     launch(composerVoice: true, requireFirstFixture: false, waitForInitialRecordsLayout: true); conversation()
-    let idleInput = app.textFields["Message Tormie"]
+    let idleInput = app.textViews["message-draft"]
     let idleBefore = try await referenceStatus()
     let idleStart = idleInput.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
     idleStart.press(forDuration: 0.4, thenDragTo: idleStart.withOffset(CGVector(dx: 0, dy: -100)), withVelocity: .slow, thenHoldForDuration: 0.2)
@@ -3452,7 +3473,7 @@ import XCTest
     XCTAssertFalse(app.otherElements["capture-voice-module"].exists)
     clearComposer(idleInput)
     launch(composerVoice: true, requireFirstFixture: false); conversation()
-    let cancelStart = app.textFields["Message Tormie"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+    let cancelStart = app.textViews["message-draft"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
     cancelStart.press(forDuration: 0.4, thenDragTo: cancelStart.withOffset(CGVector(dx: -110, dy: 0)), withVelocity: .slow, thenHoldForDuration: 0.2)
     XCTAssertFalse(app.otherElements["capture-voice-module"].exists)
     XCTAssertEqual(try currentRunEvents().filter { $0["event"] as? String == "chat-voice-started" }.count, 1,
@@ -3461,7 +3482,7 @@ import XCTest
     try await assertNoReferenceDispatch(since: idleBefore)
 
     launch(reduced: true, accessibility: true, composerVoice: true, requireFirstFixture: false); conversation()
-    let input = app.textFields["Message Tormie"]
+    let input = app.textViews["message-draft"]
     clearComposer(input)
     let before = try await referenceStatus()
     let mic = app.buttons["chat-voice"]
@@ -3495,14 +3516,14 @@ import XCTest
   }
   func test36ComposerPresentationPreservesVoiceAndVisiblePrimaryFinishes() async throws {
     launch(composerVoice: true, requireFirstFixture: false); conversation()
-    let input = app.textFields["Message Tormie"]
+    let input = app.textViews["message-draft"]
     clearComposer(input)
     let before = try await referenceStatus()
     app.buttons["chat-voice"].tap()
     XCTAssertTrue(app.otherElements["capture-voice-module"].waitForExistence(timeout: 4))
     let editorVoiceID = try latestSyntheticVoiceID()
     let draft = "SYNTHETIC GET-412 retained editor text\nSecond native line"
-    input.tap(); input.typeText(draft)
+    input.tap(); typeDraft(draft, into: input)
     app.buttons["chat-expand-draft"].tap()
     XCTAssertTrue(app.navigationBars["Message draft"].waitForExistence(timeout: 5))
     try assertSyntheticVoicePreserved(editorVoiceID)
@@ -3651,7 +3672,7 @@ import XCTest
     app.buttons["Cancel"].tap()
     XCTAssertTrue(app.buttons["agent-soul"].isEnabled, "Returning from an editor keeps the Space active")
     app.navigationBars["Agent Space"].buttons["Close"].tap()
-    XCTAssertTrue(app.textFields["Message Tormie"].waitForExistence(timeout: 5))
+    XCTAssertTrue(app.textViews["message-draft"].waitForExistence(timeout: 5))
   }
 
   func test50AgentSpaceRosterAtAccessibilitySize() {

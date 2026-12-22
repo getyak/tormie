@@ -24,6 +24,9 @@ export function desktopCard({
  const title=heading||`<time class="card-record-time" datetime="${esc(timestamp)}" title="${esc(stampTitle)}">${esc(stampLabel)}</time>`;
  return `<article class="record note-card${editing?' is-editing':''} ${esc(classes)}"${record} aria-label="${esc(label)}" ${attributes}><div class="record-top card-record-header">${title}${badges}<div class="record-actions">${actions}</div></div>${body}${details}</article>`;
 }
+export function desktopDiscussionButton(id,label){
+ return `<button type="button" class="record-discussion" data-open-discussion="${esc(id)}" aria-label="${esc(label)}" title="${esc(label)}">${icon('conversation',16)}</button>`;
+}
 export function desktopInsightButton(id,{local=false,hint,unread=false}={}){
  return `<button type="button" class="record-insight" ${unread?'data-unread ':''}${local?'data-action="card-insight" data-id':'data-desktop-discuss'}="${esc(id)}" aria-label="${esc(hint||'Discuss with AI')}" title="${esc(hint||'Discuss with AI')}">${icon('insight',16)}</button>`;
 }

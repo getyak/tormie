@@ -374,3 +374,19 @@
   .places-header .places-style { justify-self: end; }
   .places-row { min-height: 52px; }
 }
+
+[data-native-workspace-toolbar] .places-editor blockquote {
+  margin: 0 0 14px; color: var(--places-muted); font: 14px/1.5 system-ui;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
+  overflow: hidden; overflow-wrap: anywhere;
+}
+[data-native-workspace-toolbar] .places-editor-role {
+  display: flex; gap: 2px; padding: 3px; border: none; background: #efefef; border-radius: 10px;
+}
+[data-native-workspace-toolbar] .places-editor-role legend,
+[data-native-workspace-toolbar] .places-editor-role input { position: absolute; opacity: 0; width: 1px; height: 1px }
+[data-native-workspace-toolbar] .places-editor-role label {
+  flex: 1; justify-content: center; padding: 6px 2px; cursor: pointer; font-size: 13px; border-radius: 8px;
+}
+[data-native-workspace-toolbar] .places-editor-role label:has(:checked) { background: white; box-shadow: 0 1px 3px #0002 }
+[data-native-workspace-toolbar] .places-editor-role label:has(:focus-visible) { outline: 2px solid var(--places-action) }

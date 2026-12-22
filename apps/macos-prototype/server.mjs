@@ -1117,6 +1117,14 @@ async function route(method, path, input, query, context) {
         account.persist(store);
       }
       if (!current()) throw error('The workspace changed before this source opened.',409);
+      // The floating reader advances only after its own queued edit is
+      // acknowledged. A competing edit can have identical text and different files.
+      if (cardMatch[2]==='card' && query.has('editReceipt')) {
+        const receipt=query.get('editReceipt');
+        const edit=store.data.noteEditReceipts?.[receipt];
+        const queued=store.data.outbox?.find(item=>item.recordId===id && item.receipt===receipt);
+        return {confirmed:edit?.recordId===id && edit.confirmed===true, pending:queued?.status==='pending'};
+      }
       return cardMatch[2]==='related' ? relatedRecords(store,source.record) : {...source,record:{...source.record,canDeleteFromAccount},canDeleteFromAccount};
     }
   }
@@ -1502,7 +1510,7 @@ const server = http.createServer(async (req, res) => {
         const packaged=join(here,'web',path.slice(1)),source=existsSync(packaged)?packaged:join(here,'../website/public',path.slice(1));
         res.writeHead(200,{'Content-Type':'image/png'});res.end(readFileSync(source));return;
       }
-      if (['/assets/plugins/github.png','/assets/plugins/linear.png','/assets/plugins/notion.png'].includes(path)) {
+      if (/^\/assets\/plugins\/(github|linear|notion|gmail|context7|deepwiki|skill-(journal|enrich|audio|polish|clarity|writer))\.png$/.test(path)) {
         const name=path.split('/').at(-1),packaged=join(here,'web',path.slice(1));
         const source=existsSync(packaged)?packaged:join(here,'../ios/Resources/ConnectApps',name);
         res.writeHead(200,{'Content-Type':'image/png'});res.end(readFileSync(source));return;

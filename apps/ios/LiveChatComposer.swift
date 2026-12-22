@@ -8,16 +8,118 @@ extension View {
       .background(chatInputSurface, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
   }
 
-  func chatComposerField(_ typeSize: DynamicTypeSize) -> some View {
-    self
-      .textFieldStyle(.plain)
-      .scrollContentBackground(.hidden)
-      // No lineSpacing here: the field measures its height without it, so a
-      // six-line draft had its first line cut off.
-      .font(.callout).lineLimit(1...(typeSize.isAccessibilitySize ? 2 : 6))
-      .foregroundStyle(liveInk)
-      .padding(.vertical, 10).padding(.horizontal, 4)
-      .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+}
+
+// A vertical SwiftUI TextField inserts a newline even when the keyboard
+// displays Send. Handle Return as an input event, never by trimming a draft.
+private final class ChatTextView: UITextView {
+  var submit: (() -> Void)?
+  private var pasting = false
+  override func paste(_ sender: Any?) {
+    pasting = true
+    defer { pasting = false }
+    super.paste(sender)
+  }
+  override func insertText(_ text: String) {
+    if !pasting, text == "\n" || text == "\r" {
+      if markedTextRange == nil { submit?() }
+      else { super.insertText(text) }
+    } else { super.insertText(text) }
+  }
+  override var keyCommands: [UIKeyCommand]? {
+    [.init(input: "\r", modifierFlags: .shift, action: #selector(newLine)),
+     .init(input: "\r", modifierFlags: .command, action: #selector(sendDraft))]
+  }
+  @objc func newLine() { if markedTextRange == nil { super.insertText("\n") } }
+  @objc private func sendDraft() { if markedTextRange == nil { submit?() } }
+}
+
+private struct ChatDraftField: UIViewRepresentable {
+  @Binding var bodyText: String
+  @Binding var focused: Bool
+  let state: ChatEmojiInputState
+  let label: String
+  let fieldID: String
+  let lines: Int
+  @Environment(\.interfaceLanguage) private var language
+  let send: () -> Void
+
+  func makeCoordinator() -> Coordinator { Coordinator(self) }
+  func makeUIView(context: Context) -> ChatTextView {
+    let view = ChatTextView()
+    view.backgroundColor = .clear
+    view.textContainer.lineFragmentPadding = 0
+    view.textContainerInset = .init(top: 11, left: 4, bottom: 11, right: 4)
+    view.textColor = UIColor(liveInk)
+    view.tintColor = UIColor(liveGreen)
+    view.font = .preferredFont(forTextStyle: .callout)
+    view.adjustsFontForContentSizeCategory = true
+    view.returnKeyType = .send
+    view.autocapitalizationType = .sentences
+    view.delegate = context.coordinator
+    view.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+    state.input = view
+    return view
+  }
+  func sizeThatFits(_ proposal: ProposedViewSize, uiView: ChatTextView, context: Context) -> CGSize? {
+    guard let width = proposal.width, width > 0, let font = uiView.font else { return nil }
+    let height = uiView.sizeThatFits(.init(width: width, height: .greatestFiniteMagnitude)).height
+    return .init(width: width, height: max(44, min(height, ceil(font.lineHeight * CGFloat(lines)) + 24)))
+  }
+  func updateUIView(_ view: ChatTextView, context: Context) {
+    let coordinator = context.coordinator
+    coordinator.field = self
+    view.accessibilityIdentifier = fieldID
+    view.accessibilityLabel = label
+    view.isEditable = context.environment.isEnabled
+    view.submit = { [weak coordinator, weak view] in
+      guard let field = coordinator?.field, let view, view.isFirstResponder, view.markedTextRange == nil,
+        view.text.utf8.elementsEqual(field.bodyText.utf8) else { return }
+      field.send()
+    }
+    if view.markedTextRange == nil {
+      if !view.text.utf8.elementsEqual(bodyText.utf8) {
+        view.text = bodyText
+        view.selectedRange = NSRange(location: bodyText.utf16.count, length: 0)
+      }
+      if let range = state.pendingSelection {
+        state.pendingSelection = nil
+        if ChatEmojiAnchor.range(range, in: bodyText) != nil { view.selectedRange = range }
+      }
+    }
+    if focused != view.isFirstResponder {
+      if focused { view.becomeFirstResponder() } else { view.resignFirstResponder() }
+    }
+  }
+  final class Coordinator: NSObject, UITextViewDelegate {
+    var field: ChatDraftField
+    init(_ field: ChatDraftField) { self.field = field }
+    func textView(_ textView: UITextView, editMenuForTextIn range: NSRange,
+      suggestedActions: [UIMenuElement]) -> UIMenu? {
+      guard let view = textView as? ChatTextView, view.markedTextRange == nil, range.length == 0 else { return nil }
+      let newline = UIAction(title: field.language.text(.iosNewLine), image: UIImage(systemName: "return")) { [weak view] _ in
+        view?.newLine()
+      }
+      return UIMenu(children: [newline] + suggestedActions)
+    }
+    func textViewDidBeginEditing(_ textView: UITextView) {
+      if !field.focused { field.focused = true }
+    }
+    func textViewDidEndEditing(_ textView: UITextView) {
+      if field.focused { field.focused = false }
+    }
+    func textViewDidChange(_ textView: UITextView) {
+      field.bodyText = textView.text
+      textView.invalidateIntrinsicContentSize()
+      field.state.inspect(body: field.bodyText)
+    }
+    func textViewDidChangeSelection(_ textView: UITextView) {
+      guard field.state.tracksDiagnostics else { return }
+      DispatchQueue.main.async { [weak self] in
+        guard let self else { return }
+        self.field.state.inspect(body: self.field.bodyText)
+      }
+    }
   }
 }
 
@@ -50,9 +152,8 @@ struct LiveMessageComposer: View {
   @State private var emoji: ChatEmojiPresentation?
   @State private var emojiRestore: ChatEmojiContext?
   @State private var emojiInput = ChatEmojiInputState()
-  @State private var textSelection: TextSelection?
   @Namespace private var sourceZoom
-  @FocusState private var focused: Bool
+  @State private var focused = false
   private var canAttach: Bool { store.canAttachChatMedia }
   private var canSendMessageOnly: Bool { isActive && !busy && !chatVoice.active && store.canSendMessageOnly }
   private var conversationBusy: Bool { importing || chatVoice.active || chatVoice.finishing || attachments || photos || files || voice || editor || emoji != nil || source != nil }
@@ -281,7 +382,7 @@ struct LiveMessageComposer: View {
     ChatInputBar(store: store, chatVoice: chatVoice, draftBody: Binding(
       get: { draftBody }, set: { value in
         store.messageDraft = ChatReplyText.split(store.messageDraft)?.replacingBody(value) ?? value
-      }), textSelection: $textSelection, focused: $focused, emojiInput: emojiInput,
+      }), focused: $focused, emojiInput: emojiInput,
       agentName: store.selectedConversationAgentName, fieldID: "message-draft", primary: primary,
       isActive: isActive, busy: busy, canRecord: store.canRecordChatVoice, allowsHold: store.messageDraft.isEmpty,
       canEmoji: store.canUseChatEmoji, canSend: store.canSendChat, keyboardEnabled: keyboardEnabled,
@@ -312,8 +413,8 @@ struct LiveMessageComposer: View {
     stopForPresentation()
     guard let context = store.chatEmojiContext,
       let anchor = ChatEmojiAnchor(draft: store.messageDraft, selection: range, marked: false),
-      let indices = ChatEmojiAnchor.range(range, in: draftBody) else { return }
-    textSelection = TextSelection(range: indices)
+      ChatEmojiAnchor.range(range, in: draftBody) != nil else { return }
+    emojiInput.pendingSelection = range
     focused = false; store.composerError = nil
     emojiRestore = context
     emoji = ChatEmojiPresentation(context: context, anchor: anchor)
@@ -324,15 +425,15 @@ struct LiveMessageComposer: View {
       let edit = store.insertChatEmoji(value, anchor: presentation.anchor, context: presentation.context),
       let context = store.chatEmojiContext,
       let anchor = ChatEmojiAnchor(draft: edit.draft, selection: NSRange(location: edit.caret, length: 0), marked: false),
-      let indices = ChatEmojiAnchor.range(NSRange(location: edit.caret, length: 0), in: draftBody) else {
+      ChatEmojiAnchor.range(NSRange(location: edit.caret, length: 0), in: draftBody) != nil else {
       invalidateEmoji(); return
     }
-    textSelection = TextSelection(insertionPoint: indices.lowerBound)
+    emojiInput.pendingSelection = NSRange(location: edit.caret, length: 0)
     emojiRestore = context
     emoji = ChatEmojiPresentation(id: presentation.id, context: context, anchor: anchor)
   }
   private func invalidateEmoji() {
-    if emoji != nil || emojiRestore != nil { textSelection = nil }
+    if emoji != nil || emojiRestore != nil { emojiInput.pendingSelection = nil }
     emojiRestore = nil; emoji = nil
   }
   private func restoreEmojiFocus() {
@@ -384,7 +485,7 @@ struct LiveMessageComposer: View {
     chatVoice.interrupt(); importTask?.cancel()
     importing = false; attachments = false; photos = false; files = false; voice = false; editor = false
     attachmentDestination = nil; pickerOwner = nil; pickerConversationKey = nil; picked = []
-    invalidateEmoji(); textSelection = nil
+    invalidateEmoji(); emojiInput.pendingSelection = nil
     store.conversationComposerBusy = false
   }
   private func stopForPresentation() { chatVoice.interrupt(); store.invalidateChatVoice() }
@@ -433,8 +534,7 @@ struct ChatInputBar: View {
   let store: WorkspaceStore
   @Bindable var chatVoice: ChatVoiceController
   @Binding var draftBody: String
-  @Binding var textSelection: TextSelection?
-  @FocusState.Binding var focused: Bool
+  @Binding var focused: Bool
   let emojiInput: ChatEmojiInputState
   let agentName: String
   let fieldID: String
@@ -467,6 +567,17 @@ struct ChatInputBar: View {
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @State private var inputBarHeight: CGFloat = 48
   @State private var inputVoiceHeld = false
+  @State private var keyboardLanguage: String?
+
+  private func prepareVoiceLanguage() {
+    guard !chatVoice.active else { return }
+    chatVoice.capture.dictationLanguage = FinishedVoiceRecording.dictationHint(
+      keyboard: keyboardLanguage, interface: language.rawValue)
+  }
+  private func handleVoice(_ action: VoicePressIntent.Action) {
+    if case .start = action { prepareVoiceLanguage() }
+    voiceAction(action)
+  }
 
   var body: some View {
       controls
@@ -524,26 +635,35 @@ struct ChatInputBar: View {
     if typeSize.isAccessibilitySize { return language.text(.chatInput) }
     return offersInputVoice ? language.text(.iosChatPrompt) : messageLabel
   }
+  private func rememberKeyboard() {
+    if let code = emojiInput.keyboardLanguage, code != "emoji" { keyboardLanguage = code }
+  }
+  private func submitMessage() {
+    guard isActive, keyboardEnabled, canSend, !busy, !chatVoice.active, !emojiInput.hasMarkedText else { return }
+    send()
+  }
   private var messageField: some View {
-    TextField(messageLabel, text: $draftBody, selection: $textSelection, prompt: Text(messagePrompt)
-        .foregroundColor(liveReadingAnnotation), axis: .vertical)
-      .chatComposerField(typeSize).focused($focused)
-      .submitLabel(.return).textInputAutocapitalization(.sentences)
-      .accessibilityLabel(messageLabel).accessibilityIdentifier(fieldID)
-      .background(ChatEmojiInputProbe(state: emojiInput, bodyText: draftBody).allowsHitTesting(false))
-      .onChange(of: textSelection) { _, _ in
-        if emojiInput.tracksDiagnostics { emojiInput.inspect(body: draftBody) }
+    ChatDraftField(bodyText: $draftBody, focused: $focused, state: emojiInput, label: messageLabel,
+      fieldID: fieldID, lines: typeSize.isAccessibilitySize ? 2 : 6, send: submitMessage)
+      .frame(maxWidth: .infinity, minHeight: 44)
+      .overlay(alignment: .leading) {
+        if draftBody.isEmpty {
+          Text(messagePrompt).font(.callout).foregroundStyle(liveReadingAnnotation)
+            .lineLimit(1).padding(.horizontal, 4).allowsHitTesting(false).accessibilityHidden(true)
+        }
       }
-      .onKeyPress(keys: [.return], phases: .down) { press in
-        guard press.modifiers.contains(EventModifiers.command), keyboardEnabled else { return .ignored }
-        send(); return .handled
+      .onChange(of: focused) { _, active in
+        if active { rememberKeyboard() }
+      }
+      .onReceive(NotificationCenter.default.publisher(for: UITextInputMode.currentInputModeDidChangeNotification)) { _ in
+        if focused { rememberKeyboard() }
       }
       .overlay {
         if offersInputVoice {
           // Keep the same UIKit touch owner mounted as the recording module
           // appears. A tap exposes native editing; a hold never focuses it.
           DirectVoiceControl(active: chatVoice.active, recording: chatVoice.capture.recording,
-            action: { voiceAction($0) },
+            action: handleVoice,
             cancelArmed: { if inputVoiceHeld { chatVoice.cancelArmed = $0 } },
             holding: { held in
               let wasHeld = inputVoiceHeld
@@ -583,9 +703,9 @@ struct ChatInputBar: View {
   @ViewBuilder private var primaryButton: some View {
     if primary == .voice {
       DirectVoiceControl(active: chatVoice.active, recording: chatVoice.capture.recording,
-        action: { voiceAction($0) }, cancelArmed: { chatVoice.cancelArmed = $0 },
+        action: handleVoice, cancelArmed: { chatVoice.cancelArmed = $0 },
         holding: { chatVoice.holding = $0 }, progress: { chatVoice.progress = $0 },
-        tap: { focused = false; openRecorder() }, activation: .hold,
+        tap: { prepareVoiceLanguage(); focused = false; openRecorder() }, activation: .hold,
         interrupted: { chatVoice.interrupt() }, symbolTint: chatVoice.active ? UIColor(conversationCanvas) : UIColor(liveInk),
         label: chatVoice.active ? voiceDestination.accessibilityTitle : "Record a voice message",
         hint: voiceHint, identifier: "chat-voice")

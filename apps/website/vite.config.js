@@ -1,3 +1,4 @@
+import { docsPages } from './src/docs-pages.mjs';
 import { personalServerBundle } from '../../scripts/pack-personal-server.mjs';
 import { languagePages } from './src/language-pages.mjs';
 import { defineConfig } from 'vite';
@@ -14,12 +15,13 @@ export default defineConfig({
   resolve: { alias: { ...Object.fromEntries(sharedStyles.map(name => ['/' + name, fileURLToPath(new URL('../web/' + name, import.meta.url))])), '/vendor/markdown-it': fileURLToPath(new URL('../../node_modules/markdown-it', import.meta.url)) } },
   build: { rollupOptions: { input: {
     main: fileURLToPath(new URL('./index.html', import.meta.url)),
+    docs: fileURLToPath(new URL('./docs/index.html', import.meta.url)),
     story: fileURLToPath(new URL('./story/index.html', import.meta.url)),
     download: fileURLToPath(new URL('./download/index.html', import.meta.url)),
     cli: fileURLToPath(new URL('./cli/index.html', import.meta.url)),
     playground: fileURLToPath(new URL('./playground/index.html', import.meta.url)),
   } } },
-  plugins: [languagePages(), {
+  plugins: [docsPages(), languagePages(), {
     name: 'personal-server-download',
     apply: 'build',
     writeBundle({ dir }) { personalServerBundle(dir + '/download'); },

@@ -4,6 +4,7 @@ import {mkdtemp,mkdir,readFile,rm,stat,symlink,writeFile} from 'node:fs/promises
 import {tmpdir} from 'node:os';
 import {dirname,join} from 'node:path';
 import {pathToFileURL} from 'node:url';
+import {pluginFiles} from '../../apps/web/plugin-art.mjs';
 import {packageRuntime,verifyRuntime} from '../../scripts/ops/runtime-package.mjs';
 
 async function fixture(t){
@@ -37,6 +38,8 @@ async function fixture(t){
   'server/.private/account.json':'{"synthetic_private":"must-not-ship"}',
   'scripts/tests/private-fixture.mjs':'throw Error("Test fixtures must not ship");',
  }))await write(name,text);
+ for(const key of pluginFiles)await write('apps/ios/Resources/ConnectApps/'+key+'.png','synthetic '+key);
+ await write('apps/ios/Resources/ConnectApps/unlisted.png','not approved');
  return {root,source,destination,write};
 }
 
@@ -50,6 +53,8 @@ test('runtime payload discovers the actual editor and transitive transport impor
  for(const name of ['.env','server/.private/account.json','scripts/tests/private-fixture.mjs'])assert.equal(manifest.files[name],undefined);
  for(const kind of ['pi','codex','claude'])assert.match(manifest.files['apps/website/public/assets/agents/'+kind+'.png'],/^[a-f0-9]{64}$/);
  assert.equal(manifest.files['apps/website/public/assets/agents/chatgpt.png'],undefined);
+ for(const key of pluginFiles)assert.ok(manifest.files['apps/ios/Resources/ConnectApps/'+key+'.png']);
+ assert.equal(manifest.files['apps/ios/Resources/ConnectApps/unlisted.png'],undefined);
  const loaded=await import(pathToFileURL(join(f.destination,'scripts/serve.mjs')).href);
  assert.deepEqual(loaded.startup,{origin:'https://synthetic.invalid/synthetic-transport-policy',editor:'synthetic-editor-assets'});
  assert.deepEqual(await verifyRuntime({directory:f.destination,expectedManifestSHA256:packed.manifest_sha256}),{verified:true,...packed});

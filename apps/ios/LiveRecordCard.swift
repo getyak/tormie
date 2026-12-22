@@ -185,7 +185,7 @@ struct LiveRecordRow: View {
           if !showsFullText { Button("Show record actions", action: focus) }
           Button("Edit record", action: onEdit)
           Button("View original and versions", action: onOpen)
-          Button("Reference in conversation", action: onReference)
+          Button(language.text(.iosDiscussNote), action: onReference)
         }
         if !record.text.isEmpty {
           Button("Copy original") { UIPasteboard.general.string = record.text }
@@ -265,7 +265,7 @@ struct LiveRecordRow: View {
       catalog: record.tags ?? [], onTag: { tag in
         tagActivatedAt = ProcessInfo.processInfo.systemUptime
         selectTag(tag)
-      }, previewLines: previewLines, omitted: item.preview.hasOmittedText, overflows: $overflows,
+      }, layout: .card(lineLimit: previewLines), omitted: item.preview.hasOmittedText, overflows: $overflows,
         proseFont: .subheadline)
       .frame(maxWidth: .infinity, alignment: .leading)
       // Only reading text waits for double-tap recognition. Sibling buttons,
@@ -342,6 +342,7 @@ struct LiveRecordRow: View {
 /// The explicit menu retains the existing operations. Referencing
 /// is explicit and creates an unsent exact-version context, never a message.
 struct FocusedRecordView: View {
+  @Environment(\.interfaceLanguage) private var language
   let item: RecordCardItem
   let client: ServiceClient?
   let identity: WorkspaceIdentity?
@@ -439,7 +440,7 @@ struct FocusedRecordView: View {
         }.disabled(transcriptionState == .inProgress)
           .accessibilityIdentifier("record-focus-transcribe")
       }
-      Button(action: onReference) { actionLabel("Reference in conversation", symbol: "quote.bubble") }
+      Button(action: onReference) { actionLabel(language.text(.iosDiscussNote), symbol: "bubble.left") }
         .accessibilityIdentifier("record-focus-reference")
       Button(action: onOpen) { actionLabel("View original and versions", symbol: "doc.text") }
         .accessibilityIdentifier("record-focus-original")

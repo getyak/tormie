@@ -666,7 +666,7 @@ struct AgentConversation: Decodable, Identifiable, Sendable {
 struct AgentConversationResponse: Decodable, Sendable { var conversation: AgentConversation }
 
 // Looking up a card is read-only. Its first explicit turn creates the thread.
-struct NoteDiscussionBinding: Decodable, Sendable {
+struct NoteDiscussionBinding: Codable, Sendable {
   let anchor: NoteDiscussionPage.Thread.Anchor
   var conversation: NoteDiscussionPage.Thread?
   let latestSpaceVersion: Int
@@ -676,8 +676,8 @@ struct NoteDiscussionBinding: Decodable, Sendable {
 }
 
 struct NoteDiscussionPage: Decodable, Sendable {
-  struct Thread: Decodable, Sendable {
-    struct Anchor: Decodable, Sendable {
+  struct Thread: Codable, Sendable {
+    struct Anchor: Codable, Sendable {
       let recordId: String
       let version: Int
       let coordinate: String?

@@ -1,3 +1,4 @@
+import {expandSearchCards} from './search-card.mjs';
 import { observationConcept } from './notes-research.mjs';
 import { randomUUID } from 'node:crypto';
 import { fail, sha, validateID } from './store.mjs';
@@ -9,6 +10,7 @@ import { flushNoteIndex, noteIndexMatch } from './note-index.mjs';
 import { cardMetadata, omitCardDetails } from './card-evidence.mjs';
 import { relatedNoteTerms } from '../apps/web/note-filter-terms.mjs';
 
+const inlineText = Symbol('read-authorized search');
 const researchFeed = Symbol('note research feed');
 const bytes = value => Buffer.byteLength(JSON.stringify(value));
 const compareBinary = (left, right) => left === right ? 0 : left < right ? -1 : 1;
@@ -45,6 +47,27 @@ const fingerprint = value => sha(JSON.stringify(canonical(value)));
 const plain = value => value && typeof value === 'object' && !Array.isArray(value);
 const fields = new Set(['captured_at', 'created_at', 'updated_at']);
 const kinds = new Set(['text', 'audio', 'image', 'video', 'file']);
+// Common framing alone is not a link. Explicit queries can still search for these words.
+const weakBridge=new Set(['感觉','觉得','今天','昨天','最近','时候','一个','事情','越来越','真的','自己','可以','重要','这个','那个','feel','feeling','today','yesterday','think','just','really','about','that','this','was','with','have','been','from','for','and','the']);
+// Inverse document frequency within the same granted result set. A rare
+// clue years ago can outrank a fresh generic match. Count identical copies
+// once and retain integer scores for stable cursor pagination.
+function weightSeedTerms(rows) {
+  const copies=new Map(),frequency=new Map();
+  for(const {text_hash,clues} of rows){
+    // Equal bodies can still have different matching tags.
+    if(!copies.has(text_hash))copies.set(text_hash,new Set());
+    const counted=copies.get(text_hash);
+    for(const clue of clues)if(!counted.has(clue)){
+      counted.add(clue);
+      frequency.set(clue,(frequency.get(clue)??0)+1);
+    }
+  }
+  for(const row of rows){
+    const weight=row.clues.reduce((sum,clue)=>sum+Math.log((copies.size+1)/(1+frequency.get(clue))),0);
+    row.score+=Math.round(100*weight);
+  }
+}
 const MAX_REFS = 20;
 const MAX_TEXT_POINTS = 20000;
 import { WordIndex } from './word-index.mjs';
@@ -232,9 +255,14 @@ export class CardTools {
       FROM (${eligible.sql}) ORDER BY captured_at ${direction},id ${direction} LIMIT ?`).all(...eligible.parameters, limit);
     return { total: rows[0]?.total ?? 0, refs: rows.map(({total,...reference})=>reference) };
   }
-  execute(user, name, args = {}, { scope: rawScope, budget = 4000, key, runId, allowCollectionSave = false, signal, excludedSources = [], noteResearchScope } = {}) {
+  execute(user, name, args = {}, { scope: rawScope, budget = 4000, key, runId, allowCollectionSave = false, signal, excludedSources = [], noteResearchScope, proactiveRun, inlineSearch = false } = {}) {
     const scope = this.scope(rawScope);
-    if (noteResearchScope) {
+    if (inlineSearch && ['tormie_notes_search','tormie_notes_related'].includes(name)) scope[inlineText]=true;
+    if (proactiveRun) {
+      // Preserve the narrower scope of reviews queued before the shared card catalog.
+      scope.noteResearchScope={mode:'proactive'};
+      scope[researchFeed]={sql:'SELECT record_id AS id,version FROM proactive_notes WHERE user_id=?',args:[user]};
+    } else if (noteResearchScope) {
       scope.noteResearchScope = noteResearchScope;
       scope[researchFeed] = this.store.noteResearchRecords(user, noteResearchScope);
     }
@@ -451,13 +479,13 @@ export class CardTools {
     }
     if (plan.segmented && plan.terms.length > 40) fail(400, 'invalid_card_arguments', 'Use at most 40 segmented query terms.');
     const filters = normalizeFilters(args.filters), limit = integer(args.limit, 12, 1, 20);
-    const sort = args.sort ?? (extra.seedRefs || !literalWords.length ? 'captured_desc' : 'relevance');
+    const sort = args.sort ?? (!literalWords.length ? 'captured_desc' : 'relevance');
     if (!['relevance', 'captured_desc', 'captured_asc'].includes(sort)) fail(400, 'invalid_card_arguments', 'Unknown card sort order.');
     const hidden = referenceList(extra.excludedSources ?? [], { empty: true, max: 100 });
     const eligible = this.eligible(user, scope, hidden), where = [], parameters = [...eligible.parameters];
     this.filterRows(filters,where,parameters);
     const dataRevision = this.store.db.prepare("SELECT COALESCE(MAX(seq),0) AS revision FROM changes WHERE user_id=? AND entity='record'").get(user).revision;
-    const signature = fingerprint({ user, scope, mode, sort, query: fold(rawQuery).trim(), words: literalWords, filters, hidden, dataRevision, related: extra.seedRefs ?? null });
+    const signature = fingerprint({ user, scope, mode, sort, query: fold(rawQuery).trim(), words: literalWords, filters, hidden, dataRevision, related: extra.seedRefs ?? null, automatic:extra.automaticSeed });
     let after;
     if (args.cursor != null) {
       try { if (typeof args.cursor !== 'string' || args.cursor.length > 1200) throw new Error(); after = JSON.parse(Buffer.from(args.cursor, 'base64url').toString()); } catch { fail(400, 'invalid_card_cursor', 'The card cursor is invalid.'); }
@@ -474,6 +502,13 @@ export class CardTools {
       const expanded = lexical ? null : matchConceptLayer(text, tags, concept);
       const partial = !lexical && !expanded && relaxed ? matchCardLayer(text, tags, partialPlan, true) : null;
       const acceptable = partial?.matches.length >= 2 && partial.matches.length >= Math.ceil(partialTerms.length / 2);
+      if(extra.automaticSeed && lexical){
+        // Filter before comparing text layers so an incidental overlap in a
+        // caption cannot displace a concrete clue from the transcript.
+        const matches=lexical.matches.filter(hit=>!weakBridge.has(fold(hit.query)));
+        if(!matches.length)return null;
+        return rankCardMatch({...lexical,matches,score:lexical.score-100*(lexical.matches.length-matches.length)},plan,text);
+      }
       return rankCardMatch(lexical || expanded || (acceptable ? { ...partial, kind: 'partial', score: 1600 + partial.matches.length * 100 } : null), plan, text);
     };
     const lexicalPlans = effectiveMode === 'semantic' ? [] : [plan.literal, ...(plan.segmented ? [plan.terms] : [])];
@@ -520,8 +555,11 @@ export class CardTools {
         if (!match) continue;
         if (extra.seedRefs && seedIDs.has(row.id)) { excluded.self++; continue; }
         if (extra.seedRefs && seedTexts.has(text)) { excluded.duplicates++; continue; }
-        candidates.push({ id: row.id, version: row.version, hash: row.hash, captured_at: row.captured_at, coordinate, score: match.score, ...(extra.seedRefs ? { text_hash: sha(text) } : {}) });
+        candidates.push({ id: row.id, version: row.version, hash: row.hash, captured_at: row.captured_at, coordinate, score: match.score,
+          ...(extra.seedRefs ? { text_hash: sha(text) } : {}),
+          ...(extra.automaticSeed ? {clues:[...new Set(match.matches.map(hit=>fold(hit.query)))]} : {}) });
       }
+      if(extra.automaticSeed && sort==='relevance')weightSeedTerms(candidates);
       candidates.sort(compare);
       if (!extra.seedRefs && scope.kind === 'library' && candidates.length <= 1000) {
         if (cache.size >= 32) cache.delete(cache.keys().next().value);
@@ -540,6 +578,7 @@ export class CardTools {
       ...(observation?{expanded_terms:observation.groups[0]}:{}),
       ...(extra.seedRefs ? { excluded, relationships_inferred: false } : {}), ...(extra.resolved_bounds ? { resolved_bounds: extra.resolved_bounds } : {}) };
     const cursorFor = row => Buffer.from(JSON.stringify({ s: signature, t: row.captured_at, i: row.id, v: row.version, r: row.score })).toString('base64url');
+    const originals=[];
     for (const row of remaining.slice(0, limit)) {
       const resolved = this.resolve(user, { record_id: row.id, version: row.version, source_hash: row.hash, coordinate: row.coordinate }, scope);
       const match = matchLayer(resolved.text, resolved.record.tags ?? []);
@@ -553,10 +592,12 @@ export class CardTools {
       while (bytes(result) > budget && omitCardDetails(item)) { /* Omit optional context before exact evidence. */ }
       while (bytes(result) > budget && points(item.preview).length > 32) Object.assign(item, cardExcerpt(resolved.text, match.matches, Math.max(32, Math.floor(points(item.preview).length * 0.7))));
       if (bytes(result) > budget) { result.items.pop(); break; }
+      if(scope[inlineText])originals.push({text:resolved.text,hit:match.matches.find(m=>m.field==='text')});
     }
     const last = remaining[result.items.length - 1];
     result.next_cursor = last && remaining.length > result.items.length ? cursorFor(last) : null;
     result.coverage.exhaustive = !result.next_cursor;
+    if(originals.length)expandSearchCards(result,originals,budget);
     if (remaining.length && !last) fail(413, 'card_budget_too_small', 'A card reference and paging cursor do not fit this budget.');
     return requireFits(result, budget);
   }
@@ -702,7 +743,7 @@ export class CardTools {
     words = [...new Set([...words, ...expansions.map(fold)])].slice(0, 20);
     if (!words.length && allowEmpty) return { items: [] };
     if (!words.length) fail(400, 'invalid_card_arguments', 'Add a literal query for seeds without extractable words.');
-    return this.query(user, args, scope, budget, { excludedSources, words, any: true, seedRefs: sources.map(source => source.ref), seedTexts: sources.map(source => source.text) });
+    return this.query(user, args, scope, budget, { excludedSources, words, any: true, automaticSeed:!query.trim()&&!expansions.length, seedRefs: sources.map(source => source.ref), seedTexts: sources.map(source => source.text) });
   }
   validateGroups(user, candidates, groups, scope) {
     if (!Array.isArray(groups) || groups.length > 10) fail(400, 'invalid_card_group', 'Use at most 10 proposed groups.');

@@ -29,6 +29,7 @@ import { createCardMenu, recordLink } from './card-menu.mjs';
 import { createCaptureEditor } from './capture-editor.mjs';
 import { validateMentionEnvelope, findMentionQuery, selectMention, reconcileMentions, removeMentionRecipient, mentionPickerMarkup, recipientStripMarkup, changeRecipientSelection } from './mentions.mjs';
 import { agentReadiness, harnessPresentation, localConnection, capabilityReadiness } from './agent-readiness.mjs';
+import {pluginMark,skillSymbol} from './plugin-art.mjs';
 import { libraryPage, abilitiesPage, capabilityModal } from './capabilities-ui.mjs';
 import { tormieProfile, agentIdentity } from './tormie-agent-ui.mjs';
 import { workCard, active, workStatus as label, sourceSnapshot, workSources, requestErrorDetails, requestRecovery } from './work-card.mjs';
@@ -41,6 +42,10 @@ import {createCapabilitySettings} from '/capability-settings.mjs';
 import {createDeviceCapabilities} from './device-capabilities.mjs';
 import {createMacRequest} from './host-adapters.mjs';
 
+const capabilityArt={
+ skill:skill=>skillSymbol(skill.name),
+ connection:row=>pluginMark({id:row.accountOwned?row.presetId||row.provider:null,name:row.name}),
+};
 installSelectMenus(document);
 
 const $ = value => document.querySelector(value);
@@ -1220,7 +1225,7 @@ function profilePage() {
   if (item.kind === 'tormie') return tormieProfile(item, runs, app.profileTab, capabilityViewState(item.id), app.state.account.status==='signed_in');
   const readiness = agentReadiness(item, localConnection(item,app.state), app.state.runs);
   let body;
-  if (app.profileTab === 'abilities') body = abilitiesPage(capabilityViewState(item.id), item.id);
+  if (app.profileTab === 'abilities') body = abilitiesPage(capabilityViewState(item.id), item.id, capabilityArt);
   else if(app.profileTab==='environment'&&item.kind!=='pi'){
     const connection=localConnection(item,app.state);
     body='<div class="profile-grid"><div><div class="detail-row"><label>Execution</label><p>'+esc(harnessTitle(item.kind)+(connection.version?' '+connection.version:'')+' · On this Mac')+'</p><p class="small muted">Uses the sign-in and configuration for '+esc(harnessTitle(item.kind))+' on this Mac.</p></div></div></div>';
@@ -1238,12 +1243,16 @@ function runsTable(runs) {
 function disposeCommonDesktop() {
   if(!commonDesktop)return;
   commonDesktop.dispose();commonDesktop=null;localPane=null;
+  delete document.documentElement.dataset.nativeToolbarPending;
   delete document.documentElement.dataset.nativeWorkspaceToolbar;
   delete document.documentElement.dataset.nativeNoteActions;
   if(native)void nativeRequest('workspaceToolbar',{enabled:false});
 }
 function enableNativeWorkspaceToolbar(desktop) {
-  if(!native)return;
+  if(!native||!window.webkit?.messageHandlers?.tormie)return;
+  // The Notes DOM can paint before readiness. Reserve the toolbar for AppKit
+  // synchronously, keeping search focusable for early keyboard shortcuts.
+  document.documentElement.dataset.nativeToolbarPending='';
   void desktop.ready.then(async()=>{
     if(commonDesktop!==desktop)return;
     const result=await nativeRequest('workspaceToolbar',{enabled:true});
@@ -1251,7 +1260,9 @@ function enableNativeWorkspaceToolbar(desktop) {
       document.documentElement.dataset.nativeWorkspaceToolbar='';
       document.documentElement.toggleAttribute('data-native-note-actions',result.noteActions===true);
     }
-  }).catch(()=>{});
+  }).catch(()=>{}).finally(()=>{
+    if(commonDesktop===desktop)delete document.documentElement.dataset.nativeToolbarPending;
+  });
 }
 const readingCaptureLinks=new WeakSet();
 async function deliverCaptureLink(desktop=commonDesktop) {
@@ -1430,7 +1441,7 @@ function render() {
   const replyInput=$('#reply');if(replyInput&&replyInput.value!==app.reply)replyInput.value=app.reply;
   const trashSurface=document.querySelector('.record-trash-page');
   if(app.page==='trash')trashSurface?.remove();else recordTrash.close();
-  const content = app.page==='conversations'?conversationsPage()+(app.hideInspector?'':inspector()):app.page==='trash'?'<div id="trash-page" class="trash-page-host"></div>':app.page==='chat'?directChatPage():app.page === 'records' ? recordsPane() + (app.hideInspector ? '' : inspector()) : app.page === 'setup' ? setupPage() : app.page === 'profile' ? profilePage() : app.page === 'library' ? libraryPage({...app.state,capabilityBusy:app.capabilityBusy}, app.libraryView) : app.page === 'activity' ? '<section class="full-pane"><div class="pane-header"><h1>Activity</h1></div>' + runsTable(app.state.runs) + '</section>' : agentsPage();
+  const content = app.page==='conversations'?conversationsPage()+(app.hideInspector?'':inspector()):app.page==='trash'?'<div id="trash-page" class="trash-page-host"></div>':app.page==='chat'?directChatPage():app.page === 'records' ? recordsPane() + (app.hideInspector ? '' : inspector()) : app.page === 'setup' ? setupPage() : app.page === 'profile' ? profilePage() : app.page === 'library' ? libraryPage({...app.state,capabilityBusy:app.capabilityBusy}, app.libraryView, capabilityArt) : app.page === 'activity' ? '<section class="full-pane"><div class="pane-header"><h1>Activity</h1></div>' + runsTable(app.state.runs) + '</section>' : agentsPage();
   reconcileVoiceDOM($('#app'),topbar() + '<main data-capture-position="pinned" class="shell desktop-surface '+(app.quickNote?'quick-note':'')+'">'+sidebar()+'<div id="sidebar-resize" class="sidebar-resize" data-sidebar-resize role="separator" aria-label="Resize sidebar" aria-orientation="vertical" aria-valuemin="60" aria-valuemax="360" aria-valuenow="252" tabindex="0" style="position:absolute"></div><button id="sidebar-scrim" class="sidebar-scrim" aria-label="Close sidebar"></button><div class="workspace '+(app.hideInspector?'':'discussion-open')+'">'+content+'<div id="discussion-resize" class="discussion-resize" data-discussion-resize role="separator" aria-label="Resize notes and AI" aria-orientation="vertical" tabindex="0" hidden></div><div id="local-card-discussion" data-desktop-mount data-card-discussion-slot></div></div></main>');
   syncMacUpdateButton();
   syncVoiceRecords();

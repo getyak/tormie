@@ -1,5 +1,11 @@
 # Decisions
 
+## 2026-12-22 — Tool priority and recall across a lifetime of notes
+
+The owner wants tools available across Main, note discussions and interactive search, with the entry point affecting which ones appear first. Keep Web Search and Web Fetch in the initial set whenever configured. The Agent should decide what would make a reply useful before choosing a period, a clue or a query. Silence remains an option for an automatic capture.
+
+The [tool discovery contract](agent-tool-discovery.md) describes the server implementation. Transport support, user grants, explicit exclusions and approval checks still apply. Automatic reviews share the note discussion’s tool discovery and can retrieve earlier evidence under the Agent’s existing grants. Enrollment governs triggers and follow-ups. Only verified note passages may supply additional numbered citations. A tool that needs an interactive decision or session cannot execute in the background.
+
 ## 2026-12-20 — Insight and direct note Chat on iPhone
 
 The owner chose a leading Insight action on saved Notes. A tap on the revealed action or a full swipe requests analysis and keeps Notes visible. A later deliberate swipe asks for further exploration in the same discussion. Opening the quote bubble takes the existing pager to the note discussion with a tappable source. It never sends a turn or requests analysis. Main Chat retains its own draft and remains available through normal paging. The history control preserves access to separate saved replies and corrections.

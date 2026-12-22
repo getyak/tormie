@@ -13,13 +13,15 @@ import {grantSyntheticProcessing} from '../helpers/privacy.mjs';
 
 const time=offset=>new Date(Date.now()+offset*60000).toISOString().slice(11,16);
 const mode=()=>({enabled:true,start:time(-10),end:time(10),timezone:'UTC',cards:false});
-function fixture(t){
+function fixture(t,settings={}){
   const dir=mkdtempSync(join(tmpdir(),'proactive-'));
-  const config=configuration({TORMIE_DATA_DIR:dir,DEEPSEEK_API_KEY:'synthetic'});
+  const config=configuration({TORMIE_DATA_DIR:dir,DEEPSEEK_API_KEY:'synthetic',...settings});
   const calls=[],replies=[];
   const app=createApplication({config,startBackgroundWork:false,fetchImpl:async(_,o)=>{
     calls.push(JSON.parse(o.body));
-    const content=JSON.stringify(await (replies.shift()??{decision:'quiet'}));
+    const reply=await (replies.shift()??{decision:'quiet'});
+    if(reply.tool_calls)return Response.json({choices:[{message:reply,finish_reason:'tool_calls'}]});
+    const content=JSON.stringify(reply);
     return Response.json({choices:[{message:{content},finish_reason:'stop'}]});
   }});
   t.after(async()=>{await app.close();rmSync(dir,{recursive:true,force:true});});
@@ -36,6 +38,8 @@ function fixture(t){
   };
   return {app,user,store,onboarding,set,note,rows,calls,replies,messages,check};
 }
+const use=(name,args)=>({tool_calls:[{id:randomUUID(),type:'function',function:{name,arguments:JSON.stringify(args)}}]});
+const readNote=note=>use('tormie_notes_read',{record_id:note.id,version:note.version,coordinate:'original_text'});
 const send={decision:'send',text:'Synthetic grounded reflection.',sources:[1]};
 
 const future=minutes=>new Date(Date.now()+minutes*60000).toISOString();
@@ -171,16 +175,208 @@ test('only related admitted notes supply context, removing a source clears its d
   grantSyntheticProcessing(f.app,f.user);
   f.set({...mode(),start:time(30),end:time(60)});
   f.note('Unrelated_SYNTHETIC',{task_capture:'digest'});await f.check();
-  f.note('SUBTITLES matter to Mom',{task_capture:'digest'});await f.check();
+  const old=f.note('SUBTITLES matter to Mom',{task_capture:'digest'});await f.check();
   const source=f.note('Watch a film with Mom');
-  f.replies.push({...send,schedule:{1:[future(30)]}});
+  f.replies.push(use('tormie_notes_search',{query:'Mom'}),readNote(old),{...send,sources:[1,2],schedule:{1:[future(30)]}});
+  const start=f.calls.length;
   await f.check();
+  assert.doesNotMatch(JSON.stringify(f.calls[start]),/SUBTITLES/);
+  assert.match(JSON.stringify(f.calls[start+1]),/SUBTITLES/);
   const payload=JSON.stringify(f.calls.at(-1));
+  assert.match(payload,/citation_number/);
+  assert.equal(JSON.parse(f.messages().at(-1).sources)[1].record_id,old.id);
   assert.match(payload,/SUBTITLES/);
   assert.doesNotMatch(payload,/Unrelated_SYNTHETIC/);
   assert.equal(plans(f).length,1);
   f.store.deleteRecord(f.user,source.id,{expected_version:1},randomUUID());
   assert.equal(plans(f).length,0);
+});
+
+test('a long capture leaves space for a split search receipt in a small provider window',async t=>{
+  const f=fixture(t,{TORMIE_CONTEXT_INPUT_BYTES:'36000'});
+  grantSyntheticProcessing(f.app,f.user);
+  f.set(mode());
+  f.note('最初同意公开。'+'背景段落。'.repeat(400)+'我希望可以选择谁能看到通讯录。'+'更多内容。'.repeat(800)+'后来撤回。');
+  f.replies.push(use('tormie_notes_search',{query:'通讯录'}),{decision:'quiet'});
+  await f.check();
+  assert.equal(f.calls.length,2);
+  const result=JSON.parse(f.calls[1].messages.findLast(t=>t.role==='tool').content).result;
+  const [item]=result.items;
+  assert.ok(item.text_truncated && !item.exact_text && !item.citation_number);
+  assert.match(item.opening.text,/最初同意公开/);
+  assert.match(item.preview,/通讯录/);
+  assert.match(item.ending.text,/后来撤回/);
+  assert.equal(item.unread_ranges.length,2);
+  assert.ok(JSON.parse(f.rows()[0].metrics).context_input_bytes<=36000);
+});
+
+test('complete historical hits supply citation numbers with no separate read',async t=>{
+  const f=fixture(t);
+  grantSyntheticProcessing(f.app,f.user);
+  f.set(mode());
+  const old=f.note('Class directory restricted to pupils.',{task_capture:'digest'});
+  await f.check();
+  f.calls.length=0;
+  f.note('Who has access to my personal information?');
+  f.replies.push(use('tormie_notes_search',{query:'directory'}),{...send,sources:[1,2]});
+  await f.check();
+  assert.equal(f.calls.length,2);
+  const hit=JSON.parse(f.calls[1].messages.findLast(m=>m.role==='tool').content).result.items[0];
+  assert.equal(hit.citation_number,2);
+  assert.equal(hit.preview,old.text);
+  assert.equal(JSON.parse(f.messages().at(-1).sources)[1].record_id,old.id);
+});
+
+test('capture searches authorized history on demand without silently sending a web request',async t=>{
+  const f=fixture(t,{TORMIE_WEB_SEARCH_ENABLED:'1'});
+  grantSyntheticProcessing(f.app,f.user);f.set(mode());
+  f.store.createRecord(f.user,{text:'old alias OUTSIDE_CAPTURE'},randomUUID());
+  const prior=f.note('old alias in a class directory',{task_capture:'digest'});
+  await f.check();
+  f.note('感觉今天衣服很暖和',{task_capture:'digest'});
+  await f.check();
+  f.calls.length=0;
+  f.note('隐私保护感觉变得更重要了');
+  f.replies.push(use('web_search',{queries:['synthetic']}),use('tormie_notes_search',{query:'old alias'}),
+    readNote(prior),{decision:'quiet'});
+  await f.check();
+  assert.equal(f.calls.length,4);
+  const names=f.calls[0].tools.map(t=>t.function.name);
+  for(const n of ['search_tools','web_search','web_fetch','tormie_notes_search','tormie_notes_read','tormie_notes_related'])assert.ok(names.includes(n),n);
+  assert.doesNotMatch(JSON.stringify(f.calls[0]),/class directory|衣服/);
+  assert.match(JSON.stringify(f.calls[1]),/needs_interactive_approval/);
+  assert.match(JSON.stringify(f.calls[2]),/class directory/);
+  assert.doesNotMatch(JSON.stringify(f.calls[0]),/OUTSIDE_CAPTURE/);
+  assert.match(JSON.stringify(f.calls[2]),/OUTSIDE_CAPTURE/);
+  assert.equal(f.messages().length,0);
+  assert.equal(JSON.parse(f.rows().at(-1).metrics).initial_tool_count,names.length);
+  assert.deepEqual(JSON.parse(f.rows().at(-1).metrics).tool_activity,
+    {scene:'capture',prefetched:0,discovery:0,requested:3,completed:2});
+});
+
+test('a pre-mode note can be cited without enrollment or a separate read',async t=>{
+  const f=fixture(t);
+  grantSyntheticProcessing(f.app,f.user);
+  const prior=f.store.createRecord(f.user,{text:'SYNTHETIC_ALUMNI_DIRECTORY',captured_at:'2009-10-01T00:00:00Z'},randomUUID());
+  f.set(mode());
+  const anchor=f.note('Contact details and consent');
+  f.replies.push(use('tormie_notes_search',{query:'SYNTHETIC_ALUMNI_DIRECTORY'}),{...send,sources:[1,2]});
+  await f.check();
+  assert.equal(f.calls.length,2);
+  assert.deepEqual(JSON.parse(f.messages()[0].sources).map(s=>s.record_id),[anchor.id,prior.id]);
+  assert.deepEqual(f.store.db.prepare('SELECT record_id FROM proactive_notes WHERE user_id=?').all(f.user).map(s=>s.record_id),[anchor.id]);
+});
+
+const discover=query=>use('search_tools',{query});
+test('capture can discover and use Memory and approved conversations without preloading either',async t=>{
+  const f=fixture(t),{user,app,store}=f;
+  grantSyntheticProcessing(app,user);
+  const ref=store.createRecord(user,{text:'SYNTHETIC_MEMORY_SOURCE'},randomUUID());
+  const memory={id:randomUUID(),title:'Directory',text:'SYNTHETIC_MEMORY_MATCH',enabled:true,sources:[{record_id:ref.id,version:1,quote:ref.text}]};
+  app.runs.agents.writeSpace(user,{expected_version:0,profile:{name:'Tormie'},memory:[memory]},randomUUID());
+  store.createMessage(user,{text:'SYNTHETIC_HISTORY_MATCH directory'},randomUUID());
+  f.set(mode());
+  f.note('Where should contacts be stored?');
+  f.replies.push(discover('tormie_memory_search'),use('tormie_memory_search',{query:'Directory'}),
+    discover('tormie_conversations_search'),use('tormie_conversations_search',{query:'directory'}),send);
+  await f.check();
+  assert.doesNotMatch(JSON.stringify(f.calls[0]),/SYNTHETIC_MEMORY_MATCH|SYNTHETIC_HISTORY_MATCH/);
+  assert.match(JSON.stringify(f.calls[2].messages.at(-1)),/SYNTHETIC_MEMORY_MATCH/);
+  assert.match(JSON.stringify(f.calls[4].messages.at(-1)),/SYNTHETIC_HISTORY_MATCH/);
+  const input=JSON.parse(f.rows()[0].input);
+  assert.ok(input.memory_manifest.some(m=>m.item_id===memory.id));
+  assert.ok(input.conversation_sources.length);
+});
+
+test('capture exposes private read tools gradually and returns a receipt for interactive operations',async t=>{
+  const f=fixture(t),{app,user}=f;
+  grantSyntheticProcessing(app,user);
+  app.library.setSettings(user,{agent_read_enabled:true});
+  app.library.pages.access(user,'edit');
+  app.library.collections.settings(user,{mode:'edit'});
+  f.set(mode());
+  f.note('Consider the directory.');
+  const reads=[['tormie_library_recall',{question:'Which directory?'}],['tormie_page_list',{}],
+    ['tormie_collection_browse',{}],['tormie_agent_workspace',{action:'list'}]];
+  const interactive=[['tormie_page_create',{title:'Synthetic',format:'markdown',content:'Not saved'}],
+    ['tormie_agent_workspace',{action:'propose'}],['tormie_collection_save',{}],['tormie_create_note',{text:'Not saved'}]];
+  const tools=[...reads,...interactive];
+  for(const [name,args] of tools)f.replies.push(discover(name),use(name,args));
+  f.replies.push({decision:'quiet'});
+  await f.check();
+  assert.equal(f.calls.length,tools.length*2+1);
+  const names=i=>f.calls[i].tools.map(t=>t.function.name);
+  for(const [index,[name]] of tools.entries()){
+    assert.ok(!names(0).includes(name),name);
+    assert.ok(names(2*index+1).includes(name),name);
+    const result=JSON.stringify(f.calls[2*index+2].messages.at(-1));
+    assert.equal(result.includes('needs_interactive_approval'),index>=reads.length,name);
+  }
+  assert.equal(f.messages().length,0);
+});
+
+test('an approval-only history tool stays discoverable without returning data or suspending a review',async t=>{
+  const f=fixture(t),{app,user,store}=f;
+  grantSyntheticProcessing(app,user);
+  const tool='tormie_conversations_search';
+  app.runs.conversationTools.save(user,'tormie',{enabled:true,tools:[tool],auto_approved_tools:[],expected_generation:0},randomUUID());
+  store.createMessage(user,{text:'SYNTHETIC_PRIVATE_HISTORY directory'},randomUUID());
+  f.set(mode());
+  f.note('Contact details');
+  f.replies.push(discover(tool),use(tool,{query:'directory'}),discover('tormie_notes_list'),use('tormie_notes_list',{}),{decision:'quiet'});
+  await f.check();
+  assert.match(JSON.stringify(f.calls[2].messages.at(-1)),/needs_interactive_approval/);
+  assert.doesNotMatch(JSON.stringify(f.calls),/SYNTHETIC_PRIVATE_HISTORY/);
+  assert.equal(f.calls.length,5);
+});
+
+test('capture discovers granted MCP schemas without reviewing or sending a connector request',async t=>{
+  const f=fixture(t),{user,app}=f;
+  grantSyntheticProcessing(app,user);
+  const {capabilities,connections}=app.runs;
+  const resolve=capabilities.resolve.bind(capabilities);
+  const tool={name:'directory_lookup',function_name:'mcp_synthetic_directory',service:'Synthetic directory',
+    description:'Synthetic lookup',inputSchema:{type:'object',properties:{}},connection_id:'synthetic-mcp',generation:1,schema_hash:'v1'};
+  capabilities.resolve=(...args)=>{
+    const manifest=resolve(...args);
+    return {...manifest,connections:[...manifest.connections,{id:tool.connection_id,name:tool.service,kind:'mcp',
+      status:'connected',location:'account',generation:1,tools:[{name:tool.name,schemaHash:tool.schema_hash}]}]};
+  };
+  connections.searchTools=()=>[tool,{...tool,name:'private_lookup',function_name:'mcp_hidden'}];
+  let attempts=0;
+  connections.reviewTool=connections.invokeTool=()=>{attempts++;};
+  f.set(mode());
+  f.note('What changed?');
+  f.replies.push(use('search_tools',{namespace:'connections'}),discover('directory_lookup'),
+    use(tool.function_name,{}),{decision:'quiet'});
+  await f.check();
+  assert.match(JSON.stringify(f.calls[1].messages.at(-1)),/Synthetic directory/);
+  assert.ok(f.calls[2].tools.some(t=>t.function.name===tool.function_name));
+  assert.doesNotMatch(JSON.stringify(f.calls),/mcp_hidden/);
+  assert.match(JSON.stringify(f.calls[3].messages.at(-1)),/needs_interactive_approval/);
+  assert.equal(attempts,0);
+});
+
+test('automatic recall respects removals from an existing discussion before dispatch',async t=>{
+  const f=fixture(t);
+  grantSyntheticProcessing(f.app,f.user);
+  f.set(mode());
+  const old=f.note('directory HIDDEN_ALIAS',{task_capture:'digest'});
+  await f.check();
+  f.calls.length=0;
+  const note=f.note('Who published my directory entry?');
+  const {contexts}=f.app.agents;
+  const thread=contexts.card(f.user,'tormie',{record_id:note.id,version:1,coordinate:'original_text'});
+  const hidden=f.store.createMessage(f.user,{text:'directory HIDDEN_HISTORY'},randomUUID());
+  const edit=sources=>contexts.replace(f.user,contexts.get(f.user,thread.id),{
+    expected_revision:contexts.state(f.user,thread.id).revision,sources,excluded_conversations:[hidden.conversation_id]});
+  edit([{record_id:old.id,version:old.version,coordinate:'original_text'}]);
+  edit([]);
+  f.replies.push(use('tormie_notes_search',{query:'directory'}),discover('tormie_conversations_search'),
+    use('tormie_conversations_search',{query:'directory'}),{decision:'quiet'});
+  await f.check();
+  assert.equal(f.calls.length,4);
+  assert.doesNotMatch(JSON.stringify(f.calls),/HIDDEN_ALIAS|HIDDEN_HISTORY/);
 });
 
 test('an in-flight response pauses cleanly and reconsiders on resume without replaying the old text',async t=>{
@@ -312,7 +508,7 @@ test('the triggering version owns the first response even when only another note
   f.store.createMessage(f.user,{conversation_id:main.id,text:'MAIN_UNRELATED'},randomUUID());
   const prior=f.note('Synthetic retrieval baseline');await f.check();
   const later=future(30);
-  f.replies.push({...send,sources:[2],schedule:{1:[later]}},{...send,text:'A new observation.'});
+  f.replies.push(readNote(prior),{...send,sources:[2],schedule:{1:[later]}},{...send,text:'A new observation.'});
   const n=f.note('Synthetic retrieval change');await f.check();
   const ref={record_id:n.id,version:n.version,coordinate:'original_text'};
   const {conversation}=agents.contexts.lookupCard(f.user,'tormie',ref);

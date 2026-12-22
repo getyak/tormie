@@ -526,8 +526,45 @@ struct NoteResearchSession: Codable, Equatable, Sendable {
   var runID: String? = nil
 }
 
+// Owned by the same protected account file and revision writer as Main.
+// Never use a record ID alone: the original and its transcript are distinct.
+struct CachedCardSession: Codable, Sendable {
+  struct Turn: Codable, Sendable {
+    let id: UUID
+    let body: Data
+    let text: String
+    let insight: Bool
+    let record: ServiceRecord
+    var blocked: String?
+  }
+  let recordID: String
+  var draft = ""
+  var binding: NoteDiscussionBinding?
+  var shared = false
+  var messages: [ServiceMessage] = []
+  var pending: Turn?
+  var cursor: String?
+
+  static func key(_ record: ServiceRecord) -> String { record.attachmentReference.citationKey }
+  mutating func keepLatest(_ values: [ServiceMessage]) {
+    var size = 0
+    let encoder = JSONEncoder()
+    messages = values.suffix(50).reversed().map { message in
+      var local = message
+      local.answerView = nil
+      return local
+    }.prefix { row in
+      guard let bytes = try? encoder.encode(row) else { return false }
+      size += bytes.count
+      return size <= 256 * 1024
+    }.reversed()
+  }
+}
+
 struct CachedWorkspace: Codable, Sendable {
   var identity: WorkspaceIdentity
+  var cardDiscussions: [String: CachedCardSession]? = nil
+  var lastVerifiedCardAI: Bool? = nil
   var records: [ServiceRecord] = []
   var messages: [ServiceMessage] = []
   var primaryConversationID: String? = nil

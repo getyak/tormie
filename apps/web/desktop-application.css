@@ -1393,6 +1393,12 @@
   :is(#app,#application).common-desktop-root .desktop-writing-ai > span { display:none; }
 }
 :is(#app,#application).common-desktop-root .desktop-writing-ai[aria-expanded="true"] { background:var(--desktop-hover); }
+/* Once the conversation is visible, keep the Notes toggle in place without
+   repeating the Agent's name or implying another prompt will be sent. */
+:is(#app,#application).common-desktop-root .desktop-writing-ai[data-chat-toggle][aria-expanded="true"] {
+  min-width:32px; padding-inline:7px; background:var(--mac-accent-wash,#e6eee8);
+  & > span { display:none; }
+}
 :is(#app,#application).common-desktop-root .desktop-notes-tools > [data-desktop-drafts] { display:contents; }
 :is(#app,#application).common-desktop-root [data-desktop-drafts] .desktop-other-drafts > summary { display:none; }
 

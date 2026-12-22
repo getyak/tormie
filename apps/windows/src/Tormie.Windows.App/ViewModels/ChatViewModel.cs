@@ -7,7 +7,12 @@ using Tormie.Windows.Core.Contracts;
 namespace Tormie.Windows.App.ViewModels;
 
 /// <summary>One cited source shown under a message.</summary>
-public sealed record SourceItem(string RecordId, int Version, string Quote, string Label);
+public sealed record SourceItem(string RecordId, int Version, string Quote, string Label)
+{
+    public string Preview => string.IsNullOrWhiteSpace(Quote)
+        ? $"Note · v{Version}"
+        : $"v{Version} · {SourceQuote.Label(Quote)}";
+}
 
 /// <summary>
 /// One staged reference chip. <see cref="Quote"/> is the flattened label shown to
@@ -31,6 +36,8 @@ public sealed class MessageItem
     public required IReadOnlyList<SourceItem> Sources { get; init; }
 
     public bool IsAssistant => !IsUser;
+
+    public HorizontalAlignment BubbleAlignment => IsUser ? HorizontalAlignment.Right : HorizontalAlignment.Left;
 }
 
 public sealed class ChatViewModel : ObservableObject
@@ -42,6 +49,12 @@ public sealed class ChatViewModel : ObservableObject
     private Conversation? _selectedConversation;
     private int _conversationGeneration;
     private int _messageRequest;
+    private int _directoryRequest;
+    private bool _restoring;
+    private int? _loadingDraft;
+    private (string? Origin, string? User) Owner => (_controller.State.Origin, _controller.State.User?.Id);
+    private (string? Origin, string? User) _owner;
+    private bool Current => _controller.State.SignedIn && Owner == _owner;
     private bool _sending;
     private string _composerText = string.Empty;
     private string _runStateText = "No run in this conversation.";
@@ -56,6 +69,8 @@ public sealed class ChatViewModel : ObservableObject
     public ChatViewModel(IWorkspaceController controller)
     {
         _controller = controller;
+        _owner = Owner;
+        References.CollectionChanged += (_, _) => SaveComposer();
         _dispatcher = DispatcherQueue.GetForCurrentThread();
 
         NewConversationCommand = new AsyncRelayCommand(NewConversationAsync);
@@ -87,7 +102,7 @@ public sealed class ChatViewModel : ObservableObject
     public string ComposerText
     {
         get => _composerText;
-        set => SetProperty(ref _composerText, value);
+        set { if (SetProperty(ref _composerText, value)) SaveComposer(); }
     }
 
     public string RunStateText
@@ -145,7 +160,7 @@ public sealed class ChatViewModel : ObservableObject
                 return;
             }
 
-            if (_selectedConversation is { } previous)
+            if (_selectedConversation is { } previous && (_loadingDraft != _conversationGeneration || ComposerText.Length != 0 || References.Count != 0))
             {
                 _drafts[previous.Id] = (ComposerText, References.ToArray());
             }
@@ -156,6 +171,7 @@ public sealed class ChatViewModel : ObservableObject
             HasRun = false;
             CanCancelRun = false;
             StatusText = string.Empty;
+            _restoring = true;
             References.Clear();
             var draft = value is not null && _drafts.TryGetValue(value.Id, out var saved) ? saved : default;
             ComposerText = draft.Text ?? string.Empty;
@@ -165,46 +181,110 @@ public sealed class ChatViewModel : ObservableObject
             }
 
             SetProperty(ref _selectedConversation, value);
-            AcceptStagedReferences();
+            _restoring = false;
+            if (value is null) return;
+            if (draft.Text == null && Current) _ = RestoreComposerAsync(value.Id, _conversationGeneration);
+            else AcceptStagedReferences();
             _ = LoadMessagesAsync();
         }
     }
 
+    private void SaveComposer()
+    {
+        if (_restoring || !Current || SelectedConversation is not { } chat) return;
+        _ = SaveComposerAsync(chat.Id, ComposerText, References.ToArray());
+    }
+
+    private async Task SaveComposerAsync(string id, string text, ReferenceChip[] chips)
+    {
+        if (!Current) return;
+        try
+        {
+            await _controller.SaveDraftAsync(new Draft("chat:" + id, DraftKind.Chat, text,
+                Array.Empty<StagedAsset>(), null, null, DateTimeOffset.UtcNow, chips.Select(c => c.Source).ToArray()));
+        }
+        catch (Exception ex) { if (Current && SelectedConversation?.Id == id) StatusText = ex.Message; }
+    }
+
+    private async Task RestoreComposerAsync(string id, int generation)
+    {
+        _loadingDraft = generation;
+        try
+        {
+            var draft = await _controller.GetDraftAsync("chat:" + id, DraftKind.Chat);
+            if (!Current || generation != _conversationGeneration) return;
+            _restoring = true;
+            if (ComposerText.Length == 0) ComposerText = draft.Text;
+            foreach (var source in draft.References)
+                if (!References.Any(c => c.Source == source))
+                    References.Add(new ReferenceChip(source, source.RecordId, source.Version, SourceQuote.Label(source.Quote)));
+        }
+        catch (Exception ex) { if (generation == _conversationGeneration) StatusText = ex.Message; }
+        finally
+        {
+            if (Current && generation == _conversationGeneration)
+            {
+                _loadingDraft = null;
+                _restoring = false;
+                AcceptStagedReferences();
+            }
+        }
+    }
+
+    private void ShowDirectory(IReadOnlyList<Conversation> rows)
+    {
+        if (Conversations.SequenceEqual(rows)) return;
+        var selected = SelectedConversation?.Id;
+        Conversations.Clear();
+        foreach (var row in rows) Conversations.Add(row);
+        SelectedConversation = rows.FirstOrDefault(row => row.Id == selected) ?? rows.FirstOrDefault();
+    }
+
     public async Task LoadAsync()
     {
+        var ticket = ++_directoryRequest;
+        var hadSelection = SelectedConversation != null;
+        if (_owner != Owner)
+        {
+            SelectedConversation = null;
+            _drafts.Clear();
+            Conversations.Clear();
+            _owner = Owner;
+        }
         IsBusy = true;
         try
         {
+            if (Conversations.Count == 0)
+            {
+                var local = await _controller.CachedConversationsAsync();
+                if (!Current || ticket != _directoryRequest) return;
+                if (local.Length > 0) { ShowDirectory(local); IsBusy = false; }
+            }
             var conversations = await _controller.LoadConversationsAsync();
-            Conversations.Clear();
-            foreach (var conversation in conversations)
+            if (!Current || ticket != _directoryRequest) return;
+            var previous = SelectedConversation?.Id;
+            ShowDirectory(conversations);
+            if (hadSelection && previous != null && previous == SelectedConversation?.Id)
             {
-                Conversations.Add(conversation);
-            }
-
-            if (SelectedConversation is null && Conversations.Count > 0)
-            {
-                SelectedConversation = Conversations[0];
-            }
-            else
-            {
+                AcceptStagedReferences();
                 await LoadMessagesAsync();
             }
-
-            AcceptStagedReferences();
         }
         catch (Exception ex)
         {
+            if (!Current || ticket != _directoryRequest) return;
+            if (ex is ApiException { Status: 401 or 403 }) ShowDirectory(Array.Empty<Conversation>());
             StatusText = ex.Message;
         }
         finally
         {
-            IsBusy = false;
+            if (ticket == _directoryRequest) IsBusy = false;
         }
     }
 
     public void AcceptStagedReferences()
     {
+        if (!Current || _loadingDraft == _conversationGeneration) return;
         if (SelectedConversation is not null)
         {
             foreach (var source in _controller.StagedReferences)
@@ -236,8 +316,14 @@ public sealed class ChatViewModel : ObservableObject
         var request = ++_messageRequest;
         try
         {
+            if (Messages.Count == 0)
+            {
+                var local = await _controller.CachedMessagesAsync(conversation.Id);
+                if (!Current || generation != _conversationGeneration || request != _messageRequest) return;
+                foreach (var message in local) Messages.Add(ToItem(message));
+            }
             var view = await _controller.LoadMessagesAsync(conversation.Id);
-            if (generation != _conversationGeneration || request != _messageRequest)
+            if (!Current || generation != _conversationGeneration || request != _messageRequest)
             {
                 return;
             }
@@ -267,8 +353,9 @@ public sealed class ChatViewModel : ObservableObject
         }
         catch (Exception ex)
         {
-            if (generation == _conversationGeneration && request == _messageRequest)
+            if (Current && generation == _conversationGeneration && request == _messageRequest)
             {
+                if (ex is ApiException { Status: 401 or 403 or 404 or 410 }) Messages.Clear();
                 StatusText = ex.Message;
             }
         }
@@ -296,6 +383,9 @@ public sealed class ChatViewModel : ObservableObject
         try
         {
             var outcome = await _controller.CreateConversationAsync(null);
+            if (!Current) return;
+            ++_directoryRequest;
+            IsBusy = false;
             if (outcome.Conversation is { } conversation)
             {
                 Conversations.Insert(0, conversation);
@@ -342,12 +432,15 @@ public sealed class ChatViewModel : ObservableObject
         try
         {
             var outcome = await _controller.SendChatAsync(conversation.Id, text, references, messageOnly);
+            if (!Current) return;
             if (SelectedConversation?.Id != conversation.Id)
             {
                 if (_drafts.TryGetValue(conversation.Id, out var draft))
                 {
                     _drafts[conversation.Id] = (draft.Text == text ? string.Empty : draft.Text,
                         draft.References.Except(chips).ToArray());
+                    var remaining = _drafts[conversation.Id];
+                    await SaveComposerAsync(conversation.Id, remaining.Text, remaining.References);
                 }
 
                 return;
@@ -500,5 +593,16 @@ public sealed class ChatViewModel : ObservableObject
     public ReferenceChip? SelectedReference { get; set; }
 
     private void OnStateChanged(object? sender, WorkspaceState state) =>
-        _dispatcher.TryEnqueue(() => MessageOnlyAvailable = state.Capabilities.Has("message_only_chat"));
+        _dispatcher.TryEnqueue(() =>
+        {
+            if (!Current)
+            {
+                ++_directoryRequest;
+                SelectedConversation = null;
+                Conversations.Clear();
+                _drafts.Clear();
+                IsBusy = false;
+            }
+            MessageOnlyAvailable = state.Capabilities.Has("message_only_chat");
+        });
 }

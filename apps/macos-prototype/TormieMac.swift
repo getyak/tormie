@@ -951,15 +951,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         }
     }
 
-    func openRecordWindow(_ target: RecordWindowTarget, floating: Bool, owner: RecordWindowOwner, epoch: Int, isCurrent: @escaping () -> Bool = { true }, completion: @escaping ([String: Any]) -> Void) {
+    func openRecordWindow(_ target: RecordWindowTarget, floating: Bool, owner: RecordWindowOwner, epoch: Int, replacing reader: WKWebView? = nil, isCurrent: @escaping () -> Bool = { true }, completion: @escaping ([String: Any]) -> Void) {
         // An inaccessible, deleted, foreign or unknown revision never creates a
         // window, even if a syntactically valid deep link names it.
         scopedRequest("api/records/" + target.recordID + "/card", key: owner.key, epoch: epoch, query: [URLQueryItem(name: "version", value: String(target.version))]) { row in
             guard isCurrent(), owner == self.recordWindowOwner, epoch == self.nativeEpoch else { completion(["cancelled": true]); return }
             guard let record = row?["record"] as? [String: Any], let id = record["id"] as? String,
                   let version = record["version"], let exact = RecordWindowTarget(recordID: id, version: version), exact == target,
-                  let origin = self.origin,
-                  self.recordWindows.open(target, owner: owner, origin: origin, floating: floating, mainWebView: self.webView, handler: self, navigationDelegate: self, uiDelegate: self) != nil else {
+                  let origin = self.origin else {
+                completion(["error": "This saved version is unavailable in the current workspace."]); return
+            }
+            let opened: Bool
+            if let reader {
+                opened = self.recordWindows.advance(reader, to: target, owner: owner, origin: origin)
+            } else {
+                opened = self.recordWindows.open(target, owner: owner, origin: origin, floating: floating, mainWebView: self.webView, handler: self, navigationDelegate: self, uiDelegate: self) != nil
+            }
+            guard opened else {
                 completion(["error": "This saved version is unavailable in the current workspace."]); return
             }
             completion(["ok": true, "floating": floating])
@@ -1200,9 +1208,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
                       let target = RecordWindowTarget(recordID: id, version: version), let floating = body["floating"] as? Bool else {
                     respond(["error": "The saved version is invalid."]); return
                 }
-                self.openRecordWindow(target, floating: floating, owner: owner, epoch: epoch, isCurrent: isCurrent, completion: respond)
+                self.openRecordWindow(target, floating: floating, owner: owner, epoch: epoch, replacing: body["afterEdit"] as? Bool == true ? sender : nil, isCurrent: isCurrent, completion: respond)
             } else if kind == "getRecordWindowState" {
                 if let floating = self.recordWindows.floatingState(for: sender, owner: owner) {
+                    if let height = body["readingHeight"] as? NSNumber {
+                        self.recordWindows.fitReader(sender, owner: owner, height: CGFloat(height.doubleValue))
+                    }
                     respond(["ok": true, "floating": floating])
                 } else { respond(["error": "Only a record window can read its floating state."]) }
             } else if kind == "setRecordFloating", let floating = body["floating"] as? Bool {
