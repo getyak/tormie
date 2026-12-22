@@ -8,6 +8,8 @@ import {createTagNavigation} from './desktop-tags.mjs';
 import {createDesktopWorkspace,loadWorkspaceStyles} from './desktop-workspace.mjs';
 import {createWritingCompanion} from './writing-companion.mjs';
 import {createDesktopCapture} from './desktop-capture-controller.mjs';
+import {createDesktopCalendar} from './desktop-calendar.mjs';
+import {createCalendarData} from './calendar-data.mjs';
 import {createNoteMonth} from './desktop-month.mjs';
 import {createDesktopNotes,escapeDesktop as esc} from './desktop-notes.mjs';
 import {idlePollAge} from './desktop-feed.mjs';
@@ -117,7 +119,7 @@ function mountDesktopApplication({root,host,sidebarPreferences}){
    <div data-desktop-capture></div>${writingReferencesEntry}
   </section><div data-mac-outbox></div>
  </div>
- <div data-mac-notes-scroll><div class="feed-column"><div data-desktop-notes></div></div></div></section><section class="desktop-account-page" data-desktop-page hidden></section><section class="desktop-library" aria-label="Library" data-desktop-library hidden></section><section class="desktop-places" aria-label="Places" data-desktop-places hidden></section>${mac?'<section class="desktop-local-pane" data-desktop-local-pane hidden></section><section class="desktop-workspace-page" data-desktop-workspace-page hidden></section>':''}<div id="notes-companion-slot" data-card-discussion-slot></div></div></main><p class="desktop-app-status" data-desktop-status role="status"></p>`;
+ <div data-mac-notes-scroll><div class="feed-column"><div data-desktop-notes></div></div></div></section><section class="desktop-account-page" data-desktop-page hidden></section><section class="desktop-library" aria-label="Library" data-desktop-library hidden></section><section class="desktop-calendar" data-desktop-calendar hidden></section><section class="desktop-places" aria-label="Places" data-desktop-places hidden></section>${mac?'<section class="desktop-local-pane" data-desktop-local-pane hidden></section><section class="desktop-workspace-page" data-desktop-workspace-page hidden></section>':''}<div id="notes-companion-slot" data-card-discussion-slot></div></div></main><p class="desktop-app-status" data-desktop-status role="status"></p>`;
  const shell=root.querySelector('.shell'),notesPane=root.querySelector('.records-pane'),pageRoot=root.querySelector('[data-desktop-page]'),libraryRoot=root.querySelector('[data-desktop-library]'),nav=root.querySelector('[data-desktop-navigation]'),contacts=root.querySelector('[data-desktop-contacts]');
  const localPane=root.querySelector('[data-desktop-local-pane]');
  const workspaceMount=root.querySelector('[data-desktop-workspace-page]');
@@ -141,8 +143,11 @@ function mountDesktopApplication({root,host,sidebarPreferences}){
  const trash=createRecordTrash({request:host.request,getOwner:host.getIdentity,onDeleted:id=>notes.remove(id),onRestored:()=>notes.restored(),onError:report});
  const placeRecords=()=>notes.placeRecords();
  const notesHost={...host,trash,placeRecords,onNotesRead:result=>notesRefresh.read(result),correctPendingVoice:(...args)=>capture.correctPendingVoice(...args)};
- const month=createNoteMonth({root,request:host.request,current,signal:events.signal,
+ const calendarData=createCalendarData(host,current);
+ let calendarRevision=host.calendarRevision?.();
+ const month=createNoteMonth({root,data:calendarData,current,signal:events.signal,
   schedule:host.capabilities?.()?.agenda?async()=>{const {openAgenda}=await import('./agenda.mjs');if(current())await openAgenda({request:host.request,getIdentity:host.getIdentity,openCalendar:host.platformActions?.openCalendar});}:undefined,
+  browse:date=>navigate('calendar-page',{date}).catch(report),
   jump:id=>navigate('notes',{monthRecord:id}),choose:day=>navigate('notes',{monthDay:day})});
  const notes=createDesktopNotes({onMonthChange:month.update,scrollPort:notesScroll,root:root.querySelector('[data-desktop-notes]'),titleRoot:root.querySelector('[data-desktop-note-heading]'),searchRoot:root.querySelector('.desktop-notes-search'),getDraftRoot:()=>root.querySelector('[data-inline-edit-drafts]'),host:notesHost,onDiscuss:async(source,{explore=false,transcriptReview}={})=>{
   await open('conversation',{card:source,explore,transcriptReview,onDiscussionRead:()=>notes.markWritingUnread(source.record_id,false)});
@@ -464,6 +469,10 @@ function mountDesktopApplication({root,host,sidebarPreferences}){
   if(directory)renderNavigation();
  }
  const placesAvailable=()=>host.capabilities?.()?.note_places===true;
+ const calendarRoot=root.querySelector('[data-desktop-calendar]');
+ const calendar=createDesktopCalendar({root:calendarRoot,host,data:calendarData,current,signal:events.signal,sidebar:month,
+  onOriginal:(record,opener)=>open('records',{record:record.id,resolveOpener:()=>opener.isConnected?opener:calendarRoot.querySelector('h1')}),
+  onAsk:askNotes=>open('conversation',{askNotes}),dismiss:layout.dismiss});
  const placesRoot=root.querySelector('[data-desktop-places]');
  const places=createDesktopPlaces({root:placesRoot,dialogRoot:root,request:host.request,getIdentity:host.getIdentity,openExternal:host.openExternal,
   onOriginal:(note,opener)=>void open('records',{record:note.id,resolveOpener:()=>opener.isConnected?opener:placesRoot.querySelector('.places-back')||placesRoot.querySelector('h1')}),
@@ -480,6 +489,7 @@ function mountDesktopApplication({root,host,sidebarPreferences}){
   const hideNotes=!showNotes&&(page!=='notes'||!!workspacePage);
   if(hideNotes&&!notesWereHidden)restoreNotesPosition=notes.rememberReadingPosition();
   libraryRoot.hidden=showNotes||page!=='library'||!!workspacePage;
+  calendar.visible(!showNotes&&page==='calendar-page'&&!workspacePage);
   placesRoot.hidden=showNotes||page!=='places'||!!workspacePage;
   notesPane.hidden=hideNotes;
   pageRoot.hidden=showNotes||page!=='trash'||!!workspacePage;
@@ -583,9 +593,10 @@ function mountDesktopApplication({root,host,sidebarPreferences}){
   if(local)await notes.prepareClose();
   if(page==='local-pane')await host.prepareLocalPane?.();
   if(!current()||serial!==navigationSerial)return;
-  const closed=await workspace.close();if(!closed||!current()||serial!==navigationSerial)return;trash.close();if(page==='local-pane'&&!local)page='notes';if(page==='library'&&next!=='library'){library.close();page='notes';}if(page==='places'&&next!=='places'){places.close();page='notes';}if(['notes','trash','library','places'].includes(next))page=next;
+  const closed=await workspace.close();if(!closed||!current()||serial!==navigationSerial)return;trash.close();if(page==='local-pane'&&!local)page='notes';if(page==='library'&&next!=='library'){library.close();page='notes';}if(page==='places'&&next!=='places'){places.close();page='notes';}if(['notes','trash','library','places','calendar-page'].includes(next))page=next;
+  if(next==='calendar-page'&&detail.date)calendar.selectMonth(detail.date);
   renderPage();
-  if(next==='notes'){if(detail.gettingStarted)notes.clearScope();else if(detail.monthRecord)notes.jumpToRecord(detail.monthRecord);else if(detail.monthDay!==undefined)notes.applyDates(detail.monthDay,detail.monthDay);}else if(next==='library')library.open(detail);else if(next==='places')places.open();else if(next==='trash')await trash.open({root:pageRoot});else if(local){await host.onLocalWorkspace?.({...detail,archive:next==='local-notes',isCurrent:()=>current()&&serial===navigationSerial,
+  if(next==='notes'){if(detail.gettingStarted)notes.clearScope();else if(detail.monthRecord)notes.jumpToRecord(detail.monthRecord);else if(detail.monthDay!==undefined)notes.applyDates(detail.monthDay,detail.monthDay);}else if(next==='calendar-page')calendar.focus();else if(next==='library')library.open(detail);else if(next==='places')places.open();else if(next==='trash')await trash.open({root:pageRoot});else if(local){await host.onLocalWorkspace?.({...detail,archive:next==='local-notes',isCurrent:()=>current()&&serial===navigationSerial,
    mount:()=>{page='local-pane';renderPage();layout.dismiss();return localPane;}});if(current()&&serial===navigationSerial)renderNavigation();return;}else if(next==='recovery')await host.onRecovery?.();else if(next==='tags'){
    page='notes';
    // A rail click should reveal a directory that was open before the rail collapsed.
@@ -695,7 +706,7 @@ function mountDesktopApplication({root,host,sidebarPreferences}){
    const revision=++quickNoteRevision;
    if(enabled){
     const active=document.activeElement;
-    const opener=active?.closest('[data-desktop-feed],[data-desktop-library],[data-desktop-places],[data-desktop-page],.web-conversations-page[open],.card-discussion-pane[open]')?active:null;
+    const opener=active?.closest('[data-desktop-feed],[data-desktop-library],[data-desktop-calendar],[data-desktop-places],[data-desktop-page],.web-conversations-page[open],.card-discussion-pane[open]')?active:null;
     quickReturn={position:notesPane.hidden?null:notes.rememberReadingPosition(),opener,composerOpen:notesPane.hasAttribute("data-composer-open")};
     closeMore();notes.closeFilters();notes.closeDrafts();layout.dismiss();
    }
@@ -928,7 +939,7 @@ function mountDesktopApplication({root,host,sidebarPreferences}){
   finally{checkingDelivery=false;}
  }
  const offlineNotice='Cannot reach Tormie. Your unsaved words are still in this open tab.';
- const resume=()=>{if(current()){const status=root.querySelector('[data-desktop-status]');if(status?.textContent===offlineNotice)status.textContent='';void notes.refresh();library.refresh();void refreshAgents();void capture.flush();resumeDelivery();}};
+ const resume=()=>{if(current()){const status=root.querySelector('[data-desktop-status]');if(status?.textContent===offlineNotice)status.textContent='';void notes.refresh();library.refresh();calendar.reconnect();void refreshAgents();void capture.flush();resumeDelivery();}};
  function refreshVisibleNotes(){
   if(current()&&!notesPane.hidden&&!document.hidden)void notes.refresh({background:true,maxAge:1_500});
  }
@@ -948,7 +959,7 @@ function mountDesktopApplication({root,host,sidebarPreferences}){
  const poll=setInterval(()=>{if(current()&&!document.hidden){if(!notesPane.hidden)void notes.refresh({background:true,maxAge:pollAge()});resumeDelivery();}},1500);const agentPoll=setInterval(()=>{if(current()&&!document.hidden&&Date.now()-lastAgentsAt>=pollAge()){lastAgentsAt=Date.now();void refreshAgents();if(mac)library.refresh();}},15000);
  renderWritingAvailability();
  renderNavigation();
- mountLanguage(root,host,current,events.signal,t=>{writeHint=t('capture.write');showRestDraft();capture.setLanguage(t);notes.setLanguage(t);month.paint();});
+ mountLanguage(root,host,current,events.signal,t=>{writeHint=t('capture.write');showRestDraft();capture.setLanguage(t);notes.setLanguage(t);month.paint();calendar.setLanguage();});
  const ready=Promise.all([notes.ready,capture.ready,refreshAgents()]);
  const params=new URLSearchParams(location.search),recordID=params.get('record'),version=Number(params.get('version'));
  const libraryLink=libraryRoute(location.search);
@@ -977,7 +988,10 @@ function mountDesktopApplication({root,host,sidebarPreferences}){
      }
    }).catch(()=>{}); // Offline capture remains available.
  }
- return {ready,open,navigate,focusSearch,reviewDuplicates,focusCapture,canOpenImportedDraft,openImportedDraft,setQuickNote,editFocusedNote:notes.editFocusedNote,setRecoveryCount(count){if(current()){for(const button of nav.querySelectorAll('[data-sidebar-item="recovery"],[data-more-route="recovery"]'))button.lastChild.textContent='Data on this device'+(count?' · '+count+' waiting':'');}},refresh:()=>notes.refresh(),hostChanged(){if(!current())return;notesRefresh.paint();companion?.setOpen(!composePanel.inert&&!quickNote&&!!host.capabilities?.()?.writing_companion);if(hostTimer)return;hostTimer=setTimeout(()=>{hostTimer=null;if(current()){renderWritingAvailability();renderNavigation();if(mac)library.syncSections();notes.repaint();void notes.refreshWork({force:true});capture.setAgents(host.captureAgents?.(agents)||agents.filter(agent=>agent.location!=='mac'));}},250);},canRestart:()=>capture.canRestart()&&(!imported||imported.writer.canRestart()),async prepareForRestart(){
+ return {ready,open,navigate,focusSearch,reviewDuplicates,focusCapture,canOpenImportedDraft,openImportedDraft,setQuickNote,editFocusedNote:notes.editFocusedNote,setRecoveryCount(count){if(current()){for(const button of nav.querySelectorAll('[data-sidebar-item="recovery"],[data-more-route="recovery"]'))button.lastChild.textContent='Data on this device'+(count?' · '+count+' waiting':'');}},refresh:()=>notes.refresh(),hostChanged(){if(!current())return;notesRefresh.paint();companion?.setOpen(!composePanel.inert&&!quickNote&&!!host.capabilities?.()?.writing_companion);if(hostTimer)return;hostTimer=setTimeout(()=>{hostTimer=null;if(current()){
+   const revision=host.calendarRevision?.();
+   if(calendarRevision!==revision){calendarRevision=revision;void month.refresh();calendar.refresh();}
+   renderWritingAvailability();renderNavigation();if(mac)library.syncSections();notes.repaint();void notes.refreshWork({force:true});capture.setAgents(host.captureAgents?.(agents)||agents.filter(agent=>agent.location!=='mac'));}},250);},canRestart:()=>capture.canRestart()&&(!imported||imported.writer.canRestart()),async prepareForRestart(){
   if(!await capture.prepareForRestart()||(imported&&!await imported.writer.prepareForRestart()))return false;
   await notes.prepareClose();
   if(chatNotesSearch&&!await prepareChatNotesSearch())return false;

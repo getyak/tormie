@@ -143,7 +143,7 @@ test('Cambodia search answers in its own topic while the main and note drafts st
 
 test('Mac waits for native search ownership before painting a fallback Search field',async t=>{
  // Let each document finish the Notes and account reads before navigating WebKit away.
- const startupReads=page=>Promise.all(['**/api/shared/onboarding','**/api/shared/records/month-counts?*']
+ const startupReads=page=>Promise.all(['**/api/shared/onboarding','**/api/local-calendar?*']
   .map(async path=>(await page.waitForResponse(path)).finished()));
  const startup=Promise.withResolvers();
  const {page,origin}=await fixture(t,webkit,{mac:true,needCapture:false,beforeNavigation:({page})=>{

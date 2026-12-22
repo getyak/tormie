@@ -142,3 +142,12 @@
 }
 .note-month .month-meta [data-month-schedule] {margin-left:auto;flex:none;padding:4px 6px;border-radius:6px;color:var(--accent,#38715a);font:500 12px/16px system-ui}
 .note-month .month-meta [data-month-schedule]:hover {background:#74987b20}
+
+/* A click enters Calendar. The same title remains the reorder handle. */
+.shell .sidebar .nav .note-month .month-title button[data-action-key="browse"] {
+ display:flex; width:auto; flex:1; justify-content:flex-start; padding-inline:4px; color:inherit; overflow:hidden;
+}
+.note-month .month-title strong { overflow:hidden; text-overflow:ellipsis }
+.note-month .cal-picker {display:grid;grid-template-columns:repeat(3,1fr);gap:4px;margin-top:8px}
+.shell .sidebar .nav .cal-picker button[data-action-key] {height:34px}
+.shell .sidebar .nav .cal-picker button[aria-pressed=true] {background:#375a4b;color:white;font-weight:600}

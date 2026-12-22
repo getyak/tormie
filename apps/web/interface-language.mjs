@@ -78,13 +78,14 @@ export function mountLanguage(root,host,current,signal,refreshCapture){
    if(node.hasAttribute('aria-label'))node.setAttribute('aria-label',text);
    if(node.hasAttribute('title'))node.title=text;
   }
-  for(const route of ['notes','conversation','library','tags','plugins','capture','drafts','references','agent','places','spaces','settings','trash','local','local-notes'])
+  for(const route of ['notes','conversation','calendar-page','library','tags','plugins','capture','drafts','references','agent','places','spaces','settings','trash','local','local-notes'])
   {
-   control('[data-sidebar-item="'+route+'"]','nav.'+route,':scope > span');
-   control('[data-more-route="'+route+'"]','nav.'+route,':scope > span');
-   control('[data-pin="'+route+'"]','nav.'+route);
+   const label=route==='calendar-page'?'nav.calendar':'nav.'+route;
+   control('[data-sidebar-item="'+route+'"]',label,':scope > span');
+   control('[data-more-route="'+route+'"]',label,':scope > span');
+   control('[data-pin="'+route+'"]',label);
   }
-  control('[data-pin="calendar"]','nav.calendar','span');
+  control('[data-pin="calendar"]','calendar.title','span');
   for(const [selector,id] of [['[data-sidebar-heading]','nav.visibility'],['[data-reset-sidebar]','nav.reset']]){
    const node=root.querySelector(selector);
    if(node)node.textContent=t(id);

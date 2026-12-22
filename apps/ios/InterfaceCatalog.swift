@@ -217,6 +217,16 @@ enum InterfaceMessage: CaseIterable {
   case notesLoadNext
   case notesPins
   case calendarTitle
+  case calendarMonth
+  case calendarYear
+  case calendarPrevYear
+  case calendarNextYear
+  case calendarPrevDay
+  case calendarNextDay
+  case calendarEmpty
+  case calendarFailed
+  case calendarQuestion
+  case calendarPreviewFailed
   case calendarToday
   case calendarAttachment
   case calendarPrevious
@@ -226,6 +236,7 @@ enum InterfaceMessage: CaseIterable {
   case calendarNotes
   case calendarOneDay
   case calendarDays
+  case calendarLocal
   case calendarCachedEmpty
   case calendarSearch
   case notesDate
@@ -1338,6 +1349,16 @@ enum InterfaceMessage: CaseIterable {
     case .notesLoadNext: return ["Load more notes","加载更多笔记","載入更多筆記","ノートをさらに読み込む"]
     case .notesPins: return ["Pinned notes first","置顶笔记优先","置頂筆記優先","ピン留めを優先"]
     case .calendarTitle: return ["Note calendar","笔记月历","筆記月曆","ノートカレンダー"]
+    case .calendarMonth: return ["Month","月","月","月"]
+    case .calendarYear: return ["Year","年","年","年"]
+    case .calendarPrevYear: return ["Previous year","上一年","上一年","前年"]
+    case .calendarNextYear: return ["Next year","下一年","下一年","翌年"]
+    case .calendarPrevDay: return ["Previous day with notes","上一个有笔记的日期","上一個有筆記的日期","ノートがある前の日"]
+    case .calendarNextDay: return ["Next day with notes","下一个有笔记的日期","下一個有筆記的日期","ノートがある次の日"]
+    case .calendarEmpty: return ["No notes on this day.","这天没有笔记。","這天沒有筆記。","この日のノートはありません。"]
+    case .calendarFailed: return ["Couldn’t load notes.","无法加载笔记。","無法載入筆記。","ノートを読み込めませんでした。"]
+    case .calendarQuestion: return ["Ask about this day’s notes","问问这天的笔记","詢問當天的筆記","この日のノートについて質問する"]
+    case .calendarPreviewFailed: return ["Some previews are unavailable.","部分预览暂不可用。","部分預覽暫時無法使用。","一部のプレビューを表示できません。"]
     case .calendarToday: return ["Today","今天","今天","今日"]
     case .calendarAttachment: return ["Attachment","附件","附件","添付ファイル"]
     case .calendarPrevious: return ["Previous month","上个月","上個月","前の月"]
@@ -1347,6 +1368,7 @@ enum InterfaceMessage: CaseIterable {
     case .calendarNotes: return ["{n} notes","{n} 条笔记","{n} 則筆記","ノート {n} 件"]
     case .calendarOneDay: return ["{n} day","{n} 天","{n} 天","{n} 日"]
     case .calendarDays: return ["{n} days","{n} 天","{n} 天","{n} 日"]
+    case .calendarLocal: return ["On this device","本机记录","本機記錄","この端末の記録"]
     case .calendarCachedEmpty: return ["No matching notes on this iPhone.","此 iPhone 上没有符合条件的笔记。","此 iPhone 上沒有符合條件的筆記。","この iPhone に該当するノートはありません。"]
     case .calendarSearch: return ["Search this day","搜索当天笔记","搜尋當天筆記","この日のノートを検索"]
     case .notesDate: return ["Capture date","记录日期","記錄日期","記録日"]
