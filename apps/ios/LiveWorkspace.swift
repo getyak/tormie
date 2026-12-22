@@ -1107,7 +1107,7 @@ struct AccountWorkspace: View {
       if tab == 1, discussion != nil {
         Button { discussion = nil } label: { headerSymbol("xmark") }
           .buttonStyle(.plain).frame(width: 44, height: 44)
-          .accessibilityLabel("Return to main chat").accessibilityIdentifier("close-note-discussion")
+          .accessibilityLabel(language.text(.chatBack)).accessibilityIdentifier("close-note-discussion")
       } else if tab == 1 {
         Button { sheet = .identityButton(onChat: true, agentID: store.selectedConversationAgentID) } label: {
           ConversationAgentMark(agentID: store.selectedConversationAgentID, name: store.selectedConversationAgentName,
@@ -2503,7 +2503,7 @@ struct ChatReplyPreview: View {
       .fixedSize(horizontal: false, vertical: true)
   }
 }
-private struct ChatSentText: View {
+struct ChatSentText: View {
   @ScaledMetric(relativeTo: .body) private var lineSpacing = ReadingTypography.bodyLineSpacing
   let text: String
   var onOpenQuote: ((ChatReplyText) -> Void)?
@@ -2557,17 +2557,18 @@ struct LiveMessageBubble: View {
   var onShowReply: ((String) -> Void)? = nil
   var onSelect: (() -> Void)? = nil
   var onReact: (() -> Void)? = nil
+  var discussionAnchor: SourceReference? = nil
   @State private var showReplyIssue = false
   private var fromUser: Bool { message.role == "user" }
   var body: some View {
     VStack(alignment: .trailing, spacing: 0) {
       ChatMessageSurface(fromUser: fromUser) { bubbleContent }
-      if fromUser, let state = store.sentReplyState(message),
+      if fromUser, discussionAnchor == nil, let state = store.sentReplyState(message),
         !store.waitingOnlyForNoteReview(store.sentReplyRun(message)),
         state == .attention || (state == .working && !store.hasLiveReply(for: message)) {
         replyStatus(state)
       }
-    }.modifier(ChatMessageActions(message: message, reactionsAvailable: store.config?.capabilities.messageReactions == true,
+    }.modifier(ChatMessageActions(message: message, reactionsAvailable: discussionAnchor == nil && store.config?.capabilities.messageReactions == true,
       onQuote: onQuote, onSelect: onSelect, onReact: onReact, onSource: onSource, assistantName: store.messageAuthor(message),
       onShowReply: replyDestination, quickReaction: store.quickReaction(for: message),
       shareOwner: store.identity, shareEpoch: store.connectionOwnerEpoch,
@@ -2617,7 +2618,7 @@ struct LiveMessageBubble: View {
       }
     }
     if fromUser, let sources = message.sources {
-      ForEach(sources) { ref in
+      ForEach(sources.filter { $0.citationKey != discussionAnchor?.citationKey }) { ref in
         if ref.purpose == "attachment" {
           ChatAttachmentReference(store: store, source: ref, onOpen: { onSource(ref) })
         } else {
@@ -2667,7 +2668,9 @@ private struct OptionalAccessibilityLabel: ViewModifier {
   }
 }
 
-private struct LiveAssistantBubble: View {
+struct LiveAssistantBubble: View {
+  // A discussion has its own draft, activity and retry lifecycle.
+  var discussion: CardDiscussion? = nil
   @Bindable var store: WorkspaceStore
   let isActive: Bool
   var message: ServiceMessage?
@@ -2684,15 +2687,15 @@ private struct LiveAssistantBubble: View {
   var body: some View {
     let text = message?.text ?? partialText ?? ""
     let readingWidth = text.prefix(241).count > 240 || text.contains(where: \.isNewline)
-    let reviewing = store.waitingOnlyForNoteReview(runID)
+    let reviewing = discussion == nil && store.waitingOnlyForNoteReview(runID)
     if !reviewing || message != nil || !text.isEmpty || failure != nil {
       assistantSurface(text: text, readingWidth: readingWidth, reviewing: reviewing)
     }
   }
   @ViewBuilder private func assistantSurface(text: String, readingWidth: Bool, reviewing: Bool) -> some View {
     ChatMessageSurface(fromUser: false, readingWidth: readingWidth) {
-      let author = message.map(store.messageAuthor) ?? store.runAuthor(runID)
-      if author != "Tormie" || store.selectedConversationAgentID != "tormie" {
+      let author = message.map(store.messageAuthor) ?? (discussion == nil ? store.runAuthor(runID) : "Tormie")
+      if author != "Tormie" || (discussion == nil && store.selectedConversationAgentID != "tormie") {
         Text(author).font(.caption.weight(.semibold)).foregroundStyle(liveGreen)
       }
       if !text.isEmpty {
@@ -2701,12 +2704,17 @@ private struct LiveAssistantBubble: View {
       }
       if let message {
         if message.answerView != nil {
-          AnswerView(message: message, onSource: onSource, draft: $store.messageDraft).id(message.id)
+          if let discussion {
+            @Bindable var discussion = discussion
+            AnswerView(message: message, onSource: onSource, draft: $discussion.draft).id(message.id)
+          } else {
+            AnswerView(message: message, onSource: onSource, draft: $store.messageDraft).id(message.id)
+          }
         }
         ForEach(message.scheduleCards ?? []) { card in
           ChatScheduleButton(store:store,card:card)
         }
-        if store.canReviewNoteEdit(message) {
+        if discussion == nil, store.canReviewNoteEdit(message) {
           Button("Review note update", systemImage: "square.and.pencil") {
             guard let epoch = store.connectionOwnerEpoch else { return }
             beforeOriginalPresentation()
@@ -2716,6 +2724,8 @@ private struct LiveAssistantBubble: View {
         SourcePreviewButton(sources: message.replySourceList,
           assets: { store.referenceAssets(for: $0) }, onOpen: onSource)
         ChatReactionStrip(message: message, onReact: onReact, assistantName: store.messageAuthor(message))
+      } else if discussion != nil {
+        if text.isEmpty { ChatTypingDots(author: author, active: isActive) }
       } else {
         if let error = failure {
           Text(error).font(.footnote).foregroundStyle(.red)

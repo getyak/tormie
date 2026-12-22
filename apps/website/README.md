@@ -1,6 +1,6 @@
 # Tormie public website
 
-An independent public marketing website for Tormie’s TestFlight stage. The production Web entry is app.tormie.com. Native and programmatic clients use api.tormie.com. The homepage and download page check one cookie-backed signed-in status bit for their Web entry link. The status response contains no account or note data.
+The public website for Tormie. The production Web entry is app.tormie.com. Native and programmatic clients use api.tormie.com. The homepage and download page check one cookie-backed signed-in status bit for their Web entry link. The status response contains no account or note data.
 
 ## Run and verify
 
@@ -29,7 +29,7 @@ For a local workspace handoff, start the account service with `TORMIE_LOCAL_SERV
 
 ## Platform access
 
-`/download/` is the public platform overview. It groups Mac/Web and iPhone/Apple Watch, links to the existing browser demos and iPhone invitation request, and distinguishes private preview, sample workspace and paired-device access. The Windows 11 x64 preview links directly to its installer and SHA-256 file. The Worker reads the Windows release manifest and redirects to a versioned GitHub release. The page works without JavaScript. See [the design](../../docs/superpowers/specs/2026-11-12-platform-download-design.md).
+`/download/` is the public platform overview. It links directly to the notarized Apple silicon ZIP and checksum, the region-neutral App Store listing, the Web workspace and the optional beta request. The Watch app requires the paired iPhone app. The Web gallery uses captures of the real desktop client with a disposable synthetic workspace, the three website photo essay images and a scripted conversation. The expandable Windows example is text, not a native screenshot. The Windows 11 x64 preview links directly to its installer and SHA-256 file. The Worker reads the Windows release manifest and redirects to a versioned GitHub release. The page works without JavaScript. See [the design](../../docs/superpowers/specs/2026-11-12-platform-download-design.md).
 
 ## App privacy and support
 
@@ -78,3 +78,7 @@ The owner can review applications or honor a privately verified removal request 
 - [Product-template reference](https://www.framer.com/marketplace/templates/cofounder/)
 
 A source build, local synthetic API result, public domain/TLS result, actual applicant use and TestFlight invitation are distinct evidence.
+
+## Public guides
+
+The [Docs page](https://tormie.com/docs/) is rendered by Vite from the [public product guide](../../packages/knowledge/product-guide.mjs). Each topic is a stable section link. Search filters the rendered document locally. With JavaScript disabled the entire guide and its links remain available. The download page uses the same availability labels. Follow the [edition checklist](../../docs/product-help.md) when a client or access condition changes.

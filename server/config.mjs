@@ -102,7 +102,12 @@ export function configuration(values = environment()) {
     managed_mcp: managedMCP,
     nango: nangoConfiguration(values),
     connections: { timeout_ms: number('TORMIE_CONNECTION_TIMEOUT_MS', 10000, 100, 30000), call_timeout_ms: number('TORMIE_CONNECTION_CALL_TIMEOUT_MS', 30000, 100, 120000) },
-    web_search: { enabled: values.TORMIE_WEB_SEARCH_ENABLED === 'true' || values.TORMIE_WEB_SEARCH_ENABLED === '1', key: values.DEEPSEEK_API_KEY || '', timeout_ms: number('TORMIE_WEB_SEARCH_TIMEOUT_MS', 15000, 100, 60000) },
+    // Only the official provider's key can imply availability. A custom
+    // model endpoint must never send its credential to a different host.
+    web_search: { enabled: values.TORMIE_WEB_SEARCH_ENABLED === undefined
+      ? !!values.DEEPSEEK_API_KEY && provider==='deepseek' && ai.base_url.replace(/\/$/,'')==='https://api.deepseek.com'
+      : /^(1|true)$/i.test(values.TORMIE_WEB_SEARCH_ENABLED),
+      ...(values.TORMIE_WEB_SEARCH_ENABLED===undefined && values.DEEPSEEK_API_KEY ? {review_by_default:true}:{}), key: values.DEEPSEEK_API_KEY || '', timeout_ms: number('TORMIE_WEB_SEARCH_TIMEOUT_MS', 15000, 100, 60000) },
     photon_url: photonURL,
     directory: resolve(values.TORMIE_DATA_DIR || '.private/data'),
     // Deployments explicitly expose dedicated folders for SQL reference sources.
@@ -118,7 +123,7 @@ export function configuration(values = environment()) {
       // Preserve the ordinary history budget. Only expanded Space tool results need the extra room.
       page_tool_input_budget: provider === 'deepseek' && new URL(ai.base_url).origin === 'https://api.deepseek.com'
         ? number('TORMIE_CONTEXT_INPUT_BYTES', 128000, 2000, 200000) : undefined,
-      terminal_input_budget: number('TORMIE_CONTEXT_INPUT_BYTES', 54000, 2000, 200000), output_tokens: number('TORMIE_AI_OUTPUT_TOKENS', 768, 64, 4096), page_output_tokens: number('TORMIE_AI_OUTPUT_TOKENS', 4096, 64, 4096), concurrency: number('TORMIE_AI_CONCURRENCY', 2, 1, 8), max_pending_per_user: number('TORMIE_AI_QUEUE_PER_USER', 16, 1, 100) },
+      terminal_input_budget: number('TORMIE_CONTEXT_INPUT_BYTES', 54000, 2000, 200000), output_tokens: number('TORMIE_AI_OUTPUT_TOKENS', 768, 64, 4096), extended_output_tokens: number('TORMIE_AI_OUTPUT_TOKENS', 4096, 64, 4096), concurrency: number('TORMIE_AI_CONCURRENCY', 2, 1, 8), max_pending_per_user: number('TORMIE_AI_QUEUE_PER_USER', 16, 1, 100) },
     heif_convert_path: values.TORMIE_HEIF_CONVERT_PATH ?? (process.platform === 'linux' ? '/usr/bin/heif-convert' : ''),
     voice: { provider: values.TORMIE_TRANSCRIPTION_PROVIDER || values.VOICE_ASR_PROVIDER || 'whisper', ffmpeg_path: values.TORMIE_FFMPEG_PATH || '', key: values.OPENAI_WHISPER_API_KEY || values.OPENAI_API_KEY || '', base_url: values.TORMIE_TRANSCRIPTION_BASE_URL || 'https://api.openai.com/v1', model: values.TORMIE_TRANSCRIPTION_MODEL || 'whisper-1', timeout_ms: 60000,
       doubao: { app_id: values.DOUBAO_ASR_APP_ID || '', access_token: values.DOUBAO_ASR_ACCESS_TOKEN || '', secret_key: values.DOUBAO_ASR_SECRET_KEY || '', resource_id: values.DOUBAO_ASR_RESOURCE_ID || 'volc.bigasr.auc_turbo', streaming_resource_id: streamingResource(values.DOUBAO_ASR_STREAMING_RESOURCE_ID) } },

@@ -466,7 +466,7 @@ test("the Windows setup and checksum follow the published Windows channel", asyn
     "https://github.com/getyak/tormie/releases/download/windows-v0.2.1/SHA256SUMS.txt");
   assert.equal(fetchChannel.mock.calls.length, 2);
   assert.ok(fetchChannel.mock.calls.every(call =>
-    call.arguments[0] === "https://raw.githubusercontent.com/getyak/tormie/windows-downloads/windows-x64.json?preview=windows-v0.1.1"));
+    call.arguments[0] === "https://raw.githubusercontent.com/getyak/tormie/windows-downloads/windows-x64.json?preview=windows-v0.1.2"));
 });
 
 test("an invalid Windows channel entry falls back to the verified preview", async (t) => {
@@ -478,7 +478,7 @@ test("an invalid Windows channel entry falls back to the verified preview", asyn
   assert.equal(fetchChannel.mock.calls.length, 0);
   const response = await worker.fetch(request(valid, { url, method: "GET" }), {});
   assert.equal(response.headers.get("Location"),
-    "https://github.com/getyak/tormie/releases/download/windows-v0.1.1/Tormie-Windows-x64-Setup.exe");
+    "https://github.com/getyak/tormie/releases/download/windows-v0.1.2/Tormie-Windows-x64-Setup.exe");
 });
 
 test("when the Windows channel is offline the checksum points to the same verified preview", async (t) => {
@@ -489,6 +489,6 @@ test("when the Windows channel is offline the checksum points to the same verifi
     }), {});
     assert.equal(response.status, 302);
     assert.equal(response.headers.get("Location"),
-      `https://github.com/getyak/tormie/releases/download/windows-v0.1.1/${filename}`);
+      `https://github.com/getyak/tormie/releases/download/windows-v0.1.2/${filename}`);
   }
 });

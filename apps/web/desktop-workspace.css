@@ -42,7 +42,7 @@
 
 /* The note discussion owns one pane, including related reading and Agent settings. */
 :root { --card-discussion-width: clamp(420px, 38vw, 520px); }
-.desktop-workspace-dialog.card-discussion-pane:is([data-workspace-kind=conversation],[data-workspace-kind=related]) {
+.desktop-workspace-dialog.card-discussion-pane:is([data-workspace-kind=conversation],[data-workspace-kind=related],[data-note-info],[data-note-followup]) {
   position: fixed;
   inset: 0 0 0 auto;
   width: var(--card-discussion-width);
@@ -60,7 +60,7 @@
   background: #fff;
 }
 .card-discussion-pane:has(.account-conversation-heading .conversation-back)>.desktop-workspace-heading { display: none; }
-.card-discussion-pane:has(.account-conversation-heading .conversation-back):has(.discussion-inspection:not(:empty)):not(:has([data-agent-inspector]))>.desktop-workspace-heading {
+.card-discussion-pane:has(.account-conversation-heading .conversation-back):has(.discussion-inspection:not(:empty)):not(:has([data-agent-inspector],.discussion-inspection .discussion-close))>.desktop-workspace-heading {
   position: absolute;
   inset: 0 0 auto auto;
   z-index: 2;
@@ -117,6 +117,30 @@
   border-bottom: 1px solid #e5e9e3;
 }
 .card-discussion-pane .discussion-agent-heading h2 { margin: 0; font-size: 17px; }
+/* Keep the exit at the trailing edge, even while the conversation loads. */
+.card-discussion-pane[data-note-discussion] > .desktop-workspace-heading { justify-content:flex-end; }
+.card-discussion-pane[data-note-discussion] .discussion-agent-heading,
+.card-discussion-pane[data-note-discussion] .discussion-inspection > header {
+  display:flex; align-items:center; gap:6px; flex-wrap:nowrap;
+  min-height:48px; padding:5px 10px; box-sizing:border-box;
+}
+.card-discussion-pane[data-note-discussion] .discussion-agent-heading h2 {
+  font-size:14px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
+}
+.card-discussion-pane[data-note-discussion] .discussion-agent-heading .agent-inspector-close { flex:none; }
+.card-discussion-pane[data-note-discussion] button.discussion-close,
+.card-discussion-pane[data-note-discussion] .desktop-workspace-heading button[data-workspace-close] {
+  display:grid; place-items:center; flex:none; width:34px; height:34px; min-height:34px;
+  margin-inline-start:auto; padding:0; border:0; border-radius:8px; cursor:pointer;
+  color:var(--mac-secondary,#61676b); background:transparent;
+}
+.card-discussion-pane[data-note-discussion] button.discussion-close:hover,
+.card-discussion-pane[data-note-discussion] .desktop-workspace-heading button[data-workspace-close]:hover {
+  color:var(--mac-ink,#252927); background:var(--mac-hover,#7884801a);
+}
+@media (pointer:coarse) {
+  .card-discussion-pane[data-note-discussion] button.discussion-close { width:44px; height:44px; }
+}
 .card-discussion-pane .agent-inspector-close {
   position: static;
   display: inline-flex;
@@ -207,7 +231,7 @@
   :root { --card-discussion-width: min(100vw, 440px); }
 }
 @media (max-width: 760px) {
-  .desktop-workspace-dialog.card-discussion-pane:is([data-workspace-kind=conversation],[data-workspace-kind=related]) { width: 100vw; border: 0; border-radius: 0; }
+  .desktop-workspace-dialog.card-discussion-pane:is([data-workspace-kind=conversation],[data-workspace-kind=related],[data-note-info],[data-note-followup]) { width: 100vw; border: 0; border-radius: 0; }
 }
 
 [data-card-discussion-slot]:empty,
@@ -227,7 +251,7 @@
   min-height:0;
   border-inline-start:1px solid var(--mac-line, #dce3d8);
 }
-[data-card-discussion-slot] > .card-discussion-pane:is([data-workspace-kind=conversation],[data-workspace-kind=related]) {
+[data-card-discussion-slot] > .card-discussion-pane:is([data-workspace-kind=conversation],[data-workspace-kind=related],[data-note-info],[data-note-followup]) {
   position:relative;
   inset:auto;
   width:100%;
@@ -311,3 +335,72 @@
 :is([data-workspace-kind=annotation],[data-workspace-kind=capture]) [data-workspace-close] { margin-inline-start:auto; }
 :is([data-workspace-kind=annotation],[data-workspace-kind=capture]) .desktop-workspace-content { padding:0; height:auto; max-height:calc(100dvh - 88px); }
 .desktop-workspace-content .capture-workspace { border:0; border-radius:0; }
+
+/* A note stays visible beside its reading and writing tools. */
+.desktop-workspace-dialog:is([data-note-info],[data-note-followup],[data-quick-reminder]) .desktop-workspace-content {
+ padding:0; height:calc(100% - 48px); overflow:auto; overscroll-behavior:contain;
+}
+.desktop-workspace-dialog[data-note-followup] .desktop-workspace-heading strong { display:block; order:1; font-size:14px }
+.desktop-workspace-dialog[data-note-followup] [data-workspace-close] { margin:0 }
+.desktop-workspace-dialog[data-note-followup] .capture-workspace { width:100%; padding:18px; box-sizing:border-box; border:none; box-shadow:none }
+.desktop-workspace-dialog[data-note-followup] .capture-workspace-actions { flex-wrap:wrap }
+.desktop-workspace-dialog[data-note-followup] summary { font-size:12px; margin-bottom:12px; color:#59655d; cursor:pointer }
+.desktop-workspace-dialog[data-note-followup] .capture-workspace-tools { flex-wrap:wrap }
+.followup-original, .related-notes-reader blockquote, [data-quick-reminder] blockquote {
+ margin:0 0 16px; padding:10px 14px; color:#383e3a; font:14px/1.6 system-ui; white-space:pre-wrap; overflow-wrap:anywhere;
+ background:#f4f6f4; border-radius:10px; max-height:9em; overflow:auto;
+}
+.related-notes-reader .related-followup { width:auto; margin:0 0 20px; padding:6px 10px; color:#316042; font-size:13px; border-color:#dbe5de }
+.related-notes-reader .related-note-preview { font:15px/1.55 system-ui; overflow-wrap:anywhere }
+.related-notes-reader .related-note-matches { font-size:12px; color:#58705f }
+dialog.desktop-workspace-dialog[data-quick-reminder] {
+ width:min(370px,calc(100vw - 24px)); height:fit-content; max-height:calc(100dvh - 32px);
+ border-radius:18px; border:1px solid #0002; box-shadow:0 20px 64px #0002; margin:auto; background:white;
+}
+dialog[data-quick-reminder]::backdrop { background:#14251b24 }
+dialog[data-quick-reminder] .desktop-workspace-heading { min-height:44px; padding:6px 16px; font-size:15px }
+dialog[data-quick-reminder] .desktop-workspace-content { max-height:calc(100dvh - 96px) }
+.desktop-workspace-dialog[data-quick-reminder] .desktop-workspace-content { height:auto }
+.desktop-workspace-dialog[data-quick-reminder] [data-workspace-close] { margin-left:auto }
+.desktop-workspace-dialog[data-note-followup] .capture-workspace-actions .capture-workspace-save { margin-left:auto; min-width:54px; padding:6px 10px; font-size:14px }
+.desktop-workspace-dialog[data-note-info] .desktop-workspace-heading {
+  padding:0 14px 0 20px; min-height:48px; justify-content:space-between; border-color:#80808026;
+}
+.desktop-workspace-dialog[data-note-info] [data-workspace-title] { display:block; font:600 14px system-ui }
+.desktop-workspace-dialog[data-note-info] .desktop-workspace-heading [data-workspace-close] {
+  justify-content:center; width:28px; min-height:28px; padding:0; border-radius:50%; color:#626663; background:#80808012;
+}
+.desktop-workspace-dialog[data-note-info] .desktop-workspace-heading [data-workspace-close]:hover { background:#80808024 }
+.desktop-workspace-dialog[data-note-info] [data-workspace-title]:focus { outline:none }
+
+/* A discussion opens the selected Agent directly. Keep its directory optional. */
+.card-discussion-pane [data-agent-inspector] .agent-workspace:has(.aw-discussion-directory) {
+  display:block; padding:0;
+  & .aw-discussion-directory { border-bottom:1px solid var(--agent-line); }
+  & .aw-discussion-directory > summary {
+    display:flex; align-items:center; gap:6px; cursor:pointer; list-style:none;
+    padding:9px 16px; font-size:13px; color:var(--mac-accent-ink,#375a4b);
+  }
+  & .aw-discussion-directory > summary::-webkit-details-marker { display:none; }
+  & .aw-discussion-directory:not([open]) > summary svg { transform:rotate(-90deg); }
+  & .aw-sidebar { display:block; padding:6px 14px; border:0; }
+  & .aw-sidebar :is(h2,.aw-compact-agent) { display:none; }
+  & .aw-roster { display:flex; }
+  & .aw-settings-title { flex:1; }
+  & .aw-settings-title h1 { display:block; font-size:16px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  & .aw-settings-title p { overflow-wrap:anywhere; }
+  & .aw-settings-header { padding-top:14px; gap:6px; }
+  & .aw-section-nav { margin:0; gap:4px 12px; }
+  & .aw-section-nav button[aria-pressed=true] { background:transparent; }
+  & .aw-roster button[aria-pressed=true] { background:var(--mac-accent-wash,#e9eee7); }
+  & .aw-settings-scroll { overflow:visible; }
+}
+
+/* Mac sidebar pages can open before the Agent inspector loads. */
+.desktop-workspace-page { flex:1; min-height:0; overflow:hidden; }
+.desktop-workspace-dialog:is(.mac-agent-page,.mac-plugins-page) {
+ position:relative; inset:auto; width:100%; height:100%; margin:0; border:0; border-radius:0;
+ background:var(--mac-canvas,#f5f5f7); box-shadow:none;
+}
+:is(.mac-agent-page,.mac-plugins-page) > .desktop-workspace-heading { display:none; }
+:is(.mac-agent-page,.mac-plugins-page) > .desktop-workspace-content { height:100%; padding:0; overflow:hidden; }

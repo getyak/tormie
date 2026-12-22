@@ -2,13 +2,13 @@ import { randomUUID } from 'node:crypto';
 import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-const {committedReply, mergeMessageReceipt, resolveRows, runEventDecoder} = await import(
+const {cardHead, committedReply, mergeMessageReceipt, resolveRows, runEventDecoder} = await import(
   existsSync(new URL('./web/conversation-timeline.mjs',import.meta.url))
     ? './web/conversation-timeline.mjs' : '../web/conversation-timeline.mjs');
 
 export {runEventDecoder};
 const maximumPage = 256 * 1024;
-const maximumPages = 8;
+const maximumCacheBytes = (maximumPage + 1024) * 8;
 const uuid = /^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i;
 const states = new WeakMap();
 const file = store => join(store.directory, 'recent-conversations.json');
@@ -18,6 +18,11 @@ function cacheKey(path) {
   if (typeof path !== 'string' || !path.startsWith('/') || path.startsWith('//')) return null;
   if (path === '/conversation' || /^\/agents\/(?:tormie|[a-f\d-]{36})\/conversation$/i.test(path)) return path;
   const url = new URL(path, 'http://mac.invalid');
+  if(url.pathname==='/conversations/card-context' && uuid.test(url.searchParams.get('record_id')||'') &&
+      !url.searchParams.has('space_version')){
+    url.searchParams.sort();
+    return 'card:'+url.searchParams;
+  }
   const id = url.searchParams.get('conversation_id');
   url.searchParams.delete('timeline');
   return url.pathname === '/messages' && url.searchParams.size === 2 && url.searchParams.get('limit') === '50' && uuid.test(id || '')
@@ -30,7 +35,7 @@ function stateFor(store) {
   const state = {owner, pages:{}, reads:new Map(), access:0};
   try {
     const bytes = readFileSync(file(store));
-    if (bytes.length <= (maximumPage + 1024) * maximumPages) {
+    if (bytes.length <= maximumCacheBytes) {
       const envelope = JSON.parse(bytes);
       if (envelope.owner === owner && envelope.pages) state.pages = envelope.pages;
     }
@@ -53,9 +58,17 @@ function put(store, key, data) {
   const pages = {...state.pages, [key]:{data,at:Date.now()}};
   // Browsing secondary conversations must never evict Main or its latest page.
   const pinned = new Set(['/conversation','messages:' + pages['/conversation']?.data?.conversation?.id]);
+  // A card routing entry is much smaller than a history page. Keep the
+  // existing file budget without evicting a full chat for a small pointer.
+  let remaining = maximumCacheBytes - Buffer.byteLength(JSON.stringify({owner:state.owner,pages:{}}));
   state.pages = Object.fromEntries(Object.entries(pages)
     .sort(([a,x],[b,y]) => Number(pinned.has(b))-Number(pinned.has(a)) || y.at-x.at)
-    .slice(0, maximumPages));
+    .filter(([name,entry]) => {
+      const bytes = Buffer.byteLength(JSON.stringify({[name]:entry}));
+      if (bytes > remaining) return false;
+      remaining -= bytes;
+      return true;
+    }));
   persist(store,state);
 }
 export function readCachedChat(store, path) {
@@ -63,6 +76,12 @@ export function readCachedChat(store, path) {
   if (!key || !store?.directory || !store.data.owner) return null;
   const {pages} = stateFor(store);
   const data = pages[key]?.data;
+  if(key.startsWith('card:')){
+    const head=cardHead(path,data,store.data.owner.id);
+    if(!head)return null;
+    const latest=head.conversation && pages['messages:'+head.conversation.id]?.data;
+    return {...head,latest,previousAI:pages['/conversation']?.data?.previousAI ?? pages.privacy?.data?.previousAI};
+  }
   if (key !== '/conversation') return data || null;
   if (!uuid.test(data?.conversation?.id || '')) return null;
   const latest = pages['messages:'+data.conversation.id]?.data;
@@ -100,6 +119,13 @@ export function beginChatRead(store, path) {
         delete state.pages['/conversation'];
         state.reads.clear();
       } else {
+        if(page.startsWith('card:')){
+          const thread=state.pages[page]?.data?.conversation?.id;
+          if(thread && 'messages:'+thread!==main){
+            delete state.pages['messages:'+thread];
+            state.reads.delete('messages:'+thread);
+          }
+        }
         delete state.pages[page];
         state.reads.delete(page);
       }
@@ -112,6 +138,12 @@ export function rememberChatRead(store, path, result) {
   const key = cacheKey(path);
   if (!key || !store?.directory || !store.data.owner) return;
   const state = stateFor(store);
+  if(key.startsWith('card:')){
+    const head=cardHead(path,result,store.data.owner.id);
+    if(head && (!head.conversation || uuid.test(head.conversation.id)))put(store,key,head);
+    else if(state.pages[key]){delete state.pages[key];persist(store,state);}
+    return;
+  }
   if (key.startsWith('messages:')) {
     const id = key.slice('messages:'.length);
     if (!Array.isArray(result?.messages) || result.conversation_id && result.conversation_id !== id) return;
@@ -146,7 +178,10 @@ export function rememberChatRead(store, path, result) {
 export function rememberChatContext(store, path, result) {
   if (!store?.directory || !store.data.owner) return;
   const main = stateFor(store).pages['/conversation']?.data;
-  if (!main?.conversation) return;
+  if (!main?.conversation) {
+    if(path==='privacy' && result?.user_id===store.data.owner.id)put(store,'privacy',{previousAI:result.ai_processing===true});
+    return;
+  }
   if (path === 'privacy' && result?.user_id === store.data.owner.id) {
     // A hint for staging text offline only. Delivery checks live consent again.
     put(store,'/conversation',{...main,previousAI:result.ai_processing === true});

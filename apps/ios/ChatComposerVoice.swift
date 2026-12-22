@@ -70,12 +70,12 @@ import Observation
       guard capture.selectedID == draft.id, let original = capture.savedURL else {
         interrupt(); notice = retainedNotice; return
       }
-      let admission = await FinishedVoiceRecording.inspect(original)
+      let admission = await FinishedVoiceRecording.inspect(original, language: capture.dictationLanguage)
       guard handoff === token, !Task.isCancelled, store.identity == draft.identity else { return }
       let result: ChatVoiceFinishResult
       switch admission {
       case let .ready(duration, text):
-        let transcript = (final ?? text).map { ChatTranscript(text: $0, provider: final == nil ? FinishedVoiceRecording.transcriptProvider : "doubao") }
+        let transcript = ChatTranscript.heldVoice(final: final, local: text, transcribe: transcribe)
         result = await store.finishChatVoice(token, original: original, draft: draft,
           duration: duration, transcribe: transcribe && transcript == nil, transcript: transcript)
       case .noWords:
@@ -125,7 +125,7 @@ import Observation
             let data = try await Task.detached { try Data(contentsOf: url) }.value
             guard !Task.isCancelled, card.visible, store.currentDiscussion(card), store.canTranscribeVoice else { return }
             let response = try await client.transcribe(data: data, filename: url.lastPathComponent)
-            if response.transcript.derived { words = response.transcript.text }
+            if response.transcript.derived, response.transcript.provider == "doubao" { words = response.transcript.text }
           } catch { words = nil }
         }
         guard !Task.isCancelled, card.visible, store.currentDiscussion(card), capture.selectedID == id else { return }

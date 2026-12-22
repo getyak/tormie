@@ -1,7 +1,7 @@
 // Presentation is a private output channel. It cannot dispatch a data tool.
 import {defineCatalog,defineSchema,validateSpec} from '@json-render/core';
 import {z} from 'zod';
-import {inspectedNoteReads,projectCitationSources} from './citation-sources.mjs';
+import {inspectedPassages,projectCitationSources} from './citation-sources.mjs';
 
 const key = z.string().regex(/^[a-zA-Z][a-zA-Z0-9]{0,47}$/).refine(s=>!Object.hasOwn(Object.prototype,s));
 const label = z.string().trim().min(1).max(240);
@@ -65,8 +65,8 @@ const identity=s=>[s.record_id.toLowerCase(),s.version,s.coordinate||'original_t
 function inspected(input) {
   const rows=[...(input.sources||[]),...(input.scoped_analysis?.inspected||[])];
   for(const r of input.tool_state?.requests||[]){
-    if(['tormie_cards','tormie-cards'].includes(r.connection_id)&&r.status==='complete'&&r.tool==='tormie_notes_read')
-      for(const {ref} of inspectedNoteReads(r.result))rows.push(ref);
+    if(['tormie_cards','tormie-cards'].includes(r.connection_id)&&r.status==='complete'&&!r.evidence_withheld)
+      for(const {ref} of inspectedPassages(r.tool,r.result))rows.push(ref);
   }
   const unique=new Map(rows.filter(s=>s?.record_id&&s.version).map(s=>[identity(s),s]));
   return Object.fromEntries([...unique.keys()].map((k,i)=>['s'+(i+1),k]));

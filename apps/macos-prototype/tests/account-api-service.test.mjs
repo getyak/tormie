@@ -71,6 +71,13 @@ test('native adapter round-trips real service originals, metadata, versions, exa
  const audio=Buffer.from([0x1a,0x45,0xdf,0xa3,0,255]);let retained;
  await assert.rejects(request('/voice/transcribe','POST',audio,{'content-type':'audio/webm;codecs=opus','x-filename':'synthetic.webm'}),error=>{retained=error.asset;assert.equal(retained.mime_type,'audio/webm');assert.equal(retained.user_id,account.session.user.id);assert.equal(retained.path,undefined);return true;});
  assert.deepEqual((await request('/assets/'+retained.id)).bytes,audio);
+ const note={text:'Synthetic imported note\n',kind:'text',captured_at:'2025-02-01T08:00:00Z',
+   meta:{source:'markdown',source_id:createHash('sha256').update('synthetic').digest('hex'),original_filename:'idea.md'}};
+ const batch=await request('/records/import','POST',{records:[note]});
+ assert.equal(batch.imported,1);
+ assert.equal(batch.first_imported_id,batch.record_ids[0]);
+ assert.equal((await request('/records/'+batch.first_imported_id)).record.text,note.text);
+ assert.equal((await request('/records/import','POST',{records:[note]})).duplicates,1);
  assert.equal(app.store.db.prepare('SELECT count(*) AS n FROM runs').get().n,0);assert.ok(Date.parse(saved.expiresAt)>Date.now()+399*86400000);
 });
 

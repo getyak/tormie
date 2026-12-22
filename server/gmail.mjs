@@ -1,3 +1,4 @@
+import { recoverRead } from '../packages/capabilities/connection-recovery.mjs';
 import { createHash } from 'node:crypto';
 import { canonicalJSON } from './connection-catalog.mjs';
 import { fail } from './store.mjs';
@@ -5,6 +6,13 @@ import { fail } from './store.mjs';
 const OAUTH = 'https://oauth2.googleapis.com/token';
 const GMAIL = 'https://gmail.googleapis.com/gmail/v1/users/me';
 const SCOPES = ['gmail.readonly', 'gmail.compose', 'gmail.send'].map(value => 'https://www.googleapis.com/auth/' + value);
+// Each connection requests only its own scopes, even when clients share an OAuth project.
+const WORKSPACE_SCOPES = new Map([
+  ['gmail', SCOPES],
+  ['google-calendar', ['calendar.events.owned', 'userinfo.email'].map(scope => 'https://www.googleapis.com/auth/' + scope)],
+  ['google-drive', ['drive.readonly', 'userinfo.email'].map(scope => 'https://www.googleapis.com/auth/' + scope)]
+]);
+const USERINFO = 'https://www.googleapis.com/oauth2/v2/userinfo';
 const MAX_RESPONSE = 1024 * 1024;
 const invalid = () => fail(400, 'invalid_gmail_arguments', 'Provide valid, bounded Gmail tool arguments. Attachments are unsupported.');
 const object = value => value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -43,24 +51,24 @@ function redirectURI(origin) {
   return url.origin + '/api/v1/connections/oauth/callback';
 }
 function pkce(verifier) { if (typeof verifier !== 'string' || !/^[A-Za-z0-9._~-]{43,128}$/.test(verifier)) invalid(); }
-export function gmailAuthorization({ config, origin, state, verifier }) {
+export function gmailAuthorization({ config, origin, state, verifier, preset = 'gmail' }) {
   const client = configuration(config); pkce(verifier);
   if (typeof state !== 'string' || !/^[A-Za-z0-9_-]{43,128}$/.test(state)) invalid();
   const url = new URL('https://accounts.google.com/o/oauth2/v2/auth');
-  url.search = new URLSearchParams({ client_id: client.client_id, redirect_uri: redirectURI(origin), response_type: 'code', scope: SCOPES.join(' '), state, code_challenge: createHash('sha256').update(verifier).digest('base64url'), code_challenge_method: 'S256', access_type: 'offline', prompt: 'select_account consent' }).toString();
+  url.search = new URLSearchParams({ client_id: client.client_id, redirect_uri: redirectURI(origin), response_type: 'code', scope: WORKSPACE_SCOPES.get(preset).join(' '), state, code_challenge: createHash('sha256').update(verifier).digest('base64url'), code_challenge_method: 'S256', access_type: 'offline', prompt: 'select_account consent' }).toString();
   return url.href;
 }
-function scopesValid(scope) { return typeof scope === 'string' && scope.length <= 8192 && SCOPES.every(item => scope.split(/\s+/).includes(item)); }
-function tokensFrom(data, previous) {
+function scopesValid(scope, preset = 'gmail') { return typeof scope === 'string' && scope.length <= 8192 && WORKSPACE_SCOPES.get(preset).every(item => scope.split(/\s+/).includes(item)); }
+function tokensFrom(data, previous, preset) {
   // OAuth permits refresh to omit an unchanged scope (§5.1 / §6). Only the
   // already validated prior grant can supply it; explicit reductions fail.
   const scope = data?.scope === undefined ? previous?.scope : data.scope;
-  if (!object(data) || !token(data.access_token) || !token(data.refresh_token ?? previous?.refresh_token) || !Number.isFinite(data.expires_in) || data.expires_in < 60 || data.expires_in > 86400 || !scopesValid(scope) || (data.token_type !== undefined && String(data.token_type).toLowerCase() !== 'bearer')) fail(401, 'gmail_authorization_incomplete', 'Gmail did not grant complete offline mail access. Reconnect and approve all requested permissions.');
+  if (!object(data) || !token(data.access_token) || !token(data.refresh_token ?? previous?.refresh_token) || !Number.isFinite(data.expires_in) || data.expires_in < 60 || data.expires_in > 86400 || !scopesValid(scope, preset) || (data.token_type !== undefined && String(data.token_type).toLowerCase() !== 'bearer')) fail(401, 'gmail_authorization_incomplete', 'Google did not grant the requested offline access. Reconnect and approve all requested permissions.');
   return { access_token: data.access_token, refresh_token: data.refresh_token ?? previous.refresh_token, expires_at: new Date(Date.now() + data.expires_in * 1000).toISOString(), scope };
 }
 async function guard(options) { options.signal?.throwIfAborted(); await options.check?.(); options.signal?.throwIfAborted(); }
 async function responseJSON(response) {
-  if (!response || response.status < 200 || response.status >= 300 || response.redirected) fail(502, 'gmail_provider_failed', 'Gmail could not complete this request. Reconnect if access was revoked.');
+  if (!response || response.status < 200 || response.status >= 300 || response.redirected) fail(502, 'gmail_provider_failed', 'Google could not complete this request. Reconnect if access was revoked.');
   const size = response.headers.get('content-length');
   if (size && (!/^\d+$/.test(size) || Number(size) > MAX_RESPONSE)) { await response.body?.cancel().catch(() => {}); fail(502, 'gmail_response_too_large', 'The Gmail response exceeds the mail connection limit.'); }
   const reader = response.body?.getReader();
@@ -77,51 +85,119 @@ async function responseJSON(response) {
   try { const result = JSON.parse(Buffer.concat(chunks).toString('utf8')); if (!object(result)) throw new Error(); return result; }
   catch { fail(502, 'gmail_invalid_response', 'Gmail returned an invalid response.'); }
 }
+// A provider may use 403 for rate limits as well as permission errors.
+// Inspect only small, bounded Google errors. Never log provider bodies.
+async function googleLimited(response) {
+  if (response.status === 429) return true;
+  if (response.status !== 403 || !response.body) return false;
+  const reader = response.clone().body.getReader();
+  const chunks = [];
+  let size = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if ((size += value.byteLength) > 16384) return false;
+      chunks.push(value);
+    }
+    const errors = JSON.parse(Buffer.concat(chunks).toString()).error?.errors;
+    return Array.isArray(errors) && errors.some(e => ['rateLimitExceeded','userRateLimitExceeded'].includes(e?.reason));
+  } catch { return false; }
+  finally { void reader.cancel().catch(()=>{}); }
+}
+
+// Only fixed first-party endpoints use this adapter. Refresh once on a
+// rejected GET. Token exchanges, mail sends and event writes never replay.
+export async function googleFetch(url, init, options) {
+  const signal=AbortSignal.any([AbortSignal.timeout(15000), ...(options.signal?[options.signal]:[])]);
+  const headers={...init.headers};
+  const send=()=>(options.fetchImpl??fetch)(url,{...init,headers,redirect:'error',signal});
+  if(init.method && init.method!=='GET')return send();
+  const deadline=Date.now()+15000;
+  const read=()=>recoverRead(send,{signal,deadline,isLimited:googleLimited,check:()=>guard(options),onDelay:options.onDelay})
+    .catch(error=>{
+      if(error.code==='provider_rate_limited')fail(429,'google_rate_limited','Google is limiting requests. Try again later.');
+      throw error;
+    });
+  let response=await read();
+  if(response.status===401 && options.credentials?.tokens?.refresh_token && options.persist){
+    await response.body?.cancel();
+    const access=await googleAccess({...options,signal},true);
+    headers.Authorization='Bearer '+access;
+    response=await read();
+  }
+  if(response.status===401){
+    await response.body?.cancel();
+    await guard(options);options.reauthorize?.();
+    fail(401,'google_authorization_required','Reconnect this Google account to continue.');
+  }
+  return response;
+}
 async function request(url, init, options, sideEffect = false) {
   // URLs are constructed only from fixed Google origins; no caller URLs or
-  // provider redirects are followed. No request, including 401, is retried.
-  if (url !== OAUTH && !url.startsWith(GMAIL + '/')) throw new Error('Invalid Gmail endpoint');
+  // provider redirects are followed. Only GET requests can be repeated.
+  if (url !== OAUTH && url !== USERINFO && !url.startsWith(GMAIL + '/')) throw new Error('Invalid Gmail endpoint');
   await guard(options);
   let result,confirmed=false;
   try {
-    const signal = AbortSignal.any([AbortSignal.timeout(15000), ...(options.signal ? [options.signal] : [])]);
-    result = await responseJSON(await (options.fetchImpl ?? fetch)(url, { ...init, redirect: 'error', signal }));
+    const response = await googleFetch(url, init, options);
+    if(url===OAUTH && response.status===400 && init.body.get('grant_type')==='refresh_token'){
+      // Keep error payloads bounded and private just like successful replies.
+      const details=await responseJSON(new Response(response.body,{headers:response.headers}));
+      if(details.error==='invalid_grant'){
+        await guard(options);options.reauthorize?.();
+        fail(401,'google_authorization_required','Reconnect this Google account to continue.');
+      }
+      fail(502,'gmail_provider_failed','Google could not renew access.');
+    }
+    result = await responseJSON(response);
     if(sideEffect&&options.onConfirmedResponse){options.onConfirmedResponse(result);confirmed=true;}
     // A revoked lease after a mail POST cannot establish that Gmail had no
     // effect. Keep this post-dispatch guard inside the uncertainty boundary.
     if (sideEffect) await guard(options);
   } catch (error) {
-    if(confirmed)throw error;
+    if(confirmed||['google_authorization_required','google_rate_limited'].includes(error.code)||options.signal?.aborted&&!sideEffect)throw error;
     if (sideEffect) fail(502, 'gmail_call_uncertain', 'This mail action may have reached Gmail. Inspect Gmail before approving another action.');
-    fail(502, 'gmail_provider_failed', 'Gmail could not complete this request. Reconnect if access was revoked.');
+    fail(502, 'gmail_provider_failed', 'Google could not complete this request. Reconnect if access was revoked.');
   }
   if (!sideEffect) await guard(options);
   return result;
 }
-async function access(options) {
+export async function googleAccess(options, force=false) {
   configuration(options.config); await guard(options);
   const credentials = options.credentials;
-  if (!object(credentials) || !object(credentials.tokens) || !token(credentials.tokens.access_token) || !scopesValid(credentials.tokens.scope)) fail(401, 'gmail_authorization_required', 'Reconnect Gmail to grant complete mail access.');
-  if (!Number.isFinite(Date.parse(credentials.tokens.expires_at)) || Date.parse(credentials.tokens.expires_at) <= Date.now() + 60000) {
+  if (!object(credentials) || !object(credentials.tokens) || !token(credentials.tokens.access_token) || !scopesValid(credentials.tokens.scope, options.preset)) fail(401, 'gmail_authorization_required', 'Reconnect this Google service to grant access.');
+  if (force || !Number.isFinite(Date.parse(credentials.tokens.expires_at)) || Date.parse(credentials.tokens.expires_at) <= Date.now() + 60000) {
     if (!token(credentials.tokens.refresh_token) || typeof options.persist !== 'function') fail(401, 'gmail_authorization_required', 'Reconnect Gmail for offline mail access.');
-    const client = configuration(options.config);
-    const data = await request(OAUTH, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ client_id: client.client_id, client_secret: client.client_secret, grant_type: 'refresh_token', refresh_token: credentials.tokens.refresh_token }) }, options);
-    const next = { ...credentials, tokens: tokensFrom(data, credentials.tokens) };
-    await guard(options); await options.persist(next); await guard(options);
-    credentials.tokens = next.tokens;
+    const renew=async()=>{
+      const client = configuration(options.config);
+      const data = await request(OAUTH, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ client_id: client.client_id, client_secret: client.client_secret, grant_type: 'refresh_token', refresh_token: credentials.tokens.refresh_token }) }, options);
+      const next = { ...credentials, tokens: tokensFrom(data, credentials.tokens, options.preset) };
+      await guard(options); await options.persist(next); await guard(options);
+      return next.tokens;
+    };
+    const tokens=options.refreshOnce?await options.refreshOnce(credentials.tokens,renew):await renew();
+    await guard(options);
+    credentials.tokens=tokens;
   }
   return credentials.tokens.access_token;
 }
-export async function gmailExchange({ config, origin, code, verifier, fetchImpl, signal, check }) {
+export async function gmailExchange({ config, origin, code, verifier, fetchImpl, signal, check, preset = 'gmail' }) {
   const client = configuration(config); pkce(verifier); if (!token(code)) invalid();
-  const options = { config, fetchImpl, signal, check };
+  const options = { config, fetchImpl, signal, check, preset };
   const data = await request(OAUTH, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ client_id: client.client_id, client_secret: client.client_secret, code, code_verifier: verifier, redirect_uri: redirectURI(origin), grant_type: 'authorization_code' }) }, options);
-  const credentials = { tokens: tokensFrom(data) };
+  const credentials = { tokens: tokensFrom(data, undefined, preset) };
+  if (preset !== 'gmail') {
+    const headers = { Authorization: 'Bearer ' + credentials.tokens.access_token };
+    const profile = await request(USERINFO, { headers }, options);
+    if (!email(profile.email) || !profile.verified_email) fail(401, 'google_account_mismatch', 'Verify the connected Google account.');
+    return { ...credentials, account: { email: profile.email } };
+  }
   const account = await gmailProfile({ ...options, credentials });
   return { tokens: credentials.tokens, account };
 }
 export async function gmailProfile(options) {
-  const authorization = await access(options);
+  const authorization = await googleAccess(options);
   const data = await request(GMAIL + '/profile', { headers: { Authorization: 'Bearer ' + authorization } }, options);
   if (!email(data.emailAddress) || (options.credentials.account?.email && options.credentials.account.email.toLowerCase() !== data.emailAddress.toLowerCase())) fail(401, 'gmail_account_mismatch', 'The Gmail account could not be verified. Disconnect and reconnect the intended account.');
   return { email: data.emailAddress };
@@ -218,7 +294,7 @@ export async function gmailCall(options) {
   else fail(400, 'unknown_gmail_tool', 'Choose a supported Gmail tool.');
   // Validate and construct the complete MIME before any network request.
   const raw = review ? mime(review, options.credentials?.account?.email) : null;
-  const authorization = await access(options);
+  const authorization = await googleAccess(options);
   const headers = { Authorization: 'Bearer ' + authorization };
   if (query) {
     const data = await request(GMAIL + '/messages?' + query, { headers }, options);

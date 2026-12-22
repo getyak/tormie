@@ -4,7 +4,7 @@ import {fail} from './store.mjs';
 import {CARD_CONNECTION_ID} from './card-tool-routes.mjs';
 import {LIBRARY_CONNECTION_ID} from '../packages/knowledge/library-tools.mjs';
 import {sameNoteEditTarget} from './note-edit-proposal.mjs';
-import {inspectedNoteReads,projectCitationSources} from './citation-sources.mjs';
+import {inspectedPassages,inlineNoteSearch,projectCitationSources} from './citation-sources.mjs';
 import {scopedCitedSources} from './scoped-notes-analysis.mjs';
 import {confirmedEmptyNotes,emptyNotesReply} from './note-search-outcome.mjs';
 import {WEB_CONNECTION_ID} from './web-search.mjs';
@@ -85,13 +85,14 @@ export function prepareGroundedReply({store,user,input,text,cardTools,connection
    if(!ambiguity&&request.result?.ambiguous?.length)ambiguity={match:request.result.ambiguous[0],question:request.arguments.question};
    continue;
   }
-  if(request.connection_id!==CARD_CONNECTION_ID||request.status!=='complete'||!reading.has(request.tool))continue;
+  if(request.connection_id!==CARD_CONNECTION_ID||request.status!=='complete'||request.evidence_withheld||!reading.has(request.tool))continue;
   if(!cardTools)fail(403,'card_tools_unavailable','The note evidence cannot be verified.');
   cardTools.validateEvidence(user,input.agent_id||'tormie',input.card_tool_grant,{arguments:request.arguments,result:request.result});
   retrieved=true;
-  if(request.tool.startsWith('tormie_notes_word_') || input.note_research && candidates.has(request.tool))continue;
-  const current=request.tool==='tormie_notes_read'
-   ? inspectedNoteReads(request.result).map(({ref,...passage})=>({...ref,...passage})) : quotedRefs(request.result);
+  const inline=inlineNoteSearch(request.tool);
+  if(request.tool.startsWith('tormie_notes_word_') || input.note_research && candidates.has(request.tool) && !inline)continue;
+  const current=request.tool==='tormie_notes_read'||inline
+   ? inspectedPassages(request.tool,request.result).map(({ref,...passage})=>({...ref,...passage})) : quotedRefs(request.result);
   refs.push(...current);currentSources+=current.length;
  }
  const chosenEditSource = input.note_edit_target_admitted === true
@@ -142,7 +143,7 @@ export function prepareGroundedReply({store,user,input,text,cardTools,connection
  }
  // Prioritize prose, then visible passages, inside the existing source window.
  const shown=new Set(Object.values(input.answer_view?.refs??{}));
- const priority=ref=>isLinked(ref)?2:shown.has(key(ref))?1:0;
+ const priority=ref=>sameNoteEditTarget(input.note_edit_target,ref)?3:isLinked(ref)?2:shown.has(key(ref))?1:0;
  validated.sort((a,b)=>priority(b)-priority(a));
  let quoteBudget=12000,truncatedQuotes=0;
  const sources=validated.slice(0,20).map(({range_codepoints:range,...ref})=>{

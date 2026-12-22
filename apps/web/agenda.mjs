@@ -32,6 +32,10 @@ export function calendarFile({title,start,end},uid=crypto.randomUUID()){
 export async function openAgenda({request,getIdentity,openCalendar,record}){
  const owner=workspaceIdentity(getIdentity()),stamp=identityKey(owner);
  const {t}=presentation(owner);
+ // Schedule can be the first panel opened after launch.
+ const {loadWorkspaceStyles}=await import('./desktop-workspace.mjs');
+ await loadWorkspaceStyles(['account-settings.css']);
+ if(stamp!==identityKey(workspaceIdentity(getIdentity())))return;
  const dialog=document.createElement('dialog');
  dialog.className='tm-agenda';dialog.setAttribute('aria-label',t('agenda.title'));
  const current=()=>dialog.isConnected&&stamp===identityKey(workspaceIdentity(getIdentity()));
@@ -70,6 +74,10 @@ export async function openAgenda({request,getIdentity,openCalendar,record}){
    const from=Date.parse(field('start').value),to=Date.parse(field('end').value);
    if(Number.isFinite(from)&&Number.isFinite(to)){field('end').value=local(new Date(from+to-lastStart));lastStart=from;}
   };
+  if(!plan.enrolled){
+   field('event').closest('label').hidden=true;
+   dialog.querySelector('h2').textContent=t('agenda.event');
+  }
   field('event').checked=!!suggestion||!plan.enrolled;
   field('event').onchange=()=>field('fields').hidden=!field('event').checked;
   field('event').onchange();

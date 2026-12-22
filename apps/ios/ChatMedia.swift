@@ -6,6 +6,17 @@ struct ChatTranscript: Codable, Equatable, Sendable {
   let text: String
   let provider: String
 }
+extension ChatTranscript {
+  // Local words admit short audio, but must not bypass requested bilingual
+  // transcription. A completed Doubao stream already covers the original.
+  static func heldVoice(final: String?, local: String?, transcribe: Bool) -> ChatTranscript? {
+    if let final, !final.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+      return ChatTranscript(text: final, provider: "doubao")
+    }
+    guard !transcribe, let local else { return nil }
+    return ChatTranscript(text: local, provider: "apple-on-device")
+  }
+}
 struct ChatMediaDraft: Codable, Identifiable, Equatable, Sendable {
   var id = UUID()
   let owner: WorkspaceIdentity

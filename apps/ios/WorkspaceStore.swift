@@ -75,7 +75,12 @@ private struct SavedVoiceTextKey: Hashable {
   var requestedPersonalReplies = false
   var requestedConnectionSetup = false
   var processingPrivacy: ProcessingPrivacy? {
-    didSet { rememberVoiceTranscriptionAvailability(); onVoiceProcessingPermissionChange?() }
+    didSet {
+      rememberVoiceTranscriptionAvailability(); onVoiceProcessingPermissionChange?()
+      if let processingPrivacy, processingPrivacy.userId == state?.identity.userID {
+        state?.lastVerifiedCardAI = processingPrivacy.aiProcessing
+      }
+    }
   }
   var aiProcessingAllowed: Bool { processingPrivacy?.userId == session?.user.id && processingPrivacy?.aiProcessing == true }
   var voiceProcessingAllowed: Bool { processingPrivacy?.userId == session?.user.id && processingPrivacy?.voiceTranscription == true }
@@ -106,38 +111,82 @@ private struct SavedVoiceTextKey: Hashable {
   private var recordFeedbackQueue: [String: QueuedRecordFeedback] = [:]
   private var recordFeedbackWork: [String: RecordFeedbackWork] = [:]
   private var cardSessions: [String: CardDiscussion] = [:]
-  // Reopen the most recently viewed or completed card immediately while
-  // revalidating its binding. Drafts and pending deliveries live separately.
-  @ObservationIgnored private var recentCardSession: CardDiscussion?
+  @ObservationIgnored private var cardDraftTask: Task<Void, Never>?
   func cardSession(_ context: RecordReplyContext) -> CardDiscussion? {
     guard isCurrentRecordReplyContext(context), !recordTrashTombstones.contains(context.record.id) else { return nil }
-    let id = context.record.id
-    if let session = cardSessions[id], session.context.sessionID == context.sessionID,
-       session.context.record.version == context.record.version { return session }
-    let session: CardDiscussion
-    if let recent = recentCardSession, recent.context.id == context.id,
-      recent.context.record.version == context.record.version {
-      session = recent
-      recentCardSession = nil
-    } else {
-      session = CardDiscussion(context)
-      session.draft = cardSessions[id]?.draft ?? ""
-    }
-    cardSessions[id] = session
+    let key = CachedCardSession.key(context.record)
+    if let session = cardSessions[key], session.context.sessionID == context.sessionID { return session }
+    let session = CardDiscussion(context, store: self, saved: state?.cardDiscussions?[key])
+    cardSessions[key] = session
     return session
   }
   func releaseDiscussion(_ session: CardDiscussion) {
-    let id = session.context.record.id
-    guard cardSessions[id] === session, !session.visible, !session.busy, session.draft.isEmpty,
-      session.problem == nil, !session.unconfirmed else { return }
-    if let thread = session.binding?.conversation {
-      setDiscussionRuns([], thread: thread.id, context: session.context)
-    }
-    recentCardSession = session
-    cardSessions[id] = nil
+    guard currentDiscussion(session), !session.visible, !session.busy else { return }
+    if let thread = session.binding?.conversation { setDiscussionRuns([], thread: thread.id, context: session.context) }
+    if !session.unconfirmed && session.draft.isEmpty { cardSessions[session.key] = nil }
   }
   func currentDiscussion(_ session: CardDiscussion) -> Bool {
-    isCurrentRecordReplyContext(session.context) && cardSessions[session.context.record.id] === session
+    isCurrentRecordReplyContext(session.context) && cardSessions[session.key] === session
+  }
+  fileprivate func saveCardDraft(_ card: CardDiscussion) {
+    guard currentDiscussion(card) else { return }
+    if state?.cardDiscussions == nil { state?.cardDiscussions = [:] }
+    state?.cardDiscussions?[card.key, default: CachedCardSession(recordID: card.context.record.id)].draft = card.draft
+    // All outstanding drafts are in state already. One commit covers rapid
+    // switches between notes, and pause/logout checkpoint the same snapshot.
+    cardDraftTask?.cancel()
+    let stamp = generation
+    cardDraftTask = Task { [weak self] in
+      do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
+      guard let self, stamp == self.generation else { return }
+      do { try await self.persist() } catch {
+        if stamp == self.generation { self.error = "Couldn’t save the discussion draft on this device." }
+      }
+    }
+  }
+  fileprivate func stageCard(_ card: CardDiscussion) {
+    guard currentDiscussion(card) else { return }
+    var saved = CachedCardSession(recordID: card.context.record.id, draft: card.draft,
+      binding: card.binding, shared: card.binding?.reuseAcrossAgents == true, pending: card.pending)
+    saved.keepLatest(card.messages)
+    if saved.messages.count == card.messages.count { saved.cursor = card.cursor }
+    if state?.cardDiscussions == nil { state?.cardDiscussions = [:] }
+    state?.cardDiscussions?[card.key] = saved
+  }
+  fileprivate func saveCard(_ card: CardDiscussion) async throws {
+    guard currentDiscussion(card) else { throw CancellationError() }
+    stageCard(card)
+    try await persist()
+    guard currentDiscussion(card) else { throw CancellationError() }
+  }
+  private func resumeCardDeliveries() {
+    guard !syncPaused, let owner = identity, let sessions = state?.cardDiscussions else { return }
+    for (key, saved) in sessions {
+      guard let turn = saved.pending, turn.blocked == nil,
+        key == CachedCardSession.key(turn.record), saved.recordID == turn.record.id,
+        let card = cardSession(.init(record: turn.record, owner: owner, sessionID: generation)),
+        card.pending?.id == turn.id, card.unconfirmed, card.retryAfter <= Date() else { continue }
+      card.perform(.retry, store: self)
+    }
+  }
+  private func syncCards(_ incoming: [ServiceMessage], deleted: Set<String>) {
+    guard let saved = state?.cardDiscussions, !incoming.isEmpty || !deleted.isEmpty else { return }
+    let grouped = Dictionary(grouping: incoming, by: \.conversationID)
+    for (key, var item) in saved {
+      guard let thread = item.binding?.conversation, thread.id != state?.primaryConversationID,
+        let updates = grouped[thread.id] ?? (deleted.isEmpty ? nil : []) else { continue }
+      let rows = mergedMessages(existing: item.messages.filter { !deleted.contains($0.id) }, incoming: updates)
+      item.keepLatest(rows)
+      if rows.count != item.messages.count { item.cursor = nil }
+      state?.cardDiscussions?[key] = item
+      if let card = cardSessions[key], card.binding?.conversation?.id == thread.id {
+        card.messages = mergedMessages(existing: card.messages.filter { !deleted.contains($0.id) }, incoming: updates)
+      }
+    }
+    // Another device may have established the very first thread.
+    for card in cardSessions.values where card.visible && card.binding?.conversation == nil && !card.busy {
+      if incoming.contains(where: { $0.conversationID != state?.primaryConversationID }) { card.perform(.open, store: self) }
+    }
   }
   private(set) var noteDiscussions: [String: RecordFeedbackWork] = [:]
   private(set) var discussionToolRuns: [String: ServiceRun] = [:]
@@ -772,7 +821,7 @@ private struct SavedVoiceTextKey: Hashable {
     var replyInputsChanged = primaryChanged
     if identity != next?.identity {
       firstOnboardingOriginalSnapshot = nil
-      recentCardSession = nil
+      cardDraftTask?.cancel()
       cardSessions = [:]
       noteDiscussions = [:]
       discussionToolRuns = [:]
@@ -836,8 +885,9 @@ private struct SavedVoiceTextKey: Hashable {
   }
   func recordFeedbackIndicator(_ recordID: String, local: QueuedCapture? = nil) -> ReplyIndicatorState? {
     if let local, local.askFeedback == true { return local.syncBlocked == true ? .attention : .queued }
-    if let session = cardSessions[recordID] {
-      if session.problem != nil || session.unconfirmed { return .attention }
+    if let session = cardSessions.values.first(where: { $0.context.record.id == recordID }) {
+      if session.problem != nil { return .attention }
+      if session.unconfirmed { return .queued }
       if session.busy { return .working }
     }
     if let request = recordFeedbackQueue[recordID] {
@@ -1693,7 +1743,7 @@ private struct SavedVoiceTextKey: Hashable {
     pollTasks = [:]
     activeRuns = []
     contextLabels = [:]
-    recentCardSession = nil
+    cardDraftTask?.cancel()
     cardSessions = [:]
     discussionToolRuns = [:]
     toolRuns = [:]; toolDecisionBusy = []; toolDecisionErrors = [:]; toolDecisionKeys = [:]; submittedNoteReviews = [:]
@@ -2942,6 +2992,7 @@ private struct SavedVoiceTextKey: Hashable {
     for message in pendingMessages where message.notBefore == .distantFuture && !committingMessages.contains(message.id) {
       committingMessages.insert(message.id); armMessageWindow(message.id, generation: stamp)
     }
+    resumeCardDeliveries()
     var lanes: [DeliveryLane] = []
     for lane in [DeliveryLane.text, .media] {
       if let head = nextCapture(lane), !committingCaptures.contains(head.id),
@@ -4747,6 +4798,7 @@ private struct SavedVoiceTextKey: Hashable {
           replyMessageIDs[messageID.lowercased()] = id
         }
       }
+      syncCards(incomingMessages, deleted: deletedMessages)
       if !needsPrimary { applyMessages(messageChanges.values.compactMap(\.message)) }
       else { applyMessages(incomingMessages.filter { $0.agentID != nil && $0.agentID != "tormie" }) }
       // Account-wide changes update their own Agent caches while retaining one cursor.
@@ -4854,8 +4906,8 @@ private struct SavedVoiceTextKey: Hashable {
         workspace.records = prepared.records
         for id in deleting {
           workspace.recordReplySummaries?[id] = nil; workspace.recordReplyReadIDs?[id] = nil; workspace.recordReplyMessages?[id] = nil
-          if recentCardSession?.context.record.id == id { recentCardSession = nil }
-          cardSessions[id] = nil
+          cardSessions = cardSessions.filter { $0.value.context.record.id != id }
+          workspace.cardDiscussions = workspace.cardDiscussions?.filter { $0.value.recordID != id }
           workspace.recordFeedbackQueue?[id] = nil; workspace.recordFeedbackWork?[id] = nil
         }
         state = workspace
@@ -5344,25 +5396,68 @@ private struct SavedVoiceTextKey: Hashable {
 // A swipe can start work while Notes remains visible. Opening only reads.
 @MainActor @Observable final class CardDiscussion {
   let context: RecordReplyContext
-  var draft = ""
+  @ObservationIgnored private weak var workspace: WorkspaceStore?
+  var key: String { CachedCardSession.key(context.record) }
+  var draft = "" {
+    didSet { if !draft.utf8.elementsEqual(oldValue.utf8) { workspace?.saveCardDraft(self) } }
+  }
   var visible = false
   private(set) var binding: NoteDiscussionBinding?
-  private(set) var messages: [ServiceMessage] = []
+  fileprivate(set) var messages: [ServiceMessage] = []
   private(set) var runs: [ServiceRun] = []
   private(set) var cursor: String?
   private(set) var busy = false
   private(set) var requestingAI = false
   private(set) var problem: String?
-  private var pending: (id: UUID, body: Data, text: String, insight: Bool)?
+  fileprivate var pending: CachedCardSession.Turn?
+  fileprivate var retryAfter = Date.distantPast
+  private(set) var reading = false
+  private var operation = UUID()
+  var canStage: Bool { binding != nil && pending == nil && activeRun == nil && (!busy || reading) }
+  var queuedText: String? {
+    guard let pending, !pending.insight, !messages.contains(where: { $0.id.lowercased() == pending.id.uuidString.lowercased() }) else { return nil }
+    return pending.text
+  }
   var unconfirmed: Bool { pending != nil && !busy }
+  var canEditRejected: Bool { unconfirmed && pending?.blocked != nil && pending?.insight == false && draft.isEmpty }
+
+  func editRejected(store: WorkspaceStore) {
+    guard store.currentDiscussion(self), canEditRejected, let text = pending?.text else { return }
+    pending = nil
+    problem = nil
+    draft = text
+    store.stageCard(self)
+    perform(.refresh, store: store)
+  }
   var activeRun: ServiceRun? {
     runs.first { ["pending", "running", "waiting_for_agent", "awaiting_approval"].contains($0.status) }
   }
-  init(_ context: RecordReplyContext) { self.context = context }
+  init(_ context: RecordReplyContext, store: WorkspaceStore, saved: CachedCardSession?) {
+    self.context = context
+    workspace = store
+    guard let saved, saved.recordID == context.record.id else { return }
+    draft = saved.draft
+    guard var local = saved.binding, local.anchor.matches(context.record) else { return }
+    if let thread = local.conversation {
+      guard thread.id != store.state?.primaryConversationID, thread.kind == "card", thread.archivedAt == nil,
+        thread.anchor.matches(context.record), UUID(uuidString: thread.id) != nil else { return }
+      messages = saved.messages.filter { $0.conversationID == thread.id }
+      cursor = saved.cursor
+    }
+    local.reuseAcrossAgents = saved.shared
+    binding = local
+    if let turn = saved.pending, CachedCardSession.key(turn.record) == CachedCardSession.key(context.record) {
+      pending = turn
+      problem = turn.blocked
+    }
+  }
 
   enum Action { case open, refresh, insight(String), send, retry }
   func perform(_ action: Action, store: WorkspaceStore) {
-    guard !busy, store.currentDiscussion(self), let client = store.client else { return }
+    guard store.currentDiscussion(self), let client = store.client else { return }
+    if busy {
+      guard case .send = action, canStage else { return }
+    }
     let text: String?
     let insight: Bool
     switch action {
@@ -5376,20 +5471,29 @@ private struct SavedVoiceTextKey: Hashable {
     if let text {
       guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
       if pending != nil { guard case .retry = action else { return } }
-      guard store.aiProcessingAllowed else { problem = "Allow AI processing in Settings to ask Tormie."; return }
-      guard store.config?.capabilities.ai == true, !insight || store.config?.capabilities.cardReflection == true
+      let previouslyAllowed = store.processingPrivacy == nil && store.state?.lastVerifiedCardAI == true
+      guard store.aiProcessingAllowed || previouslyAllowed || pending != nil else {
+        problem = "Allow AI processing in Settings to ask Tormie."; return
+      }
+      guard store.config?.capabilities.ai != false, !insight || store.config?.capabilities.cardReflection == true
       else { problem = "This server doesn’t have Insight available."; return }
     }
+    let ticket = UUID()
+    operation = ticket
     busy = true
+    reading = text == nil && activeRun == nil && pending == nil
     requestingAI = text != nil
     let previousProblem: String?
     if case .open = action { previousProblem = problem } else { previousProblem = nil }
     problem = nil
     Task {
       defer {
-        busy = false
-        requestingAI = false
-        store.releaseDiscussion(self)
+        if operation == ticket {
+          busy = false
+          reading = false
+          requestingAI = false
+          store.releaseDiscussion(self)
+        }
       }
       do {
         // Send from the revision displayed in Chat. A swipe has no open
@@ -5397,9 +5501,10 @@ private struct SavedVoiceTextKey: Hashable {
         if case .send = action {
           guard binding != nil else { throw WorkspaceError.invalidResponse }
         } else {
-          try await lookup(client, store: store)
+          try await lookup(client, store: store, ticket: ticket)
         }
-        guard store.currentDiscussion(self), let binding else { return }
+        guard operation == ticket, store.currentDiscussion(self), let binding else { return }
+        reading = false
         let recovered: Bool
         if case .retry = action { recovered = pending == nil } else { recovered = false }
         if let text, !recovered, activeRun == nil || pending != nil {
@@ -5413,40 +5518,76 @@ private struct SavedVoiceTextKey: Hashable {
             let id = UUID()
             let body = try client.discussionBody(binding, text: text, id: id, insight: insight,
               imageTools: images, noteCreateReview: store.config?.capabilities.noteCreateReview == true)
-            pending = (id, body, text, insight)
+            pending = .init(id: id, body: body, text: text, insight: insight, record: context.record)
+            if !insight && draft.utf8.elementsEqual(text.utf8) { draft = "" }
           }
           guard let request = pending else { return }
+          // The immutable turn must survive a crash before the first POST.
+          // A cached permission permits staging only, never actual delivery.
+          do { try await store.saveCard(self) }
+          catch {
+            guard store.currentDiscussion(self) else { return }
+            problem = "Couldn’t save the message on this device. Try again."
+            pending?.blocked = problem
+            store.stageCard(self)
+            return
+          }
+          let privacy = try await client.processingPrivacy()
+          guard store.currentDiscussion(self), pending?.id == request.id else { return }
+          store.processingPrivacy = privacy
+          guard store.aiProcessingAllowed else {
+            pending?.blocked = "Allow AI processing in Settings before retrying."
+            problem = pending?.blocked
+            try await store.saveCard(self)
+            return
+          }
           let receipt = try await client.send(text: request.text, sources: [], requestAI: true,
             id: request.id, frozenBody: request.body)
           guard store.currentDiscussion(self) else { return }
-          try accept(receipt.message, store: store)
+          guard receipt.message.id.lowercased() == request.id.uuidString.lowercased(),
+            let threadID = receipt.message.conversationID, threadID != store.state?.primaryConversationID else {
+            throw WorkspaceError.invalidResponse
+          }
+          if self.binding?.conversation?.id == threadID {
+            try accept(receipt.message, store: store)
+            if !messages.contains(where: { $0.id == receipt.message.id }) { messages.append(receipt.message) }
+            try await store.saveCard(self)
+          }
           if let run = receipt.run { runs.insert(run, at: 0) }
-          try await lookup(client, store: store)
+          try await lookup(client, store: store, ticket: ticket)
           requestingAI = false
         }
-        while store.currentDiscussion(self), let activeRun {
+        while operation == ticket, store.currentDiscussion(self), let activeRun {
           if activeRun.status == "awaiting_approval" && !visible { break }
           try await Task.sleep(for: .seconds(1))
           guard store.currentDiscussion(self), let thread = self.binding?.conversation else { return }
-          try await read(thread, client: client, store: store)
+          try await read(thread, client: client, store: store, ticket: ticket)
         }
       } catch {
-        guard store.currentDiscussion(self) else { return }
-        if let failure = error as? ServiceRequestError, (400..<500).contains(failure.status), failure.status != 408 {
-          pending = nil
+        guard operation == ticket, store.currentDiscussion(self) else { return }
+        if let failure = error as? ServiceRequestError, (400..<500).contains(failure.status), ![408,429].contains(failure.status) {
+          if pending?.insight == true { pending = nil }
+          pending?.blocked = failure.message
           problem = failure.message
+          if [403,404,410].contains(failure.status) { messages = []; runs = []; cursor = nil }
+          try? await store.saveCard(self)
           if failure.status == 409 {
-            try? await lookup(client, store: store)
+            try? await lookup(client, store: store, ticket: ticket)
             if failure.code == "reflection_exists" { problem = nil }
           }
         } else {
           // A lost response may already have created the first discussion.
           // Reconcile the original message ID before offering a replay.
-          if pending != nil { try? await lookup(client, store: store) }
-          else { problem = "Couldn’t load this discussion. Try refreshing." }
+          if pending != nil {
+            retryAfter = Date().addingTimeInterval(8)
+            if text != nil { try? await lookup(client, store: store, ticket: ticket) }
+          } else if binding == nil || !reading {
+            problem = "Couldn’t load this discussion. Try refreshing."
+          }
         }
       }
-      if problem == nil { problem = previousProblem }
+      guard operation == ticket, store.currentDiscussion(self) else { return }
+      if problem == nil && pending != nil { problem = pending?.blocked ?? previousProblem }
       await store.refreshDiscussion(context)
     }
   }
@@ -5455,43 +5596,50 @@ private struct SavedVoiceTextKey: Hashable {
     guard let request = pending, message.id.lowercased() == request.id.uuidString.lowercased(),
       let id = message.conversationID, id != store.state?.primaryConversationID,
       binding?.conversation == nil || binding?.conversation?.id == id else { throw WorkspaceError.invalidResponse }
-    if !request.insight && draft == request.text { draft = "" }
     pending = nil
   }
 
-  private func lookup(_ client: ServiceClient, store: WorkspaceStore) async throws {
-    let result = try await client.discussionBinding(context.record, shared: store.config?.capabilities.sharedCardDiscussions == true)
-    guard store.currentDiscussion(self) else { throw CancellationError() }
+  private func lookup(_ client: ServiceClient, store: WorkspaceStore, ticket: UUID) async throws {
+    let result = try await client.discussionBinding(context.record, shared: store.config?.capabilities.sharedCardDiscussions ?? binding?.reuseAcrossAgents ?? false)
+    guard operation == ticket, store.currentDiscussion(self) else { throw CancellationError() }
+    if let thread = result.conversation, thread.id == store.state?.primaryConversationID { throw WorkspaceError.invalidResponse }
+    if pending != nil, let expected = binding?.conversation?.id, expected != result.conversation?.id {
+      pending?.blocked = "The discussion changed. Review your message before sending."
+      problem = pending?.blocked
+      try await store.saveCard(self)
+      throw WorkspaceError.invalidResponse
+    }
     if binding?.conversation?.id != result.conversation?.id {
       messages = []; runs = []; cursor = nil
     }
     binding = result
     if let thread = result.conversation {
-      guard thread.id != store.state?.primaryConversationID else { throw WorkspaceError.invalidResponse }
-      try await read(thread, client: client, store: store)
-    }
+      try await read(thread, client: client, store: store, ticket: ticket)
+    } else { try await store.saveCard(self) }
   }
 
-  private func read(_ thread: NoteDiscussionPage.Thread, client: ServiceClient, store: WorkspaceStore) async throws {
+  private func read(_ thread: NoteDiscussionPage.Thread, client: ServiceClient, store: WorkspaceStore, ticket: UUID) async throws {
     let page = try await client.discussionPage(thread)
-    guard store.currentDiscussion(self) else { throw CancellationError() }
+    guard operation == ticket, store.currentDiscussion(self) else { throw CancellationError() }
+    guard page.conversation.archivedAt == nil else { throw WorkspaceError.invalidResponse }
+    let changed = messages != page.messages || binding?.conversation?.contextRevision != page.conversation.contextRevision || pending != nil || cursor != page.nextCursor
     let first = page.messages.first.flatMap { item in messages.firstIndex { $0.id == item.id } } ?? 0
     messages = Array(messages.prefix(first)) + page.messages
     if first == 0 { cursor = page.nextCursor }
-    guard page.conversation.archivedAt == nil else { throw WorkspaceError.invalidResponse }
     binding?.conversation = page.conversation
     runs = page.runs
     store.setDiscussionRuns(runs, thread: thread.id, context: context)
     if let pending, let delivered = messages.first(where: { $0.id.lowercased() == pending.id.uuidString.lowercased() }) {
       try accept(delivered, store: store)
     }
+    if changed || reading { try await store.saveCard(self) }
   }
 
   func earlier(store: WorkspaceStore) async {
     guard let cursor, let client = store.client, let thread = binding?.conversation, store.currentDiscussion(self) else { return }
     do {
       let page = try await client.discussionPage(thread, cursor: cursor)
-      guard store.currentDiscussion(self), self.cursor == cursor else { return }
+      guard store.currentDiscussion(self), binding?.conversation?.id == thread.id, self.cursor == cursor else { return }
       let known = Set(messages.map(\.id))
       messages.insert(contentsOf: page.messages.filter { !known.contains($0.id) }, at: 0)
       self.cursor = page.nextCursor

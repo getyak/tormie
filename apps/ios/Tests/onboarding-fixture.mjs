@@ -31,7 +31,13 @@ const app=createApplication({startBackgroundWork:false,fetchImpl:async(url,optio
  message:{content:JSON.stringify({decision:'send',text:'Synthetic note connection.',sources:[1]})},finish_reason:'stop'
 }]}),config:{...configuration({TORMIE_DATA_DIR:directory,...(discussionTest?{DEEPSEEK_API_KEY:'synthetic'}:{TORMIE_AI_PROVIDER:'none'})}),connections:{timeout_ms:2000,test_network:{allow_loopback:true}}}});
 app.store.createUser('native@synthetic.invalid','synthetic-only-pass');
+let offlineDiscussion=false;
 const server=createServer(async(req,res)=>{
+ if(discussionTest&&req.url.startsWith('/api/v1/__fixture_discussion_link/')){
+  offlineDiscussion=req.url.endsWith('/offline');
+  res.writeHead(200,{'Content-Type':'application/json'}).end(JSON.stringify({offline:offlineDiscussion}));return;
+ }
+ if(offlineDiscussion){res.writeHead(503,{'Content-Type':'application/json'}).end('{}');return;}
  if(discussionTest&&req.url==='/api/v1/__fixture_discussion'){
   const {user_id:user}=app.store.authenticate(String(req.headers.authorization||'').replace(/^Bearer /,''));
   grantSyntheticProcessing(app,user);

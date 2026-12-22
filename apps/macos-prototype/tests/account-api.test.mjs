@@ -57,6 +57,18 @@ test('adapter rejects traversal, authority overrides, auth/token administration 
  await assert.rejects(handleAccountAPI({...f,path:'/messages',method:'POST',body:{user_id:id}}));
  assert.equal(f.calls.length,0);
 });
+test('confirmed imports keep their receipt and stop when the signed-in account changes',async()=>{
+ const f=fixture(),path='/records/import',body={records:[{text:'Synthetic note',meta:{source:'markdown',source_id:'a'.repeat(64)}}]};
+ const request=()=>handleAccountAPI({...f,path,method:'POST',body,headers:{'Idempotency-Key':'same-batch'}});
+ await request();
+ assert.deepEqual(f.calls[0],{path:'records/import',options:{method:'POST',body,receipt:'same-batch',chatTools:false},epoch:7});
+ await assert.rejects(handleAccountAPI({...f,path,method:'GET'}),{status:404});
+ let started=0;
+ f.account.signedInRequest=async()=>{started++;f.account.epoch++;return {imported:1};};
+ await assert.rejects(request(),{status:409});
+ await assert.rejects(request(),{status:409});
+ assert.equal(started,1);
+});
 test('stale epoch/store and late account results are denied',async()=>{
  const f=fixture();await assert.rejects(handleAccountAPI({...f,epoch:6,path:'/messages',method:'GET'}));
  f.account.signedInRequest=async()=>{f.account.epoch++;return {text:'old result'};};

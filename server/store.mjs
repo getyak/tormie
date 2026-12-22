@@ -414,14 +414,21 @@ export class Store {
   importRecords(user, records, batch) {
     if (!Array.isArray(records) || records.length > 100 || !records.length) fail(400, 'invalid_batch', 'Import 1 to 100 records per batch.');
     return this.receipt(user, 'records:import', batch, records, () => {
-      let imported = 0, duplicates = 0; const record_ids = [];
+      let imported = 0, duplicates = 0, first_imported_id; const record_ids = [];
       for (const input of records) {
-        if (input.meta?.source !== 'flomo' || !input.meta?.source_id) fail(400, 'source_id_required', 'Each import requires its stable flomo source ID.');
-        const existing = this.db.prepare('SELECT record_id FROM record_sources WHERE user_id=? AND source=? AND source_id=?').get(user, 'flomo', String(input.meta.source_id));
+        const {source,source_id}=input?.meta||{};
+        if (source !== 'flomo') {
+          if (!['markdown','google-keep','day-one'].includes(source) ||
+              typeof source_id!=='string'|| !/^[a-f0-9]{64}$/.test(source_id))
+            fail(400,'source_id_required','Choose a supported export with a stable note ID.');
+          if (input.kind!=='text'||typeof input.captured_at!=='string'||input.assets?.length||input.id)
+            fail(400,'invalid_import','Choose dated text notes without attachments.');
+        } else if (!source_id) fail(400,'source_id_required','Each import requires its stable flomo source ID.');
+        const existing = this.db.prepare('SELECT record_id FROM record_sources WHERE user_id=? AND source=? AND source_id=?').get(user,source,String(source_id));
         if (existing) { duplicates++; record_ids.push(existing.record_id); }
-        else { const row = this.insertRecord(user, input); imported++; record_ids.push(row.id); }
+        else { const row = this.insertRecord(user, input); imported++; record_ids.push(row.id); if(source!=="flomo")first_imported_id??=row.id; }
       }
-      return { imported, duplicates, record_ids };
+      return { imported, duplicates, record_ids, ...(first_imported_id?{first_imported_id}:{}) };
     });
   }
   getCurrentRecord(user, id) {
@@ -851,8 +858,8 @@ export class Store {
     this.requireAgentSource(user, target.record_id);
     const original = this.#savedRecordVersion(user, target.record_id, target.version);
     if (sha(json(original)) !== target.source_hash) fail(409, 'note_edit_source_changed', 'The original version for this suggestion is unavailable.');
-    recordTextLayer(original, 'original_text');
-    return { message, target, text };
+    const {text:baseText}=recordTextLayer(original, 'original_text');
+    return { message, target, text, baseText };
   }
   deleteRecord(user, id, input = {}, key) {
     const payload = Object.hasOwn(input, 'expected_version') ? { expected_version: input.expected_version } : {};

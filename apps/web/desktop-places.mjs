@@ -266,7 +266,9 @@ export function createDesktopPlaces({ root, dialogRoot, request, getIdentity, on
   function editNote(note, opener) {
     if (!owned()) return;
     editor?.close({ restoreFocus: false });
-    editor = openPlaceEditor({ root: dialogRoot, note, opener, request, isCurrent: owned,
+    const inline=opener?.closest?.('[data-note-info] .note-place');
+    editor = openPlaceEditor({ root: inline||dialogRoot, inline:!!inline, note, opener, request,
+      isCurrent: ()=>owned()&&(!inline||inline.isConnected),
       onClose: () => { editor = undefined; },
       onSaved: (result, message) => { accept(result); onSaved(message); },
     });

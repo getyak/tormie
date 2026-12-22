@@ -228,3 +228,33 @@ export function scheduleExtras(current) {
     else warm();
   }, 3000);
 }
+
+// Card history uses the same expiring, same-tab account proof as Notes.
+// Keep it out of the unsent-draft store. Sign-out clears both kinds of page.
+export function browserCardCache(owner,path) {
+  const tab=binding();
+  if(!tab || owner?.origin!==tab.origin || owner.userId!==tab.user)return null;
+  const valid=()=>binding()?.slot===tab.slot;
+  const slot=fingerprint(path).then(hash=>tab.slot+':discussion:'+hash);
+  let sequence=0;
+  return {
+    async read(){
+      const key=await slot;
+      const row=await storage(store=>store.get(key));
+      if(!row||row.until<=Date.now()||!valid())return null;
+      const data=await crypto.subtle.decrypt(parameters({...tab,slot:key},row.iv),await keyFor(tab),row.bytes);
+      return valid()?JSON.parse(new TextDecoder().decode(data)):null;
+    },
+    async write(value){
+      const ticket=++sequence,key=await slot;
+      const iv=crypto.getRandomValues(new Uint8Array(12));
+      const bytes=value && await crypto.subtle.encrypt(parameters({...tab,slot:key},iv),await keyFor(tab),
+        encoder.encode(JSON.stringify(value)));
+      await storage(store=>{
+        if(ticket!==sequence||!valid())return;
+        if(!bytes)return store.delete(key);
+        return store.put({iv,bytes,until:tab.until},key);
+      });
+    }
+  };
+}

@@ -67,7 +67,7 @@ const namespaceFailure = error => ['ENOENT', 'EACCES', 'EPERM', 'ENAMETOOLONG'].
 
 function workerTransport(child, signal, sessionID, setCompacting,onTodos,onCommentary){
   const lines=createInterface({input:child.stdout});
-  let pending, nextID=0, finalText='', completed=false;
+  let pending, nextID=0, finalText='', stopReason;
   const stop=()=>{
     pending?.reject(protocolFailure());
     pending=undefined;
@@ -111,7 +111,7 @@ function workerTransport(child, signal, sessionID, setCompacting,onTodos,onComme
         catch(error){pending?.reject(error);stop();child.kill('SIGKILL');}
       }
     }
-    if(event?.type==='turn/end')completed=event.data?.reason?.kind==='completed';
+    if(event?.type==='turn/end')stopReason=event.data?.reason?.kind;
   });
   return {
     rpc(method,params){
@@ -124,7 +124,8 @@ function workerTransport(child, signal, sessionID, setCompacting,onTodos,onComme
       });
     },
     result(){
-      if(!completed || !finalText.trim())throw protocolFailure();
+      if(stopReason==='max-tokens')throw new Fault(413,'provider_output_limit','The model reached its output limit.');
+      if(stopReason!=='completed' || !finalText.trim())throw protocolFailure();
       return finalText;
     }
   };

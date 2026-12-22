@@ -71,16 +71,16 @@ struct ConnectAppsView:View {
     }
     if store.config?.capabilities.unifiedCapabilities==true {
      Section("In Tormie") {
-      NavigationLink{CapabilitySettingsView(store:store,agentID:store.selectedConversationAgentID)}label:{
+      NavigationLink{CapabilitySettingsView(store:store,agentID:store.selectedConversationAgentID,appPresets:model.connections.compactMapPresets)}label:{
        HStack(spacing:12){ConnectAppMark(name:"Tormie notes",presetID:"tormie-notes");VStack(alignment:.leading,spacing:4){Text("Tormie notes");Text("Choose exactly which sources an Agent can use.").font(.caption).foregroundStyle(.secondary)};Spacer();Text("Use").font(.subheadline).foregroundStyle(settingsTint)}
       }.accessibilityIdentifier("connect-use-notes")
-      NavigationLink{CapabilitySettingsView(store:store,agentID:store.selectedConversationAgentID)}label:{HStack(spacing:12){ConnectAppMark(name:"Skills and Mac abilities",presetID:"skills");VStack(alignment:.leading,spacing:4){Text("Skills & Mac abilities");Text("Review instructions and local access separately.").font(.caption).foregroundStyle(.secondary)}}}
+      NavigationLink{CapabilitySettingsView(store:store,agentID:store.selectedConversationAgentID,appPresets:model.connections.compactMapPresets)}label:{HStack(spacing:12){ConnectAppMark(name:"Skills and Mac abilities",presetID:"skills");VStack(alignment:.leading,spacing:4){Text("Skills & Mac abilities");Text("Review instructions and local access separately.").font(.caption).foregroundStyle(.secondary)}}}
      }
     }
     Section {
      Button{if let owner=model.boundOwnerKey{sheet = .custom(owner:owner)}}label:{Label("Add custom MCP",systemImage:"plus")}.disabled(model.busy)
       .accessibilityIdentifier("mcp-add")
-    }footer:{Text("Connecting makes a service available to your account. Agent access is selected separately.")}
+    }footer:{Text("Review what each app shares before connecting. You can change access for each Agent.")}
    }else{Section{ProgressView("Checking account…")}}
   }
    .tint(settingsTint).navigationTitle("Connect Apps").navigationBarTitleDisplayMode(.inline).settingsDone()
@@ -149,7 +149,7 @@ private struct ConnectAppDirectoryRow:View {
  var body:some View {
   VStack(alignment:.leading,spacing:8){
    HStack(alignment:.top,spacing:12){
-    ConnectAppMark(name:preset.name,presetID:preset.icon ?? preset.id,mark:preset.mark)
+    ConnectAppMark(name:preset.name,presetID:preset.id)
     VStack(alignment:.leading,spacing:4){
      Text(preset.name).font(.body.weight(.medium))
      Text(preset.description).font(.footnote).foregroundStyle(liveReadingAnnotation).fixedSize(horizontal:false,vertical:true)
@@ -172,22 +172,38 @@ private struct ConnectAppDirectoryRow:View {
  }
 }
 
-private struct ConnectAppMark:View {
+private extension Array where Element==MCPConnection {
+ var compactMapPresets:[String:String] {
+  reduce(into:[:]){result,app in result[app.id]=app.presetId}
+ }
+}
+
+struct ConnectAppMark:View {
  let name:String
  var presetID:String?
- var mark:String?
+ var skill=false
  private var image:UIImage? {
-  let allowed=CharacterSet(charactersIn:"abcdefghijklmnopqrstuvwxyz0123456789-")
-  guard let presetID,presetID.count<=32,presetID.unicodeScalars.allSatisfy({allowed.contains($0)}),let url=Bundle.main.resourceURL?.appendingPathComponent("ConnectApps").appendingPathComponent(presetID+".png") else{return nil}
+  guard let file=PluginArtwork.file(name:name,preset:presetID,skill:skill),
+        let url=Bundle.main.url(forResource:file,withExtension:"png",subdirectory:"ConnectApps") else{return nil}
   return UIImage(contentsOfFile:url.path)
  }
  var body:some View {
+  let seed=Int(PluginArtwork.seed(name))
+  let tint:[Color]=[.teal,.indigo,.orange,.purple,.blue,.green]
+  let symbols=skill ? ["book.closed.fill","pencil.and.scribble","square.stack.3d.up.fill","bookmark.fill","lightbulb.fill","leaf.fill"]:["cube.fill","square.stack.3d.down.right.fill","square.grid.2x2.fill","bolt.horizontal.fill","server.rack","puzzlepiece.fill"]
+  let color=tint[seed % tint.count]
+  let shape=RoundedRectangle(cornerRadius:10)
   Group {
-   if let image{Image(uiImage:image).resizable().scaledToFit().padding(7)}
+   if let image{
+    Image(uiImage:image).resizable().scaledToFit().padding(skill || ["linear","context7","context7-public"].contains(presetID ?? "") ? 0:6)
+     .background(Color.white)
+   }else if presetID=="managed"{TormieMark(size:38)}
    else if presetID=="tormie-notes"{Image(systemName:"note.text").font(.title3).foregroundStyle(settingsTint)}
+   else if presetID=="account-conversations"{Image(systemName:"bubble.left.and.bubble.right.fill").font(.title3).foregroundStyle(settingsTint)}
    else if presetID=="skills"{Image(systemName:"square.stack.3d.up").font(.title3).foregroundStyle(settingsTint)}
-   else{Text(mark ?? String(name.prefix(1)).uppercased()).font(.system(size:17,weight:.semibold,design:.rounded))}
-  }.foregroundStyle(.primary).frame(width:40,height:40).background(Color(uiColor:.secondarySystemBackground),in:RoundedRectangle(cornerRadius:11)).accessibilityHidden(true)
+   else{Image(systemName:symbols[(seed >> 8) % symbols.count]).font(.title3).foregroundStyle(color)}
+  }.frame(width:40,height:40).background(color.opacity(0.11)).clipShape(shape)
+   .overlay(shape.strokeBorder(Color.primary.opacity(0.07))).accessibilityHidden(true)
  }
 }
 
@@ -200,6 +216,7 @@ private struct ConnectedAppLabel:View {
     Text(connection.name)
     if let email=connection.account?.email{Text(email).font(.caption).foregroundStyle(.secondary)}
     Text(connection.statusLabel).font(.caption).foregroundStyle(connection.isConnected ? settingsTint:Color.secondary)
+    if let access=connection.accessCaption{Text(access).font(.caption).foregroundStyle(.secondary)}
    }
   }.padding(.vertical,4)
  }
@@ -252,15 +269,16 @@ private struct ConnectedAppDetail:View {
    if let connection {
     Section{ConnectedAppLabel(connection:connection)
      Text(connection.url).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
-     if connection.isConnected{Text("\(connection.tools.count) tools available. Choose which ones an Agent can use.").font(.subheadline).foregroundStyle(.secondary)}
+     if connection.isConnected{Text("\(connection.tools.count) tools available.").font(.subheadline).foregroundStyle(.secondary)}
+     if case .string(let reason)? = connection.error{Text(reason).font(.subheadline).foregroundStyle(.secondary)}
      else if connection.status=="authorization_required"{Text("Finish sign-in in your browser, then return here. Your connection status will refresh.").font(.subheadline).foregroundStyle(.secondary)}
     }
     if let error=model.error{ConnectAppsError(message:error){Task{await model.reload()}}}
     if connection.isConnected {
      Section {
-      NavigationLink{ConnectAgentPicker(store:store)}label:{Label("Choose Agent access",systemImage:"person.crop.circle.badge.checkmark")}
+      NavigationLink{ConnectAgentPicker(store:store,appPresets:model.connections.compactMapPresets)}label:{Label("Choose Agent access",systemImage:"person.crop.circle.badge.checkmark")}
        .accessibilityIdentifier("connect-choose-agent")
-     }footer:{Text("Connecting does not grant tool access. Review and apply exact tools for each Agent.")}
+     }footer:{Text("Review which tools each Agent can use and when it must ask.")}
      Section("Available tools") {
       ForEach(connection.tools){tool in
        VStack(alignment:.leading,spacing:4) {
@@ -304,6 +322,7 @@ private struct ConnectedAppDetail:View {
 
 struct ConnectAgentPicker:View {
  let store:WorkspaceStore
+ var appPresets:[String:String]=[:]
  @State private var agents:[CapabilityAgent]=[]
  @State private var loadedOwner:String?
  @State private var loadedEpoch:UUID?
@@ -315,7 +334,7 @@ struct ConnectAgentPicker:View {
    if let error{Section{Text(error).foregroundStyle(.secondary);Button("Retry"){attempt+=1}}}
    else if loadedOwner != store.identity?.storageKey || loadedOwner==nil || loadedEpoch != store.connectionOwnerEpoch || loadedEpoch==nil{ProgressView("Loading Agents…")}
    else if agents.isEmpty{ContentUnavailableView("No Agents available",systemImage:"person.crop.circle",description:Text("Your account’s Agents will appear here when available. Refresh to check again."));Button("Refresh"){attempt+=1}}
-   else{ForEach(agents){agent in NavigationLink(agent.name){CapabilitySettingsView(store:store,agentID:agent.id)}}}
+   else{ForEach(agents){agent in NavigationLink(agent.name){CapabilitySettingsView(store:store,agentID:agent.id,appPresets:appPresets)}}}
   }.navigationTitle("Agent access").navigationBarTitleDisplayMode(.inline).settingsDone()
    .task(id:(store.connectionOwnerEpoch?.uuidString ?? "")+":"+String(attempt)){
     agents=[];loadedOwner=nil;loadedEpoch=nil;error=nil
@@ -360,15 +379,17 @@ private struct ConnectAuthorizationRefresh:ViewModifier {
  let store:WorkspaceStore
  var model:AgentConnectionsModel
  @Environment(\.scenePhase) private var phase
- private var pending:String{model.connections.filter{$0.status=="authorization_required"}.map(\.id).sorted().joined(separator:",")}
+ private var pending:String{model.connections.filter{$0.retrying==true || $0.status=="connecting" || ($0.status=="authorization_required" && $0.error==nil)}.map(\.id).sorted().joined(separator:",")}
  func body(content:Content)->some View {
   content.onChange(of:phase){_,next in if next == .active,model.isBound(owner:store.identity){Task{await model.reload()}}}
    .task(id:(store.connectionOwnerEpoch?.uuidString ?? "")+":"+String(phase == .active)+":"+pending){
     guard phase == .active,!pending.isEmpty,model.isBound(owner:store.identity) else{return}
-    for _ in 0..<8 {
-     do{try await Task.sleep(for:.seconds(2))}catch{return}
+    var delay=1.2
+    while !Task.isCancelled {
+     do{try await Task.sleep(for:.seconds(delay))}catch{return}
      guard !Task.isCancelled,phase == .active,model.isBound(owner:store.identity),!pending.isEmpty else{return}
-     await model.reload()
+     await model.refreshPendingConnections()
+     delay=min(12,delay*1.45)
     }
    }
  }

@@ -146,7 +146,7 @@ export function agentAbilities(store,agent) {
 export function publicLibrary(store) {
  initializeCapabilities(store);
  return {gmail:store.data.capabilityLibrary.gmail,accountStatus:store.data.capabilityLibrary.accountStatus,skills:store.data.capabilityLibrary.skills.map(skill=>({...skill.versions.at(-1),id:skill.id,kind:skill.kind,usedBy:store.data.agents.flatMap(agent=>(agent.capabilities?.skills||[]).filter(x=>x.id===skill.id&&x.enabled).map(x=>({id:agent.id,name:agent.name,version:x.version})))})),
- connections:store.data.capabilityLibrary.connections.map(({id,name,kind,url,location,authType,status,tools,checkedAt,error,generation,accountOwned,provider,account})=>({id,name,kind,url,location,authType,status,tools,checkedAt,error,generation,accountOwned,provider,account,usedBy:store.data.agents.filter(agent=>agent.capabilities?.connections.some(x=>x.id===id&&x.tools.length)).map(agent=>({id:agent.id,name:agent.name}))}))};
+ connections:store.data.capabilityLibrary.connections.map(({id,name,kind,url,location,authType,status,tools,checkedAt,error,generation,accountOwned,presetId,provider,account})=>({id,name,kind,url,location,authType,status,tools,checkedAt,error,generation,accountOwned,presetId,provider,account,usedBy:store.data.agents.filter(agent=>agent.capabilities?.connections.some(x=>x.id===id&&x.tools.length)).map(agent=>({id:agent.id,name:agent.name}))}))};
 }
 export function freezeCapabilities(store,agent) {
  const abilities=agentAbilities(store,agent);const blocked=abilities.skills.find(x=>x.enabled&&x.status!=='ready');if(blocked)fail(blocked.reason,409);

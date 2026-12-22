@@ -481,7 +481,7 @@ test('synthetic integrated Web ↔ Mac account workspace acceptance ('+engineNam
       assert.equal(await mac.locator('[data-desktop-agent="'+agentId+'"]').count(),0);
       assert.equal(requests.includes(`/api/agents/${agentId}/chat`),false);
       await common(mac).getByText('Synthetic shared chat', {exact:false}).waitFor();
-      await common(mac).getByRole('button',{name:'Open Synthetic local Pi Agent space',exact:true}).click();
+      await common(mac).getByRole('button',{name:'Synthetic local Pi · Agent settings',exact:true}).click();
       await common(mac).getByRole('button',{name:'Configure Mac Agents',exact:true}).click();
       await mac.locator('.agent-contact[data-id="'+agentId+'"]').click();
       await mac.locator('.profile-header').getByRole('heading',{name:'Synthetic local Pi',exact:true}).waitFor();

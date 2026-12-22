@@ -186,7 +186,7 @@ private struct ChatNoteReviewCard: View {
             Spacer()
           }.foregroundStyle(liveReadingAnnotation).frame(minHeight: 44)
           if !text.isEmpty {
-            RecordTaggedText(text: text, previewLines: 5, proseFont: .subheadline)
+            RecordTaggedText(text: text, layout: .card(lineLimit: 5), proseFont: .subheadline)
               .allowsHitTesting(false).accessibilityHidden(true)
           }
           HStack(spacing: 6) {

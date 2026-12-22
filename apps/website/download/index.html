@@ -4,9 +4,9 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="theme-color" content="#f4f2eb" />
-    <meta name="description" content="Download Tormie for Windows 11, open the Web app or learn how to try Tormie on iPhone, Apple Watch and Mac." />
-    <meta property="og:title" content="Download Tormie for Windows and explore other platforms" />
-    <meta property="og:description" content="Get the Windows preview, open Tormie on the web or request an iPhone TestFlight invitation." />
+    <meta name="description" content="Download Tormie for Mac and iPhone, try the Windows preview or open your notes and Agent in a browser." />
+    <meta property="og:title" content="Download Tormie for Mac, iPhone and Windows" />
+    <meta property="og:description" content="Get Tormie on Mac or iPhone, try the Windows preview or start on the web." />
     <meta property="og:type" content="website" />
     <meta property="og:site_name" content="Tormie" />
     <meta property="og:url" content="https://tormie.com/download/" />
@@ -17,9 +17,10 @@
     <meta name="twitter:card" content="summary" />
     <link rel="canonical" href="https://tormie.com/download/" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-    <title>Download Tormie for Windows and explore other platforms</title>
+    <title>Download Tormie for Mac, iPhone and Windows</title>
     <link rel="stylesheet" href="/src/download.css" />
     <script type="module" src="/src/web-entry.js"></script>
+    <script type="module" src="/src/download.js"></script>
   </head>
   <body class="download-page">
     <a class="skip-link" href="#main">Skip to content</a>
@@ -33,17 +34,36 @@
     </svg>
     <header class="header">
       <a href="/" class="wordmark" aria-label="Tormie home"><svg viewBox="0 0 36 40" aria-hidden="true"><path d="M5 9 26 3 32 29 16 37 4 29Z" fill="currentColor"/><path d="m26 3-1 11 7 15" fill="none" stroke="#f4f2eb" stroke-width="1.5"/><circle cx="13" cy="21" r="1.5" fill="#f4f2eb"/><circle cx="23" cy="19" r="1.5" fill="#f4f2eb"/></svg><span>tormie</span></a>
-      <nav aria-label="Main navigation"><a href="/story/">The story</a><a href="/download/" aria-current="page">Download</a><a href="/#principles">Our approach</a></nav>
+      <nav aria-label="Main navigation"><a href="/story/">The story</a><a href="/download/" aria-current="page">Download</a><a href="/docs/">Docs</a><a href="/#principles">Our approach</a></nav>
       <a class="nav-cta web-entry" data-web-entry href="https://app.tormie.com/"><span class="web-entry-dot" hidden></span><span data-web-entry-label>Open Web</span><span aria-hidden="true">↗</span></a>
     </header>
     <main id="main">
       <section class="download-hero" aria-labelledby="download-title">
-        <h1 id="download-title">Get Tormie<br />for your devices</h1>
-        <p class="download-intro">Start a note on your wrist. Pick it up at your desk.</p>
-        <div class="download-hero-actions"><a class="get-button" href="/#testflight">Request iPhone access <span aria-hidden="true">↗</span></a><a class="text-button" href="#windows">Get the Windows preview <span aria-hidden="true">↓</span></a></div>
-        <p class="preview-note">The iPhone beta requires a TestFlight invitation.</p>
+        <div class="intro">
+          <h1 id="download-title">Get Tormie<span>.</span></h1>
+          <p>Keep the photos, the voice note and the conversation that followed. Pick up where you left off on another device.</p>
+          <div class="actions">
+            <a class="get-button" href="https://github.com/getyak/tormie/releases/download/mac-v0.2.41/Tormie-0.2.41-168-arm64.zip" data-primary>Download for Mac <span aria-hidden="true">↓</span></a>
+            <a class="text-button" href="https://apps.apple.com/app/id6828768708" data-secondary>Get the iPhone app ↗</a>
+          </div>
+          <a class="quiet" href="https://app.tormie.com/">Open in your browser ↗</a>
+        </div>
+        <figure class="tour">
+          <div class="stage">
+            <a class="shot" href="/assets/platforms/agent.webp" data-frame="agent">
+              <img src="/assets/platforms/agent.webp" alt="Three Kyoto photos on a note card. In the side chat, Tormie suggests opening with the doorway and ending at the river." width="2380" height="1480" fetchpriority="high" />
+            </a>
+          </div>
+          <figcaption>
+            <div class="choices" aria-label="Preview the web workspace" role="group" hidden>
+              <button type="button" aria-pressed="false" data-view="notes">Note cards</button>
+              <button type="button" aria-pressed="true" data-view="agent">Ask Tormie</button>
+              <button type="button" aria-pressed="false" data-view="photo">Original photo</button>
+            </div>
+            <span aria-live="polite" class="caption">Which photo should open the essay?</span>
+          </figcaption>
+        </figure>
       </section>
-
       <nav class="device-jump" aria-label="Choose a platform">
         <a href="#windows"><svg aria-hidden="true"><use href="#icon-windows"/></svg>Windows</a>
         <a href="#mac"><svg aria-hidden="true"><use href="#icon-mac"/></svg>Mac</a>
@@ -52,69 +72,67 @@
         <a href="#watch"><svg aria-hidden="true"><use href="#icon-watch"/></svg>Apple Watch</a>
         <a href="#terminal"><svg aria-hidden="true"><use href="#icon-terminal"/></svg>CLI</a>
       </nav>
-
-      <section class="platform-group" aria-labelledby="desktop-title">
-        <div class="platform-group-heading"><h2 id="desktop-title">Desktop and web</h2><p>Windows, Mac and Web</p></div>
-        <div class="platform-cards">
-          <article id="windows" class="platform-card windows-card" aria-labelledby="windows-title">
-            <div class="platform-card-copy">
-              <div class="platform-title-row"><h3 id="windows-title"><svg aria-hidden="true"><use href="#icon-windows"/></svg>Tormie for Windows</h3><span class="availability beta-label">Public preview</span></div>
-              <p>Write, revisit your notes and open Agent conversations in your Tormie workspace.</p>
-            </div>
-            <div class="windows-download">
-              <a class="get-button" href="/download/windows" aria-describedby="windows-requirements">Download for Windows <span aria-hidden="true">↓</span></a>
-              <p class="platform-detail" id="windows-requirements">Windows 11 x64. This preview installer is unsigned.</p>
-              <a class="text-button" href="/download/windows/checksum">Get the SHA-256 checksum</a>
-            </div>
-          </article>
-          <article id="mac" class="platform-card mac-card" aria-labelledby="mac-title">
-            <div class="platform-card-copy">
-              <div class="platform-title-row"><h3 id="mac-title"><svg aria-hidden="true"><use href="#icon-mac"/></svg>Tormie for Mac</h3><span class="availability">Private preview</span></div>
-              <p>A quiet place to write, browse your notes, and work with your agents.</p>
-              <a class="platform-action" href="/playground/?platform=mac">Explore the Mac demo <span aria-hidden="true">↗</span></a>
-              <p class="platform-detail">Browser recreation. No public Mac installer yet.</p>
-            </div>
-            <div class="platform-visual mac-visual"><img src="/assets/platforms/mac.webp" alt="Tormie’s Mac interface with a synthetic Kyoto recording and a conversation beside it." width="1734" height="881" loading="lazy" decoding="async" /></div>
-          </article>
-          <article id="web" class="platform-card web-card" aria-labelledby="web-title">
-            <div class="platform-card-copy">
-              <div class="platform-title-row"><h3 id="web-title"><svg aria-hidden="true"><use href="#icon-web"/></svg>Tormie on the web</h3><span class="availability">Web app</span></div>
-              <p>Open a little space for your thoughts. No installation needed.</p>
-              <a class="platform-action" href="https://app.tormie.com/">Open Web <span aria-hidden="true">↗</span></a>
-              <p class="platform-detail"><a href="/playground/?platform=web">Try with sample notes</a></p>
-            </div>
-            <div class="platform-visual web-visual"><div class="preview-browser"><div class="preview-browser-bar"><span aria-hidden="true">● ● ●</span><span>Tormie</span><svg aria-hidden="true"><use href="#icon-web"/></svg></div><img src="/assets/platforms/web.webp" alt="Tormie’s web workspace with synthetic multilingual Kyoto notes." width="1440" height="880" loading="lazy" decoding="async" /></div></div>
-          </article>
-        </div>
-      </section>
-
-      <section class="platform-group mobile-group" aria-labelledby="mobile-title">
-        <div class="platform-group-heading"><h2 id="mobile-title">iPhone and Apple Watch</h2><p>Capture a thought on the go.</p></div>
-        <div class="platform-cards">
-          <article id="iphone" class="platform-card iphone-card" aria-labelledby="iphone-title">
-            <div class="platform-card-copy">
-              <div class="platform-title-row"><h3 id="iphone-title"><svg aria-hidden="true"><use href="#icon-phone"/></svg>Tormie for iPhone</h3><span class="availability beta-label">TestFlight beta</span></div>
-              <p>Save <a href="/voice-notes/">voice notes</a>, photos, and passing thoughts with the originals in reach.</p>
-              <a class="platform-action" href="/#testflight">Request a TestFlight invite <span aria-hidden="true">↗</span></a>
-              <p class="platform-detail">iOS 26 or later. Invitations depend on availability.</p>
-            </div>
-            <div class="platform-visual phone-visual"><div class="preview-phone"><img src="/assets/platforms/iphone.webp" alt="Tormie on iPhone, showing a synthetic voice note and its original recording." width="402" height="874" loading="lazy" decoding="async" /></div><span class="phone-margin-note" aria-hidden="true">A small thought.<br />Kept whole.</span></div>
-          </article>
-          <article id="watch" class="platform-card watch-card" aria-labelledby="watch-title">
-            <div class="platform-card-copy">
-              <div class="platform-title-row"><h3 id="watch-title"><svg aria-hidden="true"><use href="#icon-watch"/></svg>Tormie for Apple Watch</h3><span class="availability">iPhone companion</span></div>
-              <p>Leave a few words from your wrist. Pick them up on your iPhone.</p>
-              <a class="platform-action" href="#iphone">Get it with the iPhone beta <span aria-hidden="true">↑</span></a>
-              <p class="platform-detail">watchOS 26 or later, with the paired iPhone app.</p>
-            </div>
-            <div class="platform-visual watch-visual"><div class="preview-watch"><div class="preview-watch-strap"></div><div class="preview-watch-case"><img src="/assets/platforms/watch.webp" alt="Tormie’s Apple Watch recording screen with a synthetic eight-second note." width="416" height="496" loading="lazy" decoding="async" /></div></div><span class="watch-margin-note" aria-hidden="true">Before the<br />thought slips away.</span></div>
-          </article>
-        </div>
-      </section>
-      <p class="screenshots-note">Interface previews use fictional sample notes.</p>
+      <div class="platforms">
+        <article id="mac" aria-labelledby="mac-title">
+          <div class="copy">
+            <div class="platform-title-row"><h2 id="mac-title"><svg aria-hidden="true"><use href="#icon-mac"/></svg>Mac</h2><span class="availability"><!-- status-mac --></span></div>
+            <p>Keep a recording open while you write. Play it back from the card to hear the words exactly as you said them.</p>
+            <a class="get-button" href="https://github.com/getyak/tormie/releases/download/mac-v0.2.41/Tormie-0.2.41-168-arm64.zip">Download for Mac <span aria-hidden="true">↓</span></a>
+            <p class="detail">Apple silicon · macOS 14+ · 0.2.41<br />Signed and notarized · <a href="https://github.com/getyak/tormie/releases/download/mac-v0.2.41/SHA256SUMS.txt">SHA-256</a></p>
+            <details><summary>How to install</summary><p>Unzip the download, then drag Tormie to Applications. To update, quit the previous version first and replace it in Applications.</p></details>
+            <a class="text-button" href="/playground/?platform=mac">Try the browser recreation ↗</a>
+          </div>
+          <a class="shot desk" href="/assets/platforms/mac.webp"><img src="/assets/platforms/mac.webp" alt="Mac Notes with an eight-second recording, its transcript and playback controls." width="1734" height="881" loading="lazy" /></a>
+        </article>
+        <article id="iphone" aria-labelledby="iphone-title">
+          <div class="copy">
+            <div class="platform-title-row"><h2 id="iphone-title"><svg aria-hidden="true"><use href="#icon-phone"/></svg>iPhone</h2><span class="availability"><!-- status-iphone --></span></div>
+            <p>Record a thought on your walk. Later, tap a citation in chat to hear the original <a href="/voice-notes/">voice note</a>.</p>
+            <a class="get-button" href="https://apps.apple.com/app/id6828768708">View on the App Store ↗</a>
+            <p class="detail">iOS 26+ · Availability varies by region.<br />If the app is unavailable, <a href="https://app.tormie.com/">open Tormie on the web</a>.</p>
+            <a class="text-button" href="/#testflight">Request beta access ↗</a>
+          </div>
+          <div class="mobile-art"><a class="shot preview-phone" href="/assets/platforms/iphone.webp"><img src="/assets/platforms/iphone.webp" alt="A cited Kyoto recording in the iPhone source sheet with the original audio still available." loading="lazy" /></a></div>
+        </article>
+        <article id="watch" aria-labelledby="watch-title">
+          <div class="copy">
+            <div class="platform-title-row"><h2 id="watch-title"><svg aria-hidden="true"><use href="#icon-watch"/></svg>Apple Watch</h2><span class="availability"><!-- status-watch --></span></div>
+            <p>Leave your phone in your pocket. Record a few words on your wrist and return to them on iPhone.</p>
+            <a class="text-button" href="#iphone">See the recording on iPhone ↑</a>
+            <p class="detail">watchOS 26+ · Requires a paired iPhone.</p>
+          </div>
+          <div class="mobile-art"><a class="shot preview-watch" href="/assets/platforms/watch.webp"><img src="/assets/platforms/watch.webp" alt="Apple Watch recording a short observation about the morning light in Kyoto." width="416" height="496" loading="lazy" /></a></div>
+        </article>
+        <article id="web" aria-labelledby="web-title">
+          <div class="copy">
+            <div class="platform-title-row"><h2 id="web-title"><svg aria-hidden="true"><use href="#icon-web"/></svg>Web</h2><span class="availability"><!-- status-web --></span></div>
+            <p>Put your notes next to the Agent. Ask which photo to lead with, then open the original to see if you agree.</p>
+            <a class="get-button" href="https://app.tormie.com/">Open Tormie ↗</a>
+            <a class="text-button" href="/playground/?platform=web&amp;case=essay">Try with sample notes ↗</a>
+          </div>
+          <a class="shot desk" href="/assets/platforms/narrow.webp"><img src="/assets/platforms/narrow.webp" alt="A three-photo card beside the Agent’s suggested sequence. Step in. Sit down. Walk on." width="1792" height="1350" loading="lazy" /></a>
+        </article>
+        <article id="windows" aria-labelledby="windows-title">
+          <div class="copy">
+            <div class="platform-title-row"><h2 id="windows-title"><svg aria-hidden="true"><use href="#icon-windows"/></svg>Windows</h2><span class="availability"><!-- status-windows --></span></div>
+            <p>Revisit your notes, ask a question and follow a citation back to the words you saved.</p>
+            <a class="get-button" href="/download/windows" aria-describedby="windows-requirements">Download for Windows ↓</a>
+            <p class="detail" id="windows-requirements">Windows 11 x64. This preview installer is unsigned.</p>
+            <a class="text-button" href="/download/windows/checksum">Get the SHA-256 checksum</a>
+          </div>
+          <div class="example">
+            <small>Example conversation</small>
+            <p>What did I want to remember about Kyoto?</p>
+            <blockquote>“The river before the city gets loud.” You wrote that just after the café opened.</blockquote>
+            <details><summary>Read the source note</summary><p>The same walk, three small things: light across the doorway, someone opening a café, the river before the city gets loud.</p></details>
+          </div>
+        </article>
+      </div>
+      <p class="screenshots-note">Interface captures use fictional notes, generated photos and scripted replies. Features vary by version.</p>
+      <dialog class="viewer" aria-label="Enlarged screenshot"><form method="dialog"><button aria-label="Close screenshot">×</button></form><img alt="" /></dialog>
 
       <section id="terminal" class="other-platforms terminal-access" aria-labelledby="terminal-title">
-        <div><h2 id="terminal-title">Terminal &amp; Agents</h2><p>Install the Rust Tormie CLI from npm to search and cite notes or connect a local MCP client.</p></div>
+        <div><h2 id="terminal-title">Terminal &amp; Agents</h2><p>Search and cite notes or connect a local MCP client. Requires Node.js 22 or later.</p><code>npm install -g @getyak/tormie@beta</code></div>
         <a class="text-button" href="/cli/">Read the CLI guide <span aria-hidden="true">↗</span></a>
       </section>
 
@@ -134,9 +152,9 @@
       <section class="download-faq" aria-labelledby="faq-title">
         <h2 id="faq-title">A few things to know.</h2>
         <div class="download-faq-list">
-          <details><summary>Can I download Tormie today?<span aria-hidden="true">+</span></summary><p>The <a href="#windows">Windows 11 x64 preview</a> is available now. The iPhone app is in a private TestFlight beta. <a href="/#testflight">Request an invitation</a> to join; access depends on availability. The Mac app is a private preview without a public installer. You can try the Web and Mac browser demos right away.</p></details>
+          <details><summary>Can I download Tormie today?<span aria-hidden="true">+</span></summary><p>The <a href="#windows">Windows 11 x64 preview</a> is available now. Download the <a href="#mac">Mac app</a> or get <a href="#iphone">Tormie for iPhone</a> on the App Store. You can also use the Web app without installing anything.</p></details>
           <details><summary>Are the demos connected to my account?<span aria-hidden="true">+</span></summary><p>No. The browser demos use fictional notes and scripted replies. They do not sign you in or connect to your Tormie account. Changes stay in the example session and reset when you reload.</p></details>
-          <details><summary>Does Apple Watch work on its own?<span aria-hidden="true">+</span></summary><p>The Watch app is a companion to the iPhone app. Start with the iPhone beta and a paired Apple Watch; there is no separate public Watch download.</p></details>
+          <details><summary>Does Apple Watch work on its own?<span aria-hidden="true">+</span></summary><p>The Watch app is a companion to the iPhone app. Start with the iPhone app and a paired Apple Watch. There is no separate public Watch download.</p></details>
           <details><summary>Will I find my notes on another device?<span aria-hidden="true">+</span></summary><p>The connected Tormie apps share a workspace when signed in to the same account. The public browser demos are separate examples and do not sync with your notes.</p></details>
         </div>
       </section>

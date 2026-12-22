@@ -56,6 +56,67 @@ private final class ReplyIndexInvalidation: @unchecked Sendable {
       card.perform(.insight("Insight"), store: store)
       try await waitForCard()
       check(card.binding?.conversation?.id == first && card.messages.filter { $0.role == "user" }.count == 3, "Follow-up uses the same thread")
+      // Restart with no service. The local turn must keep its original context
+      // and delivery identity while the next draft remains private.
+      struct Link: Decodable, Sendable { let offline: Bool }
+      let _: Link = try await client.request("__fixture_discussion_link/offline")
+      let question = "Synthetic offline question " + UUID().uuidString
+      card.draft = question
+      card.perform(.send, store: store)
+      while card.busy { try await Task.sleep(for: .milliseconds(30)) }
+      check(card.queuedText == question && card.draft.isEmpty, "Offline send is in the card outbox")
+      card.draft = "Next unsent question"
+      try await Task.sleep(for: .milliseconds(450))
+      let disk = WorkspaceCache(root: root)
+      let local = try disk.load(identity: owner)!
+      let savedTurn = local.cardDiscussions?[card.key]?.pending
+      check(savedTurn?.text == question && local.pendingMessages.isEmpty, "The card never enters Main delivery")
+      let cold = WorkspaceStore(cache: WorkspaceDisk(cache: disk))
+      cold.serverAddress = base.absoluteString
+      cold.session = ServiceSession(user: user, accessToken: token)
+      cold.state = local
+      cold.config = store.config
+      let reopened = cold.cardSession(.init(record: saved, owner: owner, sessionID: cold.writingSessionID))!
+      reopened.visible = true
+      check(reopened.messages.map(\.id) == card.messages.map(\.id) && reopened.binding?.conversation?.id == first,
+        "History and binding are available synchronously after restart")
+      check(reopened.draft == "Next unsent question" && reopened.queuedText == question, "Draft and pending turn both survive")
+      var newer = saved
+      newer.version += 1
+      let other = cold.cardSession(.init(record: newer, owner: owner, sessionID: cold.writingSessionID))!
+      check(other.messages.isEmpty && other.draft.isEmpty && other.queuedText == nil, "Another version has an independent session")
+      let _: Link = try await client.request("__fixture_discussion_link/online")
+      await cold.flush()
+      while reopened.busy { try await Task.sleep(for: .milliseconds(30)) }
+      check(!reopened.unconfirmed && reopened.messages.filter { $0.text == question }.map(\.id) == [savedTurn!.id.uuidString.lowercased()],
+        "Reconnect delivers exactly once with the original ID")
+      check(reopened.draft == "Next unsent question" && cold.messageDraft.isEmpty, "A receipt never consumes a later draft")
+      let complete = try disk.load(identity: owner)!
+      check(complete.cardDiscussions?[card.key]?.pending == nil, "Receipt committed locally")
+      // Simulate a crash after the POST but before the receipt commit.
+      let replay = WorkspaceStore(cache: WorkspaceDisk(cache: disk))
+      replay.serverAddress = base.absoluteString
+      replay.session = ServiceSession(user: user, accessToken: token)
+      replay.state = local
+      replay.config = cold.config
+      let restored = replay.cardSession(.init(record: saved, owner: owner, sessionID: replay.writingSessionID))!
+      restored.visible = true
+      await replay.flush()
+      while restored.busy { try await Task.sleep(for: .milliseconds(30)) }
+      check(!restored.unconfirmed && restored.messages.filter { $0.text == question }.count == 1,
+        "A lost receipt is reconciled before replay")
+      check(restored.draft == reopened.draft, "Replay preserves later edits")
+      let peerText = "Synthetic message from another device"
+      reopened.draft = peerText
+      reopened.perform(.send, store: cold)
+      while reopened.busy { try await Task.sleep(for: .milliseconds(30)) }
+      await replay.synchronize()
+      check(restored.messages.filter { $0.text == peerText }.count == 1 && !replay.messages.contains { $0.text == peerText },
+        "An account sync appends a peer message only to its card timeline")
+      check(restored.draft == "Next unsent question", "Incoming sync never replaces the local draft")
+      let synced = try disk.load(identity: owner)!
+      check(synced.cardDiscussions?[card.key]?.messages.last?.id == reopened.messages.last?.id,
+        "The new reply is durable before the sync cursor advances")
       print("\(checks) native card session checks, 0 failures")
       return
     }

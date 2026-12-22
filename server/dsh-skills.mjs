@@ -1,3 +1,4 @@
+import {readFileSync} from 'node:fs';
 import {mergeCapabilityEvidence} from './conversation-evidence.mjs';
 import {fail} from './store.mjs';
 
@@ -42,6 +43,22 @@ export function dshSkills(runtime,spaceSkills=[]){
       hasResources:resources.length>0
     };
   });
+  // A first-use guide is transient. It never installs an account Skill or grants tools.
+  if(input.onboarding_context && input.agent_id==='tormie' && !input.proactive &&
+     ['main','conversation'].includes(input.conversation_mode) && !names.has('import-notes')){
+    available.push({
+      name:'import-notes',
+      description:'Help a new user import notes or journals from existing apps and files. Guidance only.',
+      load(){
+        runtime.authorize();
+        if(!service.onboarding?.snapshot(row.user_id))fail(409,'onboarding_finished','The guide has closed.');
+        const guide=readFileSync(new URL('./skills/import-notes/SKILL.md',import.meta.url),'utf8');
+        input.note_import_guide=true;
+        runtime.persist();
+        return guide;
+      }
+    });
+  }
   const currentSkills=()=>service.spaces.get(row.user_id,input.agent_id).skills;
   const liveSkills=spaceSkills.length?currentSkills():[];
   for(const item of spaceSkills){

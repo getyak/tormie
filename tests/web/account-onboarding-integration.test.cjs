@@ -168,9 +168,24 @@ test('sparkle explores with real Notes and Library receipts, reopens once and su
  const held=new Promise(resolve=>{release=resolve;});
  const calls=[];
  const provider=async(_,options)=>{
-   calls.push(JSON.parse(options.body));
+   const body=JSON.parse(options.body);
+   calls.push(body);
+   // The Agent, not the host, decides when to expand the initial note.
+   const step=[
+     ['tormie_notes_related',{seeds:[{record_id:note.id,version:1}],query:'seagrass'}],
+     ['tormie_notes_read',{record_id:prior.id,version:1}],
+     ['search_tools',{query:'tormie_library_recall'}],
+     ['tormie_library_recall',{question:'What did I read in The Silent Garden?',terms:['The Silent Garden']}]
+   ][calls.length-1];
+   if(step){
+     const [name,args]=step;
+     assert.ok(body.tools.some(t=>t.function.name===name),name);
+     const message={content:null,tool_calls:[{id:require('node:crypto').randomUUID(),type:'function',
+       function:{name,arguments:JSON.stringify(args)}}]};
+     return Response.json({choices:[{message,finish_reason:'tool_calls'}]});
+   }
    await held;
-   return Response.json({choices:[{message:{content:'Synthetic reflection '+calls.length+'.'},finish_reason:'stop'}]});
+   return Response.json({choices:[{message:{content:'Synthetic reflection '+(calls.length-4)+'.'},finish_reason:'stop'}]});
  };
  const {page,app,user}=await fixture(t,{firstVisit:true,syntheticAI:true,provider});
  t.after(()=>release());
@@ -182,7 +197,7 @@ test('sparkle explores with real Notes and Library receipts, reopens once and su
  app.library.capture(user.id,{text:reading},'library-reading');
  assert.equal(await app.library.processNext(),true);
  const save=text=>app.store.createRecord(user.id,{text},require('node:crypto').randomUUID());
- save('In earlier fieldwork at the old pier, the first birds returned a full season after the seagrass.');
+ const prior=save('In earlier fieldwork at the old pier, the first birds returned a full season after the seagrass.');
  const note=save('Reading The Silent Garden made me wonder what a quiet shoreline tells us. At the new pier the seagrass is back, but the birds are still missing.');
  await page.reload();
  await page.locator('#sidebar-nav-records').click();
@@ -208,8 +223,9 @@ test('sparkle explores with real Notes and Library receipts, reopens once and su
    await explore();
    await pane.getByText('Exploring this note…',{exact:true}).first().waitFor();
    assert.equal(rows().length,1);
-   assert.equal(calls.length,1);
-   assert.match(JSON.stringify(calls[0].messages),/earlier fieldwork/);
+   assert.equal(calls.length,5);
+   assert.doesNotMatch(JSON.stringify(calls[0].messages),/earlier fieldwork/);
+   assert.match(JSON.stringify(calls[4].messages),/earlier fieldwork/);
    assert.match(JSON.stringify(calls[0].messages.filter(m=>m.role==='user')),/## Deep Reflection/);
    assert.doesNotMatch(JSON.stringify(calls[0].messages.filter(m=>m.role==='system')),/## Deep Reflection|## Proactive Mode/);
    const first=JSON.parse(rows()[0].input);
@@ -227,7 +243,7 @@ test('sparkle explores with real Notes and Library receipts, reopens once and su
  await pane.waitFor({state:'hidden'});
  await explore();
  await pane.getByText('Synthetic reflection 1.',{exact:true}).waitFor();
- assert.equal(calls.length,1);
+ assert.equal(calls.length,5);
  const draft=pane.getByRole('textbox',{name:'Message',exact:true});
  await draft.fill('Keep this unsent question.');
  await pane.getByLabel('More',{exact:true}).click();
@@ -235,8 +251,8 @@ test('sparkle explores with real Notes and Library receipts, reopens once and su
  await pane.getByText('Synthetic reflection 2.',{exact:true}).waitFor();
  assert.equal(await draft.inputValue(),'Keep this unsent question.');
  assert.equal(rows().length,2);
- assert.match(JSON.stringify(calls[1].messages.filter(m=>m.role==='user')),/SYN_NEXT_REFLECTION/);
- assert.doesNotMatch(JSON.stringify(calls[1].messages.filter(m=>m.role==='system')),/SYN_NEXT_REFLECTION/);
+ assert.match(JSON.stringify(calls[5].messages.filter(m=>m.role==='user')),/SYN_NEXT_REFLECTION/);
+ assert.doesNotMatch(JSON.stringify(calls[5].messages.filter(m=>m.role==='system')),/SYN_NEXT_REFLECTION/);
  assert.equal(rows()[0].conversation_id,rows()[1].conversation_id);
  assert.notEqual(rows()[0].conversation_id,app.store.primaryConversation(user.id).id);
 });
@@ -320,5 +336,128 @@ test('Automations deep link separates Agent tasks and keeps failed loads visible
   }
   if(process.env.DEV_ARTIFACT_DIR)await page.locator('.account-settings').screenshot({path:join(process.env.DEV_ARTIFACT_DIR,'automations-'+width+'.png')});
  }
+ noAutomaticProcessing(app,user,requests);
+});
+
+test('import previews stay local, preserve selected originals and let a new account open the first copy',async t=>{
+ const {app,page,user,requests,progress}=await fixture(t,{firstVisit:true});
+ const guide=page.locator('.account-guide');
+ await guide.locator('[data-guide=import]:enabled').waitFor();
+ const screenshot=async name=>{if(process.env.TORMIE_IMPORT_PROOF)await page.screenshot({path:process.env.TORMIE_IMPORT_PROOF+'/'+name+'.png'});};
+ assert.equal(await guide.locator('[data-guide=import]').evaluate(el=>getComputedStyle(el).backgroundColor),'rgb(69, 105, 76)');
+ await screenshot('welcome');
+ await guide.locator('[data-guide=import]').click();
+ await screenshot('source');
+ const choose=async()=>{
+  const chooser=page.waitForEvent('filechooser');
+  await guide.locator('[data-pick=markdown]:not([data-folder])').click();
+  await (await chooser).setFiles(['2024-01-02','2025-12-03','2026-04-27'].map((day,i)=>({
+   name:day+'.md',mimeType:'text/markdown',buffer:Buffer.from([
+    '  #Garden The first tomato seed went into a coffee cup on the kitchen sill.\n',
+    '#Garden I gave the last jar of seeds to a friend.\n',
+    '<img src="https://example.invalid/private"> Synthetic excluded text'
+   ][i])})));
+  await guide.getByText('#Garden appears in 2 notes').waitFor();
+ };
+ await choose();await screenshot('preview');
+ await guide.locator('[data-import=pair]').click();
+ assert.equal(await guide.locator('[data-import=save]').textContent(),'Import selected (2)');
+ assert.equal(await guide.locator('[data-index="2"]').isChecked(),false);
+ assert.equal(await guide.locator('img').count(),0);
+ assert.equal(requests.filter(r=>r.path.endsWith('/records/import')).length,0);
+ await guide.locator('[data-import=back]').click();
+ assert.equal(app.store.listRecords(user.id).records.length,0);
+ await guide.locator('[data-guide=import]').click();await choose();
+ await guide.locator('summary').click();
+ await guide.locator('[data-index="2"]').uncheck();
+ assert.equal(await guide.locator('[data-import=save]').textContent(),'Import selected (2)');
+ let attempt=0;const keys=[];
+ await page.route('**/api/v1/records/import',async route=>{
+  keys.push(route.request().headers()['idempotency-key']);
+  assert.equal(route.request().headers()['x-tormie-user-id'],user.id);
+  assert.doesNotMatch(route.request().postData(),/excluded text/);
+  const response=await route.fetch();
+  if(attempt++===0)return route.fulfill({status:502,json:{error:{code:'lost',message:'Synthetic lost reply'}}});
+  return route.fulfill({response});
+ });
+ await guide.locator('[data-import=save]').click();
+ await guide.locator('[data-import=retry]').waitFor();
+ assert.equal((await progress()).first_record_id,null);
+ await guide.locator('[data-import=retry]').click();
+ await guide.getByText('Imported 2 · Already saved 0').waitFor();
+ assert.ok(keys[0]);assert.deepEqual(keys,[keys[0],keys[0]]);
+ const id=(await progress()).first_record_id;
+ assert.ok(id);
+ const imported=app.store.getRecord(user.id,id).record;
+ assert.equal(imported.text,'  #Garden The first tomato seed went into a coffee cup on the kitchen sill.\n');
+ assert.equal(imported.meta.source,'markdown');
+ assert.equal(imported.meta.date_source,'filename');
+ assert.equal(app.store.listRecords(user.id).records.length,2);
+ noAutomaticProcessing(app,user,requests);
+ await guide.locator('[data-import=read]').click();
+ await page.locator('dialog[open]').getByText(/The first tomato seed/).first().waitFor();
+ await page.locator('[data-workspace-close]').click();
+ await page.locator('.account-row[data-desktop-route="settings"]').click();
+ await page.locator('[data-guide-import]').click();await choose();
+ await guide.locator('summary').click();await guide.locator('[data-index="2"]').uncheck();
+ await guide.locator('[data-import=save]').click();
+ await guide.getByText('Imported 0 · Already saved 2').waitFor();
+ assert.equal(app.store.listRecords(user.id).records.length,2);
+ noAutomaticProcessing(app,user,requests);
+});
+
+test('import guidance prepares an editable request without sending any chat or note',async t=>{
+ const {page,app,user,requests}=await fixture(t,{firstVisit:true});
+ await page.locator('[data-guide=import]').click();
+ await page.locator('[data-import=help]').click();
+ await page.waitForFunction(()=>[...document.querySelectorAll('textarea')].some(field=>field.value.includes('importing my old notes')));
+ noAutomaticProcessing(app,user,requests);
+});
+
+test('first-use Notion opens its own access preview without connecting or saving a note',async t=>{
+ const {page,app,user,requests}=await fixture(t,{firstVisit:true});
+ await page.locator('[data-guide=notion]').click();
+ await page.locator('.unified-plugin-detail h3').getByText('Notion',{exact:true}).or(page.locator('h3#plugin-detail-name')).first().waitFor();
+ assert.equal(await page.locator('h3#plugin-detail-name').textContent(),'Notion');
+ assert.equal(requests.filter(r=>r.path.endsWith('/connections')&&r.method==='POST').length,0);
+ assert.equal(app.store.listRecords(user.id).records.length,0);
+ noAutomaticProcessing(app,user,requests);
+});
+
+test('a deliberate comparison opens two confirmed originals as unsent references',async t=>{
+ const {app,page,user,requests}=await fixture(t,{firstVisit:true});
+ await page.locator('[data-guide=import]').click();
+ const chooser=page.waitForEvent('filechooser');
+ await page.locator('[data-pick=day-one]').click();
+ const entries=[1,2].map(i=>({text:'Synthetic #garden '+i,uuid:'note-'+i,creationDate:'2025-02-0'+i+'T04:00:00Z'}));
+ await (await chooser).setFiles({name:'Journal.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify({entries}))});
+ await page.locator('[data-import=save]').click();
+ await page.locator('[data-import=compare]').click();
+ await page.waitForFunction(()=>[...document.querySelectorAll('textarea')].some(field=>field.value.includes('What changed between these two notes')));
+ assert.match(await page.locator('textarea:visible').last().inputValue(),/2025 → .*2025\nWhat changed/);
+ const refs=await page.locator('.conversation-reference [data-source-record]').evaluateAll(nodes=>nodes.map(n=>n.dataset.sourceRecord));
+ assert.deepEqual(refs.sort(),app.store.listRecords(user.id).records.map(n=>n.id).sort());
+ noAutomaticProcessing(app,user,requests);
+});
+
+test('a large journal pauses between confirmed batches and resumes without sending twice',async t=>{
+ const {app,page,user,requests}=await fixture(t,{firstVisit:true});
+ await page.locator('[data-guide=import]').click();
+ const chooser=page.waitForEvent('filechooser');
+ await page.locator('[data-pick=day-one]').click();
+ const entries=Array.from({length:101},(_,i)=>({text:'Synthetic journal '+i,uuid:'entry-'+i,creationDate:'2025-02-01T04:00:00Z'}));
+ await (await chooser).setFiles({name:'Journal.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify({entries}))});
+ const batches=[];
+ await page.route('**/api/v1/records/import',async route=>{
+  batches.push(route.request().postDataJSON().records.length);
+  if(batches.length===1)await page.locator('[data-import=pause]').click();
+  await route.continue();
+ });
+ await page.locator('[data-import=save]').click();
+ await page.locator('[data-import=resume]').waitFor();
+ assert.deepEqual(batches,[100]);
+ await page.locator('[data-import=resume]').click();
+ await page.getByText('Imported 101 · Already saved 0').waitFor();
+ assert.deepEqual(batches,[100,1]);
  noAutomaticProcessing(app,user,requests);
 });

@@ -41,7 +41,7 @@ export function loadEditor() {
  * open({text}) adopts the current quick draft; open() otherwise recovers its own.
  * A queued receipt means durable local originals. onSaved means API acknowledgement.
  */
-export function createCaptureWorkspace({ root, request, getIdentity, drafts, sharing, embedded = false, readPastedImage, onSaved = () => {}, onQueued = () => {}, onOriginal, onClose, source = 'web', draftKey = 'note-capture', annotationSource = null, heading = 'New note', getLocation, liveCaptions, capabilities = {} } = {}) {
+export function createCaptureWorkspace({ root, request, getIdentity, drafts, sharing, embedded = false, readPastedImage, onSaved = () => {}, onQueued = () => {}, onOriginal, onClose, source = 'web', draftKey = 'note-capture', annotationSource = null, followUp = false, heading = 'New note', getLocation, liveCaptions, capabilities = {} } = {}) {
   if (!root?.replaceChildren || typeof request !== 'function' || typeof getIdentity !== 'function') throw new TypeError('Note capture requires a root and account transport.');
   if (typeof draftKey !== 'string' || !draftKey) throw new TypeError('Note capture requires a draft key.');
   if (annotationSource !== null) {
@@ -90,7 +90,15 @@ export function createCaptureWorkspace({ root, request, getIdentity, drafts, sha
   actions.append(mediaTools,location,feedbackLabel,save);
   const status = node('p','',{className:'capture-workspace-status'}); status.setAttribute('role','status');
   const queueRoot = node('div','',{className:'capture-workspace-pending'});
-  panel.append(tools,slot,live,mediaRoot,actions,captionTools,status,queueRoot); root.replaceChildren(panel);
+  if(annotationSource&&followUp){
+    const original=node('blockquote',annotationSource.quote.slice(0,420)||'Saved attachment');
+    original.className='followup-original';
+    const formatting=node('details');
+    formatting.append(node('summary','Formatting'),tools);
+    panel.append(original,formatting);
+    save.textContent='Save';save.setAttribute('aria-label','Save follow-up');
+  }else panel.append(tools);
+  panel.append(slot,live,mediaRoot,actions,captionTools,status,queueRoot); root.replaceChildren(panel);
 
   function announce(value) { if (!disposed) status.textContent=value; }
   function controls() {

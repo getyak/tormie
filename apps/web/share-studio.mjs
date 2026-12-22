@@ -553,7 +553,11 @@ export function openShareStudio({ document: sourceDocument, isCurrent = () => tr
       editor.focus({ preventScroll: true });
     };
   }
-  for (const style of SHARE_STYLES) {
+  const recentKey=note&&workspaceKey&&preferenceScopeKey?'tormie.note-theme:'+preferenceScopeKey:null;
+  let recent;
+  try{if(recentKey)recent=localStorage.getItem(recentKey);}catch{}
+  const themes=[...SHARE_STYLES].sort((a,b)=>Number(b.id===recent)-Number(a.id===recent));
+  for (const style of themes) {
     const button = doc.createElement('button'); button.type = 'button'; button.dataset.style = style.id;
     button.className = 'share-style'; button.setAttribute('aria-label', style.title + ' style');
     button.style.setProperty('--share-font', cardSettings({ style: style.id }).font.split("px ").slice(1).join("px "));
@@ -564,7 +568,7 @@ export function openShareStudio({ document: sourceDocument, isCurrent = () => tr
     const words = doc.createElement('span'); words.className = 'share-style-sample-text'; sample.append(words);
     const title = doc.createElement('span'); title.textContent = style.title;
     button.append(sample, title);
-    button.onclick = () => { options.style = style.id; update(true); }; $('.share-styles').append(button);
+    button.onclick = () => { options.style = style.id; try{if(recentKey&&alive())localStorage.setItem(recentKey,style.id);}catch{} update(true); }; $('.share-styles').append(button);
   }
   updateSamples();
   const tagOptions = $('.share-tag-options');

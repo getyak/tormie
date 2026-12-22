@@ -10,7 +10,7 @@ const json = (body, options = {}) => new Response(JSON.stringify(body), { header
 let sequence = 0;
 const invoke = (tools, overrides = {}) => tools.invokeTool({ user: 'synthetic-owner', agent: 'tormie', name: 'web_search', arguments: { queries: ['synthetic current information'] }, key: `synthetic-request-${++sequence}`, approved: true, ...overrides });
 
-test('web retrieval requires an explicit operator flag and its own server-only DeepSeek key', async () => {
+test('official web tools default to review, respect operator opt-out and never reuse a custom endpoint key', async () => {
   assert.deepEqual(configuration({}).web_search, { enabled: false, key: '', timeout_ms: 15000 });
   const config = configuration({ TORMIE_WEB_SEARCH_ENABLED: 'true', DEEPSEEK_API_KEY: 'synthetic-deepseek-key', TORMIE_AI_PROVIDER: 'none' });
   assert.equal(config.web_search.enabled, true);
@@ -18,7 +18,11 @@ test('web retrieval requires an explicit operator flag and its own server-only D
   const module = await import('../../server/web-search.mjs').catch(() => ({}));
   assert.equal(typeof module.WebSearchTools, 'function');
   assert.equal(new module.WebSearchTools({ config }).available, true);
-  assert.equal(new module.WebSearchTools({ config: configuration({ DEEPSEEK_API_KEY: 'synthetic-deepseek-key' }) }).available, false);
+  const defaults=configuration({DEEPSEEK_API_KEY:secret});
+  assert.equal(new module.WebSearchTools({config:defaults}).available,true);
+  assert.equal(defaults.web_search.review_by_default,true);
+  for(const override of [{TORMIE_WEB_SEARCH_ENABLED:'0'},{TORMIE_WEB_SEARCH_ENABLED:'false'},{DEEPSEEK_BASE_URL:'https://custom.invalid'}])
+    assert.equal(new module.WebSearchTools({config:configuration({DEEPSEEK_API_KEY:secret,...override})}).available,false);
   assert.equal(new module.WebSearchTools({ config: configuration({ TORMIE_WEB_SEARCH_ENABLED: '1' }) }).available, false);
 });
 

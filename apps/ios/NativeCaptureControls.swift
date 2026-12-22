@@ -57,7 +57,7 @@ struct VoiceRecordingModule: View {
   enum Destination {
     case notes, chat, draft
 
-    var actionTitle: String { self == .draft ? "Transcribe" : self == .notes ? "Review" : "Send" }
+    var actionTitle: InterfaceMessage { self == .draft ? .iosRecTranscribe : self == .notes ? .iosRecPreview : .chatSend }
     var accessibilityTitle: String { self == .draft ? "Transcribe to draft" : self == .notes ? "Stop and review" : "Send recording" }
     var detail: String {
       switch self {
@@ -86,6 +86,7 @@ struct VoiceRecordingModule: View {
   @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(\.scenePhase) private var scenePhase
+  @Environment(\.interfaceLanguage) private var language
   @State private var contentHeight: CGFloat = 62
   @State private var footerHeight: CGFloat = 44
   @State private var showingOptions = false
@@ -93,12 +94,12 @@ struct VoiceRecordingModule: View {
   private var cloudOn: Bool { capture.liveCaptionsAvailable && capture.liveCaptions }
   private var liveTextOn: Bool { cloudOn || capture.devicePreviewEnabled }
   private var waitingText: String {
-    if !capture.recording { return "Starting microphone…" }
+    if !capture.recording { return language.text(.watchStarting) }
     if cloudOn && (!capture.devicePreviewEnabled || capture.devicePreview.unavailable) {
-      return "Doubao receives audio after five seconds."
+      return language.text(.iosRecWait)
     }
-    if capture.devicePreview.unavailable { return "Live text unavailable. Audio is still recording." }
-    return "Listening on this device…"
+    if capture.devicePreview.unavailable { return language.text(.iosRecUnavailable) }
+    return language.text(.watchListening)
   }
   private var deferredChoice: VoiceTranscriptionChoice {
     VoiceTranscriptionChoice(store: store, allowDeferred: allowDeferredTranscription,
@@ -106,9 +107,9 @@ struct VoiceRecordingModule: View {
   }
   private var trackingGesture: Bool { holding && !locked && !voiceOver && !typeSize.isAccessibilitySize }
   private var recordingStatus: String {
-    if cancelArmed { return "Release to cancel" }
-    if finishing { return destination == .draft ? "Transcribing…" : destination == .notes ? "Saving…" : "Sending…" }
-    return capture.recording ? "Recording" : "Starting microphone…"
+    if cancelArmed { return language.text(.iosRecReleaseCancel) }
+    if finishing { return language.text(destination == .draft ? .watchProgress : destination == .notes ? .prefsSaving : .iosRecSending) }
+    return language.text(capture.recording ? .watchRecording : .watchStarting)
   }
 
   var body: some View {
@@ -168,7 +169,7 @@ struct VoiceRecordingModule: View {
       LiveCaptionControl(capture: capture)
       if destination != .draft { deferredChoice }
       if capture.liveCaptionsAvailable {
-        Text("Doubao live text starts streaming audio after five seconds.").font(.caption)
+        Text(language.text(.iosRecWait)).font(.caption)
           .foregroundStyle(liveReadingAnnotation)
       }
     }.frame(maxWidth: .infinity, alignment: .leading)
@@ -201,10 +202,10 @@ struct VoiceRecordingModule: View {
   @ViewBuilder private var footer: some View {
     if trackingGesture {
       HStack(spacing: 8) {
-        Label("Slide left to cancel", systemImage: "chevron.left")
+        Label(language.text(.iosRecSlideCancel), systemImage: "chevron.left")
           .foregroundStyle(cancelArmed ? recordingRed : liveReadingAnnotation)
         Spacer(minLength: 0)
-        Label("Lock", systemImage: "lock").foregroundStyle(liveVoiceTint)
+        Label(language.text(.iosRecLock), systemImage: "lock").foregroundStyle(liveVoiceTint)
           .symbolEffect(.bounce, value: !reduceMotion && progress.lock >= 0.85)
       }.font(.footnote).frame(minHeight: 44)
     } else if typeSize.isAccessibilitySize {
@@ -226,7 +227,7 @@ struct VoiceRecordingModule: View {
   }
 
   private var optionsButton: some View {
-    let title = liveTextOn ? "Live text" : (deferredChoice.isAvailable && store.transcribeNewVoice ? "Transcribe" : "Text")
+    let title = language.text(liveTextOn ? .iosRecLive : (deferredChoice.isAvailable && store.transcribeNewVoice ? .iosRecTranscribe : .notesTypeText))
     return Button {
       withAnimation(reduceMotion ? nil : .smooth(duration: 0.20)) { showingOptions.toggle() }
     } label: {
@@ -242,7 +243,7 @@ struct VoiceRecordingModule: View {
 
   private var cancelButton: some View {
     Button(role: .cancel, action: cancel) {
-      Text("Cancel").font(.subheadline.weight(.medium)).foregroundStyle(liveReadingAnnotation)
+      Text(language.text(.prefsCancel)).font(.subheadline.weight(.medium)).foregroundStyle(liveReadingAnnotation)
         .padding(.horizontal, 5).frame(minWidth: 44, minHeight: 44).contentShape(.rect)
     }.buttonStyle(TormiePressStyle())
       .accessibilityIdentifier("capture-voice-cancel")
@@ -250,7 +251,7 @@ struct VoiceRecordingModule: View {
 
   private var finishButton: some View {
     Button(action: finish) {
-      Text(destination.actionTitle).font(.subheadline.weight(.semibold))
+      Text(language.text(destination.actionTitle)).font(.subheadline.weight(.semibold))
         .padding(.horizontal, 20).frame(minWidth: 62, minHeight: 44).contentShape(.capsule)
     }.buttonStyle(TormiePressStyle())
       .foregroundStyle(Color(.systemBackground)).background(liveVoiceTint, in: .capsule)

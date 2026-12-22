@@ -248,39 +248,57 @@ struct NoteDiscussionView: View {
   @Environment(\.interfaceLanguage) private var language
   @State private var source: SourceReference?
   @Environment(\.dynamicTypeSize) private var typeSize
-  @FocusState private var focused: Bool
+  @State private var focused = false
   @State private var followLatest = true
+  @Namespace private var sourceZoom
   @State private var showReplies = false
   @State private var visibleReplies = Set<String>()
   private var record: ServiceRecord { session.context.record }
   private var latest: String? { store.recordReplyIndex[record.id]?.latestMessageID }
 
   private var referenceBar: some View {
-    HStack(spacing: 8) {
+    HStack(spacing: 4) {
       Button {
+        if voice.active { voice.interrupt() }
         var ref = record.attachmentReference
         ref.purpose = "reference"
         source = ref
       } label: {
-        HStack(spacing: 10) {
-          Image(systemName: "quote.bubble")
-          Text(record.text.isEmpty ? record.kind.capitalized : record.text)
-            .font(.subheadline).lineLimit(2).multilineTextAlignment(.leading)
-            .frame(maxWidth: .infinity, alignment: .leading)
-          Image(systemName: "chevron.right").font(.caption)
-        }.padding(.horizontal, 12).frame(minHeight: 48)
-          .background(liveGreen.opacity(0.08), in: RoundedRectangle(cornerRadius: 12))
-      }.buttonStyle(.plain).foregroundStyle(liveGreen).accessibilityIdentifier("discussion-source")
-      Button { showReplies = true } label: {
-        Image(systemName: "clock.arrow.circlepath").frame(width: 44, height: 44).contentShape(Rectangle())
-      }.accessibilityLabel("Other saved replies").accessibilityIdentifier("discussion-replies")
-    }.padding(.horizontal, 16).padding(.vertical, 6)
+        VStack(alignment: .leading, spacing: 3) {
+          HStack(spacing: 6) {
+            Text(language.text(record.bodyIsDerivedTranscript ? .viewTranscript : .chatAnchor))
+              .fontWeight(.medium).foregroundStyle(liveGreen)
+            if let date = RecordTimestamp.date(record.capturedAt) {
+              Text(date.formatted(.dateTime.month().day().hour().minute()
+                .locale(Locale(identifier: language.rawValue)))).foregroundStyle(liveReadingAnnotation)
+            }
+          }.font(.caption).lineLimit(1)
+          Text(excerpt).font(.subheadline).foregroundStyle(liveInk)
+            .lineLimit(focused || typeSize.isAccessibilitySize ? 1 : 2)
+        }
+        .padding(.leading, 11)
+        .overlay(alignment: .leading) { Capsule().fill(liveGreen.opacity(0.5)).frame(width: 3) }
+        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+        .multilineTextAlignment(.leading).contentShape(Rectangle())
+      }.buttonStyle(TormiePressStyle()).accessibilityHint(language.text(.chatViewSource))
+        .accessibilityIdentifier("discussion-source")
+      Button { if voice.active { voice.interrupt() }; showReplies = true } label: {
+        Image(systemName: "clock.arrow.circlepath").font(.body).foregroundStyle(liveReadingAnnotation)
+          .frame(width: 44, height: 44).contentShape(Rectangle())
+      }.buttonStyle(TormiePressStyle()).accessibilityLabel(language.text(.chatHistory))
+        .accessibilityIdentifier("discussion-replies")
+    }.padding(.leading, 16).padding(.trailing, 12).padding(.vertical, 8)
+      .overlay(alignment: .bottom) { Divider().padding(.horizontal, 16) }
+  }
+  private var excerpt: String {
+    let words = ChatMarkdown.previewText(String(record.text.prefix(420)))
+      .split(whereSeparator: \.isWhitespace).joined(separator: " ")
+    return words.isEmpty ? (record.assets?.first?.filename ?? language.text(.calendarAttachment)) : words
   }
 
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(\.scenePhase) private var phase
   @State private var voice = ChatVoiceController()
-  @State private var selection: TextSelection?
   @State private var emojiInput = ChatEmojiInputState()
   @State private var emojiAnchor: ChatEmojiAnchor?
   @State private var showEmoji = false
@@ -289,7 +307,7 @@ struct NoteDiscussionView: View {
   @State private var voiceHeight: CGFloat = 420
 
   private var canSend: Bool {
-    session.binding != nil && !session.busy && !session.unconfirmed &&
+    session.visible && !voice.active && session.canStage &&
       !session.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
   }
   private func send() {
@@ -312,12 +330,12 @@ struct NoteDiscussionView: View {
     let caret = NSRange(location: edit.caret, length: 0)
     session.draft = edit.draft
     emojiAnchor = ChatEmojiAnchor(draft: edit.draft, selection: caret, marked: false)
-    if let range = ChatEmojiAnchor.range(caret, in: edit.draft) { selection = TextSelection(insertionPoint: range.lowerBound) }
+    emojiInput.pendingSelection = caret
   }
   private var composer: some View {
     VStack(spacing: 6) {
       if let notice = voice.capture.error ?? voice.notice { Text(notice).font(.footnote).foregroundStyle(.secondary) }
-      ChatInputBar(store: store, chatVoice: voice, draftBody: $session.draft, textSelection: $selection,
+      ChatInputBar(store: store, chatVoice: voice, draftBody: $session.draft,
         focused: $focused, emojiInput: emojiInput, agentName: "Tormie", fieldID: "discussion-draft",
         primary: voice.active || session.draft.isEmpty ? .voice : .send,
         isActive: session.visible, busy: voice.finishing, canRecord: store.canTranscribeVoice, allowsHold: true,
@@ -363,24 +381,22 @@ struct NoteDiscussionView: View {
       }
   }
 
+  private func assistant(_ message: ServiceMessage? = nil, partial: String? = nil) -> some View {
+    LiveAssistantBubble(discussion: session, store: store, isActive: session.visible, message: message,
+      partialText: partial, failure: nil, runID: session.activeRun?.id ?? message?.id ?? "",
+      onSource: { source = $0 }, onQuote: nil)
+  }
+
   @ViewBuilder private func turn(_ message: ServiceMessage) -> some View {
     if message.role == "assistant" {
-      VStack(alignment: .leading, spacing: 6) {
-        Text(store.messageAuthor(message)).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-        AssistantMarkdown(text: message.text, sources: message.inlineCitationSources,
-          usesSystemAppearance: true, onSource: { source = $0 })
-        if message.answerView != nil {
-          AnswerView(message: message, onSource: { source = $0 }, draft: $session.draft).id(message.id)
-        }
-        SourcePreviewButton(sources: message.replySourceList) { source = $0 }
-      }.onScrollVisibilityChange(threshold: 0.2) { visible in
+      assistant(message).onScrollVisibilityChange(threshold: 0.2) { visible in
         if visible { visibleReplies.insert(message.id); markRead() }
         else { visibleReplies.remove(message.id) }
       }
     } else {
-      Text(message.text).textSelection(.enabled).padding(12)
-        .background(liveGreen.opacity(0.12), in: RoundedRectangle(cornerRadius: 16))
-        .frame(maxWidth: .infinity, alignment: .trailing)
+      LiveMessageBubble(store: store, message: message, sourceZoom: sourceZoom,
+        onSource: { if voice.active { voice.interrupt() }; source = $0 },
+        discussionAnchor: record.attachmentReference)
     }
   }
 
@@ -394,7 +410,7 @@ struct NoteDiscussionView: View {
       referenceBar
       ScrollViewReader { proxy in
         ScrollView {
-          LazyVStack(alignment: .leading, spacing: 16) {
+          LazyVStack(alignment: .leading, spacing: 8) {
             if session.cursor != nil {
               Button("Earlier messages") { Task { await session.earlier(store: store) } }
             }
@@ -404,19 +420,24 @@ struct NoteDiscussionView: View {
                 ChatRunToolCards(activity: ChatRunActivity(id: id, requests: requests), store: store)
               }
             }
+            if let text = session.queuedText {
+              ChatMessageSurface(fromUser: true) { ChatSentText(text: text) }
+            }
             if session.busy {
-              if let partial = session.activeRun?.partialText, !partial.isEmpty {
-                Text(partial).textSelection(.enabled)
-              } else if session.activeRun?.status != "awaiting_approval",
-                        session.activeRun != nil || session.requestingAI || session.binding == nil {
-                HStack(spacing: 9) {
-                  ProgressView().controlSize(.small)
-                  Text(session.activeRun != nil || session.requestingAI ? "Tormie is working…" : "Loading…")
-                }.font(.footnote).foregroundStyle(.secondary)
+              if session.activeRun?.partialText?.isEmpty == false ||
+                (session.activeRun?.status != "awaiting_approval" && (session.activeRun != nil || session.requestingAI)) {
+                assistant(partial: session.activeRun?.partialText)
+              } else if session.binding == nil {
+                ProgressView().frame(maxWidth: .infinity).padding()
               }
             } else if session.unconfirmed {
-              Text("Delivery unconfirmed. Your draft is safe.").font(.footnote)
-              Button("Check and retry") { session.perform(.retry, store: store) }
+              HStack {
+                Text(session.problem ?? language.text(.captureDeliveryFailed)).font(.footnote).foregroundStyle(.secondary)
+                if session.canEditRejected {
+                  Button(language.text(.iosRecEdit)) { session.editRejected(store: store) }
+                }
+                Button(language.text(.windowsRetry)) { session.perform(.retry, store: store) }
+              }
             } else if let problem = session.problem {
               Text(problem).font(.footnote).foregroundStyle(.secondary)
               Button("Refresh") { session.perform(.refresh, store: store) }
@@ -424,7 +445,7 @@ struct NoteDiscussionView: View {
               Text(issue).font(.footnote).foregroundStyle(.secondary)
             }
             Color.clear.frame(height: 1).id("discussion-bottom")
-          }.padding(18).frame(maxWidth: .infinity, alignment: .leading)
+          }.padding(12).frame(maxWidth: .infinity, alignment: .leading)
         }.defaultScrollAnchor(.bottom, for: .initialOffset)
           .defaultScrollAnchor(.top, for: .alignment)
           .scrollDismissesKeyboard(.interactively)
@@ -453,6 +474,7 @@ struct NoteDiscussionView: View {
         session.visible = true
         session.perform(.open, store: store)
       }
+      .environment(\.beforeOriginalPresentation, { if voice.active { voice.interrupt() } })
       .onChange(of: latest) { _, _ in markRead() }
       .onDisappear {
         session.visible = false
@@ -461,9 +483,8 @@ struct NoteDiscussionView: View {
       .sheet(isPresented: $showReplies) { RecordRepliesSheet(store: store, context: session.context) }
       .sheet(isPresented: Binding(get: { source != nil }, set: { if !$0 { source = nil } })) {
         if let source, store.currentDiscussion(session) {
-          NavigationStack {
-            LiveSourceSheet(store: store, source: source, referencedAssets: source.assets ?? store.referenceAssets(for: source))
-          }
+          LiveSourceSheet(store: store, source: source, referencedAssets: source.assets ?? store.referenceAssets(for: source),
+            presentedFromChat: true)
         }
       }
   }

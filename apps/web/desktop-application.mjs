@@ -2,7 +2,7 @@ import {createNavigation} from './desktop-navigation.mjs';
 import {mountLanguage,presentation} from './interface-language.mjs';
 import {createCapturePreferences} from './capture-preferences.mjs';
 import {renderAccountAvatar,readProfile} from './account-profile.mjs';
-import {desktopSidebar,desktopAccountContents,standaloneNoteURL} from './desktop-view.mjs';
+import {desktopMarkdown,desktopSidebar,desktopAccountContents,standaloneNoteURL} from './desktop-view.mjs';
 import {createSidebarLayout} from './desktop-sidebar.mjs';
 import {createTagNavigation} from './desktop-tags.mjs';
 import {createDesktopWorkspace,loadWorkspaceStyles} from './desktop-workspace.mjs';
@@ -99,7 +99,7 @@ function mountDesktopApplication({root,host,sidebarPreferences}){
    <div data-desktop-note-heading></div>
    <div class="desktop-notes-tools">
     <div class="desktop-notes-search" role="search" aria-label="Notes"></div>
-    <button type="button" class="icon-button desktop-writing-ai" data-writing-ai hidden aria-label="Ask Tormie" title="Ask Tormie" aria-expanded="false" aria-controls="notes-companion-slot">${icon('insight',17)}<span>Ask Tormie</span></button>
+    <button type="button" class="icon-button desktop-writing-ai" data-writing-ai hidden aria-label="Ask Tormie" title="Ask Tormie" aria-expanded="false" aria-controls="notes-companion-slot">${icon(mac?'conversation':'insight',17)}<span>Ask Tormie</span></button>
     <div data-desktop-drafts></div>
     ${host.onLocalNoteScope?'<div data-local-notes-actions hidden><button type="button" class="text-button" data-use-local-notes>Use notes in chat</button><button type="button" class="text-button" data-review-duplicates>Review duplicates</button></div>':''}
    </div>
@@ -123,6 +123,7 @@ function mountDesktopApplication({root,host,sidebarPreferences}){
  const workspaceMount=root.querySelector('[data-desktop-workspace-page]');
  const pluginsAvailable=()=>mac&&host.capabilities?.()?.unified_capabilities===true;
  const writingButton=notesPane.querySelector('[data-writing-ai]');
+ writingButton.toggleAttribute('data-chat-toggle',mac);
  const draftButton=notesPane.querySelector('[data-draft-chat]');
  const referencesRoot=root.querySelector('[data-desktop-references]');
  function renderWritingAvailability(){
@@ -393,7 +394,13 @@ function mountDesktopApplication({root,host,sidebarPreferences}){
  void refreshProfile();
  window.addEventListener('focus',refreshProfile,eventOptions);
  window.addEventListener('online',refreshProfile,eventOptions);
- const workspaceOptions={onTranscriptRecord:saved=>notes.replaceTranscript(saved),openCalendar:host.platformActions?.openCalendar,accountEmail:()=>current()?email:'',onProfileChange:applyProfile,agentBridge:host.agentBridge,capturePreferences,request:host.request,assetURL:host.assetURL,readLocalOriginal:host.readLocalOriginal,saveLocalEdit:host.saveLocalEdit,readLocalChat:host.readLocalChat,getIdentity:host.getIdentity,drafts:host.drafts,readPastedImage:host.readPastedImage,sharing:{shareNote:host.shareNote,shareMessages:host.shareMessages,copyText:host.copyText,exportFile:host.exportFile},onSaved:(receipt,item)=>{void notes.refresh();void host.onSaved?.(receipt,item);},onQueued:()=>{},onSignOut:host.onSignOut,onMoreSettings:host.onRecovery,onManageLocalAgents:mac&&host.onLocalWorkspace?()=>navigate('local'):undefined,onBrowseTags:path=>path?tags.select(path):tags.toggle(),onNotes:()=>navigate('notes'),onContinueInConversation:detail=>open('conversation',detail),openExternal:host.openExternal,deviceSettings:host.deviceSettings,linkProvider:host.linkProvider,scheduleReminder:host.platformActions?.scheduleReminder,cancelReminder:host.platformActions?.cancelReminder,getLocation:host.platformActions?.getLocation,liveCaptions:host.liveCaptions,capabilities:host.capabilities,source:host.source,presentation:'desktop',hostNavigation:true,
+ const workspaceOptions={desktopMarkdown,onNoteAction:async(action,record,opener)=>{
+   if(!current())return;
+   if(action==='place')return places.editNote(record,opener);
+   if(action==='library')return navigate('library',{record});
+   if(action==='followup')return open('annotation',{source:record,followUp:true});
+   if(action==='related')return open('related',{source:record,nearby:()=>notes.snapshot().records});
+  },onTranscriptRecord:saved=>notes.replaceTranscript(saved),openCalendar:host.platformActions?.openCalendar,accountEmail:()=>current()?email:'',onProfileChange:applyProfile,agentBridge:host.agentBridge,capturePreferences,request:host.request,assetURL:host.assetURL,readLocalOriginal:host.readLocalOriginal,saveLocalEdit:host.saveLocalEdit,readLocalChat:host.readLocalChat,getIdentity:host.getIdentity,drafts:host.drafts,readPastedImage:host.readPastedImage,sharing:{shareNote:host.shareNote,shareMessages:host.shareMessages,copyText:host.copyText,exportFile:host.exportFile},onSaved:(receipt,item)=>{void notes.refresh();void host.onSaved?.(receipt,item);},onQueued:()=>{},onSignOut:host.onSignOut,onMoreSettings:host.onRecovery,onManageLocalAgents:mac&&host.onLocalWorkspace?()=>navigate('local'):undefined,onBrowseTags:path=>path?tags.select(path):tags.toggle(),onNotes:()=>navigate('notes'),onContinueInConversation:detail=>open('conversation',detail),openExternal:host.openExternal,deviceSettings:host.deviceSettings,linkProvider:host.linkProvider,scheduleReminder:host.platformActions?.scheduleReminder,cancelReminder:host.platformActions?.cancelReminder,getLocation:host.platformActions?.getLocation,liveCaptions:host.liveCaptions,capabilities:host.capabilities,source:host.source,presentation:'desktop',hostNavigation:true,
   onOpenSpace:pageID=>navigate('library',{showPages:true,pageID}).catch(report),
   onSpacesChanged:()=>directory?.refresh(true),
   discussionWindow:host.discussionWindow,holdSidebarDrawer:layout.holdDrawer,
@@ -960,7 +967,7 @@ function mountDesktopApplication({root,host,sidebarPreferences}){
      if(current()&&!quickNote&&initialSerial===navigationSerial&&onboarding?.status==='active'&&
         onboarding.proactive?.enabled&&!onboarding.proactive.configured&&!composePanel.contains(document.activeElement))
      {
-       const {createAccountOnboarding}=await import('./account-onboarding.mjs');
+       const [{createAccountOnboarding}]=await Promise.all([import('./account-onboarding.mjs'),loadWorkspaceStyles(['account-settings.css'])]);
        if(!current()||initialSerial!==navigationSerial)return;
        const welcome=document.createElement('section');
        notesScroll.querySelector('.feed-column').prepend(welcome);

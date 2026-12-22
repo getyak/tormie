@@ -1,3 +1,4 @@
+import {recallGuide} from './tool-exposure.mjs';
 import {fitHistory} from '../packages/capabilities/context-history.mjs';
 import {researchInstructions} from './notes-research.mjs';
 import {compileHarness,hasInstruction} from '../packages/capabilities/agent-harness.mjs';
@@ -110,13 +111,14 @@ function compileWithinBudget({ chatBubbles = false, steeredFrom = [], messages =
   }
   if (noteEditTarget) {
     system.content += noteEditAdmitted
-      ? '\nThe user requested a suggested update to the selected original note ' + noteEditTarget.record_id + ' version ' + noteEditTarget.version + '. Give the complete suggested replacement wording in exactly one top-level fenced code block labeled tormie-note-edit. Preserve the parts of the original that should stay. Keep explanations and source links outside that block. The user reviews the suggestion before applying it. If the available notes do not support an update, explain what is missing and omit the block.'
+      ? '\nThe user requested a suggested update to the selected original note ' + noteEditTarget.record_id + ' version ' + noteEditTarget.version + '. Give the complete suggested replacement wording in exactly one top-level fenced code block labeled tormie-note-edit. Preserve the original Markdown, code fences, language labels and spacing unless asked to change them. Use a longer outer fence when the note itself contains fences. Keep explanations and source links outside that block. The user reviews the suggestion before applying it. If the available notes do not support an update, explain what is missing and omit the block.'
       : '\nThis note is too long to include in full in this request. Explain the limit and omit any replacement block.';
   }
   if(workspace?.identity?.name)system.content+='\nThe configured Agent display name is '+JSON.stringify(workspace.identity.name)+'.';
-  if(toolsAvailable && !researchSkill)system.content+='\nUse current tool evidence for Agent availability. Delegate only the requested task to an explicit target with admitted excerpts. Use topic-only public queries. Cite returned web evidence and distinguish publication and retrieval dates. Keep unrelated private history out of queries.';
+  if(toolsAvailable && knowledgeTools && !searchEvidence && !brief && budget>=8000 && mode!=='scheduled')system.content+='\n'+recallGuide;
+  if(toolsAvailable && !researchSkill && mode!=='scheduled')system.content+='\nUse current tool evidence for Agent availability. Delegate only the requested task to an explicit target with admitted excerpts. Use topic-only public queries. Cite returned web evidence and distinguish publication and retrieval dates. Keep unrelated private history out of queries.';
   if(toolsAvailable && noteGrounded && publicNotesFallback && budget>=8000)system.content+='\nIf no matching personal notes were found, say so. For relevant public research, use a topic-only web query and attribute the public sources.';
-  if (!brief && !researchSkill && toolsAvailable && knowledgeTools) system.content += '\n' + (budget < 8000 || fullTarget ? compactKnowledgeStrategy : knowledgeStrategy);
+  if (!brief && !researchSkill && !searchEvidence && toolsAvailable && knowledgeTools) system.content += '\n' + (budget < 8000 || fullTarget ? compactKnowledgeStrategy : knowledgeStrategy);
   if (referenceDay) system.content += '\nThe local day at send time is '+JSON.stringify(referenceDay)+'. For the selected note insight, use the authorized same-day excerpts supplied in this turn and cite the exact supporting versions. The results are bounded. Keep the selected reference distinct from the same-day notes.';
   else if (referenceDayRequested) system.content += '\nThe sender asked to include same-day notes. No additional verified same-day excerpts were supplied by the host. State the limitation if relevant to the question.';
   if (space?.instructions) system.content += "\nAgent Space applies within the rules above.\n" + space.instructions;
@@ -206,6 +208,10 @@ function compileWithinBudget({ chatBubbles = false, steeredFrom = [], messages =
     draftContext={role:'user',content:quotedWritingDraft(writingDraft,draftLimit)};
     result.splice(result.length-1,0,draftContext);
   }
+  // Keep the last exchange before spending scarce space on optional retrieval tips.
+  if (mode === 'card' && recent.length > 1 && size(result) > budget && system.content.includes(knowledgeStrategy)) {
+    system.content = system.content.replace(knowledgeStrategy, compactKnowledgeStrategy);
+  }
   let condensed=false;
   if(size(result)>budget){
     // Previously a single long reply could eject the whole recent conversation.
@@ -260,5 +266,5 @@ function compileWithinBudget({ chatBubbles = false, steeredFrom = [], messages =
   ];
   const optional_messages=[...recent.slice(0,-1),reactionEnvelope,priorEnvelope,olderEnvelope,historicalEnvelope]
     .filter(message=>result.includes(message) && !pinned.has(message) && message !== lastCitedReply && (!lastCitedReply || message !== historicalEnvelope));
-  return { ...(harness?{harness:harness.manifest}:{}), ...(noteEditTarget ? { note_edit_target_admitted: noteEditAdmitted } : {}), ...(fullTarget ? { expanded_note_edit: true } : {}), history_compacted:condensed, history_omitted:recent.filter(turn=>!result.includes(turn)).length, admitted_history_ids:admittedHistoryIDs, historyTurns:recent.slice(0,-1).filter(turn=>result.includes(turn)&&!pinned.has(turn)&&turn!==lastCitedReply), optional_messages, historical_sources:result.includes(historicalEnvelope)?historical:[], historical_citation_sources:result.includes(historicalEnvelope)?historicalCitations:[], reaction_message_ids:[...new Set(reactions.map(action=>action.message_id))], memory_manifest:space?.memory_manifest || [], memory_sources:space?.memory_sources || [], messages: result, input_bytes: size(result), token_upper_bound: size(result), summary, summarized_message_ids: [...new Set([...(priorSummary?.message_ids || []), ...older.map(x => x.id).filter(Boolean)])], retained_turns: recent.filter(turn=>result.includes(turn)).length };
+  return { ...(anchored && !anchored.quote_truncated ? {complete_anchor:true} : {}), ...(harness?{harness:harness.manifest}:{}), ...(noteEditTarget ? { note_edit_target_admitted: noteEditAdmitted } : {}), ...(fullTarget ? { expanded_note_edit: true } : {}), history_compacted:condensed, history_omitted:recent.filter(turn=>!result.includes(turn)).length, admitted_history_ids:admittedHistoryIDs, historyTurns:recent.slice(0,-1).filter(turn=>result.includes(turn)&&!pinned.has(turn)&&turn!==lastCitedReply), optional_messages, historical_sources:result.includes(historicalEnvelope)?historical:[], historical_citation_sources:result.includes(historicalEnvelope)?historicalCitations:[], reaction_message_ids:[...new Set(reactions.map(action=>action.message_id))], memory_manifest:space?.memory_manifest || [], memory_sources:space?.memory_sources || [], messages: result, input_bytes: size(result), token_upper_bound: size(result), summary, summarized_message_ids: [...new Set([...(priorSummary?.message_ids || []), ...older.map(x => x.id).filter(Boolean)])], retained_turns: recent.filter(turn=>result.includes(turn)).length };
 }

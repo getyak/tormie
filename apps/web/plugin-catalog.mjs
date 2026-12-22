@@ -1,7 +1,7 @@
 import {escapeHTML as esc} from './api.mjs';
 import {icon} from './desktop-icons.mjs';
+import {pluginMark} from './plugin-art.mjs';
 
-const logos = new Set(['notion', 'linear', 'github']);
 const recommended = ['notion', 'deepwiki', 'gmail', 'context7-public'];
 const recommendations = {
  notion:'Bring project notes into a conversation.',
@@ -14,7 +14,7 @@ export const starterDirectory = [
  ['notion','Notion','N'],['deepwiki','DeepWiki','DW'],['gmail','Gmail','M'],['context7-public','Context7 Docs','C7']
 ].map(([id,name,mark])=>({id,name,mark,icon:id,description:recommendations[id],flow:'public',available:true}));
 
-const symbols = {'context7-public':'book',context7:'person',deepwiki:'code',gmail:'mail'};
+
 export const connectionStates = {
  connected:'Connected',
  authorization_required:'Needs authorization',
@@ -22,12 +22,6 @@ export const connectionStates = {
  disconnected:'Disconnected',
  unavailable:'Unavailable',
 };
-
-export function pluginMark(preset) {
- const logo=logos.has(preset.icon)?`<img src="/assets/plugins/${preset.icon}.png" alt="" loading="lazy">`:'';
- const symbol=symbols[preset.id];
- return `<span class="unified-app-mark" data-app-icon="${esc(preset.icon||'')}" aria-hidden="true">${symbol?icon(symbol,20):esc(preset.mark||preset.name.slice(0,1))}${logo}</span>`;
-}
 
 function setupForm(preset, busy, additional = false) {
  const name=esc(preset.name);
@@ -37,15 +31,26 @@ function setupForm(preset, busy, additional = false) {
  return `<form data-create-preset="${esc(preset.id)}">${credential}<button type="submit" aria-label="${label}${additional?' for ': ' '}${name}" ${busy?'disabled':''}>${label}</button></form>`;
 }
 
+export function accessCaption(account){
+ if(account?.status!=='connected'||!Array.isArray(account.grants))return '';
+ if(!account.grants.some(g=>g.enabled&&g.tools?.length))return 'No Agent access';
+ const main=account.grants.find(g=>g.agent_id==='tormie'&&g.enabled&&g.tools?.length);
+ if(!main)return '';
+ const automatic=main.auto_approved_tools?.length||0;
+ return automatic?`Tormie · ${automatic} of ${main.tools.length} tools can run without asking`:'Tormie · Approval required';
+}
+
 function card(entry, busy, featured = false) {
  const {preset, accounts, preview}=entry;
  const name=esc(preset.name), id=esc(preset.id);
  const connected=accounts.some(item=>item.status==='connected');
  const pending=accounts.some(item=>item.status==='authorization_required');
- const label=connected?'Connected':pending?'Needs authorization':accounts.length?'Check connection':preset.available?null:'Unavailable';
+ const unassigned=connected&&accounts.filter(item=>item.status==='connected').every(item=>accessCaption(item)==='No Agent access');
+ const label=accounts.some(item=>item.error)?'Check connection':unassigned?'Connected · No Agent access':connected?'Connected':pending?'Needs authorization':accounts.length?'Check connection':preset.available?null:'Unavailable';
  const manage=accounts.length?'Manage':'View';
+ const description=preset.flow==='public'&&preset.access_summary?preset.access_summary:featured?recommendations[preset.id]:preset.description;
  if(preview)return `<article class="unified-app-row" data-catalog-app="${id}">${pluginMark(preset)}
-  <div class="unified-app-info"><h4>${name}</h4><p>${esc(featured?recommendations[preset.id]:preset.description)}</p></div>
+  <div class="unified-app-info"><h4>${name}</h4><p>${esc(description)}</p></div>
   <div class="unified-app-footer" aria-hidden="true"></div>
  </article>`;
  const action=accounts.length||preset.flow==='credential'||!preset.available
@@ -53,7 +58,7 @@ function card(entry, busy, featured = false) {
   :setupForm(preset,busy);
  return `<article class="unified-app-row" data-catalog-app="${id}">${pluginMark(preset)}
   <div class="unified-app-info"><h4><button type="button" data-app-detail="${id}">${name}</button></h4>
-  <p>${esc(featured?recommendations[preset.id]:preset.description)}</p></div>
+  <p>${esc(description)}</p></div>
   <div class="unified-app-footer">${label?`<p class="unified-meta"><span class="unified-app-state" data-connected="${connected}">${label}</span></p>`:''}
   <div class="unified-app-action">${action}</div></div>
  </article>`;
@@ -82,7 +87,7 @@ export function pluginCatalogMarkup({directory, connections, query, filter, busy
  if(terms.length||filter==='connected'){
   const results=group(terms.length?'Search results':'Connected apps',matched,busy);
   const custom=connections.filter(account=>!directory.some(preset=>preset.id===account.preset_id)&&account.status==='connected'&&terms.every(term=>account.name?.toLocaleLowerCase().includes(term)));
-  const customGroup=custom.length?`<section class="unified-app-group"><h3>Custom MCP connections</h3>${custom.map(account=>`<div class="unified-builtin"><span class="unified-app-mark" aria-hidden="true">${icon('plugins',20)}</span><div><strong>${esc(account.name||'Remote MCP')}</strong><p>Connected</p></div><button type="button" data-review-app-tools="${esc(account.id)}">Review tools</button></div>`).join('')}</section>`:'';
+  const customGroup=custom.length?`<section class="unified-app-group"><h3>Custom MCP connections</h3>${custom.map(account=>`<div class="unified-builtin">${pluginMark({name:account.name})}<div><strong>${esc(account.name||'Remote MCP')}</strong><p>Connected</p></div><button type="button" data-review-app-tools="${esc(account.id)}">Review tools</button></div>`).join('')}</section>`:'';
   return search+(results+customGroup||`<p class="unified-catalog-empty">${preview?'Checking the full directory…':terms.length?'No matching plugins.':'Connected apps will appear here.'}</p>`);
  }
  const featured=recommended.map(id=>matched.find(({preset,accounts})=>preset.id===id&&(preset.available||accounts.length))).filter(Boolean).slice(0,3);
@@ -106,8 +111,8 @@ export function pluginDetailsMarkup({preset, accounts, busy, pending}) {
     const connected=account.status==='connected', waiting=account.status==='authorization_required', id=esc(account.id);
     const active=waiting&&connecting&&pending.id===account.id;
     const retry=account.status==='connecting'||account.status==='unavailable';
-    const caption=account.account?.email||account.name||preset.name;
-    return `<article><div><strong>${esc(caption)}</strong><p>${connectionStates[account.status]||'Check connection'}${connected&&Array.isArray(account.tools)?` · ${account.tools.length} tools`:''}</p>${account.error?`<p class="unified-warning">${esc(account.error)}</p>`:''}</div>
+    const caption=account.account?.email||account.name||preset.name,access=accessCaption(account);
+    return `<article><div><strong>${esc(caption)}</strong><p>${connectionStates[account.status]||'Check connection'}${connected&&Array.isArray(account.tools)?` · ${account.tools.length} tools`:''}</p>${access?`<p>${esc(access)}</p>`:''}${account.error?`<p class="unified-warning">${esc(account.error)}</p>`:''}</div>
       <div class="unified-plugin-account-actions">${active?authorizationActions(pending):waiting||retry?`<button type="button" data-connect="${id}" ${busy?'disabled':''}>${waiting?'Resume authorization':'Retry connection'}</button>`:''}
       <button type="button" data-review-app-tools="${id}" ${busy?'disabled':''}>${connected?'Review tools':'Manage connection'}</button></div></article>`;
    }).join('')}</section>`:''}

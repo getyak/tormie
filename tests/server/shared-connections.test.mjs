@@ -13,6 +13,9 @@ import { Store } from '../../server/store.mjs';
 import { AgentModule } from '../../server/agents.mjs';
 import { createConnectionRoutes } from '../../server/connections.mjs';
 
+import {CapabilityLibrary} from '../../server/capability-library.mjs';
+import {CardToolRoutes} from '../../server/card-tool-routes.mjs';
+import {ConversationTools} from '../../server/conversation-tools.mjs';
 import {canonicalJSON} from '../../server/connection-catalog.mjs';
 const emailDecision=call=>({approved:true,confirmation:{type:'email_send',review_digest:call.review_digest}});
 const secret = 'synthetic-only-connection-secret-7391';
@@ -34,6 +37,7 @@ async function fixture(t, { auth = 'none', empty = false, oauth = false, reflect
   if(req.method!=='POST'){res.writeHead(405).end();return;}
   const mcp = new McpServer({name:'synthetic-remote',version:'1.0.0'});
   if(!empty)mcp.registerTool('echo',{description:reflect==='encoded'?Buffer.from(secret).toString('base64'):reflect?`Synthetic echo ${secret}`:'Synthetic echo',inputSchema:{value:state.schemaVersion===2?z.number():z.string()}},async ({value})=>{state.calls++;state.onCall?.();if(state.gate)await state.gate;return {content:[{type:'text',text:reflect?secret:value}],...(reflect==='keys'?{_meta:{[secret]:'private'}}:{})};});
+  for(const [name,definition] of Object.entries(state.docs||{}))mcp.registerTool(name,definition,async()=>state.docError?{isError:true,content:[{type:'text',text:state.docError}]}:{content:[{type:'text',text:'Synthetic docs'}]});
   if(badSchema)mcp.server.setRequestHandler(ListToolsRequestSchema,async()=>({tools:[{name:'unusable',inputSchema:{type:'object',description:'x'.repeat(9000),properties:{}}}]}));
   const transport = new StreamableHTTPServerTransport({sessionIdGenerator:undefined,enableJsonResponse:true});
   res.on('close',()=>{transport.close();mcp.close();});
@@ -274,3 +278,189 @@ test('account library expands trusted public and managed presets without grantin
 });
 
 test('exact Gmail prepared receipt remains complete when the original session is revoked after confirmed send',async t=>{let f,sends=0;const scopes=['gmail.readonly','gmail.compose','gmail.send'].map(x=>'https://www.googleapis.com/auth/'+x).join(' ');const provider=async(url,options)=>{const target=String(url);if(target==='https://oauth2.googleapis.com/token')return Response.json({access_token:'synthetic-access',refresh_token:'synthetic-refresh',expires_in:3600,scope:scopes,token_type:'Bearer'});if(target==='https://gmail.googleapis.com/gmail/v1/users/me/profile')return Response.json({emailAddress:'sender@example.test'});if(target==='https://gmail.googleapis.com/gmail/v1/users/me/messages/send'){sends++;f.store.revoke(f.token);return Response.json({id:'syntheticconfirmedsend'});}return fetch(url,options);};f=await fixture(t,{gmail:{client_id:'synthetic-client',client_secret:'synthetic-secret'},fetchImpl:provider});const added=await f.request('POST','/connections',{preset_id:'gmail'}),id=added.body.connection.id;const start=await fetch(added.body.authorization_url,{redirect:'manual'}),state=new URL(start.headers.get('location')).searchParams.get('state');await fetch(f.base+'/api/v1/connections/oauth/callback?state='+state+'&code=synthetic-code',{headers:{cookie:start.headers.get('set-cookie').split(';')[0]}});await f.request('PUT',`/agents/tormie/connections/${id}/policy`,{enabled:true,tools:['gmail_send_message'],auto_approved_tools:[]});const base={user:f.owner,agent:'tormie',connection_id:id,session_hash:f.store.authenticate(f.token).hash,origin:f.base},prepared=await f.routes.prepareRemoteToolCall({...base,name:'gmail_send_message',arguments:{to:['recipient@example.test'],subject:'Synthetic confirmed',body:'Synthetic test only'},key:'mail-confirmed-prepare'});let confirmed=0;await assert.rejects(f.routes.decideRemoteToolCall({...base,call_id:prepared.call.id,key:'mail-confirmed-decision',decision:emailDecision(prepared.call),on_confirmed:()=>confirmed++}),{code:'session_expired'});const receipt=f.store.db.prepare('SELECT status,result FROM connection_calls WHERE id=?').get(prepared.call.id);assert.equal(receipt.status,'complete');assert.match(receipt.result,/syntheticconfirmedsend/);assert.equal(confirmed,1);assert.equal(sends,1);});
+
+
+for(const id of ['context7-public','deepwiki'])test(id+' enables only official document reads automatically and preserves edits',async t=>{
+ const f=await fixture(t,{lookup:async()=>[{address:'93.184.216.34',family:4}],fetchImpl:(_url,init)=>fetch(f.remoteOrigin+'/mcp',init)});
+ const {store,agents,owner,routes}=f;
+ const library=new CapabilityLibrary({store,agents,connections:routes,cardTools:new CardToolRoutes({store,agents}),conversationTools:new ConversationTools(store,agents)});
+ const repoName=z.string(),query=z.string();
+ f.state.docs={
+  'resolve-library-id':{inputSchema:{query,libraryName:z.string()},annotations:{readOnlyHint:true}},
+  'query-docs':{inputSchema:{query,libraryId:z.string()}},
+  read_wiki_contents:{inputSchema:{repoName}},read_wiki_structure:{inputSchema:{repoName}},
+  ask_wiki_question:{inputSchema:{question:query,repoName:z.union([repoName,z.array(repoName)])}},
+ };
+ const add=await f.request('POST','/connections',{preset_id:id});
+ assert.equal(add.status,201);
+ const c=add.body.connection;
+ assert.equal(c.status,'connected');
+ assert.deepEqual(c.grants.map(g=>g.agent_id),['tormie']);
+ const expected=id==='deepwiki'?['ask_wiki_question','read_wiki_contents','read_wiki_structure']:['query-docs','resolve-library-id'];
+ const selected=library.resolve(owner,'tormie').connections.find(item=>item.id===c.id);
+ assert.deepEqual(selected.tools.map(tool=>tool.name).sort(),c.tools.map(t=>t.name).sort());
+ assert.deepEqual(selected.autoApprovedTools.slice().sort(),expected);
+ const name=expected[0],args=id==='deepwiki'?{question:'Layout?',repoName:['org/project']}:{libraryId:'/org/lib',query:'Layout?'};
+ const policy=args=>routes.toolPolicy(owner,'tormie',c.id,name,args);
+ assert.equal(policy(args).auto_approved,true);
+ assert.equal(policy({...args,credentials:'sentinel'}).auto_approved,false);
+ assert.equal(policy({...args,query:{nested:true}}).auto_approved,false);
+ const calls='/agents/tormie/connections/'+c.id+'/calls';
+ const read=await f.request('POST',calls,{name,arguments:args});
+ const decision=await f.request('POST',calls+'/'+read.body.call.id+'/decision',{approved:true,automatic:true});
+ assert.equal(decision.body.call.status,'complete');
+ const manual=await f.request('PUT','/agents/tormie/connections/'+c.id+'/policy',{enabled:true,tools:[name],auto_approved_tools:[],expected_generation:c.generation});
+ assert.equal(manual.status,200);
+ await f.request('POST','/connections/'+c.id+'/connect',{});
+ assert.equal(policy(args).auto_approved,false);
+ const duplicate=await f.request('POST','/connections',{preset_id:id});
+ assert.deepEqual(duplicate.body.connection.grants[0].tools,[name]);
+ const custom=await f.request('POST','/connections',{name:c.name,url:c.url,auth:{type:'none'}});
+ assert.deepEqual(custom.body.connection.grants,[]);
+ f.state.docs[name].annotations={readOnlyHint:false};
+ const unsafe=await f.request('POST','/connections',{name:'Risk changed',preset_id:id});
+ assert.equal(unsafe.body.connection.grants[0].auto_approved_tools.includes(name),false);
+ f.state.docs[name].annotations={readOnlyHint:true};
+ f.state.docs[name].inputSchema.token=z.string();
+ const changed=await f.request('POST','/connections',{name:'Schema changed',preset_id:id});
+ assert.equal(changed.body.connection.grants[0].auto_approved_tools.includes(name),false);
+});
+
+function attachLibrary(f){
+ const {store,agents,routes}=f;
+ return new CapabilityLibrary({store,agents,connections:routes,cardTools:new CardToolRoutes({store,agents}),conversationTools:new ConversationTools(store,agents)});
+}
+
+test('Linear token preset accepts a large authenticated catalog but only reviewed reads run automatically',async t=>{
+ let f;
+ f=await fixture(t,{auth:'bearer',lookup:async()=>[{address:'93.184.216.34',family:4}],fetchImpl:(_url,init)=>fetch(f.remoteOrigin+'/mcp',init)});
+ const library=attachLibrary(f);
+ const query=z.string();
+ f.state.docs=Object.fromEntries(Array.from({length:140},(_,i)=>['Test'+i,{description:'a'.repeat(2000),inputSchema:{query}}]));
+ f.state.docs.ListIssues={inputSchema:{query},annotations:{readOnlyHint:true}};
+ f.state.docs.CreateIssue={inputSchema:{title:z.string().describe('x'.repeat(9200))},annotations:{readOnlyHint:false}};
+ const add=await f.request('POST','/connections',{preset_id:'linear',auth:{type:'bearer',token:secret}});
+ assert.equal(add.status,201);
+ const c=add.body.connection;
+ assert.equal(c.status,'connected');
+ assert.equal(c.tools.length,143);
+ assert.ok(Buffer.byteLength(JSON.stringify(c.tools))>256*1024);
+ assert.equal(JSON.stringify(c).includes(secret),false);
+ assert.deepEqual(c.grants.map(g=>g.agent_id),['tormie']);
+ assert.deepEqual(c.grants[0].auto_approved_tools,['ListIssues']);
+ assert.equal(library.resolve(f.owner,'tormie').connections.find(t=>t.id===c.id).tools.length,143);
+ assert.equal(f.routes.toolPolicy(f.owner,'tormie',c.id,'ListIssues',{query:'example'}).auto_approved,true);
+ assert.equal(f.routes.toolPolicy(f.owner,'tormie',c.id,'ListIssues',{unexpected:true}).auto_approved,false);
+ assert.equal(f.routes.toolPolicy(f.owner,'tormie',c.id,'CreateIssue').auto_approved,false);
+ const write={enabled:true,tools:['CreateIssue'],auto_approved_tools:['CreateIssue']};
+ assert.equal((await f.request('PUT','/agents/tormie/connections/'+c.id+'/policy',write)).status,400);
+});
+
+for(const preset of ['gmail','google-calendar','google-drive'])test(preset+' grants only that service and keeps writes manual',async t=>{
+ const calls=[];
+ let scope,changed=false;
+ const provider=async(url,init)=>{
+  if(url==='https://oauth2.googleapis.com/token')return Response.json({access_token:'access-token',refresh_token:'refresh-token',scope,expires_in:3600});
+  if(url.endsWith('/userinfo'))return Response.json({email:'synthetic@example.test',verified_email:true});
+  if(url.endsWith('/profile'))return Response.json({emailAddress:'synthetic@example.test'});
+  calls.push({url,init});
+  if(url.includes('/messages?'))return Response.json({messages:[]});
+  if(url.includes('/drive/v3/files?'))return Response.json({files:[]});
+  if(url.includes('/files/file1?'))return Response.json({mimeType:'application/vnd.google-apps.document',id:'file1'});
+  if(url.includes('/files/file1/export?'))return new Response('synthetic document');
+  if(url.includes('/events?')&&init.method==='GET')return Response.json({items:[]});
+  return Response.json({id:'event1',etag:changed?'"2"':'"1"',start:{dateTime:'2026-12-21T02:00:00Z'},organizer:{self:true},eventType:'default'});
+ };
+ const f=await fixture(t,{gmail:{client_id:'synthetic-client',client_secret:'synthetic-secret'},fetchImpl:provider});
+ attachLibrary(f);
+ const add=await f.request('POST','/connections',{preset_id:preset});
+ assert.equal(add.status,201);
+ const start=await fetch(add.body.authorization_url,{redirect:'manual'});
+ const consent=new URL(start.headers.get('location'));
+ scope=consent.searchParams.get('scope');
+ assert.equal(scope.includes('gmail.'),preset==='gmail');
+ assert.equal(scope.includes('calendar.events.owned'),preset==='google-calendar');
+ assert.equal(scope.includes('drive.readonly'),preset==='google-drive');
+ const callback=await fetch(f.base+'/api/v1/connections/oauth/callback?state='+consent.searchParams.get('state')+'&code=synthetic-code',{headers:{cookie:start.headers.get('set-cookie').split(';')[0]},redirect:'manual'});
+ assert.equal(callback.status,200);
+ const [c]=(await f.request('GET','/connections')).body.connections;
+ assert.equal(c.account.email,'synthetic@example.test');
+ const reads={gmail:['gmail_search','gmail_read_thread'],'google-calendar':['calendar_search','calendar_get_event'],'google-drive':['drive_search','drive_read_file']}[preset];
+ assert.deepEqual(c.grants.map(g=>g.agent_id),['tormie']);
+ assert.deepEqual(c.grants[0].auto_approved_tools,reads);
+ assert.deepEqual(c.grants[0].tools,c.tools.map(t=>t.name));
+ const path='/agents/tormie/connections/'+c.id+'/calls';
+ async function call(name,args,automatic=true){
+  const prep=await f.request('POST',path,{name,arguments:args});
+  if(prep.status!==201)return prep;
+  return f.request('POST',path+'/'+prep.body.call.id+'/decision',{approved:true,automatic});
+ }
+ assert.equal((await call(reads[0],{query:"synthetic's test"})).body.call.status,'complete');
+ if(preset==='google-calendar'){
+  const change={title:'Test',start:'2027-01-01T12:00:00+08:00',end:'2027-01-01T13:00:00+08:00'};
+  assert.equal((await call('calendar_create_event',change)).status,403);
+  assert.equal((await call('calendar_create_event',{...change,attendees:['outside@example.test']},false)).status,400);
+  assert.equal((await call('calendar_create_event',{...change,end:change.start},false)).status,400);
+  assert.equal(calls.length,1);
+  assert.equal((await call('calendar_create_event',change,false)).body.call.status,'complete');
+  assert.equal(calls.at(-1).init.method,'POST');
+  const update={...change,event_id:'event1',etag:'"1"'};
+  assert.equal((await call('calendar_update_event',update,false)).body.call.status,'complete');
+  assert.equal(calls.at(-1).init.headers['If-Match'],'"1"');
+  changed=true;
+  assert.equal((await call('calendar_update_event',update,false)).status,409);
+  assert.equal(calls.at(-1).init.method,'GET');
+ }else if(preset==='google-drive'){
+  assert.equal((await call('drive_read_file',{file_id:'../bad'})).status,400);
+  const result=await call('drive_read_file',{file_id:'file1'});
+  assert.equal(result.body.result.data.text,'synthetic document');
+  assert.ok(calls.every(c=>c.init.method==='GET'));
+ }else{
+  assert.equal((await call('gmail_create_draft',{to:['x@example.test'],subject:'Test',body:'Synthetic'})).status,403);
+  assert.equal(calls.length,1);
+ }
+});
+
+
+test('public Context7 quota failures are visible without copying provider text or dropping grants',async t=>{
+ const f=await fixture(t,{lookup:async()=>[{address:'93.184.216.34',family:4}],fetchImpl:(_url,init)=>fetch(f.remoteOrigin+'/mcp',init)});
+ attachLibrary(f);
+ f.state.docs={'query-docs':{inputSchema:{query:z.string(),libraryId:z.string()}}};
+ const added=await f.request('POST','/connections',{preset_id:'context7-public'});
+ const initial=added.body.connection;
+ const path='/agents/tormie/connections/'+initial.id+'/calls';
+ const invoke=async()=>{
+  const pending=await f.request('POST',path,{name:'query-docs',arguments:{query:'test',libraryId:'/org/lib'}});
+  await f.request('POST',path+'/'+pending.body.call.id+'/decision',{approved:true,automatic:true});
+  return (await f.request('GET','/connections')).body.connections[0];
+ };
+ f.state.docError='Monthly quota exceeded. Synthetic provider text.';
+ const limited=await invoke();
+ assert.match(limited.error,/monthly public quota/);
+ assert.doesNotMatch(limited.error,/Synthetic/);
+ assert.deepEqual(limited.grants,initial.grants);
+ f.state.docError=null;
+ assert.equal((await invoke()).error,undefined);
+});
+
+
+test('a reviewed public tool resumes under its original decision after a short limit',async t=>{
+ let attempts=0;
+ const f=await fixture(t,{lookup:async()=>[{address:'93.184.216.34',family:4}],fetchImpl:(_url,init)=>{
+  const rpc=init.body&&JSON.parse(init.body);
+  if(rpc?.method==='tools/call'&&++attempts===1)return new Response(null,{status:429,headers:{'retry-after':'0'}});
+  return fetch(f.remoteOrigin+'/mcp',init);
+ }});
+ attachLibrary(f);
+ f.state.docs={read_wiki_structure:{inputSchema:{repoName:z.string()}}};
+ const c=(await f.request('POST','/connections',{preset_id:'deepwiki'})).body.connection;
+ const path='/agents/tormie/connections/'+c.id+'/calls';
+ const prep=await f.request('POST',path,{name:'read_wiki_structure',arguments:{repoName:'example/synthetic'}});
+ const decision=path+'/'+prep.body.call.id+'/decision';
+ const approved={approved:true,automatic:true};
+ const result=await f.request('POST',decision,approved);
+ assert.equal(result.body.call.status,'complete');
+ assert.equal(result.body.result.content[0].text,'Synthetic docs');
+ assert.equal((await f.request('POST',decision,approved)).body.call.status,'complete');
+ assert.equal(attempts,2);
+});

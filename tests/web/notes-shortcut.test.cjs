@@ -150,7 +150,7 @@ test('Product 09 opens Notes search from Library, Chat and Discuss and returns t
  await saved.waitFor({state:'visible'});
  await page.waitForFunction(()=>document.querySelectorAll('#saved-notes [data-record]').length===3);
  const card=page.locator('#saved-notes [data-record]').first();
- await card.getByRole('button',{name:'Discuss with AI',exact:true}).press('Enter');
+ await card.getByRole('button',{name:'Discuss this note',exact:true}).press('Enter');
  const pane=page.locator('.card-discussion-pane[open]');
  await pane.waitFor();
  const discussMessage=pane.locator('textarea[name="message"],#reply').first();
@@ -184,7 +184,7 @@ test('Narrow Web Discuss hides its drawer for Notes search and restores the draf
  const {page,context,calls}=await notes(t,650);
  await context.route('**/api/v1/conversations/card-context?*',route=>route.fulfill({json:{conversation:null,context:null,anchor:null,latest_space_version:1,latest_configuration_key:'synthetic-configuration'}}));
  const card=page.locator('#saved-notes [data-record]').first();
- await card.getByRole('button',{name:'Discuss with AI',exact:true}).press('Enter');
+ await card.getByRole('button',{name:'Discuss this note',exact:true}).press('Enter');
  const pane=page.locator('.card-discussion-pane[open]');
  await pane.waitFor();
  const message=pane.locator('textarea[name="message"],#reply').first();

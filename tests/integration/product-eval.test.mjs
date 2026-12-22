@@ -638,7 +638,7 @@ test('PRODUCT-17 an analysis from a 20-card feed inspects all 120 exact matching
  assert.equal(run.status,'complete',JSON.stringify(run.error));
  assert.deepEqual(run.analysis_coverage,{matched_records:120,inspected_records:120,batches:1,complete:true});
  assert.equal(modelInputs.length,1);
- assert.equal(modelInputs[0].tools,undefined);
+ assert.ok(modelInputs[0].tools.some(t=>t.function.name==='search_tools'));
  assert.equal(JSON.stringify(modelInputs).includes(excluded.text),false);
  assert.equal(JSON.stringify(modelInputs).includes(excluded.id),false);
  for(const [position,fact] of Object.entries(facts)){
@@ -705,7 +705,7 @@ test('a scoped research session reads long Chinese notes in budget and retains t
  assert.equal(calls.length,2);
  for (const body of calls) {
   const context=JSON.stringify(body.messages);
-  assert.equal(body.tools,undefined);
+  assert.ok(body.tools.some(t=>t.function.name==='search_tools'));
   assert.ok(Buffer.byteLength(context)<=10000);
   assert.ok(context.includes(text), 'the relevant passage reaches the provider');
   assert.ok(!context.includes(foreign));
@@ -746,7 +746,7 @@ test('PRODUCT-19 a bounded analysis covers 2,000 short notes', {timeout:30000}, 
  assert.equal(run.analysis_coverage?.complete,true);
  assert.ok(run.analysis_coverage.batches>1);
  assert.equal(inputs.length,1);
- assert.equal(inputs[0].tools,undefined);
+ assert.ok(inputs[0].tools.some(t=>t.function.name==='search_tools'));
  const packet=inputs[0].messages.find(message=>message.content.startsWith('Selected passages'));
  const supplied=new Set(JSON.parse(packet.content.split('\n')[1]).map(row=>row[0])).size;
  assert.equal(run.analysis_coverage.supplied_records,supplied);
@@ -837,7 +837,7 @@ test('PRODUCT-19 a fresh scoped request stays bounded after a conversation with 
   const input=JSON.parse(init.body);inputs.push(input);
   const packet=JSON.stringify(input.messages);
   if(packet.includes('Summarize the selected incident deadlines.')){
-   assert.equal(input.tools,undefined);
+   assert.ok(input.tools.some(t=>t.function.name==='search_tools'));
    return say(expected+' [Incident decision](#tormie-source/'+expectedNote.id+'/1/original_text)');
   }
   const tools=input.messages.filter(message=>message.role==='tool').map(message=>JSON.parse(message.content));
@@ -1190,7 +1190,22 @@ test('an owner reviews each exact version filed in their Agent Room collection',
   assert.equal(f.app.store.listRecords(f.owner).total, 1);
 });
 
-test('PRODUCT-20 a nonempty Notes scope cannot open public web tools',async t=>{
+test('default official web tools are visible but even an owner-typed query needs a decision',async t=>{
+ let sent=0;
+ const f=await fixture(t,{configOverrides:{TORMIE_AI_PROVIDER:'deepseek',DEEPSEEK_API_KEY:'synthetic'},
+  fetchImpl:async(url,init)=>{
+   if(String(url).includes('/tools/')){sent++;return Response.json({results:[]});}
+   const names=JSON.parse(init.body).tools.map(t=>t.function.name);
+   assert.ok(names.includes('web_search') && names.includes('web_fetch'));
+   return toolReply('web_search',{queries:['public gardens']});
+  }});
+ const open=await f.post('/messages',{text:'Tell me about public gardens.',request_ai:true});
+ const result=await f.waitForRun(open.run.id);
+ assert.equal(result.status,'awaiting_approval',JSON.stringify(result.error));
+ assert.equal(sent,0);
+});
+
+test('PRODUCT-20 a nonempty Notes scope exposes public web tools with approval before dispatch',async t=>{
  let webDispatches=0;
  const f=await fixture(t,{configOverrides:{TORMIE_WEB_SEARCH_ENABLED:'true',DEEPSEEK_API_KEY:'synthetic-web-key'},
   fetchImpl:async(url,init)=>{
@@ -1211,10 +1226,10 @@ test('PRODUCT-20 a nonempty Notes scope cannot open public web tools',async t=>{
   note_research_scope:{q:'量子计算',sort:'newest'}});
  assert.equal(sent.status,201);
  const result=await f.waitForRun(sent.run.id);
- assert.equal(result.status,'failed');
- assert.equal(result.error.code,'provider_tools_unavailable');
+ assert.equal(result.status,'awaiting_approval');
  assert.equal(webDispatches,0);
- assert.equal(result.tool_requests.some(request=>request.tool==='web_search'),false);
+ assert.equal(result.tool_requests.at(-1).tool,'web_search');
+ assert.equal(result.tool_requests.at(-1).status,'awaiting_approval');
 });
 
 test('PRODUCT-20 an empty lookup preserves a separate verified Notes count in Main',async t=>{
@@ -1570,6 +1585,46 @@ test('an owner can remember new note creation, inspect and revoke it without dup
  assert.equal((await f.request('/records')).total,2);
 });
 
+test('one hosted search can ground a complete note directly and keep an oversized card in context',async t=>{
+ let short,long;
+ const calls=[];
+ const f=await fixture(t,{configOverrides:{TORMIE_DEFAULT_TORMIE_NOTE_ACCESS:'true',TORMIE_CONTEXT_INPUT_BYTES:'96000'},
+  fetchImpl:async(_,init)=>{
+   const body=JSON.parse(init.body);
+   calls.push(body);
+   if(calls.length===1)return toolReply('tormie_notes_search',{query:'通讯录'});
+   return say('只在同学间公开。[原文](#tormie-source/'+short.id+'/1/original_text)');
+  }});
+ const add=text=>f.app.store.createRecord(f.owner,{text},randomUUID());
+ short=add('班级通讯录只在同学间公开。'+'讨论。'.repeat(350)+'最后决定保留电话。');
+ long=add('开头同意公开。'+'🛶沿途的记录。'.repeat(1600)+'通讯录后来泄露了。'+'重复的文字。'.repeat(1800)+'最终撤回授权。');
+ const q='我们怎么决定哪些联系方式可以公开？';
+ const sent=await f.post('/messages',{text:q,conversation_id:randomUUID(),start_note_research:true,agent_id:'tormie',
+   note_research:true,note_research_session:true,request_ai:true,note_research_scope:{q,mode:'question'}});
+ const run=await f.waitForRun(sent.run.id);
+ assert.equal(run.status,'complete',JSON.stringify(run.error));
+ assert.equal(calls.length,2);
+ assert.deepEqual(run.tool_requests.map(r=>r.tool),['tormie_notes_search']);
+ const result=JSON.parse(calls[1].messages.findLast(m=>m.role==='tool').content).result;
+ const full=result.items.find(item=>item.ref.record_id===short.id);
+ const split=result.items.find(item=>item.ref.record_id===long.id);
+ assert.ok(Buffer.byteLength(JSON.stringify(result))>10000);
+ assert.equal(full.exact_text,true);
+ assert.equal(full.preview,short.text);
+ assert.ok(!split.exact_text);
+ assert.match(split.opening.text,/开头同意公开/);
+ assert.match(split.preview,/通讯录后来泄露/);
+ assert.match(split.ending.text,/最终撤回授权/);
+ assert.equal(split.unread_ranges.length,2);
+ assert.equal(run.research_progress.inspected,1);
+ assert.equal(run.research_progress.reads,0);
+ assert.equal(run.grounding.state,'verified_sources');
+ const messages=await f.request('/messages?conversation_id='+sent.conversation.id);
+ const saved=messages.messages.find(m=>m.id===run.message_id);
+ assert.deepEqual(saved.sources.map(s=>s.record_id),[short.id]);
+ assert.ok(saved.citation_sources.some(s=>s.record_id===short.id));
+});
+
 test('Ask Agent searches past the seed, verifies exact originals and keeps question sessions isolated',async t=>{
  const calls=[];
  let chosen;
@@ -1601,7 +1656,9 @@ test('Ask Agent searches past the seed, verifies exact originals and keeps quest
  assert.equal(run.status,'complete',JSON.stringify(run.error));
  assert.equal(run.research_progress.inspected,1,JSON.stringify(run.research_progress));
  assert.equal(run.research_progress.candidates,1);
- assert.equal(run.research_progress.searches,2);
+ assert.equal(run.research_progress.searches,1);
+ assert.deepEqual(run.tool_requests.map(r=>r.tool),['tormie_notes_search','tormie_notes_read']);
+ assert.ok(!calls[0].messages.some(m=>m.role==='tool'));
  assert.equal(run.grounding.state,'verified_sources');
  assert.ok(run.research_progress.modules.includes('people'));
  assert.equal(calls.length,3);
@@ -1617,7 +1674,8 @@ test('Ask Agent searches past the seed, verifies exact originals and keeps quest
  for(const body of calls){
   assert.match(body.messages[0].content,/Notes research · .*\nAnswer the current question/);
   assert.doesNotMatch(body.messages[0].content,/我观察过哪些人/);
-  assert.ok(body.tools.length>0&&body.tools.every(t=>t.function.name.startsWith('tormie_notes_')));
+  for(const name of ['search_tools','tormie_notes_search','tormie_notes_read','tormie_notes_related'])
+    assert.ok(body.tools.some(t=>t.function.name===name),name);
   assert.doesNotMatch(JSON.stringify(body),/SECRET_/);
  }
 });
@@ -1633,6 +1691,7 @@ test('Ask Agent opens a topic with its first message atomically, returning compa
    await gate;
    assert.doesNotMatch(JSON.stringify(receipts),/OUT_OF_SCOPE/);
    requests++;
+   if(!receipts.length)return toolReply('tormie_notes_search',{query:'窗边'});
    if(!receipts.some(r=>r.tool==='tormie_notes_read'))return toolReply('tormie_notes_read',{record_id:saved.id,version:1});
    return say('窗边。[出处](#tormie-source/'+saved.id+'/1/original_text)');
   }});
@@ -1657,9 +1716,8 @@ test('Ask Agent opens a topic with its first message atomically, returning compa
  assert.equal(first.conversation.id,id);
  assert.equal(first.conversation.kind,'topic');
  release();
- assert.equal(first.run.research_progress.candidates,1,JSON.stringify(first.run.research_progress));
- assert.equal(first.run.tool_requests[0].status,'complete');
- assert.ok(!first.run.tool_requests[0].result);
+ assert.equal(first.run.research_progress.candidates,0);
+ assert.deepEqual(first.run.tool_requests,[]);
  const replay=await f.post('/messages',open,headers);
  assert.equal(replay.run.id,first.run.id);
  assert.equal(replay.message.id,open.id);
@@ -1670,7 +1728,9 @@ test('Ask Agent opens a topic with its first message atomically, returning compa
  assert.ok(run.metrics.stages_ms.research_candidates>=run.metrics.stages_ms.research_start);
  assert.equal(count('runs'),1);
  assert.equal(count('messages'),2);
- assert.equal(requests,2);
+ assert.equal(requests,3);
+ assert.equal(run.metrics.tool_activity.prefetched,0);
+ assert.equal(run.metrics.tool_activity.requested,2);
 });
 
 test('Ask Agent prefetch respects the exact batch schema, list permission, exclusions, offsets and resumed turns',async()=>{
@@ -1750,7 +1810,11 @@ test('Ask Agent supplies counted second-hop evidence before generation and can f
  const seen=calls[0].messages.filter(m=>m.role==='tool').map(m=>JSON.parse(m.content));
  const links=seen.find(r=>r.tool==='tormie_notes_word_links').result;
  assert.deepEqual([links.stats.hits,links.stats.notes,links.items[0].via.term],[2,1,'金边']);
- assert.deepEqual(seen.find(r=>r.tool==='tormie_notes_read').result.items.map(i=>i.ref.record_id),[first.id,second.id]);
+ const direct=seen.find(r=>r.tool==='tormie_notes_search').result.items[0];
+ assert.equal(direct.ref.record_id,first.id);
+ assert.equal(direct.exact_text,true);
+ assert.equal(direct.preview,first.text);
+ assert.deepEqual(seen.find(r=>r.tool==='tormie_notes_read').result.items.map(i=>i.ref.record_id),[second.id]);
  assert.match(calls[0].messages[0].content,/second hop/);
  assert.doesNotMatch(calls[0].messages[0].content,/80 English words|search_tools discovery/);
  assert.doesNotMatch(JSON.stringify(calls),/SECRET_TRIP/);
@@ -1768,7 +1832,7 @@ test('Ask Agent keeps both layers in the default provider window with many direc
  const original=add('柬埔寨。金边。',1);
  const linked=add('金边。渡轮。',2);
  for(let i=3;i<=20;i++)add('柬埔寨。'+i,i);
- const q='我写过哪些关于柬埔寨的笔记？';
+ const q='柬埔寨';
  const sent=await f.post('/messages',{text:q,conversation_id:randomUUID(),start_note_research:true,agent_id:'tormie',
    note_research:true,note_research_session:true,request_ai:true,note_research_scope:{q,mode:'question'}});
  const run=await f.waitForRun(sent.run.id);
@@ -1809,7 +1873,8 @@ test('Ask Agent honors narrow tool grants and skips automatic expansion for lite
  assert.equal(topic('我观察过哪些人？'),undefined);
  const f=await fixture(t,{fetchImpl:async(_,init)=>{
    const body=JSON.parse(init.body);
-   assert.ok(body.tools.every(t=>['tormie_notes_search','tormie_notes_read'].includes(t.function.name)));
+   assert.ok(body.tools.some(t=>t.function.name==='search_tools'));
+   assert.deepEqual(body.tools.map(t=>t.function.name).filter(n=>n.startsWith('tormie_notes_')).sort(),['tormie_notes_read','tormie_notes_search']);
    if(!body.messages.some(m=>m.role==='tool'&&JSON.parse(m.content).tool==='tormie_notes_read'))
      return toolReply('tormie_notes_read',{record_id:note.id,version:1});
    return say('记录了金边。[出处](#tormie-source/'+note.id+'/1/original_text)');

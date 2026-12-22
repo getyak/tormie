@@ -1,6 +1,25 @@
 # Account connections and confirmed Gmail actions
 
-Status: implemented on `codex/shared-mcp-gmail-20261111`, with synthetic service/browser acceptance and a locally packaged Mac preview. The final focused service suite passed; broad browser suites encountered the timeouts recorded below. Real Gmail setup and consent remain outstanding. No shared-service deployment, physical-device acceptance or public release is claimed.
+## Update on 22 December 2026
+
+The shared service now connects Gmail, Google Calendar and Google Drive independently through Google OAuth. These are built-in API adapters. Linear uses the official remote MCP endpoint. A live test workspace completed a synthetic search on each service both directly and through a single Tormie chat. Write tests used simulated providers. Google verification for public distribution remains pending.
+
+New owner-initiated connections can grant tools to the main Tormie Agent when it uses custom permissions. The initial grant preserves existing choices, leaves other Agents unchanged and does not override a workspace or disabled configuration. Tormie checks the selected tool, arguments and current grant before dispatch.
+
+| Connection | Ordinary automatic reads | Requires individual approval |
+| --- | --- | --- |
+| Gmail | Search and read threads | Save a draft and send a message separately |
+| Google Calendar | Search and read events on the primary calendar | Create or edit a personal timed event without guests or recurrence. An edit must match the current event version. No delete tool is provided. |
+| Google Drive | Search files and read text from Docs, Slides, plain text, Markdown and CSV | No write tools |
+| Linear | Recognized read operations with matching read-only annotations | Other validated operations, including issue changes |
+
+Use the dedicated Google client and callback described below. Enable each corresponding Google API. Calendar requests `calendar.events.owned` and Drive requests `drive.readonly`, each with `userinfo.email` to verify the account. Gmail uses its own profile endpoint and the Gmail scopes listed below. The Google consent screen describes provider permissions. Tormie exposes only the tools above. See [Google restricted-scope verification](https://developers.google.com/identity/protocols/oauth2/production-readiness/restricted-scope-verification) before wider distribution.
+
+For Linear, browser authorization remains the standard flow. The service can also accept an owner-supplied bearer credential on the Linear preset. The larger tool directory budget applies only to the official endpoint. Individual schema checks and result limits still apply.
+
+## Original report from 11 November 2026
+
+The original branch `codex/shared-mcp-gmail-20261111` used synthetic service/browser acceptance and a locally packaged Mac preview. The following sections describe that earlier implementation and its verification.
 
 ## Product behavior
 

@@ -114,3 +114,35 @@ test('Mac run push only caches a confirmed receipt and drops a switched workspac
  await call(()=>{});await call(()=>{});
  assert.deepEqual(texts(),['Original','Synthetic prompt','Confirmed']);
 });
+
+test('card sessions restore only the matching version and owner and forget revoked history',t=>{
+  const {store,owner,message}=fixture(t);
+  const anchor={record_id:randomUUID(),version:3,coordinate:'original_text'};
+  const lookup='/conversations/card-context?'+new URLSearchParams({...anchor,agent_id:'tormie'});
+  const empty={anchor,conversation:null,latest_space_version:1,latest_configuration_key:'synthetic'};
+  rememberChatRead(store,lookup,empty);
+  assert.equal(readCachedChat({...store},lookup).latest_configuration_key,'synthetic');
+  const id=randomUUID();
+  const row={id,user_id:owner.id,agent_id:'tormie',kind:'card',anchor};
+  const data={...empty,conversation:row,context:{anchor,revision:2}};
+  rememberChatRead(store,lookup,data);
+  rememberChatRead(store,path(id),{messages:[{...message('Card'),conversation_id:id,answer_view:{private:true}}]});
+  // Other small discussions should not consume the entire recent-page budget.
+  for(let i=0;i<12;i++){
+    const other=randomUUID();
+    rememberChatRead(store,path(other),{messages:[{...message('Other'),conversation_id:other}]});
+  }
+  const restored=readCachedChat({...store},lookup);
+  assert.equal(restored.latest.messages[0].text,'Card');
+  assert.equal(restored.latest.messages[0].answer_view,undefined);
+  assert.equal(readCachedChat(store,lookup.replace('version=3','version=2')),null);
+  assert.equal(readCachedChat({...store,data:{owner:{...owner,id:randomUUID()}}},lookup),null);
+  const stale=beginChatRead(store,path(id));
+  beginChatRead(store,lookup)(null,403);
+  stale({messages:[{...message('Late'),conversation_id:id}]});
+  assert.equal(readCachedChat({...store},lookup),null);
+  assert.equal(readCachedChat({...store},path(id)),null);
+  assert.equal(readCachedChat(store,'/conversation').latest.messages[0].text,'Original');
+  rememberChatRead(store,lookup,{...data,conversation:{...row,user_id:randomUUID()}});
+  assert.equal(readCachedChat(store,lookup),null);
+});

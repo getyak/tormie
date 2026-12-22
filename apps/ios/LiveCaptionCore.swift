@@ -7,10 +7,11 @@ enum LiveCaptionWindow {
   /// advances the stable prefix (including the recognizer's own spacing).
   struct Dictation {
     private(set) var confirmed = ""
+    private(set) var latest = ""
     mutating func update(_ words: String, final: Bool) -> String {
-      let result = confirmed + words
-      if final { confirmed = result }
-      return result
+      latest = confirmed + words
+      if final { confirmed = latest }
+      return latest
     }
   }
 

@@ -60,7 +60,7 @@ cp "$source_root/../../design/fonts/"*.woff2 "$source_root/../../design/fonts/"*
 mkdir -p "$bundle_path/Contents/Resources/prototype/web/assets/agents"
 cp "$source_root/../website/public/assets/agents/"{pi,codex,claude}.png "$bundle_path/Contents/Resources/prototype/web/assets/agents/"
 mkdir -p "$bundle_path/Contents/Resources/prototype/web/assets/plugins"
-cp "$source_root/../ios/Resources/ConnectApps/"{github,linear,notion}.png "$bundle_path/Contents/Resources/prototype/web/assets/plugins/"
+cp "$source_root/../ios/Resources/ConnectApps/"{github,linear,notion,gmail,context7,deepwiki,skill-journal,skill-enrich,skill-audio,skill-polish,skill-clarity,skill-writer}.png "$bundle_path/Contents/Resources/prototype/web/assets/plugins/"
 cp "$source_root/../ios/Resources/ConnectApps/README.md" "$bundle_path/Contents/Resources/prototype/web/assets/plugins/"
 mkdir -p "$bundle_path/Contents/Resources/prototype/web/design/assets/tormie"
 cp "$source_root/../../design/assets/tormie/"{idle,wave,saved,thinking,rest,scan-seal}.png "$bundle_path/Contents/Resources/prototype/web/design/assets/tormie/"

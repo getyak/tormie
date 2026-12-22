@@ -252,3 +252,19 @@ test('inherited notes do not become new reply sources or crowd out current evide
  const invalid=structuredClone(notes);invalid[68].source_hash='wrong';
  assert.throws(()=>reply('Other prose',{context_sources:invalid,history_sources:invalid}),{code:'source_hash_mismatch'});
 });
+
+test('search-only grants cannot opt into full layers or turn previews into citations',async t=>{
+ const f=fixture(t);
+ f.store.createRecord(f.user,{text:'Synthetic private directory.'},'synthetic-dir');
+ const frozen=f.cardTools.save(f.user,'tormie',{expected_generation:0,enabled:true,
+   tools:['tormie_notes_search'],scope:{kind:'library'}},'only-search');
+ const call={user:f.user,name:'tormie_notes_search',arguments:{query:'directory'},frozen};
+ await assert.rejects(f.cardTools.invokeTool({...call,inlineSearch:true}),{code:'card_tool_denied'});
+ const result=await f.cardTools.invokeTool(call);
+ assert.equal(result.items[0].exact_text,undefined);
+ const input={note_grounding:true,note_research:true,agent_id:'tormie',card_tool_grant:frozen,
+  tool_state:{requests:[{connection_id:CARD_CONNECTION_ID,tool:call.name,status:'complete',result}]}};
+ const reply=prepareGroundedReply({...f,input,text:'Synthetic claim.'});
+ assert.equal(reply.receipt.state,'empty');
+ assert.deepEqual(reply.sources,[]);
+});
