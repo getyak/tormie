@@ -50,7 +50,8 @@ h1 span { color:#839f66 }
 .copy .text-button { margin-top:8px }
 .copy summary,.example summary { padding:12px 0;cursor:pointer }
 .platforms #mac,.platforms #web,.platforms #windows { grid-column:1/-1;display:grid;grid-template-columns:36fr 58fr;gap:6%;align-items:center }
-.platforms #mac { background:#eeeae0 }
+.platforms #mac { background:linear-gradient(115deg,#f2eee4 25%,#ede7d7 56%,#d6e0cf) }
+#mac .shot { border-radius:clamp(9px,1.2vw,15px);box-shadow:0 20px 36px -14px #28391f42,0 3px 8px #28391f12,0 0 0 1px #28391f14 }
 .platforms #web { background:#e2ebe1 }
 .platforms #watch,.platforms #windows { background:#f0ede6 }
 .mobile-art { height:366px;display:grid;place-items:center;position:relative;margin:auto 0 -54px;padding-top:28px }

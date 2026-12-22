@@ -76,13 +76,18 @@
         <article id="mac" aria-labelledby="mac-title">
           <div class="copy">
             <div class="platform-title-row"><h2 id="mac-title"><svg aria-hidden="true"><use href="#icon-mac"/></svg>Mac</h2><span class="availability"><!-- status-mac --></span></div>
-            <p>Keep a recording open while you write. Play it back from the card to hear the words exactly as you said them.</p>
+            <p>Listen to a voice note as you write. Keep the original recording, your words and your photos on the same card.</p>
             <a class="get-button" href="https://github.com/getyak/tormie/releases/download/mac-v0.2.41/Tormie-0.2.41-168-arm64.zip">Download for Mac <span aria-hidden="true">↓</span></a>
             <p class="detail">Apple silicon · macOS 14+ · 0.2.41<br />Signed and notarized · <a href="https://github.com/getyak/tormie/releases/download/mac-v0.2.41/SHA256SUMS.txt">SHA-256</a></p>
             <details><summary>How to install</summary><p>Unzip the download, then drag Tormie to Applications. To update, quit the previous version first and replace it in Applications.</p></details>
             <a class="text-button" href="/playground/?platform=mac">Try the browser recreation ↗</a>
           </div>
-          <a class="shot desk" href="/assets/platforms/mac.webp"><img src="/assets/platforms/mac.webp" alt="Mac Notes with an eight-second recording, its transcript and playback controls." width="1734" height="881" loading="lazy" /></a>
+          <a class="shot desk" href="/assets/platforms/mac.webp">
+            <picture>
+              <source media="(max-width: 560px), (min-width: 851px) and (max-width: 1040px)" srcset="/assets/platforms/mac-compact.webp" width="1116" height="1076" />
+              <img src="/assets/platforms/mac.webp" alt="Tormie for Mac playing a voice note below three photos in the sample note “Kyoto, before nine”." width="1800" height="1128" loading="lazy" />
+            </picture>
+          </a>
         </article>
         <article id="iphone" aria-labelledby="iphone-title">
           <div class="copy">

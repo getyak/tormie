@@ -31,6 +31,8 @@ For a local workspace handoff, start the account service with `TORMIE_LOCAL_SERV
 
 `/download/` is the public platform overview. It links directly to the notarized Apple silicon ZIP and checksum, the region-neutral App Store listing, the Web workspace and the optional beta request. The Watch app requires the paired iPhone app. The Web gallery uses captures of the real desktop client with a disposable synthetic workspace, the three website photo essay images and a scripted conversation. The expandable Windows example is text, not a native screenshot. The Windows 11 x64 preview links directly to its installer and SHA-256 file. The Worker reads the Windows release manifest and redirects to a versioned GitHub release. The page works without JavaScript. See [the design](../../docs/superpowers/specs/2026-11-12-platform-download-design.md).
 
+The Mac previews on the homepage and download page show native 0.2.41 (168) windows at 900 × 564 and 558 × 538 points. The Story uses the wide capture. Both were captured at 2× with the same fictional note, website photos and synthetic audio in an isolated copy using a local fixture server. When refreshing them, check that the full card and playback waveform are visible, update the intrinsic dimensions in both pages and keep the enlarged view linked to the full window.
+
 ## App privacy and support
 
 `/app-privacy/` and `/support/` are public, script-free static documents copied intact from `public/` by the website build. They use the existing website privacy typography and colors, work without sign-in, and do not call the application service. `/privacy/` continues to cover only the website demonstration and TestFlight invitation form, with a link to the separate app policy.

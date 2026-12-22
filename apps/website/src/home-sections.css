@@ -397,6 +397,8 @@ html:has(.essay-viewer[open]) {
 }
 
 @media (max-width: 640px) {
+  #tour-mac .tour-preview { height: auto; }
+  #tour-mac img { border-radius: 3.2%; }
   .essay { padding-block: 3.5rem 2.4rem; }
   .essay-photos {
     margin: 1.4rem auto 0;
