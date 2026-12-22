@@ -19,7 +19,8 @@ if (story) {
 } else {
   await import('./web.css');
   await import('../../../web/companion.js');
-  await import('../../../web/workspace.mjs');
+  const { openWorkspace } = await import('../../../web/workspace.mjs');
+  await openWorkspace();
   const banner = document.getElementById('sample-banner') || document.createElement('div');
   banner.id = 'sample-banner';
   banner.innerHTML = '<a href="/">Tormie home</a><span>Sample notes · Scripted replies · Resets on reload</span><button type="button">Try a question</button>';
