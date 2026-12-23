@@ -1,11 +1,7 @@
 import { spokenParagraphs } from './record-text-layer.mjs';
 import { WorkspaceDrafts, workspaceIdentity, identityKey } from './workspace-drafts.mjs';
 import { createVoicePlayer, pauseVoicePlayback } from './voice-player.mjs';
-
-const draftKept = 'Draft kept on this device · not sent.';
-const draftRecovered = 'Recovered original draft on this device · not sent.';
-const originalKeeping = 'Keeping original files on this device…';
-const recordingCancelled = 'Recording cancelled.';
+import { presentation, activeTranslator } from './interface-language.mjs';
 
 const id = () => crypto.randomUUID();
 const stopTracks = stream => { for (const track of stream?.getTracks?.() || []) track.stop(); };
@@ -91,6 +87,7 @@ export function createCaptureMedia({ request, getIdentity, onChange = () => {}, 
   const chat = !!chatAttachment, renderTile = chatAttachment || attachmentTile;
   const macVoice = !!(toolbar?.mac || captureVoice?.mac);
   const noteWriter = !!captureVoice?.finishNote;
+  const t = (key, args = {}) => presentation(getIdentity()).t(key, args);
   const tiles = new Map();
   let originalList = null, chatControls = null;
   const handledTransfers = new WeakSet(), inputBindings = new Set();
@@ -105,7 +102,7 @@ export function createCaptureMedia({ request, getIdentity, onChange = () => {}, 
   }
   function fail(error) {
     if (disposed) return;
-    status = error.message || 'This action did not complete. Original files are retained.';
+    status = error.message || t('capture.actionFailed');
     mediaIssue = { code: error.code, message: status };
     onError(error);
     emit();
@@ -138,10 +135,10 @@ export function createCaptureMedia({ request, getIdentity, onChange = () => {}, 
     const generation = epoch;
     const storage = pinnedDrafts(bound);
     const task = persistQueue.catch(() => {}).then(async () => {
-      if (!bound) throw problem('draft_identity', 'Sign in before retaining an original.');
-      if (!current(bound, generation)) throw problem('draft_identity', 'The account changed. The previous draft stays with its account.');
+      if (!bound) throw problem('draft_identity', t('capture.signInRetain'));
+      if (!current(bound, generation)) throw problem('draft_identity', t('capture.accountChanged'));
       await storage.save(draftKey, { version: 1, key: id(), attachments: snapshot, updatedAt: new Date().toISOString() });
-      if (!current(bound, generation)) throw problem('draft_identity', 'The account changed. Reopen the original account to recover its draft.');
+      if (!current(bound, generation)) throw problem('draft_identity', t('capture.accountReopen'));
       for (const item of items) if (snapshot.some(saved => saved.id === item.id)) item.durable = true;
     });
     persistQueue = task;
@@ -154,21 +151,21 @@ export function createCaptureMedia({ request, getIdentity, onChange = () => {}, 
   }
   async function settle(){await Promise.all([...selecting, ...pendingPastes]);await persistQueue;}
   async function retainFiles(files, voice) {
-    if (!refreshIdentity()) return fail(problem('draft_identity', 'Sign in before selecting original files.'));
+    if (!refreshIdentity()) return fail(problem('draft_identity', t('capture.signInSelect')));
     const bound = identity, generation = epoch;
     const selected = Array.from(files || []);
-    if (items.length + selected.length + (recording ? 1 : 0) > 20) return fail(problem('capture_limit', 'Choose at most 20 original files. Your existing selection is retained.'));
+    if (items.length + selected.length + (recording ? 1 : 0) > 20) return fail(problem('capture_limit', t('capture.limit')));
     const additions = [];
     try {
       for (const file of selected) {
-        if (!(file instanceof Blob) || !file.size) throw problem('capture_empty', 'This file is empty. Choose another original.');
+        if (!(file instanceof Blob) || !file.size) throw problem('capture_empty', t('capture.emptyFile'));
         // A local immutable preview appears before copying or retaining bytes.
         // No conversion, upload or processing is implied by selecting a file.
         const blob = new Blob([file], { type: file.type || 'application/octet-stream' });
         additions.push({ id: id(), key: id(), transcriptionKey: id(), filename: String(file.name || 'original').slice(0, 512), mime: blob.type, blob, durable: false, asset: null, transcript: null, ...voice });
       }
       if (!current(bound, generation)) { refreshIdentity(); return; }
-      items.push(...additions); status = originalKeeping; emit();
+      items.push(...additions); status = t('capture.keepingOriginal'); emit();
       for (const [index, item] of additions.entries()) {
         // Materialize picker/clipboard-backed bytes before persistent WebKit
         // storage can outlive their temporary handles. Removal stays immediate.
@@ -181,7 +178,7 @@ export function createCaptureMedia({ request, getIdentity, onChange = () => {}, 
       }
       if (!current(bound, generation)) { refreshIdentity(); return; }
       await persist();
-      if (current(bound, generation)) { status = items.length ? draftKept : ''; emit(); }
+      if (current(bound, generation)) { status = items.length ? t('capture.draftKept') : ''; emit(); }
     } catch (error) { if (current(bound, generation)) fail(error); else refreshIdentity(); }
   }
   function receiveTransfer(event, data, preserveText = false) {
@@ -204,7 +201,7 @@ export function createCaptureMedia({ request, getIdentity, onChange = () => {}, 
     if (!readPastedImage || !event.isTrusted) return receiveTransfer(event, data, !hasImage);
 
     event.preventDefault(); handledTransfers.add(event);
-    if (!refreshIdentity()) { fail(problem('draft_identity', 'Sign in before pasting an image.')); return true; }
+    if (!refreshIdentity()) { fail(problem('draft_identity', t('capture.signInPaste'))); return true; }
     const bound = identity, generation = epoch;
     const task = (async () => {
       try {
@@ -217,7 +214,7 @@ export function createCaptureMedia({ request, getIdentity, onChange = () => {}, 
       }
     })();
     pendingPastes.add(task);
-    status = 'Reading pasted image…'; emit();
+    status = t('capture.readingImage'); emit();
     task.finally(() => { pendingPastes.delete(task); if (current(bound, generation)) emit(); });
     return true;
   }
@@ -256,10 +253,10 @@ export function createCaptureMedia({ request, getIdentity, onChange = () => {}, 
       const value = savedDraft ?? await drafts.read(draftKey);
       if (!current(bound, generation)) { refreshIdentity(); return []; }
       const recovered = value?.attachments || [];
-      if (!Array.isArray(recovered) || recovered.some(item => !(item.blob instanceof Blob) || !item.blob.size || typeof item.id !== 'string' || typeof item.key !== 'string' || typeof item.filename !== 'string' || typeof item.mime !== 'string' || typeof item.transcriptionKey !== 'string')) throw problem('draft_invalid', 'This local draft could not be recovered. Keep its original files in device storage.');
+      if (!Array.isArray(recovered) || recovered.some(item => !(item.blob instanceof Blob) || !item.blob.size || typeof item.id !== 'string' || typeof item.key !== 'string' || typeof item.filename !== 'string' || typeof item.mime !== 'string' || typeof item.transcriptionKey !== 'string')) throw problem('draft_invalid', t('capture.draftInvalid'));
       if (merge) items = [...recovered.filter(item => !items.some(current => current.id === item.id)).map(item => ({ ...item, durable: true })), ...items];
       else { revokeURLs(); items = recovered.map(item => ({ ...item, durable: true })); }
-      status = items.length ? draftRecovered : ''; emit(); return attachments();
+      status = items.length ? t('capture.draftRecovered') : ''; emit(); return attachments();
     } catch (error) { if (current(bound, generation)) { fail(error); if (strict) throw error; } else refreshIdentity(); return []; }
   }
   async function removeMany(itemIds) {
@@ -272,7 +269,7 @@ export function createCaptureMedia({ request, getIdentity, onChange = () => {}, 
     items = items.filter(item => !removed.has(item.id));
     emit();
     await persist();
-    if (current(bound, generation)) { status = items.length ? draftKept : ''; emit(); }
+    if (current(bound, generation)) { status = items.length ? t('capture.draftKept') : ''; emit(); }
   }
   async function remove(itemId) {
     const bound = identity, generation = epoch;
@@ -297,7 +294,7 @@ export function createCaptureMedia({ request, getIdentity, onChange = () => {}, 
       // Never contact even an explicit processing endpoint before local commit.
       await persist(); if (!current(bound, generation) || !items.includes(item)) return null;
       if(action==='transcribe'&&deferTranscription){
-        item.transcriptionRequested=true;await persist();if(!current(bound,generation))return null;status=chat ? 'Transcription will start after sending.' : 'Transcription will start after this note is saved.';
+        item.transcriptionRequested=true;await persist();if(!current(bound,generation))return null;status=chat ? t('capture.afterSend') : t('capture.afterSave');
         emit();return {transcriptionRequested:true};
       }
       if (action === 'transcribe') {
@@ -307,7 +304,7 @@ export function createCaptureMedia({ request, getIdentity, onChange = () => {}, 
         item.transcriptionPending = true;
         await persist();
       }
-      status = action === 'transcribe' ? 'Creating derived transcript · original draft retained.' : 'Uploading original · draft retained; no note saved yet.'; emit();
+      status = action === 'transcribe' ? t('capture.creatingTranscript') : t('capture.uploading'); emit();
       if (!current(bound, generation) || controller.signal.aborted || !items.includes(item)) { refreshIdentity(); return null; }
       const result = await request(action === 'transcribe' ? '/voice/transcribe' : '/assets', {
         method: 'POST', body: item.blob,
@@ -318,18 +315,18 @@ export function createCaptureMedia({ request, getIdentity, onChange = () => {}, 
       if (!current(bound, generation) || controller.signal.aborted || !items.includes(item)) { refreshIdentity(); return null; }
       if (result.asset) item.asset = safeAsset(result.asset);
       if (action === 'transcribe') {
-        if (typeof result.transcript?.text !== 'string') throw problem('transcript_invalid', 'The transcript response could not be verified. Original files are retained.');
+        if (typeof result.transcript?.text !== 'string') throw problem('transcript_invalid', t('capture.transcriptInvalid'));
         item.transcript = { text: result.transcript.text, provider: String(result.transcript.provider || ''), derived: true };
         item.transcriptionPending = false;
       }
       await persist(); if (!current(bound, generation)) { refreshIdentity(); return null; }
-      status = action === 'transcribe' ? 'Derived transcript created · original file retained.' : 'Original uploaded · no note saved yet.'; emit();
+      status = action === 'transcribe' ? t('capture.transcriptCreated') : t('capture.uploaded'); emit();
       return action === 'transcribe' ? { asset: item.asset, transcript: { ...item.transcript } } : item.asset;
     } catch (error) {
       if (current(bound, generation) && !controller.signal.aborted) {
         // A failed ASR may already have retained the upload on the service.
         if (error.asset && items.includes(item)) { item.asset = safeAsset(error.asset); try { await persist(); } catch {} }
-        fail(error.code === 'draft_storage' ? error : problem(error.code || 'capture_request', 'This request did not complete. Original files are retained; retry uses the same request identity.'));
+        fail(error.code === 'draft_storage' ? error : problem(error.code || 'capture_request', t('capture.retrySame')));
       } else refreshIdentity();
       return null;
     } finally { if (jobs.get(itemId) === controller) jobs.delete(itemId); if (current(bound, generation)) emit(); }
@@ -337,7 +334,7 @@ export function createCaptureMedia({ request, getIdentity, onChange = () => {}, 
   async function transcribeSaved(record, { again = false } = {}) {
     if (!refreshIdentity()) return null;
     const recordId = record?.id || record?.record_id, version = Number(record?.version || record?.currentVersion);
-    if (!/^[0-9a-f-]{36}$/i.test(recordId || '') || !Number.isInteger(version) || version < 1 || record?.kind !== 'audio') return fail(problem('transcript_record', 'Choose a current saved audio original.'));
+    if (!/^[0-9a-f-]{36}$/i.test(recordId || '') || !Number.isInteger(version) || version < 1 || record?.kind !== 'audio') return fail(problem('transcript_record', t('capture.savedAudio')));
     const bound = identity, generation = epoch, slot = recordId + ':' + version;
     if (jobs.has(slot)) return null;
     const storageKey = draftKey + ':transcript:' + slot;
@@ -353,7 +350,7 @@ export function createCaptureMedia({ request, getIdentity, onChange = () => {}, 
       const result = await request('/records/' + recordId + '/transcript', { method: 'POST', body: { expected_version: version }, idempotencyKey: entry.key, expectedUserID: bound.userId, signal: controller.signal });
       if (!current(bound, generation) || controller.signal.aborted) { refreshIdentity(); return null; }
       entry.completed = true; await drafts.save(storageKey, entry); return result;
-    } catch (error) { if (current(bound, generation)) fail(problem(error.code || 'transcript_request', 'Transcription did not complete. The saved original is unchanged.')); return null; }
+    } catch (error) { if (current(bound, generation)) fail(problem(error.code || 'transcript_request', t('capture.transcriptionFailed'))); return null; }
     finally { if (jobs.get(slot) === controller) jobs.delete(slot); }
   }
   let recordAction='voice';
@@ -363,16 +360,16 @@ export function createCaptureMedia({ request, getIdentity, onChange = () => {}, 
   }
   async function startRecording({ video = false, live = false, held = false, audioOnly = false, device = false } = {}) {
     if (!refreshIdentity() || recording || permission || directClip || disposed || toolbar?.canCapture?.()===false) return;
-    if (items.length >= 20) return fail(problem('capture_limit', 'Remove an attachment before recording another original.'));
+    if (items.length >= 20) return fail(problem('capture_limit', t('capture.removeBeforeRecord')));
     const bound = identity, generation = epoch, token = { held, audioOnly };
     const automatic = !video && !audioOnly && !device && captureVoice?.available();
     // Resolve account consent alongside OS permission so recording stays responsive.
     const consent = automatic ? checkConsent(bound) : null;
     recordAction=video?'video':'voice';
-    permission = token; status = video ? 'Requesting camera and microphone access…' : 'Requesting microphone access…'; emit();
+    permission = token; status = video ? t('capture.requestingCameraMic') : t('capture.requestingMic'); emit();
     let stream;
     try {
-      if (!navigator.mediaDevices?.getUserMedia) throw problem('capture_unavailable', 'Recording is unavailable here. Choose an original file instead.');
+      if (!navigator.mediaDevices?.getUserMedia) throw problem('capture_unavailable', t('capture.unavailable'));
       const storage = pinnedDrafts(bound);
       const retention = storage.prepareRetention ? storage.prepareRetention(draftKey) : storage.read(draftKey);
       const open = async () => {
@@ -387,7 +384,7 @@ export function createCaptureMedia({ request, getIdentity, onChange = () => {}, 
       else { await retention; await open(); }
       if (!current(bound, generation) || permission !== token) { refreshIdentity(); return; }
       stream = token.stream;
-      if (typeof MediaRecorder !== 'function') throw problem('capture_unavailable', 'Recording is unavailable here. Choose an original file instead.');
+      if (typeof MediaRecorder !== 'function') throw problem('capture_unavailable', t('capture.unavailable'));
       const mimeType = recordingMimeType({video});
       const recorder = new MediaRecorder(stream, mimeType ? { mimeType } : undefined);
       const offerDevice = !video && !audioOnly && !device && !automatic && !live && !!provider(true);
@@ -395,7 +392,7 @@ export function createCaptureMedia({ request, getIdentity, onChange = () => {}, 
         clipID: id(), attempt: 0, pausedAt: 0, pausedDuration: 0, chunks: [], cancelled: false, stopped: false, done: null, captionController: new AbortController(), bridge: null, startedAt: performance.now(), clock: null };
       session.done = new Promise(resolve => {
         recorder.ondataavailable = event => { if (!session.cancelled && event.data?.size) session.chunks.push(event.data); };
-        recorder.onerror = () => { if (!isRecording(session)) return; status = 'Recording was interrupted. Finish to keep the available original.'; emit(); };
+        recorder.onerror = () => { if (!isRecording(session)) return; status = t('capture.interrupted'); emit(); };
         recorder.onstop = async () => {
           session.stopped = true;
           // A discarded recorder can stop after a new recording has begun.
@@ -407,7 +404,7 @@ export function createCaptureMedia({ request, getIdentity, onChange = () => {}, 
           stopRecordingFeedback(session); stopTracks(stream);
           if (recording === session) recording = null;
           const blob = new Blob(session.chunks, { type: recorder.mimeType || (video ? 'video/webm' : 'audio/webm') });
-          if (!blob.size && current(bound, generation)) fail(problem('capture_empty', 'No recording bytes were captured. Try recording again or choose an original file.'));
+          if (!blob.size && current(bound, generation)) fail(problem('capture_empty', t('capture.noBytes')));
           const liveCaption = caption.trim().slice(0, 12000);
           if (current(bound, generation)) caption = '';
           if (blob.size) {
@@ -474,7 +471,7 @@ export function createCaptureMedia({ request, getIdentity, onChange = () => {}, 
       session.held = held;
       recording = session; permission = null; caption = '';
       if (toolbar || captureVoice?.root) startRecordingFeedback(session);
-      status = toolbar ? '' : video ? 'Recording video · Finish keeps the original draft.' : 'Recording voice · Finish keeps the original draft.';
+      status = toolbar ? '' : video ? t('capture.recordingVideo') : t('capture.recordingVoice');
       emit();
       if (session.wantsLive) void requestLiveText(session);
     } catch (error) {
@@ -485,7 +482,7 @@ export function createCaptureMedia({ request, getIdentity, onChange = () => {}, 
           emit();
           return;
         }
-        fail(error.name === 'NotAllowedError' ? problem('capture_permission', video ? 'Camera or microphone access was denied. Allow access in browser settings, or choose an original file.' : 'Microphone access was denied. Allow access in browser settings, or choose an original file.') : error);
+        fail(error.name === 'NotAllowedError' ? problem('capture_permission', video ? t('capture.cameraMicDenied') : t('capture.micDenied')) : error);
       } else { stopTracks(stream); refreshIdentity(); }
     }
   }
@@ -505,7 +502,7 @@ export function createCaptureMedia({ request, getIdentity, onChange = () => {}, 
     session.retry = false;
     session.offerDevice = false;
     session.listeningSince = null;
-    session.liveTextStatus = session.device ? 'Starting on-device dictation…' : 'Connecting…';
+    session.liveTextStatus = session.device ? t('capture.startingDictation') : t('capture.connecting');
     renderLiveCaption();
     if (session.automatic) {
       const consent = session.consent || checkConsent(bound);
@@ -517,8 +514,8 @@ export function createCaptureMedia({ request, getIdentity, onChange = () => {}, 
         session.feed?.discard();
         session.retry = session.voiceConsent === null;
         session.offerDevice = !!provider(true);
-        session.liveTextStatus = session.voiceConsent ? 'Transcription after saving.' : session.voiceConsent === false
-          ? 'Enable transcription in Settings → Privacy.' : 'Couldn’t check transcription permission.';
+        session.liveTextStatus = session.voiceConsent ? t('capture.transcribeAfterSave') : session.voiceConsent === false
+          ? t('capture.enableInPrivacy') : t('capture.cantCheckPermission');
         renderLiveCaption();
         return;
       }
@@ -536,7 +533,7 @@ export function createCaptureMedia({ request, getIdentity, onChange = () => {}, 
     if (!bridge || !isRecording(session) || session.pausedAt || session.liveTextRequested) return;
     session.liveTextRequested = true;
     session.wantsLive = true;
-    session.liveTextStatus = session.device ? 'Starting on-device dictation…' : 'Connecting…';
+    session.liveTextStatus = session.device ? t('capture.startingDictation') : t('capture.connecting');
     const prefix = caption.trim(), attempt = session.attempt;
     const controller = session.captionController = new AbortController();
     if (!toolbar) render();
@@ -548,16 +545,16 @@ export function createCaptureMedia({ request, getIdentity, onChange = () => {}, 
       session.liveTextRequested = false;
       session.retry = true;
       session.offerDevice = !session.device && recordAction === 'voice' && !!provider(true);
-      session.liveTextStatus = session.device ? 'On-device dictation unavailable. Still recording.' : 'Live text unavailable. Still recording.';
+      session.liveTextStatus = session.device ? t('capture.deviceUnavailable') : t('capture.liveUnavailableStill');
       if (captureVoice?.root) renderLiveCaption();
-      else { status = 'Live text is unavailable. Original recording continues.'; emit(); }
+      else { status = t('capture.liveUnavailable'); emit(); }
     };
     try {
       const connection = await bridge.start({ stream: session.stream, feed: session.feed, identity: session.bound, signal: controller.signal,
         onReady: () => {
           if (!active()) return;
           session.listeningSince = performance.now();
-          session.liveTextStatus = 'Listening…';
+          session.liveTextStatus = t('capture.listening');
           renderLiveCaption();
         },
         onCaption: text => {
@@ -630,9 +627,9 @@ export function createCaptureMedia({ request, getIdentity, onChange = () => {}, 
       preview.hidden = false;
       const heading = preview.querySelector('.capture-speech-heading');
       if (heading) {
-        heading.querySelector('[role=status]').textContent = 'Saving voice note…';
+        heading.querySelector('[role=status]').textContent = t('capture.savingVoice');
         for (const control of heading.querySelectorAll('button,.capture-speech-notice')) control.hidden = true;
-      } else preview.textContent = 'Saving voice note…';
+      } else preview.textContent = t('capture.savingVoice');
       return;
     }
     const preparing = macVoice && recordAction === 'voice' && permission && !permission.held && !permission.audioOnly;
@@ -640,7 +637,7 @@ export function createCaptureMedia({ request, getIdentity, onChange = () => {}, 
     if (preparing) {
       preview.hidden = false;
       preview.removeAttribute('data-paused');
-      preview.textContent = 'Starting microphone…';
+      preview.textContent = t('capture.startingMic');
       return;
     }
     if (!session || session.cancelled || !(session.wantsLive || session.offerDevice)) {
@@ -652,10 +649,10 @@ export function createCaptureMedia({ request, getIdentity, onChange = () => {}, 
       const heading = element('div', '', { className: 'capture-speech-heading' });
       session.label = element('span');
       session.label.setAttribute('role', 'status');
-      session.retryButton = button('Retry', () => void requestLiveText(session));
+      session.retryButton = button(t('capture.retry'), () => void requestLiveText(session));
       session.retryButton.className = 'capture-speech-retry';
-      session.retryButton.setAttribute('aria-label', 'Retry live transcription');
-      session.localButton = button('On this Mac', () => {
+      session.retryButton.setAttribute('aria-label', t('capture.retryLive'));
+      session.localButton = button(t('capture.onThisMac'), () => {
         if (!isRecording(session) || session.pausedAt || !session.offerDevice || !provider(true)) return;
         session.captionController.abort();
         session.bridge?.cancel?.();
@@ -667,7 +664,7 @@ export function createCaptureMedia({ request, getIdentity, onChange = () => {}, 
         void requestLiveText(session);
       });
       session.localButton.className = 'capture-speech-retry';
-      session.localButton.title = 'Continue with on-device dictation. Skip cloud transcription on save.';
+      session.localButton.title = t('capture.onThisMacHint');
       session.words = element('div', '', { className: 'capture-speech-words' });
       session.words.dir = 'auto';
       session.words.tabIndex = 0;
@@ -696,14 +693,14 @@ export function createCaptureMedia({ request, getIdentity, onChange = () => {}, 
     preview.hidden = false;
     preview.toggleAttribute('data-paused', !!session.pausedAt);
     const paused = !!session.pausedAt;
-    const label = paused ? 'Paused' : session.retry || session.voiceConsent === false ? 'Recording' :
-      session.liveTextRequested ? (session.device ? 'Live · On this Mac' : 'Live · Doubao') : 'Recording';
+    const label = paused ? t('capture.paused') : session.retry || session.voiceConsent === false ? t('capture.recording') :
+      session.liveTextRequested ? (session.device ? t('capture.liveOnMac') : t('capture.liveDoubao')) : t('capture.recording');
     if (session.label.textContent !== label) session.label.textContent = label;
-    const notice = paused ? '' : session.liveTextStatus || (session.offerDevice ? 'Live text is available on this Mac.' : '');
+    const notice = paused ? '' : session.liveTextStatus || (session.offerDevice ? t('capture.liveAvailableMac') : '');
     session.notice.textContent = caption ? notice : '';
     session.retryButton.hidden = !session.retry || paused;
     session.localButton.hidden = !session.offerDevice || paused;
-    const words = session.words, text = (toolbar?.noteTools ? spokenParagraphs(caption) : caption) || notice || (paused ? 'Resume when you’re ready.' : 'Listening…');
+    const words = session.words, text = (toolbar?.noteTools ? spokenParagraphs(caption) : caption) || notice || (paused ? t('capture.resumeReady') : t('capture.listening'));
     words.toggleAttribute('data-placeholder', !caption);
     if (words.textContent === text) return;
     const grow = noteWriter && !session.held && !reducedMotion.matches;
@@ -727,7 +724,7 @@ export function createCaptureMedia({ request, getIdentity, onChange = () => {}, 
     endVoiceHold();
     refreshIdentity();
     if (permission) {
-      status = permission.held ? recordingCancelled : 'Recording cancelled before access was granted.';
+      status = permission.held ? t('capture.recordingCancelled') : t('capture.cancelledBeforeAccess');
       cancelPermission(); emit(); return;
     }
     const session = recording; if (!session) return;
@@ -758,7 +755,7 @@ export function createCaptureMedia({ request, getIdentity, onChange = () => {}, 
   function cancelRecording() {
     endVoiceHold();
     if (!recording && !permission) return;
-    cancelPermission(); caption = ''; status = recordingCancelled;
+    cancelPermission(); caption = ''; status = t('capture.recordingCancelled');
     cancelActiveRecording(false);
     emit();
   }
@@ -879,7 +876,7 @@ export function createCaptureMedia({ request, getIdentity, onChange = () => {}, 
     if (!session.pausedAt && !session.retry && session.listeningSince != null &&
         performance.now() - session.listeningSince > 8000) {
       session.listeningSince = null;
-      session.liveTextStatus = 'No words yet. Check the microphone input.';
+      session.liveTextStatus = t('capture.noWordsYet');
       session.offerDevice = !session.device && recordAction === 'voice' && !!provider(true);
       renderLiveCaption();
     }
@@ -903,16 +900,16 @@ export function createCaptureMedia({ request, getIdentity, onChange = () => {}, 
     const slot = element('div', '', { className: 'capture-voice-slot' });
     const mic = element('button', '', { type: 'button', className: 'icon-button capture-mic' });
     const panel = element('div', '', { className: 'capture-recording-panel', inert: true });
-    const finish = iconControl(button('', () => stopRecording({finishNote:true})), 'Finish recording', 'stop');
+    const finish = iconControl(button('', () => stopRecording({finishNote:true})), t('capture.finishRecording'), 'stop');
     finish.className = 'capture-finish-recording';
     finish.dataset.focusKey = 'finish-recording';
-    const cancel = iconControl(button('', cancelRecording), 'Cancel recording', 'close');
+    const cancel = iconControl(button('', cancelRecording), t('capture.cancelRecording'), 'close');
     cancel.className = 'capture-cancel-recording';
     cancel.dataset.focusKey = 'cancel-recording';
     const pause = button('', togglePause);
     pause.className = 'capture-pause-recording';
     pause.dataset.focusKey = 'pause-recording';
-    const pending = element('span', 'Mic access…', { className: 'capture-mic-access' });
+    const pending = element('span', t('capture.micAccess'), { className: 'capture-mic-access' });
     pending.setAttribute('aria-hidden', 'true');
     const clock = element('time', '', { className: 'capture-recording-clock' });
     clock.dataset.recordingClock = '';
@@ -924,15 +921,15 @@ export function createCaptureMedia({ request, getIdentity, onChange = () => {}, 
     const status = element('span', '', { className: 'capture-status-sr' });
     status.setAttribute('role', 'status');
     if (macVoice) {
-      finish.setAttribute('aria-description', 'Escape stops recording and keeps the draft.');
+      finish.setAttribute('aria-description', t('capture.escapeStops'));
       finish.setAttribute('aria-keyshortcuts', 'Escape');
-      const hint = element('span', 'Stop dictation', { className: 'capture-stop-hint' });
+      const hint = element('span', t('capture.stopDictation'), { className: 'capture-stop-hint' });
       hint.setAttribute('aria-hidden', 'true');
       hint.append(element('kbd', 'Esc'));
       panel.append(finish, pending, clock, meter, pause, cancel, hint);
     } else if (macWriter) {
-      finish.append(element('span', 'Finish'));
-      cancel.append(element('span', 'Cancel'));
+      finish.append(element('span', t('capture.finish')));
+      cancel.append(element('span', t('capture.cancel')));
       panel.append(pending, clock, meter, pause, cancel, finish);
     } else panel.append(finish, pending, clock, meter, pause, cancel);
     slot.append(mic, panel, status);
@@ -966,7 +963,7 @@ export function createCaptureMedia({ request, getIdentity, onChange = () => {}, 
     const paused = !!recording?.pausedAt;
     slot.toggleAttribute('data-paused', paused);
     pause.hidden = state !== 'recording' || typeof recording?.recorder.pause !== 'function';
-    const label = paused ? 'Resume recording' : 'Pause recording';
+    const label = paused ? t('capture.resumeRecording') : t('capture.pauseRecording');
     pause.setAttribute('aria-label', label);
     pause.title = label;
     const direct = !!savesNote(recording);
@@ -990,18 +987,18 @@ export function createCaptureMedia({ request, getIdentity, onChange = () => {}, 
       for (const bar of voiceDock.bars) bar.style.removeProperty('--input-level');
     }
     pending.hidden = active || (dictation && !permission?.audioOnly && !!captureVoice?.root);
-    pending.textContent = recordAction === 'video' ? 'Camera access…' : 'Mic access…';
+    pending.textContent = recordAction === 'video' ? t('capture.cameraAccess') : t('capture.micAccess');
     if (!busy) {
       cancel.removeAttribute('data-armed');
       cancel.disabled = pause.disabled = finish.disabled = false;
     }
     if (noteWriter) {
-      finish.setAttribute('aria-description', direct ? 'Finish saves this voice note. Escape keeps a draft.' : 'Escape keeps a draft.');
-      finish.querySelector('span')?.replaceChildren(direct ? 'Save' : 'Finish');
+      finish.setAttribute('aria-description', direct ? t('capture.finishSaves') : t('capture.escapeKeeps'));
+      finish.querySelector('span')?.replaceChildren(direct ? t('capture.save') : t('capture.finish'));
     }
-    if (direct && !dictation) finish.title = 'Finish and save voice note · Esc for draft';
+    if (direct && !dictation) finish.title = t('capture.finishSaveTitle');
     else if (dictation) finish.removeAttribute('title');
-    else finish.title = state === 'held' ? 'Release to keep' : 'Finish recording';
+    else finish.title = state === 'held' ? t('capture.releaseToKeep') : t('capture.finishRecording');
     if (macVoice) {
       // Keep hold-to-talk's stop target at the pointer. Click dictation
       // places discard at the opposite end from Stop, also in tab order.
@@ -1013,14 +1010,14 @@ export function createCaptureMedia({ request, getIdentity, onChange = () => {}, 
         pause.after(cancel);
       }
       const hint = panel.querySelector('.capture-stop-hint');
-      hint.firstChild.data = direct ? 'Finish and save' : 'Stop dictation';
-      hint.querySelector('kbd').textContent = direct ? 'Esc for draft' : 'Esc';
+      hint.firstChild.data = direct ? t('capture.finishSave') : t('capture.stopDictation');
+      hint.querySelector('kbd').textContent = direct ? t('capture.escForDraft') : 'Esc';
       if (direct) finish.removeAttribute('aria-keyshortcuts');
       else finish.setAttribute('aria-keyshortcuts','Escape');
       hint.hidden = !dictation || !active;
     }
-    status.textContent = paused ? 'Recording paused.' : active ? (state === 'held' ? 'Recording. Release to keep.' : 'Recording.') :
-      permission ? (recordAction === 'video' ? 'Waiting for camera and microphone access.' : 'Waiting for microphone access.') : '';
+    status.textContent = paused ? t('capture.recordingPaused') : active ? (state === 'held' ? t('capture.recordingRelease') : t('capture.recordingDot')) :
+      permission ? (recordAction === 'video' ? t('capture.waitingCameraMic') : t('capture.waitingMic')) : '';
   }
   function updatePrimaryTools(buttons) {
     const { slot, mic } = voiceDock;
@@ -1032,12 +1029,12 @@ export function createCaptureMedia({ request, getIdentity, onChange = () => {}, 
     updateRecordingDock();
   }
   function downloadOriginal(item, url) {
-    if (!exportFile) return element('a', 'Download original', { href: url, download: item.filename });
+    if (!exportFile) return element('a', t('capture.downloadOriginal'), { href: url, download: item.filename });
     const bound = identity, generation = epoch;
-    return button('Download original', async () => {
+    return button(t('capture.downloadOriginal'), async () => {
       if (!current(bound, generation)) return;
       try { await exportFile({ blob: item.blob, filename: item.filename, isCurrent: () => current(bound, generation) }); }
-      catch { if (current(bound, generation)) fail(problem('capture_export', 'The original could not be exported. Its draft is kept.')); }
+      catch { if (current(bound, generation)) fail(problem('capture_export', t('capture.exportFailed'))); }
     });
   }
   function draftWords(item) {
@@ -1052,13 +1049,13 @@ export function createCaptureMedia({ request, getIdentity, onChange = () => {}, 
       if (!item.durable) row.dataset.entering = '';
       const bound = identity, generation = epoch;
       const player = createVoicePlayer({ localURL: url, localPeaks: item.peaks, durationHint: item.duration, observe: false, waveformEnabled: false, isCurrent: () => current(bound, generation) });
-      player.audio.setAttribute('aria-label', 'Original audio: ' + item.filename);
+      player.audio.setAttribute('aria-label', t('capture.originalAudio', { name: item.filename }));
       const actions = element('div', '', { className: 'capture-audio-actions', hidden: true, id: 'audio-actions-' + item.id });
       function showActions(show) {
         actions.hidden = !show;
         more.setAttribute('aria-expanded', String(show));
       }
-      const more = iconControl(button('', () => showActions(actions.hidden)), 'Audio options', 'more');
+      const more = iconControl(button('', () => showActions(actions.hidden)), t('capture.audioOptions'), 'more');
       more.classList.add('capture-audio-options');
       more.setAttribute('aria-controls', actions.id);
       showActions(false);
@@ -1077,7 +1074,7 @@ export function createCaptureMedia({ request, getIdentity, onChange = () => {}, 
           if (restoreFocus) more.focus({ preventScroll: true });
         }
       });
-      const discard = iconControl(button('', () => remove(item.id)), 'Remove audio', 'close');
+      const discard = iconControl(button('', () => remove(item.id)), t('capture.removeAudio'), 'close');
       discard.classList.add('capture-remove-audio');
       discard.dataset.focusKey = item.id + '-remove';
       const transcript = element('p', '', { className: 'capture-media-transcript' });
@@ -1089,7 +1086,7 @@ export function createCaptureMedia({ request, getIdentity, onChange = () => {}, 
         entry.use.hidden = !text.trim() || !toolbar.onUseTranscript || toolbar.noteTools;
         entry.heading.hidden = entry.use.hidden;
         entry.transcribe.hidden = false;
-        entry.transcribe.textContent = 'Transcribe again';
+        entry.transcribe.textContent = t('capture.transcribeAgain');
         entry.transcribe.setAttribute('aria-disabled','false');
         entry.row.removeAttribute('data-transcription-requested');
         item.reviewed = true;
@@ -1101,11 +1098,11 @@ export function createCaptureMedia({ request, getIdentity, onChange = () => {}, 
       };
       const heading = element('div', '', { className: 'capture-audio-heading' });
       const detail = element('span');
-      const use = button('Use text', () => {
+      const use = button(t('capture.useText'), () => {
         if (current(bound, generation) && items.includes(item)) toolbar.onUseTranscript?.(draftWords(item));
       });
       use.className = 'capture-use-text';
-      use.title = 'Add a copy to your draft for editing';
+      use.title = t('capture.useTextHint');
       heading.append(detail, use);
       transcript.dir = 'auto';
       actions.append(transcribe, downloadOriginal(item, url));
@@ -1113,18 +1110,18 @@ export function createCaptureMedia({ request, getIdentity, onChange = () => {}, 
       entry = { row, player, transcribe, transcript, heading, use, detail };
       audioRows.set(item.id, entry);
     }
-    const label = item.transcriptionRequested ? (toolbar.voiceOnly ? 'Transcription selected for Send' : 'Transcription selected for Save') :
-      item.transcript ? 'Transcribe again' : toolbar.voiceOnly ? 'Transcribe after sending' : 'Transcribe after saving';
+    const label = item.transcriptionRequested ? (toolbar.voiceOnly ? t('capture.transcriptionForSend') : t('capture.transcriptionForSave')) :
+      item.transcript ? t('capture.transcribeAgain') : toolbar.voiceOnly ? t('capture.transcribeAfterSending') : t('capture.transcribeAfterSaving');
     entry.transcribe.textContent = label;
     entry.transcribe.setAttribute('aria-disabled', String(!!item.transcriptionRequested || jobs.has(item.id)));
     entry.row.toggleAttribute('data-transcription-requested', !!item.transcriptionRequested);
     const text = draftWords(item);
     const when = toolbar.voiceOnly ? 'send' : 'save';
-    entry.detail.textContent = item.transcript?.stream || item.reviewed ? '' : item.transcript ? 'Transcript' :
-      item.devicePreview && !item.transcriptionRequested ? (text ? 'On this Mac · Use text to keep' : 'No on-device text') :
+    entry.detail.textContent = item.transcript?.stream || item.reviewed ? '' : item.transcript ? t('library.transcript') :
+      item.devicePreview && !item.transcriptionRequested ? (text ? t('capture.onMacUseText') : t('capture.noDeviceText')) :
       item.transcriptionConsentPending
-      ? 'Transcription permission unconfirmed' : item.transcriptionRequested
-      ? (text ? 'Preview · ' : '') + 'Full transcript on ' + when : text ? 'Live preview' : 'Audio only';
+      ? t('capture.permissionUnconfirmed') : item.transcriptionRequested
+      ? (text ? t('capture.previewPrefix') : '') + t(when === 'send' ? 'capture.fullOnSend' : 'capture.fullOnSave') : text ? t('capture.livePreview') : t('capture.audioOnly');
     entry.use.hidden = !text || !toolbar.onUseTranscript || (item.transcript?.stream && toolbar.noteTools);
     entry.heading.hidden = !entry.detail.textContent && entry.use.hidden || !text && !item.automaticTranscription && !toolbar.noteTools && !toolbar.voiceOnly;
     entry.transcribe.hidden = !!item.transcriptionRequested && !entry.heading.hidden;
@@ -1135,7 +1132,7 @@ export function createCaptureMedia({ request, getIdentity, onChange = () => {}, 
       entry.transcript.setAttribute('role','textbox');
       entry.transcript.setAttribute('aria-multiline','true');
     }
-    entry.transcript.setAttribute('aria-label', item.transcript ? 'Derived transcript' : 'Live transcript preview');
+    entry.transcript.setAttribute('aria-label', item.transcript ? t('capture.derivedTranscript') : t('notes.liveTranscriptPreview'));
     return entry.row;
   }
   function render() {
@@ -1150,19 +1147,19 @@ export function createCaptureMedia({ request, getIdentity, onChange = () => {}, 
     root.classList.add('capture-media');
     const controls = element('div', '', { className: 'capture-media-controls' });
     const picker = element('input', '', { type: 'file', multiple: true, hidden: true });
-    picker.setAttribute('aria-label', 'Choose original files'); picker.onchange = () => { const files = [...picker.files]; picker.value = ''; selectFiles(files); };
-    const camera = element('input', '', { type: 'file', accept: 'image/*', hidden: true }); camera.setAttribute('capture', 'environment'); camera.setAttribute('aria-label', 'Take or choose a photo'); camera.onchange = () => { const files = [...camera.files]; camera.value = ''; selectFiles(files); };
+    picker.setAttribute('aria-label', t('capture.chooseFiles')); picker.onchange = () => { const files = [...picker.files]; picker.value = ''; selectFiles(files); };
+    const camera = element('input', '', { type: 'file', accept: 'image/*', hidden: true }); camera.setAttribute('capture', 'environment'); camera.setAttribute('aria-label', t('capture.choosePhoto')); camera.onchange = () => { const files = [...camera.files]; camera.value = ''; selectFiles(files); };
     const idle = !recording && !permission;
     const canUseLiveText = !!provider();
     const cannotCapture = !identity || !!directClip || toolbar?.canCapture?.()===false;
     const actions = [
-      ['files',moreTools&&!toolbar?.mac&&!toolbar?.noteTools?'Attach file':'Add files','paperclip',() => picker.click(),cannotCapture],
-      ['photo','Photo','camera',() => camera.click(),cannotCapture],
-      ['voice',moreTools&&!toolbar?.mac&&!toolbar?.noteTools?'Record audio':'Record voice','mic',event => {
+      ['files',moreTools&&!toolbar?.mac&&!toolbar?.noteTools?t('capture.attachFile'):t('capture.addFiles'),'paperclip',() => picker.click(),cannotCapture],
+      ['photo',t('capture.photo'),'camera',() => camera.click(),cannotCapture],
+      ['voice',moreTools&&!toolbar?.mac&&!toolbar?.noteTools?t('capture.recordAudio'):t('capture.recordVoice'),'mic',event => {
         if (toolbar && event.detail && ignoreVoiceClick) return;
         void startRecording();
       },!idle || cannotCapture],
-      ['video','Record video','video',() => {
+      ['video',t('capture.recordVideo'),'video',() => {
         void startRecording({ video: true });
         toolbar?.onSecondaryRecording?.();
       },!idle || cannotCapture],
@@ -1173,7 +1170,7 @@ export function createCaptureMedia({ request, getIdentity, onChange = () => {}, 
       control.dataset.mediaAction = key;
       if (toolStrip) {
         control.classList.add('icon-button');
-        control.title = mic ? (captureVoice?.available() ? 'Record voice with transcription when allowed in Privacy. Hold to talk and release to keep.' : 'Click to record. Hold to talk and release to keep.') : label;
+        control.title = mic ? (captureVoice?.available() ? t('capture.voiceTitleAvailable') : t('capture.voiceTitle')) : label;
         control.setAttribute('aria-label', label);
         if (!control.querySelector('svg')) control.innerHTML = toolbar.icon(symbol, 18);
         if (mic) {
@@ -1199,7 +1196,7 @@ export function createCaptureMedia({ request, getIdentity, onChange = () => {}, 
       updatePrimaryTools(toolbar.voiceOnly ? [voice] : [files, voice]);
       moreTools.replaceChildren(...(toolbar.voiceOnly ? [files, photo, video] : [photo, video]));
       if(macChat){
-        const record=button('Record voice',()=>void startRecording(),!idle || cannotCapture);
+        const record=button(t('capture.recordVoice'),()=>void startRecording(),!idle || cannotCapture);
         record.dataset.mediaAction='voice-draft';
         record.insertAdjacentHTML('afterbegin',toolbar.icon('mic',18));
         moreTools.append(record);
@@ -1208,7 +1205,7 @@ export function createCaptureMedia({ request, getIdentity, onChange = () => {}, 
     else {
       controls.append(...buttons);
       if (captureVoice?.available()) {
-        controls.append(button('Record audio only', () => void startRecording({audioOnly:true}), !idle || cannotCapture));
+        controls.append(button(t('capture.recordAudioOnly'), () => void startRecording({audioOnly:true}), !idle || cannotCapture));
       }
     }
     captionTools?.replaceChildren();
@@ -1226,35 +1223,35 @@ export function createCaptureMedia({ request, getIdentity, onChange = () => {}, 
           option.append(control);
         }
         if (automatic) {
-          const audioOnly = button('Record audio only', () => {
+          const audioOnly = button(t('capture.recordAudioOnly'), () => {
             void startRecording({ audioOnly: true, live: false });
             toolbar.onSecondaryRecording?.();
           }, !idle || cannotCapture);
           audioOnly.dataset.mediaAction = 'voice';
-          if (toolbar.noteTools) noteOption(audioOnly,'mic','Record audio only','No transcription');
+          if (toolbar.noteTools) noteOption(audioOnly,'mic',t('capture.recordAudioOnly'),t('capture.noTranscription'));
           else {
             if (macChat) audioOnly.insertAdjacentHTML('afterbegin',toolbar.icon('mic',18));
             option.append(audioOnly);
           }
         }
         if (provider(true)) {
-          const local = button('Live text on this Mac', () => {
+          const local = button(t('capture.liveTextMac'), () => {
             void startRecording({ device: true });
             toolbar.onSecondaryRecording?.();
           }, !idle || cannotCapture);
           local.dataset.mediaAction = 'voice-device';
-          local.title = 'Preview using an installed dictation language. Choose Use text to keep a copy.';
-          if(toolbar.noteTools)noteOption(local,'laptop','Record audio with live text','Preview on this Mac with dictation');
+          local.title = t('capture.liveTextMacTitle');
+          if(toolbar.noteTools)noteOption(local,'laptop',t('capture.recordWithLiveText'),t('capture.previewOnMacDictation'));
           else if(macChat){
             local.insertAdjacentHTML('afterbegin',toolbar.icon('annotation',18));
-            local.title = 'Uses an installed dictation language. No audio is sent for this preview.';
+            local.title = t('capture.dictationNoAudioSent');
             local.setAttribute('aria-description',local.title);
             option.append(local);
-          } else option.append(local, element('span', 'Uses an installed dictation language. No audio is sent for this preview.'));
+          } else option.append(local, element('span', t('capture.dictationNoAudioSent')));
         }
         if (canUseLiveText) {
-          const description = element('span', 'Sends recording audio to Doubao for a live preview.', { id: liveCaptionDescription });
-          for (const [key, label] of [['voice', 'Record with live captions'], ['video', 'Record video with live captions']]) {
+          const description = element('span', t('capture.sendsToDoubaoPreview'), { id: liveCaptionDescription });
+          for (const [key, label] of [['voice', t('capture.recordWithLiveCaptions')], ['video', t('capture.recordVideoWithLiveCaptions')]]) {
             if (key === 'voice' && automatic) continue;
             const live = button(label, () => {
               void startRecording({ video: key === 'video', live: true });
@@ -1262,7 +1259,7 @@ export function createCaptureMedia({ request, getIdentity, onChange = () => {}, 
             }, !idle || cannotCapture);
             live.dataset.mediaAction = key + '-live';
             const symbol=key==='video'?'video':'mic';
-            if(toolbar.noteTools)noteOption(live,symbol,label,'Sends audio to Doubao for captions');
+            if(toolbar.noteTools)noteOption(live,symbol,label,t('capture.sendsToDoubaoCaptions'));
             else {
               live.setAttribute('aria-describedby', liveCaptionDescription);
               if (macChat) live.insertAdjacentHTML('afterbegin',toolbar.icon(symbol,18));
@@ -1273,7 +1270,7 @@ export function createCaptureMedia({ request, getIdentity, onChange = () => {}, 
         }
         if (macChat && (automatic || canUseLiveText)) {
           const modes = element('details', '', {className:'conversation-recording-modes'});
-          const summary = element('summary','Recording options');
+          const summary = element('summary',t('capture.recordingOptions'));
           summary.insertAdjacentHTML('afterbegin',toolbar.icon('sliders',18));
           modes.append(summary,option);
           captionTarget.append(modes);
@@ -1282,10 +1279,10 @@ export function createCaptureMedia({ request, getIdentity, onChange = () => {}, 
     }
     controls.append(picker,camera);
     if (!idle && !toolbar) {
-      const finish=button('Finish recording',() => stopRecording()),cancel=button('Cancel recording',cancelRecording);
+      const finish=button(t('capture.finishRecording'),() => stopRecording()),cancel=button(t('capture.cancelRecording'),cancelRecording);
       finish.dataset.focusKey='finish-recording';cancel.dataset.focusKey='cancel-recording';
       if (recording && !recording.held && typeof recording.recorder.pause === 'function') {
-        const pause = button(recording.pausedAt ? 'Resume recording' : 'Pause recording', togglePause);
+        const pause = button(recording.pausedAt ? t('capture.resumeRecording') : t('capture.pauseRecording'), togglePause);
         pause.dataset.focusKey = 'pause-recording';
         controls.append(pause);
       }
@@ -1294,8 +1291,8 @@ export function createCaptureMedia({ request, getIdentity, onChange = () => {}, 
     if (canUseLiveText && !toolbar && recording && !recording.automatic && !recording.device && !recording.liveTextRequested && recording.recorder.state === 'recording') {
       const session = recording;
       const group = element('div', '', { className: 'capture-media-live-text' });
-      const enable = button('Enable live text', () => beginLiveText(session));
-      const disclosure = element('span', 'Sends microphone audio for transcription.', { id: liveCaptionDescription });
+      const enable = button(t('capture.enableLiveText'), () => beginLiveText(session));
+      const disclosure = element('span', t('capture.sendsMicAudio'), { id: liveCaptionDescription });
       enable.dataset.focusKey = 'enable-live-text';
       enable.setAttribute('aria-describedby', disclosure.id);
       group.append(enable, disclosure);
@@ -1308,16 +1305,16 @@ export function createCaptureMedia({ request, getIdentity, onChange = () => {}, 
       const feedback = element('p', status, { className: 'capture-media-status' });
       feedback.setAttribute('role', 'status');
       const onlyAudio = items.length > 0 && items.every(item => mediaType(item.mime) === 'audio');
-      const routineDraft = [draftKept, draftRecovered, originalKeeping].includes(status);
+      const routineDraft = [t('capture.draftKept'), t('capture.draftRecovered'), t('capture.keepingOriginal')].includes(status);
       if (((chat || toolbar) && routineDraft) ||
-          toolbar && (permission || status === recordingCancelled ||
-          (onlyAudio && status === 'Transcription will start after this note is saved.'))) {
+          toolbar && (permission || status === t('capture.recordingCancelled') ||
+          (onlyAudio && status === t('capture.afterSave')))) {
         feedback.classList.add('capture-status-sr');
       }
       append(feedback);
     }
     renderLiveCaption();
-    if (caption && !captureVoice?.root) { const preview = element('p', 'Live text preview · ' + caption); preview.setAttribute('aria-live', 'polite'); append(preview); }
+    if (caption && !captureVoice?.root) { const preview = element('p', t('capture.liveTextPreviewPrefix') + caption); preview.setAttribute('aria-live', 'polite'); append(preview); }
     const rows = [];
     for (const item of items) {
       if (item.id === directClip) continue;
@@ -1342,20 +1339,20 @@ export function createCaptureMedia({ request, getIdentity, onChange = () => {}, 
       }
       const row = element('li'), name = element('span', item.filename, { className: 'capture-media-filename' }); row.append(name);
       if (type === 'image') row.append(element('img', '', { src: url, alt: item.filename }));
-      if (type === 'audio' || type === 'video') { const preview = element(type, '', { src: url, controls: true, preload: 'metadata' }); preview.setAttribute('aria-label', 'Original ' + type + ': ' + item.filename); row.append(preview); }
+      if (type === 'audio' || type === 'video') { const preview = element(type, '', { src: url, controls: true, preload: 'metadata' }); preview.setAttribute('aria-label', t(type === 'audio' ? 'capture.originalAudio' : 'capture.originalVideo', { name: item.filename })); row.append(preview); }
       row.append(downloadOriginal(item, url));
       if (!compact && (type === 'audio' || type === 'video')) {
-        const transcribe = button(item.transcriptionRequested ? 'Transcribe after saving' : item.transcript ? 'Transcribe again' : 'Create transcript', () => processOriginal(item.id, 'transcribe', { again: !!item.transcript }), jobs.has(item.id));
+        const transcribe = button(item.transcriptionRequested ? t('capture.transcribeAfterSaving') : item.transcript ? t('capture.transcribeAgain') : t('capture.createTranscript'), () => processOriginal(item.id, 'transcribe', { again: !!item.transcript }), jobs.has(item.id));
         transcribe.dataset.focusKey = item.id + '-transcribe'; row.append(transcribe);
-        if (!item.transcript) row.append(element('small',deferTranscription?'Save the original before transcription starts.':'Transcription sends this original for processing.'));
+        if (!item.transcript) row.append(element('small',deferTranscription?t('capture.saveBeforeTranscribe'):t('capture.transcriptionSends')));
       }
-      const discard = button('Remove ' + item.filename, () => remove(item.id)); discard.dataset.focusKey = item.id + '-remove'; row.append(discard);
+      const discard = button(t('capture.removeName', { name: item.filename }), () => remove(item.id)); discard.dataset.focusKey = item.id + '-remove'; row.append(discard);
       if (compact) {
-        discard.textContent = 'Remove';
-        discard.setAttribute('aria-label', 'Remove ' + item.filename);
+        discard.textContent = t('capture.remove');
+        discard.setAttribute('aria-label', t('capture.removeName', { name: item.filename }));
       }
       if (item.transcript || item.liveCaption) row.append(element('p', item.transcript?.text || item.liveCaption, { className: 'capture-media-transcript' }));
-      if (item.transcript) row.append(element('small', 'Derived transcript · original file retained.'));
+      if (item.transcript) row.append(element('small', t('capture.derivedFileRetained')));
       rows.push(row);
     }
     // Keep active audio connected while retention progress or another file changes.
@@ -1397,7 +1394,7 @@ export function createCaptureMedia({ request, getIdentity, onChange = () => {}, 
     if (!mountPoint?.replaceChildren) throw new TypeError('Capture needs a mount element.');
     unbindRoot?.(); root = mountPoint; unbindRoot = bindInput(root);
     originalList ||= element('ul', '', { className: 'capture-media-originals' });
-    originalList.setAttribute('aria-label', 'Unsent original files');
+    originalList.setAttribute('aria-label', t('capture.unsentFiles'));
     root.replaceChildren(originalList);
     refreshIdentity(); render(); return api;
   }
@@ -1531,7 +1528,7 @@ export function createLiveCaptionBridge({ connect } = {}) {
       };
       const cancel = () => cleanup();
       const fail = () => {
-        if (!closed && !finishing && !signal?.aborted) onError(problem('caption_unavailable', 'Live text is unavailable. Original recording continues.'));
+        if (!closed && !finishing && !signal?.aborted) onError(problem('caption_unavailable', activeTranslator()('capture.liveUnavailable')));
         cleanup();
       };
       const send = bytes => {
@@ -1578,7 +1575,7 @@ export function createLiveCaptionBridge({ connect } = {}) {
         drain();
       }
       try {
-        if (signal?.aborted) throw problem('caption_cancelled', 'Live text was cancelled.');
+        if (signal?.aborted) throw problem('caption_cancelled', activeTranslator()('capture.liveCancelled'));
         feed ||= microphoneFeed(stream);
         signal?.addEventListener('abort', cancel, { once: true });
         timeout = setTimeout(fail, 8500);
@@ -1595,7 +1592,7 @@ export function createLiveCaptionBridge({ connect } = {}) {
           } else if (event?.type === 'error') fail();
         } });
         if (closed || signal?.aborted) { channel?.cancel?.(); return { finish, cancel }; }
-        if (typeof channel?.sendPCM !== 'function') throw problem('caption_transport', 'The live-text connection is unavailable.');
+        if (typeof channel?.sendPCM !== 'function') throw problem('caption_transport', activeTranslator()('capture.liveConnectionUnavailable'));
         startSending();
         return { finish() { finish(); return channel.drainsFinal ? finalized : null; }, cancel, drainsFinal: channel.drainsFinal === true };
       } catch (error) { cleanup(); throw error; }
