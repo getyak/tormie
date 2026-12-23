@@ -263,3 +263,48 @@ import Observation
   nextCursor=page.nextCursor;error=nil
  }
 }
+
+extension AgentSpaceModel {
+  func localizedPendingStatus(_ language: InterfaceLanguage) -> String? {
+    guard let pendingUpdate else { return nil }
+    switch pendingUpdate.status {
+    case "queued": return language.text(.iosSpacePendingQueued)
+    case "applying": return language.text(.iosSpacePendingApplying)
+    case "conflict": return language.text(.iosSpacePendingConflict)
+    case "failed": return language.text(.iosSpacePendingFailed)
+    case "uncertain": return language.text(.iosSpacePendingUncertain)
+    default: return nil
+    }
+  }
+  func localizedError(_ language: InterfaceLanguage) -> String? {
+    localizedAgentSpaceError(error, language)
+  }
+}
+
+extension AgentPreviousConversationModel {
+  func localizedError(_ language: InterfaceLanguage) -> String? {
+    localizedAgentSpaceError(error, language)
+  }
+}
+
+func localizedAgentSpaceError(_ error: String?, _ language: InterfaceLanguage) -> String? {
+  guard let error else { return nil }
+  switch error {
+  case "Opening this space was interrupted. Try again.":
+    return language.text(.iosSpaceErrInterrupted)
+  case "The local space draft couldn’t be opened. Its file has not been removed.":
+    return language.text(.iosSpaceErrDraftOpen)
+  case "This draft couldn’t be kept on this device. Keep the editor open and try again.":
+    return language.text(.iosSpaceErrDraftKeep)
+  case "This space is open. The Agent list or activity couldn’t refresh. Try again.":
+    return language.text(.iosSpaceErrRefresh)
+  case "The agent space couldn’t be reached. Your local edits stay here. Check the service or try again.":
+    return language.text(.iosSpaceErrUnreachable)
+  case "Earlier messages couldn’t be reached.":
+    return language.text(.iosSpaceErrEarlier)
+  case "Earlier messages couldn’t be reached. Try again.":
+    return language.text(.iosSpaceErrEarlierRetry)
+  default:
+    return error
+  }
+}

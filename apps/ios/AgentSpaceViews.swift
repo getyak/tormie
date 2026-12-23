@@ -196,7 +196,7 @@ private struct AgentSpaceWorkspace:View {
    if !model.document.profile.tagline.isEmpty {
     Text(model.document.profile.tagline).font(.subheadline).foregroundStyle(liveReadingAnnotation)
    }
-   if model.pendingStatus == nil && (model.loading || !model.serviceAvailable || isRemoteSpace || store.conversationAgents.count > 1) {
+   if model.localizedPendingStatus(language) == nil && (model.loading || !model.serviceAvailable || isRemoteSpace || store.conversationAgents.count > 1) {
     Text(statusText).font(.caption).foregroundStyle(.secondary)
    }
   }.frame(maxWidth:.infinity,alignment:.leading).fixedSize(horizontal:false,vertical:true)
@@ -220,14 +220,14 @@ private struct AgentSpaceWorkspace:View {
   return language.text(model.hasLocalCopy ? .iosSpaceOnDevice : .iosSpaceNotConnected)
  }
  @ViewBuilder private var status:some View {
-  if let pending=model.pendingStatus {Text(pending).font(.subheadline).foregroundStyle(.secondary).frame(maxWidth:.infinity,alignment:.leading)}
+  if let pending=model.localizedPendingStatus(language) {Text(pending).font(.subheadline).foregroundStyle(.secondary).frame(maxWidth:.infinity,alignment:.leading)}
   if let incoming=model.incoming {
    NavigationLink{AgentSpaceConflict(model:model)}label:{SpaceRowLabel(symbol:"arrow.triangle.2.circlepath",title:language.text(.iosSpaceReviewNewer),detail:language.text(.iosSpaceNewerService).replacingOccurrences(of:"{version}", with:String(incoming.version)))}.buttonStyle(.plain)
   } else if model.dirty && model.pendingUpdate?.awaitingAcknowledgement != true {
    VStack(alignment:.leading,spacing:8){Text(language.text(.iosSpaceUnsynced)).font(.subheadline.weight(.medium));Button(language.text(model.busy ? .iosSpaceSaving : .iosSpaceSaveAgain)){Task{_=await model.save()}}.disabled(model.busy)}
     .frame(maxWidth:.infinity,alignment:.leading).padding(14).background(Color(.secondarySystemBackground),in:RoundedRectangle(cornerRadius:14))
   }
-  if let error=model.error {VStack(alignment:.leading,spacing:8){Text(error).font(.footnote).foregroundStyle(.secondary);Button(language.text(.prefsTryAgain)){Task{await model.reload()}}.font(.footnote.weight(.medium))}.frame(maxWidth:.infinity,alignment:.leading)}
+  if let error=model.localizedError(language) {VStack(alignment:.leading,spacing:8){Text(error).font(.footnote).foregroundStyle(.secondary);Button(language.text(.prefsTryAgain)){Task{await model.reload()}}.font(.footnote.weight(.medium))}.frame(maxWidth:.infinity,alignment:.leading)}
  }
  private var overview:some View {
   VStack(spacing:16) {
@@ -695,7 +695,7 @@ private struct AgentPreviousConversationView:View {
       Divider()
      }
      if model.loading {ProgressView(language.text(.iosSpaceOpeningEarlier))}
-     else if let error=model.error {Text(error).font(.footnote).foregroundStyle(.secondary);Button(language.text(.prefsTryAgain)){Task{if model.messages.isEmpty{await open()}else{await model.loadEarlier()}}}.frame(minHeight:44)}
+     else if let error=model.localizedError(language) {Text(error).font(.footnote).foregroundStyle(.secondary);Button(language.text(.prefsTryAgain)){Task{if model.messages.isEmpty{await open()}else{await model.loadEarlier()}}}.frame(minHeight:44)}
      else if model.nextCursor != nil {Button(language.text(.iosSpaceEarlierMessages)){Task{await model.loadEarlier()}}.frame(minHeight:44)}
      else if model.messages.isEmpty {Text(language.text(.iosSpaceNoEarlier)).font(.body).foregroundStyle(.secondary)}
     }
