@@ -57,14 +57,14 @@ test('a live owner or service change cannot reuse the previous conversation or a
 
 test('only complete recent messages fit the byte budget and secondary chats never evict Main',t=>{
   const {store,id,message}=fixture(t);
-  const messages=Array.from({length:49},()=>message('x'.repeat(8000)));
+  const messages=Array.from({length:49},()=>message('x'.repeat(45000)));
   messages.push(message('Newest'));
   rememberChatRead(store,path(id),{messages});
   for(let i=0;i<10;i++)rememberChatRead(store,path(randomUUID()),{messages:[]});
   const latest=readCachedChat({...store},'/conversation').latest;
   assert.ok(latest.messages.length>1 && latest.messages.length<50);
   assert.equal(latest.messages.at(-1).text,'Newest');
-  assert.equal(latest.messages[0].text.length,8000);
+  assert.equal(latest.messages[0].text.length,45000);
   assert.equal(readCachedChat(store,path(id)+'&cursor=unrelated'),null);
 });
 
@@ -93,6 +93,44 @@ test('reply receipts survive restart, stale reads, duplicate polls and increment
   beginChatRead(store,path(id)+'&timeline=0')(null,403);
   revoked({message:a,run});
   assert.equal(readCachedChat({...store},'/conversation'),null);
+});
+
+test('mailbox keeps interactive views and terminal runs, reconciles by tag, and drops live decisions',t=>{
+  const {store,id,message}=fixture(t);
+  const q={...message('Show me the year'),sync_tag:'q'.repeat(22)};
+  const a={...message('Here'),role:'assistant',trigger_message_id:q.id,sync_tag:'a'.repeat(22),
+    answer_view:{title:'2026',type:'timeline'},citation_sources:[{record_id:randomUUID(),version:1}]};
+  const run={id:randomUUID(),conversation_id:id,status:'complete',message_id:a.id,trigger_message_id:q.id,
+    sync_tag:'r'.repeat(22),tool_requests:[{id:randomUUID(),status:'complete',result:{records:2}}]};
+  const live={id:randomUUID(),conversation_id:id,status:'running',sync_tag:'l'.repeat(22)};
+  const approval={...run,id:randomUUID(),sync_tag:'p'.repeat(22),
+    tool_requests:[{id:randomUUID(),status:'awaiting_approval'}]};
+  rememberChatRead(store,path(id),{conversation_id:id,messages:[q,a],runs:[run,live,approval]});
+  const restarted=readCachedChat({...store},'/conversation').latest;
+  assert.deepEqual(restarted.messages,[q,a]);
+  assert.deepEqual(restarted.runs,[run]);
+  rememberChatRead(store,path(id),{conversation_id:id,
+    timeline:{messages:[q.sync_tag,a.sync_tag],runs:[run.sync_tag]},messages:[],runs:[]});
+  assert.deepEqual(readCachedChat({...store},'/conversation').latest.messages,[q,a]);
+  assert.deepEqual(readCachedChat({...store},'/conversation').latest.runs,[run]);
+  const visibleChanged={...a,sync_tag:'b'.repeat(22)};
+  delete visibleChanged.answer_view;
+  rememberChatRead(store,path(id),{conversation_id:id,
+    timeline:{messages:[q.sync_tag,visibleChanged.sync_tag],runs:[run.sync_tag]},messages:[visibleChanged],runs:[]});
+  const reconciled=readCachedChat({...store},'/conversation').latest;
+  assert.deepEqual(reconciled.messages,[q,visibleChanged]);
+  assert.equal(reconciled.messages[1].answer_view,undefined);
+  assert.deepEqual(reconciled.runs,[run]);
+});
+
+test('mailbox keeps only the newest 20 terminal runs',t=>{
+  const {store,id}=fixture(t);
+  const runs=Array.from({length:25},(_,i)=>({id:randomUUID(),conversation_id:id,status:'complete',
+    sync_tag:('r'+String(i).padStart(2,'0')).padEnd(22,'x')}));
+  rememberChatRead(store,path(id),{messages:[],runs});
+  const cached=readCachedChat({...store},path(id)).runs;
+  assert.equal(cached.length,20);
+  assert.deepEqual(cached.map(run=>run.id),runs.slice(0,20).map(run=>run.id));
 });
 
 test('Mac run push only caches a confirmed receipt and drops a switched workspace',async t=>{
@@ -134,7 +172,7 @@ test('card sessions restore only the matching version and owner and forget revok
   }
   const restored=readCachedChat({...store},lookup);
   assert.equal(restored.latest.messages[0].text,'Card');
-  assert.equal(restored.latest.messages[0].answer_view,undefined);
+  assert.deepEqual(restored.latest.messages[0].answer_view,{private:true});
   assert.equal(readCachedChat(store,lookup.replace('version=3','version=2')),null);
   assert.equal(readCachedChat({...store,data:{owner:{...owner,id:randomUUID()}}},lookup),null);
   const stale=beginChatRead(store,path(id));

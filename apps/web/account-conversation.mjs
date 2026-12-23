@@ -2187,6 +2187,7 @@ export function createAccountConversation({ root, onNavigate, request, assetURL,
         if(!current(owner,token)||serial!==requestSerial)return;
         if(cached?.conversation_id===conversationID&&Array.isArray(cached.messages)&&cached.messages.length){
           messages=cached.messages;
+          restoreCachedRuns(cached.runs);
           localShown=true;
           nextCursor=null;
           renderMessages();
@@ -2420,6 +2421,16 @@ export function createAccountConversation({ root, onNavigate, request, assetURL,
     row.append(button('Copy retained words',copyText));
     return row;
   }
+  function restoreCachedRuns(rows){
+    if(!Array.isArray(rows))return;
+    citationRuns.clear();
+    for(const run of rows){
+      if(!run||typeof run.id!=='string'||run.conversation_id!==conversationID)continue;
+      if(!['complete','failed','cancelled'].includes(run.status))continue;
+      citationRuns.set(run.id,run);
+    }
+    if(tools)tools.replace([...citationRuns.values()]);
+  }
   function bindTools(){
     tools?.dispose();
     const owner=bound,token=epoch,conversation=conversationID;
@@ -2448,6 +2459,7 @@ export function createAccountConversation({ root, onNavigate, request, assetURL,
         }else watchRun(run);
       }
     });
+    if(citationRuns.size){tools.replace([...citationRuns.values()]);renderMessages();}
   }
   const terminalReply=run=>['complete','failed','cancelled'].includes(run.status);
   // A page read can win the race against the last poll. Never announce or
@@ -3242,6 +3254,7 @@ export function createAccountConversation({ root, onNavigate, request, assetURL,
           const latest=mainSnapshot.latest;
           if(latest.conversation_id!==conversationID || !Array.isArray(latest.messages))return position;
           messages=latest.messages.slice(-50);
+          restoreCachedRuns(latest.runs);
           readingRestored=true;
           renderMessages();
           if(position && !position.atEnd)ui.scroller.scrollTop=position.scrollTop;

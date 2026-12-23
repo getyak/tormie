@@ -7,12 +7,36 @@ const {cardHead, committedReply, mergeMessageReceipt, resolveRows, runEventDecod
     ? './web/conversation-timeline.mjs' : '../web/conversation-timeline.mjs');
 
 export {runEventDecoder};
-const maximumPage = 256 * 1024;
-const maximumCacheBytes = (maximumPage + 1024) * 8;
+const maximumPage = 4 * 1024 * 1024;
+const maximumPart = (maximumPage - 4096) / 2;
+const maximumCacheBytes = (maximumPage + 1024) * 3;
 const uuid = /^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i;
 const states = new WeakMap();
 const file = store => join(store.directory, 'recent-conversations.json');
 const scope = store => [store.data.owner.origin, store.data.owner.id].join('\n');
+
+function fitTail(rows, budget) {
+  const kept = [];
+  let remaining = budget;
+  for (let i = rows.length - 1; i >= 0; i--) {
+    const bytes = Buffer.byteLength(JSON.stringify(rows[i])) + 1;
+    if (bytes > remaining && kept.length) break;
+    remaining -= bytes;
+    kept.push(rows[i]);
+  }
+  return kept.reverse();
+}
+function fitHead(rows, budget) {
+  const kept = [];
+  let remaining = budget;
+  for (const row of rows) {
+    const bytes = Buffer.byteLength(JSON.stringify(row)) + 1;
+    if (bytes > remaining && kept.length) break;
+    remaining -= bytes;
+    kept.push(row);
+  }
+  return kept;
+}
 
 function cacheKey(path) {
   if (typeof path !== 'string' || !path.startsWith('/') || path.startsWith('//')) return null;
@@ -147,25 +171,35 @@ export function rememberChatRead(store, path, result) {
   if (key.startsWith('messages:')) {
     const id = key.slice('messages:'.length);
     if (!Array.isArray(result?.messages) || result.conversation_id && result.conversation_id !== id) return;
+    const prior = state.pages[key]?.data;
     const ordered = result.timeline ? resolveRows(result.timeline.messages,result.messages,
-      state.pages[key]?.data?.messages||[],id,{tailOnly:true}) : result.messages;
+      prior?.messages||[],id,{tailOnly:true}) : result.messages;
     if (!ordered) return;
-    // Fresh visibility checks are required before restoring an interactive view.
-    // Drop its tag too so the next timeline read requests a complete row.
-    const messages = ordered.slice(-50).map(row=>{
-      if(!row?.answer_view)return row;
-      const {answer_view,sync_tag,...text}=row;
-      return text;
-    });
+    // Interactive views and their tags stay in this account-bound mailbox.
+    // A visibility change alters the server tag, so the next timeline read
+    // replaces the cached row. A revoked read removes the page before this.
+    const messages = ordered.slice(-50);
     if (messages.some(m => !m || m.conversation_id && m.conversation_id !== id || m.user_id && m.user_id !== store.data.owner.id)) return;
-    // Keep whole messages, newest first in the byte budget. Never let a large
-    // response leave an older, misleading page in place.
-    let remaining = maximumPage - 256;
-    for (let i=messages.length-1; i>=0; i--) {
-      remaining -= Buffer.byteLength(JSON.stringify(messages[i])) + 1;
-      if (remaining < 0) { messages.splice(0,i+1); break; }
+    let runs = prior?.runs || [];
+    if (Array.isArray(result.runs)) {
+      const resolved = result.timeline?.runs
+        ? resolveRows(result.timeline.runs,result.runs,runs,id) : result.runs;
+      if (!resolved) return;
+      // Keep decisions out of the mailbox: only terminal runs whose tool
+      // requests finished without an open or live decision are restoreable.
+      const terminalTools = new Set(['complete','failed','cancelled','denied','uncertain']);
+      const cacheable = run => Boolean(run && uuid.test(run.id||'') && run.conversation_id===id &&
+        (!run.user_id || run.user_id === store.data.owner.id) &&
+        ['complete','failed','cancelled'].includes(run.status) &&
+        !run.question && (run.tool_requests||[]).every(item=>item && terminalTools.has(item.status)));
+      runs = resolved.filter(cacheable).slice(0,20);
     }
-    put(store,key,{conversation_id:id,messages,cached:true});
+    // Keep whole messages and recent terminal runs in bounded local storage.
+    // Messages are oldest-first; runs are newest-first.
+    const keptMessages = fitTail(messages,maximumPart);
+    const keptRuns = fitHead(runs,maximumPart);
+    put(store,key,{conversation_id:id,messages:keptMessages,cached:true,
+      ...(keptRuns.length?{runs:keptRuns}:{})});
     return;
   }
   const row = result?.conversation;
