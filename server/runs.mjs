@@ -1499,7 +1499,7 @@ export class RunService {
           !input.terminal_read_tools && !input.note_edit_target && !input.card_reflection && !input.note_research;
         if(conversational){
           context.messages[0].content+='\nFor substantial work, share useful assumptions or a concrete direction in visible text before a tool call when helpful. Share material discoveries or blockers as they arise. Skip filler, private reasoning and routine narration. Answer simple questions directly.'+
-            ' When asked to do the work, carry it through to a verified result rather than ending with a plan. Track unfinished work. For full reads, follow next_cursor for pages and next_offset, next_read or next_requests for remaining text until the requested scope is covered. Counts, search hits, previews and a first page do not establish full coverage. Try another permitted approach when a read is incomplete. Report specific gaps if blocked. Distinguish event dates from capture dates, plans and recollections.';
+            ' When asked to do the work, carry it through to a verified result rather than ending with a plan. Track unfinished work. For full reads, follow next_cursor for pages and next_offset, next_read or next_requests for remaining text until the requested scope is covered. Pass next_cursor back unchanged; if a cursor is rejected, restart that query without a cursor instead of resending it. Counts, search hits, previews and a first page do not establish full coverage. Try another permitted approach when a read is incomplete. Report specific gaps if blocked. Distinguish event dates from capture dates, plans and recollections.';
         }
         if (toolTurn && !input.reaction_action) {
           context.messages[0].content += reactionToolInstruction;

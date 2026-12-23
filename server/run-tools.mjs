@@ -162,6 +162,48 @@ function boundedResult(value) {
   if (Buffer.byteLength(text) <= 6000) return value ?? null;
   return { truncated: true, text: Buffer.from(text).subarray(0, 4000).toString('utf8') };
 }
+const CARD_ARGUMENT_ERRORS = new Set([
+  'invalid_card_arguments', 'invalid_card_date', 'invalid_card_filter', 'invalid_card_timezone',
+  'invalid_card_reference', 'invalid_card_scope', 'invalid_card_tool', 'invalid_card_group', 'invalid_card_policy',
+  'invalid_source_coordinate', 'ambiguous_word_scope', 'different_card_versions', 'invalid_scan_scope'
+]);
+const CARD_ACCESS_ERRORS = new Set([
+  'card_out_of_scope', 'card_scope_denied', 'card_scope_required', 'card_tool_denied', 'card_tools_unavailable',
+  'card_approval_required', 'tool_permission_changed', 'source_hash_mismatch', 'card_policy_conflict',
+  'collection_save_forbidden', 'collection_review_required', 'collection_revision_conflict', 'collection_too_large',
+  'tool_session_expired'
+]);
+// First-party card tools raise authored, user-safe faults. Return the actionable
+// part to the model instead of hiding argument, cursor and budget problems behind
+// one access message. Unknown faults keep the old generic wording.
+function cardToolErrorDetails(request, error) {
+  if (error.code === 'invalid_card_cursor') return {
+    message: 'The page cursor does not match this query.',
+    retryable: true,
+    hint: 'Start the search again without a cursor: call the same tool with the same arguments but omit cursor, then use the next_cursor from the first result. Do not edit or decode a cursor.'
+  };
+  if (['card_budget_too_small', 'card_output_budget'].includes(error.code)) return {
+    message: 'The requested notes do not fit the result size budget.',
+    retryable: true,
+    hint: request.tool === 'tormie_notes_read'
+      ? 'Reduce the number of requested notes or read a shorter excerpt.'
+      : 'Retry with a smaller limit, a shorter query or narrower filters.'
+  };
+  if (CARD_ARGUMENT_ERRORS.has(error.code)) return {
+    message: error.message, retryable: true,
+    hint: 'Correct the arguments before trying this tool again.'
+  };
+  if (CARD_ACCESS_ERRORS.has(error.code)) return {
+    message: error.message, retryable: false,
+    hint: 'Do not resend this exact call. Choose another approach within the current access, or report the limit.'
+  };
+  return { message: 'The card tool could not complete under its current source and access limits.', retryable: false };
+}
+function cardCursorKey(tool, args) {
+  const ordered = {};
+  for (const key of Object.keys(args || {}).sort()) if (key !== 'cursor') ordered[key] = args[key];
+  return tool + '\0' + JSON.stringify(ordered);
+}
 function argsObject(text) {
   let args;
   if (typeof text !== 'string' || Buffer.byteLength(text) > 32768) fail(502, 'tool_arguments', 'The requested tool arguments exceed the supported size.');
@@ -925,6 +967,43 @@ export class RunTools {
     return calls.every(call => aliases.has(call?.function?.name)) &&
       this.noteResultBudget(calls,text) >= MIN_PARALLEL_RESULT_BYTES;
   }
+  // Opaque card cursors carry a long signature and are easy for a model to
+  // mistranscribe. Keep the real cursor in the durable ledger and give the
+  // model a short handle that resolves only inside this run.
+  cardCursorResult(result, request) {
+    const raw = result?.next_cursor;
+    if (typeof raw !== 'string' || !raw) return result;
+    const cursors = this.state.card_cursors ??= { next: 1, handles: {}, latest: {}, by_args: {} };
+    cursors.handles ??= {}; cursors.latest ??= {}; cursors.by_args ??= {};
+    const known = Object.keys(cursors.handles).find(handle => cursors.handles[handle] === raw);
+    const handle = known ?? 'page_' + cursors.next++;
+    if (!known) cursors.handles[handle] = raw;
+    cursors.latest[request.tool] = handle;
+    cursors.by_args[cardCursorKey(request.tool, request.arguments)] = handle;
+    return { ...result, next_cursor: handle };
+  }
+  cardCursorArguments(args, tool) {
+    if (typeof args?.cursor !== 'string') return args;
+    const cursors = this.state.card_cursors;
+    if (!cursors?.handles) return args;
+    if (args.cursor === 'next') {
+      const handle = cursors.by_args?.[cardCursorKey(tool, args)] ?? cursors.latest?.[tool];
+      const raw = handle === undefined ? undefined : cursors.handles[handle];
+      return raw === undefined ? args : { ...args, cursor: raw };
+    }
+    const raw = cursors.handles[args.cursor];
+    return raw === undefined ? args : { ...args, cursor: raw };
+  }
+  repeatedFailureCount(request) {
+    let count = 0;
+    for (const prior of this.state.requests) {
+      if (prior === request || prior.connection_id !== request.connection_id || prior.tool !== request.tool) continue;
+      if (!equalToolArguments(prior.arguments, request.arguments)) continue;
+      if (prior.status === 'complete') count = 0;
+      else if (prior.status === 'failed') count++;
+    }
+    return count;
+  }
 
   async acceptParallelSearch(calls, text, signal) {
     this.authorize();
@@ -1430,6 +1509,7 @@ export class RunTools {
       const history=request.connection_id===CONVERSATION_CONNECTION_ID;
       const firstParty = history||request.connection_id === CARD_CONNECTION_ID;
       const invocation = { user: this.row.user_id, agent: this.input.agent_id || 'tormie', connection_id: request.connection_id, name: request.tool, arguments: structuredClone(request.arguments), key: `${this.row.id}:${request.id}`, session_hash: this.input.tool_session_hash, origin: this.input.tool_origin, signal, excludedSources:structuredClone(this.input.excluded_sources||[]), expected_generation: request.generation, expected_schema_hash: request.schema_hash, require_auto_approved: request.automatic === true, reviewed_call: { run_id: this.row.id, request_id: request.id }, check_context: () => { this.authorize(); this.policy(request); if(!allowed())fail(409,'tool_permission_changed','This permission was revoked.'); } };
+      if (request.connection_id === CARD_CONNECTION_ID) invocation.arguments = this.cardCursorArguments(invocation.arguments, request.tool);
       if ((this.input.note_research || this.input.proactive) && request.connection_id === CARD_CONNECTION_ID &&
           request.tool === 'tormie_notes_search' && invocation.arguments.mode === undefined) {
         invocation.arguments.mode = 'hybrid';
@@ -1461,7 +1541,7 @@ export class RunTools {
       request.status='dispatching';this.persist();
       // A detached review has no current conversation or message sequence.
       const fence=this.row.conversation_id ? {conversation_id:this.row.conversation_id,sequence:this.input.message_sequence} : undefined;
-      const result = await interruptible(history
+      let result = await interruptible(history
         ? this.service.conversationTools.execute(this.row.user_id,request.tool,invocation.arguments,{generation:request.generation,context:this.input,fence})
         : adapter
         ? adapter.invokeTool({ ...invocation, runId: this.row.id, approved: request.automatic !== true })
@@ -1471,6 +1551,7 @@ export class RunTools {
         : this.service.connections.invokeTool(invocation),signal);
       if (signal.aborted || !this.service.current(this.row)) return;
       this.authorize(); this.policy(request);
+      if (request.connection_id === CARD_CONNECTION_ID) result = this.cardCursorResult(result, request);
       if (request.connection_id === 'tormie-agents' && result?.pending === true && typeof result.delegation?.id === 'string') {
         request.delegation_id = result.delegation.id;
         request.result = result;
@@ -1527,8 +1608,23 @@ export class RunTools {
         return;
       }
       if ((request.connection_id === CARD_CONNECTION_ID || this.adapter(request.connection_id)) && error instanceof Fault) {
-        request.status = 'failed'; request.error = 'The card tool could not complete under its current source and access limits.';
-        request.result = { error: { code: error.code, message: request.error } };
+        request.status = 'failed';
+        const repeated = this.repeatedFailureCount(request);
+        const repeatHint = repeated >= 1
+          ? ` This exact call has already failed ${repeated + 1} times. Change the arguments or choose another approach instead of repeating it.` : '';
+        if (request.connection_id === CARD_CONNECTION_ID) {
+          const details = cardToolErrorDetails(request, error);
+          request.error = details.message;
+          request.result = { error: {
+            code: error.code, message: details.message, retryable: details.retryable,
+            ...(details.hint ? { hint: details.hint + repeatHint } : repeatHint ? { hint: repeatHint.trim() } : {}),
+            ...(repeated >= 1 ? { repeated_failures: repeated + 1 } : {})
+          } };
+        } else {
+          request.error = 'The card tool could not complete under its current source and access limits.';
+          request.result = { error: { code: error.code, message: request.error,
+            ...(repeated >= 1 ? { repeated_failures: repeated + 1, hint: repeatHint.trim() } : {}) } };
+        }
         mergeCapabilityEvidence(this.input,{tools:[{connection_id:request.connection_id,name:request.tool,schema_hash:request.schema_hash,generation:request.generation,...(request.grant_revision===undefined?{}:{grant_revision:request.grant_revision})}]});
       this.state.turns.push(quotedResult(request)); this.persist(); return;
       }

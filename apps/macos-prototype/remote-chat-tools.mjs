@@ -82,7 +82,7 @@ export class RemoteChatTools{
     throw Object.assign(Error('The selected tool changed.'),{status:409});
    // Opaque server cursors are easy to mistranscribe. The server still checks
    // the original cursor against the live scope, query and revision.
-   const paged=name==='tormie_notes_search'||name==='tormie_notes_list';
+   const paged=['tormie_notes_search','tormie_notes_list','tormie_notes_on_date','tormie_notes_related'].includes(name);
    const cursor=paged&&this.pageCursors.get(args.cursor);
    const input=cursor?{...args,cursor}:args;
    const receipt=await this.call({call_id:id,name,arguments:input});
