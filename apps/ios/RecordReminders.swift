@@ -17,6 +17,14 @@ import UserNotifications
   @ObservationIgnored private var mutationRevision = 0
   @ObservationIgnored private let storage = RecordReminderStore()
   @ObservationIgnored private let center = UNUserNotificationCenter.current()
+  func localizedAuthorization(language:InterfaceLanguage)->String {
+    switch authorization {
+    case "Allowed": language.text(.iosReminderAuthAllowed)
+    case "Off in system Settings": language.text(.iosReminderAuthOff)
+    case "Quiet delivery": language.text(.iosReminderAuthQuiet)
+    default: language.text(.iosReminderAuthNotRequested)
+    }
+  }
   func register() {
     center.delegate = self
     center.setNotificationCategories([UNNotificationCategory(identifier: Self.category, actions: [

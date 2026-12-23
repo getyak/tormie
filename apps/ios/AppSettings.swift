@@ -206,31 +206,31 @@ struct CaptureSettings: View {
   @Bindable var store: WorkspaceStore
   var body: some View {
     Form {
-      SettingsScope(title: "Capture on this iPhone", detail: "Arrange your recording shortcuts here. AI replies and account processing permissions are managed separately.")
+      SettingsScope(title: language.text(.iosCaptureScopeTitle), detail: language.text(.iosCaptureScopeDetail))
       CaptureShortcutSettings()
       Section {
-        Toggle("Transcribe new voice recordings", isOn: $store.transcribeNewVoice)
+        Toggle(language.text(.iosCaptureTranscribeNew), isOn: $store.transcribeNewVoice)
           .disabled(!store.canQueueVoiceTranscription && !store.transcribeNewVoice)
           .onChange(of: store.transcribeNewVoice) { _, value in
             UserDefaults.standard.set(value, forKey: "tormie.voice.transcribe")
           }.accessibilityIdentifier("settings-voice-transcription")
         if !store.canTranscribeVoice {
-          Text("Transcription requires account consent and a supported voice provider. Original audio can still be saved.")
+          Text(language.text(.iosCaptureTranscribeNote))
             .font(.footnote).foregroundStyle(.secondary)
         }
-      } header: { Text("New voice recordings · This iPhone") } footer: {
-        Text("Uses the existing transcription choice for new recordings and chat voice sends. Saved or queued originals keep their own choice. Watch recording behavior is shown in Devices & sync.")
+      } header: { Text(language.text(.iosCaptureNewVoiceHeader)) } footer: {
+        Text(language.text(.iosCaptureTranscribeFooter))
       }
       SystemCaptureSettings(store: store)
       RecordReminderSettings(store: store)
       Section {
         NavigationLink { PrivacyAccountSettings(store: store, processingOnly: true, showsDone: false) } label: {
-          SettingsRow("Audio transcription", detail: "Provider and account-wide processing consent", symbol: "waveform")
+          SettingsRow(language.text(.iosCaptureAudioTranscription), detail: language.text(.iosCaptureAudioTranscriptionDetail), symbol: "waveform")
         }.accessibilityIdentifier("capture-processing")
         NavigationLink { AutomationSettings(store: store) } label: {
           SettingsRow(language.text(.settingsCapture), detail: language.text(.autoReply), symbol: "bubble.left")
         }
-      } footer: { Text("Original audio, transcripts and AI replies remain separate. Opening settings does not request transcription or AI work.") }
+      } footer: { Text(language.text(.iosCaptureSeparateFooter)) }
     }.navigationTitle(language.text(.iosCapture)).navigationBarTitleDisplayMode(.inline).settingsDone()
       .accessibilityIdentifier("capture-settings")
   }
@@ -291,7 +291,7 @@ struct HelpSettings: View {
     Form {
       if store.config?.capabilities.onboarding == true {
         Section {
-          Button(store.onboarding.busy ? "Opening guide…" : "Open Tormie’s guide") {
+          Button(store.onboarding.busy ? language.text(.iosHelpOpeningGuide) : language.text(.iosHelpOpenGuide)) {
             let epoch = store.connectionOwnerEpoch, guide = store.onboarding
             Task {
               guard epoch != nil, store.connectionOwnerEpoch == epoch else { return }
@@ -300,10 +300,10 @@ struct HelpSettings: View {
               if opened { close() }
             }
           }.disabled(store.onboarding.busy || store.onboarding.loading || store.onboarding.progress == nil)
-          if store.onboarding.loading { ProgressView("Loading guide…") }
+          if store.onboarding.loading { ProgressView(language.text(.iosHelpLoadingGuide)) }
           if let error = store.onboarding.error { Text(error).font(.footnote).foregroundStyle(.secondary) }
           if store.onboarding.progress == nil && !store.onboarding.loading {
-            Button("Retry guide") {
+            Button(language.text(.iosHelpRetryGuide)) {
               let epoch = store.connectionOwnerEpoch, guide = store.onboarding
               Task {
                 guard epoch != nil, store.connectionOwnerEpoch == epoch else { return }
@@ -311,15 +311,15 @@ struct HelpSettings: View {
               }
             }.accessibilityIdentifier("settings-retry-guide")
           }
-        } header: { Text("Getting started") } footer: { Text("Return to the conversation guide. Your records and connections stay in place.") }
+        } header: { Text(language.text(.iosHelpGettingStarted)) } footer: { Text(language.text(.iosHelpGuideFooter)) }
       }
-      Section("Help") {
+      Section(language.text(.iosHelpSection)) {
         Link(destination: URL(string: "https://tormie.com/support/")!) { Label(language.text(.prefsContactSupport), systemImage: "questionmark.circle") }
         Link(destination: URL(string: "https://tormie.com/app-privacy/")!) { Label(language.text(.prefsPrivacyPolicy), systemImage: "hand.raised") }
       }
-      Section("About Tormie") {
-        LabeledContent("Version", value: version)
-        LabeledContent("Service", value: URL(string: store.serverAddress)?.host ?? "Not available")
+      Section(language.text(.iosHelpAbout)) {
+        LabeledContent(language.text(.iosHelpVersion), value: version)
+        LabeledContent(language.text(.iosHelpService), value: URL(string: store.serverAddress)?.host ?? language.text(.iosHelpNotAvailable))
           .textSelection(.enabled)
       }
     }.navigationTitle(language.text(.iosHelp)).navigationBarTitleDisplayMode(.inline).settingsDone()
@@ -330,7 +330,7 @@ struct HelpSettings: View {
       }
   }
   private var version: String {
-    let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "Not available"
+    let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? language.text(.iosHelpNotAvailable)
     guard let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String else { return version }
     return version + " (" + build + ")"
   }
@@ -405,15 +405,15 @@ private struct CaptureReplySection: View {
           }.accessibilityIdentifier("settings-capture-ai")
         if !store.aiProcessingAllowed {
           NavigationLink { PrivacyAccountSettings(store: store, processingOnly: true, showsDone: false) } label: {
-            Label("Review AI processing", systemImage: "hand.raised")
+            Label(language.text(.iosCaptureReviewProcessing), systemImage: "hand.raised")
           }
           Text(store.aiAfterCapture
-            ? "Your reply preference is on, but replies are paused until AI processing is allowed. You can turn this preference off here."
-            : store.processingPrivacy == nil ? "Processing permission has not been checked. Review it before enabling replies." : "Allow AI processing before enabling replies.")
+            ? language.text(.iosCaptureReplyPausedOn)
+            : store.processingPrivacy == nil ? language.text(.iosCaptureReplyUnchecked) : language.text(.iosCaptureReplyAllowFirst))
             .font(.footnote).foregroundStyle(.secondary)
         }
-      } header: { Text("After you save · This iPhone") } footer: {
-        Text("Applies to new captures on this device. Your original is saved first. Queued captures keep their saved choice; imports never request a reply automatically.")
+      } header: { Text(language.text(.iosCaptureAfterSaveHeader)) } footer: {
+        Text(language.text(.iosCaptureAfterSaveFooter))
       }
   }
 }
