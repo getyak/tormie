@@ -1,16 +1,19 @@
 import { libraryHeader, toggleLibrarySearch } from './desktop-library-header.mjs';
 import {escapeHTML as esc} from './api.mjs';
-import {artworkPicker,covers,filmBar,filmCard,filmRow,filmDetail,poster,stars,statuses} from './desktop-films.mjs';
+import {artworkPicker,covers,filmBar,filmCard,filmRow,filmDetail,poster,stars,statuses,statusLabel} from './desktop-films.mjs';
 import {icon} from './desktop-icons.mjs';
+import {activeTranslator} from './interface-language.mjs';
+const tr=(key,args={})=>activeTranslator()(key,args);
 
 const button=(label,action,extra='')=>`<button type="button" data-collection="${action}" ${extra}>${label}</button>`;
 const primary='class="cl-primary"';
 const options=(list,value)=>list.map(([k,v])=>`<option value="${esc(k)}" ${value===k?'selected':''}>${esc(v)}</option>`).join('');
 const date=v=>new Date(v).toLocaleDateString(undefined,{month:'short',day:'numeric',year:'numeric'});
 const display=v=>v==null?'':typeof v==='object'?JSON.stringify(v):String(v);
-const layouts=[['list','List'],['gallery','Gallery'],['timeline','Timeline']];
-const kinds=[['text','Text'],['number','Number'],['boolean','Yes / no'],['date','Date'],['json','JSON']];
-const hints={person:'Record a moment together, or add a preference you want to remember.',film:'Save a film you want to see or one you’ve watched.',book:'Keep a reading list and notes on what stayed with you.'};
+const layouts=()=>[['list',tr('capture.list')],['gallery',tr('collections.gallery')],['timeline',tr('library.timeline')]];
+const kinds=()=>[['text',tr('library.formatText')],['number',tr('collections.number')],['boolean',tr('collections.yesNo')],['date',tr('collections.date')],['json','JSON']];
+const hintKeys={person:'collections.hintPerson',film:'collections.hintFilm',book:'collections.hintBook'};
+const hint=category=>hintKeys[category]?tr(hintKeys[category]):'';
 
 // Copy formatting from inert markup. No source node, resource or script is mounted.
 const tags=new Set('article header section div p br hr small time h2 h3 h4 span strong b i em u code pre mark blockquote ul ol li dl dt dd'.split(' '));
@@ -54,7 +57,7 @@ export function mountCollections({root,call,current,cache,sections,onOriginal,on
   };
   const glyph=type=>icon(['person','book','film'].includes(type)?type:'library',18);
   const header=()=>libraryHeader({section:'collections',sections,query,film:category==='film',
-    options:button(icon('settings',18),'preferences','class="library-icon" aria-label="Collection settings" title="Collection settings"')});
+    options:button(icon('settings',18),'preferences','class="library-icon" aria-label="'+esc(tr('collections.settings'))+'" title="'+esc(tr('collections.settings'))+'"')});
   const toggleSearch=()=>toggleLibrarySearch(container,query,()=>{query='';offset=0;return load();});
   function art(item){
     if(item.category==='film'&&item.film)return poster(item.title,item.film,assetURL);
@@ -70,11 +73,11 @@ export function mountCollections({root,call,current,cache,sections,onOriginal,on
       if(layout==='list')return filmRow(item,i,assetURL,date);
     }
     const note=item.fields.observation||item.fields.status||item.summary;
-    return `<button type="button" class="cl-card" data-collection="item" data-i="${i}" ${item.legacy_id?'aria-label="'+esc(item.title+' '+({film:'Film',book:'Book',person:'Person'})[item.category])+'"':''}>
+    return `<button type="button" class="cl-card" data-collection="item" data-i="${i}" ${item.legacy_id?'aria-label="'+esc(item.title+' '+({film:tr('library.filmSingular'),book:tr('share.styleBook'),person:tr('library.personSingular')})[item.category])+'"':''}>
       ${art(item)}<span class="cl-content"><small>${esc(type?.name||'')} · ${date(item.occurred_at)}</small>
       ${code?`<div class="cl-code">${renderEntryTemplate(code,item)||esc(item.title)}</div>`:
         `<strong>${esc(item.title)}</strong><span>${esc(display(note).slice(0,180))}</span>`}
-      </span><small class="cl-count">${item.count} ${item.count===1?'entry':'entries'} ${icon('right',13)}</small></button>`;
+      </span><small class="cl-count">${esc(item.count===1?tr('collections.entryOne',{count:item.count}):tr('collections.entryMany',{count:item.count}))} ${icon('right',13)}</small></button>`;
   }
   function timeline(item,i){
     const custom=item.template||selected()?.template;
@@ -84,13 +87,13 @@ export function mountCollections({root,call,current,cache,sections,onOriginal,on
       !(film&&(k==='status'||k==='artwork'&&covers.includes(v)||k==='stars'&&stars(v)))&&
       k!=='observation'&&v!==item.summary&&v!==item.fields.event);
     const summary=item.fields.event||item.summary;
-    return `<article class="cl-event"><div class="cl-meta">${date(item.occurred_at)} · ${({owner:'You',rule:'Past note rule',organizer:'Library organizer',agent:'Agent',api:'Connected app'})[item.actor]}</div>
+    return `<article class="cl-event"><div class="cl-meta">${date(item.occurred_at)} · ${({owner:tr('ios.researchYou'),rule:tr('collections.actorRule'),organizer:tr('collections.actorOrganizer'),agent:tr('ios.capabilityAgentFallback'),api:tr('collections.actorApi')})[item.actor]}</div>
       ${film?`<div class="film-note">${esc(item.fields.status||'')}${stars(item.fields.stars)}</div>`:''}
       ${item.image_id?art(item):''}
       ${custom?`<div class="cl-code">${renderEntryTemplate(custom,item)||esc(item.summary)}</div>`:
         `${film&&item.fields.status===summary?'':`<p>${esc(display(summary))}</p>`}${fields.length?`<dl>${fields.map(([k,v])=>`<dt>${esc(selected()?.fields?.find(f=>f.key===k)?.label||k)}</dt><dd>${esc(display(v))}</dd>`).join('')}</dl>`:''}`}
-      <div class="cl-actions">${item.source?button('Open note '+icon('right',13),'source',`data-i="${i}"`):''}
-        ${item.legacy_id?button('Review in Library','legacy',`data-i="${i}"`):button('Edit','edit-entry',`data-i="${i}"`)}
+      <div class="cl-actions">${item.source?button(esc(tr('collections.openNote'))+' '+icon('right',13),'source',`data-i="${i}"`):''}
+        ${item.legacy_id?button(esc(tr('collections.reviewInLibrary')),'legacy',`data-i="${i}"`):button(esc(tr('library.edit')),'edit-entry',`data-i="${i}"`)}
       </div></article>`;
   }
   function paint(data){
@@ -100,32 +103,32 @@ export function mountCollections({root,call,current,cache,sections,onOriginal,on
     const active=selected(),films=category==='film',shelf=films&&!title;
     lastShelf=shelf?data:null;
     const layout=shelf&&filmView&&active?.layout!=='timeline'?filmView:(active?.layout||'list');
-    const tabs=[{id:'',name:'All'},...types];
+    const tabs=[{id:'',name:tr('ios.appsCatAll')},...types];
     const observations=title&&category==='person'?items.filter(row=>row.fields.observation):[];
-    const traits=observations.length?`<section class="cl-traits"><h2>From your notes</h2>
+    const traits=observations.length?`<section class="cl-traits"><h2>${esc(tr('library.wordsFromNotes'))}</h2>
       ${observations.map(item=>button(esc(display(item.fields.observation))+`<small>${date(item.occurred_at)}</small>`,item.source?'source':'edit-entry',`data-i="${items.indexOf(item)}"`)).join('')}</section>`:'';
-    const detail=title&&category!=='film'?`${button(icon('left',16)+'Collections','back','class="library-back"')}
-      <header class="cl-profile">${items.length?art(items[0]):''}<div><small>${esc(active?.name||'')} · ${data.total} ${data.total===1?'entry':'entries'}</small>
-      <h1>${esc(title)}</h1></div>${button('Add entry','new-entry',primary)}</header>${traits}`:'';
+    const detail=title&&category!=='film'?`${button(icon('left',16)+esc(tr('library.collections')),'back','class="library-back"')}
+      <header class="cl-profile">${items.length?art(items[0]):''}<div><small>${esc(active?.name||'')} · ${esc(data.total===1?tr('collections.entryOne',{count:data.total}):tr('collections.entryMany',{count:data.total}))}</small>
+      <h1>${esc(title)}</h1></div>${button(esc(tr('library.addEntry')),'new-entry',primary)}</header>${traits}`:'';
     const tools=`<div class="cl-tools">
-      <nav class="cl-tabs library-filters" aria-label="Categories">
+      <nav class="cl-tabs library-filters" aria-label="${esc(tr('collections.categories'))}">
         ${tabs.map(t=>button((t.id?glyph(t.id):'')+esc(t.name)+(t.count?`<small>${t.count}</small>`:''),'category',`data-key="${esc(t.id)}" aria-pressed="${category===t.id}"`)).join('')}
       </nav>
       <div class="cl-actions">
-        ${active?button(icon('settings',15)+'Customize','customize'):button('Review sources','legacy')}
-        ${button(icon('plus',16)+'New category','new-category')}
+        ${active?button(icon('settings',15)+esc(tr('share.customize')),'customize'):button(esc(tr('agent.reviewSources')),'legacy')}
+        ${button(icon('plus',16)+esc(tr('collections.newCategory')),'new-category')}
       </div></div>`;
     const noMatches=(query||shelf&&filmStatus)&&!title;
-    const emptyIcon=noMatches?'search':Object.hasOwn(hints,category)?category:'library';
+    const emptyIcon=noMatches?'search':Object.hasOwn(hintKeys,category)?category:'library';
     const empty=`<div class="library-empty"><span>${icon(emptyIcon,24)}</span>
-      <h2>${noMatches?'No matches':title?'No entries left':esc(active?.name||'Your collections')}</h2>
-      <p>${noMatches?shelf&&filmStatus?'Try another viewing status.':'Try another title or phrase.':esc(hints[category]||'Add an entry for a person, film or book, or create your own category.')}</p></div>`;
+      <h2>${noMatches?esc(tr('collections.noMatches')):title?esc(tr('collections.noEntriesLeft')):esc(active?.name||tr('collections.yourCollections'))}</h2>
+      <p>${noMatches?esc(shelf&&filmStatus?tr('collections.tryViewingStatus'):tr('collections.tryTitlePhrase')):esc(hint(category)||tr('collections.hintFallback'))}</p></div>`;
     const entries=items.map(title?timeline:(item,i)=>card(item,i,layout)).join('')||empty;
     const content=films&&title?
-      filmDetail(title,data,assetURL,entries,button(icon('left',16)+(container.dataset.previous==='film'?'Films':'Collections'),'back','class="library-back"')):
+      filmDetail(title,data,assetURL,entries,button(icon('left',16)+esc(container.dataset.previous==='film'?tr('library.filmPlural'):tr('library.collections')),'back','class="library-back"')):
       (title?detail:tools)+(shelf?filmBar(data.film_counts,filmStatus,filmSort,layout):'')+
       `<div class="cl-items cl-${title?'detail':layout}${shelf?' film-shelf':''}">${entries}</div>`;
-    draw(content+`<div class="cl-actions cl-pager">${offset?button('Previous','prev'):''}${data.next_offset!=null?button('Next','next',`data-offset="${data.next_offset}"`):''}</div>`,title?'':header());
+    draw(content+`<div class="cl-actions cl-pager">${offset?button(esc(tr('share.previous')),'prev'):''}${data.next_offset!=null?button(esc(tr('share.next')),'next',`data-offset="${data.next_offset}"`):''}</div>`,title?'':header());
   }
   const key=()=>!category&&!title&&!query&&!offset?'collections':'collection:'+JSON.stringify([category,title,query,offset,...(category==='film'&&!title?[filmStatus,filmSort]:[])]);
   const invalidate=()=>{for(const k of cache.keys())if(k.startsWith('collection'))cache.delete(k);};
@@ -154,31 +157,30 @@ export function mountCollections({root,call,current,cache,sections,onOriginal,on
       status(error.message);
     }
   }
-  const mayLeave=()=>!saving&&(!dirty||confirm('Discard your unsaved changes?'));
-  const back=()=>button(icon('left',16)+'Cancel','cancel','class="library-back"');
+  const mayLeave=()=>!saving&&(!dirty||confirm(tr('collections.discardChanges')));
+  const back=()=>button(icon('left',16)+esc(tr('ios.cancel')),'cancel','class="library-back"');
   function beginForm(){
     editing=true;dirty=false;seq++;draftKey=crypto.randomUUID();
   }
-  function form(heading,content,action='Save'){
+  function form(heading,content,action=tr('ios.noteAccessSave')){
     beginForm();
     draw(back()+`<form class="cl-form"><h1>${esc(heading)}</h1>${content}<div class="cl-actions">
-      <button class="cl-primary" type="submit">${action}</button>${button('Cancel','cancel')}</div></form>`);
+      <button class="cl-primary" type="submit">${esc(action)}</button>${button(esc(tr('ios.cancel')),'cancel')}</div></form>`);
     root.scrollTop=0;
   }
   const input=(label,name,value='',extra='')=>`<label>${esc(label)}<input name="${name}" value="${esc(String(value))}" ${extra}></label>`;
   const select=(label,name,list,value)=>`<label>${esc(label)}<select name="${name}">${options(list,value)}</select></label>`;
   function fieldRow(field={}){
-    return `<div class="cl-field">${input('Field name','label',field.label||'','required maxlength="160"')}
-      ${input('Key','key',field.key||'','required pattern="[a-zA-Z][a-zA-Z0-9_]{0,47}"')}
-      ${select('Type','type',kinds,field.type||'text')}
-      <label><input type="checkbox" name="required" ${field.required?'checked':''}>Required</label>
-      ${button(icon('trash',15),'drop-field','aria-label="Remove field"')}</div>`;
+    return `<div class="cl-field">${input(tr('collections.fieldName'),'label',field.label||'','required maxlength="160"')}
+      ${input(tr('collections.fieldKey'),'key',field.key||'','required pattern="[a-zA-Z][a-zA-Z0-9_]{0,47}"')}
+      ${select(tr('ios.filterType'),'type',kinds(),field.type||'text')}
+      <label><input type="checkbox" name="required" ${field.required?'checked':''}>${esc(tr('collections.required'))}</label>
+      ${button(icon('trash',15),'drop-field','aria-label="'+esc(tr('collections.removeField'))+'"')}</div>`;
   }
   const codeEditor=(value='',entryOnly=false)=>`<details class="cl-template" ${value?'open':''}>
-    <summary>${entryOnly?'Entry template':icon('code',18)+'Custom template'+icon('right',16)}</summary>
-    <p>Use HTML and inline styles with {{title}}, {{summary}}, {{date}} or {{fields.key}}.
-    Scripts and external resources are disabled.</p>
-    <textarea name="template" maxlength="6000" spellcheck="false" aria-label="HTML template" placeholder="&lt;strong&gt;{{title}}&lt;/strong&gt;&lt;p&gt;{{summary}}&lt;/p&gt;">${esc(value)}</textarea>
+    <summary>${entryOnly?esc(tr('collections.entryTemplate')):icon('code',18)+esc(tr('collections.customTemplate'))+icon('right',16)}</summary>
+    <p>${esc(tr('collections.templateHelp',{syntax:'{{title}}, {{summary}}, {{date}} or {{fields.key}}'}))}</p>
+    <textarea name="template" maxlength="6000" spellcheck="false" aria-label="${esc(tr('collections.htmlTemplate'))}" placeholder="&lt;strong&gt;{{title}}&lt;/strong&gt;&lt;p&gt;{{summary}}&lt;/p&gt;">${esc(value)}</textarea>
     <div class="cl-code" data-preview></div></details>`;
   function preview(){
     const code=get('[name=template]')?.value;
@@ -186,8 +188,8 @@ export function mountCollections({root,call,current,cache,sections,onOriginal,on
     if(!target)return;
     const fields=Object.fromEntries([...container.querySelectorAll('.cl-field')].map(row=>[row.querySelector('[name=key]').value,row.querySelector('[name=label]').value]));
     const log=mode==='log_film'?payload(get('form.cl-form')):null;
-    target.innerHTML=code?renderEntryTemplate(code,{title:get('[name=title]')?.value||get('[name=name]')?.value||'Title',
-      summary:get('[name=summary]')?.value||log?.impression||log?.status||'Example entry',
+    target.innerHTML=code?renderEntryTemplate(code,{title:get('[name=title]')?.value||get('[name=name]')?.value||tr('ios.editorTitle'),
+      summary:get('[name=summary]')?.value||log?.impression||log?.status||tr('collections.previewEntry'),
       fields:entry?.fields||log||fields,occurred_at:Date.now()}):'';
   }
   let mode,editCategory,formSeq=0;
@@ -208,21 +210,21 @@ export function mountCollections({root,call,current,cache,sections,onOriginal,on
         [8,28,48].map((y,i)=>`<circle cx="12" cy="${y}" r="4" opacity="${i===0?1:.63}"/>
         <rect x="25" y="${y-2.5}" width="${[54,39,61][i]}" height="5" rx="2.5" opacity="${i===0 ? .82 : .47}"/>`).join('')
     };
-    return `<fieldset class="cl-layout"><legend>Layout</legend>
-      <div>${layouts.map(([key,name])=>`<label>
+    return `<fieldset class="cl-layout"><legend>${esc(tr('collections.layout'))}</legend>
+      <div>${layouts().map(([key,name])=>`<label>
         <input type="radio" name="layout" value="${key}" ${key===selected?'checked':''}>
         <span class="cl-sample"><svg aria-hidden="true" viewBox="0 0 92 56" fill="currentColor">${diagrams[key]}</svg>
         <i>${icon('check',12)}</i></span>${name}</label>`).join('')}</div></fieldset>`;
   }
   function organization(type){
     return `<section class="cl-organization">
-      <label class="cl-toggle"><span>${icon('sliders',18)}Let Tormie add entries</span>
+      <label class="cl-toggle"><span>${icon('sliders',18)}${esc(tr('collections.organizationToggle'))}</span>
         <input name="enabled" type="checkbox" role="switch" ${type.organize?'checked':''}></label>
       <div class="cl-guidance">
-        <label>What belongs here?
-          <textarea name="instructions" rows="3" maxlength="2000" placeholder="${esc(hints[type.id]||'Cafés I visited. Include the neighborhood and what I ordered.')}">${esc(type.instructions||'')}</textarea>
+        <label>${esc(tr('collections.whatBelongs'))}
+          <textarea name="instructions" rows="3" maxlength="2000" placeholder="${esc(hint(type.id)||tr('collections.hintPlaceholder'))}">${esc(type.instructions||'')}</textarea>
         </label>
-        <p>${settings.organizing?'':'Turn on organization in Settings → Library to start. '}Tormie sends this category’s name, fields and guidance with new text notes to your AI provider.</p>
+        <p>${settings.organizing?'':esc(tr('collections.organizationOff'))+' '}${esc(tr('collections.organizationNote'))}</p>
       </div></section>`;
   }
   async function design(id){
@@ -233,9 +235,9 @@ export function mountCollections({root,call,current,cache,sections,onOriginal,on
     beginForm();
     draw(`<form class="cl-form cl-designer" aria-labelledby="cl-heading">
       <header class="cl-design-bar">
-        ${button(icon('left',16)+'<span>Collections</span>','cancel','aria-label="Back to Collections"')}
-        <h1 id="cl-heading">${id?'Customize category':'New category'}</h1>
-        <button class="cl-primary" type="submit">${id?'Save':'Create'}</button>
+        ${button(icon('left',16)+'<span>'+esc(tr('library.collections'))+'</span>','cancel','aria-label="'+esc(tr('collections.backToCollections'))+'"')}
+        <h1 id="cl-heading">${id?esc(tr('collections.customizeCategory')):esc(tr('collections.newCategory'))}</h1>
+        <button class="cl-primary" type="submit">${id?esc(tr('ios.noteAccessSave')):esc(tr('agent.mdOpCreate'))}</button>
       </header>
       <div class="cl-design-content">
         <label class="cl-name">
@@ -244,17 +246,17 @@ export function mountCollections({root,call,current,cache,sections,onOriginal,on
             <rect x="5" y="9" width="26" height="13" rx="2" fill="var(--paper,#fff)"/>
             <path d="M1 15q0-3 3-3h28q3 0 3 3l-1 11q0 3-4 3H6q-4 0-4-3Z"/>
           </svg>
-          <input type="text" name="name" aria-label="Category name" autocomplete="off" required maxlength="160"
-            value="${esc(type.name)}" placeholder="Category name">
+          <input type="text" name="name" aria-label="${esc(tr('collections.categoryName'))}" autocomplete="off" required maxlength="160"
+            value="${esc(type.name)}" placeholder="${esc(tr('collections.categoryName'))}">
         </label>
         ${layoutChoices(type.layout)}
         <div class="cl-options">
           ${organization(type)}
           <section class="cl-fields">
-            <div class="cl-fields-title"><h2>${icon('sidebar',18)}Fields</h2>
-              ${button(icon('plus',15)+'Add field','add-field','class="cl-field-add"')}</div>
+            <div class="cl-fields-title"><h2>${icon('sidebar',18)}${esc(tr('collections.fields'))}</h2>
+              ${button(icon('plus',15)+esc(tr('collections.addField')),'add-field','class="cl-field-add"')}</div>
             <div data-fields>${type.fields.map(fieldRow).join('')}</div>
-            <p>Choose which details to keep for each entry.</p>
+            <p>${esc(tr('collections.fieldsHint'))}</p>
           </section>
           ${codeEditor(type.template)}
         </div>
@@ -267,25 +269,25 @@ export function mountCollections({root,call,current,cache,sections,onOriginal,on
       const name='field-'+f.key,value=fields[f.key],required=f.required?'required':'';
       const label=f.label+(f.required?' *':'');
       if(type.id==='film'){
-        if(f.key==='status'&&(!value||statuses.includes(value)))return select(label,name,['',...statuses].map(v=>[v,v||'—']),value);
+        if(f.key==='status'&&(!value||statuses.includes(value)))return select(label,name,['',...statuses].map(v=>[v,v?statusLabel(v):'—']),value);
         if(f.key==='artwork'&&f.type==='text'&&(!value||covers.includes(value)))return artworkPicker(name,value);
         if(f.key==='stars'&&f.type==='number'&&(value===undefined||stars(value)))return rating(name,value);
       }
       if(f.type==='json')return `<label>${esc(label)} · JSON<textarea name="${name}" ${required}>${esc(value===undefined?'':JSON.stringify(value,null,2))}</textarea></label>`;
-      if(f.type==='boolean')return select(label,name,[['','—'],['true','Yes'],['false','No']],display(value));
+      if(f.type==='boolean')return select(label,name,[['','—'],['true',tr('collections.yes')],['false',tr('collections.no')]],display(value));
       return input(label,name,value??'',`type="${f.type}" ${f.type==='number'?'step="any"':''} ${required}`);
     }).join('');
   }
   function rating(name,value){
-    return select('Your rating',name,[['','Unrated'],...[1,2,3,4,5].map(n=>[String(n),'★'.repeat(n)])],String(value));
+    return select(tr('collections.yourRating'),name,[['',tr('collections.unrated')],...[1,2,3,4,5].map(n=>[String(n),'★'.repeat(n)])],String(value));
   }
   function logFilm(){
     mode='log_film';entry=null;
-    form(title?'Log film':'Add film',`${input('Film title','title',title,'required maxlength="160"')}
-      <div class="film-log">${select('Status','status',statuses.map(s=>[s,s]),title?'Watched':statuses[0])}${rating('stars')}</div>
-      <label>Impression<textarea name="impression" maxlength="1000" placeholder="What stayed with you?"></textarea></label>
+    form(title?tr('film.logFilm'):tr('library.addFilm'),`${input(tr('collections.filmTitle'),'title',title,'required maxlength="160"')}
+      <div class="film-log">${select(tr('ios.taskStatus'),'status',statuses.map(s=>[s,statusLabel(s)]),title?'Watched':statuses[0])}${rating('stars')}</div>
+      <label>${esc(tr('collections.impression'))}<textarea name="impression" maxlength="1000" placeholder="${esc(tr('collections.impressionPlaceholder'))}"></textarea></label>
       ${artworkPicker('artwork')}
-      <p>Auto keeps the current cover or uses an image from a linked note when available.</p>
+      <p>${esc(tr('collections.coverAutoHint'))}</p>
       ${codeEditor('',true)}`);
     get(title?'[name=status]':'[name=title]').focus();
   }
@@ -295,21 +297,21 @@ export function mountCollections({root,call,current,cache,sections,onOriginal,on
     const turn=++seq,type=await spec(id);
     if(!valid()||turn!==seq)return;
     mode='put';formSeq++;entry=item;formType=type;editCategory=id;
-    form(item?'Edit entry':'Add entry',`${item||title?`<p>${esc(type.name)}</p>`:select('Category','category',types.map(t=>[t.id,t.name]),id)}
-      ${input('Title','title',item?.title||title,'required maxlength="160"')}
-      <label>Entry<textarea name="summary" maxlength="1000" required>${esc(item?.summary||'')}</textarea></label>
+    form(item?tr('collections.editEntry'):tr('library.addEntry'),`${item||title?`<p>${esc(type.name)}</p>`:select(tr('collections.categoryLabel'),'category',types.map(t=>[t.id,t.name]),id)}
+      ${input(tr('ios.editorTitle'),'title',item?.title||title,'required maxlength="160"')}
+      <label>${esc(tr('collections.entryLabel'))}<textarea name="summary" maxlength="1000" required>${esc(item?.summary||'')}</textarea></label>
       <div data-fields>${fieldInputs(type,item?.fields||{})}</div>
-      ${item?.source?'<p>The original note and its saved version stay unchanged.</p>':''}
+      ${item?.source?`<p>${esc(tr('collections.originalsUnchanged'))}</p>`:''}
       ${codeEditor(item?.template,true)}
-      ${item?button('Remove entry','remove','class="cl-danger"'):''}`);
+      ${item?button(esc(tr('collections.removeEntry')),'remove','class="cl-danger"'):''}`);
     preview();get(title?'[name=summary]':'[name=title]').focus();
   }
   function preferences(){
     mode='settings';
-    form('Collection settings',`<p>Library organization is ${settings.organizing?'on':'off'}. Choose which categories Tormie can add to in Customize.</p>
-      ${button('Library AI and source settings','settings-link','class="cl-add"')}
-      ${select('Tormie Agent access','mode',[['off','Off'],['read','Read'],['edit','Read and edit']],settings.mode)}
-      <p>Chat access covers all categories and linked excerpts. Editing also allows removal and enables writes for external tools with Library write access.</p>`);
+    form(tr('collections.settings'),`<p>${esc(settings.organizing?tr('collections.settingsOn'):tr('collections.settingsOff'))}</p>
+      ${button(esc(tr('collections.librarySettings')),'settings-link','class="cl-add"')}
+      ${select(tr('collections.agentAccess'),'mode',[['off',tr('agent.off')],['read',tr('agent.mdRead')],['edit',tr('collections.readEdit')]],settings.mode)}
+      <p>${esc(tr('collections.accessNote'))}</p>`);
   }
   function payload(form){
     const data=new FormData(form);
@@ -325,13 +327,13 @@ export function mountCollections({root,call,current,cache,sections,onOriginal,on
         organize:data.has('enabled'),instructions:data.get('instructions'),
         ...(formType.id?{category:formType.id,expected_revision:formType.revision}:{})};
     }
-    if(editCategory!==formType.id||data.has('category')&&data.get('category')!==formType.id)throw Error('Wait for the selected category to load.');
+    if(editCategory!==formType.id||data.has('category')&&data.get('category')!==formType.id)throw Error(tr('collections.categoryLoading'));
     const fields=Object.create(null);
     for(const f of formType.fields){
       const value=data.get('field-'+f.key);
-      if(!value){if(f.required)throw Error('Enter a value for '+f.label+'.');continue;}
+      if(!value){if(f.required)throw Error(tr('collections.enterValue',{label:f.label}));continue;}
       try{fields[f.key]=['boolean','number','json'].includes(f.type)?JSON.parse(value):value;}
-      catch{throw Error('Check the '+f.label+' value.');}
+      catch{throw Error(tr('collections.checkValue',{label:f.label}));}
     }
     return {title:data.get('title'),category:editCategory,summary:data.get('summary'),fields_json:JSON.stringify(fields),template:data.get('template'),
       ...(entry?{id:entry.id,expected_revision:entry.revision}:{})};
@@ -341,7 +343,7 @@ export function mountCollections({root,call,current,cache,sections,onOriginal,on
     saving=true;
     const form=get('form.cl-form');
     for(const el of form.elements)el.disabled=true;
-    status('Saving…');
+    status(tr('ios.spaceSaving'));
     try{
       const result=await request(action,body,draftKey);
       if(!valid())return;
@@ -360,7 +362,7 @@ export function mountCollections({root,call,current,cache,sections,onOriginal,on
       if(form.isConnected)for(const el of form.elements)el.disabled=false;
     }
   }
-  function showError(error){if(valid())status(error.message||'Try again.');}
+  function showError(error){if(valid())status(error.message||tr('collections.tryAgain'));}
   function listen(type,fn){
     container.addEventListener(type,e=>{Promise.resolve(fn(e)).catch(showError);},{signal});
   }
@@ -426,7 +428,7 @@ export function mountCollections({root,call,current,cache,sections,onOriginal,on
       }
       case 'edit-entry':return edit(items[i]);
       case 'remove':
-        if(confirm('Remove this entry from the collection? The original note stays in Notes.'))
+        if(confirm(tr('collections.removeConfirm')))
           return save('remove',{id:entry.id,expected_revision:entry.revision});
         return;
       case 'cancel':if(mayLeave())return load();return;

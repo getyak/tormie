@@ -4843,6 +4843,94 @@ enum InterfaceMessage: CaseIterable {
   case switcherWaitingFor
   case switcherToolDeclined
   case switcherChatWith
+  case collectionsGallery
+  case collectionsNumber
+  case collectionsYesNo
+  case collectionsDate
+  case collectionsHintPerson
+  case collectionsHintFilm
+  case collectionsHintBook
+  case collectionsHintFallback
+  case collectionsHintPlaceholder
+  case collectionsSettings
+  case collectionsEntryOne
+  case collectionsEntryMany
+  case collectionsActorRule
+  case collectionsActorOrganizer
+  case collectionsActorApi
+  case collectionsOpenNote
+  case collectionsReviewInLibrary
+  case collectionsCategories
+  case collectionsNewCategory
+  case collectionsNoMatches
+  case collectionsNoEntriesLeft
+  case collectionsYourCollections
+  case collectionsTryViewingStatus
+  case collectionsTryTitlePhrase
+  case collectionsDiscardChanges
+  case collectionsRemoveConfirm
+  case collectionsFieldName
+  case collectionsFieldKey
+  case collectionsRequired
+  case collectionsRemoveField
+  case collectionsEntryTemplate
+  case collectionsCustomTemplate
+  case collectionsTemplateHelp
+  case collectionsHtmlTemplate
+  case collectionsPreviewEntry
+  case collectionsLayout
+  case collectionsOrganizationToggle
+  case collectionsWhatBelongs
+  case collectionsOrganizationOff
+  case collectionsOrganizationNote
+  case collectionsBackToCollections
+  case collectionsCustomizeCategory
+  case collectionsCategoryName
+  case collectionsFields
+  case collectionsAddField
+  case collectionsFieldsHint
+  case collectionsYes
+  case collectionsNo
+  case collectionsYourRating
+  case collectionsUnrated
+  case collectionsFilmTitle
+  case collectionsImpression
+  case collectionsImpressionPlaceholder
+  case collectionsCoverAutoHint
+  case collectionsEditEntry
+  case collectionsCategoryLabel
+  case collectionsEntryLabel
+  case collectionsOriginalsUnchanged
+  case collectionsRemoveEntry
+  case collectionsSettingsOn
+  case collectionsSettingsOff
+  case collectionsLibrarySettings
+  case collectionsAgentAccess
+  case collectionsReadEdit
+  case collectionsAccessNote
+  case collectionsCategoryLoading
+  case collectionsEnterValue
+  case collectionsCheckValue
+  case collectionsTryAgain
+  case filmFromNote
+  case filmIllustration
+  case filmOutOfFive
+  case filmStatusWant
+  case filmStatusWatching
+  case filmStatusWatched
+  case filmShowPosters
+  case filmShowList
+  case filmViewingStatus
+  case filmAllFilms
+  case filmWatchlist
+  case filmSortRecent
+  case filmSortTitle
+  case filmSortRating
+  case filmSortFilms
+  case filmCoverIllustration
+  case filmLogFilm
+  case filmDiary
+  case filmAuto
 
   var values: [String] {
     switch self {
@@ -9689,6 +9777,94 @@ enum InterfaceMessage: CaseIterable {
     case .switcherWaitingFor: return ["Waiting for {name}…","正在等待 {name}…","正在等待 {name}…","{name} を待っています…"]
     case .switcherToolDeclined: return ["A tool request was declined. This chat only supports text.","工具请求被拒绝。此对话仅支持文本。","工具請求被拒絕。此對話僅支援文字。","ツールのリクエストが拒否されました。このチャットはテキストのみに対応しています。"]
     case .switcherChatWith: return ["{name} chat","{name} 对话","{name} 對話","{name} チャット"]
+    case .collectionsGallery: return ["Gallery","画廊","畫廊","ギャラリー"]
+    case .collectionsNumber: return ["Number","数字","數字","数値"]
+    case .collectionsYesNo: return ["Yes / no","是 / 否","是 / 否","はい / いいえ"]
+    case .collectionsDate: return ["Date","日期","日期","日付"]
+    case .collectionsHintPerson: return ["Record a moment together, or add a preference you want to remember.","记录共度的时刻，或添加想记住的偏好。","記錄共度的時刻，或新增想記住的偏好。","一緒に過ごした瞬間を記録したり、覚えておきたい好みを追加したりできます。"]
+    case .collectionsHintFilm: return ["Save a film you want to see or one you’ve watched.","保存想看的电影或已经看过的电影。","儲存想看的電影或已經看過的電影。","見たい映画や見た映画を保存します。"]
+    case .collectionsHintBook: return ["Keep a reading list and notes on what stayed with you.","保存阅读清单，以及留在心里的读书笔记。","儲存閱讀清單，以及留在心裡的讀書筆記。","読みたい本のリストと、心に残ったことのメモを残します。"]
+    case .collectionsHintFallback: return ["Add an entry for a person, film or book, or create your own category.","为人物、电影或书籍添加条目，或创建自己的分类。","為人物、電影或書籍新增項目，或建立自己的分類。","人物、映画、本の項目を追加するか、独自のカテゴリを作成してください。"]
+    case .collectionsHintPlaceholder: return ["Cafés I visited. Include the neighborhood and what I ordered.","我去过的咖啡馆。包括所在街区和点了什么。","我去過的咖啡館。包括所在街區和點了什麼。","訪れたカフェ。エリアと注文したものを含めます。"]
+    case .collectionsSettings: return ["Collection settings","合集设置","合集設定","コレクション設定"]
+    case .collectionsEntryOne: return ["{count} entry","{count} 条记录","{count} 筆記錄","{count} 件の記録"]
+    case .collectionsEntryMany: return ["{count} entries","{count} 条记录","{count} 筆記錄","{count} 件の記録"]
+    case .collectionsActorRule: return ["Past note rule","过去笔记规则","過去筆記規則","過去のノートのルール"]
+    case .collectionsActorOrganizer: return ["Library organizer","资料库整理器","資料庫整理器","ライブラリ整理"]
+    case .collectionsActorApi: return ["Connected app","已连接的应用","已連接的應用程式","接続済みアプリ"]
+    case .collectionsOpenNote: return ["Open note","打开笔记","開啟筆記","ノートを開く"]
+    case .collectionsReviewInLibrary: return ["Review in Library","在资料库中检查","在資料庫中檢查","ライブラリで確認"]
+    case .collectionsCategories: return ["Categories","分类","分類","カテゴリ"]
+    case .collectionsNewCategory: return ["New category","新建分类","新增分類","新しいカテゴリ"]
+    case .collectionsNoMatches: return ["No matches","没有匹配项","沒有符合的項目","一致するものがありません"]
+    case .collectionsNoEntriesLeft: return ["No entries left","没有更多条目","沒有更多項目","項目はこれ以上ありません"]
+    case .collectionsYourCollections: return ["Your collections","你的合集","你的合集","あなたのコレクション"]
+    case .collectionsTryViewingStatus: return ["Try another viewing status.","试试其他观看状态。","試試其他觀看狀態。","別の視聴ステータスを試してください。"]
+    case .collectionsTryTitlePhrase: return ["Try another title or phrase.","试试其他标题或关键词。","試試其他標題或關鍵字。","別のタイトルやフレーズを試してください。"]
+    case .collectionsDiscardChanges: return ["Discard your unsaved changes?","放弃未保存的更改？","放棄未儲存的變更？","保存されていない変更を破棄しますか？"]
+    case .collectionsRemoveConfirm: return ["Remove this entry from the collection? The original note stays in Notes.","将此条目从合集中移除？原始笔记仍保留在笔记中。","將此項目從合集中移除？原始筆記仍保留在筆記中。","この項目をコレクションから削除しますか？元のノートはノートに残ります。"]
+    case .collectionsFieldName: return ["Field name","字段名称","欄位名稱","フィールド名"]
+    case .collectionsFieldKey: return ["Key","键","鍵","キー"]
+    case .collectionsRequired: return ["Required","必填","必填","必須"]
+    case .collectionsRemoveField: return ["Remove field","移除字段","移除欄位","フィールドを削除"]
+    case .collectionsEntryTemplate: return ["Entry template","条目模板","項目範本","項目テンプレート"]
+    case .collectionsCustomTemplate: return ["Custom template","自定义模板","自訂範本","カスタムテンプレート"]
+    case .collectionsTemplateHelp: return ["Use HTML and inline styles with {syntax}. Scripts and external resources are disabled.","使用 HTML 和内联样式，可用 {syntax}。脚本和外部资源已禁用。","使用 HTML 與內嵌樣式，可用 {syntax}。指令碼和外部資源已停用。","HTML とインラインスタイルで {syntax} を使用できます。スクリプトと外部リソースは無効です。"]
+    case .collectionsHtmlTemplate: return ["HTML template","HTML 模板","HTML 範本","HTML テンプレート"]
+    case .collectionsPreviewEntry: return ["Example entry","示例条目","範例項目","サンプル項目"]
+    case .collectionsLayout: return ["Layout","布局","版面配置","レイアウト"]
+    case .collectionsOrganizationToggle: return ["Let Tormie add entries","让 Tormie 添加条目","讓 Tormie 新增項目","Tormie に項目の追加を許可"]
+    case .collectionsWhatBelongs: return ["What belongs here?","这里放什么？","這裡放什麼？","ここには何を入れますか？"]
+    case .collectionsOrganizationOff: return ["Turn on organization in Settings → Library to start.","在设置 → 资料库中开启整理后即可开始。","在設定 → 資料庫中開啟整理後即可開始。","開始するには設定 → ライブラリで整理をオンにしてください。"]
+    case .collectionsOrganizationNote: return ["Tormie sends this category’s name, fields and guidance with new text notes to your AI provider.","Tormie 会将此分类的名称、字段和说明随新的文字笔记发送给你的 AI 提供商。","Tormie 會將此分類的名稱、欄位和說明隨新的文字筆記傳送給你的 AI 供應商。","Tormie はこのカテゴリの名前、フィールド、ガイダンスを新しいテキストノートとともに AI プロバイダーへ送信します。"]
+    case .collectionsBackToCollections: return ["Back to Collections","返回合集","返回合集","コレクションに戻る"]
+    case .collectionsCustomizeCategory: return ["Customize category","自定义分类","自訂分類","カテゴリをカスタマイズ"]
+    case .collectionsCategoryName: return ["Category name","分类名称","分類名稱","カテゴリ名"]
+    case .collectionsFields: return ["Fields","字段","欄位","フィールド"]
+    case .collectionsAddField: return ["Add field","添加字段","新增欄位","フィールドを追加"]
+    case .collectionsFieldsHint: return ["Choose which details to keep for each entry.","为每个条目选择要保留的详细信息。","為每個項目選擇要保留的詳細資訊。","各項目に残す詳細を選びます。"]
+    case .collectionsYes: return ["Yes","是","是","はい"]
+    case .collectionsNo: return ["No","否","否","いいえ"]
+    case .collectionsYourRating: return ["Your rating","你的评分","你的評分","あなたの評価"]
+    case .collectionsUnrated: return ["Unrated","未评分","未評分","未評価"]
+    case .collectionsFilmTitle: return ["Film title","电影标题","電影標題","映画タイトル"]
+    case .collectionsImpression: return ["Impression","观后感","觀後感","感想"]
+    case .collectionsImpressionPlaceholder: return ["What stayed with you?","什么让你印象深刻？","什麼讓你印象深刻？","心に残ったことは？"]
+    case .collectionsCoverAutoHint: return ["Auto keeps the current cover or uses an image from a linked note when available.","自动 会保留当前封面，或在可用时使用关联笔记中的图片。","自動 會保留目前封面，或在可用時使用關聯筆記中的圖片。","自動では現在の表紙を保持するか、利用可能な場合はリンクされたノートの画像を使用します。"]
+    case .collectionsEditEntry: return ["Edit entry","编辑条目","編輯項目","項目を編集"]
+    case .collectionsCategoryLabel: return ["Category","分类","分類","カテゴリ"]
+    case .collectionsEntryLabel: return ["Entry","条目","項目","項目"]
+    case .collectionsOriginalsUnchanged: return ["The original note and its saved version stay unchanged.","原始笔记及其已保存版本保持不变。","原始筆記及其已儲存版本保持不變。","元のノートと保存済みバージョンは変更されません。"]
+    case .collectionsRemoveEntry: return ["Remove entry","移除条目","移除項目","項目を削除"]
+    case .collectionsSettingsOn: return ["Library organization is on. Choose which categories Tormie can add to in Customize.","资料库整理已开启。可在自定义中选择 Tormie 可以添加到的分类。","資料庫整理已開啟。可在自訂中選擇 Tormie 可以新增到的分類。","ライブラリ整理はオンです。カスタマイズで Tormie が追加できるカテゴリを選んでください。"]
+    case .collectionsSettingsOff: return ["Library organization is off. Choose which categories Tormie can add to in Customize.","资料库整理已关闭。可在自定义中选择 Tormie 可以添加到的分类。","資料庫整理已關閉。可在自訂中選擇 Tormie 可以新增到的分類。","ライブラリ整理はオフです。カスタマイズで Tormie が追加できるカテゴリを選んでください。"]
+    case .collectionsLibrarySettings: return ["Library AI and source settings","资料库 AI 和来源设置","資料庫 AI 和來源設定","ライブラリの AI とソース設定"]
+    case .collectionsAgentAccess: return ["Tormie Agent access","Tormie Agent 访问权限","Tormie Agent 存取權限","Tormie Agent のアクセス権"]
+    case .collectionsReadEdit: return ["Read and edit","读取和编辑","讀取和編輯","読み取りと編集"]
+    case .collectionsAccessNote: return ["Chat access covers all categories and linked excerpts. Editing also allows removal and enables writes for external tools with Library write access.","对话访问覆盖所有分类和关联摘录。编辑权限还允许移除，并为拥有资料库写入权限的外部工具启用写入。","對話存取涵蓋所有分類和關聯摘錄。編輯權限還允許移除，並為擁有資料庫寫入權限的外部工具啟用寫入。","チャットアクセスはすべてのカテゴリとリンクされた抜粋に及びます。編集権限では削除も許可され、ライブラリ書き込み権限を持つ外部ツールの書き込みが有効になります。"]
+    case .collectionsCategoryLoading: return ["Wait for the selected category to load.","请等待所选分类加载完成。","請等待所選分類載入完成。","選択したカテゴリが読み込まれるまでお待ちください。"]
+    case .collectionsEnterValue: return ["Enter a value for {label}.","请输入 {label} 的值。","請輸入 {label} 的值。","{label} の値を入力してください。"]
+    case .collectionsCheckValue: return ["Check the {label} value.","请检查 {label} 的值。","請檢查 {label} 的值。","{label} の値を確認してください。"]
+    case .collectionsTryAgain: return ["Try again.","请重试。","請重試。","もう一度お試しください。"]
+    case .filmFromNote: return ["From your note","来自你的笔记","來自你的筆記","ノートから"]
+    case .filmIllustration: return ["Illustration","插画","插畫","イラスト"]
+    case .filmOutOfFive: return ["{value} out of 5 stars","{value} 星，满分 5 星","{value} 顆星，滿分 5 星","5 つ星のうち {value}"]
+    case .filmStatusWant: return ["Want to watch","想看","想看","見たい"]
+    case .filmStatusWatching: return ["Watching","在看","在看","視聴中"]
+    case .filmStatusWatched: return ["Watched","看过","看過","視聴済み"]
+    case .filmShowPosters: return ["Show posters","显示海报","顯示海報","ポスターを表示"]
+    case .filmShowList: return ["Show list","显示列表","顯示清單","リストを表示"]
+    case .filmViewingStatus: return ["Viewing status","观看状态","觀看狀態","視聴ステータス"]
+    case .filmAllFilms: return ["All films","全部电影","全部電影","すべての映画"]
+    case .filmWatchlist: return ["Watchlist","想看清单","想看清單","ウォッチリスト"]
+    case .filmSortRecent: return ["Recent activity","最近活动","最近活動","最近のアクティビティ"]
+    case .filmSortTitle: return ["Title A–Z","标题 A–Z","標題 A–Z","タイトル A–Z"]
+    case .filmSortRating: return ["Highest rated","评分最高","評分最高","評価が高い順"]
+    case .filmSortFilms: return ["Sort films","排序电影","排序電影","映画を並べ替え"]
+    case .filmCoverIllustration: return ["Cover illustration","封面插画","封面插畫","表紙イラスト"]
+    case .filmLogFilm: return ["Log film","记录电影","記錄電影","映画を記録"]
+    case .filmDiary: return ["Film diary","电影日记","電影日記","映画日記"]
+    case .filmAuto: return ["Auto","自动","自動","自動"]
     }
   }
 }
