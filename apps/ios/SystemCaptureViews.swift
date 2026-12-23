@@ -135,10 +135,21 @@ extension InterfaceLanguage {
   case "Quick capture could not be closed. Open Tormie again before using system capture.": return text(.iosSystemErrorClose)
   case "Saved on this device. Waiting to sync.": return text(.iosSystemNoticeWaiting)
   case "Saved and synced.": return text(.iosSystemNoticeSynced)
+  case "This device could not save the record. Keep your draft and try again.": return text(.iosErrStorage)
+  case "The service returned an unreadable response. Try again.": return text(.iosErrResponse)
+  case "Enter an HTTPS service address, or a local development address.": return text(.iosErrServer)
+  case "Your session expired. Sign in again; your pending records remain on this device.": return text(.iosErrSession)
+  case "This sign-in provider is not configured on the service yet.": return text(.iosErrProvider)
+  case "Sync stopped because the service did not advance its cursor. Your saved records remain here; try again.": return text(.iosErrSyncCursor)
   default:
    let remain="Saved captures remain on this device. ",sync="Saved here. Sync didn’t finish. "
    if message.hasPrefix(remain){return text(.iosSystemErrorRemainPrefix).replacingOccurrences(of:"{reason}",with:captureMessageText(String(message.dropFirst(remain.count))))}
    if message.hasPrefix(sync){return text(.iosSystemErrorSyncPrefix).replacingOccurrences(of:"{reason}",with:captureMessageText(String(message.dropFirst(sync.count))))}
+   let secure="Secure sign-in storage is unavailable (",secureEnd="). Your session has not been saved."
+   if message.hasPrefix(secure),message.hasSuffix(secureEnd){
+    let status=String(message.dropFirst(secure.count).dropLast(secureEnd.count))
+    return text(.iosErrSecureStorage).replacingOccurrences(of:"{status}",with:status)
+   }
    return message
   }
  }
