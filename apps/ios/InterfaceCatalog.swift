@@ -2336,6 +2336,485 @@ enum InterfaceMessage: CaseIterable {
   case captureLiveCancelled
   case captureLiveConnectionUnavailable
   case captureLocation
+  case agentTitle
+  case agentRefreshSpace
+  case agentRefreshSettings
+  case agentCreateShared
+  case agentNewAgentName
+  case agentCreateAgent
+  case agentSections
+  case agentSettingsSections
+  case agentDirectory
+  case agentOpenChat
+  case agentBackToChat
+  case agentBackToConversation
+  case agentConversationUnavailable
+  case agentLoadingAgent
+  case agentContinueWith
+  case agentIsState
+  case agentTormieService
+  case agentMacAgent
+  case agentRuntime
+  case agentRunsOn
+  case agentAvailability
+  case agentAvailable
+  case agentOnline
+  case agentBusy
+  case agentPaused
+  case agentUnavailable
+  case agentOffline
+  case agentUnknownState
+  case agentWaitingAck
+  case agentApplyingMac
+  case agentSavedMac
+  case agentConflictMac
+  case agentFailedMac
+  case agentUncertainMac
+  case agentAccountChangedReopen
+  case agentOriginalOpenFailed
+  case agentKeepingDraft
+  case agentDraftSaved
+  case agentSavingDraft
+  case agentDraftOnDevice
+  case agentDraftSaveFailed
+  case agentUnsavedEdits
+  case agentActionFailed
+  case agentAccountChanged
+  case agentSearching
+  case agentOriginalAttachment
+  case agentLinked
+  case agentLinkThisVersion
+  case agentMoreNotes
+  case agentNoMatchingNotes
+  case agentLoadNotesFailed
+  case agentRoleSummary
+  case agentInUse
+  case agentEnabledOf
+  case agentAddMemorySummary
+  case agentAddSkillSummary
+  case agentAddLinkSummary
+  case agentUntitled
+  case agentLastSeen
+  case agentManageOnHost
+  case agentOtherSettingsOnMac
+  case agentConflictSpace
+  case agentSpaceChangedElsewhere
+  case agentYourDraft
+  case agentLatestVersion
+  case agentUseLatest
+  case agentKeepMyDraft
+  case agentProfileAndInstructions
+  case agentName
+  case agentTagline
+  case agentRole
+  case agentPose
+  case agentPortrait
+  case agentMemoryTitle
+  case agentMemoryText
+  case agentUseMemory
+  case agentOriginalUnavailable
+  case agentRemoveMemory
+  case agentAddMemory
+  case agentEditMemoryHint
+  case agentNewMemory
+  case agentSkillsHint
+  case agentNewSkill
+  case agentSkillName
+  case agentInstructions
+  case agentEnableSkill
+  case agentRemoveSkill
+  case agentAddSkill
+  case agentLinks
+  case agentNewLink
+  case agentLinkLabel
+  case agentHttpsLink
+  case agentOpenLink
+  case agentRemoveLink
+  case agentAddLink
+  case agentProfile
+  case agentPersonalization
+  case agentWhatShouldHelp
+  case agentHowShouldSound
+  case agentWhatDoOrAvoid
+  case agentSoulLabel
+  case agentInstructionsLabel
+  case agentReviewSources
+  case agentOn
+  case agentOff
+  case agentRemoveBeforeAnother
+  case agentFindNote
+  case agentLinkById
+  case agentOriginalSources
+  case agentRemoveSource
+  case agentOriginalRecordId
+  case agentExactVersion
+  case agentExactExcerpt
+  case agentLinkExactOriginal
+  case agentVersionSuffix
+  case agentVersion
+  case agentIdentity
+  case agentCuratedMemory
+  case agentInstructionSkills
+  case agentSaveSpace
+  case agentSaveChanges
+  case agentDiscardEdits
+  case agentOriginal
+  case agentOriginalWord
+  case agentAfterNewNote
+  case agentFollowUp
+  case agentFollowUpPrompt
+  case agentDailyDigest
+  case agentDailyReview
+  case agentDailyPrompt
+  case agentWeeklyDigest
+  case agentWeeklyReview
+  case agentWeeklyPrompt
+  case agentWhenToRun
+  case agentOnSelectedWeekdays
+  case agentOnceOrRepeating
+  case agentDayOfMonth
+  case agentDayOfWeek
+  case agentWeekdays
+  case agentTimezone
+  case agentHour
+  case agentMinute
+  case agentMonday
+  case agentTuesday
+  case agentWednesday
+  case agentThursday
+  case agentFriday
+  case agentSaturday
+  case agentSunday
+  case agentMonthlyScope
+  case agentTaskWatchChecks
+  case agentTaskWatchReviews
+  case agentTaskSharesNotes
+  case agentEditTask
+  case agentNewPausedTask
+  case agentTaskTitle
+  case agentTaskPrompt
+  case agentEnableTask
+  case agentEnableScheduledTask
+  case agentNewTasksPaused
+  case agentTaskChangedElsewhere
+  case agentLatestTaskVersion
+  case agentUseLatestTask
+  case agentKeepMyTaskDraft
+  case agentSaveTask
+  case agentCloseTaskEditor
+  case agentSelectedVersions
+  case agentSourceModeWatch
+  case agentSourceModeExact
+  case agentMonthlyOnDay
+  case agentOnHold
+  case agentNextRun
+  case agentPausedCount
+  case agentViewTasks
+  case agentScheduledTasks
+  case agentScheduledTaskOne
+  case agentScheduledTaskMany
+  case agentEnded
+  case agentEnabled
+  case agentOnSave
+  case agentNoUpdateNeeded
+  case agentSentToChat
+  case agentLastRun
+  case agentMainChatNoTools
+  case agentReviewStartDate
+  case agentScheduledFor
+  case agentScheduleRule
+  case agentRunNow
+  case agentRunHistory
+  case agentPauseTask
+  case agentRemoveTask
+  case agentTasksUnavailable
+  case agentLoadTasksFailed
+  case agentRetryTasks
+  case agentLoadingTasks
+  case agentNewTask
+  case agentLastSavedList
+  case agentProactiveOffHold
+  case agentNextRunsLocal
+  case agentRuntimeUnavailablePaused
+  case agentAskInMain
+  case agentNoScheduledTasks
+  case agentRunHistoryTitle
+  case agentNoRunsYet
+  case agentNothingSent
+  case agentCancelActiveRun
+  case agentDiscardTaskDraftEdit
+  case agentDiscardDraft
+  case agentChooseWeekday
+  case agentTaskDraftDiscarded
+  case agentTaskEditorClosed
+  case agentDiscardTaskDraft
+  case agentTaskRemoved
+  case agentRemoveTaskConfirm
+  case agentRuntimeUnavailable
+  case agentRunRequested
+  case agentTaskSaved
+  case agentReconnectTrigger
+  case agentSaveTaskPaused
+  case agentTaskUnavailable
+  case agentFinishTaskDraftFirst
+  case agentGroupsNeedsReview
+  case agentGroupsUpcoming
+  case agentGroupsOnNewNotes
+  case agentGroupsPaused
+  case agentGroupsEnded
+  case agentScheduleStarts
+  case agentScheduleRepeat
+  case agentScheduleNote
+  case agentScheduleKeepRule
+  case agentToday
+  case agentTomorrow
+  case agentEveryMinute
+  case agentHourly
+  case agentDaily
+  case agentWeekly
+  case agentMonthly
+  case agentYearly
+  case agentOnce
+  case agentCustomSchedule
+  case agentEveryInterval
+  case agentLoadingNotePermissions
+  case agentNotesAndCalculations
+  case agentNotePermissionsHint
+  case agentEnableNoteTools
+  case agentNoteAccess
+  case agentSourcesSelectedEachTurn
+  case agentAllMyNotes
+  case agentAllMyNotesHint
+  case agentAllowReviewedProposals
+  case agentPolicyConflict
+  case agentLoadSavedPermissions
+  case agentSaveNotePermissions
+  case agentNotePermissionsUnavailable
+  case agentNotePermissionsSaved
+  case agentSharedConnections
+  case agentConnectionsHint
+  case agentRefreshConnections
+  case agentAccessToken
+  case agentConnectNamed
+  case agentDisabledInChat
+  case agentRemoteService
+  case agentReconnect
+  case agentDisconnect
+  case agentToolPermissions
+  case agentEnableInChat
+  case agentSelectedToolsHint
+  case agentAllowTool
+  case agentSavePermissions
+  case agentAddRemoteMcp
+  case agentServiceName
+  case agentRemoteEndpoint
+  case agentAuthorization
+  case agentNoCredentials
+  case agentAuthorizeInBrowser
+  case agentServiceAccessToken
+  case agentConnectService
+  case agentContinueAuthorization
+  case agentAuthLinkRejected
+  case agentChangeNotSaved
+  case agentDiscardEditsConfirm
+  case agentEditsDiscarded
+  case agentItemLimit
+  case agentInspectLayerVersion
+  case agentLayerTranscript
+  case agentLayerOriginal
+  case agentMemoryEvidence
+  case agentEnterOriginalRecord
+  case agentSourceSelectionChanged
+  case agentExcerptUnavailable
+  case agentHttpsLinksOnly
+  case agentHttpsEndpointOnly
+  case agentSpaceSaved
+  case agentSavedNewerDraft
+  case agentSpaceHistory
+  case agentCurrentSavedVersion
+  case agentSpaceVersion
+  case agentInspectSpaceVersion
+  case agentPersonality
+  case agentFullVersionData
+  case agentLoadingSpace
+  case agentMacActivity
+  case agentNoPendingChange
+  case agentConfirmedVersion
+  case agentReachableError
+  case agentSignInOpen
+  case agentDraftReadFailed
+  case agentLocalDraftFailed
+  case agentRetryRoster
+  case agentInspectNamed
+  case agentMacAgents
+  case agentProactiveConfirmFailed
+  case agentUnitMinute
+  case agentUnitHour
+  case agentUnitDay
+  case agentUnitWeek
+  case agentUnitMonth
+  case agentUnitYear
+  case agentOccurrences
+  case agentTimesPerDay
+  case agentWeekdayMon
+  case agentWeekdayTue
+  case agentWeekdayWed
+  case agentWeekdayThu
+  case agentWeekdayFri
+  case agentWeekdaySat
+  case agentWeekdaySun
+  case agentModel
+  case agentNotReported
+  case agentCheckModel
+  case agentCheckingModel
+  case agentThinkingDepth
+  case agentThinkingDepthHint
+  case agentChatModel
+  case agentChatModelHint
+  case agentAiOff
+  case agentSwitchModelTitle
+  case agentSwitching
+  case agentSwitchModel
+  case agentWebSearchOtherAI
+  case agentOtherAIFeatures
+  case agentUnknownModel
+  case agentUnknownThinkingDepth
+  case agentModelVerifyFailed
+  case agentSettingsChanged
+  case agentUnconfirmedSwitch
+  case agentChatModelUpdated
+  case agentSwitchNotConfirmed
+  case agentUnconfirmedChange
+  case agentDepthUpdated
+  case agentDepthNotUpdated
+  case agentMdOperatingInstructions
+  case agentMdPersonalityTone
+  case agentMdAgentIdentity
+  case agentMdUserPreferences
+  case agentMdLongTermMemory
+  case agentMdRecurringTasks
+  case agentMdFirstRunSetup
+  case agentMdInvalidArchive
+  case agentMdImportLimit
+  case agentMdOpenFailed
+  case agentMdCouldNotLoad
+  case agentMdHeartbeatTasks
+  case agentMdActionFailed
+  case agentMdCloseDraftFirst
+  case agentMdProactiveMode
+  case agentMdDeepReflection
+  case agentMdFileConflict
+  case agentMdSavedFileChanged
+  case agentMdDraftBase
+  case agentMdLatestSaved
+  case agentMdFileRemoved
+  case agentMdKeepDraftLatest
+  case agentMdUseLatestFile
+  case agentMdSaveFile
+  case agentMdResetFile
+  case agentMdRemoveFile
+  case agentMdResetHint
+  case agentMdResetPath
+  case agentMdRemovePath
+  case agentMdWorkspaceFiles
+  case agentMdFileName
+  case agentMdOpenEditor
+  case agentMdCancel
+  case agentMdNewFile
+  case agentMdExternalProposals
+  case agentMdProposals
+  case agentMdAccountOwner
+  case agentMdAgentOrIntegration
+  case agentMdInspectSourceVersion
+  case agentMdProposedRemoval
+  case agentMdProposedMarkdown
+  case agentMdApproveProposal
+  case agentMdReject
+  case agentMdRebaseProposal
+  case agentMdNoProposals
+  case agentMdRevoked
+  case agentMdInactive
+  case agentMdExpires
+  case agentMdNewCredential
+  case agentMdCredentialOnce
+  case agentMdExternalCredential
+  case agentMdCopyCredential
+  case agentMdHideCredential
+  case agentMdAllowReads
+  case agentMdAllowProposals
+  case agentMdAllowSources
+  case agentMdFirstRunHeading
+  case agentMdFirstRunHint
+  case agentMdCompleteSetup
+  case agentMdUseDefaults
+  case agentMdAutoJournal
+  case agentMdAllowOffline
+  case agentMdTaskDefinitions
+  case agentMdEnableReviewedTask
+  case agentMdExportZip
+  case agentMdImportPreview
+  case agentMdReviewImport
+  case agentMdOnlyListedChange
+  case agentMdApplyImport
+  case agentMdCancelImport
+  case agentMdWorkspaceHeading
+  case agentMdLoadingWorkspace
+  case agentMdEnrollHint
+  case agentMdEnrollMac
+  case agentMdRetryWorkspace
+  case agentMdFileSaved
+  case agentMdWorkspaceChanged
+  case agentMdWorkspaceExported
+  case agentMdMacEnrolled
+  case agentMdSetupCompleted
+  case agentMdTaskPaused
+  case agentMdTaskEnabled
+  case agentMdWorkspaceImported
+  case agentMdAccessRevoked
+  case agentMdCredentialCopied
+  case agentMdSettingsSaved
+  case agentMdRevisionRestored
+  case agentMdExternalAccessCreated
+  case agentMdCredentialGone
+  case agentMdProposalApproved
+  case agentMdProposalRejected
+  case agentMdProposalRebased
+  case agentActivity
+  case agentPoseIdle
+  case agentPoseWave
+  case agentPoseRest
+  case agentPoseThinking
+  case agentMdMarkdown
+  case agentMdInvalidFile
+  case agentMdCloseEditor
+  case agentMdWorkspaceChange
+  case agentMdCurrentSavedText
+  case agentMdExternalAccess
+  case agentMdRead
+  case agentMdPropose
+  case agentMdRevokeAccess
+  case agentMdIntegrationName
+  case agentMdCreateAccess
+  case agentMdSettingsSetup
+  case agentMdWorkspaceTimezone
+  case agentMdSaveSettings
+  case agentMdRestoreEarlier
+  case agentMdRestoreRevision
+  case agentMdHeartbeatTitle
+  case agentMdRunWith
+  case agentMdImportExport
+  case agentMdExportJson
+  case agentMdImportFolder
+  case agentMdImportFiles
+  case agentMdIncomingText
+  case agentMdRevision
+  case agentMdStatusPending
+  case agentMdStatusStale
+  case agentMdStatusApproved
+  case agentMdStatusRejected
+  case agentMdOpCreate
+  case agentMdOpReplace
+  case agentMdOpDelete
 
   var values: [String] {
     switch self {
@@ -4675,6 +5154,485 @@ enum InterfaceMessage: CaseIterable {
     case .captureLiveCancelled: return ["Live text was cancelled.","实时文字已取消。","即時文字已取消。","ライブテキストはキャンセルされました。"]
     case .captureLiveConnectionUnavailable: return ["The live-text connection is unavailable.","实时文字连接不可用。","即時文字連線不可用。","ライブテキストの接続は利用できません。"]
     case .captureLocation: return ["Location","位置","位置","場所"]
+    case .agentTitle: return ["Agent space","Agent 空间","Agent 空間","Agent スペース"]
+    case .agentRefreshSpace: return ["Refresh space","刷新空间","重新整理空間","スペースを更新"]
+    case .agentRefreshSettings: return ["Refresh Agent settings","刷新 Agent 设置","重新整理 Agent 設定","Agent 設定を更新"]
+    case .agentCreateShared: return ["Create shared Agent","新建共享 Agent","新增共用 Agent","共有 Agent を作成"]
+    case .agentNewAgentName: return ["New Agent name","新 Agent 名称","新 Agent 名稱","新しい Agent の名前"]
+    case .agentCreateAgent: return ["Create Agent","创建 Agent","建立 Agent","Agent を作成"]
+    case .agentSections: return ["Agent space sections","Agent 空间分区","Agent 空間分區","Agent スペースのセクション"]
+    case .agentSettingsSections: return ["Agent settings sections","Agent 设置分区","Agent 設定分區","Agent 設定のセクション"]
+    case .agentDirectory: return ["Agent directory","Agent 列表","Agent 清單","Agent 一覧"]
+    case .agentOpenChat: return ["Open Chat","打开对话","開啟對話","チャットを開く"]
+    case .agentBackToChat: return ["Back to Chat","返回对话","返回對話","チャットに戻る"]
+    case .agentBackToConversation: return ["Back to conversation","返回对话","返回對話","会話に戻る"]
+    case .agentConversationUnavailable: return ["Conversation unavailable","对话不可用","對話無法使用","会話を利用できません"]
+    case .agentLoadingAgent: return ["Loading Agent…","正在加载 Agent…","正在載入 Agent…","Agent を読み込み中…"]
+    case .agentContinueWith: return ["Continue with {name}","与 {name} 继续对话","與 {name} 繼續對話","{name} と続ける"]
+    case .agentIsState: return ["{name} is {state}","{name} 当前{state}","{name} 目前{state}","{name} は{state}"]
+    case .agentTormieService: return ["Tormie service","Tormie 服务","Tormie 服務","Tormie サービス"]
+    case .agentMacAgent: return ["Mac Agent","Mac 上的 Agent","Mac 上的 Agent","Mac の Agent"]
+    case .agentRuntime: return ["Runtime","运行环境","執行環境","ランタイム"]
+    case .agentRunsOn: return ["Runs on","运行于","執行於","実行環境"]
+    case .agentAvailability: return ["Availability","可用状态","可用狀態","利用可能状態"]
+    case .agentAvailable: return ["Available","可用","可用","利用可能"]
+    case .agentOnline: return ["Online","在线","線上","オンライン"]
+    case .agentBusy: return ["Busy","忙碌","忙碌","応答中"]
+    case .agentPaused: return ["Paused","已暂停","已暫停","一時停止"]
+    case .agentUnavailable: return ["Unavailable","不可用","無法使用","利用不可"]
+    case .agentOffline: return ["Offline","离线","離線","オフライン"]
+    case .agentUnknownState: return ["Status unknown","状态未知","狀態未知","状態不明"]
+    case .agentWaitingAck: return ["Waiting for Mac acknowledgement.","等待 Mac 确认。","等待 Mac 確認。","Mac の応答を待っています。"]
+    case .agentApplyingMac: return ["Applying on Mac…","正在 Mac 上应用…","正在 Mac 上套用…","Mac で適用中…"]
+    case .agentSavedMac: return ["Saved on Mac.","已保存在 Mac 上。","已儲存在 Mac 上。","Mac に保存しました。"]
+    case .agentConflictMac: return ["Mac settings changed. Your draft is kept.","Mac 设置已变更，草稿已保留。","Mac 設定已變更，草稿已保留。","Mac の設定が変わりました。下書きは保持されています。"]
+    case .agentFailedMac: return ["Mac could not apply the change. Your draft is kept.","Mac 无法应用此次更改，草稿已保留。","Mac 無法套用此次變更，草稿已保留。","Mac で変更を適用できませんでした。下書きは保持されています。"]
+    case .agentUncertainMac: return ["Mac acknowledgement is uncertain. Refresh to check; your draft is kept.","未确认 Mac 是否已应答，请刷新查看；草稿已保留。","未確認 Mac 是否已回應，請重新整理查看；草稿已保留。","Mac の応答を確認できません。更新して確認してください。下書きは保持されています。"]
+    case .agentAccountChangedReopen: return ["Account changed. Reopen Agent space.","账号已切换，请重新打开 Agent 空间。","帳號已切換，請重新開啟 Agent 空間。","アカウントが変わりました。Agent スペースを開き直してください。"]
+    case .agentOriginalOpenFailed: return ["The original could not be opened.","无法打开原始文件。","無法開啟原始檔案。","元のファイルを開けませんでした。"]
+    case .agentKeepingDraft: return ["Keeping draft…","正在保留草稿…","正在保留草稿…","下書きを保持中…"]
+    case .agentDraftSaved: return ["Draft saved on this device.","草稿已保存在此设备上。","草稿已儲存在此裝置上。","下書きをこの端末に保存しました。"]
+    case .agentSavingDraft: return ["Saving draft…","正在保存草稿…","正在儲存草稿…","下書きを保存中…"]
+    case .agentDraftOnDevice: return ["Draft on this device","草稿在此设备上","草稿在此裝置上","この端末の下書き"]
+    case .agentDraftSaveFailed: return ["Draft could not be saved. Keep this editor open.","未能保存草稿，请保持编辑器打开。","未能儲存草稿，請保持編輯器開啟。","下書きを保存できませんでした。エディターを開いたままにしてください。"]
+    case .agentUnsavedEdits: return ["Unsaved edits","未保存的修改","未儲存的修改","未保存の編集"]
+    case .agentActionFailed: return ["The action did not finish.","操作未完成。","操作未完成。","操作が完了しませんでした。"]
+    case .agentAccountChanged: return ["Account changed.","账号已切换。","帳號已切換。","アカウントが変わりました。"]
+    case .agentSearching: return ["Searching…","搜索中…","搜尋中…","検索中…"]
+    case .agentOriginalAttachment: return ["Original attachment","原始附件","原始附件","元の添付ファイル"]
+    case .agentLinked: return ["Linked","已关联","已關聯","リンク済み"]
+    case .agentLinkThisVersion: return ["Link this version","关联此版本","關聯此版本","このバージョンをリンク"]
+    case .agentMoreNotes: return ["More notes","更多笔记","更多筆記","その他のノート"]
+    case .agentNoMatchingNotes: return ["No matching notes.","没有匹配的笔记。","沒有符合的筆記。","一致するノートはありません。"]
+    case .agentLoadNotesFailed: return ["Could not load notes. Try searching again.","无法加载笔记，请重新搜索。","無法載入筆記，請重新搜尋。","ノートを読み込めませんでした。もう一度検索してください。"]
+    case .agentRoleSummary: return ["Role, personality and prompt","角色、性格与提示词","角色、性格與提示詞","役割、性格、プロンプト"]
+    case .agentInUse: return ["{count} of {total} in use","{total} 条中有 {count} 条在用","{total} 則中有 {count} 則使用中","{total} 件中 {count} 件を使用中"]
+    case .agentEnabledOf: return ["{count} of {total} enabled","{total} 个中有 {count} 个已启用","{total} 個中有 {count} 個已啟用","{total} 件中 {count} 件が有効"]
+    case .agentAddMemorySummary: return ["Add a memory","添加记忆","新增記憶","メモリを追加"]
+    case .agentAddSkillSummary: return ["Add a skill","添加技能","新增技能","スキルを追加"]
+    case .agentAddLinkSummary: return ["Add a link","添加链接","新增連結","リンクを追加"]
+    case .agentUntitled: return ["Untitled","未命名","未命名","無題"]
+    case .agentLastSeen: return ["Last seen {date}","上次活跃 {date}","上次活躍 {date}","最終確認 {date}"]
+    case .agentManageOnHost: return ["Manage the model and local permissions on {host}.","请在 {host} 上管理模型和本地权限。","請在 {host} 上管理模型與本機權限。","モデルとローカル権限は {host} で管理します。"]
+    case .agentOtherSettingsOnMac: return ["Other settings are managed on Mac.","其他设置在 Mac 上管理。","其他設定在 Mac 上管理。","その他の設定は Mac で管理します。"]
+    case .agentConflictSpace: return ["Space conflict","空间冲突","空間衝突","スペースの競合"]
+    case .agentSpaceChangedElsewhere: return ["Space changed on another device","空间已在另一台设备上更改","空間已在另一部裝置上變更","スペースが別の端末で変更されました"]
+    case .agentYourDraft: return ["Your draft","你的草稿","你的草稿","下書き"]
+    case .agentLatestVersion: return ["Latest saved version {version}","最新保存的版本 {version}","最新儲存的版本 {version}","保存済みの最新バージョン {version}"]
+    case .agentUseLatest: return ["Use latest","使用最新版本","使用最新版本","最新を使う"]
+    case .agentKeepMyDraft: return ["Keep my draft","保留我的草稿","保留我的草稿","下書きを残す"]
+    case .agentProfileAndInstructions: return ["Profile & instructions","资料与指令","資料與指令","プロフィールと指示"]
+    case .agentName: return ["Name","名称","名稱","名前"]
+    case .agentTagline: return ["Tagline","一句话简介","一句話簡介","タグライン"]
+    case .agentRole: return ["Role","角色","角色","役割"]
+    case .agentPose: return ["Pose","形象","形象","ポーズ"]
+    case .agentPortrait: return ["Portrait","头像","頭像","ポートレート"]
+    case .agentMemoryTitle: return ["Memory title","记忆标题","記憶標題","メモリのタイトル"]
+    case .agentMemoryText: return ["Memory text","记忆内容","記憶內容","メモリの本文"]
+    case .agentUseMemory: return ["Use this Memory","使用这条记忆","使用這則記憶","このメモリを使う"]
+    case .agentOriginalUnavailable: return ["Original unavailable. This Memory will not be used until reviewed.","原始文件不可用，检查前不会使用这条记忆。","原始檔案不可用，檢查前不會使用這則記憶。","元のファイルを利用できません。確認するまでこのメモリは使われません。"]
+    case .agentRemoveMemory: return ["Remove Memory","移除记忆","移除記憶","メモリを削除"]
+    case .agentAddMemory: return ["Add Memory","添加记忆","新增記憶","メモリを追加"]
+    case .agentEditMemoryHint: return ["Edit what the Agent remembers. The source notes stay unchanged.","编辑 Agent 记住的内容，来源笔记保持不变。","編輯 Agent 記住的內容，來源筆記保持不變。","Agent が覚えている内容を編集します。元のノートは変更されません。"]
+    case .agentNewMemory: return ["New memory","新记忆","新記憶","新しいメモリ"]
+    case .agentSkillsHint: return ["Skills guide replies. They do not grant access to tools or accounts.","技能用于引导回复，不会授予工具或账号访问权限。","技能用於引導回覆，不會授予工具或帳號存取權限。","スキルは返信を導くもので、ツールやアカウントへのアクセスは付与しません。"]
+    case .agentNewSkill: return ["New skill","新技能","新技能","新しいスキル"]
+    case .agentSkillName: return ["Skill name","技能名称","技能名稱","スキル名"]
+    case .agentInstructions: return ["Instructions","指令","指令","手順"]
+    case .agentEnableSkill: return ["Enable instruction Skill","启用指令技能","啟用指令技能","指示スキルを有効にする"]
+    case .agentRemoveSkill: return ["Remove Skill","移除技能","移除技能","スキルを削除"]
+    case .agentAddSkill: return ["Add instruction Skill","添加指令技能","新增指令技能","指示スキルを追加"]
+    case .agentLinks: return ["Links","链接","連結","リンク"]
+    case .agentNewLink: return ["New link","新链接","新連結","新しいリンク"]
+    case .agentLinkLabel: return ["Link label","链接名称","連結名稱","リンク名"]
+    case .agentHttpsLink: return ["HTTPS link","HTTPS 链接","HTTPS 連結","HTTPS リンク"]
+    case .agentOpenLink: return ["Open link","打开链接","開啟連結","リンクを開く"]
+    case .agentRemoveLink: return ["Remove link","移除链接","移除連結","リンクを削除"]
+    case .agentAddLink: return ["Add link","添加链接","新增連結","リンクを追加"]
+    case .agentProfile: return ["Profile","资料","資料","プロフィール"]
+    case .agentPersonalization: return ["Personalization","个性化","個人化","パーソナライズ"]
+    case .agentWhatShouldHelp: return ["What should this Agent help you with?","你希望这个 Agent 帮你做什么？","你希望這個 Agent 幫你做什麼？","この Agent に何を手伝ってほしいですか？"]
+    case .agentHowShouldSound: return ["How should replies sound?","回复的语气应该怎样？","回覆的語氣應該怎樣？","返信はどんな口調にしますか？"]
+    case .agentWhatDoOrAvoid: return ["What should the Agent do or avoid?","Agent 应该做什么、避免什么？","Agent 應該做什麼、避免什麼？","Agent がすべきこと、避けるべきことは？"]
+    case .agentSoulLabel: return ["Personality and tone · SOUL.md","性格与语气 · SOUL.md","性格與語氣 · SOUL.md","性格と口調 · SOUL.md"]
+    case .agentInstructionsLabel: return ["Instructions · AGENTS.md","指令 · AGENTS.md","指令 · AGENTS.md","指示 · AGENTS.md"]
+    case .agentReviewSources: return ["Review sources","检查来源","檢查來源","ソースを確認"]
+    case .agentOn: return ["On","开","開","オン"]
+    case .agentOff: return ["Off","关","關","オフ"]
+    case .agentRemoveBeforeAnother: return ["Remove a source before adding another.","请先移除一个来源再添加。","請先移除一個來源再新增。","追加する前にソースを削除してください。"]
+    case .agentFindNote: return ["Find a note","查找笔记","尋找筆記","ノートを検索"]
+    case .agentLinkById: return ["Link by ID or earlier version","按 ID 或早期版本关联","依 ID 或早期版本關聯","ID または以前のバージョンでリンク"]
+    case .agentOriginalSources: return ["Original sources ({count})","原始来源（{count}）","原始來源（{count}）","元のソース（{count}）"]
+    case .agentRemoveSource: return ["Remove source","移除来源","移除來源","ソースを削除"]
+    case .agentOriginalRecordId: return ["Original record ID","原始记录 ID","原始記錄 ID","元の記録 ID"]
+    case .agentExactVersion: return ["Exact version","确切版本","確切版本","正確なバージョン"]
+    case .agentExactExcerpt: return ["Exact excerpt (optional)","确切摘录（可选）","確切摘錄（選填）","正確な抜粋（任意）"]
+    case .agentLinkExactOriginal: return ["Link exact original","关联确切原始版本","關聯確切原始版本","正確な元データをリンク"]
+    case .agentVersionSuffix: return [" · version {version}"," · 版本 {version}"," · 版本 {version}"," · バージョン {version}"]
+    case .agentVersion: return ["Version {version}","版本 {version}","版本 {version}","バージョン {version}"]
+    case .agentIdentity: return ["Identity","身份","身分","アイデンティティ"]
+    case .agentCuratedMemory: return ["Curated Memory","精选记忆","精選記憶","キュレーションされたメモリ"]
+    case .agentInstructionSkills: return ["Instruction Skills","指令技能","指令技能","指示スキル"]
+    case .agentSaveSpace: return ["Save space","保存空间","儲存空間","スペースを保存"]
+    case .agentSaveChanges: return ["Save changes","保存更改","儲存變更","変更を保存"]
+    case .agentDiscardEdits: return ["Discard edits","放弃修改","放棄修改","編集を破棄"]
+    case .agentOriginal: return ["Original","原始","原始","元"]
+    case .agentOriginalWord: return ["Original","原始","原始","元"]
+    case .agentAfterNewNote: return ["After a new text note","新文本笔记创建后","新文字筆記建立後","新しいテキストノートの後"]
+    case .agentFollowUp: return ["Follow-up","跟进","跟進","フォローアップ"]
+    case .agentFollowUpPrompt: return ["Flag a concrete loose end or a next step I might miss. Skip ordinary observations.","指出具体的未尽事项或我可能错过的下一步，跳过普通感想。","指出具體的未盡事項或我可能錯過的下一步，跳過一般感想。","見落としそうな具体的な未解決点や次の一歩を指摘してください。普通の感想は省いてください。"]
+    case .agentDailyDigest: return ["Daily digest","每日摘要","每日摘要","日次ダイジェスト"]
+    case .agentDailyReview: return ["Daily review","每日回顾","每日回顧","日次レビュー"]
+    case .agentDailyPrompt: return ["Pick out a useful decision, a change of plan or an unresolved commitment from these notes.","从这些笔记中挑出有用的决定、计划变化或未完成的承诺。","從這些筆記中挑出有用的決定、計畫變化或未完成的承諾。","これらのノートから有用な決定、計画の変更、未解決の約束を拾ってください。"]
+    case .agentWeeklyDigest: return ["Weekly digest","每周摘要","每週摘要","週次ダイジェスト"]
+    case .agentWeeklyReview: return ["Weekly review","每周回顾","每週回顧","週次レビュー"]
+    case .agentWeeklyPrompt: return ["Connect recurring ideas across the week. Suggest a next step only if the notes support it.","串联一周内反复出现的想法，仅在笔记有依据时建议下一步。","串聯一週內反覆出現的想法，僅在筆記有依據時建議下一步。","一週を通じて繰り返し現れる考えをつなぎ、ノートが裏付ける場合のみ次の一歩を提案してください。"]
+    case .agentWhenToRun: return ["When to run","运行时机","執行時機","実行タイミング"]
+    case .agentOnSelectedWeekdays: return ["On selected weekdays","在选定的工作日","在選定的工作日","選択した平日に"]
+    case .agentOnceOrRepeating: return ["Once or repeating from a date","从某日期起一次或重复","從某日期起一次或重複","指定日から一度または繰り返し"]
+    case .agentDayOfMonth: return ["Day of month","每月几号","每月幾號","毎月の日"]
+    case .agentDayOfWeek: return ["Day of week","星期几","星期幾","曜日"]
+    case .agentWeekdays: return ["Weekdays","工作日","工作日","平日"]
+    case .agentTimezone: return ["Time zone","时区","時區","タイムゾーン"]
+    case .agentHour: return ["Hour","小时","小時","時"]
+    case .agentMinute: return ["Minute","分钟","分鐘","分"]
+    case .agentMonday: return ["Monday","星期一","星期一","月曜日"]
+    case .agentTuesday: return ["Tuesday","星期二","星期二","火曜日"]
+    case .agentWednesday: return ["Wednesday","星期三","星期三","水曜日"]
+    case .agentThursday: return ["Thursday","星期四","星期四","木曜日"]
+    case .agentFriday: return ["Friday","星期五","星期五","金曜日"]
+    case .agentSaturday: return ["Saturday","星期六","星期六","土曜日"]
+    case .agentSunday: return ["Sunday","星期日","星期日","日曜日"]
+    case .agentMonthlyScope: return ["Update “{page}” in place. Enabling shares this Space and new Web and Mac text notes with the AI provider. Months without a matching day use the last day. No new notes means no update.","原地更新“{page}”。启用后会将此空间以及 Web 和 Mac 上的新文本笔记分享给 AI 服务商。当月没有对应日期时使用最后一天。没有新笔记就不更新。","原地更新「{page}」。啟用後會將此空間以及 Web 和 Mac 上的新文字筆記分享給 AI 服務商。當月沒有對應日期時使用最後一天。沒有新筆記就不更新。","「{page}」をその場で更新します。有効にすると、このスペースと Web・Mac の新しいテキストノートが AI 事業者に送信されます。該当する日がない月は最終日を使用します。新しいノートがなければ更新しません。"]
+    case .agentTaskWatchChecks: return ["Checks each new text note unless you already requested a reply.","检查每条新文本笔记，除非你已经请求了回复。","檢查每則新文字筆記，除非你已經要求回覆。","返信を依頼済みでない場合、新しいテキストノートを確認します。"]
+    case .agentTaskWatchReviews: return ["Reviews new text notes since the previous check.","回顾上次检查以来的新文本笔记。","回顧上次檢查以來的新文字筆記。","前回の確認以降の新しいテキストノートを見直します。"]
+    case .agentTaskSharesNotes: return ["Enabling shares new Mac and Web text notes with the AI provider. Imports and attachments stay out. Only useful findings appear in Chat.","启用后会将 Mac 和 Web 上的新文本笔记分享给 AI 服务商。导入内容和附件不会包含在内。只有有用的发现会出现在对话中。","啟用後會將 Mac 和 Web 上的新文字筆記分享給 AI 服務商。匯入內容與附件不會包含在內。只有有用的發現會出現在對話中。","有効にすると Mac と Web の新しいテキストノートが AI 事業者に送信されます。インポートと添付ファイルは含まれません。役立つ発見だけがチャットに表示されます。"]
+    case .agentEditTask: return ["Edit task","编辑任务","編輯任務","タスクを編集"]
+    case .agentNewPausedTask: return ["New paused task","新建暂停的任务","新增暫停的任務","一時停止の新規タスク"]
+    case .agentTaskTitle: return ["Task title","任务标题","任務標題","タスク名"]
+    case .agentTaskPrompt: return ["Task prompt","任务提示词","任務提示詞","タスクのプロンプト"]
+    case .agentEnableTask: return ["Enable task","启用任务","啟用任務","タスクを有効化"]
+    case .agentEnableScheduledTask: return ["Enable scheduled task","启用定时任务","啟用排程任務","スケジュールタスクを有効化"]
+    case .agentNewTasksPaused: return ["New tasks are saved paused. Review the task before enabling it.","新任务保存时处于暂停状态，请先检查再启用。","新任務儲存時處於暫停狀態，請先檢查再啟用。","新しいタスクは一時停止として保存されます。有効にする前にタスクを確認してください。"]
+    case .agentTaskChangedElsewhere: return ["Task changed on another device","任务已在另一台设备上更改","任務已在另一部裝置上變更","タスクが別の端末で変更されました"]
+    case .agentLatestTaskVersion: return ["Latest version · {title} · {version}","最新版本 · {title} · {version}","最新版本 · {title} · {version}","最新バージョン · {title} · {version}"]
+    case .agentUseLatestTask: return ["Use latest task","使用最新任务","使用最新任務","最新のタスクを使う"]
+    case .agentKeepMyTaskDraft: return ["Keep my task draft","保留我的任务草稿","保留我的任務草稿","タスクの下書きを残す"]
+    case .agentSaveTask: return ["Save task","保存任务","儲存任務","タスクを保存"]
+    case .agentCloseTaskEditor: return ["Close task editor","关闭任务编辑器","關閉任務編輯器","タスクエディターを閉じる"]
+    case .agentSelectedVersions: return ["Selected note versions","选定的笔记版本","選定的筆記版本","選択したノートのバージョン"]
+    case .agentSourceModeWatch: return ["On schedule, only if selected notes changed","按计划运行，仅在所选笔记有变化时执行","按排程執行，僅在所選筆記有變更時執行","スケジュールどおり、選択したノートが変わった場合のみ"]
+    case .agentSourceModeExact: return ["On schedule with these exact versions","按计划使用这些确切版本运行","按排程使用這些確切版本執行","スケジュールどおりこの正確なバージョンで実行"]
+    case .agentMonthlyOnDay: return ["Monthly on day {day}","每月 {day} 日","每月 {day} 日","毎月 {day} 日"]
+    case .agentOnHold: return ["On hold","已暂停","已暫停","保留中"]
+    case .agentNextRun: return ["Next {date}","下次 {date}","下次 {date}","次回 {date}"]
+    case .agentPausedCount: return ["{count} paused","{count} 个已暂停","{count} 個已暫停","{count} 件一時停止"]
+    case .agentViewTasks: return ["View tasks","查看任务","查看任務","タスクを表示"]
+    case .agentScheduledTasks: return ["Scheduled tasks","定时任务","排程任務","スケジュールタスク"]
+    case .agentScheduledTaskOne: return ["{count} scheduled task","{count} 个定时任务","{count} 個排程任務","スケジュールタスク {count} 件"]
+    case .agentScheduledTaskMany: return ["{count} scheduled tasks","{count} 个定时任务","{count} 個排程任務","スケジュールタスク {count} 件"]
+    case .agentEnded: return ["Ended","已结束","已結束","終了"]
+    case .agentEnabled: return ["Enabled","已启用","已啟用","有効"]
+    case .agentOnSave: return ["On save","保存时","儲存時","保存時"]
+    case .agentNoUpdateNeeded: return ["No update needed","无需更新","無需更新","更新不要"]
+    case .agentSentToChat: return ["Sent to Chat","已发送到对话","已傳送到對話","チャットに送信済み"]
+    case .agentLastRun: return ["Last run · {date} · {outcome}","上次运行 · {date} · {outcome}","上次執行 · {date} · {outcome}","最終実行 · {date} · {outcome}"]
+    case .agentMainChatNoTools: return ["Main chat · No tool access","主对话 · 无工具权限","主對話 · 無工具權限","メインチャット · ツールアクセスなし"]
+    case .agentReviewStartDate: return ["Review the start date before enabling","启用前请检查开始日期","啟用前請檢查開始日期","有効にする前に開始日を確認してください"]
+    case .agentScheduledFor: return ["Scheduled for {date}","计划于 {date}","排定於 {date}","{date} に予定"]
+    case .agentScheduleRule: return ["Schedule rule","计划规则","排程規則","スケジュール規則"]
+    case .agentRunNow: return ["Run now","立即运行","立即執行","今すぐ実行"]
+    case .agentRunHistory: return ["Run history","运行记录","執行記錄","実行履歴"]
+    case .agentPauseTask: return ["Pause task","暂停任务","暫停任務","タスクを一時停止"]
+    case .agentRemoveTask: return ["Remove task","移除任务","移除任務","タスクを削除"]
+    case .agentTasksUnavailable: return ["Scheduled tasks are unavailable for this Agent.","此 Agent 无法使用定时任务。","此 Agent 無法使用排程任務。","この Agent ではスケジュールタスクを利用できません。"]
+    case .agentLoadTasksFailed: return ["Could not load scheduled tasks.","无法加载定时任务。","無法載入排程任務。","スケジュールタスクを読み込めませんでした。"]
+    case .agentRetryTasks: return ["Retry tasks","重试任务","重試任務","タスクを再試行"]
+    case .agentLoadingTasks: return ["Loading scheduled tasks…","正在加载定时任务…","正在載入排程任務…","スケジュールタスクを読み込み中…"]
+    case .agentNewTask: return ["New task","新建任务","新增任務","新しいタスク"]
+    case .agentLastSavedList: return ["Showing the last saved list. Retry to see changes.","当前显示上次保存的列表，重试可查看变化。","目前顯示上次儲存的清單，重試可查看變化。","最後に保存した一覧を表示しています。再試行して変更を確認してください。"]
+    case .agentProactiveOffHold: return ["Proactive Mode is off. Automatic runs are on hold.","主动模式已关闭，自动运行已暂停。","主動模式已關閉，自動執行已暫停。","プロアクティブモードがオフです。自動実行は保留中です。"]
+    case .agentNextRunsLocal: return ["Next runs are shown in your local time. Chat schedules need your review before they run.","下次运行时间按本地时间显示。对话中的计划需要你确认后才会运行。","下次執行時間依本機時間顯示。對話中的排程需要你確認後才會執行。","次回の実行は現地時刻で表示されます。チャットのスケジュールは実行前に確認が必要です。"]
+    case .agentRuntimeUnavailablePaused: return ["Runtime unavailable. You can still save a paused task.","运行环境不可用，仍可保存暂停的任务。","執行環境無法使用，仍可儲存暫停的任務。","ランタイムを利用できません。一時停止のタスクは保存できます。"]
+    case .agentAskInMain: return ["Ask Tormie in Main to schedule a task, then review and enable it here.","请在主对话中让 Tormie 安排任务，然后在这里检查并启用。","請在主對話中讓 Tormie 安排任務，然後在這裡檢查並啟用。","メインの Tormie にタスクの予定を依頼し、ここで確認して有効にしてください。"]
+    case .agentNoScheduledTasks: return ["No scheduled tasks yet.","还没有定时任务。","還沒有排程任務。","スケジュールタスクはまだありません。"]
+    case .agentRunHistoryTitle: return ["Run history · {title}","运行记录 · {title}","執行記錄 · {title}","実行履歴 · {title}"]
+    case .agentNoRunsYet: return ["No runs yet.","还没有运行记录。","還沒有執行記錄。","実行履歴はまだありません。"]
+    case .agentNothingSent: return ["No update needed. Nothing was sent to Chat.","无需更新，没有向对话发送内容。","無需更新，沒有向對話傳送內容。","更新不要。チャットには何も送信されていません。"]
+    case .agentCancelActiveRun: return ["Cancel active run","取消正在进行的运行","取消正在進行的執行","実行中のタスクをキャンセル"]
+    case .agentDiscardTaskDraftEdit: return ["Discard the current task draft and edit this task?","放弃当前任务草稿并编辑此任务？","放棄目前任務草稿並編輯此任務？","現在のタスクの下書きを破棄してこのタスクを編集しますか？"]
+    case .agentDiscardDraft: return ["Discard draft","放弃草稿","放棄草稿","下書きを破棄"]
+    case .agentChooseWeekday: return ["Choose at least one weekday.","请至少选择一个工作日。","請至少選擇一個工作日。","曜日を 1 つ以上選択してください。"]
+    case .agentTaskDraftDiscarded: return ["Task draft discarded.","已放弃任务草稿。","已放棄任務草稿。","タスクの下書きを破棄しました。"]
+    case .agentTaskEditorClosed: return ["Task editor closed.","已关闭任务编辑器。","已關閉任務編輯器。","タスクエディターを閉じました。"]
+    case .agentDiscardTaskDraft: return ["Discard this task draft?","放弃这份任务草稿？","放棄這份任務草稿？","このタスクの下書きを破棄しますか？"]
+    case .agentTaskRemoved: return ["Task removed.","任务已移除。","任務已移除。","タスクを削除しました。"]
+    case .agentRemoveTaskConfirm: return ["Remove “{title}” and stop future runs?","移除“{title}”并停止之后的运行？","移除「{title}」並停止之後的執行？","「{title}」を削除して今後の実行を停止しますか？"]
+    case .agentRuntimeUnavailable: return ["Runtime unavailable.","运行环境不可用。","執行環境無法使用。","ランタイムを利用できません。"]
+    case .agentRunRequested: return ["Run requested.","已请求运行。","已要求執行。","実行をリクエストしました。"]
+    case .agentTaskSaved: return ["Task saved.","任务已保存。","任務已儲存。","タスクを保存しました。"]
+    case .agentReconnectTrigger: return ["Reconnect to a service that supports this trigger.","请重新连接支持此触发方式的服务。","請重新連接支援此觸發方式的服務。","このトリガーに対応するサービスに再接続してください。"]
+    case .agentSaveTaskPaused: return ["Runtime unavailable. Save this task paused.","运行环境不可用，请将任务保存为暂停状态。","執行環境無法使用，請將任務儲存為暫停狀態。","ランタイムを利用できません。一時停止として保存してください。"]
+    case .agentTaskUnavailable: return ["This task is no longer available.","此任务已不可用。","此任務已無法使用。","このタスクは利用できなくなりました。"]
+    case .agentFinishTaskDraftFirst: return ["Finish the existing task draft before starting a new note watch.","请先完成现有的任务草稿，再开始新的笔记关注。","請先完成目前的任務草稿，再開始新的筆記追蹤。","新しいノート監視を始める前に、既存のタスクの下書きを終えてください。"]
+    case .agentGroupsNeedsReview: return ["Needs review","待确认","待確認","要確認"]
+    case .agentGroupsUpcoming: return ["Upcoming","即将运行","即將執行","予定"]
+    case .agentGroupsOnNewNotes: return ["On new notes","新笔记触发","新筆記觸發","新規ノート時"]
+    case .agentGroupsPaused: return ["Paused","已暂停","已暫停","一時停止"]
+    case .agentGroupsEnded: return ["Ended","已结束","已結束","終了"]
+    case .agentScheduleStarts: return ["Starts","开始","開始","開始"]
+    case .agentScheduleRepeat: return ["Repeat","重复","重複","繰り返し"]
+    case .agentScheduleNote: return ["Results go to Main. Each run only receives its saved instructions and Agent context. Chat tools are unavailable.","结果会发送到主对话。每次运行只接收保存的指令和 Agent 上下文，无法使用对话工具。","結果會傳送到主對話。每次執行只接收儲存的指令和 Agent 內容，無法使用對話工具。","結果はメインに送られます。各実行は保存された指示と Agent のコンテキストのみを受け取り、チャットツールは使えません。"]
+    case .agentScheduleKeepRule: return ["{rule} (keep rule)","{rule}（保留规则）","{rule}（保留規則）","{rule}（ルールを維持）"]
+    case .agentToday: return ["Today","今天","今天","今日"]
+    case .agentTomorrow: return ["Tomorrow","明天","明天","明日"]
+    case .agentEveryMinute: return ["Every minute","每分钟","每分鐘","毎分"]
+    case .agentHourly: return ["Hourly","每小时","每小時","毎時"]
+    case .agentDaily: return ["Daily","每天","每天","毎日"]
+    case .agentWeekly: return ["Weekly","每周","每週","毎週"]
+    case .agentMonthly: return ["Monthly","每月","每月","毎月"]
+    case .agentYearly: return ["Yearly","每年","每年","毎年"]
+    case .agentOnce: return ["Once","一次","一次","一度"]
+    case .agentCustomSchedule: return ["Custom schedule","自定义计划","自訂排程","カスタムスケジュール"]
+    case .agentEveryInterval: return ["Every {count} {unit}s","每 {count} {unit}","每 {count} {unit}","{count} {unit}ごと"]
+    case .agentLoadingNotePermissions: return ["Loading note permissions…","正在加载笔记权限…","正在載入筆記權限…","ノート権限を読み込み中…"]
+    case .agentNotesAndCalculations: return ["Notes and calculations","笔记与计算","筆記與計算","ノートと計算"]
+    case .agentNotePermissionsHint: return ["These permissions apply to this Agent. Referencing a note does not enable tools.","这些权限适用于此 Agent。引用笔记不会启用工具。","這些權限適用於此 Agent。引用筆記不會啟用工具。","これらの権限はこの Agent に適用されます。ノートを参照してもツールは有効になりません。"]
+    case .agentEnableNoteTools: return ["Enable note tools","启用笔记工具","啟用筆記工具","ノートツールを有効にする"]
+    case .agentNoteAccess: return ["Note access","笔记访问范围","筆記存取範圍","ノートへのアクセス"]
+    case .agentSourcesSelectedEachTurn: return ["Sources selected for each turn","每轮选定的来源","每輪選定的來源","各ターンで選択したソース"]
+    case .agentAllMyNotes: return ["All my notes","我的全部笔记","我的全部筆記","すべてのノート"]
+    case .agentAllMyNotesHint: return ["All my notes permits account-wide retrieval. Original notes stay unchanged.","选择全部笔记允许在整个账号内检索，原始笔记保持不变。","選擇全部筆記允許在整個帳號內檢索，原始筆記保持不變。","すべてのノートを選ぶとアカウント全体から検索できます。元のノートは変更されません。"]
+    case .agentAllowReviewedProposals: return ["Allow reviewed collection proposals","允许已审核的合集建议","允許已審核的合集建議","確認済みのコレクション提案を許可"]
+    case .agentPolicyConflict: return ["Note permissions changed elsewhere. Your choices are kept for review.","笔记权限已在别处更改，你的选择已保留供检查。","筆記權限已在別處變更，你的選擇已保留供檢查。","ノート権限が別の場所で変更されました。選択内容は確認用に保持されています。"]
+    case .agentLoadSavedPermissions: return ["Load saved permissions","加载已保存的权限","載入已儲存的權限","保存済みの権限を読み込む"]
+    case .agentSaveNotePermissions: return ["Save note permissions","保存笔记权限","儲存筆記權限","ノート権限を保存"]
+    case .agentNotePermissionsUnavailable: return ["Note permissions are unavailable on this service.","此服务不提供笔记权限设置。","此服務不提供筆記權限設定。","このサービスではノート権限を利用できません。"]
+    case .agentNotePermissionsSaved: return ["Note permissions saved.","笔记权限已保存。","筆記權限已儲存。","ノート権限を保存しました。"]
+    case .agentSharedConnections: return ["Shared account connections","共享账号连接","共用帳號連線","共有アカウント接続"]
+    case .agentConnectionsHint: return ["Connect discovers remote tools. It does not run a tool or read originals. Local Pi connections remain separate.","连接只会发现远端工具，不会运行工具或读取原始文件。本地 Pi 连接仍单独管理。","連線只會探索遠端工具，不會執行工具或讀取原始檔案。本機 Pi 連線仍單獨管理。","接続はリモートツールを検出するだけで、ツールの実行や元データの読み取りは行いません。ローカルの Pi 接続は別のままです。"]
+    case .agentRefreshConnections: return ["Refresh connections","刷新连接","重新整理連線","接続を更新"]
+    case .agentAccessToken: return ["Access token","访问令牌","存取權杖","アクセストークン"]
+    case .agentConnectNamed: return ["Connect {name}","连接 {name}","連線 {name}","{name} に接続"]
+    case .agentDisabledInChat: return ["Disabled in Chat","已在对话中停用","已在對話中停用","チャットで無効"]
+    case .agentRemoteService: return ["Remote service","远端服务","遠端服務","リモートサービス"]
+    case .agentReconnect: return ["Reconnect","重新连接","重新連線","再接続"]
+    case .agentDisconnect: return ["Disconnect","断开连接","中斷連線","切断"]
+    case .agentToolPermissions: return ["Tool permissions","工具权限","工具權限","ツール権限"]
+    case .agentEnableInChat: return ["Enable in Chat","在对话中启用","在對話中啟用","チャットで有効にする"]
+    case .agentSelectedToolsHint: return ["Selected tools may send arguments to this service and change external data without asking again in interactive Chat.","所选工具可在交互对话中向此服务发送参数并更改外部数据，不再二次询问。","所選工具可在互動對話中向此服務傳送參數並變更外部資料，不再二次詢問。","選択したツールは対話チャット内で再度確認せずにこのサービスへ引数を送り、外部データを変更できます。"]
+    case .agentAllowTool: return ["Allow {name} without asking","允许 {name} 无需询问","允許 {name} 無需詢問","{name} を確認なしで許可"]
+    case .agentSavePermissions: return ["Save permissions","保存权限","儲存權限","権限を保存"]
+    case .agentAddRemoteMcp: return ["Add a remote MCP service","添加远端 MCP 服务","新增遠端 MCP 服務","リモート MCP サービスを追加"]
+    case .agentServiceName: return ["Service name","服务名称","服務名稱","サービス名"]
+    case .agentRemoteEndpoint: return ["Remote HTTPS endpoint","远端 HTTPS 地址","遠端 HTTPS 位址","リモート HTTPS エンドポイント"]
+    case .agentAuthorization: return ["Authorization","授权方式","授權方式","認証"]
+    case .agentNoCredentials: return ["No credentials","无需凭据","無需憑證","認証情報なし"]
+    case .agentAuthorizeInBrowser: return ["Authorize in browser","在浏览器中授权","在瀏覽器中授權","ブラウザーで認可"]
+    case .agentServiceAccessToken: return ["Service access token","服务访问令牌","服務存取權杖","サービスのアクセストークン"]
+    case .agentConnectService: return ["Connect service","连接服务","連線服務","サービスに接続"]
+    case .agentContinueAuthorization: return ["Continue authorization","继续授权","繼續授權","認可を続ける"]
+    case .agentAuthLinkRejected: return ["The authorization link was not accepted. Reconnect the service.","授权链接未被接受，请重新连接此服务。","授權連結未被接受，請重新連線此服務。","認可リンクが受け付けられませんでした。サービスに再接続してください。"]
+    case .agentChangeNotSaved: return ["The change could not be saved.","未能保存此次更改。","未能儲存此次變更。","変更を保存できませんでした。"]
+    case .agentDiscardEditsConfirm: return ["Discard all unsaved personalization edits for this Agent?","放弃此 Agent 所有未保存的个性化修改？","放棄此 Agent 所有未儲存的個人化修改？","この Agent の未保存のパーソナライズ編集をすべて破棄しますか？"]
+    case .agentEditsDiscarded: return ["Edits discarded.","已放弃修改。","已放棄修改。","編集を破棄しました。"]
+    case .agentItemLimit: return ["This space has reached its item limit.","此空间已达到条目上限。","此空間已達到項目上限。","このスペースは項目数の上限に達しました。"]
+    case .agentInspectLayerVersion: return ["Inspect {layer} version {version}","查看{layer}版本 {version}","查看{layer}版本 {version}","{layer} バージョン {version} を確認"]
+    case .agentLayerTranscript: return ["transcript","转写","轉寫","文字起こし"]
+    case .agentLayerOriginal: return ["original","原始","原始","元データ"]
+    case .agentMemoryEvidence: return ["Memory evidence","记忆依据","記憶依據","メモリの根拠"]
+    case .agentEnterOriginalRecord: return ["Enter an original record ID and exact version.","请输入原始记录 ID 和确切版本。","請輸入原始記錄 ID 與確切版本。","元の記録 ID と正確なバージョンを入力してください。"]
+    case .agentSourceSelectionChanged: return ["Memory or source selection changed. Link the exact original again.","记忆或来源选择已变化，请重新关联确切原始版本。","記憶或來源選擇已變更，請重新關聯確切原始版本。","メモリまたはソースの選択が変わりました。正確な元データを再度リンクしてください。"]
+    case .agentExcerptUnavailable: return ["That excerpt or original version is unavailable.","该摘录或原始版本不可用。","該摘錄或原始版本無法使用。","その抜粋または元のバージョンは利用できません。"]
+    case .agentHttpsLinksOnly: return ["Use HTTPS links without credentials or access tokens.","请使用不含凭据或访问令牌的 HTTPS 链接。","請使用不含憑證或存取權杖的 HTTPS 連結。","認証情報やアクセストークンを含まない HTTPS リンクを使用してください。"]
+    case .agentHttpsEndpointOnly: return ["Enter an HTTPS endpoint without credentials or access tokens.","请输入不含凭据或访问令牌的 HTTPS 地址。","請輸入不含憑證或存取權杖的 HTTPS 位址。","認証情報やアクセストークンを含まない HTTPS エンドポイントを入力してください。"]
+    case .agentSpaceSaved: return ["Space saved.","空间已保存。","空間已儲存。","スペースを保存しました。"]
+    case .agentSavedNewerDraft: return ["Saved. Newer edits are still in your draft.","已保存。较新的修改仍保留在你的草稿中。","已儲存。較新的修改仍保留在你的草稿中。","保存しました。新しい編集は下書きに残っています。"]
+    case .agentSpaceHistory: return ["Space history","空间历史","空間歷史","スペースの履歴"]
+    case .agentCurrentSavedVersion: return ["Current saved version {version}. Earlier versions are read-only.","当前保存的版本 {version}，早期版本只读。","目前儲存的版本 {version}，早期版本唯讀。","現在の保存バージョン {version}。以前のバージョンは読み取り専用です。"]
+    case .agentSpaceVersion: return ["Space version","空间版本","空間版本","スペースのバージョン"]
+    case .agentInspectSpaceVersion: return ["Inspect space version","查看空间版本","查看空間版本","スペースのバージョンを確認"]
+    case .agentPersonality: return ["Personality","性格","性格","性格"]
+    case .agentFullVersionData: return ["Full version data","完整版本数据","完整版本資料","バージョンの全データ"]
+    case .agentLoadingSpace: return ["Loading Agent space…","正在加载 Agent 空间…","正在載入 Agent 空間…","Agent スペースを読み込み中…"]
+    case .agentMacActivity: return ["Mac activity","Mac 上的活动","Mac 上的活動","Mac のアクティビティ"]
+    case .agentNoPendingChange: return ["No pending settings change.","没有待处理的设置更改。","沒有待處理的設定變更。","保留中の設定変更はありません。"]
+    case .agentConfirmedVersion: return ["Confirmed version {version}","已确认版本 {version}","已確認版本 {version}","確認済みバージョン {version}"]
+    case .agentReachableError: return ["Agent space could not be reached. Local edits stay here. {message}","无法连接 Agent 空间，本地修改保留在这里。{message}","無法連線 Agent 空間，本機修改保留在這裡。{message}","Agent スペースに接続できません。ローカルの編集はここに残ります。{message}"]
+    case .agentSignInOpen: return ["Sign in to open Agent space.","请先登录再打开 Agent 空间。","請先登入再開啟 Agent 空間。","Agent スペースを開くにはサインインしてください。"]
+    case .agentDraftReadFailed: return ["The saved draft could not be read. Reopen Agent space to try again.","无法读取已保存的草稿，请重新打开 Agent 空间再试。","無法讀取已儲存的草稿，請重新開啟 Agent 空間再試。","保存済みの下書きを読み込めませんでした。Agent スペースを開き直して再試行してください。"]
+    case .agentLocalDraftFailed: return ["The local draft could not be opened.","无法打开本地草稿。","無法開啟本機草稿。","ローカルの下書きを開けませんでした。"]
+    case .agentRetryRoster: return ["Retry Agent list","重试加载 Agent 列表","重試載入 Agent 清單","Agent 一覧を再試行"]
+    case .agentInspectNamed: return ["Inspect {name} · {state}","查看 {name} · {state}","檢視 {name} · {state}","{name} · {state} を確認"]
+    case .agentMacAgents: return ["Mac Agents","Mac 上的 Agent","Mac 上的 Agent","Mac の Agent"]
+    case .agentProactiveConfirmFailed: return ["Could not confirm Proactive Mode.","无法确认主动模式。","無法確認主動模式。","プロアクティブモードを確認できませんでした。"]
+    case .agentUnitMinute: return ["Every {count} minutes","每 {count} 分钟","每 {count} 分鐘","{count} 分ごと"]
+    case .agentUnitHour: return ["Every {count} hours","每 {count} 小时","每 {count} 小時","{count} 時間ごと"]
+    case .agentUnitDay: return ["Every {count} days","每 {count} 天","每 {count} 天","{count} 日ごと"]
+    case .agentUnitWeek: return ["Every {count} weeks","每 {count} 周","每 {count} 週","{count} 週ごと"]
+    case .agentUnitMonth: return ["Every {count} months","每 {count} 个月","每 {count} 個月","{count} か月ごと"]
+    case .agentUnitYear: return ["Every {count} years","每 {count} 年","每 {count} 年","{count} 年ごと"]
+    case .agentOccurrences: return ["{count} occurrences","{count} 次","{count} 次","{count} 回"]
+    case .agentTimesPerDay: return ["{count} times per 24 hours","每 24 小时 {count} 次","每 24 小時 {count} 次","24 時間に {count} 回"]
+    case .agentWeekdayMon: return ["Mon","周一","週一","月"]
+    case .agentWeekdayTue: return ["Tue","周二","週二","火"]
+    case .agentWeekdayWed: return ["Wed","周三","週三","水"]
+    case .agentWeekdayThu: return ["Thu","周四","週四","木"]
+    case .agentWeekdayFri: return ["Fri","周五","週五","金"]
+    case .agentWeekdaySat: return ["Sat","周六","週六","土"]
+    case .agentWeekdaySun: return ["Sun","周日","週日","日"]
+    case .agentModel: return ["Model","模型","模型","モデル"]
+    case .agentNotReported: return ["Not reported","未报告","未回報","未報告"]
+    case .agentCheckModel: return ["Check model","检查模型","檢查模型","モデルを確認"]
+    case .agentCheckingModel: return ["Checking the chat model…","正在检查对话模型…","正在檢查對話模型…","チャットモデルを確認しています…"]
+    case .agentThinkingDepth: return ["Thinking depth","思考深度","思考深度","思考の深さ"]
+    case .agentThinkingDepthHint: return ["More depth takes longer and uses more tokens","深度越高耗时越长，消耗的 token 也越多","深度越高耗時越長，消耗的 token 也越多","深くするほど時間がかかり、トークンも多く使います"]
+    case .agentChatModel: return ["Chat model","对话模型","對話模型","チャットモデル"]
+    case .agentChatModelHint: return ["Chat and note insights on all devices","所有设备上的对话与笔记洞察","所有裝置上的對話與筆記洞察","すべての端末のチャットとノートのインサイト"]
+    case .agentAiOff: return ["AI replies are off. Review AI access in Settings → Privacy.","AI 回复已关闭，请在设置 → 隐私中检查 AI 访问权限。","AI 回覆已關閉，請在設定 → 隱私中檢查 AI 存取權限。","AI 返信はオフです。設定 → プライバシーで AI アクセスを確認してください。"]
+    case .agentSwitchModelTitle: return ["Switch from {from} to {to} on all devices? This stops active replies. The new provider can receive previous messages and tool results.","要在所有设备上从 {from} 切换到 {to} 吗？这会停止当前的回复。新的服务商会收到之前的消息和工具结果。","要在所有裝置上從 {from} 切換到 {to} 嗎？這會停止目前的回覆。新的服務商會收到之前的訊息與工具結果。","すべての端末で {from} から {to} に切り替えますか？現在の返信は停止します。新しい事業者は以前のメッセージとツール結果を受け取ることがあります。"]
+    case .agentSwitching: return ["Switching…","正在切换…","正在切換…","切り替え中…"]
+    case .agentSwitchModel: return ["Switch model","切换模型","切換模型","モデルを切り替え"]
+    case .agentWebSearchOtherAI: return ["Web search and other AI","网页搜索及其他 AI","網頁搜尋及其他 AI","ウェブ検索とその他の AI"]
+    case .agentOtherAIFeatures: return ["Other AI features","其他 AI 功能","其他 AI 功能","その他の AI 機能"]
+    case .agentUnknownModel: return ["Unknown model","未知模型","未知模型","不明なモデル"]
+    case .agentUnknownThinkingDepth: return ["Unknown thinking depth","未知思考深度","未知思考深度","不明な思考の深さ"]
+    case .agentModelVerifyFailed: return ["Could not verify the chat model.","无法验证对话模型。","無法驗證對話模型。","チャットモデルを確認できませんでした。"]
+    case .agentSettingsChanged: return ["Settings changed","设置已更改","設定已更改","設定が変更されました"]
+    case .agentUnconfirmedSwitch: return ["Unconfirmed switch","未确认的切换","未確認的切換","未確認の切り替え"]
+    case .agentChatModelUpdated: return ["Chat model updated on all devices.","已更新所有设备上的对话模型。","已更新所有裝置上的對話模型。","すべての端末でチャットモデルを更新しました。"]
+    case .agentSwitchNotConfirmed: return ["Switch not confirmed. Check the current model again.","切换未确认，请重新检查当前模型。","切換未確認，請重新檢查目前模型。","切り替えが確認できませんでした。現在のモデルをもう一度確認してください。"]
+    case .agentUnconfirmedChange: return ["Unconfirmed change","未确认的更改","未確認的變更","未確認の変更"]
+    case .agentDepthUpdated: return ["Thinking depth updated on all devices.","已更新所有设备上的思考深度。","已更新所有裝置上的思考深度。","すべての端末で思考の深さを更新しました。"]
+    case .agentDepthNotUpdated: return ["Thinking depth was not updated. Check the current setting and try again.","思考深度未更新，请检查当前设置后重试。","思考深度未更新，請檢查目前設定後重試。","思考の深さは更新されませんでした。現在の設定を確認して再試行してください。"]
+    case .agentMdOperatingInstructions: return ["Operating instructions","操作指令","操作指令","操作指示"]
+    case .agentMdPersonalityTone: return ["Personality and tone","性格与语气","性格與語氣","性格と口調"]
+    case .agentMdAgentIdentity: return ["Agent identity","Agent 身份","Agent 身分","Agent のアイデンティティ"]
+    case .agentMdUserPreferences: return ["User preferences","用户偏好","使用者偏好","ユーザーの好み"]
+    case .agentMdLongTermMemory: return ["Long-term memory","长期记忆","長期記憶","長期記憶"]
+    case .agentMdRecurringTasks: return ["Recurring tasks","周期任务","週期任務","繰り返しタスク"]
+    case .agentMdFirstRunSetup: return ["First-run setup","首次设置","首次設定","初回セットアップ"]
+    case .agentMdInvalidArchive: return ["Choose a valid Tormie workspace archive.","请选择有效的 Tormie 工作区归档。","請選擇有效的 Tormie 工作區封存。","有効な Tormie ワークスペースアーカイブを選択してください。"]
+    case .agentMdImportLimit: return ["This workspace exceeds the import limit.","此工作区超出导入限制。","此工作區超出匯入限制。","このワークスペースはインポート上限を超えています。"]
+    case .agentMdOpenFailed: return ["Workspace data could not be opened.","无法打开工作区数据。","無法開啟工作區資料。","ワークスペースのデータを開けませんでした。"]
+    case .agentMdCouldNotLoad: return ["Could not load {name}","无法加载{name}","無法載入{name}","{name} を読み込めませんでした"]
+    case .agentMdHeartbeatTasks: return ["heartbeat tasks","周期任务","週期任務","ハートビートタスク"]
+    case .agentMdActionFailed: return ["The workspace action did not finish.","工作区操作未完成。","工作區操作未完成。","ワークスペースの操作が完了しませんでした。"]
+    case .agentMdCloseDraftFirst: return ["Save or close the current draft before opening another file.","请先保存或关闭当前草稿，再打开其他文件。","請先儲存或關閉目前草稿，再開啟其他檔案。","別のファイルを開く前に、現在の下書きを保存するか閉じてください。"]
+    case .agentMdProactiveMode: return ["Proactive Mode","主动模式","主動模式","プロアクティブモード"]
+    case .agentMdDeepReflection: return ["Deep Reflection","深度反思","深度反思","深いリフレクション"]
+    case .agentMdFileConflict: return ["File conflict","文件冲突","檔案衝突","ファイルの競合"]
+    case .agentMdSavedFileChanged: return ["The saved file changed","已保存的文件已更改","已儲存的檔案已更改","保存済みのファイルが変更されました"]
+    case .agentMdDraftBase: return ["Original draft base","草稿原始基线","草稿原始基準","下書きの元のベース"]
+    case .agentMdLatestSaved: return ["Latest saved text","最新保存的内容","最新儲存的內容","保存済みの最新テキスト"]
+    case .agentMdFileRemoved: return ["File removed.","文件已移除。","檔案已移除。","ファイルを削除しました。"]
+    case .agentMdKeepDraftLatest: return ["Keep draft against latest","保留草稿并使用最新基线","保留草稿並使用最新基準","下書きを残して最新を基準にする"]
+    case .agentMdUseLatestFile: return ["Use latest file","使用最新文件","使用最新檔案","最新のファイルを使う"]
+    case .agentMdSaveFile: return ["Save file","保存文件","儲存檔案","ファイルを保存"]
+    case .agentMdResetFile: return ["Reset file","重置文件","重設檔案","ファイルをリセット"]
+    case .agentMdRemoveFile: return ["Remove file","移除文件","移除檔案","ファイルを削除"]
+    case .agentMdResetHint: return ["Apply a new revision to this file.","为此文件应用新的修订版本。","為此檔案套用新的修訂版本。","このファイルに新しいリビジョンを適用します。"]
+    case .agentMdResetPath: return ["Reset {path}","重置 {path}","重設 {path}","{path} をリセット"]
+    case .agentMdRemovePath: return ["Remove {path}","移除 {path}","移除 {path}","{path} を削除"]
+    case .agentMdWorkspaceFiles: return ["Workspace files","工作区文件","工作區檔案","ワークスペースのファイル"]
+    case .agentMdFileName: return ["File name","文件名","檔案名稱","ファイル名"]
+    case .agentMdOpenEditor: return ["Open editor","打开编辑器","開啟編輯器","エディターを開く"]
+    case .agentMdCancel: return ["Cancel","取消","取消","キャンセル"]
+    case .agentMdNewFile: return ["New file","新建文件","新增檔案","新しいファイル"]
+    case .agentMdExternalProposals: return ["External proposals","外部提案","外部提案","外部の提案"]
+    case .agentMdProposals: return ["Proposals","提案","提案","提案"]
+    case .agentMdAccountOwner: return ["Account owner","账号所有者","帳號擁有者","アカウント所有者"]
+    case .agentMdAgentOrIntegration: return ["Agent or integration","Agent 或集成","Agent 或整合","Agent または統合"]
+    case .agentMdInspectSourceVersion: return ["Inspect source version {version}","查看来源版本 {version}","檢視來源版本 {version}","ソースバージョン {version} を確認"]
+    case .agentMdProposedRemoval: return ["Proposed removal","建议移除","建議移除","削除の提案"]
+    case .agentMdProposedMarkdown: return ["Proposed Markdown","建议的 Markdown","建議的 Markdown","提案された Markdown"]
+    case .agentMdApproveProposal: return ["Approve proposal","批准提案","核准提案","提案を承認"]
+    case .agentMdReject: return ["Reject","拒绝","拒絕","却下"]
+    case .agentMdRebaseProposal: return ["Rebase proposal","基于最新版本重做提案","以最新版本重做提案","提案をリベース"]
+    case .agentMdNoProposals: return ["No proposals.","暂无提案。","暫無提案。","提案はありません。"]
+    case .agentMdRevoked: return ["Revoked","已撤销","已撤銷","取り消し済み"]
+    case .agentMdInactive: return ["Inactive","未启用","未啟用","無効"]
+    case .agentMdExpires: return ["Expires {date}","到期 {date}","到期 {date}","{date} に期限切れ"]
+    case .agentMdNewCredential: return ["New external credential","新的外部凭据","新的外部憑證","新しい外部認証情報"]
+    case .agentMdCredentialOnce: return ["Copy this credential now. It is shown once.","请立即复制此凭据，它只显示一次。","請立即複製此憑證，它只顯示一次。","この認証情報を今すぐコピーしてください。表示は一度だけです。"]
+    case .agentMdExternalCredential: return ["External credential","外部凭据","外部憑證","外部認証情報"]
+    case .agentMdCopyCredential: return ["Copy credential","复制凭据","複製憑證","認証情報をコピー"]
+    case .agentMdHideCredential: return ["Hide credential","隐藏凭据","隱藏憑證","認証情報を隠す"]
+    case .agentMdAllowReads: return ["Allow reads","允许读取","允許讀取","読み取りを許可"]
+    case .agentMdAllowProposals: return ["Allow proposals","允许提案","允許提案","提案を許可"]
+    case .agentMdAllowSources: return ["Allow source-linked content","允许关联来源的内容","允許關聯來源的內容","ソースリンクされた内容を許可"]
+    case .agentMdFirstRunHeading: return ["First-run setup","首次设置","首次設定","初回セットアップ"]
+    case .agentMdFirstRunHint: return ["Review the instructions in BOOTSTRAP.md, then complete setup or keep the defaults.","查看 BOOTSTRAP.md 中的说明，然后完成设置或保留默认值。","查看 BOOTSTRAP.md 中的說明，然後完成設定或保留預設值。","BOOTSTRAP.md の手順を確認し、セットアップを完了するか既定値のままにしてください。"]
+    case .agentMdCompleteSetup: return ["Complete setup","完成设置","完成設定","セットアップを完了"]
+    case .agentMdUseDefaults: return ["Use defaults","使用默认值","使用預設值","既定値を使う"]
+    case .agentMdAutoJournal: return ["Automatically append to the daily journal","自动追加到每日日志","自動附加到每日日誌","毎日のジャーナルに自動で追記"]
+    case .agentMdAllowOffline: return ["Allow Mac chat without workspace context when offline","离线时允许 Mac 对话在没有工作区上下文的情况下继续","離線時允許 Mac 對話在沒有工作區內容的情況下繼續","オフライン時、ワークスペースの内容なしで Mac チャットを許可"]
+    case .agentMdTaskDefinitions: return ["No task definitions in HEARTBEAT.md.","HEARTBEAT.md 中没有任务定义。","HEARTBEAT.md 中沒有任務定義。","HEARTBEAT.md にタスク定義はありません。"]
+    case .agentMdEnableReviewedTask: return ["Enable reviewed task","启用已审核的任务","啟用已審核的任務","確認済みのタスクを有効にする"]
+    case .agentMdExportZip: return ["Export workspace ZIP","导出工作区 ZIP","匯出工作區 ZIP","ワークスペース ZIP を書き出す"]
+    case .agentMdImportPreview: return ["Import preview","导入预览","匯入預覽","インポートのプレビュー"]
+    case .agentMdReviewImport: return ["Review import","检查导入内容","檢查匯入內容","インポートを確認"]
+    case .agentMdOnlyListedChange: return ["Only the listed files will change.","只会更改列出的文件。","只會變更列出的檔案。","一覧のファイルだけが変更されます。"]
+    case .agentMdApplyImport: return ["Apply import","应用导入","套用匯入","インポートを適用"]
+    case .agentMdCancelImport: return ["Cancel import","取消导入","取消匯入","インポートをキャンセル"]
+    case .agentMdWorkspaceHeading: return ["Markdown workspace","Markdown 工作区","Markdown 工作區","Markdown ワークスペース"]
+    case .agentMdLoadingWorkspace: return ["Loading workspace…","正在加载工作区…","正在載入工作區…","ワークスペースを読み込み中…"]
+    case .agentMdEnrollHint: return ["Start from this Mac Agent’s last acknowledged instructions.","从此 Mac 上 Agent 最后一次确认的指令开始。","從此 Mac 上 Agent 最後一次確認的指令開始。","この Mac の Agent が最後に確認した指示から始めます。"]
+    case .agentMdEnrollMac: return ["Enroll Mac Agent","接入 Mac 上的 Agent","接入 Mac 上的 Agent","Mac Agent を登録"]
+    case .agentMdRetryWorkspace: return ["Retry workspace","重试加载工作区","重試載入工作區","ワークスペースを再試行"]
+    case .agentMdFileSaved: return ["File saved.","文件已保存。","檔案已儲存。","ファイルを保存しました。"]
+    case .agentMdWorkspaceChanged: return ["The workspace changed. Review the latest file before saving.","工作区已变化，保存前请检查最新文件。","工作區已變更，儲存前請檢查最新檔案。","ワークスペースが変わりました。保存前に最新のファイルを確認してください。"]
+    case .agentMdWorkspaceExported: return ["Workspace exported.","工作区已导出。","工作區已匯出。","ワークスペースを書き出しました。"]
+    case .agentMdMacEnrolled: return ["Mac Agent enrolled.","已接入 Mac 上的 Agent。","已接入 Mac 上的 Agent。","Mac Agent を登録しました。"]
+    case .agentMdSetupCompleted: return ["Setup completed.","设置已完成。","設定已完成。","セットアップが完了しました。"]
+    case .agentMdTaskPaused: return ["Task paused.","任务已暂停。","任務已暫停。","タスクを一時停止しました。"]
+    case .agentMdTaskEnabled: return ["Task enabled.","任务已启用。","任務已啟用。","タスクを有効にしました。"]
+    case .agentMdWorkspaceImported: return ["Workspace imported.","工作区已导入。","工作區已匯入。","ワークスペースをインポートしました。"]
+    case .agentMdAccessRevoked: return ["Access revoked.","访问权限已撤销。","存取權限已撤銷。","アクセスを取り消しました。"]
+    case .agentMdCredentialCopied: return ["Credential copied.","凭据已复制。","憑證已複製。","認証情報をコピーしました。"]
+    case .agentMdSettingsSaved: return ["Workspace settings saved.","工作区设置已保存。","工作區設定已儲存。","ワークスペースの設定を保存しました。"]
+    case .agentMdRevisionRestored: return ["Revision restored.","已恢复该修订版本。","已還原該修訂版本。","リビジョンを復元しました。"]
+    case .agentMdExternalAccessCreated: return ["External access created.","外部访问已创建。","外部存取已建立。","外部アクセスを作成しました。"]
+    case .agentMdCredentialGone: return ["The credential is no longer available. Revoke this access and create a new grant.","凭据已不可用，请撤销此访问权限并创建新的授权。","憑證已無法使用，請撤銷此存取權限並建立新的授權。","認証情報は利用できなくなりました。このアクセスを取り消して新しい許可を作成してください。"]
+    case .agentMdProposalApproved: return ["Proposal approved.","提案已批准。","提案已核准。","提案を承認しました。"]
+    case .agentMdProposalRejected: return ["Proposal rejected.","提案已拒绝。","提案已拒絕。","提案を却下しました。"]
+    case .agentMdProposalRebased: return ["Proposal rebased.","提案已重做基线。","提案已重做基準。","提案をリベースしました。"]
+    case .agentActivity: return ["Activity","活动","活動","アクティビティ"]
+    case .agentPoseIdle: return ["Idle","待机","待機","待機中"]
+    case .agentPoseWave: return ["Wave","挥手","揮手","手を振る"]
+    case .agentPoseRest: return ["Rest","休息","休息","休憩"]
+    case .agentPoseThinking: return ["Thinking","思考","思考","考え中"]
+    case .agentMdMarkdown: return ["Markdown","Markdown","Markdown","Markdown"]
+    case .agentMdInvalidFile: return ["The service returned an invalid workspace file.","服务返回了无效的工作空间文件。","服務傳回了無效的工作區檔案。","サービスが無効なワークスペースファイルを返しました。"]
+    case .agentMdCloseEditor: return ["Close editor","关闭编辑器","關閉編輯器","エディターを閉じる"]
+    case .agentMdWorkspaceChange: return ["Workspace change","工作空间改动","工作區變更","ワークスペースの変更"]
+    case .agentMdCurrentSavedText: return ["Current saved text","当前已保存文本","目前儲存的文字","現在保存されているテキスト"]
+    case .agentMdExternalAccess: return ["External access","外部访问","外部存取","外部アクセス"]
+    case .agentMdRead: return ["Read","读取","讀取","読み取り"]
+    case .agentMdPropose: return ["Propose","提议","提議","提案"]
+    case .agentMdRevokeAccess: return ["Revoke access","撤销访问","撤銷存取","アクセスを取り消す"]
+    case .agentMdIntegrationName: return ["Integration name","集成名称","整合名稱","連携名"]
+    case .agentMdCreateAccess: return ["Create access","创建访问权限","建立存取權限","アクセスを作成"]
+    case .agentMdSettingsSetup: return ["Settings & setup","设置与初始配置","設定與初始設定","設定とセットアップ"]
+    case .agentMdWorkspaceTimezone: return ["Workspace time zone","工作空间时区","工作區時區","ワークスペースのタイムゾーン"]
+    case .agentMdSaveSettings: return ["Save settings","保存设置","儲存設定","設定を保存"]
+    case .agentMdRestoreEarlier: return ["Restore earlier revision","恢复较早版本","還原較早版本","以前のリビジョンを復元"]
+    case .agentMdRestoreRevision: return ["Restore revision","恢复版本","還原版本","リビジョンを復元"]
+    case .agentMdHeartbeatTitle: return ["Heartbeat tasks","心跳任务","心跳任務","ハートビートタスク"]
+    case .agentMdRunWith: return ["Run with","运行于","執行於","実行先"]
+    case .agentMdImportExport: return ["Import & export","导入与导出","匯入與匯出","インポートとエクスポート"]
+    case .agentMdExportJson: return ["Export JSON archive","导出 JSON 归档","匯出 JSON 封存檔","JSON アーカイブをエクスポート"]
+    case .agentMdImportFolder: return ["Import workspace folder","导入工作空间文件夹","匯入工作區資料夾","ワークスペースフォルダーをインポート"]
+    case .agentMdImportFiles: return ["Import JSON archive or root Markdown files","导入 JSON 归档或根目录 Markdown 文件","匯入 JSON 封存檔或根目錄 Markdown 檔案","JSON アーカイブまたはルートの Markdown ファイルをインポート"]
+    case .agentMdIncomingText: return ["Incoming text","导入的文本","匯入的文字","取り込むテキスト"]
+    case .agentMdRevision: return ["Revision {revision}","修订版本 {revision}","修訂版本 {revision}","リビジョン {revision}"]
+    case .agentMdStatusPending: return ["Pending","待处理","待處理","保留中"]
+    case .agentMdStatusStale: return ["Stale","已过期","已過期","古い"]
+    case .agentMdStatusApproved: return ["Approved","已批准","已核准","承認済み"]
+    case .agentMdStatusRejected: return ["Rejected","已拒绝","已拒絕","却下"]
+    case .agentMdOpCreate: return ["Create","创建","建立","作成"]
+    case .agentMdOpReplace: return ["Replace","替换","取代","置換"]
+    case .agentMdOpDelete: return ["Delete","删除","刪除","削除"]
     }
   }
 }

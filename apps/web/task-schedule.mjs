@@ -1,5 +1,7 @@
 // Times in the list are local to this device. Editing always keeps wall time
 // in the rule's own zone, even when the owner travels.
+import {activeTranslator} from './interface-language.mjs';
+const tr=(key,args={})=>activeTranslator()(key,args);
 const repeats={MINUTELY:'minute',HOURLY:'hour',DAILY:'day',WEEKLY:'week',MONTHLY:'month',YEARLY:'year'};
 const names={MO:'Mon',TU:'Tue',WE:'Wed',TH:'Thu',FR:'Fri',SA:'Sat',SU:'Sun'};
 export function scheduleDate(iso,now=new Date()){
@@ -7,7 +9,7 @@ export function scheduleDate(iso,now=new Date()){
  const date=new Date(iso);
  if(!Number.isFinite(date.getTime()))return '';
  const tomorrow=new Date(now);tomorrow.setDate(now.getDate()+1);
- const day=date.toDateString()===now.toDateString()?'Today':date.toDateString()===tomorrow.toDateString()?'Tomorrow':
+ const day=date.toDateString()===now.toDateString()?tr('agent.today'):date.toDateString()===tomorrow.toDateString()?tr('agent.tomorrow'):
   date.toLocaleDateString(undefined,{month:'short',day:'numeric',...(date.getFullYear()===now.getFullYear()?{}:{year:'numeric'})});
  return day+' · '+date.toLocaleTimeString(undefined,{hour:'numeric',minute:'2-digit'});
 }
@@ -20,14 +22,15 @@ export function ruleParts(rrule){
   (!BYDAY||BYDAY.split(',').every(d=>names[d]));
  // Describe the cadence, never infer token usage or successful deliveries.
  const daily=basic&&!COUNT&&!BYDAY&&FREQ==='MINUTELY'?1440/Number(INTERVAL):0;
- const repeat=COUNT==='1'?'Once':!basic?'Custom schedule':[
-  INTERVAL==='1'?({MINUTELY:'Every minute',HOURLY:'Hourly',DAILY:'Daily',WEEKLY:'Weekly',MONTHLY:'Monthly',YEARLY:'Yearly'})[FREQ]:
-    'Every '+INTERVAL+' '+repeats[FREQ]+'s',
-  BYDAY&&BYDAY.split(',').map(day=>names[day]).join(', '),COUNT&&COUNT+' occurrences',
-  daily>24&&Number.isInteger(daily)&&daily+' times per 24 hours'
+ const once=COUNT==='1';
+ const repeat=once?tr('agent.once'):!basic?tr('agent.customSchedule'):[
+  INTERVAL==='1'?({MINUTELY:'agent.everyMinute',HOURLY:'agent.hourly',DAILY:'agent.daily',WEEKLY:'agent.weekly',MONTHLY:'agent.monthly',YEARLY:'agent.yearly'})[FREQ]:
+    tr('agent.unit'+repeats[FREQ][0].toUpperCase()+repeats[FREQ].slice(1),{count:INTERVAL}),
+  BYDAY&&BYDAY.split(',').map(day=>tr('agent.weekday'+names[day])).join(', '),COUNT&&tr('agent.occurrences',{count:COUNT}),
+  daily>24&&Number.isInteger(daily)&&tr('agent.timesPerDay',{count:daily})
  ].filter(Boolean).join(' · ');
  const zone=start.match(/TZID=([^:]+)/)?.[1]||'UTC';
- return {date,zone,repeat,rule};
+ return {date,zone,repeat,once,rule};
 }
 export function initialRule(zone,now=new Date()){
  const date=new Date(now.getTime()+3600000);
@@ -38,13 +41,13 @@ export function initialRule(zone,now=new Date()){
 }
 export function ruleEditor(task,field,esc){
  const {date,zone,rule,repeat}=ruleParts(task.rrule);
- const choices=[['RRULE:FREQ=DAILY;COUNT=1','Once'],['RRULE:FREQ=HOURLY','Hourly'],['RRULE:FREQ=DAILY','Daily'],['RRULE:FREQ=WEEKLY','Weekly'],['RRULE:FREQ=MONTHLY','Monthly']];
- if(!choices.some(([v])=>v===rule))choices.unshift([rule,repeat+' (keep rule)']);
- return '<p class="aw-note">Results go to Main. Each run only receives its saved instructions and Agent context. Chat tools are unavailable.</p>'+
-   field('Starts','rule_start',date,{type:'datetime-local',extra:'required step="1"'})+
-   '<div class="aw-grid">'+field('Time zone','rule_zone',zone,{extra:'required'})+
-   '<label>Repeat<select aria-label="Repeat" name="rule_repeat">'+choices.map(([value,label])=>'<option value="'+esc(value)+'" '+(rule===value?'selected':'')+'>'+esc(label)+'</option>').join('')+'</select></label></div>'+
-   '<details><summary>Schedule rule</summary><pre data-rule-preview>'+esc(task.rrule)+'</pre></details>';
+ const choices=[['RRULE:FREQ=DAILY;COUNT=1',tr('agent.once')],['RRULE:FREQ=HOURLY',tr('agent.hourly')],['RRULE:FREQ=DAILY',tr('agent.daily')],['RRULE:FREQ=WEEKLY',tr('agent.weekly')],['RRULE:FREQ=MONTHLY',tr('agent.monthly')]];
+ if(!choices.some(([v])=>v===rule))choices.unshift([rule,tr('agent.scheduleKeepRule',{rule:repeat})]);
+ return '<p class="aw-note">'+esc(tr('agent.scheduleNote'))+'</p>'+
+   field(tr('agent.scheduleStarts'),'rule_start',date,{type:'datetime-local',extra:'required step="1"'})+
+   '<div class="aw-grid">'+field(tr('agent.timezone'),'rule_zone',zone,{extra:'required'})+
+   '<label>'+esc(tr('agent.scheduleRepeat'))+'<select aria-label="'+esc(tr('agent.scheduleRepeat'))+'" name="rule_repeat">'+choices.map(([value,label])=>'<option value="'+esc(value)+'" '+(rule===value?'selected':'')+'>'+esc(label)+'</option>').join('')+'</select></label></div>'+
+   '<details><summary>'+esc(tr('agent.scheduleRule'))+'</summary><pre data-rule-preview>'+esc(task.rrule)+'</pre></details>';
 }
 export function readRule(fields){
  let date=fields.rule_start.value.replace(/[-:]/g,'');
