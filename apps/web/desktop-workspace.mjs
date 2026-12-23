@@ -333,7 +333,8 @@ export function createDesktopWorkspace(options) {
     if(owner!==expected){close();throw new Error('The account changed. Reopen your workspace.');}
     dialog.setAttribute('aria-busy','true');
     dialog.dataset.workspaceKind=next;
-    const writerTitle=next==='annotation'?(followUp?'Add a follow-up':'Annotation'):next==='capture'?'New note':'';
+    const writerT=presentation(identity).t;
+    const writerTitle=next==='annotation'?(followUp?writerT('chat.sourceFollow'):writerT('capture.annotation')):next==='capture'?writerT('notes.new'):'';
     dialog.setAttribute('aria-label',noteInfo?'Note details':dialog.hasAttribute('data-quick-reminder')?'Remind me':writerTitle||(next==='settings'?'Settings':related?'Related notes':side?(writing?'Main chat':asking?(detail.askNotes?.mode==='question'?'Ask Agent':'Ask AI'):'Note discussion'):'Tormie workspace'));
     const heading=dialog.querySelector('[data-workspace-title]');
     heading.textContent=noteInfo?'Note details':dialog.hasAttribute('data-quick-reminder')?'Remind me':writerTitle||(next==='settings'?'Settings':workspacePage?'Conversations':'Tormie');

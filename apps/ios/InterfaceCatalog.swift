@@ -2161,6 +2161,181 @@ enum InterfaceMessage: CaseIterable {
   case apiCannotReach
   case notesFollowUpDefault
   case notesSavedNotes
+  case captureCloseEditor
+  case captureFormatting
+  case captureBold
+  case captureHeading
+  case captureList
+  case captureTask
+  case captureQuote
+  case captureCode
+  case captureTable
+  case captureTag
+  case captureLiveFormatting
+  case captureShowSource
+  case captureShowLive
+  case captureAddLocation
+  case captureBrief
+  case captureSaveNote
+  case captureSavedAttachment
+  case captureFormattingLabel
+  case captureSaveFollowUp
+  case captureKeepOpen
+  case captureDraftUnconfirmed
+  case capturePendingOne
+  case capturePendingMany
+  case captureRetryPending
+  case captureOriginalSavedReview
+  case captureReviewSaved
+  case captureCancelBrief
+  case captureSignIn
+  case captureRetainedOtherSource
+  case captureRecoverFailed
+  case captureQuickNoteKept
+  case captureLocationAdded
+  case captureLocationFailed
+  case captureEmpty
+  case captureSaving
+  case captureDraftNotCleared
+  case captureNoteUnconfirmed
+  case captureOriginalUnconfirmed
+  case captureEditorName
+  case captureAnnotation
+  case captureActionFailed
+  case captureDraftKept
+  case captureDraftRecovered
+  case captureKeepingOriginal
+  case captureRecordingCancelled
+  case captureSignInRetain
+  case captureAccountChanged
+  case captureAccountReopen
+  case captureSignInSelect
+  case captureLimit
+  case captureEmptyFile
+  case captureSignInPaste
+  case captureReadingImage
+  case captureDraftInvalid
+  case captureAfterSend
+  case captureAfterSave
+  case captureCreatingTranscript
+  case captureUploading
+  case captureTranscriptInvalid
+  case captureTranscriptCreated
+  case captureUploaded
+  case captureRetrySame
+  case captureSavedAudio
+  case captureTranscriptionFailed
+  case captureRemoveBeforeRecord
+  case captureRequestingCameraMic
+  case captureRequestingMic
+  case captureUnavailable
+  case captureInterrupted
+  case captureNoBytes
+  case captureRecordingVoice
+  case captureRecordingVideo
+  case captureCameraMicDenied
+  case captureMicDenied
+  case captureStartingDictation
+  case captureConnecting
+  case captureTranscribeAfterSave
+  case captureEnableInPrivacy
+  case captureCantCheckPermission
+  case captureDeviceUnavailable
+  case captureLiveUnavailableStill
+  case captureLiveUnavailable
+  case captureListening
+  case captureSavingVoice
+  case captureStartingMic
+  case captureRetry
+  case captureRetryLive
+  case captureOnThisMac
+  case captureOnThisMacHint
+  case capturePaused
+  case captureRecording
+  case captureLiveOnMac
+  case captureLiveDoubao
+  case captureLiveAvailableMac
+  case captureResumeReady
+  case captureCancelledBeforeAccess
+  case captureNoWordsYet
+  case captureMicAccess
+  case captureCameraAccess
+  case captureEscapeStops
+  case captureStopDictation
+  case captureFinish
+  case captureCancel
+  case captureFinishSaves
+  case captureEscapeKeeps
+  case captureFinishSave
+  case captureFinishSaveTitle
+  case captureReleaseToKeep
+  case captureFinishRecording
+  case captureEscForDraft
+  case captureRecordingPaused
+  case captureRecordingRelease
+  case captureRecordingDot
+  case captureWaitingCameraMic
+  case captureWaitingMic
+  case captureDownloadOriginal
+  case captureExportFailed
+  case captureOriginalAudio
+  case captureOriginalVideo
+  case captureAudioOptions
+  case captureRemoveAudio
+  case captureTranscribeAgain
+  case captureUseText
+  case captureUseTextHint
+  case captureTranscriptionForSend
+  case captureTranscriptionForSave
+  case captureTranscribeAfterSending
+  case captureTranscribeAfterSaving
+  case captureOnMacUseText
+  case captureNoDeviceText
+  case capturePermissionUnconfirmed
+  case captureAudioOnly
+  case captureDerivedTranscript
+  case capturePreviewPrefix
+  case captureFullOnSend
+  case captureFullOnSave
+  case captureLivePreview
+  case captureChooseFiles
+  case captureChoosePhoto
+  case captureAttachFile
+  case captureAddFiles
+  case capturePhoto
+  case captureRecordAudio
+  case captureRecordVoice
+  case captureRecordVideo
+  case captureVoiceTitleAvailable
+  case captureVoiceTitle
+  case captureRecordAudioOnly
+  case captureNoTranscription
+  case captureLiveTextMac
+  case captureLiveTextMacTitle
+  case captureRecordWithLiveText
+  case capturePreviewOnMacDictation
+  case captureDictationNoAudioSent
+  case captureSendsToDoubaoPreview
+  case captureRecordWithLiveCaptions
+  case captureRecordVideoWithLiveCaptions
+  case captureSendsToDoubaoCaptions
+  case captureRecordingOptions
+  case captureCancelRecording
+  case captureResumeRecording
+  case capturePauseRecording
+  case captureEnableLiveText
+  case captureSendsMicAudio
+  case captureLiveTextPreviewPrefix
+  case captureCreateTranscript
+  case captureSaveBeforeTranscribe
+  case captureTranscriptionSends
+  case captureRemove
+  case captureRemoveName
+  case captureDerivedFileRetained
+  case captureUnsentFiles
+  case captureLiveCancelled
+  case captureLiveConnectionUnavailable
+  case captureLocation
 
   var values: [String] {
     switch self {
@@ -4325,6 +4500,181 @@ enum InterfaceMessage: CaseIterable {
     case .apiCannotReach: return ["Cannot reach Tormie. Your unsaved words are still in this open tab.","无法连接 Tormie，你未保存的文字仍在这个标签页中。","無法連線 Tormie，你未儲存的文字仍在這個分頁中。","Tormie に接続できません。未保存のテキストはこのタブに残っています。"]
     case .notesFollowUpDefault: return ["Follow-up","后续补充","後續補充","フォローアップ"]
     case .notesSavedNotes: return ["Saved notes","已保存的笔记","已儲存的筆記","保存済みのノート"]
+    case .captureCloseEditor: return ["Close note editor","关闭笔记编辑器","關閉筆記編輯器","ノートエディターを閉じる"]
+    case .captureFormatting: return ["Note formatting","笔记格式","筆記格式","ノートの書式"]
+    case .captureBold: return ["Bold","加粗","粗體","太字"]
+    case .captureHeading: return ["Heading","标题","標題","見出し"]
+    case .captureList: return ["List","列表","清單","リスト"]
+    case .captureTask: return ["Task","任务","任務","タスク"]
+    case .captureQuote: return ["Quote","引用","引用","引用"]
+    case .captureCode: return ["Code","代码","程式碼","コード"]
+    case .captureTable: return ["Table","表格","表格","表"]
+    case .captureTag: return ["Tag","标签","標籤","タグ"]
+    case .captureLiveFormatting: return ["Live formatting","实时格式","即時格式","ライブ書式"]
+    case .captureShowSource: return ["Show Markdown source","显示 Markdown 源文","顯示 Markdown 原始碼","Markdown ソースを表示"]
+    case .captureShowLive: return ["Show live formatting","显示实时格式","顯示即時格式","ライブ書式を表示"]
+    case .captureAddLocation: return ["Add current location","添加当前位置","加入目前位置","現在地を追加"]
+    case .captureBrief: return ["Brief response to typed text","对输入的文本请求简短回复","對輸入的文字要求簡短回覆","入力したテキストに簡単な返信を依頼"]
+    case .captureSaveNote: return ["Save note","保存笔记","儲存筆記","ノートを保存"]
+    case .captureSavedAttachment: return ["Saved attachment","已保存的附件","已儲存的附件","保存済みの添付ファイル"]
+    case .captureFormattingLabel: return ["Formatting","格式","格式","書式"]
+    case .captureSaveFollowUp: return ["Save follow-up","保存补充","儲存補充","追記を保存"]
+    case .captureKeepOpen: return ["This draft could not be kept. Keep the editor open.","未能保留这份草稿，请保持编辑器打开。","未能保留這份草稿，請保持編輯器開啟。","下書きを保持できませんでした。エディターを開いたままにしてください。"]
+    case .captureDraftUnconfirmed: return ["Device storage did not confirm this draft. Keep this editor open.","设备存储未确认保存这份草稿，请保持编辑器打开。","裝置儲存空間未確認儲存這份草稿，請保持編輯器開啟。","端末の保存領域がこの下書きを確認できませんでした。エディターを開いたままにしてください。"]
+    case .capturePendingOne: return ["Pending on this device: {count} note.","此设备上待处理：{count} 条笔记。","此裝置上待處理：{count} 則筆記。","この端末で保留中：ノート {count} 件。"]
+    case .capturePendingMany: return ["Pending on this device: {count} notes.","此设备上待处理：{count} 条笔记。","此裝置上待處理：{count} 則筆記。","この端末で保留中：ノート {count} 件。"]
+    case .captureRetryPending: return ["Retry pending notes","重试待处理的笔记","重試待處理的筆記","保留中のノートを再試行"]
+    case .captureOriginalSavedReview: return ["Original saved. Review the record before requesting a brief response.","原始文件已保存。请先检查记录，再请求简短回复。","原始檔案已儲存。請先檢查記錄，再要求簡短回覆。","元のファイルを保存しました。簡単な返信を依頼する前に記録を確認してください。"]
+    case .captureReviewSaved: return ["Review saved record","检查已保存的记录","檢查已儲存的記錄","保存済みの記録を確認"]
+    case .captureCancelBrief: return ["Cancel brief response","取消简短回复","取消簡短回覆","簡単な返信をキャンセル"]
+    case .captureSignIn: return ["Sign in before writing a note.","请先登录再写笔记。","請先登入再寫筆記。","ノートを書く前にサインインしてください。"]
+    case .captureRetainedOtherSource: return ["This retained save belongs to a different annotation source.","这份保留的保存属于另一条批注来源。","這份保留的儲存屬於另一條註解來源。","この保持された保存は別の注釈ソースに属しています。"]
+    case .captureRecoverFailed: return ["This draft could not be recovered.","无法恢复这份草稿。","無法復原這份草稿。","この下書きを復元できませんでした。"]
+    case .captureQuickNoteKept: return ["Your unfinished note is restored. The quick note remains in its editor.","已恢复你未完成的笔记。快速笔记仍保留在编辑器中。","已復原你未完成的筆記。快速筆記仍保留在編輯器中。","未完成のノートを復元しました。クイックノートはそのエディターに残っています。"]
+    case .captureLocationAdded: return ["Location added to this draft.","已将位置添加到这份草稿。","已將位置加入這份草稿。","この下書きに位置を追加しました。"]
+    case .captureLocationFailed: return ["Location was not added. Your previous text is unchanged.","未添加位置，原有文字未改动。","未加入位置，原有文字未變更。","位置を追加できませんでした。入力済みのテキストは変更されていません。"]
+    case .captureEmpty: return ["Add words or an original file.","请填写文字或添加原始文件。","請填寫文字或加入原始檔案。","テキストまたは元のファイルを追加してください。"]
+    case .captureSaving: return ["Saving on this device…","正在保存到此设备…","正在儲存到此裝置…","この端末に保存中…"]
+    case .captureDraftNotCleared: return ["Saved on this device. The current draft could not be cleared.","已保存在此设备上，但未能清空当前草稿。","已儲存在此裝置上，但未能清除目前的草稿。","この端末に保存しました。現在の下書きを消去できませんでした。"]
+    case .captureNoteUnconfirmed: return ["Device storage did not confirm this note. Your draft is retained.","设备存储未确认保存这条笔记，草稿已保留。","裝置儲存空間未確認儲存這則筆記，草稿已保留。","端末の保存領域がこのノートを確認できませんでした。下書きは保持されています。"]
+    case .captureOriginalUnconfirmed: return ["Device storage did not confirm this original. Keep the editor open.","设备存储未确认保存这个原始文件，请保持编辑器打开。","裝置儲存空間未確認儲存這個原始檔案，請保持編輯器開啟。","端末の保存領域がこの元ファイルを確認できませんでした。エディターを開いたままにしてください。"]
+    case .captureEditorName: return ["Note","笔记","筆記","ノート"]
+    case .captureAnnotation: return ["Annotation","批注","註解","注釈"]
+    case .captureActionFailed: return ["This action did not complete. Original files are retained.","操作未完成，原始文件已保留。","操作未完成，原始檔案已保留。","操作が完了しませんでした。元のファイルは保持されています。"]
+    case .captureDraftKept: return ["Draft kept on this device · not sent.","草稿已保存在此设备上 · 尚未发送。","草稿已儲存在此裝置上 · 尚未傳送。","下書きはこの端末に保持されています · 未送信。"]
+    case .captureDraftRecovered: return ["Recovered original draft on this device · not sent.","已恢复此设备上的原始草稿 · 尚未发送。","已復原本裝置上的原始草稿 · 尚未傳送。","この端末の元の下書きを復元しました · 未送信。"]
+    case .captureKeepingOriginal: return ["Keeping original files on this device…","正在将原始文件保留到此设备…","正在將原始檔案保留到此裝置…","元のファイルをこの端末に保持しています…"]
+    case .captureRecordingCancelled: return ["Recording cancelled.","录制已取消。","錄製已取消。","録音をキャンセルしました。"]
+    case .captureSignInRetain: return ["Sign in before retaining an original.","请先登录再保留原始文件。","請先登入再保留原始檔案。","元のファイルを保持する前にサインインしてください。"]
+    case .captureAccountChanged: return ["The account changed. The previous draft stays with its account.","账号已切换，原草稿仍留在原账号下。","帳號已切換，原草稿仍留在原帳號下。","アカウントが変更されました。前の下書きは元のアカウントに残ります。"]
+    case .captureAccountReopen: return ["The account changed. Reopen the original account to recover its draft.","账号已切换，请切回原账号恢复草稿。","帳號已切換，請切回原帳號復原草稿。","アカウントが変更されました。元のアカウントを開き直して下書きを復元してください。"]
+    case .captureSignInSelect: return ["Sign in before selecting original files.","请先登录再选择原始文件。","請先登入再選擇原始檔案。","元のファイルを選択する前にサインインしてください。"]
+    case .captureLimit: return ["Choose at most 20 original files. Your existing selection is retained.","最多选择 20 个原始文件，已选文件保持不变。","最多選擇 20 個原始檔案，已選檔案保持不變。","元のファイルは 20 個まで選択できます。現在の選択は保持されています。"]
+    case .captureEmptyFile: return ["This file is empty. Choose another original.","这个文件是空的，请换一个原始文件。","這個檔案是空的，請換一個原始檔案。","このファイルは空です。別の元ファイルを選択してください。"]
+    case .captureSignInPaste: return ["Sign in before pasting an image.","请先登录再粘贴图片。","請先登入再貼上圖片。","画像を貼り付ける前にサインインしてください。"]
+    case .captureReadingImage: return ["Reading pasted image…","正在读取粘贴的图片…","正在讀取貼上的圖片…","貼り付けた画像を読み込んでいます…"]
+    case .captureDraftInvalid: return ["This local draft could not be recovered. Keep its original files in device storage.","无法恢复本地草稿，请把原始文件保留在设备存储中。","無法復原本機草稿，請將原始檔案保留在裝置儲存空間。","ローカルの下書きを復元できませんでした。元のファイルは端末の保存領域に保持したままにしてください。"]
+    case .captureAfterSend: return ["Transcription will start after sending.","发送后将开始转写。","傳送後將開始轉寫。","送信後に文字起こしを開始します。"]
+    case .captureAfterSave: return ["Transcription will start after this note is saved.","这条笔记保存后将开始转写。","這則筆記儲存後將開始轉寫。","このノートを保存した後に文字起こしを開始します。"]
+    case .captureCreatingTranscript: return ["Creating derived transcript · original draft retained.","正在生成转写稿 · 原始草稿已保留。","正在產生轉寫稿 · 原始草稿已保留。","文字起こしを作成中 · 元の下書きは保持されています。"]
+    case .captureUploading: return ["Uploading original · draft retained; no note saved yet.","正在上传原始文件 · 草稿已保留，笔记尚未保存。","正在上傳原始檔案 · 草稿已保留，筆記尚未儲存。","元のファイルをアップロード中 · 下書きは保持されています（ノートは未保存）。"]
+    case .captureTranscriptInvalid: return ["The transcript response could not be verified. Original files are retained.","无法验证转写结果，原始文件已保留。","無法驗證轉寫結果，原始檔案已保留。","文字起こしの応答を確認できませんでした。元のファイルは保持されています。"]
+    case .captureTranscriptCreated: return ["Derived transcript created · original file retained.","转写稿已生成 · 原始文件已保留。","轉寫稿已產生 · 原始檔案已保留。","文字起こしを作成しました · 元のファイルは保持されています。"]
+    case .captureUploaded: return ["Original uploaded · no note saved yet.","原始文件已上传 · 笔记尚未保存。","原始檔案已上傳 · 筆記尚未儲存。","元のファイルをアップロードしました · ノートは未保存です。"]
+    case .captureRetrySame: return ["This request did not complete. Original files are retained; retry uses the same request identity.","请求未完成，原始文件已保留；重试会沿用同一请求标识。","請求未完成，原始檔案已保留；重試會沿用同一請求識別。","リクエストが完了しませんでした。元のファイルは保持されています。再試行は同じリクエスト ID を使用します。"]
+    case .captureSavedAudio: return ["Choose a current saved audio original.","请选择当前已保存的音频原始文件。","請選擇目前儲存的音訊原始檔案。","現在保存されている音声の元ファイルを選択してください。"]
+    case .captureTranscriptionFailed: return ["Transcription did not complete. The saved original is unchanged.","转写未完成，已保存的原始文件未改动。","轉寫未完成，已儲存的原始檔案未變更。","文字起こしが完了しませんでした。保存済みの元ファイルは変更されていません。"]
+    case .captureRemoveBeforeRecord: return ["Remove an attachment before recording another original.","请先移除附件再录制新的原始文件。","請先移除附件再錄製新的原始檔案。","別の元ファイルを録音する前に添付を削除してください。"]
+    case .captureRequestingCameraMic: return ["Requesting camera and microphone access…","正在请求摄像头和麦克风权限…","正在要求相機與麥克風權限…","カメラとマイクのアクセスを要求しています…"]
+    case .captureRequestingMic: return ["Requesting microphone access…","正在请求麦克风权限…","正在要求麥克風權限…","マイクのアクセスを要求しています…"]
+    case .captureUnavailable: return ["Recording is unavailable here. Choose an original file instead.","此处无法录制，请改用原始文件。","此處無法錄製，請改用原始檔案。","ここでは録音できません。代わりに元のファイルを選択してください。"]
+    case .captureInterrupted: return ["Recording was interrupted. Finish to keep the available original.","录制被中断，点击完成可保留已录制的原始文件。","錄製被中斷，點擊完成可保留已錄製的原始檔案。","録音が中断されました。「完了」で録音済みの元ファイルを保持できます。"]
+    case .captureNoBytes: return ["No recording bytes were captured. Try recording again or choose an original file.","没有录到内容，请重新录制或选择原始文件。","沒有錄到內容，請重新錄製或選擇原始檔案。","録音データを取得できませんでした。もう一度録音するか、元のファイルを選択してください。"]
+    case .captureRecordingVoice: return ["Recording voice · Finish keeps the original draft.","正在录音 · 点击完成可保留原始草稿。","正在錄音 · 點擊完成可保留原始草稿。","音声を録音中 · 「完了」で元の下書きを保持します。"]
+    case .captureRecordingVideo: return ["Recording video · Finish keeps the original draft.","正在录视频 · 点击完成可保留原始草稿。","正在錄影 · 點擊完成可保留原始草稿。","動画を録画中 · 「完了」で元の下書きを保持します。"]
+    case .captureCameraMicDenied: return ["Camera or microphone access was denied. Allow access in browser settings, or choose an original file.","摄像头或麦克风权限被拒绝，请在浏览器设置中允许，或选择原始文件。","相機或麥克風權限被拒絕，請在瀏覽器設定中允許，或選擇原始檔案。","カメラまたはマイクのアクセスが拒否されました。ブラウザーの設定で許可するか、元のファイルを選択してください。"]
+    case .captureMicDenied: return ["Microphone access was denied. Allow access in browser settings, or choose an original file.","麦克风权限被拒绝，请在浏览器设置中允许，或选择原始文件。","麥克風權限被拒絕，請在瀏覽器設定中允許，或選擇原始檔案。","マイクのアクセスが拒否されました。ブラウザーの設定で許可するか、元のファイルを選択してください。"]
+    case .captureStartingDictation: return ["Starting on-device dictation…","正在启动设备端听写…","正在啟動裝置端聽寫…","端末のディクテーションを開始しています…"]
+    case .captureConnecting: return ["Connecting…","正在连接…","正在連線…","接続しています…"]
+    case .captureTranscribeAfterSave: return ["Transcription after saving.","保存后再转写。","儲存後再轉寫。","保存後に文字起こしします。"]
+    case .captureEnableInPrivacy: return ["Enable transcription in Settings → Privacy.","请在设置 → 隐私中开启转写。","請在設定 → 隱私中開啟轉寫。","設定 → プライバシーで文字起こしを有効にしてください。"]
+    case .captureCantCheckPermission: return ["Couldn’t check transcription permission.","无法确认转写权限。","無法確認轉寫權限。","文字起こしの権限を確認できませんでした。"]
+    case .captureDeviceUnavailable: return ["On-device dictation unavailable. Still recording.","设备端听写不可用，仍在录制。","裝置端聽寫不可用，仍在錄製。","端末のディクテーションは利用できません。録音は続いています。"]
+    case .captureLiveUnavailableStill: return ["Live text unavailable. Still recording.","实时文字不可用，仍在录制。","即時文字不可用，仍在錄製。","ライブテキストは利用できません。録音は続いています。"]
+    case .captureLiveUnavailable: return ["Live text is unavailable. Original recording continues.","实时文字不可用，原始录音继续进行。","即時文字不可用，原始錄音繼續進行。","ライブテキストは利用できません。元の録音は続いています。"]
+    case .captureListening: return ["Listening…","正在聆听…","正在聆聽…","聞き取り中…"]
+    case .captureSavingVoice: return ["Saving voice note…","正在保存语音笔记…","正在儲存語音筆記…","音声ノートを保存しています…"]
+    case .captureStartingMic: return ["Starting microphone…","正在启动麦克风…","正在啟動麥克風…","マイクを起動しています…"]
+    case .captureRetry: return ["Retry","重试","重試","再試行"]
+    case .captureRetryLive: return ["Retry live transcription","重试实时转写","重試即時轉寫","ライブ文字起こしを再試行"]
+    case .captureOnThisMac: return ["On this Mac","在这台 Mac 上","在這台 Mac 上","この Mac で"]
+    case .captureOnThisMacHint: return ["Continue with on-device dictation. Skip cloud transcription on save.","改用设备端听写，保存时跳过云端转写。","改用裝置端聽寫，儲存時略過雲端轉寫。","端末のディクテーションを続けます。保存時のクラウド文字起こしは省略されます。"]
+    case .capturePaused: return ["Paused","已暂停","已暫停","一時停止中"]
+    case .captureRecording: return ["Recording","录制中","錄製中","録音中"]
+    case .captureLiveOnMac: return ["Live · On this Mac","实时 · 在这台 Mac 上","即時 · 在這台 Mac 上","ライブ · この Mac で"]
+    case .captureLiveDoubao: return ["Live · Doubao","实时 · 豆包","即時 · 豆包","ライブ · Doubao"]
+    case .captureLiveAvailableMac: return ["Live text is available on this Mac.","这台 Mac 上可以使用实时文字。","這台 Mac 上可以使用即時文字。","この Mac ではライブテキストを利用できます。"]
+    case .captureResumeReady: return ["Resume when you’re ready.","准备好后继续。","準備好後繼續。","準備ができたら再開してください。"]
+    case .captureCancelledBeforeAccess: return ["Recording cancelled before access was granted.","在获得权限前已取消录制。","在取得權限前已取消錄製。","アクセス許可の前に録音をキャンセルしました。"]
+    case .captureNoWordsYet: return ["No words yet. Check the microphone input.","还没有文字，请检查麦克风输入。","還沒有文字，請檢查麥克風輸入。","まだ文字がありません。マイクの入力を確認してください。"]
+    case .captureMicAccess: return ["Mic access…","麦克风权限…","麥克風權限…","マイクのアクセス…"]
+    case .captureCameraAccess: return ["Camera access…","摄像头权限…","相機權限…","カメラのアクセス…"]
+    case .captureEscapeStops: return ["Escape stops recording and keeps the draft.","按 Esc 停止录制并保留草稿。","按 Esc 停止錄製並保留草稿。","Esc で録音を停止し、下書きを保持します。"]
+    case .captureStopDictation: return ["Stop dictation","停止听写","停止聽寫","ディクテーションを停止"]
+    case .captureFinish: return ["Finish","完成","完成","完了"]
+    case .captureCancel: return ["Cancel","取消","取消","キャンセル"]
+    case .captureFinishSaves: return ["Finish saves this voice note. Escape keeps a draft.","点击完成保存这条语音笔记，按 Esc 保留草稿。","點擊完成儲存這則語音筆記，按 Esc 保留草稿。","「完了」でこの音声ノートを保存します。Esc で下書きを保持します。"]
+    case .captureEscapeKeeps: return ["Escape keeps a draft.","按 Esc 保留草稿。","按 Esc 保留草稿。","Esc で下書きを保持します。"]
+    case .captureFinishSave: return ["Finish and save","完成并保存","完成並儲存","完了して保存"]
+    case .captureFinishSaveTitle: return ["Finish and save voice note · Esc for draft","完成并保存语音笔记 · 按 Esc 保留草稿","完成並儲存語音筆記 · 按 Esc 保留草稿","音声ノートを完了して保存 · Esc で下書き"]
+    case .captureReleaseToKeep: return ["Release to keep","松开以保留","放開以保留","離して保持"]
+    case .captureFinishRecording: return ["Finish recording","完成录制","完成錄製","録音を完了"]
+    case .captureEscForDraft: return ["Esc for draft","按 Esc 保留草稿","按 Esc 保留草稿","Esc で下書き"]
+    case .captureRecordingPaused: return ["Recording paused.","录制已暂停。","錄製已暫停。","録音を一時停止しました。"]
+    case .captureRecordingRelease: return ["Recording. Release to keep.","正在录制，松开以保留。","正在錄製，放開以保留。","録音中。離すと保持します。"]
+    case .captureRecordingDot: return ["Recording.","正在录制。","正在錄製。","録音中。"]
+    case .captureWaitingCameraMic: return ["Waiting for camera and microphone access.","正在等待摄像头和麦克风权限。","正在等待相機與麥克風權限。","カメラとマイクのアクセスを待っています。"]
+    case .captureWaitingMic: return ["Waiting for microphone access.","正在等待麦克风权限。","正在等待麥克風權限。","マイクのアクセスを待っています。"]
+    case .captureDownloadOriginal: return ["Download original","下载原始文件","下載原始檔案","元のファイルをダウンロード"]
+    case .captureExportFailed: return ["The original could not be exported. Its draft is kept.","无法导出原始文件，草稿已保留。","無法匯出原始檔案，草稿已保留。","元のファイルを書き出せませんでした。下書きは保持されています。"]
+    case .captureOriginalAudio: return ["Original audio: {name}","原始音频：{name}","原始音訊：{name}","元の音声：{name}"]
+    case .captureOriginalVideo: return ["Original video: {name}","原始视频：{name}","原始影片：{name}","元の動画：{name}"]
+    case .captureAudioOptions: return ["Audio options","音频选项","音訊選項","音声オプション"]
+    case .captureRemoveAudio: return ["Remove audio","移除音频","移除音訊","音声を削除"]
+    case .captureTranscribeAgain: return ["Transcribe again","重新转写","重新轉寫","もう一度文字起こし"]
+    case .captureUseText: return ["Use text","使用文字","使用文字","テキストを使う"]
+    case .captureUseTextHint: return ["Add a copy to your draft for editing","添加一份副本到草稿中编辑","加入一份副本到草稿中編輯","編集用のコピーを下書きに追加"]
+    case .captureTranscriptionForSend: return ["Transcription selected for Send","已选择在发送时转写","已選擇在傳送時轉寫","送信時に文字起こしを選択済み"]
+    case .captureTranscriptionForSave: return ["Transcription selected for Save","已选择在保存时转写","已選擇在儲存時轉寫","保存時に文字起こしを選択済み"]
+    case .captureTranscribeAfterSending: return ["Transcribe after sending","发送后转写","傳送後轉寫","送信後に文字起こし"]
+    case .captureTranscribeAfterSaving: return ["Transcribe after saving","保存后转写","儲存後轉寫","保存後に文字起こし"]
+    case .captureOnMacUseText: return ["On this Mac · Use text to keep","在这台 Mac 上 · 点击使用文字保留","在這台 Mac 上 · 點擊使用文字保留","この Mac で · テキストを使うと保持"]
+    case .captureNoDeviceText: return ["No on-device text","设备端没有文字","裝置端沒有文字","端末のテキストはありません"]
+    case .capturePermissionUnconfirmed: return ["Transcription permission unconfirmed","转写权限未确认","轉寫權限未確認","文字起こしの権限が未確認"]
+    case .captureAudioOnly: return ["Audio only","仅音频","僅音訊","音声のみ"]
+    case .captureDerivedTranscript: return ["Derived transcript","转写稿","轉寫稿","文字起こし"]
+    case .capturePreviewPrefix: return ["Preview · ","预览 · ","預覽 · ","プレビュー · "]
+    case .captureFullOnSend: return ["Full transcript on send","发送后生成完整转写","傳送後產生完整轉寫","送信時に完全な文字起こし"]
+    case .captureFullOnSave: return ["Full transcript on save","保存后生成完整转写","儲存後產生完整轉寫","保存時に完全な文字起こし"]
+    case .captureLivePreview: return ["Live preview","实时预览","即時預覽","ライブプレビュー"]
+    case .captureChooseFiles: return ["Choose original files","选择原始文件","選擇原始檔案","元のファイルを選択"]
+    case .captureChoosePhoto: return ["Take or choose a photo","拍照或选择照片","拍照或選擇照片","写真を撮るか選択"]
+    case .captureAttachFile: return ["Attach file","添加文件","加入檔案","ファイルを添付"]
+    case .captureAddFiles: return ["Add files","添加文件","加入檔案","ファイルを追加"]
+    case .capturePhoto: return ["Photo","照片","照片","写真"]
+    case .captureRecordAudio: return ["Record audio","录制音频","錄製音訊","音声を録音"]
+    case .captureRecordVoice: return ["Record voice","录制语音","錄製語音","音声を録音"]
+    case .captureRecordVideo: return ["Record video","录制视频","錄製影片","動画を録画"]
+    case .captureVoiceTitleAvailable: return ["Record voice with transcription when allowed in Privacy. Hold to talk and release to keep.","在隐私设置允许时可录音并转写。按住说话，松开保留。","在隱私設定允許時可錄音並轉寫。按住說話，放開保留。","プライバシーで許可されていれば文字起こし付きで録音します。長押しで話し、離すと保持します。"]
+    case .captureVoiceTitle: return ["Click to record. Hold to talk and release to keep.","点击开始录制。按住说话，松开保留。","點擊開始錄製。按住說話，放開保留。","クリックで録音。長押しで話し、離すと保持します。"]
+    case .captureRecordAudioOnly: return ["Record audio only","仅录音频","僅錄音訊","音声のみ録音"]
+    case .captureNoTranscription: return ["No transcription","不转写","不轉寫","文字起こしなし"]
+    case .captureLiveTextMac: return ["Live text on this Mac","在这台 Mac 上使用实时文字","在這台 Mac 上使用即時文字","この Mac でライブテキスト"]
+    case .captureLiveTextMacTitle: return ["Preview using an installed dictation language. Choose Use text to keep a copy.","使用已安装的听写语言预览，点击“使用文字”可保留副本。","使用已安裝的聽寫語言預覽，點擊「使用文字」可保留副本。","インストール済みのディクテーション言語でプレビューします。「テキストを使う」でコピーを保持します。"]
+    case .captureRecordWithLiveText: return ["Record audio with live text","录音并显示实时文字","錄音並顯示即時文字","音声を録音してライブテキスト"]
+    case .capturePreviewOnMacDictation: return ["Preview on this Mac with dictation","在这台 Mac 上用听写预览","在這台 Mac 上用聽寫預覽","この Mac でディクテーションをプレビュー"]
+    case .captureDictationNoAudioSent: return ["Uses an installed dictation language. No audio is sent for this preview.","使用已安装的听写语言，此预览不会发送音频。","使用已安裝的聽寫語言，此預覽不會傳送音訊。","インストール済みのディクテーション言語を使用します。このプレビューでは音声を送信しません。"]
+    case .captureSendsToDoubaoPreview: return ["Sends recording audio to Doubao for a live preview.","将录音发送给豆包用于实时预览。","將錄音傳送給豆包用於即時預覽。","録音した音声をライブプレビューのために Doubao に送信します。"]
+    case .captureRecordWithLiveCaptions: return ["Record with live captions","录音并显示实时字幕","錄音並顯示即時字幕","ライブ字幕付きで録音"]
+    case .captureRecordVideoWithLiveCaptions: return ["Record video with live captions","录视频并显示实时字幕","錄影並顯示即時字幕","ライブ字幕付きで動画を録画"]
+    case .captureSendsToDoubaoCaptions: return ["Sends audio to Doubao for captions","将音频发送给豆包生成字幕","將音訊傳送給豆包產生字幕","字幕のために音声を Doubao に送信します"]
+    case .captureRecordingOptions: return ["Recording options","录制选项","錄製選項","録音オプション"]
+    case .captureCancelRecording: return ["Cancel recording","取消录制","取消錄製","録音をキャンセル"]
+    case .captureResumeRecording: return ["Resume recording","继续录制","繼續錄製","録音を再開"]
+    case .capturePauseRecording: return ["Pause recording","暂停录制","暫停錄製","録音を一時停止"]
+    case .captureEnableLiveText: return ["Enable live text","开启实时文字","開啟即時文字","ライブテキストを有効にする"]
+    case .captureSendsMicAudio: return ["Sends microphone audio for transcription.","发送麦克风音频用于转写。","傳送麥克風音訊用於轉寫。","文字起こしのためにマイク音声を送信します。"]
+    case .captureLiveTextPreviewPrefix: return ["Live text preview · ","实时文字预览 · ","即時文字預覽 · ","ライブテキストのプレビュー · "]
+    case .captureCreateTranscript: return ["Create transcript","生成转写稿","產生轉寫稿","文字起こしを作成"]
+    case .captureSaveBeforeTranscribe: return ["Save the original before transcription starts.","请先保存原始文件再开始转写。","請先儲存原始檔案再開始轉寫。","文字起こしを始める前に元のファイルを保存してください。"]
+    case .captureTranscriptionSends: return ["Transcription sends this original for processing.","转写会发送这个原始文件进行处理。","轉寫會傳送這個原始檔案進行處理。","文字起こしはこの元ファイルを処理のために送信します。"]
+    case .captureRemove: return ["Remove","移除","移除","削除"]
+    case .captureRemoveName: return ["Remove {name}","移除 {name}","移除 {name}","{name} を削除"]
+    case .captureDerivedFileRetained: return ["Derived transcript · original file retained.","转写稿已生成 · 原始文件已保留。","轉寫稿已產生 · 原始檔案已保留。","文字起こしを作成 · 元のファイルは保持されています。"]
+    case .captureUnsentFiles: return ["Unsent original files","未发送的原始文件","未傳送的原始檔案","未送信の元ファイル"]
+    case .captureLiveCancelled: return ["Live text was cancelled.","实时文字已取消。","即時文字已取消。","ライブテキストはキャンセルされました。"]
+    case .captureLiveConnectionUnavailable: return ["The live-text connection is unavailable.","实时文字连接不可用。","即時文字連線不可用。","ライブテキストの接続は利用できません。"]
+    case .captureLocation: return ["Location","位置","位置","場所"]
     }
   }
 }
