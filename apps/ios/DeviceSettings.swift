@@ -2,6 +2,7 @@ import SwiftUI
 
 struct DeviceSettings: View {
   @Bindable var store: WorkspaceStore
+  @Environment(\.interfaceLanguage) private var language
   @Environment(\.scenePhase) private var scenePhase
   @State private var data: DeviceSessionsResponse?
   @State private var boundSession: UUID?
@@ -16,63 +17,63 @@ struct DeviceSettings: View {
   var body: some View {
     List {
       Section {
-        Text("See where your account is signed in and when each device was last active.")
+        Text(language.text(.iosDevicesIntro))
           .font(.subheadline).foregroundStyle(.secondary).listRowBackground(Color.clear)
       }
       if let value = visibleData {
         Section {
           ForEach(value.devices) { device in deviceRow(device) }
         } header: {
-          Text("Signed-in devices · \(value.devices.count)")
+          Text(language.text(.iosSignedInDevicesCount).replacingOccurrences(of: "{count}", with: "\(value.devices.count)"))
         } footer: {
-          Text("Online means this session contacted Tormie in the last 2 minutes. Background sync also counts. Each app or browser sign-in appears separately.")
+          Text(language.text(.iosDevicesOnlineNote))
         }
         if let boundSession, value.devices.contains(where: { !$0.current }) {
           Section {
-            Button("Sign out other devices", role: .destructive) { confirmation = .others(boundSession) }
+            Button(language.text(.iosSignOutOtherDevices), role: .destructive) { confirmation = .others(boundSession) }
               .disabled(busy).accessibilityIdentifier("devices-sign-out-others")
-          } footer: { Text("This device stays signed in.") }
+          } footer: { Text(language.text(.iosThisDeviceStays)) }
         }
         Section {
           ForEach(value.recentSignIns) { device in
             VStack(alignment: .leading, spacing: 6) {
-              Text(device.name).font(.subheadline.weight(.medium))
-              Text(device.signInLabel).font(.caption).foregroundStyle(.secondary)
-              Text("Signed in " + device.formattedDate(device.createdAt)).font(.caption).foregroundStyle(.secondary)
+              Text(device.displayName(language: language)).font(.subheadline.weight(.medium))
+              Text(device.localizedSignInLabel(language: language)).font(.caption).foregroundStyle(.secondary)
+              Text(language.text(.iosSignedInAt).replacingOccurrences(of: "{date}", with: device.formattedDate(device.createdAt, language: language))).font(.caption).foregroundStyle(.secondary)
               if device.status == "signed_out" {
-                Text("Signed out " + device.formattedDate(device.endedAt)).font(.caption).foregroundStyle(.secondary)
-              } else if device.status == "expired" { Text("Session expired").font(.caption).foregroundStyle(.secondary) }
+                Text(language.text(.iosSignedOutAt).replacingOccurrences(of: "{date}", with: device.formattedDate(device.endedAt, language: language))).font(.caption).foregroundStyle(.secondary)
+              } else if device.status == "expired" { Text(language.text(.iosSessionExpired)).font(.caption).foregroundStyle(.secondary) }
             }.padding(.vertical, 5)
           }
-          if value.recentSignIns.isEmpty { Text("No sign-ins recorded in the last 30 days.").foregroundStyle(.secondary) }
-        } header: { Text("Recent sign-ins") }
-          footer: { Text("Last 30 days, up to 30 successful sign-ins. Older device details may not have been recorded.") }
+          if value.recentSignIns.isEmpty { Text(language.text(.iosNoSignInsThirty)).foregroundStyle(.secondary) }
+        } header: { Text(language.text(.iosRecentSignIns)) }
+          footer: { Text(language.text(.iosRecentSignInsNote)) }
       } else if busy {
-        Section { HStack(spacing: 12) { ProgressView(); Text("Loading devices…") } }
+        Section { HStack(spacing: 12) { ProgressView(); Text(language.text(.iosLoadingDevices)) } }
       }
       if let error, isBound {
         Section {
           Text(error).font(.subheadline).foregroundStyle(.secondary)
-          if visibleData != nil { Text("Showing the last device list. Current status is unavailable.").font(.caption).foregroundStyle(.secondary) }
-          Button("Try again") { Task { await load() } }.disabled(busy)
+          if visibleData != nil { Text(language.text(.iosLastDeviceList)).font(.caption).foregroundStyle(.secondary) }
+          Button(language.text(.prefsTryAgain)) { Task { await load() } }.disabled(busy)
         }
       }
       if let notice, isBound { Section { Text(notice).font(.subheadline).foregroundStyle(.secondary) } }
     }
-    .navigationTitle("Devices").navigationBarTitleDisplayMode(.inline).tint(settingsTint).settingsDone()
+    .navigationTitle(language.text(.iosDevicesTitle)).navigationBarTitleDisplayMode(.inline).tint(settingsTint).settingsDone()
     .accessibilityIdentifier("device-settings")
     .toolbar { ToolbarItem(placement: .topBarTrailing) {
       Button { Task { await load() } } label: { Image(systemName: "arrow.clockwise") }
-        .accessibilityLabel("Refresh devices").disabled(busy)
+        .accessibilityLabel(language.text(.iosRefreshDevices)).disabled(busy)
     } }
     .refreshable { await load() }
-    .confirmationDialog(confirmation?.title ?? "Sign out device?", isPresented: Binding(
+    .confirmationDialog(confirmation?.title(language: language) ?? language.text(.iosSignOutDeviceQuestion), isPresented: Binding(
       get: { confirmation?.epoch == sessionEpoch && isBound }, set: { if !$0 { confirmation = nil } }
     ), titleVisibility: .visible, presenting: confirmation) { target in
-      Button(target.action, role: .destructive) { Task { await signOut(target) } }
-      Button("Cancel", role: .cancel) { confirmation = nil }
+      Button(target.action(language: language), role: .destructive) { Task { await signOut(target) } }
+      Button(language.text(.iosCancel), role: .cancel) { confirmation = nil }
     } message: { target in
-      Text(target.message)
+      Text(target.message(language: language))
     }
     .task(id: sessionEpoch) {
       boundSession = sessionEpoch; data = nil; error = nil; notice = nil; confirmation = nil; busy = false
@@ -89,18 +90,18 @@ struct DeviceSettings: View {
         .foregroundStyle(device.current ? liveGreen : .secondary)
         .frame(width: 40, height: 44).background(device.current ? liveGreen.opacity(0.07) : Color.secondary.opacity(0.06), in: RoundedRectangle(cornerRadius: 10))
       VStack(alignment: .leading, spacing: 8) {
-        Text(device.name).font(.subheadline.weight(.semibold)).fixedSize(horizontal: false, vertical: true)
-        if device.current { Text("This device").font(.caption.weight(.medium)).foregroundStyle(liveGreen) }
+        Text(device.displayName(language: language)).font(.subheadline.weight(.semibold)).fixedSize(horizontal: false, vertical: true)
+        if device.current { Text(language.text(.iosThisDevice)).font(.caption.weight(.medium)).foregroundStyle(liveGreen) }
         HStack(spacing: 6) {
           Circle().fill(error == nil && device.status == "online" ? liveGreen : Color.secondary).frame(width: 5, height: 5)
-          Text(error == nil ? device.statusLabel : "Status unavailable").font(.caption)
+          Text(error == nil ? device.localizedStatusLabel(language: language) : language.text(.iosStatusUnavailable)).font(.caption)
         }.foregroundStyle(.secondary)
-        Text("Last active " + device.formattedDate(device.lastSeenAt)).font(.caption).foregroundStyle(.secondary)
-        Text("Signed in " + device.formattedDate(device.createdAt)).font(.caption).foregroundStyle(.secondary)
+        Text(language.text(.iosLastActiveAt).replacingOccurrences(of: "{date}", with: device.formattedDate(device.lastSeenAt, language: language))).font(.caption).foregroundStyle(.secondary)
+        Text(language.text(.iosSignedInAt).replacingOccurrences(of: "{date}", with: device.formattedDate(device.createdAt, language: language))).font(.caption).foregroundStyle(.secondary)
         if let boundSession, !device.current {
-          Button("Sign out", role: .destructive) { confirmation = .device(device,boundSession) }
+          Button(language.text(.iosSignOut), role: .destructive) { confirmation = .device(device,boundSession) }
             .font(.subheadline).frame(minHeight: 36).disabled(busy)
-            .accessibilityLabel("Sign out " + device.name)
+            .accessibilityLabel(language.text(.iosSignOutDeviceNamed).replacingOccurrences(of: "{name}", with: device.displayName(language: language)))
         }
       }.frame(maxWidth: .infinity, alignment: .leading)
     }.padding(.vertical, 9)
@@ -117,7 +118,7 @@ struct DeviceSettings: View {
       data = response; error = nil
     } catch {
       guard !Task.isCancelled, epoch == sessionEpoch else { return }
-      self.error = (error as? ServiceRequestError)?.status == 404 ? "Device information is unavailable on this service version." : "Devices could not be refreshed. Try again."
+      self.error = (error as? ServiceRequestError)?.status == 404 ? language.text(.iosDeviceInfoUnavailable) : language.text(.iosDevicesRefreshFailed)
     }
   }
   private func signOut(_ target: DeviceSignOut) async {
@@ -130,11 +131,11 @@ struct DeviceSettings: View {
       case .device(let device,_): guard !device.current else { busy = false; return }; try await client.signOutDevice(device.id)
       }
       guard !Task.isCancelled, epoch == sessionEpoch else { return }
-      notice = "Device sessions signed out. This device stays connected."; busy = false
+      notice = language.text(.iosDeviceSessionsSignedOut); busy = false
       await load()
     } catch {
       guard !Task.isCancelled, epoch == sessionEpoch else { return }
-      self.error = "Sign-out was not confirmed. Refresh the list before trying again."; busy = false
+      self.error = language.text(.iosSignOutNotConfirmed); busy = false
     }
   }
 }
@@ -142,12 +143,24 @@ struct DeviceSettings: View {
 private enum DeviceSignOut {
   case others(UUID), device(DeviceSession, UUID)
   var epoch: UUID { switch self { case .others(let epoch), .device(_, let epoch): epoch } }
-  var title: String { switch self { case .others: "Sign out other devices?"; case .device(let device,_): "Sign out \(device.name)?" } }
-  var action: String { switch self { case .others: "Sign out other devices"; case .device: "Sign out device" } }
-  var message: String { switch self {
-    case .others: "All other app and browser sessions will need to sign in again. This device stays signed in."
-    case .device: "This session will lose access to your account and need to sign in again. This device stays signed in."
-  } }
+  func title(language: InterfaceLanguage) -> String {
+    switch self {
+    case .others: language.text(.iosSignOutOtherDevicesQuestion)
+    case .device(let device,_): language.text(.iosSignOutDeviceNamedQuestion).replacingOccurrences(of: "{name}", with: device.displayName(language: language))
+    }
+  }
+  func action(language: InterfaceLanguage) -> String {
+    switch self {
+    case .others: language.text(.iosSignOutOtherDevices)
+    case .device: language.text(.iosSignOutDeviceAction)
+    }
+  }
+  func message(language: InterfaceLanguage) -> String {
+    switch self {
+    case .others: language.text(.iosSignOutOthersMessage)
+    case .device: language.text(.iosSignOutDeviceMessage)
+    }
+  }
 }
 
 struct PrivacyAccountSettings: View {
@@ -172,78 +185,78 @@ struct PrivacyAccountSettings: View {
   private var isBound: Bool { boundSession != nil && boundSession == sessionEpoch }
   var body: some View {
     Form {
-      SettingsScope(title: processingOnly ? "Processing consent · Your account" : "Your data, your choices", detail: processingOnly ? "These permissions apply across your account. Review the provider before allowing processing." : "Originals, transcripts and AI replies stay separate. Processing consent and account deletion are independent actions.")
+      SettingsScope(title: language.text(processingOnly ? .iosProcessingConsentAccount : .iosYourDataChoices), detail: language.text(processingOnly ? .iosPrivacyIntro : .iosPrivacySeparate))
       if !processingOnly {
         Section {
           NavigationLink { PrivacyAccountSettings(store: store, processingOnly: true, showsDone: false) } label: {
-            SettingsRow("Providers & processing", detail: "AI replies and audio transcription consent", symbol: "hand.raised")
+            SettingsRow(language.text(.iosProvidersProcessing), detail: language.text(.iosAiTranscriptionConsent), symbol: "hand.raised")
           }.accessibilityIdentifier("privacy-processing")
-        } footer: { Text("Allowing processing does not enable every Agent tool or grant access to the whole note library.") }
+        } footer: { Text(language.text(.iosProcessingNoExtraAccess)) }
       }
       if let value, isBound, processingOnly {
-        Section("AI replies") {
+        Section(language.text(.iosAiRepliesSection)) {
           Text(value.disclosure.ai.provider).font(.headline)
           if let model = value.disclosure.ai.model { Text(model).font(.caption).foregroundStyle(.secondary) }
           if let models = value.disclosure.ai.chatModels, let current = value.chatModel {
-            SettingsChoice(title: "Chat model", value: models.first { $0.id == current }?.label ?? current,
+            SettingsChoice(title: language.text(.iosChatModel), value: models.first { $0.id == current }?.label ?? current,
                            selection: Binding(get: { current }, set: { model in
               guard let epoch = boundSession, current != model else { return }
               Task { await update("model", enabled: false, epoch: epoch, model: model) }
             })) {
               ForEach(models) { Text($0.label).tag($0.id) }
             }.disabled(busy)
-            Text("Changes chat and note insights on all devices and stops active replies.").font(.caption).foregroundStyle(.secondary)
+            Text(language.text(.iosChatModelNote)).font(.caption).foregroundStyle(.secondary)
           }
           Text(value.disclosure.ai.description).font(.subheadline)
-          Toggle("Allow AI processing", isOn: Binding(get:{ value.aiProcessing },set:{ permission("ai",enabled:$0) })).disabled(busy)
+          Toggle(language.text(.iosAllowAiProcessing), isOn: Binding(get:{ value.aiProcessing },set:{ permission("ai",enabled:$0) })).disabled(busy)
             .accessibilityIdentifier("privacy-ai-processing")
         }
-        Section("Audio transcription") {
+        Section(language.text(.iosAudioTranscriptionSection)) {
           Text(value.disclosure.voice.provider).font(.headline)
           Text(value.disclosure.voice.description).font(.subheadline)
-          Toggle("Allow audio transcription", isOn: Binding(get:{ value.voiceTranscription },set:{ permission("voice",enabled:$0) })).disabled(busy)
+          Toggle(language.text(.prefsAllowAudioTranscription), isOn: Binding(get:{ value.voiceTranscription },set:{ permission("voice",enabled:$0) })).disabled(busy)
             .accessibilityIdentifier("privacy-voice-processing")
         }
         Section { Text(value.disclosure.terms).font(.footnote).foregroundStyle(.secondary) }
-      } else if busy { Section { HStack { ProgressView(); Text("Loading privacy settings…") } } }
-      if let error, isBound { Section { Text(error).font(.subheadline).foregroundStyle(.secondary); Button("Try again") { Task { await load() } }.disabled(busy) } }
+      } else if busy { Section { HStack { ProgressView(); Text(language.text(.iosLoadingPrivacy)) } } }
+      if let error, isBound { Section { Text(error).font(.subheadline).foregroundStyle(.secondary); Button(language.text(.prefsTryAgain)) { Task { await load() } }.disabled(busy) } }
       if !processingOnly {
       Section {
-        Link("Privacy policy", destination:URL(string:"https://tormie.com/app-privacy/")!)
-        Link("Contact support", destination:URL(string:"https://tormie.com/support/")!)
+        Link(language.text(.iosPrivacyPolicy), destination:URL(string:"https://tormie.com/app-privacy/")!)
+        Link(language.text(.iosContactSupport), destination:URL(string:"https://tormie.com/support/")!)
       }
       Section {
-        Button("Delete account",role:.destructive) {
+        Button(language.text(.iosDeleteAccount),role:.destructive) {
           deleteEpoch = boundSession; confirmation = ""
         }.disabled(busy || !isBound)
       } footer: {
-        Text("Permanently removes your account, notes, original media, conversations and connected-service credentials from the live service. Every Tormie session and API token is revoked. New production backups expire within 30 days; older private preview archives are handled separately under the privacy policy. Active work must finish or be canceled first.")
+        Text(language.text(.iosDeleteAccountNote))
       }
       }
     }
-    .navigationTitle(processingOnly ? "Providers & processing" : language.text(.iosPrivacy)).navigationBarTitleDisplayMode(.inline)
+    .navigationTitle(processingOnly ? language.text(.iosProvidersProcessing) : language.text(.iosPrivacy)).navigationBarTitleDisplayMode(.inline)
     .accessibilityIdentifier("privacy-settings").settingsDone()
-    .toolbar { if showsDone { ToolbarItem(placement:.topBarTrailing) { Button("Done") { dismiss() } } } }
+    .toolbar { if showsDone { ToolbarItem(placement:.topBarTrailing) { Button(language.text(.iosDone)) { dismiss() } } } }
     .task(id:sessionEpoch) { boundSession=sessionEpoch;value=nil;error=nil;pendingPermission=nil;deleteEpoch=nil;busy=false;await load() }
-    .alert("Allow third-party processing?",isPresented:Binding(
+    .alert(language.text(.iosAllowProcessingQuestion),isPresented:Binding(
       get: { isBound && pendingPermission?.epoch == sessionEpoch },
       set: { if !$0 { pendingPermission = nil } }),presenting:pendingPermission) { request in
-      Button("Allow") {
+      Button(language.text(.iosAllow)) {
         pendingPermission = nil
         Task { await update(request.kind, enabled: true, epoch: request.epoch) }
       }
-      Button("Cancel",role:.cancel) { pendingPermission=nil }
-    } message: { request in Text((request.kind == "voice" ? value?.disclosure.voice.description : value?.disclosure.ai.description) ?? "Review the provider and data disclosure before allowing processing.") }
-    .alert("Permanently delete account?",isPresented:Binding(
+      Button(language.text(.iosCancel),role:.cancel) { pendingPermission=nil }
+    } message: { request in Text((request.kind == "voice" ? value?.disclosure.voice.description : value?.disclosure.ai.description) ?? language.text(.iosReviewProviderDisclosure)) }
+    .alert(language.text(.iosDeleteAccountQuestion),isPresented:Binding(
       get: { isBound && deleteEpoch == sessionEpoch },
       set: { if !$0 { deleteEpoch = nil } }),presenting:deleteEpoch) { epoch in
-      TextField("Type DELETE",text:$confirmation).textInputAutocapitalization(.characters).autocorrectionDisabled()
-      Button("Delete account",role:.destructive) {
+      TextField(language.text(.iosTypeDelete),text:$confirmation).textInputAutocapitalization(.characters).autocorrectionDisabled()
+      Button(language.text(.iosDeleteAccount),role:.destructive) {
         let typed = confirmation
         Task { await delete(epoch: epoch, confirmation: typed) }
       }.disabled(confirmation != "DELETE")
-      Button("Cancel",role:.cancel) { confirmation = "" }
-    } message: { _ in Text("This cannot be undone. Type DELETE to confirm. Your originals and conversations will be removed, and all devices will be signed out.") }
+      Button(language.text(.iosCancel),role:.cancel) { confirmation = "" }
+    } message: { _ in Text(language.text(.iosDeleteConfirmNote)) }
   }
   private func permission(_ kind: String,enabled: Bool) {
     guard let epoch = boundSession, epoch == sessionEpoch else { return }

@@ -3094,6 +3094,128 @@ enum InterfaceMessage: CaseIterable {
   case iosStarting
   case iosElapsedTime
   case iosDiscard
+  case iosSignInMethods
+  case iosLinkProvider
+  case iosFinishingSignIn
+  case iosSignInSection
+  case iosSignInLinkNote
+  case iosNewPassword
+  case iosPasswordSaved
+  case iosAddOrChangePassword
+  case iosSavingPassword
+  case iosPassword
+  case iosPasswordNote
+  case iosSignInHelp
+  case iosManageSignInWeb
+  case iosSignInHelpNote
+  case iosSignOut
+  case iosSignOutNote
+  case iosSignOutThisPhone
+  case iosSignOutNeedSignIn
+  case iosSignOutPendingSync
+  case iosPasswordChangeUnconfirmed
+  case iosSignInLinked
+  case iosLinkingFailed
+  case iosDevicesIntro
+  case iosSignedInDevicesCount
+  case iosDevicesOnlineNote
+  case iosSignOutOtherDevices
+  case iosThisDeviceStays
+  case iosSignedInAt
+  case iosSignedOutAt
+  case iosSessionExpired
+  case iosNoSignInsThirty
+  case iosRecentSignIns
+  case iosRecentSignInsNote
+  case iosLoadingDevices
+  case iosLastDeviceList
+  case iosDevicesTitle
+  case iosRefreshDevices
+  case iosSignOutDeviceQuestion
+  case iosThisDevice
+  case iosStatusUnavailable
+  case iosLastActiveAt
+  case iosSignOutDeviceNamed
+  case iosDeviceInfoUnavailable
+  case iosDevicesRefreshFailed
+  case iosDeviceSessionsSignedOut
+  case iosSignOutNotConfirmed
+  case iosSignOutOtherDevicesQuestion
+  case iosSignOutDeviceAction
+  case iosSignOutOthersMessage
+  case iosSignOutDeviceMessage
+  case iosDevicesTormieMac
+  case iosDevicesTormieIphone
+  case iosDevicesTormieIpad
+  case iosDevicesTormieCli
+  case iosDevicesTormieApp
+  case iosDevicesUnidentified
+  case iosDevicesOnPlatform
+  case iosDeviceStatusOnline
+  case iosDeviceStatusOffline
+  case iosDeviceStatusSignedOut
+  case iosDeviceStatusExpired
+  case iosDeviceStatusUnknown
+  case iosSignInEmailPassword
+  case iosSignInNotRecorded
+  case iosNotRecorded
+  case iosProcessingConsentAccount
+  case iosYourDataChoices
+  case iosPrivacyIntro
+  case iosPrivacySeparate
+  case iosProvidersProcessing
+  case iosAiTranscriptionConsent
+  case iosProcessingNoExtraAccess
+  case iosAiRepliesSection
+  case iosChatModel
+  case iosChatModelNote
+  case iosAllowAiProcessing
+  case iosAudioTranscriptionSection
+  case iosLoadingPrivacy
+  case iosPrivacyPolicy
+  case iosContactSupport
+  case iosDeleteAccount
+  case iosDeleteAccountNote
+  case iosAllowProcessingQuestion
+  case iosAllow
+  case iosReviewProviderDisclosure
+  case iosDeleteAccountQuestion
+  case iosTypeDelete
+  case iosDeleteConfirmNote
+  case iosSignOutDeviceNamedQuestion
+  case iosSignedInDevices
+  case iosAccountSessionsAndRecent
+  case iosSigningOutAnotherDevice
+  case iosSyncThisIphone
+  case iosSyncNow
+  case iosSyncing
+  case iosLastChecked
+  case iosJustNow
+  case iosNotesWaiting
+  case iosMessagesWaiting
+  case iosSyncWillRetry
+  case iosSyncDetails
+  case iosWatchConnection
+  case iosWatchLiveTextNote
+  case iosWatchRetryConnection
+  case iosWatchLiveUnavailable
+  case iosWatchRecordingsWaiting
+  case iosWatchUnavailable
+  case iosWatchChecking
+  case iosWatchUnpaired
+  case iosWatchNotInstalled
+  case iosWatchSignIn
+  case iosWatchReady
+  case iosWatchWaiting
+  case iosWatchAttention
+  case iosWatchUnsupportedGuidance
+  case iosWatchCheckingGuidance
+  case iosWatchUnpairedGuidance
+  case iosWatchNotInstalledGuidance
+  case iosWatchSignedOutGuidance
+  case iosWatchReadyGuidance
+  case iosWatchOfflineGuidance
+  case iosWatchAttentionGuidance
 
   var values: [String] {
     switch self {
@@ -6191,6 +6313,128 @@ enum InterfaceMessage: CaseIterable {
     case .iosStarting: return ["Starting…","正在启动…","正在啟動…","起動中…"]
     case .iosElapsedTime: return ["Elapsed time","已用时间","已用時間","経過時間"]
     case .iosDiscard: return ["Discard","丢弃","捨棄","破棄"]
+    case .iosSignInMethods: return ["Sign-in methods","登录方式","登入方式","サインイン方法"]
+    case .iosLinkProvider: return ["Link {provider}","关联 {provider}","連結 {provider}","{provider} を連携"]
+    case .iosFinishingSignIn: return ["Finishing sign-in…","正在完成登录…","正在完成登入…","サインインを完了中…"]
+    case .iosSignInSection: return ["Sign-in","登录","登入","サインイン"]
+    case .iosSignInLinkNote: return ["Only a verified email matching this account can be linked. A different email remains a separate account.","只能关联与此账号匹配的已验证邮箱。不同的邮箱会保留为独立账号。","只能連結與此帳號相符的已驗證電子郵件。不同的電子郵件會保留為獨立帳號。","このアカウントと一致する確認済みメールのみ連携できます。別のメールは別アカウントとして扱われます。"]
+    case .iosNewPassword: return ["New password","新密码","新密碼","新しいパスワード"]
+    case .iosPasswordSaved: return ["Password saved","密码已保存","密碼已儲存","パスワードを保存しました"]
+    case .iosAddOrChangePassword: return ["Add or change password","添加或修改密码","新增或變更密碼","パスワードを追加・変更"]
+    case .iosSavingPassword: return ["Saving password…","正在保存密码…","正在儲存密碼…","パスワードを保存中…"]
+    case .iosPassword: return ["Password","密码","密碼","パスワード"]
+    case .iosPasswordNote: return ["Changes your account password across devices. The password is cleared when you leave this page.","修改会在所有设备上生效。离开此页面后，密码会被清除。","修改會在所有裝置上生效。離開此頁面後，密碼會被清除。","アカウントのパスワードをすべてのデバイスで変更します。このページを離れると入力は消去されます。"]
+    case .iosSignInHelp: return ["Sign-in help","登录帮助","登入說明","サインインのヘルプ"]
+    case .iosManageSignInWeb: return ["Manage sign-in methods on the web","在网页上管理登录方式","在網頁上管理登入方式","Web でサインイン方法を管理"]
+    case .iosSignInHelpNote: return ["Sign in to your existing account on the web before adding another sign-in method. A different verified email, including a different Apple private-relay address, stays in a separate account.","添加其他登录方式前，请先在网页上登录现有账号。不同的已验证邮箱（包括不同的 Apple 隐私转发地址）会保留为独立账号。","新增其他登入方式前，請先在網頁上登入現有帳號。不同的已驗證電子郵件（包括不同的 Apple 隱私轉寄地址）會保留為獨立帳號。","別のサインイン方法を追加する前に、Web で既存のアカウントにサインインしてください。別の確認済みメール（異なる Apple プライベートリレーアドレスを含む）は別アカウントになります。"]
+    case .iosSignOut: return ["Sign out","退出登录","登出","サインアウト"]
+    case .iosSignOutNote: return ["Signs out this iPhone. Other devices stay signed in. Use Privacy & data to permanently delete your account.","会退出这台 iPhone，其他设备仍保持登录。如需永久删除账号，请使用“隐私与数据”。","會登出這台 iPhone，其他裝置仍保持登入。如需永久刪除帳號，請使用「隱私與資料」。","この iPhone からサインアウトします。他のデバイスはサインインしたままです。アカウントを完全に削除するには「プライバシーとデータ」を使用してください。"]
+    case .iosSignOutThisPhone: return ["Sign out this iPhone?","退出这台 iPhone？","登出這台 iPhone？","この iPhone からサインアウトしますか？"]
+    case .iosSignOutNeedSignIn: return ["You’ll need to sign in again to open this workspace.","你需要重新登录才能打开此工作空间。","你需要重新登入才能開啟此工作空間。","このワークスペースを開くには再度サインインが必要です。"]
+    case .iosSignOutPendingSync: return ["This iPhone still has notes or messages waiting to sync. Sign in to the same account on this device to continue their delivery.","这台 iPhone 还有等待同步的笔记或消息。请在此设备上登录同一账号以继续发送。","這台 iPhone 還有等待同步的筆記或訊息。請在此裝置上登入同一帳號以繼續傳送。","この iPhone には同期を待っているノートまたはメッセージがあります。配信を続けるには同じアカウントでサインインしてください。"]
+    case .iosPasswordChangeUnconfirmed: return ["The password change wasn’t confirmed. Try signing in with the new password before submitting another change.","无法确认密码已修改。请先用新密码登录，再提交其他修改。","無法確認密碼已變更。請先以新密碼登入，再提交其他變更。","パスワードの変更を確認できませんでした。新しいパスワードでサインインしてから再度変更してください。"]
+    case .iosSignInLinked: return ["Sign-in method linked to this account.","已关联到此账号的登录方式。","已連結到此帳號的登入方式。","サインイン方法をこのアカウントに連携しました。"]
+    case .iosLinkingFailed: return ["Linking did not finish. Your current account and drafts are kept.","关联未完成。当前账号和草稿都会保留。","連結未完成。目前帳號和草稿都會保留。","連携は完了しませんでした。現在のアカウントと下書きは保持されます。"]
+    case .iosDevicesIntro: return ["See where your account is signed in and when each device was last active.","查看账号在哪些设备登录，以及每台设备最近的活动时间。","查看帳號在哪些裝置登入，以及每台裝置最近的活動時間。","アカウントがサインインしているデバイスと、各デバイスの最終アクティブ時刻を確認できます。"]
+    case .iosSignedInDevicesCount: return ["Signed-in devices · {count}","已登录设备 · {count}","已登入裝置 · {count}","サインイン中のデバイス · {count}"]
+    case .iosDevicesOnlineNote: return ["Online means this session contacted Tormie in the last 2 minutes. Background sync also counts. Each app or browser sign-in appears separately.","“在线”表示该会话在过去 2 分钟内连接过 Tormie，后台同步也会计入。每个应用或浏览器登录会单独显示。","「線上」表示該工作階段在過去 2 分鐘內連線過 Tormie，背景同步也會計入。每個應用程式或瀏覽器登入會分開顯示。","オンラインは、このセッションが過去 2 分以内に Tormie に接続したことを示します。バックグラウンド同期も含まれます。アプリやブラウザのサインインは個別に表示されます。"]
+    case .iosSignOutOtherDevices: return ["Sign out other devices","退出其他设备","登出其他裝置","他のデバイスをサインアウト"]
+    case .iosThisDeviceStays: return ["This device stays signed in.","此设备保持登录。","此裝置保持登入。","このデバイスはサインインしたままです。"]
+    case .iosSignedInAt: return ["Signed in {date}","登录于 {date}","登入於 {date}","{date} にサインイン"]
+    case .iosSignedOutAt: return ["Signed out {date}","退出于 {date}","登出於 {date}","{date} にサインアウト"]
+    case .iosSessionExpired: return ["Session expired","会话已过期","工作階段已過期","セッションの期限切れ"]
+    case .iosNoSignInsThirty: return ["No sign-ins recorded in the last 30 days.","最近 30 天没有登录记录。","最近 30 天沒有登入記錄。","過去 30 日間にサインインの記録はありません。"]
+    case .iosRecentSignIns: return ["Recent sign-ins","最近登录记录","最近登入記錄","最近のサインイン"]
+    case .iosRecentSignInsNote: return ["Last 30 days, up to 30 successful sign-ins. Older device details may not have been recorded.","最近 30 天，最多显示 30 次成功登录。更早的设备详情可能没有记录。","最近 30 天，最多顯示 30 次成功登入。較早的裝置詳情可能沒有記錄。","過去 30 日間、最大 30 件の成功したサインイン。古いデバイスの詳細は記録されていない場合があります。"]
+    case .iosLoadingDevices: return ["Loading devices…","正在加载设备…","正在載入裝置…","デバイスを読み込み中…"]
+    case .iosLastDeviceList: return ["Showing the last device list. Current status is unavailable.","当前显示的是上次的设备列表，无法获取最新状态。","目前顯示的是上次的裝置清單，無法取得最新狀態。","前回のデバイス一覧を表示しています。現在の状態を取得できません。"]
+    case .iosDevicesTitle: return ["Devices","设备","裝置","デバイス"]
+    case .iosRefreshDevices: return ["Refresh devices","刷新设备列表","重新整理裝置清單","デバイスを再読み込み"]
+    case .iosSignOutDeviceQuestion: return ["Sign out device?","退出此设备？","登出此裝置？","このデバイスをサインアウトしますか？"]
+    case .iosThisDevice: return ["This device","此设备","此裝置","このデバイス"]
+    case .iosStatusUnavailable: return ["Status unavailable","状态不可用","狀態不可用","状態を取得できません"]
+    case .iosLastActiveAt: return ["Last active {date}","最近活动 {date}","最近活動 {date}","最終アクティブ {date}"]
+    case .iosSignOutDeviceNamed: return ["Sign out {name}","退出 {name}","登出 {name}","{name} をサインアウト"]
+    case .iosDeviceInfoUnavailable: return ["Device information is unavailable on this service version.","此服务版本不提供设备信息。","此服務版本不提供裝置資訊。","このサービスバージョンではデバイス情報を利用できません。"]
+    case .iosDevicesRefreshFailed: return ["Devices could not be refreshed. Try again.","无法刷新设备列表，请重试。","無法重新整理裝置清單，請再試一次。","デバイスを更新できませんでした。もう一度お試しください。"]
+    case .iosDeviceSessionsSignedOut: return ["Device sessions signed out. This device stays connected.","已退出其他设备会话。此设备保持连接。","已登出其他裝置工作階段。此裝置保持連線。","他のデバイスのセッションをサインアウトしました。このデバイスは接続したままです。"]
+    case .iosSignOutNotConfirmed: return ["Sign-out was not confirmed. Refresh the list before trying again.","无法确认退出登录。请刷新列表后重试。","無法確認登出。請重新整理清單後再試一次。","サインアウトを確認できませんでした。一覧を更新してから再試行してください。"]
+    case .iosSignOutOtherDevicesQuestion: return ["Sign out other devices?","退出其他设备？","登出其他裝置？","他のデバイスをサインアウトしますか？"]
+    case .iosSignOutDeviceAction: return ["Sign out device","退出设备","登出裝置","デバイスをサインアウト"]
+    case .iosSignOutOthersMessage: return ["All other app and browser sessions will need to sign in again. This device stays signed in.","其他所有应用和浏览器会话都需要重新登录。此设备保持登录。","其他所有應用程式和瀏覽器工作階段都需要重新登入。此裝置保持登入。","他のすべてのアプリとブラウザのセッションは再度サインインが必要です。このデバイスはサインインしたままです。"]
+    case .iosSignOutDeviceMessage: return ["This session will lose access to your account and need to sign in again. This device stays signed in.","该会话将失去账号访问权限并需要重新登录。此设备保持登录。","該工作階段將失去帳號存取權限並需要重新登入。此裝置保持登入。","このセッションはアカウントへのアクセスが失われ、再度サインインが必要になります。このデバイスはサインインしたままです。"]
+    case .iosDevicesTormieMac: return ["Tormie for Mac","Mac 版 Tormie","Mac 版 Tormie","Tormie（Mac）"]
+    case .iosDevicesTormieIphone: return ["Tormie for iPhone","iPhone 版 Tormie","iPhone 版 Tormie","Tormie（iPhone）"]
+    case .iosDevicesTormieIpad: return ["Tormie for iPad","iPad 版 Tormie","iPad 版 Tormie","Tormie（iPad）"]
+    case .iosDevicesTormieCli: return ["Tormie CLI","Tormie 命令行","Tormie 命令列","Tormie CLI"]
+    case .iosDevicesTormieApp: return ["Tormie app","Tormie 应用","Tormie 應用程式","Tormie アプリ"]
+    case .iosDevicesUnidentified: return ["Unidentified device","未识别设备","未識別裝置","不明なデバイス"]
+    case .iosDevicesOnPlatform: return ["{browser} on {platform}","{platform} 上的 {browser}","{platform} 上的 {browser}","{platform} の {browser}"]
+    case .iosDeviceStatusOnline: return ["Online","在线","線上","オンライン"]
+    case .iosDeviceStatusOffline: return ["Offline","离线","離線","オフライン"]
+    case .iosDeviceStatusSignedOut: return ["Signed out","已退出","已登出","サインアウト済み"]
+    case .iosDeviceStatusExpired: return ["Expired","已过期","已過期","期限切れ"]
+    case .iosDeviceStatusUnknown: return ["Activity unknown","活动未知","活動未知","アクティビティ不明"]
+    case .iosSignInEmailPassword: return ["Email and password","邮箱和密码","電子郵件與密碼","メールとパスワード"]
+    case .iosSignInNotRecorded: return ["Sign-in method not recorded","未记录登录方式","未記錄登入方式","サインイン方法は未記録"]
+    case .iosNotRecorded: return ["Not recorded","未记录","未記錄","未記録"]
+    case .iosProcessingConsentAccount: return ["Processing consent · Your account","处理授权 · 你的账号","處理授權 · 你的帳號","処理の同意 · アカウント"]
+    case .iosYourDataChoices: return ["Your data, your choices","你的数据，由你选择","你的資料，由你選擇","データと選択はあなたのもの"]
+    case .iosPrivacyIntro: return ["These permissions apply across your account. Review the provider before allowing processing.","这些权限适用于整个账号。允许处理前请先查看服务提供方。","這些權限適用於整個帳號。允許處理前請先檢視服務提供者。","これらの権限はアカウント全体に適用されます。処理を許可する前に提供元を確認してください。"]
+    case .iosPrivacySeparate: return ["Originals, transcripts and AI replies stay separate. Processing consent and account deletion are independent actions.","原文、转写和 AI 回复各自独立。处理授权与删除账号是相互独立的操作。","原文、轉寫和 AI 回覆各自獨立。處理授權與刪除帳號是相互獨立的操作。","元データ、文字起こし、AI の返信は別々です。処理の同意とアカウント削除は独立した操作です。"]
+    case .iosProvidersProcessing: return ["Providers & processing","服务提供方与处理","服務提供者與處理","提供元と処理"]
+    case .iosAiTranscriptionConsent: return ["AI replies and audio transcription consent","AI 回复与音频转写授权","AI 回覆與音訊轉寫授權","AI 返信と音声文字起こしの同意"]
+    case .iosProcessingNoExtraAccess: return ["Allowing processing does not enable every Agent tool or grant access to the whole note library.","允许处理不会启用所有 Agent 工具，也不会授予整个笔记库的访问权限。","允許處理不會啟用所有 Agent 工具，也不會授予整個筆記庫的存取權限。","処理を許可しても、すべての Agent ツールが有効になるわけではなく、ノートライブラリ全体へのアクセスも付与されません。"]
+    case .iosAiRepliesSection: return ["AI replies","AI 回复","AI 回覆","AI 返信"]
+    case .iosChatModel: return ["Chat model","对话模型","對話模型","チャットモデル"]
+    case .iosChatModelNote: return ["Changes chat and note insights on all devices and stops active replies.","更改会应用到所有设备的对话和笔记见解，并停止正在进行的回复。","變更會套用到所有裝置的對話和筆記見解，並停止進行中的回覆。","変更はすべてのデバイスのチャットとノートのインサイトに適用され、進行中の返信は停止します。"]
+    case .iosAllowAiProcessing: return ["Allow AI processing","允许 AI 处理","允許 AI 處理","AI 処理を許可"]
+    case .iosAudioTranscriptionSection: return ["Audio transcription","音频转写","音訊轉寫","音声文字起こし"]
+    case .iosLoadingPrivacy: return ["Loading privacy settings…","正在加载隐私设置…","正在載入隱私設定…","プライバシー設定を読み込み中…"]
+    case .iosPrivacyPolicy: return ["Privacy policy","隐私政策","隱私權政策","プライバシーポリシー"]
+    case .iosContactSupport: return ["Contact support","联系支持","聯絡支援","サポートに連絡"]
+    case .iosDeleteAccount: return ["Delete account","删除账号","刪除帳號","アカウントを削除"]
+    case .iosDeleteAccountNote: return ["Permanently removes your account, notes, original media, conversations and connected-service credentials from the live service. Every Tormie session and API token is revoked. New production backups expire within 30 days; older private preview archives are handled separately under the privacy policy. Active work must finish or be canceled first.","会从线上服务中永久移除你的账号、笔记、原始媒体、对话和已连接服务的凭据。所有 Tormie 会话和 API 令牌都会被撤销。新的生产备份会在 30 天内过期；更早的私有预览归档按隐私政策单独处理。正在进行的工作需要先完成或取消。","會從線上服務中永久移除你的帳號、筆記、原始媒體、對話和已連線服務的憑證。所有 Tormie 工作階段和 API 權杖都會被撤銷。新的正式備份會在 30 天內過期；較早的私有預覽封存依隱私權政策另行處理。進行中的工作需要先完成或取消。","アカウント、ノート、元のメディア、会話、接続サービスの認証情報を本番サービスから完全に削除します。すべての Tormie セッションと API トークンは失効します。新しい本番バックアップは 30 日以内に期限切れになります。以前のプライベートプレビューアーカイブはプライバシーポリシーに従って別途扱われます。進行中の処理は先に完了またはキャンセルする必要があります。"]
+    case .iosAllowProcessingQuestion: return ["Allow third-party processing?","允许第三方处理？","允許第三方處理？","第三者による処理を許可しますか？"]
+    case .iosAllow: return ["Allow","允许","允許","許可"]
+    case .iosReviewProviderDisclosure: return ["Review the provider and data disclosure before allowing processing.","允许处理前请先查看服务提供方和数据披露说明。","允許處理前請先檢視服務提供者與資料揭露說明。","処理を許可する前に、提供元とデータの開示内容を確認してください。"]
+    case .iosDeleteAccountQuestion: return ["Permanently delete account?","永久删除账号？","永久刪除帳號？","アカウントを完全に削除しますか？"]
+    case .iosTypeDelete: return ["Type DELETE","输入 DELETE","輸入 DELETE","DELETE と入力"]
+    case .iosDeleteConfirmNote: return ["This cannot be undone. Type DELETE to confirm. Your originals and conversations will be removed, and all devices will be signed out.","此操作无法撤销。输入 DELETE 确认。你的原文和对话将被移除，所有设备都会退出登录。","此操作無法復原。輸入 DELETE 確認。你的原文和對話將被移除，所有裝置都會登出。","この操作は取り消せません。DELETE と入力して確認してください。元データと会話が削除され、すべてのデバイスがサインアウトされます。"]
+    case .iosSignOutDeviceNamedQuestion: return ["Sign out {name}?","退出 {name}？","登出 {name}？","{name} をサインアウトしますか？"]
+    case .iosSignedInDevices: return ["Signed-in devices","已登录的设备","已登入的裝置","サインイン中のデバイス"]
+    case .iosAccountSessionsAndRecent: return ["Account sessions and recent sign-ins","账号会话与最近登录记录","帳號工作階段與最近登入記錄","アカウントのセッションと最近のサインイン"]
+    case .iosSigningOutAnotherDevice: return ["Signing out another device affects that session. This iPhone stays signed in.","退出其他设备只会影响该设备的会话。这台 iPhone 保持登录。","登出其他裝置只會影響該裝置的工作階段。這台 iPhone 保持登入。","他のデバイスをサインアウトすると、そのセッションに影響します。この iPhone はサインインしたままです。"]
+    case .iosSyncThisIphone: return ["Sync · This iPhone","同步 · 这台 iPhone","同步 · 這台 iPhone","同期 · この iPhone"]
+    case .iosSyncNow: return ["Sync now","立即同步","立即同步","今すぐ同期"]
+    case .iosSyncing: return ["Syncing…","正在同步…","正在同步…","同期中…"]
+    case .iosLastChecked: return ["Last checked","上次检查","上次檢查","最終確認"]
+    case .iosJustNow: return ["Just now","刚刚","剛剛","たった今"]
+    case .iosNotesWaiting: return ["Notes waiting","等待同步的笔记","等待同步的筆記","同期待ちのノート"]
+    case .iosMessagesWaiting: return ["Messages waiting","等待同步的消息","等待同步的訊息","同期待ちのメッセージ"]
+    case .iosSyncWillRetry: return ["Sync will retry","同步将自动重试","同步將自動重試","同期は自動的に再試行されます"]
+    case .iosSyncDetails: return ["Sync details","同步详情","同步詳情","同期の詳細"]
+    case .iosWatchConnection: return ["Connection","连接状态","連線狀態","接続"]
+    case .iosWatchLiveTextNote: return ["Live text is on automatically. New Watch recordings use Doubao through iPhone for live words and a final transcript. Original audio stays separate. Recovered recordings are not transcribed automatically.","实时转写会自动开启。新的 Watch 录音会通过 iPhone 使用豆包实时转写并生成最终文本。原始音频单独保留。恢复的录音不会自动转写。","即時轉寫會自動開啟。新的 Watch 錄音會透過 iPhone 使用豆包即時轉寫並產生最終文字。原始音訊單獨保留。還原的錄音不會自動轉寫。","ライブ文字起こしは自動的にオンになります。新しい Watch の録音は iPhone 経由で Doubao を使い、リアルタイム文字起こしと最終テキストを生成します。元の音声は別々に保存されます。復元された録音は自動的には文字起こしされません。"]
+    case .iosWatchRetryConnection: return ["Retry connection and sync","重试连接和同步","重試連線和同步","接続と同期を再試行"]
+    case .iosWatchLiveUnavailable: return ["Live text is unavailable from the current service. Watch can still save original audio.","当前服务不支持实时转写。Watch 仍可保存原始音频。","目前服務不支援即時轉寫。Watch 仍可儲存原始音訊。","現在のサービスではライブ文字起こしを利用できません。Watch は元の音声を保存できます。"]
+    case .iosWatchRecordingsWaiting: return ["{count} Watch recordings waiting to sync","{count} 条 Watch 录音等待同步","{count} 段 Watch 錄音等待同步","{count} 件の Watch 録音が同期待ちです"]
+    case .iosWatchUnavailable: return ["Apple Watch unavailable","Apple Watch 不可用","Apple Watch 無法使用","Apple Watch を利用できません"]
+    case .iosWatchChecking: return ["Checking Apple Watch…","正在检查 Apple Watch…","正在檢查 Apple Watch…","Apple Watch を確認中…"]
+    case .iosWatchUnpaired: return ["No Apple Watch paired","未配对 Apple Watch","未配對 Apple Watch","Apple Watch はペアリングされていません"]
+    case .iosWatchNotInstalled: return ["Install Tormie on Watch","在 Watch 上安装 Tormie","在 Watch 上安裝 Tormie","Watch に Tormie をインストール"]
+    case .iosWatchSignIn: return ["Sign in on iPhone","在 iPhone 上登录","在 iPhone 上登入","iPhone でサインイン"]
+    case .iosWatchReady: return ["Ready","已就绪","已就緒","準備完了"]
+    case .iosWatchWaiting: return ["Waiting for Watch","等待 Watch 连接","等待 Watch 連線","Watch を待機中"]
+    case .iosWatchAttention: return ["Connection needs attention","连接需要处理","連線需要處理","接続の確認が必要です"]
+    case .iosWatchUnsupportedGuidance: return ["Apple Watch connectivity is unavailable on this device.","此设备不支持 Apple Watch 连接。","此裝置不支援 Apple Watch 連線。","このデバイスでは Apple Watch に接続できません。"]
+    case .iosWatchCheckingGuidance: return ["Your Watch connects automatically.","Watch 会自动连接。","Watch 會自動連線。","Watch は自動的に接続します。"]
+    case .iosWatchUnpairedGuidance: return ["Pair your Apple Watch using the Watch app on iPhone. Tormie will connect automatically.","请使用 iPhone 上的 Watch App 配对 Apple Watch。Tormie 会自动连接。","請使用 iPhone 上的 Watch App 配對 Apple Watch。Tormie 會自動連線。","iPhone の Watch App で Apple Watch をペアリングしてください。Tormie は自動的に接続します。"]
+    case .iosWatchNotInstalledGuidance: return ["Open the Watch app on iPhone and install Tormie. No separate sign-in is needed on Watch.","打开 iPhone 上的 Watch App 并安装 Tormie。Watch 无需单独登录。","開啟 iPhone 上的 Watch App 並安裝 Tormie。Watch 無需單獨登入。","iPhone の Watch App を開いて Tormie をインストールしてください。Watch で別途サインインする必要はありません。"]
+    case .iosWatchSignedOutGuidance: return ["Sign in to Tormie on iPhone. Your paired Watch will use the same account.","请在 iPhone 上登录 Tormie。已配对的 Watch 会使用同一账号。","請在 iPhone 上登入 Tormie。已配對的 Watch 會使用相同帳號。","iPhone で Tormie にサインインしてください。ペアリングされた Watch は同じアカウントを使用します。"]
+    case .iosWatchReadyGuidance: return ["Your Watch uses this Tormie account. Recordings sync automatically.","Watch 使用此 Tormie 账号。录音会自动同步。","Watch 使用此 Tormie 帳號。錄音會自動同步。","Watch はこの Tormie アカウントを使用します。録音は自動的に同期されます。"]
+    case .iosWatchOfflineGuidance: return ["Open Tormie on Watch for live text. Original recordings stay safe and sync when available.","在 Watch 上打开 Tormie 即可使用实时转写。原始录音会安全保留，并在可用时同步。","在 Watch 上開啟 Tormie 即可使用即時轉寫。原始錄音會安全保留，並在可用時同步。","ライブ文字起こしを使うには Watch で Tormie を開いてください。元の録音は安全に保持され、利用可能になると同期されます。"]
+    case .iosWatchAttentionGuidance: return ["Your originals are kept. Try the connection again.","原始文件已保留。请重试连接。","原始檔案已保留。請重試連線。","元データは保持されています。接続を再試行してください。"]
     }
   }
 }

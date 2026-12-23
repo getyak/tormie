@@ -1984,6 +1984,50 @@ struct DeviceSession: Decodable, Identifiable, Sendable, Equatable {
     guard let date = formatter.date(from: value) ?? ISO8601DateFormatter().date(from: value) else { return "Not recorded" }
     return date.formatted(date: .abbreviated, time: .shortened)
   }
+  func displayName(language: InterfaceLanguage) -> String {
+    switch client {
+    case "macos": return language.text(.iosDevicesTormieMac)
+    case "ios": return language.text(.iosDevicesTormieIphone)
+    case "ipados": return language.text(.iosDevicesTormieIpad)
+    case "cli": return language.text(.iosDevicesTormieCli)
+    case "native": return language.text(.iosDevicesTormieApp)
+    default:
+      if let browser {
+        guard platform != "Unknown" else { return browser }
+        return language.text(.iosDevicesOnPlatform)
+          .replacingOccurrences(of: "{browser}", with: browser)
+          .replacingOccurrences(of: "{platform}", with: platform)
+      }
+      return language.text(.iosDevicesUnidentified)
+    }
+  }
+  func localizedStatusLabel(language: InterfaceLanguage) -> String {
+    switch status {
+    case "online": language.text(.iosDeviceStatusOnline)
+    case "offline": language.text(.iosDeviceStatusOffline)
+    case "signed_out": language.text(.iosDeviceStatusSignedOut)
+    case "expired": language.text(.iosDeviceStatusExpired)
+    default: language.text(.iosDeviceStatusUnknown)
+    }
+  }
+  func localizedSignInLabel(language: InterfaceLanguage) -> String {
+    switch signInMethod {
+    case "email": language.text(.iosSignInEmailPassword)
+    case "google": "Google"
+    case "apple": "Apple"
+    default: language.text(.iosSignInNotRecorded)
+    }
+  }
+  func formattedDate(_ value: String?, language: InterfaceLanguage) -> String {
+    guard let value else { return language.text(.iosNotRecorded) }
+    let formatter = ISO8601DateFormatter();formatter.formatOptions = [.withInternetDateTime,.withFractionalSeconds]
+    guard let date = formatter.date(from: value) ?? ISO8601DateFormatter().date(from: value) else { return language.text(.iosNotRecorded) }
+    let style = DateFormatter()
+    style.locale = Locale(identifier: language.rawValue)
+    style.dateStyle = .medium
+    style.timeStyle = .short
+    return style.string(from: date)
+  }
 }
 struct DeviceSessionsResponse: Decodable, Sendable {
   var userId: UUID
