@@ -1,3 +1,4 @@
+import {activeTranslator} from './interface-language.mjs';
 // Same-origin, cookie-authenticated API. Tokens and keys never enter browser storage.
 export class APIError extends Error {
   constructor(message, status = 0, code = '', asset = null) { super(message); this.status = status; this.code = code; this.asset = canonicalAsset(asset); }
@@ -19,14 +20,14 @@ export function canonicalAsset(value) {
 export class TormieAPI {
   constructor() { this.csrf = ''; this.timings = []; this.userID = null; this.binding = 0; }
   bindUser(userID = null) {
-    if (userID !== null && !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(userID)) throw new APIError('Sign in to the intended account.', 409, 'user_context_required');
+    if (userID !== null && !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(userID)) throw new APIError(activeTranslator()('api.signInIntended'), 409, 'user_context_required');
     this.userID = userID; this.binding++; this.csrf = '';
   }
   async request(path, { method = 'GET', body, signal, headers = {}, idempotencyKey, expectedUserID, responseType } = {}) {
     const userID = this.userID, binding = this.binding;
     const publicRequest = ['/config', '/auth/session', '/auth/email/login', '/auth/email/register', '/auth/exchange'].includes(path.split('?')[0]);
-    if (!publicRequest && !userID) throw new APIError('Sign in to the intended account.', 409, 'user_context_required');
-    if (expectedUserID !== undefined && expectedUserID !== userID) throw new APIError('The account changed. Reopen the requested item.', 0, 'user_context_stale');
+    if (!publicRequest && !userID) throw new APIError(activeTranslator()('api.signInIntended'), 409, 'user_context_required');
+    if (expectedUserID !== undefined && expectedUserID !== userID) throw new APIError(activeTranslator()('api.accountChanged'), 0, 'user_context_stale');
     const start = performance.now();
     const multipart = body instanceof FormData;
     const binary = body instanceof Blob;
@@ -45,22 +46,22 @@ export class TormieAPI {
       if (path === '/auth/session' && response.status === 204) {
         const revision = options.headers.get('X-Tormie-If-Session');
         if (!revision || response.redirected || response.headers.get('X-Tormie-Session-Revision') !== revision)
-          throw new APIError('The service did not confirm the session.');
+          throw new APIError(activeTranslator()('api.sessionNotConfirmed'));
         return { confirmedRevision: revision };
       }
       const contentType = response.headers.get('content-type') || '';
       if(responseType==='events' && response.ok){
         if(binding!==this.binding || userID!==this.userID){
           await response.body?.cancel();
-          throw new APIError('The account changed. Reopen the requested item.',0,'user_context_stale');
+          throw new APIError(activeTranslator()('api.accountChanged'),0,'user_context_stale');
         }
         return response;
       }
       const result = responseType === 'blob' && response.ok ? await response.blob() : contentType.includes('json') ? await response.json() : {};
-      if (binding !== this.binding || userID !== this.userID) throw new APIError('The account changed. Reopen the requested item.', 0, 'user_context_stale');
+      if (binding !== this.binding || userID !== this.userID) throw new APIError(activeTranslator()('api.accountChanged'), 0, 'user_context_stale');
       if (!response.ok) {
         const error = new APIError(result.error?.message || result.message ||
-          (response.status === 401 ? 'Your session ended. Sign in again.' : 'The request did not finish. Try again.'),
+          (response.status === 401 ? activeTranslator()('api.sessionEnded') : activeTranslator()('api.requestNotFinished')),
           response.status, result.error?.code || result.code, result.asset);
         error.retryable = result.error?.retryable;
         const retryAfter = response.headers.get('Retry-After');
@@ -74,7 +75,7 @@ export class TormieAPI {
       return result;
     } catch (error) {
       if (error.name === 'AbortError' || error instanceof APIError) throw error;
-      throw new APIError('Cannot reach Tormie. Your unsaved words are still in this open tab.');
+      throw new APIError(activeTranslator()('api.cannotReach'));
     } finally {
       // Only operation names and durations are retained; never record payloads or search terms.
       const operation = path.split('?')[0].replace(/\/[0-9a-f-]{20,}/gi, '/:id');

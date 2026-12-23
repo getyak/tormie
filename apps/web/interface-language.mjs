@@ -139,11 +139,12 @@ export function mountLanguage(root,host,current,signal,refreshCapture){
     '[data-all-notes]':'all','[data-clear-scope]':'clearTag','.desktop-note-order':'sort',
     '[value="newest"]':'newest','[value="oldest"]':'oldest','.desktop-note-order-hint':'pins',
     'legend':'date','label:has([name="start"])':'from','label:has([name="end"])':'to',
-    '[data-clear-date]':'clearDate','[type="submit"]':'apply'
+    '[data-clear-date]':'clearDate','[type="submit"]':'apply','.desktop-reply-setting':'showReplies'
    })){
     const node=panel.querySelector(selector)?.firstChild;
     if(node?.nodeType===3)node.data=t('notes.'+id);
    }
+   panel.querySelector('.desktop-note-order select')?.setAttribute('aria-label',t('notes.noteOrder'));
   }
   refreshCapture(t);
  };

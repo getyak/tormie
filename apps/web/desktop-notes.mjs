@@ -30,16 +30,16 @@ function workPreview(item){
 
 const photoLimit=6;
 const heicPhoto=mime=>/^image\/hei[cf]$/i.test(mime||'');
-const photoStateLabel={loading:'Loading photo…',ready:'',failed:'Preview unavailable',unsupported:'Preview unavailable for this format'};
+const photoStateLabel={loading:'notes.loadingPhoto',ready:'',failed:'notes.previewUnavailable',unsupported:'notes.previewUnavailableFormat'};
 const noteWorkStates=new Map([
- ['pending',{label:'Queued',icon:'clock'}],
- ['running',{label:'Working'}],
- ['waiting_for_agent',{label:'Waiting for Agent',icon:'clock'}],
- ['awaiting_approval',{label:'Approval needed',icon:'warning',attention:true}],
- ['failed',{label:'Reply failed',icon:'warning',attention:true}],
- ['uncertain',{label:'Reply needs review',icon:'warning',attention:true}],
- ['cancelled',{label:'Cancelled',icon:'stop'}],
- ['complete',{label:'Completed'}],
+ ['pending',{label:'notes.workQueued',icon:'clock'}],
+ ['running',{label:'notes.workRunning'}],
+ ['waiting_for_agent',{label:'notes.workWaiting',icon:'clock'}],
+ ['awaiting_approval',{label:'notes.workApproval',icon:'warning',attention:true}],
+ ['failed',{label:'notes.workFailed',icon:'warning',attention:true}],
+ ['uncertain',{label:'notes.workUncertain',icon:'warning',attention:true}],
+ ['cancelled',{label:'notes.workCancelled',icon:'stop'}],
+ ['complete',{label:'notes.workComplete'}],
 ]);
 // The service derives a WebP preview for HEIC too, so every host that offers
 // image previews can show one. Reading a multi-megabyte original for a list
@@ -57,23 +57,23 @@ function notePhotos(note){
  });
 }
 
-function createPhotoViewer({root,host,current,onInspect,onPreviewReady}){
+function createPhotoViewer({root,host,current,onInspect,onPreviewReady,t}){
  const dialog=document.createElement('dialog');
  dialog.className='desktop-photo-viewer';
- dialog.setAttribute('aria-label','Note photos');
+ dialog.setAttribute('aria-label',t('notes.notePhotos'));
  dialog.innerHTML=`
   <header>
    <div class="sr-only" role="status"><span data-photo-name></span> <span data-photo-position></span></div>
    <div class="desktop-photo-pager" aria-hidden="true"></div>
    <div class="desktop-photo-tools">
-    <button type="button" data-photo-inspect aria-label="Inspect original note" title="Inspect original note">${icon('records',18)}</button>
-    <button type="button" data-photo-close aria-label="Close photos" title="Close photos" autofocus>${icon('close',18)}</button>
+    <button type="button" data-photo-inspect aria-label="${esc(t('notes.inspectOriginal'))}" title="${esc(t('notes.inspectOriginal'))}">${icon('records',18)}</button>
+    <button type="button" data-photo-close aria-label="${esc(t('notes.closePhotos'))}" title="${esc(t('notes.closePhotos'))}" autofocus>${icon('close',18)}</button>
    </div>
   </header>
   <div class="desktop-photo-stage">
-   <button type="button" data-photo-prev aria-label="Previous photo" title="Previous photo">${icon('left',20)}</button>
+   <button type="button" data-photo-prev aria-label="${esc(t('notes.previousPhoto'))}" title="${esc(t('notes.previousPhoto'))}">${icon('left',20)}</button>
    <div data-photo-frame></div>
-   <button type="button" data-photo-next aria-label="Next photo" title="Next photo">${icon('right',20)}</button>
+   <button type="button" data-photo-next aria-label="${esc(t('notes.nextPhoto'))}" title="${esc(t('notes.nextPhoto'))}">${icon('right',20)}</button>
   </div>`;
  const frame=dialog.querySelector('[data-photo-frame]'),name=dialog.querySelector('[data-photo-name]'),position=dialog.querySelector('[data-photo-position]');
  const pager=dialog.querySelector('.desktop-photo-pager');
@@ -82,9 +82,9 @@ function createPhotoViewer({root,host,current,onInspect,onPreviewReady}){
  function render(){
   attempt?.abort();
   const request=attempt=new AbortController();
-  const {photos,index}=selection,asset=photos[index].asset,filename=asset.filename||'Original image';
+  const {photos,index}=selection,asset=photos[index].asset,filename=asset.filename||t('notes.originalImage');
   name.textContent=filename;
-  position.textContent=photos.length>1?`${index+1} of ${photos.length}`:'';
+  position.textContent=photos.length>1?t('notes.photoPosition',{index:index+1,total:photos.length}):'';
   previous.hidden=next.hidden=photos.length===1;
   pager.replaceChildren();
   if(photos.length>1){
@@ -105,7 +105,7 @@ function createPhotoViewer({root,host,current,onInspect,onPreviewReady}){
   status.setAttribute('role','status');
   const retry=document.createElement('button');
   retry.type='button';
-  retry.textContent='Retry preview';
+  retry.textContent=t('notes.retryPreview');
   retry.hidden=true;
   retry.onclick=()=>{
    if(!current()||!selection)return;
@@ -114,7 +114,7 @@ function createPhotoViewer({root,host,current,onInspect,onPreviewReady}){
    if(hadFocus)close.focus({preventScroll:true});
   };
   const open=document.createElement('a');
-  open.textContent=heicPhoto(asset.mime_type)?'Download original':'Open original';
+  open.textContent=t(heicPhoto(asset.mime_type)?'notes.downloadOriginal':'notes.openOriginal');
   open.hidden=true;
   open.target='_blank';
   open.rel='noopener noreferrer';
@@ -123,7 +123,7 @@ function createPhotoViewer({root,host,current,onInspect,onPreviewReady}){
   const active=()=>current()&&!request.signal.aborted&&frame.contains(photo);
   function setState(state){
    frame.dataset.photoState=state;
-   status.textContent=photoStateLabel[state];
+   status.textContent=photoStateLabel[state]?t(photoStateLabel[state]):'';
    recovery.hidden=state==='ready';
    photo.hidden=state!=='ready';
   }
@@ -238,7 +238,7 @@ export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraf
   <div class="desktop-filter-bar">
    <div class="desktop-search-context" hidden><strong role="status">Search results</strong><span></span></div>
   </div>
-  <p class="desktop-note-cache" data-note-cache role="status" hidden>${host.source==='web'?'Cached notes · Checking for updates':'On this Mac · cached notes only'}</p>
+  <p class="desktop-note-cache" data-note-cache role="status" hidden>${esc(t(host.source==='web'?'notes.cacheWeb':'notes.cacheMac'))}</p>
   <div class="desktop-note-scope desktop-save-context"><span data-note-saved-status role="status" hidden></span><button data-view-new-note class="text-button" type="button" hidden>View note</button></div>
   ${host.source==='macos'&&host.syncNotes?'<div class="mac-notes-scroll-frame">':''}
   <div class="record-scroll">
@@ -269,7 +269,7 @@ export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraf
  feedRegion.id='saved-notes';
  feedRegion.dataset.desktopFeed='';
  feedRegion.setAttribute('role','region');
- feedRegion.setAttribute('aria-label','Saved notes');
+ feedRegion.setAttribute('aria-label',t('notes.savedNotes'));
  feedRegion.tabIndex=0;
  const scroller=feedRegion,list=root.querySelector('.records-list'),continuation=root.querySelector('[data-continuation]'),clear=heading.querySelector('[data-clear-scope]'),scopeLabel=heading.querySelector('[data-note-scope]');
  const search=searchRoot.querySelector('input'),searchClear=searchRoot.querySelector('[data-clear-search]');
@@ -294,7 +294,7 @@ export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraf
    if(current()){
     replies.checked=!replies.checked;
     render();
-    onError(Error('Could not save the reply display preference on this device.'));
+    onError(Error(t('notes.replyPrefFailed')));
    }
   }finally{if(current())replies.removeAttribute('aria-disabled');}
  };
@@ -452,7 +452,7 @@ export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraf
   const deadline=new AbortController();
   const timer=setTimeout(()=>deadline.abort(),20_000);
   try{return await host.request('/records?'+params,{signal:AbortSignal.any([signal,deadline.signal]),identity});}
-  catch(error){if(!signal.aborted&&deadline.signal.aborted)throw Error('Notes did not load in time.');throw error;}
+  catch(error){if(!signal.aborted&&deadline.signal.aborted)throw Error(t('notes.loadTimeout'));throw error;}
   finally{clearTimeout(timer);}
  }});
  const retainedEdits=new Map(),recoveredRecords=new Map(),libraryReceipts=new Map();
@@ -532,11 +532,11 @@ export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraf
   const signature=JSON.stringify([id,text,expectedVersion,voiceCorrection]);if(!editIntents.has(signature))editIntents.set(signature,crypto.randomUUID());
   if(host.saveLocalEdit){
    const value=await host.saveLocalEdit(id,{text,expectedVersion,voiceCorrection,receipt:editIntents.get(signature)});
-   if(value.record?.id!==id||value.queued&&value.record.pendingEdit?.text!==text)throw Error('The local edit could not be confirmed. Your draft is kept.');
+   if(value.record?.id!==id||value.queued&&value.record.pendingEdit?.text!==text)throw Error(t('notes.localEditUnconfirmed'));
    editIntents.delete(signature);return value.record;
   }
   const value=await host.request('/records/'+id,{method:'PATCH',body:{text,expected_version:expectedVersion,...(voiceCorrection?{voice_correction_asset_id:voiceCorrection}:{})},idempotencyKey:editIntents.get(signature)});
-  if(value.record?.id!==id||value.record.text!==text||value.record.version!==expectedVersion+1)throw Error('The saved version was not confirmed. Your edit is kept.');editIntents.delete(signature);return value.record;
+  if(value.record?.id!==id||value.record.text!==text||value.record.version!==expectedVersion+1)throw Error(t('notes.savedVersionUnconfirmed'));editIntents.delete(signature);return value.record;
  }});
  function applyEdit(saved){
   if(saved.version===0){
@@ -560,7 +560,7 @@ export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraf
   if(newCapture?.id===saved.id)newCapture=saved;
   feed.replace(saved);
   saveStatus.hidden=!leaving;
-  saveStatus.textContent=leaving?'Edit saved. This note moved outside the current tag.':'';
+  saveStatus.textContent=leaving?t('notes.editMovedOutsideTag'):'';
   void feed.refresh({background:true,afterCurrent:true});
  }
  const voices=createVoiceRecords({request:host.request,getIdentity:host.getIdentity,capabilities:host.capabilities,drafts:host.drafts,loadAudio:host.assetURL,onRecord:saved=>feed.replace(saved),
@@ -568,7 +568,7 @@ export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraf
  const canExplore=note=>host.capabilities?.()?.card_reflection===true && host.capabilities()?.ai!==false &&
   !note.pendingSync && !note.pendingEdit && (!!note.text?.trim() || (host.capabilities()?.image_tools && note.assets?.some(a=>a.mime_type?.startsWith('image/'))));
  const source=note=>({record_id:note.id,version:note.version,quote:note.text,coordinate:derivedRecordBody(note)?'derived_transcript':'original_text'});
- const menu=createCardMenu({getIdentity:identity,icon,canFloat:!!host.platformActions?.openRecordWindow,unavailable:(action,note)=>!['send','later'].includes(action)&&note.pendingSync&&!['pin','share','copy-text','copy-link','export-markdown'].includes(action)?'Finish syncing this original before using this account action.':null,onAction:async(action,note,context)=>{
+ const menu=createCardMenu({getIdentity:identity,icon,canFloat:!!host.platformActions?.openRecordWindow,unavailable:(action,note)=>!['send','later'].includes(action)&&note.pendingSync&&!['pin','share','copy-text','copy-link','export-markdown'].includes(action)?t('notes.finishSyncing'):null,onAction:async(action,note,context)=>{
   if(!current()||!context.isCurrent())return;
   try{
    if(action==='edit')return editAtSelection(note);
@@ -582,7 +582,7 @@ export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraf
    if(action==='annotate')return onAnnotate(source(note));
    if(action==='agenda')return (await import('./agenda.mjs')).openAgenda({request:host.request,getIdentity:host.getIdentity,record:note.id,openCalendar:host.platformActions?.openCalendar});
    if(action==='reminder')return onReminder(source(note),context.opener);
-   if(action==='delete'){if(inline.isEditing(note.id))throw Error('Save or discard this edit before deleting it.');return host.trash.remove(note);}
+   if(action==='delete'){if(inline.isEditing(note.id))throw Error(t('notes.saveOrDiscardEdit'));return host.trash.remove(note);}
    if(action==='pin'){const next={...pins};if(next[note.id])delete next[note.id];else next[note.id]=true;await storage.save('desktop-pins-v1',next);if(current()){pins=next;render();}return;}
    if(action==='copy-text')return host.copyText(note.text);
    if(action==='copy-link')return host.copyText(host.recordURL(note));
@@ -595,17 +595,17 @@ export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraf
   const canRemove=editing&&!note.pendingSync&&host.editMedia?.canRemoveImages?.();
   return assets.filter(asset=>!String(asset.mime_type||'').startsWith('audio/')).map(asset=>{
    const original=host.assetURL(asset,note),preview=photoPreview(host,asset,original,960),url=esc(preview||original);
-   if(!String(asset.mime_type||'').startsWith('image/'))return `<button type="button" data-desktop-original="${esc(note.id)}" class="original-file">${icon('file',16)}${esc(asset.filename||'Original attachment')}</button>`;
-   const name=esc(asset.filename||'Original image');
+   if(!String(asset.mime_type||'').startsWith('image/'))return `<button type="button" data-desktop-original="${esc(note.id)}" class="original-file">${icon('file',16)}${esc(asset.filename||t('notes.originalAttachment'))}</button>`;
+   const name=esc(asset.filename||t('notes.originalImage'));
    const image=`<button type="button" data-desktop-original="${esc(note.id)}" class="desktop-original-image"><img loading="lazy" decoding="async" ${preview?`srcset="${esc(imagePreviewURL(original,480))} 480w, ${url} 960w" sizes="(max-width: 760px) 90vw, 600px"`:""} src="${url}" alt="${name}"></button>`;
    if(!canRemove||!asset.id)return image;
-   return `<div class="desktop-edit-image" data-asset="${esc(asset.id)}">${image}<button type="button" class="desktop-remove-image" data-remove-saved-image="${esc(asset.id)}" aria-label="Remove ${name}" title="Remove ${name}">×</button></div>`;
+   return `<div class="desktop-edit-image" data-asset="${esc(asset.id)}">${image}<button type="button" class="desktop-remove-image" data-remove-saved-image="${esc(asset.id)}" aria-label="${esc(t('notes.removeSavedImage',{name:asset.filename||t('notes.originalImage')}))}" title="${esc(t('notes.removeSavedImage',{name:asset.filename||t('notes.originalImage')}))}">×</button></div>`;
   }).join('');
  }
  const thumbnailRecovery=new Map();
  const retryThumbnails=()=>thumbnailRecovery.clear();
  window.addEventListener('online',retryThumbnails);
- const photoViewer=createPhotoViewer({root,host,current,onInspect:note=>onOriginal(source(note)),onPreviewReady:tile=>{
+ const photoViewer=createPhotoViewer({root,host,current,t,onInspect:note=>onOriginal(source(note)),onPreviewReady:tile=>{
   if(!tile?.isConnected||tile.dataset.photoState!=='failed')return;
   const photo=tile.querySelector('img'),source=photo.dataset.photoSrc;
   thumbnailRecovery.delete(source);
@@ -622,19 +622,19 @@ export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraf
   const columns=visibleCount===1?1:visibleCount===2||visibleCount===4?2:3;
   let portrait=false;
   const tiles=photos.slice(0,photoLimit).map(({asset,key},index)=>{
-   const original=host.assetURL(asset,note),filename=asset.filename||'Original image';
+   const original=host.assetURL(asset,note),filename=asset.filename||t('notes.originalImage');
    const preview=photoPreview(host,asset,original,columns===1?960:480);
    const source=preview||original,recovery=thumbnailRecovery.get(source);
    if(photos.length===1)portrait=recovery?.portrait===true;
    const responsive=preview&&columns===1&&!recovery?.src
     ?`srcset="${esc(imagePreviewURL(original,480))} 480w, ${esc(preview)} 960w" sizes="(max-width: 760px) 92vw, 650px"`:'';
    const remaining=index===visibleCount-1?photos.length-visibleCount:0;
-   const label=remaining?`Open photo ${index+1} of ${photos.length}, ${remaining} more photos`
-    :photos.length===1?`Open photo: ${filename}`:`Open photo ${index+1} of ${photos.length}: ${filename}`;
+   const label=remaining?t('notes.openPhotoMore',{index:index+1,total:photos.length,remaining})
+    :photos.length===1?t('notes.openPhotoOne',{name:filename}):t('notes.openPhoto',{index:index+1,total:photos.length,name:filename});
    const state=recovery?.unavailable?'failed':recovery?.ready?'ready':'loading',failureID='photo-unavailable-'+note.id+'-'+index;
    return `<button type="button" class="desktop-photo-tile" data-asset="${esc(key)}" data-note-photo data-photo-state="${state}" aria-haspopup="dialog" aria-label="${esc(label)}" ${recovery?.unavailable?`aria-describedby="${failureID}"`:''}>
     <span class="desktop-photo-placeholder">${icon('image',20)}<span class="desktop-photo-error" id="${failureID}">
-      <strong>Preview unavailable</strong><span class="desktop-photo-filename" title="${esc(filename)}">${esc(filename)}</span>
+      <strong>${esc(t('notes.previewUnavailable'))}</strong><span class="desktop-photo-filename" title="${esc(filename)}">${esc(filename)}</span>
     </span></span>
     <img loading="lazy" decoding="async" src="${esc(recovery?.src||source)}" ${responsive} data-photo-src="${esc(source)}" ${recovery?.unavailable?"hidden":""} ${preview?`data-original-src="${esc(original)}"`:''} alt="${esc(filename)}">
     <span class="desktop-photo-expand" aria-hidden="true">${icon('expand',14)}</span>
@@ -699,11 +699,11 @@ export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraf
   const item=work.find(item=>item.record_id===note.id&&visibleWork(item));
   if(!item)return '';
   const name=item.agent_name||(item.agent_id==='tormie'?'Tormie':'Agent');
-  const state=noteWorkStates.get(item.status)||{label:'Status unavailable'};
-  const action=item.status==='complete'?'Read result':'Inspect work';
+  const state=noteWorkStates.get(item.status)||{label:'notes.statusUnavailable'}; const stateLabel=t(state.label);
+  const action=t(item.status==='complete'?'notes.readResult':'notes.inspectWork');
   const version=Number(item.source_version??item.version);
   const earlier=Number.isSafeInteger(version)&&version>0&&version<Number(note.version);
-  const label=[action+' from '+name,state.label,earlier?'Based on version '+version:'',item.scope==='local'?'On this Mac':''].filter(Boolean).join(' · ');
+  const label=[t('notes.workFrom',{action,name}),stateLabel,earlier?t('notes.basedOnVersion',{version}):'',item.scope==='local'?t('notes.onThisMac'):''].filter(Boolean).join(' · ');
   const preview=replies.checked&&item.text?workPreview(item):'';
   const previewID='note-work-preview-'+esc(item.run_id);
   return `<div class="record-work note-work">
@@ -711,12 +711,12 @@ export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraf
      aria-label="${esc(label)}" title="${esc(label)}" ${preview?`aria-describedby="${previewID}"`:''}>
     <span class="note-work-avatar" aria-hidden="true">${agentPortrait({id:item.agent_id,kind:item.agent_kind,name},28)}</span>
     <span class="note-work-content">
-     ${state.attention?`<span class="note-work-attention">${state.label}</span>`:''}
+     ${state.attention?`<span class="note-work-attention">${stateLabel}</span>`:''}
      ${preview?`<span class="note-work-excerpt" id="${previewID}">${esc(preview)}</span>`:''}
     </span>
     <span class="note-work-indicators" aria-hidden="true">
      ${state.icon?icon(state.icon,14):''}
-     ${earlier?`<span title="Based on version ${version}">${icon('history',14)}</span>`:''}
+     ${earlier?`<span title="${esc(t('notes.basedOnVersion',{version}))}">${icon('history',14)}</span>`:''}
      <span class="note-work-arrow">${icon('right',14)}</span>
     </span>
    </button>
@@ -734,14 +734,14 @@ export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraf
  function renderDrafts(drafts){
   const panel=getDraftRoot();
   if(!panel)return;
-  const markup=drafts.size?'<h2>Unfinished note edits</h2>'+[...drafts.values()].map(edit=>{
+  const markup=drafts.size?'<h2>'+esc(t('notes.unfinishedEdits'))+'</h2>'+[...drafts.values()].map(edit=>{
    const id=esc(edit.id),open=recoveryOpen===edit.id&&inline.isEditing(edit.id);
    const preview=edit.text.trim().replace(/\s+/g,' ').slice(0,100);
-   const status=draftLookup?.id===edit.id?'Checking the saved note…':draftStatus.get(edit.id)||'';
+   const status=draftLookup?.id===edit.id?t('notes.checkingSavedNote'):draftStatus.get(edit.id)||'';
    const original=recoveredRecords.get(edit.id);
-   return `<article data-edit-draft="${id}"><p>${esc(preview||'Attachment edit')}</p>
-    <button type="button" data-resume-edit="${id}" ${draftLookup?.id===edit.id?'disabled':''}>Resume edit</button>
-    <button type="button" data-download-edit="${id}">Download edit</button>
+   return `<article data-edit-draft="${id}"><p>${esc(preview||t('notes.attachmentEdit'))}</p>
+    <button type="button" data-resume-edit="${id}" ${draftLookup?.id===edit.id?'disabled':''}>${esc(t('notes.resumeEdit'))}</button>
+    <button type="button" data-download-edit="${id}">${esc(t('notes.downloadEdit'))}</button>
     ${status?'<p role="status">'+esc(status)+'</p>':''}${open?inline.markup(edit.id)+(original?mediaMarkup(original,true):''):''}</article>`;
   }).join(''):'';
   panel.hidden=!drafts.size;
@@ -780,7 +780,7 @@ export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraf
   try{
    const {record:original}=await host.request('/records/'+encodeURIComponent(id),{signal:controller.signal});
    if(!valid())return;
-   if(original?.id!==id||!Number.isInteger(original.version))throw Error('The note could not be verified.');
+   if(original?.id!==id||!Number.isInteger(original.version))throw Error(t('notes.noteNotVerified'));
    recoveredRecords.set(id,original);
    draftStatus.delete(id);
    recoveryOpen=id;
@@ -789,10 +789,10 @@ export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraf
    if(!valid())return;
    recoveredRecords.delete(id);
    if([403,404,410].includes(error.status)){
-    draftStatus.set(id,'The original is unavailable. Your edit is kept.');
+    draftStatus.set(id,t('notes.originalUnavailableEdit'));
     recoveryOpen=id;
     await inline.start({id,text:'',version:edit.expectedVersion||1});
-   }else draftStatus.set(id,'Could not check this note. Try again.');
+   }else draftStatus.set(id,t('notes.couldNotCheckNote'));
   }finally{
    if(draftLookup===lookup){
     draftLookup=null;
@@ -828,10 +828,10 @@ export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraf
   if(!mac||note.pendingSync)return '';
   const parent=note.meta?.annotation_source;
   const replies=followUps.get(note.id)||[];
-  const origin=parent?.record_id&&parent.version>0?'<button type="button" data-followup-origin>View original note</button>':'';
+  const origin=parent?.record_id&&parent.version>0?'<button type="button" data-followup-origin>'+esc(t('notes.viewOriginalNote'))+'</button>':'';
   if(!origin&&!replies.length)return '';
   return '<div class="note-followups">'+origin+replies.map(item=>
-   '<button type="button" data-followup-id="'+esc(item.id)+'"><time>'+esc(desktopTimestamp(item.captured_at||item.created_at))+'</time>'+esc(item.text?.slice(0,120)||'Follow-up')+'</button>'
+   '<button type="button" data-followup-id="'+esc(item.id)+'"><time>'+esc(desktopTimestamp(item.captured_at||item.created_at))+'</time>'+esc(item.text?.slice(0,120)||t('notes.followUpDefault'))+'</button>'
   ).join('')+'</div>';
  }
  list.addEventListener('click',event=>{
@@ -850,11 +850,12 @@ export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraf
    ...(note.assets||[]).filter(asset=>!localEdit.removed?.includes(asset.id)),
    ...(localEdit.uploads||[]).map(file=>({id:file.localID,sha256:file.sha256,filename:file.filename,mime_type:file.type,size_bytes:file.size})),
   ]}:note;
-  const syncLabel=note.pendingFailure||pending?.status==='conflict'?'Sync needs attention':'On this device';
-  const badges=(pins[note.id]?'<span class="record-pinned" role="img" aria-label="Pinned" title="Pinned">'+icon('pin',13)+'</span>':'')+
+  const syncLabel=t(note.pendingFailure||pending?.status==='conflict'?'notes.syncNeedsAttention':'notes.onThisDevice');
+  const pinnedLabel=esc(t('notes.pinned'));
+  const badges=(pins[note.id]?'<span class="record-pinned" role="img" aria-label="'+pinnedLabel+'" title="'+pinnedLabel+'">'+icon('pin',13)+'</span>':'')+
    (note.pendingSync||pending?'<span class="record-sync">'+esc(syncLabel)+'</span>':'')+placeMarkup(note);
   const pendingEditAction=note.canCorrectVoice&&note.captureVoicePreview&&host.correctPendingVoice?
-   '<button type="button" class="text-button" data-edit-pending-voice>Edit</button>':'';
+   '<button type="button" class="text-button" data-edit-pending-voice>'+esc(t('card.edit'))+'</button>':'';
   // Opening a discussion never requests an Insight. Keep the sparkle separate.
   const discussion=!note.pendingSync&&!note.pendingEdit&&host.capabilities?.()?.focused_card_discussions
    ?desktopDiscussionButton(note.id,t('ios.discussNote')):'';
@@ -862,23 +863,23 @@ export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraf
   const insight=!discussion||unread||explore
    ?desktopInsightButton(note.id,{unread,hint:unread?t('writing.unread'):explore?t('reflection.open'):undefined}):'';
   const actions=outbox?pendingEditAction:discussion+insight+desktopShareButton(note.id)+
-   `<button type="button" class="icon-button" data-desktop-menu="${id}" data-card-menu="${id}" aria-label="Note actions" title="Note actions">${icon('more',16)}</button>`;
-  const pendingMedia=note.pendingAttachments?`<p>${note.pendingAttachments} ${note.pendingAttachments===1?'attachment':'attachments'} saved on this device</p>`:'';
+   `<button type="button" class="icon-button" data-desktop-menu="${id}" data-card-menu="${id}" aria-label="${esc(t('card.actions'))}" title="${esc(t('card.actions'))}">${icon('more',16)}</button>`;
+  const pendingMedia=note.pendingAttachments?`<p>${esc(t(note.pendingAttachments===1?'notes.pendingAttachmentOne':'notes.pendingAttachmentOther',{count:note.pendingAttachments}))}</p>`:'';
   const attachments=editing?mediaMarkup(note,true)+voiceRecordMarkup(note,{matchLocalOriginals:true}):readingMediaMarkup(preview);
   const photoCopyLength=!editing&&notePhotos(preview).length?noteCopyLength(preview.text):'';
   const photoFirst=photoCopyLength==='short'||photoCopyLength==='none';
   const finalTranscript=derivedRecordBody(note)||note.meta?.transcript?.text;
   if(finalTranscript)voicePreviews.delete(note.id);
   const provisional=!finalTranscript&&!note.pendingEdit&&(!note.text||note.version<=1)&&(note.captureVoicePreview||voicePreviews.get(note.id));
-  const caption=provisional?`<section class="voice-transcript capture-voice-preview" aria-label="Live transcript preview"><div>${esc(note.voicePreviewEdited?provisional:spokenParagraphs(provisional))}</div></section>`:'';
+  const caption=provisional?`<section class="voice-transcript capture-voice-preview" aria-label="${esc(t('notes.liveTranscriptPreview'))}"><div>${esc(note.voicePreviewEdited?provisional:spokenParagraphs(provisional))}</div></section>`:'';
   const link=!editing&&!derivedRecordBody(note)&&standaloneNoteURL(preview.text||'');
   const writing=editing?'':`${link?desktopNoteLink(link):desktopMarkdown(readableNoteText(preview),{id:note.id,tags:note.tags||[]})}${caption}${voiceRecordMarkup(note,{matchLocalOriginals:true})}${pendingMedia}`;
-  const details=editing?'':`${hasDraft?'<button type="button" class="text-button" data-resume-inline-edit="'+id+'">Resume edit</button>':''}${followUpMarkup(note)}${libraryMarkup(note)}${workMarkup(note)}`;
+  const details=editing?'':`${hasDraft?'<button type="button" class="text-button" data-resume-inline-edit="'+id+'">'+esc(t('notes.resumeEdit'))+'</button>':''}${followUpMarkup(note)}${libraryMarkup(note)}${workMarkup(note)}`;
   const canSwipe = !editing && !note.pendingSync && Number.isSafeInteger(note.version) && note.version > 0
    && host.capabilities?.()?.focused_card_discussions === true;
   const attributes = outbox ? 'data-local-pending' : canSwipe ? 'data-note-reference-swipe="' + note.version + '"' : '';
   return desktopCard({id:note.id,attributes,timestamp:stamp,
-   stampTitle:outbox?'Waiting for account sync':'Version '+note.version,badges,actions,
+   stampTitle:outbox?t('notes.waitingSync'):t('notes.versionLabel',{version:note.version}),badges,actions,
    writing,attachments,photoFirst,photoCopyLength,editor:editing?inline.markup(note.id):null,details});
  }
  // Cards keep their mounted DOM until their own inputs change, so appending a page
@@ -1028,8 +1029,8 @@ export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraf
    list.inert=true;
    list.setAttribute('data-pending-scope','');
    updateSearchContext(state);
-   scopeLabel.textContent=state.tag?'Notes tagged '+state.tag:'';
-   root.querySelector('[data-note-cache]').hidden=!state.cached;
+   scopeLabel.textContent=state.tag?t('notes.tagged',{tag:state.tag}):'';
+   root.querySelector('[data-note-cache]').textContent=t(host.source==='web'?'notes.cacheWeb':'notes.cacheMac');root.querySelector('[data-note-cache]').hidden=!state.cached;
    updateFilterStatus();
    clear.hidden=!state.tag;
    if(!wasAwaiting){clearTimeout(loadingTimer);loadingTimer=null;showInitialLoading=false;}
@@ -1097,13 +1098,14 @@ export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraf
   const clearEmpty=list.querySelector('[data-empty-clear]');if(clearEmpty)clearEmpty.onclick=clearSearch;
   let tagLabel=state.tag;
   if(state.tag){
-   tagLabel='Notes tagged '+state.tag;
+   tagLabel=t('notes.tagged',{tag:state.tag});
    if(Number.isSafeInteger(state.total)){
-    tagLabel+=' · '+state.total.toLocaleString()+(state.query?' matching':'')+(state.total===1?' note':' notes');
+    const key=(state.query?'notes.taggedCountMatching':'notes.taggedCount')+(state.total===1?'One':'');
+    tagLabel=t(key,{label:tagLabel,count:state.total.toLocaleString()});
    }
   }
   scopeLabel.textContent=tagLabel||'';
-  root.querySelector('[data-note-cache]').hidden=!state.cached;
+  root.querySelector('[data-note-cache]').textContent=t(host.source==='web'?'notes.cacheWeb':'notes.cacheMac');root.querySelector('[data-note-cache]').hidden=!state.cached;
   updateFilterStatus();
   positionFilters();
   clear.hidden=!state.tag;
@@ -1117,7 +1119,7 @@ export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraf
   if(state.error){
    const text=document.createTextNode(state.error+' ');
    const retry=document.createElement('button');
-   retry.textContent='Try again';
+   retry.textContent=t('notes.tryAgain');
    retry.onclick=()=>state.failedAppend?feed.next({retry:true}):feed.refresh();
    if(continuation.firstChild?.textContent!==text.textContent||!continuation.querySelector('button'))continuation.replaceChildren(text,retry);
   }else{
@@ -1325,7 +1327,7 @@ export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraf
  }
  order.onchange=()=>applyOrder(order.value);
  function applyDates(start,end){
-  if(start&&end&&start>end){dateError.textContent='Choose an end date on or after the start date.';dateError.hidden=false;dateForm.elements.end.focus();positionFilters();return;}
+  if(start&&end&&start>end){dateError.textContent=t('notes.endDateInvalid');dateError.hidden=false;dateForm.elements.end.focus();positionFilters();return;}
   closeFilters(true);
   if(dates.start===start&&dates.end===end)return;
   clearTimeout(searchTimer);dates={start,end};updateFilterStatus();void openFilters();
@@ -1481,14 +1483,14 @@ export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraf
   if(!note||!current())return;
   const card=list.querySelector('[data-record="'+CSS.escape(id)+'"]');
   if(note.pendingSync&&noteSort==='oldest'&&!card){
-   const dialog=document.createElement('dialog');dialog.className='desktop-related desktop-pending-receipt';dialog.setAttribute('aria-label','Saved on this device');
-   const title=document.createElement('h2');title.textContent='Saved on this device';
-   const detail=document.createElement('p');detail.textContent=(note.pendingFailure?'This original is saved here. Sync needs another attempt.':'This original is waiting to sync.')+' Your Notes filters and order are kept.';
+   const dialog=document.createElement('dialog');dialog.className='desktop-related desktop-pending-receipt';dialog.setAttribute('aria-label',t('notes.savedOnDevice'));
+   const title=document.createElement('h2');title.textContent=t('notes.savedOnDevice');
+   const detail=document.createElement('p');detail.textContent=t(note.pendingFailure?'notes.savedHereNeedRetry':'notes.waitingForSync')+' '+t('notes.filtersKept');
    const text=document.createElement('pre');text.textContent=note.text;
-   const close=document.createElement('button');close.type='button';close.textContent='Close';close.onclick=()=>dialog.close();
+   const close=document.createElement('button');close.type='button';close.textContent=t('notes.close');close.onclick=()=>dialog.close();
    dialog.append(title,detail,text);
    const attachmentCount=note.pendingAttachments||note.assets?.length||0;
-   if(attachmentCount){const attachments=document.createElement('p');attachments.textContent=attachmentCount+' original attachment'+(attachmentCount===1?'':'s')+' saved with this note.';dialog.append(attachments);}
+   if(attachmentCount){const attachments=document.createElement('p');attachments.textContent=t(attachmentCount===1?'notes.originalAttachmentSavedOne':'notes.originalAttachmentSavedOther',{count:attachmentCount});dialog.append(attachments);}
    dialog.append(close);dialog.addEventListener('close',()=>{dialog.remove();if(current())viewNewNote.focus({preventScroll:true});});root.append(dialog);dialog.showModal();return;
   }
   viewNewNoteID=null;
