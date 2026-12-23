@@ -4336,6 +4336,17 @@ enum InterfaceMessage: CaseIterable {
   case iosSetupConnectFirst
   case iosSetupTooLong
   case iosSetupFailed
+  case iosImageTapReload
+  case iosImageLoading
+  case iosImageReloadLabel
+  case iosImageUnavailableLabel
+  case iosImageLoadingLabel
+  case iosImagePreviewLabel
+  case iosPhotosCollapse
+  case iosPhotosViewAll
+  case iosPhotosCount
+  case iosPhotosShowCompact
+  case iosPhotosShowOriginal
 
   var values: [String] {
     switch self {
@@ -8675,6 +8686,17 @@ enum InterfaceMessage: CaseIterable {
     case .iosSetupConnectFirst: return ["Connect to your account before requesting a setup suggestion.","请先连接到你的账号，再请求配置建议。","請先連接到你的帳號，再請求設定建議。","設定の提案を求める前にアカウントに接続してください。"]
     case .iosSetupTooLong: return ["Keep this setup request a little shorter.","请把这条配置请求写得再短一些。","請把這則設定請求寫得再短一些。","設定のリクエストをもう少し短くしてください。"]
     case .iosSetupFailed: return ["The setup suggestion couldn’t be completed. Try again or choose apps manually.","无法完成配置建议，请重试或手动选择应用。","無法完成設定建議，請重試或手動選擇應用。","設定の提案を完了できませんでした。再試行するか、アプリを手動で選択してください。"]
+    case .iosImageTapReload: return ["Tap to reload image","点按重新加载图片","點按重新載入圖片","タップして画像を再読み込み"]
+    case .iosImageLoading: return ["Loading image…","正在加载图片…","正在載入圖片…","画像を読み込み中…"]
+    case .iosImageReloadLabel: return ["Reload image preview","重新加载图片预览","重新載入圖片預覽","画像プレビューを再読み込み"]
+    case .iosImageUnavailableLabel: return ["Image preview unavailable","图片预览不可用","圖片預覽不可用","画像プレビューを利用できません"]
+    case .iosImageLoadingLabel: return ["Loading image preview","正在加载图片预览","正在載入圖片預覽","画像プレビューを読み込み中"]
+    case .iosImagePreviewLabel: return ["Image preview","图片预览","圖片預覽","画像プレビュー"]
+    case .iosPhotosCollapse: return ["Collapse photos","收起照片","收起照片","写真を折りたたむ"]
+    case .iosPhotosViewAll: return ["View all {count} photos","查看全部 {count} 张照片","檢視全部 {count} 張照片","写真 {count} 枚をすべて表示"]
+    case .iosPhotosCount: return ["{count} photos","{count} 张照片","{count} 張照片","写真 {count} 枚"]
+    case .iosPhotosShowCompact: return ["Show compact thumbnails","显示紧凑缩略图","顯示精簡縮圖","小さなサムネイルで表示"]
+    case .iosPhotosShowOriginal: return ["Show all photos at their original proportions","按原始比例显示全部照片","依原始比例顯示全部照片","すべての写真を元の比率で表示"]
     }
   }
 }

@@ -4334,5 +4334,16 @@
   "ios.setupAllowAi": ["Allow AI processing in Privacy settings before asking for a setup suggestion.", "请先在隐私设置中允许 AI 处理，再请求配置建议。", "請先在隱私設定中允許 AI 處理，再請求設定建議。", "設定の提案を求める前に、プライバシー設定で AI 処理を許可してください。"],
   "ios.setupConnectFirst": ["Connect to your account before requesting a setup suggestion.", "请先连接到你的账号，再请求配置建议。", "請先連接到你的帳號，再請求設定建議。", "設定の提案を求める前にアカウントに接続してください。"],
   "ios.setupTooLong": ["Keep this setup request a little shorter.", "请把这条配置请求写得再短一些。", "請把這則設定請求寫得再短一些。", "設定のリクエストをもう少し短くしてください。"],
-  "ios.setupFailed": ["The setup suggestion couldn’t be completed. Try again or choose apps manually.", "无法完成配置建议，请重试或手动选择应用。", "無法完成設定建議，請重試或手動選擇應用。", "設定の提案を完了できませんでした。再試行するか、アプリを手動で選択してください。"]
+  "ios.setupFailed": ["The setup suggestion couldn’t be completed. Try again or choose apps manually.", "无法完成配置建议，请重试或手动选择应用。", "無法完成設定建議，請重試或手動選擇應用。", "設定の提案を完了できませんでした。再試行するか、アプリを手動で選択してください。"],
+  "ios.imageTapReload": ["Tap to reload image", "点按重新加载图片", "點按重新載入圖片", "タップして画像を再読み込み"],
+  "ios.imageLoading": ["Loading image…", "正在加载图片…", "正在載入圖片…", "画像を読み込み中…"],
+  "ios.imageReloadLabel": ["Reload image preview", "重新加载图片预览", "重新載入圖片預覽", "画像プレビューを再読み込み"],
+  "ios.imageUnavailableLabel": ["Image preview unavailable", "图片预览不可用", "圖片預覽不可用", "画像プレビューを利用できません"],
+  "ios.imageLoadingLabel": ["Loading image preview", "正在加载图片预览", "正在載入圖片預覽", "画像プレビューを読み込み中"],
+  "ios.imagePreviewLabel": ["Image preview", "图片预览", "圖片預覽", "画像プレビュー"],
+  "ios.photosCollapse": ["Collapse photos", "收起照片", "收起照片", "写真を折りたたむ"],
+  "ios.photosViewAll": ["View all {count} photos", "查看全部 {count} 张照片", "檢視全部 {count} 張照片", "写真 {count} 枚をすべて表示"],
+  "ios.photosCount": ["{count} photos", "{count} 张照片", "{count} 張照片", "写真 {count} 枚"],
+  "ios.photosShowCompact": ["Show compact thumbnails", "显示紧凑缩略图", "顯示精簡縮圖", "小さなサムネイルで表示"],
+  "ios.photosShowOriginal": ["Show all photos at their original proportions", "按原始比例显示全部照片", "依原始比例顯示全部照片", "すべての写真を元の比率で表示"]
 }

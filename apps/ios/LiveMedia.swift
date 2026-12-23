@@ -21,6 +21,7 @@ struct LiveImagePreview: View {
   var reloadToken = 0
   var onFailure: (() -> Void)? = nil
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @Environment(\.interfaceLanguage) private var language
   @Environment(\.dynamicTypeSize) private var typeSize
   @Environment(\.verticalSizeClass) private var verticalSize
   @Environment(\.beforeOriginalPresentation) private var beforeOriginalPresentation
@@ -72,14 +73,14 @@ struct LiveImagePreview: View {
           Image(systemName: "photo.badge.exclamationmark").font(.title3)
             .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
           if !compact && !typeSize.isAccessibilitySize {
-            Text(canRetry ? "Tap to reload image" : "Preview unavailable").font(.caption)
+            Text(language.text(canRetry ? .iosImageTapReload : .chatPreviewUnavailable)).font(.caption)
           }
         }.foregroundStyle(.secondary).multilineTextAlignment(.center).padding(12)
       } else {
         VStack(spacing: 8) {
           ProgressView().controlSize(.small)
           if !compact && !typeSize.isAccessibilitySize {
-            Text("Loading image…").font(.caption).foregroundStyle(.secondary)
+            Text(language.text(.iosImageLoading)).font(.caption).foregroundStyle(.secondary)
           }
         }
       }
@@ -91,8 +92,8 @@ struct LiveImagePreview: View {
       .fullScreenCover(item: $photoPresentation) { PhotoViewer(image: $0.image) }
       .onChange(of: previewKey) { _, _ in photoPresentation = nil }
       .accessibilityElement(children: .ignore)
-      .accessibilityLabel(canRetry ? "Reload image preview" : currentFailure ? "Image preview unavailable"
-        : (currentImage == nil ? "Loading image preview" : "Image preview"))
+      .accessibilityLabel(canRetry ? language.text(.iosImageReloadLabel) : currentFailure ? language.text(.iosImageUnavailableLabel)
+        : (currentImage == nil ? language.text(.iosImageLoadingLabel) : language.text(.iosImagePreviewLabel)))
       .modifier(PhotoAccessibility(enabled: opensViewer || canRetry, open: activatePreview))
       .task(id: request) { await load() }
       .onDisappear { image = nil; failed = false; activeRequest = nil }
@@ -139,6 +140,7 @@ struct RecordPhotoGroup: View {
   var maximumHeight: CGFloat = 260
   @State private var expanded = false
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @Environment(\.interfaceLanguage) private var language
   @ScaledMetric(relativeTo: .body) private var thumbnailHeight: CGFloat = 78
 
   var body: some View {
@@ -169,12 +171,14 @@ struct RecordPhotoGroup: View {
     Button {
       withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.18)) { expanded.toggle() }
     } label: {
-      Label(expanded ? "Collapse photos" : assets.count > 3 ? "View all \(assets.count) photos" : "\(assets.count) photos",
+      Label(expanded ? language.text(.iosPhotosCollapse) : assets.count > 3
+        ? language.text(.iosPhotosViewAll).replacingOccurrences(of: "{count}", with: String(assets.count))
+        : language.text(.iosPhotosCount).replacingOccurrences(of: "{count}", with: String(assets.count)),
         systemImage: expanded ? "chevron.up" : "chevron.down")
         .font(.footnote.weight(.medium))
         .frame(minHeight: 44, alignment: .leading)
     }.buttonStyle(.plain).foregroundStyle(.secondary)
-      .accessibilityHint(expanded ? "Show compact thumbnails" : "Show all photos at their original proportions")
+      .accessibilityHint(language.text(expanded ? .iosPhotosShowCompact : .iosPhotosShowOriginal))
       .accessibilityIdentifier("record-photo-group-" + recordID)
   }
 
