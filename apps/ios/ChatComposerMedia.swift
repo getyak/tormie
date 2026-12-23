@@ -28,6 +28,7 @@ struct ChatLocalImage: View {
   var noteWidthLimit: CGFloat?
   @Environment(\.beforeOriginalPresentation) private var beforeOriginalPresentation
   @Environment(\.verticalSizeClass) private var verticalSize
+  @Environment(\.interfaceLanguage) private var language
   @State private var availableWidth: CGFloat = 280
   @State private var photoPresentation: PhotoPresentation?
   @State private var image: UIImage?
@@ -58,7 +59,7 @@ struct ChatLocalImage: View {
         if opensViewer, let image { beforeOriginalPresentation(); photoPresentation = PhotoPresentation(image: image) }
       }, including: opensViewer ? .all : .none)
       .fullScreenCover(item: $photoPresentation) { PhotoViewer(image: $0.image) }
-      .accessibilityLabel("Attached photo, " + media.filename)
+      .accessibilityLabel(language.text(.iosAttPhotoLabel).replacingOccurrences(of: "{name}", with: media.filename))
       .modifier(PhotoAccessibility(enabled: opensViewer, open: {
         if let image { beforeOriginalPresentation(); photoPresentation = PhotoPresentation(image: image) }
       }))
@@ -83,6 +84,7 @@ struct ChatLocalImage: View {
   var position = 0.0
   var duration = 0.0
   var error: String?
+  var language: InterfaceLanguage = .english
   var seeking = false
   private var resumeAfterSeek = false
   private var needsRewind = false
@@ -192,7 +194,7 @@ struct ChatLocalImage: View {
         if let temporary { try? FileManager.default.removeItem(at: temporary) }
         guard requestID == request else { return }
         loading = false
-        if !Task.isCancelled { self.error = "Audio couldn’t load. Tap Play to try again." }
+        if !Task.isCancelled { self.error = language.text(.iosAttAudioLoadFailed) }
       }
     }
   }
@@ -226,7 +228,7 @@ struct ChatLocalImage: View {
   }
   func checkFailure() {
     if player?.currentItem?.status == .failed || player?.error != nil {
-      release(); error = "This recording couldn’t play. Tap Play to retry."
+      release(); error = language.text(.iosAttAudioPlayFailed)
     }
   }
   func pauseOther(_ notification: Notification) { if notification.object as? UUID != playbackID { stop() } }
@@ -236,7 +238,7 @@ struct ChatLocalImage: View {
       try AVAudioSession.sharedInstance().setCategory(.playback, mode: .spokenAudio)
       try AVAudioSession.sharedInstance().setActive(true)
       player.play(); playing = true; advancing = player.timeControlStatus == .playing; error = nil
-    } catch { self.error = "Audio output is unavailable. Tap Play to retry."; playing = false; advancing = false }
+    } catch { self.error = language.text(.iosAttAudioOutputUnavailable); playing = false; advancing = false }
   }
 }
 
@@ -356,6 +358,8 @@ struct ChatAudioPlayer: View {
       .task(id: key + String(waveformsEnabled) + String(phase == .active)) {
         if phase == .active { await loadWaveform() }
       }
+      .onAppear { playback.language = language }
+      .onChange(of: language) { _, next in playback.language = next }
       .onChange(of: key) { _, _ in showDetail(nil); playback.release() }
       .onChange(of: playback.position) { _, _ in playback.checkFailure() }
       .onReceive(NotificationCenter.default.publisher(for: .tormiePauseChatAudio)) { playback.pauseOther($0) }
@@ -441,6 +445,7 @@ struct ChatAttachmentReference: View {
   let store: WorkspaceStore
   let source: SourceReference
   var onOpen: () -> Void
+  @Environment(\.interfaceLanguage) private var language
   var body: some View {
     VStack(alignment: .leading, spacing: 8) {
       if !source.quote.isEmpty {
@@ -454,11 +459,11 @@ struct ChatAttachmentReference: View {
         } else if asset.mimeType?.hasPrefix("audio/") == true {
           ChatAudioPlayer(client: store.client, asset: asset, owner: store.identity, style: .compact)
         } else {
-          Button(action: onOpen) { Label(asset.filename ?? "Original file", systemImage: "doc").font(.subheadline).frame(minHeight: 44) }
+          Button(action: onOpen) { Label(asset.filename ?? language.text(.iosAttachOriginalOther), systemImage: "doc").font(.subheadline).frame(minHeight: 44) }
         }
       }
-    }.contextMenu { Button("Open original", systemImage: "doc") { onOpen() } }
-      .accessibilityAction(named: Text("Open original"), onOpen)
+    }.contextMenu { Button(language.text(.notesOpenOriginal), systemImage: "doc") { onOpen() } }
+      .accessibilityAction(named: Text(language.text(.notesOpenOriginal)), onOpen)
   }
 }
 
@@ -467,6 +472,7 @@ struct ChatDraftMediaTray: View {
   @State private var preview: ChatMediaDraft?
   @Environment(\.beforeOriginalPresentation) private var beforeOriginalPresentation
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @Environment(\.interfaceLanguage) private var language
 
   var body: some View {
     ScrollView(.horizontal) {
@@ -489,9 +495,9 @@ struct ChatDraftMediaTray: View {
               }
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("Preview " + media.filename)
+            .accessibilityLabel(language.text(.iosAttPreviewName).replacingOccurrences(of: "{name}", with: media.filename))
             .accessibilityValue(media.supportsPhotoUnderstanding && store.analyzeChatImages
-              ? "Included for AI when sent" : media.transcript == nil ? "" : "Text included")
+              ? language.text(.iosAttIncludedForAI) : media.transcript == nil ? "" : language.text(.iosAttTextIncluded))
 
             Button { store.removeChatMedia(media.id) } label: {
               Image(systemName: "xmark").font(.system(size: 10, weight: .bold))
@@ -501,7 +507,7 @@ struct ChatDraftMediaTray: View {
                 .frame(width: 44, height: 44).contentShape(Circle())
             }.buttonStyle(.plain).offset(x: 17, y: -17)
               .disabled(store.preparingChatMedia || store.savingMessage)
-              .accessibilityLabel("Remove " + media.filename)
+              .accessibilityLabel(language.text(.captureRemoveName).replacingOccurrences(of: "{name}", with: media.filename))
           }.transition(.scale(scale: 0.94).combined(with: .opacity))
         }
       }.padding(.top, 8).padding(.trailing, 9).padding(.leading, 2)
@@ -518,9 +524,9 @@ struct ChatDraftMediaTray: View {
       Image(systemName: symbol).font(.system(size: 19)).foregroundStyle(liveGreen)
         .frame(width: 34, height: 40).background(liveGreen.opacity(0.09), in: RoundedRectangle(cornerRadius: 9))
       VStack(alignment: .leading, spacing: 3) {
-        Text(media.recordingID != nil ? "Voice" : media.filename)
+        Text(media.recordingID != nil ? language.text(.iosAttachVoice) : media.filename)
           .font(.subheadline.weight(.medium)).truncationMode(.middle)
-        Text(media.transcript != nil ? "Text included" : size)
+        Text(media.transcript != nil ? language.text(.iosAttTextIncluded) : size)
           .font(.caption).foregroundStyle(.secondary)
       }.lineLimit(1).frame(maxWidth: 148, alignment: .leading)
     }
@@ -536,6 +542,7 @@ private struct ChatDraftPreviewSheet: View {
   @State private var file: URL?
   @State private var work: Task<Void, Never>?
   @Environment(\.dismiss) private var dismiss
+  @Environment(\.interfaceLanguage) private var language
   private var media: ChatMediaDraft? { store.chatMedia.first { $0.id == mediaID } }
   private var photoCount: Int { store.chatMedia.filter { $0.supportsPhotoUnderstanding }.count }
   var body: some View {
@@ -546,29 +553,29 @@ private struct ChatDraftPreviewSheet: View {
             if media.supportsPhotoUnderstanding {
               ChatLocalImage(store: store, media: media, height: 440, opensViewer: true)
               if store.config?.capabilities.vision == true {
-                Toggle(photoCount == 1 ? "Include attached photo for AI" : "Include all \(photoCount) attached photos for AI", isOn: $store.analyzeChatImages)
+                Toggle(language.text(photoCount == 1 ? .iosAttIncludePhotoAI : .iosAttIncludeAllPhotosAI).replacingOccurrences(of: "{count}", with: String(photoCount)), isOn: $store.analyzeChatImages)
                   .tint(liveInk).accessibilityIdentifier("chat-photo-understanding")
-                Text("This applies to all supported photos in this draft, including photos added later. Only smaller viewing copies are shared when you send. Originals stay unchanged.")
+                Text(language.text(.iosAttPhotoAIExplainer))
                   .font(.footnote).foregroundStyle(.secondary)
               }
             }
             else if media.kind == "audio" { ChatAudioPlayer(localURL: file) }
-            else if let file { ShareLink(item: file) { Label("Open original file", systemImage: "doc") } }
+            else if let file { ShareLink(item: file) { Label(language.text(.iosAttOpenOriginalFile), systemImage: "doc") } }
             Text(media.filename).font(.footnote).foregroundStyle(.secondary)
             if let transcript = media.transcript {
               Text(transcript.text).font(.body).lineSpacing(4).textSelection(.enabled)
             } else if media.kind == "audio", media.source == nil, store.canTranscribeVoice {
-              Button(store.preparingChatMedia ? "Transcribing…" : "Transcribe original") {
+              Button(language.text(store.preparingChatMedia ? .iosCardTranscribing : .iosAttTranscribeOriginal)) {
                 work = Task { _ = await store.transcribeChatMedia(media.id) }
               }.frame(minHeight: 44).disabled(store.preparingChatMedia)
-              Text("Only this recording is sent for transcription. Your typed words stay separate.")
+              Text(language.text(.iosAttOnlyRecordingTranscribed))
                 .font(.footnote).foregroundStyle(.secondary)
             }
             if let error = store.composerError { Text(error).font(.footnote).foregroundStyle(.red) }
           }.padding(20)
-        } else { Text("This original is no longer in the draft.").padding() }
-      }.navigationTitle("Attached original").navigationBarTitleDisplayMode(.inline)
-        .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { work?.cancel(); dismiss() } } }
+        } else { Text(language.text(.iosAttOriginalGone)).padding() }
+      }.navigationTitle(language.text(.chatAttachedOriginal)).navigationBarTitleDisplayMode(.inline)
+        .toolbar { ToolbarItem(placement: .confirmationAction) { Button(language.text(.iosDone)) { work?.cancel(); dismiss() } } }
     }.task(id: mediaID) { if let media { file = try? await store.chatMediaURL(media) } }
       .onDisappear { work?.cancel() }
   }
@@ -583,6 +590,7 @@ struct ChatVoiceSheet: View {
   @State private var work: Task<Void, Never>?
   @State private var attachedID: UUID?
   @Environment(\.dismiss) private var dismiss
+  @Environment(\.interfaceLanguage) private var language
   private var capture: VoiceCapture { voice.capture }
   private var busy: Bool { attaching || voice.finishing }
   var body: some View {
@@ -595,31 +603,31 @@ struct ChatVoiceSheet: View {
               finish: { voice.finish(store) }, cancel: { voice.interrupt(explicitCancel: true) },
               allowDeferredTranscription: true, finishing: voice.finishing, destination: .chat)
           } else {
-            Label("A voice message", systemImage: "mic").font(.title2).padding(.top, 12)
+            Label(language.text(.iosAttVoiceIntro), systemImage: "mic").font(.title2).padding(.top, 12)
             Button { attachedID = nil; voice.handsFree(store) } label: {
-              Label("Start recording", systemImage: "mic.fill").frame(maxWidth: .infinity, minHeight: 52)
+              Label(language.text(.watchStart), systemImage: "mic.fill").frame(maxWidth: .infinity, minHeight: 52)
             }.buttonStyle(.borderedProminent).disabled(busy || !store.canRecordChatVoice)
             LiveCaptionPreview(capture: capture)
             VoiceTranscriptionChoice(store: store, allowDeferred: true)
           }
           if !voice.active, let url = capture.savedURL {
             ChatAudioPlayer(localURL: url).id(url)
-            Button("Attach original recording") { work = Task { await attach(transcribe: false) } }
+            Button(language.text(.iosAttAttachOriginal)) { work = Task { await attach(transcribe: false) } }
               .buttonStyle(.borderedProminent).frame(minHeight: 44).disabled(busy)
             if store.canTranscribeVoice {
-              Button(busy ? "Transcribing…" : "Transcribe and attach") { work = Task { await attach(transcribe: true) } }
+              Button(language.text(busy ? .iosCardTranscribing : .iosAttTranscribeAttach)) { work = Task { await attach(transcribe: true) } }
                 .frame(minHeight: 44).disabled(busy)
             }
           }
           if let notice = voice.notice { Text(notice).font(.footnote).foregroundStyle(.secondary) }
           if let error = capture.error ?? store.composerError { Text(error).font(.footnote).foregroundStyle(.red) }
           if !capture.drafts.isEmpty, !voice.active {
-            DisclosureGroup("Recordings on this device") {
+            DisclosureGroup(language.text(.iosRecordingsOnDevice)) {
               LazyVStack(alignment: .leading, spacing: 8) {
                 ForEach(capture.drafts) { draft in
                   Button { attachedID = nil; capture.select(draft.id) } label: {
                     HStack {
-                      Text(draft.phase == "recording" ? "Interrupted recording" : "Recording")
+                      Text(language.text(draft.phase == "recording" ? .iosInterruptedRecording : .iosAttRecording))
                       if let date = RecordTimestamp.date(draft.createdAt) { Text(date, style: .date).foregroundStyle(.secondary) }
                       Spacer()
                       if capture.selectedID == draft.id { Image(systemName: "checkmark") }
@@ -631,8 +639,8 @@ struct ChatVoiceSheet: View {
           }
         }.padding(20)
       }.onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { recordingViewport = $0 }
-        .navigationTitle("Voice message").navigationBarTitleDisplayMode(.inline)
-        .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { work?.cancel(); voice.interrupt(); dismiss() } } }
+        .navigationTitle(language.text(.iosAttVoiceMessage)).navigationBarTitleDisplayMode(.inline)
+        .toolbar { ToolbarItem(placement: .cancellationAction) { Button(language.text(.settingsClose)) { work?.cancel(); voice.interrupt(); dismiss() } } }
     }.task {
       voice.bind(store)
       guard !attemptedAutomaticStart else { return }

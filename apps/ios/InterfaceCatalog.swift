@@ -4231,6 +4231,25 @@ enum InterfaceMessage: CaseIterable {
   case iosMdFileReset
   case iosMdSmallFile
   case iosMdStatusRejected
+  case iosAttVoiceMessage
+  case iosAttVoiceIntro
+  case iosAttOpenOriginalFile
+  case iosAttTextIncluded
+  case iosAttTranscribeOriginal
+  case iosAttTranscribeAttach
+  case iosAttAttachOriginal
+  case iosAttOnlyRecordingTranscribed
+  case iosAttOriginalGone
+  case iosAttIncludePhotoAI
+  case iosAttIncludeAllPhotosAI
+  case iosAttPhotoAIExplainer
+  case iosAttIncludedForAI
+  case iosAttPreviewName
+  case iosAttRecording
+  case iosAttAudioLoadFailed
+  case iosAttAudioPlayFailed
+  case iosAttAudioOutputUnavailable
+  case iosAttPhotoLabel
 
   var values: [String] {
     switch self {
@@ -8465,6 +8484,25 @@ enum InterfaceMessage: CaseIterable {
     case .iosMdFileReset: return ["File reset.","文件已重置。","檔案已重設。","ファイルをリセットしました。"]
     case .iosMdSmallFile: return ["Choose a small UTF-8 workspace file.","请选择较小的 UTF-8 工作区文件。","請選擇較小的 UTF-8 工作區檔案。","小さい UTF-8 のワークスペースファイルを選んでください。"]
     case .iosMdStatusRejected: return ["Rejected","已拒绝","已拒絕","却下"]
+    case .iosAttVoiceMessage: return ["Voice message","语音消息","語音訊息","音声メッセージ"]
+    case .iosAttVoiceIntro: return ["A voice message","一条语音消息","一則語音訊息","音声メッセージ"]
+    case .iosAttOpenOriginalFile: return ["Open original file","打开原文件","開啟原始檔案","元のファイルを開く"]
+    case .iosAttTextIncluded: return ["Text included","已包含文字","已包含文字","テキストを含む"]
+    case .iosAttTranscribeOriginal: return ["Transcribe original","转写原录音","轉寫原錄音","元の録音を文字起こし"]
+    case .iosAttTranscribeAttach: return ["Transcribe and attach","转写并添加","轉寫並加入","文字起こしして添付"]
+    case .iosAttAttachOriginal: return ["Attach original recording","添加原录音","加入原錄音","元の録音を添付"]
+    case .iosAttOnlyRecordingTranscribed: return ["Only this recording is sent for transcription. Your typed words stay separate.","只发送这段录音进行转写，你输入的文字不会一同发送。","只傳送這段錄音進行轉寫，你輸入的文字不會一同傳送。","文字起こしにはこの録音だけが送信されます。入力した文字は別に保存されます。"]
+    case .iosAttOriginalGone: return ["This original is no longer in the draft.","这个原文件已不在草稿中。","這個原始檔案已不在草稿中。","この元ファイルは下書きにありません。"]
+    case .iosAttIncludePhotoAI: return ["Include attached photo for AI","让 AI 处理附带的照片","讓 AI 處理附帶的照片","添付写真を AI に含める"]
+    case .iosAttIncludeAllPhotosAI: return ["Include all {count} attached photos for AI","让 AI 处理全部 {count} 张附带照片","讓 AI 處理全部 {count} 張附帶照片","添付写真 {count} 枚すべてを AI に含める"]
+    case .iosAttPhotoAIExplainer: return ["This applies to all supported photos in this draft, including photos added later. Only smaller viewing copies are shared when you send. Originals stay unchanged.","这适用于此草稿中所有受支持的照片，包括之后添加的照片。发送时只共享较小的查看副本，原文件不会改变。","這適用於此草稿中所有受支援的照片，包括之後新增的照片。傳送時只共用較小的檢視副本，原始檔案不會改變。","これはこの下書きの対応写真すべて（後から追加した写真も含む）に適用されます。送信時に共有されるのは小さめの閲覧用コピーだけで、元ファイルは変わりません。"]
+    case .iosAttIncludedForAI: return ["Included for AI when sent","发送时由 AI 处理","傳送時由 AI 處理","送信時に AI に含める"]
+    case .iosAttPreviewName: return ["Preview {name}","预览 {name}","預覽 {name}","{name} をプレビュー"]
+    case .iosAttRecording: return ["Recording","录音","錄音","録音"]
+    case .iosAttAudioLoadFailed: return ["Audio couldn’t load. Tap Play to try again.","无法加载音频。点按播放重试。","無法載入音訊。點按播放重試。","音声を読み込めませんでした。再生をタップして再試行してください。"]
+    case .iosAttAudioPlayFailed: return ["This recording couldn’t play. Tap Play to retry.","无法播放这段录音。点按播放重试。","無法播放這段錄音。點按播放重試。","この録音を再生できませんでした。再生をタップして再試行してください。"]
+    case .iosAttAudioOutputUnavailable: return ["Audio output is unavailable. Tap Play to retry.","音频输出不可用。点按播放重试。","音訊輸出無法使用。點按播放重試。","音声出力を利用できません。再生をタップして再試行してください。"]
+    case .iosAttPhotoLabel: return ["Attached photo, {name}","附带的照片：{name}","附帶的照片：{name}","添付写真：{name}"]
     }
   }
 }
