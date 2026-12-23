@@ -1404,6 +1404,275 @@ enum InterfaceMessage: CaseIterable {
   case iosAgeMonth
   case iosPlacesExpanded
   case iosPlacesCollapsed
+  case trashDeleteNotice
+  case trashUndo
+  case trashUndoLabel
+  case trashRestoring
+  case trashRestoreUnconfirmed
+  case trashRetryUndo
+  case trashRestoreUnconfirmedError
+  case trashReadError
+  case trashTitle
+  case trashSubtitle
+  case trashRefresh
+  case trashClose
+  case trashCloseLabel
+  case trashSearch
+  case trashTypeGroup
+  case trashTypeAll
+  case trashTypeText
+  case trashTypeVoice
+  case trashTypePhotos
+  case trashTypeVideo
+  case trashTypeFiles
+  case trashDeadlineLabel
+  case trashDeadlineAll
+  case trashDeadlineDay
+  case trashDeadlineThree
+  case trashClearFilters
+  case trashSortLabel
+  case trashSortNewest
+  case trashSortOldest
+  case trashSortExpiry
+  case trashBodyLabel
+  case trashEmptyFiltered
+  case trashEmpty
+  case trashLoading
+  case trashSearching
+  case trashSearchingShort
+  case trashHint
+  case trashKindText
+  case trashKindVoice
+  case trashKindPhotos
+  case trashKindVideo
+  case trashKindFiles
+  case trashDeletedOn
+  case trashOriginalMedia
+  case trashExpires
+  case trashRestore
+  case trashLoadingMore
+  case trashMore
+  case trashCountOne
+  case trashCountOther
+  case trashCountFiltered
+  case librarySearch
+  case librarySearchSpaces
+  case librarySearchCollections
+  case libraryFindSpaces
+  case libraryCreateSpace
+  case libraryAddFilm
+  case libraryAddEntry
+  case libraryBackToLibrary
+  case libraryPrevious
+  case libraryNext
+  case libraryMoreOptions
+  case libraryPinSidebar
+  case libraryUnpinSidebar
+  case libraryUnpinSpaceAria
+  case libraryPinnedSpaces
+  case libraryFormatBlocks
+  case libraryFormatReviewed
+  case libraryFormatStatic
+  case libraryTormieAgent
+  case libraryAgentAccessLabel
+  case libraryAgentAccess
+  case libraryAccessOff
+  case libraryAccessCreate
+  case libraryAccessRead
+  case libraryAccessWrite
+  case libraryAccessEdit
+  case libraryAccessNote
+  case libraryViewed
+  case libraryCreated
+  case librarySpace
+  case librarySpacesByRecent
+  case libraryNoMatchingSpaces
+  case libraryTrashEmpty
+  case libraryCreateFirstSpace
+  case librarySpacesEmptyHint
+  case libraryBackToPage
+  case libraryBackHistory
+  case libraryVersionHistory
+  case libraryRestoreAsNew
+  case libraryVersionPreviewNote
+  case libraryOpenLatest
+  case libraryRestore
+  case libraryWords
+  case libraryWordsFromNotes
+  case libraryWordsChecking
+  case libraryWordsNoNotes
+  case libraryWordsHintRecurring
+  case libraryWordsHintFrequent
+  case libraryWordsHintRising
+  case libraryWordsBars
+  case libraryWordsCoverage
+  case libraryWordsLookup
+  case libraryWordsPlaceholder
+  case libraryWordsLookupButton
+  case libraryWordsRecurring
+  case libraryWordsFrequent
+  case libraryWordsRising
+  case libraryWordsWord
+  case libraryWordsMonths
+  case libraryWordsChange
+  case libraryWordsHits
+  case libraryWordsRisingEmpty
+  case libraryWordsEmpty
+  case libraryWordsHowTitle
+  case libraryWordsHowBody
+  case libraryWordsShowMore
+  case libraryWordsLoadError
+  case libraryWordsInvalidTerm
+  case libraryWordsStats
+  case libraryWordsMentionOne
+  case libraryWordsMentionOther
+  case libraryWordsNoteOne
+  case libraryWordsNoteOther
+  case libraryWordsDayOne
+  case libraryWordsDayOther
+  case libraryWordsMonthOne
+  case libraryWordsMonthOther
+  case libraryWordsTranscriptOne
+  case libraryWordsTranscriptOther
+  case libraryNotes
+  case libraryNewestFirst
+  case libraryOldestFirst
+  case libraryTranscript
+  case libraryRefresh
+  case libraryOrgStopped
+  case libraryOrgQueued
+  case libraryOrgProcessing
+  case libraryOrgReadyEmpty
+  case libraryOrgReady
+  case libraryOrgNeedsReview
+  case libraryOrgFailed
+  case libraryAccountChanged
+  case libraryShareEmpty
+  case libraryChangeStale
+  case libraryChangeExpired
+  case libraryChangeRevoked
+  case libraryBackToSpace
+  case libraryShowingLocal
+  case libraryBackCollections
+  case libraryCollection
+  case libraryCollections
+  case libraryEntry
+  case libraryResults
+  case libraryNoLocalMatches
+  case libraryNoLocalEntries
+  case libraryNoMatch
+  case libraryNoEntriesYet
+  case libraryDefaultHint
+  case libraryOnlyLocalSearched
+  case libraryAccountMayHaveMore
+  case libraryQueryNoMatch
+  case libraryTurnOnHint
+  case libraryMatchingEntries
+  case libraryRecentEntries
+  case libraryBackToNotes
+  case libraryTimeline
+  case libraryNoEntriesHere
+  case libraryNotRequested
+  case libraryNoteInLibrary
+  case libraryNoteVersion
+  case libraryCheckAssociations
+  case libraryNewerVersion
+  case libraryOpenOriginal
+  case libraryOpenOriginalVersion
+  case libraryStopAgentUse
+  case libraryEntriesFromNote
+  case libraryReviewAssociations
+  case libraryWhichMatchesKind
+  case libraryInspect
+  case libraryInspectName
+  case libraryReviewLink
+  case libraryReviewLinkTo
+  case libraryLinkedCollections
+  case libraryShareEntry
+  case libraryCorrectSummary
+  case libraryChangeAssociation
+  case librarySource
+  case libraryManageSource
+  case libraryReviewChange
+  case libraryCorrectHeading
+  case libraryRelinkHeading
+  case libraryExcludeHeading
+  case libraryCurrentEntry
+  case libraryUpdatedSummary
+  case libraryProposedSummary
+  case libraryNewAssociation
+  case libraryExcludeNote
+  case libraryProposalGone
+  case libraryChangeApplied
+  case libraryConfirmChange
+  case libraryCorrectedSummaryLabel
+  case libraryReviewCorrection
+  case libraryCancel
+  case libraryFindCollection
+  case libraryFindCollectionPlaceholder
+  case libraryFind
+  case libraryNoMatchingCollections
+  case libraryTryAgain
+  case libraryLoading
+  case libraryLoadMore
+  case libraryVerifyNoteVersion
+  case libraryVerifyItem
+  case libraryChanged
+  case libraryRefreshFailed
+  case libraryLoadFailed
+  case libraryChangeNotConfirmed
+  case libraryProposalNotVerified
+  case libraryChangeNotConfirmedByService
+  case librarySpacesLoadError
+  case libraryPageNotSaved
+  case libraryPlaceholderText
+  case libraryPlaceholderCheck
+  case libraryPlaceholderHtml
+  case libraryPlaceholderBlocks
+  case libraryEditSpace
+  case libraryNewSpace
+  case librarySave
+  case libraryCreate
+  case librarySpaceTitle
+  case libraryUntitledSpace
+  case libraryContentFormat
+  case libraryFormatText
+  case libraryFormatCheck
+  case libraryFormatHtml
+  case libraryImportFile
+  case librarySpaceContent
+  case libraryScriptsOff
+  case libraryDiscardChanges
+  case librarySpaceRequired
+  case libraryEdit
+  case libraryMoveToTrash
+  case libraryFilmPlural
+  case libraryFilmSingular
+  case libraryFilmEmpty
+  case libraryFilmHint
+  case libraryPersonPlural
+  case libraryPersonSingular
+  case libraryPersonEmpty
+  case libraryPersonHint
+  case libraryBookPlural
+  case libraryBookSingular
+  case libraryBookEmpty
+  case libraryBookHint
+  case libraryFilmWatch
+  case libraryPersonObservation
+  case libraryBookReading
+  case libraryObservation
+  case librarySelfReport
+  case libraryDirectExperience
+  case librarySearchFilmsPeopleBooks
+  case libraryClearSearch
+  case libraryClear
+  case libraryAll
+  case libraryCollectionsGroup
+  case librarySettings
+  case librarySettingsButton
+  case libraryFormatBlocksJson
+  case libraryBack
 
   var values: [String] {
     switch self {
@@ -2811,6 +3080,275 @@ enum InterfaceMessage: CaseIterable {
     case .iosAgeMonth: return ["Past 30 days","近 30 天","近 30 天","過去 30 日間"]
     case .iosPlacesExpanded: return ["Expanded","已展开","已展開","展開済み"]
     case .iosPlacesCollapsed: return ["Collapsed","已折叠","已收起","折りたたみ済み"]
+    case .trashDeleteNotice: return ["Deleted. Recover from Trash within 7 days.","已删除，可在 7 天内从回收站恢复。","已刪除，可在 7 天內從垃圾桶復原。","削除しました。7 日以内であればゴミ箱から復元できます。"]
+    case .trashUndo: return ["Undo","撤销","復原","元に戻す"]
+    case .trashUndoLabel: return ["Undo deletion","撤销删除","復原刪除","削除を元に戻す"]
+    case .trashRestoring: return ["Restoring…","正在恢复…","正在復原…","復元中…"]
+    case .trashRestoreUnconfirmed: return ["Restore is not confirmed. Try again or open Trash.","未能确认恢复。请重试或打开回收站。","未能確認復原。請重試或開啟垃圾桶。","復元を確認できませんでした。再試行するかゴミ箱を開いてください。"]
+    case .trashRetryUndo: return ["Retry Undo","重试撤销","重試復原","元に戻すを再試行"]
+    case .trashRestoreUnconfirmedError: return ["Restoration is not confirmed. Retry this Restore action.","未能确认恢复，请重试恢复操作。","未能確認復原，請重試復原操作。","復元を確認できませんでした。この復元操作を再試行してください。"]
+    case .trashReadError: return ["Trash could not be read. Refresh to try again.","无法读取回收站，请刷新后重试。","無法讀取垃圾桶，請重新整理後重試。","ゴミ箱を読み込めませんでした。更新して再試行してください。"]
+    case .trashTitle: return ["Trash","回收站","垃圾桶","ゴミ箱"]
+    case .trashSubtitle: return ["Deleted notes can be restored for 7 days.","已删除的笔记可在 7 天内恢复。","已刪除的筆記可在 7 天內復原。","削除したノートは 7 日間復元できます。"]
+    case .trashRefresh: return ["Refresh","刷新","重新整理","更新"]
+    case .trashClose: return ["Close","关闭","關閉","閉じる"]
+    case .trashCloseLabel: return ["Close Trash","关闭回收站","關閉垃圾桶","ゴミ箱を閉じる"]
+    case .trashSearch: return ["Search deleted notes","搜索已删除的笔记","搜尋已刪除的筆記","削除したノートを検索"]
+    case .trashTypeGroup: return ["Note type","笔记类型","筆記類型","ノートの種類"]
+    case .trashTypeAll: return ["All notes","全部笔记","全部筆記","すべてのノート"]
+    case .trashTypeText: return ["Text","文字","文字","テキスト"]
+    case .trashTypeVoice: return ["Voice","语音","語音","音声"]
+    case .trashTypePhotos: return ["Photos","照片","照片","写真"]
+    case .trashTypeVideo: return ["Video","视频","影片","動画"]
+    case .trashTypeFiles: return ["Files","文件","檔案","ファイル"]
+    case .trashDeadlineLabel: return ["Recovery deadline","恢复期限","復原期限","復元期限"]
+    case .trashDeadlineAll: return ["Any expiry","不限到期时间","不限到期時間","期限を問わない"]
+    case .trashDeadlineDay: return ["Expires in 24 hours","24 小时内到期","24 小時內到期","24 時間以内に期限切れ"]
+    case .trashDeadlineThree: return ["Expires in 3 days","3 天内到期","3 天內到期","3 日以内に期限切れ"]
+    case .trashClearFilters: return ["Clear filters","清除筛选","清除篩選","フィルターをクリア"]
+    case .trashSortLabel: return ["Sort deleted notes","排序已删除的笔记","排序已刪除的筆記","削除したノートの並べ替え"]
+    case .trashSortNewest: return ["Recently deleted","最近删除","最近刪除","最近削除した順"]
+    case .trashSortOldest: return ["Oldest deleted","最早删除","最早刪除","古い削除順"]
+    case .trashSortExpiry: return ["Expiring soon","即将到期","即將到期","期限が近い順"]
+    case .trashBodyLabel: return ["Deleted notes","已删除的笔记","已刪除的筆記","削除したノート"]
+    case .trashEmptyFiltered: return ["No notes match these filters.","没有符合这些筛选条件的笔记。","沒有符合這些篩選條件的筆記。","この条件に一致するノートはありません。"]
+    case .trashEmpty: return ["Trash is empty.","回收站是空的。","垃圾桶是空的。","ゴミ箱は空です。"]
+    case .trashLoading: return ["Loading Trash…","正在加载回收站…","正在載入垃圾桶…","ゴミ箱を読み込み中…"]
+    case .trashSearching: return ["Searching deleted notes…","正在搜索已删除的笔记…","正在搜尋已刪除的筆記…","削除したノートを検索中…"]
+    case .trashSearchingShort: return ["Searching…","正在搜索…","正在搜尋…","検索中…"]
+    case .trashHint: return ["Deleted notes will appear here for 7 days.","已删除的笔记会在这里显示 7 天。","已刪除的筆記會在這裡顯示 7 天。","削除したノートは 7 日間ここに表示されます。"]
+    case .trashKindText: return ["Text note","文字笔记","文字筆記","テキストノート"]
+    case .trashKindVoice: return ["Voice note","语音笔记","語音筆記","音声ノート"]
+    case .trashKindPhotos: return ["Photo note","照片笔记","照片筆記","写真ノート"]
+    case .trashKindVideo: return ["Video note","视频笔记","影片筆記","動画ノート"]
+    case .trashKindFiles: return ["File note","文件笔记","檔案筆記","ファイルノート"]
+    case .trashDeletedOn: return ["Deleted {date}","删除于 {date}","刪除於 {date}","{date} に削除"]
+    case .trashOriginalMedia: return ["Original media note","原始媒体笔记","原始媒體筆記","元のメディアノート"]
+    case .trashExpires: return ["Expires {date}","{date} 到期","{date} 到期","期限 {date}"]
+    case .trashRestore: return ["Restore","恢复","復原","復元"]
+    case .trashLoadingMore: return ["Loading…","正在加载…","正在載入…","読み込み中…"]
+    case .trashMore: return ["More deleted notes","更多已删除的笔记","更多已刪除的筆記","削除したノートをさらに読み込む"]
+    case .trashCountOne: return ["{count} deleted note","{count} 条已删除笔记","{count} 則已刪除筆記","削除したノート {count} 件"]
+    case .trashCountOther: return ["{count} deleted notes","{count} 条已删除笔记","{count} 則已刪除筆記","削除したノート {count} 件"]
+    case .trashCountFiltered: return ["{visible} of {total} notes","{total} 条中的 {visible} 条","{total} 則中的 {visible} 則","{total} 件中 {visible} 件"]
+    case .librarySearch: return ["Search","搜索","搜尋","検索"]
+    case .librarySearchSpaces: return ["Search spaces","搜索空间","搜尋空間","スペースを検索"]
+    case .librarySearchCollections: return ["Search collections","搜索合集","搜尋合集","コレクションを検索"]
+    case .libraryFindSpaces: return ["Find spaces","查找空间","尋找空間","スペースを探す"]
+    case .libraryCreateSpace: return ["Create a space","新建空间","新增空間","スペースを作成"]
+    case .libraryAddFilm: return ["Add film","添加电影","新增電影","映画を追加"]
+    case .libraryAddEntry: return ["Add entry","添加条目","新增項目","項目を追加"]
+    case .libraryBackToLibrary: return ["Back to Library","返回资料库","返回資料庫","ライブラリに戻る"]
+    case .libraryPrevious: return ["Previous","上一页","上一頁","前へ"]
+    case .libraryNext: return ["Next","下一页","下一頁","次へ"]
+    case .libraryMoreOptions: return ["More options","更多选项","更多選項","その他のオプション"]
+    case .libraryPinSidebar: return ["Pin to sidebar","固定到侧栏","固定到側欄","サイドバーに固定"]
+    case .libraryUnpinSidebar: return ["Unpin from sidebar","从侧栏取消固定","從側欄取消固定","サイドバーから固定解除"]
+    case .libraryUnpinSpaceAria: return ["Unpin {title} from sidebar","将 {title} 从侧栏取消固定","將 {title} 從側欄取消固定","{title} をサイドバーから固定解除"]
+    case .libraryPinnedSpaces: return ["Pinned spaces","已固定的空间","已固定的空間","固定済みのスペース"]
+    case .libraryFormatBlocks: return ["Blocks","块","區塊","ブロック"]
+    case .libraryFormatReviewed: return ["Reviewed interactive HTML","已审核的交互式 HTML","已審核的互動式 HTML","確認済みのインタラクティブ HTML"]
+    case .libraryFormatStatic: return ["Static HTML · scripts off","静态 HTML · 不运行脚本","靜態 HTML · 不執行指令碼","静的 HTML · スクリプト無効"]
+    case .libraryTormieAgent: return ["Tormie Agent","Tormie 智能体","Tormie 智慧體","Tormie エージェント"]
+    case .libraryAgentAccessLabel: return ["{name} access","{name} 的访问权限","{name} 的存取權限","{name} のアクセス権"]
+    case .libraryAgentAccess: return ["Agent access","智能体访问权限","智慧體存取權限","エージェントのアクセス"]
+    case .libraryAccessOff: return ["Off","关闭","關閉","オフ"]
+    case .libraryAccessCreate: return ["Create only","仅创建","僅建立","作成のみ"]
+    case .libraryAccessRead: return ["Read only","仅读取","僅讀取","読み取りのみ"]
+    case .libraryAccessWrite: return ["Read, create and edit","读取、创建和编辑","讀取、建立和編輯","読み取り・作成・編集"]
+    case .libraryAccessEdit: return ["Read, edit and move to Trash","读取、编辑并移到回收站","讀取、編輯並移到垃圾桶","読み取り・編集・ゴミ箱へ移動"]
+    case .libraryAccessNote: return ["Create only lets an Agent save a new private document without reading other Spaces. Read access includes history and Trash. Words uses separate Notes permissions.","“仅创建”允许智能体保存新的私有文档，但不能读取其他空间。读取权限包括版本历史和回收站。词语使用单独的笔记权限。","「僅建立」允許智慧體儲存新的私人文件，但不能讀取其他空間。讀取權限包括版本歷史和垃圾桶。詞語使用單獨的筆記權限。","作成のみでは、他のスペースを読まずに新しい非公開ドキュメントを保存できます。読み取り権限には履歴とゴミ箱が含まれます。ワードは別のノート権限を使用します。"]
+    case .libraryViewed: return ["Viewed","最近查看","最近檢視","閲覧日時"]
+    case .libraryCreated: return ["Created","创建于","建立於","作成日時"]
+    case .librarySpace: return ["Space","空间","空間","スペース"]
+    case .librarySpacesByRecent: return ["Spaces by recent views","按最近查看排序的空间","依最近檢視排序的空間","最近閲覧した順のスペース"]
+    case .libraryNoMatchingSpaces: return ["No matching spaces","没有匹配的空间","沒有符合的空間","一致するスペースはありません"]
+    case .libraryTrashEmpty: return ["Trash is empty","回收站是空的","垃圾桶是空的","ゴミ箱は空です"]
+    case .libraryCreateFirstSpace: return ["Create your first space","创建你的第一个空间","建立你的第一個空間","最初のスペースを作成"]
+    case .librarySpacesEmptyHint: return ["Start with a note, a checklist or a saved webpage.","从一条笔记、一个清单或保存的网页开始。","從一則筆記、一個清單或儲存的網頁開始。","ノート、チェックリスト、保存したウェブページから始めましょう。"]
+    case .libraryBackToPage: return ["‹ Back to page","‹ 返回页面","‹ 返回頁面","‹ ページに戻る"]
+    case .libraryBackHistory: return ["‹ History","‹ 历史","‹ 歷史","‹ 履歴"]
+    case .libraryVersionHistory: return ["Version history","版本历史","版本歷史","バージョン履歴"]
+    case .libraryRestoreAsNew: return ["Restore as new version","恢复为新版本","復原為新版本","新しいバージョンとして復元"]
+    case .libraryVersionPreviewNote: return ["Version preview · changes here are not saved","版本预览 · 此处更改不会保存","版本預覽 · 此處變更不會儲存","バージョン プレビュー · ここでの変更は保存されません"]
+    case .libraryOpenLatest: return ["Open latest version","打开最新版本","開啟最新版本","最新バージョンを開く"]
+    case .libraryRestore: return ["Restore","恢复","復原","復元"]
+    case .libraryWords: return ["Words","词语","詞語","ワード"]
+    case .libraryWordsFromNotes: return ["From your notes","来自你的笔记","來自你的筆記","ノートから"]
+    case .libraryWordsChecking: return ["Checking your notes…","正在检查你的笔记…","正在檢查你的筆記…","ノートを確認中…"]
+    case .libraryWordsNoNotes: return ["No notes with this spelling. Try another word.","没有笔记使用这个写法，换个词试试。","沒有筆記使用這個寫法，換個詞試試。","この表記のノートはありません。別のワードを試してください。"]
+    case .libraryWordsHintRecurring: return ["Sorted by months mentioned.","按出现的月份数排序。","依出現的月份數排序。","言及された月数順。"]
+    case .libraryWordsHintFrequent: return ["Sorted by notes mentioning each word.","按提到该词的笔记数排序。","依提到該詞的筆記數排序。","言及したノート数順。"]
+    case .libraryWordsHintRising: return ["Share of notes in the last 30 days compared with the previous 90 days.","最近 30 天与前 90 天中笔记占比的变化。","最近 30 天與前 90 天中筆記佔比的變化。","直近 30 日間とその前 90 日間のノート比率の変化。"]
+    case .libraryWordsBars: return ["The bars show the last 12 months for each word.","柱状图显示每个词最近 12 个月的情况。","長條圖顯示每個詞最近 12 個月的狀況。","バーは各ワードの直近 12 か月を示します。"]
+    case .libraryWordsCoverage: return ["{notes} with text · {transcripts} included","有文字的{notes} · 包含{transcripts}","有文字的{notes} · 包含{transcripts}","テキストありの{notes} · {transcripts}を含む"]
+    case .libraryWordsLookup: return ["Look up a word","查找一个词","查詢一個詞","ワードを調べる"]
+    case .libraryWordsPlaceholder: return ["Word or Chinese phrase","词语或中文词组","詞語或中文詞組","ワードまたは中国語のフレーズ"]
+    case .libraryWordsLookupButton: return ["Look up","查找","查詢","調べる"]
+    case .libraryWordsRecurring: return ["Recurring","重复出现","重複出現","繰り返し"]
+    case .libraryWordsFrequent: return ["Frequent","高频","高頻","頻出"]
+    case .libraryWordsRising: return ["Rising","增长中","成長中","増加傾向"]
+    case .libraryWordsWord: return ["Word","词语","詞語","ワード"]
+    case .libraryWordsMonths: return ["Months","月份数","月份數","月数"]
+    case .libraryWordsChange: return ["Change","变化","變化","変化"]
+    case .libraryWordsHits: return ["Hits","次数","次數","ヒット"]
+    case .libraryWordsRisingEmpty: return ["No increases to show yet. Both periods need notes.","暂时没有增长可显示，两个时段都需要有笔记。","暫時沒有成長可顯示，兩個時段都需要有筆記。","まだ増加はありません。両方の期間にノートが必要です。"]
+    case .libraryWordsEmpty: return ["Repeated words appear here as you add notes. You can look up a single mention above.","添加笔记后，重复出现的词会显示在这里。你也可以在上方查找只出现过一次的写法。","新增筆記後，重複出現的詞會顯示在這裡。你也可以在上方查詢只出現過一次的寫法。","ノートを追加すると、繰り返し使われたワードがここに表示されます。一度しか出てこない言葉も上で調べられます。"]
+    case .libraryWordsHowTitle: return ["How Words works","词语如何工作","詞語如何運作","ワードの仕組み"]
+    case .libraryWordsHowBody: return ["Words counts one text per note, using an existing transcript when there is no written text. The lists show repeated terms. Look up a spelling to include rare words. Names may refer to different people. Words updates after saves and checks for new phrases daily when notes change. No AI request is needed.","词语会给每条笔记统计一份文本；没有文字时使用已有转写。列表显示重复出现的词，查找某个写法可以包含少见的词。名字可能指不同的人。保存后会更新词语，并在笔记变化时每天检查新词组，不需要调用 AI。","詞語會為每則筆記統計一份文字；沒有文字時使用既有的轉寫。列表顯示重複出現的詞，查詢某個寫法可以包含少見的詞。名字可能指不同的人。儲存後會更新詞語，並在筆記變動時每天檢查新詞組，不需要呼叫 AI。","ワードはノートごとに 1 つのテキストを集計し、文章がない場合は既存の文字起こしを使います。一覧には繰り返し使われた言葉が表示されます。珍しい言葉は表記を調べて含められます。同じ名前でも別人のことがあります。保存後に更新され、ノートが変わると新しいフレーズを毎日確認します。AI リクエストは不要です。"]
+    case .libraryWordsShowMore: return ["Show more","显示更多","顯示更多","もっと表示"]
+    case .libraryWordsLoadError: return ["Could not load Words. Refresh to retry.","无法加载词语，请刷新后重试。","無法載入詞語，請重新整理後重試。","ワードを読み込めませんでした。更新して再試行してください。"]
+    case .libraryWordsInvalidTerm: return ["Enter one word or a Chinese phrase.","请输入一个词语或中文词组。","請輸入一個詞語或中文詞組。","1 つの単語または中国語のフレーズを入力してください。"]
+    case .libraryWordsStats: return ["{mentions} in {notes} · {days} · {months}","{notes}中提及 {mentions} · {days} · {months}","{notes}中提及 {mentions} · {days} · {months}","{notes} で {mentions} · {days} · {months}"]
+    case .libraryWordsMentionOne: return ["{count} mention","提及 {count} 次","提及 {count} 次","{count} 回の言及"]
+    case .libraryWordsMentionOther: return ["{count} mentions","提及 {count} 次","提及 {count} 次","{count} 回の言及"]
+    case .libraryWordsNoteOne: return ["{count} note","{count} 条笔记","{count} 則筆記","{count} 件のノート"]
+    case .libraryWordsNoteOther: return ["{count} notes","{count} 条笔记","{count} 則筆記","{count} 件のノート"]
+    case .libraryWordsDayOne: return ["{count} day","{count} 天","{count} 天","{count} 日"]
+    case .libraryWordsDayOther: return ["{count} days","{count} 天","{count} 天","{count} 日"]
+    case .libraryWordsMonthOne: return ["{count} month","{count} 个月","{count} 個月","{count} か月"]
+    case .libraryWordsMonthOther: return ["{count} months","{count} 个月","{count} 個月","{count} か月"]
+    case .libraryWordsTranscriptOne: return ["{count} transcript","{count} 份转写","{count} 份轉寫","{count} 件の文字起こし"]
+    case .libraryWordsTranscriptOther: return ["{count} transcripts","{count} 份转写","{count} 份轉寫","{count} 件の文字起こし"]
+    case .libraryNotes: return ["Notes","笔记","筆記","ノート"]
+    case .libraryNewestFirst: return ["Newest first","最新优先","最新優先","新しい順"]
+    case .libraryOldestFirst: return ["Oldest first","最早优先","最早優先","古い順"]
+    case .libraryTranscript: return ["Transcript","转写","轉寫","文字起こし"]
+    case .libraryRefresh: return ["Refresh","刷新","重新整理","更新"]
+    case .libraryOrgStopped: return ["Agent access stopped.","已停止智能体访问。","已停止智慧體存取。","エージェントのアクセスを停止しました。"]
+    case .libraryOrgQueued: return ["Library organization queued.","已排队整理到资料库。","已排隊整理到資料庫。","ライブラリ整理を待機中です。"]
+    case .libraryOrgProcessing: return ["Organizing for your Library.","正在整理到资料库。","正在整理到資料庫。","ライブラリに整理中です。"]
+    case .libraryOrgReadyEmpty: return ["No Library entries found.","没有找到资料库条目。","沒有找到資料庫項目。","ライブラリ項目は見つかりませんでした。"]
+    case .libraryOrgReady: return ["Organized in your Library.","已整理到资料库。","已整理到資料庫。","ライブラリに整理しました。"]
+    case .libraryOrgNeedsReview: return ["Library organization needs review.","资料库整理需要检查。","資料庫整理需要檢查。","ライブラリ整理の確認が必要です。"]
+    case .libraryOrgFailed: return ["Library organization could not finish.","资料库整理未能完成。","資料庫整理未能完成。","ライブラリ整理を完了できませんでした。"]
+    case .libraryAccountChanged: return ["Your account changed. Reopen the Library.","账号已切换，请重新打开资料库。","帳號已切換，請重新開啟資料庫。","アカウントが変更されました。ライブラリを開き直してください。"]
+    case .libraryShareEmpty: return ["Choose a Library entry with text to share.","请选择有文字内容的资料库条目来分享。","請選擇有文字內容的資料庫項目來分享。","共有するテキストのあるライブラリ項目を選んでください。"]
+    case .libraryChangeStale: return ["The target changed. Review the latest version and create a new proposal.","目标已变更，请查看最新版本后重新发起更改。","目標已變更，請查看最新版本後重新發起變更。","対象が変更されました。最新バージョンを確認して、新しい提案を作成してください。"]
+    case .libraryChangeExpired: return ["This proposal expired. Create a new one to continue.","此更改已过期，请重新发起。","此變更已過期，請重新發起。","この提案は期限切れです。続けるには新しい提案を作成してください。"]
+    case .libraryChangeRevoked: return ["The requesting connection no longer has permission. Create a new proposal to continue.","发起请求的连接已失去权限，请重新发起更改。","發起請求的連線已失去權限，請重新發起變更。","リクエスト元の接続に権限がなくなりました。続けるには新しい提案を作成してください。"]
+    case .libraryBackToSpace: return ["Back to space","返回空间","返回空間","スペースに戻る"]
+    case .libraryShowingLocal: return ["Showing entries saved on this Mac.","显示保存在这台 Mac 上的条目。","顯示儲存在這台 Mac 上的項目。","この Mac に保存された項目を表示しています。"]
+    case .libraryBackCollections: return ["‹ Collections","‹ 合集","‹ 合集","‹ コレクション"]
+    case .libraryCollection: return ["Collection","合集","合集","コレクション"]
+    case .libraryCollections: return ["Collections","合集","合集","コレクション"]
+    case .libraryEntry: return ["Library entry","资料库条目","資料庫項目","ライブラリ項目"]
+    case .libraryResults: return ["results","结果","結果","結果"]
+    case .libraryNoLocalMatches: return ["No matching entries on this Mac","这台 Mac 上没有匹配的条目","這台 Mac 上沒有符合的項目","この Mac に一致する項目はありません"]
+    case .libraryNoLocalEntries: return ["No entries saved on this Mac","这台 Mac 上还没有保存的条目","這台 Mac 上還沒有儲存的項目","この Mac に保存された項目はありません"]
+    case .libraryNoMatch: return ["No matching {collection}","{collection}中没有匹配项","{collection}中沒有符合的項目","一致する{collection}はありません"]
+    case .libraryNoEntriesYet: return ["No films, people or books yet","还没有电影、人物或书籍","還沒有電影、人物或書籍","映画・人物・本はまだありません"]
+    case .libraryDefaultHint: return ["Write a note about a film, a person, or a book.","写一条关于电影、人物或书籍的笔记。","寫一則關於電影、人物或書籍的筆記。","映画・人物・本についてのノートを書きましょう。"]
+    case .libraryOnlyLocalSearched: return ["Only entries downloaded to this Mac were searched.","只搜索了已下载到这台 Mac 的条目。","只搜尋了已下載到這台 Mac 的項目。","この Mac にダウンロード済みの項目だけを検索しました。"]
+    case .libraryAccountMayHaveMore: return ["Your account may have more entries.","你的账号里可能有更多条目。","你的帳號裡可能有更多項目。","アカウントにはさらに項目があるかもしれません。"]
+    case .libraryQueryNoMatch: return ["Nothing matched “{query}”. Try another name or clear your search.","没有找到“{query}”，换个名字或清除搜索试试。","沒有找到「{query}」，換個名字或清除搜尋試試。","「{query}」に一致するものはありませんでした。別の名前を試すか検索をクリアしてください。"]
+    case .libraryTurnOnHint: return ["With Library organization on, Tormie groups your notes about films, people and books here.","开启资料库整理后，Tormie 会把关于电影、人物和书籍的笔记归类到这里。","開啟資料庫整理後，Tormie 會把關於電影、人物和書籍的筆記歸類到這裡。","ライブラリ整理をオンにすると、映画・人物・本についてのノートがここにまとめられます。"]
+    case .libraryMatchingEntries: return ["Matching entries","匹配的条目","符合的項目","一致する項目"]
+    case .libraryRecentEntries: return ["Recent entries","最近的条目","最近的項目","最近の項目"]
+    case .libraryBackToNotes: return ["Back to Notes","返回笔记","返回筆記","ノートに戻る"]
+    case .libraryTimeline: return ["Timeline","时间线","時間軸","タイムライン"]
+    case .libraryNoEntriesHere: return ["There are no entries here yet.","这里还没有条目。","這裡還沒有項目。","ここにはまだ項目がありません。"]
+    case .libraryNotRequested: return ["Library organization was not requested.","未请求整理到资料库。","未請求整理到資料庫。","ライブラリ整理はリクエストされていません。"]
+    case .libraryNoteInLibrary: return ["Note in Library","资料库中的笔记","資料庫中的筆記","ライブラリ内のノート"]
+    case .libraryNoteVersion: return ["Note version {version}","笔记版本 {version}","筆記版本 {version}","ノートのバージョン {version}"]
+    case .libraryCheckAssociations: return ["Check the associations in the entries below.","请检查下方条目里的关联。","請檢查下方項目裡的關聯。","下の項目の関連付けを確認してください。"]
+    case .libraryNewerVersion: return ["This note has a newer version. The entries below refer to version {version}.","这条笔记有更新的版本，下面的条目对应版本 {version}。","這則筆記有更新的版本，下面的項目對應版本 {version}。","このノートには新しいバージョンがあります。下の項目はバージョン {version} に対応しています。"]
+    case .libraryOpenOriginal: return ["Open original","打开原文","開啟原文","元を開く"]
+    case .libraryOpenOriginalVersion: return ["Open original · version {version}","打开原文 · 版本 {version}","開啟原文 · 版本 {version}","元を開く · バージョン {version}"]
+    case .libraryStopAgentUse: return ["Stop Agent use…","停止智能体使用…","停止智慧體使用…","エージェントの利用を停止…"]
+    case .libraryEntriesFromNote: return ["Entries from this note","来自这条笔记的条目","來自這則筆記的項目","このノートからの項目"]
+    case .libraryReviewAssociations: return ["Review associations","检查关联","檢查關聯","関連付けを確認"]
+    case .libraryWhichMatchesKind: return ["Which {kind} matches this name?","这个名字对应哪一个{kind}？","這個名字對應哪一個{kind}？","この名前はどの{kind}に一致しますか？"]
+    case .libraryInspect: return ["Inspect","查看","檢視","確認"]
+    case .libraryInspectName: return ["Inspect {name}","查看 {name}","檢視 {name}","{name} を確認"]
+    case .libraryReviewLink: return ["Review link","检查关联","檢查關聯","リンクを確認"]
+    case .libraryReviewLinkTo: return ["Review link to {name}","检查与 {name} 的关联","檢查與 {name} 的關聯","{name} へのリンクを確認"]
+    case .libraryLinkedCollections: return ["Linked collections","关联的合集","關聯的合集","関連するコレクション"]
+    case .libraryShareEntry: return ["Share entry","分享条目","分享項目","項目を共有"]
+    case .libraryCorrectSummary: return ["Correct summary…","更正摘要…","更正摘要…","要約を修正…"]
+    case .libraryChangeAssociation: return ["Change association…","更改关联…","變更關聯…","関連付けを変更…"]
+    case .librarySource: return ["Source","来源","來源","出典"]
+    case .libraryManageSource: return ["Manage source","管理来源","管理來源","出典を管理"]
+    case .libraryReviewChange: return ["Review Library change","检查资料库更改","檢查資料庫變更","ライブラリの変更を確認"]
+    case .libraryCorrectHeading: return ["Correct the summary","更正摘要","更正摘要","要約を修正"]
+    case .libraryRelinkHeading: return ["Change the association","更改关联","變更關聯","関連付けを変更"]
+    case .libraryExcludeHeading: return ["Stop Agent use of this note","停止智能体使用这条笔记","停止智慧體使用這則筆記","このノートのエージェント利用を停止"]
+    case .libraryCurrentEntry: return ["Current entry","当前条目","目前項目","現在の項目"]
+    case .libraryUpdatedSummary: return ["Updated summary","更新后的摘要","更新後的摘要","更新後の要約"]
+    case .libraryProposedSummary: return ["Proposed summary","建议的摘要","建議的摘要","提案された要約"]
+    case .libraryNewAssociation: return ["New association","新关联","新關聯","新しい関連付け"]
+    case .libraryExcludeNote: return ["The original stays in Notes. Agents will lose access to this source.","原文会保留在笔记中，智能体将无法访问此来源。","原文會保留在筆記中，智慧體將無法存取此來源。","元の内容はノートに残ります。エージェントはこの出典にアクセスできなくなります。"]
+    case .libraryProposalGone: return ["This proposal can no longer be confirmed.","此更改已无法确认。","此變更已無法確認。","この提案は確認できなくなりました。"]
+    case .libraryChangeApplied: return ["Change applied.","更改已生效。","變更已生效。","変更を適用しました。"]
+    case .libraryConfirmChange: return ["Confirm change","确认更改","確認變更","変更を確認"]
+    case .libraryCorrectedSummaryLabel: return ["Corrected summary","更正后的摘要","更正後的摘要","修正後の要約"]
+    case .libraryReviewCorrection: return ["Review correction","检查更正","檢查更正","修正を確認"]
+    case .libraryCancel: return ["Cancel","取消","取消","キャンセル"]
+    case .libraryFindCollection: return ["Find a collection","查找合集","尋找合集","コレクションを検索"]
+    case .libraryFindCollectionPlaceholder: return ["Find a collection by name","按名称查找合集","依名稱尋找合集","名前でコレクションを検索"]
+    case .libraryFind: return ["Find","查找","尋找","検索"]
+    case .libraryNoMatchingCollections: return ["No matching collections.","没有匹配的合集。","沒有符合的合集。","一致するコレクションはありません。"]
+    case .libraryTryAgain: return ["Try again","重试","重試","再試行"]
+    case .libraryLoading: return ["Loading…","正在加载…","正在載入…","読み込み中…"]
+    case .libraryLoadMore: return ["Load more","加载更多","載入更多","さらに読み込む"]
+    case .libraryVerifyNoteVersion: return ["This note version could not be verified.","无法验证这条笔记的版本。","無法驗證這則筆記的版本。","このノートのバージョンを確認できませんでした。"]
+    case .libraryVerifyItem: return ["The selected Library item could not be verified.","无法验证所选的资料库条目。","無法驗證所選的資料庫項目。","選択したライブラリ項目を確認できませんでした。"]
+    case .libraryChanged: return ["The Library changed. The latest results are shown.","资料库已变更，已显示最新结果。","資料庫已變更，已顯示最新結果。","ライブラリが変更されました。最新の結果を表示しています。"]
+    case .libraryRefreshFailed: return ["Couldn’t refresh the Library. Try again.","无法刷新资料库，请重试。","無法重新整理資料庫，請重試。","ライブラリを更新できませんでした。再試行してください。"]
+    case .libraryLoadFailed: return ["This part of the Library could not load. Try again.","资料库的这部分无法加载，请重试。","資料庫的這部分無法載入，請重試。","ライブラリのこの部分を読み込めませんでした。再試行してください。"]
+    case .libraryChangeNotConfirmed: return ["The change was not confirmed. Try again.","未能确认更改，请重试。","未能確認變更，請重試。","変更を確認できませんでした。再試行してください。"]
+    case .libraryProposalNotVerified: return ["The Library proposal could not be verified.","无法验证资料库更改请求。","無法驗證資料庫變更請求。","ライブラリの提案を確認できませんでした。"]
+    case .libraryChangeNotConfirmedByService: return ["The Library service did not confirm this change.","资料库服务未能确认此更改。","資料庫服務未能確認此變更。","ライブラリサービスがこの変更を確認しませんでした。"]
+    case .librarySpacesLoadError: return ["Could not load Spaces.","无法加载空间。","無法載入空間。","スペースを読み込めませんでした。"]
+    case .libraryPageNotSaved: return ["Data not saved. Reopen the page to load the latest version.","数据未保存，请重新打开页面以加载最新版本。","資料未儲存，請重新開啟頁面以載入最新版本。","データを保存できませんでした。ページを開き直して最新バージョンを読み込んでください。"]
+    case .libraryPlaceholderText: return ["Start writing…","开始写…","開始寫…","書き始める…"]
+    case .libraryPlaceholderCheck: return ["Write one task per line…","每行写一项任务…","每行寫一項任務…","1 行に 1 つのタスクを書く…"]
+    case .libraryPlaceholderHtml: return ["Paste HTML or import a file…","粘贴 HTML 或导入文件…","貼上 HTML 或匯入檔案…","HTML を貼り付けるかファイルを読み込む…"]
+    case .libraryPlaceholderBlocks: return ["Paste a JSON array of blocks…","粘贴由块组成的 JSON 数组…","貼上由區塊組成的 JSON 陣列…","ブロックの JSON 配列を貼り付ける…"]
+    case .libraryEditSpace: return ["Edit space","编辑空间","編輯空間","スペースを編集"]
+    case .libraryNewSpace: return ["New space","新建空间","新增空間","新しいスペース"]
+    case .librarySave: return ["Save","保存","儲存","保存"]
+    case .libraryCreate: return ["Create","创建","建立","作成"]
+    case .librarySpaceTitle: return ["Space title","空间标题","空間標題","スペースのタイトル"]
+    case .libraryUntitledSpace: return ["Untitled space","未命名空间","未命名空間","無題のスペース"]
+    case .libraryContentFormat: return ["Content format","内容格式","內容格式","コンテンツ形式"]
+    case .libraryFormatText: return ["Text","文字","文字","テキスト"]
+    case .libraryFormatCheck: return ["Checklist","清单","清單","チェックリスト"]
+    case .libraryFormatHtml: return ["HTML","HTML","HTML","HTML"]
+    case .libraryImportFile: return ["Import file","导入文件","匯入檔案","ファイルを読み込む"]
+    case .librarySpaceContent: return ["Space content","空间内容","空間內容","スペースの内容"]
+    case .libraryScriptsOff: return ["Scripts stay off unless the exact HTML file has been reviewed.","除非已审核确切的 HTML 文件，否则脚本不会运行。","除非已審核確切的 HTML 檔案，否則指令碼不會執行。","確認済みの HTML ファイルでない限り、スクリプトは無効のままです。"]
+    case .libraryDiscardChanges: return ["Discard unsaved changes to this space?","放弃这个空间未保存的更改？","放棄這個空間未儲存的變更？","このスペースの未保存の変更を破棄しますか？"]
+    case .librarySpaceRequired: return ["Add a title and some content to save this space.","请填写标题和内容后再保存空间。","請填寫標題和內容後再儲存空間。","スペースを保存するには、タイトルと内容を入力してください。"]
+    case .libraryEdit: return ["Edit","编辑","編輯","編集"]
+    case .libraryMoveToTrash: return ["Move to Trash","移到回收站","移到垃圾桶","ゴミ箱へ移動"]
+    case .libraryFilmPlural: return ["Films","电影","電影","映画"]
+    case .libraryFilmSingular: return ["Film","电影","電影","映画"]
+    case .libraryFilmEmpty: return ["No films yet.","还没有电影。","還沒有電影。","映画はまだありません。"]
+    case .libraryFilmHint: return ["Write about a film you watched. Include its title and what stood out.","写一篇看过的电影，记下片名和印象深刻的地方。","寫一篇看過的電影，記下片名和印象深刻的地方。","観た映画について、タイトルと印象に残ったことを書いてみましょう。"]
+    case .libraryPersonPlural: return ["People","人物","人物","人物"]
+    case .libraryPersonSingular: return ["Person","人物","人物","人物"]
+    case .libraryPersonEmpty: return ["No people yet.","还没有人物。","還沒有人物。","人物はまだありません。"]
+    case .libraryPersonHint: return ["Mention someone by name in a note and record what you want to remember.","在笔记里提到某人的名字，记下你想记住的事。","在筆記裡提到某人的名字，記下你想記住的事。","ノートで誰かの名前を挙げ、覚えておきたいことを書き留めましょう。"]
+    case .libraryBookPlural: return ["Books","书籍","書籍","本"]
+    case .libraryBookSingular: return ["Book","书籍","書籍","本"]
+    case .libraryBookEmpty: return ["No books yet.","还没有书籍。","還沒有書籍。","本はまだありません。"]
+    case .libraryBookHint: return ["Include the book title in a reading note so you can find your thoughts together.","在读书笔记里写上书名，方便把想法归在一起。","在讀書筆記裡寫上書名，方便把想法歸在一起。","読書ノートに書名を入れておくと、考えをまとめて見つけられます。"]
+    case .libraryFilmWatch: return ["Film watched","看过的电影","看過的電影","観た映画"]
+    case .libraryPersonObservation: return ["About a person","关于一个人","關於一個人","ある人物について"]
+    case .libraryBookReading: return ["Reading note","读书笔记","讀書筆記","読書ノート"]
+    case .libraryObservation: return ["Observation","观察","觀察","観察"]
+    case .librarySelfReport: return ["Self-reported","本人自述","本人自述","本人の申告"]
+    case .libraryDirectExperience: return ["Direct experience","亲身经历","親身經歷","直接体験"]
+    case .librarySearchFilmsPeopleBooks: return ["Search films, people, and books","搜索电影、人物和书籍","搜尋電影、人物和書籍","映画・人物・本を検索"]
+    case .libraryClearSearch: return ["Clear Library search","清除资料库搜索","清除資料庫搜尋","ライブラリ検索をクリア"]
+    case .libraryClear: return ["Clear","清除","清除","クリア"]
+    case .libraryAll: return ["All","全部","全部","すべて"]
+    case .libraryCollectionsGroup: return ["Library collections","资料库合集","資料庫合集","ライブラリのコレクション"]
+    case .librarySettings: return ["Library settings","资料库设置","資料庫設定","ライブラリ設定"]
+    case .librarySettingsButton: return ["Settings","设置","設定","設定"]
+    case .libraryFormatBlocksJson: return ["Blocks · JSON","块 · JSON","區塊 · JSON","ブロック · JSON"]
+    case .libraryBack: return ["Back","返回","返回","戻る"]
     }
   }
 }
