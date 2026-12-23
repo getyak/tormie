@@ -4406,6 +4406,20 @@ enum InterfaceMessage: CaseIterable {
   case iosSysRecActivityEnded
   case iosSysRecAccount
   case iosRecCheckFailed
+  case iosRecDoubaoShort
+  case iosVoiceOptDevice
+  case iosVoiceOptDeviceHint
+  case iosVoiceOptDoubao
+  case iosVoiceOptDoubaoHint
+  case iosVoiceOptAfterSaveHint
+  case iosVoiceOptDeferredHint
+  case iosVoiceOptPreferenceHint
+  case iosCardTurningText
+  case iosCardReviewReady
+  case iosCardTextUnavailable
+  case iosCardTextUpdateFailed
+  case iosCardAudioSafe
+  case iosCardAudioAndTextKept
 
   var values: [String] {
     switch self {
@@ -8815,6 +8829,20 @@ enum InterfaceMessage: CaseIterable {
     case .iosSysRecActivityEnded: return ["Recording stopped because its Live Activity ended. The original is kept on this device.","实时活动已结束，录音随之停止，原录音仍保留在本机。","即時動態已結束，錄音隨之停止，原錄音仍保留在本機。","ライブアクティビティが終了したため録音が停止しました。元の録音はこの端末に残っています。"]
     case .iosSysRecAccount: return ["Open Tormie to continue under your current account. The original is kept on this device.","请打开 Tormie 以当前账号继续，原录音仍保留在本机。","請開啟 Tormie 以目前帳號繼續，原錄音仍保留在本機。","現在のアカウントで続けるには Tormie を開いてください。元の録音はこの端末に残っています。"]
     case .iosRecCheckFailed: return ["Speech couldn’t be checked. The original is saved on this device.","语音未能核对，原录音已保存在本机。","語音未能核對，原錄音已儲存在本機。","音声を確認できませんでした。元の録音はこの端末に保存されています。"]
+    case .iosRecDoubaoShort: return ["Doubao paused","豆包已暂停","豆包已暫停","Doubao が一時停止"]
+    case .iosVoiceOptDevice: return ["Live text on device","本机实时文字","本機即時文字","デバイス上のライブテキスト"]
+    case .iosVoiceOptDeviceHint: return ["Uses installed dictation languages for a local preview.","使用已安装的听写语言在本机预览。","使用已安裝的聽寫語言在本機預覽。","インストール済みの音声入力言語でローカルにプレビューします。"]
+    case .iosVoiceOptDoubao: return ["Live text with Doubao","豆包实时文字","豆包即時文字","Doubao のライブテキスト"]
+    case .iosVoiceOptDoubaoHint: return ["Streams this recording to Doubao after the first five seconds. Language is recognized automatically.","录满前五秒后，音频会发送给豆包。语言会自动识别。","錄滿前五秒後，音訊會傳送給豆包。語言會自動辨識。","最初の 5 秒後に音声を Doubao に送信します。言語は自動認識されます。"]
+    case .iosVoiceOptAfterSaveHint: return ["Sends this new recording to Doubao after it is saved on this device.","新录音先保存在本机，再发送给豆包。","新錄音先儲存在本機，再傳送給豆包。","新しい録音はこの端末に保存されてから Doubao に送信されます。"]
+    case .iosVoiceOptDeferredHint: return ["Keeps this new original’s transcription choice until the service is available.","在服务可用前，保留这条新原文件的转写选择。","在服務可用前，保留這條新原檔的轉寫選擇。","サービスが利用可能になるまで、この新しい元データの文字起こし設定を保持します。"]
+    case .iosVoiceOptPreferenceHint: return ["Saves your transcription preference for when the service is available.","保存你的转写偏好，等服务可用时使用。","儲存你的轉寫偏好，等服務可用時使用。","サービスが利用可能になったときに使う文字起こし設定を保存します。"]
+    case .iosCardTurningText: return ["Turning audio into text…","正在把音频转成文字…","正在把音訊轉成文字…","音声を文字に変換中…"]
+    case .iosCardReviewReady: return ["Recognized text is ready to review.","识别文字已准备好，可以核对。","辨識文字已準備好，可以核對。","認識されたテキストを確認できます。"]
+    case .iosCardTextUnavailable: return ["Audio saved. Text unavailable.","音频已保存，文字不可用。","音訊已儲存，文字不可用。","音声は保存されました。テキストは利用できません。"]
+    case .iosCardTextUpdateFailed: return ["Couldn’t update the text.","未能更新文字。","未能更新文字。","テキストを更新できませんでした。"]
+    case .iosCardAudioSafe: return ["Your audio is safe; try again later.","你的音频已保留，请稍后再试。","你的音訊已保留，請稍後再試。","音声は安全に保存されています。後でもう一度お試しください。"]
+    case .iosCardAudioAndTextKept: return ["Your audio and previous text are kept. Try again later.","你的音频和原文字均已保留，请稍后再试。","你的音訊和原文字均已保留，請稍後再試。","音声と以前のテキストは保持されています。後でもう一度お試しください。"]
     }
   }
 }

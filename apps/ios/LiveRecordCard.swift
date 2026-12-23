@@ -302,9 +302,9 @@ struct LiveRecordRow: View {
     VStack(alignment: .leading, spacing: 0) {
       HStack(spacing: 8) {
         Image(systemName: "text.bubble").foregroundStyle(.secondary)
-        Text(transcriptionState == .inProgress ? "Turning audio into text…"
-          : transcriptionState == .needsReview ? "Recognized text is ready to review."
-          : (record.text.isEmpty ? "Audio saved. Text unavailable." : "Couldn’t update the text."))
+        Text(transcriptionState == .inProgress ? language.text(.iosCardTurningText)
+          : transcriptionState == .needsReview ? language.text(.iosCardReviewReady)
+          : (record.text.isEmpty ? language.text(.iosCardTextUnavailable) : language.text(.iosCardTextUpdateFailed)))
           .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         Spacer(minLength: 0)
         if transcriptionState == .inProgress { ProgressView().controlSize(.small) }
@@ -322,7 +322,7 @@ struct LiveRecordRow: View {
         }
       }.font(.caption).frame(minHeight: 44)
       if transcriptionState == .failed {
-        Text(record.text.isEmpty ? "Your audio is safe; try again later." : "Your audio and previous text are kept. Try again later.")
+        Text(record.text.isEmpty ? language.text(.iosCardAudioSafe) : language.text(.iosCardAudioAndTextKept))
           .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
       }
     }

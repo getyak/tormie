@@ -156,7 +156,7 @@ struct VoiceRecordingModule: View {
   private func captionFailure(_ notice: String) -> some View {
     let canRetry = capture.recording && cloudOn && notice != capture.error
     return HStack(spacing: 8) {
-      Text(canRetry ? "Doubao paused" : notice).font(.footnote)
+      Text(canRetry ? language.text(.iosRecDoubaoShort) : notice).font(.footnote)
         .foregroundStyle(liveReadingAnnotation).fixedSize(horizontal: false, vertical: true)
         .accessibilityIdentifier("voice-live-failure")
       Spacer(minLength: 0)
@@ -385,6 +385,7 @@ struct LiveCaptionPreview: View {
 /// The button owns its accessibility value because Toggle's button style
 /// announces the same value in both states on the supported OS.
 private struct VoiceOptionRow: View {
+  @Environment(\.interfaceLanguage) private var language
   let title: String
   let isOn: Bool
   let hint: String
@@ -403,20 +404,21 @@ private struct VoiceOptionRow: View {
       .accessibilityLabel(title)
       .accessibilityHint(hint)
       .accessibilityIdentifier(identifier)
-      .accessibilityValue(isOn ? "On" : "Off")
+      .accessibilityValue(language.text(isOn ? .prefsOn : .prefsOff))
   }
 }
 
 private struct LiveCaptionControl: View {
+  @Environment(\.interfaceLanguage) private var language
   @Bindable var capture: VoiceCapture
   var body: some View {
-    VoiceOptionRow(title: "Live text on device", isOn: capture.devicePreviewEnabled,
-      hint: "Uses installed dictation languages for a local preview.", identifier: "voice-device-captions") {
+    VoiceOptionRow(title: language.text(.iosVoiceOptDevice), isOn: capture.devicePreviewEnabled,
+      hint: language.text(.iosVoiceOptDeviceHint), identifier: "voice-device-captions") {
         capture.setDevicePreview(!capture.devicePreviewEnabled)
       }
     if capture.liveCaptionsAvailable {
-      VoiceOptionRow(title: "Live text with Doubao", isOn: capture.liveCaptions,
-        hint: "Streams this recording to Doubao after the first five seconds. Language is recognized automatically.",
+      VoiceOptionRow(title: language.text(.iosVoiceOptDoubao), isOn: capture.liveCaptions,
+        hint: language.text(.iosVoiceOptDoubaoHint),
         identifier: "voice-live-captions") { capture.setLiveCaptions(!capture.liveCaptions) }
     }
   }
@@ -432,11 +434,11 @@ struct VoiceTranscriptionChoice: View {
       (allowAuthorizedOffline && store.canQueueVoiceTranscription)
   }
   private var hint: String {
-    if store.canTranscribeVoice { return "Sends this new recording to Doubao after it is saved on this device." }
+    if store.canTranscribeVoice { return language.text(.iosVoiceOptAfterSaveHint) }
     if allowAuthorizedOffline && store.canQueueVoiceTranscription {
-      return "Keeps this new original’s transcription choice until the service is available."
+      return language.text(.iosVoiceOptDeferredHint)
     }
-    return "Saves your transcription preference for when the service is available."
+    return language.text(.iosVoiceOptPreferenceHint)
   }
   var body: some View {
     if isAvailable {
