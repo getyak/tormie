@@ -17,5 +17,5 @@ while [ ! -s "$TORMIE_CAPABILITY_TMP/port" ]; do
  fi
  sleep 0.1
 done
-xcrun swiftc LiveCore.swift ChatMedia.swift ServiceClient.swift AgentConnectionsCore.swift AgentConnectionsModel.swift CapabilityCore.swift SetupAssistantCore.swift CapabilitySetupModel.swift Tests/CapabilitySetupTests.swift -o build/capability-setup-tests
+xcrun swiftc InterfaceLanguage.swift InterfaceCatalog.swift LiveCore.swift ChatMedia.swift ServiceClient.swift AgentConnectionsCore.swift AgentConnectionsModel.swift CapabilityCore.swift SetupAssistantCore.swift CapabilitySetupModel.swift Tests/CapabilitySetupTests.swift -o build/capability-setup-tests
 build/capability-setup-tests "http://127.0.0.1:$(cat "$TORMIE_CAPABILITY_TMP/port")"

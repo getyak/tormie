@@ -2,7 +2,7 @@
 set -eu
 cd "$(dirname "$0")"
 mkdir -p build
-xcrun swiftc LiveCore.swift ChatMedia.swift ServiceClient.swift Tests/DeviceSessionTests.swift -o build/device-session-tests
+xcrun swiftc InterfaceLanguage.swift InterfaceCatalog.swift LiveCore.swift ChatMedia.swift ServiceClient.swift Tests/DeviceSessionTests.swift -o build/device-session-tests
 TORMIE_DEVICES_TMP=$(mktemp -d)
 node Tests/device-sessions-fixture.mjs "$TORMIE_DEVICES_TMP/session.json" > "$TORMIE_DEVICES_TMP/service.log" 2>&1 &
 TORMIE_DEVICES_PID=$!
