@@ -14,7 +14,7 @@ import { CONVERSATION_CONNECTION_ID, resultReferences } from './conversation-too
 import { publicURL, webPermissionTarget, WEB_CONNECTION_ID } from './web-search.mjs';
 import { confirmedEmptyNotes } from './note-search-outcome.mjs';
 import { CARD_TOOL_NAMES, WORD_TOOLS } from '../packages/knowledge/card-schema.mjs';
-import { CARD_CONNECTION_ID, hostedSearchBudget } from './card-tool-routes.mjs';
+import { CARD_CONNECTION_ID, hostedCardResultFloor, hostedSearchBudget } from './card-tool-routes.mjs';
 import { exactSearchText, inlineNoteSearch } from './citation-sources.mjs';
 import { cardToolBudget } from './card-tools.mjs';
 import { dshContextWireBytes } from './dsh-prompt.mjs';
@@ -1533,10 +1533,10 @@ export class RunTools {
       let resultBudget=request.result_budget;
       if((inlineSearch || request.connection_id===CARD_CONNECTION_ID && request.tool==='tormie_notes_read') &&
           resultBudget==null && this.remainingInputBytes!=null){
-        // Reserve the result envelope and JSON escaping. The ordinary search
-        // budget must not act as a minimum when little context remains.
+        // Reserve the result envelope and JSON escaping, but leave room for
+        // one matched card so a full conversation still receives a bounded page.
         const ceiling=inlineSearch?hostedSearchBudget:cardToolBudget(request.tool);
-        resultBudget=Math.min(ceiling,Math.max(512,Math.floor((this.remainingInputBytes-512)/2)));
+        resultBudget=Math.min(ceiling,Math.max(hostedCardResultFloor,Math.floor((this.remainingInputBytes-512)/2)));
       }
       request.status='dispatching';this.persist();
       // A detached review has no current conversation or message sequence.

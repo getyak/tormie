@@ -6,6 +6,9 @@ import { z } from 'zod';
 // Hosted chat can devote more of its remaining context to one search
 // page. Other clients retain their own transport budgets.
 export const hostedSearchBudget = 32768;
+// A single matched card needs its reference, preview and paging envelope.
+// Keep enough room for one result when a conversation sits near its input limit.
+export const hostedCardResultFloor = 2048;
 export const CARD_CONNECTION_ID = 'tormie_cards';
 const WRITE_TOOL = 'tormie_collection_save';
 const emptyScope = () => ({ kind: 'selected', refs: [] });
