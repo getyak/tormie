@@ -4311,6 +4311,31 @@ enum InterfaceMessage: CaseIterable {
   case iosGuideOfferQuestions
   case iosGuideOfferDecision
   case iosGuideOfferKeyPoint
+  case iosSetupHelpPrompt
+  case iosSetupSuggest
+  case iosSetupAiScope
+  case iosSetupTemporary
+  case iosSetupIntro
+  case iosSetupChecking
+  case iosSetupPrivacySettings
+  case iosSetupChooseManually
+  case iosSetupSuggested
+  case iosSetupForAgent
+  case iosSetupProposedTool
+  case iosSetupProposedTools
+  case iosSetupConfirmExternal
+  case iosSetupNewNoteAccess
+  case iosSetupSkillVersion
+  case iosSetupNeedsConnection
+  case iosSetupExistingAccess
+  case iosSetupAdjust
+  case iosSetupConnectApps
+  case iosSetupUnsupported
+  case iosSetupAiUnavailable
+  case iosSetupAllowAi
+  case iosSetupConnectFirst
+  case iosSetupTooLong
+  case iosSetupFailed
 
   var values: [String] {
     switch self {
@@ -8625,6 +8650,31 @@ enum InterfaceMessage: CaseIterable {
     case .iosGuideOfferQuestions: return ["Want three questions to bring to this conversation?","想要三个可以带去这次谈话的问题吗？","想要三個可以帶去這次談話的問題嗎？","この会話に持っていく質問を 3 つ用意しましょうか？"]
     case .iosGuideOfferDecision: return ["Want to pull out what you’re deciding and what would help you choose?","想梳理出你在决定什么，以及什么能帮你做选择吗？","想梳理出你在決定什麼，以及什麼能幫你做選擇嗎？","何を決めようとしているのか、選ぶ助けになることを整理しましょうか？"]
     case .iosGuideOfferKeyPoint: return ["Want me to pull the main point out of what you just wrote?","想让我从你刚写的内容里提炼出重点吗？","想讓我從你剛寫的內容裡提煉出重點嗎？","今書いた内容から要点を抜き出しましょうか？"]
+    case .iosSetupHelpPrompt: return ["What would you like help with?","你想让我帮你做什么？","你想讓我幫你做什麼？","何をお手伝いしましょうか？"]
+    case .iosSetupSuggest: return ["Suggest setup","推荐配置","推薦設定","設定を提案"]
+    case .iosSetupAiScope: return ["Only your goal and capability names go to AI.","只会把你的目标和能力名称发送给 AI。","只會把你的目標和能力名稱傳送給 AI。","AI には目標と機能名だけが送信されます。"]
+    case .iosSetupTemporary: return ["Temporary setup · not saved to your conversation","临时配置 · 不会保存到你的对话","臨時設定 · 不會儲存到你的對話","一時的な設定 · 会話には保存されません"]
+    case .iosSetupIntro: return ["Tell me what you’d like to do. I’ll suggest available apps, exact tools and Skills for {name}.","告诉我你想做什么，我会为 {name} 推荐可用的应用、具体工具和技能。","告訴我你想做什麼，我會為 {name} 推薦可用的應用、具體工具和技能。","やりたいことを教えてください。{name} に使えるアプリ、具体的なツール、スキルを提案します。"]
+    case .iosSetupChecking: return ["Checking available setup…","正在检查可用的配置…","正在檢查可用的設定…","利用可能な設定を確認しています…"]
+    case .iosSetupPrivacySettings: return ["Privacy settings","隐私设置","隱私設定","プライバシー設定"]
+    case .iosSetupChooseManually: return ["Choose manually","手动选择","手動選擇","手動で選ぶ"]
+    case .iosSetupSuggested: return ["Suggested setup","建议的配置","建議的設定","提案された設定"]
+    case .iosSetupForAgent: return ["For {name}","适用于 {name}","適用於 {name}","{name} 向け"]
+    case .iosSetupProposedTool: return ["{count} proposed tool","建议 {count} 个工具","建議 {count} 個工具","提案されたツール {count} 件"]
+    case .iosSetupProposedTools: return ["{count} proposed tools","建议 {count} 个工具","建議 {count} 個工具","提案されたツール {count} 件"]
+    case .iosSetupConfirmExternal: return ["confirmation before external calls","外部调用前需确认","外部呼叫前需確認","外部呼び出しの前に確認"]
+    case .iosSetupNewNoteAccess: return ["New note access: selected sources only. Collection saving off.","新笔记访问范围：仅限所选来源，关闭收藏写入。","新筆記存取範圍：僅限所選來源，關閉收藏寫入。","新しいメモへのアクセス：選択したソースのみ。コレクションへの保存はオフ。"]
+    case .iosSetupSkillVersion: return ["· version {version}","· 第 {version} 版","· 第 {version} 版","· バージョン {version}"]
+    case .iosSetupNeedsConnection: return ["needs connection","需要连接","需要連線","接続が必要"]
+    case .iosSetupExistingAccess: return ["Existing access is kept. New external tools require confirmation. Nothing changes until you review and apply.","现有权限会保留；新的外部工具需要确认；在查看并应用之前不会发生任何变化。","現有權限會保留；新的外部工具需要確認；在檢視並套用之前不會發生任何變更。","既存のアクセスは保持されます。新しい外部ツールには確認が必要です。確認して適用するまで何も変わりません。"]
+    case .iosSetupAdjust: return ["Adjust","调整","調整","調整"]
+    case .iosSetupConnectApps: return ["Connect apps","连接应用","連接應用","アプリを接続"]
+    case .iosSetupUnsupported: return ["This service doesn’t support setup suggestions yet. Choose apps and Agent access manually.","此服务尚不支持配置建议，请手动选择应用和智能体权限。","此服務尚不支援設定建議，請手動選擇應用和智慧體權限。","このサービスは設定提案に対応していません。アプリとエージェントのアクセスを手動で選択してください。"]
+    case .iosSetupAiUnavailable: return ["AI setup isn’t available on this service. You can still choose apps and Agent access manually.","此服务暂不可用 AI 配置，你仍可手动选择应用和智能体权限。","此服務暫不可用 AI 設定，你仍可手動選擇應用和智慧體權限。","このサービスでは AI 設定を利用できません。アプリとエージェントのアクセスは手動で選択できます。"]
+    case .iosSetupAllowAi: return ["Allow AI processing in Privacy settings before asking for a setup suggestion.","请先在隐私设置中允许 AI 处理，再请求配置建议。","請先在隱私設定中允許 AI 處理，再請求設定建議。","設定の提案を求める前に、プライバシー設定で AI 処理を許可してください。"]
+    case .iosSetupConnectFirst: return ["Connect to your account before requesting a setup suggestion.","请先连接到你的账号，再请求配置建议。","請先連接到你的帳號，再請求設定建議。","設定の提案を求める前にアカウントに接続してください。"]
+    case .iosSetupTooLong: return ["Keep this setup request a little shorter.","请把这条配置请求写得再短一些。","請把這則設定請求寫得再短一些。","設定のリクエストをもう少し短くしてください。"]
+    case .iosSetupFailed: return ["The setup suggestion couldn’t be completed. Try again or choose apps manually.","无法完成配置建议，请重试或手动选择应用。","無法完成設定建議，請重試或手動選擇應用。","設定の提案を完了できませんでした。再試行するか、アプリを手動で選択してください。"]
     }
   }
 }
