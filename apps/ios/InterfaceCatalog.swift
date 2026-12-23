@@ -3652,6 +3652,31 @@ enum InterfaceMessage: CaseIterable {
   case iosDraftCurrentOriginal
   case iosDraftUseCurrent
   case iosDraftReviewUpdated
+  case iosRepliesActions
+  case iosRepliesTitle
+  case iosRepliesClose
+  case iosRepliesQuote
+  case iosRepliesQuoteError
+  case iosRepliesEarlier
+  case iosRepliesEmpty
+  case iosRepliesLoadError
+  case iosRepliesCorrection
+  case iosRepliesUseDraft
+  case iosRepliesOther
+  case iosResearchOpenSource
+  case iosResearchYou
+  case iosResearchProgress
+  case iosResearchCheck
+  case iosResearchNoReply
+  case iosResearchReviewed
+  case iosResearchIncluded
+  case iosResearchAsk
+  case iosResearchFollowUp
+  case iosResearchStays
+  case iosResearchRefresh
+  case iosResearchNew
+  case iosResearchRetrySend
+  case iosResearchAskHint
 
   var values: [String] {
     switch self {
@@ -7307,6 +7332,31 @@ enum InterfaceMessage: CaseIterable {
     case .iosDraftCurrentOriginal: return ["Current original · version {version}","当前原文件 · 第 {version} 版","目前原檔 · 第 {version} 版","現在の元ファイル · バージョン {version}"]
     case .iosDraftUseCurrent: return ["Use current version in draft","在草稿中使用当前版本","在草稿中使用目前版本","下書きに現在のバージョンを使う"]
     case .iosDraftReviewUpdated: return ["Review updated note","查看已更新的笔记","檢視已更新的筆記","更新されたノートを確認"]
+    case .iosRepliesActions: return ["Reply actions","回复操作","回覆操作","返信の操作"]
+    case .iosRepliesTitle: return ["Replies","回复","回覆","返信"]
+    case .iosRepliesClose: return ["Close replies","关闭回复","關閉回覆","返信を閉じる"]
+    case .iosRepliesQuote: return ["Quote in main conversation","引用到主对话","引用到主對話","メイン会話に引用"]
+    case .iosRepliesQuoteError: return ["Keep or remove the current quote before adding this feedback.","请先保留或移除当前的引用，再添加这条反馈。","請先保留或移除目前的引用，再加入這則回饋。","このフィードバックを追加する前に、現在の引用を残すか削除してください。"]
+    case .iosRepliesEarlier: return ["Earlier replies","更早的回复","更早的回覆","以前の返信"]
+    case .iosRepliesEmpty: return ["No saved replies.","还没有保存的回复。","還沒有儲存的回覆。","保存された返信はありません。"]
+    case .iosRepliesLoadError: return ["Couldn’t load replies.","无法加载回复。","無法載入回覆。","返信を読み込めませんでした。"]
+    case .iosRepliesCorrection: return ["Correction","纠正","修正","訂正"]
+    case .iosRepliesUseDraft: return ["Use draft","使用草稿","使用草稿","下書きを使う"]
+    case .iosRepliesOther: return ["Other saved replies","其他已保存的回复","其他已儲存的回覆","他の保存済み返信"]
+    case .iosResearchOpenSource: return ["Open source, version {version}","打开来源，版本 {version}","開啟來源，版本 {version}","出典を開く（バージョン {version}）"]
+    case .iosResearchYou: return ["You","你","你","あなた"]
+    case .iosResearchProgress: return ["Researching notes…","正在调研笔记…","正在調研筆記…","ノートを調査中…"]
+    case .iosResearchCheck: return ["Check for reply","查看回复","查看回覆","返信を確認"]
+    case .iosResearchNoReply: return ["This research run ended without a reply.","这次调研没有返回回复。","這次調研沒有傳回回覆。","この調査は返信なしで終了しました。"]
+    case .iosResearchReviewed: return ["Reviewed {inspected} of {matched} matching notes.","已查看 {matched} 条匹配笔记中的 {inspected} 条。","已檢視 {matched} 則符合筆記中的 {inspected} 則。","{matched} 件の一致するノートのうち {inspected} 件を確認しました。"]
+    case .iosResearchIncluded: return ["Included passages from {count} notes.","引用了 {count} 条笔记中的段落。","引用了 {count} 則筆記中的段落。","{count} 件のノートの抜粋を含めました。"]
+    case .iosResearchAsk: return ["Ask about your notes","向笔记提问","向筆記提問","ノートについて質問する"]
+    case .iosResearchFollowUp: return ["Ask a follow-up","继续追问","繼續追問","追加で質問する"]
+    case .iosResearchStays: return ["Questions and replies stay in this research conversation.","提问和回复都只保留在这次调研对话中。","提問和回覆都只保留在這次調研對話中。","質問と返信はこの調査の会話内に保持されます。"]
+    case .iosResearchRefresh: return ["Refresh conversation","刷新对话","重新整理對話","会話を更新"]
+    case .iosResearchNew: return ["Start a new research session","开始新的调研","開始新的調研","新しい調査を始める"]
+    case .iosResearchRetrySend: return ["Retry send","重试发送","重試傳送","送信を再試行"]
+    case .iosResearchAskHint: return ["Tormie searches your notes for relevant sources and replies in Chat.","Tormie 会在你的笔记中查找相关来源，并在对话中回复。","Tormie 會在你的筆記中尋找相關來源，並在對話中回覆。","Tormie はノートから関連する出典を探し、チャットで返信します。"]
     }
   }
 }

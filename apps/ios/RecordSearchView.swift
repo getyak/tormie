@@ -527,6 +527,7 @@ struct LiveSearch: View {
 private struct NoteResearchConversation: View {
   let store: WorkspaceStore
   let epoch: UUID
+  @Environment(\.interfaceLanguage) private var language
   @State private var research: NoteResearchSession
   @State private var draft: String
   @State private var messages: [ServiceMessage] = []
@@ -569,7 +570,7 @@ private struct NoteResearchConversation: View {
       if ownsResearch {
         Form {
           ForEach(messages) { message in
-            Section(message.role == "user" ? "You" : "Tormie") {
+            Section(message.role == "user" ? language.text(.iosResearchYou) : "Tormie") {
               if message.role == "user" {
                 Text(message.text).textSelection(.enabled)
               } else {
@@ -581,39 +582,41 @@ private struct NoteResearchConversation: View {
                   Button { source = reference } label: {
                     ReferencePreviewContent(store: store, reference: reference)
                   }.buttonStyle(.plain)
-                    .accessibilityLabel("Open source, version \(reference.version)")
+                    .accessibilityLabel(language.text(.iosResearchOpenSource).replacingOccurrences(of: "{version}", with: "\(reference.version)"))
                 }
               }
             }
           }
           if awaitingReply {
             Section {
-              if updating { ProgressView("Researching notes…") }
-              else { Button("Check for reply") { updateRevision += 1 } }
+              if updating { ProgressView(language.text(.iosResearchProgress)) }
+              else { Button(language.text(.iosResearchCheck)) { updateRevision += 1 } }
             }
           }
           if let run, run.status == "failed" || run.status == "cancelled" {
-            Section { Text(run.error?.message ?? "This research run ended without a reply.").foregroundStyle(.secondary) }
+            Section { Text(run.error?.message ?? language.text(.iosResearchNoReply)).foregroundStyle(.secondary) }
           }
           if run?.status == "complete", let coverage = run?.analysisCoverage {
             Section {
-              Text("Reviewed \(coverage.inspectedRecords) of \(coverage.matchedRecords) matching notes.")
+              Text(language.text(.iosResearchReviewed)
+                .replacingOccurrences(of: "{inspected}", with: "\(coverage.inspectedRecords)")
+                .replacingOccurrences(of: "{matched}", with: "\(coverage.matchedRecords)"))
               if let supplied = coverage.suppliedRecords {
-                Text("Included passages from \(supplied) notes.")
+                Text(language.text(.iosResearchIncluded).replacingOccurrences(of: "{count}", with: "\(supplied)"))
               }
             }.font(.footnote).foregroundStyle(.secondary)
           }
           Section {
-            TextField(messages.isEmpty ? "Ask about your notes" : "Ask a follow-up", text: $draft, axis: .vertical)
+            TextField(messages.isEmpty ? language.text(.iosResearchAsk) : language.text(.iosResearchFollowUp), text: $draft, axis: .vertical)
               .lineLimit(3...8)
               .disabled(sending || research.pending != nil)
               .accessibilityIdentifier("record-search-ai-question")
           } footer: {
-            Text("Questions and replies stay in this research conversation.")
+            Text(language.text(.iosResearchStays))
           }
           if !store.aiProcessingAllowed {
             Section {
-              NavigationLink("Review AI processing") {
+              NavigationLink(language.text(.iosCaptureReviewProcessing)) {
                 PrivacyAccountSettings(store: store, processingOnly: true, showsDone: false)
               }.accessibilityIdentifier("record-search-ai-privacy")
             }
@@ -622,12 +625,12 @@ private struct NoteResearchConversation: View {
           if let readIssue {
             Section {
               Text(readIssue).foregroundStyle(.secondary)
-              if !awaitingReply { Button("Refresh conversation") { updateRevision += 1 } }
+              if !awaitingReply { Button(language.text(.iosResearchRefresh)) { updateRevision += 1 } }
             }
           }
           if research.conversationID != nil, research.pending == nil, !awaitingReply {
             Section {
-              Button("Start a new research session") {
+              Button(language.text(.iosResearchNew)) {
                 research = NoteResearchSession(id: UUID(), keyword: scope.q, scope: scope)
                 draft = initialQuery
                 messages = []
@@ -644,14 +647,14 @@ private struct NoteResearchConversation: View {
         }
       }
     }
-    .navigationTitle("Notes research")
+    .navigationTitle(language.text(.notesInquiry))
     .navigationBarTitleDisplayMode(.inline)
     .toolbar(.visible, for: .navigationBar)
     .navigationBarBackButtonHidden(sending)
     .interactiveDismissDisabled(sending)
     .toolbar {
       ToolbarItem(placement: .confirmationAction) {
-        Button(research.pending == nil ? "Send" : "Retry send") { Task { await submit() } }
+        Button(research.pending == nil ? language.text(.chatSend) : language.text(.iosResearchRetrySend)) { Task { await submit() } }
           .disabled(!canSend).accessibilityIdentifier("record-search-ai-send")
       }
     }
@@ -723,6 +726,7 @@ private struct NoteResearchConversation: View {
 private struct NoteSearchQuestion: View {
   let store: WorkspaceStore
   let epoch: UUID
+  @Environment(\.interfaceLanguage) private var language
   @State var question: String
   let onSent: () -> Void
   @State private var sending = false
@@ -734,15 +738,15 @@ private struct NoteSearchQuestion: View {
   var body: some View {
     Form {
       Section {
-        TextField("Ask about your notes", text: $question, axis: .vertical)
+        TextField(language.text(.iosResearchAsk), text: $question, axis: .vertical)
           .lineLimit(3...8)
           .accessibilityIdentifier("record-search-ai-question")
       } footer: {
-        Text("Tormie searches your notes for relevant sources and replies in Chat.")
+        Text(language.text(.iosResearchAskHint))
       }
       if !store.aiProcessingAllowed {
         Section {
-          NavigationLink("Review AI processing") {
+          NavigationLink(language.text(.iosCaptureReviewProcessing)) {
             PrivacyAccountSettings(store: store, processingOnly: true, showsDone: false)
           }.accessibilityIdentifier("record-search-ai-privacy")
         }
@@ -751,14 +755,14 @@ private struct NoteSearchQuestion: View {
         Section { Text(errorMessage).foregroundStyle(.secondary) }
       }
     }
-    .navigationTitle("Ask Tormie")
+    .navigationTitle(language.text(.notesAsk))
     .navigationBarTitleDisplayMode(.inline)
     .toolbar(.visible, for: .navigationBar)
     .navigationBarBackButtonHidden(sending)
     .interactiveDismissDisabled(sending)
     .toolbar {
       ToolbarItem(placement: .confirmationAction) {
-        Button("Send") { Task { await sendQuestion() } }
+        Button(language.text(.chatSend)) { Task { await sendQuestion() } }
           .disabled(sending || isBlank || !store.aiProcessingAllowed || !store.noteResearchAvailable)
           .accessibilityIdentifier("record-search-ai-send")
       }
