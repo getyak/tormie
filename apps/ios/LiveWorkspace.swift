@@ -1115,7 +1115,7 @@ struct AccountWorkspace: View {
             muted: store.selectedConversationAgentIsMac && !store.selectedConversationAvailability.canSend)
             .frame(width: 44, height: 44).contentShape(Rectangle())
         }.buttonStyle(TormiePressStyle())
-          .accessibilityLabel(store.selectedConversationAgentName + ", open Agent space")
+          .accessibilityLabel(language.text(.iosAgentSpaceButton).replacingOccurrences(of: "{name}", with: store.selectedConversationAgentName))
           .accessibilityIdentifier("conversation-agent-picker")
       } else {
         Button { sheet = .search } label: { headerSymbol("magnifyingglass") }

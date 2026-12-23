@@ -5,12 +5,13 @@ struct ReplyStateGlyph: View {
   let state: ReplyIndicatorState
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(\.colorScheme) private var colorScheme
+  @Environment(\.interfaceLanguage) private var language
   var label: String {
     switch state {
-    case .queued: "Reply waiting to sync"
-    case .working: "Tormie is replying"
-    case .ready: "Reply ready"
-    case .attention: "Reply needs attention"
+    case .queued: language.text(.iosReplyQueued)
+    case .working: language.text(.iosReplyWorking)
+    case .ready: language.text(.iosReplyReady)
+    case .attention: language.text(.iosReplyAttention)
     }
   }
   private var symbol: String {
@@ -49,11 +50,11 @@ struct RecordReplyIndicator: View {
     Group {
       if let action {
         Button(action: action) { content }.buttonStyle(.borderless)
-          .accessibilityHint("Opens this note in Chat without sending")
+          .accessibilityHint(language.text(.iosReplyOpenHint))
       } else { content }
     }
     .accessibilityLabel(language.text(.iosDiscussNote))
-    .accessibilityValue(state == .ready ? (newReply ? "Unread" : "Read") : glyph.label)
+    .accessibilityValue(state == .ready ? language.text(newReply ? .iosReplyUnread : .iosReplyRead) : glyph.label)
     .accessibilityIdentifier("record-replies-" + recordID)
   }
   private var content: some View {
@@ -342,7 +343,7 @@ struct NoteDiscussionView: View {
         canEmoji: true, canSend: canSend, keyboardEnabled: canSend && !showEditor && !showEmoji,
         saving: false, waiting: session.busy, showsActions: true, attachments: showActions,
         maximumVoiceHeight: voiceHeight, voiceDestination: .draft,
-        voiceHint: "Record and transcribe into this note’s draft. Review before sending.",
+        voiceHint: language.text(.iosVoiceDraftHint),
         openActions: { showActions = true }, openEmoji: openEmoji,
         openEditor: { focused = false; showEditor = true },
         openRecorder: { record(.start); record(.lock) }, voiceAction: record, send: send)

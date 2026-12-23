@@ -1137,7 +1137,7 @@ struct LiveSourceSheet: View {
           if let epoch = noteEditEpoch, epoch == store.connectionOwnerEpoch,
             store.noteEditDraftAvailable, let original = currentOriginal, original.version == source.version,
             source.coordinate == nil || source.coordinate == "original_text", let target = original.noteEditSource {
-            Button("Draft note update", systemImage: "square.and.pencil") {
+            Button(language.text(.iosDraftNoteUpdate), systemImage: "square.and.pencil") {
               do {
                 try store.draftNoteEdit(from: target, epoch: epoch)
                 dismiss()
@@ -1159,14 +1159,14 @@ struct LiveSourceSheet: View {
                 }.padding(.top, 12)
               }
             } label: {
-              Text("Current original · version \(original.version)").foregroundStyle(.secondary)
+              Text(language.text(.iosCurrentOriginalVersion).replacingOccurrences(of: "{version}", with: String(original.version))).foregroundStyle(.secondary)
             }
           }
           if loading {
-            ProgressView().accessibilityLabel("Loading cited version")
+            ProgressView().accessibilityLabel(language.text(.iosLoadingCitedVersion))
           } else if let error {
-            WorkspaceStateView(kind: .error, title: "Couldn’t load the cited version", message: error,
-              compact: true, actionTitle: "Try again", action: { Task { await loadOriginal() } })
+            WorkspaceStateView(kind: .error, title: language.text(.iosLoadCitedVersionFailed), message: error,
+              compact: true, actionTitle: language.text(.prefsTryAgain), action: { Task { await loadOriginal() } })
           }
         }.padding(18).noteCardSurface().frame(maxWidth: 640).padding(14)
       }.background(notesCanvas).navigationTitle(language == .english ? "Source" : language.text(.chatView)).navigationBarTitleDisplayMode(.inline).toolbar {

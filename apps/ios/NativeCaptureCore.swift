@@ -50,6 +50,16 @@ enum CaptureShortcut: String, CaseIterable, Identifiable {
     case .search: "Search records"
     }
   }
+  func title(_ language: InterfaceLanguage) -> String {
+    switch self {
+    case .write: language.text(.iosCaptureShortcutWrite)
+    case .voice: language.text(.iosCaptureShortcutVoice)
+    case .add: language.text(.iosCaptureShortcutAdd)
+    case .video: language.text(.iosCaptureShortcutVideo)
+    case .conversation: language.text(.iosCaptureShortcutConversation)
+    case .search: language.text(.iosCaptureShortcutSearch)
+    }
+  }
   var barLabel: String {
     switch self {
     case .write: "Write"

@@ -250,8 +250,14 @@ struct ChatAudioPlayer: View {
   var durationHint: Double? = nil
   var style: Style = .standard
   var showLocalWaveform = false
+  @Environment(\.interfaceLanguage) private var language
   private var compact: Bool { style != .standard }
   private var note: Bool { style == .note }
+  private var spokenTitle: String {
+    if title.isEmpty || title == "Recording" { return language.text(.iosSavedRecording) }
+    if title == "Original recording" { return language.text(.iosOriginalRecording) }
+    return title
+  }
   @State private var playback = VoicePlayback()
   @State private var seekPosition = 0.0
   @State private var previewing = false
@@ -274,7 +280,9 @@ struct ChatAudioPlayer: View {
             .frame(width: 44, height: 44).contentShape(Rectangle()).foregroundStyle(liveVoiceTint)
             .background(liveVoiceTint.opacity(compact ? 0 : 0.09), in: Circle())
         }.buttonStyle(.plain).disabled(localURL == nil && asset == nil)
-          .accessibilityLabel(playback.loading ? "Cancel loading recording" : (playback.playing ? "Pause " : "Play ") + title.lowercased())
+          .accessibilityLabel(playback.loading ? language.text(.iosAudioCancelLoading)
+            : language.text(playback.playing ? .iosAudioPause : .iosAudioPlay)
+              .replacingOccurrences(of: "{title}", with: spokenTitle.lowercased()))
           .accessibilityIdentifier("voice-play")
         VStack(alignment: .leading, spacing: 2) {
           if playback.duration > 0 {
@@ -305,7 +313,7 @@ struct ChatAudioPlayer: View {
           } else {
             HStack(spacing: 8) {
               if playback.loading { ProgressView().controlSize(.small) }
-              Text(playback.loading ? "Loading…" : title).font(note ? .caption : .subheadline).foregroundStyle(.primary)
+              Text(playback.loading ? language.text(.iosAudioLoading) : spokenTitle).font(note ? .caption : .subheadline).foregroundStyle(.primary)
             }
           }
         }
@@ -315,7 +323,7 @@ struct ChatAudioPlayer: View {
             Text(clock(max(playback.duration, 600))).hidden().accessibilityHidden(true)
             if playback.duration > 0 {
               Text(clock(previewing ? seekPosition : max(0, playback.duration - playback.position)))
-                .accessibilityLabel(previewing ? "Preview time" : "Time remaining")
+                .accessibilityLabel(language.text(previewing ? .iosAudioTimePreview : .iosAudioTimeRemaining))
             } else if playback.loading {
               ProgressView().controlSize(.mini)
             } else {
@@ -336,7 +344,7 @@ struct ChatAudioPlayer: View {
         }
       }
       if waveformUnavailable {
-        Text(playback.duration > 0 ? "Waveform unavailable. You can still play and seek." : "Waveform unavailable.")
+        Text(language.text(playback.duration > 0 ? .iosAudioWaveformUnavailable : .iosAudioWaveformUnavailableShort))
           .font(.caption).foregroundStyle(.secondary)
       }
       if let error = playback.error { Text(error).font(.caption).foregroundStyle(.secondary) }
