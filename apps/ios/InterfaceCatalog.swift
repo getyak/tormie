@@ -4779,6 +4779,38 @@ enum InterfaceMessage: CaseIterable {
   case captureUnfinishedSaveKept
   case captureRecoveryIncomplete
   case captureReopenDraft
+  case editControls
+  case editTools
+  case editCancelEditing
+  case editSaveChangesShortcut
+  case editSaveEdit
+  case editEditNote
+  case editEditNoteMarkdown
+  case editMarkdownHint
+  case editRetryDraft
+  case editAttachFile
+  case editLocationNewer
+  case editRestoring
+  case editOriginalUnavailable
+  case editEmptySave
+  case editTranscriptCompare
+  case editNoteChanged
+  case editViewVersion
+  case editSaveAsNew
+  case editAccountChanged
+  case editAttachUploadFailed
+  case editAttachmentsUnconfirmed
+  case editTranscriptionPermission
+  case editTranscriptionAdmission
+  case editNoteSavedTranscription
+  case editKeepOpen
+  case editReadFailed
+  case editRestoreFailed
+  case editSyncing
+  case editCleanupUnconfirmed
+  case editNotConfirmed
+  case editRemoveImagesUnavailable
+  case editAddAttachmentsUnavailable
 
   var values: [String] {
     switch self {
@@ -9561,6 +9593,38 @@ enum InterfaceMessage: CaseIterable {
     case .captureUnfinishedSaveKept: return ["An unfinished save is kept. Save retries the same original.","未完成的保存已保留。再次保存将重试同一原始内容。","未完成的儲存已保留。再次儲存將重試同一原始內容。","未完了の保存は保持されています。保存すると同じ元データで再試行します。"]
     case .captureRecoveryIncomplete: return ["Draft recovery did not finish. Keep this editor open.","草稿恢复未完成。请保持编辑器开启。","草稿復原未完成。請保持編輯器開啟。","下書きの復元が完了しませんでした。エディタを開いたままにしてください。"]
     case .captureReopenDraft: return ["Reopen the current draft.","请重新打开当前草稿。","請重新開啟目前草稿。","現在の下書きを開き直してください。"]
+    case .editControls: return ["Edit note controls","编辑笔记控件","編輯筆記控制項","ノート編集のコントロール"]
+    case .editTools: return ["Edit note tools","编辑笔记工具","編輯筆記工具","ノート編集ツール"]
+    case .editCancelEditing: return ["Cancel editing","取消编辑","取消編輯","編集をキャンセル"]
+    case .editSaveChangesShortcut: return ["Save changes (⌘ Return)","保存更改（⌘ Return）","儲存變更（⌘ Return）","変更を保存（⌘ Return）"]
+    case .editSaveEdit: return ["Save edit","保存编辑","儲存編輯","編集を保存"]
+    case .editEditNote: return ["Edit note","编辑笔记","編輯筆記","ノートを編集"]
+    case .editEditNoteMarkdown: return ["Edit note Markdown source","编辑笔记 Markdown 源码","編輯筆記 Markdown 原始碼","ノートの Markdown ソースを編集"]
+    case .editMarkdownHint: return ["Use Markdown source to preserve this note’s formatting.","使用 Markdown 源码以保留此笔记的格式。","使用 Markdown 原始碼以保留此筆記的格式。","このノートの書式を保つには Markdown ソースを使用してください。"]
+    case .editRetryDraft: return ["Retry draft","重试草稿","重試草稿","下書きを再試行"]
+    case .editAttachFile: return ["Attach a file","附加文件","附加檔案","ファイルを添付"]
+    case .editLocationNewer: return ["Location changes require a newer service version","位置更改需要更新的服务版本","位置變更需要更新的服務版本","位置の変更には新しいサービスのバージョンが必要です"]
+    case .editRestoring: return ["Restoring edit…","正在恢复编辑…","正在復原編輯…","編集を復元しています…"]
+    case .editOriginalUnavailable: return ["This original is unavailable. Your edit is kept.","原始笔记不可用。你的编辑已保留。","原始筆記無法使用。你的編輯已保留。","元のノートは利用できません。編集内容は保持されています。"]
+    case .editEmptySave: return ["Add text or an attachment before saving.","保存前请添加文字或附件。","儲存前請新增文字或附件。","保存する前にテキストまたは添付ファイルを追加してください。"]
+    case .editTranscriptCompare: return ["Transcription finished. Compare it with your edit.","转写已完成。请与你的编辑对照。","轉寫已完成。請與你的編輯對照。","文字起こしが完了しました。編集内容と比較してください。"]
+    case .editNoteChanged: return ["This note changed. Your edit is kept.","此笔记已更改。你的编辑已保留。","此筆記已變更。你的編輯已保留。","このノートは変更されました。編集内容は保持されています。"]
+    case .editViewVersion: return ["View current version {version}","查看当前版本 {version}","檢視目前版本 {version}","現在のバージョン {version} を表示"]
+    case .editSaveAsNew: return ["Save my edit as a new version","将我的编辑保存为新版本","將我的編輯儲存為新版本","編集内容を新しいバージョンとして保存"]
+    case .editAccountChanged: return ["The account changed. Reopen this edit.","账号已更改。请重新打开此编辑。","帳號已變更。請重新開啟此編輯。","アカウントが変更されました。この編集を開き直してください。"]
+    case .editAttachUploadFailed: return ["An attachment could not be uploaded. Your edit is kept. Try saving again.","附件无法上传。你的编辑已保留。请再次保存。","附件無法上傳。你的編輯已保留。請再次儲存。","添付ファイルをアップロードできませんでした。編集内容は保持されています。もう一度保存してください。"]
+    case .editAttachmentsUnconfirmed: return ["The saved attachments could not be confirmed. Your edit is kept.","已保存的附件未确认。你的编辑已保留。","已儲存的附件未確認。你的編輯已保留。","保存された添付ファイルを確認できませんでした。編集内容は保持されています。"]
+    case .editTranscriptionPermission: return ["Transcription permission was not confirmed.","转写权限未确认。","轉寫權限未確認。","文字起こしの権限が確認されませんでした。"]
+    case .editTranscriptionAdmission: return ["Transcription admission was not confirmed.","转写请求未确认。","轉寫請求未確認。","文字起こしの受け付けが確認されませんでした。"]
+    case .editNoteSavedTranscription: return ["Note saved. Transcription was not confirmed. Check the audio on the saved note.","笔记已保存。转写未确认。请在已保存的笔记中检查音频。","筆記已儲存。轉寫未確認。請在已儲存的筆記中檢查音訊。","ノートを保存しました。文字起こしは確認されませんでした。保存したノートで音声を確認してください。"]
+    case .editKeepOpen: return ["An attachment is still being kept. Keep the editor open.","仍有附件正在保留中。请保持编辑器开启。","仍有附件正在保留中。請保持編輯器開啟。","添付ファイルをまだ保持しています。エディタを開いたままにしてください。"]
+    case .editReadFailed: return ["This edit draft could not be read. Retry before writing.","无法读取此编辑草稿。请重试后再写入。","無法讀取此編輯草稿。請重試後再寫入。","この編集の下書きを読み取れませんでした。書き込む前に再試行してください。"]
+    case .editRestoreFailed: return ["This edit draft could not be restored. Retry before writing.","无法恢复此编辑草稿。请重试后再写入。","無法復原此編輯草稿。請重試後再寫入。","この編集の下書きを復元できませんでした。書き込む前に再試行してください。"]
+    case .editSyncing: return ["This note is still syncing. Your edit is kept.","此笔记仍在同步。你的编辑已保留。","此筆記仍在同步。你的編輯已保留。","このノートはまだ同期中です。編集内容は保持されています。"]
+    case .editCleanupUnconfirmed: return ["Saved. Draft cleanup could not be confirmed.","已保存。草稿清理未确认。","已儲存。草稿清理未確認。","保存しました。下書きの整理は確認されていません。"]
+    case .editNotConfirmed: return ["The edit was not confirmed. Your text is kept.","编辑未确认。你的文字已保留。","編輯未確認。你的文字已保留。","編集は確認されませんでした。テキストは保持されています。"]
+    case .editRemoveImagesUnavailable: return ["Removing saved images is unavailable on this service. Your draft is kept.","此服务不支持移除已保存的图片。你的草稿已保留。","此服務不支援移除已儲存的圖片。你的草稿已保留。","このサービスでは保存済みの画像を削除できません。下書きは保持されています。"]
+    case .editAddAttachmentsUnavailable: return ["Adding attachments to an existing note is unavailable on this service. Your draft is kept.","此服务不支持向现有笔记添加附件。你的草稿已保留。","此服務不支援向現有筆記新增附件。你的草稿已保留。","このサービスでは既存のノートに添付ファイルを追加できません。下書きは保持されています。"]
     }
   }
 }

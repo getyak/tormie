@@ -5,6 +5,9 @@ import {createCaptureEditor,canRenderNoteLive} from './writing-editor.mjs';
 import {mountNoteTools,mountNoteFormatting,noteVoiceTools} from './note-tools.mjs';
 import {capturePlaceContext} from './note-location.mjs';
 import {loadEditor} from './capture-workspace.mjs';
+import {activeTranslator,updateInterfaceLabels} from './interface-language.mjs';
+
+function copy(key,args={}){return activeTranslator()(key,args);}
 
 // Unsent human edits remain distinct from the saved original and its versions.
 export function createInlineCardEditor({
@@ -35,8 +38,8 @@ export function createInlineCardEditor({
     const {request,getIdentity:mediaIdentity,canSave,canRemoveImages,saveLocalEdit}=draft.mediaOptions;
     const capturePlace=draft.capturePlace;
     const {voiceCorrection}=correction(draft,record);
-    if(draft.removedImages.size&&!canRemoveImages?.())throw Error('Removing saved images is unavailable on this service. Your draft is kept.');
-    if(draft.media.attachments().length&&!canSave())throw Error('Adding attachments to an existing note is unavailable on this service. Your draft is kept.');
+    if(draft.removedImages.size&&!canRemoveImages?.())throw Error(copy('edit.removeImagesUnavailable'));
+    if(draft.media.attachments().length&&!canSave())throw Error(copy('edit.addAttachmentsUnavailable'));
     const identity=mediaIdentity();
     await draft.media.settle();
     const items=draft.media.attachments();
@@ -48,25 +51,25 @@ export function createInlineCardEditor({
       const removed=[...draft.removedImages];
       const signature=JSON.stringify([text,version,files,removed,...(capturePlace!==undefined?[capturePlace]:[])]);
       if(draft.commit?.signature!==signature)draft.commit={signature,receipt:crypto.randomUUID()};
-      if(!current(draft))throw Error('The account changed. Reopen this edit.');
+      if(!current(draft))throw Error(copy('edit.accountChanged'));
       const {record:saved}=await saveLocalEdit(draft.id,{text,expectedVersion:version,receipt:draft.commit.receipt,files,removed,capturePlace,identity,voiceCorrection});
       if(saved?.id!==draft.id||capturePlace!==undefined&&JSON.stringify(saved.pendingEdit
         ? saved.pendingEdit.capturePlace : capturePlaceContext(saved.meta?.capture_context))!==JSON.stringify(capturePlace))
-        throw Error('The local edit could not be confirmed. Your draft is kept.');
+        throw Error(copy('notes.localEditUnconfirmed'));
       if(current(draft)&&items.length)await draft.media.clear({strict:true});
       return saved;
     }
     const append_asset_ids=[],append_transcripts=[],selected=[];
     for(const item of items){
-      if(!current(draft))throw Error('The account changed. Reopen this edit.');
+      if(!current(draft))throw Error(copy('edit.accountChanged'));
       const asset=item.asset||await draft.media.upload(item.id);
-      if(!asset?.id)throw Error('An attachment could not be uploaded. Your edit is kept. Try saving again.');
+      if(!asset?.id)throw Error(copy('edit.attachUploadFailed'));
       if(!append_asset_ids.includes(asset.id))append_asset_ids.push(asset.id);
       if(item.transcript?.stream&&item.transcript.text&&!append_transcripts.some(t=>t.original_asset_id===asset.id))
         append_transcripts.push({...item.transcript,original_asset_id:asset.id});
       if(item.transcriptionRequested===true)selected.push({item,assetID:asset.id});
     }
-    if(!current(draft))throw Error('The account changed. Reopen this edit.');
+    if(!current(draft))throw Error(copy('edit.accountChanged'));
     const remove_image_asset_ids=(record.assets||[])
       .filter(asset=>draft.removedImages.has(asset.id)&&!append_asset_ids.includes(asset.id))
       .map(asset=>asset.id);
@@ -80,7 +83,7 @@ export function createInlineCardEditor({
     if(Object.keys(body).length===1)return record;
     const bytes=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify([draft.id,body])));
     const idempotencyKey=Array.from(new Uint8Array(bytes),value=>value.toString(16).padStart(2,'0')).join('');
-    if(!current(draft))throw Error('The account changed. Reopen this edit.');
+    if(!current(draft))throw Error(copy('edit.accountChanged'));
     const {record:saved}=await request('/records/'+encodeURIComponent(draft.id),{method:'PATCH',body,idempotencyKey,identity});
     const savedIds=new Set(saved?.assets?.map(asset=>asset.id));
     const confirmed = append_transcripts.every(t=>(saved?.meta?.transcripts?.[t.original_asset_id] ??
@@ -88,7 +91,7 @@ export function createInlineCardEditor({
     const extended = append_transcripts.length && derivedRecordBody(saved) && saved.text===saved.meta.transcript?.text;
     if(!confirmed||saved?.id!==draft.id||saved.version!==version+1||saved.text!==text&&!extended||!Array.isArray(saved.assets)
       ||capturePlace!==undefined&&JSON.stringify(capturePlaceContext(saved.meta?.capture_context))!==JSON.stringify(capturePlace)
-      ||append_asset_ids.some(id=>!savedIds.has(id))||remove_image_asset_ids.some(id=>savedIds.has(id)))throw Error('The saved attachments could not be confirmed. Your edit is kept.');
+      ||append_asset_ids.some(id=>!savedIds.has(id))||remove_image_asset_ids.some(id=>savedIds.has(id)))throw Error(copy('edit.attachmentsUnconfirmed'));
     if(current(draft)&&items.length)await draft.media.clear({strict:true});
     if(!current(draft)||!selected.length)return saved;
 
@@ -98,7 +101,7 @@ export function createInlineCardEditor({
         const privacy=await request('/privacy',{identity});
         if(privacy?.user_id!==identity.userId||privacy.voice_transcription!==true){
           if(selected.every(({item})=>item.automaticTranscription))return saved;
-          throw Error('Transcription permission was not confirmed.');
+          throw Error(copy('edit.transcriptionPermission'));
         }
       }
       if(!current(draft))return saved;
@@ -107,11 +110,11 @@ export function createInlineCardEditor({
         body:{expected_version:saved.version,asset_ids:[...new Set(selected.map(value=>value.assetID))]},
       });
       if(!result.job?.id||result.record?.id!==saved.id||!(result.record.version>=saved.version))
-        throw Error('Transcription admission was not confirmed.');
+        throw Error(copy('edit.transcriptionAdmission'));
       return result.record;
     }catch(error){
       if(current(draft)&&!(error.code==='voice_consent_required'&&selected.every(({item})=>item.automaticTranscription)))
-        noteToolsHost?.onError?.(Error('Note saved. Transcription was not confirmed. Check the audio on the saved note.'));
+        noteToolsHost?.onError?.(Error(copy('edit.noteSavedTranscription')));
       return saved;
     }
   }
@@ -186,7 +189,7 @@ export function createInlineCardEditor({
     if(draft.noteTools){
       const placeButton=draft.host.querySelector('.capture-location-tool');
       placeButton.disabled=saveBlocked(draft)||noteToolsHost.capabilities?.()?.note_capture_place_edits!==true;
-      if(noteToolsHost.capabilities?.()?.note_capture_place_edits!==true)placeButton.title='Location changes require a newer service version';
+      if(noteToolsHost.capabilities?.()?.note_capture_place_edits!==true)placeButton.title=copy('edit.locationNewer');
     }
     draft.host.querySelector('[data-inline-count]').textContent=iconSave?draft.editor.characterCount().toLocaleString():String([...draft.text].length);
     const status=draft.host.querySelector('[data-inline-status]');
@@ -194,10 +197,10 @@ export function createInlineCardEditor({
     for(const button of draft.host.parentElement?.querySelectorAll('[data-remove-saved-image]')||[]){
       button.disabled=!!(draft.saving||draft.closing||draft.loading||draft.restoreError);
     }
-    status.textContent=draft.loading?'Restoring edit…':draft.error||(!draft.noteTools&&draft.pasting?'Reading pasted image…':'')||(unavailable?'This original is unavailable. Your edit is kept.':draft.saving?'Saving…':emptyAfterRemoval?'Add text or an attachment before saving.':'');
+    status.textContent=draft.loading?copy('edit.restoring'):draft.error||(!draft.noteTools&&draft.pasting?copy('capture.readingImage'):'')||(unavailable?copy('edit.originalUnavailable'):draft.saving?copy('ios.spaceSaving'):emptyAfterRemoval?copy('edit.emptySave'):'');
     const conflict=draft.host.querySelector('[data-inline-conflict]');
     const signature=changed?JSON.stringify([record.version,record.text]):'';
-    const html=changed?'<p>'+(firstTranscript?'Transcription finished. Compare it with your edit.':'This note changed. Your edit is kept.')+'</p><details><summary>View current version '+record.version+'</summary><div class="inline-latest">'+escape(record.text)+'</div></details><button type="button" data-inline-rebase>Save my edit as a new version</button>':'';
+    const html=changed?'<p>'+(firstTranscript?copy('edit.transcriptCompare'):copy('edit.noteChanged'))+'</p><details><summary>'+escape(copy('edit.viewVersion',{version:record.version}))+'</summary><div class="inline-latest">'+escape(record.text)+'</div></details><button type="button" data-inline-rebase>'+escape(copy('edit.saveAsNew'))+'</button>':'';
     if(draft.conflictSignature!==signature){draft.conflictSignature=signature;conflict.innerHTML=html;}
     const retry=draft.host.querySelector('[data-inline-retry]');retry.hidden=!draft.restoreError;
     const rebase=draft.host.querySelector('[data-inline-rebase]');if(rebase)rebase.disabled=!!(draft.loading||draft.restoreError||draft.saving||draft.composing||draft.closing||draft.pasting||!canSaveContent(draft)||record?.pendingEdit);
@@ -222,7 +225,7 @@ export function createInlineCardEditor({
     }
     ).catch(error=>{
       if(current(draft)){
-        draft.error=error.message||'This draft could not be kept. Keep the editor open.';
+        draft.error=error.message||copy('capture.keepOpen');
         refresh(draft);
       }
     }
@@ -242,14 +245,14 @@ export function createInlineCardEditor({
     const host=document.createElement('div');
     host.className='inline-editor';
     host.dataset.inlineEditor=draft.id;
-    const cancelButton='<button type="button" data-inline-cancel aria-label="Cancel editing">Cancel</button>';
-    host.innerHTML=`<div data-inline-writing></div><div class="inline-edit-footer" role="group" aria-label="Edit note controls">
-      <div class="inline-edit-tools" role="toolbar" aria-label="Edit note tools"></div>
-      ${iconSave?`<div class="inline-edit-actions">${cancelButton}<span data-inline-count class="note-character-count" title="Characters"></span>
-      <button type="button" data-inline-save data-save-icon aria-label="Save changes" title="Save changes (⌘ Return)">${icon('save',19)}</button></div>`
-      :`<div class="inline-edit-actions"><span data-inline-count aria-hidden="true"></span>${cancelButton}<button type="button" data-inline-save title="Save changes (⌘ Return)">Save changes</button></div>`}
-      </div><p data-inline-status role="status"></p><button type="button" data-inline-retry hidden>Retry draft</button><div data-inline-conflict></div>`;
-    if(!liveFormatting)host.querySelector('[data-inline-save]').setAttribute('aria-label','Save edit');
+    const cancelButton='<button type="button" data-inline-cancel aria-label="'+escape(copy('edit.cancelEditing'))+'">'+escape(copy('ios.cancel'))+'</button>';
+    host.innerHTML=`<div data-inline-writing></div><div class="inline-edit-footer" role="group" aria-label="${escape(copy('edit.controls'))}">
+      <div class="inline-edit-tools" role="toolbar" aria-label="${escape(copy('edit.tools'))}"></div>
+      ${iconSave?`<div class="inline-edit-actions">${cancelButton}<span data-inline-count class="note-character-count" title="${escape(copy('capture.characters'))}"></span>
+      <button type="button" data-inline-save data-save-icon aria-label="${escape(copy('ios.saveChanges'))}" title="${escape(copy('edit.saveChangesShortcut'))}">${icon('save',19)}</button></div>`
+      :`<div class="inline-edit-actions"><span data-inline-count aria-hidden="true"></span>${cancelButton}<button type="button" data-inline-save title="${escape(copy('edit.saveChangesShortcut'))}">${escape(copy('ios.saveChanges'))}</button></div>`}
+      </div><p data-inline-status role="status"></p><button type="button" data-inline-retry hidden>${escape(copy('edit.retryDraft'))}</button><div data-inline-conflict></div>`;
+    if(!liveFormatting)host.querySelector('[data-inline-save]').setAttribute('aria-label',copy('edit.saveEdit'));
     const writing=host.querySelector('[data-inline-writing]');
     const footer=host.querySelector('.inline-edit-footer');
     const tools=host.querySelector('.inline-edit-tools');
@@ -276,15 +279,15 @@ export function createInlineCardEditor({
     const writerIdentity={key:draft.id,generation:draft.owner};
     const writer=draft.editor=createCaptureEditor({
       owner:()=>current(draft)?writerIdentity:null,
-      inputID:'edit-note-'+draft.id,accessibilityName:'Edit note',
-      sourceAccessibilityName:liveFormatting?'Edit note Markdown source':'Edit note',
+      inputID:'edit-note-'+draft.id,accessibilityName:copy('edit.editNote'),
+      sourceAccessibilityName:liveFormatting?copy('edit.editNoteMarkdown'):copy('edit.editNote'),
       placeholder:'',startInSource:!liveFormatting,canRenderLive:canRenderNoteLive,losslessSource:liveFormatting,loadRuntime:liveFormatting?loadEditor:undefined,
       change:value=>change(draft,value),save:()=>void save(draft),
       modeChanged(sourceMode,initialized,canSwitchMode){
         if(source){
           draft.canSwitchMode=canSwitchMode;
           source.hidden=!initialized;
-          source.title=canSwitchMode?'Markdown source':'Use Markdown source to preserve this note’s formatting.';
+          source.title=canSwitchMode?copy('notes.markdown'):copy('edit.markdownHint');
           source.setAttribute('aria-pressed',String(sourceMode));
         }
         grow(draft);
@@ -345,7 +348,7 @@ export function createInlineCardEditor({
         const words=document.createElement('div');
         words.className='capture-live-words';
         words.setAttribute('role','region');
-        words.setAttribute('aria-label','Live transcript');
+        words.setAttribute('aria-label',copy('chat.liveTranscript'));
         words.hidden=true;
         slot.after(words);
         const {mediaTools,secondaryMedia,captionTools,onSecondaryRecording}=draft.noteTools;
@@ -372,7 +375,7 @@ export function createInlineCardEditor({
       if(!sharedMedia){
         const attach=document.createElement('button');
         attach.type='button';attach.dataset.inlineAttach='';
-        attach.setAttribute('aria-label','Attach a file');attach.title='Attach a file';
+        attach.setAttribute('aria-label',copy('edit.attachFile'));attach.title=copy('edit.attachFile');
         attach.innerHTML=icon('paperclip',18);
         attach.onclick=()=>draft.media.chooseFiles();
         tools.prepend(attach);
@@ -388,7 +391,7 @@ export function createInlineCardEditor({
     const attempt=(draft.restoreAttempt||0)+1;draft.restoreAttempt=attempt;draft.loading=true;draft.restoreError=false;draft.error='';refresh(draft);
     try{const [value]=await Promise.all([adapter.read(key(draft.id)),draft.media?.restore({strict:true})]);if(!current(draft)||draft.restoreAttempt!==attempt)return;
       if(value!==null&&value!==undefined){
-        if(typeof value.text!=='string'||!Number.isInteger(value.expectedVersion)||value.expectedVersion<(draft.record.canCorrectVoice?0:1))throw new Error('This edit draft could not be read. Retry before writing.');
+        if(typeof value.text!=='string'||!Number.isInteger(value.expectedVersion)||value.expectedVersion<(draft.record.canCorrectVoice?0:1))throw new Error(copy('edit.readFailed'));
         draft.text=value.text;
         if(value.textChanged===false)draft.original=value.text;
         draft.expectedVersion=value.expectedVersion;
@@ -405,7 +408,7 @@ export function createInlineCardEditor({
       }
       draft.anchor=null;
       if(draft.removedImages.size)onChange();
-    }catch(error){if(current(draft)&&draft.restoreAttempt===attempt){draft.loading=false;draft.restoreError=true;draft.error=error.message||'This edit draft could not be restored. Retry before writing.';refresh(draft);}}
+    }catch(error){if(current(draft)&&draft.restoreAttempt===attempt){draft.loading=false;draft.restoreError=true;draft.error=error.message||copy('edit.restoreFailed');refresh(draft);}}
   }
   function retire(draft){
     draft.media?.dispose();
@@ -494,14 +497,14 @@ export function createInlineCardEditor({
     change(draft,draft.editor.read());
     const record=getRecord(draft.id);
     if(originalUnavailable(record)){
-      draft.error='This original is unavailable. Your edit is kept.';
+      draft.error=copy('edit.originalUnavailable');
       refresh(draft);
       return;
     }
     if(!hasEdits(draft))return closeEditor(draft,{onlyUnchanged:true});
     if(!hasContent(draft,record))return;
     if(record.pendingEdit){
-      draft.error='This note is still syncing. Your edit is kept.';
+      draft.error=copy('edit.syncing');
       refresh(draft);
       return;
     }
@@ -539,7 +542,7 @@ export function createInlineCardEditor({
             draft.expectedVersion=state.version;
             draft.original=state.text;
             draft.removedImages.clear();
-            draft.error='Saved. Draft cleanup could not be confirmed.';
+            draft.error=copy('edit.cleanupUnconfirmed');
             onSaved(state,draft.id);
           }
           return;
@@ -560,7 +563,7 @@ export function createInlineCardEditor({
     }
     catch(error){
       if(current(draft)){
-        draft.error=error.message||'The edit was not confirmed. Your text is kept.';
+        draft.error=error.message||copy('edit.notConfirmed');
         refresh(draft);
       }
     }
@@ -622,13 +625,39 @@ export function createInlineCardEditor({
   }
   return {
     start,resume,beforeRender,attach,reset,removeSavedImage,
+    relabel(){
+      for(const draft of drafts.values()){
+        if(!current(draft)||!draft.host)continue;
+        const host=draft.host;
+        const saveButton=host.querySelector('[data-inline-save]');
+        if(saveButton){
+          saveButton.title=copy('edit.saveChangesShortcut');
+          if(iconSave)saveButton.setAttribute('aria-label',copy('ios.saveChanges'));
+          else saveButton.textContent=copy('ios.saveChanges');
+          if(!liveFormatting)saveButton.setAttribute('aria-label',copy('edit.saveEdit'));
+        }
+        host.querySelector('.inline-edit-footer')?.setAttribute('aria-label',copy('edit.controls'));
+        host.querySelector('.inline-edit-tools')?.setAttribute('aria-label',copy('edit.tools'));
+        const cancel=host.querySelector('[data-inline-cancel]');
+        if(cancel){cancel.setAttribute('aria-label',copy('edit.cancelEditing'));cancel.textContent=copy('ios.cancel');}
+        const countNode=host.querySelector('[data-inline-count]');
+        if(countNode&&iconSave)countNode.title=copy('capture.characters');
+        const retry=host.querySelector('[data-inline-retry]');if(retry)retry.textContent=copy('edit.retryDraft');
+        const attach=host.querySelector('[data-inline-attach]');if(attach){attach.setAttribute('aria-label',copy('edit.attachFile'));attach.title=copy('edit.attachFile');}
+        const live=host.querySelector('.capture-live-words');if(live)live.setAttribute('aria-label',copy('chat.liveTranscript'));
+        const source=host.querySelector('[data-source]');if(source)source.title=draft.canSwitchMode?copy('notes.markdown'):copy('edit.markdownHint');
+        updateInterfaceLabels(host,copy);
+        draft.conflictSignature=null;
+        refresh(draft);
+      }
+    },
     retained:()=>[...drafts.values()].filter(draft=>current(draft)&&draft.dirty).map(({id,text,expectedVersion})=>({id,text,expectedVersion})),
     visibleAssets:record=>drafts.has(record.id)?remainingAssets(drafts.get(record.id),record):record.assets||[],
     async prepareClose(){
       await Promise.all([...drafts.values()].map(async draft=>{
         await draft.media?.settle();
         await draft.queue;
-        if(current(draft)&&draft.media?.attachments().some(item=>!item.durable))throw Error('An attachment is still being kept. Keep the editor open.');
+        if(current(draft)&&draft.media?.attachments().some(item=>!item.durable))throw Error(copy('edit.keepOpen'));
       }));
     },recoveries:()=>[...drafts.values()].filter(draft=>current(draft)&&draft.dirty&&(!getRecord(draft.id)||getRecord(draft.id).remoteDeleted)).map(draft=>({...draft.record,text:draft.text,inlineUnavailable:true})),isEditing:id=>openDrafts.has(id),markup:id=>'<div data-inline-slot="'+escape(id)+'"></div>'
   }

@@ -1573,6 +1573,7 @@ export function createDesktopNotes({root,titleRoot,searchRoot,scrollPort,getDraf
   placeRecords:()=>current()?feed.snapshot().records:[],
   setLanguage(translate){
    t=translate;
+   inline.relabel();
    updateAskLabels();
    updateFilterStatus();
    updateSearchContext(feed.summary());
