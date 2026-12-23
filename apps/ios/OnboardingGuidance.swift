@@ -84,8 +84,8 @@ struct OnboardingGuidance: View {
       Text(language.text(.iosGuideSaved)).font(.subheadline).foregroundStyle(.secondary)
         .accessibilityIdentifier("onboarding-first-saved")
       if let suggestion {
-        Text(suggestion.action.offer).accessibilityIdentifier("onboarding-first-suggestion")
-        Button(suggestion.actionTitle, systemImage: "arrow.turn.down.right") { onGenerate(suggestion) }
+        Text(suggestion.action.localizedOffer(language)).accessibilityIdentifier("onboarding-first-suggestion")
+        Button(suggestion.action.localizedTitle(language), systemImage: "arrow.turn.down.right") { onGenerate(suggestion) }
           .fontWeight(.semibold).frame(minHeight: 44).accessibilityIdentifier("onboarding-generate")
       }
       if let original {
@@ -130,5 +130,23 @@ struct ProactiveControls: View {
       next[keyPath: key] = value
       Task { await model.setProactive(next) }
     })
+  }
+}
+
+private extension FirstRecordSuggestion.Action {
+  func localizedTitle(_ language: InterfaceLanguage) -> String {
+    switch self {
+    case .questions: language.text(.iosGuideDraftQuestions)
+    case .decision: language.text(.iosGuideOutlineDecision)
+    case .keyPoint: language.text(.iosGuideFindMainPoint)
+    }
+  }
+
+  func localizedOffer(_ language: InterfaceLanguage) -> String {
+    switch self {
+    case .questions: language.text(.iosGuideOfferQuestions)
+    case .decision: language.text(.iosGuideOfferDecision)
+    case .keyPoint: language.text(.iosGuideOfferKeyPoint)
+    }
   }
 }

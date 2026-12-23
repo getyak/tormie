@@ -223,6 +223,7 @@ struct LiveWorkspace: View {
   @Environment(\.scenePhase) private var phase
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+  @Environment(\.interfaceLanguage) private var language
   private var handoff: AnyTransition {
     if reduceMotion || reduceTransparency { return .opacity }
     return .modifier(
@@ -236,13 +237,13 @@ struct LiveWorkspace: View {
           .environment(\.voiceWaveformsEnabled, store.config?.capabilities.voiceWaveforms == true)
           .environment(\.sharedVoiceJobsEnabled, store.config?.capabilities.voiceJobs == true)
       } else if store.restoringSession {
-        WorkspaceStateView(kind: .loading, title: "Opening Tormie…")
+        WorkspaceStateView(kind: .loading, title: language.text(.iosLiveOpening))
       } else if store.storageRecoveryRequired {
         VStack {
-          WorkspaceStateView(kind: .error, title: "Couldn’t open local data", message: store.error,
-            actionTitle: "Try again", action: { Task { await store.configure() } })
+          WorkspaceStateView(kind: .error, title: language.text(.iosLiveLocalData), message: store.error,
+            actionTitle: language.text(.authRetry), action: { Task { await store.configure() } })
             .accessibilityIdentifier("workspace-recovery")
-          Button("Sign out") { Task { await store.logout(revoke: false) } }
+          Button(language.text(.prefsSignOut)) { Task { await store.logout(revoke: false) } }
             .padding().disabled(store.busy)
         }
       } else {
@@ -324,9 +325,9 @@ struct AccountSignIn: View {
             Spacer(minLength: 32)
             VStack(spacing: 13) {
               if store.showsProductionWorkspaceNotice {
-                WorkspaceStateView(kind: .notice, title: "A fresh workspace",
-                  message: "Sign in or create an account here. Your earlier notes stay with the previous workspace.",
-                  compact: true, actionTitle: "Got it", action: { store.dismissProductionWorkspaceNotice() })
+                WorkspaceStateView(kind: .notice, title: language.text(.iosLiveFreshWorkspace),
+                  message: language.text(.iosLiveFreshWorkspaceBody),
+                  compact: true, actionTitle: language.text(.iosLiveGotIt), action: { store.dismissProductionWorkspaceNotice() })
                   .accessibilityIdentifier("auth-fresh-workspace-notice")
               }
               if providers["apple"] == true {
@@ -356,10 +357,10 @@ struct AccountSignIn: View {
                 }
               }
               if authenticating || store.discoveringConfiguration {
-                ProgressView().accessibilityLabel("Signing in…")
+                ProgressView().accessibilityLabel(language.text(.authWait))
               }
               if let error = store.error {
-                WorkspaceStateView(kind: .error, title: "Couldn’t sign in", message: signInMessage(error), compact: true)
+                WorkspaceStateView(kind: .error, title: language.text(.iosLiveCantSignIn), message: signInMessage(error), compact: true)
                   .accessibilityIdentifier("auth-error")
                 if store.config == nil {
                   Button(language.text(.authRetry)) {
@@ -441,19 +442,19 @@ struct AccountSignIn: View {
       } catch {
         let failure = error as NSError
         if failure.domain != ASWebAuthenticationSessionErrorDomain || failure.code != 1 {
-          store.error = "Sign-in didn’t finish. Please try again."
+          store.error = language.text(.iosLiveSignInIncomplete)
         }
       }
     }
   }
   private func signInMessage(_ error: String) -> String {
-    if store.config == nil { return "Tormie couldn’t connect. Please try again in a moment." }
+    if store.config == nil { return language.text(.iosLiveConnectFailed) }
     if error == WorkspaceError.notAuthenticated.localizedDescription {
-      return "Check your sign-in details and try again."
+      return language.text(.iosLiveCheckSignIn)
     }
     // Account/linking explanations are allowed here when they are the actual error.
     if error.contains("http") || error.contains("JSON") || error.contains("server address") {
-      return "Sign-in didn’t finish. Please try again."
+      return language.text(.iosLiveSignInIncomplete)
     }
     return error
   }
@@ -812,7 +813,7 @@ struct AccountWorkspace: View {
 
         .overlay(alignment: .top) {
           if let due = reminders.foregroundReminder {
-            Button("Your Reminder Is Ready") { reminders.open(due) }
+            Button(language.text(.iosLiveReminderReady)) { reminders.open(due) }
               .font(.subheadline).padding(12).glassEffect(.regular.interactive(), in: .capsule).padding(.top, 8)
           }
         }
@@ -1101,7 +1102,7 @@ struct AccountWorkspace: View {
       }
         .buttonStyle(.plain).frame(width: 44, height: 44)
         .accessibilityLabel(language.text(.iosMenu))
-        .accessibilityValue(store.syncIssue != nil ? "Sync will retry" : store.savedPendingCount > 0 ? "Saved items waiting to sync" : "")
+        .accessibilityValue(store.syncIssue != nil ? language.text(.iosSyncWillRetry) : store.savedPendingCount > 0 ? language.text(.iosLiveWaitingSync) : "")
         .accessibilityIdentifier("workspace-menu")
       WorkspacePageSwitch(scope: store.recordTagScope, hasUpdate: store.onboarding.hasProactiveUpdate, selection: tab, select: changePage)
         .frame(maxWidth: .infinity)
@@ -1319,7 +1320,7 @@ struct AccountWorkspace: View {
       } else if let error = voiceCapture.error {
         VStack(spacing: 4) {
           Text(error).font(.footnote).fixedSize(horizontal: false, vertical: true)
-          Button("Saved recordings") { sheet = .voice }.frame(minHeight: 44)
+          Button(language.text(.iosRecordings)) { sheet = .voice }.frame(minHeight: 44)
         }.padding(12).frame(width: 280).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
       } else if let voiceNotice {
         Text(voiceNotice).font(.footnote).padding(.horizontal, 16).padding(.vertical, 10)
@@ -1395,7 +1396,7 @@ struct AccountWorkspace: View {
       voiceStartTask = Task { await voiceCapture.start() }
     case .cancel:
       voiceStartTask?.cancel(); voiceCapture.cancel(); voiceCancelArmed = false
-      voiceHolding = false; voiceLocked = false; voiceNotice = "Recording canceled"
+      voiceHolding = false; voiceLocked = false; voiceNotice = language.text(.iosLiveRecordingCanceled)
     case .finish: finishVoice()
     case .lock: voiceLocked = true; voiceCancelArmed = false
     case .none, .shortcut: break
@@ -1409,7 +1410,7 @@ struct AccountWorkspace: View {
     let finishedID = voiceCapture.selectedID
     voiceCapture.stop()
     guard voiceCapture.selectedID == finishedID, voiceCapture.savedURL != nil else {
-      voiceCapture.error = "This recording couldn’t be prepared. Check saved recordings."
+      voiceCapture.error = language.text(.iosLiveRecordingFailed)
       return
     }
     reviewVoice = true
@@ -1453,6 +1454,7 @@ struct WorkspaceRetryControl: View {
 
 struct WorkspaceStatus: View {
   @Bindable var store: WorkspaceStore
+  @Environment(\.interfaceLanguage) private var language
   var body: some View {
     VStack(alignment: .leading, spacing: 8) {
       // Only a deliberate action can put a message in the reading surface.
@@ -1462,7 +1464,7 @@ struct WorkspaceStatus: View {
           Text(error).font(.footnote).frame(maxWidth: .infinity, alignment: .leading)
           Button { store.error = nil } label: {
             Image(systemName: "xmark").font(.caption.weight(.semibold)).frame(width: 44, height: 44)
-          }.buttonStyle(.plain).accessibilityLabel("Dismiss message")
+          }.buttonStyle(.plain).accessibilityLabel(language.text(.iosLiveDismissMessage))
         }.foregroundStyle(.secondary).padding(.leading, 12)
       } else if let notice = store.notice,
         !["Saved and synced.", "Saved on this device. Waiting to sync."].contains(notice),
@@ -1589,7 +1591,7 @@ struct LiveRecords: View {
               HStack {
                 Spacer()
                 if store.loadingRecords { ProgressView() }
-                else { Label(store.recordPageError == nil ? "Load earlier records" : "Retry earlier records",
+                else { Label(language.text(store.recordPageError == nil ? .iosLiveLoadEarlierRecords : .iosLiveRetryEarlierRecords),
                   systemImage: store.recordPageError == nil ? "arrow.down" : "arrow.clockwise") }
                 Spacer()
               }.frame(minHeight: 48)
@@ -1707,13 +1709,27 @@ struct LiveRecords: View {
     if let capture = native.first(where: { $0.id == id }) {
       let retry: (() -> Void)? = capture.syncBlocked == true && capture.conflictedTextRevision == nil && !store.syncing
         ? { Task { await store.retryCapture(id) } } : nil
-      return LocalRecordActions(status: store.deliveryStatus(id), share: share, retry: retry,
+      return LocalRecordActions(status: localizedDeliveryStatus(store.deliveryStatus(id), language), share: share, retry: retry,
         edit: store.canEditPendingRecord(capture) ? { onEdit(item.record) } : nil)
     }
-    let status = systemCapture.deliveringID == id ? "Syncing…" :
-      systemCapture.failedID == id ? "Saved here · needs attention" : "Saved here · waiting to sync"
+    let status = systemCapture.deliveringID == id ? language.text(.iosSyncing) :
+      systemCapture.failedID == id ? language.text(.iosLiveSavedNeedsAttention) : language.text(.iosLiveSavedWaitingSync)
     return LocalRecordActions(status: status, share: share,
       retry: systemCapture.failedID == id ? { systemCapture.retryPending(immediately: true) } : nil)
+  }
+}
+
+private func localizedDeliveryStatus(_ raw: String, _ language: InterfaceLanguage) -> String {
+  switch raw {
+  case "Saving on this device…": return language.text(.captureSaving)
+  case "Uploading…": return language.text(.iosLiveUploading)
+  case "Transcribing…": return language.text(.watchProgress)
+  case "Sending…": return language.text(.iosRecSending)
+  case "Syncing…": return language.text(.iosSyncing)
+  case "Saved here · waiting to send": return language.text(.iosLiveSavedWaitingSend)
+  case "Saved here · waiting to sync": return language.text(.iosLiveSavedWaitingSync)
+  case "Saved here · needs attention": return language.text(.iosLiveSavedNeedsAttention)
+  default: return raw
   }
 }
 
@@ -1740,6 +1756,7 @@ struct ScreenshotShareSuggestion: ViewModifier {
   @Environment(\.scenePhase) private var scenePhase
   @Environment(\.timeZone) private var timeZone
   @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
+  @Environment(\.interfaceLanguage) private var language
   @State private var suggestion: Suggestion?
   @State private var choosing = false
 
@@ -1759,18 +1776,18 @@ struct ScreenshotShareSuggestion: ViewModifier {
               open(record, from: suggestion)
             } else { choosing = true }
           } label: {
-            Label(suggestion.records.count == 1 ? "Share card" : "Share a note",
+            Label(language.text(suggestion.records.count == 1 ? .iosCardShare : .iosLiveShareNote),
               systemImage: "square.and.arrow.up")
               .font(.subheadline.weight(.semibold))
               .padding(.horizontal, 12).frame(minHeight: 44)
           }.accessibilityIdentifier("screenshot-share-suggestion")
-            .confirmationDialog("Choose a note", isPresented: $choosing, titleVisibility: .visible) {
+            .confirmationDialog(language.text(.iosLiveChooseNote), isPresented: $choosing, titleVisibility: .visible) {
               ForEach(suggestion.records) { record in
                 Button(choiceLabel(record, among: suggestion.records)) { open(record, from: suggestion) }
               }
-              Button("Cancel", role: .cancel) {}
+              Button(language.text(.iosCancel), role: .cancel) {}
             }
-          Button("Dismiss sharing suggestion", systemImage: "xmark") { clear() }
+          Button(language.text(.iosLiveDismissShareSuggestion), systemImage: "xmark") { clear() }
             .labelStyle(.iconOnly).frame(width: 44, height: 44)
         }.buttonStyle(.plain).foregroundStyle(.primary)
           .background(.regularMaterial, in: Capsule())
@@ -1824,14 +1841,15 @@ struct ScreenshotShareSuggestion: ViewModifier {
     let line = record.text.split(whereSeparator: \.isNewline)
       .map { $0.trimmingCharacters(in: .whitespaces) }.first { !$0.isEmpty }
     if let line { return String(line.prefix(54)) + (line.count > 54 ? "…" : "") }
-    return RecordTimestamp.date(record.capturedAt).map { "Photo note · " + RecordTimestamp.cardLabel($0, timeZone: timeZone) }
-      ?? "Photo note"
+    return RecordTimestamp.date(record.capturedAt).map { language.text(.trashKindPhotos) + " · " + RecordTimestamp.cardLabel($0, timeZone: timeZone) }
+      ?? language.text(.trashKindPhotos)
   }
 }
 
 private struct PendingRecordSection: View {
   @Bindable var store: WorkspaceStore
   let onEdit: (ServiceRecord) -> Void
+  @Environment(\.interfaceLanguage) private var language
   var body: some View {
     let recordings = store.pending.filter { !$0.presentsInRecordFeed }
     if !recordings.isEmpty {
@@ -1853,7 +1871,7 @@ private struct PendingRecordSection: View {
                 .font(.body).foregroundStyle(liveInk)
             }
             if let label = capture.captureContext?.savedLocationLabel { RecordPlaceLabel(label: label) }
-            Label(store.deliveryStatus(capture.id), systemImage: "clock")
+            Label(localizedDeliveryStatus(store.deliveryStatus(capture.id), language), systemImage: "clock")
               .font(.caption).foregroundStyle(.secondary).accessibilityIdentifier("capture-delivery-status")
             if capture.syncBlocked == true {
               if let failure = store.deliveryFailures[capture.id] {
@@ -1869,7 +1887,7 @@ private struct PendingRecordSection: View {
             .noteCardSurface()
             .noteCardListRow()
         }
-      } header: { Text("On this device").font(.caption).textCase(nil) }
+      } header: { Text(language.text(.notesOnThisDevice)).font(.caption).textCase(nil) }
     }
   }
 }
@@ -1877,6 +1895,7 @@ struct PendingVideoPlayer: View {
   let store: WorkspaceStore
   let media: ChatMediaDraft
   @Environment(\.scenePhase) private var phase
+  @Environment(\.interfaceLanguage) private var language
   @State private var file: URL?
   @State private var player: AVPlayer?
   @State private var presenting = false
@@ -1888,10 +1907,10 @@ struct PendingVideoPlayer: View {
           guard let file else { return }
           player = AVPlayer(url: file); presenting = true
         } label: {
-          Label("Play saved video", systemImage: "play.rectangle")
+          Label(language.text(.iosLivePlaySavedVideo), systemImage: "play.rectangle")
             .frame(minHeight: 44).frame(maxWidth: .infinity, alignment: .leading)
         }.disabled(file == nil).accessibilityIdentifier("pending-video-play")
-        if unavailable { Text("The local video could not be opened. Its sync entry is still here.").font(.caption).foregroundStyle(.secondary) }
+        if unavailable { Text(language.text(.iosLiveVideoUnavailable)).font(.caption).foregroundStyle(.secondary) }
       }
     }.task(id: media.id) {
       do {
@@ -1903,8 +1922,8 @@ struct PendingVideoPlayer: View {
     }.sheet(isPresented: $presenting, onDismiss: { player?.pause(); player = nil }) {
       NavigationStack {
         if store.identity == media.owner, let player {
-          VideoPlayer(player: player).navigationTitle("Saved video").navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { presenting = false } } }
+          VideoPlayer(player: player).navigationTitle(language.text(.iosLiveSavedVideo)).navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button(language.text(.iosDone)) { presenting = false } } }
         }
       }
     }.onChange(of: store.identity) { _, owner in
@@ -1919,9 +1938,9 @@ private struct RecordListPlaceholder: View {
   var body: some View {
       if store.recordFeed.isEmpty && store.pending.isEmpty {
         if !store.hasLoadedRecordPage, store.workspaceRefreshIssue != nil {
-          WorkspaceRetryControl(title: "Reload notes", symbol: "icloud.slash") { Task { await store.refresh() } }
+          WorkspaceRetryControl(title: language.text(.iosLiveReloadNotes), symbol: "icloud.slash") { Task { await store.refresh() } }
         } else if !store.hasLoadedRecordPage {
-          ProgressView().accessibilityLabel("Opening your notes")
+          ProgressView().accessibilityLabel(language.text(.iosLiveOpeningNotes))
         } else {
           WorkspaceStateView(kind: .empty, title: language.text(.iosNotesEmpty),
             message: language.text(.iosNotesStart))
@@ -2096,7 +2115,7 @@ struct LiveConversation: View {
         }.buttonStyle(TormiePressStyle())
           .matchedTransitionSource(
             id: "pending:" + message.id.uuidString + ":" + ref.contextKey, in: sourceZoom)
-          .accessibilityLabel("Open pending message source, version \(ref.version). " + ref.quote)
+          .accessibilityLabel(language.text(.iosLiveOpenPendingSource).replacingOccurrences(of: "{version}", with: String(ref.version)) + " " + ref.quote)
       }
       PendingChatStatus(store: store, message: message)
     }
@@ -2114,7 +2133,7 @@ struct LiveConversation: View {
       Group {
         WorkspaceStatus(store: store)
         if store.nextMessageCursor != nil {
-          Button(store.conversationHistoryIssue == nil ? "Load older messages" : "Retry older messages",
+          Button(language.text(store.conversationHistoryIssue == nil ? .iosLiveLoadOlderMessages : .iosLiveRetryOlderMessages),
             systemImage: store.conversationHistoryIssue == nil ? "arrow.up" : "arrow.clockwise") {
             let anchor = store.messages.first?.id
             let owner = store.identity
@@ -2225,7 +2244,7 @@ struct LiveConversation: View {
     .overlay {
       if !setupAssistant.active && (!store.onboarding.isActive || store.selectedConversationAgentID != "tormie") && store.messages.isEmpty && store.conversationPendingMessages.isEmpty && store.conversationActiveRuns.isEmpty && store.conversationToolRuns.isEmpty {
         if (!store.hasLoadedConversationPage && store.workspaceRefreshIssue != nil) || store.conversationHistoryIssue != nil {
-          WorkspaceRetryControl(title: "Reload conversation", symbol: "icloud.slash") { Task { await store.refresh() } }
+          WorkspaceRetryControl(title: language.text(.iosLiveReloadConversation), symbol: "icloud.slash") { Task { await store.refresh() } }
         } else if !store.hasLoadedConversationPage {
           ProgressView().accessibilityLabel(language.text(.iosChatOpening))
         } else if store.messageDraft.isEmpty && store.references.isEmpty && store.chatMedia.isEmpty {
@@ -2302,11 +2321,11 @@ struct LiveConversation: View {
           Button {
             resumeFollowing(proxy)
           } label: {
-            Label("Latest", systemImage: "arrow.down").font(.footnote.weight(.semibold))
+            Label(language.text(.iosRecLatest), systemImage: "arrow.down").font(.footnote.weight(.semibold))
               .padding(.horizontal, 14).padding(.vertical, 8)
               .background(Color(.secondarySystemBackground), in: Capsule()).overlay { Capsule().strokeBorder(liveGreen.opacity(0.12), lineWidth: 0.5) }
           }.buttonStyle(TormiePressStyle()).frame(minHeight: 44)
-            .accessibilityLabel("Return to latest").accessibilityIdentifier("chat-latest")
+            .accessibilityLabel(language.text(.iosLiveReturnLatest)).accessibilityIdentifier("chat-latest")
         }.padding(.horizontal, 16)
       }
     }
@@ -2335,12 +2354,12 @@ struct LiveConversation: View {
       NavigationStack {
         ScrollView {
           VStack(alignment: .leading, spacing: 16) {
-            Text("The earlier reply isn’t loaded here. This excerpt was saved with your message.")
+            Text(language.text(.iosLiveEarlierReplyMissing))
               .font(.footnote).foregroundStyle(.secondary)
             AssistantMarkdown(text: reply.quote)
           }.padding(20)
-        }.navigationTitle("Quoted reply").navigationBarTitleDisplayMode(.inline)
-          .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { quotedExcerpt = nil } } }
+        }.navigationTitle(language.text(.iosLiveQuotedReply)).navigationBarTitleDisplayMode(.inline)
+          .toolbar { ToolbarItem(placement: .confirmationAction) { Button(language.text(.iosDone)) { quotedExcerpt = nil } } }
       }.presentationDetents([.medium, .large]).presentationBackground(conversationCanvas)
     }
   }
@@ -2357,13 +2376,13 @@ struct LiveConversation: View {
   }
   private var selectionShelf: some View {
     HStack(spacing: 16) {
-      Button("Done") { store.selectingMessages = false; selectedMessages = [] }.frame(minHeight: 44)
-      Text("\(selectedMessages.count) selected").font(.footnote).foregroundStyle(.secondary)
+      Button(language.text(.iosDone)) { store.selectingMessages = false; selectedMessages = [] }.frame(minHeight: 44)
+      Text(language.text(.iosLiveSelectedCount).replacingOccurrences(of: "{count}", with: String(selectedMessages.count))).font(.footnote).foregroundStyle(.secondary)
       Spacer(minLength: 0)
       Button { UIPasteboard.general.string = selectedText } label: { Image(systemName: "doc.on.doc").frame(width: 44, height: 44) }
-        .accessibilityLabel("Copy selected message text").disabled(selectedMessages.isEmpty)
+        .accessibilityLabel(language.text(.iosLiveCopySelected)).disabled(selectedMessages.isEmpty)
       Button { beforeOriginalPresentation(); sharingMessages = .messages(rows.compactMap(\.message), selected: selectedMessages) } label: { Image(systemName: "square.and.arrow.up").frame(width: 44, height: 44) }
-        .accessibilityLabel("Share selected messages as cards").disabled(selectedMessages.isEmpty)
+        .accessibilityLabel(language.text(.iosLiveShareSelected)).disabled(selectedMessages.isEmpty)
     }.padding(.horizontal, 16).background(.regularMaterial)
   }
   private func openQuote(_ reply: ChatReplyText, proxy: ScrollViewProxy) {
@@ -2413,6 +2432,7 @@ private struct ReturnToLatestButton: View {
   let identifier: String
   let action: () -> Void
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @Environment(\.interfaceLanguage) private var language
   var body: some View {
     Group {
       if state.visible {
@@ -2420,7 +2440,7 @@ private struct ReturnToLatestButton: View {
           Image(systemName: symbol).font(.body.weight(.semibold)).foregroundStyle(liveGreen)
             .frame(width: 48, height: 48).contentShape(Circle())
             .glassEffect(.regular.interactive(), in: .circle)
-        }.buttonStyle(TormiePressStyle()).accessibilityLabel("Return to latest")
+        }.buttonStyle(TormiePressStyle()).accessibilityLabel(language.text(.iosLiveReturnLatest))
           .accessibilityIdentifier(identifier)
           .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(y: 8)))
       }
@@ -2492,11 +2512,12 @@ struct ChatMessageSurface<Content: View>: View {
   }
 }
 struct ChatReplyPreview: View {
+  @Environment(\.interfaceLanguage) private var language
   let quote: String
-  var caption = "Tormie · quoted reply"
+  var caption: String? = nil
   var body: some View {
     VStack(alignment: .leading, spacing: 4) {
-      Text(caption).font(.caption.weight(.semibold)).foregroundStyle(liveGreen)
+      Text(caption ?? language.text(.iosLiveQuoteCaption)).font(.caption.weight(.semibold)).foregroundStyle(liveGreen)
       Text(ChatMarkdown.previewText(quote)).font(.subheadline).foregroundStyle(liveInk.opacity(0.85)).lineLimit(3)
         .multilineTextAlignment(.leading)
     }.frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 12)
@@ -2506,6 +2527,7 @@ struct ChatReplyPreview: View {
 }
 struct ChatSentText: View {
   @ScaledMetric(relativeTo: .body) private var lineSpacing = ReadingTypography.bodyLineSpacing
+  @Environment(\.interfaceLanguage) private var language
   let text: String
   var onOpenQuote: ((ChatReplyText) -> Void)?
   var body: some View {
@@ -2513,14 +2535,14 @@ struct ChatSentText: View {
     VStack(alignment: .leading, spacing: 12) {
       if let reply {
         if let onOpenQuote {
-          Button { onOpenQuote(reply) } label: { ChatReplyPreview(quote: reply.quote, caption: reply.author + " · quoted message").frame(minHeight: 44) }
-            .buttonStyle(.plain).accessibilityLabel("Open quoted message from " + reply.author + ". " + ChatMarkdown.previewText(reply.quote))
+          Button { onOpenQuote(reply) } label: { ChatReplyPreview(quote: reply.quote, caption: reply.author + " · " + language.text(.iosLiveQuotedMessage)).frame(minHeight: 44) }
+            .buttonStyle(.plain).accessibilityLabel(language.text(.iosLiveOpenQuotedFrom) + " " + reply.author + ". " + ChatMarkdown.previewText(reply.quote))
             .accessibilityIdentifier("quoted-reply-" + reply.messageID)
-        } else { ChatReplyPreview(quote: reply.quote, caption: reply.author + " · quoted message") }
+        } else { ChatReplyPreview(quote: reply.quote, caption: reply.author + " · " + language.text(.iosLiveQuotedMessage)) }
       }
       if !(reply?.body ?? text).isEmpty {
         Text(reply?.body ?? text).font(.body).lineSpacing(lineSpacing).textSelection(.enabled)
-          .accessibilityLabel("You: " + (reply?.body ?? text))
+          .accessibilityLabel(language.text(.iosResearchYou) + ": " + (reply?.body ?? text))
       }
     }
   }
@@ -2528,6 +2550,7 @@ struct ChatSentText: View {
 private struct PendingChatStatus: View {
   @Bindable var store: WorkspaceStore
   let message: QueuedMessage
+  @Environment(\.interfaceLanguage) private var language
   @State private var showingIssue = false
   var body: some View {
     HStack {
@@ -2535,22 +2558,23 @@ private struct PendingChatStatus: View {
       if store.deliveryFailures[message.id] != nil {
         Button { showingIssue = true } label: {
           ReplyStateGlyph(state: .attention).frame(width: 44, height: 44)
-        }.buttonStyle(.plain).accessibilityLabel("Message needs attention")
+        }.buttonStyle(.plain).accessibilityLabel(language.text(.iosLiveMessageNeedsAttention))
       } else {
         ReplyStateGlyph(state: store.queuedMessageReplyState(message) ?? .queued)
-          .accessibilityLabel(store.deliveryStatus(message.id))
+          .accessibilityLabel(localizedDeliveryStatus(store.deliveryStatus(message.id), language))
       }
     }.accessibilityIdentifier("pending-chat-status-" + message.id.uuidString.lowercased())
-      .alert("Send message", isPresented: $showingIssue) {
-        Button("Retry sending") { Task { await store.retryMessage(message.id) } }
-        Button("Done", role: .cancel) {}
-      } message: { Text(store.deliveryFailures[message.id] ?? "The message is still saved here.") }
+      .alert(language.text(.iosSendMessage), isPresented: $showingIssue) {
+        Button(language.text(.iosLiveRetrySending)) { Task { await store.retryMessage(message.id) } }
+        Button(language.text(.iosDone), role: .cancel) {}
+      } message: { Text(store.deliveryFailures[message.id] ?? language.text(.iosLiveMessageSavedHere)) }
   }
 }
 
 struct LiveMessageBubble: View {
   @Bindable var store: WorkspaceStore
   let message: ServiceMessage
+  @Environment(\.interfaceLanguage) private var language
   let sourceZoom: Namespace.ID
   var onSource: (SourceReference) -> Void
   var onQuote: (() -> Void)? = nil
@@ -2576,16 +2600,16 @@ struct LiveMessageBubble: View {
       shareIsCurrent: { owner, epoch in store.identity == owner && store.connectionOwnerEpoch == epoch }))
       .alert(replyIssueTitle, isPresented: $showReplyIssue) {
         if store.canStopSentReply(message) {
-          Button("Stop reply", role: .destructive) { Task { await store.changeSentReply(message, retry: false) } }
+          Button(language.text(.chatStopReply), role: .destructive) { Task { await store.changeSentReply(message, retry: false) } }
         }
         if store.canRetrySentReply(message) {
-          Button("Retry reply") { Task { await store.changeSentReply(message, retry: true) } }
+          Button(language.text(.chatRetryReply)) { Task { await store.changeSentReply(message, retry: true) } }
         }
         if let id = store.sentReplyRun(message), store.failedReplyMessage(id) != nil, store.sentReplyIssue(message) != nil {
-          Button("Open in composer") { store.editFailedReply(id) }
+          Button(language.text(.iosLiveOpenInComposer)) { store.editFailedReply(id) }
         }
-        Button("Done", role: .cancel) {}
-      } message: { Text(store.sentReplyIssue(message) ?? "Check this reply in the conversation.") }
+        Button(language.text(.iosDone), role: .cancel) {}
+      } message: { Text(store.sentReplyIssue(message) ?? language.text(.iosLiveCheckReplyIssue)) }
   }
   private var replyDestination: (() -> Void)? {
     guard let id = store.sentReplyResult(message), let onShowReply else { return nil }
@@ -2593,17 +2617,17 @@ struct LiveMessageBubble: View {
   }
   private var replyIssueTitle: String {
     switch store.sentReplyRunStatus(message) {
-    case "cancelled": "Reply canceled"
-    case "awaiting_approval": "Reply needs approval"
-    case "failed": "Reply failed"
-    case "pending", "running", "waiting_for_agent": "Reply in progress"
-    default: "Reply"
+    case "cancelled": language.text(.iosLiveReplyCanceled)
+    case "awaiting_approval": language.text(.iosLiveReplyNeedsApproval)
+    case "failed": language.text(.notesWorkFailed)
+    case "pending", "running", "waiting_for_agent": language.text(.iosLiveReplyInProgress)
+    default: language.text(.chatReply)
     }
   }
   @ViewBuilder private var bubbleContent: some View {
     if fromUser {
       ChatSentText(text: message.replyTo.map {
-        ChatReplyText.quoting(id: $0.messageId, text: $0.quote, draft: message.text, author: $0.author ?? ($0.role == "user" ? "You" : "Agent"))
+        ChatReplyText.quoting(id: $0.messageId, text: $0.quote, draft: message.text, author: $0.author ?? ($0.role == "user" ? language.text(.iosResearchYou) : language.text(.autoFilter)))
       } ?? message.text, onOpenQuote: onOpenQuote)
     } else {
       if store.messageAuthor(message) != "Tormie" {
@@ -2628,7 +2652,7 @@ struct LiveMessageBubble: View {
             .padding(12).background(livePaper, in: RoundedRectangle(cornerRadius: 13))
         }.buttonStyle(TormiePressStyle())
           .matchedTransitionSource(id: "message:" + message.id + ":" + ref.contextKey, in: sourceZoom)
-          .accessibilityLabel("Open source, version \(ref.version). " + ref.quote)
+          .accessibilityLabel(language.text(.iosLiveOpenSourceVersion).replacingOccurrences(of: "{version}", with: String(ref.version)) + " " + ref.quote)
         }
       }
     } else if !fromUser {
@@ -2643,7 +2667,7 @@ struct LiveMessageBubble: View {
       if state == .attention {
         replyStatusButton(state) { showReplyIssue = true }
       } else if store.canStopSentReply(message) {
-        replyStatusButton(state, label: "Reply in progress") { showReplyIssue = true }
+        replyStatusButton(state, label: language.text(.iosLiveReplyInProgress)) { showReplyIssue = true }
       } else {
         ReplyStateGlyph(state: state).frame(minHeight: 19)
       }
@@ -2683,6 +2707,7 @@ struct LiveAssistantBubble: View {
   var onSelect: (() -> Void)? = nil
   var onReact: (() -> Void)? = nil
   @Environment(\.beforeOriginalPresentation) private var beforeOriginalPresentation
+  @Environment(\.interfaceLanguage) private var language
   @State private var noteEditReview: NoteEditReviewPresentation?
   @State private var stopTrigger: ServiceMessage?
   var body: some View {
@@ -2716,7 +2741,7 @@ struct LiveAssistantBubble: View {
           ChatScheduleButton(store:store,card:card)
         }
         if discussion == nil, store.canReviewNoteEdit(message) {
-          Button("Review note update", systemImage: "square.and.pencil") {
+          Button(language.text(.notesReview), systemImage: "square.and.pencil") {
             guard let epoch = store.connectionOwnerEpoch else { return }
             beforeOriginalPresentation()
             noteEditReview = NoteEditReviewPresentation(message: message, epoch: epoch)
@@ -2733,12 +2758,12 @@ struct LiveAssistantBubble: View {
             .fixedSize(horizontal: false, vertical: true)
           if store.failedReplyMessage(runID) != nil {
             // The list's .buttonStyle(.plain) leaves this as a caption, so the tint carries it.
-            Button("Edit message text") { store.editFailedReply(runID) }
+            Button(language.text(.iosLiveEditMessageText)) { store.editFailedReply(runID) }
               .font(.footnote.weight(.semibold)).foregroundStyle(liveGreen).frame(minHeight: 44)
           }
         } else {
           if store.conversationToolRuns[runID]?.status == "awaiting_approval" {
-            if !reviewing { Label("Waiting for permission", systemImage: "hand.raised").font(.footnote) }
+            if !reviewing { Label(language.text(.iosLiveWaitingPermission), systemImage: "hand.raised").font(.footnote) }
           } else if store.activeRuns.contains(runID) {
             HStack(spacing: 8) {
               if text.isEmpty { ChatTypingDots(author: author, active: isActive) }
@@ -2746,12 +2771,12 @@ struct LiveAssistantBubble: View {
                 Button { stopTrigger = trigger } label: {
                   Image(systemName: "stop.circle").font(.title3).foregroundStyle(liveGreen)
                     .frame(width: 44, height: 44).contentShape(Rectangle())
-                }.buttonStyle(.plain).accessibilityLabel("Stop reply")
+                }.buttonStyle(.plain).accessibilityLabel(language.text(.chatStopReply))
               }
             }
           } else {
             Button { Task { await store.refresh() } } label: {
-              Label("Check reply", systemImage: "arrow.clockwise").font(.footnote).frame(minHeight: 44)
+              Label(language.text(.iosLiveCheckReply), systemImage: "arrow.clockwise").font(.footnote).frame(minHeight: 44)
             }
           }
         }
@@ -2761,10 +2786,10 @@ struct LiveAssistantBubble: View {
       quickReaction: message.flatMap { store.quickReaction(for: $0) },
       shareOwner: store.identity, shareEpoch: store.connectionOwnerEpoch,
       shareIsCurrent: { owner, epoch in store.identity == owner && store.connectionOwnerEpoch == epoch }))
-      .confirmationDialog("Stop reply?", isPresented: Binding(
+      .confirmationDialog(language.text(.iosLiveStopReplyConfirm), isPresented: Binding(
         get: { stopTrigger != nil }, set: { if !$0 { stopTrigger = nil } }
       ), presenting: stopTrigger) { trigger in
-        Button("Stop reply", role: .destructive) {
+        Button(language.text(.chatStopReply), role: .destructive) {
           guard store.sentReplyRun(trigger) == runID else { return }
           Task { await store.changeSentReply(trigger, retry: false) }
         }
@@ -2781,8 +2806,9 @@ private struct ChatTypingDots: View {
   let active: Bool
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(\.scenePhase) private var scenePhase
+  @Environment(\.interfaceLanguage) private var language
   var body: some View {
-    let label = author + " is replying"
+    let label = author + " " + language.text(.iosLiveIsReplying)
     Group {
       if reduceMotion || scenePhase != .active || !active {
         Text(label).font(.footnote).foregroundStyle(liveReadingAnnotation)
