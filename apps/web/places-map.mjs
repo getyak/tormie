@@ -1,5 +1,7 @@
 import { loadWorkspaceStyles } from './desktop-workspace.mjs';
 import { notesAtPlace, placeCategory } from './place-search.mjs';
+import { activeTranslator } from './interface-language.mjs';
+const say = (key, args) => activeTranslator()(key, args);
 
 const vendorRoot = '/vendor/maplibre/';
 const mapOrigin = 'https://tiles.openfreemap.org';
@@ -14,7 +16,7 @@ export const mappedPlace = place => Number.isFinite(place?.latitude) && Number.i
   && Math.abs(place.latitude) <= 90 && Math.abs(place.longitude) <= 180;
 const coordinates = place => [place.longitude, Math.max(-85, Math.min(85, place.latitude))];
 const placeZoom = place => place.precision === 'area' ? 10 : 14;
-const noteCount = count => count + (count === 1 ? ' note' : ' notes');
+const noteCount = count => count === 1 ? say('places.noteOne', { count }) : say('places.noteMany', { count });
 
 function accessibleBounds(places) {
   const longitudes = places.map(place => place.longitude).sort((a, b) => a - b);
@@ -86,14 +88,24 @@ export function createPlacesMap({ canvas, notice, status, retry, tools, attribut
     markerSelection();
   }
 
-  function setStatus(state, message = '', canRetry = state === 'unavailable') {
+  let statusKey = '';
+  function setStatus(state, messageKey = '', canRetry = state === 'unavailable') {
     canvas.dataset.mapState = state;
+    statusKey = messageKey;
+    const message = messageKey ? say(messageKey) : '';
     notice.hidden = !message;
     if (status.textContent !== message) status.textContent = message;
     retry.hidden = !canRetry;
     tools.hidden = state !== 'ready';
     attribution.hidden = !map && state !== 'ready';
   }
+  function relabel() {
+    const message = statusKey ? say(statusKey) : '';
+    notice.hidden = !message;
+    status.textContent = message;
+    refreshMarkers();
+  }
+  globalThis.addEventListener?.('tormie-interface-change', relabel);
 
   function clearMap() {
     markers.clear();
@@ -109,12 +121,12 @@ export function createPlacesMap({ canvas, notice, status, retry, tools, attribut
     controller = request;
     const valid = () => token === revision && !request.signal.aborted;
     if (replace) clearMap();
-    setStatus('loading', 'Loading map…');
+    setStatus('loading', 'map.loading');
     function unavailable() {
       if (!valid()) return;
       clearTimeout(deadline);
-      if (canvas.dataset.mapState === 'ready') setStatus('ready', 'Some map tiles could not load.', true);
-      else setStatus('unavailable', 'The basemap could not load. You can still open places and notes from the list.');
+      if (canvas.dataset.mapState === 'ready') setStatus('ready', 'map.tilesPartial', true);
+      else setStatus('unavailable', 'map.basemapFailed');
     }
     deadline = setTimeout(unavailable, 12000);
     try {
@@ -123,7 +135,7 @@ export function createPlacesMap({ canvas, notice, status, retry, tools, attribut
         fetch(basemapStyle, { credentials: 'omit', redirect: 'error', referrerPolicy: 'no-referrer', signal: request.signal }),
         loadWorkspaceStyles(['vendor/maplibre/maplibre-gl.css'], 'desktopAsset'),
       ]);
-      if (!response.ok || new URL(response.url).origin !== mapOrigin) throw Error('Map style unavailable.');
+      if (!response.ok || new URL(response.url).origin !== mapOrigin) throw Error(say('map.styleUnavailable'));
       const definition = await response.json();
       if (!valid()) return;
       Marker = lib.Marker;
@@ -139,7 +151,7 @@ export function createPlacesMap({ canvas, notice, status, retry, tools, attribut
         dragRotate: false, pitchWithRotate: false,
         transformRequest: url => {
           const target = new URL(url, mapOrigin);
-          if (target.origin !== mapOrigin || target.username || target.password) throw Error('Unexpected basemap resource.');
+          if (target.origin !== mapOrigin || target.username || target.password) throw Error(say('map.unexpectedResource'));
           return { url: target.href, referrerPolicy: 'no-referrer' };
         },
       });
@@ -163,7 +175,7 @@ export function createPlacesMap({ canvas, notice, status, retry, tools, attribut
           setStatus('ready');
         } else if (canvas.dataset.mapState !== 'ready') {
           const delayed = canvas.dataset.mapState === 'unavailable';
-          setStatus('ready', delayed ? 'Some map tiles could not load.' : 'Loading map tiles…', delayed);
+          setStatus('ready', delayed ? 'map.tilesPartial' : 'map.loadingTiles', delayed);
         }
       }
       function unsubscribe() {
@@ -223,6 +235,7 @@ export function createPlacesMap({ canvas, notice, status, retry, tools, attribut
       clearTimeout(deadline);
       clearMap();
       retry.removeEventListener('click', retryMap);
+      globalThis.removeEventListener?.('tormie-interface-change', relabel);
       attribution.replaceChildren();
     },
   };

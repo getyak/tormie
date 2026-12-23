@@ -1,4 +1,6 @@
 import {compareRecordOrder,hasSortScope} from './record-order.mjs';
+import { activeTranslator } from './interface-language.mjs';
+const say = (key, args) => activeTranslator()(key, args);
 const identityKey = value => value ? JSON.stringify([value.origin,value.userId,value.generation,value.workspaceKey]) : '';
 export const desktopScopeKey = ({query,tag,from,before,sort='newest'}) => JSON.stringify([query,tag,from,before,sort]);
 export const compareDesktopFeedOrder = (left,right,sort) =>
@@ -174,11 +176,11 @@ export class DesktopFeed{
    const result=await this.read({...scope,cursor,...(revision?{knownRevision:revision}:{})});
    if(result.unchanged===true&&(!revision||verifiedRevision(result)!==revision||Object.hasOwn(result,'records'))){
     if(this.current(serial,owner))this.state.notesRevision=null;
-    throw Error('The service did not confirm this Notes revision.');
+    throw Error(say('feed.unconfirmedRevision'));
    }
-   if(scope.tag&&result.tag_scope!==scope.tag)throw Error('The service did not confirm this tag scope.');
-   if(!hasSortScope(result,scope.sort))throw Error('This service did not apply the selected note order.');
-   if(!hasCaptureScope(result,scope))throw Error('This service did not apply the capture date range.');
+   if(scope.tag&&result.tag_scope!==scope.tag)throw Error(say('feed.unconfirmedTagScope'));
+   if(!hasSortScope(result,scope.sort))throw Error(say('feed.orderNotApplied'));
+   if(!hasCaptureScope(result,scope))throw Error(say('feed.dateRangeNotApplied'));
    return result;
   };
   try{
@@ -219,14 +221,14 @@ export class DesktopFeed{
    let revision=verifiedRevision(result);
    if(append&&revision!==this.state.notesRevision)revision=null;
    let incoming=stageRecords(result),cursor=result.next_cursor??result.nextCursor??null,pages=1;
-   if(cursor&&cursor===scope.cursor)throw Error('Earlier notes could not be verified. Try again.');
+   if(cursor&&cursor===scope.cursor)throw Error(say('feed.earlierTryAgain'));
    const cached=result.cached===true;
    if(refresh){
     const seen=new Set();
     const previous=this.state.records;
     const tail=previous.at(-1);
     while(cursor&&(incoming.length<previous.length||compareDesktopFeedOrder(incoming.at(-1),tail,scope.sort)<0)){
-     if(seen.has(cursor))throw Error('Earlier notes could not be verified.');
+     if(seen.has(cursor))throw Error(say('feed.earlierUnverified'));
      seen.add(cursor);
      result=await read(cursor);
      if(!this.current(serial,owner))return 'retired';
@@ -270,7 +272,7 @@ export class DesktopFeed{
     if([401,403].includes(error.status)&&this.state.cached){
      this.state.records=[];this.state.pages=0;this.state.cursor=null;this.state.hasMore=false;this.state.cached=false;this.state.total=null;
     }
-    this.state.error=quiet?previousError:(error.message||'Notes could not be read.');
+    this.state.error=quiet?previousError:(error.message||say('feed.readFailed'));
     this.state.failedAppend=quiet?previousFailedAppend:append;
     return 'failed';
    }
