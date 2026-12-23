@@ -4605,6 +4605,26 @@ enum InterfaceMessage: CaseIterable {
   case iosSetupPinnedVersionChanged
   case iosSetupSuggestionChanged
   case iosWatchConnectionWaiting
+  case pluginsCatalogNotionDesc
+  case pluginsCatalogNotionAccess
+  case pluginsCatalogLinearDesc
+  case pluginsCatalogLinearAccess
+  case pluginsCatalogGmailDesc
+  case pluginsCatalogGmailAccess
+  case pluginsCatalogCalendarDesc
+  case pluginsCatalogCalendarAccess
+  case pluginsCatalogDriveDesc
+  case pluginsCatalogDriveAccess
+  case pluginsCatalogContextDesc
+  case pluginsCatalogContextAccess
+  case pluginsCatalogContextAccountDesc
+  case pluginsCatalogContextAccountAccess
+  case pluginsCatalogDeepwikiDesc
+  case pluginsCatalogDeepwikiAccess
+  case pluginsCatalogGithubDesc
+  case pluginsCatalogGithubAccess
+  case pluginsCatalogManagedDesc
+  case pluginsCatalogManagedAccess
 
   var values: [String] {
     switch self {
@@ -9213,6 +9233,26 @@ enum InterfaceMessage: CaseIterable {
     case .iosSetupPinnedVersionChanged: return ["This Skill already has a different pinned version. Adjust its version explicitly in Agent access.","此技能已固定了另一个版本，请在 Agent 访问权限中明确调整版本。","此技能已固定了另一個版本，請在 Agent 存取權限中明確調整版本。","この Skill には既に別の固定バージョンがあります。Agent のアクセスでバージョンを明示的に調整してください。"]
     case .iosSetupSuggestionChanged: return ["Suggested tools or Skills changed or could not be verified. Ask for a fresh setup or choose them manually.","建议的工具或技能已变化或无法验证。请重新获取建议，或手动选择。","建議的工具或技能已變更或無法驗證。請重新取得建議，或手動選擇。","提案されたツールまたは Skill が変更されたか確認できませんでした。新しい提案を求めるか、手動で選択してください。"]
     case .iosWatchConnectionWaiting: return ["The Watch connection is waiting. Recording originals are kept.","Watch 连接正在等待中，录音原文件均已保留。","Watch 連線正在等待中，錄音原檔均已保留。","Watch の接続を待機しています。録音の元ファイルは保持されています。"]
+    case .pluginsCatalogNotionDesc: return ["Find project notes and decisions in your Notion workspace.","在 Notion 工作区中查找项目笔记和决策。","在 Notion 工作區中尋找專案筆記與決策。","Notion ワークスペースでプロジェクトのノートや決定事項を探します。"]
+    case .pluginsCatalogNotionAccess: return ["By default, Tormie can search, list and read your Notion pages without asking again. Other actions, including edits and deletions, ask for approval.","默认情况下，Tormie 可以直接搜索、列出和读取你的 Notion 页面，无需再次询问。编辑、删除等其他操作需要审批。","預設情況下，Tormie 可以直接搜尋、列出與讀取你的 Notion 頁面，無需再次詢問。編輯、刪除等其他操作需要核准。","既定では、Tormie は確認なしで Notion ページの検索、一覧表示、読み取りを行えます。編集や削除などの他の操作には承認が必要です。"]
+    case .pluginsCatalogLinearDesc: return ["Look up issues, projects, and what your team is working on.","查找议题、项目以及团队正在推进的工作。","查詢議題、專案以及團隊正在進行的工作。","課題やプロジェクト、チームが取り組んでいる内容を調べます。"]
+    case .pluginsCatalogLinearAccess: return ["Tormie can search and read issues and projects without asking again. Changes require approval.","Tormie 可以直接搜索和读取议题与项目，无需再次询问。变更操作需要审批。","Tormie 可以直接搜尋與讀取議題和專案，無需再次詢問。變更操作需要核准。","Tormie は確認なしで課題やプロジェクトを検索・閲覧できます。変更には承認が必要です。"]
+    case .pluginsCatalogGmailDesc: return ["Find an email thread or prepare a reply.","查找邮件往来，或准备回复。","尋找郵件往來，或準備回覆。","メールのスレッドを探したり、返信を準備したりします。"]
+    case .pluginsCatalogGmailAccess: return ["Tormie can search and read mail without asking again. Drafts and sends require approval.","Tormie 可以直接搜索和读取邮件，无需再次询问。创建草稿和发送邮件需要审批。","Tormie 可以直接搜尋與讀取郵件，無需再次詢問。建立草稿與寄送郵件需要核准。","Tormie は確認なしでメールを検索・閲覧できます。下書きの作成と送信には承認が必要です。"]
+    case .pluginsCatalogCalendarDesc: return ["Find events, schedule time or reschedule a personal event.","查找日程、安排时间或调整个人日程。","尋找行程、安排時間或調整個人行程。","予定を探したり、時間を調整したり、個人の予定を変更したりします。"]
+    case .pluginsCatalogCalendarAccess: return ["Tormie can read your primary calendar without asking again. Creating or editing a personal event requires approval.","Tormie 可以直接读取你的主日历，无需再次询问。创建或编辑个人日程需要审批。","Tormie 可以直接讀取你的主日曆，無需再次詢問。建立或編輯個人行程需要核准。","Tormie は確認なしでメインカレンダーを閲覧できます。個人の予定の作成や編集には承認が必要です。"]
+    case .pluginsCatalogDriveDesc: return ["Find files and read text from Google Docs, Slides and plain text files.","查找文件，并读取 Google 文档、幻灯片和纯文本文件的内容。","尋找檔案，並讀取 Google 文件、簡報與純文字檔案的內容。","ファイルを探し、Google ドキュメント、スライド、テキストファイルの内容を読み取ります。"]
+    case .pluginsCatalogDriveAccess: return ["Tormie can search and read files without asking again. This connection is read-only.","Tormie 可以直接搜索和读取文件，无需再次询问。此连接为只读。","Tormie 可以直接搜尋與讀取檔案，無需再次詢問。此連線為唯讀。","Tormie は確認なしでファイルを検索・閲覧できます。この接続は読み取り専用です。"]
+    case .pluginsCatalogContextDesc: return ["Look up public library documentation and code examples.","查阅公开的代码库文档和代码示例。","查閱公開的程式庫文件與程式碼範例。","公開ライブラリのドキュメントやコード例を調べます。"]
+    case .pluginsCatalogContextAccess: return ["Tormie can send library names and queries to Context7 without asking again. No account required.","Tormie 可以直接向 Context7 发送代码库名称和查询，无需再次询问。无需账号。","Tormie 可以直接向 Context7 傳送程式庫名稱與查詢，無需再次詢問。無需帳號。","Tormie は確認なしでライブラリ名とクエリを Context7 に送信できます。アカウントは不要です。"]
+    case .pluginsCatalogContextAccountDesc: return ["Use your Context7 account for private libraries and account limits.","使用你的 Context7 账号访问私有代码库和账号额度。","使用你的 Context7 帳號存取私有程式庫與帳號額度。","Context7 アカウントで非公開ライブラリやアカウントの上限を利用します。"]
+    case .pluginsCatalogContextAccountAccess: return ["Search documentation your Context7 account can access.","搜索你的 Context7 账号可以访问的文档。","搜尋你的 Context7 帳號可以存取的內容。","Context7 アカウントでアクセスできるドキュメントを検索します。"]
+    case .pluginsCatalogDeepwikiDesc: return ["Ask how a public repository is organized or how its code works.","询问公开代码仓库的结构或代码实现方式。","詢問公開程式碼倉庫的結構或程式碼運作方式。","公開リポジトリの構成やコードの仕組みを尋ねます。"]
+    case .pluginsCatalogDeepwikiAccess: return ["Tormie can send public repository names and questions to DeepWiki without asking again. No account required.","Tormie 可以直接向 DeepWiki 发送公开仓库名称和问题，无需再次询问。无需账号。","Tormie 可以直接向 DeepWiki 傳送公開倉庫名稱與問題，無需再次詢問。無需帳號。","Tormie は確認なしで公開リポジトリ名と質問を DeepWiki に送信できます。アカウントは不要です。"]
+    case .pluginsCatalogGithubDesc: return ["Work with GitHub repositories, issues, and pull requests.","处理 GitHub 仓库、议题和拉取请求。","處理 GitHub 倉庫、議題與拉取請求。","GitHub のリポジトリ、課題、プルリクエストを扱います。"]
+    case .pluginsCatalogGithubAccess: return ["Uses a personal access token with the repository permissions you choose.","使用个人访问令牌，权限范围由你选择。","使用個人存取權杖，權限範圍由你選擇。","選択したリポジトリ権限の個人アクセストークンを使用します。"]
+    case .pluginsCatalogManagedDesc: return ["Use tools configured by your Tormie operator.","使用由 Tormie 运营方配置的工具。","使用由 Tormie 營運方設定的工具。","Tormie の運営者が設定したツールを使用します。"]
+    case .pluginsCatalogManagedAccess: return ["Uses credentials managed by the operator.","使用由运营方管理的凭据。","使用由營運方管理的憑證。","運営者が管理する認証情報を使用します。"]
     }
   }
 }
