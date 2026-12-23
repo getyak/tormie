@@ -388,9 +388,11 @@ test('card search pages give the model short handles and resolve them inside the
   await runtime.accept(call('tormie_notes_search', { query: 'Synthetic', limit: 1, cursor: first.next_cursor }), '', new AbortController().signal);
   const second = runtime.state.requests[1];
   assert.equal(second.status, 'complete');
-  assert.equal(second.arguments.cursor, raw);
+  assert.equal(second.arguments.cursor, 'page_1', 'the ledger keeps the model-facing handle, not the raw cursor');
   assert.equal(second.result.next_cursor, null);
   assert.notEqual(first.items[0].ref.record_id, second.result.items[0].ref.record_id);
+  assert.equal(JSON.stringify(publicToolRequests(runtime.input)).includes(raw), false);
+  assert.equal(JSON.stringify(runtime.state.turns).includes(raw), false);
 });
 
 test('stale card cursors return corrective guidance to the model', async t => {
@@ -410,8 +412,9 @@ test('stale card cursors return corrective guidance to the model', async t => {
   const stale = runtime.state.requests[1];
   assert.equal(stale.status, 'failed');
   assert.equal(stale.result.error.code, 'invalid_card_cursor');
-  assert.match(stale.result.error.message, /Start the search again/);
-  assert.match(runtime.state.turns.at(-1).content, /Start the search again/);
+  assert.match(stale.result.error.message, /cursor does not match/);
+  assert.match(stale.result.error.hint, /omit cursor/i);
+  assert.match(runtime.state.turns.at(-1).content, /omit cursor/i);
 });
 
 test('Agent word tools discover independent intents, preserve selected scope and fail closed on revocation',async t=>{
