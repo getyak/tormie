@@ -1,6 +1,9 @@
 import {escapeHTML as esc} from './api.mjs';
 import {validatePrivacy} from './account-privacy.mjs';
 import {icon} from './desktop-icons.mjs';
+import {activeTranslator} from './interface-language.mjs';
+
+const tr=(key,args={})=>activeTranslator()(key,args);
 
 const display = value => ({deepseek:'DeepSeek',openai:'OpenAI',openrouter:'OpenRouter','deepseek-flash':'DeepSeek Flash'})[value] || value;
 const label = model => model.model==='deepseek-flash' ? display(model.model) : model.label;
@@ -10,8 +13,8 @@ const row = (title,value,hint='') => `<div class="aw-route"><div><strong>${esc(t
 // Only built-in conversations and feedback follow the account's chat preference.
 export function fixedRuntime(runtime,host){
  const model=runtime.model && display(runtime.model);
- return row('Model',model||'Not reported',display(runtime.provider)||'')+
-  row('Runs on',host,runtime.last_seen_at?'Last seen '+new Date(runtime.last_seen_at).toLocaleString():'');
+ return row(tr('agent.model'),model||tr('agent.notReported'),display(runtime.provider)||'')+
+  row(tr('agent.runsOn'),host,runtime.last_seen_at?tr('agent.lastSeen',{date:new Date(runtime.last_seen_at).toLocaleString()}):'');
 }
 
 export function createChatModelControl({request,owner,current,mount}){
@@ -19,25 +22,25 @@ export function createChatModelControl({request,owner,current,mount}){
  const models=()=>privacy?.disclosure.ai.chat_models;
  const selected=()=>models()?.find(model=>model.id===privacy.chat_model);
  function markup(runtime){
-  if(!privacy)return error?`<div class="aw-route" role="alert">${esc(error)}<button type="button" data-model-retry>Check model</button></div>`
-   :'<div class="aw-route" role="status">Checking the chat model…</div>';
-  if(!models()?.length)return fixedRuntime(runtime,'Tormie service');
+  if(!privacy)return error?`<div class="aw-route" role="alert">${esc(error)}<button type="button" data-model-retry>${esc(tr('agent.checkModel'))}</button></div>`
+   :'<div class="aw-route" role="status">'+esc(tr('agent.checkingModel'))+'</div>';
+  if(!models()?.length)return fixedRuntime(runtime,tr('agent.tormieService'));
   const picked=models().find(item=>item.id===choice);
   const options=models().map(model=>`<option value="${esc(model.id)}" ${model.id===(choice||privacy.chat_model)?'selected':''}>${esc(label(model))}</option>`).join('');
   const depths=privacy.chat_thinking_options;
   const depthSelected=depthChoice||privacy.chat_thinking;
-  const thinking=privacy.chat_thinking&&Array.isArray(depths)&&depths.length?`<div class="aw-route aw-thinking-route"><div><strong>Thinking depth</strong><small>More depth takes longer and uses more tokens</small></div>
-   <label class="aw-model-choice"><select aria-label="Thinking depth" ${saving||choice?'disabled':''}>${depths.map(depth=>`<option value="${esc(depth)}" ${depth===depthSelected?'selected':''}>${esc(depthLabel(depth))}</option>`).join('')}</select>${icon('down',15)}</label></div>`:'';
-  return `<div class="aw-route aw-chat-route"><div><strong>Chat model</strong><small>Chat and note insights on all devices</small></div>
-   <label class="aw-model-choice"><select aria-label="Chat model" ${saving?'disabled':''}>${options}</select>${icon('down',15)}</label></div>
+  const thinking=privacy.chat_thinking&&Array.isArray(depths)&&depths.length?`<div class="aw-route aw-thinking-route"><div><strong>${esc(tr('agent.thinkingDepth'))}</strong><small>${esc(tr('agent.thinkingDepthHint'))}</small></div>
+   <label class="aw-model-choice"><select data-thinking-depth aria-label="${esc(tr('agent.thinkingDepth'))}" ${saving||choice?'disabled':''}>${depths.map(depth=>`<option value="${esc(depth)}" ${depth===depthSelected?'selected':''}>${esc(depthLabel(depth))}</option>`).join('')}</select>${icon('down',15)}</label></div>`:'';
+  return `<div class="aw-route aw-chat-route"><div><strong>${esc(tr('agent.chatModel'))}</strong><small>${esc(tr('agent.chatModelHint'))}</small></div>
+   <label class="aw-model-choice"><select aria-label="${esc(tr('agent.chatModel'))}" ${saving?'disabled':''}>${options}</select>${icon('down',15)}</label></div>
    ${thinking}
-   ${!privacy.ai_processing?'<p class="aw-model-notice">AI replies are off. Review AI access in Settings → Privacy.</p>':''}
-   ${picked?`<div class="aw-model-confirm"><p>Switch from ${esc(label(selected()))} to ${esc(label(picked))} on all devices? This stops active replies. The new provider can receive previous messages and tool results.</p>
-    <div class="aw-actions"><button type="button" data-model-cancel ${saving?'disabled':''}>Cancel</button>
-    <button type="button" data-model-save ${saving?'disabled':''}>${saving?'Switching…':'Switch model'}</button></div></div>`:''}
+   ${!privacy.ai_processing?'<p class="aw-model-notice">'+esc(tr('agent.aiOff'))+'</p>':''}
+   ${picked?`<div class="aw-model-confirm"><p>${esc(tr('agent.switchModelTitle',{from:label(selected()),to:label(picked)}))}</p>
+    <div class="aw-actions"><button type="button" data-model-cancel ${saving?'disabled':''}>${esc(tr('auth.cancel'))}</button>
+    <button type="button" data-model-save ${saving?'disabled':''}>${esc(saving?tr('agent.switching'):tr('agent.switchModel'))}</button></div></div>`:''}
    ${receipt?`<p class="aw-model-notice" role="status">${esc(receipt)}</p>`:''}
    ${depthError?`<p class="aw-model-notice" role="alert">${esc(depthError)}</p>`:''}
-   ${row(runtime.web_search?'Web search and other AI':'Other AI features',display(runtime.model)||'Not reported')}`;
+   ${row(runtime.web_search?tr('agent.webSearchOtherAI'):tr('agent.otherAIFeatures'),display(runtime.model)||tr('agent.notReported'))}`;
  }
  function paint(focus){
   if(!current())return;
@@ -53,10 +56,10 @@ export function createChatModelControl({request,owner,current,mount}){
   const data=validatePrivacy(value,owner);
   const list=data.disclosure.ai.chat_models;
   if((data.chat_model!=null||list!=null)&&(!Array.isArray(list)||!list.some(m=>m.id===data.chat_model)||
-     !list.every(m=>m.id&&m.label&&m.model)))throw Error('Unknown model');
+     !list.every(m=>m.id&&m.label&&m.model)))throw Error(tr('agent.unknownModel'));
   const depths=data.chat_thinking_options;
   if((data.chat_thinking!=null||depths!=null)&&(!Array.isArray(depths)||!depths.length||
-     !depths.every(depth=>typeof depth==='string'&&depth)||!depths.includes(data.chat_thinking)))throw Error('Unknown thinking depth');
+     !depths.every(depth=>typeof depth==='string'&&depth)||!depths.includes(data.chat_thinking)))throw Error(tr('agent.unknownThinkingDepth'));
   return data;
  }
  async function load(focus=false){
@@ -69,7 +72,7 @@ export function createChatModelControl({request,owner,current,mount}){
    privacy=data;
   }catch{
    if(attempt!==read||!current())return;
-   error='Could not verify the chat model.';
+   error=tr('agent.modelVerifyFailed');
   }
   paint(focus);
  }
@@ -83,16 +86,16 @@ export function createChatModelControl({request,owner,current,mount}){
    if(fresh.chat_model!==privacy.chat_model||fresh.chat_thinking!==privacy.chat_thinking||
       fresh.disclosure.version!==privacy.disclosure.version||
       fresh.ai_processing!==privacy.ai_processing||fresh.voice_transcription!==privacy.voice_transcription){
-    throw Error('Settings changed');
+    throw Error(tr('agent.settingsChanged'));
    }
    const result=checked(await request('/privacy',{method:'PUT',idempotencyKey:crypto.randomUUID(),body:{
     model_only:true,chat_model:next,previous_chat_model:privacy.chat_model,
     disclosure_version:privacy.disclosure.version,ai_processing:privacy.ai_processing,voice_transcription:privacy.voice_transcription
    }}));
-   if(result.chat_model!==next)throw Error('Unconfirmed switch');
-   privacy=result;receipt='Chat model updated on all devices.';depthError='';
+   if(result.chat_model!==next)throw Error(tr('agent.unconfirmedSwitch'));
+   privacy=result;receipt=tr('agent.chatModelUpdated');depthError='';
   }catch{
-   privacy=null;error='Switch not confirmed. Check the current model again.';
+   privacy=null;error=tr('agent.switchNotConfirmed');
   }finally{
    saving=false;choice='';paint(true);
   }
@@ -107,23 +110,23 @@ export function createChatModelControl({request,owner,current,mount}){
       fresh.disclosure.version!==privacy.disclosure.version||
       fresh.ai_processing!==privacy.ai_processing||fresh.voice_transcription!==privacy.voice_transcription||
       fresh.chat_thinking_options?.join(',')!==privacy.chat_thinking_options?.join(',')){
-    throw Error('Settings changed');
+    throw Error(tr('agent.settingsChanged'));
    }
    const result=checked(await request('/privacy',{method:'PUT',idempotencyKey:crypto.randomUUID(),body:{
     thinking_only:true,chat_thinking:next,previous_chat_thinking:privacy.chat_thinking,
     disclosure_version:privacy.disclosure.version,ai_processing:privacy.ai_processing,voice_transcription:privacy.voice_transcription
    }}));
-   if(result.chat_thinking!==next)throw Error('Unconfirmed change');
-   privacy=result;receipt='Thinking depth updated on all devices.';
+   if(result.chat_thinking!==next)throw Error(tr('agent.unconfirmedChange'));
+   privacy=result;receipt=tr('agent.depthUpdated');
   }catch{
    try{
     const latest=checked(await request('/privacy'));
-    if(current()){privacy=latest;depthError='Thinking depth was not updated. Check the current setting and try again.';}
+    if(current()){privacy=latest;depthError=tr('agent.depthNotUpdated');}
    }catch{
-    if(current()){privacy=null;error='Could not verify the chat model.';}
+    if(current()){privacy=null;error=tr('agent.modelVerifyFailed');}
    }
   }finally{
-   saving=false;depthChoice='';paint('[aria-label="Thinking depth"]');
+   saving=false;depthChoice='';paint('[data-thinking-depth]');
   }
  }
  function bind(){
@@ -131,10 +134,10 @@ export function createChatModelControl({request,owner,current,mount}){
   if(!container)return;
   container.onchange=event=>{
    if(!current()||saving||!privacy||!event.target.matches('select'))return;
-   if(event.target.matches('[aria-label="Thinking depth"]')){
+   if(event.target.matches('[data-thinking-depth]')){
     const next=event.target.value;
     receipt='';depthError='';
-    if(next===privacy.chat_thinking){depthChoice='';paint('[aria-label="Thinking depth"]');return;}
+    if(next===privacy.chat_thinking){depthChoice='';paint('[data-thinking-depth]');return;}
     depthChoice=next;
     void saveDepth(next);
     return;
