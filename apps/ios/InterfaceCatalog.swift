@@ -4186,6 +4186,51 @@ enum InterfaceMessage: CaseIterable {
   case iosTaskOpening
   case iosTaskWhenNoteAdded
   case iosTaskStatusPending
+  case iosMdRevision
+  case iosMdFiles
+  case iosMdDirectories
+  case iosMdNewWorkspaceFile
+  case iosMdValidFileName
+  case iosMdJournalHint
+  case iosMdSkillFileHint
+  case iosMdToolFileHint
+  case iosMdRelativePathHint
+  case iosMdExportFailed
+  case iosMdRunner
+  case iosMdEnableWith
+  case iosMdWorkspaceSettings
+  case iosMdTimezoneJournaling
+  case iosMdReviewBootstrap
+  case iosMdEarlierRevision
+  case iosMdEnterEarlierRevision
+  case iosMdApplyReviewedImport
+  case iosMdExportFolder
+  case iosMdWriteMarkdown
+  case iosMdNoEligibleMemories
+  case iosMdEditCuratedMemories
+  case iosMdMemoryNeedsUpdate
+  case iosMdEnrollForEdit
+  case iosMdOpeningDocument
+  case iosMdEditFile
+  case iosMdResetThisFile
+  case iosMdRemoveThisFileQuestion
+  case iosMdResetMessage
+  case iosMdRemoveMessage
+  case iosMdProposedWorkspaceChange
+  case iosMdRemoveThisFile
+  case iosMdSourcesSection
+  case iosMdReviewProposal
+  case iosMdSourceVersion
+  case iosMdCredential
+  case iosMdProposeChanges
+  case iosMdSoulContext
+  case iosMdMemoryContext
+  case iosMdInstructionsContext
+  case iosMdUnsupportedFile
+  case iosMdSourceUnavailable
+  case iosMdFileReset
+  case iosMdSmallFile
+  case iosMdStatusRejected
 
   var values: [String] {
     switch self {
@@ -8375,6 +8420,51 @@ enum InterfaceMessage: CaseIterable {
     case .iosTaskOpening: return ["Opening task…","正在打开任务…","正在開啟任務…","タスクを開いています…"]
     case .iosTaskWhenNoteAdded: return ["When a note is added","添加新笔记时","新增筆記時","ノートが追加されたとき"]
     case .iosTaskStatusPending: return ["Pending","等待中","等待中","待機中"]
+    case .iosMdRevision: return ["Revision","修订版本","修訂版本","リビジョン"]
+    case .iosMdFiles: return ["Files","文件","檔案","ファイル"]
+    case .iosMdDirectories: return ["Directories","目录","目錄","ディレクトリ"]
+    case .iosMdNewWorkspaceFile: return ["New workspace file","新建工作区文件","新增工作區檔案","新しいワークスペースファイル"]
+    case .iosMdValidFileName: return ["Choose a valid file name.","请选择有效的文件名。","請選擇有效的檔案名稱。","有効なファイル名を入力してください。"]
+    case .iosMdJournalHint: return ["Use YYYY-MM-DD.md for a journal day.","日志按天用 YYYY-MM-DD.md 命名。","日誌按天用 YYYY-MM-DD.md 命名。","ジャーナルは YYYY-MM-DD.md で日付ごとに保存します。"]
+    case .iosMdSkillFileHint: return ["Enter a Skill and file, such as reading/SKILL.md.","输入技能和文件名，例如 reading/SKILL.md。","輸入技能和檔案名稱，例如 reading/SKILL.md。","スキルとファイル名を入力します（例：reading/SKILL.md）。"]
+    case .iosMdToolFileHint: return ["Use a Markdown note or JSON tool descriptor.","使用 Markdown 笔记或 JSON 工具描述文件。","使用 Markdown 筆記或 JSON 工具描述檔。","Markdown のメモか JSON のツール定義を使ってください。"]
+    case .iosMdRelativePathHint: return ["Enter a relative Markdown path within this directory.","输入此目录内的相对 Markdown 路径。","輸入此目錄內的相對 Markdown 路徑。","このディレクトリ内の相対 Markdown パスを入力してください。"]
+    case .iosMdExportFailed: return ["The workspace could not be exported.","无法导出工作区。","無法匯出工作區。","ワークスペースを書き出せませんでした。"]
+    case .iosMdRunner: return ["Runner","运行方","執行方","実行元"]
+    case .iosMdEnableWith: return ["Enable reviewed task with…","用以下智能体启用已审核的任务…","用以下智慧體啟用已審核的任務…","確認済みのタスクを次のエージェントで有効にする…"]
+    case .iosMdWorkspaceSettings: return ["Workspace settings","工作区设置","工作區設定","ワークスペース設定"]
+    case .iosMdTimezoneJournaling: return ["Time zone and journaling","时区和日志","時區和日誌","タイムゾーンとジャーナル"]
+    case .iosMdReviewBootstrap: return ["Review BOOTSTRAP.md","查看 BOOTSTRAP.md","查看 BOOTSTRAP.md","BOOTSTRAP.md を確認"]
+    case .iosMdEarlierRevision: return ["Earlier revision","较早的修订版本","較早的修訂版本","以前のリビジョン"]
+    case .iosMdEnterEarlierRevision: return ["Enter an earlier workspace revision.","输入较早的工作区修订版本号。","輸入較早的工作區修訂版本號。","以前のワークスペースリビジョンを入力してください。"]
+    case .iosMdApplyReviewedImport: return ["Apply reviewed import","应用已检查的导入","套用已檢查的匯入","確認済みのインポートを適用"]
+    case .iosMdExportFolder: return ["Export workspace folder","导出工作区文件夹","匯出工作區資料夾","ワークスペースフォルダを書き出す"]
+    case .iosMdWriteMarkdown: return ["Write Markdown…","输入 Markdown…","輸入 Markdown…","Markdown を書く…"]
+    case .iosMdNoEligibleMemories: return ["No eligible memories.","没有符合条件的记忆。","沒有符合條件的記憶。","対象のメモリがありません。"]
+    case .iosMdEditCuratedMemories: return ["Edit curated memories","编辑精选记忆","編輯精選記憶","整理メモリを編集"]
+    case .iosMdMemoryNeedsUpdate: return ["This service needs an update to safely edit the Memory file.","此服务需要更新后才能安全编辑记忆文件。","此服務需要更新後才能安全編輯記憶檔案。","メモリファイルを安全に編集するには、このサービスの更新が必要です。"]
+    case .iosMdEnrollForEdit: return ["Enroll this Mac Agent in Markdown workspace to edit its files.","将这台 Mac 上的 Agent 接入 Markdown 工作区后即可编辑其文件。","將這台 Mac 上的 Agent 接入 Markdown 工作區後即可編輯其檔案。","この Mac の Agent を Markdown ワークスペースに登録するとファイルを編集できます。"]
+    case .iosMdOpeningDocument: return ["Opening {name}…","正在打开 {name}…","正在開啟 {name}…","{name} を開いています…"]
+    case .iosMdEditFile: return ["Edit file","编辑文件","編輯檔案","ファイルを編集"]
+    case .iosMdResetThisFile: return ["Reset this file?","重置这个文件？","重設這個檔案？","このファイルをリセットしますか？"]
+    case .iosMdRemoveThisFileQuestion: return ["Remove this file?","移除这个文件？","移除這個檔案？","このファイルを削除しますか？"]
+    case .iosMdResetMessage: return ["Its saved text is replaced with the default. You can restore an earlier revision from the workspace.","已保存的内容会替换为默认内容。你可以在工作区中恢复较早的修订版本。","已儲存的內容會替換為預設內容。你可以在工作區中恢復較早的修訂版本。","保存済みの内容は既定の内容に置き換えられます。以前のリビジョンはワークスペースから復元できます。"]
+    case .iosMdRemoveMessage: return ["The file is removed from this workspace. You can restore an earlier revision from the workspace.","此文件会从工作区中移除。你可以在工作区中恢复较早的修订版本。","此檔案會從工作區中移除。你可以在工作區中恢復較早的修訂版本。","このファイルはワークスペースから削除されます。以前のリビジョンはワークスペースから復元できます。"]
+    case .iosMdProposedWorkspaceChange: return ["Proposed workspace change","建议的工作区改动","建議的工作區改動","提案されたワークスペースの変更"]
+    case .iosMdRemoveThisFile: return ["Remove this file","移除这个文件","移除這個檔案","このファイルを削除"]
+    case .iosMdSourcesSection: return ["Sources","来源","來源","出典"]
+    case .iosMdReviewProposal: return ["Review proposal","审阅提案","審閱提案","提案を確認"]
+    case .iosMdSourceVersion: return ["Source · version {version}","原文 · 版本 {version}","原文 · 版本 {version}","出典 · バージョン {version}"]
+    case .iosMdCredential: return ["Credential","凭据","憑證","認証情報"]
+    case .iosMdProposeChanges: return ["Propose changes","提议更改","提議變更","変更を提案"]
+    case .iosMdSoulContext: return ["The saved character and boundaries guide new regular chat turns. Focused discussions keep their reviewed instructions.","已保存的性格和边界会指导新的常规对话轮次。专题讨论仍使用这个智能体已确认的指令。","已儲存的性格和界線會指導新的常規對話輪次。專題討論仍使用這個智慧體已確認的指令。","保存された性格と境界は新しい通常の会話ターンに反映されます。特定の議論では確認済みの手順が使われます。"]
+    case .iosMdMemoryContext: return ["New regular chat turns can use eligible saved memories as reference data. Keep entry markers to preserve links to originals.","新的常规对话轮次可以把符合条件的已保存记忆作为参考资料。保留条目标记以维持与原文的关联。","新的常規對話輪次可以把符合條件的已儲存記憶作為參考資料。保留條目標記以維持與原文的關聯。","新しい通常の会話ターンでは、対象の保存済みメモリを参照データとして使えます。元の記録へのリンクを保つため、項目のマーカーは残してください。"]
+    case .iosMdInstructionsContext: return ["Saved guidance applies to new regular chat turns. Focused discussions keep their reviewed instructions.","已保存的指引会应用于新的常规对话轮次。专题讨论仍使用这个智能体已确认的指令。","已儲存的指引會套用於新的常規對話輪次。專題討論仍使用這個智慧體已確認的指令。","保存された指針は新しい通常の会話ターンに適用されます。特定の議論では確認済みの手順が使われます。"]
+    case .iosMdUnsupportedFile: return ["The workspace contains an unsupported file or exceeds the import limit.","工作区包含不支持的文件，或超出导入限制。","工作區包含不支援的檔案，或超出匯入限制。","ワークスペースに未対応のファイルが含まれているか、インポート上限を超えています。"]
+    case .iosMdSourceUnavailable: return ["This exact source version is unavailable.","无法获取这个确切的原文版本。","無法取得這個確切的原文版本。","この出典バージョンは取得できません。"]
+    case .iosMdFileReset: return ["File reset.","文件已重置。","檔案已重設。","ファイルをリセットしました。"]
+    case .iosMdSmallFile: return ["Choose a small UTF-8 workspace file.","请选择较小的 UTF-8 工作区文件。","請選擇較小的 UTF-8 工作區檔案。","小さい UTF-8 のワークスペースファイルを選んでください。"]
+    case .iosMdStatusRejected: return ["Rejected","已拒绝","已拒絕","却下"]
     }
   }
 }

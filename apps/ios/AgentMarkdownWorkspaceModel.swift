@@ -10,18 +10,18 @@ enum AgentOverviewDocument: String, Identifiable {
   case instructions = "AGENTS.md"
 
   var id: String { rawValue }
-  var title: String {
+  func title(_ language: InterfaceLanguage) -> String {
     switch self {
-    case .soul: "Soul"
-    case .memory: "Memory"
-    case .instructions: "Instructions"
+    case .soul: language.text(.iosSpaceSoul)
+    case .memory: language.text(.iosSpaceMemory)
+    case .instructions: language.text(.agentInstructions)
     }
   }
-  var contextDescription: String {
+  func contextDescription(_ language: InterfaceLanguage) -> String {
     switch self {
-    case .soul: "The saved character and boundaries guide new regular chat turns. Focused discussions keep their reviewed instructions."
-    case .memory: "New regular chat turns can use eligible saved memories as reference data. Keep entry markers to preserve links to originals."
-    case .instructions: "Saved guidance applies to new regular chat turns. Focused discussions keep their reviewed instructions."
+    case .soul: language.text(.iosMdSoulContext)
+    case .memory: language.text(.iosMdMemoryContext)
+    case .instructions: language.text(.iosMdInstructionsContext)
     }
   }
 }
@@ -140,7 +140,7 @@ struct MarkdownArchive: Codable, Sendable, FileDocument {
     return folder
   }
 
-  static func read(_ urls: [URL]) throws -> Self {
+  static func read(_ urls: [URL], language: InterfaceLanguage = .english) throws -> Self {
     var files: [MarkdownWorkspaceFile] = []
     var bytes = 0
     let keys: Set<URLResourceKey> = [.isRegularFileKey, .isDirectoryKey, .isSymbolicLinkKey, .fileSizeKey]
@@ -148,10 +148,10 @@ struct MarkdownArchive: Codable, Sendable, FileDocument {
       let values = try url.resourceValues(forKeys: keys)
       guard values.isRegularFile == true, values.isSymbolicLink != true, validPath(path),
         let size = values.fileSize, size >= 0, size <= 2 * 1024 * 1024 - bytes, files.count < 512
-      else { throw WorkspaceError.server("The workspace contains an unsupported file or exceeds the import limit.") }
+      else { throw WorkspaceError.server(language.text(.iosMdUnsupportedFile)) }
       let data = try Data(contentsOf: url)
       guard data.count <= 2 * 1024 * 1024 - bytes, let content = String(data: data, encoding: .utf8)
-      else { throw WorkspaceError.server("Choose a small UTF-8 workspace file.") }
+      else { throw WorkspaceError.server(language.text(.iosMdSmallFile)) }
       bytes += data.count
       files.append(.init(path: path, content: content))
     }
@@ -257,18 +257,18 @@ struct MarkdownArchive: Codable, Sendable, FileDocument {
       enrollmentRequired = true
     }
   }
-  private func reloadLists() async {
+  private func reloadLists(_ language: InterfaceLanguage = .english) async {
     async let proposalResult: MarkdownProposalResponse? = try? client.request(path + "/proposals")
     async let grantsResult: MarkdownGrantResponse? = try? client.request(path + "/grants")
     async let heartbeatResult: MarkdownHeartbeatResponse? = try? client.request(path + "/heartbeat")
     let (proposalResultValue, grantsResultValue, heartbeatResultValue) = await (proposalResult, grantsResult, heartbeatResult)
     guard isCurrent(), !Task.isCancelled else { return }
     failedLists = []
-    if let proposalResultValue { proposals = proposalResultValue.proposals } else { failedLists.append("proposals") }
-    if let grantsResultValue { grants = grantsResultValue.grants } else { failedLists.append("external access") }
-    if let heartbeatResultValue { heartbeat = heartbeatResultValue.tasks } else { failedLists.append("heartbeat") }
+    if let proposalResultValue { proposals = proposalResultValue.proposals } else { failedLists.append(language.text(.agentMdProposals)) }
+    if let grantsResultValue { grants = grantsResultValue.grants } else { failedLists.append(language.text(.agentMdExternalAccess)) }
+    if let heartbeatResultValue { heartbeat = heartbeatResultValue.tasks } else { failedLists.append(language.text(.agentMdHeartbeatTitle)) }
   }
-  func load(opening document: AgentOverviewDocument? = nil) async {
+  func load(opening document: AgentOverviewDocument? = nil, language: InterfaceLanguage = .english) async {
     await run {
       try await fetch()
       if let document {
@@ -277,24 +277,24 @@ struct MarkdownArchive: Codable, Sendable, FileDocument {
           open(document.rawValue)
         }
       }
-      else if workspace != nil { await reloadLists() }
+      else if workspace != nil { await reloadLists(language) }
     }
   }
-  func enroll(prompt: String, soul: String) async {
+  func enroll(prompt: String, soul: String, language: InterfaceLanguage = .english) async {
     await run {
       let response: MarkdownRevisionResponse = try await send("/enroll", method: "POST", body: encoded([
         "prompt": prompt, "soul": soul
       ]))
       workspace = response.workspace
       enrollmentRequired = false
-      status = "Mac Agent enrolled."
-      await reloadLists()
+      status = language.text(.agentMdMacEnrolled)
+      await reloadLists(language)
     }
   }
   private func encoded(_ values: [String: Any]) throws -> Data {
     try JSONSerialization.data(withJSONObject: values, options: [.sortedKeys])
   }
-  func read(_ evidence: MarkdownProposalSource) async throws -> String {
+  func read(_ evidence: MarkdownProposalSource, language: InterfaceLanguage = .english) async throws -> String {
     guard isCurrent() else { throw CancellationError() }
     let response = try await client.record(evidence.recordId)
     guard isCurrent(), !Task.isCancelled else { throw CancellationError() }
@@ -302,7 +302,7 @@ struct MarkdownArchive: Codable, Sendable, FileDocument {
     let selected = response.record.version == evidence.version
       ? RecordVersion(version: response.record.version, text: response.record.text, createdAt: response.record.createdAt, meta: response.record.meta, kind: response.record.kind)
       : response.versions?.first { $0.version == evidence.version }
-    guard let selected else { throw WorkspaceError.server("This exact source version is unavailable.") }
+    guard let selected else { throw WorkspaceError.server(language.text(.iosMdSourceUnavailable)) }
     return selected.text(for: SourceReference(recordID: evidence.recordId, version: evidence.version, quote: "",
       coordinate: evidence.coordinate, sourceHash: evidence.sourceHash))
   }
@@ -323,7 +323,7 @@ struct MarkdownArchive: Codable, Sendable, FileDocument {
     self.draft = draft
     error = nil
   }
-  func save(remove: Bool = false, refreshLists: Bool = true) async {
+  func save(remove: Bool = false, refreshLists: Bool = true, language: InterfaceLanguage = .english) async {
     guard let draft else { return }
     await run {
       var change: [String: Any] = ["op": remove ? "delete" : draft.hash == nil ? "create" : "replace", "path": draft.path]
@@ -335,27 +335,27 @@ struct MarkdownArchive: Codable, Sendable, FileDocument {
         ]))
         workspace = response.workspace
         self.draft = nil
-        status = remove ? (markdownRoots.contains(draft.path) ? "File reset." : "File removed.") : "File saved."
-        if refreshLists { await reloadLists() }
+        status = remove ? (markdownRoots.contains(draft.path) ? language.text(.iosMdFileReset) : language.text(.agentMdFileRemoved)) : language.text(.agentMdFileSaved)
+        if refreshLists { await reloadLists(language) }
       } catch let conflict as ServiceRequestError where conflict.status == 409 {
         try await fetch()
-        self.draft?.conflict = workspace?.file(draft.path)?.content ?? "File removed."
+        self.draft?.conflict = workspace?.file(draft.path)?.content ?? language.text(.agentMdFileRemoved)
         throw conflict
       }
     }
   }
-  func update(_ suffix: String, method: String = "POST", values: [String: Any], success: String) async {
+  func update(_ suffix: String, method: String = "POST", values: [String: Any], success: String, language: InterfaceLanguage = .english) async {
     guard let workspace else { return }
     await run {
       var payload = values
       payload["expected_revision"] = workspace.revision
       let response: MarkdownRevisionResponse = try await send(suffix, method: method, body: encoded(payload))
       self.workspace = response.workspace
-      await reloadLists()
+      await reloadLists(language)
       if isCurrent() { status = success }
     }
   }
-  func review(_ proposal: MarkdownProposal, action: String, changes: [MarkdownProposal.Change]?) async {
+  func review(_ proposal: MarkdownProposal, action: String, changes: [MarkdownProposal.Change]?, language: InterfaceLanguage = .english) async {
     guard let workspace else { return }
     await run {
       var payload: [String: Any] = ["action": action, "expected_revision": workspace.revision, "proposal_version": proposal.version]
@@ -366,8 +366,8 @@ struct MarkdownArchive: Codable, Sendable, FileDocument {
       }
       let response: MarkdownRevisionResponse = try await send("/proposals/\(proposal.id)/review", method: "POST", body: encoded(payload))
       self.workspace = response.workspace
-      await reloadLists()
-      if isCurrent() { status = ["approve":"Proposal approved.", "reject":"Proposal rejected."][action] ?? "Proposal rebased." }
+      await reloadLists(language)
+      if isCurrent() { status = language.text(action == "approve" ? .agentMdProposalApproved : action == "reject" ? .agentMdProposalRejected : .agentMdProposalRebased) }
     }
   }
   func setHeartbeat(_ task: MarkdownHeartbeat, runner: String? = nil) async {
@@ -381,14 +381,14 @@ struct MarkdownArchive: Codable, Sendable, FileDocument {
     }
   }
   private func fetchAfterHeartbeat() async { try? await fetch() }
-  func createGrant(name: String, reads: Set<String>, proposals: Set<String>, allowSources: Bool) async {
+  func createGrant(name: String, reads: Set<String>, proposals: Set<String>, allowSources: Bool, language: InterfaceLanguage = .english) async {
     await run {
       let response: MarkdownTokenResponse = try await send("/grants", method: "POST", body: encoded([
         "name": name, "read_paths": reads.sorted(), "propose_paths": proposals.sorted(), "allow_sources": allowSources
       ]))
       token = response.token
       await reloadLists()
-      if isCurrent(), token == nil { throw WorkspaceError.server("The credential is no longer available. Revoke this access and create a new grant.") }
+      if isCurrent(), token == nil { throw WorkspaceError.server(language.text(.agentMdCredentialGone)) }
     }
   }
   func revoke(_ grant: MarkdownGrant) async {
@@ -405,10 +405,10 @@ struct MarkdownArchive: Codable, Sendable, FileDocument {
       archive = response.archive
     }
   }
-  func previewImport(_ urls: [URL]) async {
+  func previewImport(_ urls: [URL], language: InterfaceLanguage = .english) async {
     guard let workspace else { return }
     await run {
-      let archive = try await Task.detached(priority: .userInitiated) { try MarkdownArchive.read(urls) }.value
+      let archive = try await Task.detached(priority: .userInitiated) { try MarkdownArchive.read(urls, language: language) }.value
       guard isCurrent(), !Task.isCancelled else { return }
       let files = archive.files.filter { $0.path != "workspace.manifest.json" }
       var payload: [String: Any] = ["expected_revision": workspace.revision,
@@ -423,14 +423,14 @@ struct MarkdownArchive: Codable, Sendable, FileDocument {
     }
   }
   func cancelImport() { importPreview = nil; pendingImport = nil }
-  func applyImport() async {
+  func applyImport(language: InterfaceLanguage = .english) async {
     guard let pendingImport else { return }
     await run {
       let response: MarkdownRevisionResponse = try await send("/import", method: "POST", body: pendingImport)
       workspace = response.workspace
       cancelImport()
-      await reloadLists()
-      if isCurrent() { status = "Workspace imported." }
+      await reloadLists(language)
+      if isCurrent() { status = language.text(.agentMdWorkspaceImported) }
     }
   }
 }
