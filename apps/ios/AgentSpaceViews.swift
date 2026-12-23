@@ -602,6 +602,7 @@ struct AgentSkillList:View {
 }
 
 struct AgentNoteAccessView:View {
+ @Environment(\.interfaceLanguage) private var language
  let store:WorkspaceStore
  let agentID:String
  @State private var grant:AgentNoteGrant?
@@ -617,17 +618,17 @@ struct AgentNoteAccessView:View {
   Form {
    if grant != nil {
     Section {
-     Toggle("Allow note tools",isOn:Binding(get:{grant?.enabled ?? false},set:{grant?.enabled=$0}))
-     Text("This permission belongs only to this Agent. Changes apply to future requests.").font(.footnote).foregroundStyle(.secondary)
+     Toggle(language.text(.iosNoteAccessAllowTools),isOn:Binding(get:{grant?.enabled ?? false},set:{grant?.enabled=$0}))
+     Text(language.text(.iosNoteAccessAllowToolsNote)).font(.footnote).foregroundStyle(.secondary)
     }
-    Section("Which notes") {
-     Picker("Access",selection:Binding(get:{grant?.scope.kind ?? "selected"},set:{grant?.scope=AgentNoteScope(kind:$0,refs:$0 == "selected" ? selectedRefs:nil)})) {
-      Text("Selected note versions").tag("selected")
-      Text("Your entire note library").tag("library")
+    Section(language.text(.iosNoteAccessWhichNotes)) {
+     Picker(language.text(.iosNoteAccessScope),selection:Binding(get:{grant?.scope.kind ?? "selected"},set:{grant?.scope=AgentNoteScope(kind:$0,refs:$0 == "selected" ? selectedRefs:nil)})) {
+      Text(language.text(.iosNoteAccessSelectedVersions)).tag("selected")
+      Text(language.text(.iosNoteAccessEntireLibrary)).tag("library")
      }.pickerStyle(.inline)
-     Text(grant?.scope.kind == "library" ? "This Agent may retrieve notes across your library when you ask it to work. Originals stay unchanged.":selectedRefs.isEmpty ? "Only exact note versions attached to the request. Other notes stay outside this grant.":"Only the \(selectedRefs.count) saved note versions already selected for this Agent.").font(.footnote).foregroundStyle(.secondary)
+     Text(grant?.scope.kind == "library" ? language.text(.iosNoteAccessLibraryNote):selectedRefs.isEmpty ? language.text(.iosNoteAccessExactNote):language.text(.iosNoteAccessSelectedCount).replacingOccurrences(of:"{count}",with:String(selectedRefs.count))).font(.footnote).foregroundStyle(.secondary)
     }
-    Section("Available tools") {
+    Section(language.text(.iosNoteAccessAvailableTools)) {
      ForEach(tools){tool in
       Toggle(isOn:Binding(get:{grant?.tools.contains(tool.name) == true},set:{value in
        grant?.tools.removeAll{$0==tool.name};if value{grant?.tools.append(tool.name)}
@@ -635,12 +636,12 @@ struct AgentNoteAccessView:View {
      }
     }
     if tools.contains(where:{$0.name=="tormie_collection_save"}) {
-     Section {Toggle("Allow reviewed collection saves",isOn:Binding(get:{grant?.allowCollectionSave ?? false},set:{grant?.allowCollectionSave=$0}));Text("Saving a derived collection still requires review. This does not permit changing or deleting originals.").font(.footnote).foregroundStyle(.secondary)}
+     Section {Toggle(language.text(.iosNoteAccessAllowCollectionSave),isOn:Binding(get:{grant?.allowCollectionSave ?? false},set:{grant?.allowCollectionSave=$0}));Text(language.text(.iosNoteAccessCollectionSaveNote)).font(.footnote).foregroundStyle(.secondary)}
     }
-   }else if busy{ProgressView("Opening note access…")}
-   if let error {Section{Text(error).font(.footnote).foregroundStyle(.secondary);Button("Reload permissions"){Task{await load()}}}}
-  }.navigationTitle("Note access").navigationBarTitleDisplayMode(.inline).disabled(busy)
-   .toolbar{ToolbarItem(placement:.confirmationAction){Button(busy ? "Saving…":"Save"){Task{await save()}}.disabled(busy || grant==nil || grant==baseline)}}
+   }else if busy{ProgressView(language.text(.iosNoteAccessOpening))}
+   if let error {Section{Text(error).font(.footnote).foregroundStyle(.secondary);Button(language.text(.iosNoteAccessReload)){Task{await load()}}}}
+  }.navigationTitle(language.text(.iosNoteAccessTitle)).navigationBarTitleDisplayMode(.inline).disabled(busy)
+   .toolbar{ToolbarItem(placement:.confirmationAction){Button(busy ? language.text(.iosSpaceSaving):language.text(.iosNoteAccessSave)){Task{await save()}}.disabled(busy || grant==nil || grant==baseline)}}
    .task(id:(store.identity?.storageKey ?? "")+":"+agentID){await load()}
    .onDisappear{request=UUID();loadedOwner=nil}
  }
@@ -653,7 +654,7 @@ struct AgentNoteAccessView:View {
    let result=try await client.agentNoteAccess(agentID:agentID)
    guard !Task.isCancelled,request==stamp,store.identity==owner else{return}
    loadedOwner=owner;grant=result.grant;baseline=result.grant;tools=result.tools ?? [];selectedRefs=result.grant.scope.refs ?? [];operationKey=UUID().uuidString
-  }catch{if request==stamp,store.identity==owner{self.error="Note access couldn’t be reached. No permissions changed."}}
+  }catch{if request==stamp,store.identity==owner{self.error=language.text(.iosNoteAccessLoadFailed)}}
  }
  private func save()async {
   guard let owner=store.identity,loadedOwner==owner,let client=store.client,let grant,!busy else{return}
@@ -663,7 +664,7 @@ struct AgentNoteAccessView:View {
    let saved=try await client.saveAgentNoteAccess(grant,agentID:agentID,key:operationKey)
    guard !Task.isCancelled,request==stamp,store.identity==owner else{return}
    self.grant=saved;baseline=saved;operationKey=UUID().uuidString
-  }catch{if request==stamp,store.identity==owner{self.error="Permission changes weren’t confirmed. Your choices stay here. Reload to review the current grant."}}
+  }catch{if request==stamp,store.identity==owner{self.error=language.text(.iosNoteAccessSaveFailed)}}
  }
 }
 

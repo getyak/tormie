@@ -321,6 +321,7 @@ private struct ConnectedAppDetail:View {
 }
 
 struct ConnectAgentPicker:View {
+ @Environment(\.interfaceLanguage) private var language
  let store:WorkspaceStore
  var appPresets:[String:String]=[:]
  @State private var agents:[CapabilityAgent]=[]
@@ -330,17 +331,17 @@ struct ConnectAgentPicker:View {
  @State private var attempt=0
  var body:some View {
   List {
-   Section{Text("Choose an Agent to review its note access, tools and Skills. Opening these settings does not switch your conversation.").font(.subheadline).foregroundStyle(.secondary)}
-   if let error{Section{Text(error).foregroundStyle(.secondary);Button("Retry"){attempt+=1}}}
-   else if loadedOwner != store.identity?.storageKey || loadedOwner==nil || loadedEpoch != store.connectionOwnerEpoch || loadedEpoch==nil{ProgressView("Loading Agents…")}
-   else if agents.isEmpty{ContentUnavailableView("No Agents available",systemImage:"person.crop.circle",description:Text("Your account’s Agents will appear here when available. Refresh to check again."));Button("Refresh"){attempt+=1}}
+   Section{Text(language.text(.iosAgentPickerIntro)).font(.subheadline).foregroundStyle(.secondary)}
+   if let error{Section{Text(error).foregroundStyle(.secondary);Button(language.text(.iosCardRetry)){attempt+=1}}}
+   else if loadedOwner != store.identity?.storageKey || loadedOwner==nil || loadedEpoch != store.connectionOwnerEpoch || loadedEpoch==nil{ProgressView(language.text(.iosAgentPickerLoading))}
+   else if agents.isEmpty{ContentUnavailableView(language.text(.iosAgentPickerEmptyTitle),systemImage:"person.crop.circle",description:Text(language.text(.iosAgentPickerEmptyDescription)));Button(language.text(.iosAgentPickerRefresh)){attempt+=1}}
    else{ForEach(agents){agent in NavigationLink(agent.name){CapabilitySettingsView(store:store,agentID:agent.id,appPresets:appPresets)}}}
-  }.navigationTitle("Agent access").navigationBarTitleDisplayMode(.inline).settingsDone()
+  }.navigationTitle(language.text(.iosCapabilityAgentAccess)).navigationBarTitleDisplayMode(.inline).settingsDone()
    .task(id:(store.connectionOwnerEpoch?.uuidString ?? "")+":"+String(attempt)){
     agents=[];loadedOwner=nil;loadedEpoch=nil;error=nil
     guard let owner=store.identity,let epoch=store.connectionOwnerEpoch,let client=store.client else{return}
     do{let library=try await client.capabilityLibrary();guard !Task.isCancelled,store.identity==owner,store.connectionOwnerEpoch==epoch else{return};agents=library.agents;loadedOwner=owner.storageKey;loadedEpoch=epoch}
-    catch{if !Task.isCancelled,store.identity==owner,store.connectionOwnerEpoch==epoch{self.error="Agents couldn’t be loaded. Try again."}}
+    catch{if !Task.isCancelled,store.identity==owner,store.connectionOwnerEpoch==epoch{self.error=language.text(.iosAgentPickerLoadFailed)}}
    }
  }
 }
