@@ -1673,6 +1673,290 @@ enum InterfaceMessage: CaseIterable {
   case librarySettingsButton
   case libraryFormatBlocksJson
   case libraryBack
+  case chatAccountChanged
+  case chatAccountChangedHidden
+  case chatAccountChangedOpenConversation
+  case chatAccountChangedSource
+  case chatAccountChangedSourceShort
+  case chatAccountDeliveryNotFinished
+  case chatActivityGoal
+  case chatActivityHeading
+  case chatActivityToolFinished
+  case chatActivityReplyReady
+  case chatActivityCompacted
+  case chatActivityStarted
+  case chatActivityPlanUpdated
+  case chatActivityToolRequested
+  case chatActivityWaitingAnswer
+  case chatActivityAnswered
+  case chatActivitySkipped
+  case chatActivityReviewStarted
+  case chatActivityReviewComplete
+  case chatActivityContinued
+  case chatActivityCompleted
+  case chatActivityIncomplete
+  case chatActivityUnverified
+  case chatActivityPending
+  case chatActivityRunning
+  case chatActivityFailed
+  case chatActivityCancelled
+  case chatActivityAwaitingApproval
+  case chatActivityWaitingAgent
+  case chatActivityUpdated
+  case chatAddMcp
+  case chatAgentConversationUnavailable
+  case chatAgentUnavailable
+  case chatAiConsentHint
+  case chatAiPermissionRequired
+  case chatAiPermissionsChanged
+  case chatAiReplies
+  case chatAiRepliesEnabledChanged
+  case chatAnswer
+  case chatAnswerEach
+  case chatAttachedOriginal
+  case chatAttachment
+  case chatAttachmentUnavailable
+  case chatAttachments
+  case chatAttachmentsCount
+  case chatAwaitingAgent
+  case chatBackSharedConversation
+  case chatCannotSaveReply
+  case chatCheckOriginalDelivery
+  case chatCheckingDelivery
+  case chatCheckingEdits
+  case chatChoiceAppliesAccount
+  case chatChooseAgent
+  case chatChooseCurrentWritten
+  case chatChooseOnlineResponder
+  case chatChooseReaction
+  case chatChooseResponder
+  case chatChooseTormieDraftUpdate
+  case chatClarificationOnly
+  case chatClearSelection
+  case chatConfirmDiscussion
+  case chatConfirmExploration
+  case chatConfirmRetryLabel
+  case chatConfirmStop
+  case chatConversationDidNotLoad
+  case chatConversationLoadFailed
+  case chatConversationMessages
+  case chatConversationUnavailable
+  case chatCopy
+  case chatCopyFailed
+  case chatCopyMessage
+  case chatCopyRetained
+  case chatCopySelected
+  case chatCouldNotSend
+  case chatDeliveryOptions
+  case chatDeliveryUnconfirmed
+  case chatDeviceStorageUnconfirmed
+  case chatDifferentConversation
+  case chatDownloadFile
+  case chatDownloadOriginal
+  case chatDraftKept
+  case chatEarlierMessages
+  case chatEmoji
+  case chatEnableAiReplies
+  case chatEnableRetry
+  case chatEnableSend
+  case chatFailAttempts
+  case chatFailConsent
+  case chatFailContext
+  case chatFailEmpty
+  case chatFailEvidenceChanged
+  case chatFailInterrupted
+  case chatFailNetwork
+  case chatFailOutputLimit
+  case chatFailQueueFull
+  case chatFailRateLimit
+  case chatFailRemoteAgent
+  case chatFailRestart
+  case chatFailTimeoutGoal
+  case chatFailTimeoutReply
+  case chatFailToolDenied
+  case chatFailToolLimit
+  case chatFailToolNoProgress
+  case chatFailToolUncertain
+  case chatFailToolWithheld
+  case chatFailUnavailable
+  case chatFinishDraftBeforeNote
+  case chatFinishDraftBeforeUpdate
+  case chatFinishingTranscript
+  case chatGoalTimedOut
+  case chatIncludeCaption
+  case chatInsertEmoji
+  case chatInspectImages
+  case chatJumpToLatest
+  case chatKeepFinishDraft
+  case chatKeepOnDevice
+  case chatKeepTyping
+  case chatKeptOnNotSent
+  case chatLeaveMessage
+  case chatLiveTranscript
+  case chatLoadingConversation
+  case chatLoadingPreview
+  case chatLocalTime
+  case chatMacAgentDraftKept
+  case chatMacAgentUnavailable
+  case chatMemoryEvidence
+  case chatMessageActionsFor
+  case chatMessageOnlyUnavailable
+  case chatMessageOptions
+  case chatMessageSaved
+  case chatMessageSavedFinish
+  case chatNoMessagesSelected
+  case chatNoPermissionReply
+  case chatNotNow
+  case chatNoteUpdateTarget
+  case chatNotesSearch
+  case chatOnlyThisMessageSent
+  case chatOpenAccountConversation
+  case chatOpenAgentSpace
+  case chatOpenAgentSpaceNamed
+  case chatOpenInLibrary
+  case chatOpenMainToAttach
+  case chatOpenMainToQuote
+  case chatOpenOriginalAsset
+  case chatOpenPreviousDraft
+  case chatOpenSavedConversation
+  case chatOpenWrittenNoteDraft
+  case chatRetryConnectFailed
+  case chatReferenceNeedsVersion
+  case chatTypingStopHint
+  case chatWaitReply
+  case chatSignInDraft
+  case chatPreviewUnavailable
+  case chatSpaceInTrash
+  case chatWebPage
+  case chatDocument
+  case chatReply
+  case chatReplyTo
+  case chatReviewMonthlyUpdates
+  case chatSignInOpenConversation
+  case chatReadingImage
+  case chatRecording
+  case chatPreviousDraftCopy
+  case chatPreviousDraftRecovered
+  case chatPreviousDrafts
+  case chatPreviousDraftsHint
+  case chatPreviousDraftLabel
+  case chatReturnSharedSettings
+  case chatStopReply
+  case chatRefresh
+  case chatShareSelected
+  case chatTryMessagesAgain
+  case chatResearchHistory
+  case chatRemoveSearchScope
+  case chatResumeNoteDraft
+  case chatRemoveReply
+  case chatOriginalAttachment
+  case chatOpeningAttachment
+  case chatOriginalUnavailable
+  case chatOriginalOpenRecord
+  case chatOriginalImage
+  case chatOriginalAudio
+  case chatOriginalVideo
+  case chatOriginalBytesNotLoaded
+  case chatSending
+  case chatWhatsOnYourMind
+  case chatReviewConnection
+  case chatReplyFrom
+  case chatYourMessage
+  case chatSelectMessageBy
+  case chatTranscribingRecording
+  case chatReviewEnable
+  case chatManageTask
+  case chatReplyNotFinished
+  case chatYouReaction
+  case chatTormieReaction
+  case chatReadResult
+  case chatShare
+  case chatReact
+  case chatReactEmoji
+  case chatRemoveReaction
+  case chatSelectMessage
+  case chatSelectedCount
+  case chatWordsCopied
+  case chatShareUnavailable
+  case chatShowingLocalConversation
+  case chatRefreshLocalFailed
+  case chatRetryDelivery
+  case chatStopRetrying
+  case chatRetainedOnDevice
+  case chatResolveEarlier
+  case chatWaitingConnection
+  case chatWaitingRetry
+  case chatThisMac
+  case chatThisDevice
+  case chatRetryIncludesExcerpt
+  case chatReviewRetry
+  case chatRetry
+  case chatRetainedStopped
+  case chatReviewUpdatedSettings
+  case chatReviewChangedContext
+  case chatReviewUpdatedNote
+  case chatResumeUnchangedDelivery
+  case chatRetryUnchangedDelivery
+  case chatToolDecisionOtherConversation
+  case chatToolDecisionReopen
+  case chatToolDecisionPreparing
+  case chatToolDecisionArgsChanged
+  case chatToolDecisionNotRetained
+  case chatReplyActionUnconfirmed
+  case chatOtherAnswer
+  case chatYourAnswer
+  case chatQuestionClosed
+  case chatSkip
+  case chatWaitingToolApproval
+  case chatReplyCancelledShort
+  case chatQueuedShort
+  case chatRetryingReply
+  case chatReplyUpdatesPaused
+  case chatReplyTimedOut
+  case chatUnfinishedReply
+  case chatRetryReply
+  case chatReplyOtherConversation
+  case chatReplyNotVerified
+  case chatWaitingLatest
+  case chatSessionExpiredReply
+  case chatReplyUnavailable
+  case chatReplyLoadFailed
+  case chatProviderOnMac
+  case chatAiShareDescription
+  case chatRetryIncludesOriginalExcerpt
+  case chatDraftExcerptWillGo
+  case chatWhatsShared
+  case chatPrivacyUnconfirmed
+  case chatReplyStopped
+  case chatReplyAlreadyEnded
+  case chatWaitReplyKept
+  case chatWaitAttachment
+  case chatWaitLoadThenSend
+  case chatRemoteTextOnly
+  case chatUseTormieResearch
+  case chatUpdateForResearch
+  case chatRemoveExtraSources
+  case chatRequestReplyWithUpdate
+  case chatResponderPaused
+  case chatResponderUnavailable
+  case chatReopenChatCheck
+  case chatOpeningAgentConversation
+  case chatSharedConversationUnavailable
+  case chatWaitRetainedThenAttach
+  case chatOpenedExistingRef
+  case chatReferenceAttached
+  case chatRemoveOtherQuotedReply
+  case chatReopenOriginalAccount
+  case chatRetryWithoutNotes
+  case chatWaitRetainedRestore
+  case chatReopenOriginalReply
+  case chatReopenSpace
+  case chatRestoredForReview
+  case chatScheduleDraft
+  case chatScheduleActive
+  case chatSchedulePaused
+  case chatScheduleEnded
+  case chatScheduleTask
 
   var values: [String] {
     switch self {
@@ -3349,6 +3633,290 @@ enum InterfaceMessage: CaseIterable {
     case .librarySettingsButton: return ["Settings","设置","設定","設定"]
     case .libraryFormatBlocksJson: return ["Blocks · JSON","块 · JSON","區塊 · JSON","ブロック · JSON"]
     case .libraryBack: return ["Back","返回","返回","戻る"]
+    case .chatAccountChanged: return ["The account changed. Reopen this conversation.","账号已切换，请重新打开这段对话。","帳號已切換，請重新開啟這段對話。","アカウントが変更されました。この会話を開き直してください。"]
+    case .chatAccountChangedHidden: return ["The account changed. Previous results were hidden.","账号已切换，之前的结果已隐藏。","帳號已切換，之前的結果已隱藏。","アカウントが変更されました。以前の結果は非表示になりました。"]
+    case .chatAccountChangedOpenConversation: return ["Account changed. Open this account’s conversation.","账号已切换，请打开此账号的对话。","帳號已切換，請開啟此帳號的對話。","アカウントが変更されました。このアカウントの会話を開いてください。"]
+    case .chatAccountChangedSource: return ["The account changed after this source was selected. Select it again in its original account.","选择此来源后账号已切换，请在原账号中重新选择。","選擇此來源後帳號已切換，請在原帳號中重新選擇。","この参照元を選んだ後にアカウントが変更されました。元のアカウントで選び直してください。"]
+    case .chatAccountChangedSourceShort: return ["The account changed after this source was selected.","选择此来源后账号已切换。","選擇此來源後帳號已切換。","この参照元を選んだ後にアカウントが変更されました。"]
+    case .chatAccountDeliveryNotFinished: return ["Account delivery did not finish","账号投递未完成","帳號傳送未完成","アカウントへの送信が完了していません"]
+    case .chatActivityGoal: return ["Goal · {state}","目标 · {state}","目標 · {state}","ゴール · {state}"]
+    case .chatActivityHeading: return ["Activity","活动","活動","アクティビティ"]
+    case .chatActivityToolFinished: return ["Tool finished","工具已完成","工具已完成","ツール完了"]
+    case .chatActivityReplyReady: return ["Reply ready","回复已就绪","回覆已就緒","返信の準備完了"]
+    case .chatActivityCompacted: return ["Condensed earlier context","已压缩早期上下文","已壓縮早期上下文","以前のコンテキストを要約"]
+    case .chatActivityStarted: return ["Started a work session","开始工作","開始工作","作業を開始"]
+    case .chatActivityPlanUpdated: return ["Updated the plan","已更新计划","已更新計畫","計画を更新"]
+    case .chatActivityToolRequested: return ["Requested a tool","请求使用工具","請求使用工具","ツールをリクエスト"]
+    case .chatActivityWaitingAnswer: return ["Waiting for your answer","等待你的回答","等待你的回答","あなたの回答を待機中"]
+    case .chatActivityAnswered: return ["Received your answer","已收到你的回答","已收到你的回答","回答を受け取りました"]
+    case .chatActivitySkipped: return ["Question skipped","已跳过问题","已略過問題","質問をスキップ"]
+    case .chatActivityReviewStarted: return ["Started independent review","开始独立检查","開始獨立檢查","独立レビューを開始"]
+    case .chatActivityReviewComplete: return ["Received review","已收到检查结果","已收到檢查結果","レビューを受け取りました"]
+    case .chatActivityContinued: return ["Continued unfinished steps","继续未完成的步骤","繼續未完成的步驟","未完了の手順を継続"]
+    case .chatActivityCompleted: return ["All planned steps marked complete","所有计划步骤已标记完成","所有計畫步驟已標記完成","予定した手順はすべて完了"]
+    case .chatActivityIncomplete: return ["Unfinished steps remain","仍有未完成的步骤","仍有未完成的步驟","未完了の手順が残っています"]
+    case .chatActivityUnverified: return ["No plan to verify","没有可验证的计划","沒有可驗證的計畫","確認する計画はありません"]
+    case .chatActivityPending: return ["Queued","排队中","排隊中","待機中"]
+    case .chatActivityRunning: return ["In progress","进行中","進行中","進行中"]
+    case .chatActivityFailed: return ["Interrupted","已中断","已中斷","中断"]
+    case .chatActivityCancelled: return ["Cancelled","已取消","已取消","キャンセル"]
+    case .chatActivityAwaitingApproval: return ["Waiting for approval","等待批准","等待核准","承認待ち"]
+    case .chatActivityWaitingAgent: return ["Waiting for an Agent","等待智能体","等待智慧體","エージェントを待機中"]
+    case .chatActivityUpdated: return ["Updated","已更新","已更新","更新済み"]
+    case .chatAddMcp: return ["Add MCP server","添加 MCP 服务器","新增 MCP 伺服器","MCP サーバーを追加"]
+    case .chatAgentConversationUnavailable: return ["This Agent conversation is unavailable.","这个智能体对话不可用。","這個智慧體對話無法使用。","このエージェントの会話は利用できません。"]
+    case .chatAgentUnavailable: return ["Agent unavailable · messages still save","智能体不可用 · 消息仍会保存","智慧體無法使用 · 訊息仍會儲存","エージェント利用不可 · メッセージは保存されます"]
+    case .chatAiConsentHint: return ["For AI replies, turn on “Allow AI processing” in Settings → Privacy and save permissions.","如需 AI 回复，请在设置 → 隐私中开启“允许 AI 处理数据”并保存权限。","如需 AI 回覆，請在設定 → 隱私中開啟「允許 AI 處理資料」並儲存權限。","AI 返信には、設定 → プライバシーで「AI 処理を許可」をオンにして権限を保存してください。"]
+    case .chatAiPermissionRequired: return ["Not sent · AI permission required","未发送 · 需要 AI 权限","未傳送 · 需要 AI 權限","未送信 · AI の許可が必要です"]
+    case .chatAiPermissionsChanged: return ["AI permissions changed. Review them before sending again.","AI 权限已变更，请重新检查后再发送。","AI 權限已變更，請重新檢查後再傳送。","AI の許可が変更されました。再送する前に確認してください。"]
+    case .chatAiReplies: return ["AI replies","AI 回复","AI 回覆","AI 返信"]
+    case .chatAiRepliesEnabledChanged: return ["AI replies are enabled. Your writing changed. Review it and send when ready.","AI 回复已启用，你的文字有变化，检查后再发送。","AI 回覆已啟用，你的文字有變化，檢查後再傳送。","AI 返信が有効になりました。文章が変わっています。確認してから送信してください。"]
+    case .chatAnswer: return ["Answer","回答","回答","回答"]
+    case .chatAnswerEach: return ["Answer each question or skip.","请回答每个问题或跳过。","請回答每個問題或略過。","各質問に回答するかスキップしてください。"]
+    case .chatAttachedOriginal: return ["Attached original","附带的原文","附帶的原文","添付された元の内容"]
+    case .chatAttachment: return ["attachment","附件","附件","添付ファイル"]
+    case .chatAttachmentUnavailable: return ["Attachment unavailable. Try again.","附件不可用，请重试。","附件無法使用，請重試。","添付ファイルを開けません。再試行してください。"]
+    case .chatAttachments: return ["Attachments","附件","附件","添付ファイル"]
+    case .chatAttachmentsCount: return ["Attachments ({count})","附件（{count}）","附件（{count}）","添付ファイル（{count}）"]
+    case .chatAwaitingAgent: return ["Waiting for an Agent","等待智能体","等待智慧體","エージェントを待機中"]
+    case .chatBackSharedConversation: return ["Back to shared conversation","返回共享对话","返回共享對話","共有の会話に戻る"]
+    case .chatCannotSaveReply: return ["This service cannot save a reply to this message. Your words and quote are kept in this draft.","当前服务无法保存对这条消息的回复，你的文字和引用已保留在草稿中。","目前服務無法儲存對這則訊息的回覆，你的文字和引用已保留在草稿中。","このサービスはこのメッセージへの返信を保存できません。入力した文章と引用は下書きに残っています。"]
+    case .chatCheckOriginalDelivery: return ["Check the original delivery before reviewing it.","请先检查原始投递状态再查看。","請先檢查原始傳送狀態再檢視。","確認する前に元の送信状態を確認してください。"]
+    case .chatCheckingDelivery: return ["Checking delivery…","正在检查投递…","正在檢查傳送…","送信状態を確認中…"]
+    case .chatCheckingEdits: return ["Checking your edits…","正在检查你的修改…","正在檢查你的修改…","編集内容を確認中…"]
+    case .chatChoiceAppliesAccount: return ["This choice applies to your account. Change it in Settings → Privacy. Audio transcription is separate.","此选择适用于你的账号，可在设置 → 隐私中更改。音频转写另行处理。","此選擇適用於你的帳號，可在設定 → 隱私中變更。音訊轉寫另行處理。","この選択はアカウント全体に適用されます。設定 → プライバシーで変更できます。音声の文字起こしは別扱いです。"]
+    case .chatChooseAgent: return ["Choose Agent","选择智能体","選擇智慧體","エージェントを選択"]
+    case .chatChooseCurrentWritten: return ["Choose the current written version of this note.","请选择这条笔记当前的文字版本。","請選擇這則筆記目前的文字版本。","このノートの現在の文章バージョンを選んでください。"]
+    case .chatChooseOnlineResponder: return ["Choose an online responder that can analyze this Notes search.","请选择可分析这次笔记搜索的在线回复者。","請選擇可分析這次筆記搜尋的線上回覆者。","このノート検索を分析できるオンラインの応答者を選んでください。"]
+    case .chatChooseReaction: return ["Choose a reaction","选择回应","選擇回應","リアクションを選択"]
+    case .chatChooseResponder: return ["Choose responder","选择回复者","選擇回覆者","応答者を選択"]
+    case .chatChooseTormieDraftUpdate: return ["Choose Tormie before drafting an update for this note.","请先选择 Tormie，再为这条笔记起草更新。","請先選擇 Tormie，再為這則筆記起草更新。","このノートの更新を下書きする前に Tormie を選んでください。"]
+    case .chatClarificationOnly: return ["For clarification only. This does not approve any actions.","仅用于澄清问题，这不代表批准任何操作。","僅用於釐清問題，這不代表核准任何操作。","確認のためだけのものです。操作を承認するものではありません。"]
+    case .chatClearSelection: return ["Clear selection","清除选择","清除選取","選択をクリア"]
+    case .chatConfirmDiscussion: return ["Could not confirm this discussion.","未能确认这次讨论。","未能確認這次討論。","このディスカッションを確認できませんでした。"]
+    case .chatConfirmExploration: return ["Could not confirm this exploration.","未能确认这次探索。","未能確認這次探索。","この探索を確認できませんでした。"]
+    case .chatConfirmRetryLabel: return ["Couldn’t confirm · Retry","未能确认 · 重试","未能確認 · 重試","確認できません · 再試行"]
+    case .chatConfirmStop: return ["Could not confirm the stop. Try again.","未能确认停止，请重试。","未能確認停止，請重試。","停止を確認できませんでした。再試行してください。"]
+    case .chatConversationDidNotLoad: return ["Conversation did not load. Try refresh.","对话未能加载，请尝试刷新。","對話未能載入，請嘗試重新整理。","会話を読み込めませんでした。更新してみてください。"]
+    case .chatConversationLoadFailed: return ["Conversation did not load. Your draft is kept.","对话未能加载，草稿已保留。","對話未能載入，草稿已保留。","会話を読み込めませんでした。下書きは保持されています。"]
+    case .chatConversationMessages: return ["Conversation messages","对话消息","對話訊息","会話のメッセージ"]
+    case .chatConversationUnavailable: return ["This conversation is unavailable. Check your account and reopen Chat.","这段对话不可用，请检查账号并重新打开对话。","這段對話無法使用，請檢查帳號並重新開啟對話。","この会話は利用できません。アカウントを確認してチャットを開き直してください。"]
+    case .chatCopy: return ["Copy","复制","複製","コピー"]
+    case .chatCopyFailed: return ["Copy did not finish. Select the visible message text and copy it.","复制未完成，请选中可见的消息文字后手动复制。","複製未完成，請選取可見的訊息文字後手動複製。","コピーを完了できませんでした。表示されているメッセージのテキストを選択してコピーしてください。"]
+    case .chatCopyMessage: return ["Copy message","复制消息","複製訊息","メッセージをコピー"]
+    case .chatCopyRetained: return ["Copy retained words","复制保留的文字","複製保留的文字","保持された文章をコピー"]
+    case .chatCopySelected: return ["Copy selected","复制所选","複製所選","選択項目をコピー"]
+    case .chatCouldNotSend: return ["Could not send. Try again.","未能发送，请重试。","未能傳送，請重試。","送信できませんでした。再試行してください。"]
+    case .chatDeliveryOptions: return ["Delivery options","投递选项","傳送選項","送信オプション"]
+    case .chatDeliveryUnconfirmed: return ["Delivery could not be confirmed. This message is saved on this device.","未能确认投递，这条消息已保存在此设备上。","未能確認傳送，這則訊息已儲存在此裝置上。","送信を確認できませんでした。このメッセージはこのデバイスに保存されています。"]
+    case .chatDeviceStorageUnconfirmed: return ["Device storage did not confirm this original. Keep the editor open.","设备存储未能确认此原始文件，请保持编辑器打开。","裝置儲存未能確認此原始檔案，請保持編輯器開啟。","デバイスのストレージがこの元ファイルを確認できませんでした。エディタを開いたままにしてください。"]
+    case .chatDifferentConversation: return ["The service returned a different conversation. Try again.","服务返回了另一段对话，请重试。","服務回傳了另一段對話，請重試。","サービスが別の会話を返しました。再試行してください。"]
+    case .chatDownloadFile: return ["Download {name}","下载 {name}","下載 {name}","{name} をダウンロード"]
+    case .chatDownloadOriginal: return ["Download original","下载原文","下載原文","元をダウンロード"]
+    case .chatDraftKept: return ["Draft kept on this device · not sent.","草稿已保存在此设备 · 未发送。","草稿已儲存在此裝置 · 未傳送。","下書きをこのデバイスに保存しました · 未送信。"]
+    case .chatEarlierMessages: return ["Earlier messages","更早的消息","更早的訊息","以前のメッセージ"]
+    case .chatEmoji: return ["Emoji","表情","表情符號","絵文字"]
+    case .chatEnableAiReplies: return ["Enable AI replies?","启用 AI 回复？","啟用 AI 回覆？","AI 返信を有効にしますか？"]
+    case .chatEnableRetry: return ["Enable & retry","启用并重试","啟用並重試","有効にして再試行"]
+    case .chatEnableSend: return ["Enable & send","启用并发送","啟用並傳送","有効にして送信"]
+    case .chatFailAttempts: return [" after {n} attempts","（第 {n} 次尝试）","（第 {n} 次嘗試）","（{n} 回試行後）"]
+    case .chatFailConsent: return ["AI permission needs review. Open Settings → Privacy before sending again.","需要重新检查 AI 权限，请先打开设置 → 隐私再发送。","需要重新檢查 AI 權限，請先開啟設定 → 隱私再傳送。","AI の許可を確認する必要があります。設定 → プライバシーを開いてから再送してください。"]
+    case .chatFailContext: return ["This conversation is too long for the model. Start a new chat or select fewer notes.","这段对话对模型来说太长了，请新建对话或减少选中的笔记。","這段對話對模型來說太長了，請新增對話或減少選取的筆記。","この会話はモデルにとって長すぎます。新しいチャットを開始するか、ノートを減らしてください。"]
+    case .chatFailEmpty: return ["The model returned an empty reply. Your message is saved.","模型返回了空回复，消息已保存。","模型回傳了空白回覆，訊息已儲存。","モデルは空の返信を返しました。メッセージは保存されています。"]
+    case .chatFailEvidenceChanged: return ["A source changed while the reply was being written. Review the sources before trying again.","回复生成期间有来源发生变化，请先检查来源再重试。","回覆產生期間有來源發生變化，請先檢查來源再重試。","返信の作成中に参照元が変更されました。再試行する前に参照元を確認してください。"]
+    case .chatFailInterrupted: return ["Reply interrupted. Your message is saved.","回复已中断，消息已保存。","回覆已中斷，訊息已儲存。","返信が中断されました。メッセージは保存されています。"]
+    case .chatFailNetwork: return ["Lost the connection to the model. Your message is saved.","与模型的连接中断，消息已保存。","與模型的連線中斷，訊息已儲存。","モデルとの接続が切れました。メッセージは保存されています。"]
+    case .chatFailOutputLimit: return ["The reply exceeded the output limit. Try a narrower question.","回复超出输出上限，请缩小问题范围。","回覆超出輸出上限，請縮小問題範圍。","返信が出力上限を超えました。質問を絞ってください。"]
+    case .chatFailQueueFull: return ["The reply queue is full. Try again later.","回复队列已满，请稍后再试。","回覆佇列已滿，請稍後再試。","返信キューがいっぱいです。後でもう一度お試しください。"]
+    case .chatFailRateLimit: return ["The model reached its rate limit. Try again later.","模型已达速率限制，请稍后再试。","模型已達速率限制，請稍後再試。","モデルがレート制限に達しました。しばらくしてから再試行してください。"]
+    case .chatFailRemoteAgent: return ["The connected Agent could not finish this task.","已连接的智能体无法完成此任务。","已連線的智慧體無法完成此任務。","接続されたエージェントはこのタスクを完了できませんでした。"]
+    case .chatFailRestart: return ["The service restarted before the reply finished. Your message is saved.","回复完成前服务已重启，消息已保存。","回覆完成前服務已重新啟動，訊息已儲存。","返信の完了前にサービスが再起動しました。メッセージは保存されています。"]
+    case .chatFailTimeoutGoal: return ["The goal timed out{attempts}. Your message is saved.","目标运行超时{attempts}，消息已保存。","目標執行逾時{attempts}，訊息已儲存。","ゴールはタイムアウトしました{attempts}。メッセージは保存されています。"]
+    case .chatFailTimeoutReply: return ["The reply timed out{attempts}. Your message is saved.","回复超时{attempts}，消息已保存。","回覆逾時{attempts}，訊息已儲存。","返信はタイムアウトしました{attempts}。メッセージは保存されています。"]
+    case .chatFailToolDenied: return ["Allow Tormie to search and read notes in Agent settings.","请在智能体设置中允许 Tormie 搜索和读取笔记。","請在智慧體設定中允許 Tormie 搜尋和讀取筆記。","エージェント設定で Tormie にノートの検索と読み取りを許可してください。"]
+    case .chatFailToolLimit: return ["The task reached its tool limit before it could finish.","任务在完成前达到了工具调用上限。","任務在完成前達到了工具呼叫上限。","タスクは完了前にツールの上限に達しました。"]
+    case .chatFailToolNoProgress: return ["Repeated steps produced no new results. The task stopped.","重复步骤没有产生新结果，任务已停止。","重複步驟沒有產生新結果，任務已停止。","同じ手順を繰り返しても新しい結果が出ないため、タスクを停止しました。"]
+    case .chatFailToolUncertain: return ["The tool did not confirm the result. Check what changed before trying again.","工具未能确认结果，请先检查变化再重试。","工具未能確認結果，請先檢查變化再重試。","ツールが結果を確認できませんでした。再試行する前に変更内容を確認してください。"]
+    case .chatFailToolWithheld: return ["Access to the tool result changed. The result cannot be shown.","工具结果的访问权限已变更，无法显示结果。","工具結果的存取權限已變更，無法顯示結果。","ツール結果へのアクセス権が変更されました。結果を表示できません。"]
+    case .chatFailUnavailable: return ["The model is unavailable. Your message is saved.","模型暂不可用，消息已保存。","模型暫時無法使用，訊息已儲存。","モデルは利用できません。メッセージは保存されています。"]
+    case .chatFinishDraftBeforeNote: return ["Finish or clear the conversation draft before resuming a note update.","请先完成或清除对话草稿，再恢复笔记更新。","請先完成或清除對話草稿，再復原筆記更新。","ノート更新を再開する前に、会話の下書きを完了するかクリアしてください。"]
+    case .chatFinishDraftBeforeUpdate: return ["Finish or clear the conversation draft before starting a note update.","请先完成或清除对话草稿，再开始笔记更新。","請先完成或清除對話草稿，再開始筆記更新。","ノート更新を始める前に、会話の下書きを完了するかクリアしてください。"]
+    case .chatFinishingTranscript: return ["Finishing transcript…","正在完成转写…","正在完成轉寫…","文字起こしを仕上げ中…"]
+    case .chatGoalTimedOut: return ["Goal timed out","目标超时","目標逾時","ゴールがタイムアウト"]
+    case .chatIncludeCaption: return ["Include both the saved caption and transcript","同时包含已保存的说明和转写","同時包含已儲存的說明和轉寫","保存されたキャプションと文字起こしの両方を含める"]
+    case .chatInsertEmoji: return ["Insert emoji","插入表情","插入表情符號","絵文字を挿入"]
+    case .chatInspectImages: return ["Let Tormie inspect these attached images","允许 Tormie 查看这些附带的图片","允許 Tormie 檢視這些附帶的圖片","Tormie にこの添付画像を確認させる"]
+    case .chatJumpToLatest: return ["Jump to latest","跳到最新","跳至最新","最新へ移動"]
+    case .chatKeepFinishDraft: return ["Keep or finish your current draft before restoring these words.","请先保留或完成当前草稿，再恢复这些文字。","請先保留或完成目前草稿，再復原這些文字。","この文章を復元する前に、現在の下書きを保持するか完了してください。"]
+    case .chatKeepOnDevice: return ["Keep on {device}","保留在{device}","保留在{device}","{device} に保持"]
+    case .chatKeepTyping: return ["You can keep typing while you wait.","等待时可以继续输入。","等待時可以繼續輸入。","待っている間も入力できます。"]
+    case .chatKeptOnNotSent: return ["Kept on {device} · Not sent","保留在{device} · 未发送","保留在{device} · 未傳送","{device} に保持 · 未送信"]
+    case .chatLeaveMessage: return ["Leave a message when you want to talk.","想聊的时候，留句话就好。","想聊的時候，留句話就好。","話したいことがあればメッセージを残してください。"]
+    case .chatLiveTranscript: return ["Live transcript","实时转写","即時轉寫","リアルタイム文字起こし"]
+    case .chatLoadingConversation: return ["Loading conversation…","正在加载对话…","正在載入對話…","会話を読み込み中…"]
+    case .chatLoadingPreview: return ["Loading preview…","正在加载预览…","正在載入預覽…","プレビューを読み込み中…"]
+    case .chatLocalTime: return ["{time} local time","{time}（本地时间）","{time}（本地時間）","{time}（現地時間）"]
+    case .chatMacAgentDraftKept: return ["This Mac Agent is not available to reply. Your draft is kept.","这台 Mac 上的智能体暂时无法回复，草稿已保留。","這台 Mac 上的智慧體暫時無法回覆，草稿已保留。","この Mac のエージェントは返信できません。下書きは保持されています。"]
+    case .chatMacAgentUnavailable: return ["This Mac Agent is not available to reply.","这台 Mac 上的智能体暂时无法回复。","這台 Mac 上的智慧體暫時無法回覆。","この Mac のエージェントは返信できません。"]
+    case .chatMemoryEvidence: return ["Memory evidence","记忆依据","記憶依據","メモリの根拠"]
+    case .chatMessageActionsFor: return ["Message actions for {name}","{name} 的消息操作","{name} 的訊息操作","{name} のメッセージ操作"]
+    case .chatMessageOnlyUnavailable: return ["Send without Notes requires a plain text draft in Main with Tormie.","不带笔记发送需要在主对话中用 Tormie 输入纯文本草稿。","不帶筆記傳送需要在主對話中用 Tormie 輸入純文字草稿。","ノートなしで送信するには、メインチャットで Tormie にテキストのみの下書きが必要です。"]
+    case .chatMessageOptions: return ["Message options","消息选项","訊息選項","メッセージのオプション"]
+    case .chatMessageSaved: return ["Message saved to your account.","消息已保存到你的账号。","訊息已儲存到你的帳號。","メッセージはアカウントに保存されました。"]
+    case .chatMessageSavedFinish: return ["Message saved. Finish delivery on this device.","消息已保存，请在此设备上完成投递。","訊息已儲存，請在此裝置上完成傳送。","メッセージは保存されました。このデバイスで送信を完了してください。"]
+    case .chatNoMessagesSelected: return ["No messages selected","未选择消息","未選取訊息","メッセージは選択されていません"]
+    case .chatNoPermissionReply: return ["You no longer have permission to view this reply.","你已没有查看这条回复的权限。","你已沒有檢視這則回覆的權限。","この返信を表示する権限がなくなりました。"]
+    case .chatNotNow: return ["Not now","暂不","暫不","今はしない"]
+    case .chatNoteUpdateTarget: return ["Note update target","笔记更新目标","筆記更新目標","ノート更新の対象"]
+    case .chatNotesSearch: return ["Notes search","笔记搜索","筆記搜尋","ノート検索"]
+    case .chatOnlyThisMessageSent: return ["Only this message will be sent to {provider} for a reply.","只会把这条消息发送给 {provider} 以获取回复。","只會把這則訊息傳送給 {provider} 以取得回覆。","このメッセージだけが返信のために {provider} に送信されます。"]
+    case .chatOpenAccountConversation: return ["Open this account’s conversation.","打开此账号的对话。","開啟此帳號的對話。","このアカウントの会話を開きます。"]
+    case .chatOpenAgentSpace: return ["Open Tormie Agent space","打开 Tormie 智能体空间","開啟 Tormie 智慧體空間","Tormie エージェントスペースを開く"]
+    case .chatOpenAgentSpaceNamed: return ["Open {name} Agent space","打开 {name} 智能体空间","開啟 {name} 智慧體空間","{name} エージェントスペースを開く"]
+    case .chatOpenInLibrary: return ["Open {title} in Library","在资料库中打开 {title}","在資料庫中開啟 {title}","ライブラリで {title} を開く"]
+    case .chatOpenMainToAttach: return ["Open Main chat to attach a note.","请在主对话中添加笔记。","請在主對話中新增筆記。","ノートを添付するにはメインチャットを開いてください。"]
+    case .chatOpenMainToQuote: return ["Open Main chat to quote a message.","请在主对话中引用消息。","請在主對話中引用訊息。","メッセージを引用するにはメインチャットを開いてください。"]
+    case .chatOpenOriginalAsset: return ["Open original {name}","打开原文 {name}","開啟原文 {name}","元の {name} を開く"]
+    case .chatOpenPreviousDraft: return ["Open previous draft with {name}","打开之前的草稿（{name}）","開啟之前的草稿（{name}）","{name} の以前の下書きを開く"]
+    case .chatOpenSavedConversation: return ["Open a saved conversation to attach this result.","请打开已保存的对话再附上此结果。","請開啟已儲存的對話再附上此結果。","この結果を添付するには保存済みの会話を開いてください。"]
+    case .chatOpenWrittenNoteDraft: return ["Open the written note to draft an update.","请打开有文字的笔记来起草更新。","請開啟有文字的筆記來起草更新。","更新を下書きするには、文章のあるノートを開いてください。"]
+    case .chatRetryConnectFailed: return ["Retry could not connect. Your message is saved.","重试未能连接，你的消息已保存。","重試未能連線，你的訊息已儲存。","再試行時に接続できませんでした。メッセージは保存されています。"]
+    case .chatReferenceNeedsVersion: return ["This reference needs an exact original version.","此引用需要指定原始版本。","此引用需要指定原始版本。","この参照には元のバージョンを指定する必要があります。"]
+    case .chatTypingStopHint: return ["Type “stop” to end the current reply. Your next draft stays here.","输入“stop”可结束当前回复，你的下一段草稿会留在这里。","輸入「stop」可結束目前回覆，你的下一段草稿會留在這裡。","現在の返信を終えるには「stop」と入力してください。次の下書きはここに残ります。"]
+    case .chatWaitReply: return ["Wait for this reply to finish before sending.","请等这条回复结束后再发送。","請等這則回覆結束後再傳送。","送信する前にこの返信の完了をお待ちください。"]
+    case .chatSignInDraft: return ["Sign in before keeping a conversation draft.","请先登录再保存对话草稿。","請先登入再儲存對話草稿。","会話の下書きを保持するにはサインインしてください。"]
+    case .chatPreviewUnavailable: return ["Preview unavailable","无法预览","無法預覽","プレビューを利用できません"]
+    case .chatSpaceInTrash: return ["Space in Trash","空间在回收站中","空間在垃圾桶中","スペースはゴミ箱にあります"]
+    case .chatWebPage: return ["Web page","网页","網頁","ウェブページ"]
+    case .chatDocument: return ["Document","文档","文件","ドキュメント"]
+    case .chatReply: return ["Reply","回复","回覆","返信"]
+    case .chatReplyTo: return ["Reply to {name}","回复 {name}","回覆 {name}","{name} に返信"]
+    case .chatReviewMonthlyUpdates: return ["Review monthly updates","查看每月更新","檢視每月更新","毎月の更新を確認"]
+    case .chatSignInOpenConversation: return ["Sign in to open your conversation.","登录后打开你的对话。","登入後開啟你的對話。","サインインして会話を開いてください。"]
+    case .chatReadingImage: return ["Reading image…","正在读取图片…","正在讀取圖片…","画像を読み込み中…"]
+    case .chatRecording: return ["Recording…","正在录音…","正在錄音…","録音中…"]
+    case .chatPreviousDraftCopy: return ["The previous draft could not be copied. Open Previous drafts to recover it.","无法复制之前的草稿，请打开“之前的草稿”找回。","無法複製之前的草稿，請開啟「之前的草稿」找回。","以前の下書きをコピーできませんでした。「以前の下書き」を開いて復元してください。"]
+    case .chatPreviousDraftRecovered: return ["Recovered your previous primary draft on this device.","已在此设备上恢复你之前的主草稿。","已在此裝置上復原你之前的主要草稿。","このデバイスで以前のメイン下書きを復元しました。"]
+    case .chatPreviousDrafts: return ["Previous drafts","之前的草稿","之前的草稿","以前の下書き"]
+    case .chatPreviousDraftsHint: return ["Kept separately on this device. Opening a draft does not send it.","单独保存在此设备上，打开草稿不会发送。","單獨儲存在此裝置上，開啟草稿不會傳送。","このデバイスに別々に保存されています。下書きを開いても送信されません。"]
+    case .chatPreviousDraftLabel: return ["Previous {name} draft · kept separately","之前的 {name} 草稿 · 单独保存","之前的 {name} 草稿 · 單獨儲存","以前の {name} 下書き · 個別に保存"]
+    case .chatReturnSharedSettings: return ["Return to the shared conversation to open Agent settings.","请返回共享对话以打开智能体设置。","請返回共享對話以開啟智慧體設定。","エージェント設定を開くには共有の会話に戻ってください。"]
+    case .chatStopReply: return ["Stop reply","停止回复","停止回覆","返信を停止"]
+    case .chatRefresh: return ["Refresh","刷新","重新整理","更新"]
+    case .chatShareSelected: return ["Share selected","分享所选","分享所選","選択項目を共有"]
+    case .chatTryMessagesAgain: return ["Try messages again","重新尝试加载消息","重新嘗試載入訊息","メッセージを再読み込み"]
+    case .chatResearchHistory: return ["Notes research history","笔记研究历史","筆記研究歷史","ノート調査履歴"]
+    case .chatRemoveSearchScope: return ["Remove search scope","移除搜索范围","移除搜尋範圍","検索範囲を削除"]
+    case .chatResumeNoteDraft: return ["Resume note update draft","继续笔记更新草稿","繼續筆記更新草稿","ノート更新の下書きを再開"]
+    case .chatRemoveReply: return ["Remove reply","移除回复","移除回覆","返信を削除"]
+    case .chatOriginalAttachment: return ["Original attachment","原始附件","原始附件","元の添付ファイル"]
+    case .chatOpeningAttachment: return ["Opening attachment…","正在打开附件…","正在開啟附件…","添付ファイルを開いています…"]
+    case .chatOriginalUnavailable: return ["This original file is unavailable.","原始文件不可用。","原始檔案無法使用。","元のファイルは利用できません。"]
+    case .chatOriginalOpenRecord: return ["The original bytes did not load. Try opening the original record.","原始内容未能加载，请尝试打开原始记录。","原始內容未能載入，請嘗試開啟原始記錄。","元のデータを読み込めませんでした。元のレコードを開いてみてください。"]
+    case .chatOriginalImage: return ["Original image","原图","原圖","元の画像"]
+    case .chatOriginalAudio: return ["Original audio","原始音频","原始音訊","元の音声"]
+    case .chatOriginalVideo: return ["Original video","原始视频","原始影片","元の動画"]
+    case .chatOriginalBytesNotLoaded: return ["The original bytes did not load.","原始内容未能加载。","原始內容未能載入。","元のデータを読み込めませんでした。"]
+    case .chatSending: return ["Sending…","正在发送…","正在傳送…","送信中…"]
+    case .chatWhatsOnYourMind: return ["What’s on your mind?","你在想什么？","你在想什麼？","何を考えていますか？"]
+    case .chatReviewConnection: return ["Review connection","检查连接","檢查連線","接続を確認"]
+    case .chatReplyFrom: return ["Reply from {name}","来自 {name} 的回复","來自 {name} 的回覆","{name} からの返信"]
+    case .chatYourMessage: return ["Your message","你的消息","你的訊息","あなたのメッセージ"]
+    case .chatSelectMessageBy: return ["Select message by {name}","选择 {name} 的消息","選取 {name} 的訊息","{name} のメッセージを選択"]
+    case .chatTranscribingRecording: return ["Transcribing the recording…","正在转写录音…","正在轉寫錄音…","録音を文字起こし中…"]
+    case .chatReviewEnable: return ["Review and enable","查看并启用","檢視並啟用","確認して有効にする"]
+    case .chatManageTask: return ["Manage task","管理任务","管理任務","タスクを管理"]
+    case .chatReplyNotFinished: return ["The reply did not finish. Your message was saved.","回复未完成，你的消息已保存。","回覆未完成，你的訊息已儲存。","返信は完了しませんでした。メッセージは保存されています。"]
+    case .chatYouReaction: return ["You reacted {emoji}","你回应了 {emoji}","你回應了 {emoji}","あなたが {emoji} でリアクション"]
+    case .chatTormieReaction: return ["Tormie reacted {emoji}","Tormie 回应了 {emoji}","Tormie 回應了 {emoji}","Tormie が {emoji} でリアクション"]
+    case .chatReadResult: return ["Read result","查看结果","檢視結果","結果を読む"]
+    case .chatShare: return ["Share","分享","分享","共有"]
+    case .chatReact: return ["React","回应","回應","リアクション"]
+    case .chatReactEmoji: return ["React {emoji}","回应 {emoji}","回應 {emoji}","{emoji} でリアクション"]
+    case .chatRemoveReaction: return ["Remove reaction","移除回应","移除回應","リアクションを削除"]
+    case .chatSelectMessage: return ["Select message","选择消息","選取訊息","メッセージを選択"]
+    case .chatSelectedCount: return ["{count} selected","已选 {count} 条","已選 {count} 則","{count} 件選択中"]
+    case .chatWordsCopied: return ["Selected words copied.","已复制所选文字。","已複製所選文字。","選択した文章をコピーしました。"]
+    case .chatShareUnavailable: return ["Sharing is unavailable in this window.","此窗口无法分享。","此視窗無法分享。","このウィンドウでは共有できません。"]
+    case .chatShowingLocalConversation: return ["Showing conversation saved on this Mac.","正在显示保存在这台 Mac 上的对话。","正在顯示儲存在這台 Mac 上的對話。","この Mac に保存された会話を表示しています。"]
+    case .chatRefreshLocalFailed: return ["Couldn’t refresh. Showing conversation saved on this Mac.","刷新失败，正在显示保存在这台 Mac 上的对话。","重新整理失敗，正在顯示儲存在這台 Mac 上的對話。","更新できませんでした。この Mac に保存された会話を表示しています。"]
+    case .chatRetryDelivery: return ["Retry delivery","重试投递","重試傳送","送信を再試行"]
+    case .chatStopRetrying: return ["Stop retrying; keep originals","停止重试并保留原文","停止重試並保留原文","再試行を止めて原文を保持"]
+    case .chatRetainedOnDevice: return ["Retained on this device","保留在此设备上","保留在此裝置上","このデバイスに保持"]
+    case .chatResolveEarlier: return ["Not sent. Resolve the earlier message first.","未发送，请先处理更早的消息。","未傳送，請先處理較早的訊息。","未送信です。先に前のメッセージを解決してください。"]
+    case .chatWaitingConnection: return ["Waiting for connection","等待连接","等待連線","接続を待機中"]
+    case .chatWaitingRetry: return ["Waiting to retry…","等待重试…","等待重試…","再試行を待機中…"]
+    case .chatThisMac: return ["this Mac","这台 Mac","這台 Mac","この Mac"]
+    case .chatThisDevice: return ["this device","此设备","此裝置","このデバイス"]
+    case .chatRetryIncludesExcerpt: return ["Retry includes the writing excerpt from your original request.","重试时会附上原始请求中的写作摘录。","重試時會附上原始請求中的寫作摘錄。","再試行には元のリクエストの執筆抜粋が含まれます。"]
+    case .chatReviewRetry: return ["Review & retry","查看并重试","檢視並重試","確認して再試行"]
+    case .chatRetry: return ["Retry","重试","重試","再試行"]
+    case .chatRetainedStopped: return ["Retained on this device · retries stopped","保留在此设备上 · 已停止重试","保留在此裝置上 · 已停止重試","このデバイスに保持 · 再試行停止"]
+    case .chatReviewUpdatedSettings: return ["Review updated settings","查看更新后的设置","檢視更新後的設定","更新された設定を確認"]
+    case .chatReviewChangedContext: return ["Review changed context","查看已变更的上下文","檢視已變更的上下文","変更されたコンテキストを確認"]
+    case .chatReviewUpdatedNote: return ["Review updated note","查看更新后的笔记","檢視更新後的筆記","更新されたノートを確認"]
+    case .chatResumeUnchangedDelivery: return ["Resume unchanged delivery","继续发送未变的内容","繼續傳送未變的內容","変更なしで送信を再開"]
+    case .chatRetryUnchangedDelivery: return ["Retry unchanged delivery","重试发送未变的内容","重試傳送未變的內容","変更なしで送信を再試行"]
+    case .chatToolDecisionOtherConversation: return ["This tool decision belongs to a different conversation.","此工具决策属于另一段对话。","此工具決策屬於另一段對話。","このツールの判断は別の会話に属します。"]
+    case .chatToolDecisionReopen: return ["The account changed. Reopen this tool request.","账号已切换，请重新打开此工具请求。","帳號已切換，請重新開啟此工具請求。","アカウントが変更されました。このツールリクエストを開き直してください。"]
+    case .chatToolDecisionPreparing: return ["The account changed while preparing this decision.","准备此决策时账号已切换。","準備此決策時帳號已切換。","この判断を準備中にアカウントが変更されました。"]
+    case .chatToolDecisionArgsChanged: return ["These tool arguments changed after an earlier decision. Start a new request before allowing it.","此工具参数在之前的决策后已变更，请发起新请求后再允许。","此工具參數在之前的決策後已變更，請發起新請求後再允許。","以前の判断の後にツール引数が変更されました。許可する前に新しいリクエストを開始してください。"]
+    case .chatToolDecisionNotRetained: return ["The account changed before this decision was retained.","保存此决策前账号已切换。","儲存此決策前帳號已切換。","この判断を保持する前にアカウントが変更されました。"]
+    case .chatReplyActionUnconfirmed: return ["The service did not confirm this reply action.","服务未确认此回复操作。","服務未確認此回覆操作。","サービスがこの返信操作を確認しませんでした。"]
+    case .chatOtherAnswer: return ["Other answer","其他回答","其他回答","その他の回答"]
+    case .chatYourAnswer: return ["Your answer","你的回答","你的回答","あなたの回答"]
+    case .chatQuestionClosed: return ["This question has closed.","此问题已关闭。","此問題已關閉。","この質問は終了しました。"]
+    case .chatSkip: return ["Skip","跳过","略過","スキップ"]
+    case .chatWaitingToolApproval: return ["Waiting for explicit tool approval","等待明确批准工具","等待明確核准工具","ツールの明示的な承認を待機中"]
+    case .chatReplyCancelledShort: return ["Reply cancelled","回复已取消","回覆已取消","返信はキャンセルされました"]
+    case .chatQueuedShort: return ["Queued","已排队","已排隊","キューに追加済み"]
+    case .chatRetryingReply: return ["Retrying reply…","正在重试回复…","正在重試回覆…","返信を再試行中…"]
+    case .chatReplyUpdatesPaused: return ["Reply updates paused","回复更新已暂停","回覆更新已暫停","返信の更新は一時停止中"]
+    case .chatReplyTimedOut: return ["Reply timed out","回复超时","回覆逾時","返信がタイムアウト"]
+    case .chatUnfinishedReply: return ["Unfinished reply","未完成的回复","未完成的回覆","未完了の返信"]
+    case .chatRetryReply: return ["Retry reply","重试回复","重試回覆","返信を再試行"]
+    case .chatReplyOtherConversation: return ["The reply belongs to a different conversation.","此回复属于另一段对话。","此回覆屬於另一段對話。","この返信は別の会話に属します。"]
+    case .chatReplyNotVerified: return ["The saved reply could not be verified.","无法验证已保存的回复。","無法驗證已儲存的回覆。","保存された返信を確認できませんでした。"]
+    case .chatWaitingLatest: return ["Waiting for the latest messages.","正在等待最新消息。","正在等待最新訊息。","最新のメッセージを待機中。"]
+    case .chatSessionExpiredReply: return ["Your session expired. Sign in again to see this reply.","会话已过期，请重新登录以查看此回复。","工作階段已過期，請重新登入以檢視此回覆。","セッションが期限切れです。この返信を見るには再度サインインしてください。"]
+    case .chatReplyUnavailable: return ["This reply is unavailable. Refresh the conversation to check its status.","此回复不可用，请刷新对话查看状态。","此回覆無法使用，請重新整理對話查看狀態。","この返信は利用できません。会話を更新して状態を確認してください。"]
+    case .chatReplyLoadFailed: return ["Could not load the latest reply. Checking again automatically.","无法加载最新回复，正在自动重试。","無法載入最新回覆，正在自動重試。","最新の返信を読み込めませんでした。自動的に再確認しています。"]
+    case .chatProviderOnMac: return ["the provider configured on your Mac","你 Mac 上配置的服务商","你 Mac 上設定的服務商","Mac に設定されているプロバイダー"]
+    case .chatAiShareDescription: return ["For AI replies, Tormie shares your message, relevant context and selected sources with {provider}.","为生成 AI 回复，Tormie 会把你的消息、相关上下文和所选来源分享给 {provider}。","為產生 AI 回覆，Tormie 會把你的訊息、相關上下文和所選來源分享給 {provider}。","AI 返信のため、Tormie はメッセージ、関連コンテキスト、選択したソースを {provider} に送信します。"]
+    case .chatRetryIncludesOriginalExcerpt: return ["Retry includes the original writing excerpt.","重试时会附上原始写作摘录。","重試時會附上原始寫作摘錄。","再試行には元の執筆抜粋が含まれます。"]
+    case .chatDraftExcerptWillGo: return ["An excerpt of your draft will go with this question.","此问题会附带你的草稿摘录。","此問題會附帶你的草稿摘錄。","この質問には下書きの抜粋が添付されます。"]
+    case .chatWhatsShared: return ["What’s shared","共享内容","共享內容","共有される内容"]
+    case .chatPrivacyUnconfirmed: return ["Check your permissions in Settings → Privacy. Nothing was sent.","请在设置 → 隐私中检查权限，未发送任何内容。","請在設定 → 隱私中檢查權限，未傳送任何內容。","設定 → プライバシーで権限を確認してください。何も送信されていません。"]
+    case .chatReplyStopped: return ["Reply stopped.","回复已停止。","回覆已停止。","返信を停止しました。"]
+    case .chatReplyAlreadyEnded: return ["The reply already ended.","回复已结束。","回覆已結束。","返信はすでに終了しています。"]
+    case .chatWaitReplyKept: return ["Wait for the current reply to finish. Your draft is kept.","请等当前回复结束，草稿已保留。","請等目前回覆結束，草稿已保留。","現在の返信が終わるまでお待ちください。下書きは保持されています。"]
+    case .chatWaitAttachment: return ["Wait for the attachment or finish recording before sending.","请等附件处理完成或结束录音后再发送。","請等附件處理完成或結束錄音後再傳送。","送信する前に添付ファイルの完了を待つか、録音を終了してください。"]
+    case .chatWaitLoadThenSend: return ["Wait for this conversation to load, then send.","请等对话加载完成后再发送。","請等對話載入完成後再傳送。","会話の読み込みが完了してから送信してください。"]
+    case .chatRemoteTextOnly: return ["Choose Tormie to send these attachments. This Mac responder accepts text and quoted notes.","请选择 Tormie 发送这些附件，这台 Mac 的响应端只接受文字和引用的笔记。","請選擇 Tormie 傳送這些附件，這台 Mac 的回應端只接受文字和引用的筆記。","添付ファイルを送るには Tormie を選んでください。この Mac のレスポンダーはテキストと引用ノートのみ対応します。"]
+    case .chatUseTormieResearch: return ["Use Tormie to continue this Notes search.","请使用 Tormie 继续此笔记搜索。","請使用 Tormie 繼續此筆記搜尋。","このノート検索を続けるには Tormie を使用してください。"]
+    case .chatUpdateForResearch: return ["Update the service to analyze this Notes search. Your draft is kept.","请更新服务以分析此笔记搜索，草稿已保留。","請更新服務以分析此筆記搜尋，草稿已保留。","このノート検索を分析するにはサービスを更新してください。下書きは保持されています。"]
+    case .chatRemoveExtraSources: return ["Remove the additional sources or the Notes search scope before sending.","请先移除此额外来源或笔记搜索范围再发送。","請先移除此額外來源或筆記搜尋範圍再傳送。","送信する前に追加ソースまたはノート検索範囲を削除してください。"]
+    case .chatRequestReplyWithUpdate: return ["Request a reply from Tormie with this note update, or remove the target to continue.","请向 Tormie 请求回复以附上此笔记更新，或移除目标后继续。","請向 Tormie 請求回覆以附上此筆記更新，或移除目標後繼續。","このノート更新とともに Tormie への返信を依頼するか、対象を削除して続行してください。"]
+    case .chatResponderPaused: return ["Paused","已暂停","已暫停","一時停止中"]
+    case .chatResponderUnavailable: return ["Unavailable","不可用","無法使用","利用不可"]
+    case .chatReopenChatCheck: return ["Reopen Chat to check this conversation.","请重新打开对话以检查此对话。","請重新開啟對話以檢查此對話。","この会話を確認するにはチャットを開き直してください。"]
+    case .chatOpeningAgentConversation: return ["Opening Agent conversation…","正在打开智能体对话…","正在開啟智慧體對話…","エージェントの会話を開いています…"]
+    case .chatSharedConversationUnavailable: return ["The shared conversation is unavailable.","共享对话不可用。","共享對話無法使用。","共有の会話は利用できません。"]
+    case .chatWaitRetainedThenAttach: return ["Wait for the current message to be retained, then attach this reference.","请等当前消息保存后再附上此引用。","請等目前訊息儲存後再附上此引用。","現在のメッセージが保持されてから、この参照を添付してください。"]
+    case .chatOpenedExistingRef: return ["Opened the existing reference context.","已打开现有的引用上下文。","已開啟現有的引用上下文。","既存の参照コンテキストを開きました。"]
+    case .chatReferenceAttached: return ["Reference attached · not sent.","已附上引用 · 未发送。","已附上引用 · 未傳送。","参照を添付しました · 未送信。"]
+    case .chatRemoveOtherQuotedReply: return ["Remove the other quoted reply before attaching this result.","请先移除另一条引用的回复再附上此结果。","請先移除另一則引用的回覆再附上此結果。","この結果を添付する前に、別の引用返信を削除してください。"]
+    case .chatReopenOriginalAccount: return ["Reopen this message in its original account.","请在原账号中重新打开此消息。","請在原帳號中重新開啟此訊息。","このメッセージを元のアカウントで開き直してください。"]
+    case .chatRetryWithoutNotes: return ["Retry without Notes or copy the retained words.","请不带笔记重试，或复制保留的文字。","請不帶筆記重試，或複製保留的文字。","ノートなしで再試行するか、保持された文章をコピーしてください。"]
+    case .chatWaitRetainedRestore: return ["Wait for the current message to be retained, then restore these words.","请等当前消息保存后再恢复这些文字。","請等目前訊息儲存後再復原這些文字。","現在のメッセージが保持されてから、この文章を復元してください。"]
+    case .chatReopenOriginalReply: return ["Reopen the original reply before restoring this draft.","请重新打开原始回复后再恢复此草稿。","請重新開啟原始回覆後再復原此草稿。","この下書きを復元する前に元の返信を開き直してください。"]
+    case .chatReopenSpace: return ["Reopen the Space before restoring this draft.","请重新打开空间后再恢复此草稿。","請重新開啟空間後再復原此草稿。","この下書きを復元する前にスペースを開き直してください。"]
+    case .chatRestoredForReview: return ["Restored for review. Send when you are ready.","已恢复供你查看，准备好后发送。","已復原供你檢視，準備好後傳送。","確認用に復元しました。準備ができたら送信してください。"]
+    case .chatScheduleDraft: return ["Needs review","待查看","待檢視","確認待ち"]
+    case .chatScheduleActive: return ["Enabled","已启用","已啟用","有効"]
+    case .chatSchedulePaused: return ["Paused","已暂停","已暫停","一時停止中"]
+    case .chatScheduleEnded: return ["Ended","已结束","已結束","終了"]
+    case .chatScheduleTask: return ["Scheduled task","定时任务","排程任務","スケジュール済みタスク"]
     }
   }
 }
